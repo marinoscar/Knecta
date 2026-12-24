@@ -28,7 +28,7 @@ Before starting, ensure you have the following:
   - Debian/Ubuntu: `sudo apt-get install openssl`
   - Windows: OpenSSL is **not** included natively in PowerShell or CMD. Choose one of the following:
     - **Git Bash** (recommended) — installed automatically with [Git for Windows](https://git-scm.com/download/win). Open "Git Bash" from the Start menu and OpenSSL is available immediately.
-    - **WSL (Windows Subsystem for Linux)** — see [Setting up WSL](#setting-up-wsl-windows-subsystem-for-linux) at the bottom of this guide for installation steps. Once installed, open a WSL terminal and run `sudo apt-get install openssl` if it is not already present.
+    - **WSL (Windows Subsystem for Linux)** — see [Setting up WSL](#appendix-setting-up-wsl-windows-subsystem-for-linux) at the bottom of this guide for installation steps. Once installed, open a WSL terminal and run `sudo apt-get install openssl` if it is not already present.
     - **Win64 OpenSSL installer** — download the full installer from [slproweb.com/products/Win32OpenSSL.html](https://slproweb.com/products/Win32OpenSSL.html). After installation, add the `bin` directory to your PATH or use the full path to `openssl.exe`.
 - A **Snowflake account** where you have the `ACCOUNTADMIN` or `SECURITYADMIN` role
 - A **Snowflake user** to assign the key to
@@ -51,7 +51,7 @@ The commands below use standard OpenSSL syntax. Which terminal you use determine
   cp rsa_key.p8 /mnt/c/Users/<YourWindowsUsername>/Documents/
   cp rsa_key.pub /mnt/c/Users/<YourWindowsUsername>/Documents/
   ```
-  See [Setting up WSL](#setting-up-wsl-windows-subsystem-for-linux) at the bottom of this guide if you have not installed WSL yet.
+  See [Setting up WSL](#appendix-setting-up-wsl-windows-subsystem-for-linux) at the bottom of this guide if you have not installed WSL yet.
 - **PowerShell with Win64 OpenSSL installed** — `openssl` is not on the PATH by default. Either add the install directory to your PATH first, or prefix each command with the full executable path:
   ```powershell
   # Add OpenSSL to PATH for the current PowerShell session
@@ -179,7 +179,7 @@ Look for the `RSA_PUBLIC_KEY_FP` property in the output. If it shows a SHA-256 f
 
    Select and copy the **entire block**, including the `-----BEGIN` and `-----END` lines.
 
-2. Navigate to **Connections** in the Knecta sidebar and click **Add Connection**.
+2. Navigate to **Connections** in the Knecta sidebar and click **New connection**.
 3. Select **Snowflake** as the database type.
 4. Under **Authentication Method**, select **Key Pair (Recommended)**.
 5. Fill in the connection fields:
@@ -188,17 +188,17 @@ Look for the `RSA_PUBLIC_KEY_FP` property in the output. If it shows a SHA-256 f
    |---|---|
    | Account Identifier | Your Snowflake account identifier — this is the subdomain from your Snowflake URL. For example, if your URL is `https://myorg-myaccount.snowflakecomputing.com`, enter `myorg-myaccount`. You can also find it under **Admin → Accounts** in the Snowflake UI. |
    | Username | The Snowflake user with the public key assigned |
-   | Private Key | The full PEM content of `rsa_key.p8`, including the header and footer lines |
+   | Private Key (PEM) | The full PEM content of `rsa_key.p8`, including the header and footer lines |
    | Private Key Passphrase | The passphrase you set in Step 1 (leave blank if unencrypted) |
    | Warehouse | The virtual warehouse to use for queries |
    | Role | The role to assume for this connection |
-   | Database | The default database (optional) |
+   | Database Name | The default database (optional) |
    | Schema | The default schema (optional) |
 
    > **Private Key format:** Paste the entire contents of `rsa_key.p8`, including the `-----BEGIN ENCRYPTED PRIVATE KEY-----` (or `-----BEGIN PRIVATE KEY-----`) and the matching `-----END` lines. Knecta accepts the full PEM block.
 
 6. Click **Test Connection** to verify the credentials are valid. A successful test confirms the key pair is correctly configured end-to-end.
-7. Click **Save** to store the connection.
+7. Click **Create** to store the connection.
 
 The private key is encrypted at rest using AES-256-GCM before being stored in the database.
 
@@ -215,7 +215,7 @@ Snowflake allows two active public keys per user (`RSA_PUBLIC_KEY` and `RSA_PUBL
 ALTER USER <username> SET RSA_PUBLIC_KEY_2='<new_public_key_content>';
 
 -- Step 2: Update the connection in Knecta with the new private key
---         (Edit the connection, replace the Private Key field, test, save)
+--         (Edit the connection, replace the Private Key (PEM) field, test, Save Changes)
 
 -- Step 3: After confirming the new key works, remove the old key
 ALTER USER <username> UNSET RSA_PUBLIC_KEY;

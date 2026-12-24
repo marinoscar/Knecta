@@ -2,6 +2,8 @@
 
 This is a research record. It compares two products released in December 2026 with Knecta: NVIDIA Auto Ontology (an open-source system that drafts an ontology from a database and answers questions with it) and Databricks Unity Ontology (a governed store of business knowledge, partly open source). It says what each one does, where it overlaps with Knecta, which ideas Knecta can apply, what Knecta should not copy, and where Knecta is weakest. It is a record, not a specification: how the Data Agent behaves today is in [DATA_AGENT.md](../specs/DATA_AGENT.md), and the epics proposed here are proposals, not filed issues. It follows the shape of [data-agent-v2.md](data-agent-v2.md).
 
+**Status note (2026-12-24).** Since this was written, the DA3 proposal was filed and built as epic #166 ([Results](#15-results)).
+
 **What each date and commit refers to**
 
 | Item | Reference |

@@ -20,13 +20,16 @@
 
 ## Feature Overview
 
-The Database Connections feature enables users to configure, store, manage, and test connections to external databases across five supported database types:
+The Database Connections feature enables users to configure, store, manage, and test connections to external databases across seven supported connection types:
 
 - **PostgreSQL** (default port: 5432)
 - **MySQL** (default port: 3306)
 - **SQL Server** (default port: 1433)
 - **Databricks** (default port: 443)
 - **Snowflake** (default port: 443)
+- **Amazon S3** and **Azure Blob Storage** (file connections, see [CLOUD-STORAGE-CONNECTIONS.md](CLOUD-STORAGE-CONNECTIONS.md))
+
+PostgreSQL, Snowflake, S3 and Azure Blob can list their schemas and tables; MySQL, SQL Server and Databricks can only be tested.
 
 ### Core Capabilities
 
@@ -140,6 +143,8 @@ enum DatabaseType {
   sqlserver
   databricks
   snowflake
+  s3
+  azure_blob
 }
 
 model DataConnection {
@@ -163,6 +168,7 @@ model DataConnection {
 
   // Relations
   createdByUser User? @relation("UserDataConnections", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  // ...plus back-relations: semantic models, their runs and sources, data imports, benchmark suite installs
 
   @@index([createdByUserId])
   @@index([dbType])
@@ -177,7 +183,7 @@ model DataConnection {
 | `id` | UUID | Yes | Primary key |
 | `name` | String | Yes | User-defined name (max 100 chars) |
 | `description` | String | No | Optional description (max 500 chars) |
-| `dbType` | Enum | Yes | Database type (postgresql, mysql, sqlserver, databricks, snowflake) |
+| `dbType` | Enum | Yes | Database type (postgresql, mysql, sqlserver, databricks, snowflake, s3, azure_blob) |
 | `host` | String | Yes | Hostname or IP address (max 255 chars) |
 | `port` | Integer | Yes | Port number (1-65535) |
 | `databaseName` | String | No | Database/catalog name (max 255 chars). Optional: empty means no database is fixed (see "Schema discovery without a database") |
@@ -248,7 +254,7 @@ GET /api/connections
 
 **Query Parameters:**
 - `page` (number, default: 1) - Page number
-- `pageSize` (number, default: 20) - Items per page
+- `pageSize` (number, default: 20, max 100) - Items per page
 - `search` (string, optional) - Search in name/description
 - `dbType` (enum, optional) - Filter by database type
 - `sortBy` (enum, default: 'createdAt') - Sort field (name, dbType, createdAt, lastTestedAt)
@@ -347,12 +353,12 @@ POST /api/connections
 **Validation Rules:**
 - `name`: Required, 1-100 characters
 - `description`: Optional, max 500 characters
-- `dbType`: Required, one of: postgresql, mysql, sqlserver, databricks, snowflake
+- `dbType`: Required, one of: postgresql, mysql, sqlserver, databricks, snowflake, s3, azure_blob
 - `host`: Required, 1-255 characters
 - `port`: Required, integer 1-65535
 - `databaseName`: Optional, max 255 characters
 - `username`: Optional, max 255 characters
-- `password`: Optional, max 1000 characters (encrypted before storage)
+- `password`: Optional, max 5000 characters (encrypted before storage)
 - `useSsl`: Boolean, default false
 - `options`: Optional, record of key-value pairs
 
@@ -738,9 +744,9 @@ export const PERMISSIONS = {
 |------|-----------------|-------------------|-------------------|------------------|
 | **Admin** | ✅ | ✅ | ✅ | ✅ |
 | **Contributor** | ✅ | ✅ | ✅ | ✅ |
-| **Viewer** | ❌ | ❌ | ❌ | ❌ |
+| **Viewer** | ✅ | ❌ | ❌ | ❌ |
 
-**Note:** Viewers have NO access to connections (enterprise data security requirement). All authorized users can see and manage all connections - access is controlled by RBAC permissions, not ownership.
+**Note:** Viewers can list and read connections (credentials are never returned) but not change, delete or test them (`apps/api/prisma/seed.ts`). All authorized users can see and manage all connections - access is controlled by RBAC permissions, not ownership.
 
 ### Controller Usage
 
@@ -814,6 +820,10 @@ export function getDriver(dbType: string): DatabaseDriver {
       return new DatabricksDriver();
     case 'snowflake':
       return new SnowflakeDriver();
+    case 's3':
+      return new S3Driver();
+    case 'azure_blob':
+      return new AzureBlobDriver();
     default:
       throw new BadRequestException(`Unsupported database type: ${dbType}`);
   }
@@ -878,6 +888,7 @@ All drivers follow the same pattern:
 - SQL Server: `mssql`
 - Databricks: `@databricks/sql`
 - Snowflake: `snowflake-sdk`
+- S3 / Azure Blob: DuckDB (`duckdb`)
 
 ### Names in the SQL a driver builds
 
@@ -958,6 +969,9 @@ GRANT SELECT ON FUTURE EXTERNAL TABLES IN DATABASE <database> TO ROLE <read_only
 
 `/api/catalog` (`apps/api/src/catalog/`) lists and searches the tables of all connections. Routes, shapes and codes: [API.md](../API.md#catalog). It reads through the discovery drivers and the listing functions of `semantic-models/catalog/catalog-listing.ts`. It reads catalog metadata only, never a data value.
 
+![The New semantic model wizard browsing the tables of several connections](../ux/screenshots/web-semantic-model-wizard-tables-desktop-dark.png)
+*The catalog as the New semantic model wizard shows it.*
+
 **What a table listing gives**
 
 | Type | Row estimate | Column count | Comment |
@@ -1009,6 +1023,9 @@ File: `apps/web/src/pages/ConnectionsPage.tsx`
 
 **Purpose:** Main page for viewing and managing connections
 
+![The Database Connections page with three connections and their test status](../ux/screenshots/web-connections-linked-desktop-dark.png)
+*The Connections page; the marked first row is the one a link with `?connection=<id>` points at.*
+
 **Key Features:**
 - Table with columns: Name, Type, Host, Database, Status, Last Tested, Actions
 - Search by name/description
@@ -1045,6 +1062,8 @@ const DB_TYPE_CONFIG: Record<DatabaseType, { label: string; color: ... }> = {
   sqlserver: { label: 'SQL Server', color: 'error' },       // Red
   databricks: { label: 'Databricks', color: 'secondary' },  // Purple
   snowflake: { label: 'Snowflake', color: 'info' },         // Cyan
+  s3: { label: 'Amazon S3', color: 'warning' },
+  azure_blob: { label: 'Azure Blob', color: 'info' },
 };
 ```
 
@@ -1096,6 +1115,8 @@ The dialog dynamically shows/hides fields based on `dbType`:
   </>
 )}
 
+// S3 and Azure Blob have their own fields: see CLOUD-STORAGE-CONNECTIONS.md
+
 // PostgreSQL / MySQL only
 {(dbType === 'postgresql' || dbType === 'mysql') && (
   <TextField label="Schema" />
@@ -1113,6 +1134,8 @@ const DEFAULT_PORTS: Record<DatabaseType, number> = {
   sqlserver: 1433,
   databricks: 443,
   snowflake: 443,
+  s3: 443,
+  azure_blob: 443,
 };
 
 const handleDbTypeChange = (newType: DatabaseType) => {
@@ -1259,7 +1282,7 @@ export async function testExistingConnection(id: string): Promise<ConnectionTest
 File: `apps/web/src/types/index.ts`
 
 ```typescript
-export type DatabaseType = 'postgresql' | 'mysql' | 'sqlserver' | 'databricks' | 'snowflake';
+export type DatabaseType = 'postgresql' | 'mysql' | 'sqlserver' | 'databricks' | 'snowflake' | 's3' | 'azure_blob';
 
 export interface DataConnection {
   id: string;
@@ -1344,26 +1367,9 @@ File: `apps/web/src/App.tsx`
 <Route path="/connections" element={<ConnectionsPage />} />
 ```
 
-**Sidebar Entry:**
+**Navigation Entry:**
 
-File: `apps/web/src/components/navigation/Sidebar.tsx`
-
-```tsx
-import StorageIcon from '@mui/icons-material/Storage';
-
-<RequirePermission permission="connections:read">
-  <ListItem button component={Link} to="/connections">
-    <ListItemIcon>
-      <StorageIcon />
-    </ListItemIcon>
-    <ListItemText primary="Connections" />
-  </ListItem>
-</RequirePermission>
-```
-
-**Permission-Based Visibility:**
-
-The `RequirePermission` component hides the sidebar link if the user lacks `connections:read` permission.
+The destination is declared in the `NAVIGATION` table of `apps/web/src/components/shell/navigation.ts` (key `connections`, group **Build**).
 
 ---
 
@@ -1955,23 +1961,9 @@ function App() {
 }
 ```
 
-**Step 2: Add sidebar entry**
+**Step 2: Add the navigation entry**
 
-File: `apps/web/src/components/navigation/Sidebar.tsx`
-
-```tsx
-import FeatureIcon from '@mui/icons-material/Feature';
-import { RequirePermission } from '../common/RequirePermission';
-
-<RequirePermission permission="feature:read">
-  <ListItem button component={Link} to="/feature" selected={location.pathname === '/feature'}>
-    <ListItemIcon>
-      <FeatureIcon />
-    </ListItemIcon>
-    <ListItemText primary="Feature" />
-  </ListItem>
-</RequirePermission>
-```
+Add the destination to the `NAVIGATION` table in `apps/web/src/components/shell/navigation.ts`, with the `permission` the API enforces. The shell draws it on every screen size.
 
 **Step 3: Update types**
 
@@ -2029,7 +2021,9 @@ apps/api/
 │           ├── mysql.driver.ts                # MySQL implementation
 │           ├── sqlserver.driver.ts            # SQL Server implementation
 │           ├── databricks.driver.ts           # Databricks implementation
-│           └── snowflake.driver.ts            # Snowflake implementation
+│           ├── snowflake.driver.ts            # Snowflake implementation
+│           ├── s3.driver.ts                   # Amazon S3 (DuckDB)
+│           └── azure-blob.driver.ts           # Azure Blob Storage (DuckDB)
 └── test/
     ├── connections.integration.spec.ts        # Integration tests
     └── fixtures/
@@ -2069,8 +2063,8 @@ apps/web/
 └── src/
     ├── App.tsx                                # Added route: /connections
     └── components/
-        └── navigation/
-            └── Sidebar.tsx                    # Added sidebar entry
+        └── shell/
+            └── navigation.ts                  # Navigation entry
 ```
 
 ---
@@ -2289,7 +2283,7 @@ cd apps/api && npm run prisma:seed
 ```
 
 This creates:
-- `connections:read` → Admin, Contributor
+- `connections:read` → Admin, Contributor, Viewer
 - `connections:write` → Admin, Contributor
 - `connections:delete` → Admin, Contributor
 - `connections:test` → Admin, Contributor

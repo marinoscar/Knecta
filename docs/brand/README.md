@@ -120,7 +120,7 @@ The full system (typography, shape, spacing, the page kit) is [docs/UX-DESIGN-SY
 
 ## Terminal (CLI)
 
-The `knecta` CLI uses the dark-scheme tokens, which read well on the dark backgrounds most terminals have:
+The Knecta CLI (`app`) uses the dark-scheme tokens, which read well on the dark backgrounds most terminals have:
 - primary `#6cb4e8` for headings and the banner, lighter `#9acff2` for info;
 - accent `#fb923c`;
 - the terminal's own green, yellow and red for status.
@@ -128,7 +128,7 @@ The `knecta` CLI uses the dark-scheme tokens, which read well on the dark backgr
 Color is truecolor (24-bit) where `COLORTERM` is `truecolor` or `24bit`, and the nearest of the 256 colors otherwise. It is off under `NO_COLOR` (non-empty), `--no-color`, `TERM=dumb` and non-TTY output. `FORCE_COLOR` (other than `0` or `false`) turns it on for a pipe, so screenshots and recordings can keep color.
 
 - The tokens and the banner live in `tools/app/src/utils/brand.ts`. The Braille mark is `tools/app/src/utils/brand-mark.ts` (generated, see above).
-- The banner is the Graph K in Unicode Braille beside the wordmark and the tagline. It is the full banner at 60 columns or more, the small mark beside the wordmark from 26 columns, and `◉ knecta` below that. `knecta --help` prints it too, as plain text when piped.
+- The banner is the Graph K in Unicode Braille beside the wordmark and the tagline. It is the full banner at 60 columns or more, the small mark beside the wordmark from 26 columns, and `◉ knecta` below that. `app --help` prints it too, as plain text when piped.
 - Screenshot: [docs/ux/screenshots/cli-help.png](../ux/screenshots/cli-help.png). More are in [docs/ux/screenshots/](../ux/screenshots/).
 
 ## Typography

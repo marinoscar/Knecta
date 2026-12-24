@@ -86,18 +86,18 @@ The settings framework follows a clean layered architecture with JSONB storage a
 ### Layer Responsibilities
 
 #### Frontend
-- **Pages**: `SettingsPage.tsx` (user), `SystemSettingsPage.tsx` (admin)
-- **Components**: `ThemeSettings.tsx`, `ProfileSettings.tsx`, `DefaultProviderSettings.tsx`, `UISettings.tsx`, `FeatureFlagsList.tsx`, `DataAgentSettings.tsx`, `SystemSettingsEditor.tsx`
+- **Pages**: a hub and one page per card, under `apps/web/src/pages/settings/` (user, `/settings`) and `apps/web/src/pages/admin/` (administration, `/admin/settings`); the cards are declared in `apps/web/src/config/userSettingsSections.ts` and `adminSections.ts`
+- **Components**: `apps/web/src/components/settings/` (`ThemeSettings.tsx`, `ProfileSettings.tsx`, `DefaultProviderSettings.tsx`) and `apps/web/src/components/admin/` (`UISettings.tsx`, `FeatureFlagsList.tsx`, `DataAgentSettings.tsx`, `SystemSettingsEditor.tsx` and one form per settings block)
 - **Hooks**: `useUserSettings.ts`, `useSystemSettings.ts` - State management and optimistic concurrency
 - **Types**: TypeScript interfaces matching Zod schemas
 - **API Client**: `services/api.ts` - HTTP requests with `If-Match` header handling
 
-#### Backend
-- **Controllers**: `user-settings.controller.ts`, `system-settings.controller.ts` - HTTP endpoints + OpenAPI docs
+#### Backend (`apps/api/src/settings/`)
+- **Controllers**: `user-settings/user-settings.controller.ts`, `system-settings/system-settings.controller.ts` - HTTP endpoints + OpenAPI docs
 - **Services**: `user-settings.service.ts`, `system-settings.service.ts` - Business logic + JSONB merging
-- **DTOs**: `dto/*.dto.ts` - Zod schemas for validation
+- **DTOs**: `dto/*.dto.ts` - Zod schemas for validation; the stored shape is `apps/api/src/common/schemas/settings.schema.ts`
 - **Guards**: `@Auth` decorator for RBAC enforcement
-- **Modules**: `user-settings.module.ts`, `system-settings.module.ts` - NestJS dependency injection
+- **Module**: `settings.module.ts`
 
 #### Database
 - **Schema**: `schema.prisma` - UserSettings and SystemSettings models
@@ -106,11 +106,11 @@ The settings framework follows a clean layered architecture with JSONB storage a
 
 ### Optimistic Concurrency Control
 
-Settings use version-based concurrency to prevent lost updates:
+Settings carry a version number. `PATCH` checks it when `If-Match` is sent (`PUT` does not):
 
 ```typescript
 // Client sends current version in If-Match header
-PUT /api/user-settings
+PATCH /api/user-settings
 If-Match: 5
 
 // Server checks version
@@ -138,23 +138,20 @@ User settings are per-user preferences stored as JSONB with versioning.
 
 ### Schema
 
-Defined in `apps/api/src/user-settings/dto/user-settings.dto.ts`:
+Stored shape: `userSettingsSchema` in `apps/api/src/common/schemas/settings.schema.ts`; the request DTOs (PUT and PATCH) are in `apps/api/src/settings/dto/update-user-settings.dto.ts`.
 
 ```typescript
-import { z } from 'zod';
-import { createZodDto } from 'nestjs-zod';
-
 export const userSettingsSchema = z.object({
-  theme: z.enum(['light', 'dark', 'system']).default('system'),
+  theme: z.enum(['light', 'dark', 'system']),
   profile: z.object({
-    displayName: z.string().min(1).max(100).optional(),
-    useProviderImage: z.boolean().default(true),
-    customImageUrl: z.string().url().optional(),
-  }).optional(),
-  defaultProvider: z.string().optional(), // 'openai' | 'anthropic' | 'azure'
+    displayName: z.string().max(100).optional(),
+    useProviderImage: z.boolean(),
+    customImageUrl: z.string().url().nullable().optional(),
+  }),
+  defaultProvider: z.string().max(50).optional(),
+  notifications: z.object({ browser, email, sms }).optional(), // each an optional boolean
+  dataAgent: z.object({ activityLogOpen: z.boolean().optional() }).optional(),
 });
-
-export class UserSettingsDto extends createZodDto(userSettingsSchema) {}
 ```
 
 ### Field Definitions
@@ -228,9 +225,10 @@ const merged = {
 ```
 
 Special handling:
-- `undefined` = don't change
-- `null` = clear field
-- Empty string `""` = clear string field
+- `undefined` (field left out) = don't change
+- `profile.customImageUrl: null` = clear the custom image URL (the only nullable field)
+- `profile.displayName: ""` = clear the display name (`users.display_name` becomes `null`)
+- `defaultProvider` cannot be cleared with `null` or by leaving it out; PATCH keeps the stored value
 
 ---
 
@@ -240,52 +238,35 @@ System settings are global application configuration stored as a single JSONB ro
 
 ### Schema
 
-Defined in `apps/api/src/system-settings/dto/system-settings.dto.ts`:
+Stored shape: `systemSettingsSchema` in `apps/api/src/common/schemas/settings.schema.ts`; the request DTOs are in `apps/api/src/settings/dto/update-system-settings.dto.ts`. Top-level keys:
 
-```typescript
-import { z } from 'zod';
-import { createZodDto } from 'nestjs-zod';
+| Key | What it holds | Where documented |
+|-----|---------------|------------------|
+| `ui` | `allowUserThemeOverride` (required) | below |
+| `features` | `Record<string, boolean>` feature flags (required) | below |
+| `agentConfigs` | `dataAgent` and `semanticModel`: per-provider model settings and `phases` | [Data Agent Provider Configuration](#data-agent-provider-configuration) |
+| `notifications` | `email.enabled`, `sms.enabled` | [MCP and notification switches](#mcp-and-notification-switches) |
+| `mcp` | MCP hosted clients | [MCP and notification switches](#mcp-and-notification-switches) |
+| `dataAgent` | Data Agent behaviour | the `dataAgent.*` sections below |
+| `semanticModel` | Semantic model generation and datasets from a query | [Semantic model generation](#semantic-model-generation-semanticmodel-smq6-314) |
+| `benchmarks` | Benchmarks | [Benchmarks settings](#benchmarks-settings-benchmarks-epic-237) |
+| `auth` | Password sign-in | [Password settings](#password-settings-authpassword-auth8-epic-381) |
+| `ontologyDoctor` | Ontology Doctor | [Ontology Doctor](#ontology-doctor-ontologydoctor-epic-565) |
 
-export const dataAgentProviderConfigSchema = z.object({
-  temperature: z.number().min(0).max(2).optional(),
-  model: z.string().optional(),
-  reasoningLevel: z.union([
-    z.enum(['low', 'medium', 'high']),           // OpenAI/Azure reasoning_effort
-    z.enum(['adaptive']),                        // Anthropic thinking mode
-    z.number().min(1000).max(100000),            // Anthropic thinking budget
-  ]).optional(),
-}).optional();
-
-export const systemSettingsSchema = z.object({
-  ui: z.object({
-    allowUserThemeOverride: z.boolean().default(true),
-  }).optional(),
-  features: z.record(z.string(), z.boolean()).default({}),
-  dataAgent: z.object({
-    openai: dataAgentProviderConfigSchema,
-    anthropic: dataAgentProviderConfigSchema,
-    azure: dataAgentProviderConfigSchema,
-  }).optional(),
-});
-
-export class SystemSettingsDto extends createZodDto(systemSettingsSchema) {}
-```
+`mcp`, `dataAgent`, `semanticModel`, `benchmarks`, `auth` and `ontologyDoctor` are optional in the stored row and `GET` returns them filled with defaults.
 
 ### Field Definitions
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `ui.allowUserThemeOverride` | Boolean | `true` | Allow users to override theme (if false, system theme is enforced) |
-| `features` | Record<string, boolean> | `{}` | Feature flags (e.g., `{ "newDashboard": true }`) |
-| `dataAgent.openai.temperature` | Number | `undefined` | OpenAI temperature (0-2), overrides env var |
-| `dataAgent.openai.model` | String | `undefined` | OpenAI model name (e.g., `gpt-4o`), overrides env var |
-| `dataAgent.openai.reasoningLevel` | Enum/Number | `undefined` | OpenAI `reasoning_effort`: 'low', 'medium', 'high' |
-| `dataAgent.anthropic.temperature` | Number | `undefined` | Anthropic temperature (0-2), overrides env var |
-| `dataAgent.anthropic.model` | String | `undefined` | Anthropic model name (e.g., `claude-3-5-sonnet-20241022`), overrides env var |
-| `dataAgent.anthropic.reasoningLevel` | Enum/Number | `undefined` | Anthropic thinking: 'adaptive' or numeric budget (1000-100000 tokens) |
-| `dataAgent.azure.temperature` | Number | `undefined` | Azure OpenAI temperature (0-2), overrides env var |
-| `dataAgent.azure.model` | String | `undefined` | Azure OpenAI deployment name, overrides env var |
-| `dataAgent.azure.reasoningLevel` | Enum/Number | `undefined` | Azure OpenAI `reasoning_effort`: 'low', 'medium', 'high' |
+| `ui.allowUserThemeOverride` | Boolean | `true` | Stored and editable (Administration > Interface); no code enforces it today |
+| `features` | Record<string, boolean> | `{}` | Feature flags. `webSearchEnabled` (built in, off unless set) lets the Data Agent search the web; other names are custom |
+| `agentConfigs.dataAgent.<provider>.model` | String (max 100) | unset | Model name; unset uses the provider's configured model |
+| `agentConfigs.dataAgent.<provider>.temperature` | Number 0-2 | unset | Temperature |
+| `agentConfigs.dataAgent.<provider>.reasoningLevel` | String (max 50) | unset | Reasoning effort, see below |
+| `agentConfigs.dataAgent.<provider>.phases` | Object | unset | Per-phase overrides, see below |
+
+`<provider>` is the provider type, such as `openai`, `anthropic`, `azure_openai` or `snowflake_cortex`. `agentConfigs.semanticModel.<provider>` takes the same four fields with its own phase names.
 
 ### Default Values
 
@@ -302,7 +283,7 @@ Initial system settings row created during seed:
 
 ### Data Agent Provider Configuration
 
-Admins can configure LLM provider settings per provider. These settings override environment variables and are used by the Data Agent when executing multi-phase pipelines.
+Admins can configure LLM model settings per provider (Administration > Agent configuration). They are used by the Data Agent when executing its phases.
 
 #### Reasoning Level Mapping
 
@@ -310,6 +291,7 @@ The `reasoningLevel` field maps to provider-specific parameters:
 
 **OpenAI and Azure OpenAI**:
 - Uses `reasoning_effort` / `reasoning.effort`, always sent explicitly to reasoning models (DA2.9)
+- The web form offers None, Low, Medium and High; the API stores any string of at most 50 characters
 - Values: `'none'`, `'minimal'`, `'low'`, `'medium'`, `'high'`, `'xhigh'`, `'max'`; a value the model does not accept is mapped to the nearest accepted one (capability table in `docs/specs/LLM-PROVIDERS.md`)
 - Lower values = faster, less thorough reasoning
 - Higher values = slower, more thorough reasoning
@@ -318,27 +300,16 @@ The `reasoningLevel` field maps to provider-specific parameters:
 - Uses `thinking` parameter (extended thinking feature)
 - Values:
   - `'adaptive'`: Let model decide thinking budget dynamically
-  - Numeric budget: `1000` to `100000` tokens (explicit thinking token limit)
+  - A custom token budget (the web form's **Custom Budget**, 1024 to 128000 tokens)
 - Adaptive mode recommended for most use cases
 
 **Example Configuration**:
 ```json
 {
-  "dataAgent": {
-    "openai": {
-      "model": "o3-mini",
-      "temperature": 0.3,
-      "reasoningLevel": "medium"
-    },
-    "anthropic": {
-      "model": "claude-3-7-sonnet-20250219",
-      "temperature": 0.5,
-      "reasoningLevel": "adaptive"
-    },
-    "azure": {
-      "model": "gpt-4o-deployment",
-      "temperature": 0.4,
-      "reasoningLevel": "high"
+  "agentConfigs": {
+    "dataAgent": {
+      "openai": { "model": "gpt-5.2", "temperature": 0.3, "reasoningLevel": "medium" },
+      "anthropic": { "model": "claude-sonnet-4-5", "reasoningLevel": "adaptive" }
     }
   }
 }
@@ -359,6 +330,9 @@ phases?: Partial<Record<
 - Unknown phase names are dropped. Settings saved before DA2.9 (no `phases`) keep working unchanged.
 - **PATCH replaces `phases` as a whole** for the provider it is sent for (the provider object is merged one level deep). Sending `"phases": {}` resets every phase to the defaults; leaving `phases` out keeps the stored value.
 - The admin page (Administration → Agent configuration) shows this as **Advanced: per phase** under each Data Agent provider, collapsed by default, with a model field and an effort list per phase and a **Reset to defaults** button.
+
+![Agent configuration, per-phase model and effort fields](../ux/screenshots/web-admin-agents-research-phases-desktop-dark.png)
+*Advanced: per phase, ending with the two Deep research phases.*
 
 ```json
 {
@@ -417,7 +391,10 @@ Every LLM call of a generation run is stored in `llm_traces` (see `docs/specs/SE
 
 ### Semantic model generation (`semanticModel`, SMQ.6, #314)
 
-The optional `semanticModel` block of system settings (`semanticModelSettingsSchema` in `apps/api/src/common/schemas/settings.schema.ts`) tunes the profile, describe and metric steps of generation, and datasets from a query. Every key has a default, so stored settings without the block keep working; PATCH merges per sub-block. A run reads the block when it starts. The `queryDatasets` sub-block can be set through the system settings API now; its card at Administration > Semantic models comes with #672. Not to be confused with `agentConfigs.semanticModel` (models per phase, above).
+The optional `semanticModel` block of system settings (`semanticModelSettingsSchema` in `apps/api/src/common/schemas/settings.schema.ts`) tunes the profile, describe and metric steps of generation, and datasets from a query. Every key has a default, so stored settings without the block keep working; PATCH merges per sub-block. A run reads the block when it starts. Administration > Semantic models edits `domains`, `crossSource`, `traces` and `queryDatasets`. Not to be confused with `agentConfigs.semanticModel` (models per phase, above).
+
+![Administration, Semantic models settings](../ux/screenshots/web-admin-semantic-models-desktop-dark.png)
+*Domain suggestions and relationships between connections.*
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
@@ -467,6 +444,38 @@ Up to 100 case-insensitive regular expressions (1-200 characters each) that say 
 - **A separator is replaced, never dropped:** `Pass Port` is `pass_port`, which `passport` does not match. A name with a separator is newly matched only where its spelling with `_` already was: `Voice Mail` like `voice_mail`.
 - **After an upgrade, the value index of an existing ontology skips more fields from its next refresh.** Values stored before stay until then: refresh the index (`POST /api/ontologies/:id/values/refresh`) to remove them.
 - One function decides, for every reader: `compileDenyPatterns` in `apps/api/src/ontologies/value-index/deny-patterns.ts`.
+
+### Grounding, conversation, value index, verified queries and fast path (`dataAgent`)
+
+| Key | Default | Range | Meaning |
+|-----|---------|-------|---------|
+| `dataAgent.grounding.maxDatasets` | `12` | integer 1-50 | Retrieved datasets that become candidates for the context pack |
+| `dataAgent.grounding.schemaTokenBudget` | `30000` | integer 1000-200000 | Token budget for their schemas before trimming |
+| `dataAgent.conversation.contextBudgetTokens` | `6000` | integer 1000-50000 | Previous-turn context passed with a follow-up question |
+| `dataAgent.fastPath.enabled` | `true` | boolean | Router and simple tier; off starts every question at the Planner |
+| `dataAgent.valueIndex.enabled` | `true` | boolean | The value index; turning it off deletes every stored value and field statistic |
+| `dataAgent.valueIndex.maxValuesPerField` | `1000` | integer 1-10000 | Most distinct values indexed for a field |
+| `dataAgent.valueIndex.maxFieldsPerOntology` | `200` | integer 1-2000 | Most fields indexed per ontology |
+| `dataAgent.valueIndex.denyPatterns` | built-in list | up to 100 regular expressions | See [Sensitive-column patterns](#sensitive-column-patterns-dataagentvalueindexdenypatterns-738) |
+| `dataAgent.verifiedQueries.threshold` | `0.75` | 0-1 | Similarity a verified query needs to become a prompt example |
+| `dataAgent.verifiedQueries.maxExamples` | `3` | integer 0-10 | Most verified examples in a prompt |
+
+Administration > Value index (`/admin/settings/value-index`) edits the value index block. Behaviour: [DATA_AGENT.md](DATA_AGENT.md).
+
+### MCP and notification switches
+
+| Key | Default | Range | Meaning |
+|-----|---------|-------|---------|
+| `mcp.enabled` | `true` | boolean | The MCP endpoint and OAuth server |
+| `mcp.allowDynamicRegistration` | `true` | boolean | Dynamic client registration |
+| `mcp.acceptClientMetadataDocuments` | `true` | boolean | Client ID metadata documents |
+| `mcp.redirectHostAllowlist` | `[]` (any https host) | up to 200 hostnames | Redirect hosts for dynamic and metadata-document clients |
+| `mcp.sessionIdleMinutes` | `30` | integer 5-1440 | Idle expiry of an MCP session |
+| `mcp.askQuestionTimeoutSeconds` | `120` | integer 10-220 | Time limit of `ask_question` |
+| `notifications.email.enabled` | unset | boolean | Email notification channel ([NOTIFICATIONS.md](NOTIFICATIONS.md)) |
+| `notifications.sms.enabled` | unset | boolean | SMS notification channel |
+
+Administration > AI clients (MCP) edits the `mcp` block ([MCP.md](MCP.md)).
 
 ### Data Agent answer-time guards (`dataAgent.guards`, epic #166)
 
@@ -547,6 +556,9 @@ The switch covers downloads only. `metadata.diagnostics` is recorded on each run
 
 The caps of a Deep research run (`researchSettingsSchema`, added by DA4.8, #341). Every key has a default, so stored settings without `research` keep working; a value outside its range is refused (400). A run reads the block once at its start, so a change does not affect a running research run. Behaviour: [DATA_AGENT_RESEARCH.md](DATA_AGENT_RESEARCH.md#6-settings). Deep research itself has no switch (#540): it is always available and chosen per question. A leftover `enabled` key in stored settings is ignored.
 
+![Administration, Deep research limits](../ux/screenshots/web-admin-deep-research-desktop-dark.png)
+*The Deep research card; the values shown are sample settings, not the defaults.*
+
 The **Deep research** card in Administration (`/admin/settings/deep-research`; DRD.1, #447) edits this block: a field per cap with its range (out-of-range values are refused in the form), and a save that sends `PATCH /api/system-settings` with `{ "dataAgent": { "research": { ... } } }` only. Viewing needs `system_settings:read`, saving `system_settings:write`.
 
 | Key | Default | Range | Meaning |
@@ -613,6 +625,9 @@ The password policy and the lockout read the block through `PasswordSettingsServ
 
 The optional `ontologyDoctor` block of system settings (`ontologyDoctorSettingsSchema` in `apps/api/src/common/schemas/settings.schema.ts`) holds the switches and limits of the Ontology Doctor, which checks an ontology against its warehouse, semantic model, business ontology and verified queries ([design record](../research/ontology-doctor.md), section 6.11). The quick check-up uses `enabled`, `quick.timeoutSeconds`, `quick.maxQueryDatasets`, `full.concurrency` (for datasets from a query), `retention.runsPerOntology` and `renameSuggestion.enabled`; the scheduler uses the `schedule` keys ([specification](ONTOLOGY-DOCTOR.md), section 11.1); a full examination uses the `full` keys. An administrator edits the block in Administration > Ontology Doctor (`/admin/settings/ontology-doctor`).
 
+![Administration, Ontology Doctor settings](../ux/screenshots/web-admin-ontology-doctor-desktop-dark.png)
+*Switches, schedule, limits, and the source-changes guard of the Data Agent.*
+
 | Key | Default | Range | Meaning |
 |-----|---------|-------|---------|
 | `enabled` | `true` | boolean | The Doctor as a whole; off, no check-up can be started, by a person, the schedule or a change |
@@ -643,28 +658,13 @@ The optional `ontologyDoctor` block of system settings (`ontologyDoctorSettingsS
 
 ### Audit Trail
 
-All system settings modifications are logged to the `audit_events` table:
+All system settings modifications are logged to the `audit_events` table by `SystemSettingsService`:
 
-```typescript
-// In SystemSettingsService.update()
-await this.auditService.log({
-  action: 'system_settings:update',
-  userId: adminUserId,
-  entityType: 'system_settings',
-  entityId: settings.id,
-  data: {
-    changedFields: Object.keys(dto),
-    oldVersion: existingSettings.version,
-    newVersion: existingSettings.version + 1,
-  },
-});
-```
+- `system_settings:replace` (PUT): `meta.newValue`
+- `system_settings:patch` (PATCH): `meta.changes` and `meta.resultingValue`
+- `auth.password_sign_in_switched`: the password switch (see above)
 
-Audit entries include:
-- Who made the change (userId)
-- What changed (changedFields)
-- When it changed (timestamp)
-- Version numbers (for conflict resolution)
+Each event records the actor, `targetType: system_settings`, the row id and the time.
 
 ---
 
@@ -709,14 +709,13 @@ Located in `apps/api/prisma/schema.prisma`:
 model UserSettings {
   id        String   @id @default(uuid()) @db.Uuid
   userId    String   @unique @map("user_id") @db.Uuid
-  value     Json     @default("{}") // JSONB
+  value     Json     // JSONB
   version   Int      @default(1)
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz
 
   // Relations
-  user User @relation("UserSettings", fields: [userId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  @@index([userId])
   @@map("user_settings")
 }
 ```
@@ -727,7 +726,7 @@ model UserSettings {
 |-------|------|-------------|-------------|
 | `id` | UUID | Primary key | Unique identifier |
 | `userId` | UUID | Unique, Foreign key | References `users.id`, enforces one settings row per user |
-| `value` | JSONB | Default `{}` | User settings object (validated against Zod schema) |
+| `value` | JSONB | Required | User settings object (validated against Zod schema) |
 | `version` | Integer | Default 1 | Optimistic concurrency version counter |
 | `updatedAt` | Timestamptz | Auto-updated | Last modification timestamp |
 
@@ -740,16 +739,15 @@ model UserSettings {
 ```prisma
 model SystemSettings {
   id              String   @id @default(uuid()) @db.Uuid
-  key             String   @unique @default("global") @db.VarChar(50)
-  value           Json     @default("{}") // JSONB
+  key             String   @unique
+  value           Json     // JSONB
   version         Int      @default(1)
   updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz
   updatedByUserId String?  @map("updated_by_user_id") @db.Uuid
 
   // Relations
-  updatedByUser User? @relation("SystemSettingsUpdater", fields: [updatedByUserId], references: [id], onDelete: SetNull)
+  updatedByUser User? @relation("SettingsUpdater", fields: [updatedByUserId], references: [id], onDelete: SetNull)
 
-  @@index([key])
   @@map("system_settings")
 }
 ```
@@ -759,8 +757,8 @@ model SystemSettings {
 | Field | Type | Constraints | Description |
 |-------|------|-------------|-------------|
 | `id` | UUID | Primary key | Unique identifier |
-| `key` | String | Unique, Default `'global'` | Settings namespace (currently only 'global' used) |
-| `value` | JSONB | Default `{}` | System settings object (validated against Zod schema) |
+| `key` | String | Unique | Settings namespace (currently only 'global' used) |
+| `value` | JSONB | Required | System settings object (validated against Zod schema) |
 | `version` | Integer | Default 1 | Optimistic concurrency version counter |
 | `updatedAt` | Timestamptz | Auto-updated | Last modification timestamp |
 | `updatedByUserId` | UUID | Nullable, Foreign key | Last admin who modified settings (for audit trail) |
@@ -804,23 +802,19 @@ GET /api/user-settings
 
 **Permission**: `user_settings:read` (own settings only)
 
-**Response (200)**:
+**Response (200)**: the settings themselves with `updatedAt` and `version`, inside the standard `data` envelope:
 ```json
 {
   "data": {
-    "id": "uuid",
-    "userId": "uuid",
-    "value": {
-      "theme": "dark",
-      "profile": {
-        "displayName": "Alice Smith",
-        "useProviderImage": false,
-        "customImageUrl": "https://example.com/avatar.png"
-      },
-      "defaultProvider": "anthropic"
+    "theme": "dark",
+    "profile": {
+      "displayName": "Alice Smith",
+      "useProviderImage": false,
+      "customImageUrl": "https://example.com/avatar.png"
     },
-    "version": 5,
-    "updatedAt": "2025-01-15T10:00:00Z"
+    "defaultProvider": "anthropic",
+    "updatedAt": "2025-01-15T10:00:00Z",
+    "version": 5
   }
 }
 ```
@@ -833,10 +827,11 @@ GET /api/user-settings
 
 ```http
 PUT /api/user-settings
-If-Match: 5
 ```
 
 **Permission**: `user_settings:write` (own settings only)
+
+`PUT` does not read `If-Match`: it always writes and increments `version`.
 
 **Request Body**:
 ```json
@@ -850,39 +845,11 @@ If-Match: 5
 }
 ```
 
-**Response (200)**:
-```json
-{
-  "data": {
-    "id": "uuid",
-    "userId": "uuid",
-    "value": {
-      "theme": "light",
-      "profile": {
-        "displayName": "Alice Johnson",
-        "useProviderImage": true
-      },
-      "defaultProvider": "openai"
-    },
-    "version": 6,
-    "updatedAt": "2025-01-15T11:00:00Z"
-  }
-}
-```
-
-**Response (409)**: Version conflict
-```json
-{
-  "statusCode": 409,
-  "message": "Settings version conflict. The settings have been modified by another request.",
-  "error": "Conflict"
-}
-```
+**Response (200)**: same shape as `GET`.
 
 **Side Effects**:
-- If `profile.displayName` changes, `users.display_name` is updated
+- If `profile.displayName` is given, `users.display_name` is updated
 - `version` incremented
-- `updatedAt` updated
 
 ---
 
@@ -895,43 +862,18 @@ If-Match: 6
 
 **Permission**: `user_settings:write` (own settings only)
 
+`If-Match` is optional; when sent and it differs from the stored version the answer is **409**.
+
 **Request Body** (partial, only fields to change):
 ```json
 {
-  "theme": "dark"
-}
-```
-
-**Response (200)**:
-```json
-{
-  "data": {
-    "id": "uuid",
-    "userId": "uuid",
-    "value": {
-      "theme": "dark",
-      "profile": {
-        "displayName": "Alice Johnson",
-        "useProviderImage": true
-      },
-      "defaultProvider": "openai"
-    },
-    "version": 7,
-    "updatedAt": "2025-01-15T12:00:00Z"
-  }
-}
-```
-
-**Nested Partial Update**:
-```json
-{
   "profile": {
-    "displayName": "Alice"  // Only update displayName, preserve other profile fields
+    "displayName": "Alice"
   }
 }
 ```
 
-**Response (409)**: Same conflict handling as PUT
+**Response (200)**: same shape as `GET`, with the other fields kept.
 
 ---
 
@@ -945,48 +887,27 @@ GET /api/system-settings
 
 **Permission**: `system_settings:read` (Admin only)
 
-**Response (200)**:
+**Response (200)**: the top-level blocks, `updatedAt`, `updatedBy` (`{ id, email }` or `null`) and `version`, inside `data`:
 ```json
 {
   "data": {
-    "id": "uuid",
-    "key": "global",
-    "value": {
-      "ui": {
-        "allowUserThemeOverride": true
-      },
-      "features": {
-        "newDashboard": true,
-        "advancedAnalytics": false
-      },
-      "dataAgent": {
-        "openai": {
-          "model": "o3-mini",
-          "temperature": 0.3,
-          "reasoningLevel": "medium"
-        },
-        "anthropic": {
-          "model": "claude-3-7-sonnet-20250219",
-          "temperature": 0.5,
-          "reasoningLevel": "adaptive"
-        }
-      }
+    "ui": { "allowUserThemeOverride": true },
+    "features": { "webSearchEnabled": false },
+    "agentConfigs": {
+      "dataAgent": { "openai": { "model": "gpt-5.2", "reasoningLevel": "medium" } }
     },
-    "version": 12,
+    "mcp": { "enabled": true, "sessionIdleMinutes": 30 },
+    "dataAgent": { "fastPath": { "enabled": true } },
     "updatedAt": "2025-01-15T14:00:00Z",
-    "updatedByUserId": "admin-uuid"
+    "updatedBy": { "id": "admin-uuid", "email": "admin@example.com" },
+    "version": 12
   }
 }
 ```
 
-**Response (403)**: Non-admin users
-```json
-{
-  "statusCode": 403,
-  "message": "Forbidden resource",
-  "error": "Forbidden"
-}
-```
+(`mcp`, `dataAgent`, `benchmarks`, `auth`, `semanticModel` and `ontologyDoctor` come back complete; the example is shortened.)
+
+**Response (403)**: callers without the permission.
 
 ---
 
@@ -994,53 +915,26 @@ GET /api/system-settings
 
 ```http
 PUT /api/system-settings
-If-Match: 12
 ```
 
 **Permission**: `system_settings:write` (Admin only)
 
+`PUT` does not read `If-Match`. `ui` and `features` are required; an omitted optional block returns to its defaults (`auth.password.enabled` keeps the stored value).
+
 **Request Body**:
 ```json
 {
-  "ui": {
-    "allowUserThemeOverride": false
-  },
-  "features": {
-    "newDashboard": true,
-    "advancedAnalytics": true,
-    "betaFeatures": false
-  },
-  "dataAgent": {
-    "openai": {
-      "model": "gpt-4o",
-      "temperature": 0.4,
-      "reasoningLevel": "high"
-    }
+  "ui": { "allowUserThemeOverride": false },
+  "features": { "webSearchEnabled": true },
+  "agentConfigs": {
+    "dataAgent": { "openai": { "model": "gpt-5.2", "reasoningLevel": "high" } }
   }
 }
 ```
 
-**Response (200)**:
-```json
-{
-  "data": {
-    "id": "uuid",
-    "key": "global",
-    "value": { /* updated settings */ },
-    "version": 13,
-    "updatedAt": "2025-01-15T15:00:00Z",
-    "updatedByUserId": "admin-uuid"
-  }
-}
-```
+**Response (200)**: same shape as `GET`.
 
-**Response (409)**: Version conflict (same as user settings)
-
-**Side Effects**:
-- Audit event logged to `audit_events` table
-- `updatedByUserId` set to current admin user ID
-- `version` incremented
-- `updatedAt` updated
+**Side Effects**: audit event `system_settings:replace`, `updatedByUserId` set, `version` incremented.
 
 ---
 
@@ -1053,191 +947,37 @@ If-Match: 13
 
 **Permission**: `system_settings:write` (Admin only)
 
+`If-Match` is optional; a stale version is **409**.
+
 **Request Body** (partial):
 ```json
 {
-  "features": {
-    "betaFeatures": true  // Only update this flag, preserve others
+  "agentConfigs": {
+    "dataAgent": { "anthropic": { "temperature": 0.6 } }
   }
 }
 ```
 
-**Response (200)**: Same structure as PUT
+**Response (200)**: same shape as `GET`. The provider's other fields are kept (provider objects are merged one level deep).
 
-**Nested Partial Update**:
-```json
-{
-  "dataAgent": {
-    "anthropic": {
-      "temperature": 0.6  // Only update temperature, preserve model and reasoningLevel
-    }
-  }
-}
-```
-
-**Response (409)**: Same conflict handling as PUT
-
-**Side Effects**: Same as PUT (audit log, version increment, etc.)
+**Side Effects**: audit event `system_settings:patch`, `updatedByUserId` set, `version` incremented.
 
 ---
 
 ## Frontend Components
 
-### User Settings Page
+### User Settings Pages
 
-**Location**: `apps/web/src/pages/SettingsPage.tsx`
-
-**Purpose**: User preferences management
-
-**Layout**:
-```
-┌─────────────────────────────────────────┐
-│ Settings                                │
-├─────────────────────────────────────────┤
-│                                          │
-│ Theme Settings                           │
-│ ┌─────┬─────┬─────────┐                │
-│ │Light│Dark │System   │ (toggle group) │
-│ └─────┴─────┴─────────┘                │
-│                                          │
-│ Profile Settings                         │
-│ Display Name: [Alice Smith      ]       │
-│ Profile Image:                           │
-│   ○ Use Google profile image             │
-│   ● Custom image                         │
-│   URL: [https://...          ]          │
-│                                          │
-│ Default LLM Provider (Data Agent)        │
-│ Provider: [Anthropic ▼]                  │
-│                                          │
-│         [Cancel] [Save Changes]          │
-└─────────────────────────────────────────┘
-```
-
-**Components**:
-- `ThemeSettings.tsx`: MUI ToggleButtonGroup for light/dark/system
-- `ProfileSettings.tsx`: TextField for displayName, RadioGroup for image source, TextField for customImageUrl
-- `DefaultProviderSettings.tsx`: Select dropdown with available LLM providers
-
-**State Management**:
-```typescript
-const {
-  settings,
-  version,
-  isLoading,
-  error,
-  fetchSettings,
-  updateSettings,
-} = useUserSettings();
-```
-
-**Save Flow**:
-1. User modifies fields (local state)
-2. Clicks "Save Changes"
-3. Hook calls `updateSettings(changedFields, version)` with `If-Match` header
-4. On 200: Success toast, re-fetch settings
-5. On 409: Conflict toast, re-fetch latest, prompt retry
-6. On 400: Validation error toast
+`/settings` is a hub of cards (`apps/web/src/config/userSettingsSections.ts`): **Profile**, **Appearance**, **Sign-in and security**, **Access tokens**, **Default AI provider** and **Connected apps**. The settings object of this document is edited by three of them, each in its own page under `apps/web/src/pages/settings/` (`ProfileSettingsPage.tsx`, `AppearanceSettingsPage.tsx`, `AiProviderSettingsPage.tsx`), sharing `UserSettingsFrame.tsx`, which uses `useUserSettings()`. A change is saved through the hook with `PATCH` and reported with a snackbar.
 
 ---
 
-### System Settings Page
+### Administration Pages
 
-**Location**: `apps/web/src/pages/admin/SystemSettingsPage.tsx`
+`/admin/settings` is the Administration hub (`apps/web/src/config/adminSections.ts`), with the groups **People & access**, **AI** and **Platform**. Pages that edit system settings share `SystemSettingsFrame.tsx` or use `useSystemSettings()` directly: **Agent configuration**, **Semantic models**, **Ontology Doctor**, **Value index**, **Deep research**, **AI clients (MCP)**, **Interface**, **Feature flags** and **Advanced (JSON)**. The password rules are on **Authentication**. Viewing needs `system_settings:read`, saving `system_settings:write`.
 
-**Purpose**: Global application configuration (Admin only)
-
-**Layout**:
-```
-┌─────────────────────────────────────────┐
-│ System Settings                         │
-├─────────────────────────────────────────┤
-│                                          │
-│ UI Settings                              │
-│ □ Allow user theme override              │
-│                                          │
-│ Feature Flags                            │
-│ ┌────────────────────────────────────┐  │
-│ │ Flag Name           Status         │  │
-│ ├────────────────────────────────────┤  │
-│ │ New Dashboard       ✓ Enabled   [×]│  │
-│ │ Advanced Analytics  ○ Disabled  [×]│  │
-│ │ [Add New Flag...]                  │  │
-│ └────────────────────────────────────┘  │
-│                                          │
-│ Data Agent LLM Configuration             │
-│ ┌────────────────────────────────────┐  │
-│ │ OpenAI                             │  │
-│ │ Model: [o3-mini ▼]                 │  │
-│ │ Temperature: [0.3]                 │  │
-│ │ Reasoning Level: [Medium ▼]        │  │
-│ ├────────────────────────────────────┤  │
-│ │ Anthropic                          │  │
-│ │ Model: [claude-3-7-sonnet ▼]      │  │
-│ │ Temperature: [0.5]                 │  │
-│ │ Reasoning: [Adaptive ▼]            │  │
-│ ├────────────────────────────────────┤  │
-│ │ Azure OpenAI                       │  │
-│ │ Model: [gpt-4o-deployment]         │  │
-│ │ Temperature: [0.4]                 │  │
-│ │ Reasoning Level: [High ▼]          │  │
-│ └────────────────────────────────────┘  │
-│                                          │
-│ Advanced                                 │
-│ [View Raw JSON]                          │
-│                                          │
-│         [Cancel] [Save Changes]          │
-└─────────────────────────────────────────┘
-```
-
-**Components**:
-- `UISettings.tsx`: Checkbox for allowUserThemeOverride
-- `FeatureFlagsList.tsx`: Dynamic table with add/remove flag functionality
-- `DataAgentSettings.tsx`: Per-provider configuration (model, temperature, reasoningLevel)
-- `SystemSettingsEditor.tsx`: Raw JSON editor with syntax highlighting (advanced mode)
-
-**State Management**:
-```typescript
-const {
-  settings,
-  version,
-  isLoading,
-  error,
-  fetchSettings,
-  updateSettings,
-} = useSystemSettings();
-```
-
-**Reasoning Level UI**:
-
-**OpenAI/Azure**:
-```tsx
-<Select value={reasoningLevel} onChange={handleChange}>
-  <MenuItem value="low">Low (faster, less thorough)</MenuItem>
-  <MenuItem value="medium">Medium (balanced)</MenuItem>
-  <MenuItem value="high">High (slower, more thorough)</MenuItem>
-</Select>
-```
-
-**Anthropic**:
-```tsx
-<Select value={reasoningMode} onChange={handleReasoningModeChange}>
-  <MenuItem value="adaptive">Adaptive (recommended)</MenuItem>
-  <MenuItem value="custom">Custom token budget</MenuItem>
-</Select>
-
-{reasoningMode === 'custom' && (
-  <TextField
-    type="number"
-    label="Thinking Budget (tokens)"
-    value={thinkingBudget}
-    inputProps={{ min: 1000, max: 100000 }}
-    helperText="1,000 - 100,000 tokens"
-  />
-)}
-```
-
-**Save Flow**: Same as user settings (with Admin permission check)
+![The Administration hub with its cards](../ux/screenshots/web-admin-hub-desktop-dark.png)
+*The Administration hub; the other cards are further down the page.*
 
 ---
 
@@ -1282,8 +1022,7 @@ const {
 
 **Features**:
 - TextField for display name (max 100 chars)
-- Radio group for image source (provider vs custom)
-- TextField for custom image URL (disabled unless "Custom image" selected)
+- **Use provider profile image** switch; with it off, an image upload for a custom image
 - Avatar preview showing current image
 
 ---
@@ -1309,28 +1048,10 @@ const {
 **Purpose**: Manage feature flags dynamically
 
 **Features**:
-- Table with columns: Flag Name, Status (Enabled/Disabled), Actions (Delete)
-- Toggle switch to enable/disable flags
-- "Add New Flag" button opens dialog with text input + default state
-- Delete button with confirmation dialog
-
-**State**:
-```typescript
-const [flags, setFlags] = useState<Record<string, boolean>>(systemSettings.features);
-
-const handleToggle = (flagName: string) => {
-  setFlags({ ...flags, [flagName]: !flags[flagName] });
-};
-
-const handleAdd = (flagName: string, enabled: boolean) => {
-  setFlags({ ...flags, [flagName]: enabled });
-};
-
-const handleDelete = (flagName: string) => {
-  const { [flagName]: _, ...rest } = flags;
-  setFlags(rest);
-};
-```
+- A **Built-in Features** list (`webSearchEnabled`, shown as Web Search) and a **Custom Flags** list
+- A switch per flag; custom flags can be deleted
+- **Add Flag** dialog with a name field (spaces become underscores); the new flag starts off
+- **Save Changes** writes the whole `features` object
 
 ---
 
@@ -1341,18 +1062,13 @@ const handleDelete = (flagName: string) => {
 **Purpose**: Configure per-provider LLM settings for Data Agent
 
 **Features**:
-- Accordion per provider (OpenAI, Anthropic, Azure)
-- Model select dropdown (populated from available models)
+- One section per enabled LLM provider
+- Model text field (the provider's own model as placeholder)
 - Temperature slider (0-2 with 0.1 step)
-- Reasoning level select (provider-specific options)
-- Help text explaining reasoning levels
+- Reasoning level select (None/Low/Medium/High for OpenAI and Azure; None/Adaptive/Custom Budget for Anthropic)
+- **Advanced: per phase** overrides (`DataAgentPhaseSettings.tsx`)
 
-**State**:
-```typescript
-const [openaiConfig, setOpenaiConfig] = useState(systemSettings.dataAgent?.openai || {});
-const [anthropicConfig, setAnthropicConfig] = useState(systemSettings.dataAgent?.anthropic || {});
-const [azureConfig, setAzureConfig] = useState(systemSettings.dataAgent?.azure || {});
-```
+The saved value is `agentConfigs.dataAgent`.
 
 ---
 
@@ -1363,13 +1079,9 @@ const [azureConfig, setAzureConfig] = useState(systemSettings.dataAgent?.azure |
 **Purpose**: Raw JSON editor for advanced users
 
 **Features**:
-- Syntax-highlighted JSON editor (Monaco Editor)
-- Real-time validation (Zod schema)
-- Error display for invalid JSON
-- "Reset to Default" button
-- Confirmation dialog before saving
-
-**Usage**: Advanced users who want to edit settings structure directly without UI limitations.
+- A monospace multiline text field holding the `ui` and `features` blocks only
+- Checks that the text is JSON and that `ui.allowUserThemeOverride` is a boolean; the API validates the rest
+- **Save Changes** sends the edited blocks as a `PATCH`
 
 ---
 
@@ -1380,16 +1092,7 @@ const [azureConfig, setAzureConfig] = useState(systemSettings.dataAgent?.azure |
 Settings use Zod for validation with deep partial updates:
 
 ```typescript
-// Base schema
-export const userSettingsSchema = z.object({
-  theme: z.enum(['light', 'dark', 'system']).default('system'),
-  profile: z.object({
-    displayName: z.string().min(1).max(100).optional(),
-    useProviderImage: z.boolean().default(true),
-    customImageUrl: z.string().url().optional(),
-  }).optional(),
-  defaultProvider: z.string().optional(),
-});
+// Base schema: userSettingsSchema (see "User Settings" above)
 
 // For PATCH endpoint, use deepPartial
 export const userSettingsPatchSchema = userSettingsSchema.deepPartial();
@@ -1470,8 +1173,7 @@ private mergeSettings(existing: UserSettings, update: Partial<UserSettings>): Us
 
 **Rules**:
 - `undefined` = don't change (field not included in PATCH body)
-- `null` = clear field (explicitly set to null)
-- `""` (empty string) = clear string field
+- `null` = clear field, for `profile.customImageUrl` only
 
 **Example**:
 ```typescript
@@ -1543,39 +1245,7 @@ async update(userId: string, dto: Partial<UserSettings>, ifMatchHeader?: string)
 
 ### 5. Audit Logging for System Settings
 
-System settings changes are audited:
-
-```typescript
-// In SystemSettingsService.update()
-async update(adminUserId: string, dto: Partial<SystemSettings>, ifMatchHeader?: string) {
-  // ... version check and merge logic ...
-
-  // Update settings
-  const updated = await this.prisma.systemSettings.update({
-    where: { key: 'global' },
-    data: {
-      value: mergedSettings,
-      version: { increment: 1 },
-      updatedByUserId: adminUserId,
-    },
-  });
-
-  // Log audit event
-  await this.auditService.log({
-    action: 'system_settings:update',
-    userId: adminUserId,
-    entityType: 'system_settings',
-    entityId: updated.id,
-    data: {
-      changedFields: Object.keys(dto),
-      oldVersion: existingSettings.version,
-      newVersion: updated.version,
-    },
-  });
-
-  return updated;
-}
-```
+System settings changes are audited as described under [Audit Trail](#audit-trail).
 
 Audit events enable:
 - Compliance tracking (who changed what and when)
@@ -1590,35 +1260,25 @@ Audit events enable:
 
 | File | Purpose |
 |------|---------|
-| `apps/api/src/user-settings/user-settings.module.ts` | NestJS module |
-| `apps/api/src/user-settings/user-settings.controller.ts` | REST endpoints (GET/PUT/PATCH) |
-| `apps/api/src/user-settings/user-settings.service.ts` | Business logic + JSONB merge + display_name sync |
-| `apps/api/src/user-settings/dto/user-settings.dto.ts` | Zod schemas (base + patch) |
-| `apps/api/src/system-settings/system-settings.module.ts` | NestJS module |
-| `apps/api/src/system-settings/system-settings.controller.ts` | REST endpoints (GET/PUT/PATCH, Admin only) |
-| `apps/api/src/system-settings/system-settings.service.ts` | Business logic + JSONB merge + audit logging |
-| `apps/api/src/system-settings/dto/system-settings.dto.ts` | Zod schemas (base + patch) |
+| `apps/api/src/settings/settings.module.ts` | NestJS module |
+| `apps/api/src/settings/user-settings/` | Controller and service (GET/PUT/PATCH, display name sync) |
+| `apps/api/src/settings/system-settings/` | Controller and service (GET/PUT/PATCH, audit) |
+| `apps/api/src/settings/dto/` | Request and response DTOs |
+| `apps/api/src/common/schemas/settings.schema.ts` | Stored shape, defaults and ranges |
+| `apps/api/src/common/types/settings.types.ts` | Types and default settings |
 | `apps/api/prisma/schema.prisma` | UserSettings and SystemSettings models |
-| `apps/api/prisma/migrations/YYYYMMDDHHMMSS_add_settings/` | Migration files |
-| `apps/api/prisma/seed.ts` | Seed permissions and default settings row |
+| `apps/api/prisma/seed.ts` | Seeds permissions and the default settings row |
 
 ### Frontend Files
 
 | File | Purpose |
 |------|---------|
-| `apps/web/src/pages/SettingsPage.tsx` | User settings page |
-| `apps/web/src/pages/admin/SystemSettingsPage.tsx` | System settings page (Admin only) |
-| `apps/web/src/components/settings/ThemeSettings.tsx` | Theme toggle button group |
-| `apps/web/src/components/settings/ProfileSettings.tsx` | Display name + profile image config |
-| `apps/web/src/components/settings/DefaultProviderSettings.tsx` | LLM provider select |
-| `apps/web/src/components/admin/UISettings.tsx` | UI settings (theme override toggle) |
-| `apps/web/src/components/admin/FeatureFlagsList.tsx` | Dynamic feature flag table |
-| `apps/web/src/components/admin/DataAgentSettings.tsx` | Per-provider LLM config (model, temperature, reasoning) |
-| `apps/web/src/components/admin/SystemSettingsEditor.tsx` | Raw JSON editor (advanced mode) |
-| `apps/web/src/hooks/useUserSettings.ts` | User settings hook (state + API integration) |
-| `apps/web/src/hooks/useSystemSettings.ts` | System settings hook (state + API integration) |
-| `apps/web/src/services/api.ts` | API client functions (modified) |
-| `apps/web/src/types/index.ts` | TypeScript interfaces (modified) |
+| `apps/web/src/config/userSettingsSections.ts`, `adminSections.ts` | Card declarations |
+| `apps/web/src/pages/settings/` | User settings hub and card pages |
+| `apps/web/src/pages/admin/` | Administration hub and card pages |
+| `apps/web/src/components/settings/` | Theme, profile and default provider components; page shell |
+| `apps/web/src/components/admin/` | System settings forms |
+| `apps/web/src/hooks/useUserSettings.ts`, `useSystemSettings.ts` | State and API calls |
 
 ### Test Files
 
@@ -1626,10 +1286,8 @@ Audit events enable:
 |------|---------|
 | `apps/api/test/settings/user-settings.integration.spec.ts` | User settings API integration tests |
 | `apps/api/test/settings/system-settings.integration.spec.ts` | System settings API integration tests |
-| `apps/web/src/__tests__/components/settings/ThemeSettings.test.tsx` | ThemeSettings component tests |
-| `apps/web/src/__tests__/components/settings/ProfileSettings.test.tsx` | ProfileSettings component tests |
-| `apps/web/src/__tests__/components/admin/FeatureFlagsList.test.tsx` | FeatureFlagsList component tests |
-| `apps/web/src/__tests__/components/admin/DataAgentSettings.test.tsx` | DataAgentSettings component tests |
+| `apps/api/src/settings/**/*.spec.ts` | Service and DTO unit tests |
+| `apps/web/src/__tests__/components/settings/`, `components/admin/` | Component tests |
 
 ---
 
@@ -1780,10 +1438,9 @@ File: `apps/web/src/__tests__/components/admin/DataAgentSettings.test.tsx`
 2. **System Settings**:
    - Login as admin
    - Navigate to `/admin/settings`
-   - Toggle "Allow user theme override" → Save → Login as user → Verify theme selector disabled
-   - Add feature flag `betaFeatures` → Enable → Verify flag appears in app
+   - Open Feature flags → enable Web Search → Save → Verify the chat offers web search
    - Configure OpenAI reasoning level to "high" → Create Data Agent chat → Verify LLM uses reasoning_effort=high
-   - Configure Anthropic thinking budget to 5000 → Create Data Agent chat → Verify thinking budget applied
+   - Configure Anthropic thinking budget to 4096 → Create Data Agent chat → Verify thinking budget applied
 
 3. **Conflict Resolution**:
    - Open settings page in two browser tabs
@@ -1797,9 +1454,7 @@ File: `apps/web/src/__tests__/components/admin/DataAgentSettings.test.tsx`
 
 ### Environment Variables
 
-No new environment variables required. Settings framework uses existing database configuration.
-
-**Optional**: Default system settings can be seeded via `INITIAL_SYSTEM_SETTINGS` env var (JSON string).
+No new environment variables required. Settings framework uses existing database configuration. The seed writes the default system settings row (`ui` and `features`) once and never overwrites an existing one.
 
 ### Database Migration
 

@@ -35,7 +35,7 @@ This spec describes the code in `apps/api/src/oauth/` and `apps/api/src/mcp/`.
 - A user connects an AI app by giving it one address: `${APP_URL}/api/data-agent/mcp`.
 - The app discovers the OAuth server, signs the user in, and shows a **consent page** in Knecta. The user approves a set of scopes.
 - The app gets an access token for the MCP endpoint only, plus a rotating refresh token.
-- Four tools let the app list ontologies, inspect datasets and ask the Data Agent a question.
+- Six tools let the app list ontologies, inspect datasets and business concepts, and ask the Data Agent a question.
 
 ### Supported clients
 

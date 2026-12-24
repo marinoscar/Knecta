@@ -10,7 +10,7 @@ How Knecta shows an ontology to the people who own the business meaning, and how
 | **Foundation** | [Apache Ossie](https://github.com/apache/ossie): the semantic model, ontology and mapping specifications |
 | **Related** | [`specs/ONTOLOGY.md`](specs/ONTOLOGY.md), [`specs/DATA_AGENT.md`](specs/DATA_AGENT.md), [`UX-DESIGN-SYSTEM.md`](UX-DESIGN-SYSTEM.md), [`research/ontology-landscape-2026-12.md`](research/ontology-landscape-2026-12.md) |
 
-The pictures in section 4 are **screenshots of the real app**, taken by `scripts/ux-screens/web.mjs` (headful Chromium, light and dark, desktop and phone) from a generated fixture business model. The original **design mocks**, hand-placed with invented content (an "Upstream operations" ontology of 2,800 elements), are kept in [`ux/mocks/ontology/`](ux/mocks/ontology/) and linked from each section as *design intent*: they show the intended cards, labels, statuses and controls; real positions come from the layout engine.
+The pictures in section 4 are **screenshots of the real app**, taken by `scripts/ux-screens/web.mjs` (headful Chromium) from a generated fixture business model; this document shows the dark theme, desktop and phone. The original **design mocks**, hand-placed with invented content (an "Upstream operations" ontology of 2,800 elements), are kept in [`ux/mocks/ontology/`](ux/mocks/ontology/) and linked from each section as *design intent*: they show the intended cards, labels, statuses and controls; real positions come from the layout engine.
 
 How to read the marks in section 4 and 10:
 
@@ -88,8 +88,7 @@ And three ways in, because a large ontology cannot be shown at once:
 **Built.** The Graph tab opens on Business. The screenshot is the generated "Upstream operations"-style fixture: cards with definitions and a status, relationships as verbs, KPIs attached to concepts. Design intent: [01-business-view-dark.png](ux/mocks/ontology/01-business-view-dark.png).
 
 <table>
-<tr><td align="center"><b>Desktop, light</b><br><img src="ux/screenshots/web-ontology-detail-desktop-light.png" width="420" alt="Business view, desktop, light"></td><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-detail-desktop-dark.png" width="420" alt="Business view, desktop, dark"></td></tr>
-<tr><td align="center"><b>Phone, light</b><br><img src="ux/screenshots/web-ontology-business-phone-light.png" width="200" alt="Business view, phone, light"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-business-phone-dark.png" width="200" alt="Business view, phone, dark"></td></tr>
+<tr><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-detail-desktop-dark.png" width="420" alt="Business view, desktop, dark"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-business-phone-dark.png" width="200" alt="Business view, phone, dark"></td></tr>
 </table>
 
 - Each **card** is a business concept with its name, a plain-language definition and a data status.
@@ -100,15 +99,14 @@ And three ways in, because a large ontology cannot be shown at once:
 - When the business model is above the API's safety limit, the notice "Part of this business model is not shown" gives the true totals (`business/LayerNotice.tsx`, #699). It sits above the Business and Mapping views and in the Glossary; when links are left out, the graph views also say "Showing X of Y links". It is not shown in full screen (screens `ontology-over-limit` and `ontology-over-limit-glossary` in `scripts/ux-screens/web.mjs`).
 - There is no table name anywhere. A bridge table such as `order_items` is not a box; it is simply how "Order contains Product" is stored.
 
-Light and dark are both shown above; the design mock in light is [02-business-view-light.png](ux/mocks/ontology/02-business-view-light.png). A phone opens on Browse (the list) with a **Show graph** action; the phone picture is the graph itself.
+The dark theme is shown above; the design mock in light is [02-business-view-light.png](ux/mocks/ontology/02-business-view-light.png). A phone opens on Browse (the list) with a **Show graph** action; the phone picture is the graph itself.
 
 ### 4.2 Open a concept
 
 **Built.** Selecting a concept lights its neighbours and opens the details drawer (640 px on a desktop, full screen on a phone). Design intent: [03-open-a-concept.png](ux/mocks/ontology/03-open-a-concept.png).
 
 <table>
-<tr><td align="center"><b>Desktop, light</b><br><img src="ux/screenshots/web-ontology-concept-desktop-light.png" width="420" alt="Concept details, desktop, light"></td><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-concept-desktop-dark.png" width="420" alt="Concept details, desktop, dark"></td></tr>
-<tr><td align="center"><b>Phone, light</b><br><img src="ux/screenshots/web-ontology-concept-phone-light.png" width="200" alt="Concept details, phone, light"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-concept-phone-dark.png" width="200" alt="Concept details, phone, dark"></td></tr>
+<tr><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-concept-desktop-dark.png" width="420" alt="Concept details, desktop, dark"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-concept-phone-dark.png" width="200" alt="Concept details, phone, dark"></td></tr>
 </table>
 
 Selecting a concept lights its neighbours and opens its details: meaning first, data last.
@@ -118,8 +116,7 @@ Selecting a concept lights its neighbours and opens its details: meaning first, 
 **Built.** Same layout, cards tinted by status, the mapped sources in monospace on each card. Design intent: [04-mapping-view.png](ux/mocks/ontology/04-mapping-view.png).
 
 <table>
-<tr><td align="center"><b>Desktop, light</b><br><img src="ux/screenshots/web-ontology-mapping-desktop-light.png" width="420" alt="Mapping view, desktop, light"></td><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-mapping-desktop-dark.png" width="420" alt="Mapping view, desktop, dark"></td></tr>
-<tr><td align="center"><b>Phone, light</b><br><img src="ux/screenshots/web-ontology-mapping-phone-light.png" width="200" alt="Mapping view, phone, light"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-mapping-phone-dark.png" width="200" alt="Mapping view, phone, dark"></td></tr>
+<tr><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-mapping-desktop-dark.png" width="420" alt="Mapping view, desktop, dark"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-mapping-phone-dark.png" width="200" alt="Mapping view, phone, dark"></td></tr>
 </table>
 
 The graph does not move. Each card is tinted by its status and names the tables behind it. This is where a steward sees that Supplier has no data and that two sources disagree about Customer.
@@ -129,8 +126,7 @@ The graph does not move. Each card is tinted by its status and names the tables 
 **Built.** Datasets and joins; Show Fields opens the cards (below). The Data Agent still uses this graph. Design intent: [05-physical-view.png](ux/mocks/ontology/05-physical-view.png).
 
 <table>
-<tr><td align="center"><b>Desktop, light</b><br><img src="ux/screenshots/web-ontology-physical-desktop-light.png" width="420" alt="Physical view, desktop, light"></td><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-physical-desktop-dark.png" width="420" alt="Physical view, desktop, dark"></td></tr>
-<tr><td align="center"><b>Phone, light</b><br><img src="ux/screenshots/web-ontology-physical-phone-light.png" width="200" alt="Physical view, phone, light"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-physical-phone-dark.png" width="200" alt="Physical view, phone, dark"></td></tr>
+<tr><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-physical-desktop-dark.png" width="420" alt="Physical view, desktop, dark"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-physical-phone-dark.png" width="200" alt="Physical view, phone, dark"></td></tr>
 </table>
 
 <img src="ux/screenshots/web-ontology-physical-fields-desktop-light.png" width="420" alt="Physical view with fields shown, desktop, light">
@@ -148,11 +144,9 @@ The tables and joins, for engineers. This is also what the Data Agent uses to wr
 - **Download PNG** saves the part that is drawn.
 
 <table>
-<tr><td align="center"><b>More than 150 datasets, light</b><br><img src="ux/screenshots/web-ontology-physical-large-desktop-light.png" width="420" alt="Physical view of a large ontology, desktop, light"></td><td align="center"><b>More than 150 datasets, dark</b><br><img src="ux/screenshots/web-ontology-physical-large-desktop-dark.png" width="420" alt="Physical view of a large ontology, desktop, dark"></td></tr>
-<tr><td align="center"><b>Search, light</b><br><img src="ux/screenshots/web-ontology-physical-large-search-desktop-light.png" width="420" alt="Search in the Physical view, desktop, light"></td><td align="center"><b>Search, dark</b><br><img src="ux/screenshots/web-ontology-physical-large-search-desktop-dark.png" width="420" alt="Search in the Physical view, desktop, dark"></td></tr>
-<tr><td align="center"><b>One dataset, light</b><br><img src="ux/screenshots/web-ontology-physical-large-dataset-desktop-light.png" width="420" alt="Dataset inspector on a large ontology, desktop, light"></td><td align="center"><b>One dataset, dark</b><br><img src="ux/screenshots/web-ontology-physical-large-dataset-desktop-dark.png" width="420" alt="Dataset inspector on a large ontology, desktop, dark"></td></tr>
-<tr><td align="center"><b>With fields, dark</b><br><img src="ux/screenshots/web-ontology-physical-large-fields-desktop-dark.png" width="420" alt="Fields of the centre dataset on a large ontology, desktop, dark"></td><td align="center"><b>With fields, phone, dark</b><br><img src="ux/screenshots/web-ontology-physical-large-fields-phone-dark.png" width="200" alt="Fields of the centre dataset on a large ontology, phone, dark"></td></tr>
-<tr><td align="center"><b>Phone, light</b><br><img src="ux/screenshots/web-ontology-physical-large-phone-light.png" width="200" alt="Physical view of a large ontology, phone, light"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-physical-large-phone-dark.png" width="200" alt="Physical view of a large ontology, phone, dark"></td></tr>
+<tr><td align="center"><b>More than 150 datasets, dark</b><br><img src="ux/screenshots/web-ontology-physical-large-desktop-dark.png" width="420" alt="Physical view of a large ontology, desktop, dark"></td><td align="center"><b>Search, dark</b><br><img src="ux/screenshots/web-ontology-physical-large-search-desktop-dark.png" width="420" alt="Search in the Physical view, desktop, dark"></td></tr>
+<tr><td align="center"><b>One dataset, dark</b><br><img src="ux/screenshots/web-ontology-physical-large-dataset-desktop-dark.png" width="420" alt="Dataset inspector on a large ontology, desktop, dark"></td><td align="center"><b>With fields, dark</b><br><img src="ux/screenshots/web-ontology-physical-large-fields-desktop-dark.png" width="420" alt="Fields of the centre dataset on a large ontology, desktop, dark"></td></tr>
+<tr><td align="center"><b>With fields, phone, dark</b><br><img src="ux/screenshots/web-ontology-physical-large-fields-phone-dark.png" width="200" alt="Fields of the centre dataset on a large ontology, phone, dark"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-physical-large-phone-dark.png" width="200" alt="Physical view of a large ontology, phone, dark"></td></tr>
 </table>
 
 ### 4.5 Scale: start at the domains
@@ -160,8 +154,7 @@ The tables and joins, for engineers. This is also what the Data Agent uses to wr
 **Changed.** Built as bubbles sized by concept count, links with counts and an attention line per domain. Below `sm` the bubbles are replaced by a list of domains with their counts. An ontology of more than 60 concepts opens here. Design intent: [06-scale-domains.png](ux/mocks/ontology/06-scale-domains.png).
 
 <table>
-<tr><td align="center"><b>Desktop, light</b><br><img src="ux/screenshots/web-ontology-domains-desktop-light.png" width="420" alt="Domains, desktop, light"></td><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-domains-desktop-dark.png" width="420" alt="Domains, desktop, dark"></td></tr>
-<tr><td align="center"><b>Phone, light</b><br><img src="ux/screenshots/web-ontology-domains-phone-light.png" width="200" alt="Domains, phone, light"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-domains-phone-dark.png" width="200" alt="Domains, phone, dark"></td></tr>
+<tr><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-domains-desktop-dark.png" width="420" alt="Domains, desktop, dark"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-domains-phone-dark.png" width="200" alt="Domains, phone, dark"></td></tr>
 </table>
 
 An ontology with more than a few dozen concepts opens here. Each bubble is a domain, sized by its number of concepts. The number on a line is how many relationships cross between two domains. A flag shows where concepts lack data.
@@ -171,8 +164,7 @@ An ontology with more than a few dozen concepts opens here. Each bubble is a dom
 **Changed (#512).** Every entity concept at once, reached with "Show every concept", with a choice of what is drawn and how it is arranged. Design intent: [07-scale-overview.png](ux/mocks/ontology/07-scale-overview.png).
 
 <table>
-<tr><td align="center"><b>Desktop, light</b><br><img src="ux/screenshots/web-ontology-overview-desktop-light.png" width="420" alt="Overview, desktop, light"></td><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-overview-desktop-dark.png" width="420" alt="Overview, desktop, dark"></td></tr>
-<tr><td align="center"><b>Phone, light</b><br><img src="ux/screenshots/web-ontology-overview-phone-light.png" width="200" alt="Overview, phone, light"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-overview-phone-dark.png" width="200" alt="Overview, phone, dark"></td></tr>
+<tr><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-overview-desktop-dark.png" width="420" alt="Overview, desktop, dark"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-overview-phone-dark.png" width="200" alt="Overview, phone, dark"></td></tr>
 </table>
 
 | Control | Choices |
@@ -193,8 +185,7 @@ An ontology with more than a few dozen concepts opens here. Each bubble is a dom
 **Built.** Search by meaning, results grouped, the neighbourhood of the chosen result; never more than 150 cards. Design intent: [08-scale-search-explore.png](ux/mocks/ontology/08-scale-search-explore.png).
 
 <table>
-<tr><td align="center"><b>Desktop, light</b><br><img src="ux/screenshots/web-ontology-explore-search-desktop-light.png" width="420" alt="Explore with search results, desktop, light"></td><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-explore-search-desktop-dark.png" width="420" alt="Explore with search results, desktop, dark"></td></tr>
-<tr><td align="center"><b>Phone, light</b><br><img src="ux/screenshots/web-ontology-explore-search-phone-light.png" width="200" alt="Explore with search results, phone, light"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-explore-search-phone-dark.png" width="200" alt="Explore with search results, phone, dark"></td></tr>
+<tr><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-explore-search-desktop-dark.png" width="420" alt="Explore with search results, desktop, dark"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-explore-search-phone-dark.png" width="200" alt="Explore with search results, phone, dark"></td></tr>
 </table>
 
 - The user types what they mean: "what do we produce from a well".
@@ -207,8 +198,7 @@ An ontology with more than a few dozen concepts opens here. Each bubble is a dom
 **Built.** The "kind of" tree beside a filterable list of concepts. On a phone the tree sits behind a "Kinds of things" button. Design intent: [09-scale-browse.png](ux/mocks/ontology/09-scale-browse.png).
 
 <table>
-<tr><td align="center"><b>Desktop, light</b><br><img src="ux/screenshots/web-ontology-browse-desktop-light.png" width="420" alt="Browse, desktop, light"></td><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-browse-desktop-dark.png" width="420" alt="Browse, desktop, dark"></td></tr>
-<tr><td align="center"><b>Phone, light</b><br><img src="ux/screenshots/web-ontology-browse-phone-light.png" width="200" alt="Browse, phone, light"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-browse-phone-dark.png" width="200" alt="Browse, phone, dark"></td></tr>
+<tr><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-browse-desktop-dark.png" width="420" alt="Browse, desktop, dark"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-browse-phone-dark.png" width="200" alt="Browse, phone, dark"></td></tr>
 </table>
 
 The hierarchy on the left follows "is a kind of". A concept with two parents appears under both. The table on the right filters by domain, by "Calculated" and by "Not connected".
@@ -235,8 +225,7 @@ In the app (BO.12, #214), each way in keeps its state in the address, so a view 
 **Built (not in the original mocks).** Added in BO.12.
 
 <table>
-<tr><td align="center"><b>Desktop, light</b><br><img src="ux/screenshots/web-ontology-glossary-desktop-light.png" width="420" alt="Glossary, desktop, light"></td><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-glossary-desktop-dark.png" width="420" alt="Glossary, desktop, dark"></td></tr>
-<tr><td align="center"><b>Phone, light</b><br><img src="ux/screenshots/web-ontology-glossary-phone-light.png" width="200" alt="Glossary, phone, light"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-glossary-phone-dark.png" width="200" alt="Glossary, phone, dark"></td></tr>
+<tr><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-glossary-desktop-dark.png" width="420" alt="Glossary, desktop, dark"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-glossary-phone-dark.png" width="200" alt="Glossary, phone, dark"></td></tr>
 </table>
 
 The ontology page has a **Glossary** tab beside Graph and Verified queries (`?section=glossary`, search in `gq`). It lists every concept from A to Z with its domain and meaning, a letter index, "Read more" for the full description and other names, and a print layout.
@@ -246,8 +235,7 @@ The ontology page has a **Glossary** tab beside Graph and Verified queries (`?se
 **Built.** Cards clamp at two lines; hovering a card shows a hover card; concepts with no relationship sit in a "Not connected to anything" shelf whose "Show all" opens Browse filtered to them. The details are opened by a tap on the card (not from the hover). Design intent: [10-long-descriptions-unconnected.png](ux/mocks/ontology/10-long-descriptions-unconnected.png).
 
 <table>
-<tr><td align="center"><b>Desktop, light</b><br><img src="ux/screenshots/web-ontology-concept-unconnected-desktop-light.png" width="420" alt="A concept with no relationships, desktop, light"></td><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-concept-unconnected-desktop-dark.png" width="420" alt="A concept with no relationships, desktop, dark"></td></tr>
-<tr><td align="center"><b>Phone, light</b><br><img src="ux/screenshots/web-ontology-concept-unconnected-phone-light.png" width="200" alt="A concept with no relationships, phone, light"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-concept-unconnected-phone-dark.png" width="200" alt="A concept with no relationships, phone, dark"></td></tr>
+<tr><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-concept-unconnected-desktop-dark.png" width="420" alt="A concept with no relationships, desktop, dark"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-concept-unconnected-phone-dark.png" width="200" alt="A concept with no relationships, phone, dark"></td></tr>
 </table>
 
 - A card never grows with its text: two lines, then an ellipsis.
@@ -259,8 +247,7 @@ The ontology page has a **Glossary** tab beside Graph and Verified queries (`?se
 **Built.** Six tabs as listed; each tab count is shown where it means something. Design intent: [11-concept-details.png](ux/mocks/ontology/11-concept-details.png).
 
 <table>
-<tr><td align="center"><b>Desktop, light</b><br><img src="ux/screenshots/web-ontology-concept-data-desktop-light.png" width="420" alt="Concept details, Data tab, desktop, light"></td><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-concept-data-desktop-dark.png" width="420" alt="Concept details, Data tab, desktop, dark"></td></tr>
-<tr><td align="center"><b>Phone, light</b><br><img src="ux/screenshots/web-ontology-concept-data-phone-light.png" width="200" alt="Concept details, Data tab, phone, light"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-concept-data-phone-dark.png" width="200" alt="Concept details, Data tab, phone, dark"></td></tr>
+<tr><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-concept-data-desktop-dark.png" width="420" alt="Concept details, Data tab, desktop, dark"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-concept-data-phone-dark.png" width="200" alt="Concept details, Data tab, phone, dark"></td></tr>
 </table>
 
 | Tab | Shows |
@@ -279,13 +266,11 @@ A concept that is not connected is shown above (the Relationships tab opens with
 **Built.** The YAML tab (read-only; scopes This concept, Whole ontology, Its mapping) and a Download menu. On a phone it is read-only with Download. Design intent: [13-ontology-yaml-download.png](ux/mocks/ontology/13-ontology-yaml-download.png).
 
 <table>
-<tr><td align="center"><b>Desktop, light</b><br><img src="ux/screenshots/web-ontology-concept-yaml-desktop-light.png" width="420" alt="YAML tab, desktop, light"></td><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-concept-yaml-desktop-dark.png" width="420" alt="YAML tab, desktop, dark"></td></tr>
-<tr><td align="center"><b>Phone, light</b><br><img src="ux/screenshots/web-ontology-concept-yaml-phone-light.png" width="200" alt="YAML tab, phone, light"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-concept-yaml-phone-dark.png" width="200" alt="YAML tab, phone, dark"></td></tr>
+<tr><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-concept-yaml-desktop-dark.png" width="420" alt="YAML tab, desktop, dark"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-concept-yaml-phone-dark.png" width="200" alt="YAML tab, phone, dark"></td></tr>
 </table>
 
 <table>
-<tr><td align="center"><b>Desktop, light</b><br><img src="ux/screenshots/web-ontology-concept-download-desktop-light.png" width="420" alt="Download menu, desktop, light"></td><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-concept-download-desktop-dark.png" width="420" alt="Download menu, desktop, dark"></td></tr>
-
+<tr><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-concept-download-desktop-dark.png" width="420" alt="Download menu, desktop, dark"></td></tr>
 </table>
 
 Download offers the concept as YAML or JSON, and the whole ontology, mapping or semantic model.
@@ -295,8 +280,7 @@ Download offers the concept as YAML or JSON, and the whole ontology, mapping or 
 **Built.** Checked 400 ms after the last keystroke with `POST /business/validate`; the problem is marked on its line and Save stays disabled. Changed for phones: editing is not offered below `sm`; the screen says "Edit on a larger screen". Design intent: [14-edit-ontology-yaml.png](ux/mocks/ontology/14-edit-ontology-yaml.png).
 
 <table>
-<tr><td align="center"><b>Desktop, light</b><br><img src="ux/screenshots/web-ontology-concept-yaml-edit-desktop-light.png" width="420" alt="Editing the YAML with a problem, desktop, light"></td><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-concept-yaml-edit-desktop-dark.png" width="420" alt="Editing the YAML with a problem, desktop, dark"></td></tr>
-
+<tr><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-concept-yaml-edit-desktop-dark.png" width="420" alt="Editing the YAML with a problem, desktop, dark"></td></tr>
 </table>
 
 The document is checked as it is typed. A mistake is marked on its line with a plain message and a suggestion. Save stays disabled until it is fixed. Saving changes the business model only; the data mapping is not touched.
@@ -335,8 +319,7 @@ The document is checked as it is typed. A mistake is marked on its line with a p
 **Built (#537).** **Download PNG**, in the graph toolbar, saves the diagram as a high definition picture for a deck or a document. It works in the Physical, Domains, Business and Mapping views and in the overview, in the normal toolbar, in full screen and, on a phone, in the toolbar's menu. It is off while the graph is empty or being laid out. Lists have no picture: Browse, Glossary and the list of domains on a phone. Neither has the join graph dialog of the Data Agent.
 
 <table>
-<tr><td align="center"><b>Desktop, light</b><br><img src="ux/screenshots/web-ontology-download-png-desktop-light.png" width="420" alt="Download PNG dialog, desktop, light"></td><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-download-png-desktop-dark.png" width="420" alt="Download PNG dialog, desktop, dark"></td></tr>
-<tr><td align="center"><b>Phone, light</b><br><img src="ux/screenshots/web-ontology-download-png-phone-light.png" width="200" alt="Download PNG dialog, phone, light"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-download-png-phone-dark.png" width="200" alt="Download PNG dialog, phone, dark"></td></tr>
+<tr><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-download-png-desktop-dark.png" width="420" alt="Download PNG dialog, desktop, dark"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-download-png-phone-dark.png" width="200" alt="Download PNG dialog, phone, dark"></td></tr>
 </table>
 
 | Option | Choices |
@@ -350,7 +333,7 @@ The document is checked as it is typed. A mistake is marked on its line with a p
 - **File name.** `<ontology>_<view>_<yyyy-mm-dd>_<4k|8k>.png`, where the view is `physical`, `domains`, `business`, `mapping` or `overview`.
 
 <table>
-<tr><td align="center"><b>Large ontology, light</b><br><img src="ux/screenshots/web-ontology-download-png-large-desktop-light.png" width="420" alt="Download PNG notices on a large ontology, desktop, light"></td><td align="center"><b>Large ontology, dark</b><br><img src="ux/screenshots/web-ontology-download-png-large-desktop-dark.png" width="420" alt="Download PNG notices on a large ontology, desktop, dark"></td></tr>
+<tr><td align="center"><b>Large ontology, dark</b><br><img src="ux/screenshots/web-ontology-download-png-large-desktop-dark.png" width="420" alt="Download PNG notices on a large ontology, desktop, dark"></td></tr>
 </table>
 
 | Limit | What happens |
@@ -389,9 +372,9 @@ A rebuild shows only the card until it ends. A retry of steps 2 to 5 keeps the t
 <table>
 <tr><td align="center"><b>Ontologies list, dark</b><br><img src="ux/screenshots/web-ontologies-building-desktop-dark.png" width="420" alt="Ontologies list, dark"></td><td align="center"><b>Building, dark</b><br><img src="ux/screenshots/web-ontology-build-running-desktop-dark.png" width="420" alt="Building, dark"></td></tr>
 <tr><td align="center"><b>Building, phone, dark</b><br><img src="ux/screenshots/web-ontology-build-running-phone-dark.png" width="200" alt="Building, phone, dark"></td><td align="center"><b>Failed, phone, dark</b><br><img src="ux/screenshots/web-ontology-build-failed-phone-dark.png" width="200" alt="Failed, phone, dark"></td></tr>
-<tr><td align="center"><b>Partial, dark</b><br><img src="ux/screenshots/web-ontology-build-partial-desktop-dark.png" width="420" alt="Partial, dark"></td><td align="center"><b>Partial, light</b><br><img src="ux/screenshots/web-ontology-build-partial-desktop-light.png" width="420" alt="Partial, light"></td></tr>
-<tr><td align="center"><b>Retrying, dark</b><br><img src="ux/screenshots/web-ontology-build-retrying-desktop-dark.png" width="420" alt="A retry from step 4 above the tabs, dark"></td><td align="center"><b>Rebuild report, dark</b><br><img src="ux/screenshots/web-ontology-build-report-desktop-dark.png" width="420" alt="What a rebuild reported, dark"></td></tr>
-<tr><td align="center"><b>Search skipped, dark</b><br><img src="ux/screenshots/web-ontology-build-no-search-desktop-dark.png" width="420" alt="Ready without search by meaning, dark"></td><td align="center"><b>Search skipped, phone, dark</b><br><img src="ux/screenshots/web-ontology-build-no-search-phone-dark.png" width="200" alt="Ready without search by meaning on a phone, dark"></td></tr>
+<tr><td align="center"><b>Partial, dark</b><br><img src="ux/screenshots/web-ontology-build-partial-desktop-dark.png" width="420" alt="Partial, dark"></td><td align="center"><b>Retrying, dark</b><br><img src="ux/screenshots/web-ontology-build-retrying-desktop-dark.png" width="420" alt="A retry from step 4 above the tabs, dark"></td></tr>
+<tr><td align="center"><b>Rebuild report, dark</b><br><img src="ux/screenshots/web-ontology-build-report-desktop-dark.png" width="420" alt="What a rebuild reported, dark"></td><td align="center"><b>Search skipped, dark</b><br><img src="ux/screenshots/web-ontology-build-no-search-desktop-dark.png" width="420" alt="Ready without search by meaning, dark"></td></tr>
+<tr><td align="center"><b>Search skipped, phone, dark</b><br><img src="ux/screenshots/web-ontology-build-no-search-phone-dark.png" width="200" alt="Ready without search by meaning on a phone, dark"></td></tr>
 </table>
 
 ### 4.19 While it is deleted
@@ -582,7 +565,7 @@ All under `/api/ontologies/:id/business`. Reads need `ontologies:read`, writes `
 
 ### 8.6 Data Agent
 
-Behind a switch that is off by default until measured:
+Always part of the Data Agent's grounding; it is not a setting (#538):
 
 - Concept names, synonyms and sentences help find the right datasets.
 - A concept with no data gives the answer "defined, but no data yet", distinct from "nothing matches".

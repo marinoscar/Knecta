@@ -39,20 +39,16 @@ Authorization: Bearer pat_<64 hex chars>
 
 ```json
 {
-  "statusCode": 400,
+  "statusCode": 409,
+  "code": "CONFLICT",
   "message": "Human readable error message",
-  "error": "BadRequest"
+  "details": {},
+  "timestamp": "2024-01-01T00:00:00.000Z",
+  "path": "/api/..."
 }
 ```
 
-For validation errors:
-```json
-{
-  "statusCode": 400,
-  "message": ["Field validation error 1", "Field validation error 2"],
-  "error": "BadRequest"
-}
-```
+`code` is derived from the status (`BAD_REQUEST`, `UNAUTHORIZED`, `FORBIDDEN`, `NOT_FOUND`, `CONFLICT`, ...) unless the route sets its own (see [Error Codes](#error-codes)). `details` is present only when the error has some. A request that fails schema validation answers 400 `BAD_REQUEST` with the message `Validation failed`. The OAuth and MCP endpoints answer in their own standard formats.
 
 ## Pagination
 
@@ -386,9 +382,8 @@ The Device Authorization Flow enables input-constrained devices (CLI tools, IoT 
 ```json
 {
   "clientInfo": {
-    "name": "My CLI Tool",
-    "version": "1.0.0",
-    "platform": "linux"
+    "deviceName": "My CLI Tool",
+    "userAgent": "my-cli/1.0.0"
   }
 }
 ```
@@ -397,9 +392,8 @@ The Device Authorization Flow enables input-constrained devices (CLI tools, IoT 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
 | `clientInfo` | object | No | Optional metadata about client device |
-| `clientInfo.name` | string | No | Application name |
-| `clientInfo.version` | string | No | Application version |
-| `clientInfo.platform` | string | No | Platform identifier |
+| `clientInfo.deviceName` | string | No | Name of the device or application |
+| `clientInfo.userAgent` | string | No | Client user agent |
 
 **Response:**
 ```json
@@ -538,9 +532,8 @@ Authorization: Bearer <token>
     "verificationUri": "http://localhost:8319/device",
     "userCode": "ABCD-1234",
     "clientInfo": {
-      "name": "My CLI Tool",
-      "version": "1.0.0",
-      "platform": "linux"
+      "deviceName": "My CLI Tool",
+      "userAgent": "my-cli/1.0.0"
     },
     "expiresAt": "2024-01-01T12:15:00.000Z"
   }
@@ -605,9 +598,8 @@ Authorization: Bearer <token>
         "userCode": "ABCD-1234",
         "status": "approved",
         "clientInfo": {
-          "name": "My CLI Tool",
-          "version": "1.0.0",
-          "platform": "linux"
+          "deviceName": "My CLI Tool",
+          "userAgent": "my-cli/1.0.0"
         },
         "createdAt": "2024-01-01T12:00:00.000Z",
         "expiresAt": "2024-01-01T12:15:00.000Z"
@@ -1153,17 +1145,18 @@ If-Match: 1
 
 Get system-wide settings.
 
-**Response:**
+**Response:** (in the `{ data }` envelope)
 ```json
 {
-  "ui": {
-    "allowUserThemeOverride": true
-  },
-  "security": {
-    "jwtAccessTtlMinutes": 15,
-    "refreshTtlDays": 14
-  },
+  "ui": { "allowUserThemeOverride": true },
   "features": {},
+  "agentConfigs": {},
+  "mcp": {},
+  "dataAgent": {},
+  "benchmarks": {},
+  "auth": {},
+  "semanticModel": {},
+  "ontologyDoctor": {},
   "updatedAt": "2024-01-01T00:00:00.000Z",
   "updatedBy": {
     "id": "uuid",
@@ -1173,13 +1166,14 @@ Get system-wide settings.
 }
 ```
 
-**Fields:**
+**Fields:** (`{}` above is shortened; the keys and defaults of each block are in [`docs/specs/SETTINGS.md`](specs/SETTINGS.md))
+
 | Field | Type | Description |
 |-------|------|-------------|
 | `ui.allowUserThemeOverride` | boolean | Allow users to override system theme |
-| `security.jwtAccessTtlMinutes` | number | JWT access token TTL in minutes |
-| `security.refreshTtlDays` | number | Refresh token TTL in days |
-| `features` | object | Feature flags (extensible) |
+| `features` | object | Feature flags (boolean values) |
+| `agentConfigs`, `notifications` | object | Optional. Per-agent model settings; notification channels |
+| `mcp`, `dataAgent`, `benchmarks`, `auth`, `semanticModel`, `ontologyDoctor` | object | Settings blocks, returned with their defaults filled in |
 | `updatedAt` | string | ISO 8601 timestamp of last update |
 | `updatedBy` | object | User who last updated settings |
 | `version` | number | Version number for optimistic concurrency control |
@@ -1189,43 +1183,19 @@ Get system-wide settings.
 #### PUT /system-settings
 **Requires:** `system_settings:write` permission (Admin only)
 
-Replace all system settings.
+Replace all system settings. `ui` and `features` are required; the other blocks are optional.
 
 `auth.password.enabled` cannot be changed here or by `PATCH`: a value that differs from the stored one is refused with 400 `USE_SIGN_IN_METHOD_ROUTE`; an absent or equal value keeps the stored one. Use [`PUT /admin/auth/password-sign-in`](#put-adminauthpassword-sign-in).
 
 **Request Body:**
 ```json
 {
-  "ui": {
-    "allowUserThemeOverride": true
-  },
-  "security": {
-    "jwtAccessTtlMinutes": 15,
-    "refreshTtlDays": 14
-  },
+  "ui": { "allowUserThemeOverride": true },
   "features": {}
 }
 ```
 
-**Response:**
-```json
-{
-  "ui": {
-    "allowUserThemeOverride": true
-  },
-  "security": {
-    "jwtAccessTtlMinutes": 15,
-    "refreshTtlDays": 14
-  },
-  "features": {},
-  "updatedAt": "2024-01-01T12:00:00.000Z",
-  "updatedBy": {
-    "id": "uuid",
-    "email": "admin@example.com"
-  },
-  "version": 2
-}
-```
+**Response:** the updated settings, as `GET /system-settings`.
 
 ---
 
@@ -1248,25 +1218,7 @@ Partially update system settings.
 If-Match: 1
 ```
 
-**Response:**
-```json
-{
-  "ui": {
-    "allowUserThemeOverride": false
-  },
-  "security": {
-    "jwtAccessTtlMinutes": 15,
-    "refreshTtlDays": 14
-  },
-  "features": {},
-  "updatedAt": "2024-01-01T12:00:00.000Z",
-  "updatedBy": {
-    "id": "uuid",
-    "email": "admin@example.com"
-  },
-  "version": 2
-}
-```
+**Response:** the updated settings, as `GET /system-settings`.
 
 **Optimistic Concurrency Control:**
 - Include `If-Match: <version>` header to ensure settings haven't been modified by another request
@@ -1543,6 +1495,7 @@ The database connections API allows users to store and manage connection configu
 - SQL Server
 - Databricks
 - Snowflake
+- Amazon S3 (`s3`) and Azure Blob Storage (`azure_blob`) data lakes ([`docs/specs/CLOUD-STORAGE-CONNECTIONS.md`](specs/CLOUD-STORAGE-CONNECTIONS.md))
 
 #### GET /connections
 
@@ -1554,7 +1507,7 @@ The database connections API allows users to store and manage connection configu
 | `page` | number | 1 | Page number |
 | `pageSize` | number | 20 | Items per page (max 100) |
 | `search` | string | - | Search by name or description |
-| `dbType` | enum | - | Filter by type: `postgresql`, `mysql`, `sqlserver`, `databricks`, `snowflake` |
+| `dbType` | enum | - | Filter by type: `postgresql`, `mysql`, `sqlserver`, `databricks`, `snowflake`, `s3`, `azure_blob` |
 | `sortBy` | enum | `createdAt` | Sort by: `name`, `dbType`, `createdAt`, `lastTestedAt` |
 | `sortOrder` | enum | `desc` | Sort order: `asc`, `desc` |
 
@@ -1649,7 +1602,7 @@ Each connection, here and in `GET /connections/:id`, also has `capabilities: { "
 ```
 
 **Error Cases:**
-- 404 Not Found - Connection not found or belongs to another user
+- 404 Not Found - Connection not found
 
 ---
 
@@ -1678,7 +1631,7 @@ Each connection, here and in `GET /connections/:id`, also has `capabilities: { "
 |-------|------|----------|-------------|
 | `name` | string | Yes | Connection name (1-200 chars) |
 | `description` | string | No | Optional description |
-| `dbType` | enum | Yes | Database type: `postgresql`, `mysql`, `sqlserver`, `databricks`, `snowflake` |
+| `dbType` | enum | Yes | Database type: `postgresql`, `mysql`, `sqlserver`, `databricks`, `snowflake`, `s3`, `azure_blob` |
 | `host` | string | Yes | Database hostname or IP |
 | `port` | number | Yes | Database port |
 | `databaseName` | string | No | Database/catalog name |
@@ -1809,7 +1762,7 @@ Each connection, here and in `GET /connections/:id`, also has `capabilities: { "
 **Response:** HTTP 204 No Content
 
 **Error Cases:**
-- 404 Not Found - Connection not found or belongs to another user
+- 404 Not Found - Connection not found
 - 409 Conflict `CONNECTION_IN_USE` - A semantic model uses the connection (through any of its sources, or a run on it), or a generation run without a model is still live and names it in its `selection` (counted in `details.activeRuns`); nothing is deleted:
 
 ```json
@@ -1822,7 +1775,7 @@ Each connection, here and in `GET /connections/:id`, also has `capabilities: { "
 
 Delete the listed semantic models first, or wait for the live run to end (or cancel it). Ended runs left over without a model are deleted with the connection.
 
-**Note:** Cannot delete connections owned by other users. Credentials are securely wiped from database.
+**Note:** Connections are system-level: access is by permission, not by owner. The stored credential is removed with the row.
 
 ---
 
@@ -2090,7 +2043,40 @@ The columns of one table. All four parameters are required: `connectionId`, `dat
 
 #### Schema discovery: table listing
 
+One level at a time (`connections:read`):
+
+| Route | Lists |
+|---|---|
+| `GET /connections/:id/databases` | Databases |
+| `GET /connections/:id/databases/:database/schemas` | Schemas of a database |
+| `GET /connections/:id/databases/:database/schemas/:schema/tables` | Tables and views of a schema |
+| `GET /connections/:id/databases/:database/schemas/:schema/tables/:table/columns` | Columns of a table |
+
+400 when the connection type has no discovery, 404 unknown connection.
+
 `GET /connections/:id/databases/:database/schemas/:schema/tables` returns, per table, `name`, `schema`, `database`, `type` (`TABLE` or `VIEW`) and optionally `rowCountEstimate`, `columnCount` (PostgreSQL) and `comment` (PostgreSQL and Snowflake, not cut).
+
+---
+
+### Data Imports
+
+Upload a CSV or Excel file and turn it into queryable tables. Spec: [`docs/specs/DATA_IMPORT.md`](specs/DATA_IMPORT.md).
+
+| Method | Path | Permission | Notes |
+|---|---|---|---|
+| POST | `/data-imports/upload` | `data_imports:write` | `multipart/form-data` with `file` (`.csv`, `.xlsx`, `.xls`, at most 100 MB) and optional `name`. Creates a `draft` import; 400 unsupported type, too large or no file |
+| GET | `/data-imports` | `data_imports:read` | `page`, `pageSize` (20, at most 100), `search`, `status` (`draft`, `pending`, `importing`, `ready`, `partial`, `failed`), `sortBy` (`createdAt`, `name`, `status`, `sourceFileType`), `sortOrder` |
+| GET | `/data-imports/:id` | `data_imports:read` | 404 unknown |
+| GET | `/data-imports/:id/preview` | `data_imports:read` | The parse result stored at upload |
+| POST | `/data-imports/:id/preview` | `data_imports:read` | Excel sheet or range preview, `{ sheetName, range?, hasHeader?, limit? }` (50, at most 200); stores nothing; 400 for a CSV |
+| PATCH | `/data-imports/:id` | `data_imports:write` | `{ name?, config? }`: CSV options and columns, or `sheets[]` |
+| DELETE | `/data-imports/:id` | `data_imports:delete` | 204 |
+| GET | `/data-imports/:id/runs` | `data_imports:read` | Runs of an import, paged |
+| POST | `/data-imports/runs` | `data_imports:write` | `{ importId }`. 409 when the import's status does not allow a run |
+| GET | `/data-imports/runs/:runId` | `data_imports:read` | Run status; 404 |
+| POST | `/data-imports/runs/:runId/cancel` | `data_imports:write` | 400 when the run has ended |
+| DELETE | `/data-imports/runs/:runId` | `data_imports:delete` | 204; failed or cancelled runs only (400) |
+| POST | `/data-imports/runs/:runId/stream` | `data_imports:write` | Executes the run and streams SSE events. 400 for a `completed`, `failed` or `cancelled` run, 409 when another process already runs it |
 
 ---
 
@@ -2107,54 +2093,38 @@ The LLM providers API allows administrators to configure and manage AI model pro
 
 #### GET /llm/providers
 
-**Requires:** `llm_providers:read` permission - List all configured LLM providers. Credentials are masked in all responses.
-
-**Query Parameters:**
-| Parameter | Type | Default | Description |
-|-----------|------|---------|-------------|
-| `page` | number | 1 | Page number |
-| `pageSize` | number | 20 | Items per page (max 100) |
+**Requires:** `llm_providers:read` permission - List the **enabled** providers, oldest first. Not paginated; no credentials.
 
 **Response:**
 ```json
 {
-  "data": [
-    {
-      "id": "uuid",
-      "name": "Production OpenAI",
-      "providerType": "openai",
-      "isEnabled": true,
-      "isDefault": false,
-      "lastTestedAt": "2026-03-01T10:00:00.000Z",
-      "lastTestResult": true,
-      "lastTestMessage": "Connection successful",
-      "createdAt": "2026-02-01T00:00:00.000Z",
-      "updatedAt": "2026-03-01T10:00:00.000Z"
-    }
-  ],
-  "meta": {
-    "total": 3,
-    "page": 1,
-    "pageSize": 20,
-    "totalPages": 1
+  "data": {
+    "providers": [
+      {
+        "id": "uuid",
+        "type": "openai",
+        "name": "Production OpenAI",
+        "enabled": true,
+        "isDefault": false,
+        "model": "gpt-4o"
+      }
+    ]
   }
 }
 ```
-
-**Note:** Credential fields (`apiKey`, `token`, `pat`) are never returned. The response includes only non-sensitive configuration fields.
 
 ---
 
 #### POST /llm/providers
 
-**Requires:** `llm_providers:write` permission (Admin) - Create a new LLM provider configuration.
+**Requires:** `llm_providers:write` permission (Admin) - Create a new LLM provider configuration. There is at most one provider of each `type`.
 
 **Request Body (OpenAI):**
 ```json
 {
   "name": "Production OpenAI",
-  "providerType": "openai",
-  "isEnabled": true,
+  "type": "openai",
+  "enabled": true,
   "isDefault": false,
   "config": {
     "apiKey": "sk-...",
@@ -2167,8 +2137,8 @@ The LLM providers API allows administrators to configure and manage AI model pro
 ```json
 {
   "name": "Anthropic Claude",
-  "providerType": "anthropic",
-  "isEnabled": true,
+  "type": "anthropic",
+  "enabled": true,
   "isDefault": false,
   "config": {
     "apiKey": "sk-ant-...",
@@ -2181,8 +2151,8 @@ The LLM providers API allows administrators to configure and manage AI model pro
 ```json
 {
   "name": "Azure GPT-4",
-  "providerType": "azure_openai",
-  "isEnabled": true,
+  "type": "azure_openai",
+  "enabled": true,
   "isDefault": false,
   "config": {
     "apiKey": "your-azure-key",
@@ -2198,8 +2168,8 @@ The LLM providers API allows administrators to configure and manage AI model pro
 ```json
 {
   "name": "Snowflake Cortex",
-  "providerType": "snowflake_cortex",
-  "isEnabled": true,
+  "type": "snowflake_cortex",
+  "enabled": true,
   "isDefault": false,
   "config": {
     "account": "your-account.snowflakecomputing.com",
@@ -2213,8 +2183,8 @@ The LLM providers API allows administrators to configure and manage AI model pro
 ```json
 {
   "name": "Databricks DBRX",
-  "providerType": "databricks",
-  "isEnabled": true,
+  "type": "databricks",
+  "enabled": true,
   "isDefault": false,
   "config": {
     "host": "https://your-workspace.azuredatabricks.net",
@@ -2234,11 +2204,11 @@ The LLM providers API allows administrators to configure and manage AI model pro
 | `azure_openai` | `apiKey` | Yes | Azure OpenAI API key |
 | `azure_openai` | `endpoint` | Yes | Azure endpoint URL |
 | `azure_openai` | `deployment` | Yes | Deployment name |
-| `azure_openai` | `apiVersion` | Yes | API version string |
+| `azure_openai` | `apiVersion` | No | API version string (at most 20 characters) |
 | `azure_openai` | `model` | No | Model name override |
 | `snowflake_cortex` | `account` | Yes | Snowflake account identifier |
 | `snowflake_cortex` | `pat` | Yes | Programmatic access token |
-| `snowflake_cortex` | `model` | Yes | Cortex model name |
+| `snowflake_cortex` | `model` | No | Cortex model name |
 | `databricks` | `host` | Yes | Databricks workspace URL |
 | `databricks` | `token` | Yes | Databricks personal access token |
 | `databricks` | `endpoint` | Yes | Model serving endpoint name |
@@ -2248,6 +2218,7 @@ The LLM providers API allows administrators to configure and manage AI model pro
 **Error Cases:**
 - 400 Bad Request - Invalid config for the selected provider type
 - 403 Forbidden - Insufficient permissions
+- 409 Conflict - A provider of this `type` already exists
 
 ---
 
@@ -2265,10 +2236,12 @@ The LLM providers API allows administrators to configure and manage AI model pro
 {
   "id": "uuid",
   "name": "Production OpenAI",
-  "providerType": "openai",
-  "isEnabled": true,
+  "type": "openai",
+  "enabled": true,
   "isDefault": false,
+  "model": "gpt-4o",
   "config": {
+    "apiKey": "********",
     "model": "gpt-4o"
   },
   "lastTestedAt": "2026-03-01T10:00:00.000Z",
@@ -2279,7 +2252,7 @@ The LLM providers API allows administrators to configure and manage AI model pro
 }
 ```
 
-**Note:** Sensitive credential fields are omitted from the response. The `config` object includes only non-sensitive fields (e.g., `model`, `endpoint`, `deployment`, `apiVersion`, `account`).
+**Note:** The response is in the `{ data }` envelope. Sensitive fields of `config` (the API key, token or PAT) are returned as `********`; the object also carries `model`.
 
 **Error Cases:**
 - 404 Not Found - Provider not found
@@ -2300,7 +2273,7 @@ The LLM providers API allows administrators to configure and manage AI model pro
 ```json
 {
   "name": "Updated Name",
-  "isEnabled": false,
+  "enabled": false,
   "isDefault": true,
   "config": {
     "model": "gpt-4o-mini"
@@ -2349,8 +2322,7 @@ The LLM providers API allows administrators to configure and manage AI model pro
 ```json
 {
   "success": true,
-  "message": "Connection successful",
-  "latencyMs": 342
+  "message": "Connection successful"
 }
 ```
 
@@ -2358,8 +2330,7 @@ The LLM providers API allows administrators to configure and manage AI model pro
 ```json
 {
   "success": false,
-  "message": "Authentication failed: invalid API key",
-  "latencyMs": 1100
+  "message": "Authentication failed: invalid API key"
 }
 ```
 
@@ -2446,6 +2417,8 @@ The name check is made here only, against existing models. There is no database 
 | 422 `SOURCE_NOT_DISCOVERABLE` | A connection cannot list tables, or was never tested successfully (`details: { connectionId, reason: no_discovery\|not_tested }`). A data import connection needs no test |
 
 A run over more than one source (connection and database) produces one model. Each table is read on its own connection; a source that cannot be read fails only its own tables (`discovery_failed`). With several sources, `report.sources` is `[{ sourceKey, tables, failedTables, durationMs }]`, failed tables and progress events carry `sourceKey`, and a metric over several sources is kept as `not_checked` with `cross_source_metric`. Relationships between connections are found and proven by their own step, with the stream event `relationship_checked`, `progress.relationships` and `report.relationships.crossSource` ([spec](specs/SEMANTIC-MODELS.md#relationships-between-connections-645)). Questions that need several sources are described in [`DATA_AGENT.md`](specs/DATA_AGENT.md), section 18.
+
+`DELETE /semantic-models/runs/:runId` (`semantic_models:delete`) deletes a `failed` or `cancelled` run: 204; 400 for a run in another status; 404 unknown run. Audited `semantic_models:run:delete`.
 
 A route that needs the connection of a model (rechecks, remap, drafts, drift, regeneration, verified queries and the like) answers 409 `MODEL_SOURCE_MISSING` when the model has none.
 
@@ -3111,7 +3084,6 @@ Rebuild an ontology's Neo4j graph from its linked semantic model. The graph is d
     "relationshipCount": 171,
     "dataAgentEnabled": true,
     "errorMessage": null,
-    "build": { "kind": "rebuild", "status": "completed", "percent": 100, "...": "..." },
     "createdByUserId": "uuid",
     "createdAt": "2026-02-09T00:00:00.000Z",
     "updatedAt": "2026-12-13T00:00:00.000Z",
@@ -4260,6 +4232,32 @@ Returns sanitized chat data with messages. Internal IDs, tool calls, token usage
 
 ---
 
+### OAuth and MCP (hosted AI clients)
+
+Knecta is its own OAuth 2.0 authorization server for AI apps that use its MCP endpoint. Request and response shapes, scopes and token rules: [`docs/specs/MCP.md`](specs/MCP.md); setup: [`docs/MCP-CLIENTS.md`](MCP-CLIENTS.md). The RFC endpoints and discovery documents answer in RFC formats, not in the `{ data }` envelope.
+
+| Method | Path | Auth | Notes |
+|---|---|---|---|
+| GET | `/.well-known/oauth-protected-resource`, `/.well-known/oauth-protected-resource/api/data-agent/mcp` | Public | Protected resource metadata (RFC 9728); Nginx maps `/.well-known/*` to `/api/oauth/.well-known/*`. The older `/oauth/.well-known/protected-resource` and `/oauth/.well-known/authorization-server` are kept |
+| GET | `/.well-known/oauth-authorization-server`, `/.well-known/openid-configuration` | Public | Authorization server metadata (RFC 8414) |
+| GET | `/oauth/authorize` | Public (browser) | Authorization endpoint, PKCE S256 |
+| POST | `/oauth/token` | Client auth | Token endpoint |
+| POST | `/oauth/revoke` | Client auth | Revoke a refresh token (RFC 7009) |
+| POST | `/oauth/register` | Public | Dynamic registration; 201; 404 when off; 429 over 20 per IP per hour |
+| GET | `/oauth/requests/:id` | Web JWT | Consent page data |
+| POST | `/oauth/requests/:id/decision` | Web JWT | Approve or deny `{ approve, scopes? }`; a personal access token is refused (403) |
+| GET | `/oauth/grants` | Web JWT | Own connected apps |
+| DELETE | `/oauth/grants/:id` | Web JWT | Disconnect an app (204) |
+| GET | `/oauth/mcp-info` | Web JWT | MCP URL, scopes, switches |
+| GET, POST | `/oauth/clients` | `oauth_clients:read`, `oauth_clients:write` | List and create clients |
+| PATCH | `/oauth/clients/:id` | `oauth_clients:write` | Edit, disable, enable |
+| POST | `/oauth/clients/:id/rotate-secret` | `oauth_clients:write` | New secret (confidential clients) |
+| POST | `/data-agent/mcp` | MCP access token | JSON-RPC over Streamable HTTP; a web token or PAT is not accepted |
+| GET | `/data-agent/mcp` | MCP access token | 405 (no standalone SSE stream) |
+| DELETE | `/data-agent/mcp` | MCP access token | Close a session |
+
+---
+
 ### Semantic Model Run Traces
 
 #### GET /semantic-models/runs/:runId/traces
@@ -5020,8 +5018,12 @@ Audit: `auth.password_sign_in_switched` (`enabled`, `previous`), when the value 
 | 404 | Not Found - Resource not found |
 | 409 | Conflict - Resource already exists or version mismatch (optimistic concurrency) |
 | 410 | Gone - Resource no longer available (e.g., revoked or expired share link) |
-| 422 | Unprocessable Entity - The request is well formed but the resulting document is invalid (business layer `details.problems`) |
-| 428 | Precondition Required - `If-Match` is required (business concept `PUT`) |
+| 413 | Payload Too Large - The request body is over the route's limit |
+| 423 | Locked - Password sign-in is locked |
+| 429 | Too Many Requests - A rate limit was reached |
+| 502 | Bad Gateway - A model or embedding call failed |
+| 422 | Unprocessable Entity - The request is well formed but the resulting document is invalid (for example `details.problems`) |
+| 428 | Precondition Required - `If-Match` is required |
 | 500 | Internal Server Error - Server error occurred |
 | 503 | Service Unavailable - Service temporarily unavailable |
 
@@ -5029,19 +5031,19 @@ Audit: `auth.password_sign_in_switched` (`enabled`, `previous`), when the value 
 
 ## Error Codes
 
+The common codes; routes with their own codes list them in their sections.
+
 | Code | HTTP Status | Description |
 |------|-------------|-------------|
-| `AUTH_REQUIRED` | 401 | No valid authentication token provided |
-| `INVALID_TOKEN` | 401 | JWT token is invalid or expired |
-| `FORBIDDEN` | 403 | User does not have required permissions |
-| `USER_DISABLED` | 403 | User account is disabled |
+| `UNAUTHORIZED` | 401 | No valid token (missing, invalid or expired) |
+| `FORBIDDEN` | 403 | Missing permission, or the user is disabled |
 | `NOT_FOUND` | 404 | Requested resource not found |
-| `VALIDATION_ERROR` | 400 | Request validation failed |
+| `BAD_REQUEST` | 400 | Invalid request, schema validation included |
+| `VALIDATION_ERROR` | 400 | Invalid body on some benchmark and domain routes |
+| `ONTOLOGY_NOT_AVAILABLE` | 409 | The ontology is switched off for the Data Agent, or being deleted |
 | `PAYLOAD_TOO_LARGE` | 413 | Request body over the route's transport limit |
 | `CONTEXT_EXCEEDS_MODEL_WINDOW` | 422 | A semantic model's generation context does not fit the model |
-| `CONFLICT` | 409 | Resource already exists or version mismatch |
-| `NOT_AUTHORIZED` | 403 | Email not in allowlist |
-| `VERSION_MISMATCH` | 409 | Optimistic concurrency conflict (If-Match header) |
+| `CONFLICT` | 409 | Resource already exists or version mismatch (also a failed `If-Match` on settings) |
 | `BENCHMARK_RUNNING` | 409 | A benchmark on the suite is queued or running |
 | `SUITE_BUSY` | 409 | The benchmark suite is being installed, reloaded or restored |
 | `BENCHMARK_LIVE` | 409 | The benchmark is queued or running (delete) |
@@ -5095,9 +5097,9 @@ Audit: `auth.password_sign_in_switched` (`enabled`, `previous`), when the value 
 
 ## Rate Limits
 
-> **Note:** Rate limiting is recommended for production deployments but is not currently implemented in the application. Consider adding `@nestjs/throttler` or Nginx rate limiting before production deployment.
+> **Note:** There is no global rate limiter in the application; only the routes below (and those whose sections state a limit) are limited. Consider adding `@nestjs/throttler` or Nginx rate limiting before production deployment.
 
-Routes limited in the API process today include `POST /api/auth/login` (10 per client address per minute), `POST /api/oauth/register` (20 per IP per hour), `GET /api/benchmarks/:id/export` (20 per user per minute) the two owner diagnostics downloads (20 per user per minute, shared), the administrator diagnostics export (10 per user per minute) and the administrator single-answer download (20 per user per minute); these answer 429 with `Retry-After`. Password sign-in is also locked per email after repeated failures (423 `ACCOUNT_LOCKED`).
+Routes limited in the API process today include `POST /api/auth/login` (10 per client address per minute), `POST /api/oauth/register` (20 per IP per hour), `GET /api/benchmarks/:id/export` (20 per user per minute) the two owner diagnostics downloads (20 per user per minute, shared), the administrator diagnostics export (10 per user per minute) and the administrator single-answer download (20 per user per minute); these answer 429 with `Retry-After`. The catalog routes (120 per user per minute), the Ontology Doctor export (20), business search (60) and several semantic model AI, test, check, drift and catalog routes are limited too; see their sections. Password sign-in is also locked per email after repeated failures (423 `ACCOUNT_LOCKED`).
 
 **Recommended limits:**
 
@@ -5131,20 +5133,22 @@ The API uses a **same-origin architecture**. Both the frontend and API are serve
 - Frontend: `http://localhost:8319/`
 - API: `http://localhost:8319/api`
 
-This eliminates CORS complexity and improves security. No cross-origin requests are required.
+This eliminates CORS complexity and improves security. No cross-origin requests are required by the web app. The exception is for browser-based AI clients: OAuth discovery, `/oauth/token`, `/oauth/revoke`, `/oauth/register` and `/data-agent/mcp` accept any origin, without credentials.
 
 ---
 
 ## Security Headers
 
-All API responses include security headers:
+The shipped Nginx (`infra/nginx/nginx.conf`) adds:
 
 ```
 X-Content-Type-Options: nosniff
-X-Frame-Options: DENY
+X-Frame-Options: SAMEORIGIN
 X-XSS-Protection: 1; mode=block
-Strict-Transport-Security: max-age=31536000; includeSubDomains
+Referrer-Policy: strict-origin-when-cross-origin
 ```
+
+It adds no `Strict-Transport-Security`; set it where TLS ends.
 
 ---
 

@@ -2,7 +2,7 @@
 
 **Enterprise Application Foundation**
 **Version:** 1.0
-**Last Updated:** January 2026
+**Last Updated:** December 2026
 
 This document provides a comprehensive architectural overview of the Enterprise Application Foundation designed for AI-assisted development with specialized coding agents.
 
@@ -34,11 +34,13 @@ This document provides a comprehensive architectural overview of the Enterprise 
 
 The Enterprise Application Foundation is a production-grade web application template that establishes:
 
-- **Secure Authentication**: OAuth 2.0 with Google (extensible to other providers)
+- **Secure Authentication**: OAuth 2.0 with Google or Microsoft, and optional email and password sign-in
 - **Fine-Grained Authorization**: Role-Based Access Control (RBAC) with permissions
 - **Flexible Configuration**: JSONB-based settings framework for system and user preferences
 - **Enterprise Observability**: OpenTelemetry instrumentation with traces, metrics, and structured logs
 - **Agent-Friendly Development**: Modular architecture designed for AI coding agent collaboration
+
+On this foundation Knecta connects to warehouses and data lakes, generates semantic models, builds ontologies from them and answers questions with the Data Agent (sections 5.5 to 5.7).
 
 ### Key Characteristics
 
@@ -46,9 +48,9 @@ The Enterprise Application Foundation is a production-grade web application temp
 |--------|-------------|
 | **Architecture Style** | Monorepo with API-first design |
 | **Hosting Model** | Same-origin (UI and API share base URL) |
-| **Auth Strategy** | OAuth 2.0 + JWT with refresh token rotation |
+| **Auth Strategy** | OAuth 2.0 or email and password, then JWT with refresh token rotation |
 | **Access Control** | Email allowlist + RBAC (Admin/Contributor/Viewer) |
-| **Data Storage** | PostgreSQL with Prisma ORM |
+| **Data Storage** | PostgreSQL with Prisma ORM; Neo4j for ontology graphs |
 | **Extensibility** | JSONB settings, modular NestJS structure |
 
 ### Target Audience
@@ -109,7 +111,7 @@ The Enterprise Application Foundation is a production-grade web application temp
                                      ┌────────────────────────────────┐
                                      │        POSTGRESQL              │
                                      │                                │
-                                     │  Tables:                       │
+                                     │  Core tables (section 6):      │
                                      │  • users, user_identities      │
                                      │  • roles, permissions          │
                                      │  • user_roles, role_permissions│
@@ -134,6 +136,8 @@ The Enterprise Application Foundation is a production-grade web application temp
                                      │        Port 14318 (UI)         │
                                      └────────────────────────────────┘
 ```
+
+The diagram shows the application foundation. The API also uses **Neo4j** (ontology graphs), **DuckDB** (in process: data lake connections and joins across connections), a **sandbox** container (Python steps of the Data Agent), customer warehouses (read-only) and LLM and embedding providers.
 
 ### Request Flow
 
@@ -205,24 +209,27 @@ All components served from the same base URL via Nginx reverse proxy:
 
 | Component | Technology | Version | Purpose |
 |-----------|------------|---------|---------|
-| **Runtime** | Node.js | 18+ | Server runtime |
+| **Runtime** | Node.js | 20 (images) | Server runtime |
 | **Language** | TypeScript | 5.x | Type safety |
-| **Backend Framework** | NestJS | 10.x | API structure |
-| **HTTP Adapter** | Fastify | 4.x | High-performance HTTP |
+| **Backend Framework** | NestJS | 11.x | API structure |
+| **HTTP Adapter** | Fastify (`@nestjs/platform-fastify`) | 11.x | High-performance HTTP |
 | **Frontend Framework** | React | 18.x | UI rendering |
 | **UI Library** | Material UI (MUI) | 5.x | Component library |
 | **Database** | PostgreSQL | 14+ | Data persistence |
 | **ORM** | Prisma | 5.x | Database access |
+| **Graph Database** | Neo4j | 5 (community) | Ontology graphs and vector search |
+| **Analytical Engine** | DuckDB | - | Parquet on S3 or Azure Blob, joins across connections |
 
 ### 4.2 Authentication & Security
 
 | Component | Technology | Purpose |
 |-----------|------------|---------|
 | **OAuth Strategy** | Passport.js | OAuth flow handling |
-| **OAuth Provider** | Google OAuth 2.0 | Primary identity provider |
+| **OAuth Providers** | Google OAuth 2.0, Microsoft (Azure AD) | Identity providers, both optional |
+| **Password Hashing** | Argon2id | Optional email and password sign-in |
 | **Token Format** | JWT (HS256) | Stateless authentication |
 | **Validation** | Zod | Runtime schema validation |
-| **Security Headers** | Helmet (via Nginx) | HTTP security headers |
+| **Security Headers** | Nginx `add_header` | HTTP security headers |
 
 ### 4.3 Infrastructure
 
@@ -261,78 +268,42 @@ All components served from the same base URL via Nginx reverse proxy:
 Knecta/
 ├── apps/
 │   ├── api/                          # Backend API (NestJS + Fastify)
-│   │   ├── src/
-│   │   │   ├── auth/                 # Authentication module
-│   │   │   │   ├── controllers/
-│   │   │   │   ├── services/
-│   │   │   │   ├── guards/
-│   │   │   │   ├── strategies/
-│   │   │   │   └── decorators/
-│   │   │   ├── users/                # User management module
-│   │   │   ├── settings/             # Settings module (user + system)
-│   │   │   ├── allowlist/            # Email allowlist module
-│   │   │   ├── health/               # Health check module
-│   │   │   ├── prisma/               # Prisma service
-│   │   │   ├── common/               # Shared utilities
-│   │   │   │   ├── constants/
-│   │   │   │   ├── filters/
-│   │   │   │   └── interceptors/
-│   │   │   ├── config/               # Configuration module
+│   │   ├── src/                      # One folder per area:
+│   │   │   ├── auth/ users/ allowlist/ device-auth/ pat/ test-auth/ auth-status/
+│   │   │   ├── oauth/ mcp/           # OAuth server and MCP endpoint
+│   │   │   ├── connections/ discovery/ catalog/ data-imports/ storage/
+│   │   │   ├── semantic-models/ ontologies/ neo-graph/ embedding/
+│   │   │   ├── data-agent/ sandbox/ llm/ benchmarks/
+│   │   │   ├── settings/ home/ about/ health/ notifications/
+│   │   │   ├── common/ config/ prisma/ cli/
 │   │   │   └── main.ts               # Application entry
-│   │   ├── prisma/
-│   │   │   ├── schema.prisma         # Database schema
-│   │   │   ├── migrations/           # Migration history
-│   │   │   └── seed.ts               # Database seeding
+│   │   ├── prisma/                   # schema.prisma, migrations/, seed.ts
 │   │   ├── test/                     # Integration tests
 │   │   └── Dockerfile
 │   │
 │   └── web/                          # Frontend (React + MUI)
-│       ├── src/
-│       │   ├── components/           # Reusable UI components
-│       │   ├── pages/                # Page components
-│       │   ├── contexts/             # React context providers
-│       │   ├── hooks/                # Custom hooks
-│       │   ├── services/             # API client
-│       │   ├── theme/                # MUI theme configuration
-│       │   ├── types/                # TypeScript types
-│       │   └── __tests__/            # Component tests
+│       ├── src/                      # components/, pages/, ui/ (kit), contexts/, hooks/,
+│       │                             # services/, config/, theme/, types/, __tests__/
 │       └── Dockerfile
 │
+├── tools/app/                        # `app` command line client
+├── scripts/                          # Repository scripts (validate, migrations, checks)
 ├── docs/                             # Documentation
 │   ├── ARCHITECTURE.md               # This document
-│   ├── SECURITY-ARCHITECTURE.md      # Security details
 │   ├── API.md                        # API reference
-│   ├── DEVELOPMENT.md                # Development guide
-│   ├── TESTING.md                    # Testing guide
-│   ├── DEVICE-AUTH.md                # Device auth guide
-│   ├── System_Specification_Document.md  # Full specification
-│   └── specs/                        # Implementation specifications
-│       ├── 01-project-setup.md
-│       ├── 02-database-schema.md
-│       └── ... (24 specs total)
+│   ├── SECURITY-ARCHITECTURE.md      # Security details
+│   ├── specs/                        # Feature specifications
+│   └── guides/                       # How-to guides
 │
-├── infra/                            # Infrastructure configuration
-│   ├── compose/
-│   │   ├── base.compose.yml          # Core services
-│   │   ├── dev.compose.yml           # Development overrides
-│   │   ├── prod.compose.yml          # Production overrides
-│   │   ├── otel.compose.yml          # Observability stack
-│   │   └── .env.example              # Environment template
-│   ├── nginx/
-│   │   └── nginx.conf                # Reverse proxy config
-│   └── otel/
-│       ├── otel-collector-config.yaml
-│       └── uptrace.yml
+├── infra/
+│   ├── compose/                      # base, dev, prod, otel and test compose files, .env.example
+│   ├── nginx/nginx.conf              # Reverse proxy config
+│   ├── otel/                         # Collector and Uptrace config
+│   └── deploy/                       # Deployment scripts
 │
-├── .claude/                          # AI agent configuration
-│   └── agents/
-│       ├── backend-dev.md            # Backend specialist
-│       ├── frontend-dev.md           # Frontend specialist
-│       ├── database-dev.md           # Database specialist
-│       ├── testing-dev.md            # Testing specialist
-│       └── docs-dev.md               # Documentation specialist
-│
-├── CLAUDE.md                         # AI assistant guidance
+├── .claude/agents/                   # AI agent configuration
+├── AGENTS.md                         # Shared rules for coding agents
+├── CLAUDE.md                         # Claude Code specifics
 └── README.md                         # Project overview
 ```
 
@@ -389,7 +360,7 @@ The storage system uses a provider abstraction pattern to support multiple cloud
 ├─────────────────────────────────────────────────────────────┤
 │  Storage Provider Interface                                  │
 │  ├── S3StorageProvider (implemented)                         │
-│  └── AzureStorageProvider (future)                          │
+│  └── other providers (not implemented)                       │
 ├─────────────────────────────────────────────────────────────┤
 │  Object Processing Pipeline                                  │
 │  └── Async post-upload processing with pluggable processors  │
@@ -457,7 +428,7 @@ apps/api/src/storage/
 │   └── interfaces/
 ├── providers/
 │   ├── storage-provider.interface.ts
-│   └── s3-storage.provider.ts
+│   └── s3/
 └── processing/
     ├── object-processing.service.ts
     └── processors/
@@ -493,6 +464,10 @@ Details: `docs/specs/DATABASE-CONNECTIONS.md` ("Read-only by construction", "Age
 
 ### 5.6 Data Agent and Ontology
 
+![A Data Agent answer with its result table, limitations and the SQL behind it](ux/screenshots/web-agent-answered-desktop-dark.png)
+
+*An answer in the chat, with the Insights panel showing the SQL that ran.*
+
 The Data Agent answers questions over a warehouse using an ontology: an OSI semantic model projected into Neo4j as a graph. Ontology navigation is **deterministic code**; the LLM maps the question to the objects the code returns and writes SQL around them. The full behaviour is in `docs/specs/DATA_AGENT.md`; the graph model is in `docs/specs/ONTOLOGY.md`. Why it looks like this: `docs/research/data-agent-v2.md`.
 
 ```mermaid
@@ -511,7 +486,7 @@ flowchart LR
   NeoO --> Neo[("Neo4j<br/>ontology graph v2")]
   Disc --> Pool["WarehouseConnectionPool"]
   Pool --> WH[("Warehouse<br/>read-only")]
-  LLM --> Prov["OpenAI / Anthropic / Azure"]
+  LLM --> Prov["OpenAI / Anthropic / Azure OpenAI /<br/>Snowflake Cortex / Databricks"]
 ```
 
 | Component | Location | Role |
@@ -523,7 +498,7 @@ flowchart LR
 | Value index | `apps/api/src/ontologies/value-index/` | Distinct values of low-cardinality text columns, matched to filter words |
 | Verified queries | `apps/api/src/ontologies/verified-queries/` | Approved question and SQL pairs, retrieved as examples |
 | Warehouse access | `apps/api/src/discovery/`, `apps/api/src/connections/drivers/`, `apps/api/src/connections/pool/` | Read-only validation, dry run, pooled sessions, row cap (section 5.5) |
-| Benchmark | `apps/api/test/benchmark/` | 76-question harness that measures accuracy, latency and LLM calls |
+| Benchmark | `apps/api/src/benchmarks/`, `apps/api/test/benchmark/` | The product feature and the developer runner: accuracy, latency and LLM calls ([BENCHMARKS](specs/BENCHMARKS.md)) |
 
 **Data flow for a question**
 
@@ -533,7 +508,9 @@ flowchart LR
 4. The executor sends SQL to the warehouse through `DiscoveryService` (dry run, then run with the row cap at the warehouse).
 5. The final message, its metadata (plan, join plan, results, verification report, caveats, lineage, turn summary) and the traces are stored in PostgreSQL.
 
-**Ontology lifecycle.** An ontology is created from a semantic model (`POST /api/ontologies`), which writes the graph and embeddings and schedules a value index build. It is immutable until `POST /api/ontologies/:id/rebuild` reloads it from the semantic model, which also clears the join topology and grounding caches and re-validates the ontology's verified queries.
+**Ontology lifecycle.** An ontology is created from a semantic model (`POST /api/ontologies`), which writes the graph and embeddings and schedules a value index build. Both run in the background in recorded steps, as does deletion. The physical graph changes only when `POST /api/ontologies/:id/rebuild` reloads it from the semantic model, which also clears the join topology and grounding caches and re-validates the ontology's verified queries.
+
+**Related parts.** A `deep_research` message runs a separate research graph ([DATA_AGENT_RESEARCH](specs/DATA_AGENT_RESEARCH.md)). A question over several connections runs one read-only query per connection and joins the results in DuckDB. The business layer (concepts, relationships, mappings) lives in PostgreSQL and is projected into Neo4j ([ONTOLOGY](specs/ONTOLOGY.md)). The semantic model agent builds models from connections ([SEMANTIC-MODELS](specs/SEMANTIC-MODELS.md)), and hosted AI clients reach the agent through MCP with OAuth ([MCP](specs/MCP.md)).
 
 **Design decisions**
 
@@ -541,6 +518,20 @@ flowchart LR
 - **Exact vector search, no vector index per ontology.** Many ontologies are about a thousand nodes, and exact cosine similarity scoped by `ontologyId` is fast at that size. A 2,000-table model gives about 42,000 nodes; the [build scale check](TESTING.md#ontology-build-scale-check-epic-690) builds that size but does not measure this search. The scoped exact search also avoids the shared-index problem where hits from other ontologies crowd out the right one.
 - **Embeddings are optional at runtime.** If embedding fails or an ontology was built before field embeddings existed, grounding degrades to dataset-level or lexical retrieval and records a warning, instead of failing.
 - **PostgreSQL holds Knecta's own data**; the warehouse is never written to. Value index rows and verified queries are warehouse-derived or user-authored data stored in PostgreSQL, with the access rules in `docs/SECURITY-ARCHITECTURE.md`.
+
+### 5.7 Background Work
+
+Work runs inside the API process; there is no job queue or worker container.
+
+| Work | When | Location (`apps/api/src/`) |
+|---|---|---|
+| Ontology build, rebuild and value index | After the request returns | `ontologies/build/`, `ontologies/value-index/` |
+| Ontology deletion (resumed after a restart) | After the request returns | `ontologies/deletion/` |
+| Ontology Doctor schedule | Every 15 minutes, plus after a rebuild or model change | `ontologies/doctor/` |
+| Benchmarks, suite installs and component checks | After the request returns | `benchmarks/` |
+| Cleanup of device codes, refresh tokens, personal access tokens, OAuth rows and storage uploads | Daily | `*/tasks/`, `*-cleanup.task.ts` |
+| Expiry of idle MCP sessions | On a timer | `mcp/mcp-sessions.task.ts` |
+| LLM trace retention (Data Agent; semantic model suggestions and drafts) | Daily | `data-agent/diagnostics/`, `semantic-models/trace-retention/` |
 
 ---
 
@@ -651,6 +642,17 @@ flowchart LR
 └────────────────────┘
 ```
 
+The diagram covers the core tables only (columns are a selection). The other tables of `apps/api/prisma/schema.prisma`:
+
+| Area | Tables |
+|---|---|
+| Sign-in and clients | `user_credentials`, `personal_access_tokens`, `oauth_clients`, `oauth_pending_authorizations`, `oauth_authorization_codes`, `oauth_grants`, `oauth_refresh_tokens`, `mcp_sessions` |
+| Connections and imports | `data_connections`, `data_imports`, `data_import_runs` |
+| Semantic models | `semantic_models`, `semantic_model_sources`, `semantic_model_runs`, `semantic_model_context_parts`, `semantic_model_elements` |
+| Ontologies | `ontologies`, `ontology_builds`, `ontology_deletions`, `ontology_field_values`, `ontology_field_value_stats`, `ontology_business_models`, `ontology_concepts`, `ontology_concept_relationships`, `ontology_concept_mappings`, `ontology_doctor_runs`, `ontology_doctor_findings`, `ontology_doctor_acknowledgements`, `ontology_doctor_schedules` |
+| Data Agent and LLM | `data_chats`, `data_chat_messages`, `data_chat_shares`, `data_agent_preferences`, `data_agent_verified_queries`, `data_agent_answer_feedback`, `data_agent_answer_reviews`, `llm_traces`, `llm_providers` |
+| Benchmarks | `benchmark_suite_installs`, `benchmarks`, `benchmark_trials`, `benchmark_check_runs` |
+
 ### 6.2 JSONB Schema Definitions
 
 #### User Settings Shape
@@ -662,7 +664,10 @@ flowchart LR
     "displayName": "string | null",
     "useProviderImage": true,
     "customImageUrl": "string | null"
-  }
+  },
+  "defaultProvider": "optional",
+  "notifications": { "browser": true, "email": true, "sms": false },
+  "dataAgent": { "activityLogOpen": false }
 }
 ```
 
@@ -670,18 +675,12 @@ flowchart LR
 
 ```json
 {
-  "ui": {
-    "allowUserThemeOverride": true
-  },
-  "security": {
-    "jwtAccessTtlMinutes": 15,
-    "refreshTtlDays": 14
-  },
-  "features": {
-    "exampleFlag": false
-  }
+  "ui": { "allowUserThemeOverride": true },
+  "features": { "exampleFlag": false }
 }
 ```
+
+Optional blocks: `agentConfigs`, `notifications`, `mcp`, `dataAgent`, `benchmarks`, `auth`, `semanticModel`, `ontologyDoctor`. Keys and defaults are in [SETTINGS](specs/SETTINGS.md).
 
 ### 6.3 Database Design Principles
 
@@ -760,39 +759,15 @@ flowchart LR
 
 ### 7.3 RBAC Model
 
-```
-                    ┌─────────────────────────────────────────────┐
-                    │                 PERMISSIONS                  │
-                    ├─────────────────────────────────────────────┤
-                    │ system_settings:read  │ system_settings:write│
-                    │ user_settings:read    │ user_settings:write  │
-                    │ users:read            │ users:write          │
-                    │ rbac:manage           │ allowlist:read       │
-                    │ allowlist:write       │                      │
-                    └────────────┬───────────┴──────────────────────┘
-                                 │
-        ┌────────────────────────┼────────────────────────┐
-        │                        │                        │
-        ▼                        ▼                        ▼
-┌───────────────┐      ┌───────────────┐      ┌───────────────┐
-│     ADMIN     │      │  CONTRIBUTOR  │      │    VIEWER     │
-├───────────────┤      ├───────────────┤      ├───────────────┤
-│ ALL           │      │ user_settings:│      │ user_settings:│
-│ PERMISSIONS   │      │   read/write  │      │   read        │
-│               │      │               │      │               │
-│ (Full Access) │      │ (Standard     │      │ (Least        │
-│               │      │  User)        │      │  Privilege)   │
-└───────────────┘      └───────────────┘      └───────────────┘
-        │                        │                        │
-        └────────────────────────┼────────────────────────┘
-                                 │
-                                 ▼
-                        ┌───────────────┐
-                        │     USERS     │
-                        │  (Many-to-Many│
-                        │   Assignment) │
-                        └───────────────┘
-```
+Users get roles (many to many) and roles hold permissions. The seed (`apps/api/prisma/seed.ts`) assigns:
+
+| Permission group | Admin | Contributor | Viewer |
+|---|---|---|---|
+| `user_settings:read/write` | yes | yes | yes |
+| `connections`, `semantic_models`, `ontologies`, `data_agent`, `data_imports` | all | read, write, delete (connections also test; semantic models also generate) | read |
+| `storage` | read, write, delete_any | read, write | read |
+| `llm_providers` | read, write, delete | read | read |
+| `system_settings`, `users`, `allowlist`, `rbac:manage`, `oauth_clients`, `benchmarks:read/run`, `data_agent:diagnostics` | all | none | none |
 
 ### 7.4 Access Control Layers
 
@@ -834,15 +809,21 @@ Before OAuth authentication completes:
 
 | Category | Base Path | Auth Required | Description |
 |----------|-----------|---------------|-------------|
-| **Health** | `/api/health/*` | No | Liveness/readiness probes |
+| **Health** | `/api/health`, `/api/health/*` | No | Liveness/readiness probes |
 | **Auth** | `/api/auth/*` | Varies | OAuth, JWT, sessions |
 | **Users** | `/api/users/*` | Yes (Admin) | User management |
 | **Settings** | `/api/user-settings/*` | Yes | User preferences |
 | **System Settings** | `/api/system-settings/*` | Yes (Admin) | App configuration |
 | **Allowlist** | `/api/allowlist/*` | Yes (Admin) | Access control |
 | **About** | `/api/admin/about` | Yes (`system_settings:read`) | Deployed commit, uptime, latest migration |
+| **Data** | `/api/connections/*`, `/api/catalog/*`, `/api/data-imports/*`, `/api/storage/*` | Yes | Warehouses, imports and files |
+| **Semantics** | `/api/semantic-models/*`, `/api/ontologies/*` | Yes | Models, ontologies, Doctor |
+| **Data Agent** | `/api/data-agent/*` | Yes (share view public) | Chats, streaming, MCP |
+| **AI and clients** | `/api/llm/*`, `/api/benchmarks/*`, `/api/oauth/*`, `/api/pat` | Varies | Providers, benchmarks, OAuth, tokens |
 
-### 8.2 Complete Endpoint Reference
+### 8.2 Core Endpoint Reference
+
+The foundation endpoints only. Every route is in [API.md](API.md).
 
 #### Authentication Endpoints
 
@@ -851,6 +832,10 @@ Before OAuth authentication completes:
 | `GET` | `/api/auth/providers` | Public | List enabled OAuth providers |
 | `GET` | `/api/auth/google` | Public | Initiate Google OAuth |
 | `GET` | `/api/auth/google/callback` | Public | OAuth callback handler |
+| `GET` | `/api/auth/microsoft`, `/api/auth/microsoft/callback` | Public | Microsoft OAuth |
+| `POST` | `/api/auth/login` | Public | Email and password sign-in (404 while off) |
+| `POST` | `/api/auth/password/change` | JWT | Change or set own password |
+| `POST` | `/api/auth/logout-others` | JWT | Sign out other sessions |
 | `POST` | `/api/auth/refresh` | Cookie | Refresh access token |
 | `POST` | `/api/auth/logout` | JWT | Single session logout |
 | `POST` | `/api/auth/logout-all` | JWT | All sessions logout |
@@ -936,11 +921,11 @@ The commit comes from the Docker build args `GIT_SHA`, `GIT_REF` and `BUILD_TIME
 ```json
 {
   "statusCode": 400,
+  "code": "BAD_REQUEST",
   "message": "Human readable error message",
-  "error": "BadRequest",
-  "details": {
-    // Additional context
-  }
+  "details": {},
+  "timestamp": "2024-01-01T00:00:00.000Z",
+  "path": "/api/..."
 }
 ```
 
@@ -952,11 +937,14 @@ The commit comes from the Docker build args `GIT_SHA`, `GIT_REF` and `BUILD_TIME
 
 | Page | Route | Auth | Role | Purpose |
 |------|-------|------|------|---------|
-| Login | `/login` | Public | - | OAuth provider selection |
+| Login | `/login` | Public | - | Sign in with a provider or email and password |
 | Auth Callback | `/auth/callback` | Public | - | Token handling |
-| Home | `/` | Required | Any | Dashboard |
-| Settings hub | `/settings` | Required | Any | Cards: Profile, Appearance, Access tokens, Default AI provider (`/settings/profile`, `/settings/appearance`, `/settings/tokens`, `/settings/ai-provider`) |
-| Administration hub | `/admin/settings` | Required | Admin | Cards, each its own page, guarded by its permission (`/admin/settings/users`, `allowlist`, `llm-providers`, `agents`, `interface`, `feature-flags`, `advanced`) |
+| Home | `/` | Required | Any | Ask a question, recent chats, attention items |
+| Chats (Data Agent) | `/agent`, `/agent/:chatId` | Required | by permission | Questions and answers |
+| Build | `/connections`, `/semantic-models`, `/ontologies`, `/data-imports` | Required | by permission | Data sources, models, ontologies, imports |
+| Shared chat | `/share/:shareToken` | Public | - | Read-only shared chat |
+| Settings hub | `/settings` | Required | Any | Cards, each its own page (`/settings/profile`, `/settings/appearance`, `/settings/security`, `/settings/tokens`, `/settings/ai-provider`, `/settings/connected-apps`) |
+| Administration hub | `/admin/settings` | Required | Admin | Cards, each its own page, guarded by its permission (`/admin/settings/users`, `allowlist`, `authentication`, `llm-providers`, `agents` and more; the list is `apps/web/src/config/adminSections.ts`) |
 | Device Activation | `/activate` | Required | Any | Device auth approval |
 | Test Login | `/testing/login` | Public | - | Test auth bypass (dev only) |
 
@@ -967,32 +955,33 @@ The commit comes from the Docker build args `GIT_SHA`, `GIT_REF` and `BUILD_TIME
 ### 9.2 Context Providers
 
 ```tsx
-<App>
-  <ThemeProvider>        {/* MUI theme + dark mode */}
-    <AuthProvider>       {/* Authentication state */}
-      <SettingsProvider> {/* User settings */}
-        <RouterProvider> {/* React Router */}
-          <Layout>
-            <Pages />
-          </Layout>
-        </RouterProvider>
-      </SettingsProvider>
+<BrowserRouter>              {/* main.tsx */}
+  <ThemeContextProvider>     {/* light, dark, system; wraps the MUI ThemeProvider */}
+    <AuthProvider>           {/* authentication state */}
+      <NotificationProvider> {/* notifications */}
+        <Routes />
+      </NotificationProvider>
     </AuthProvider>
-  </ThemeProvider>
-</App>
+  </ThemeContextProvider>
+</BrowserRouter>
 ```
 
 ### 9.3 Authentication State
 
+`apps/web/src/contexts/AuthContext.tsx` (abridged):
+
 ```typescript
-interface AuthContext {
-  user: User | null;
-  isAuthenticated: boolean;
+interface AuthContextValue {
+  user: PasswordAwareUser | null;
   isLoading: boolean;
-  accessToken: string | null;
+  isAuthenticated: boolean;
+  providers: AuthProviderType[];
+  passwordEnabled: boolean;
+  passwordChangeRequired: boolean;
   login: (provider: string) => void;
-  logout: () => Promise<void>;
-  refreshToken: () => Promise<void>;
+  loginWithPassword: (email: string, password: string) => Promise<PasswordSignInResult>;
+  logout: (redirectTo?: string) => Promise<void>;
+  refreshUser: () => Promise<void>;
 }
 ```
 
@@ -1028,6 +1017,8 @@ services:
   neo4j:        # Graph database for ontologies
   sandbox:      # Python code execution
 
+# Development only (dev.compose.yml): pgadmin (port 5050); Neo4j ports 7474 and 7687
+
 # PostgreSQL is not a compose service: it is an external server,
 # reached by the api container through the external Docker network devnet.
 
@@ -1036,6 +1027,7 @@ services:
   otel-collector:  # OpenTelemetry Collector
   uptrace:         # Trace/metric visualization (port 14318)
   clickhouse:      # Uptrace storage backend
+  uptrace-pg:      # Uptrace's own metadata database
 ```
 
 ### 10.2 Network Topology
@@ -1099,6 +1091,11 @@ GOOGLE_CALLBACK_URL=http://localhost:8319/api/auth/google/callback
 # Admin Bootstrap
 INITIAL_ADMIN_EMAIL=admin@example.com
 
+# Neo4j and credential encryption
+NEO4J_USER=neo4j
+NEO4J_PASSWORD=<password>
+ENCRYPTION_KEY=<32-byte-key>
+
 # Observability
 OTEL_ENABLED=true
 OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318
@@ -1152,7 +1149,7 @@ Request → Nginx → API → Database
 
 ### 12.1 Testing Strategy Overview
 
-The project uses a **mocked database approach** for all tests by default. This provides fast, isolated tests without requiring a running PostgreSQL instance.
+The project uses a **mocked database approach** by default. This provides fast, isolated tests without requiring a running PostgreSQL instance. Some suites (for example `*.pg.integration.spec.ts`) use real PostgreSQL or Neo4j and are skipped unless their environment variables are set; see [TESTING](TESTING.md).
 
 ```
 ┌─────────────────────────────────────────────────────────────────────────┐
@@ -1182,6 +1179,8 @@ The project uses a **mocked database approach** for all tests by default. This p
 ```
 
 ### 12.2 Backend Test Structure
+
+A representative selection, not the full list.
 
 ```
 apps/api/
@@ -1321,6 +1320,8 @@ describe('Auth Controller (Integration)', () => {
 
 ### 12.4 Frontend Test Structure
 
+A representative selection, not the full list.
+
 ```
 apps/web/src/
 └── __tests__/
@@ -1337,10 +1338,9 @@ apps/web/src/
     │   ├── common/
     │   │   ├── LoadingSpinner.test.tsx
     │   │   └── ProtectedRoute.test.tsx
-    │   ├── navigation/
-    │   │   ├── AppBar.test.tsx
-    │   │   ├── (shell tests live in components/shell/)
-    │   │   └── UserMenu.test.tsx
+    │   ├── shell/
+    │   │   ├── ShellLayout.test.tsx
+    │   │   └── ShellUserMenu.test.tsx
     │   └── admin/
     │       ├── UserList.test.tsx
     │       ├── AllowlistTable.test.tsx
@@ -1350,8 +1350,8 @@ apps/web/src/
     │   └── ThemeContext.test.tsx
     ├── pages/
     │   ├── LoginPage.test.tsx
-    │   ├── UserSettingsPage.test.tsx
-    │   └── SystemSettingsPage.test.tsx
+    │   ├── HomePage.test.tsx
+    │   └── DataAgentPage.test.tsx
     └── services/
         └── api.test.ts
 ```
@@ -1514,7 +1514,7 @@ export default defineConfig({
 
 ### 12.9 Important Notes
 
-1. **No Real Database Required**: All tests run with mocked Prisma - no PostgreSQL needed
+1. **No Real Database Required by Default**: Tests run with mocked Prisma; the real-database suites are opt-in
 2. **Test File Naming**:
    - Backend unit: `*.spec.ts` (co-located with source)
    - Backend integration: `*.integration.spec.ts` (in test/ directory)
@@ -1538,6 +1538,7 @@ This project uses specialized AI coding agents for different domains:
 | `database-dev` | `.claude/agents/database-dev.md` | Data Layer | Prisma schema, migrations, seeds, queries |
 | `testing-dev` | `.claude/agents/testing-dev.md` | Quality | Jest, Supertest, Vitest, RTL, type checking |
 | `docs-dev` | `.claude/agents/docs-dev.md` | Documentation | Architecture, API, security docs |
+| `ops-dev` | `.claude/agents/ops-dev.md` | Operations | Container rebuilds, migrations, typecheck (no state-changing git) |
 
 ### 13.2 Agent Invocation Rules
 
@@ -1653,7 +1654,7 @@ npm run prisma:generate
 See [Section 12: Testing Architecture](#12-testing-architecture) for comprehensive testing documentation.
 
 ```bash
-# Backend tests (all use mocked database)
+# Backend tests (mocked database by default)
 cd apps/api
 npm test                    # All tests (unit + integration)
 npm run test:watch          # Watch mode
@@ -1710,7 +1711,6 @@ cd apps/web && npm test
 
 | Document | Purpose |
 |----------|---------|
-| [System_Specification_Document.md](System_Specification_Document.md) | Full system requirements |
 | [SECURITY-ARCHITECTURE.md](SECURITY-ARCHITECTURE.md) | Detailed security documentation |
 | [API.md](API.md) | API endpoint reference |
 | [DEVELOPMENT.md](DEVELOPMENT.md) | Development guide |
@@ -1720,15 +1720,14 @@ cd apps/web && npm test
 
 ### 15.3 Specification Index
 
-Implementation specs in `docs/specs/`:
+Feature specs in `docs/specs/`:
 
-| Phase | Specs | Description |
-|-------|-------|-------------|
-| Foundation | 01-03 | Project setup, database schema, seeds |
-| API Core | 04-07 | NestJS setup, OAuth, JWT, RBAC |
-| API Features | 08-12 | Users, settings, health, observability |
-| Frontend | 13-18 | React setup, pages, components |
-| Testing | 19-24 | Test frameworks, unit/integration tests |
+| Area | Specs |
+|---|---|
+| Data sources | [DATABASE-CONNECTIONS](specs/DATABASE-CONNECTIONS.md), [CLOUD-STORAGE-CONNECTIONS](specs/CLOUD-STORAGE-CONNECTIONS.md), [DATA_IMPORT](specs/DATA_IMPORT.md) |
+| Semantics | [SEMANTIC-MODELS](specs/SEMANTIC-MODELS.md), [ONTOLOGY](specs/ONTOLOGY.md), [ONTOLOGY-DOCTOR](specs/ONTOLOGY-DOCTOR.md) |
+| Data Agent | [DATA_AGENT](specs/DATA_AGENT.md), [DATA_AGENT_CHARTS](specs/DATA_AGENT_CHARTS.md), [DATA_AGENT_RESEARCH](specs/DATA_AGENT_RESEARCH.md), [BENCHMARKS](specs/BENCHMARKS.md) |
+| Platform | [LLM-PROVIDERS](specs/LLM-PROVIDERS.md), [MCP](specs/MCP.md), [SETTINGS](specs/SETTINGS.md), [NOTIFICATIONS](specs/NOTIFICATIONS.md), [AZURE-AD-AUTH](specs/AZURE-AD-AUTH.md) |
 
 ---
 
@@ -1737,3 +1736,4 @@ Implementation specs in `docs/specs/`:
 | Version | Date | Author | Changes |
 |---------|------|--------|---------|
 | 1.0 | January 2026 | AI Assistant | Initial comprehensive architecture document |
+| 1.1 | December 2026 | AI Assistant | Accuracy audit (#779) |

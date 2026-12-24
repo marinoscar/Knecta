@@ -30,7 +30,7 @@ On the **Datasets** tab press **Add dataset**, then choose:
 - **From a table.** Pick a table that is not in the model yet. Fields, data types, keys, comments and declared foreign keys come from the database catalog. No AI call. You can also open **Schema changes** and press **Add without AI** on a new table.
 - **By hand.** Start from an empty dataset. It needs a name, a source (`database.schema.table`) and at least one field.
 
-<img src="../ux/screenshots/web-semantic-model-add-dataset-choice-desktop-dark.png" alt="Add dataset dialog with the choices From a table and By hand" width="100%">
+<img src="../ux/screenshots/web-semantic-model-query-dataset-choice-desktop-dark.png" alt="Add dataset dialog with the choices From a table, From a query and By hand" width="100%">
 
 <img src="../ux/screenshots/web-semantic-model-add-dataset-tables-desktop-dark.png" alt="Table picker with a schema list, a search box and the tables that are not in the model" width="100%">
 
@@ -58,8 +58,6 @@ The **Relationships** section has three sources: the foreign keys of the databas
 A dataset can be the result of one read-only query, such as a join of two tables. Knecta then treats the result as one table with its own fields, key, relationships and metrics. Nothing is created or copied in your database.
 
 To add one, open the **Datasets** tab, press **Add dataset** and choose **From a query**. The choice is hidden when an administrator turned query datasets off.
-
-<img src="../ux/screenshots/web-semantic-model-query-dataset-choice-desktop-dark.png" alt="Add dataset dialog with the choices From a table, From a query and By hand" width="100%">
 
 It works on PostgreSQL, Snowflake, S3 and Azure Blob connections.
 

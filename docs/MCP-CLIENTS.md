@@ -80,7 +80,7 @@ Every app sends you to the same Knecta page. It shows:
 - the **permissions** the app asks for, each with a checkbox;
 - **Allow** and **Deny**.
 
-![The consent page](ux/screenshots/web-oauth-consent-desktop-light.png)
+![The consent page](ux/screenshots/web-oauth-consent-desktop-dark.png)
 
 | Permission shown | Scope | What it lets the app do |
 |---|---|---|
@@ -102,7 +102,7 @@ If the page says the request expired, close the window and connect again from th
 
 Replace `<MCP URL>` with `https://knecta.example.com/api/data-agent/mcp`. You can copy it from **Settings** → **Connected apps**.
 
-![Connected apps in settings](ux/screenshots/web-settings-connected-apps-desktop-light.png)
+![Connected apps in settings](ux/screenshots/web-settings-connected-apps-desktop-dark.png)
 
 ### ChatGPT
 
@@ -196,7 +196,7 @@ Use this if Option A fails, or if dynamic registration is off. You first create 
    | Refresh URL | `https://knecta.example.com/api/oauth/token` (same as Token URL) |
    | Scopes | `ontologies:read data_agent:read data_agent:write` |
 
-   ![The AI clients page with the Connect a client section](ux/screenshots/web-admin-ai-clients-desktop-light.png)
+   ![The AI clients page with the Connect a client section](ux/screenshots/web-admin-ai-clients-desktop-dark.png)
 
 5. Create the connection. Copilot Studio now shows a **Callback URL**. It is created for this connector and looks like `https://global.consent.azure-apim.net/redirect/<id>`. Copy it.
 6. In Knecta, open the client you created and choose **Edit redirect URIs**. Replace the temporary address with the callback URL. Save.

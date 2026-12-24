@@ -79,7 +79,7 @@ The first Grounding box is `GroundingService.buildContextPack`; it runs before t
 
 ### Answer-time guards (epic #166)
 
-Eight guards act at answer time. Each has a switch under `dataAgent.guards` (see [SETTINGS.md](SETTINGS.md#data-agent-answer-time-guards-dataagentguards-epic-166)), is a pure check or a bounded step, and records its outcome in the message metadata. With a switch off, the agent behaves as before that guard existed.
+Ten guards act at answer time. All but repair suggestions have a switch under `dataAgent.guards` (see [SETTINGS.md](SETTINGS.md#data-agent-answer-time-guards-dataagentguards-epic-166)), is a pure check or a bounded step, and records its outcome in the message metadata. With a switch off, the agent behaves as before that guard existed.
 
 | Guard | Switch, default | Where it runs | Extra LLM calls | Metadata | Caveat or answer text |
 |---|---|---|---|---|---|
@@ -621,6 +621,10 @@ With `dataAgent.guards.requirementsCheck.enabled` on (off by default), the Route
 
 ## 8. Explanation, streaming and charts
 
+![A chat answer with its result table, a limitations note, a Verified chip, feedback buttons and the Insights panel with its summary tiles and SQL queries](../ux/screenshots/web-agent-answered-desktop-dark.png)
+
+*A finished data answer in the web app, with the Insights panel open. Sample data.*
+
 ### The Explainer
 
 The Explainer (`nodes/explainer.node.ts`) writes the answer. Its cases:
@@ -646,6 +650,10 @@ When the pack carries business concepts (BO.13) the prompt adds "Business defini
 The Explainer builds `dataLineage` in code (no LLM, `agent/sql/sql-lineage.ts`, DA4.3). The datasets, joins (`from`, `to`, `on` as `left columns = right columns`) and filters (`dataset.column OPERATOR literal`, `(expression)` for a non-literal, `(after aggregation)` for HAVING) come from `analyzeSql` of the SQL that ran for each step with a result: the repaired statement after a repair, else the generated one. Tables map back to dataset names through the context pack and the join plan (a table that maps to none keeps its name as written). The time window and grain come from the plan. `rowCount` is the row count of the final SQL step in plan order, not a sum. `source` is `parsed_sql`. When any statement cannot be analysed (or the connection has no parser dialect) the whole lineage comes from the plan as before (the plan's datasets, the join plan's joins, the plan's filters), `source` is `plan`, and the caveat "The data lineage and the evidence come from the plan, not from the SQL that ran: step N could not be analysed (<reason>)." is stored (the evidence receipt below is then `declared` too). With no SQL step (Python only) the lineage comes from the plan without a caveat and without `source`.
 
 ### Evidence receipt (DA4.4, #337)
+
+![The How this was answered section of an answer, listing definitions, data, joins, filters and the time window](../ux/screenshots/web-agent-evidence-desktop-dark.png)
+
+*The evidence receipt under a data answer. Sample data.*
 
 Every data answer carries `metadata.evidence`, an `Evidence` object built in code by `buildEvidence` (`agent/evidence/build-evidence.ts`, pure; type in `agent/evidence/types.ts`; contract in [DATA_AGENT_RESEARCH.md](DATA_AGENT_RESEARCH.md) sections 3 and 8). No model writes it. It is built on the Explainer's data path only, so conversational, information, clarification and cannot-answer messages have none.
 
@@ -917,6 +925,8 @@ Each phase calls its own model with its own reasoning effort, set under `agentCo
 | `verifier` | Verifier's code generation | low |
 | `explainer` | Explainer | lowest |
 | `chart` | nothing: no call uses it any more | lowest |
+| `research_scope` | the scope stage of Deep research | the planner's |
+| `research_reflect` | the reflection step of Deep research | low |
 
 - A phase with no entry, or a field left out, uses the provider-level value; with none, the code default above applies. "Lowest" and "low" are mapped to the provider's own values through the capability table `llm/model-capabilities.ts`, checked against OpenAI's documentation on 2026-12-13. The effort is always sent explicitly to OpenAI; the default of a model is never relied on.
 - On Anthropic, thinking is off for the structured-output phases (router, planner, sql, chart) and no effort default is applied elsewhere.
@@ -975,6 +985,10 @@ Phase events of a research sub-run (they carry `subQuestionId`) are not steps; e
 
 ### The activity line
 
+![The activity line reading that the model is writing the query, with the timed activity log expanded below it](../ux/screenshots/web-agent-activity-log-desktop-dark.png)
+
+*The activity line with its log expanded, while an answer runs. Sample data.*
+
 `AgentProgressFeed` (DA5.2, #472) shows the feed as **one line with an optional log**; the old multi-row card no longer renders. `buildProgressFeed` (`progressFeed.ts`) also returns `activity` (ordered entries), `current` (the latest running entry) and `line` (step and model-call counts, slow and error state, research counts). Its input is the `activity` events of DA5.1 (#471; `kind`, `phase`, `detail`, `atMs`, optional `subQuestionId`), plus the phase and research events above:
 
 - **One label map** turns each `kind` into "action · detail" ("Searching the ontology · 12 datasets match", "Model is writing the query · 14 lines so far", "The model is slow to reply · no reply for 60 s", "Asking the model again · attempt 2 of 2"). Between `llm_sent` and `llm_first_token` the line reads "Sent to the model · waiting for the first reply".
@@ -1030,7 +1044,7 @@ Environment: `BENCHMARK_LLM_PROVIDER`, `BENCHMARK_LLM_MODEL`, `BENCHMARK_LLM_TEM
 
 **How to add a question.** Add an entry to the pack's `questions.yaml` with a unique `id`, the `question`, a `category`, and either a `referenceSql` that runs on the fixture schema (`knecta_bench`) or an `expect` of `cannot_answer` or `clarification`. A follow-up question sets `followUpOf` to the `id` of the question it follows. If the question needs data the fixture does not have, extend the pack (`schema.sql`, `data.ts`, `osi-model.ts`) in the same change, and raise the pack's `version` with a changelog line and the new fingerprint (`pack-fingerprint.spec.ts` fails until you do; see TESTING.md, "Suite version"). Run the new question alone with `--id` and check its result before committing.
 
-**The rule.** A change to the agent's prompts, routing, grounding or verification runs the benchmark before merge, and the pull request states the result: accuracy by category, LLM calls and latency against the last accepted report. No category may fall below the last accepted run without an explanation. The baseline taken before Data Agent v2 is in `apps/api/test/benchmark/reports/baseline/` and its numbers are in [the research record](../research/data-agent-v2.md#benchmark-results).
+**The rule.** A change to the agent's prompts, routing, grounding or verification is measured before merge, and the pull request says how. The component checks (no chat-model call: `app benchmarks checks --wait`) and the offline specs (`apps/api/test/benchmark/__tests__/`) always run and the pull request gives their result. A paid answer benchmark runs when the owner provides an LLM key and budget; the pull request then states accuracy by category, LLM calls and latency against the last accepted report, and no category may fall below that run without an explanation. Otherwise the pull request states that the answer benchmark was not run, and why. The baseline taken before Data Agent v2 is in `apps/api/test/benchmark/reports/baseline/` and its numbers are in [the research record](../research/data-agent-v2.md#benchmark-results).
 
 **Results.** Both runs: gpt-5.5, temperature 1, one run per question, no verified queries. The baseline is the agent before Data Agent v2 (`reports/baseline/`); the final run is the epic with the fast path on (`reports/da2-13-fast-path-on/`, commit `1473ff3`).
 
@@ -1065,7 +1079,7 @@ Environment: `BENCHMARK_LLM_PROVIDER`, `BENCHMARK_LLM_MODEL`, `BENCHMARK_LLM_TEM
 
 **Business ontology (BO.13, #215; always on since #538): not measured.** No answer benchmark has been run with business concepts in grounding: no LLM API key is available to the benchmark workflow. By owner decision (2026-12-22, #538) grounding on the business ontology is no longer a setting, so the last accepted run below was made without it. An ontology with no business concepts still gets the same context pack and prompts as in that run. Offline evidence: grounding unit tests (`ontologies/grounding/business-terms.spec.ts`), graph tests with a stub model (`data-agent/agent/__tests__/business-terms.spec.ts`) and `business-terms-absent.spec.ts`.
 
-**Epic #333 (Data Agent v4, #352): not measured.** No paid run was made and none of these has an answer result: the `research` category in Deep research mode, the `cannot_answer` and `ambiguous_join` categories since the epic #166 guards (issue #174, still open for the same reason), and `metricConformance`, `evidence.inPrompt` and `research.*`. The component checks and the benchmark estimate were not run either, because they need a running API and an admin session. What ran: the offline specs and the full API suite (counts in [the research record](../research/data-agent-deep-research.md#results-352)). All switches ship at their safe defaults (`research.enabled` off, `metricConformance.repair` off, `evidence.inPrompt` off). The table above is still the last accepted run.
+**Epic #333 (Data Agent v4, #352): not measured.** No paid run was made and none of these has an answer result: the `research` category in Deep research mode, the `cannot_answer` and `ambiguous_join` categories since the epic #166 guards (issue #174, still open for the same reason), and `metricConformance`, `evidence.inPrompt` and `research.*`. The component checks and the benchmark estimate were not run either, because they need a running API and an admin session. What ran: the offline specs and the full API suite (counts in [the research record](../research/data-agent-deep-research.md#results-352)). At that time all switches shipped at their safe defaults (`research.enabled` off, `metricConformance.repair` off, `evidence.inPrompt` off); #540 later removed `research.enabled`, and Deep research is now always available. The table above is still the last accepted run.
 
 **Two categories are below the baseline** with the fast path on: `ambiguous_join` (62.5% against 75.0%) and `cannot_answer` (0.0% against 14.3%). The failures are questions that expect a clarification or a refusal and get an answer, plus one result mismatch (`aj_orders_shipped_by_month_2024`). The rule above ("no category may fall below the last accepted run without an explanation") is therefore not met; these are known gaps, not explained away (section 15). Epic #166 targets both (concept coverage, ambiguous date), but that is not yet shown by a run. The p90 durations include runs that stalled on the network for more than 290 s (2 in the final run), so the p50 values describe the typical question better.
 
@@ -1086,7 +1100,6 @@ Environment: `BENCHMARK_LLM_PROVIDER`, `BENCHMARK_LLM_MODEL`, `BENCHMARK_LLM_TEM
 - **Python steps** use an LLM-written script in the sandbox. They are the least constrained part of the pipeline. The LLM-written verification code, which runs only on analytical questions for acceptance checks the code checks do not cover, is the same kind of code.
 - **The fan-out reconciliation is limited.** It compares totals of additive measures against a query the model wrote; it does not run for top-N or HAVING queries, non-additive measures, truncated results, or when the reconcile query fails (each is `not_applicable`, not `passed`).
 - **Dead code left in place.** The `ChartSpecSchema` export in `executor.node.ts`, the Executor's unused `structuredLlm` parameter, the `chart` phase-model key and `TurnSummary.verifiedQueryId` (which nothing sets) are vestigial.
-- **The graph endpoint returns embeddings.** `GET /api/ontologies/:id/graph` includes each node's embedding vector.
 - **Fast path regressions.** With the fast path on, the router answers some questions that should be clarified or refused: `ambiguous_join` is 62.5% (baseline 75.0%) and `cannot_answer` is 0.0% (baseline 14.3%) in the benchmark. Switching `dataAgent.fastPath.enabled` off restores the Planner entry for every question.
 - **The guards are unmeasured.** The DA3 guards (section 1) are covered by unit tests, but no full benchmark run exists for them (section 14). `requirementsCheck` and `answerNumbers` are off for that reason.
 - **Guard limits.** Concept coverage can refuse a question the ontology could answer when its synonyms are sparse (rollback: turn the switch off). The ambiguous-date check can add clarifications on ontologies with sparse metadata, does not inspect alternatives through different bridge tables in code, and covers the simple tier only. The empty-result probe uses a tokenizer, not a SQL parser, so OR groups, subqueries and negations are skipped (`unparsed`), and it adds warehouse queries (up to `maxFilters`). The requirements check is syntactic: it sees that a `LIMIT 5` exists, not that it is right; `scale` and `output` are not checked. The answer-numbers check is narrow: extra figures next to a supported one pass. Name suggestions come only from the context pack.
@@ -1181,7 +1194,11 @@ Components in `apps/web/src/components/data-agent/`:
 - **Status row** (`AnswerStatusRow`): verification chip, dataset count, the verified-query badge (hidden, in both layouts, when the answer's verification failed), **View SQL** and **Save as verified query** on the left; an `actions` slot on the right (`ChatMessage`'s `answerActions` prop) for answer feedback. **Save as verified query** (save icon, not the verified badge, so it does not read as a status) is offered to users with `ontologies:write`, except when the answer's verification failed (old messages with `passed: false` included); passed, inconclusive, skipped and unverified answers offer it. **View SQL** selects the message, opens the Insights panel and scrolls it to the SQL section (`insightsFocus.ts`: the element marked `data-insights-section="sql"`, else the panel's "SQL" heading, looked for while the traces load).
 - Every button is at least 44 px high. Screenshots: `web-agent-answer-card-*` and `web-agent-answer-card-table-*` (`scripts/ux-screens/web.mjs`).
 
-**Standard and Deep research (DA4.16, #349).** The question box has an "Answer mode" control (Standard, selected by default, and Deep research, with the hint "Investigates step by step. Usually 1 to 4 minutes."); the mode is sent with the question and the control returns to Standard. A research run shows `ResearchRunPanel` (brief, progress feed, findings as they arrive, elapsed time, queries against the cap, **Answer now**), and the finished message shows `ResearchReport` (direct answer, findings with status, chart and evidence, what could not be answered, assumptions, outside context, the brief; **View queries** opens Insights on the finding's queries). A completed Standard data answer offers **Investigate further**, which asks the same question in Deep research mode. With research off neither the control nor the button is shown. The share page renders the same report read-only. Details: `docs/specs/DATA_AGENT_RESEARCH.md`, "Web view as built". Screenshots: `web-agent-research-*`.
+![An answer card with a headline, the How I read your question block and a bar chart](../ux/screenshots/web-agent-answer-card-desktop-dark.png)
+
+*The answer card of a data answer. Sample data.*
+
+**Standard and Deep research (DA4.16, #349).** The question box has an "Answer mode" control (Standard, selected by default, and Deep research, with the hint "Deep research plans the work through your business concepts, runs several queries and returns a report with its evidence. Takes a few minutes."); the mode is sent with the question and the control returns to Standard. A research run shows `ResearchRunPanel` (brief, progress feed, findings as they arrive, elapsed time, queries against the cap, **Answer now**), and the finished message shows `ResearchReport` (direct answer, findings with status, chart and evidence, what could not be answered, assumptions, outside context, the brief; **View queries** opens Insights on the finding's queries). A completed Standard data answer offers **Investigate further**, which asks the same question in Deep research mode. Deep research has no switch (#540), so the control is always shown; the button is left out when the chat's ontology is unavailable. The share page renders the same report read-only. Details: `docs/specs/DATA_AGENT_RESEARCH.md`, "Web view as built". Screenshots: `web-agent-research-*`.
 
 Hooks: `useDataAgent` (streaming), `useDataChat` (sends the mode, `answerNow`), `useDataAgentFeatures`, `useAgentPreferences`, `useChatShare`.
 
@@ -1190,7 +1207,7 @@ Hooks: `useDataAgent` (streaming), `useDataChat` (sends the mode, `answerNow`), 
 | Area | Location |
 |---|---|
 | Graph, state, types, phase models | `apps/api/src/data-agent/agent/` (`graph.ts`, `state.ts`, `types.ts`, `phase-models.ts`) |
-| Nodes | `agent/nodes/` (`planner`, `grounding`, `sql-builder`, `executor`, `verifier`, `explainer`) |
+| Nodes | `agent/nodes/` (`router`, `planner`, `grounding`, `sql-builder`, `validate`, `executor`, `verifier`, `explainer`) |
 | Prompts | `agent/prompts/` |
 | Charts, conversation context | `agent/charts/`, `agent/conversation/` |
 | Diagnostics: run context and signals (DIAG.1) | `diagnostics/` (`types.ts`, `build-run-context.ts`, `derive-signals.ts`, `trace-summary.ts`) |
@@ -1552,6 +1569,10 @@ Exported by the Data Agent module. The owner's routes call it through `Diagnosti
 
 ### Web
 
+![The Administration Diagnostics page with an ontology selector, filters, an export button and a table of answers with their signals](../ux/screenshots/web-admin-diagnostics-desktop-dark.png)
+
+*Administration, Diagnostics. Sample data.*
+
 The downloads and the administrator page (DIAG.6, #520). The menu pattern, layout and screenshot shots: [`docs/UX-DESIGN-SYSTEM.md`](../UX-DESIGN-SYSTEM.md), §9.5b and §9.7k. Code: `apps/web/src/components/diagnostics/`, `services/diagnostics.ts`, `pages/admin/DiagnosticsPage.tsx`.
 
 **Choosing a file.** Every download opens the same menu: first the level, "Safe to share" (`shareable`, selected on each opening) or "Full" (with the warning that the file can hold data values), then the format.
@@ -1666,6 +1687,10 @@ A daily job deletes old traces, so that `llm_traces` does not grow without bound
 
 ## 18. Answers across connections
 
+![An answer built from two connections, its How I read block naming both and saying they are joined in Knecta, above a bar chart](../ux/screenshots/web-agent-cross-connection-desktop-dark.png)
+
+*An answer that reads two connections. Sample data.*
+
 A semantic model can read several connections ([SEMANTIC-MODELS.md](SEMANTIC-MODELS.md#relationships-between-connections-645)). Since #649 the Data Agent answers on such a model in **both** modes, Standard and Deep research (owner decision, 2026-12-23). There is no switch. With one connection nothing in this section applies: routing, prompts, metadata and the number of model calls are unchanged.
 
 One rule shapes it all. **Code decides what each connection is asked for.** No model chooses a connection, and no SQL statement ever reads two. Each connection gets its own validated read-only query. The results are joined in an in-memory DuckDB session, only on the keys of a declared relationship.
@@ -1776,6 +1801,10 @@ A combined answer always states, per combine step: that it joins data of several
 ---
 
 ## 19. Query datasets
+
+![The evidence of an answer that reads a query dataset, with a passed join check, the SQL and a note that Knecta adds the dataset's query](../ux/screenshots/web-agent-query-dataset-desktop-dark.png)
+
+*Evidence of an answer over a query dataset. Sample data.*
 
 A query dataset is a dataset whose `source` is a read-only query ([SEMANTIC-MODELS.md](SEMANTIC-MODELS.md#query-as-a-dataset-source-668)). The agent treats it as **one relation, named by the dataset** (#674). The model never writes or sees its query. No prompt, log, audit row, SSE event or message metadata holds it. Models without a query dataset behave and prompt as before.
 

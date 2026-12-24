@@ -120,6 +120,10 @@ When an answer needs more than one connection, the agent:
 
 It uses a relationship between connections only if it is in the model, not rejected, and either passed its proof or was accepted by a person. The answer notes that the connections were read at slightly different moments. In Standard mode such a question takes one more AI call than usual.
 
+![An answer that says how the question was read and names the two connections joined in Knecta](../ux/screenshots/web-agent-cross-connection-desktop-dark.png)
+
+*An answer built from two connections (sample data).*
+
 ### When the agent refuses
 
 The agent never answers from one connection only when the question needs two.
@@ -133,6 +137,10 @@ The agent never answers from one connection only when the question needs two.
 | `cross_source_metric` | The metric uses tables of two connections | Define the metric inside one connection |
 | `input_truncated` | One connection's part of the result is larger than the row limit | Ask a narrower question |
 | `combine_failed` | The join of the results failed | Ask again; if it repeats, report it with the diagnostics |
+
+![A refusal because the relationship between two connections is not confirmed, with a Check the relationship button](../ux/screenshots/web-agent-connection-refusal-desktop-dark.png)
+
+*A refusal that names the relationship to check or accept.*
 
 ## Limits
 

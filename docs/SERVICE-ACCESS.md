@@ -22,7 +22,7 @@ This document is the single reference for accessing all service UIs in this proj
 
 | Service | Dev URL | Credentials | Availability |
 |---------|---------|-------------|--------------|
-| Application | http://localhost:8319 | OAuth login | Always |
+| Application | http://localhost:8319 | Google, Microsoft or email and password | Always |
 | Swagger UI | http://localhost:8319/api/docs | JWT Bearer token | Always |
 | PgAdmin | http://localhost:5050 | No login (desktop mode) | Dev only |
 | Neo4j Browser | http://localhost:7474 | `neo4j` / `changeme123` | Dev only |
@@ -38,7 +38,9 @@ All commands are run from the `infra/compose` directory.
 ```bash
 cd infra/compose && docker compose -f base.compose.yml -f dev.compose.yml up
 ```
-Starts: Application, API, PostgreSQL, Neo4j, PgAdmin, Nginx, Python Sandbox.
+Starts: Application, API, Neo4j, PgAdmin, Nginx, Python Sandbox.
+
+PostgreSQL is not part of the stack. Set `POSTGRES_HOST` (and the related variables) in `infra/compose/.env` to an external server, and create the external Docker network once with `docker network create devnet`.
 
 **Development with observability:**
 ```bash
@@ -63,9 +65,13 @@ Starts core services only with resource limits and restart policies. No developm
 
 The application is served through the Nginx reverse proxy. The UI is at `/` and the API is at `/api`.
 
-**Authentication:** OAuth login is required. Google OAuth is the required provider. Microsoft Azure AD is optional — configure it with the `MICROSOFT_*` environment variables to enable it.
+**Authentication:** Sign-in is required. Google and Microsoft are each optional and on only when their `GOOGLE_*` or `MICROSOFT_*` client id and secret are set. Email and password sign-in is switched in Administration > Authentication and is always on when neither provider is configured; see the [password sign-in guide](guides/PASSWORD-SIGN-IN.md). Access is limited to allowlisted emails.
 
-The first user to log in with the email matching `INITIAL_ADMIN_EMAIL` (from `.env`) is automatically granted the Admin role. All subsequent users receive the Contributor role by default.
+The first user to sign in with the email matching `INITIAL_ADMIN_EMAIL` (from `.env`) is granted the Admin role; with `INITIAL_ADMIN_AUTH=password` that user is created at start. Other users receive the Contributor role by default, unless an administrator invited them or added them with another role.
+
+![Sign-in page in the dark theme with the email and password form and the Continue with Google and Continue with Microsoft buttons](ux/screenshots/web-login-password-desktop-dark.png)
+
+*The sign-in page with all three methods on.*
 
 ---
 
@@ -102,6 +108,10 @@ If you are already logged into the web application:
 
 Note: This method only gives you the remaining lifetime of the current token (up to 15 minutes). Use the Device Authorization Flow for longer working sessions.
 
+**Method 3: Personal access token**
+
+Create a token under **Settings** > **Access tokens** and enter `Bearer pat_...` in Swagger. It is accepted on the web API, except on the routes that require a web session. See [API.md](API.md).
+
 ---
 
 ## PgAdmin (PostgreSQL Browser)
@@ -112,11 +122,9 @@ Note: This method only gives you the remaining lifetime of the current token (up
 
 PgAdmin runs as a Docker service in the dev compose stack (`dev.compose.yml`). It is configured in desktop mode — no browser login is required, it opens directly to the dashboard.
 
-**Pre-configured server:** The "Knecta App DB (dev)" server appears automatically in the server tree (configured via `infra/pgadmin/servers.json`).
+**Pre-configured server:** `infra/pgadmin/servers.json` adds a "Knecta App DB (dev)" entry with host `db`. The compose stack no longer has a database container, so that entry does not connect. Register your external server in PgAdmin with the values of `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_USER` and `POSTGRES_PASSWORD`. PgAdmin is not attached to the `devnet` network, so it cannot resolve a host name that exists only there.
 
-**First connection:** PgAdmin will prompt for the PostgreSQL password once. Enter `postgres` (the default from `.env`). The password is cached in the `pgadmin-data` Docker volume for subsequent sessions.
-
-**Navigating the database:** Servers → Knecta App DB (dev) → Databases → appdb
+**Navigating the database:** Servers → your server → Databases → `POSTGRES_DB` (default `appdb`)
 
 **Environment variables** (in `infra/compose/.env`):
 - `PGADMIN_DEFAULT_EMAIL` — default: `admin@local.dev`
@@ -195,19 +203,19 @@ Set `OTEL_ENABLED=true` in `.env` to enable telemetry from the API. When using t
 
 ## Production Access
 
-In production (`prod.compose.yml`), only the **Application** and **Swagger UI** are publicly accessible. All other service ports are intentionally not exposed to the host.
+In production (`base.compose.yml` with `prod.compose.yml`), only the **Application** and **Swagger UI** are published. Those two files publish no other service port. Adding `otel.compose.yml` publishes the Uptrace and collector ports on the host, so protect them with a firewall.
 
 | Service | Production URL |
 |---------|---------------|
 | Application | https://myserver.com |
 | Swagger UI | https://myserver.com/api/docs |
 | PgAdmin | Not in production stack |
-| Neo4j Browser | Not exposed — use SSH tunnel |
-| Uptrace | Not exposed — use SSH tunnel |
+| Neo4j Browser | Not published (see below) |
+| Uptrace | Port 14318, only with `otel.compose.yml` |
 
 ### Accessing Admin UIs in Production via SSH Tunnel
 
-Use SSH port forwarding to securely access Neo4j Browser, Uptrace, and PostgreSQL from your local machine without exposing these ports publicly.
+Use SSH port forwarding to reach Neo4j Browser, Uptrace, and PostgreSQL from your local machine without opening these ports to the internet.
 
 **PostgreSQL (for local PgAdmin or psql):**
 ```bash
@@ -215,7 +223,7 @@ ssh -L 5432:localhost:5432 user@myserver.com
 # Then connect PgAdmin or psql to localhost:5432
 ```
 
-**Neo4j Browser:**
+**Neo4j Browser** (`prod.compose.yml` publishes no Neo4j port, so publish `7474` and `7687` on the server's loopback address first, for example `127.0.0.1:7474:7474` and `127.0.0.1:7687:7687` in a compose override):
 ```bash
 ssh -L 7474:localhost:7474 -L 7687:localhost:7687 user@myserver.com
 # Then open http://localhost:7474
@@ -236,7 +244,7 @@ Alternatively, if your infrastructure uses a VPN or private network, you can acc
 | Port | Service | Exposed In | Protocol |
 |------|---------|------------|----------|
 | 8319 | Nginx (Application + API) | All modes | HTTP |
-| 5432 | PostgreSQL | Dev only | TCP |
+| 5432 | PostgreSQL (external server, not started by compose) | Outside the stack | TCP |
 | 5050 | PgAdmin | Dev only | HTTP |
 | 7474 | Neo4j Browser | Dev only | HTTP |
 | 7687 | Neo4j Bolt | Dev only | TCP |

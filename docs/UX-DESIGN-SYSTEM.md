@@ -447,8 +447,8 @@ export type ThemeMode = 'light' | 'dark' | 'system';
 
 <table>
 <tr>
-<td align="center"><img src="ux/screenshots/web-login-desktop-light.png" width="420" alt="Login card with the brand lockup"></td>
-<td align="center"><img src="ux/screenshots/web-login-phone-light.png" width="200" alt="Login on a phone"></td>
+<td align="center"><img src="ux/screenshots/web-login-password-desktop-dark.png" width="420" alt="Login card with the brand lockup, dark"></td>
+<td align="center"><img src="ux/screenshots/web-login-password-phone-dark.png" width="200" alt="Login on a phone, dark"></td>
 </tr>
 </table>
 
@@ -500,8 +500,8 @@ The CLI draws the same mark in Unicode Braille (`tools/app/src/utils/brand-mark.
 
 <table>
 <tr>
-<td align="center"><b>Desktop, expanded rail</b><br><img src="ux/screenshots/web-home-desktop-light.png" width="420" alt="Expanded rail on desktop"></td>
-<td align="center"><b>Phone, bottom bar</b><br><img src="ux/screenshots/web-home-phone-light.png" width="200" alt="Bottom bar on a phone"></td>
+<td align="center"><b>Desktop, expanded rail</b><br><img src="ux/screenshots/web-home-desktop-dark.png" width="420" alt="Expanded rail on desktop, dark"></td>
+<td align="center"><b>Phone, bottom bar</b><br><img src="ux/screenshots/web-home-phone-dark.png" width="200" alt="Bottom bar on a phone, dark"></td>
 </tr>
 </table>
 
@@ -610,7 +610,7 @@ Groups are drawn by `groupDestinations(destinations)`, which splits the visible 
 <table>
 <tr>
 <td align="center"><b>Collapsed (768 px tablet)</b><br><img src="ux/screenshots/web-rail-collapsed-tablet-light.png" width="300" alt="Collapsed rail on a tablet"></td>
-<td align="center"><b>Console mode (admin, expanded)</b><br><img src="ux/screenshots/web-admin-hub-desktop-light.png" width="460" alt="Console rail with Back to Knecta and grouped admin cards"></td>
+<td align="center"><b>Console mode (admin, expanded)</b><br><img src="ux/screenshots/web-admin-hub-desktop-dark.png" width="460" alt="Console rail with Back to Knecta and grouped admin cards, dark"></td>
 </tr>
 </table>
 
@@ -662,7 +662,7 @@ Contract (`ShellBottomNav.tsx`):
 <table>
 <tr>
 <td align="center"><b>User menu</b><br><img src="ux/screenshots/web-user-menu-desktop-light.png" width="460" alt="User menu open on Connections"></td>
-<td align="center"><b>Full-bleed chat (phone)</b><br><img src="ux/screenshots/web-agent-phone-light.png" width="200" alt="Data Agent full-bleed on a phone"></td>
+<td align="center"><b>Full-bleed chat (phone)</b><br><img src="ux/screenshots/web-agent-phone-dark.png" width="200" alt="Data Agent full-bleed on a phone, dark"></td>
 </tr>
 </table>
 
@@ -764,6 +764,7 @@ User settings (`USER_SETTINGS_SECTIONS`; hub `/settings`, title "Settings", subt
 |---|---|---|---|---|---|
 | Account | Profile | Your display name and profile image. | `PersonOutline` | `/settings/profile` | none |
 | Account | Appearance | Light, dark or follow your system. | `PaletteOutlined` | `/settings/appearance` | none |
+| Account | Sign-in and security | How you sign in to Knecta, and where you are signed in. | `SecurityOutlined` | `/settings/security` | none (own account only) |
 | Account | Access tokens | Personal access tokens for the API, CLI and scripts. | `KeyOutlined` | `/settings/tokens` | none (own tokens only) |
 | AI | Default AI provider | The provider new conversations and agent runs use. | `SmartToyOutlined` | `/settings/ai-provider` | none |
 | AI | Connected apps | AI apps you allowed to use your account, such as ChatGPT, Claude or Copilot. | `LinkOutlined` | `/settings/connected-apps` | none (acts only on the viewer's own grants) |
@@ -772,12 +773,15 @@ Administration (`ADMIN_SECTIONS`; hub `/admin/settings`, title "Administration",
 
 | Group | Card | Description | Icon | Path | Gate |
 |---|---|---|---|---|---|
-| People & access | Users | Roles and activation of everyone who has signed in. | `PeopleOutline` | `/admin/settings/users` | `users:read` **and** admin |
+| People & access | Users | Add people, see how each one signs in, and help someone who is locked out. | `PeopleOutline` | `/admin/settings/users` | `users:read` **and** admin |
 | People & access | Allowlist | The email addresses allowed to sign in. | `PlaylistAddCheckOutlined` | `/admin/settings/allowlist` | `allowlist:read` |
+| People & access | Authentication | Sign-in methods and password rules. | `LockPersonOutlined` | `/admin/settings/authentication` | `system_settings:read` (saving the password rules needs `system_settings:write`; the password switch is the super administrator's) |
 | AI | LLM providers | Add, test and choose the default AI providers. | `MemoryOutlined` | `/admin/settings/llm-providers` | `llm_providers:read` **and** admin |
 | AI | Agent configuration | Per-provider model parameters for the Data Agent and the Semantic Model Agent. | `TuneOutlined` | `/admin/settings/agents` | `system_settings:read` |
-| AI | Semantic models | How semantic models are generated; the domain suggestion switch and limit (SMQ.21). | `SchemaOutlined` | `/admin/settings/semantic-models` | `system_settings:read` (saving needs `system_settings:write`) |
-| AI | Ontology Doctor | When check-ups of the ontologies run, their limits (OD.13), and whether the Data Agent refuses questions that need broken data (OD.17). | `MonitorHeartOutlined` | `/admin/settings/ontology-doctor` | `system_settings:read` (saving needs `system_settings:write`) |
+| AI | Semantic models | How semantic models are generated. | `SchemaOutlined` | `/admin/settings/semantic-models` | `system_settings:read` (saving needs `system_settings:write`) |
+| AI | Ontology Doctor | When check-ups of the ontologies run, and their limits. | `MonitorHeartOutlined` | `/admin/settings/ontology-doctor` | `system_settings:read` (saving needs `system_settings:write`) |
+| AI | Value index | Let the Data Agent match filter terms to the values columns store. | `ManageSearchOutlined` | `/admin/settings/value-index` | `system_settings:read` (saving needs `system_settings:write`) |
+| AI | Deep research | Set the limits of a researched report with evidence. | `TravelExploreOutlined` | `/admin/settings/deep-research` | `system_settings:read` (saving needs `system_settings:write`) |
 | AI | AI clients (MCP) | Let ChatGPT, Claude and Copilot connect over MCP, and manage their OAuth clients. | `ExtensionOutlined` | `/admin/settings/ai-clients` | `oauth_clients:read` |
 | AI | Benchmarks | Measure the Data Agent and the ontology behind it. | `FactCheckOutlined` | `/admin/settings/benchmarks` | `benchmarks:read` (Run checks, New benchmark and Install need `benchmarks:run`; Install also `ontologies:write`) |
 | AI | Diagnostics | Find and export what the Data Agent did for each answer. | `TroubleshootOutlined` | `/admin/settings/diagnostics` | `data_agent:diagnostics` |
@@ -805,11 +809,9 @@ Layout (top to bottom): `PageContainer` (default width) → `PageHeader` (title,
 
 <table>
 <tr>
-<td align="center"><b>Admin hub, light</b><br><img src="ux/screenshots/web-admin-hub-desktop-light.png" width="420" alt="Administration hub, desktop, light"></td>
 <td align="center"><b>Admin hub, dark</b><br><img src="ux/screenshots/web-admin-hub-desktop-dark.png" width="420" alt="Administration hub, desktop, dark"></td>
 </tr>
 <tr>
-<td align="center"><img src="ux/screenshots/web-admin-hub-phone-light.png" width="200" alt="Administration hub, phone, light"></td>
 <td align="center"><img src="ux/screenshots/web-admin-hub-phone-dark.png" width="200" alt="Administration hub, phone, dark"></td>
 </tr>
 </table>
@@ -839,9 +841,9 @@ Frames that wrap it (all in `pages/`):
 
 | Frame | For | Adds |
 |---|---|---|
-| `pages/settings/UserSettingsFrame.tsx` | the three user cards | `useUserSettings()`, `CardSkeleton rows={2}` on first load, `ErrorBanner`, save feedback; passes `{ settings, isSaving, update…, succeed, fail }` to its child |
-| `pages/admin/AdminSettingsPage.tsx` | Users, Allowlist, LLM providers | an outlined `Paper` (`p: { xs: 2, sm: 3 }`, `minWidth: 0`) around the page; exports `ADMIN_BACK = { to: '/admin/settings', label: 'Administration' }` |
-| `pages/admin/SystemSettingsFrame.tsx` | Agent configuration, Interface, Feature flags, Advanced | `useSystemSettings()`, skeleton, `ErrorBanner`, read-only notice, "Last updated by" line, save feedback, an outlined `Paper`; passes `{ settings, disabled, save, saveAgentConfig, updateSettings }` |
+| `pages/settings/UserSettingsFrame.tsx` | Profile, Appearance, Default AI provider | `useUserSettings()`, `CardSkeleton rows={2}` on first load, `ErrorBanner`, save feedback; passes `{ settings, isSaving, update…, succeed, fail }` to its child |
+| `pages/admin/AdminSettingsPage.tsx` | Users, Allowlist, LLM providers, Diagnostics | an outlined `Paper` (`p: { xs: 2, sm: 3 }`, `minWidth: 0`) around the page; exports `ADMIN_BACK = { to: '/admin/settings', label: 'Administration' }` |
+| `pages/admin/SystemSettingsFrame.tsx` | Agent configuration, Semantic models, Ontology Doctor, Value index, Deep research, Interface, Feature flags, Advanced | `useSystemSettings()`, skeleton, `ErrorBanner`, read-only notice, "Last updated by" line, save feedback, an outlined `Paper`; passes `{ settings, disabled, save, saveAgentConfig, updateSettings }` |
 
 A card page is tiny:
 
@@ -871,7 +873,7 @@ export default function AppearanceSettingsPage() {
 <td align="center"><b>Appearance, phone</b><br><img src="ux/screenshots/web-settings-appearance-phone-light.png" width="200" alt="Appearance card page, phone, with app-bar drill-down"></td>
 </tr>
 <tr>
-<td align="center"><b>Users</b><br><img src="ux/screenshots/web-admin-users-desktop-light.png" width="420" alt="Administration, Users"></td>
+<td align="center"><b>Users</b><br><img src="ux/screenshots/web-admin-users-desktop-dark.png" width="420" alt="Administration, Users, dark"></td>
 <td align="center"><b>LLM providers</b><br><img src="ux/screenshots/web-admin-llm-providers-desktop-light.png" width="420" alt="Administration, LLM providers"></td>
 </tr>
 </table>
@@ -909,7 +911,7 @@ Do / Don't:
 <RequireSettingsCard sections={ADMIN_SECTIONS} hubPath={ADMIN_HUB_PATH} fallbackPath="/" />
 ```
 
-- Only the admin routes are wrapped today. The three user cards have no gate, so their routes are plain routes. If you add a gated user card, wrap those routes in `<RequireSettingsCard sections={USER_SETTINGS_SECTIONS} hubPath={USER_SETTINGS_HUB_PATH} />`.
+- Only the admin routes are wrapped today. The user cards have no gate, so their routes are plain routes. If you add a gated user card, wrap those routes in `<RequireSettingsCard sections={USER_SETTINGS_SECTIONS} hubPath={USER_SETTINGS_HUB_PATH} />`.
 - The UI is a convenience. The API enforces the same permissions on every endpoint.
 
 ### 7.7 Console-mode rail and compact drill-down
@@ -944,13 +946,20 @@ All inside `<Route element={<ConfirmProvider><ProtectedRoute /></ConfirmProvider
 | `/settings` | `UserSettingsHubPage` | none | hub; redirects the old anchors below |
 | `/settings/profile` | `ProfileSettingsPage` | none | |
 | `/settings/appearance` | `AppearanceSettingsPage` | none | |
+| `/settings/security` | `SignInSecurityPage` | none | password, linked single sign-on accounts, sessions |
+| `/settings/tokens` | `AccessTokensPage` | none | personal access tokens |
 | `/settings/ai-provider` | `AiProviderSettingsPage` | none | |
 | `/settings/connected-apps` | `ConnectedAppsPage` | none | list of the viewer's grants, MCP URL with copy |
 | `/admin/settings` | `AdminSettingsHubPage` | `RequireSettingsCard` | hub |
 | `/admin/settings/users` | `UsersPage` | `RequireSettingsCard` | |
 | `/admin/settings/allowlist` | `AllowlistPage` | `RequireSettingsCard` | |
+| `/admin/settings/authentication` | `AuthenticationPage` | `RequireSettingsCard` | sign-in methods, password rules, first administrator |
 | `/admin/settings/llm-providers` | `LlmProvidersPage` | `RequireSettingsCard` | |
 | `/admin/settings/agents` | `AgentConfigPage` | `RequireSettingsCard` | |
+| `/admin/settings/semantic-models` | `SemanticModelSettingsPage` | `RequireSettingsCard` | |
+| `/admin/settings/ontology-doctor` | `OntologyDoctorSettingsPage` | `RequireSettingsCard` | |
+| `/admin/settings/value-index` | `ValueIndexSettingsPage` | `RequireSettingsCard` | |
+| `/admin/settings/deep-research` | `DeepResearchSettingsPage` | `RequireSettingsCard` | |
 | `/admin/settings/ai-clients` | `AiClientsPage` | `RequireSettingsCard` | Access switches, OAuth clients, Connect a client |
 | `/admin/settings/benchmarks` | `BenchmarksPage` | `RequireSettingsCard` | Component checks, answer benchmarks, suites; polls every 5 s while work is live |
 | `/admin/settings/benchmarks/suites/:key` | `BenchmarkSuitePage` | `RequireSettingsCard` (Benchmarks card) | Suite layers, changes from factory, benchmarks on the suite, Restore factory settings |
@@ -962,13 +971,14 @@ All inside `<Route element={<ConfirmProvider><ProtectedRoute /></ConfirmProvider
 | `/admin/settings/interface` | `InterfaceSettingsPage` | `RequireSettingsCard` | |
 | `/admin/settings/feature-flags` | `FeatureFlagsPage` | `RequireSettingsCard` | |
 | `/admin/settings/advanced` | `AdvancedSettingsPage` | `RequireSettingsCard` | |
+| `/admin/settings/about` | `AboutPage` | `RequireSettingsCard` | §9.7d |
 | `/admin` | redirect → `/admin/settings` | | old address (`replace`) |
 | `/admin/users` | redirect → `/admin/settings/users` | | old address (`replace`) |
 | `/settings#theme` | redirect → `/settings/appearance` | | old tab anchor, handled in `UserSettingsHubPage` |
 | `/settings#profile` | redirect → `/settings/profile` | | old tab anchor |
 | `*` | redirect → `/` | | fallback |
 
-Public routes: `/login`, `/auth/callback`, `/share/:shareToken`, `/oauth/error`, and (development only) `/testing/login`. `/activate` (device activation) and `/oauth/consent` are protected but outside the shell.
+Public routes: `/login`, `/auth/callback`, `/forgot-password`, `/share/:shareToken`, `/oauth/error`, and (development only) `/testing/login`. `/activate` (device activation), `/change-password` and `/oauth/consent` are protected but outside the shell.
 
 ### 7.10 Do / Don't
 
@@ -1006,6 +1016,8 @@ export { CardSkeleton, ListSkeleton } from './Skeletons';
 export { ResponsiveList, WINDOW_CHUNK, type Column, type ListSelection, type ResponsiveListProps } from './ResponsiveList';
 export { useBreakpoint, type Breakpoint } from './useBreakpoint';
 export { APP_BAR_HEIGHT, BOTTOM_BAR_HEIGHT, SAFE_AREA_BOTTOM, aboveBottomBar } from './bottomBar';
+export { YamlCodeEditor, type YamlLineMark } from './YamlCodeEditor';
+export { SqlCodeEditor, type SqlLineMark } from './SqlCodeEditor';
 ```
 
 ### 8.1 `PageContainer`
@@ -1035,6 +1047,7 @@ interface PageAction {
   color?: 'primary'|'secondary'|'inherit'|'error'|'warning'|'success'|'info';
   disabled?: boolean;
   hidden?: boolean;                   // not rendered (viewer lacks permission)
+  tooltip?: string;                   // why it is disabled, or what it does
   menu?: PageActionChoice[];          // the action opens a menu of choices (Export → JSON, CSV)
 }
 interface PageActionChoice { key: string; label: string; onClick?: () => void; to?: string; disabled?: boolean }
@@ -1169,7 +1182,7 @@ if (await confirm({ title: 'Delete this connection?', body: 'A connection that a
 
 ### 8.11 `AuthCard` (`components/auth/AuthCard.tsx`)
 
-`{ title?: ReactNode; subtitle?: ReactNode; icon?: ReactNode; maxWidth?: number (420); children }`. A card centred on `background.default` (min height `100dvh`, padding 16 px) with the brand lockup on top, an optional decorative `icon` between the lockup and the title (Forgot password), an `h4`-styled `<h1>` title (same responsive size as `PageHeader`), an optional subtitle and the children. Used by `LoginPage`, `AuthCallbackPage`, `ActivateDevicePage`, `ForgotPasswordPage` and `ChangePasswordPage`. Provider sign-in buttons keep their own brand colours (the sanctioned hex exception).
+`{ title?: ReactNode; subtitle?: ReactNode; icon?: ReactNode; maxWidth?: number (420); children }`. A card centred on `background.default` (min height `100dvh`, padding 16 px) with the brand lockup on top, an optional decorative `icon` between the lockup and the title (Forgot password), an `h4`-styled `<h1>` title (same responsive size as `PageHeader`), an optional subtitle and the children. Used by `LoginPage`, `AuthCallbackPage`, `ActivateDevicePage`, `ForgotPasswordPage`, `ChangePasswordPage`, `OAuthConsentPage` and `OAuthErrorPage`. Provider sign-in buttons keep their own brand colours (the sanctioned hex exception).
 
 ### 8.12 Password fields and checklists
 
@@ -1201,11 +1214,10 @@ Row actions (test, edit, delete) are icon buttons with `aria-label="Delete conne
 
 <table>
 <tr>
-<td align="center"><b>Connections, desktop</b><br><img src="ux/screenshots/web-connections-desktop-light.png" width="420" alt="Connections table"></td>
-<td align="center"><b>Connections, phone</b><br><img src="ux/screenshots/web-connections-phone-light.png" width="200" alt="Connections as cards"></td>
+<td align="center"><b>Connections, desktop</b><br><img src="ux/screenshots/web-connections-linked-desktop-dark.png" width="420" alt="Connections table with one row highlighted, dark"></td>
+<td align="center"><b>Connections, phone</b><br><img src="ux/screenshots/web-connections-linked-phone-dark.png" width="200" alt="Connections as cards with one highlighted, dark"></td>
 </tr>
 <tr>
-<td align="center"><b>Semantic models, light</b><br><img src="ux/screenshots/web-semantic-models-desktop-light.png" width="420" alt="Semantic models, light"></td>
 <td align="center"><b>Semantic models, dark</b><br><img src="ux/screenshots/web-semantic-models-desktop-dark.png" width="420" alt="Semantic models, dark"></td>
 </tr>
 <tr>
@@ -1223,32 +1235,33 @@ Row actions (test, edit, delete) are icon buttons with `aria-label="Delete conne
 
 **Context button** (semantic models). Text that the AI reads for an action is opened by a small outlined pill labelled **Context** (32 px high, 44 px on a phone) placed next to that action: the page header, a suggestion panel, a confirm dialog. A copper dot, also said in the accessible name, means the text was changed for this request only. Its dialog reads first and edits on **Edit**, and asks whether an edit is for this request or saved for everyone. Reuse `ContextButton`; do not build another. See `docs/guides/SEMANTIC-MODEL-REVIEW.md`.
 
+**Dataset from a query** (`components/semantic-models/authoring/dataset/query/`). A two-step dialog, Query then Dataset: the SQL editor with **Insert a table**, **Format** and **Ask AI**, the tables the query reads, and after **Test query** the tabs Result, Checks and Columns. Behaviour: `docs/specs/SEMANTIC-MODELS.md`, "Testing a dataset query".
+
+![A tested dataset query in the New dataset from a query dialog, with its first rows and hidden email values, dark](ux/screenshots/web-semantic-model-query-dataset-tested-desktop-dark.png)
+*A passed test: read-only chips, the tables read, and the first rows with the sensitive column hidden.*
+
 <table>
 <tr>
 <td align="center"><b>Semantic model detail</b><br><img src="ux/screenshots/web-semantic-model-detail-desktop-light.png" width="420" alt="Semantic model detail"></td>
 </tr>
 <tr>
 <td align="center"><b>Semantic model, Metrics review, dark</b><br><img src="ux/screenshots/web-semantic-model-metrics-desktop-dark.png" width="420" alt="Metrics review with the metric panel, dark"></td>
-<td align="center"><b>Metrics review, light</b><br><img src="ux/screenshots/web-semantic-model-metrics-desktop-light.png" width="420" alt="Metrics review with the metric panel, light"></td>
 </tr>
 <tr>
 <td align="center"><b>Metrics list, phone, dark</b><br><img src="ux/screenshots/web-semantic-model-metrics-list-phone-dark.png" width="200" alt="Metrics list on a phone, dark"></td>
 <td align="center"><b>Metric panel, phone, dark</b><br><img src="ux/screenshots/web-semantic-model-metrics-phone-dark.png" width="200" alt="Metric panel full screen on a phone, dark"></td>
 </tr>
 <tr>
-<td align="center"><b>Ontology detail (Business view), light</b><br><img src="ux/screenshots/web-ontology-detail-desktop-light.png" width="420" alt="Ontology detail, light"></td>
 <td align="center"><b>Ontology detail, dark</b><br><img src="ux/screenshots/web-ontology-detail-desktop-dark.png" width="420" alt="Ontology detail, dark"></td>
 </tr>
 <tr>
-<td align="center"><b>Ontology detail, phone, light</b><br><img src="ux/screenshots/web-ontology-detail-phone-light.png" width="200" alt="Ontology detail on a phone, light"></td>
 <td align="center"><b>Ontology detail, phone, dark</b><br><img src="ux/screenshots/web-ontology-detail-phone-dark.png" width="200" alt="Ontology detail on a phone, dark"></td>
 </tr>
 <tr>
 <td align="center"><b>Mapping view, dark</b><br><img src="ux/screenshots/web-ontology-mapping-desktop-dark.png" width="420" alt="Mapping view, dark"></td>
-<td align="center"><b>Physical view, light</b><br><img src="ux/screenshots/web-ontology-physical-desktop-light.png" width="420" alt="Physical view, light"></td>
+<td align="center"><b>Physical view, dark</b><br><img src="ux/screenshots/web-ontology-physical-desktop-dark.png" width="420" alt="Physical view, dark"></td>
 </tr>
 <tr>
-<td align="center"><b>Selected concept, neighbours lit, light</b><br><img src="ux/screenshots/web-ontology-highlight-desktop-light.png" width="420" alt="A selected concept with its neighbours lit and the rest faded, light"></td>
 <td align="center"><b>Selected concept, dark</b><br><img src="ux/screenshots/web-ontology-highlight-desktop-dark.png" width="420" alt="A selected concept with its neighbours lit and the rest faded, dark"></td>
 </tr>
 </table>
@@ -1262,6 +1275,9 @@ Row actions (test, edit, delete) are icon buttons with `aria-label="Delete conne
 - A partial build offers **Retry from step N** and **Open the graph**. A failed one offers **Try again** and **Delete**, and the header then hides **Rebuild** and **Delete**. Retry, try again and delete need their permission (`ontologies:write`, `ontologies:delete`). A build started on the page moves the focus to the card.
 - In a list, the status cell shows the chip and, for a running build, the percentage, a thin bar and the step; for a partial or failed one, one line. Delete is blocked while a build runs: the button stays focusable (`aria-disabled`) and its tooltip says "You can delete it when the build ends". An ontology that is not ready shows "–" for its counts.
 - A failed ontology keeps its tabs; the Graph tab is an `EmptyState`, "No graph was built". Node and relationship chips show only when `ready`.
+
+![The build progress card at step 2 of 5 with a percentage, a bar and the five named steps, dark](ux/screenshots/web-ontology-build-running-desktop-dark.png)
+*The build progress card while a first build runs.*
 
 **Step progress card** (`components/ontologies/StepProgressCard.tsx`, #751). The card of the build card above, shared with an ontology's deletion (`deletion/OntologyDeletionCard.tsx`): the caller gives the words, the steps, the percentage, an optional tone (error or warning border and bar), a foot and buttons. A deletion replaces the tabs: the header keeps the chip and who started it; a stopped one offers **Continue deleting** and **Back to Ontologies**. On the list, a row being deleted is highlighted, with chip, percentage, bar and step (`deletion/OntologyDeletionStatus.tsx`); words are in `deletion/deletionText.ts`. The confirmation (`deletion/DeleteOntologyBody.tsx`) opens at once with skeletons, then the counts, and works without them.
 
@@ -1425,6 +1441,9 @@ A finding has a new id in every check-up. When one ends while the page is open, 
 
 **New semantic model** differs: `PageContainer wide`, and its first step is three panels (from `lg`), stacked below, and three tabs with a sticky footer on a phone (`docs/specs/SEMANTIC-MODELS.md`). A table picker is built of `components/semantic-models/tables` (`TableList`, `TablePager`, `TableSearchField`, `TableTypeFilter`, `ColumnPreviewDrawer`), used by this wizard and the dataset editor. Its step 3 and the run page show a running run with the same view (`components/semantic-models/runs/RunOverview.tsx`): summary and phases, plus, over several connections, the relationships found so far (two columns from `lg`); the detailed log waits behind a button.
 
+![The first wizard step: a connection tree, a searchable table list with checkboxes and the selected tables, dark](ux/screenshots/web-semantic-model-wizard-tables-desktop-dark.png)
+*Choosing tables from several connections.*
+
 ### 9.4 Settings and administration pages
 
 Hubs and card pages: see §7. A card page is `SettingsPage` (narrow for user forms, wide for admin tables); outlined section cards use an `h6`-as-`h2` title. Destructive admin actions (remove an allowlist email, delete an LLM provider) confirm through `useConfirm`.
@@ -1454,15 +1473,12 @@ Hubs and card pages: see §7. A card page is `SettingsPage` (narrow for user for
 
 <table>
 <tr>
-<td align="center"><b>Chat, desktop, light</b><br><img src="ux/screenshots/web-agent-desktop-light.png" width="420" alt="Chat, desktop, light"></td>
 <td align="center"><b>Chat, desktop, dark</b><br><img src="ux/screenshots/web-agent-desktop-dark.png" width="420" alt="Chat, desktop, dark"></td>
 </tr>
 <tr>
-<td align="center"><b>Chat, phone, light</b><br><img src="ux/screenshots/web-agent-phone-light.png" width="200" alt="Chat, phone, light"></td>
 <td align="center"><b>Chat, phone, dark</b><br><img src="ux/screenshots/web-agent-phone-dark.png" width="200" alt="Chat, phone, dark"></td>
 </tr>
 <tr>
-<td align="center"><b>Chat, 360 px, light</b><br><img src="ux/screenshots/web-agent-w360-light.png" width="180" alt="Chat, 360 px, light"></td>
 <td align="center"><b>Chat, 360 px, dark</b><br><img src="ux/screenshots/web-agent-w360-dark.png" width="180" alt="Chat, 360 px, dark"></td>
 </tr>
 <tr>
@@ -1475,8 +1491,8 @@ Hubs and card pages: see §7. A card page is `SettingsPage` (narrow for user for
 
 <table>
 <tr>
-<td align="center"><b>Streaming, desktop</b><br><img src="ux/screenshots/web-agent-streaming-desktop-light.png" width="420" alt="Data Agent writing an answer, with the early result table, desktop"></td>
-<td align="center"><b>Streaming, 360 px</b><br><img src="ux/screenshots/web-agent-streaming-w360-light.png" width="180" alt="Data Agent writing an answer, 360 px"></td>
+<td align="center"><b>Streaming, desktop</b><br><img src="ux/screenshots/web-agent-streaming-desktop-dark.png" width="420" alt="Data Agent writing an answer, with the early result table, desktop, dark"></td>
+<td align="center"><b>Streaming, 360 px</b><br><img src="ux/screenshots/web-agent-streaming-w360-dark.png" width="180" alt="Data Agent writing an answer, 360 px, dark"></td>
 </tr>
 </table>
 
@@ -1493,7 +1509,7 @@ Hubs and card pages: see §7. A card page is `SettingsPage` (narrow for user for
 <td align="center"><b>Log open, desktop, dark</b><br><img src="ux/screenshots/web-agent-activity-log-desktop-dark.png" width="420" alt="The activity log open under the line"></td>
 </tr>
 <tr>
-<td align="center"><b>Slow model call, phone, light</b><br><img src="ux/screenshots/web-agent-activity-slow-phone-light.png" width="200" alt="A slow model call in the warning tone with Stop"></td>
+<td align="center"><b>Slow model call, phone, dark</b><br><img src="ux/screenshots/web-agent-activity-slow-phone-dark.png" width="200" alt="A slow model call in the warning tone with Stop"></td>
 <td align="center"><b>Deep research, phone, dark</b><br><img src="ux/screenshots/web-agent-activity-research-phone-dark.png" width="200" alt="Two sub-questions running, Answer now, log grouped by sub-question"></td>
 </tr>
 <tr>
@@ -1517,6 +1533,11 @@ Screenshots: `docs/ux/screenshots/web-agent-activity-{line,log,slow,done,researc
 </tr>
 </table>
 
+**An answer across connections** reads each connection on its own and joins in Knecta. The card says so: "How I read your question" gains a **Connections** row ("…, joined in Knecta"). Behaviour: `docs/specs/DATA_AGENT.md` §18.
+
+![An answer card whose Connections row names two connections joined in Knecta, dark](ux/screenshots/web-agent-cross-connection-desktop-dark.png)
+*An answer over two connections.*
+
 ### 9.5a Chats page
 
 `/agent` with no chat open (`pages/ChatsPage.tsx`), on every width: an ordinary padded page that scrolls. `PageContainer wide`, `PageHeader` "Chats" with the primary action "New question" (goes to `/`).
@@ -1532,11 +1553,9 @@ When no ontology is ready, `/agent` shows home's first-run guidance instead (§9
 
 <table>
 <tr>
-<td align="center"><b>Chats, desktop, light</b><br><img src="ux/screenshots/web-chats-desktop-light.png" width="420" alt="Chats, desktop, light"></td>
 <td align="center"><b>Chats, desktop, dark</b><br><img src="ux/screenshots/web-chats-desktop-dark.png" width="420" alt="Chats, desktop, dark"></td>
 </tr>
 <tr>
-<td align="center"><b>Chats, phone, light</b><br><img src="ux/screenshots/web-chats-phone-light.png" width="200" alt="Chats, phone, light"></td>
 <td align="center"><b>Chats, phone, dark</b><br><img src="ux/screenshots/web-chats-phone-dark.png" width="200" alt="Chats, phone, dark"></td>
 </tr>
 </table>
@@ -1587,11 +1606,9 @@ While the first summary loads: one skeleton where the composer goes and two list
 
 <table>
 <tr>
-<td align="center"><b>Home, desktop, light</b><br><img src="ux/screenshots/web-home-desktop-light.png" width="420" alt="Home, desktop, light"></td>
 <td align="center"><b>Home, desktop, dark</b><br><img src="ux/screenshots/web-home-desktop-dark.png" width="420" alt="Home, desktop, dark"></td>
 </tr>
 <tr>
-<td align="center"><b>Home, phone, light</b><br><img src="ux/screenshots/web-home-phone-light.png" width="200" alt="Home, phone, light"></td>
 <td align="center"><b>Home, phone, dark</b><br><img src="ux/screenshots/web-home-phone-dark.png" width="200" alt="Home, phone, dark"></td>
 </tr>
 </table>
@@ -1612,11 +1629,9 @@ The checkbox is **the only way home asks for the browser's notification permissi
 
 <table>
 <tr>
-<td align="center"><b>First run, desktop, light</b><br><img src="ux/screenshots/web-home-first-run-desktop-light.png" width="420" alt="First run, desktop, light"></td>
 <td align="center"><b>First run, desktop, dark</b><br><img src="ux/screenshots/web-home-first-run-desktop-dark.png" width="420" alt="First run, desktop, dark"></td>
 </tr>
 <tr>
-<td align="center"><b>First run, phone, light</b><br><img src="ux/screenshots/web-home-first-run-phone-light.png" width="200" alt="First run, phone, light"></td>
 <td align="center"><b>First run, phone, dark</b><br><img src="ux/screenshots/web-home-first-run-phone-dark.png" width="200" alt="First run, phone, dark"></td>
 </tr>
 </table>
@@ -1641,7 +1656,16 @@ The send of a new question is owned by the screen: home creates the chat, then o
 
 ### 9.7 Auth pages (outside the shell)
 
-`AuthCard` (§8.11): logo, title, provider buttons. Used for Login, the sign-in callback and device activation. No rail, no bottom bar.
+`AuthCard` (§8.11): logo, title, provider buttons. Used for Login, the sign-in callback and device activation. With password sign-in on, Login also has the email and password fields and a **Forgot password?** link, and `/forgot-password` and `/change-password` use the same card. No rail, no bottom bar.
+
+The signed-in side of sign-in is two card pages inside the shell: **Sign-in and security** (`/settings/security`) and **Authentication** (`/admin/settings/authentication`). Behaviour: `docs/guides/PASSWORD-SIGN-IN.md`.
+
+<table>
+<tr>
+<td align="center"><b>Sign-in and security, dark</b><br><img src="ux/screenshots/web-settings-security-desktop-dark.png" width="420" alt="Sign-in and security: password, single sign-on and sessions, dark"></td>
+<td align="center"><b>Authentication, dark</b><br><img src="ux/screenshots/web-admin-authentication-desktop-dark.png" width="420" alt="Administration, Authentication: sign-in methods and password rules, dark"></td>
+</tr>
+</table>
 
 ### 9.7a OAuth consent and error pages (outside the shell)
 
@@ -1654,11 +1678,9 @@ The send of a new question is owned by the screen: home creates the chat, then o
 
 <table>
 <tr>
-<td align="center"><b>Consent, desktop</b><br><img src="ux/screenshots/web-oauth-consent-desktop-light.png" width="420" alt="OAuth consent page on desktop, light"></td>
 <td align="center"><b>Consent, desktop dark</b><br><img src="ux/screenshots/web-oauth-consent-desktop-dark.png" width="420" alt="OAuth consent page on desktop, dark"></td>
 </tr>
 <tr>
-<td align="center"><img src="ux/screenshots/web-oauth-consent-phone-light.png" width="200" alt="OAuth consent page on a phone, light"></td>
 <td align="center"><img src="ux/screenshots/web-oauth-consent-phone-dark.png" width="200" alt="OAuth consent page on a phone, dark"></td>
 </tr>
 </table>
@@ -1669,11 +1691,9 @@ The send of a new question is owned by the screen: home creates the chat, then o
 
 <table>
 <tr>
-<td align="center"><b>Desktop, light</b><br><img src="ux/screenshots/web-settings-connected-apps-desktop-light.png" width="420" alt="Connected apps, desktop, light"></td>
 <td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-settings-connected-apps-desktop-dark.png" width="420" alt="Connected apps, desktop, dark"></td>
 </tr>
 <tr>
-<td align="center"><img src="ux/screenshots/web-settings-connected-apps-phone-light.png" width="200" alt="Connected apps, phone, light"></td>
 <td align="center"><img src="ux/screenshots/web-settings-connected-apps-phone-dark.png" width="200" alt="Connected apps, phone, dark"></td>
 </tr>
 </table>
@@ -1684,11 +1704,9 @@ The send of a new question is owned by the screen: home creates the chat, then o
 
 <table>
 <tr>
-<td align="center"><b>Desktop, light</b><br><img src="ux/screenshots/web-admin-ai-clients-desktop-light.png" width="420" alt="AI clients (MCP), desktop, light"></td>
 <td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-admin-ai-clients-desktop-dark.png" width="420" alt="AI clients (MCP), desktop, dark"></td>
 </tr>
 <tr>
-<td align="center"><img src="ux/screenshots/web-admin-ai-clients-phone-light.png" width="200" alt="AI clients (MCP), phone, light"></td>
 <td align="center"><img src="ux/screenshots/web-admin-ai-clients-phone-dark.png" width="200" alt="AI clients (MCP), phone, dark"></td>
 </tr>
 </table>
@@ -1710,7 +1728,7 @@ Contract:
 
 <table>
 <tr>
-<td align="center"><b>Desktop, light</b><br><img src="ux/screenshots/web-admin-about-desktop-light.png" width="420" alt="About, desktop, light"></td>
+<td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-admin-about-desktop-dark.png" width="420" alt="About, desktop, dark"></td>
 <td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-admin-about-phone-dark.png" width="200" alt="About, phone, dark"></td>
 </tr>
 </table>
@@ -1726,6 +1744,9 @@ Contract:
 - **Empty states:** no suite installed (Component checks: "No suite installed" with **Install Knecta fixture**); no benchmark yet ("No benchmark yet" with **New benchmark** once a suite is installed).
 - **Live:** while a benchmark is queued or running, a check run is under way or a suite is installing, reloading or restoring, the page reloads every 5 seconds and says so under the title (`hooks/useBenchmarksOverview.ts`). Each section loads and fails on its own (`ErrorBanner` with Retry).
 - **API contract:** `types/benchmarks.ts` (shares as fractions 0..1, intervals as `[low, high]`); client `services/benchmarks.ts`.
+
+![The Benchmarks page with component checks, answer benchmarks, suites and public packs, dark](ux/screenshots/web-benchmarks-list-desktop-dark.png)
+*The Benchmarks page (sample data).*
 
 ### 9.7f Benchmark suite (admin drill-down page)
 
@@ -1772,6 +1793,9 @@ Contract:
 - **Questions that did not always pass** (`NotAlwaysPassedList.tsx`): a `ResponsiveList`, windowed past 300 rows, with the question text, category, passes out of trials per arm letter, the most common reason in words (`reasonText` in `format.ts`: "wrong result", as on the trial page) and **Open trial**; filters Arm, Category and Outcome (None passed, Some passed, Not judged).
 - **Trials** (`BenchmarkTrialsList.tsx`): `GET /api/benchmarks/:id/trials` in run order, 50 at a time with **Load more**; filters Arm, Category, Verdict and a removable Question chip; columns question (with category and attempt), arm, verdict (`StatusChip`: Pass, Fail, Error, Skipped, Pending, Running), reason in words (`reasonText`) and cost (from `lg`), duration. A row opens `/…/:id/trials/:trialId` (the trial page).
 
+![One benchmark: summary strip, leaderboard of two arms, charts and the grid of every question, dark](ux/screenshots/web-benchmarks-detail-desktop-dark.png)
+*A completed benchmark (sample data, not a measurement).*
+
 ### 9.7i Compare with a baseline (admin drill-down page)
 
 `/admin/settings/benchmarks/:id/compare/:baseline` (`pages/admin/BenchmarkComparePage.tsx`, issue #254, spec `docs/specs/BENCHMARKS.md` §10, §11.4; mock `docs/benchmarks/mocks/04-compare-with-baseline.html`) is a wide page under the Benchmarks card (same route guard). Data: `GET /api/benchmarks/:id/compare?baseline=` and the benchmark (for its name and saved baseline); the suite's question texts as an extra. It words the API's figures, deltas and noise flags and computes none. Components: `components/benchmarks/compare/` (wording in `compareFormat.ts`).
@@ -1809,6 +1833,9 @@ Contract:
 - **Settings** are not here: the downloads switch and the trace retention days are the **Diagnostics** section of Administration > Agent configuration (`components/admin/DiagnosticsSettingsForm.tsx`).
 - Shots (`scripts/ux-screens/web.mjs`, dark, desktop and phone): `admin-diagnostics`, `admin-diagnostics-empty`, `admin-diagnostics-export`, `admin-agents-diagnostics`.
 
+![The Diagnostics list for one ontology with filters, outcomes, signal chips and download icons, dark](ux/screenshots/web-admin-diagnostics-desktop-dark.png)
+*Answers of one ontology (sample data).*
+
 ### 9.8 Do / Don't (all patterns)
 
 - Do keep the order: header, filters, error, skeleton, content, empty state.
@@ -1828,10 +1855,10 @@ Contract:
 |---|---|---|---|
 | Draft | `draft` | default | `EditNote` |
 | Waiting | `pending`, `queued` | default | `HourglassEmpty` |
-| Live (in progress) | `planning`, `running`, `in_progress`, `generating`, `executing`, `creating`, `rebuilding`, `retrying`, `importing`, `parsing`, `converting`, `uploading`, `connecting` | **info** | `Autorenew` |
+| Live (in progress) | `planning`, `running`, `in_progress`, `generating`, `executing`, `creating`, `rebuilding`, `retrying`, `importing`, `parsing`, `converting`, `uploading`, `connecting`, `deleting` | **info** | `Autorenew` |
 | Done | `completed`, `complete`, `succeeded`, `ready`, `active`, `healthy` | **success** | `CheckCircleOutlined` |
 | Partial | `partial`, `degraded`, `needs_attention` | **warning** | `WarningAmber` |
-| Failed | `failed`, `error`, `revoked`, `breaking`, `needs_treatment` | **error** | `ErrorOutlined` |
+| Failed | `failed`, `error`, `revoked`, `breaking`, `needs_treatment`, `deletion_stopped` | **error** | `ErrorOutlined` |
 | Stopped | `cancelled`, `expired` | default | `Block` |
 | Unresolved | `inconclusive` | default | `HelpOutline` |
 | Note | `info` | **info** | `InfoOutlined` |
@@ -1843,7 +1870,7 @@ Domain mapping, as seen in the app:
 |---|---|
 | Semantic model | `draft`, `generating`, `ready`, `failed` |
 | Model or import run | `pending`, `running`/`in_progress`, `completed`, `failed`, `cancelled`, `partial` |
-| Ontology | `creating`, `ready`, `failed`; shown from its latest build also as `rebuilding` (a rebuild runs), `retrying` (a retry of the last build runs) and `partial` (ready, but a step failed). The Status filter keeps the first three |
+| Ontology | `creating`, `ready`, `failed`; shown from its latest build also as `rebuilding` (a rebuild runs), `retrying` (a retry of the last build runs) and `partial` (ready, but a step failed), and `deleting` or `deletion_stopped` during a deletion. The Status filter keeps the first three |
 | Data import | `pending`, `parsing`, `importing`, `completed`, `failed` |
 | Connection test | rendered as "Connected" / "Failed" chips (success / error) |
 | Access token | `active`, `expired`, `revoked` |
@@ -1987,6 +2014,7 @@ Frame content order: **header** (`frameHeader(title)` = bold petrol "Knecta", di
 | `warn` | `(message: string): void` | yellow line |
 | `error` | `(message: string): void` | red `✖ message` (no glyph if the line starts with whitespace: an indented continuation) |
 | `dim` | `(message: string): void` | dim line |
+| `warnStderr` / `errorStderr` | `(message: string): void` | the same on stderr |
 | `bold` | `(message: string): void` | bold line |
 | `header` | `(title: string): void` | blank line, bold petrol title, dim `─` rule as long as the title |
 | `field` | `(label: string, value: string): string` | dim label padded to 10, a space, the value |
@@ -2138,14 +2166,14 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet>-<light|dark>.png`
 | `semantic-model-wizard-context` | `/semantic-models/new` (Name and context) | desktop, phone | light, dark |
 | `semantic-model-wizard-context-over` | `/semantic-models/new` (a context over the model's window) | desktop, phone | light, dark |
 | `semantic-model-run-view` | `/semantic-models/new` | desktop, phone | light, dark |
-| `semantic-model-run-connections` | `/semantic-models/new` (a run over two connections) | desktop, phone | dark |
-| `semantic-model-run-page-connections` | `/semantic-models/runs/r-646` | desktop, phone | dark |
-| `semantic-model-runs-connections` | `/semantic-models` (the Runs tab) | desktop, phone | dark |
-| `semantic-model-run-report-connections` | `/semantic-models/m-1/run-report` | desktop, phone | dark |
-| `semantic-model-overview-connections` | `/semantic-models/m-1` | desktop, phone | dark |
-| `semantic-model-relationships-across` | `/semantic-models/m-1/relationships` (the filter and a relationship's panel) | desktop, phone | dark |
-| `semantic-model-relationships-across-list` | `/semantic-models/m-1/relationships` | phone | dark |
-| `semantic-model-datasets-connection-filter` | `/semantic-models/m-1/datasets` | desktop, phone | dark |
+| `semantic-model-run-connections` | `/semantic-models/new` (a run over two connections) | desktop, phone | light, dark |
+| `semantic-model-run-page-connections` | `/semantic-models/runs/r-646` | desktop, phone | light, dark |
+| `semantic-model-runs-connections` | `/semantic-models` (the Runs tab) | desktop, phone | light, dark |
+| `semantic-model-run-report-connections` | `/semantic-models/m-1/run-report` | desktop, phone | light, dark |
+| `semantic-model-overview-connections` | `/semantic-models/m-1` | desktop, phone | light, dark |
+| `semantic-model-relationships-across` | `/semantic-models/m-1/relationships` (the filter and a relationship's panel) | desktop, phone | light, dark |
+| `semantic-model-relationships-across-list` | `/semantic-models/m-1/relationships` | phone | light, dark |
+| `semantic-model-datasets-connection-filter` | `/semantic-models/m-1/datasets` | desktop, phone | light, dark |
 | `semantic-model-datasets` | `/semantic-models/m-1/datasets?dataset=orders&field=orders.order_date` | desktop, phone | light, dark |
 | `semantic-model-remap-row` | `/semantic-models/m-1/datasets?dataset=orders` (full height, with "Change source column" on each field) | desktop, phone | light, dark |
 | `semantic-model-remap` | `/semantic-models/m-1/datasets?dataset=orders` (the remap dialog with its preview) | desktop, phone | light, dark |
@@ -2161,9 +2189,9 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet>-<light|dark>.png`
 | `semantic-model-edit-dataset-rename` | `/semantic-models/m-1/datasets?dataset=orders` (what the rename changes in the model) | desktop, phone | dark |
 | `semantic-model-regenerate` | `/semantic-models/m-1/datasets?dataset=orders` | desktop, phone | light, dark |
 | `semantic-model-drift` | `/semantic-models/m-1` | desktop, phone | light, dark |
-| `semantic-model-drift-connections` | `/semantic-models/m-1` (schema changes of a model over several connections, full height) | desktop, phone | dark |
-| `semantic-model-dataset-connection` | `/semantic-models/m-1/datasets?dataset=orders` (the connection in the dataset list and detail, full height) | desktop, phone | dark |
-| `semantic-model-add-dataset-connection` | `/semantic-models/m-1/datasets?dataset=orders&addDataset=1` (which connection the table is on) | desktop, phone | dark |
+| `semantic-model-drift-connections` | `/semantic-models/m-1` (schema changes of a model over several connections, full height) | desktop, phone | light, dark |
+| `semantic-model-dataset-connection` | `/semantic-models/m-1/datasets?dataset=orders` (the connection in the dataset list and detail, full height) | desktop, phone | light, dark |
+| `semantic-model-add-dataset-connection` | `/semantic-models/m-1/datasets?dataset=orders&addDataset=1` (which connection the table is on) | desktop, phone | light, dark |
 | `semantic-model-query-dataset-choice` | `/semantic-models/m-1/datasets?dataset=orders&addDataset=1` (Add dataset with From a query chosen) | desktop, phone | light, dark |
 | `semantic-model-query-dataset-empty` | `/semantic-models/m-1/datasets?dataset=orders&addDataset=1` (the empty query step) | desktop, phone | light, dark |
 | `semantic-model-query-dataset-ask-ai` | `/semantic-models/m-1/datasets?dataset=orders&addDataset=1` (the Ask AI panel) | desktop, phone | light, dark |
@@ -2183,8 +2211,8 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet>-<light|dark>.png`
 | `semantic-model-query-dataset-card-connections` | `/semantic-models/m-1/datasets?dataset=customer_support` (one over two connections) | desktop, phone | light, dark |
 | `semantic-model-query-dataset-stored` | `/semantic-models/m-1/datasets?dataset=customers_360&edit=1` (the editor with the query as the source) | desktop, phone | light, dark |
 | `semantic-model-query-dataset-drift` | `/semantic-models/m-1` (schema changes with query datasets) | desktop, phone | light, dark |
-| `semantic-model-import-connections` | `/semantic-models/m-1` (import: a connection chosen for each source of the document) | desktop, phone | dark |
-| `semantic-model-import-connections-checked` | `/semantic-models/m-1` (import: the dry run, per connection) | desktop, phone | dark |
+| `semantic-model-import-connections` | `/semantic-models/m-1` (import: a connection chosen for each source of the document) | desktop, phone | light, dark |
+| `semantic-model-import-connections-checked` | `/semantic-models/m-1` (import: the dry run, per connection) | desktop, phone | light, dark |
 | `semantic-model-proposal` | `/semantic-models/m-1/datasets?dataset=orders&field=orders.status` | desktop, phone | light, dark |
 | `semantic-model-datasets-field` | `/semantic-models/m-1/datasets?dataset=orders&field=orders.order_date` | phone | light, dark |
 | `ontologies` | `/ontologies` | desktop, phone | light |
@@ -2290,7 +2318,7 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet>-<light|dark>.png`
 | `settings-hub` | `/settings` | desktop, phone | light |
 | `settings-appearance` | `/settings/appearance` | desktop, phone | light |
 | `admin-hub` | `/admin/settings` | desktop, phone | light, dark |
-| `admin-users` | `/admin/settings/users` | desktop | light |
+| `admin-users` | `/admin/settings/users` | desktop, phone | light, dark |
 | `settings-security` | `/settings/security` | desktop, phone | light, dark |
 | `settings-change-password` | `/settings/security` | desktop, phone | light, dark |
 | `admin-add-user-sso` | `/admin/settings/users` | desktop, phone | light, dark |
@@ -2335,6 +2363,70 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet>-<light|dark>.png`
 | `login-password-changed` | `/login?passwordChanged=1` | desktop | dark |
 | `forgot-password` | `/forgot-password` | desktop, phone | light, dark |
 | `change-password` | `/change-password` | desktop, phone | light, dark |
+| `connections-linked` | `/connections?connection=c-3` | desktop, phone | dark |
+| `semantic-models-connections` | `/semantic-models` | desktop, phone | light, dark |
+| `semantic-model-import-ossie-03` | `/semantic-models/m-1` | desktop, phone | dark |
+| `semantic-model-metric-editor` | `/semantic-models/m-1/metrics` | desktop, phone | dark |
+| `semantic-model-metric-editor-checks` | `/semantic-models/m-1/metrics` | phone | dark |
+| `semantic-model-metric-editor-ask` | `/semantic-models/m-1/metrics` | desktop, phone | dark |
+| `semantic-model-metric-editor-insert` | `/semantic-models/m-1/metrics` | desktop, phone | dark |
+| `semantic-model-metric-editor-warning` | `/semantic-models/m-1/metrics` | desktop, phone | dark |
+| `semantic-model-metric-editor-failed` | `/semantic-models/m-1/metrics` | desktop, phone | dark |
+| `semantic-model-metric-editor-suggest` | `/semantic-models/m-1/metrics` | desktop, phone | dark |
+| `semantic-model-relationship-editor` | `/semantic-models/m-1/relationships` | desktop, phone | light, dark |
+| `semantic-model-relationship-editor-warning` | `/semantic-models/m-1/relationships` | desktop, phone | light, dark |
+| `semantic-model-relationship-editor-failed` | `/semantic-models/m-1/relationships` | desktop, phone | light, dark |
+| `semantic-model-relationship-editor-ai` | `/semantic-models/m-1/relationships` | desktop, phone | light, dark |
+| `semantic-model-relationship-editor-yaml` | `/semantic-models/m-1/relationships` | desktop, phone | light, dark |
+| `semantic-model-editor-stale-new` | `/semantic-models/m-1/relationships` | desktop, phone | dark |
+| `semantic-model-editor-stale` | `/semantic-models/m-1/relationships` | desktop, phone | dark |
+| `semantic-model-edit-dataset-columns` | `/semantic-models/m-1/datasets?dataset=orders` | desktop, phone | dark |
+| `semantic-model-datasets-list` | `/semantic-models/m-1/datasets` | phone | dark |
+| `semantic-model-accept-all` | `/semantic-models/m-1/datasets?dataset=orders` | desktop, phone | light, dark |
+| `semantic-model-accept-all-dataset` | `/semantic-models/m-1/datasets?dataset=orders` | desktop, phone | light, dark |
+| `semantic-model-reopen` | `/semantic-models/m-1/datasets?dataset=orders&field=orders.customer_id` | desktop, phone | light, dark |
+| `semantic-model-synonyms-banner` | `/semantic-models/m-1/datasets?dataset=orders` | desktop, phone | light, dark |
+| `semantic-model-bulk-synonyms` | `/semantic-models/m-1/datasets?dataset=orders` | desktop, phone | light, dark |
+| `semantic-model-suggest-synonyms` | `/semantic-models/m-1/datasets?dataset=orders&field=orders.order_date` | desktop, phone | light, dark |
+| `semantic-model-suggest-description` | `/semantic-models/m-1/datasets?dataset=orders&field=orders.order_date` | desktop, phone | light, dark |
+| `semantic-model-context` | `/semantic-models/m-1` | desktop, phone | light, dark |
+| `semantic-model-context-editor` | `/semantic-models/m-1` | desktop, phone | light, dark |
+| `semantic-model-context-edit` | `/semantic-models/m-1/datasets?dataset=orders&field=orders.order_date` | desktop, phone | light, dark |
+| `semantic-model-regenerate-context` | `/semantic-models/m-1/datasets?dataset=orders` | desktop, phone | light, dark |
+| `semantic-model-regenerate-context-override` | `/semantic-models/m-1/datasets?dataset=orders` | desktop, phone | light, dark |
+| `semantic-model-in-use` | `/semantic-models/m-1` | desktop, phone | light, dark |
+| `ontologies-deleting` | `/ontologies` | desktop, phone | light, dark |
+| `ontologies-deleted` | `/ontologies` | desktop, phone | light, dark |
+| `ontology-delete-confirm` | `/ontologies` | desktop, phone | light, dark |
+| `ontology-delete-confirm-no-counts` | `/ontologies` | desktop, phone | light, dark |
+| `ontology-delete-running` | `/ontologies/o-d1` | desktop, phone | light, dark |
+| `ontology-delete-stopped` | `/ontologies/o-d1` | desktop, phone | light, dark |
+| `ontology-physical-large-fields` | `/ontologies/o-9?view=physical` | desktop, phone | dark |
+| `ontology-fullscreen-domains` | `/ontologies/o-2` | desktop, phone | light, dark |
+| `ontology-fullscreen-drawer` | `/ontologies/o-1?entry=explore&concept=Customer` | desktop, phone | light, dark |
+| `ontology-fullscreen-search` | `/ontologies/o-2?entry=explore&centre=Well&q=…` | desktop | light, dark |
+| `ontology-fullscreen-physical` | `/ontologies/o-1?view=physical` | desktop | light, dark |
+| `ontology-fullscreen-view-menu` | `/ontologies/o-2?entry=explore&centre=Well` | phone | light, dark |
+| `ontology-download-png` | `/ontologies/o-1?entry=explore` | desktop, phone | light, dark |
+| `ontology-download-png-large` | `/ontologies/o-2?entry=overview&show=attributes` | desktop | light, dark |
+| `ontology-verified-queries-sources` | `/ontologies/o-1?section=verified` | desktop, phone | dark |
+| `verified-query-source-needed` | `/ontologies/o-1?section=verified` | desktop, phone | dark |
+| `verified-query-source-choice` | `/ontologies/o-1?section=verified` | desktop, phone | dark |
+| `ontology-doctor-finding-connection` | `/ontologies/o-1?section=doctor&finding=f-6` | desktop, phone | dark |
+| `agent-list-hidden` | `/agent/ch-1` | desktop | light, dark |
+| `agent-cross-connection` | `/agent/ch-649` | desktop, phone | light, dark |
+| `agent-cross-connection-evidence` | `/agent/ch-649` | desktop, phone | light, dark |
+| `agent-cross-connection-queries` | `/agent/ch-649` | desktop, phone | light, dark |
+| `agent-connection-refusal` | `/agent/ch-649-no` | desktop, phone | light, dark |
+| `agent-activity-line` | `/agent/ch-1` | desktop, phone | light, dark |
+| `agent-activity-log` | `/agent/ch-1` | desktop, phone | light, dark |
+| `agent-activity-slow` | `/agent/ch-1` | desktop, phone | light, dark |
+| `agent-activity-done` | `/agent/ch-1` | desktop, phone | light, dark |
+| `agent-activity-research` | `/agent/ch-8` | desktop, phone | light, dark |
+| `admin-authentication-readonly` | `/admin/settings/authentication` | desktop, phone | light, dark |
+| `admin-authentication-turn-off` | `/admin/settings/authentication` | desktop, phone | light, dark |
+| `admin-agents-live-activity` | `/admin/settings/agents` | desktop, phone | light, dark |
+| `benchmark-suite-two-sources` | `/admin/settings/benchmarks/suites/knecta-two-sources` | desktop, phone | light, dark |
 
 To add a screen: add an entry to `SHOTS` (and any fixtures its API calls need to `respond()`), rebuild, run the script with its name, then reference `ux/screenshots/web-<name>-…png` here.
 
@@ -2521,8 +2613,8 @@ Reference implementation paths (all verified to exist).
 | Shell | `apps/web/src/components/shell/{ShellLayout,ShellAppBar,ShellNavigationRail,ShellBottomNav,ShellUserMenu}.tsx`, `navigation.ts`, `mainVariant.ts`, `railPreference.ts`, `useVisibleDestinations.ts`, `index.ts` |
 | Settings components | `apps/web/src/components/settings/{registry.ts,useCanSeeCard.ts,SettingsHub.tsx,SettingsPage.tsx,RequireSettingsCard.tsx,useSaveFeedback.tsx}`; form components `ThemeSettings.tsx`, `ProfileSettings.tsx`, `DefaultProviderSettings.tsx`, `ImageUpload.tsx` |
 | Settings registries | `apps/web/src/config/userSettingsSections.ts`, `apps/web/src/config/adminSections.ts` |
-| Settings pages | `apps/web/src/pages/settings/{UserSettingsHubPage,UserSettingsFrame,ProfileSettingsPage,AppearanceSettingsPage,AiProviderSettingsPage}.tsx` |
-| Admin pages | `apps/web/src/pages/admin/{AdminSettingsHubPage,AdminSettingsPage,SystemSettingsFrame,UsersPage,AllowlistPage,LlmProvidersPage,AgentConfigPage,InterfaceSettingsPage,FeatureFlagsPage,AdvancedSettingsPage}.tsx` |
+| Settings pages | `apps/web/src/pages/settings/{UserSettingsHubPage,UserSettingsFrame,ProfileSettingsPage,AppearanceSettingsPage,SignInSecurityPage,AccessTokensPage,AiProviderSettingsPage,ConnectedAppsPage}.tsx` |
+| Admin pages | `apps/web/src/pages/admin/{AdminSettingsHubPage,AdminSettingsPage,SystemSettingsFrame,UsersPage,AllowlistPage,LlmProvidersPage,AgentConfigPage,InterfaceSettingsPage,FeatureFlagsPage,AdvancedSettingsPage,AuthenticationPage,SemanticModelSettingsPage,OntologyDoctorSettingsPage,ValueIndexSettingsPage,DeepResearchSettingsPage,AiClientsPage,DiagnosticsPage,AboutPage,BenchmarksPage,BenchmarkSuitePage,NewBenchmarkPage,BenchmarkDetailPage,BenchmarkTrialPage,BenchmarkComparePage}.tsx` |
 | Routes and redirects | `apps/web/src/App.tsx` |
 | Page kit | `apps/web/src/ui/{index.ts,PageContainer,PageHeader,ResponsiveList,StatusChip,EmptyState,ErrorBanner,Skeletons,ConfirmDialog}.tsx`, `useBreakpoint.ts`, `bottomBar.ts` |
 | Auth frame | `apps/web/src/components/auth/AuthCard.tsx` |

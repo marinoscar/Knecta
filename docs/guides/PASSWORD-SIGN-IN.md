@@ -40,6 +40,10 @@ Variables referenced below live in `infra/compose/.env` (template: `infra/compos
 
 ## Switching password sign-in on and off
 
+![Authentication administration page with the Email and password switch, the provider status and the password rules](../ux/screenshots/web-admin-authentication-desktop-dark.png)
+
+*Administration > Authentication (sample data).*
+
 Only the **super administrator** can switch it: the active user with the Admin role whose email equals `INITIAL_ADMIN_EMAIL` (case-insensitive). Other administrators see the switch read-only. With `INITIAL_ADMIN_EMAIL` unset, nobody can switch it.
 
 1. Sign in as the super administrator (a browser session; a personal access token is refused).
@@ -88,6 +92,9 @@ Air-gapped note: sign-in needs nothing from outside. Other features have their o
 6. **Apply the migrations.** The API does not migrate by itself. On a fresh database run, in the API container, `npm run prisma:migrate` (in development, `node scripts/run-migrations.mjs`). Then restart the API if it stopped for lack of tables.
 7. **Check the start.** On first start the API creates the user `INITIAL_ADMIN_EMAIL` with the Admin role and the password, marked "must change at next sign-in", and turns the `auth.password.enabled` setting on. If a variable is wrong, the API stops and names it (see [Troubleshooting](#troubleshooting)).
 8. **First sign-in.** Open `APP_URL`. The sign-in page shows the email and password form and no provider buttons. Sign in with `INITIAL_ADMIN_EMAIL` and `INITIAL_ADMIN_PASSWORD`. Knecta asks you to choose your own password before anything else. Choose one that meets the rules. You land in the app as Admin.
+   ![Sign-in page with only the email and password form and the Forgot password link](../ux/screenshots/web-login-password-only-desktop-dark.png)
+
+   *The sign-in page with no provider configured.*
 9. **Remove the temporary password.** Delete `INITIAL_ADMIN_PASSWORD` from `infra/compose/.env` and restart the API. Keep `INITIAL_ADMIN_AUTH=password`. Once the administrator has a password, the variable is ignored and never overwrites it, but it is a plain-text secret and should not stay in the file.
 10. **Add users.** See [Adding users](#adding-users).
 
@@ -130,7 +137,7 @@ With `sso`, sign in as `INITIAL_ADMIN_EMAIL`, open **Administration > Authentica
   - `sso`: nothing is created at start. The first person who signs in with the provider as `INITIAL_ADMIN_EMAIL` becomes Admin.
   - `password`: as in mode 1 (set `INITIAL_ADMIN_PASSWORD`; the switch is turned on at start; change the password at first sign-in, remove it from the file).
 - One account can have both. A user with a password who signs in with Google or Microsoft with the same email lands in the same account. A single sign-on user gets a password only when an administrator sets one or the user sets one in **Settings > Sign-in and security**.
-- A deployment that can use single sign-on should prefer it for administrators: there is no multi-factor authentication for passwords yet.
+- A deployment that can use single sign-on should prefer it for administrators: there is no multi-factor authentication for passwords.
 
 ---
 
@@ -139,6 +146,10 @@ With `sso`, sign in as `INITIAL_ADMIN_EMAIL`, open **Administration > Authentica
 All of this is in **Administration > Users** (`/admin/settings/users`), for a user with the `users:write` permission (Admin). It needs a web session; a personal access token is refused.
 
 **Add an email and password user** (offered when password sign-in is on):
+
+![Add user dialog with email, role, a generated password and the require-new-password switch](../ux/screenshots/web-admin-add-user-password-desktop-dark.png)
+
+*Adding an email and password user (sample data).*
 
 1. Choose **Add user** and the email and password option, then enter the email and role.
 2. Type a password, or generate one. Knecta shows the password once.
@@ -170,7 +181,11 @@ Other actions in the row menu: **Unlock account** (shown while locked), **Requir
 
 ## Lockout and unlock
 
-- After 5 wrong passwords in a row for one email, password sign-in for that email is locked for 15 minutes. The sign-in page says "Too many attempts. Try again later, or ask an administrator."
+![Sign-in page showing the too many attempts message with the Sign in button disabled](../ux/screenshots/web-login-locked-desktop-dark.png)
+
+*A locked sign-in (sample data).*
+
+- After 5 wrong passwords in a row for one email, password sign-in for that email is locked for 15 minutes. The sign-in page says "Too many attempts. Try again in N minutes, or ask an administrator."
 - An email that does not exist locks the same way, so the lock tells nobody whether an account exists.
 - The lock is on password sign-in only. Single sign-on for the same user still works.
 - An administrator can unlock at once from **Administration > Users** (row menu, **Unlock account**), or by setting a new password.

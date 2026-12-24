@@ -131,8 +131,8 @@ The feature integrates a new execution layer (DuckDB) between the backend and cl
 - **Service**: `connections.service.ts` — unchanged; credential encryption/decryption is type-agnostic
 - **DTOs**: `dto/*.dto.ts` — `dbType` Zod enum extended with `'s3'` and `'azure_blob'`
 - **Drivers**: `drivers/s3.driver.ts`, `drivers/azure-blob.driver.ts` — new cloud drivers
-- **Base Class**: `drivers/data-lake-base.driver.ts` — shared listing and DuckDB delegation logic
-- **DuckDB Utility**: `drivers/duckdb-session.ts` — ephemeral session lifecycle management
+- **Base Class**: `drivers/datalake-base.driver.ts` — shared listing and DuckDB delegation logic
+- **DuckDB Utility**: `drivers/duckdb.util.ts` — DuckDB session lifecycle (with `duckdb-process.ts` and `duckdb-tables.ts`)
 
 #### Cloud Storage
 - AWS S3: Listing via `@aws-sdk/client-s3` (`ListBucketsCommand`, `ListObjectsV2Command`)
@@ -254,7 +254,7 @@ The `host` column stores the primary identifier for the storage endpoint:
 | `s3` | AWS Region (e.g., `us-east-1`) |
 | `azure_blob` | Account URL (e.g., `myaccount.blob.core.windows.net`) |
 
-The `port` column is fixed at `443` (HTTPS) for both types. The `useSsl` column is always `true`.
+The web form sets `port` to `443` for both types and shows no port or SSL field. `useSsl` is stored as sent (the form leaves it `false`) and does not decide the transport (see [Transport Security](#transport-security)).
 
 ---
 
@@ -274,13 +274,13 @@ This section documents how each `DataConnection` field is used for cloud storage
 | `databaseName` | Not used | Bucket selected during discovery |
 | `username` | AWS Access Key ID | e.g., `AKIA1234EXAMPLE` |
 | `encryptedCredential` | AWS Secret Access Key | AES-256-GCM encrypted at rest |
-| `useSsl` | `true` (always) | All S3 traffic is HTTPS |
+| `useSsl` | Not used | The endpoint URL decides the scheme |
 | `options.region` | AWS Region | Required; mirrors `host` |
 | `options.bucket` | Default bucket | Optional; narrows wizard default |
 | `options.pathPrefix` | Key prefix filter | Optional; e.g., `prod/` |
 | `options.endpointUrl` | Custom endpoint URL | Optional; enables S3-compatible services with custom endpoints |
 
-**S3 Validation Rules (Zod):**
+**Expected `options` shape** (the API accepts `options` as a free object, `create-connection.dto.ts`; this schema is not enforced):
 
 ```typescript
 const s3OptionsSchema = z.object({
@@ -303,12 +303,12 @@ const s3OptionsSchema = z.object({
 | `databaseName` | Not used | Container selected during discovery |
 | `username` | Storage Account Name | e.g., `myaccount` |
 | `encryptedCredential` | Account Key or SAS Token | AES-256-GCM encrypted at rest |
-| `useSsl` | `true` (always) | All Azure Blob traffic is HTTPS |
+| `useSsl` | Not used | The account URL decides the scheme |
 | `options.containerName` | Default container | Optional; narrows wizard default |
 | `options.pathPrefix` | Blob name prefix filter | Optional; e.g., `prod/` |
 | `options.authMethod` | `'key'` or `'sas'` | Default `'key'` |
 
-**Azure Blob Validation Rules (Zod):**
+**Expected `options` shape** (not enforced by the API):
 
 ```typescript
 const azureBlobOptionsSchema = z.object({
@@ -501,19 +501,7 @@ DuckDB installs extensions from its official extension repository the first time
 All SQL executed through `DuckDBSession` is read-only by construction:
 
 1. `registerView` creates views over Parquet files in the in-memory instance (see [Table Name Resolution Detail](#table-name-resolution-detail))
-2. `executeReadOnlyQuery` in the driver validates the SQL statement before execution:
-
-```typescript
-private validateReadOnly(sql: string): void {
-  const normalized = sql.trim().toLowerCase();
-  const writeKeywords = ['insert', 'update', 'delete', 'drop', 'create', 'alter', 'truncate', 'copy'];
-  for (const kw of writeKeywords) {
-    if (normalized.startsWith(kw) || normalized.includes(` ${kw} `)) {
-      throw new BadRequestException(`Write operations are not permitted: ${kw}`);
-    }
-  }
-}
-```
+2. `executeReadOnlyQuery` in the driver validates the statement before execution with the shared read-only validator (`validateReadOnly` in `read-only-sql.ts`, DuckDB dialect): exactly one read-only statement ([SECURITY-ARCHITECTURE.md](../SECURITY-ARCHITECTURE.md#what-the-validator-also-refuses-676))
 
 ### Type Mapping
 
@@ -522,15 +510,17 @@ DuckDB reports column types using its own type system. The following mapping is 
 | DuckDB Type | `ColumnInfo.dataType` | Notes |
 |-------------|----------------------|-------|
 | `BOOLEAN` | `boolean` | |
-| `TINYINT`, `SMALLINT`, `INTEGER`, `BIGINT`, `HUGEINT` | `integer` | |
-| `FLOAT`, `DOUBLE` | `float` | |
-| `DECIMAL(p,s)` | `decimal` | Precision/scale extracted |
-| `VARCHAR`, `TEXT`, `STRING` | `varchar` | |
+| `TINYINT`, `SMALLINT`, `INTEGER`, `BIGINT`, `HUGEINT` | the same name in lower case | `INT` maps to `integer` |
+| `FLOAT`, `REAL` | `real` | |
+| `DOUBLE` | `double precision` | |
+| `DECIMAL(p,s)`, `NUMERIC(p,s)` | `numeric` | |
+| `VARCHAR`, `TEXT`, `STRING` | `text` | |
 | `DATE` | `date` | |
-| `TIMESTAMP`, `TIMESTAMP WITH TIME ZONE` | `timestamp` | |
-| `BLOB`, `BYTES` | `binary` | |
-| `LIST`, `STRUCT`, `MAP` | `json` | Complex types serialized as JSON |
-| Anything else | `unknown` | Passes through as-is |
+| `TIMESTAMP` | `timestamp` | |
+| `TIMESTAMP WITH TIME ZONE` | `timestamptz` | |
+| `BLOB`, `BYTES`, `BINARY` | `bytea` | |
+| `LIST`, `STRUCT`, `MAP` | `json` | Complex types |
+| Anything else | the type name in lower case | |
 
 ---
 
@@ -1004,7 +994,7 @@ Cloud credentials follow the same response-mapping convention as relational pass
 
 DuckDB sessions used for `executeReadOnlyQuery` enforce read-only access at two levels:
 
-1. **SQL validation**: The driver rejects any SQL statement beginning with or containing DML/DDL keywords (`INSERT`, `UPDATE`, `DELETE`, `DROP`, `CREATE`, `ALTER`, `TRUNCATE`, `COPY`)
+1. **SQL validation**: The driver accepts exactly one read-only statement (shared validator, `read-only-sql.ts`)
 2. **View-only architecture**: Table references are pre-registered as `CREATE VIEW ... AS SELECT * FROM read_parquet(...)`. The underlying Parquet files on cloud storage are accessed read-only by the DuckDB `httpfs` / `azure` extensions — no write operations are possible against Parquet files via these extensions
 3. **Catalog tables only (#676).** A relation written with its folder is read only when that folder's listing has it (names compared with letter case aside). Otherwise the statement fails with `Catalog Error: Table with name X does not exist!` before any view is registered or anything runs. In DuckDB `data.csv` is also a file name, so this keeps it from being read as a file. A bare name that is not found and may be a CTE is left to DuckDB, where the local file system is disabled.
 4. **No settings or secrets.** The shared validator refuses `current_setting`, `getenv`, `getvariable`, `which_secret`, `duckdb_settings`, `duckdb_secrets`, `pg_settings` and `pragma_*` ([SECURITY-ARCHITECTURE.md](../SECURITY-ARCHITECTURE.md#what-the-validator-also-refuses-676)).
@@ -1015,7 +1005,7 @@ DuckDB sessions used for `executeReadOnlyQuery` enforce read-only access at two 
 
 - S3 calls use HTTPS, from the AWS SDK and from DuckDB, unless the connection has a custom endpoint whose URL is `http://`. Then listings and data go in clear, as the person who typed the address asked: use it only inside a private network
 - Azure Blob API calls use HTTPS, from the Azure SDK and from DuckDB, unless the account URL of the connection starts with `http://`. Use that only inside a private network
-- The `useSsl` field is always `true` for cloud storage connections. For S3 the scheme of the endpoint URL decides, not this field
+- The `useSsl` field does not decide the transport of cloud storage connections: the endpoint or account URL does
 - Nginx terminates TLS for all API traffic from the frontend
 
 ### Credentials Not Logged
@@ -1053,15 +1043,18 @@ export const PERMISSIONS = {
 |------|-----------------|-------------------|-------------------|------------------|
 | **Admin** | ✅ | ✅ | ✅ | ✅ |
 | **Contributor** | ✅ | ✅ | ✅ | ✅ |
-| **Viewer** | ❌ | ❌ | ❌ | ❌ |
+| **Viewer** | ✅ | ❌ | ❌ | ❌ |
 
-This is identical to the permission matrix for relational database connections. Viewers have no access to any connection type (enterprise data security requirement).
+This is identical to the permission matrix for relational database connections. Viewers can list and read connections but not change, delete or test them (`apps/api/prisma/seed.ts`).
 
 ---
 
 ## Semantic Model Integration
 
 The Semantic Model agent works with cloud storage connections through the existing `DiscoveryService` interface. The agent calls the same service methods regardless of the underlying connection type.
+
+![The New semantic model wizard with tables from warehouses and an S3 data lake](../ux/screenshots/web-semantic-model-wizard-tables-desktop-dark.png)
+*The wizard's table browser: an S3 connection appears in the tree, and its tables have the type Files.*
 
 ### Full Flow
 
@@ -1149,73 +1142,15 @@ The Data Agent executes user queries against cloud storage connections using the
 
 ### Full Query Execution Flow
 
-```
-1. User sends natural language question in chat for an ontology backed by an S3 connection
-2. Planner: Decomposes question into sub-tasks with strategy='sql'
-3. Navigator: Uses Neo4j ontology tools to find relevant datasets
-   - get_dataset_details → returns OSI YAML including source='bucket.schema.table'
-   - get_relationships → finds join paths
-4. SQL Builder: Generates DuckDB SQL for each sub-task
-   - Receives dialect hint: 'duckdb'
-   - Receives relevant dataset YAMLs (column names, types)
-   - Names tables as the dataset source does, or by a shorter name; the driver finds the files
-5. Executor: Calls DiscoveryService.executeReadOnlyQuery(connectionId, sql)
-   - DiscoveryService → getDiscoveryDriver('s3') → S3Driver
-   - S3Driver.executeReadOnlyQuery:
-     a. Opens a DuckDB session and locks it down
-     b. Parses table names from SQL
-     c. Resolves each to a single file or a partitioned folder, registers views
-     d. Executes SQL, returns QueryResult
-6. Verifier: Checks results for grain issues, join explosions, NULLs
-7. Explainer: Generates natural language response with data lineage
-```
+The flow is the same as for any connection ([DATA_AGENT.md](DATA_AGENT.md)): grounding builds the context from the ontology (no LLM call navigates it), the planner and SQL builder write DuckDB SQL naming tables as the dataset `source` does, and the statement goes through the read-only checks to `DiscoveryService.executeReadOnlyQuery`. `S3Driver` or `AzureBlobDriver` then opens a locked-down DuckDB session, registers a view for each table the statement reads and runs it. The verifier checks the result and the explainer writes the answer.
 
 ### SQL Builder Dialect Mapping
 
-The SQL Builder receives a `sqlDialect` hint in its prompt. This hint is derived from the connection's `dbType`:
-
-```typescript
-// apps/api/src/data-agent/agent/nodes/sql-builder.node.ts
-
-function getSqlDialect(dbType: string): string {
-  switch (dbType) {
-    case 's3':
-    case 'azure_blob':
-      return 'duckdb';
-    case 'postgresql':
-      return 'postgresql';
-    case 'mysql':
-      return 'mysql';
-    case 'sqlserver':
-      return 'tsql';
-    case 'databricks':
-      return 'spark_sql';
-    case 'snowflake':
-      return 'snowflake';
-    default:
-      return 'sql';
-  }
-}
-```
+The SQL dialect is derived from the connection's `dbType` by `sqlDialectOf` (`apps/api/src/data-agent/agent/sql/sql-analysis.ts`): `s3` and `azure_blob` are `duckdb`; `postgresql`, `snowflake`, `mysql`, `sqlserver` and `databricks` keep their own name.
 
 ### DuckDB Dialect Hints for SQL Builder
 
-The SQL Builder prompt includes dialect-specific guidance when `sqlDialect === 'duckdb'`:
-
-```
-DIALECT: DuckDB SQL
-
-DuckDB-specific guidance:
-- Use standard ANSI SQL SELECT, FROM, WHERE, GROUP BY, HAVING, ORDER BY
-- Date functions: DATE_TRUNC('month', col), EXTRACT(year FROM col), col::DATE
-- String functions: REGEXP_MATCHES(col, pattern), SPLIT_PART(col, delimiter, n)
-- Array/struct access: col[1], col.field_name
-- Window functions: standard ANSI syntax supported
-- Lateral joins: CROSS JOIN LATERAL or UNNEST() for array expansion
-- Avoid: stored procedures, temporary tables (use CTEs instead), database-specific types
-```
-
-The prompts are built in `apps/api/src/data-agent/agent/prompts/`. They ask for the dataset `source` as the table name. For DuckDB, both SQL prompts ask for the full name the `source` gives, all parts of it, never the table name alone, because a bare name fails when several folders have it.
+The SQL Builder prompt (`apps/api/src/data-agent/agent/prompts/sql-builder.prompt.ts`) tells the model to write DuckDB SQL: PostgreSQL-compatible syntax, double-quoted identifiers, `::type` casts, `ILIKE`, `LIMIT`, `DATE_TRUNC`, window functions, CTEs, `TRY_CAST()`, no stored procedures. Both SQL prompts ask for the full name the dataset `source` gives, all parts of it, never the table name alone, because a bare name fails when several folders have it.
 
 ### Table Name Resolution Detail
 
@@ -1256,8 +1191,8 @@ Profiling, the value index, relationship proofs and key reads write the full thr
 
 ### What Works Unchanged
 
-- Navigator phase: Ontology tool calls use Neo4j (unaffected by storage type)
-- Verifier phase: Receives SQL query result and performs Python-based checks (unaffected)
+- Grounding: built from the ontology (unaffected by storage type)
+- Verifier phase: checks the query result (unaffected)
 - Explainer phase: Generates response from verified results (unaffected)
 - Clarifying questions: Pre-query flow is storage-type agnostic
 - User preferences/memory: Stored in PostgreSQL (unaffected)
@@ -1268,12 +1203,14 @@ Profiling, the value index, relationship proofs and key reads write the full thr
 
 - **SQL dialect**: SQL Builder receives `sqlDialect='duckdb'` for cloud storage connections
 - **No stored procedures**: DuckDB does not support stored procedures; the SQL Builder must use CTEs
-- **Row limit**: `executeReadOnlyQuery` wraps the user's SQL in a `SELECT * FROM (...) LIMIT N` outer query to prevent unbounded Parquet scans
+- **Row limit**: `executeReadOnlyQuery` reads at most the requested rows from the result stream and marks a longer result as truncated
 - **Latency**: Cloud storage queries have higher latency than local relational databases due to HTTP(S) calls per Parquet file scan. DuckDB column predicate pushdown mitigates this for `WHERE` clauses on partition columns
 
 ---
 
 ## Driver Architecture
+
+The code blocks in this section are simplified illustrations; the source files are authoritative.
 
 ### Class Hierarchy
 
@@ -1287,7 +1224,7 @@ DatabaseDriver (interface)
 
 ### DataLakeBaseDriver
 
-File: `apps/api/src/connections/drivers/data-lake-base.driver.ts`
+File: `apps/api/src/connections/drivers/datalake-base.driver.ts`
 
 Implements the shared logic used by both cloud storage drivers:
 
@@ -1304,7 +1241,7 @@ Implements the shared logic used by both cloud storage drivers:
 - `isPartitionedDataset`: Checks if a path prefix contains sub-folders (partitioned) vs. a direct `.parquet` file
 
 ```typescript
-// apps/api/src/connections/drivers/data-lake-base.driver.ts
+// apps/api/src/connections/drivers/datalake-base.driver.ts
 
 import { BadRequestException } from '@nestjs/common';
 import {
@@ -1312,7 +1249,7 @@ import {
   DatabaseInfo, SchemaInfo, TableInfo, ColumnInfo, ForeignKeyInfo,
   SampleDataResult, ColumnStatsResult, ColumnValueOverlapResult, QueryResult,
 } from './driver.interface';
-import { DuckDBSession, DuckDBSessionOptions } from './duckdb-session';
+import { DuckDBSession, DuckDBSessionOptions } from './duckdb.util';
 
 export abstract class DataLakeBaseDriver implements DiscoveryDriver {
   abstract testConnection(params: ConnectionParams): Promise<ConnectionTestResult>;
@@ -1371,7 +1308,7 @@ Implements the S3-specific methods:
 // apps/api/src/connections/drivers/s3.driver.ts
 
 import { S3Client, ListBucketsCommand, ListObjectsV2Command } from '@aws-sdk/client-s3';
-import { DataLakeBaseDriver } from './data-lake-base.driver';
+import { DataLakeBaseDriver } from './datalake-base.driver';
 import { ConnectionParams, ConnectionTestResult, DatabaseInfo, SchemaInfo, TableInfo } from './driver.interface';
 
 export class S3Driver extends DataLakeBaseDriver {
@@ -1422,7 +1359,7 @@ Implements the Azure Blob Storage-specific methods:
 // apps/api/src/connections/drivers/azure-blob.driver.ts
 
 import { BlobServiceClient, StorageSharedKeyCredential } from '@azure/storage-blob';
-import { DataLakeBaseDriver } from './data-lake-base.driver';
+import { DataLakeBaseDriver } from './datalake-base.driver';
 import { ConnectionParams, ConnectionTestResult, DatabaseInfo } from './driver.interface';
 
 export class AzureBlobDriver extends DataLakeBaseDriver {
@@ -1504,100 +1441,14 @@ File: `apps/web/src/components/connections/ConnectionDialog.tsx`
 
 The dialog is extended with two new type-specific field sections. The structure follows the same conditional rendering pattern used for Databricks and Snowflake.
 
-**S3 Fields:**
+**Fields and labels:**
 
-```tsx
-// S3-specific options section
-{dbType === 's3' && (
-  <>
-    <TextField
-      label="AWS Region"
-      required
-      helperText="e.g., us-east-1"
-      value={s3Region}
-      onChange={(e) => setS3Region(e.target.value)}
-    />
-    <TextField
-      label="Default Bucket"
-      helperText="Optional. Limits discovery to this bucket."
-      value={s3Bucket}
-      onChange={(e) => setS3Bucket(e.target.value)}
-    />
-    <TextField
-      label="Path Prefix"
-      helperText="Optional. e.g., prod/ — narrows file listing."
-      value={s3PathPrefix}
-      onChange={(e) => setS3PathPrefix(e.target.value)}
-    />
-    <TextField
-      label="Custom Endpoint URL"
-      helperText="Optional. For S3-compatible services with custom endpoints. e.g., https://s3.example.com"
-      value={s3EndpointUrl}
-      onChange={(e) => setS3EndpointUrl(e.target.value)}
-    />
-  </>
-)}
-```
-
-**S3 Field Labels Override:**
-
-The "Host" field label is overridden for S3 to read "AWS Region" with appropriate helper text. The "Username" and "Password" field labels are overridden to "Access Key ID" and "Secret Access Key".
-
-```tsx
-<TextField
-  label={dbType === 's3' ? 'AWS Region' : dbType === 'azure_blob' ? 'Account URL' : 'Host'}
-  helperText={
-    dbType === 's3' ? 'e.g., us-east-1' :
-    dbType === 'azure_blob' ? 'e.g., myaccount.blob.core.windows.net' :
-    undefined
-  }
-  required
-  value={host}
-  onChange={(e) => setHost(e.target.value)}
-/>
-
-<TextField
-  label={dbType === 's3' ? 'Access Key ID' : dbType === 'azure_blob' ? 'Storage Account Name' : 'Username'}
-  value={username}
-  onChange={(e) => setUsername(e.target.value)}
-/>
-
-<TextField
-  label={dbType === 's3' ? 'Secret Access Key' : dbType === 'azure_blob' ? 'Account Key / SAS Token' : 'Password'}
-  type="password"
-  value={password}
-  onChange={(e) => setPassword(e.target.value)}
-/>
-```
-
-**Azure Blob Fields:**
-
-```tsx
-{dbType === 'azure_blob' && (
-  <>
-    <Select
-      label="Authentication Method"
-      value={azureAuthMethod}
-      onChange={(e) => setAzureAuthMethod(e.target.value as 'key' | 'sas')}
-    >
-      <MenuItem value="key">Account Key</MenuItem>
-      <MenuItem value="sas">SAS Token</MenuItem>
-    </Select>
-    <TextField
-      label="Default Container"
-      helperText="Optional. Limits discovery to this container."
-      value={azureContainer}
-      onChange={(e) => setAzureContainer(e.target.value)}
-    />
-    <TextField
-      label="Path Prefix"
-      helperText="Optional. e.g., prod/ — narrows blob listing."
-      value={azurePathPrefix}
-      onChange={(e) => setAzurePathPrefix(e.target.value)}
-    />
-  </>
-)}
-```
+| Field | `s3` | `azure_blob` |
+|---|---|---|
+| Host | `Region` (e.g. `us-east-1`) | `Account URL` |
+| Username | `Access Key ID` | `Account Name` |
+| Password | `Secret Access Key` | `Account Key` or `SAS Token`, by Authentication Method |
+| Other | `Bucket`, `Path Prefix`, `Custom Endpoint URL` (all optional) | `Authentication Method` (Account Key, SAS Token), `Container`, `Path Prefix` |
 
 **Port Auto-Fill:**
 
@@ -1615,7 +1466,7 @@ const DEFAULT_PORTS: Record<DatabaseType, number> = {
 
 **SSL Toggle Hidden:**
 
-For `s3` and `azure_blob`, the SSL toggle is hidden and forced to `true`. The `useSsl` field is set to `true` programmatically before submission and the toggle is not rendered.
+For `s3` and `azure_blob`, the SSL toggle is not rendered.
 
 ```tsx
 {dbType !== 's3' && dbType !== 'azure_blob' && (
@@ -1641,8 +1492,8 @@ const DB_TYPE_CONFIG: Record<DatabaseType, { label: string; color: ChipColor }> 
   sqlserver:  { label: 'SQL Server',   color: 'error'     }, // Red
   databricks: { label: 'Databricks',   color: 'secondary' }, // Purple
   snowflake:  { label: 'Snowflake',    color: 'info'      }, // Cyan
-  s3:         { label: 'AWS S3',       color: 'success'   }, // Green — NEW
-  azure_blob: { label: 'Azure Blob',   color: 'default'   }, // Gray — NEW
+  s3:         { label: 'Amazon S3',    color: 'warning'   },
+  azure_blob: { label: 'Azure Blob',   color: 'info'      },
 };
 ```
 
@@ -1685,8 +1536,8 @@ apps/api/
 └── src/
     └── connections/
         └── drivers/
-            ├── data-lake-base.driver.ts    # Abstract base class for S3 + Azure Blob
-            ├── duckdb-session.ts           # Ephemeral DuckDB session lifecycle utility
+            ├── datalake-base.driver.ts     # Abstract base class for S3 + Azure Blob
+            ├── duckdb.util.ts              # DuckDB session, limits, type mapping
             ├── s3.driver.ts                # AWS S3 driver (listing + DuckDB delegation)
             └── azure-blob.driver.ts        # Azure Blob Storage driver (listing + DuckDB delegation)
 ```
@@ -1725,7 +1576,7 @@ apps/web/
     │   └── index.ts                        # DatabaseType: added 's3', 'azure_blob'
     ├── pages/
     │   ├── ConnectionsPage.tsx             # DB_TYPE_CONFIG: added s3, azure_blob entries
-    │   └── NewSemanticModelPage.tsx        # Step label overrides for cloud storage types
+    │   └── NewSemanticModelPage.tsx        # Cloud storage sources under the Files chip
     └── components/
         └── connections/
             └── ConnectionDialog.tsx        # S3 + Azure Blob type-specific fields, label overrides
@@ -1735,10 +1586,14 @@ apps/web/
 
 ```
 apps/api/
+├── src/connections/drivers/__tests__/
+│   ├── duckdb.util.spec.ts                 # DuckDB utility (also duckdb-limits, -lockdown, -process, -capped, -tables, -credentials-quoting)
+│   ├── s3.driver.spec.ts                   # S3Driver (mocked AWS SDK)
+│   ├── azure-blob.driver.spec.ts           # AzureBlobDriver (mocked Azure SDK)
+│   └── datalake-*.spec.ts                  # Addresses, names, read-only, catalog-only
 └── test/
-    ├── duckdb-session.spec.ts              # DuckDB utility unit tests
-    ├── s3-driver.spec.ts                   # S3Driver unit tests (mocked AWS SDK)
-    └── azure-blob-driver.spec.ts           # AzureBlobDriver unit tests (mocked Azure SDK)
+    ├── s3-duckdb-secret.integration.spec.ts
+    └── azure-duckdb-secret.integration.spec.ts
 ```
 
 ### Frontend Test Files (Modified)
@@ -1773,8 +1628,8 @@ Added to `apps/api/package.json`:
 ```json
 {
   "dependencies": {
-    "duckdb": "^1.1.0",
-    "@azure/storage-blob": "^12.27.0"
+    "duckdb": "^1.4.4",
+    "@azure/storage-blob": "^12.26.0"
   }
 }
 ```
@@ -1795,26 +1650,7 @@ cd apps/api && npm install
 
 ### Docker Considerations
 
-DuckDB's `duckdb` npm package includes a native Node.js addon compiled from C++. The Docker build must accommodate this:
-
-**Option A — Compile at build time** (simple, slower build):
-```dockerfile
-# Ensure build tools are available in the API Dockerfile
-RUN apt-get install -y python3 make g++ && npm install
-```
-
-**Option B — Pre-install DuckDB extensions** (avoids network dependency at runtime):
-```dockerfile
-# After npm install, pre-install DuckDB extensions so httpfs and azure are available offline
-RUN node -e "
-  const duckdb = require('duckdb');
-  const db = new duckdb.Database(':memory:');
-  const conn = db.connect();
-  conn.exec('INSTALL httpfs; INSTALL azure;', () => db.close());
-"
-```
-
-Pre-installing extensions is recommended for production to remove the runtime dependency on DuckDB's extension repository.
+DuckDB's `duckdb` npm package is a native Node.js addon; see [Docker Build](#docker-build).
 
 ---
 
@@ -1824,7 +1660,7 @@ Pre-installing extensions is recommended for production to remove the runtime de
 
 #### Unit Tests: DuckDBSession Utility
 
-File: `apps/api/test/duckdb-session.spec.ts`
+File: `apps/api/src/connections/drivers/__tests__/duckdb.util.spec.ts`
 
 **Coverage:**
 - Successfully creates an in-memory DuckDB session
@@ -1838,14 +1674,14 @@ File: `apps/api/test/duckdb-session.spec.ts`
 
 **Run:**
 ```bash
-cd apps/api && npm test -- --config ./test/jest.config.js duckdb-session
+cd apps/api && npm test -- duckdb
 ```
 
 ---
 
 #### Unit Tests: S3Driver
 
-File: `apps/api/test/s3-driver.spec.ts`
+File: `apps/api/src/connections/drivers/__tests__/s3.driver.spec.ts`
 
 The AWS SDK is mocked using `jest.mock('@aws-sdk/client-s3')`.
 
@@ -1884,14 +1720,14 @@ The AWS SDK is mocked using `jest.mock('@aws-sdk/client-s3')`.
 
 **Run:**
 ```bash
-cd apps/api && npm test -- --config ./test/jest.config.js s3-driver
+cd apps/api && npm test -- s3.driver
 ```
 
 ---
 
 #### Unit Tests: AzureBlobDriver
 
-File: `apps/api/test/azure-blob-driver.spec.ts`
+File: `apps/api/src/connections/drivers/__tests__/azure-blob.driver.spec.ts`
 
 Azure SDK is mocked using `jest.mock('@azure/storage-blob')`.
 
@@ -1925,7 +1761,7 @@ Azure SDK is mocked using `jest.mock('@azure/storage-blob')`.
 
 **Run:**
 ```bash
-cd apps/api && npm test -- --config ./test/jest.config.js azure-blob-driver
+cd apps/api && npm test -- azure-blob.driver
 ```
 
 ---
@@ -1968,15 +1804,15 @@ File: `apps/web/src/__tests__/pages/ConnectionsPage.test.tsx`
 Additional test cases for cloud storage type rendering:
 
 **Connections Table (Cloud Types)**
-- ✅ Renders "AWS S3" chip with success (green) color for S3 connection
+- ✅ Renders "Amazon S3" chip with warning color for S3 connection
 - ✅ Renders "Azure Blob" chip for Azure Blob connection
 - ✅ Shows `username` (Access Key ID) in the connection row for S3
 
 **ConnectionDialog (S3)**
-- ✅ Renders "AWS Region" field when S3 type is selected
+- ✅ Renders "Region" field when S3 type is selected
 - ✅ Renders "Access Key ID" label for username field
 - ✅ Renders "Secret Access Key" label for password field
-- ✅ Renders "Default Bucket" optional field
+- ✅ Renders "Bucket" optional field
 - ✅ Renders "Custom Endpoint URL" optional field for S3-compatible endpoints
 - ✅ Does not render SSL toggle for S3 type
 - ✅ Port auto-fills to 443 when S3 type is selected
@@ -1984,9 +1820,9 @@ Additional test cases for cloud storage type rendering:
 **ConnectionDialog (Azure Blob)**
 - ✅ Renders "Authentication Method" select with "Account Key" and "SAS Token" options
 - ✅ Renders "Account URL" label for host field
-- ✅ Renders "Storage Account Name" label for username field
-- ✅ Renders "Account Key / SAS Token" label for password field
-- ✅ Renders "Default Container" optional field
+- ✅ Renders "Account Name" label for username field
+- ✅ Renders "Account Key" or "SAS Token" label for password field, by authentication method
+- ✅ Renders "Container" optional field
 - ✅ Does not render SSL toggle for Azure Blob type
 - ✅ Port auto-fills to 443 when Azure Blob type is selected
 
@@ -2001,7 +1837,7 @@ cd apps/web && npm test -- ConnectionsPage
 
 ### Environment Variables
 
-No new environment variables are required. Cloud storage credentials are stored encrypted in the `data_connections` table, not in environment variables.
+No environment variable is required (the optional DuckDB limits are under [Limits and quoting](#limits-and-quoting-epic-333-345)). Cloud storage credentials are stored encrypted in the `data_connections` table, not in environment variables.
 
 The existing `ENCRYPTION_KEY` environment variable is used to encrypt cloud credentials at rest:
 
@@ -2034,30 +1870,7 @@ cd apps/api && npm install
 
 ### Docker Build
 
-The API Dockerfile must be updated to ensure native build tools are available for the `duckdb` package compilation:
-
-```dockerfile
-# apps/api/Dockerfile — add before npm install
-RUN apt-get update && apt-get install -y \
-    python3 \
-    make \
-    g++ \
-    && rm -rf /var/lib/apt/lists/*
-```
-
-To pre-install DuckDB extensions at image build time (eliminates runtime network dependency):
-
-```dockerfile
-# After npm install, pre-bake the extensions
-RUN node -e "\
-  const duckdb = require('duckdb');\
-  const db = new duckdb.Database(':memory:');\
-  const conn = db.connect();\
-  conn.exec('INSTALL httpfs; INSTALL azure;', (err) => { db.close(); if (err) process.exit(1); });\
-"
-```
-
-This step requires outbound internet access from the Docker build environment. In air-gapped environments, extensions must be copied from a build artifact or an internal extension mirror.
+`apps/api/Dockerfile` installs the native build tools (`python3`, `make`, `g++`) and runs `npm rebuild duckdb`. The image does not pre-install the DuckDB `httpfs` and `azure` extensions: a session runs `INSTALL` when it opens, so the first use needs access to DuckDB's extension repository. Pre-installing them in the image removes that dependency.
 
 ### Seed (No Changes)
 

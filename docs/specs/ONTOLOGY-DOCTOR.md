@@ -274,6 +274,10 @@ Proof counts are `fromRows`, `fromDistinct`, `matchedDistinct`, `orphanRows`, `o
 
 For a relationship between connections `join_empty`, `low_containment`, `no_decoy_columns` and `dense_integer_keys` have sentences of their own in `finding-text.ts` (`REASONS_BETWEEN`, `SAME_RESULT_BETWEEN`) and in the web's copy.
 
+![The diagnosis with findings about datasets from a query](../ux/screenshots/web-ontology-doctor-query-datasets-desktop-dark.png)
+
+*Findings about datasets from a query, with sample data.*
+
 ## 5. Settings
 
 Block `ontologyDoctor` of system settings ([SETTINGS.md](SETTINGS.md)). A run reads it once, at its start. The keys in use:
@@ -596,6 +600,10 @@ From top to bottom:
 3. **Findings**, with the filters All, Breaking, Degraded, Inconclusive and Info, each with its count.
 4. A closing note that the Doctor diagnoses and recommends and changes nothing.
 
+![The Doctor tab: verdict, what was examined and the findings by business concept](../ux/screenshots/web-ontology-doctor-desktop-dark.png)
+
+*The diagnosis, with sample data.*
+
 A run with no finding but a layer only partly examined reads "Needs attention", "Some things could not be checked", and the empty finding list points to "What was examined". It is never called healthy.
 
 ### Grouping, paging and finding text
@@ -635,6 +643,10 @@ From top to bottom (`DoctorFindingDetail.tsx`):
 
 Otherwise the page says that it is not confirmed as treated, and which check-up confirms it.
 
+![One finding: what changed in the source, what it affects and the recommended treatment](../ux/screenshots/web-ontology-doctor-finding-desktop-dark.png)
+
+*One finding, with sample data.*
+
 ### States
 
 | State | What the tab shows |
@@ -661,6 +673,11 @@ While a run is live the state is read every 2 seconds, each read after the one b
 **Acknowledge and snooze.** On the page of a finding of the latest check-up, with `ontologies:write`, a card "Not now?" has **Acknowledge and snooze**. The dialog, "Acknowledge this finding?", offers "Snooze for" 1, 7 (default), 14 or 30 days. The card of an acknowledged finding says until when and has **Remove acknowledgement**. A finding that another one explains has no card unless it is already acknowledged.
 
 **The verdict card.** When only acknowledged findings remain and everything was checked, it reads "No open problems". When something could not be checked it reads "Some things could not be checked" and says the rest is unknown.
+
+![The History section listing check-ups with their counts and results](../ux/screenshots/web-ontology-doctor-history-desktop-dark.png)
+
+*The History section, with sample data.*
+
 ### Full examination on the tab
 
 **Button.** The verdict card has **Full examination** under **Run check-up**, with the line "Also tests joins, metrics and verified queries on your warehouse. It uses its compute and can take several minutes." It is shown with `ontologies:write` while the Doctor is on, and is disabled while a run is live or starting. The first-run state offers only **Run check-up**, and **Run again** after a failure repeats the tier of the check-up that failed, a full examination only after a confirmation.
@@ -674,6 +691,10 @@ While a run is live the state is read every 2 seconds, each read after the one b
 **Carried findings.** A finding copied from a full examination (section 8) has "Found by the full examination on <day>." on its card and on its page. The day is in the reader's time zone, with the year when it is not the current one.
 
 **Screenshots** added to `scripts/ux-screens/web.mjs`: `ontology-doctor-running-full` and `ontology-doctor-full-confirm` (desktop and phone, dark).
+
+![The confirmation dialog of a full examination](../ux/screenshots/web-ontology-doctor-full-confirm-desktop-dark.png)
+
+*The confirmation before a full examination.*
 
 ### Treatment actions
 
@@ -736,12 +757,16 @@ Administration → **Ontology Doctor** (`/admin/settings/ontology-doctor`, `Onto
 
 - **Ontology Doctor:** allow check-ups, suggest a rename for a missing column.
 - **Schedule:** scheduled check-ups, the quick check-up time, the full examination day and time. All are entered in UTC, with "For you: ..." in local time under each time field.
-- **Limits and history:** the quick check-up time limit and the check-ups kept per ontology.
+- **Limits and history:** the quick check-up time limit, the most datasets from a query checked and the check-ups kept per ontology.
 - **Full examination:** its time limit, warehouse checks at once, most relationships, metrics and verified queries, and the share of rows without a match to report.
 
 A number out of range is marked and blocks saving.
 
-A second card, **Answers of the Data Agent** (`SourceChangesGuardForm.tsx`, OD.17), edits `dataAgent.guards.sourceChanges`: the switch (default off, until it has been measured) and the hours a check-up is used for (1 to 720, default 48). It has its own **Save** button, which sends only that guard; the API merges guards one by one, so the others keep their values.
+A second card, **Answers of the Data Agent** (`SourceChangesGuardForm.tsx`, OD.17), edits `dataAgent.guards.sourceChanges`: the switch (default off, until it has been measured) and the hours a check-up is used for (1 to 720, default 48). It has its own **Save Changes** button, which sends only that guard; the API merges guards one by one, so the others keep their values.
+
+![The Ontology Doctor administration page](../ux/screenshots/web-admin-ontology-doctor-desktop-dark.png)
+
+*Administration, Ontology Doctor, with sample data.*
 
 ### Permissions
 
@@ -794,4 +819,16 @@ Everything stacks in one column, the pill bar and filters wrap, and buttons are 
 | `ontology-doctor-finding-acknowledged` | A finding that is acknowledged | desktop, phone; dark |
 | `ontology-doctor-schedule` | The schedule, in a time zone behind UTC | desktop, phone; light, dark |
 | `ontology-doctor-schedule-readonly` | The schedule for a reader, the Doctor switched off | desktop, phone; dark |
+| `ontology-doctor-remap` | The remap dialog, previewed | desktop, phone; dark |
+| `ontology-doctor-finding-table` | A finding about a table | desktop, phone; dark |
+| `ontology-doctor-finding-unreadable` | A finding about something that could not be read | desktop, phone; dark |
+| `ontology-doctor-finding-connection` | The same with two sources | desktop, phone; dark |
+| `ontology-doctor-finding-missing` | A finding id that does not exist | desktop, phone; dark |
+| `ontology-doctor-query-datasets` | The diagnosis with findings about datasets from a query | desktop, phone; light, dark |
+| `ontology-doctor-query-dataset-table-removed` | A query reads a table that is gone | desktop, phone; light, dark |
+| `ontology-doctor-query-dataset-dry-run-failed` | A query that no longer runs | desktop, phone; light, dark |
+| `ontology-doctor-query-dataset-key-not-unique` | A primary key that is not unique | desktop, phone; light, dark |
+| `ontology-doctor-query-dataset-input-type` | A query over two connections not checked because of a column type | desktop, phone; light, dark |
+| `ontology-doctor-running-full` | A full examination under way | desktop, phone; dark |
+| `ontology-doctor-full-confirm` | The confirmation before a full examination | desktop, phone; dark |
 | `admin-ontology-doctor` | The administration page | desktop, phone; light, dark |

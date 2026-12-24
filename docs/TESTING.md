@@ -14,12 +14,13 @@ This document describes the testing strategy, frameworks, and conventions used i
 8. [Official Ossie Validator](#official-ossie-validator)
 9. [Benchmarks](#benchmarks)
 10. [Password Sign-In Tests](#password-sign-in-tests-epic-381)
-11. [Business Ontology Tests](#business-ontology-tests-epic-202)
-12. [Ontology Build Scale Check](#ontology-build-scale-check-epic-690)
-13. [Ontology Doctor Tests](#ontology-doctor-tests-epic-565)
-14. [Semantic Model Authoring Tests](#semantic-model-authoring-tests-epic-618)
-15. [Test Configuration](#test-configuration)
-16. [Best Practices](#best-practices)
+11. [Ontology Deletion Tests](#ontology-deletion-tests-epic-744)
+12. [Business Ontology Tests](#business-ontology-tests-epic-202)
+13. [Ontology Build Scale Check](#ontology-build-scale-check-epic-690)
+14. [Ontology Doctor Tests](#ontology-doctor-tests-epic-565)
+15. [Semantic Model Authoring Tests](#semantic-model-authoring-tests-epic-618)
+16. [Test Configuration](#test-configuration)
+17. [Best Practices](#best-practices)
 
 ## Testing Framework Overview
 
@@ -34,9 +35,9 @@ This document describes the testing strategy, frameworks, and conventions used i
 
 **Key Features:**
 - Unit tests run in isolation with mocked dependencies
-- E2E tests use a real test database (PostgreSQL)
+- Most API route specs (`*.integration.spec.ts`) start the app with a mocked Prisma client, so `npm test` needs no database
+- Specs on a real PostgreSQL (and, for some, Neo4j) are opt-in through environment variables; CI runs many of them (see [Continuous Integration](#continuous-integration))
 - OAuth strategies are mocked to avoid external dependencies
-- Test database is reset between test suites for isolation
 
 ### Frontend (Web)
 
@@ -68,18 +69,20 @@ apps/api/
 │   ├── teardown.ts            # Global test cleanup
 │   ├── helpers/               # Test utilities
 │   │   ├── test-app.helper.ts    # App creation/teardown
-│   │   ├── auth.helper.ts        # User creation & JWT helpers
-│   │   └── database.helper.ts    # DB seeding & cleanup
+│   │   └── auth-mock.helper.ts   # Mock users & JWT helpers
 │   ├── mocks/                 # Mock implementations
 │   │   ├── prisma.mock.ts        # Prisma client mocks
 │   │   └── google-oauth.mock.ts  # OAuth strategy mocks
+│   ├── architecture/          # Specs that enforce import and safety rules
+│   ├── **/*.integration.spec.ts  # Route tests (mocked Prisma; *.pg.* use a real database)
 │   └── **/*.e2e.spec.ts       # E2E integration tests
 └── .env.test                  # Test environment variables
 ```
 
 **Test Types:**
 - **Unit tests** (`*.spec.ts`): Located alongside source files, test individual services/controllers/guards in isolation
-- **E2E tests** (`*.e2e.spec.ts`): Located in `test/` directory, test full request-response cycles with real database
+- **Integration specs** (`*.integration.spec.ts`): Located in `test/`, call routes over HTTP with Supertest; those named `*.pg.integration.spec.ts` use a real PostgreSQL and are opt-in
+- **E2E tests** (`*.e2e.spec.ts`): Located in `test/` directory, test full request-response cycles with real database (`npm test` skips any path containing `e2e`; run them with `npm run test:e2e`)
 
 ### Frontend Test Organization
 
@@ -165,15 +168,14 @@ npm run test:ci
 
 ### Environment Variables
 
-Backend tests require a test database. Create `apps/api/.env.test`:
+`apps/api/test/setup.ts` loads the checked-in `apps/api/.env.test`, which already sets the test values: `POSTGRES_*` pointing at `localhost:5433`, database `enterprise_app_test` (the server that `infra/compose/test.compose.yml` starts), a test `JWT_SECRET` and `ENCRYPTION_KEY`. Variables already set in your shell win over the file. `npm test` itself needs no database.
 
 ```bash
-DATABASE_URL="postgresql://user:password@localhost:5432/app_test"
-JWT_SECRET="test-secret-key-min-32-characters"
-NODE_ENV="test"
+# Only for specs that read POSTGRES_* from .env.test
+docker compose -f infra/compose/test.compose.yml up -d
 ```
 
-**Important:** The test database should be separate from development database. Tests will truncate all data between runs.
+**Important:** Never point tests at your development database.
 
 ## Test Patterns & Conventions
 
@@ -272,32 +274,35 @@ describe('ServiceName', () => {
 });
 ```
 
-### Backend Test Pattern (E2E Test)
+### Backend Test Pattern (Route Test)
 
 ```typescript
+// apps/api/test/<feature>.integration.spec.ts
 import request from 'supertest';
-import { TestContext, createTestApp, closeTestApp } from '../helpers/test-app.helper';
-import { resetDatabase } from '../helpers/database.helper';
-import { createTestUser, authHeader } from '../helpers/auth.helper';
+import { TestContext, createTestApp, closeTestApp } from './helpers/test-app.helper';
+import { createMockTestUser, authHeader } from './helpers/auth-mock.helper';
+import { resetPrismaMock } from './mocks/prisma.mock';
+import { setupBaseMocks } from './fixtures/mock-setup.helper';
 
-describe('Controller (e2e)', () => {
+describe('Controller (integration)', () => {
   let context: TestContext;
 
   beforeAll(async () => {
-    context = await createTestApp();
+    context = await createTestApp(); // mocked Prisma and Neo4j
   });
 
   afterAll(async () => {
     await closeTestApp(context);
   });
 
-  beforeEach(async () => {
-    await resetDatabase(context.prisma);
+  beforeEach(() => {
+    resetPrismaMock();
+    setupBaseMocks();
   });
 
   describe('GET /api/endpoint', () => {
     it('should return data for authenticated user', async () => {
-      const user = await createTestUser(context);
+      const user = await createMockTestUser(context, { roleName: 'viewer' });
 
       const response = await request(context.app.getHttpServer())
         .get('/api/endpoint')
@@ -556,17 +561,17 @@ render(
 4. **Test each method** with success and error cases
 5. **Verify calls** to mocked dependencies
 
-### Adding a Backend E2E Test
+### Adding a Backend Route Test
 
-1. **Create test file** in `apps/api/test/` directory: `feature.e2e.spec.ts`
+1. **Create test file** in `apps/api/test/` directory: `feature.integration.spec.ts`
 2. **Use test helpers:**
    ```typescript
-   import { createTestApp, closeTestApp } from '../helpers/test-app.helper';
-   import { resetDatabase } from '../helpers/database.helper';
-   import { createTestUser, authHeader } from '../helpers/auth.helper';
+   import { createTestApp, closeTestApp } from './helpers/test-app.helper';
+   import { createMockTestUser, authHeader } from './helpers/auth-mock.helper';
+   import { resetPrismaMock } from './mocks/prisma.mock';
    ```
 3. **Set up test context** in `beforeAll`
-4. **Reset database** in `beforeEach` for test isolation
+4. **Reset the Prisma mock** in `beforeEach` for test isolation
 5. **Test HTTP endpoints** with Supertest
 6. **Test RBAC** by creating users with different roles
 
@@ -603,7 +608,9 @@ render(
 | API Tests (1/2 and 2/2) | `apps/api/**` and the same root files | Prisma generate, API Jest tests in 2 shards |
 | Official Ossie Validator | `apps/api/src/semantic-models/**`, `apps/api/src/ontologies/business/**`, `apps/api/src/benchmarks/packs/**`, `apps/api/test/conformance/**`, the script and the same root files | `node scripts/ossie-conformance.mjs` (see "Official Ossie Validator") |
 | Benchmarks End to End (fake model) | `apps/api/**` and the same root files | The benchmarks end-to-end test on PostgreSQL 16 and Neo4j 5 service containers (see "End-to-end test (fake model)") |
-| Password Sign-in End to End | `apps/api/**`, `apps/web/**` and the same root files | The password API lifecycle tests on PostgreSQL, then the browser end-to-end test, headful under a virtual display |
+| Dataset Query Integration | `apps/api/**` and the same root files | Opt-in PostgreSQL specs: datasets from a query, the datasets-only rule, relationship proofs, profile values, driver name quoting and the S3 and Azure credential specs |
+| Ontology Doctor End to End | `apps/api/**` and the same root files | The Doctor, semantic model authoring, business reads, ontology build and ontology deletion specs on PostgreSQL and Neo4j |
+| Password Sign-in End to End | `apps/api/**`, `apps/web/**` and the same root files | The password API lifecycle and trace retention tests on PostgreSQL, then the browser end-to-end test, headful under a virtual display |
 | Web Tests (1/6 to 6/6) | `apps/web/**` and the same root files | Vitest in 6 shards |
 | Docker Build (API) | `apps/api/**` | Builds the API image (`nest build`) |
 | Docker Build (Web) | `apps/web/**` | Builds the web image (`tsc && vite build`) |
@@ -645,6 +652,10 @@ It needs the installed dependencies, a generated Prisma client, `git` and [`uv`]
 ## Benchmarks
 
 Benchmarks measure whether the Data Agent answers correctly, what the ontology adds, and whether a change made things better or worse. They are a product feature in **Administration > Benchmarks** (`/admin/settings/benchmarks`), with the same operations in the CLI (`app benchmarks`) and the API (`/api/benchmarks`, [API.md](API.md), "Benchmarks"). Specification: [specs/BENCHMARKS.md](specs/BENCHMARKS.md) (epic [#237](https://github.com/marinoscar/Knecta/issues/237)). Rules for changing them: `AGENTS.md`, "Benchmarks rules".
+
+![The Benchmarks list in Administration, with each run's suite, status, headline and spend](ux/screenshots/web-benchmarks-list-desktop-dark.png)
+
+*Administration > Benchmarks: the list of benchmark runs (sample data).*
 
 There are three levels, from free to paid:
 
@@ -784,7 +795,7 @@ How the runner's grades map to the scorecard (`runVerdict` in `test/benchmark/li
 
 ### The pack
 
-The built-in suite is the pack `knecta-fixture` in `apps/api/src/benchmarks/packs/knecta-fixture/`, so the API image carries it. A second built-in pack, `knecta-scale`, is generated in memory (spec §4.4).
+The built-in suite is the pack `knecta-fixture` in `apps/api/src/benchmarks/packs/knecta-fixture/`, so the API image carries it. Two more built-in packs ship beside it: `knecta-scale`, generated in memory (spec §4.4), and `knecta-two-sources` (spec §4.7).
 
 Pack, `apps/api/src/benchmarks/packs/knecta-fixture/`:
 
@@ -1454,12 +1465,12 @@ export default defineConfig({
    - API contract validation
 
 3. **Use Test Helpers**
-   - Leverage provided helpers for user creation, auth headers, DB reset
+   - Leverage provided helpers for mock users, auth headers, mock reset
    - Keep test code DRY with shared utilities
 
 4. **Database Isolation**
-   - Always reset database in `beforeEach`
-   - Use separate test database
+   - A spec on a real database creates its own database or schema and removes it
+   - Use a separate test database
    - Never use production data in tests
 
 ### Frontend-Specific
@@ -1541,7 +1552,7 @@ npm run test:ui
 ### Backend
 
 **Issue:** Tests timeout waiting for database
-- **Solution:** Check `DATABASE_URL` in `.env.test`, ensure test DB is running
+- **Solution:** Check the `POSTGRES_*` variables (`apps/api/.env.test`, or those of the opt-in spec), ensure that database is running
 
 **Issue:** Prisma mock not working as expected
 - **Solution:** Clear mocks in `afterEach`, use `mockResolvedValue` for promises
@@ -1583,12 +1594,14 @@ In development/test environments, a special login page at `/testing/login` allow
 ```
 tests/e2e/
 ├── playwright.config.ts       # Playwright configuration
+├── playwright.password.config.ts  # Password sign-in browser test (headful)
 ├── helpers/
 │   └── auth.helper.ts         # Login helper functions
 ├── fixtures/
 │   └── auth.fixture.ts        # Pre-authenticated page fixtures
 └── specs/
     ├── auth.spec.ts           # Authentication tests
+    ├── password-sign-in.spec.ts  # Password sign-in lifecycle
     └── example.spec.ts        # Example feature tests
 ```
 
@@ -1645,13 +1658,13 @@ import { test, expect } from '../fixtures/auth.fixture';
 
 test.describe('Admin functionality', () => {
   test('can access user management', async ({ adminPage }) => {
-    await adminPage.goto('/admin/users');
-    await expect(adminPage).toHaveURL('/admin/users');
+    await adminPage.goto('/admin/settings/users');
+    await expect(adminPage).toHaveURL('/admin/settings/users');
   });
 
   test('viewer cannot access admin pages', async ({ viewerPage }) => {
-    await viewerPage.goto('/admin/users');
-    await expect(viewerPage).not.toHaveURL('/admin/users');
+    await viewerPage.goto('/admin/settings/users');
+    await expect(viewerPage).not.toHaveURL('/admin/settings/users');
   });
 });
 ```
@@ -1666,17 +1679,16 @@ cd tests/e2e
 npm install
 npx playwright install chromium
 
-# Run all E2E tests
-npm test
+# Run all E2E tests in a headful browser (never headless: AGENTS.md).
+# `npm test` alone runs this config headless, so do not use it.
+# Without a desktop, prefix the command with `xvfb-run -a`.
+npm run test:headed
 
 # Run with UI mode (interactive)
 npm run test:ui
 
-# Run in headed mode (see browser)
-npm run test:headed
-
 # Run specific test file
-npx playwright test auth.spec.ts
+npx playwright test auth.spec.ts --headed
 ```
 
 ### Security Note
@@ -1702,6 +1714,6 @@ This project uses industry-standard testing frameworks tailored to each layer:
 - **Backend:** Jest + Supertest for comprehensive API testing with real database
 - **Frontend:** Vitest + React Testing Library + MSW for fast, user-centric component testing
 - **Mocking:** Prisma mocks, OAuth mocks, MSW handlers for realistic test scenarios
-- **Helpers:** Shared utilities for user creation, database reset, and test app setup
+- **Helpers:** Shared utilities for mock users, Prisma mock reset, and test app setup
 
 When writing tests, focus on behavior over implementation, maintain test isolation, and leverage the provided helpers for consistency. Target 70% coverage with emphasis on business logic, auth flows, and RBAC enforcement.

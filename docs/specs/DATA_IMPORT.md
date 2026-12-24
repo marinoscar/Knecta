@@ -22,17 +22,17 @@
 
 ## Feature Overview
 
-The Data Import feature provides a user-driven, deterministic pipeline for importing CSV and Excel files into the platform as queryable Parquet datasets. It uses **no LLM** — the user directly configures parsing options (delimiter, header row, sheet selection, cell ranges) and sees a live preview before executing the run. The pipeline reads the configured source file, converts it to Parquet via DuckDB, uploads the Parquet file to S3, and automatically creates a Data Connection so the resulting table is immediately available in the Data Agent.
+The Data Import feature provides a user-driven, deterministic pipeline for importing CSV and Excel files into the platform as queryable Parquet datasets. It uses **no LLM** — the user directly configures parsing options (delimiter, header row, sheet selection, cell ranges) and sees a live preview before executing the run. The pipeline reads the configured source file, converts it to Parquet (written with DuckDB), uploads the Parquet files to S3, and creates one S3 Data Connection for the import so its tables can be used in semantic models.
 
 ### Core Capabilities
 
 - **User-Configured Parsing**: No AI guessing — the user selects delimiter, header row, sheet, and range
 - **Live Preview**: Debounced API calls show a live table preview as the user adjusts configuration
-- **Multi-Sheet Excel Support**: Per-sheet checkboxes and range controls; each selected sheet produces a separate Parquet file and connection
+- **Multi-Sheet Excel Support**: Per-sheet checkboxes and range controls; each selected sheet produces a separate Parquet file under the import's one connection
 - **Auto-Detection Defaults**: Delimiter, encoding, and header row are auto-detected on upload so the user only adjusts exceptions
-- **DuckDB-Powered Conversion**: In-process type detection and Parquet writing with no intermediate temporary files
-- **S3 Output**: Parquet files stored in configurable S3 bucket; path includes import ID for namespace isolation
-- **Auto Connection Creation**: A Data Connection (type: S3 Parquet) is automatically created for each output table so it is immediately available in the Data Agent
+- **DuckDB Parquet writing**: Column types are detected in the API's own parser; DuckDB writes the Parquet files to a temporary directory
+- **S3 Output**: Parquet files stored in the application's storage bucket; the path includes the import ID
+- **Auto Connection Creation**: One Data Connection (type `s3`, named `Import: <name>`) is created per import, over the folder that holds its tables
 - **Run Tracking**: Each execution produces a run record with phase-by-phase progress and SSE streaming
 
 ### Use Cases
@@ -45,10 +45,10 @@ The Data Import feature provides a user-driven, deterministic pipeline for impor
 ### Current Limitations
 
 - **Formats**: CSV (`.csv`) and Excel (`.xlsx`, `.xls`) only; JSON, Parquet, ORC not supported in this feature
-- **500MB Per File**: Maximum single file size
+- **100 MB Per File**: Maximum single file size (the web upload area states 500 MB, but the API rejects more than 100 MB)
 - **No Formula Evaluation**: Excel formulas are read as their cached values, not re-evaluated
 - **S3 Only**: Azure Blob Storage not supported in the initial version
-- **No Incremental Updates**: Re-running an import overwrites the previous Parquet output
+- **No Incremental Updates**: A new run deletes the previous run record, the previous Parquet output and the import's connection (kept while a semantic model uses it)
 
 ---
 
@@ -59,21 +59,19 @@ The Data Import feature provides a user-driven, deterministic pipeline for impor
 │                          Frontend Layer                              │
 │  React + Material UI + SSE Streaming                                 │
 │                                                                       │
-│  DataImportListPage (/data-imports)                                  │
-│    ├─ Tab: Imports (paginated list with status chips)                │
-│    └─ Tab: Runs (all runs across imports)                            │
+│  DataImportsPage (/data-imports)                                     │
+│    └─ Paginated list with search and status filter                   │
 │                                                                       │
 │  NewDataImportPage (/data-imports/new) — 4-step wizard               │
 │    Step 1: Upload file                                               │
-│    Step 2: Configure parsing (CSV options or Excel sheet selector)   │
-│    Step 3: Preview parsed data                                       │
-│    Step 4: Run and stream progress                                   │
+│    Step 2: Configure (CSV options or Excel sheet selector)           │
+│    Step 3: Review & name                                             │
+│    Step 4: Importing (streamed progress)                             │
 │                                                                       │
 │  DataImportDetailPage (/data-imports/:id)                            │
 │    ├─ Header: name, status, source file info                         │
-│    ├─ Tab: Preview (current parse result)                            │
-│    ├─ Tab: Tables (output Parquet tables + connection links)         │
-│    └─ Tab: Runs (run history)                                        │
+│    ├─ Tab: Tables (output Parquet tables)                            │
+│    └─ Tab: Config                                                    │
 └────────────────────────────┬─────────────────────────────────────────┘
                              │ HTTPS (Nginx)
                              │ REST API + SSE
@@ -82,13 +80,13 @@ The Data Import feature provides a user-driven, deterministic pipeline for impor
 │                          Backend Layer                               │
 │  NestJS + Fastify + TypeScript                                       │
 │                                                                       │
-│  DataImportController (CRUD: imports, runs)                         │
+│  DataImportsController (imports, runs)                         │
 │           ↓                                                           │
-│  DataImportService (Business Logic, PostgreSQL CRUD)                │
+│  DataImportsService (logic, pipeline, CRUD)                  │
 │           ↓                                                           │
-│  DataImportStreamController (SSE streaming endpoint)                │
+│  DataImportsStreamController (SSE endpoint)                        │
 │           ↓                                                           │
-│  DataImportPipelineService (orchestrates 4 phases)                  │
+│  DataImportsService.executeImport (4 phases)                        │
 │           ↓                                                           │
 │  ┌──────────────────────────────────────────────────────────────┐   │
 │  │ 4-Phase Deterministic Pipeline                               │   │
@@ -98,9 +96,9 @@ The Data Import feature provides a user-driven, deterministic pipeline for impor
 │  │  Phase 3: Uploading  →  Phase 4: Connecting                 │   │
 │  └──────────────────────────────────────────────────────────────┘   │
 │                                                                       │
-│  DataImportParser (CSV + Excel parsing, type inference)             │
-│  StorageService (S3 upload via AWS SDK)                             │
-│  ConnectionsService (creates data connections)                      │
+│  DataImportsParser (CSV + Excel parsing, type inference)            │
+│  StorageProvider (S3 upload via AWS SDK)                            │
+│  Prisma (writes the import's data connection)                       │
 └─────────────┬────────────────┬────────────────────────────────────-─┘
               │                │
               ▼                ▼
@@ -119,25 +117,15 @@ The Data Import feature provides a user-driven, deterministic pipeline for impor
 
 #### Backend Modules
 
-- **DataImportModule**: Main feature module registering all services and controllers
-- **DataImportController**: CRUD endpoints for imports and runs; file upload endpoint
-- **DataImportStreamController**: SSE streaming endpoint using Fastify `res.hijack()`
-- **DataImportService**: Database CRUD, import and run lifecycle management
-- **DataImportPipelineService**: Orchestrates the 4-phase pipeline, emits SSE events
-- **DataImportParser**: CSV and Excel file parsing with type inference
+- **DataImportsModule** (`apps/api/src/data-imports/`)
+- **DataImportsController**: upload, list, get, preview, update, delete and runs
+- **DataImportsStreamController**: SSE endpoint using Fastify `reply.hijack()`
+- **DataImportsService**: database access, run lifecycle and the 4-phase pipeline
+- **DataImportsParser**: CSV and Excel parsing (SheetJS `xlsx`) and type detection
 
 #### Frontend Components
 
-- **DataImportListPage**: Imports list with search, status filter, pagination; dual-tab (Imports / Runs)
-- **NewDataImportPage**: 4-step wizard (Upload → Configure → Preview → Run)
-- **DataImportDetailPage**: Detail view with Preview, Tables, and Runs tabs
-- **FileUploadZone**: Drag-and-drop single-file upload with extension validation
-- **CsvConfigPanel**: Delimiter, encoding, header row, and skip rows controls
-- **ExcelSheetSelector**: Multi-sheet checkbox list with per-sheet range configuration
-- **ImportPreview**: Tabular preview of parsed data (first N rows)
-- **ImportProgressView**: SSE-driven progress with per-phase status indicators
-- **StatusChip**: Colored chip component for import and run status values
-- **RunHistory**: Paginated list of runs for a given import
+See [Frontend Components](#frontend-components).
 
 ---
 
@@ -145,24 +133,12 @@ The Data Import feature provides a user-driven, deterministic pipeline for impor
 
 | Format | Extensions | Parser | Notes |
 |--------|-----------|--------|-------|
-| CSV | .csv | Node.js stream + DuckDB | Auto-detects delimiter, encoding, headers |
-| Excel | .xlsx | ExcelJS / DuckDB excel extension | Multi-sheet, merged cell detection |
-| Excel (legacy) | .xls | ExcelJS | Read-only legacy format; no merged cell ranges |
+| CSV | .csv | SheetJS (`xlsx`) | Delimiter auto-detected |
+| Excel | .xlsx, .xls | SheetJS (`xlsx`) | Multi-sheet; reports sheets with merged cells |
 
 ### File Type Detection
 
-Detection is performed on upload using both the file extension and MIME type:
-
-```typescript
-const ALLOWED_EXTENSIONS = ['.csv', '.xlsx', '.xls'];
-const ALLOWED_MIME_TYPES = [
-  'text/csv',
-  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  'application/vnd.ms-excel',
-];
-```
-
-Files that fail either check are rejected with HTTP 422 before any processing begins.
+The extension decides: anything other than `.csv`, `.xlsx` or `.xls` is rejected with HTTP 400. An unexpected MIME type is only logged. The stored `sourceFileType` is `csv` or `excel`.
 
 ---
 
@@ -173,47 +149,21 @@ The import pipeline is a linear, deterministic 4-phase sequence. Each phase emit
 ### Phase Diagram
 
 ```
-START
-  │
-  ▼
-[Phase 1: Parsing]  ── no LLM, user config applied
-  │    Read source file from S3 (or temp storage)
-  │    Apply user config: delimiter, header row, sheet selection, ranges
-  │    Validate row counts, column counts
-  │    Output: ParsedSheets[] (column names + typed rows)
-  │
-  ▼
-[Phase 2: Converting]  ── DuckDB in-memory
-  │    Load ParsedSheets into DuckDB in-memory tables
-  │    Apply auto type detection (integer, float, date, boolean, text)
-  │    Write Parquet files to local temp directory
-  │    Output: ParquetFile[] (local paths + column schemas)
-  │
-  ▼
-[Phase 3: Uploading]  ── AWS S3
-  │    Stream each Parquet file to S3 bucket
-  │    S3 key: data-imports/{importId}/{tableName}.parquet
-  │    Update outputTables in DB with S3 paths and row counts
-  │    Output: S3Location[] (bucket, key, size)
-  │
-  ▼
-[Phase 4: Connecting]  ── ConnectionsService
-  │    For each uploaded Parquet file, create a DataConnection
-  │    Connection type: s3_parquet
-  │    Credentials encrypted with AES-256-GCM
-  │    Connection name derived from import name + sheet name
-  │    Output: Connection[] (IDs recorded in outputTables)
-  │
-  ▼
-END  →  import status: ready (all tables) | partial (some tables failed)
+[parsing]     Read the source file (local cache, else S3); apply delimiter, header row, sheets and ranges
+    ▼
+[converting]  Detect or apply column types; write one Parquet file per table with DuckDB
+    ▼
+[uploading]   Upload to data-imports/{importId}/tables/{tableName}.parquet
+    ▼
+[connecting]  Create one s3 connection for the import (secret access key encrypted with AES-256-GCM)
+    ▼
+run completed; import status ready, or partial when some tables failed to convert
 ```
 
 ### Phase Error Handling
 
-- **Phase 1 (Parsing)**: Hard failure. Invalid files or config that produces zero rows sets run status to `failed`. User must update config and retry.
-- **Phase 2 (Converting)**: Hard failure. DuckDB errors (type conflicts, memory) set run status to `failed`.
-- **Phase 3 (Uploading)**: Per-table error isolation. A failed upload for one sheet emits `table_error` but continues other sheets. If all sheets fail, run is `failed`. Partial success sets import status to `partial`.
-- **Phase 4 (Connecting)**: Per-table error isolation. Same behavior as Phase 3. A connection failure does not delete the already-uploaded Parquet file.
+- **Converting** is isolated per table: a failure emits `table_error` and the other tables continue.
+- A failure in any other step fails the run and the import (`run_error`).
 
 ---
 
@@ -221,41 +171,42 @@ END  →  import status: ready (all tables) | partial (some tables failed)
 
 ### Auto-Detection on Upload
 
-When a CSV file is uploaded, the backend reads the first 8 KB to auto-detect:
+On upload the backend parses the file and detects:
 
 | Property | Detection Method | Override |
 |----------|-----------------|---------|
-| Delimiter | Frequency count: `,` `;` `\t` `\|` | User sets `delimiter` in config |
-| Encoding | BOM detection (UTF-8 BOM, UTF-16 LE/BE); default UTF-8 | User sets `encoding` in config |
-| Header row | If row 0 values are non-numeric strings → assumed header | User sets `hasHeader` in config |
-| Skip rows | Not auto-detected | User sets `skipRows` in config |
+| Delimiter | `,` `;` tab or pipe, by how consistent the column count is over the first 20 lines | `config.delimiter` |
+| Encoding | Byte order mark only; default UTF-8 (the text is decoded as UTF-8) | `config.encoding` |
+| Header row | Not detected: assumed present | `config.hasHeader` |
+| Skip rows | Not detected | `config.skipRows` |
 
-Auto-detected values are stored in `config` as the initial defaults. The user sees these pre-populated in the `CsvConfigPanel` and adjusts as needed.
+The result (columns with detected types, up to 100 sample rows, row count) is stored in `parseResult`.
 
 ### CSV Config Schema
 
 ```typescript
+// PATCH body `config` for a CSV import (dto/update-import.dto.ts)
 interface CsvConfig {
-  delimiter: ',' | ';' | '\t' | '|';   // default: auto-detected
-  encoding: 'utf-8' | 'latin-1' | 'utf-16le' | 'utf-16be';  // default: 'utf-8'
-  hasHeader: boolean;                   // default: true
-  skipRows: number;                     // rows to skip before header; default: 0
-  maxPreviewRows: number;               // rows returned in preview; default: 100
+  delimiter?: string;
+  hasHeader?: boolean;
+  encoding?: string;
+  skipRows?: number;
+  columns?: Array<{ sourceName: string; outputName: string; outputType: string; include: boolean }>;
 }
 ```
 
 ### CSV Type Inference
 
-DuckDB's `read_csv_auto` performs column type inference when loading into an in-memory table. The following types are detected:
+The parser (`data-imports.parser.ts`) looks at the sampled values of each column. A column is, in this order:
 
-- `INTEGER` — whole numbers within 64-bit range
-- `DOUBLE` — decimal numbers
-- `BOOLEAN` — `true`/`false`, `yes`/`no`, `1`/`0`
-- `DATE` — ISO 8601 dates (`YYYY-MM-DD`)
-- `TIMESTAMP` — ISO 8601 datetimes
-- `VARCHAR` — fallback for all other values
+- `BOOLEAN`: every value is `true`/`false`, `yes`/`no` or `1`/`0`
+- `BIGINT`: whole numbers
+- `DOUBLE`: whole or decimal numbers
+- `TIMESTAMP`: ISO datetimes
+- `DATE`: ISO dates or `d/m/yyyy`-style dates
+- `VARCHAR`: everything else
 
-The inferred schema is included in the `parseResult` stored in the database and shown in the Preview tab.
+`INTEGER` can be chosen as an override but is not detected.
 
 ---
 
@@ -263,13 +214,12 @@ The inferred schema is included in the `parseResult` stored in the database and 
 
 ### Sheet Inventory on Upload
 
-When an Excel file is uploaded, the backend reads its sheet names and row/column counts using ExcelJS. This inventory is stored in `parseResult.sheets` and drives the `ExcelSheetSelector` UI.
+On upload the backend lists the sheets. The list is stored in `parseResult.sheets` and drives `ExcelSheetSelector`.
 
 ```typescript
-interface ExcelSheetInventory {
+interface ExcelSheetInfo {
   name: string;
-  index: number;
-  rowCount: number;         // total rows including headers and blanks
+  rowCount: number;
   colCount: number;
   hasMergedCells: boolean;
 }
@@ -277,30 +227,25 @@ interface ExcelSheetInventory {
 
 ### Per-Sheet Configuration
 
-The user selects which sheets to import using checkboxes. For each selected sheet, a range can be optionally configured:
-
 ```typescript
-interface ExcelSheetConfig {
+interface SheetConfig {
   sheetName: string;
-  selected: boolean;
-  startRow: number;   // 1-based; default: 1
-  endRow: number | null;    // null = read to last row
-  startCol: number;   // 1-based; default: 1
-  endCol: number | null;    // null = read to last column
-  hasHeader: boolean; // default: true
-  outputTableName: string;  // default: slugified sheet name
+  tableName?: string;   // ^[a-z][a-z0-9_]*$, max 63; default: from the sheet name
+  range?: { startRow: number; endRow?: number; startCol: number; endCol?: number }; // 0-based
+  hasHeader: boolean;   // default: true
+  columns?: Array<{ sourceName: string; outputName: string; outputType: string; include: boolean }>;
 }
 ```
 
+A run without any sheet configuration imports every sheet.
+
 ### Live Preview
 
-The `ExcelSheetSelector` component calls `POST /api/data-imports/:id/preview` with the updated `ExcelSheetConfig` for the active sheet tab. Calls are debounced (400 ms) to avoid overwhelming the API during rapid range adjustments. The preview returns up to 100 rows from the configured range.
+`ExcelSheetSelector` calls `POST /api/data-imports/:id/preview` with the sheet, range and header choice; nothing is stored.
 
 ### Excel Output
 
-Each selected sheet produces:
-1. One Parquet file: `data-imports/{importId}/{outputTableName}.parquet`
-2. One Data Connection named `{importName} – {outputTableName}`
+Each selected sheet produces one Parquet file, `data-imports/{importId}/tables/{tableName}.parquet`, a table of the import's connection.
 
 ---
 
@@ -310,211 +255,125 @@ The `POST /api/data-imports/runs/:runId/stream` endpoint uses Fastify's `reply.h
 
 ### Event Types
 
-| Event | Payload Fields | Description |
+| Event | `data` fields | Description |
 |-------|---------------|-------------|
-| `run_start` | `runId`, `importId`, `totalPhases` | Pipeline begins |
-| `phase_start` | `phase`, `phaseName`, `tableCount?` | A phase begins |
-| `phase_complete` | `phase`, `phaseName`, `durationMs` | A phase completes successfully |
-| `table_start` | `phase`, `tableName`, `sheetName?` | Per-table processing starts |
-| `table_complete` | `phase`, `tableName`, `rowCount?`, `s3Key?`, `connectionId?` | Per-table processing succeeds |
-| `table_error` | `phase`, `tableName`, `error` | Per-table error (non-fatal if others succeed) |
-| `progress` | `phase`, `percent`, `message` | General progress within a phase |
-| `run_complete` | `runId`, `status`, `outputTables`, `durationMs` | Pipeline finishes |
-| `run_error` | `runId`, `error`, `phase` | Pipeline fails |
+| `run_start` | `runId`, `importId`, `name` | Pipeline begins |
+| `phase_start` | `phase`, `tableCount?` | `parsing`, `converting`, `uploading` or `connecting` begins |
+| `phase_complete` | `phase` and a count | The phase ended |
+| `table_start` | `tableName`, `index`, `total` | Conversion of a table starts |
+| `table_complete` | `tableName`, `rowCount`, `index`, `total`, `percentComplete` | Table converted |
+| `table_error` | `tableName`, `error` | Table failed; others continue |
+| `run_complete` | `importId`, `runId`, `status`, `totalTables`, `totalRows`, `totalBytes` | Pipeline finished |
+| `run_error` | `runId`, `error`, `cancelled` | Pipeline failed or was stopped |
+
+`progress` is declared in the event types but the pipeline does not emit it.
 
 ### Event Format
 
-All events use the standard SSE `data:` format with JSON payloads:
-
 ```
-data: {"event":"run_start","runId":"a1b2c3","importId":"d4e5f6","totalPhases":4}
-
-data: {"event":"phase_start","phase":1,"phaseName":"Parsing"}
-
-data: {"event":"table_start","phase":3,"tableName":"sales_q1","sheetName":"Q1 Sales"}
-
-data: {"event":"table_complete","phase":3,"tableName":"sales_q1","rowCount":4821,"s3Key":"data-imports/d4e5f6/sales_q1.parquet"}
-
-data: {"event":"run_complete","runId":"a1b2c3","status":"completed","outputTables":[{"tableName":"sales_q1","rowCount":4821,"connectionId":"x7y8z9"}],"durationMs":8340}
+event: phase_start
+data: {"type":"phase_start","data":{"phase":"parsing"},"timestamp":"2026-02-23T10:02:05.000Z"}
 ```
 
 ### Heartbeat
 
-A comment line (`: heartbeat`) is sent every 15 seconds to keep the connection alive through proxies and load balancers.
+A comment line (`: keep-alive`) is sent every 30 seconds. Closing the stream aborts the pipeline at its next step.
 
 ---
 
 ## Database Schema
 
-### `data_imports` Table
-
-Stores the import definition: source file metadata, user configuration, and the most recent parse result.
-
-```sql
-CREATE TABLE data_imports (
-  id                UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  name              TEXT NOT NULL,
-  user_id           UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-
-  -- Source file
-  source_file_name  TEXT NOT NULL,           -- original filename
-  source_file_type  TEXT NOT NULL,           -- 'csv' | 'xlsx' | 'xls'
-  source_file_size  BIGINT,                  -- bytes
-  source_s3_key     TEXT,                    -- S3 key of the uploaded source file
-
-  -- Status
-  status            TEXT NOT NULL DEFAULT 'draft',
-  -- 'draft' | 'pending' | 'importing' | 'ready' | 'partial' | 'failed'
-
-  -- User configuration (JSONB)
-  config            JSONB NOT NULL DEFAULT '{}',
-  -- CsvConfig or { sheets: ExcelSheetConfig[] }
-
-  -- Parse result (JSONB) — populated after first preview
-  parse_result      JSONB,
-  -- { columns: ColumnSchema[], rowCount: number, sheets?: ExcelSheetInventory[] }
-
-  -- Output tables (JSONB) — populated after successful run
-  output_tables     JSONB,
-  -- Array<{ tableName, s3Key, rowCount, connectionId, columnCount }>
-
-  -- Run stats
-  last_run_at       TIMESTAMPTZ,
-  last_run_id       UUID,
-
-  created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
-  updated_at        TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-
-CREATE INDEX idx_data_imports_user_id ON data_imports (user_id);
-CREATE INDEX idx_data_imports_status ON data_imports (status);
-```
-
-### `data_import_runs` Table
-
-Tracks each execution of the import pipeline. One import can have many runs (retries after failure).
-
-```sql
-CREATE TABLE data_import_runs (
-  id                UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  import_id         UUID NOT NULL REFERENCES data_imports(id) ON DELETE CASCADE,
-  user_id           UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-
-  -- Status
-  status            TEXT NOT NULL DEFAULT 'pending',
-  -- 'pending' | 'parsing' | 'converting' | 'uploading' | 'connecting'
-  -- | 'completed' | 'failed' | 'cancelled'
-
-  current_phase     INTEGER,         -- 1–4, null when not running
-  error_message     TEXT,            -- populated on failure
-
-  -- Progress (JSONB) — per-phase progress details
-  progress          JSONB NOT NULL DEFAULT '{}',
-  -- { phase1: { status, tablesProcessed, tablesTotal },
-  --   phase2: { ... }, phase3: { ... }, phase4: { ... } }
-
-  -- Config snapshot — copy of config at time of run (for audit)
-  config_snapshot   JSONB NOT NULL DEFAULT '{}',
-
-  started_at        TIMESTAMPTZ,
-  completed_at      TIMESTAMPTZ,
-  created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
-  updated_at        TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-
-CREATE INDEX idx_data_import_runs_import_id ON data_import_runs (import_id);
-CREATE INDEX idx_data_import_runs_status ON data_import_runs (status);
-CREATE INDEX idx_data_import_runs_user_id ON data_import_runs (user_id);
-```
+The tables `data_imports` and `data_import_runs`, as declared in `apps/api/prisma/schema.prisma`:
 
 ### Prisma Schema
 
 ```prisma
 model DataImport {
-  id             String   @id @default(uuid())
-  name           String
-  userId         String   @map("user_id")
-  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id                  String           @id @default(uuid()) @db.Uuid
+  name                String           @db.VarChar(255)
+  sourceFileName      String           @map("source_file_name") @db.VarChar(255)
+  sourceFileType      String           @map("source_file_type") @db.VarChar(10)
+  sourceFileSizeBytes BigInt           @map("source_file_size_bytes")
+  sourceStoragePath   String           @map("source_storage_path") @db.VarChar(1000)
+  status              DataImportStatus @default(draft)
+  config              Json?
+  parseResult         Json?            @map("parse_result")
+  outputTables        Json?            @map("output_tables")
+  totalRowCount       BigInt?          @map("total_row_count")
+  totalSizeBytes      BigInt?          @map("total_size_bytes")
+  errorMessage        String?          @map("error_message") @db.Text
+  createdByUserId     String?          @map("created_by_user_id") @db.Uuid
+  connectionId        String?          @map("connection_id") @db.Uuid
+  createdAt           DateTime         @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt           DateTime         @updatedAt @map("updated_at") @db.Timestamptz
 
-  sourceFileName String   @map("source_file_name")
-  sourceFileType String   @map("source_file_type")
-  sourceFileSize BigInt?  @map("source_file_size")
-  sourceS3Key    String?  @map("source_s3_key")
+  // Relations
+  createdByUser User?           @relation("UserDataImports", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  connection    DataConnection? @relation("ImportConnection", fields: [connectionId], references: [id], onDelete: SetNull)
+  runs          DataImportRun[]
 
-  status         String   @default("draft")
-  config         Json     @default("{}")
-  parseResult    Json?    @map("parse_result")
-  outputTables   Json?    @map("output_tables")
-
-  lastRunAt      DateTime? @map("last_run_at")
-  lastRunId      String?   @map("last_run_id")
-
-  runs           DataImportRun[]
-
-  createdAt      DateTime @default(now()) @map("created_at")
-  updatedAt      DateTime @updatedAt @map("updated_at")
-
-  @@index([userId])
+  @@index([createdByUserId])
+  @@index([connectionId])
   @@index([status])
+  @@index([createdAt])
   @@map("data_imports")
 }
 
 model DataImportRun {
-  id             String   @id @default(uuid())
-  importId       String   @map("import_id")
-  import         DataImport @relation(fields: [importId], references: [id], onDelete: Cascade)
-  userId         String   @map("user_id")
-  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id              String              @id @default(uuid()) @db.Uuid
+  importId        String              @map("import_id") @db.Uuid
+  status          DataImportRunStatus @default(pending)
+  currentPhase    String?             @map("current_phase") @db.VarChar(50)
+  progress        Json?
+  config          Json?
+  errorMessage    String?             @map("error_message") @db.Text
+  startedAt       DateTime?           @map("started_at") @db.Timestamptz
+  completedAt     DateTime?           @map("completed_at") @db.Timestamptz
+  createdByUserId String?             @map("created_by_user_id") @db.Uuid
+  createdAt       DateTime            @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt       DateTime            @updatedAt @map("updated_at") @db.Timestamptz
 
-  status         String   @default("pending")
-  currentPhase   Int?     @map("current_phase")
-  errorMessage   String?  @map("error_message")
-  progress       Json     @default("{}")
-  configSnapshot Json     @map("config_snapshot") @default("{}")
-
-  startedAt      DateTime? @map("started_at")
-  completedAt    DateTime? @map("completed_at")
-  createdAt      DateTime  @default(now()) @map("created_at")
-  updatedAt      DateTime  @updatedAt @map("updated_at")
+  // Relations
+  import        DataImport @relation(fields: [importId], references: [id], onDelete: Cascade)
+  createdByUser User?      @relation("UserDataImportRuns", fields: [createdByUserId], references: [id], onDelete: SetNull)
 
   @@index([importId])
   @@index([status])
-  @@index([userId])
   @@map("data_import_runs")
 }
 ```
 
 ### Enums
 
-```typescript
-// Import-level status
-export enum DataImportStatus {
-  Draft     = 'draft',      // Uploaded, not yet configured
-  Pending   = 'pending',    // Configured, not yet run
-  Importing = 'importing',  // Run in progress
-  Ready     = 'ready',      // All tables successfully imported
-  Partial   = 'partial',    // Some tables failed, others succeeded
-  Failed    = 'failed',     // Run failed before producing any output
+```prisma
+enum DataImportStatus {
+  draft
+  pending
+  importing
+  ready
+  partial
+  failed
 }
 
-// Run-level status
-export enum DataImportRunStatus {
-  Pending    = 'pending',    // Created, not yet started
-  Parsing    = 'parsing',    // Phase 1 active
-  Converting = 'converting', // Phase 2 active
-  Uploading  = 'uploading',  // Phase 3 active
-  Connecting = 'connecting', // Phase 4 active
-  Completed  = 'completed',  // All phases succeeded
-  Failed     = 'failed',     // Pipeline error
-  Cancelled  = 'cancelled',  // User-cancelled
+enum DataImportRunStatus {
+  pending
+  parsing
+  converting
+  uploading
+  connecting
+  completed
+  failed
+  cancelled
 }
 ```
+
+A new run deletes the import's earlier run records, so an import keeps at most one run. The pipeline does not set the `importing` status on the import; it stays `pending` while a run executes.
 
 ---
 
 ## API Endpoints
 
-All endpoints require a valid JWT Bearer token. RBAC is enforced per endpoint.
+All endpoints require a valid JWT Bearer token. RBAC is enforced per endpoint. Responses are wrapped as `{ "data": ... }`; the examples below show the content of `data`.
 
 ### Base URL
 
@@ -534,51 +393,32 @@ Upload a CSV or Excel file to create a new import record. The file is stored in 
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
-| `file` | File | Yes | CSV or Excel file (max 500 MB) |
-| `name` | string | No | Import name; defaults to filename without extension |
+| `file` | File | Yes | CSV or Excel file (max 100 MB) |
+
+The name is taken from the file name; change it with `PATCH`.
 
 **Response**: `201 Created`
 
 ```json
 {
   "id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
-  "name": "Sales Q1 2026",
-  "userId": "u1u1u1u1-u1u1-u1u1-u1u1-u1u1u1u1u1u1",
+  "name": "sales q1 2026",
   "sourceFileName": "sales_q1_2026.xlsx",
-  "sourceFileType": "xlsx",
+  "sourceFileType": "excel",
   "sourceFileSizeBytes": 1048576,
   "status": "draft",
-  "config": {
-    "sheets": [
-      {
-        "sheetName": "Q1 Sales",
-        "selected": true,
-        "startRow": 1,
-        "endRow": null,
-        "startCol": 1,
-        "endCol": null,
-        "hasHeader": true,
-        "outputTableName": "q1_sales"
-      },
-      {
-        "sheetName": "Summary",
-        "selected": false,
-        "startRow": 1,
-        "endRow": null,
-        "startCol": 1,
-        "endCol": null,
-        "hasHeader": true,
-        "outputTableName": "summary"
-      }
-    ]
-  },
+  "config": null,
   "parseResult": {
+    "type": "excel",
     "sheets": [
-      { "name": "Q1 Sales", "index": 0, "rowCount": 4823, "colCount": 12, "hasMergedCells": false },
-      { "name": "Summary",  "index": 1, "rowCount": 15,   "colCount": 4,  "hasMergedCells": true  }
+      { "name": "Q1 Sales", "rowCount": 4823, "colCount": 12, "hasMergedCells": false }
     ]
   },
   "outputTables": null,
+  "totalRowCount": null,
+  "totalSizeBytes": null,
+  "connectionId": null,
+  "createdByUserId": "u1u1u1u1-u1u1-u1u1-u1u1-u1u1u1u1u1u1",
   "createdAt": "2026-02-23T10:00:00.000Z",
   "updatedAt": "2026-02-23T10:00:00.000Z"
 }
@@ -588,7 +428,7 @@ Upload a CSV or Excel file to create a new import record. The file is stored in 
 
 ### GET /api/data-imports
 
-List all imports for the current user. Admins can see all users' imports.
+List imports. The list is not filtered by user: everyone with `data_imports:read` sees all imports.
 
 **Permission required**: `data_imports:read`
 
@@ -599,35 +439,13 @@ List all imports for the current user. Admins can see all users' imports.
 | `page` | number | 1 | Page number |
 | `pageSize` | number | 20 | Items per page (max 100) |
 | `status` | string | — | Filter by status |
-| `search` | string | — | Full-text search on name and filename |
+| `search` | string | — | Case-insensitive substring of name or file name |
+| `sortBy` | string | `createdAt` | `name`, `createdAt`, `status` or `sourceFileType` |
+| `sortOrder` | string | `desc` | `asc` or `desc` |
 
 **Response**: `200 OK`
 
-```json
-{
-  "data": [
-    {
-      "id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
-      "name": "Sales Q1 2026",
-      "sourceFileName": "sales_q1_2026.xlsx",
-      "sourceFileType": "xlsx",
-      "status": "ready",
-      "lastRunAt": "2026-02-23T10:05:00.000Z",
-      "outputTables": [
-        { "tableName": "q1_sales", "rowCount": 4821, "connectionId": "c1c1c1c1-c1c1-c1c1-c1c1-c1c1c1c1c1c1" }
-      ],
-      "createdAt": "2026-02-23T10:00:00.000Z",
-      "updatedAt": "2026-02-23T10:05:00.000Z"
-    }
-  ],
-  "meta": {
-    "page": 1,
-    "pageSize": 20,
-    "total": 1,
-    "totalPages": 1
-  }
-}
-```
+The content of `data` is `{ items, total, page, pageSize, totalPages }`.
 
 ---
 
@@ -643,44 +461,17 @@ Get a single import by ID including full config, parseResult, and outputTables.
 
 ### GET /api/data-imports/:id/preview
 
-Get the current parse result as a paginated table preview. Uses the config stored on the import record.
+Return the `parseResult` stored at upload (CSV: columns and sample rows; Excel: the sheet list). No query parameters.
 
 **Permission required**: `data_imports:read`
 
-**Query Parameters**:
-
-| Parameter | Type | Default | Description |
-|-----------|------|---------|-------------|
-| `sheet` | string | first selected sheet | Sheet name (Excel only) |
-| `page` | number | 1 | Page number for row preview |
-| `pageSize` | number | 100 | Rows per page (max 500) |
-
 **Response**: `200 OK`
-
-```json
-{
-  "tableName": "q1_sales",
-  "columns": [
-    { "name": "order_id",   "type": "INTEGER" },
-    { "name": "order_date", "type": "DATE" },
-    { "name": "amount",     "type": "DOUBLE" },
-    { "name": "region",     "type": "VARCHAR" }
-  ],
-  "rows": [
-    [1001, "2026-01-03", 1540.50, "North"],
-    [1002, "2026-01-04", 875.00,  "South"]
-  ],
-  "totalRows": 4821,
-  "page": 1,
-  "pageSize": 100
-}
-```
 
 ---
 
 ### POST /api/data-imports/:id/preview
 
-Re-parse with a specific sheet config and return a preview. Used by the `ExcelSheetSelector` for live range previews without persisting the config change.
+Parse one sheet and range of an Excel import and return a preview (400 for a CSV import). Used by the `ExcelSheetSelector` for live range previews without persisting the config change.
 
 **Permission required**: `data_imports:read`
 
@@ -688,25 +479,22 @@ Re-parse with a specific sheet config and return a preview. Used by the `ExcelSh
 
 ```json
 {
-  "sheetConfig": {
-    "sheetName": "Q1 Sales",
-    "startRow": 3,
-    "endRow": null,
-    "startCol": 1,
-    "endCol": 8,
-    "hasHeader": true
-  },
-  "maxRows": 100
+  "sheetName": "Q1 Sales",
+  "range": { "startRow": 2, "startCol": 0, "endCol": 7 },
+  "hasHeader": true,
+  "limit": 50
 }
 ```
 
-**Response**: `200 OK` — same shape as `GET /preview` response.
+`limit` is 1-200 (default 50).
+
+**Response**: `200 OK` with `columns` (`name`, `detectedType`), `rows`, `totalRows` and `detectedTypes`.
 
 ---
 
 ### PATCH /api/data-imports/:id
 
-Update the import name or parsing configuration. Setting a valid config transitions the import status from `draft` to `pending`.
+Update the import name or parsing configuration. Any `config` sets the import status to `pending`.
 
 **Permission required**: `data_imports:write`
 
@@ -719,13 +507,8 @@ Update the import name or parsing configuration. Setting a valid config transiti
     "sheets": [
       {
         "sheetName": "Q1 Sales",
-        "selected": true,
-        "startRow": 1,
-        "endRow": null,
-        "startCol": 1,
-        "endCol": null,
-        "hasHeader": true,
-        "outputTableName": "q1_sales"
+        "tableName": "q1_sales",
+        "hasHeader": true
       }
     ]
   }
@@ -738,7 +521,7 @@ Update the import name or parsing configuration. Setting a valid config transiti
 
 ### DELETE /api/data-imports/:id
 
-Delete an import and its run history. Does not delete S3 files or Data Connections already created.
+Delete an import, its runs and its S3 files. Its connection is deleted too, unless a semantic model uses it.
 
 **Permission required**: `data_imports:delete`
 
@@ -748,7 +531,7 @@ Delete an import and its run history. Does not delete S3 files or Data Connectio
 
 ### POST /api/data-imports/runs
 
-Create and immediately start a new run for an import. The import must be in `pending`, `ready`, `partial`, or `failed` status. A new run cannot be created if another run for the same import is in progress.
+Create a run (`pending`); the stream endpoint executes it. Allowed for an import in `draft`, `pending`, `ready`, `partial` or `failed` status (else 409). It first deletes the previous runs, Parquet output and connection (kept while a semantic model uses it). A run already in progress is not detected.
 
 **Permission required**: `data_imports:write`
 
@@ -766,11 +549,11 @@ Create and immediately start a new run for an import. The import must be in `pen
 {
   "id": "r1r1r1r1-r1r1-r1r1-r1r1-r1r1r1r1r1r1",
   "importId": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
-  "userId": "u1u1u1u1-u1u1-u1u1-u1u1-u1u1u1u1u1u1",
+  "createdByUserId": "u1u1u1u1-u1u1-u1u1-u1u1-u1u1u1u1u1u1",
   "status": "pending",
   "currentPhase": null,
-  "progress": {},
-  "configSnapshot": { "sheets": [ { "sheetName": "Q1 Sales", "selected": true } ] },
+  "progress": null,
+  "config": { "sheets": [ { "sheetName": "Q1 Sales", "hasHeader": true } ] },
   "createdAt": "2026-02-23T10:02:00.000Z",
   "updatedAt": "2026-02-23T10:02:00.000Z"
 }
@@ -804,12 +587,7 @@ Get a single run by ID including full progress detail.
   "importId": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
   "status": "completed",
   "currentPhase": null,
-  "progress": {
-    "phase1": { "status": "completed", "tablesProcessed": 1, "tablesTotal": 1 },
-    "phase2": { "status": "completed", "tablesProcessed": 1, "tablesTotal": 1 },
-    "phase3": { "status": "completed", "tablesProcessed": 1, "tablesTotal": 1, "bytesUploaded": 524288 },
-    "phase4": { "status": "completed", "tablesProcessed": 1, "tablesTotal": 1 }
-  },
+  "progress": { "totalTables": 1, "completedTables": 1, "totalRows": 4821, "totalBytes": 524288 },
   "startedAt": "2026-02-23T10:02:05.000Z",
   "completedAt": "2026-02-23T10:02:13.000Z"
 }
@@ -819,7 +597,7 @@ Get a single run by ID including full progress detail.
 
 ### POST /api/data-imports/runs/:runId/cancel
 
-Cancel a run that is currently in progress. Has no effect if the run has already completed or failed.
+Mark a pending or running run `cancelled` (400 for an ended run). This changes the stored status; the running pipeline stops when its stream closes.
 
 **Permission required**: `data_imports:write`
 
@@ -842,22 +620,15 @@ Delete a run record. Only runs with status `failed` or `cancelled` can be delete
 
 **Response**: `204 No Content`
 
-**Error Response** (if run is not in a deletable state): `409 Conflict`
-
-```json
-{
-  "code": "RUN_NOT_DELETABLE",
-  "message": "Only failed or cancelled runs can be deleted."
-}
-```
+**Error Response** (if run is not in a deletable state): `400 Bad Request`
 
 ---
 
 ### POST /api/data-imports/runs/:runId/stream
 
-Open an SSE stream to receive real-time progress events for a run. Uses Fastify `reply.hijack()`. The frontend connects using `fetch()` with a `ReadableStream` reader.
+Open an SSE stream to receive real-time progress events for a run. Uses Fastify `reply.hijack()`. The frontend connects using `fetch()` with a `ReadableStream` reader. 400 for an ended run, 409 when the run is already executing.
 
-**Permission required**: `data_imports:read`
+**Permission required**: `data_imports:write`
 
 **Response**: `text/event-stream`
 
@@ -885,7 +656,7 @@ See the [SSE Streaming](#sse-streaming) section for the full list of events.
 
 ### Ownership Scoping
 
-Contributors can only read, write, and delete their **own** imports and runs. Admins can access imports belonging to any user.
+There is none: the service does not filter by user, so a role's permissions apply to every import and run.
 
 ---
 
@@ -900,16 +671,15 @@ draft
   ▼
 pending
   │
-  │  (run created via POST /runs)
-  ▼
-importing
+  │  (run created via POST /runs and executed by the stream;
+  │   the `importing` value exists in the enum but the service never sets it)
   │
   ├──→ ready     (all tables successfully produced)
   ├──→ partial   (some tables failed, others succeeded)
   └──→ failed    (pipeline error before producing any output)
        │
        │  (user creates new run after fixing config)
-       └──→ importing  (retry cycle)
+       └──→ a new run, ending in ready, partial or failed again
 ```
 
 ### Run Status
@@ -942,48 +712,20 @@ connecting   (Phase 4)
 
 | Page | Route | Description |
 |------|-------|-------------|
-| `DataImportListPage` | `/data-imports` | Paginated list of imports with status filter; secondary tab shows all runs |
-| `NewDataImportPage` | `/data-imports/new` | 4-step wizard: Upload → Configure → Preview → Run |
-| `DataImportDetailPage` | `/data-imports/:id` | Header overview + 3 tabs: Preview, Tables, Runs |
+| `DataImportsPage` | `/data-imports` | Paginated list with search and status filter |
+| `NewDataImportPage` | `/data-imports/new` | 4-step wizard: Upload File, Configure, Review & Name, Importing |
+| `DataImportDetailPage` | `/data-imports/:id` | Overview with the tabs Tables and Config |
 
 ### Component Reference
 
-| Component | Location | Description |
-|-----------|----------|-------------|
-| `FileUploadZone` | `components/data-import/FileUploadZone.tsx` | Drag-and-drop; validates extension and MIME type; shows file size |
-| `CsvConfigPanel` | `components/data-import/CsvConfigPanel.tsx` | Delimiter selector, encoding selector, header row toggle, skip rows number input |
-| `ExcelSheetSelector` | `components/data-import/ExcelSheetSelector.tsx` | Sheet list with checkboxes; expandable range controls per sheet; live preview trigger |
-| `ImportPreview` | `components/data-import/ImportPreview.tsx` | MUI DataGrid showing parsed rows; column type chips in headers |
-| `ImportProgressView` | `components/data-import/ImportProgressView.tsx` | Phase stepper + per-table status rows; SSE-driven |
-| `StatusChip` | `components/data-import/StatusChip.tsx` | Color-coded MUI Chip for `DataImportStatus` and `DataImportRunStatus` |
-| `RunHistory` | `components/data-import/RunHistory.tsx` | Paginated MUI Table of runs with status, duration, and action buttons |
+All in `apps/web/src/components/data-imports/`: `DataImportFileUpload` (drag and drop), `CsvConfigPanel`, `ExcelSheetSelector`, `ImportPreview`, `ImportProgressView`, `DataImportStatusChip`, `RunHistory`.
 
 ### Hooks
 
 | Hook | Description |
 |------|-------------|
-| `useDataImports` | CRUD operations for imports: list (paginated), get, upload, update, delete |
-| `useDataImportRun` | Run lifecycle: create run, poll status, SSE streaming via `fetch()` + `ReadableStream` |
-
-### Wizard Step Detail
-
-**Step 1 — Upload**
-- `FileUploadZone` accepts one file (CSV or Excel)
-- On drop/select, calls `POST /api/data-imports/upload`
-- Displays file metadata and auto-detected properties on success
-
-**Step 2 — Configure**
-- CSV: shows `CsvConfigPanel`; changes call `PATCH /api/data-imports/:id` and re-fetch preview
-- Excel: shows `ExcelSheetSelector`; range changes call `POST /api/data-imports/:id/preview` (debounced, no persist)
-
-**Step 3 — Preview**
-- Shows `ImportPreview` for the first selected sheet (CSV) or the active sheet tab (Excel)
-- "Back" returns to Configure; "Start Import" creates a run and advances to Step 4
-
-**Step 4 — Progress**
-- Calls `POST /api/data-imports/runs/:runId/stream` and renders `ImportProgressView`
-- On `run_complete`: shows success summary with links to Data Agent connections
-- On `run_error`: shows error detail and a "Retry" button
+| `useDataImports` | List, get and delete imports |
+| `useDataImportRun` | Stream a run's progress with `fetch()` and `ReadableStream` |
 
 ---
 
@@ -991,31 +733,27 @@ connecting   (Phase 4)
 
 ### File Upload Validation
 
-Validation is enforced in the following order before any S3 upload occurs:
+Checks before the upload to S3:
 
-1. **Extension check**: Allowed extensions are `.csv`, `.xlsx`, `.xls`
-2. **MIME type check**: File content-type header must match allowed MIME types
-3. **Size check**: Maximum 500 MB; requests exceeding this limit receive `413 Payload Too Large`
-4. **Filename sanitization**: Original filename is stored as metadata only; the S3 key uses `{importId}/{uuid}` to prevent path traversal
+1. **Extension**: `.csv`, `.xlsx`, `.xls`
+2. **Size**: at most 100 MB (the multipart limit and the service)
+3. **MIME type**: an unexpected type is logged, not rejected
+
+The S3 keys are `data-imports/{importId}/source/{fileName}` (the original file name) and `data-imports/{importId}/tables/{tableName}.parquet`.
 
 ### S3 Credential Security
 
-Data Connections created in Phase 4 store S3 credentials encrypted with AES-256-GCM using the same `ENCRYPTION_KEY` environment variable as the Database Connections feature. Credentials are decrypted only at query time within the API process — they are never returned in API responses.
+The connection created in the last phase stores the S3 secret access key encrypted with AES-256-GCM using the same `ENCRYPTION_KEY` environment variable as the Database Connections feature. Credentials are decrypted only at query time within the API process — they are never returned in API responses.
 
 ### Authentication and Authorization
 
-- All 13 endpoints require a valid JWT Bearer token (`Authorization: Bearer <token>`)
+- All endpoints require a valid JWT Bearer token (`Authorization: Bearer <token>`)
 - RBAC is enforced at the NestJS guard layer using the `@Auth({ permissions: [...] })` decorator
-- Ownership scoping (Contributor sees own records only) is enforced in the service layer via `userId` filter on all database queries
+- There is no ownership scoping (see [Ownership Scoping](#ownership-scoping))
 
 ### Rate Limiting
 
-| Endpoint Group | Limit |
-|---------------|-------|
-| `POST /upload` | 10 requests per minute per user |
-| `POST /runs` | 20 requests per minute per user |
-| `POST /:id/preview` | 60 requests per minute per user |
-| All other endpoints | 100 requests per minute per user |
+The data import routes have no rate limit of their own.
 
 ---
 
@@ -1023,15 +761,14 @@ Data Connections created in Phase 4 store S3 credentials encrypted with AES-256-
 
 ### Environment Variables
 
-| Variable | Required | Default | Description |
-|----------|----------|---------|-------------|
-| `DATA_IMPORT_S3_BUCKET` | Yes | — | S3 bucket name for source files and Parquet output |
-| `DATA_IMPORT_S3_REGION` | Yes | — | AWS region (e.g., `us-east-1`) |
-| `DATA_IMPORT_S3_ACCESS_KEY_ID` | Yes | — | AWS access key ID |
-| `DATA_IMPORT_S3_SECRET_ACCESS_KEY` | Yes | — | AWS secret access key (stored encrypted in connections) |
-| `DATA_IMPORT_S3_PREFIX` | No | `data-imports/` | S3 key prefix for all import files |
-| `DATA_IMPORT_MAX_FILE_SIZE_MB` | No | `500` | Maximum upload file size in MB |
-| `DATA_IMPORT_PREVIEW_MAX_ROWS` | No | `100` | Default row count for preview responses |
+Data import uses the application's storage settings (see `infra/compose/.env.example`); it has no variables of its own.
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `S3_BUCKET` | (empty) | Bucket for source files and Parquet output |
+| `S3_REGION` | `us-east-1` | AWS region |
+| `AWS_ACCESS_KEY_ID` | (empty) | Access key, also stored on the import's connection |
+| `AWS_SECRET_ACCESS_KEY` | (empty) | Secret key, stored encrypted on the import's connection |
 
 ---
 
@@ -1040,20 +777,15 @@ Data Connections created in Phase 4 store S3 credentials encrypted with AES-256-
 ### Backend
 
 ```
-apps/api/src/data-import/
-  data-import.module.ts           # Module registration
-  data-import.controller.ts       # CRUD endpoints (upload, list, get, preview, update, delete, runs)
-  data-import-stream.controller.ts# SSE stream endpoint
-  data-import.service.ts          # Business logic, DB CRUD, run lifecycle
-  data-import-pipeline.service.ts # 4-phase pipeline orchestration
-  data-import.parser.ts           # CSV and Excel parsing + type inference
-  dto/
-    create-data-import.dto.ts     # Upload request DTO
-    update-data-import.dto.ts     # PATCH request DTO (config + name)
-    create-run.dto.ts             # POST /runs request DTO
-    preview-sheet.dto.ts          # POST /:id/preview request DTO
-  types/
-    data-import.types.ts          # DataImportStatus, DataImportRunStatus enums; config interfaces
+apps/api/src/data-imports/
+  data-imports.module.ts
+  data-imports.controller.ts
+  data-imports-stream.controller.ts
+  data-imports.service.ts        # CRUD, runs and the pipeline
+  data-imports.parser.ts
+  data-imports.types.ts
+  dto/                           # create-import, update-import, import-query, preview-request, create-run, run-query
+apps/api/src/common/utils/duckdb-writer.ts   # Parquet writing
 ```
 
 ### Frontend
@@ -1061,28 +793,27 @@ apps/api/src/data-import/
 ```
 apps/web/src/
   pages/
-    DataImportListPage.tsx        # List page with dual-tab layout
-    NewDataImportPage.tsx         # 4-step wizard
-    DataImportDetailPage.tsx      # Detail page with tabs
-  components/data-import/
-    FileUploadZone.tsx            # File drag-and-drop with validation
-    CsvConfigPanel.tsx            # CSV parsing controls
-    ExcelSheetSelector.tsx        # Sheet checkboxes and range controls
-    ImportPreview.tsx             # Parsed data table
-    ImportProgressView.tsx        # SSE progress stepper
-    StatusChip.tsx                # Status display chip
-    RunHistory.tsx                # Run list table
+    DataImportsPage.tsx
+    NewDataImportPage.tsx
+    DataImportDetailPage.tsx
+  components/data-imports/
+    DataImportFileUpload.tsx
+    CsvConfigPanel.tsx
+    ExcelSheetSelector.tsx
+    ImportPreview.tsx
+    ImportProgressView.tsx
+    DataImportStatusChip.tsx
+    RunHistory.tsx
   hooks/
-    useDataImports.ts             # Import CRUD + pagination
-    useDataImportRun.ts           # Run creation + SSE streaming
-  api/
-    data-import.api.ts            # Typed API client functions
+    useDataImports.ts
+    useDataImportRun.ts
+  services/api.ts                # API client functions
 ```
 
 ### Migrations
 
 ```
 apps/api/prisma/migrations/
-  YYYYMMDDHHMMSS_add_data_imports/
-    migration.sql                 # Creates data_imports and data_import_runs tables
+  20260224000000_add_data_imports/
+  20260224010000_add_import_level_connection/
 ```

@@ -19,7 +19,7 @@ This document provides essential information for developers working on this proj
 ### Backend
 - **Framework**: NestJS with **Fastify adapter** (NOT Express)
 - **ORM**: Prisma with PostgreSQL
-- **Authentication**: Passport.js (Google OAuth)
+- **Authentication**: Passport.js (Google and Microsoft OAuth, both optional) and optional email and password sign-in
 - **Validation**: Zod schemas with nestjs-zod
 - **Documentation**: Swagger/OpenAPI
 
@@ -476,15 +476,13 @@ npm run test:coverage   # With coverage
 
 ### Test Database
 
-Backend tests use a separate test database. Configure in `apps/api/.env.test`:
+`npm test` needs no database: the integration specs run the app with a mocked Prisma. The tests load the checked-in `apps/api/.env.test`, which points to a PostgreSQL database on `localhost:5433` (`enterprise_app_test`). Specs that need a real server are opt-in; start the test database first (from `infra/compose`):
 
 ```bash
-DATABASE_URL="postgresql://user:password@localhost:5432/app_test"
-JWT_SECRET="test-secret-key-min-32-characters"
-NODE_ENV="test"
+docker compose -f test.compose.yml up -d
 ```
 
-**Important:** The test database is truncated between test runs. Never point tests at your development database.
+See [TESTING.md](./TESTING.md) for the opt-in suites. Never point tests at your development database.
 
 ### Mocking OAuth in Tests
 
@@ -566,7 +564,7 @@ const response = await request(app.getHttpServer())
 **"Refresh token reuse detected for user: xxx"**
 ⚠️ Security alert: Possible token theft
 
-**"Default role not found - run database seeds"**
+**"CRITICAL: Default role \"contributor\" not found in database..."**
 ❌ Database not seeded - run `npm run prisma:seed`
 
 ---
@@ -626,7 +624,7 @@ const response = await request(app.getHttpServer())
 2. Implement `canActivate()` method
 3. Register in module if not global
 4. Add tests for guard logic
-5. Document usage in SECURITY.md
+5. Document usage in [SECURITY-ARCHITECTURE.md](./SECURITY-ARCHITECTURE.md)
 
 ---
 

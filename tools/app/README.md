@@ -116,6 +116,10 @@ app auth login         # Authenticate via browser
 app allowlist add      # Add email to allowlist
 ```
 
+![Top of the app --help output: the Knecta banner, the global options and the first commands](../../docs/ux/screenshots/cli-help.png)
+
+*The start of `app --help`.*
+
 ## Commands
 
 ### Configuration
@@ -145,6 +149,7 @@ app allowlist add      # Add email to allowlist
 | `app test` | Run type checks + unit tests |
 | `app test all` | Run all tests including E2E |
 | `app test typecheck` | Type check only |
+| `app test coverage` | API and web tests with coverage |
 | `app test api [mode]` | API tests (watch, coverage, unit, e2e) |
 | `app test web [mode]` | Web tests (watch, coverage, ui) |
 | `app test e2e` | E2E tests |
@@ -217,8 +222,8 @@ app auth test-login user@test.local -r contributor
 | `app storage delete <id>` | Delete object |
 
 **Options:**
-- `--page, -p` - Page number for list
-- `--limit, -l` - Items per page
+- `--page` - Page number for list
+- `--limit` - Items per page
 - `--status` - Filter by status (pending, uploading, processing, ready, failed)
 - `--json` - Output as JSON
 - `--open` - Open download URL in browser
@@ -257,7 +262,7 @@ Answer benchmarks and component checks (docs/specs/BENCHMARKS.md). Reading needs
 | `app benchmarks export <id>` | Download the scorecard (`--format json\|csv`, `-o <file>` or `-o -` for stdout) |
 | `app benchmarks cancel <id>` | Cancel a queued or running benchmark |
 
-**`run` options:** `--suite <key>`, `--name`, `--arm <spec>` (repeatable: `provider[:model]`, or `provider=…,model=…,mode=ontology|schema_only,semantics=gold|generated,label=…`), `--control` (a schema-only twin per ontology arm, for the ontology lift), `--category`, `--question`, `--trials`, `--budget`, `--timeout`, `--baseline`, `--wait` (poll every `--interval` seconds; exit 1 when the benchmark ends failed or cancelled).
+**`run` options:** `--suite <key>`, `--name`, `--arm <spec>` (repeatable: `provider[:model]`, or `provider=…,model=…,mode=ontology|schema_only,semantics=gold|generated,label=…`), `--control` (a schema-only twin per ontology arm, for the ontology lift), `--agent-mode standard|deep_research` (Data Agent mode of every ontology arm; control arms stay schema-only), `--category`, `--question`, `--trials`, `--budget`, `--timeout`, `--baseline`, `--wait` (poll every `--interval` seconds; exit 1 when the benchmark ends failed or cancelled).
 
 `install`, `restore` and `checks` also take `--wait` (exit 1 when the operation fails). Every command except `export` takes `--json`.
 
@@ -272,6 +277,10 @@ The record of what an answer ran with and what happened, from the terminal (`doc
 | `app data-agent diagnostics chat <chatId>` | Every finished answer of one of your chats | `data_agent:read` |
 | `app data-agent diagnostics list --ontology <id>` | Summaries of all users' answers on an ontology as a table, newest first | `data_agent:diagnostics` |
 | `app data-agent diagnostics export --ontology <id>` | Write the diagnostics of the matching answers to a file | `data_agent:diagnostics` |
+
+![A table of answers with time, user, mode, outcome, tier, duration, model calls, cost, rating, message id and signals](../../docs/ux/screenshots/cli-diagnostics-list.png)
+
+*`app data-agent diagnostics list` (sample data).*
 
 **Options**
 
@@ -363,6 +372,14 @@ Every command needs `--ontology <id>`.
 | `--format <format>` | `report` | `json` (default) or `md` |
 | `--out <file>` | `report` | File to write, byte for byte what the API sends; an existing file is replaced. Without it, or with `-`, the report goes to stdout |
 
+![Result of a check-up with its verdict, finding counts, layer table, an inconclusive warning and the breaking findings with their treatments](../../docs/ux/screenshots/cli-doctor-run.png)
+
+*`app doctor run --wait` (sample data).*
+
+![History table of check-ups with tier, trigger, status, verdict, counts and duration](../../docs/ux/screenshots/cli-doctor-history.png)
+
+*`app doctor history` (sample data).*
+
 **Exit codes**
 
 | Code | Meaning |
@@ -443,13 +460,15 @@ app config reset
 
 ### Login Flow URL Prompt
 
-If you try to login without configuring a URL, the CLI will automatically prompt you to enter one:
+If you try to login without configuring a URL, the CLI shows the default and asks whether to configure it first (the default answer is No):
 ```bash
 $ app auth login
-ℹ App URL not configured.
+! No App URL configured.
+  Default URL: http://localhost:8319
 
+? Would you like to configure the App URL first? Yes
 ? Enter App URL (e.g., https://myapp.com): https://myapp.company.com
-✓ App URL set to: https://myapp.company.com
+✔ App URL set to: https://myapp.company.com
 ```
 
 ### Environment Variables
@@ -553,7 +572,7 @@ app stop
 ```bash
 # Login (opens browser)
 app auth login
-# → Opening browser to: http://localhost:8319/device?code=ABCD-1234
+# → Opening browser to: http://localhost:8319/activate?code=ABCD-1234
 # → Your code: ABCD-1234
 # → Waiting for authorization...
 # → Successfully authenticated as user@example.com
