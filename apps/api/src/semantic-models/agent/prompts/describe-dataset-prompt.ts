@@ -25,6 +25,8 @@ export interface DescribeBatch {
 export interface DescribePromptParams {
   profile: TableProfile;
   databaseName: string;
+  /** The connection and its engine, in a run with several sources. */
+  connection?: string;
   modelName: string;
   batch: DescribeBatch;
   /** The generation context (and run instructions): first in the prompt, whole. */
@@ -92,6 +94,7 @@ export function buildDescribeDatasetPrompt(params: DescribePromptParams): string
   const header = [
     `Table: ${profile.table}`,
     `Database: ${params.databaseName}`,
+    params.connection ? `Connection: ${params.connection}` : null,
     `Model: ${params.modelName}`,
     profile.comment ? `Table comment: ${profile.comment}` : null,
     profile.rowCountEstimate !== null ? `Estimated rows: ${profile.rowCountEstimate}` : null,

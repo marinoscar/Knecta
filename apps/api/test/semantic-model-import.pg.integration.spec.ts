@@ -85,7 +85,7 @@ describeIfDb('Semantic model import, validate and export on PostgreSQL (integrat
     validateAndFixModel(raw);
     const checked = checkOssieDocument(raw);
     expect(checked.schema.valid).toBe(true);
-    await prisma.semanticModel.create({ data: { id: modelId, name: 'smq15', connectionId, databaseName: 'db', model: checked.document as any } });
+    await prisma.semanticModel.create({ data: { id: modelId, name: 'smq15', connectionId, databaseName: 'db', sources: { create: { connectionId, databaseName: 'db', key: 'shop', position: 0 } }, model: checked.document as any } });
     await elements.summary(modelId); // element rows, as the review screen would create them
   });
 

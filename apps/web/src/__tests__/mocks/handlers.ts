@@ -409,6 +409,13 @@ export const handlers = [
     });
   }),
 
+  // #643 size of a context: a small one that fits
+  http.post(`${API_BASE}/semantic-models/context/measure`, () => {
+    return HttpResponse.json({
+      data: { characters: 10, tokensEstimate: 3, estimateMethod: 'characters_per_4', modelWindowTokens: 200000, share: 0.000015, fitsOneCall: true, perRunCalls: null, perRunTokensEstimate: null },
+    });
+  }),
+
   // SMS.1 generation context: none saved by default
   http.get(`${API_BASE}/semantic-models/:id/context`, ({ params }) => {
     return HttpResponse.json({

@@ -6,7 +6,6 @@ import {
   databaseOfSource,
   datasetKey,
   datasetNameFor,
-  datasetsNotRead,
   formatDatasetSource,
   datasetTable,
   sameSourceText,
@@ -321,35 +320,6 @@ describe('TableKeys and byDataset', () => {
 
   it('tableKey is schema.table in lower case', () => {
     expect(tableKey({ schema: 'Public', table: 'Order.Items' })).toBe('public.order.items');
-  });
-});
-
-describe('datasetsNotRead', () => {
-  const datasets = [
-    ds('mine', 'erp.public.orders', 'ventas'),
-    ds('theirs', 'ops.public.orders', 'ops'),
-    ds('unknown', 'crm.public.other'),
-    ds('query', 'select 1'),
-  ];
-
-  it('is every dataset outside the first source, or of one that cannot be told', () => {
-    expect([...datasetsNotRead(datasets, [VENTAS, OPS])].sort()).toEqual(['query', 'theirs', 'unknown']);
-  });
-
-  it('is none for a model with one source', () => {
-    expect([...datasetsNotRead(datasets, [VENTAS])]).toEqual([]);
-    expect([...datasetsNotRead([ds('a', 'x.public.t')])]).toEqual([]);
-  });
-
-  it('without sources, is everything once the document names two', () => {
-    expect([...datasetsNotRead(datasets)].sort()).toEqual(['mine', 'query', 'theirs', 'unknown']);
-  });
-
-  it('is the table of another database than the one read when both hold it', () => {
-    const lake = ref('lake', null);
-    const two = [ds('a', 'erp.public.orders'), ds('b', 'crm.public.orders')];
-    // A source of every database has none to read by name: neither may be looked up as `public.orders`
-    expect([...datasetsNotRead(two, [lake])].sort()).toEqual(['a', 'b']);
   });
 });
 

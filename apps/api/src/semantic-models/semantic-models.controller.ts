@@ -65,6 +65,12 @@ const MODEL_SOURCES_SCHEMA = {
   },
 };
 
+/** What the reads of runs add to the stored run. */
+const RUN_SUMMARY_DESCRIPTION =
+  'Each run carries `sources` ([{ key, connectionId, connectionName, dbType, databaseName }], in the order of its tables; `key` is that of ' +
+  'the source of its model, null without one; `connectionName` and `dbType` are null when the connection was deleted) and `contextSummary` ' +
+  '({ parts, files, characters }: counts, never the text; `parts` and `files` are null when the run recorded its context as one text only).';
+
 @ApiTags('Semantic Models')
 @Controller('semantic-models')
 export class SemanticModelsController {
@@ -112,15 +118,17 @@ export class SemanticModelsController {
       'Name the tables in `selection`: 1 to 2,000 references from at most 20 connections. The older fields connectionId, ' +
       'databaseName, selectedSchemas and selectedTables (`schema.table`) are deprecated and converted; send one form only. ' +
       'Every connection must have been tested successfully (one made by a data import need not) and be able to list its tables. ' +
-      'A run over more than one source (a connection and database) is stored, but its execution still fails with MULTI_SOURCE_NOT_SUPPORTED. ' +
+      'Each table is read on its own connection and all of them become one model. A connection that cannot be read fails its own tables only. ' +
       'The generation context is given as `contextParts` ([{ kind: text|file, title, text }], read in order), or as one text in `context` or ' +
       '`instructions` (the older name): at most one of the three. Every AI step reads all of it, first in its prompt, and it becomes the ' +
-      `generation context of the model. ${LARGE_BODY_DESCRIPTION}`,
+      `generation context of the model. ${LARGE_BODY_DESCRIPTION} ` +
+      'The name must be one no semantic model has, compared trimmed and without case.',
   })
-  @ApiResponse({ status: 201, description: 'Run created, with its `selection`' })
+  @ApiResponse({ status: 201, description: 'Run created, with its `selection`; `contextParts` is answered by GET /runs/{runId} only' })
   @ApiResponse({ status: 400, description: 'Invalid request data, both `selection` and the older fields, or more than one of contextParts, context and instructions' })
   @ApiResponse({ status: 403, description: 'Missing semantic_models:generate or connections:read' })
   @ApiResponse({ status: 404, description: 'A connection or the data import does not exist' })
+  @ApiResponse({ status: 409, description: 'SEMANTIC_MODEL_NAME_TAKEN: a semantic model already has the name; no run is created' })
   @ApiResponse({ status: 413, description: LARGE_BODY_413 })
   @ApiResponse({
     status: 422,
@@ -137,14 +145,20 @@ export class SemanticModelsController {
 
   @Get('runs/:runId')
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
-  @ApiOperation({ summary: 'Get semantic model run by ID' })
+  @ApiOperation({
+    summary: 'Get semantic model run by ID',
+    description:
+      'The run with its generation context, as one text in `instructions` and as `contextParts` ([{ kind: text|file, title, text }], ' +
+      'null when the run stored none). The lists of runs leave `contextParts` out. ' +
+      RUN_SUMMARY_DESCRIPTION,
+  })
   @ApiParam({ name: 'runId', type: String, format: 'uuid' })
   @ApiResponse({ status: 200, description: 'Run found' })
   @ApiResponse({ status: 404, description: 'Run not found' })
   async getRun(
     @Param('runId', ParseUUIDPipe) runId: string,
   ) {
-    return this.service.getRun(runId);
+    return this.service.getRunWithContext(runId);
   }
 
   @Get('runs/:runId/traces')
@@ -182,7 +196,7 @@ export class SemanticModelsController {
 
   @Get('runs')
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
-  @ApiOperation({ summary: 'List all runs' })
+  @ApiOperation({ summary: 'List all runs', description: RUN_SUMMARY_DESCRIPTION })
   @ApiQuery({ name: 'page', required: false, type: Number })
   @ApiQuery({ name: 'pageSize', required: false, type: Number })
   @ApiQuery({ name: 'status', required: false, type: String })
@@ -421,7 +435,7 @@ export class SemanticModelsController {
 
   @Get(':id/runs')
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
-  @ApiOperation({ summary: 'List runs for a semantic model' })
+  @ApiOperation({ summary: 'List runs for a semantic model', description: RUN_SUMMARY_DESCRIPTION })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiResponse({ status: 200, description: 'List of runs' })
   @ApiResponse({ status: 404, description: 'Model not found' })

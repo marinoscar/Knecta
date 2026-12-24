@@ -4,8 +4,8 @@ import {
   runSelectionColumns,
   selectionOfLegacyBody,
   selectionOfRun,
+  sourcesOfRun,
   sourcesOfSelection,
-  multiSourceRefusal,
 } from '../run-selection';
 
 const A = 'aaaaaaaa-0000-4000-8000-000000000001';
@@ -52,14 +52,19 @@ describe('run selection', () => {
     const run = { selection: null, connectionId: A, databaseName: 'db', selectedTables: ['s.t'] };
     expect(selectionOfRun(run)).toEqual([ref(A, 'db', 's', 't')]);
     expect(selectionOfRun({ ...run, connectionId: null })).toEqual([]);
-    expect(multiSourceRefusal(run)).toBeNull();
   });
 
-  it('refuses a run over two sources, one connection or not', () => {
-    const run = { connectionId: A, databaseName: 'one', selectedTables: [] };
-    expect(multiSourceRefusal({ ...run, selection: [ref(A, 'one', 's', 't'), ref(A, 'two', 's', 't')] })).toMatchObject({
-      code: 'MULTI_SOURCE_NOT_SUPPORTED',
-    });
-    expect(multiSourceRefusal({ ...run, selection: [ref(A, 'one', 's', 't'), ref(A, 'one', 's', 'u')] })).toBeNull();
+  it('tells the sources of a stored run, also of one that recorded no table', () => {
+    const run = { selection: null, connectionId: A, databaseName: 'db', selectedTables: ['s.t'] };
+    const pair = [{ connectionId: A, databaseName: 'db' }];
+    expect(sourcesOfRun(run)).toEqual(pair);
+    expect(sourcesOfRun({ ...run, selectedTables: [] })).toEqual(pair);
+    expect(sourcesOfRun({ ...run, selection: [] })).toEqual(pair);
+    expect(sourcesOfRun({ ...run, databaseName: '' })).toEqual([{ connectionId: A, databaseName: null }]);
+    expect(sourcesOfRun({ ...run, connectionId: null })).toEqual([]);
+    expect(sourcesOfRun({ ...run, selection: [ref(B, 'x', 's', 't'), ref(A, 'db', 's', 't'), ref(B, 'x', 's', 'u')] })).toEqual([
+      { connectionId: B, databaseName: 'x' },
+      ...pair,
+    ]);
   });
 });

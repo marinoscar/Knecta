@@ -36,6 +36,9 @@ import { withReviewFindings } from '../elements/review-elements';
 import { syncElements } from '../elements/element-sync';
 import { BULK_TRANSACTION_OPTIONS } from '../elements/element-batch';
 import { definitionOf, elementId, ElementKind } from '../elements/element-document';
+import { TableKeys } from '../sources/dataset-source';
+import { RunSource, keyRejectedDatasets, severalSources, sourceOfPair, withSourceKeys } from '../sources/run-sources';
+import { ModelSource, addModelSources, readModelSources } from '../sources/source-rows';
 import { MergeResult, mergeCounts, mergeRegeneration } from './merge-regeneration';
 import { MergeRow, RegenerationContext } from './regeneration-types';
 
@@ -44,11 +47,15 @@ const logger = new Logger('PersistRegeneration');
 type Obj = Record<string, any>;
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
 
-/** Live column names (lower case) per `schema.table` from the run's profile; a failed profile is unknown. */
-export function liveColumnsOf(profiles: TableProfile[]): Record<string, string[] | null> {
+/**
+ * Live column names (lower case) of the profiled tables, by the `TableKeys` of
+ * the two documents of a merge; a failed profile is unknown.
+ */
+export function liveColumnsOf(profiles: TableProfile[], current: unknown, generated: unknown): Record<string, string[] | null> {
+  const keys = new TableKeys([current, generated].flatMap((doc) => definitionOf(doc)?.datasets ?? []));
   const out: Record<string, string[] | null> = {};
   for (const p of profiles) {
-    out[p.table.toLowerCase()] = p.status === 'failed' || p.columns.length === 0 ? null : p.columns.map((c) => c.name.toLowerCase());
+    out[keys.ofName(p.table, p)] = p.status === 'failed' || p.columns.length === 0 ? null : p.columns.map((c) => c.name.toLowerCase());
   }
   return out;
 }
@@ -90,6 +97,29 @@ class MergeInvalidError extends Error {
   constructor(readonly fatal: string[]) {
     super('The merged semantic model is not valid');
   }
+}
+
+/**
+ * The sources the run read that the model lacks, stored with the document
+ * (#644). The generated datasets name their keys, so a source that has another
+ * key by now, or a key that is taken, stops the merge.
+ */
+async function addRunSources(tx: Prisma.TransactionClient, modelId: string, state: AgentStateType): Promise<{ before: ModelSource[]; added: RunSource[] }> {
+  const before = await readModelSources(tx, modelId);
+  const read = state.sources.filter((s) => state.tables.some((t) => t.sourceKey === s.key));
+  const added = read.filter((s) => !sourceOfPair(s, before));
+  const changed = read.some((s) => {
+    const same = sourceOfPair(s, before);
+    return same ? severalSources(state.sources) && same.key !== s.key : before.some((b) => b.key === s.key);
+  });
+  // Read as a model of one source: its datasets name none
+  const nowSeveral = !severalSources(state.sources) && (before.length > 1 || (before.length === 1 && added.length > 0));
+  if (changed || nowSeveral) {
+    throw new MergeInvalidError(['The connections of the model changed while the run worked; run it again']);
+  }
+  await addModelSources(tx, modelId, added);
+  if (before.length === 1 && added.length > 0) await keyRejectedDatasets(tx, modelId, before);
+  return { before, added };
 }
 
 /** At most this many keys per list in the report's `regeneration` block. */
@@ -142,7 +172,6 @@ export function createRegenerationPersistNode(prisma: PrismaService, onMerged?: 
     }
 
     const generated = overlayRunVersions(state.regenerationGenerated, state.semanticModel, new Set(state.regenerationOwned ?? []));
-    const liveColumns = liveColumnsOf(state.tableProfiles ?? []);
     const stored = await readStoredReport(prisma, runId);
 
     for (let attempt = 1; ; attempt++) {
@@ -157,13 +186,16 @@ export function createRegenerationPersistNode(prisma: PrismaService, onMerged?: 
             where: { semanticModelId: modelId },
             select: { id: true, kind: true, key: true, origin: true, reviewStatus: true, editedByUser: true, inModel: true, evidence: true },
           });
+          const sourcesAdded = await addRunSources(tx, modelId, state);
+          // SMQ.19: the domains stay on the document that is merged and stored again
+          let current = inlineKnectaDocument(model.model, { keepDisplayOnly: true });
+          if (severalSources(state.sources)) current = withSourceKeys(current, sourcesAdded.before);
           const merge = mergeRegeneration({
-            // SMQ.19: the domains stay on the document that is merged and stored again
-            current: inlineKnectaDocument(model.model, { keepDisplayOnly: true }),
+            current,
             rows: rows as unknown as MergeRow[],
             generated,
             scope: { datasets: ctx.datasets, includeMetrics: ctx.includeMetrics },
-            liveColumns,
+            liveColumns: liveColumnsOf(state.tableProfiles ?? [], current, generated),
           });
 
           const copy = JSON.parse(JSON.stringify(merge.document));
@@ -278,6 +310,9 @@ export function createRegenerationPersistNode(prisma: PrismaService, onMerged?: 
                   datasets: ctx.datasets.length,
                   tables: ctx.tables.length,
                   modelVersion,
+                  ...(sourcesAdded.added.length > 0
+                    ? { sourcesAdded: sourcesAdded.added.map(({ connectionId, databaseName }) => ({ connectionId, databaseName })) }
+                    : {}),
                   ...mergeCounts(merge),
                   outOfDateOntologyIds: outOfDate.map((o) => o.id),
                 } as Prisma.InputJsonValue,

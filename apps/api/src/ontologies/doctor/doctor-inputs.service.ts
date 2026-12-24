@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SqlDialect, sqlDialectOf } from '../../data-agent/agent/sql/sql-analysis';
 import type { OSISemanticModel } from '../../semantic-models/agent/osi/types';
@@ -10,9 +10,8 @@ import type { LastFullRun, StoredFinding } from './carry-forward';
 import type { ValueIndexFieldStat } from './checks/ontology-checks';
 import type { VerifiedQueryRow } from './checks/verified-query-checks';
 import type { DependencyConceptMapping, DependencyInput } from './dependency-index';
-import type { SourceRef } from '../../semantic-models/sources/dataset-source';
-import { MODEL_SOURCES_INCLUDE, toModelSources } from '../../semantic-models/sources/source-rows';
-import { firstSourceConnection, withFirstSource } from '../../semantic-models/sources/legacy-source';
+import { MODEL_SOURCES_INCLUDE, toModelSources, type ModelSource } from '../../semantic-models/sources/source-rows';
+import { decideQuerySource, type QuerySourceDecision } from '../verified-queries/verified-query-source';
 
 /** A `semantic_model_elements` row, as the semantic model checks take it (OD.4). */
 export interface DoctorElementRow {
@@ -34,16 +33,17 @@ export interface DoctorElementRow {
  */
 export interface DoctorInputs {
   ontology: { id: string; status: string; sourceModelHash: string | null };
-  semanticModel: { id: string; connectionId: string; databaseName: string; modelVersion: number; model: unknown; sources?: readonly SourceRef[] };
-  /** The engine of the model's connection. */
-  dbType: string;
+  /** `sources`: where its tables are, at least one. */
+  semanticModel: { id: string; modelVersion: number; model: unknown; sources: readonly ModelSource[] };
+  /** The SQL dialect of its only source, or of the first one. */
   dialect: SqlDialect | null;
   conceptMappings: ConceptMapping[];
   /** The same mappings as the dependency index takes them. */
   dependencyConcepts: DependencyConceptMapping[];
   projectionStale: boolean;
   valueIndexStats: ValueIndexFieldStat[];
-  verifiedQueries: (VerifiedQueryRow & { sql: string; updatedAt: Date })[];
+  /** `decision`: the source each runs on, or why none; absent when the model has one and nothing speaks against it. */
+  verifiedQueries: (VerifiedQueryRow & { sql: string; updatedAt: Date; decision?: QuerySourceDecision })[];
   /** In-model relationships and metrics that are not rejected; [] when the model has no element rows yet. */
   elements: DoctorElementRow[];
 }
@@ -58,14 +58,27 @@ export interface DoctorGraphState {
   business: { Concept: number; ConceptRelationship: number };
 }
 
+function decisionOf(model: unknown, sources: readonly ModelSource[], { sql, sourceKey }: { sql: string; sourceKey: string | null }) {
+  const decision = decideQuerySource(model, sources, sql, sourceKey);
+  return sources.length > 1 || decision.status !== 'source' ? { decision } : {};
+}
+
 /** The input of `buildDependencyIndex`. */
 export function dependencyInputOf(inputs: DoctorInputs): DependencyInput {
   return {
     model: inputs.semanticModel.model as OSISemanticModel,
     dialect: inputs.dialect,
     conceptMappings: inputs.dependencyConcepts,
-    verifiedQueries: inputs.verifiedQueries.map(({ id, sql, status }) => ({ id, sql, status })),
+    verifiedQueries: inputs.verifiedQueries.map(({ id, sql, status, decision }) => ({
+      id,
+      sql,
+      status,
+      ...(decision && {
+        source: decision.status === 'source' ? { key: decision.source.key, dialect: sqlDialectOf(decision.source.dbType) } : null,
+      }),
+    })),
     valueIndexFields: inputs.valueIndexStats.filter((s) => s.indexed).map(({ dataset, field }) => ({ dataset, field })),
+    sources: inputs.semanticModel.sources,
   };
 }
 
@@ -110,7 +123,7 @@ export class DoctorInputsService {
     };
   }
 
-  /** Throws 404 when the ontology does not exist. */
+  /** Throws 404 when the ontology does not exist, and 409 when its model has no source. */
   async load(ontologyId: string): Promise<DoctorInputs> {
     const row = await this.prisma.ontology.findUnique({
       where: { id: ontologyId },
@@ -121,20 +134,19 @@ export class DoctorInputsService {
         semanticModel: {
           select: {
             id: true,
-            connectionId: true,
-            databaseName: true,
             modelVersion: true,
             model: true,
-            connection: { select: { dbType: true } },
             sources: MODEL_SOURCES_INCLUDE,
           },
         },
       },
     });
     if (!row) throw new NotFoundException(`Ontology with ID ${ontologyId} not found`);
-    const { connection: _, sources, ...first } = withFirstSource(row.semanticModel);
-    const semanticModel = { ...first, sources: toModelSources(sources) };
-    const connection = firstSourceConnection(row.semanticModel);
+    const semanticModel = { ...row.semanticModel, sources: toModelSources(row.semanticModel.sources) };
+    const { model, sources } = semanticModel;
+    if (sources.length === 0) {
+      throw new ConflictException({ code: 'MODEL_SOURCE_MISSING', message: 'The semantic model of the ontology has no connection' });
+    }
 
     const [layer, stats, queries, elements] = await Promise.all([
       this.business.loadLayer(ontologyId),
@@ -145,7 +157,7 @@ export class DoctorInputsService {
       }),
       this.prisma.dataAgentVerifiedQuery.findMany({
         where: { ontologyId },
-        select: { id: true, sql: true, status: true, lastValidationError: true, updatedAt: true },
+        select: { id: true, sql: true, sourceKey: true, status: true, lastValidationError: true, updatedAt: true },
         orderBy: { id: 'asc' },
       }),
       this.prisma.semanticModelElement.findMany({
@@ -163,8 +175,7 @@ export class DoctorInputsService {
     return {
       ontology: { id: row.id, status: row.status, sourceModelHash: row.sourceModelHash },
       semanticModel,
-      dbType: connection.dbType,
-      dialect: sqlDialectOf(connection.dbType),
+      dialect: sqlDialectOf(sources[0].dbType),
       conceptMappings: layer.mappings,
       dependencyConcepts: layer.concepts.flatMap((c) => {
         if (!c.mapping) return [];
@@ -174,7 +185,14 @@ export class DoctorInputsService {
       }),
       projectionStale: layer.model?.projectionStale ?? false,
       valueIndexStats: stats.map((s) => ({ dataset: s.datasetName, field: s.fieldName, indexed: s.indexed, reasonSkipped: s.reasonSkipped })),
-      verifiedQueries: queries.map((q) => ({ id: q.id, sql: q.sql, status: q.status, hasValidationError: !!q.lastValidationError, updatedAt: q.updatedAt })),
+      verifiedQueries: queries.map((q) => ({
+        id: q.id,
+        sql: q.sql,
+        status: q.status,
+        hasValidationError: !!q.lastValidationError,
+        updatedAt: q.updatedAt,
+        ...decisionOf(model, sources, q),
+      })),
       elements,
     };
   }

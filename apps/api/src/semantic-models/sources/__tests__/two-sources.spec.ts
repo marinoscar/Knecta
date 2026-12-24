@@ -10,7 +10,7 @@ import { buildGenerationRows } from '../../elements/generation-elements';
 import { alignGeneratedNames, mergeRegeneration } from '../../regeneration/merge-regeneration';
 import { contextDatasets, limitOutputToScope } from '../../regeneration/regeneration-graph';
 import { computeSchemaDrift, modelTables } from '../../regeneration/schema-drift';
-import { statedSourceKey, datasetsNotRead } from '../dataset-source';
+import { statedSourceKey } from '../dataset-source';
 import { SOURCES, dataset, field, profile, twoSourceDatasets, twoSourceModel } from './two-sources.fixture';
 
 const ends = (c: any) => `${c.fromSource?.sourceKey}:${c.fromTable}.${c.fromColumns[0]}->${c.toSource?.sourceKey}:${c.toTable}.${c.toColumns[0]}`;
@@ -119,15 +119,13 @@ describe('declared keys and junctions', () => {
   const run = async (foreignKeys: any[], datasets = twoSourceDatasets()) => {
     const node = createDiscoverRelationshipsNode(
       {} as never,
-      'conn-ventas',
-      'erp',
       { updateRunProgress: jest.fn() } as never,
       'run-1',
       jest.fn(),
       { proveRelationships: true },
     );
     const out: any = await node({
-      connectionId: 'c', databaseName: 'erp', datasets, foreignKeys, tableProfiles: [], runId: 'run-1',
+      sources: SOURCES.map((s) => ({ ...s, dbType: 'postgresql' })), datasets, foreignKeys, tableProfiles: [], runId: 'run-1',
     } as never);
     return out;
   };
@@ -320,9 +318,9 @@ describe('candidate conflicts and replacement', () => {
   });
 });
 
-describe('drift of the first source', () => {
+describe('drift of a read that covers one of the sources', () => {
   const model = twoSourceModel();
-  const notRead = datasetsNotRead(model.semantic_model[0].datasets, SOURCES);
+  const notRead = new Set(['ops_customers', 'ops_orders']);
   const columns = (...names: string[]) => ({ status: 'checked' as const, items: names.map((n) => ({ name: n, dataType: 'integer' })) });
   const drift = computeSchemaDrift(model, {
     schemas: new Map([['public', { status: 'checked', items: [{ name: 'customers' }] } as never]]),
@@ -331,15 +329,12 @@ describe('drift of the first source', () => {
   });
 
   it('reads no dataset of the other source', () => {
-    expect([...notRead].sort()).toEqual(['ops_customers', 'ops_orders']);
     expect(modelTables(model, notRead).map((t) => t.dataset)).toEqual(['orders', 'customers']);
   });
 
-  it('lists them as inconclusive `other_source`, never as removed or changed', () => {
-    expect(drift.inconclusiveTables).toEqual([
-      { dataset: 'ops_orders', table: 'public.orders', reasonCode: 'other_source' },
-      { dataset: 'ops_customers', table: 'public.customers', reasonCode: 'other_source' },
-    ]);
+  it('says nothing about them', () => {
+    expect(drift.status).toBe('checked');
+    expect(drift.inconclusiveTables).toEqual([]);
     // `orders` of the first source is gone; that of the other is not said to be
     expect(drift.removedTables).toEqual([{ dataset: 'orders', table: 'public.orders' }]);
     expect(JSON.stringify([drift.removedColumns, drift.changedTypes, drift.newColumns])).not.toContain('ops_');

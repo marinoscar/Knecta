@@ -77,7 +77,7 @@ describe('generationCacheKey', () => {
 });
 
 describe('GeneratedSemanticsService', () => {
-  it('creates its run trusting the connection the suite install made (#638)', async () => {
+  it('creates its run trusting the connection the suite install made (#638), under the name of the variant it replaces (#643)', async () => {
     const { service, semanticModels, suites } = make(readyRow());
     Object.assign(suites, { assertEmbeddingsAvailable: jest.fn(), deleteGeneratedArtifacts: jest.fn().mockResolvedValue(undefined) });
     semanticModels.createRun.mockRejectedValue(new Error('stop after the run request'));
@@ -89,7 +89,7 @@ describe('GeneratedSemanticsService', () => {
     expect(semanticModels.createRun).toHaveBeenCalledWith(
       expect.objectContaining({ connectionId: 'c1', databaseName: 'knecta_benchmark' }),
       admin.id,
-      { trustedConnections: true },
+      { trustedConnections: true, allowTakenName: true },
     );
   });
 

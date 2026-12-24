@@ -5,6 +5,7 @@ import {
   Box,
   Card,
   CardContent,
+  CircularProgress,
   FormControl,
   IconButton,
   InputLabel,
@@ -29,7 +30,9 @@ import {
 } from '@mui/icons-material';
 import { useSemanticModels } from '../hooks/useSemanticModels';
 import { usePermissions } from '../hooks/usePermissions';
-import { listAllRuns, deleteSemanticModelRun } from '../services/api';
+import { listAllRuns, deleteSemanticModelRun, getSemanticModelRun } from '../services/api';
+import { needsNames, runSourcesText, sourcesOfRun, tablesOfRun } from '../components/semantic-models/runs/runSources';
+import { useConnectionNames } from '../components/semantic-models/runs/useConnectionNames';
 import { isRunLive, retryRunState } from '../services/semanticModelRuns';
 import type { SemanticModel, SemanticModelStatus, SemanticModelRun } from '../types';
 import {
@@ -84,6 +87,21 @@ export default function SemanticModelsPage() {
   const [runsLoading, setRunsLoading] = useState(false);
   const [runsLoaded, setRunsLoaded] = useState(false);
   const [runsStatusFilter, setRunsStatusFilter] = useState<string>('');
+
+  // Runs name their connections; an older API gave ids only, and the names are looked up
+  const nameOf = useConnectionNames(activeTab === 1 && runs.some(needsNames));
+  const connectionsOf = (run: SemanticModelRun) => runSourcesText(sourcesOfRun(run), nameOf);
+
+  // The run whose Retry is reading it. The ref blocks a second press before the state renders.
+  const [retryingId, setRetryingId] = useState<string | null>(null);
+  const retrying = useRef(false);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   // The skeleton shows until the first load has finished; later loads dim the list instead.
   const sawLoading = useRef(false);
@@ -194,9 +212,26 @@ export default function SemanticModelsPage() {
     }
   };
 
-  // SMQ.14: Retry carries the model name and the instructions into the wizard
-  const handleRetryRun = (run: SemanticModelRun) => {
-    navigate('/semantic-models/new', { state: retryRunState(run) });
+  // SMQ.14: Retry carries the model name and the context into the wizard. A list row has the
+  // context only as one text, so the run is read first: its parts keep the attached files apart.
+  const handleRetryRun = async (runId: string) => {
+    if (retrying.current) return;
+    retrying.current = true;
+    setRetryingId(runId);
+    try {
+      const run = await getSemanticModelRun(runId);
+      // The person may have left the page while the run was read.
+      if (mounted.current) navigate('/semantic-models/new', { state: retryRunState(run) });
+    } catch (err) {
+      setSnackbar({
+        open: true,
+        message: err instanceof Error ? err.message : 'Failed to read the run',
+        severity: 'error',
+      });
+    } finally {
+      retrying.current = false;
+      setRetryingId(null);
+    }
   };
 
   /** A run opens its report: on its model's Run report tab, or on the run page (live progress, or a run that saved no model). */
@@ -211,7 +246,7 @@ export default function SemanticModelsPage() {
   const handleDeleteRun = async (run: SemanticModelRun) => {
     const ok = await confirm({
       title: 'Delete this run?',
-      body: `The run on “${run.databaseName}” will be deleted. This cannot be undone.`,
+      body: `The run on “${connectionsOf(run)}” will be deleted. This cannot be undone.`,
       confirmLabel: 'Delete',
       destructive: true,
     });
@@ -316,8 +351,16 @@ export default function SemanticModelsPage() {
       </Tooltip>
       {isRetryable(run) && canGenerate && (
         <Tooltip title="Retry">
-          <IconButton size="small" aria-label="Retry run" onClick={() => handleRetryRun(run)}>
-            <ReplayIcon />
+          {/* aria-disabled, not disabled: a disabled button lets the click through to the row, which opens the run, and loses focus. */}
+          <IconButton
+            size="small"
+            aria-label="Retry run"
+            aria-busy={retryingId === run.id}
+            aria-disabled={retryingId !== null}
+            onClick={() => handleRetryRun(run.id)}
+            sx={{ '&[aria-disabled="true"]': { color: 'action.disabled', cursor: 'default' } }}
+          >
+            {retryingId === run.id ? <CircularProgress size={24} aria-hidden /> : <ReplayIcon />}
           </IconButton>
         </Tooltip>
       )}
@@ -343,8 +386,8 @@ export default function SemanticModelsPage() {
     );
 
   const runColumns: Column<SemanticModelRun>[] = [
-    { key: 'database', header: 'Database', render: (r) => r.databaseName },
-    { key: 'tables', header: 'Tables', align: 'right', render: (r) => r.selectedTables.length },
+    { key: 'connections', header: 'Connections', render: (r) => <Box sx={{ whiteSpace: 'normal', overflowWrap: 'anywhere' }}>{connectionsOf(r)}</Box> },
+    { key: 'tables', header: 'Tables', align: 'right', render: (r) => tablesOfRun(r) },
     { key: 'status', header: 'Status', render: (r) => <StatusChip status={r.status} /> },
     { key: 'error', header: 'Error', render: runError },
     { key: 'created', header: 'Created', render: (r) => formatDate(r.createdAt) },
@@ -356,7 +399,7 @@ export default function SemanticModelsPage() {
       <CardContent sx={{ p: 2, '&:last-child': { pb: 2 } }}>
         <Stack direction="row" spacing={1} sx={{ alignItems: 'flex-start' }}>
           <Typography variant="body2" sx={{ fontWeight: 500, flexGrow: 1, minWidth: 0, overflowWrap: 'anywhere' }}>
-            {run.databaseName}
+            {connectionsOf(run)}
           </Typography>
           <StatusChip status={run.status} />
         </Stack>
@@ -367,7 +410,7 @@ export default function SemanticModelsPage() {
         )}
         <Stack direction="row" spacing={1} sx={{ mt: 1, alignItems: 'center' }}>
           <Typography variant="caption" color="text.secondary" sx={{ flexGrow: 1 }}>
-            {run.selectedTables.length} tables · {formatDate(run.createdAt)}
+            {tablesOfRun(run)} tables · {formatDate(run.createdAt)}
           </Typography>
           {runActions(run)}
         </Stack>

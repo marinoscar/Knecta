@@ -26,6 +26,8 @@ import {
 
 export interface DescribeTableOptions {
   databaseName: string;
+  /** The connection and its engine, in a run with several sources. */
+  connection?: string;
   /** The name of the dataset, when it is not that of the table. */
   datasetName?: string;
   modelName: string;
@@ -125,6 +127,7 @@ export async function describeTable(
       const prompt = buildDescribeDatasetPrompt({
         profile,
         databaseName: opts.databaseName,
+        connection: opts.connection,
         modelName: opts.modelName,
         batch,
         context: opts.instructions,

@@ -2,6 +2,7 @@
 // Unit Tests for generate_relationships Node (relationship selection, SMQ.7)
 // ==========================================
 
+import { oneSource } from '../../src/semantic-models/agent/__tests__/helpers/generation-stubs';
 import { createGenerateRelationshipsNode } from '../../src/semantic-models/agent/nodes/generate-relationships';
 import { AgentStateType } from '../../src/semantic-models/agent/state';
 import { SemanticModelsService } from '../../src/semantic-models/semantic-models.service';
@@ -103,11 +104,9 @@ describe('generate_relationships node (SMQ.7 selection)', () => {
     mockSemanticModelsService = { updateRunProgress: jest.fn().mockResolvedValue(undefined) } as any;
     emitProgress = jest.fn();
     state = {
-      connectionId: 'conn-1',
+      ...oneSource(['public.orders', 'public.customers', 'public.reps', 'public.stores'], { database: 'testdb' }),
+      sourceDurations: {},
       userId: 'user-1',
-      databaseName: 'testdb',
-      selectedSchemas: ['public'],
-      selectedTables: ['public.orders', 'public.customers', 'public.reps', 'public.stores'],
       runId: 'run-1',
       modelName: 'Test Model',
       instructions: null,

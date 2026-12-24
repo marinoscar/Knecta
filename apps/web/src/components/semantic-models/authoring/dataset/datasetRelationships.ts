@@ -15,6 +15,7 @@ import {
   type CheckElementResult,
   type Fragment,
 } from '../../../../services/semanticModelAuthoring';
+import type { SourceChoice } from '../../../../types';
 import { proofSentence } from '../../review/relationshipEvidence';
 import { relationshipIndex } from '../draftProblems';
 import { nameOf } from './datasetDraft';
@@ -103,9 +104,11 @@ export async function checkDataset(
   modelId: string,
   fragment: Fragment,
   rows: DraftRelationship[],
-  options: { run: boolean; modelVersion: number },
+  options: { run: boolean; modelVersion: number; datasetSource?: SourceChoice },
 ): Promise<DatasetCheckResult> {
-  const dataset = await checkElement(modelId, { kind: 'dataset', fragment, run: options.run }, options.modelVersion);
+  // Each request finds the table of the unsaved dataset on its own
+  const at = options.datasetSource ? { datasetSource: options.datasetSource } : {};
+  const dataset = await checkElement(modelId, { kind: 'dataset', fragment, run: options.run, ...at }, options.modelVersion);
   // Without a valid dataset every relationship would repeat its problems
   if (!options.run || !dataset.valid) return { ...dataset, dataset };
   const ticked = rows.filter((r) => r.ticked);
@@ -118,7 +121,7 @@ export async function checkDataset(
       try {
         results[i] = await checkElement(
           modelId,
-          { kind: 'relationship', fragment: rowFragment(ticked[i], nameOf(fragment)), datasetFragment: fragment, run: true },
+          { kind: 'relationship', fragment: rowFragment(ticked[i], nameOf(fragment)), datasetFragment: fragment, run: true, ...at },
           options.modelVersion,
         );
       } catch (err) {

@@ -345,7 +345,7 @@ describeDoctorPg('Ontology Doctor end to end (OD.20, #588)', () => {
     expect(checkOssieDocument(model).schema.valid).toBe(true);
     modelId = (
       await prisma.semanticModel.create({
-        data: { name: 'commercial', connectionId: connection.id, databaseName: WAREHOUSE_DB, status: 'ready', model, createdByUserId: userId },
+        data: { name: 'commercial', connectionId: connection.id, databaseName: WAREHOUSE_DB, sources: { create: { key: 'main', connectionId: connection.id, databaseName: WAREHOUSE_DB, position: 0 } }, status: 'ready', model, createdByUserId: userId },
       })
     ).id;
     await provider('../src/semantic-models/elements/semantic-model-elements.service', 'SemanticModelElementsService').ensureRows(modelId);

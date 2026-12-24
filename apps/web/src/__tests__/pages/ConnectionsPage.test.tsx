@@ -9,7 +9,7 @@ import { ConfirmProvider } from '../../ui';
 import ConnectionsPage from '../../pages/ConnectionsPage';
 
 // The page asks through useConfirm(), so it needs a ConfirmProvider above it.
-const render = (ui: React.ReactElement) => baseRender(<ConfirmProvider>{ui}</ConfirmProvider>);
+const render = (ui: React.ReactElement, route?: string) => baseRender(<ConfirmProvider>{ui}</ConfirmProvider>, route ? { wrapperOptions: { route } } : undefined);
 
 /** Permissions a test adds to the connection ones. */
 let extraPermissions: string[] = [];
@@ -672,6 +672,39 @@ describe('ConnectionsPage', () => {
       await waitFor(() => {
         expect(screen.getByText('Failed')).toBeInTheDocument();
       });
+    });
+  });
+
+  describe('A linked connection (#648)', () => {
+    const row = (id: string, name: string) => ({
+      id, name, description: null, dbType: 'postgresql', host: 'localhost', port: 5432, databaseName: 'db', username: 'u', hasCredential: true, useSsl: false,
+      options: null, lastTestedAt: null, lastTestResult: null, lastTestMessage: null, createdAt: '2024-01-01T00:00:00.000Z', updatedAt: '2024-01-01T00:00:00.000Z',
+    });
+    let reads: string[];
+    beforeEach(() => {
+      reads = [];
+      const items = [row('c-1', 'Sales warehouse'), row('c-2', 'Support warehouse')];
+      server.use(
+        http.get(`*/api/connections`, () => HttpResponse.json({ data: { items, total: 30, page: 1, pageSize: 20, totalPages: 2 } })),
+        http.get(`*/api/connections/:id`, ({ params }) => {
+          reads.push(String(params.id));
+          return HttpResponse.json({ data: row(String(params.id), 'Billing lake') });
+        }),
+      );
+    });
+    const names = () => screen.getAllByText(/^(Billing lake|Sales warehouse|Support warehouse)$/).map((e) => e.textContent);
+
+    it('comes first, also from another page of the list', async () => {
+      render(<ConnectionsPage />, '/connections?connection=c-29');
+      expect(await screen.findByText('Billing lake')).toBeInTheDocument();
+      expect(names()).toEqual(['Billing lake', 'Sales warehouse', 'Support warehouse']);
+    });
+
+    it('is not read without the address', async () => {
+      render(<ConnectionsPage />, '/connections');
+      await screen.findByText('Sales warehouse');
+      expect(names()).toEqual(['Sales warehouse', 'Support warehouse']);
+      expect(reads).toEqual([]);
     });
   });
 });

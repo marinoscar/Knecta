@@ -5,7 +5,8 @@ import { ForeignKeyInfo } from '../../../connections/drivers/driver.interface';
 import { RelationshipCandidate, OverlapEvidence, candidateEnds } from '../types/relationship-candidate';
 import { SourceScope, TableKeys } from '../../sources/dataset-source';
 import { generateFKCandidates } from '../utils/naming-heuristics';
-import { createConcurrencyLimiter } from '../utils/concurrency';
+import { SourceReads } from '../utils/source-reads';
+import { connectionOfDataset } from '../../sources/run-sources';
 import { Logger } from '@nestjs/common';
 import { knectaValue } from '../osi/knecta-extensions';
 
@@ -206,8 +207,6 @@ function confidenceFromSource(c: RelationshipCandidate): RelationshipCandidate {
 
 export function createDiscoverRelationshipsNode(
   discoveryService: DiscoveryService,
-  connectionId: string,
-  databaseName: string,
   semanticModelsService: SemanticModelsService,
   runId: string,
   emitProgress: (event: object) => void,
@@ -274,21 +273,21 @@ export function createDiscoverRelationshipsNode(
     // Phase 2: Value Overlap Validation (parallel)
     logger.log('Phase 2: Validating candidates with value overlap...');
 
-    const concurrency = Math.min(
-      Math.max(parseInt(process.env.SEMANTIC_MODEL_CONCURRENCY || '5', 10) || 5, 1),
-      20,
-    );
-    logger.log(`Using concurrency=${concurrency} for overlap validation`);
-
-    const limit = createConcurrencyLimiter(concurrency);
+    const reads = new SourceReads();
+    const connectionOf = (candidate: RelationshipCandidate) => {
+      const table = keys.of(candidateEnds(candidate)[0]);
+      return connectionOfDataset(state.datasets.find((d) => keys.ofDataset(d) === table), state.sources);
+    };
 
     const validationResults = await Promise.allSettled(
-      allCandidates.map((candidate) =>
-        limit(async () => {
+      allCandidates.map(async (candidate) => {
+        const at = connectionOf(candidate);
+        if (!at) return { candidate, overlap: null };
+        return reads.run({ key: at.sourceKey, connectionId: at.connectionId }, async () => {
           try {
             const overlapResult = await discoveryService.getColumnValueOverlap(
-              connectionId,
-              databaseName,
+              at.connectionId,
+              at.database,
               candidate.fromSchema,
               candidate.fromTable,
               candidate.fromColumns[0],
@@ -304,8 +303,8 @@ export function createDiscoverRelationshipsNode(
             );
             return { candidate, overlap: null };
           }
-        }),
-      ),
+        });
+      }),
     );
 
     // Update candidates with overlap evidence
@@ -411,6 +410,7 @@ export function createDiscoverRelationshipsNode(
       relationshipCandidates: allRelationshipCandidates,
       rejectedRelationshipCandidates: allCandidates.length - validatedCandidates.length,
       junctionTables,
+      sourceDurations: reads.durations(),
       relationshipDetail: { proofEnabled: false, candidates: validatedCandidates.length, junctions: junctionTables.length },
     };
   };

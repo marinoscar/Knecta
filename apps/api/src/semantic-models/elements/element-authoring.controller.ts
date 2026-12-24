@@ -2,12 +2,16 @@ import { Body, Controller, Headers, HttpCode, HttpStatus, Param, ParseUUIDPipe, 
 import { ApiHeader, ApiOperation, ApiParam, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { Auth } from '../../auth/decorators/auth.decorator';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
+import type { RequestUser } from '../../auth/interfaces/authenticated-user.interface';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { DatasetQueryCheckService } from '../dataset-queries/dataset-query-check.service';
 import { CheckElementDto, CreateElementDto, DatasetFromQueryDto, ReplaceElementDto } from '../dto/elements.dto';
+import { SourceChoice, assertMayNameConnection } from '../sources/source-choice';
 import { ElementAuthoringService } from './element-authoring.service';
 import { ElementCheckService } from './element-check.service';
 import { parseModelVersion } from './semantic-model-elements.service';
+
+const namesConnection = (body: { datasetSource?: SourceChoice }) => !!body.datasetSource && 'connectionId' in body.datasetSource;
 
 const IF_MATCH = {
   name: 'If-Match',
@@ -32,6 +36,8 @@ export class ElementAuthoringController {
     description:
       '`fragment` is the Ossie 0.1.1 object of the element. `dataset` names the dataset of a field; a metric belongs to the model (400 METRIC_SCOPE_NOT_SUPPORTED with a `dataset`). ' +
       'A dataset can bring up to 20 `relationships`, each with the new dataset as `from` or `to`: all are stored in one write, or none. ' +
+      '`datasetSource` says where the table of a dataset is: `{ sourceKey }`, or `{ connectionId, database }`, which also needs connections:read. ' +
+      'A connection or database the model does not have becomes a source of it in the same write; the connection must have been tested successfully and be able to list its tables. ' +
       'The new rows have origin `user`, `needs_review` and `not_checked`, also when a rejected element had the same key. No statement runs on the data source: check again after the save. ' +
       '422 carries `details.problems` with pointers inside the fragment (`/relationships/<i>` for a relationship of the dataset) and `details.documentProblems` with pointers into the model. ' +
       'A dataset whose `source` is a query is taken when the read-only rules pass and it has a `primary_key` (no connection is opened): 422 QUERY_NOT_READ_ONLY or QUERY_TABLE_NOT_FOUND with `details.problems`, PRIMARY_KEY_REQUIRED; 403 QUERY_DATASETS_DISABLED. ' +
@@ -40,18 +46,25 @@ export class ElementAuthoringController {
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiHeader(IF_MATCH)
   @ApiResponse({ status: 201, description: '{ modelVersion, element, fields, relationships }; the lists only for a dataset' })
-  @ApiResponse({ status: 400, description: 'Invalid body or METRIC_SCOPE_NOT_SUPPORTED' })
-  @ApiResponse({ status: 404, description: 'Model not found, or DATASET_NOT_FOUND' })
+  @ApiResponse({ status: 400, description: 'Invalid body, METRIC_SCOPE_NOT_SUPPORTED or UNKNOWN_SOURCE (details.keys)' })
+  @ApiResponse({ status: 403, description: 'Missing semantic_models:write, or connections:read when datasetSource names a connection' })
+  @ApiResponse({ status: 404, description: 'Model not found, DATASET_NOT_FOUND, or a new connection that does not exist' })
   @ApiResponse({ status: 409, description: 'MODEL_VERSION_STALE, MODEL_EMPTY, or ELEMENT_EXISTS: the name is taken, or a dataset already uses the table' })
-  @ApiResponse({ status: 422, description: 'MODEL_INVALID or OSSIE_SCHEMA_INVALID; for a query dataset QUERY_NOT_READ_ONLY, QUERY_TABLE_NOT_FOUND or PRIMARY_KEY_REQUIRED' })
+  @ApiResponse({
+    status: 422,
+    description:
+      'MODEL_INVALID, OSSIE_SCHEMA_INVALID, SOURCE_REQUIRED (details.dataset) or SOURCE_NOT_DISCOVERABLE (details: { connectionId, reason }); ' +
+      'for a query dataset QUERY_NOT_READ_ONLY, QUERY_TABLE_NOT_FOUND or PRIMARY_KEY_REQUIRED',
+  })
   @ApiResponse({ status: 428, description: 'If-Match missing' })
   async create(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() body: CreateElementDto,
     @Headers('if-match') ifMatch: string | undefined,
-    @CurrentUser('id') userId: string,
+    @CurrentUser() user: RequestUser,
   ) {
-    return this.authoring.create(id, body, parseModelVersion(ifMatch), userId);
+    assertMayNameConnection(user, namesConnection(body));
+    return this.authoring.create(id, body, parseModelVersion(ifMatch), user.id);
   }
 
   @Post('from-query')
@@ -102,6 +115,8 @@ export class ElementAuthoringController {
       'Puts the fragment into a copy of the model (`elementId` when it replaces a stored element) and returns its problems, as 200 with `valid: false`. ' +
       'When it is valid and `run` is not false, the read-only check of its kind runs: the table and columns of a dataset or field in the live catalog, the proof of a relationship ' +
       '(`datasetFragment` gives a side that is not saved yet), or the checks and dry run of a metric. A check that cannot run is `inconclusive`. ' +
+      'It runs on the connection of the dataset; `datasetSource` names it for a dataset that is not stored yet (the `fragment` of a new dataset, or the `datasetFragment` of a relationship), as in the create body, and stores nothing. ' +
+      'A relationship between two connections is proven on a sample of keys. A metric over two connections is `not_checked`. ' +
       '`warnings` (`plain_aggregate`, `rows_without_match`) never change the status. Nothing is stored. ' +
       'A dataset whose `source` is a query is checked against the query instead of the catalog: the read-only rules (a refused query is `valid: false` with `check.reasonCode` QUERY_NOT_READ_ONLY, and no connection is opened), ' +
       'the tables (QUERY_TABLE_NOT_FOUND), a zero-row run (QUERY_FAILS), every field\'s column in the result (QUERY_COLUMN_MISSING) with a type that fits (QUERY_TYPE_MISMATCH), ' +
@@ -112,17 +127,20 @@ export class ElementAuthoringController {
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiHeader({ name: 'If-Match', required: false, description: 'The model version; 409 MODEL_VERSION_STALE when it is no longer current.' })
   @ApiResponse({ status: 200, description: '{ valid, problems, documentProblems, warnings, check: { status, reasonCode, evidence } | null }' })
-  @ApiResponse({ status: 400, description: 'Invalid body' })
-  @ApiResponse({ status: 404, description: 'Model not found, ELEMENT_NOT_FOUND or DATASET_NOT_FOUND' })
+  @ApiResponse({ status: 400, description: 'Invalid body (also datasetSource without an unsaved dataset) or UNKNOWN_SOURCE (details.keys)' })
+  @ApiResponse({ status: 403, description: 'Missing semantic_models:write, or connections:read when datasetSource names a connection' })
+  @ApiResponse({ status: 404, description: 'Model not found, ELEMENT_NOT_FOUND, DATASET_NOT_FOUND, or a new connection that does not exist' })
+  @ApiResponse({ status: 422, description: 'SOURCE_REQUIRED (details.dataset): the unsaved dataset names a source the model does not have, or none can be told, and there is no datasetSource; or SOURCE_NOT_DISCOVERABLE (details: { connectionId, reason })' })
   @ApiResponse({ status: 409, description: 'MODEL_VERSION_STALE, MODEL_EMPTY or ELEMENT_NOT_IN_MODEL' })
   @ApiResponse({ status: 429, description: 'TOO_MANY_REQUESTS' })
   async check(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() body: CheckElementDto,
     @Headers('if-match') ifMatch: string | undefined,
-    @CurrentUser('id') userId: string,
+    @CurrentUser() user: RequestUser,
   ) {
-    return this.checks.check(id, body, parseModelVersion(ifMatch), userId);
+    assertMayNameConnection(user, namesConnection(body));
+    return this.checks.check(id, body, parseModelVersion(ifMatch), user.id);
   }
 
   @Put(':elementId')
@@ -149,7 +167,12 @@ export class ElementAuthoringController {
   @ApiResponse({ status: 404, description: 'Model not found, or ELEMENT_NOT_FOUND' })
   @ApiResponse({ status: 403, description: 'QUERY_DATASETS_DISABLED for a query dataset, or no `semantic_models:write`' })
   @ApiResponse({ status: 409, description: 'MODEL_VERSION_STALE, MODEL_EMPTY, ELEMENT_NOT_IN_MODEL, ELEMENT_EXISTS or QUERY_DROPS_FIELDS' })
-  @ApiResponse({ status: 422, description: 'MODEL_INVALID, OSSIE_SCHEMA_INVALID, FIELDS_REMOVED; for a query dataset QUERY_NOT_READ_ONLY, QUERY_TABLE_NOT_FOUND, QUERY_FAILS or PRIMARY_KEY_REQUIRED' })
+  @ApiResponse({
+    status: 422,
+    description:
+      'MODEL_INVALID, OSSIE_SCHEMA_INVALID, FIELDS_REMOVED, or SOURCE_REQUIRED for a source_key the model does not have; ' +
+      'for a query dataset QUERY_NOT_READ_ONLY, QUERY_TABLE_NOT_FOUND, QUERY_FAILS or PRIMARY_KEY_REQUIRED',
+  })
   @ApiResponse({ status: 503, description: 'CONNECTION_UNAVAILABLE: the new query could not be run, nothing is written' })
   @ApiResponse({ status: 428, description: 'If-Match missing' })
   async replace(

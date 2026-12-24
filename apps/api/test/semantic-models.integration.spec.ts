@@ -1111,6 +1111,11 @@ describe('Semantic Models (Integration)', () => {
   // ==========================================================================
 
   describe('GET /api/semantic-models/runs/:runId', () => {
+    beforeEach(() => {
+      // The names of the run's connections (#646)
+      context.prismaMock.dataConnection.findMany.mockResolvedValue([]);
+    });
+
     it('should return 200 with run status', async () => {
       const contributor = await createMockContributorUser(context);
 

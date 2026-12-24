@@ -17,6 +17,7 @@ import { batchColumns, buildDescribeDatasetPrompt } from './prompts/describe-dat
 import { buildGenerateRelationshipsPrompt } from './prompts/generate-relationships-prompt';
 import { buildProposeMetricsPrompt } from './prompts/propose-metrics-prompt';
 import { buildSuggestDomainsPrompt } from '../domains/suggest-domains-prompt';
+import { databaseOfProfile, databasesLabel, fallbackModelName, promptConnection } from '../sources/run-sources';
 import { METRICS_PROMPT_TOKEN_BUDGET } from './nodes/propose-metrics';
 
 export type PhaseWindows = Partial<Record<SemanticModelPhaseKey, PhaseWindow>>;
@@ -50,10 +51,17 @@ export function checkContextAlone(context: string | null | undefined, s: Context
 }
 
 function describeCharacters(profile: TableProfile, state: AgentStateType, columnsPerCall: number): number {
-  const modelName = state.modelName || `Model for ${state.databaseName}`;
+  const modelName = state.modelName || fallbackModelName(state.sources);
   return Math.max(
     ...batchColumns(profile.columns, columnsPerCall).map(
-      (batch) => buildDescribeDatasetPrompt({ profile, databaseName: state.databaseName, modelName, batch }).length,
+      (batch) =>
+        buildDescribeDatasetPrompt({
+          profile,
+          databaseName: databaseOfProfile(profile, state.sources),
+          connection: promptConnection(profile.sourceKey, state.sources),
+          modelName,
+          batch,
+        }).length,
     ),
   );
 }
@@ -61,11 +69,11 @@ function describeCharacters(profile: TableProfile, state: AgentStateType, column
 export function checkRunPrompts(state: AgentStateType, s: ContextCheckSettings): void {
   const profiles = state.tableProfiles ?? [];
   if (!state.instructions || profiles.length === 0 || !Object.values(s.windows).some((w) => w?.windowTokens)) return;
-  const modelName = state.modelName || `Model for ${state.databaseName}`;
+  const modelName = state.modelName || fallbackModelName(state.sources);
 
   const relationships = buildGenerateRelationshipsPrompt({
     modelName,
-    databaseName: state.databaseName,
+    databaseName: databasesLabel(state.sources),
     datasetSummaries: profiles.map((p) => ({ name: p.name, source: p.table, primaryKey: [], columns: p.columns.map((c) => c.name) })),
     candidates: [],
     osiSpecText: state.osiSpecText || undefined,

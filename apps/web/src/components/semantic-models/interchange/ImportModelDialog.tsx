@@ -10,6 +10,10 @@
  * import" is enabled only after a valid dry run of the same text, format and
  * mode; it sends `If-Match` with the model version the page loaded, so a
  * stale page is refused (409) and offered a reload.
+ *
+ * #647: when the document names a database or source key the model does not
+ * have, the dialog asks which connection of the model each one is. The
+ * answers go with the next dry run and with the apply of the same document.
  */
 import { useState, type ChangeEvent, type DragEvent } from 'react';
 import {
@@ -54,6 +58,10 @@ import {
   type LocatedProblem,
 } from '../../../services/semanticModelInterchange';
 import { lineOfPointer } from '../../ontologies/business/yamlPointer';
+import type { SemanticModelSource } from '../../../types';
+import { severalSources } from '../modelSources';
+import { ImportSourceStep } from './ImportSourceStep';
+import { datasetsPerSource, mergeSources, sourceCheckLines, unmappedSources, type UnmappedSources } from './importSources';
 import { ProblemList } from './ProblemList';
 
 export interface ImportModelDialogProps {
@@ -61,6 +69,8 @@ export interface ImportModelDialogProps {
   modelId: string;
   /** The version the page loaded: sent as `If-Match` when the import is applied. */
   modelVersion: number;
+  /** The sources of the model. */
+  sources?: readonly SemanticModelSource[];
   onClose: () => void;
   /** After an applied import: reload the model. */
   onImported: (result: ImportResult) => void;
@@ -155,7 +165,7 @@ function DiffSummary({ result }: { result: ImportResult }) {
   );
 }
 
-export function ImportModelDialog({ open, modelId, modelVersion, onClose, onImported, onReload }: ImportModelDialogProps) {
+export function ImportModelDialog({ open, modelId, modelVersion, sources: modelSources = [], onClose, onImported, onReload }: ImportModelDialogProps) {
   const theme = useTheme();
   const fullScreen = useMediaQuery(theme.breakpoints.down('sm'));
   const [source, setSource] = useState<'file' | 'paste'>('file');
@@ -169,6 +179,9 @@ export function ImportModelDialog({ open, modelId, modelVersion, onClose, onImpo
   const [stale, setStale] = useState(false);
   const [busy, setBusy] = useState<'dry' | 'apply' | null>(null);
   const [dragging, setDragging] = useState(false);
+  /** #647: sources of this document the model does not have, and the connection chosen for each. */
+  const [unmapped, setUnmapped] = useState<UnmappedSources | null>(null);
+  const [sourceMap, setSourceMap] = useState<Record<string, string>>({});
 
   const text = source === 'file' ? (file?.text ?? '') : pasted;
 
@@ -180,6 +193,13 @@ export function ImportModelDialog({ open, modelId, modelVersion, onClose, onImpo
     setStale(false);
   };
 
+  /** Another document: its sources are other ones. */
+  const changeDocument = () => {
+    invalidate();
+    setUnmapped(null);
+    setSourceMap({});
+  };
+
   /** Clear everything and close. */
   const finish = () => {
     setFile(null);
@@ -188,7 +208,7 @@ export function ImportModelDialog({ open, modelId, modelVersion, onClose, onImpo
     setFormat('yaml');
     setMode('merge');
     setDragging(false);
-    invalidate();
+    changeDocument();
     onClose();
   };
 
@@ -198,7 +218,7 @@ export function ImportModelDialog({ open, modelId, modelVersion, onClose, onImpo
 
   const pick = async (f: File | undefined) => {
     if (!f) return;
-    invalidate();
+    changeDocument();
     if (f.size > MAX_IMPORT_CHARS) {
       setFile(null);
       setError(`${f.name} is larger than 1 MB, the most an import reads.`);
@@ -236,7 +256,7 @@ export function ImportModelDialog({ open, modelId, modelVersion, onClose, onImpo
     setRefused([]);
     setStale(false);
     try {
-      const result = await importSemanticModel(modelId, { document: text, format, mode, dryRun }, dryRun ? undefined : modelVersion);
+      const result = await importSemanticModel(modelId, { document: text, format, mode, dryRun, ...(Object.keys(sourceMap).length > 0 ? { sourceMap } : {}) }, dryRun ? undefined : modelVersion);
       if (dryRun) {
         setPreview(result);
       } else {
@@ -246,8 +266,15 @@ export function ImportModelDialog({ open, modelId, modelVersion, onClose, onImpo
         return;
       }
     } catch (err) {
+      const asked = modelSources.length > 0 ? unmappedSources(err, text, format) : null;
       if (isStaleVersion(err)) {
         setStale(true);
+      } else if (asked) {
+        setPreview(null);
+        setUnmapped((before) => mergeSources(before, asked));
+        // An answer that did not place them is asked for again: the model may have lost that connection
+        const again = new Set(asked.sources.map((s) => s.name));
+        setSourceMap((map) => Object.fromEntries(Object.entries(map).filter(([name]) => !again.has(name))));
       } else {
         const details = err instanceof ApiError ? (err.details as { problems?: LocatedProblem[] } | undefined) : undefined;
         if (Array.isArray(details?.problems)) setRefused(details!.problems);
@@ -269,7 +296,12 @@ export function ImportModelDialog({ open, modelId, modelVersion, onClose, onImpo
   const problems = preview ? preview.problems : refused;
   const removals = preview?.counts?.total.removed ?? 0;
   const canApply = !!preview && preview.valid && preview.documentChanged && !busy;
-  const sources = preview ? sourceCheckSentence(preview.sources) : null;
+  const several = severalSources(modelSources);
+  const sources = preview ? sourceCheckSentence(preview.sources, several) : null;
+  const checkLines = preview && several ? sourceCheckLines(preview.sources, preview.sourceMapping, modelSources) : [];
+  const perSource = preview?.sourceMapping && several ? datasetsPerSource(preview.sourceMapping, modelSources) : [];
+  /** A source of the document still without a connection. */
+  const toChoose = unmapped?.sources.some((s) => !sourceMap[s.name]) ?? false;
 
   return (
     <Dialog open={open} onClose={close} fullScreen={fullScreen} maxWidth="md" fullWidth aria-labelledby="import-model-title">
@@ -286,7 +318,7 @@ export function ImportModelDialog({ open, modelId, modelVersion, onClose, onImpo
           onChange={(_e, v: 'file' | 'paste' | null) => {
             if (!v) return;
             setSource(v);
-            invalidate();
+            changeDocument();
           }}
           aria-label="Where the document comes from"
           sx={{ '& .MuiToggleButton-root': { minHeight: 44, px: 2 } }}
@@ -334,7 +366,7 @@ export function ImportModelDialog({ open, modelId, modelVersion, onClose, onImpo
             value={pasted}
             onChange={(e) => {
               setPasted(e.target.value);
-              invalidate();
+              changeDocument();
             }}
             inputProps={{ spellCheck: false, 'aria-label': 'Ossie document text' }}
             InputProps={{ sx: { fontFamily: 'monospace', fontSize: '0.8125rem' } }}
@@ -406,6 +438,19 @@ export function ImportModelDialog({ open, modelId, modelVersion, onClose, onImpo
         )}
         {error && <Alert severity="error">{error}</Alert>}
 
+        {unmapped && (
+          <ImportSourceStep
+            unmapped={unmapped}
+            sources={modelSources}
+            chosen={sourceMap}
+            onChoose={(name, key) => {
+              setSourceMap((map) => ({ ...map, [name]: key }));
+              invalidate();
+            }}
+            disabled={!!busy}
+          />
+        )}
+
         {preview && (
           <Box data-testid="import-preview" sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
             {!preview.valid ? (
@@ -419,10 +464,36 @@ export function ImportModelDialog({ open, modelId, modelVersion, onClose, onImpo
                 {preview.modelChanged ? '; model properties change too.' : '.'}
               </Alert>
             )}
+            {perSource.length > 0 && (
+              <Box component="section" aria-label="Datasets per connection">
+                <Typography variant="subtitle2" component="h4">
+                  Datasets per connection
+                </Typography>
+                <Box component="ul" sx={{ m: 0, pl: 2.5 }}>
+                  {perSource.map((s) => (
+                    <Typography key={s.key} component="li" variant="body2" sx={{ overflowWrap: 'anywhere' }}>
+                      {s.label}: {plural(s.count, 'dataset')}
+                    </Typography>
+                  ))}
+                </Box>
+              </Box>
+            )}
             <DiffSummary result={preview} />
             {sources && (
               <Alert severity={sources.severity} data-testid="import-source-check">
                 {sources.text}
+                {checkLines.length > 0 && (
+                  <Box component="ul" sx={{ m: 0, mt: 0.5, pl: 2 }}>
+                    {checkLines.map((line) => (
+                      <Box component="li" key={line.key} sx={{ overflowWrap: 'anywhere' }}>
+                        <strong>{line.label}</strong>
+                        {line.notes.map((note) => (
+                          <Box key={note}>{note}</Box>
+                        ))}
+                      </Box>
+                    ))}
+                  </Box>
+                )}
               </Alert>
             )}
             {preview.warnings.length > 0 && (
@@ -459,7 +530,7 @@ export function ImportModelDialog({ open, modelId, modelVersion, onClose, onImpo
         <Button
           variant="outlined"
           onClick={() => void run(true)}
-          disabled={!text.trim() || !!busy}
+          disabled={!text.trim() || !!busy || toChoose}
           startIcon={busy === 'dry' ? <CircularProgress size={16} /> : undefined}
           sx={{ minHeight: 44 }}
         >

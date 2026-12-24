@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { NeoGraphService } from '../neo-graph/neo-graph.service';
 import { NeoVectorService } from '../neo-graph/neo-vector.service';
 import { EmbeddingService } from '../embedding/embedding.service';
+import type { SourceRef } from '../semantic-models/sources/dataset-source';
 import { asStringArray, buildGraphPayload } from './utils/graph-payload.util';
 import { ONTOLOGY_GRAPH_VERSION } from './utils/graph-v2.util';
 import {
@@ -141,8 +142,9 @@ export class NeoOntologyService {
   async createGraph(
     ontologyId: string,
     model: any,
+    sources: readonly SourceRef[] = [],
   ): Promise<{ nodeCount: number; relationshipCount: number }> {
-    const { datasetNodes, fieldNodes, relationshipEdges, metricNodes, meta } = buildGraphPayload(model);
+    const { datasetNodes, fieldNodes, relationshipEdges, metricNodes, meta } = buildGraphPayload(model, sources);
 
     // Indexes are schema operations and run in their own transaction
     await this.ensureIndexes();
@@ -159,6 +161,7 @@ export class NeoOntologyService {
             name: d.name,
             label: d.label,
             source: d.source,
+            sourceKey: d.sourceKey,
             description: d.description,
             yaml: d.yaml,
             primaryKey: d.primaryKey,
@@ -209,7 +212,8 @@ export class NeoOntologyService {
             fromColumns: r.fromColumns,
             toColumns: r.toColumns,
             yaml: r.yaml,
-            aiContext: r.aiContext
+            aiContext: r.aiContext,
+            crossSource: r.crossSource
           }]->(toDs)
           `,
           { relationships: relationshipEdges, ontologyId },

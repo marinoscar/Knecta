@@ -4,6 +4,8 @@
 
 This is the reference for child issues [#619](https://github.com/marinoscar/knecta/issues/619) to [#626](https://github.com/marinoscar/knecta/issues/626). It is complete on its own: build from it. How the product behaves today is in [SEMANTIC-MODELS.md](../specs/SEMANTIC-MODELS.md). Where an issue or a mock differs from this document, this document wins. Section 12 lists the points decided while it was written.
 
+**Several connections.** A model reads one or more sources (connection and database), and a dataset belongs to one of them: [semantic-models-across-connections.md](semantic-models-across-connections.md), binding where the two differ. `tables/available` and `elements/from-table` take `sourceKey`, or `connectionId` and `database`; `POST elements` and `elements/check` take the same as `datasetSource` for a dataset. Every check runs on the connection of its dataset.
+
 **Mocks:** [gallery](../ux/mocks/semantic-model-authoring/README.md), nine screens in the dark theme. The data in them is invented.
 
 | # | Mock | Issue |
@@ -71,7 +73,7 @@ The nine decisions of the epic, and the addition of 2026-12-23.
 
 The dataset and the ticked relationships are saved in **one write**, all or nothing. At most 20 relationships. Each starts `needs_review` / `not_checked`. Check proves each one before the save.
 
-**Out of scope:** changes to the generation pipeline, a new review status, dataset-level metrics, bulk creation, editing the model's connection or database.
+**Out of scope:** changes to the generation pipeline, a new review status, dataset-level metrics, bulk creation, changing the connection or database of a source or of a stored dataset. A model can get a new source by [adding a table of another connection](semantic-models-across-connections.md).
 
 ## 3. The editor pattern
 

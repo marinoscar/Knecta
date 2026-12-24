@@ -4,7 +4,8 @@
  * free, texts written to their stored place, and the choice of datasets that
  * fit in a prompt. Pure: no database, no logging.
  */
-import { sameSourceText } from '../sources/dataset-source';
+import { databaseOfSource, sameSourceText, statedSourceKey } from '../sources/dataset-source';
+import { withSourceKeys, type RunSource } from '../sources/run-sources';
 import { estimateTokens } from '../agent/verify/verify-findings';
 import { sanitizeSynonyms } from '../agent/describe/describe-output';
 import { definitionOf } from '../elements/element-document';
@@ -31,6 +32,23 @@ export function withUnsavedDataset(doc: unknown, dataset: Fragment | null | unde
   else list.push(clone(dataset));
   def.datasets = list;
   return copy;
+}
+
+/**
+ * The model as a draft sees it when the dataset in the editor names a source
+ * the model does not have (#647): with that source, as far as the fragment
+ * tells, so that no prompt shows the dataset as one of another connection. Its
+ * engine is not known and not named. The same model otherwise.
+ */
+export function withStatedSource<M extends { model: unknown; sources: readonly RunSource[] }>(
+  model: M,
+  dataset: Fragment | null | undefined,
+  stored?: Fragment | null,
+): M {
+  const key = statedSourceKey(dataset);
+  if (key === null || key === statedSourceKey(stored) || model.sources.some((s) => s.key === key)) return model;
+  const source: RunSource = { key, connectionId: '', databaseName: databaseOfSource(dataset!.source), dbType: null };
+  return { ...model, model: withSourceKeys(model.model, model.sources), sources: [...model.sources, source] };
 }
 
 /** The dataset a person or the model named, letter case ignored when no name is exact. */

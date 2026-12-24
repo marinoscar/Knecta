@@ -2,4 +2,4 @@
 export { AddDatasetFlow, type AddDatasetFlowProps } from './AddDatasetFlow';
 export { DatasetEditor, type DatasetEditorProps } from './DatasetEditor';
 export { FieldEditor, type FieldEditorProps } from './FieldEditor';
-export type { ModelSource } from './modelSource';
+export { modelSourceOfDataset, type ModelSource } from './modelSource';

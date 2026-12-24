@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { REGENERATION_SCOPES } from '../regeneration/regeneration-types';
 import { CONTEXT_MODES } from '../context/generation-context';
 import { contextTextSchema } from '../context/context-parts';
+import { tableReferenceSchema } from './create-run.dto';
 
 /** `schema.table`: two non-empty parts. */
 const tableName = z
@@ -12,14 +13,26 @@ const tableName = z
   .max(500)
   .regex(/^[^.\s]+\.[^.\s]+$/, 'A table is named schema.table');
 
+/**
+ * A table of a regeneration (#644): `schema.table` is in the first source of
+ * the model. An object names the source by its key, or a connection and
+ * database, which the model need not have yet.
+ */
+const regenerationTableSchema = z.union([
+  tableName,
+  tableReferenceSchema.omit({ connectionId: true, database: true }).extend({ sourceKey: z.string().min(1).max(40) }).strict(),
+  tableReferenceSchema.strict(),
+]);
+export type RegenerationTable = z.infer<typeof regenerationTableSchema>;
+
 /** Body of `POST /api/semantic-models/:id/runs` (SMQ.16). */
 export const createRegenerationRunSchema = z
   .object({
     scope: z.enum(REGENERATION_SCOPES),
     /** Scope `datasets`: names of datasets of the model. */
     datasets: z.array(z.string().min(1).max(500)).min(1).max(200).optional(),
-    /** Scope `new_tables` (required) or `failed_tables` (optional, default all failed tables): `schema.table`. */
-    tables: z.array(tableName).min(1).max(200).optional(),
+    /** Scope `new_tables` (required) or `failed_tables` (optional, default all failed tables). */
+    tables: z.array(regenerationTableSchema).min(1).max(200).optional(),
     /** One-off instructions of this run, read after the context. No length limit (20 MB transport limit). */
     instructions: contextTextSchema.optional(),
     /** Propose metrics again for the datasets in scope (default false). */

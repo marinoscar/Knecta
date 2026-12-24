@@ -9,7 +9,8 @@
  * AI draft store nothing.
  */
 import { api, ApiError } from './api';
-import { writeErrorMessage, type ElementKind, type ModelElement } from './semanticModelElements';
+import type { SourceChoice } from '../types';
+import { sourceErrorMessage, writeErrorMessage, type ElementKind, type ModelElement } from './semanticModelElements';
 import { contextSizeMessage, retryAfterSeconds } from './semanticModelSuggestions';
 
 /** The Ossie object of one element. A dataset's fragment holds its fields. */
@@ -49,6 +50,8 @@ export interface CreateElementBody {
   dataset?: string;
   /** With `kind: dataset`: at most 20, each with the new dataset as `from` or `to`. */
   relationships?: Fragment[];
+  /** With `kind: dataset`: where its table is. A connection the model does not have becomes a source of it. */
+  datasetSource?: SourceChoice;
 }
 
 export interface CreateElementResult {
@@ -106,6 +109,8 @@ export interface CheckElementBody {
   dataset?: string;
   /** With `kind: relationship`: a dataset that is not stored yet, used as one side. */
   datasetFragment?: Fragment;
+  /** Where the table of a dataset that is not stored yet is: the fragment, or `datasetFragment`. */
+  datasetSource?: SourceChoice;
   /** Default true. False: schema and rules only, no warehouse statement, `check` is null. */
   run?: boolean;
 }
@@ -161,6 +166,10 @@ export interface AvailableTablesQuery {
   q?: string;
   page?: number;
   pageSize?: number;
+  /** A source of the model, or a connection and database; default: the first source. */
+  sourceKey?: string;
+  connectionId?: string;
+  database?: string;
 }
 
 /** `GET /tables/available`: the tables of the connection that are not in the model. */
@@ -185,8 +194,8 @@ export interface DatasetFromTable {
 }
 
 /** `POST /elements/from-table`: a dataset built from the catalog, with no AI call. `table` is `schema.table`. */
-export function datasetFromTable(modelId: string, table: string): Promise<DatasetFromTable> {
-  return api.post<DatasetFromTable>(`/semantic-models/${modelId}/elements/from-table`, { table });
+export function datasetFromTable(modelId: string, table: string, source?: SourceChoice): Promise<DatasetFromTable> {
+  return api.post<DatasetFromTable>(`/semantic-models/${modelId}/elements/from-table`, { table, ...source });
 }
 
 // ------------------------------------------------------------------ AI draft
@@ -258,8 +267,11 @@ export function draftErrorMessage(err: unknown): string {
 
 /** Words for tables that could not be read. */
 export function tablesErrorMessage(err: unknown): string {
+  const source = sourceErrorMessage(err);
+  if (source) return source;
   if (err instanceof ApiError) {
     if (err.status === 429) return rateLimitMessage(err, 'requests');
+    if (err.status === 403) return 'You do not have permission to read these tables.';
     if (err.code === 'CATALOG_UNAVAILABLE') return 'The tables could not be read from the data source. Check the connection, then try again.';
     if (err.code === 'SCHEMA_NOT_FOUND') return 'The data source has no such schema any more, or the connection may not read it. Choose another one.';
     if (err.code === 'TABLE_NOT_FOUND') return 'The data source has no such table any more, or the connection may not read it.';

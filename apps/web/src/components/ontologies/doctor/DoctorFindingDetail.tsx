@@ -23,6 +23,7 @@ import {
 } from '../../../services/ontologyDoctor';
 import { CardSkeleton, EmptyState, ErrorBanner, StatusChip } from '../../../ui';
 import { DoctorAcknowledgement } from './DoctorAcknowledgement';
+import { DoctorConnectionLine } from './DoctorConnectionLine';
 import { DoctorFindingMarks } from './DoctorFindingMarks';
 import { DoctorAnswersUntilTreated, namesNeededElement } from './DoctorAnswersUntilTreated';
 import { DoctorImpact } from './DoctorImpact';
@@ -32,7 +33,8 @@ import { DoctorTreatmentPlan } from './DoctorTreatmentPlan';
 import { formatDay, formatWhen } from './doctorTime';
 import { impactOf, sourceChanges } from './findingImpact';
 import { LAYER_LABEL, domainText, findingText, joinNames } from './findingText';
-import { doctorPath } from './treatmentLinks';
+import { doctorPath, type TreatmentContext } from './treatmentLinks';
+import { useFindingConnection } from './useFindingConnection';
 import { goneText, retestOf } from './retested';
 
 export interface DoctorFindingDetailProps extends DoctorTreatmentHandlers {
@@ -67,7 +69,8 @@ async function findByFingerprint(ontologyId: string, runId: string, fingerprint:
   }
 }
 
-function Header({ ontologyId, finding, title }: { ontologyId: string; finding: DoctorFindingDetailResponse; title: string }) {
+function Header({ context, finding, title }: { context: TreatmentContext; finding: DoctorFindingDetailResponse; title: string }) {
+  const connection = useFindingConnection(finding, context);
   const { concepts, domain, subject } = finding;
   const question = subject.kind === 'verified_query' ? finding.resolved.verifiedQueries.find((q) => q.id === subject.key)?.question : undefined;
   const facts = [
@@ -89,6 +92,7 @@ function Header({ ontologyId, finding, title }: { ontologyId: string; finding: D
       <Typography variant="h5" component="h2" sx={{ mt: 1, overflowWrap: 'anywhere' }}>
         {title}
       </Typography>
+      <DoctorConnectionLine connection={connection} />
       {question && (
         <Typography sx={{ mt: 0.5, overflowWrap: 'anywhere' }}>“{question}”</Typography>
       )}
@@ -100,7 +104,7 @@ function Header({ ontologyId, finding, title }: { ontologyId: string; finding: D
       {finding.carriedFromCheckedAt && (
         <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
           Found by the{' '}
-          <Link component={RouterLink} to={doctorPath(ontologyId, { run: finding.carriedFromRunId })}>
+          <Link component={RouterLink} to={doctorPath(context.ontologyId, { run: finding.carriedFromRunId })}>
             full examination on {formatDay(finding.carriedFromCheckedAt)}
           </Link>
           .
@@ -217,7 +221,7 @@ export function DoctorFindingDetail({ ontologyId, runId, latest, findingId, back
       {!finding && !missing && !error && <CardSkeleton rows={3} />}
       {finding && (
         <Box component="article" aria-label={title} data-severity={finding.severity} sx={{ display: 'flex', flexDirection: 'column', gap: 2.5 }}>
-          <Header ontologyId={ontologyId} finding={finding} title={title} />
+          <Header context={handlers.context} finding={finding} title={title} />
           {runId !== latest.id && <Alert severity="info">This finding is from an earlier check-up. The latest one may say something else.</Alert>}
           {stillThere === finding.id && <Alert severity="warning">The latest check-up still sees this finding.</Alert>}
           <Box sx={{ display: 'grid', gap: 2.5, alignItems: 'start', gridTemplateColumns: { xs: 'minmax(0, 1fr)', lg: 'minmax(0, 1fr) minmax(320px, 35%)' } }}>

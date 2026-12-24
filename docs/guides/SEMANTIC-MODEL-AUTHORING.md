@@ -18,6 +18,8 @@ Datasets, fields, relationships and metrics use the same kind of editor:
 - **Save and accept** stores and accepts it. It works only after a check that passed on what is on the screen.
 - Any change clears the check result. Closing with unsaved changes asks first.
 
+When a model uses several connections, **Check** looks in the connection the dataset comes from. A metric that uses data from two connections cannot be run, so it stays **Not checked**. You can still review and accept it.
+
 A draft that breaks the Ossie schema or Knecta's rules cannot be saved: the problems are marked in the form and on the YAML lines. A draft whose check failed can be saved, not accepted.
 
 ## Add a dataset
@@ -30,6 +32,12 @@ On the **Datasets** tab press **Add dataset**, then choose:
 <img src="../ux/screenshots/web-semantic-model-add-dataset-choice-desktop-dark.png" alt="Add dataset dialog with the choices From a table and By hand" width="100%">
 
 <img src="../ux/screenshots/web-semantic-model-add-dataset-tables-desktop-dark.png" alt="Table picker with a schema list, a search box and the tables that are not in the model" width="100%">
+
+**Which connection the table is on.** You are asked after that choice when the model uses several connections. For **From a table** you are also asked if you can view connections. Choose one the model already uses or, if you can view connections, **Another connection** and its database. A new connection must have passed its test. It joins the model when you save the dataset, not before.
+
+If you write a dataset by hand on another connection, an AI draft made before the first save may not know which connection it is on. Read the draft and press **Check**.
+
+<img src="../ux/screenshots/web-semantic-model-add-dataset-connection-desktop-dark.png" alt="Add dataset step asking which connection the table is on, with Another connection and its database chosen" width="100%">
 
 In the editor you can change the texts and keys, add fields (**Add field**, **Add from columns**) and press **Draft descriptions with AI**.
 

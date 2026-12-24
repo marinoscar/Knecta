@@ -4,7 +4,7 @@
  * no paid call).
  */
 import { Logger } from '@nestjs/common';
-import { runGeneration } from './helpers/generation-stubs';
+import { runGeneration, oneSource } from './helpers/generation-stubs';
 import { createProposeMetricsNode } from '../nodes/propose-metrics';
 import { createCheckMetricsNode } from '../nodes/check-metrics';
 import { readKnectaExtension } from '../osi/knecta-extensions';
@@ -160,10 +160,9 @@ describe('the mock 1 metrics through propose_metrics and check_metrics (SMQ.8)',
       relationships: RETAIL_RELATIONSHIPS,
       tableProfiles: RETAIL_PROFILES,
       foreignKeys: [],
-      selectedTables: RETAIL_PROFILES.map((p) => p.table),
       failedTables: [],
       modelName: 'retail_sales',
-      databaseName: 'smq',
+      ...oneSource(RETAIL_PROFILES.map((p) => p.table), { database: 'smq' }),
       instructions: null,
       tokensUsed: { prompt: 0, completion: 0, total: 0 },
     };
@@ -178,7 +177,7 @@ describe('the mock 1 metrics through propose_metrics and check_metrics (SMQ.8)',
       validateQuery: jest.fn(async () => ({ data: { ok: true }, timings: { elapsedMs: 1 } })),
       executeQuery: jest.fn(async () => ({ data: { columns: [], rows: [[1]], rowCount: 1 }, timings: { elapsedMs: 1 } })),
     };
-    const checked = await createCheckMetricsNode(discovery as any, 'conn-1', 'smq', service, 'run-1', { dryRunEnabled: true })({
+    const checked = await createCheckMetricsNode(discovery as any, service, 'run-1', { dryRunEnabled: true })({
       ...state,
       ...proposed,
     });

@@ -12,6 +12,7 @@
 import type { ConnectionFailureReason } from '../../discovery/discovery.service';
 import type { DryRunInconclusiveReason, MetricReasonCode } from '../../semantic-models/agent/metrics/metric-checks';
 import type { ProofReasonCode } from '../../semantic-models/agent/relationships/prove-relationship';
+import type { CrossSourceReasonCode } from '../../semantic-models/agent/relationships/cross-source/prove-across-sources';
 import type { CatalogReadReason } from '../../semantic-models/catalog/catalog-listing';
 import type { QUERY_DATASET_NOT_SUPPORTED_YET } from '../../semantic-models/sources/dataset-source';
 import type { VerifiedQueryDryRunErrorCode } from '../verified-queries/verified-query-dry-run';
@@ -166,6 +167,7 @@ type ReasonCode =
   | ConnectionFailureReason
   | CatalogReadReason
   | Exclude<ProofReasonCode, typeof QUERY_DATASET_NOT_SUPPORTED_YET>
+  | Exclude<CrossSourceReasonCode, typeof QUERY_DATASET_NOT_SUPPORTED_YET>
   | MetricReasonCode
   | Exclude<DryRunInconclusiveReason, typeof QUERY_DATASET_NOT_SUPPORTED_YET>
   | VerifiedQueryDryRunErrorCode
@@ -175,7 +177,14 @@ type ReasonCode =
   | 'model_unreadable'
   | 'no_expression'
   | 'dry_run_skipped'
+  // Models with several sources
+  | 'source_unresolved'
+  | 'cross_source_metric'
+  | 'verified_query_cross_source'
+  | 'verified_query_source_invalid'
+  | 'source_ambiguous'
   // Value index
+  | 'source_unavailable'
   | 'stats_failed'
   | 'values_failed'
   // Graph
@@ -200,6 +209,10 @@ const REASONS: Readonly<Record<ReasonCode, true>> = {
   no_decoy_columns: true,
   no_rows: true,
   column_missing: true,
+  sample_too_small: true,
+  unsupported_type: true,
+  duckdb_failed: true,
+  unknown_source: true,
   unsupported_engine: true,
   query_failed: true,
   parse_error: true,
@@ -218,6 +231,12 @@ const REASONS: Readonly<Record<ReasonCode, true>> = {
   model_unreadable: true,
   no_expression: true,
   dry_run_skipped: true,
+  source_unresolved: true,
+  cross_source_metric: true,
+  verified_query_cross_source: true,
+  verified_query_source_invalid: true,
+  source_ambiguous: true,
+  source_unavailable: true,
   read_only_violation: true,
   warehouse_unavailable: true,
   time_limit: true,
@@ -252,7 +271,12 @@ function allowed(rules: Rules, values: Readonly<Record<string, unknown>> | null 
 /** The parts of the graph that are counted (OD.18): `<name>_expected` and `<name>_actual`. */
 const GRAPH_PARTS = ['Dataset', 'Field', 'Metric', 'OntologyMeta', 'HAS_FIELD', 'RELATES_TO', 'USES', 'Concept', 'ConceptRelationship'];
 
+/** The source a finding is on, by its key, in a model with several; `sourceKeys` when it is about more than one. */
+const SOURCE: Rules = { sourceKey: name };
+const TESTED: Rules = { ...SOURCE, sourceKeys: names };
+
 const PROOF: Rules = {
+  ...TESTED,
   reason,
   fromRows: count,
   fromDistinct: count,
@@ -263,30 +287,37 @@ const PROOF: Rules = {
   toKeyDistinct: count,
   otherColumnMatchPercent: count,
   comparedAsText: flag,
+  // Between two sources: distinct sampled keys, and shares of 1
+  sampledKeys: count,
+  matchedKeys: count,
+  matchRate: count,
+  zeroPaddingMatchRate: count,
+  denseLeftOut: count,
 };
-const METRIC_DRY_RUN: Rules = { reason, engineCode, portableFormRuns: flag, missing: names, datasets: names };
-const QUERY_DRY_RUN: Rules = { reason, engineCode };
+const STORED_PROOF: Rules = { reason, sourceKeys: names };
+const METRIC_DRY_RUN: Rules = { ...TESTED, reason, engineCode, portableFormRuns: flag, missing: names, datasets: names };
+const QUERY_DRY_RUN: Rules = { ...TESTED, reason, engineCode };
 const UNRESOLVED: Rules = { count, missing: names, reason };
 
 /** The evidence keys of each code that are exported. A `Record` over the codes: a new one fails typecheck. */
 const EVIDENCE: Readonly<Record<DoctorFindingCode, Rules>> = {
-  table_removed: { datasets: names, existenceConfirmed: flag },
-  column_removed: { fields: names, storedType: typeName, renameCandidates: names },
-  column_type_changed: { fields: names, storedType: typeName, liveType: typeName, change: oneOf('breaking', 'unknown', 'compatible') },
-  table_unreadable: { datasets: names, reason, partial: flag, count, hiddenColumns: names },
-  catalog_unsupported_engine: {},
-  connection_unavailable: { reason },
-  new_table: { count, tables: names },
-  new_column: { count, columns: names },
+  table_removed: { ...SOURCE, datasets: names, existenceConfirmed: flag },
+  column_removed: { ...SOURCE, fields: names, storedType: typeName, renameCandidates: names },
+  column_type_changed: { ...SOURCE, fields: names, storedType: typeName, liveType: typeName, change: oneOf('breaking', 'unknown', 'compatible') },
+  table_unreadable: { ...SOURCE, datasets: names, reason, partial: flag, count, hiddenColumns: names },
+  catalog_unsupported_engine: { ...SOURCE, datasets: names, count },
+  connection_unavailable: { ...SOURCE, reason, datasets: names, count },
+  new_table: { ...SOURCE, count, tables: names },
+  new_column: { ...SOURCE, count, columns: names },
 
   model_schema_invalid: { count, truncated: flag, pointers },
   // Without `issues`: they are messages, not codes
   model_rule_broken: { count, reason },
   metric_unresolved: UNRESOLVED,
   computed_field_unresolved: UNRESOLVED,
-  relationship_check_failed: { reason },
+  relationship_check_failed: STORED_PROOF,
   metric_check_failed: { reason },
-  relationship_check_inconclusive: { reason },
+  relationship_check_inconclusive: STORED_PROOF,
   metric_check_inconclusive: { reason },
 
   ontology_not_ready: {},
@@ -341,7 +372,7 @@ const TREATMENT_PARAMS: Readonly<Record<TreatmentAction, Rules>> = {
   remove_dataset: { dataset: name, datasets: names },
   edit_field: { dataset: name, field: name, fields: names },
   edit_metric: { metric: name },
-  edit_model: { dataset: name, field: name, relationship: name, metric: name },
+  edit_model: { dataset: name, datasets: names, field: name, relationship: name, metric: name },
   regenerate_datasets: { datasets: names },
   add_tables: { tables: names },
   review_relationship: { relationship: name },

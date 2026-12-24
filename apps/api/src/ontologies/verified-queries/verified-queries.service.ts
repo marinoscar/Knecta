@@ -1,6 +1,7 @@
 import {
   BadGatewayException,
   BadRequestException,
+  ConflictException,
   Injectable,
   Logger,
   NotFoundException,
@@ -8,8 +9,9 @@ import {
 import { PrismaService } from '../../prisma/prisma.service';
 import { EmbeddingService } from '../../embedding/embedding.service';
 import { DiscoveryService } from '../../discovery/discovery.service';
-import { cosineSimilarity } from './verified-query-match';
+import { cosineSimilarity, sqlDialectForDatabaseType } from './verified-query-match';
 import { dryRunVerifiedQuery, type VerifiedQueryConnection } from './verified-query-dry-run';
+import { connectionOfDecision, decideQuerySource, sourceKeyToStore, sourceRefusal, sourceRefusedError, type QuerySourceDecision } from './verified-query-source';
 import type {
   CreateVerifiedQueryDto,
   UpdateVerifiedQueryDto,
@@ -21,7 +23,14 @@ import type {
   VerifiedQueryRevalidation,
   VerifiedQueryValidation,
 } from './verified-query.types';
-import { firstSourceType, withFirstSource } from '../../semantic-models/sources/legacy-source';
+import { isReadOnlyViolation, validateReadOnly } from '../../connections/drivers/read-only-sql';
+import { MODEL_SOURCES_INCLUDE, toModelSources, type ModelSource } from '../../semantic-models/sources/source-rows';
+
+/** What the check of a statement needs of the ontology: its model and the sources it reads. */
+interface QueryScope {
+  model: unknown;
+  sources: ModelSource[];
+}
 
 /** Columns returned to clients: never the embedding. */
 const PUBLIC_SELECT = {
@@ -30,6 +39,7 @@ const PUBLIC_SELECT = {
   question: true,
   sql: true,
   notes: true,
+  sourceKey: true,
   sourceMessageId: true,
   createdByUserId: true,
   status: true,
@@ -50,7 +60,7 @@ const PUBLIC_SELECT = {
  * model output or background job creates or changes a verified query
  * (`test/architecture/verified-queries.spec.ts` checks the callers).
  *
- * Audit meta holds ids and field names only, never the question or the SQL.
+ * Audit meta holds ids, field names and source keys only, never the question or the SQL.
  */
 @Injectable()
 export class VerifiedQueriesService {
@@ -151,7 +161,7 @@ export class VerifiedQueriesService {
 
   /** Create a verified query. An active one must pass the read-only validator and the dry run. */
   async create(ontologyId: string, dto: CreateVerifiedQueryDto, userId: string) {
-    const connection = await this.requireOntology(ontologyId);
+    const scope = await this.requireOntology(ontologyId);
     const status: VerifiedQueryStatus = dto.status ?? 'active';
 
     if (dto.sourceMessageId) {
@@ -164,9 +174,10 @@ export class VerifiedQueriesService {
       }
     }
 
-    const validation = await this.runValidation(connection, dto.sql);
+    const validation = await this.checkSql(scope, dto.sql, dto.sourceKey);
     if (status === 'active' && !validation.ok) throw this.invalidQueryError(validation);
 
+    const sourceKey = sourceKeyToStore(scope.model, scope.sources, dto.sql, dto.sourceKey);
     const embedding = await this.embed(dto.question);
     const item = await this.prisma.dataAgentVerifiedQuery.create({
       data: {
@@ -174,6 +185,7 @@ export class VerifiedQueriesService {
         question: dto.question,
         sql: dto.sql,
         notes: dto.notes ?? null,
+        sourceKey,
         embedding,
         sourceMessageId: dto.sourceMessageId ?? null,
         createdByUserId: userId,
@@ -189,6 +201,7 @@ export class VerifiedQueriesService {
       verifiedQueryId: item.id,
       status,
       sourceMessageId: dto.sourceMessageId ?? null,
+      ...(sourceKey ? { sourceKey } : {}),
     });
     this.logger.log(`Verified query ${item.id} created for ontology ${ontologyId} by user ${userId}`);
     return item;
@@ -196,10 +209,12 @@ export class VerifiedQueriesService {
 
   /**
    * Update a verified query. A changed question is re-embedded; a changed SQL,
-   * or a switch to active, is validated again and must pass to stay active.
+   * a switch to active or another source key is validated again and must pass
+   * to stay active. A stored source key was given for the stored SQL: it does
+   * not speak for a changed one.
    */
   async update(ontologyId: string, id: string, dto: UpdateVerifiedQueryDto, userId: string) {
-    const connection = await this.requireOntology(ontologyId);
+    const scope = await this.requireOntology(ontologyId);
     const existing = await this.prisma.dataAgentVerifiedQuery.findFirst({ where: { id, ontologyId } });
     if (!existing) throw new NotFoundException(`Verified query with ID ${id} not found`);
 
@@ -225,8 +240,16 @@ export class VerifiedQueriesService {
       changed.push('status');
     }
 
-    if (changed.includes('sql') || (changed.includes('status') && status === 'active')) {
-      const validation = await this.runValidation(connection, sql);
+    const isSqlChanged = changed.includes('sql');
+    const isOtherSource = dto.sourceKey !== undefined && dto.sourceKey !== existing.sourceKey;
+    if (isSqlChanged || isOtherSource || (changed.includes('status') && status === 'active')) {
+      const given = dto.sourceKey !== undefined || isSqlChanged ? dto.sourceKey : existing.sourceKey;
+      const validation = await this.checkSql(scope, sql, given);
+      const sourceKey = sourceKeyToStore(scope.model, scope.sources, sql, given);
+      if (sourceKey !== existing.sourceKey) {
+        data.sourceKey = sourceKey;
+        changed.push('sourceKey');
+      }
       if (status === 'active' && !validation.ok) throw this.invalidQueryError(validation);
       data.lastValidatedAt = new Date();
       data.lastValidationError = validation.ok ? null : validation.error;
@@ -244,6 +267,7 @@ export class VerifiedQueriesService {
       verifiedQueryId: id,
       fields: changed,
       status,
+      ...(changed.includes('sourceKey') ? { sourceKey: item.sourceKey } : {}),
     });
     return item;
   }
@@ -260,14 +284,25 @@ export class VerifiedQueriesService {
 
   /**
    * Dry-run a verified query now and store the result. A failing active query
-   * is disabled: a query that fails cannot stay active.
+   * is disabled: a query that fails cannot stay active. SQL across connections
+   * is stored as a failure too, then answered with 422, and so is a stored
+   * source key that is no longer valid. When it cannot be told which connection
+   * it reads, or the request names a wrong one, nothing is stored. The result
+   * is that of the source it ran on, so a source key of the request is kept
+   * with it when it was needed.
    */
-  async validate(ontologyId: string, id: string, userId: string) {
-    const connection = await this.requireOntology(ontologyId);
+  async validate(ontologyId: string, id: string, userId: string, sourceKey?: string) {
+    const scope = await this.requireOntology(ontologyId);
     const existing = await this.prisma.dataAgentVerifiedQuery.findFirst({ where: { id, ontologyId } });
     if (!existing) throw new NotFoundException(`Verified query with ID ${id} not found`);
 
-    const validation = await this.runValidation(connection, existing.sql);
+    const decision = decideQuerySource(scope.model, scope.sources, existing.sql, sourceKey ?? existing.sourceKey);
+    const refused = decision.status === 'source' ? null : sourceRefusedError(decision);
+    const isFaultOfQuery = decision.status === 'cross_source' || (decision.status === 'invalid_source' && !sourceKey);
+    if (refused && !isFaultOfQuery) throw refused;
+    const kept = sourceKey && !refused ? sourceKeyToStore(scope.model, scope.sources, existing.sql, sourceKey) : existing.sourceKey;
+    const isOtherSource = kept !== existing.sourceKey;
+    const validation = await this.validationOf(decision, existing.sql);
     const disable = !validation.ok && existing.status === 'active';
     const item = await this.prisma.dataAgentVerifiedQuery.update({
       where: { id },
@@ -275,36 +310,47 @@ export class VerifiedQueriesService {
         lastValidatedAt: new Date(),
         lastValidationError: validation.ok ? null : validation.error,
         ...(disable ? { status: 'disabled' } : {}),
+        ...(isOtherSource ? { sourceKey: kept } : {}),
       },
       select: PUBLIC_SELECT,
     });
     await this.audit(userId, 'verified_query.updated', id, {
       ontologyId,
       verifiedQueryId: id,
-      fields: disable ? ['validation', 'status'] : ['validation'],
+      fields: ['validation', ...(disable ? ['status'] : []), ...(isOtherSource ? ['sourceKey'] : [])],
       validationOk: validation.ok,
       status: item.status,
+      ...(isOtherSource ? { sourceKey: kept } : {}),
+      ...(validation.ok === false && validation.stage === 'source' ? { reason: validation.code } : {}),
     });
+    if (refused) throw refused;
     return { validation, item };
   }
 
   /**
    * Re-validate every active verified query of an ontology after a rebuild.
    * Failing ones are disabled with their error and returned, so the owner
-   * sees them. Never throws: a failure here must not fail the rebuild.
+   * sees them. One whose connection cannot be told stays active and is
+   * returned in `notChecked`. Never throws: a failure here must not fail the
+   * rebuild.
    */
   async revalidateForOntology(ontologyId: string, userId: string): Promise<VerifiedQueryRevalidation> {
     const result: VerifiedQueryRevalidation = { checked: 0, disabled: [] };
     try {
       const rows = await this.prisma.dataAgentVerifiedQuery.findMany({
         where: { ontologyId, status: 'active' },
-        select: { id: true, question: true, sql: true },
+        select: { id: true, question: true, sql: true, sourceKey: true },
       });
       if (rows.length === 0) return result;
-      const connection = await this.requireOntology(ontologyId);
+      const scope = await this.requireOntology(ontologyId);
 
       for (const row of rows) {
-        const validation = await this.runValidation(connection, row.sql);
+        const decision = decideQuerySource(scope.model, scope.sources, row.sql, row.sourceKey);
+        if (decision.status === 'ambiguous') {
+          (result.notChecked ??= []).push({ id: row.id, question: row.question, reason: 'source_ambiguous' });
+          continue;
+        }
+        const validation = await this.validationOf(decision, row.sql);
         result.checked++;
         await this.prisma.dataAgentVerifiedQuery.update({
           where: { id: row.id },
@@ -340,6 +386,39 @@ export class VerifiedQueriesService {
 
   // ─── Validation ───────────────────────────────────────────────────────────
 
+  /**
+   * The SQL of a request, on the connection its tables are in. 422 when it
+   * reads several connections of the model, or when that cannot be told.
+   */
+  private async checkSql(scope: QueryScope, sql: string, sourceKey?: string | null): Promise<VerifiedQueryValidation> {
+    const decision = decideQuerySource(scope.model, scope.sources, sql, sourceKey);
+    if (decision.status === 'source') return this.runValidation(connectionOfDecision(decision), sql);
+    // Something else than a query names no table to decide by: say what is wrong with it
+    const notReadOnly = this.readOnlyProblem(scope.sources, sql);
+    if (notReadOnly !== null) return { ok: false, stage: 'read_only', error: notReadOnly };
+    throw sourceRefusedError(decision);
+  }
+
+  private async validationOf(decision: QuerySourceDecision, sql: string): Promise<VerifiedQueryValidation> {
+    if (decision.status === 'source') return this.runValidation(connectionOfDecision(decision), sql);
+    const { code, message } = sourceRefusal(decision);
+    return { ok: false, stage: 'source', code, error: message };
+  }
+
+  /** Why no source of the model takes the SQL as read-only; null when one does. */
+  private readOnlyProblem(sources: readonly ModelSource[], sql: string): string | null {
+    let problem: string | null = null;
+    for (const dialect of new Set(sources.map((s) => sqlDialectForDatabaseType(s.dbType)))) {
+      try {
+        validateReadOnly(sql, { dialect });
+        return null;
+      } catch (error) {
+        problem ??= isReadOnlyViolation(error) ? error.message : 'The SQL could not be read';
+      }
+    }
+    return problem;
+  }
+
   /** The dry run of `dryRunVerifiedQuery`, without its classification: here any failure counts. */
   async runValidation(connection: VerifiedQueryConnection, sql: string): Promise<VerifiedQueryValidation> {
     return (await dryRunVerifiedQuery(this.discoveryService, connection, sql)).validation;
@@ -347,23 +426,21 @@ export class VerifiedQueriesService {
 
   // ─── Helpers ──────────────────────────────────────────────────────────────
 
-  private async requireOntology(ontologyId: string): Promise<VerifiedQueryConnection> {
+  /** 409 `MODEL_SOURCE_MISSING` when the model has no connection to run SQL on. */
+  private async requireOntology(ontologyId: string): Promise<QueryScope> {
     const ontology = await this.prisma.ontology.findUnique({
       where: { id: ontologyId },
       select: {
         id: true,
-        semanticModel: {
-          select: { connectionId: true, databaseName: true, connection: { select: { dbType: true } } },
-        },
+        semanticModel: { select: { model: true, sources: MODEL_SOURCES_INCLUDE } },
       },
     });
     if (!ontology) throw new NotFoundException(`Ontology with ID ${ontologyId} not found`);
-    const source = withFirstSource(ontology.semanticModel);
-    return {
-      connectionId: source.connectionId,
-      databaseName: source.databaseName,
-      dbType: String(firstSourceType(ontology.semanticModel) ?? ''),
-    };
+    const sources = toModelSources(ontology.semanticModel.sources);
+    if (sources.length === 0) {
+      throw new ConflictException({ code: 'MODEL_SOURCE_MISSING', message: 'The semantic model has no connection to read from' });
+    }
+    return { model: ontology.semanticModel.model, sources };
   }
 
   private async embed(question: string): Promise<number[]> {

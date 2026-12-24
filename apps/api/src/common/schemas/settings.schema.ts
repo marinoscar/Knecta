@@ -263,6 +263,11 @@ export function resolvePasswordSettings(systemSettings: unknown): PasswordSettin
  *   `maxQueryLength`: the most characters of a query. `testRowLimit`: rows a
  *   test returns. `testTimeoutSeconds`: time limit of each statement of a
  *   test or check. `ai.enabled` off: no AI draft of a query.
+ * - `crossSource` (SMC.10, #645): relationships between tables of different
+ *   connections, for a model with several. Off, a run looks for none; a
+ *   recheck of an existing one still proves it. `sampleKeys`: the most
+ *   distinct key values read per proof. `maxCandidates`: the most pairs
+ *   proven per run (0: none is looked for).
  */
 export const semanticModelProfilingSettingsSchema = z.object({
   sampleRows: z.number().int().min(10).max(100000).default(1000),
@@ -304,6 +309,13 @@ export const semanticModelQueryDatasetsSettingsSchema = z.object({
   ai: z.object({ enabled: z.boolean().default(true) }).default({}),
 });
 
+/** SMC.10 (#645): relationships between tables of different connections. */
+export const semanticModelCrossSourceSettingsSchema = z.object({
+  enabled: z.boolean().default(true),
+  sampleKeys: z.number().int().min(100).max(100000).default(5000),
+  maxCandidates: z.number().int().min(0).max(200).default(40),
+});
+
 export const semanticModelSettingsSchema = z.object({
   profiling: semanticModelProfilingSettingsSchema.default({}),
   describe: semanticModelDescribeSettingsSchema.default({}),
@@ -312,6 +324,7 @@ export const semanticModelSettingsSchema = z.object({
   verifier: semanticModelVerifierSettingsSchema.default({}),
   domains: semanticModelDomainsSettingsSchema.default({}),
   queryDatasets: semanticModelQueryDatasetsSettingsSchema.default({}),
+  crossSource: semanticModelCrossSourceSettingsSchema.default({}),
 });
 
 export type SemanticModelSettings = z.infer<typeof semanticModelSettingsSchema>;
@@ -346,6 +359,13 @@ export const semanticModelSettingsPatchSchema = z.object({
       testRowLimit: semanticModelQueryDatasetsSettingsSchema.shape.testRowLimit.removeDefault().optional(),
       testTimeoutSeconds: semanticModelQueryDatasetsSettingsSchema.shape.testTimeoutSeconds.removeDefault().optional(),
       ai: z.object({ enabled: z.boolean() }).optional(),
+    })
+    .optional(),
+  crossSource: z
+    .object({
+      enabled: z.boolean().optional(),
+      sampleKeys: semanticModelCrossSourceSettingsSchema.shape.sampleKeys.removeDefault().optional(),
+      maxCandidates: semanticModelCrossSourceSettingsSchema.shape.maxCandidates.removeDefault().optional(),
     })
     .optional(),
 });

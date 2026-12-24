@@ -12,25 +12,28 @@ import { definitionOf } from '../../semantic-models/elements/element-document';
 import { DiscoveryService } from '../../discovery/discovery.service';
 import { hashSemanticModel, isOutOfDate } from '../../semantic-models/utils/semantic-model-hash';
 import { FULL_RESULTS_STALE, carryForward, inconclusiveChecksReplaced, relationshipsJudgedByFullRun } from './carry-forward';
-import { CatalogReader, type CatalogResult } from './catalog-reader.service';
+import { catalogModelOf, catalogPartsOf, partOfDataset, type DoctorCatalog } from './catalog-parts';
+import { CatalogReader } from './catalog-reader.service';
 import { layerStatus, mergeCheckResults } from './checks/check-helpers';
 import {
   ExaminationGate,
   examinationIncomplete,
   knownFailures,
   withFullChecks,
+  type ExaminationWarehouse,
   type FullCheckContext,
   type FullCheckResult,
   type NotChecked,
 } from './checks/full/examination';
+import { CrossSourceProver } from './checks/full/cross-source-prover';
 import { runMetricDryRuns } from './checks/full/metric-dry-runs';
 import { runRelationshipProofs } from './checks/full/relationship-proofs';
 import { runVerifiedQueryDryRuns } from './checks/full/verified-query-dry-runs';
 import { expectedPhysicalCounts, graphLayerResult } from './checks/graph-checks';
 import { STORED_CHECKS_NOT_RUN, runModelChecks } from './checks/model-checks';
 import { runOntologyChecks } from './checks/ontology-checks';
-import { runVerifiedQueryChecks } from './checks/verified-query-checks';
-import { runWarehouseChecks } from './checks/warehouse-checks';
+import { runSourceQueryChecks } from './checks/verified-query-checks';
+import { runSourceChecks } from './checks/warehouse-checks';
 import { buildDependencyIndex, type DependencyIndex } from './dependency-index';
 import { DoctorAcknowledgementService } from './doctor-acknowledgement.service';
 import { DoctorInputsService, dependencyInputOf, type DoctorInputs } from './doctor-inputs.service';
@@ -61,7 +64,7 @@ export interface DoctorRunContext {
   /** Set by `loading`. */
   source: DoctorRunSource | null;
   /** Set by `catalog`. */
-  catalog: CatalogResult | null;
+  catalog: DoctorCatalog | null;
   /** Limits of the warehouse checks of a full examination; set by the first of them. The engine closes it. */
   gate: ExaminationGate | null;
   /** Relationships the full examination did not prove, reported with the metrics of the same layer. */
@@ -100,6 +103,7 @@ export class DoctorPipeline {
     private readonly catalogReader: CatalogReader,
     private readonly discovery: DiscoveryService,
     private readonly graphReader: GraphCountReader,
+    private readonly crossSource: CrossSourceProver,
     @Optional() private readonly acknowledgements?: DoctorAcknowledgementService,
   ) {}
 
@@ -107,7 +111,7 @@ export class DoctorPipeline {
     { name: 'loading', run: (ctx) => this.load(ctx) },
     { name: 'catalog', run: (ctx) => this.readCatalog(ctx) },
     this.checkStage('warehouse', (ctx, { inputs, index }) =>
-      runWarehouseChecks({
+      runSourceChecks({
         model: inputs.semanticModel.model,
         catalog: required(ctx.catalog, 'catalog'),
         index,
@@ -131,10 +135,9 @@ export class DoctorPipeline {
       ),
     ),
     this.checkStage('verified_queries', (ctx, { inputs, index }) =>
-      runVerifiedQueryChecks({
+      runSourceQueryChecks({
         model: inputs.semanticModel.model,
-        databaseName: inputs.semanticModel.databaseName,
-        catalog: ctx.catalog,
+        catalog: required(ctx.catalog, 'catalog'),
         index,
         queries: inputs.verifiedQueries,
       }),
@@ -186,8 +189,15 @@ export class DoctorPipeline {
   }
 
   private async readCatalog(ctx: DoctorRunContext): Promise<void> {
-    const { inputs } = required(ctx.source, 'source');
-    ctx.catalog = await this.catalogReader.read(inputs.semanticModel, { signal: ctx.signal });
+    const { semanticModel } = required(ctx.source, 'source').inputs;
+    const { parts, unresolved } = catalogPartsOf(semanticModel.model, semanticModel.sources);
+    const read = await Promise.all(
+      parts.map(async (part) => ({
+        ...part,
+        catalog: await this.catalogReader.read(catalogModelOf(semanticModel, part, semanticModel.sources), { signal: ctx.signal }),
+      })),
+    );
+    ctx.catalog = { parts: read, unresolved };
   }
 
   /**
@@ -237,6 +247,7 @@ export class DoctorPipeline {
       known: knownFailures(ctx.findings).relationships,
       max: maxRelationships,
       orphanWarnPercent,
+      crossSource: this.crossSource,
     });
     ctx.relationshipsNotChecked = result.notChecked;
     this.dropNotRunNote(ctx);
@@ -275,17 +286,48 @@ export class DoctorPipeline {
 
   /** What the checks take: one gate for the run, opened by the first, so that its limits hold for all of them. */
   private fullChecks(ctx: DoctorRunContext, stage: DoctorStageName): FullCheckContext {
-    const { inputs } = required(ctx.source, 'source');
+    const { sources } = required(ctx.source, 'source').inputs.semanticModel;
+    const catalog = required(ctx.catalog, 'catalog');
+    const [only] = catalog.parts;
+    const oneSource = only?.scope === null;
     if (!ctx.gate) {
       const { concurrency, timeoutSeconds } = ctx.settings.full;
       const deadlineAt = ctx.startedAt.getTime() + timeoutSeconds * 1000 - saveReserveMs(timeoutSeconds);
       ctx.gate = new ExaminationGate({ concurrency, deadlineAt, signal: ctx.signal });
-      if (!required(ctx.catalog, 'catalog').connectionAvailable) ctx.gate.connectionLost();
+      if (oneSource && !only.catalog.connectionAvailable) ctx.gate.connectionLost();
+      if (!oneSource) {
+        for (const { key } of sources) {
+          const parts = catalog.parts.filter((p) => p.sourceKey === key);
+          if (parts.length > 0 && parts.every((p) => !p.catalog.connectionAvailable)) ctx.gate.connectionLost(key);
+        }
+      }
     }
-    const { connectionId, databaseName } = inputs.semanticModel;
+    const { discovery } = this;
+    if (oneSource) {
+      const { connectionId, databaseName, dbType } = only;
+      return {
+        gate: ctx.gate,
+        warehouse: { discovery, connectionId, databaseName, databaseType: dbType },
+        onProgress: (done, total) => ctx.progress({ stage, done, total }),
+      };
+    }
+    const [first] = sources;
+    const warehouseOf = (dataset: string): ExaminationWarehouse | null => {
+      const part = partOfDataset(catalog, dataset);
+      return part
+        ? { discovery, sourceKey: part.sourceKey, connectionId: part.connectionId, databaseName: part.databaseName, databaseType: part.dbType }
+        : null;
+    };
     return {
       gate: ctx.gate,
-      warehouse: { discovery: this.discovery, connectionId, databaseName, databaseType: inputs.dbType },
+      warehouse: {
+        discovery,
+        sourceKey: first.key,
+        connectionId: first.connectionId,
+        databaseName: first.databaseName ?? '',
+        databaseType: first.dbType,
+      },
+      warehouseOf,
       onProgress: (done, total) => ctx.progress({ stage, done, total }),
     };
   }

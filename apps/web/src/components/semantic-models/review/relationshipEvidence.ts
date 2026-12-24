@@ -8,6 +8,7 @@
  * only signal.
  */
 import type { CheckStatus, ModelElement, ReviewStatus } from '../../../services/semanticModelElements';
+import { crossSourceSentence, crossSourceSteps, crossSourceVerdict, isCrossSource } from './crossSourceProof';
 import { reasonSentence, type ReviewChip } from './reasonSentences';
 
 type Obj = Record<string, unknown>;
@@ -21,12 +22,20 @@ export interface RelationshipEvidence {
   probe?: { status?: 'hit' | 'empty' | 'not_run'; castToText?: boolean };
   containment?: { ratio: number; fromRows: number; fromDistinct: number; matchedDistinct: number } | null;
   orphanRows?: number | null;
-  decoys?: { status?: 'passed' | 'failed' | 'skipped' | 'not_run'; reason?: string; count?: number; bestContainment?: number; margin?: number };
+  decoys?: { status?: 'passed' | 'failed' | 'skipped' | 'not_run'; reason?: string; count?: number; bestContainment?: number; margin?: number; denseLeftOut?: number };
   denseIntegers?: { status?: 'not_applicable' | 'dense' | 'not_dense' | 'not_run' };
   cardinality?: string;
   fullyMatching?: boolean;
   joinEdited?: boolean;
   recheckedAt?: string;
+  /** `cross_source`: samples of the keys of two connections, compared in DuckDB (#645). The fields below are only in such a proof. */
+  kind?: string;
+  sampledKeys?: number | null;
+  matchedKeys?: number | null;
+  matchRate?: number | null;
+  coercions?: string[];
+  /** The match if leading zeros were ignored: a hint, never applied. */
+  zeroPaddingMatchRate?: number;
 }
 
 export function relationshipEvidence(el: Pick<ModelElement, 'evidence'>): RelationshipEvidence {
@@ -93,6 +102,8 @@ const NOT_PROVEN: Record<string, string> = {
 /** The Proof column: one sentence from the evidence. */
 export function proofSentence(el: Pick<ModelElement, 'checkStatus' | 'reasonCode' | 'evidence'>): string {
   const ev = relationshipEvidence(el);
+  const across = isCrossSource(ev) ? crossSourceSentence(el, ev) : null;
+  if (across) return across;
   const ratio = ev.containment?.ratio;
   switch (el.checkStatus) {
     case 'passed':
@@ -112,7 +123,7 @@ export function proofSentence(el: Pick<ModelElement, 'checkStatus' | 'reasonCode
 
 /** One step of the proof list in the panel. */
 export interface ProofStep {
-  id: 'containment' | 'probe' | 'decoys' | 'unique' | 'dense' | 'orphans';
+  id: 'containment' | 'probe' | 'compared' | 'decoys' | 'unique' | 'dense' | 'zeros' | 'orphans';
   label: string;
   /** A check outcome, or a value in words (a share, a row count). */
   outcome: { kind: 'check'; status: CheckStatus; note?: string } | { kind: 'value'; text: string };
@@ -128,6 +139,7 @@ const plural = (n: number, one: string, many: string) => `${n.toLocaleString('en
  */
 export function proofSteps(el: Pick<ModelElement, 'summary' | 'evidence'>): ProofStep[] {
   const ev = relationshipEvidence(el);
+  if (isCrossSource(ev)) return crossSourceSteps(el, ev);
   const s = el.summary;
   const fromCols = (s.fromColumns ?? []).join(', ') || '?';
   const toCols = (s.toColumns ?? []).map((c) => `${s.to}.${c}`).join(', ') || s.to || '?';
@@ -209,6 +221,8 @@ export function proofSteps(el: Pick<ModelElement, 'summary' | 'evidence'>): Proo
 /** A plain sentence that explains the verdict. */
 export function relationshipVerdict(el: Pick<ModelElement, 'origin' | 'checkStatus' | 'reasonCode' | 'evidence' | 'summary' | 'inModel'>): string {
   const ev = relationshipEvidence(el);
+  const across = isCrossSource(ev) ? crossSourceVerdict(el, ev) : null;
+  if (across) return across;
   const declared = el.origin === 'declared';
   const from = el.summary.from ?? 'the source';
   const to = el.summary.to ?? 'the target';
