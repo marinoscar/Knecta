@@ -27,7 +27,7 @@ A run lives in the API process that started it and runs in the background, in th
 | `semantic_model` | `semantic_model` | Checks the stored model |
 | `business_ontology` | `business_ontology` | Checks the ontology's state, mappings and value index, and that the graph in Neo4j matches PostgreSQL |
 | `verified_queries` | `verified_queries` | Compares the tables and columns of active queries with the catalog |
-| `proving_relationships` | `semantic_model` | Full only: proves the primary keys of the datasets from a query, then the relationships |
+| `proving_relationships` | `semantic_model` | Full only: reads a row sample of the datasets from a query and proves their primary keys, then the relationships |
 | `dry_running_metrics` | `semantic_model` | Full only: dry-runs the metrics |
 | `dry_running_verified_queries` | `verified_queries` | Full only: dry-runs the active verified queries |
 | `saving` | | Quick only: takes over the results of the last full examination. Folds, fingerprints, judges and stores |
@@ -48,7 +48,7 @@ Both are skipped, with the note `graph_check_skipped`, unless the ontology is `r
 ### Full examination
 
 - **Elements.** Relationships and metrics that are in the model and not rejected, and active verified queries. An element that a breaking finding already explains (it is in the `affects` of a breaking warehouse finding, or has a breaking finding of its own) is not tested and not counted as unchecked.
-- **Datasets from a query.** Their keys are proved first. Relationships and metrics over a query dataset are then proved and dry-run for real, through the query (see [Query datasets](#query-datasets)). A query over several connections stays `inconclusive` (`query_dataset_not_supported_yet`) until #676.
+- **Datasets from a query.** A sample of their rows is read and their keys are proved first. Relationships and metrics over a query dataset are then proved and dry-run for real, through the query (see [Query datasets](#query-datasets)). A query over several connections stays `inconclusive` (`query_dataset_not_supported_yet`) until #676.
 - **Relationships.** Inside one source the proof counts rows on the warehouse. Between two sources (or two databases of one) it is [the proof across connections](SEMANTIC-MODELS.md#relationships-between-connections-645): a sample of distinct keys (`semanticModel.crossSource.sampleKeys`) is read on each side with read-only queries and compared in memory in DuckDB, and no key is stored. A key that the model only declares is not taken as proof that the target is unique. A passing proof is still reported when the share of from-side rows with no match is at or above `full.orphanWarnPercent`; rows with an empty key do not count. Between two sources the share is of sampled keys.
 - **Metrics.** Names and join path are checked first, then the stored formula runs on the source of its datasets. When the warehouse refuses it, the portable form that the Data Agent uses is tried too (`portableFormRuns`). A metric over several sources is never sent to a warehouse (`cross_source_metric`).
 - **Verified queries.** The same dry run as the validate route, on the source of its tables (the stored `sourceKey` counts), without storing its result. A query that fails stays active. A query that runs on no one source is not run and is `verified_query_dry_run_inconclusive`. So is, for now, a query that names a dataset from a query (`query_dataset_not_supported_yet`): it is not sent to a warehouse.
@@ -101,7 +101,7 @@ A note is `code` or `code:<count>`, never a sentence or a name. A new note that 
 
 A finding is `{ id, fingerprint, code, severity, layer, subject, concepts, affects, evidence, causedBy, treatment, firstSeenAt, acknowledged, isNew, ... }`. Severities, worst first: `breaking`, `degraded`, `inconclusive`, `info`.
 
-`subject` is `{ kind, key, dataset?, field?, source? }`. The key is the source string for a table (`<schema>.*` for new tables), `dataset.column` or `dataset.field`, the name of a dataset, relationship or concept, the metric name (`dataset::name` for a dataset metric), the verified query id, `ontology`, or `examination:<layer>:<reason>` for `examination_incomplete`. The graph findings are about the ontology too, with the keys `graph:physical`, `graph:business` and `graph`.
+`subject` is `{ kind, key, dataset?, field?, source?, cause? }`. `cause` is set only on some findings about a dataset from a query and is part of the fingerprint (section 7). The key is the source string for a table (`<schema>.*` for new tables), `dataset.column` or `dataset.field`, the name of a dataset, relationship or concept, the metric name (`dataset::name` for a dataset metric), the verified query id, `ontology`, or `examination:<layer>:<reason>` for `examination_incomplete`. The graph findings are about the ontology too, with the keys `graph:physical`, `graph:business` and `graph`.
 
 `concepts` are the business concepts the finding belongs to (empty: the whole ontology). `affects` is `{ fields, relationships, metrics, concepts, verifiedQueries, valueIndexFields }`, each a sorted list of `{ kind, key, name }`; findings of the business ontology and verified query layers have empty lists.
 
@@ -144,7 +144,7 @@ The column of a field is read as the SQL builders read it (`sourceColumnOf` in `
 
 A removed column is reported once per dataset and column, also when only a computed field reads it. With `renameSuggestion.enabled`, `renameCandidates` lists the columns of the same table that no field uses and whose type is compatible with the stored type, closest name first; a field with no stored type gets no candidate. A column listed there, or read by a computed field, is not reported as new.
 
-`queryDatasets` names the datasets from a query that read the table. On `column_removed` it names only those whose zero-row run fails now. A table that only a dataset query reads is in the model, so it is not a `new_table`. A dataset from a query has no table of its own and does not count toward `dataset_without_table`.
+`queryDatasets` names the datasets from a query that read the table. On `column_removed` it names only those whose zero-row run fails now because a column does not exist, and whose parsed query names that column of that table. A table that only a dataset query reads is in the model, so it is not a `new_table`. A dataset from a query has no table of its own and does not count toward `dataset_without_table`.
 
 ### Semantic model
 
@@ -205,30 +205,43 @@ A [dataset from a query](SEMANTIC-MODELS.md#dataset-source-639) has no catalog e
 
 1. **Rules.** The stored query must still pass the read-only rules (`prepareDatasetRelation`). A refused query sends nothing to the warehouse.
 2. **Tables.** Each table it reads is looked up in the catalog.
-3. **Zero-row run.** One statement with a limit of zero rows, in a read-only session, with a 30 second limit (`QUERY_DRY_RUN_TIMEOUT_MS`, a constant). It gives the result columns or the reason of the failure. It also runs when a table is gone. The columns are compared with the fields and the primary key. On Snowflake this run can resume a suspended warehouse.
+3. **Zero-row run.** One statement with a limit of zero rows, in a read-only session. It gives the result columns or the reason of the failure. It also runs when a table is gone. The columns are compared with the fields and the primary key. On Snowflake this run can resume a suspended warehouse.
 
-At most `quick.maxQueryDatasets` query datasets are read, `full.concurrency` at a time, in both tiers. The rest is one `examination_incomplete` of the warehouse layer (`over_limit`). A source that the catalog read found down is not tried again.
+At most `quick.maxQueryDatasets` query datasets are read, `full.concurrency` at a time, in both tiers. The rest is one `examination_incomplete` of the warehouse layer (`over_limit`). A source that the catalog read found down is not tried again. A session that does not open judged nothing: the finding is `query_dry_run_inconclusive` with `connection_unavailable`, whatever the error.
 
-The full examination then proves the primary key of each query dataset whose zero-row run passed (`checks/full/query-dataset-proofs.ts`): no key value twice and no empty key. This reads rows, so it also finds a function that writes. The read-only session stops it, nothing is written, and the finding is `query_not_read_only` with the reason `write_refused`.
+**Time.** A statement gets at most 30 seconds (`QUERY_DRY_RUN_TIMEOUT_MS`, a constant) and never more than the check-up has left. The zero-row runs end a little before `quick.timeoutSeconds` (in a full examination before the smaller of the two tier limits), by 10 to 60 seconds (a tenth of it), so that the results can be stored. A dataset whose turn comes with under a second left is not run: `query_dry_run_inconclusive` with `time_limit`. A statement still running at the end is `timeout`. The run completes and the verdict is `needs_attention` at best. A query that hangs never fails a run.
+
+The full examination then reads rows of each query dataset whose zero-row run passed (`checks/full/query-dataset-proofs.ts`), also of one with no primary key:
+
+1. **Row sample.** At most 1000 rows are read through the query (`QUERY_ROW_SAMPLE`). They are never kept. When the warehouse refuses it, the finding is `query_dry_run_failed` with the reason `fails_on_rows`, with `sampleRows` and the engine's code. It is raised in the `semantic_model` layer, and what stands on the dataset is not tested again. A sample that cannot run for another reason (time, permission, connection) is `query_key_inconclusive`.
+2. **Key proof.** No key value twice and no empty key.
+
+Reading rows also finds a function that writes. The read-only session stops it, nothing is written, and the finding is `query_not_read_only` with the reason `write_refused`.
 
 | Code | Layer | Severity | Tier | Subject | Meaning | Evidence | Treatment |
 |------|-------|----------|------|---------|---------|----------|-----------|
-| `query_table_removed` | warehouse | breaking | quick | dataset | A table the query reads is not in the catalog | `tables`, `count`, `existenceConfirmed` | `edit_query` |
-| `query_dry_run_failed` | warehouse | breaking | quick | dataset | The warehouse refuses the zero-row run | `reason` (`query_fails`, `query_column_missing`, `query_table_missing`), `engineCode?`, `tables` | `edit_query` |
-| `query_dry_run_inconclusive` | warehouse | inconclusive | quick | dataset | The query could not be run | `reason` (`query_dataset_not_supported_yet` for several connections, `source_unresolved`, `unsupported_engine`, `not_supported`, `connection_unavailable`, `timeout`, `permission_denied`), `engineCode?`, `tables?` | `test_connection` for a connection reason; `edit_query` for `source_unresolved`; `grant_read_access` for `permission_denied` (names the tables); else `rerun_checkup` |
-| `query_not_read_only` | semantic_model | breaking | quick (`write_refused`: full) | dataset | The stored query fails the read-only rules, or writes when it runs | `reason` (a rule code such as `writes_data`, `query_table_not_in_model`, `query_not_read_only`, `write_refused`), `rules?` | `edit_query` |
+| `query_table_removed` | warehouse | breaking | quick | dataset and cause | A table the query reads is not in the catalog. One finding per dataset lists all missing tables | `tables`, `count`, `existenceConfirmed` | `edit_query` |
+| `query_dry_run_failed` | warehouse; semantic_model for `fails_on_rows` | breaking | quick (`fails_on_rows`: full) | dataset and cause | The warehouse refuses the zero-row run, or the query fails when rows are read | `reason` (`query_fails`, `query_column_missing`, `query_table_missing`, `fails_on_rows`), `engineCode?`, `tables` (not for `fails_on_rows`), `sampleRows?` (`fails_on_rows`) | `edit_query` |
+| `query_dry_run_inconclusive` | warehouse | inconclusive | quick | dataset | The query could not be run | `reason` (`query_dataset_not_supported_yet` for several connections, `source_unresolved`, `unsupported_engine`, `not_supported`, `connection_unavailable`, also for a session that could not open, `timeout`, `time_limit`, `permission_denied`), `engineCode?`, `tables?` | `test_connection` for a connection reason; `edit_query` for `source_unresolved`; `grant_read_access` for `permission_denied` (names the tables); else `rerun_checkup` |
+| `query_not_read_only` | semantic_model | breaking | quick (`write_refused`: full) | dataset and cause | The stored query fails the read-only rules, or writes when it runs | `reason` (a rule code such as `writes_data`, `query_table_not_in_model`, `query_not_read_only`, `write_refused`), `rules?` | `edit_query` |
 | `query_unreadable` | semantic_model | inconclusive | quick | dataset | The query cannot be parsed, so its tables are unknown | `reason` (`not_parsed`) | `edit_query` |
 | `query_column_missing` | semantic_model | breaking | quick | column | The result lacks a column that a field or the primary key uses | `fields`, `storedType?`, `renameCandidates?` | `remap_field` for exactly one rename candidate (alternative `edit_query`); else `edit_query` |
 | `query_column_type_changed` | semantic_model | degraded; `breaking` or `info` by the type change | quick | column | A result type no longer matches the stored type | `fields`, `storedType`, `liveType`, `change` (`breaking`, `unknown`, `compatible`) | `edit_model` (alternative `edit_query`) |
 | `query_new_column` | semantic_model | info | quick | dataset | The result has columns that no field uses | `count`, `columns` | `edit_model` |
-| `query_key_not_unique` | semantic_model | degraded | full | dataset | The primary key repeats or holds an empty value | `columns`, `reason` (`key_not_unique`, `key_has_nulls`), `hasNulls?` | `choose_key` (alternative `edit_query`) |
+| `query_key_not_unique` | semantic_model | degraded | full | dataset and cause | The primary key repeats or holds an empty value | `columns`, `reason` (`key_not_unique`, `key_has_nulls`), `hasNulls?` | `choose_key` (alternative `edit_query`) |
 | `query_key_inconclusive` | semantic_model | inconclusive | full | dataset | The key could not be proved | `reason` (`no_primary_key`, `source_unresolved`, `query_fails`, `connection_failed`, `connection_unavailable`, `timeout`, `permission_denied`, `not_supported`) | `rerun_checkup` |
 
 Every evidence may also hold `sourceKey` in a model with several connections, and a finding of the full examination the source it was tested on. `edit_query` and `choose_key` name the dataset, never the query.
 
 `dependency-index.ts` links each table to the query datasets that read it, and from there to their fields, relationships, metrics, concepts and verified queries. So `openBreakingSubjects` (section 13) names the query dataset and what stands on it. `field-dependents.ts` in `ontologies/` has no such link.
 
-**Not found.** A zero-row run reads no row. A failure that only appears with rows, such as a division by a column value that is zero or a cast of a stored text that is not a number, passes the quick check-up. The full examination reads rows to prove the key and may meet it (`query_key_inconclusive`, `query_fails`), but it does not evaluate every column of the result, so it may not.
+**What rows show.** A zero-row run reads no row. A failure that only rows raise, such as a division by zero or a stored text that does not cast to a number, passes it. The full examination finds it when it is in the sample. What is still not caught:
+
+- an error raised only by rows beyond the sample;
+- any such error in a quick check-up, which reads no row;
+- a verified query that reads a query dataset, which is not run yet (`inconclusive`);
+- a lost permission is `inconclusive`, so the Data Agent's source changes guard does not refuse because of it, exactly as for a table dataset;
+- a finding that only the full examination makes is not kept after the model changes (section 8).
 
 **When another examination cannot help.** For the reasons below, the same model, data and settings give the same result every time. The stored treatment stays `rerun_checkup`, but its text says what to do instead, the web offers no button, and the sentence does not say that the check did not finish. The finding is still `inconclusive`. The list is `SAME_RESULT` in `finding-text.ts`; the web has a copy in `doctorFeatures.ts` and the CLI has the codes, and tests compare them.
 
@@ -278,9 +291,20 @@ The impact is everything reachable. Names compare without letter case, an exact 
 
 ## 7. Folding, fingerprints, first seen
 
-**Folding.** A finding that a `breaking` finding explains gets `causedBy` = that root's fingerprint. It is explained when the root's `affects` names its subject, or when it is on a dataset of a removed table. A `breaking` warehouse finding is never folded, with two exceptions for datasets from a query: `query_dry_run_failed` is folded under `table_removed`, `query_table_removed` or `column_removed`, and `query_table_removed` under `table_removed` only. Findings on a dataset whose query lost a table (`queryDatasets`, or `query_table_removed`) fold under it in the same way, so the chain reads `table_removed`, `query_table_removed`, `query_dry_run_failed`, dependents. When several roots explain a finding, `table_removed` is preferred, then `query_table_removed`, `column_removed`, `column_type_changed`, then other codes, then the subject key. `causedBy` always names a finding that is not folded itself. Folded findings are not listed and not counted; they are returned under their root.
+**Folding.** A finding that a `breaking` finding explains gets `causedBy` = that root's fingerprint. It is explained when the root's `affects` names its subject, or when it is on a dataset of a removed table. A `breaking` warehouse finding is never folded, with two exceptions for datasets from a query: `query_dry_run_failed` is folded under `table_removed`, `query_table_removed` or `column_removed`, and `query_table_removed` under `table_removed` only. Findings on a dataset whose query lost a table (`queryDatasets`, or `query_table_removed`) fold under it in the same way, so the chain reads `table_removed`, `query_table_removed`, `query_dry_run_failed`, dependents. Under a removed column, `query_dry_run_failed` is folded only when its reason is `query_column_missing` and the parsed stored query ties that column to that table; otherwise it stays open on its own. An engine that gives no "undefined column" code never folds under a column (PostgreSQL gives one). When several roots explain a finding, `table_removed` is preferred, then `query_table_removed`, `column_removed`, `column_type_changed`, then other codes, then the subject key. `causedBy` always names a finding that is not folded itself. Folded findings are not listed and not counted; they are returned under their root.
 
-**Fingerprint.** `sha256(code + '|' + subject.kind + ':' + subject.key)` in hex. Severity and evidence do not change it.
+**Fingerprint.** `sha256(code + '|' + subject.kind + ':' + subject.key)` in hex, with `+ '|' + subject.cause` where the subject has one (`fingerprint.ts`). Severity and evidence do not change it.
+
+`cause` is set on these codes only:
+
+| Code | Cause |
+|------|-------|
+| `query_table_removed` | A digest of the set of missing table names, whatever their order or letter case |
+| `query_dry_run_failed` | The reason and the engine's code |
+| `query_not_read_only` | The reason and the rule codes (`write_refused` when the write is refused as it runs) |
+| `query_key_not_unique` | The reason and a digest of the key fields |
+
+So a second breakage under an acknowledged one is a new finding: it is `isNew`, it can send the email, and the acknowledgement does not cover it. One `query_table_removed` finding lists all missing tables of a dataset and gets a new identity when the set changes. When two tables are acknowledged and one comes back, the finding for the remaining one shows as new. Fingerprints of all other codes are unchanged.
 
 **First seen.** When the previous completed run of the ontology has the same fingerprint, its `firstSeenAt` is kept; otherwise it is the time this run is saved.
 
@@ -288,7 +312,7 @@ The impact is everything reachable. Names compare without letter case, an exact 
 
 ## 8. Results kept from the full examination
 
-A quick check-up copies the full-tier findings of the ontology's latest completed full examination, and its `query_not_read_only` findings with the reason `write_refused` (a zero-row run cannot see that write), when the hash of the semantic model is the same and the subject still exists. A finding on a verified query is copied only while the query is active and was not saved since. The copy keeps its fingerprint and `firstSeenAt`, and has `carriedFromRunId` and `carriedFromCheckedAt` (kept when that run is deleted). It counts in the layers and the verdict, and is folded again: its cause may be new or gone.
+A quick check-up copies the full-tier findings of the ontology's latest completed full examination, and two findings of quick codes that only reading rows gives: `query_not_read_only` with the reason `write_refused` and `query_dry_run_failed` with the reason `fails_on_rows`. It does so when the hash of the semantic model is the same and the subject still exists. A finding on a verified query is copied only while the query is active and was not saved since. The copy keeps its fingerprint and `firstSeenAt`, and has `carriedFromRunId` and `carriedFromCheckedAt` (kept when that run is deleted). It counts in the layers and the verdict, and is folded again: its cause may be new or gone.
 
 When the hash differs nothing is copied and the semantic model layer has the note `full_results_stale`. A full examination copies nothing.
 
@@ -335,7 +359,7 @@ The time comes from the `DOCTOR_CLOCK` provider (`doctor-clock.ts`), which the s
 
 - **One run at a time.** A partial unique index allows one `queued` or `running` run per ontology across all API processes; a second start is 409 `DOCTOR_RUNNING`. A start is also refused while the ontology is `creating` (409 `ONTOLOGY_BUILDING`).
 - **Cancel.** The request is recorded on the run and aborts it at once when this process holds it; another process reads it between two stages, and between two elements of a full examination. The run ends `cancelled`.
-- **Time limit.** Past the `timeoutSeconds` of its tier the run ends `failed` with `timeout`. The warehouse checks of a full examination stop before that (section 2).
+- **Time limit.** Past the `timeoutSeconds` of its tier the run ends `failed` with `timeout`. The warehouse checks of a full examination stop before that (section 2), and so do the zero-row runs of query datasets ([Query datasets](#query-datasets)).
 - **Error codes** of a failed run: `timeout`, `interrupted`, `model_unreadable` (the stored model has no dataset list), `internal_error`.
 - **Shutdown and start-up.** Stopping the API ends its runs as `interrupted`; at start-up every run still `queued` or `running` is marked `failed` with `interrupted`.
 - **Abandoned runs.** Before a new start, a live run of the ontology that this process does not hold and that is more than 5 minutes past its time limit is ended as `interrupted`.
@@ -481,19 +505,19 @@ A run has a span `ontology.doctor.run` and one `ontology.doctor.<stage>` span pe
 | Part | What is exported |
 |------|------------------|
 | Finding | The fields in the schema. A finding whose code this version does not know is left out and counted in `omittedFindings` |
-| `evidence` | The keys listed for the finding's code. `reason` only when it is a known code; a type name only when it is a plain one (not an enum with its values); not the validator messages of `model_rule_broken` |
+| `evidence` | The keys listed for the finding's code, such as `sampleRows` of `query_dry_run_failed`. `reason` only when it is a known code (`fails_on_rows` and `time_limit` are); a type name only when it is a plain one (not an enum with its values); not the validator messages of `model_rule_broken` |
 | `treatment` | The known actions with the parameters listed for each |
 | Layer `notes` | The codes of section 3 |
 | Verified queries | The id, never the question |
 | `acknowledged` | `{ until }`, never the person |
 
-A new finding field, evidence key, reason, note or parameter is not exported until it is added there. The treatment is the stored one for every reader: the grant template of `grant_read_access` keeps its `<role>` placeholder, and a statement that names another role is left out. The export does not say who started the run or who acknowledged a finding.
+The `cause` of a subject is not exported; the `fingerprint` reflects it. A new finding field, evidence key, reason, note or parameter is not exported until it is added there. The treatment is the stored one for every reader: the grant template of `grant_read_access` keeps its `<role>` placeholder, and a statement that names another role is left out. The export does not say who started the run or who acknowledged a finding.
 
 **Versions.** Within v1 a field, code, evidence key, action or parameter may be added, and the schema file is updated in the same change. A reader must ignore what it does not know. Removing or renaming a field, or changing what it means, needs `knecta.doctor.report/v2` with its own schema file.
 
 ## 16. Known limits
 
-- A dataset query that fails only when rows are read can pass the quick check-up, and may pass the full examination (see [Query datasets](#query-datasets)).
+- A dataset query that fails only when rows are read passes the quick check-up, and passes the full examination when the failing rows are beyond its sample of 1000 (see [Query datasets](#query-datasets)).
 - A query over several connections is not run (`query_dry_run_inconclusive`, `query_dataset_not_supported_yet`) until #676.
 - A verified query that names a dataset from a query is never dry-run.
 - A model change made within 5 minutes after a triggered check-up, or while a check-up runs, is not checked until the next check-up. The same holds for a second rebuild within 5 minutes, and for a rebuild that ends while another API process runs a check-up of the ontology.

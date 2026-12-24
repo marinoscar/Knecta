@@ -563,7 +563,7 @@ Add to `FINDING_CATALOGUE` (`doctor.types.ts`), `finding-text.ts`, the web's `fi
 
 ### 15.3 As built (#675, 2026-12-24)
 
-Sections 15.1 and 15.2 are the plan. The behaviour as built is in [ONTOLOGY-DOCTOR.md](../specs/ONTOLOGY-DOCTOR.md#query-datasets). The ten codes and the two treatment actions are as planned. The quick check-up runs each query once with zero rows; the full examination proves the key, and relationships and metrics over a query dataset. Where it differs, see points 108 and later in section 21.
+Sections 15.1 and 15.2 are the plan. The behaviour as built is in [ONTOLOGY-DOCTOR.md](../specs/ONTOLOGY-DOCTOR.md#query-datasets). The ten codes and the two treatment actions are as planned. The quick check-up runs each query once with zero rows, within the check-up's own time; the full examination reads at most 1000 rows of each, proves the key, and proves and dry-runs the relationships and metrics over a query dataset. A finding about a dataset as a whole is one per dataset (not one per table), with a cause in its subject that is part of its identity. Where it differs, see points 108 and later in section 21.
 
 ## 16. Several sources (#676)
 
@@ -763,3 +763,14 @@ Where this section and an earlier point differ, this section says what was built
 112. **`dataset_without_table` is no longer raised for a query dataset.**
 113. **A function that writes is found only by the full examination** (`query_not_read_only`, `write_refused`). Quick check-ups keep that finding while the model is the same.
 114. **A zero-row run does not find a failure that needs rows.**
+
+### Found in the review of #675 (2026-12-24)
+
+Four defects were found and fixed. Where these points and an earlier one differ, these say what was built.
+
+115. **An acknowledged finding hid a second breakage.** The identity was the code and the dataset. It now also holds the cause (the set of missing tables, the reason and engine code, the rule codes, or the key reason and fields), so a new breakage is a new finding and alerts. There is one `query_table_removed` finding per dataset, not per table: a changed set of tables is a new finding, also when one of two tables comes back. Other codes keep their fingerprints.
+116. **A failing query was folded under any removed column of a table it reads.** It now folds only when the run fails for a missing column and the parsed query names that column of that table. An engine with no "undefined column" code never folds under a column.
+117. **One hanging query could fail the whole check-up.** A statement now gets at most 30 seconds and never more than the check-up has left. What cannot run is `inconclusive` (`time_limit` or `timeout`) and the run completes. A session that does not open is `connection_unavailable`, not a fault of the query.
+118. **An error that only rows raise passed both tiers.** The full examination now reads a sample of at most 1000 rows of each query dataset, also one with no primary key, and keeps none. A failure is `query_dry_run_failed` with `fails_on_rows`, kept by later quick check-ups while the model is the same. This replaces point 114 for the full examination.
+119. **Still not caught:** an error in rows beyond the sample; any such error in a quick check-up; a verified query that reads a query dataset (not run yet, `inconclusive`); a lost permission is `inconclusive`, so the source changes guard does not refuse, as for a table dataset; and a finding of the full examination is not kept after the model changes.
+
