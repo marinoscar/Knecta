@@ -27,6 +27,7 @@ import {
   ParsedColumnStats,
   profileDialectFor,
   profileTableRef,
+  quoteIdent,
 } from './table-profile-sql';
 import {
   RelationshipProofRequest,
@@ -494,7 +495,11 @@ export class DiscoveryService {
     // ------------------------------------------------------------------
     const sanitize = (id: string): string => id.replace(/[^a-zA-Z0-9_]/g, '');
 
+    const isDataLake = profileDialectFor(dbType) === 'duckdb';
+
     const quote = (id: string): string => {
+      // The names are those of folders and files (`my-bucket`): none of it may be dropped
+      if (isDataLake) return quoteIdent(id);
       const s = sanitize(id);
       switch (dbType) {
         case 'mysql':
@@ -502,9 +507,6 @@ export class DiscoveryService {
           return `\`${s}\``;
         case 'mssql':
           return `[${s}]`;
-        case 's3':
-        case 'azure_blob':
-          return `"${s}"`; // DuckDB uses double-quoted identifiers like PostgreSQL
         default:
           // postgresql, snowflake
           return `"${s}"`;
@@ -514,8 +516,8 @@ export class DiscoveryService {
     // Build a fully-qualified table reference (2-part, 3-part, or simple name)
     const tableRef = (dbType === 'snowflake' || dbType === 'databricks')
       ? `${quote(database)}.${quote(schema)}.${quote(table)}`
-      : (dbType === 's3' || dbType === 'azure_blob')
-      ? `${quote(table)}` // DuckDB views are registered with simple names
+      : isDataLake
+      ? profileTableRef('duckdb', database, schema, table)
       : `${quote(schema)}.${quote(table)}`;
 
     // Per-dialect column cast to text
@@ -792,14 +794,17 @@ LIMIT ${limit}`;
 
   /** Decrypts the stored credential; throws when it cannot be read. */
   private toConnectionParams(connection: DataConnection): ConnectionParams {
+    const options = (connection.options as Record<string, unknown>) || undefined;
+    // The database of a data lake is the bucket or container its options name
+    const configured = profileDialectFor(connection.dbType) === 'duckdb' ? (options?.bucket ?? options?.containerName) : undefined;
     return {
       host: connection.host,
       port: connection.port,
-      databaseName: connection.databaseName || undefined,
+      databaseName: (configured as string | undefined) || connection.databaseName || undefined,
       username: connection.username || undefined,
       password: connection.encryptedCredential ? decrypt(connection.encryptedCredential, this.encryptionKey) : undefined,
       useSsl: connection.useSsl,
-      options: (connection.options as Record<string, unknown>) || undefined,
+      options,
     };
   }
 }

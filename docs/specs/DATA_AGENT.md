@@ -21,6 +21,7 @@ This is the specification of the Data Agent, version 2 (epic [#108](https://gith
 15. [Limits and known gaps](#15-limits-and-known-gaps)
 16. [Reference](#16-reference)
 17. [Diagnostics](#17-diagnostics)
+18. [Answers across connections](#18-answers-across-connections)
 
 Deep research mode (epic #333) is specified in [DATA_AGENT_RESEARCH.md](DATA_AGENT_RESEARCH.md). The send-message call takes `mode` (`standard`, the default, or `deep_research`); a `deep_research` message runs the research graph (`agent/research/graph.ts`, #348) in place of the graph below. With the mode absent or `standard`, everything in this file is unchanged: no research code runs, the pending message is stored as `{}` and the final metadata has no `mode`.
 
@@ -423,7 +424,7 @@ A null is unknown, never "unchanged". The versions do not say what changed, and 
 5. A required dataset that cannot be reached returns `not_connected` with the pairs; the agent answers "cannot answer" with the reason and never invents a join.
 6. `labelDirections(tree, measureDataset)` labels each edge `many_to_one` or `one_to_many` as seen from the dataset whose columns are aggregated, and sets `fanOutRisk` when any step is `one_to_many`.
 
-The grounding node resolves each SQL step of the plan separately from the datasets the Planner named for it. Names are matched against the ontology exactly, then case-insensitively, then by `source`; a name that matches nothing is dropped and reported. The step's status is one of `ok`, `ambiguous`, `single`, `not_connected`, `no_datasets` or `not_resolved` (a Python-only step has no SQL). `no_datasets` and `not_connected` set `cannotAnswer` for the run, with the missing datasets or pairs and up to 200 available dataset names. A failure to load the topology also sets `cannotAnswer`. The result is stored as `joinPlan` (`JoinPlanArtifact`, version 2: `steps`, `warnings`, `timings`).
+The grounding node resolves each SQL step of the plan separately from the datasets the Planner named for it. Names are matched against the ontology exactly, then case-insensitively, then by `source`; a name that matches nothing is dropped and reported. The step's status is one of `ok`, `ambiguous`, `single`, `not_connected`, `no_datasets` or `not_resolved` (a Python-only step has no SQL). `no_datasets` and `not_connected` set `cannotAnswer` for the run, with the missing datasets or pairs and up to 200 available dataset names. A failure to load the topology also sets `cannotAnswer`. With several connections the reasons differ and a path can cross them ([section 18](#18-answers-across-connections)). The result is stored as `joinPlan` (`JoinPlanArtifact`, version 2: `steps`, `warnings`, `timings`).
 
 ### Worked example on the benchmark fixture
 
@@ -850,6 +851,7 @@ Phases are `router`, `validate`, `planner`, `grounding`, `sql_builder`, `executo
 | `guards` | `metricConformance`: `checked`, `verbatim`, `adapted[]`, optional `reason` and `repairRequested[]` (section 8); only with the guard on and on data answers. `sourceChanges`: `checked`, `matched[]` (element names), `findingCodes[]`, `runId`, `ageHours`, optional `reason` (section 1); only with that guard on, on answers that needed data, Deep research included | new |
 | `followUps` | at most 3 `{ text, kind }` (`drill`, `compare`, `detail`) built in code from the evidence and the context pack (section 8, DA4.22); data answers only, absent when none can be built or `dataAgent.suggestions.enabled` is off | new |
 | `dataLineage` | datasets, joins, time window, filters, grain, row count | kept |
+| `sourcesUsed`, `crossSource` | the connections the statements ran on; only for a model with several ([section 18](#18-answers-across-connections)) | new |
 | `cannotAnswer` | `reason`, `detail`, missing datasets or joins, `missingConcepts`, available datasets, `changedElements` (reason `source_changed`) | changed |
 | `revisionsUsed`, `durationMs`, `startedAt`, `llmCallCount` | counters | kept |
 | `discovery` | the `discovery_complete` summary, plus `decisions` ([Grounding decisions](#grounding-decisions-543)), which `discovery_complete` does not carry; absent on older messages | changed |
@@ -1071,7 +1073,8 @@ Environment: `BENCHMARK_LLM_PROVIDER`, `BENCHMARK_LLM_MODEL`, `BENCHMARK_LLM_TEM
 - **Retrieval can miss.** A dataset that matches neither by meaning nor by name nor by value, and is not a bridge, is not in the pack. Ontologies built before field embeddings fall back to dataset-level retrieval until rebuilt.
 - **Grounding warnings are not answer caveats.** Pack warnings (`schemas_trimmed`, `field_embeddings_missing`, `value_match_failed`) are recorded in `metadata.discovery.warnings` and shown in the Insights panel; they are not added to `metadata.caveats`.
 - **Caveats reach the answer through the prompt.** The Explainer is told it must state them and they are stored in `metadata.caveats`, but the answer text is model-written, so the wording is not guaranteed.
-- **Row limits.** A query returns at most 500 rows; the step state, the Explainer and the stored result keep the first 100.
+- **Row limits.** A query returns at most 500 rows; the step state, the Explainer and the stored result keep the first 100. An input of a join across connections is read up to `intermediateRowCap` rows instead, and refused if cut ([section 18](#18-answers-across-connections)).
+- **Several connections.** Metrics and verified queries over more than one connection are refused, and so are two equally short join paths across them (section 18).
 - **The value index** covers low-cardinality text fields only, is not refreshed on a schedule (it is rebuilt on create, rebuild and manual refresh), and cannot index fields marked sensitive.
 - **Verified examples are retrieved by question similarity** over the ontology's active queries; they are examples, not shortcuts, and the generated SQL is still validated.
 - **Python steps** use an LLM-written script in the sandbox. They are the least constrained part of the pipeline. The LLM-written verification code, which runs only on analytical questions for acceptance checks the code checks do not cover, is the same kind of code.
@@ -1084,7 +1087,7 @@ Environment: `BENCHMARK_LLM_PROVIDER`, `BENCHMARK_LLM_MODEL`, `BENCHMARK_LLM_TEM
 - **Caveat texts for the guards** are listed in the guards table in section 1; each is added to `metadata.caveats` with the result caveats of section 8.
 - **Benchmark coverage.** One run per question with a single model; the fast-path-off run is partial (50 of 76 questions); p90 durations include stalled network runs.
 - **Not built.** `Field.dataType` (planned in the epic) is not in the graph. "Investigate further" does not pass the Standard answer's evidence to the research run (DATA_AGENT_RESEARCH.md section 10.2), and the semantic query compiler (#339, #340) is deferred.
-- **Deep research is unmeasured.** Deep research mode (epic #333) is always available (#540) and is covered by offline specs and stub-model graph tests only. Its accuracy, cost, latency and the share of runs stopped by a cap are not known; the "10 to 30 model calls, 1 to 4 minutes" figures are estimates. It has its own limits (caps, partial reports, one warehouse per run) in DATA_AGENT_RESEARCH.md sections 6 and 7.
+- **Deep research is unmeasured.** Deep research mode (epic #333) is always available (#540) and is covered by offline specs and stub-model graph tests only. Its accuracy, cost, latency and the share of runs stopped by a cap are not known; the "10 to 30 model calls, 1 to 4 minutes" figures are estimates. It has its own limits (caps, partial reports; answers across connections are in section 18) in DATA_AGENT_RESEARCH.md sections 6 and 7.
 - **The metric conformance rate is unknown.** `metadata.guards.metricConformance` records how often a pack metric is "not applied as defined", but no fixture run or production figure has been read, so the value of a query compiler (#339, #340) is unmeasured. `metricConformance.repair` and `evidence.inPrompt` stay off for the same reason.
 - **Source changes guard limits.** It is unmeasured and off. It knows only the latest completed check-up: a change after it is not seen, and an element that was fixed since is still refused until the next check-up (one starts by itself after a model change; a result of the full examination on an unchanged model stays until the next full examination). A benchmark suite's ontology gets no automatic check-up, so the guard has nothing to read there unless one is started by hand. Deep research's corroboration queries are not checked by it. A type change makes the guard refuse a query that might still work.
 
@@ -1394,7 +1397,7 @@ Redaction (`redactBundle`) works on a copy of the bundle, built from stored text
 | Errors and one-token texts | step, query, reconcile, run and model call errors, "cannot answer" reason and detail, finding and unanswered reasons | a one-token text is kept only when it is in `KNOWN_CODES`; other error texts are removed. `errorInfo` stays next to them ([below](#error-categories-and-call-structure-544)) |
 | Activity events | `timeline.events` | numbers, booleans and name-like strings stay; other strings are dropped; reasoning summary text is dropped |
 | Omitted | feedback comments, the review note, reasoning summaries, evidence filter values | replaced by the `omitted` marker |
-| Answer review | `review` | the corrected SQL gets the SQL literal rule, in the dialect of the ontology's connection (else of the run), and is replaced by `unparseable` when its literals cannot be delimited; the note is omitted; cause, outcome, dataset and concept names, `tracesKept` and `reviewedAt` stay |
+| Answer review | `review` | the corrected SQL gets the SQL literal rule, in the dialect of the connection that the corrected SQL reads, and is replaced by `unparseable` when its literals cannot be delimited; the note is omitted; cause, outcome, dataset and concept names, `tracesKept` and `reviewedAt` stay |
 | Answer | `answer.text` | removed, except for a clarification, which is cleaned as free text. `chars` stays |
 | Written from result rows | finding statements, reflection reasons, dropped and unanswered texts, outside context, caveats that quote the verification diagnosis | removed (`contains_result_values`); a known code as an unanswered reason stays |
 | Sub-questions added by a reflection | their text and purpose | removed; the same text repeated in other cleaned text becomes `[redacted: written from results]` |
@@ -1652,3 +1655,112 @@ A daily job deletes old traces, so that `llm_traces` does not grow without bound
 **Several API instances.** The overlap guard is per process. Two instances running at the same time is harmless: the statements can be repeated and the marker is written once.
 
 **After deletion.** `GET .../messages/:messageId/traces` returns an empty list for a purged message. Its metadata says why. A message can be marked while some of its rows are newer than the cut-off. Until a later run deletes them, the route returns those rows, and a bundle already says `purged`.
+
+---
+
+## 18. Answers across connections
+
+A semantic model can read several connections ([SEMANTIC-MODELS.md](SEMANTIC-MODELS.md#relationships-between-connections-645)). Since #649 the Data Agent answers on such a model in **both** modes, Standard and Deep research (owner decision, 2026-12-23). There is no switch. With one connection nothing in this section applies: routing, prompts, metadata and the number of model calls are unchanged.
+
+One rule shapes it all. **Code decides what each connection is asked for.** No model chooses a connection, and no SQL statement ever reads two. Each connection gets its own validated read-only query. The results are joined in an in-memory DuckDB session, only on the keys of a declared relationship.
+
+Code: `agent/utils/source-routing.ts`, `agent/combine/`, `../ontologies/sources/answer-sources.ts`.
+
+### Which connection a statement runs on
+
+- Each dataset has one source key, from the graph or else from the stored model. An unknown source is never guessed.
+- Every statement is routed by the tables it reads: the step query, a repaired query, a conformance repair, the reconcile query and the empty-result probe. A statement that reads another connection than its step, or whose connection cannot be told, is not sent (`connection_unknown`, or one of the reasons below). It gets no repair.
+- SQL is written, checked and repaired in the dialect of the connection it runs on. The Router and Planner prompts list each connection with its datasets, and say that one statement reads one connection. Verified examples name theirs.
+
+### Which relationships can join an answer
+
+A relationship between two connections may join an answer only if it is in the model, not rejected, and either passed its check or was accepted by a person. Otherwise the answer is refused and names it (`connection_link_not_checked`).
+
+The join path resolver looks inside one connection first. It goes across only when one connection cannot hold the step. A join path is at most 6 relationships long (section 4).
+
+### Splitting a step
+
+Grounding groups each SQL step by connection, in code (`combine/split-plan.ts`).
+
+- Needed datasets in one connection: the step runs there, as before.
+- Needed datasets in several connections: the step becomes one **part step** for each connected group of datasets of one connection, plus a **combine step** that keeps the step's number. Two groups can sit on the same connection.
+- Plans where steps hand values to each other, or where steps that each fit one connection need several together, are first merged into one SQL step.
+- The join tree with the fewest crossing relationships is used. If two or more are equally short, nothing runs (`several_connections`); the refusal asks to name one in the question.
+- A key column that cannot be compared exactly (a date or a boolean) refuses too (`several_connections`).
+
+In Standard mode, a question that needs several connections leaves the simple tier and takes the analytical path. No answer across connections is written by the simple tier.
+
+### Part queries
+
+The SQL Builder writes one query per part step, and no other SQL for the join. Each must:
+
+- return the key columns unchanged under the aliases it is given, and group by them;
+- return every column the combine needs, with the filters applied;
+- have no `LIMIT`, top-N or `ORDER BY`;
+- send only sums and counts for additive figures (a sum and a count for an average or ratio, distinct values as rows for a distinct count).
+
+Code checks this (`combine/check-part.ts`). It fails closed: a query it cannot read is a problem. Problems and advice go back to the model in its single regeneration. A problem that stays refuses the answer (`combine_failed`). A join that crosses connections written inside one warehouse query is a join-check violation.
+
+A part query runs through `runValidatedQuery` like any other statement. A `{{step<N>.<column>}}` value is passed only between steps of the same connection, never from a combine.
+
+### The combine
+
+The combine step runs `combine/linked-combine.ts` on the shared locked DuckDB session (`combine/locked-combine.ts`), the one Deep research uses (DATA_AGENT_RESEARCH.md, "Combine as built").
+
+1. The part check is run again on the SQL that actually ran.
+2. Each part's rows become a typed table `step_<id>`. A cut input is refused (`input_truncated`).
+3. Join keys are normalised as the relationship proof normalises them: numbers without an empty fraction, text trimmed and lower-cased, NULL never matches, decimals at a common scale. Inexact numbers, text against a fraction, dates and booleans are refused.
+4. One model call writes the statement. It sees the table schemas and 5 sample rows, as data. It uses the `sql` phase's model, and one repair uses the repair model. It may answer `CANNOT_COMBINE: <reason>`.
+5. The statement passes the read-only validator, a table check (only `step_` tables, no file or table functions), a dry run, and a join check (`combine/check-combine-joins.ts`). Tables join only on equality of the link's key between the two link tables. Cross joins, natural joins, comma joins and other equalities are refused. So is **fan-out**: an aggregate that would count rows more than once, re-aggregating an average, ratio, distinct or extreme value, and `SUM(DISTINCT)`.
+
+A statement that still fails after the repair refuses the answer (`combine_failed`). The result is capped at 500 rows and marked `truncated` above that.
+
+The Explainer and Verifier see only the answering steps, never the part steps. The requirements check does not run on a combined plan; its requirements are recorded as `inconclusive` (or `not_checked` for kinds the check never reads). A verifier diagnosis returned to the SQL Builder after a combine names the failed code checks only, never a value.
+
+**Model calls.** A Standard answer across connections makes one call more than an analytical answer: the combine.
+
+### Completeness
+
+Every input of a combine is complete or the answer is refused. A part query returns at most `dataAgent.research.intermediateRowCap` rows (default 10000, 100 to 50000). The key is under `research` but applies in **both** modes. A cut input gives `input_truncated`, which names the connection, the datasets and the cap. Nothing is silently joined from part of the data. Single-connection steps keep the 500-row display cap.
+
+### Refusals
+
+`cannotAnswer` is `{ reason, detail, sourceKeys? }`. The answer text is written in code, with no model call, and `detail` is also a caveat. No query answers from one connection only.
+
+| Reason | When |
+|---|---|
+| `several_connections` | Two or more equally short join ways across connections, or key columns that cannot be compared exactly. In Deep research also a step that named a value read from another connection |
+| `connections_not_related` | No relationship path of at most 6 joins connects the datasets |
+| `connection_link_not_checked` | The path needs a relationship between connections that neither passed its check nor was accepted by a person |
+| `connection_unknown` | The connection of a dataset or a statement cannot be told |
+| `cross_source_metric` | The question, plan or SQL uses a metric whose definition spans connections |
+| `input_truncated` | A part result, or a result another step needs, was cut at its row cap |
+| `combine_failed` | A part query or the combine statement could not be made correct, or the model could not write it |
+
+**Still refused, whatever the mode:** a metric defined over several connections; a verified query over several connections (there is no stored form, [ONTOLOGY.md](ONTOLOGY.md#verified-queries-and-connections)); two equally short relationship paths across connections.
+
+### Caveats, metadata and events
+
+A combined answer always states, per combine step: that it joins data of several connections read at slightly different moments, with the connections, datasets and row counts. It adds a caveat when no key was read from a side, when no key matched (an empty join is not a real zero), or when rows read from one side had no match on an unfiltered other side.
+
+| Metadata | Content |
+|---|---|
+| `sourcesUsed`, `crossSource` | `[{ sourceKey, label }]` of the statements that ran; `crossSource: true` with more than one. Absent with one connection |
+| `stepResults[]` | `sourceKey`; `partOf` (a part step); `combine`: `inputs` (`stepId`, `sourceKey`, `datasets`, `rowCount`) and `links` (`relationship`, `from`, `to`, key columns, `matchedKeys`, `unmatchedRows`, `toFiltered?`). Names and counts only |
+| `executedQueries[]` | `sourceKey`. The combine entry has `kind: 'combine'`, engine `duckdb`, `runnableOnSource: false` and no `sourceKey` |
+| `evidence` | `queries[].sourceKey`; the crossing relationships of the combine in `joins` |
+| `plan`, `joinPlan`, `cannotAnswer` | `steps[].combine` and `partOf`; `sourceKey` on steps and datasets; `sourceKeys` and `detail` |
+
+**Stream.** No new event type. The combine step sends `tool_start`, `tool_end` or `tool_error` named `combine_findings`, then `tool_end` for `query_database` with its `executedQuery`, and `step_result` for the joined result. Part steps send step and tool events but no `step_result`.
+
+**Public share.** The rows of part steps are removed; only the joined result is shared. The SQL of the part queries stays in `executedQueries`.
+
+**Diagnostics** carry `sourceKeys`, `crossSource` and the seven reason codes, with a "Connections" line in Markdown. In `shareable` bundles, a statement whose dialect cannot be decided (connections with different engines) is removed.
+
+### Known limits
+
+- The paid answer benchmark was **not run**: there is no LLM key. The accuracy, cost and latency of answers across connections are unmeasured. The suite `knecta-two-sources` ([BENCHMARKS.md](BENCHMARKS.md#47-the-two-source-suite-649)) exists for that.
+- The connections are read at different moments, so a combined figure is not a snapshot.
+- A large join key set is limited by `intermediateRowCap`. A narrower question, or grouping at a coarser grain, can help.
+- Keys that are formatted differently in the two systems (a prefix, leading text) do not match. The caveat for an empty join says so.
+- In Deep research, the guard that stops a value moving between connections recognises **text values only, not numbers** (DATA_AGENT_RESEARCH.md, "Several connections").

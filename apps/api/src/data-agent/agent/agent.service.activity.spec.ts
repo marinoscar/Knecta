@@ -24,7 +24,7 @@ const CHAT = {
     name: 'Ontology',
     status: 'ready',
     semanticModelId: 'model-1',
-    semanticModel: { id: 'model-1', connectionId: 'conn-1', connection: { id: 'conn-1', dbType: 'postgresql' } },
+    semanticModel: { id: 'model-1', sources: [{ key: 'main', connectionId: 'conn-1', databaseName: null, connection: { name: 'Main', dbType: 'postgresql' } }] },
   },
 };
 

@@ -3,6 +3,7 @@ import type { BusinessTermsCatalog, CatalogConcept } from '../../../ontologies/g
 import type { GroundingService } from '../../../ontologies/grounding/grounding.service';
 import type { ContextPack, GroundingOptions } from '../../../ontologies/grounding/grounding.types';
 import type { LocatedMapping, LocatedSubQuestion, ResearchBrief, ResearchSubQuestion } from './types';
+import { routeSteps } from '../utils/source-routing';
 
 /**
  * Research Locate stage (DA4.10, #343; docs/specs/DATA_AGENT_RESEARCH.md
@@ -157,10 +158,17 @@ export async function locateSubQuestion(deps: LocateDeps, input: LocateSubQuesti
     } else {
       joinStatus = 'no_path';
       const named = [...new Set(needs.flatMap((n) => n.datasets))].sort();
-      notAnswerable = {
-        reason: 'no_join_path',
-        detail: `No declared join path connects the datasets of ${needs.map((n) => n.name).join(', ')}: ${named.join(', ')}`,
-      };
+      const sources = deps.settings?.sources;
+      // One source that holds a dataset of every concept lacks a path of its own: the sources are not the reason
+      const inOne = sources?.keys.some((key) => needs.every((n) => n.datasets.some((d) => sources.sourceKeyOf(d) === key)));
+      const across = sources && !inOne ? routeSteps(sources, [{ datasets: named, resolution: { ...pack.joins, status: 'not_connected' } }]) : null;
+      notAnswerable =
+        across?.status === 'refused'
+          ? { reason: across.cannotAnswer.reason, detail: across.cannotAnswer.detail }
+          : {
+              reason: 'no_join_path',
+              detail: `No declared join path connects the datasets of ${needs.map((n) => n.name).join(', ')}: ${named.join(', ')}`,
+            };
     }
   }
 

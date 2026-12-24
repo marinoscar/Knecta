@@ -1,4 +1,6 @@
 import type { OntologyMetric, OntologyModelContext } from '../../../ontologies/neo-ontology.service';
+import type { PackConnections } from '../../../ontologies/sources/answer-sources';
+import { buildConnectionsSection } from './connections.prompt';
 import type { ValueContext } from './values.prompt';
 import type {
   ContextPackConcept,
@@ -22,6 +24,8 @@ export interface SemanticContext {
    * nothing matched), so those prompts have no "Business terms" block.
    */
   businessTerms?: BusinessTermsContext;
+  /** Which connection holds what (#649); absent while the model has one connection. */
+  connections?: PackConnections;
 }
 
 export interface BusinessTermsContext {
@@ -99,6 +103,9 @@ export function buildSemanticContextSection(
 ): string {
   if (!context) return '';
   const parts: string[] = [];
+
+  const connections = buildConnectionsSection(context.connections);
+  if (connections) parts.push(connections);
 
   const model = context.modelContext;
   if (model && (model.aiContext || model.description)) {

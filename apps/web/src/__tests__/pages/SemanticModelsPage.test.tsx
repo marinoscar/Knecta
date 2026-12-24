@@ -96,6 +96,91 @@ describe('SemanticModelsPage', () => {
     });
   });
 
+  describe('Connections of a model', () => {
+    const ventas = { key: 'ventas', connectionId: 'c-1', connectionName: 'Ventas Warehouse', dbType: 'snowflake', databaseName: 'ANALYTICS' };
+    const ops = { key: 'ops', connectionId: 'c-2', connectionName: 'Operaciones', dbType: 'postgresql', databaseName: 'erp' };
+    const finanzas = { key: 'fin', connectionId: 'c-3', connectionName: 'Finanzas', dbType: 'sqlserver', databaseName: 'gl' };
+    const lake = { key: 'lake', connectionId: 'c-4', connectionName: 'Archivo', dbType: 's3', databaseName: null };
+
+    const serve = (sources: unknown[] | undefined, over: object = {}) =>
+      server.use(
+        http.get('*/api/semantic-models', () =>
+          HttpResponse.json({
+            data: {
+              items: [
+                {
+                  id: 'model-1', name: 'Ventas y operaciones', description: null, connectionId: 'c-1', databaseName: 'ANALYTICS', status: 'ready', model: null, modelVersion: 1,
+                  tableCount: 11, fieldCount: 60, relationshipCount: 9, metricCount: 4, createdByUserId: 'user-1', createdAt: '2024-01-01T00:00:00Z', updatedAt: '2024-01-15T10:30:00Z',
+                  connection: { name: 'Ventas Warehouse', dbType: 'snowflake' }, sources, ...over,
+                },
+              ],
+              total: 1, page: 1, pageSize: 20, totalPages: 1,
+            },
+          }),
+        ),
+      );
+    /** The text of a column's cell in the only row. */
+    const cell = async (header: string) => {
+      await screen.findByText('Ventas y operaciones');
+      const index = screen.getAllByRole('columnheader').findIndex((h) => h.textContent === header);
+      return screen.getAllByRole('cell')[index];
+    };
+
+    it.each([['with its source', [ventas]], ['from an API without sources', undefined]])('shows one connection and its database as before, %s', async (_, sources) => {
+      serve(sources);
+      render(<SemanticModelsPage />);
+      expect(await cell('Connection')).toHaveTextContent(/^Ventas Warehouse$/);
+      expect(await cell('Database')).toHaveTextContent(/^ANALYTICS$/);
+    });
+
+    it('shows a dash when the one connection was deleted', async () => {
+      serve([], { connection: null, databaseName: '' });
+      render(<SemanticModelsPage />);
+      expect(await cell('Connection')).toHaveTextContent(/^-$/);
+      expect(await cell('Database')).toHaveTextContent(/^-$/);
+    });
+
+    it('names both connections of a model over two', async () => {
+      serve([ventas, ops]);
+      render(<SemanticModelsPage />);
+      expect(await cell('Connection')).toHaveTextContent(/^Ventas Warehouse, Operaciones$/);
+      expect(await cell('Database')).toHaveTextContent(/^ANALYTICS, erp$/);
+    });
+
+    it('shortens a long list, with every name in the tooltip and for assistive technology', async () => {
+      serve([ventas, ops, finanzas, lake]);
+      const user = userEvent.setup();
+      render(<SemanticModelsPage />);
+      const connections = await cell('Connection');
+      const more = within(connections).getByText('+2 more');
+      expect(more.closest('[aria-hidden]')).not.toBeNull();
+      expect(within(connections).getByText('Ventas Warehouse, Operaciones')).toHaveAttribute('aria-hidden');
+      expect(within(connections).getByText('Ventas Warehouse, Operaciones, Finanzas, Archivo').closest('[aria-hidden]')).toBeNull();
+      expect(within(await cell('Database')).getByText('ANALYTICS, erp, gl, All databases')).toBeInTheDocument();
+      await user.hover(more);
+      expect(await screen.findByRole('tooltip')).toHaveTextContent('Ventas Warehouse, Operaciones, Finanzas, Archivo');
+    });
+
+    it('tells two databases of one connection apart', async () => {
+      serve([ventas, { ...ventas, key: 'ventas_2', databaseName: 'RAW' }]);
+      render(<SemanticModelsPage />);
+      expect(await cell('Connection')).toHaveTextContent(/^Ventas Warehouse · ANALYTICS, Ventas Warehouse · RAW$/);
+    });
+
+    it('names the connections on the phone card', async () => {
+      const restore = mockViewportWidth(390);
+      try {
+        serve([ventas, ops]);
+        render(<SemanticModelsPage />);
+        expect(await screen.findByText('Ventas Warehouse, Operaciones')).toBeInTheDocument();
+        expect(screen.queryByText(/ANALYTICS/)).not.toBeInTheDocument();
+        expect(screen.queryByRole('table')).not.toBeInTheDocument();
+      } finally {
+        restore();
+      }
+    });
+  });
+
   describe('Semantic Models Table', () => {
     it('renders table after loading', async () => {
       render(<SemanticModelsPage />);

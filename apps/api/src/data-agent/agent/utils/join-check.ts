@@ -1,7 +1,7 @@
 import type { GroundedStep, JoinCheckSource, JoinPath, JoinPlanArtifact, QuerySpec } from '../types';
 import type { JoinTreeEdge } from '../../../ontologies/join-paths/join-path-resolver';
 import { stepDatasetScope } from '../nodes/grounding.node';
-import { analyzeSql, datasetOfTable, tableKey } from '../sql/sql-analysis';
+import { analyzeSql, datasetOfTable, datasetsIn, tableKey, tableRef } from '../sql/sql-analysis';
 import type { DatasetTableRef, SqlAnalysis, SqlDialect } from '../sql/sql-analysis';
 import { neutraliseStepRefs } from '../sql/step-values';
 
@@ -17,10 +17,18 @@ export type { DatasetTableRef };
 
 const lower = (s: string) => s.toLowerCase();
 
-/** Every relationship the step allows: its tree, or all its alternatives. */
+const stepEdges = (step: GroundedStep): JoinTreeEdge[] => [...(step.tree?.edges ?? []), ...step.alternatives.flatMap((a) => a.edges)];
+
+/**
+ * Every relationship the step allows as a join in SQL: its tree, or all its
+ * alternatives, without those between two connections (#649).
+ */
 function allowedEdges(step: GroundedStep): JoinTreeEdge[] {
-  return [...(step.tree?.edges ?? []), ...step.alternatives.flatMap((a) => a.edges)];
+  return stepEdges(step).filter((e) => !e.crossSource);
 }
+
+const betweenConnections = (names: string[]): string =>
+  `${names.map((n) => `"${n}"`).join(', ')} ${names.length === 1 ? 'connects' : 'connect'} datasets of different connections and cannot be joined in SQL.`;
 
 /** SQL analysis input of the join check (DA4.3): the dialect and the datasets the tables map to. */
 export interface SqlJoinCheckInput {
@@ -82,7 +90,9 @@ function declaredViolations(spec: QuerySpec, step: GroundedStep | undefined): st
 
   const scope = stepDatasetScope(step);
   const scopeByLower = new Map(scope.map((d) => [lower(d), d]));
-  const edges = allowedEdges(step);
+  // A combine in memory joins through the relationships between connections, and only those (#649)
+  const combine = spec.engine === 'duckdb' ? step.combine : undefined;
+  const edges = combine ? stepEdges(step).filter((e) => e.crossSource) : allowedEdges(step);
   const allowedNames = [...new Set(edges.map((e) => e.relationshipName))];
 
   if (datasetsUsed.length === 0) {
@@ -95,7 +105,10 @@ function declaredViolations(spec: QuerySpec, step: GroundedStep | undefined): st
     );
   }
 
-  const unknownRelationships = relationshipsUsed.filter((r) => !allowedNames.includes(r));
+  const crossing = relationshipsUsed.filter((r) => !allowedNames.includes(r) && stepEdges(step).some((e) => e.crossSource && e.relationshipName === r));
+  if (crossing.length > 0) violations.push(`${prefix}: ${betweenConnections(crossing)}`);
+
+  const unknownRelationships = relationshipsUsed.filter((r) => !allowedNames.includes(r) && !crossing.includes(r));
   if (unknownRelationships.length > 0) {
     violations.push(
       allowedNames.length > 0
@@ -128,6 +141,11 @@ function declaredViolations(spec: QuerySpec, step: GroundedStep | undefined): st
     while (parent.get(r) !== r) r = parent.get(r)!;
     return r;
   };
+  for (const { datasets } of combine?.inputs ?? []) {
+    // One result: its datasets were joined by the query of their connection
+    const own = datasets.filter((d) => usedSet.has(d));
+    for (const d of own.slice(1)) parent.set(find(d), find(own[0]));
+  }
   const reported = new Set<string>();
   for (const e of usedEdges) {
     if (!usedSet.has(e.fromDataset) || !usedSet.has(e.toDataset)) {
@@ -156,7 +174,8 @@ function declaredViolations(spec: QuerySpec, step: GroundedStep | undefined): st
 
 /** Options of `checkAllQueryJoins`: with a dialect, the statements themselves are checked (DA4.3). */
 export interface JoinCheckOptions {
-  dialect: SqlDialect | null;
+  /** The dialect of the statements; per step when they run on several connections (#649). */
+  dialect: SqlDialect | null | ((stepId: number) => SqlDialect | null);
 }
 
 /**
@@ -171,10 +190,10 @@ export function joinCheckReport(
 ): { violations: string[]; checks: QueryJoinCheck[] } {
   if (!joinPlan?.steps || joinPlan.steps.length === 0) return { violations: [], checks: [] };
   const byId = new Map(joinPlan.steps.map((s) => [s.stepId, s]));
-  const sql: SqlJoinCheckInput | undefined = options
-    ? { dialect: options.dialect, datasets: (joinPlan.relevantDatasets ?? []).map((d) => ({ name: d.name, source: d.source })) }
-    : undefined;
-  const checks = querySpecs.map((spec) => checkQueryJoinsDetailed(spec, byId.get(spec.stepId), sql));
+  const datasets = (joinPlan.relevantDatasets ?? []).map(tableRef);
+  const sqlOf = (stepId: number): SqlJoinCheckInput | undefined =>
+    options ? { dialect: typeof options.dialect === 'function' ? options.dialect(stepId) : options.dialect, datasets: datasetsIn(datasets, byId.get(stepId)?.sourceKey) } : undefined;
+  const checks = querySpecs.map((spec) => checkQueryJoinsDetailed(spec, byId.get(spec.stepId), sqlOf(spec.stepId)));
   return { violations: checks.flatMap((c) => c.violations), checks };
 }
 
@@ -246,6 +265,11 @@ function parsedJoinViolations(
       ? `ON ${join.on.map((p) => `${left}.${p.leftColumn} = ${right}.${p.rightColumn}`).join(' AND ')}`
       : 'without a column equality';
     const matches = matchingEdges(left, right, join.on, edges);
+    const crossed = matches.length === 0 ? matchingEdges(left, right, join.on, stepEdges(step).filter((e) => e.crossSource)) : [];
+    if (crossed.length > 0) {
+      violations.push(`${prefix}: the SQL joins ${left} and ${right}, but ${betweenConnections([...new Set(crossed[0].map((e) => e.relationshipName))])}`);
+      continue;
+    }
     if (matches.length === 0) {
       const declaredForPair = edges.filter(
         (e) => (e.fromDataset === left && e.toDataset === right) || (e.fromDataset === right && e.toDataset === left),
@@ -281,7 +305,7 @@ export function applyUsedJoins(joinPlan: JoinPlanArtifact, querySpecs: QuerySpec
     if (!spec) return step;
     const used = [...new Set(spec.relationshipsUsed ?? [])];
     const seen = new Set<string>();
-    const edges = allowedEdges(step).filter((e) => {
+    const edges = (spec.engine === 'duckdb' && step.combine ? stepEdges(step).filter((e) => e.crossSource) : allowedEdges(step)).filter((e) => {
       if (!used.includes(e.relationshipName) || seen.has(e.relationshipName)) return false;
       seen.add(e.relationshipName);
       return true;

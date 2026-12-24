@@ -984,7 +984,10 @@ export class DataAgentService {
 
     if (raw.plan !== undefined) safeMetadata.plan = raw.plan;
     if (joinPlan !== undefined) safeMetadata.joinPlan = joinPlan;
-    if (raw.stepResults !== undefined) safeMetadata.stepResults = raw.stepResults;
+    // #649: the rows read from one connection to be joined are not the answer; only the joined result is shared
+    if (raw.stepResults !== undefined) {
+      safeMetadata.stepResults = Array.isArray(raw.stepResults) ? raw.stepResults.filter((r: any) => r?.partOf === undefined) : raw.stepResults;
+    }
     if (raw.verificationReport !== undefined) safeMetadata.verificationReport = raw.verificationReport;
     if (raw.dataLineage !== undefined) safeMetadata.dataLineage = raw.dataLineage;
     if (raw.cannotAnswer !== undefined) safeMetadata.cannotAnswer = raw.cannotAnswer;

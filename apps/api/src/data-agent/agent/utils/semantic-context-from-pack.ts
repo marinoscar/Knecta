@@ -19,7 +19,9 @@ export function semanticContextFromPack(pack: ContextPack): SemanticContext | nu
     (pack.concepts?.length ?? 0) > 0 || (pack.conceptRelationships?.length ?? 0) > 0
       ? { concepts: pack.concepts ?? [], relationships: pack.conceptRelationships ?? [] }
       : undefined;
-  const extra = { ...(values ? { values } : {}), ...(businessTerms ? { businessTerms } : {}) };
-  if (!pack.model) return values || businessTerms ? { metrics: [], modelContext: null, ...extra } : null;
-  return { metrics: pack.metrics, modelContext: pack.model, ...extra };
+  const { connections } = pack;
+  const extra = { ...(values ? { values } : {}), ...(businessTerms ? { businessTerms } : {}), ...(connections ? { connections } : {}) };
+  if (!pack.model) return values || businessTerms || connections ? { metrics: [], modelContext: null, ...extra } : null;
+  // A metric over several connections has no formula for one statement (#649): the Connections block names it
+  return { metrics: connections ? pack.metrics.filter((m) => !m.crossSource) : pack.metrics, modelContext: pack.model, ...extra };
 }

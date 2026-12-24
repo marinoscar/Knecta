@@ -3,6 +3,9 @@ import { isLlmTimeoutError } from '../utils/activity';
 import { DataAgentStateType } from '../state';
 import { CannotAnswerArtifact, GroundedStep, JoinPlanArtifact, QuerySpec, RequirementCheck, RequirementsReport, RouterQuery, RoutingInfo } from '../types';
 import { EmitFn } from '../graph';
+import type { QuerySource } from '../../../ontologies/sources/answer-sources';
+import { promptDatabaseType } from '../prompts/connections.prompt';
+import { canBeJoined, routeSteps, statementRoute, stateSource } from '../utils/source-routing';
 import { buildRouterPrompt } from '../prompts/router.prompt';
 import { extractTokenUsage, mergeTokenUsage } from '../utils/token-tracker';
 import { DataAgentTracer, traceStructured } from '../utils/data-agent-tracer';
@@ -39,6 +42,9 @@ import { buildRequirementsReport, checkRequirements, unmetRequirementViolations 
  * plan, a version 2 join plan with the edges used, and the query spec
  * (marked `dryRunPassed`, so the Executor does not dry-run it again).
  */
+
+/** Why a query goes to the analytical tier when its data is in several connections (#649). */
+const NEEDS_SEVERAL_CONNECTIONS = 'the question needs data of several connections';
 
 type DatasetDetail = { name: string; description: string; source: string; yaml: string };
 
@@ -128,7 +134,8 @@ export function createValidateNode(
       let query = state.routerQuery;
       if (!query?.sql) return escalate('the router returned no query', {});
 
-      const topology = await joinPathResolver.getTopology(ontologyId);
+      const stored = await joinPathResolver.getTopology(ontologyId);
+      const topology = state.sources ? state.sources.markTopology(stored) : stored;
       const known = new Map<string, DatasetDetail>();
       const packDetails: DatasetDetail[] = state.contextPack?.datasets?.length
         ? state.contextPack.datasets.map((d) => ({ name: d.name, description: d.description, source: d.source, yaml: d.yaml }))
@@ -148,11 +155,40 @@ export function createValidateNode(
         return new Map([...known.values()].map((d) => [d.name, { name: d.name, source: d.source, yaml: d.yaml }]));
       };
 
+      // ── Which connection the query runs on (#649), when the model has several ──
+      const { sources } = state;
+      let place: QuerySource | null = null;
+      /**
+       * Null when the query reads one connection, which sets `place`. Else the
+       * refusal, or `several`: the plan of the analytical tier is split over
+       * connections, one query cannot be.
+       */
+      const notOnOneConnection = async (q: RouterQuery): Promise<CannotAnswerArtifact | 'several' | null> => {
+        if (!sources) return null;
+        const datasets = [...new Set(q.datasetsUsed.map((d) => resolveName(d)).filter((d): d is string => d !== null))];
+        const across = datasets.length > 1 && sources.forDatasets(datasets).status !== 'source';
+        const resolution = across ? await joinPathResolver.resolve(ontologyId, datasets, { sources }) : undefined;
+        const answer = routeSteps(sources, [{ datasets, resolution }], state.carriedDatasets);
+        if (answer.status === 'several') return 'several';
+        if (answer.status === 'refused') return answer.cannotAnswer;
+        // The tables of the statement have to be there too, those it does not list included
+        const route = statementRoute(sources, answer.status === 'source' ? answer.source.sourceKey : null, state.contextPack?.metrics);
+        const [main, reconcile] = [route(q.sql), q.reconcileSql ? route(q.reconcileSql) : null];
+        for (const statement of [main, reconcile]) {
+          if (!statement || statement.ok) continue;
+          return canBeJoined(statement.cannotAnswer) ? 'several' : statement.cannotAnswer;
+        }
+        if (!main.ok) return main.cannotAnswer;
+        place = main.source;
+        return null;
+      };
+      const runsOn = () => (place as QuerySource | null) ?? { connectionId, databaseName, databaseType: state.databaseType };
+
       /** Error of the last dry run, until it is known whether a repair replaced the query. */
       let dryRunFailure: Pick<SqlFailure, 'message' | 'code'> | null = null;
       const recordFailure = (attemptName: SqlFailure['attempt']) => {
         if (!dryRunFailure) return;
-        sqlErrors?.record({ kind: 'simple_query', engine: state.databaseType, stepId: 1, datasets: packDetails }, [
+        sqlErrors?.record({ kind: 'simple_query', engine: runsOn().databaseType, stepId: 1, datasets: packDetails }, [
           { attempt: attemptName, stage: 'validate', ...dryRunFailure },
         ]);
       };
@@ -163,15 +199,17 @@ export function createValidateNode(
           topology,
           resolveName,
           datasets: await loadSchemas(q),
-          resolve: (datasets) => joinPathResolver.resolve(ontologyId, datasets),
+          resolve: (datasets) =>
+            sources ? joinPathResolver.resolve(ontologyId, datasets, { sources }) : joinPathResolver.resolve(ontologyId, datasets),
         });
         // A placeholder nothing fills (#558) is a violation before the dry run
-        const placeholders = findPlaceholders(q.sql, { dialect: sqlDialectOf(state.databaseType) });
+        const placeholders = findPlaceholders(q.sql, { dialect: sqlDialectOf(runsOn().databaseType) });
         const violations = [...check.violations, ...(placeholders.length > 0 ? [placeholderError(placeholders)] : [])];
         if (placeholders.length > 0) dryRunFailure = { message: placeholderError(placeholders), code: UNFILLED_PLACEHOLDER };
         if (violations.length > 0) return { check, violations, dryRunPassed: false };
         try {
-          const { data } = await discoveryService.validateQuery(connectionId, q.sql, databaseName);
+          const at = runsOn();
+          const { data } = await discoveryService.validateQuery(at.connectionId, q.sql, at.databaseName);
           if (data.ok) return { check, violations: [], dryRunPassed: true };
           dryRunFailure = { message: data.error, code: errorCodeOf(data) };
           return {
@@ -190,6 +228,9 @@ export function createValidateNode(
         }
       };
 
+      const elsewhere = await notOnOneConnection(query);
+      if (elsewhere === 'several') return escalate(NEEDS_SEVERAL_CONNECTIONS, {});
+      if (elsewhere) return refuse(elsewhere, {});
       let outcome = await attempt(query);
       let repairs = 0;
       let firstViolations: string[] | undefined;
@@ -209,7 +250,7 @@ export function createValidateNode(
 
         // ── One repair call with the specific violations ──
         const routerPrompt = buildRouterPrompt({
-          databaseType: state.databaseType,
+          databaseType: place ? runsOn().databaseType : promptDatabaseType(state),
           clarificationRound: state.clarificationRound,
           datasets: state.relevantDatasetDetails ?? [],
           otherDatasetNames: [],
@@ -224,7 +265,7 @@ export function createValidateNode(
         const named = outcome.warehouseError
           ? suggestRepairNames({
               error: outcome.warehouseError,
-              databaseType: state.databaseType,
+              databaseType: runsOn().databaseType,
               datasets: packDetails,
               datasetsUsed: outcome.check.datasets,
             })
@@ -271,6 +312,9 @@ export function createValidateNode(
         }
         const brokenRepair = await brokenIn(repaired, null);
         if (brokenRepair) return refuse(brokenRepair, { repairs, violations: firstViolations });
+        const repairedElsewhere = await notOnOneConnection(repaired);
+        if (repairedElsewhere === 'several') return escalate(NEEDS_SEVERAL_CONNECTIONS, { repairs, violations: firstViolations });
+        if (repairedElsewhere) return refuse(repairedElsewhere, { repairs, violations: firstViolations });
         query = repaired;
         outcome = await attempt(query);
         // Still unmet after the repair: accepted, recorded, stated as a caveat (no third call)
@@ -302,6 +346,7 @@ export function createValidateNode(
         droppedDatasets: [],
         warnings: [],
         relationshipsUsed: [...query.relationshipsUsed],
+        ...(place ? { sourceKey: (place as QuerySource).sourceKey } : {}),
         ...(check.fanOut
           ? { fanOut: { classification: check.fanOut.classification, measureDatasets: check.measureDatasets, reasons: check.fanOut.reasons } }
           : {}),
@@ -312,7 +357,7 @@ export function createValidateNode(
           .filter((d) => known.has(d))
           .map((d) => {
             const k = known.get(d)!;
-            return { name: k.name, description: k.description ?? '', source: k.source ?? '', yaml: k.yaml ?? '' };
+            return { name: k.name, description: k.description ?? '', source: k.source ?? '', yaml: k.yaml ?? '', ...(state.sources?.sourceKeyOf(k.name) ? { sourceKey: state.sources.sourceKeyOf(k.name)! } : {}) };
           }),
         joinPaths: joinPathsFromSteps([step]),
         notes: '',
@@ -365,6 +410,7 @@ export function createValidateNode(
         plan,
         joinPlan,
         querySpecs: [querySpec],
+        ...(place ? stateSource(place) : {}),
         ...(requirementsReport ? { requirementsReport } : {}),
         currentPhase: 'validate',
         tokensUsed: tokens,

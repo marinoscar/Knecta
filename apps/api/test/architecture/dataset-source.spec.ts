@@ -21,7 +21,9 @@ const HELPER = 'semantic-models/sources/dataset-source.ts';
 const OTHER_NAMES: Record<string, string> = {
   'benchmarks/control/schema-dump.ts': 'a table name in CREATE TABLE',
   'benchmarks/generated/semantic-model-score.ts': 'a column reference in an expression',
-  'connections/drivers/datalake-base.driver.ts': 'a table name of a query',
+  'data-agent/agent/combine/check-part.ts': 'the schema of a table in a query',
+  'data-agent/agent/combine/linked-combine.ts': 'a number',
+  'data-agent/agent/evidence/build-evidence.ts': 'a column reference',
   'data-agent/agent/suggestions/follow-ups.ts': 'a column reference',
   'data-agent/agent/utils/name-suggestions.ts': 'a name in a warehouse error',
   'data-agent/agent/utils/result-columns.ts': 'a result column',

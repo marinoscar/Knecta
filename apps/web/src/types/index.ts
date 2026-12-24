@@ -631,24 +631,6 @@ export interface CreateRunPayload {
 // Discovery
 // ==========================================
 
-export interface DatabaseInfo {
-  name: string;
-  catalog?: string;
-}
-
-export interface SchemaInfo {
-  name: string;
-  database: string;
-}
-
-export interface TableInfo {
-  name: string;
-  schema: string;
-  database: string;
-  type: 'TABLE' | 'VIEW';
-  rowCountEstimate?: number;
-}
-
 export interface ColumnInfo {
   name: string;
   dataType: string;
@@ -879,10 +861,41 @@ export interface ResultColumn {
 export type ResultCell = string | number | boolean | null;
 
 /** One step of `metadata.stepResults`. */
-export interface StepResultMetadata {
+/** How the keys of one relationship between two connections matched (#649): names and counts, never a key. */
+export interface CombineLinkCounts {
+  relationship: string;
+  from: string;
+  to: string;
+  /** Distinct keys per side, and those on both. */
+  fromKeys: number;
+  toKeys: number;
+  matchedKeys: number;
+  /** Rows of the `from` side whose key is empty or on no row of the other. */
+  unmatchedRows: number;
+  /** The other side's query has a filter, so rows without a match are expected. */
+  toFiltered?: boolean;
+}
+
+/** What a step that joined results of several connections in memory read and matched (#649). */
+export interface StepCombineOutcome {
+  inputs: Array<{ stepId: number; sourceKey: string; datasets: string[]; rowCount: number }>;
+  links: CombineLinkCounts[];
+}
+
+/** Fields of a plan step, a grounded step or a step result in a model with several connections (#649). */
+export interface StepSourceFields {
+  /** The connection it read. */
+  sourceKey?: string;
+  /** The step it reads an input for: it is not an answer of its own. */
+  partOf?: number;
+}
+
+export interface StepResultMetadata extends StepSourceFields {
   stepId: number;
   description: string;
   strategy: string;
+  /** Set on a step that joined the results of its parts. */
+  combine?: StepCombineOutcome;
   sqlResult?: {
     rowCount: number;
     columns: string[];
@@ -1005,6 +1018,8 @@ export interface EvidenceQuery {
   rowCount: number;
   truncated: boolean;
   executedAt: string;
+  /** The connection it ran on, in a model with several; absent on the statement that joined them (#649). */
+  sourceKey?: string;
 }
 
 /** Built in code from the SQL that ran, never by a model. Data answers only. */
@@ -1058,6 +1073,8 @@ export interface ExecutedQuery {
   durationMs: number;
   executedAt: string;
   error?: string;
+  /** The connection it ran on, in a model with several; absent on a combine query (#649). */
+  sourceKey?: string;
 }
 
 /** An executed query of a shared message: no ids or timings. */
@@ -1167,6 +1184,16 @@ export interface ResearchBrief {
   toolCalls: number;
 }
 
+/** Why data of several connections could not be brought together (#649): `cannotAnswer.reason`, or a sub-question's. */
+export type SourceRefusalReason =
+  | 'several_connections'
+  | 'connections_not_related'
+  | 'connection_link_not_checked'
+  | 'connection_unknown'
+  | 'cross_source_metric'
+  | 'input_truncated'
+  | 'combine_failed';
+
 export interface ResearchLocatedSubQuestion {
   subQuestionId: string;
   concepts: string[];
@@ -1176,7 +1203,7 @@ export interface ResearchLocatedSubQuestion {
   metrics: string[];
   joinStatus: 'resolved' | 'none_needed' | 'no_path' | 'not_checked';
   warnings: string[];
-  notAnswerable?: { reason: 'no_data_yet' | 'no_join_path' | 'input_truncated'; detail: string };
+  notAnswerable?: { reason: 'no_data_yet' | 'no_join_path' | SourceRefusalReason; detail: string };
 }
 
 export type FindingStatus = 'confirmed' | 'inconclusive' | 'not_answerable';
@@ -1336,7 +1363,7 @@ export interface DataChatMessage {
     plan?: {
       complexity: 'simple' | 'analytical' | 'conversational' | 'information';
       intent: string;
-      steps: Array<{ id: number; description: string; strategy: string }>;
+      steps: Array<{ id: number; description: string; strategy: string; datasets?: string[] } & StepSourceFields>;
     };
     verificationReport?: {
       status?: 'passed' | 'failed' | 'skipped' | 'inconclusive';
@@ -1387,6 +1414,10 @@ export interface DataChatMessage {
     evidence?: Evidence;
     /** Every statement that ran for the answer, in run order (DA4.20); absent on older messages. */
     executedQueries?: ExecutedQuery[];
+    /** The connections the answer read (#649); absent for a model with one. */
+    sourcesUsed?: Array<{ sourceKey: string; label: string }>;
+    /** The answer read more than one connection (#649). */
+    crossSource?: boolean;
     /** Guard outcomes (DA4.4); absent when no such guard ran. */
     guards?: { metricConformance?: MetricConformanceOutcome; sourceChanges?: SourceChangesOutcome };
     /** Next questions built in code from the evidence and the context pack (DA4.22); absent when none or the setting is off. */
@@ -1404,7 +1435,12 @@ export interface DataChatMessage {
       tracesRetentionDays?: number;
     };
     cannotAnswer?: {
+      /** A code (`no_matching_data`, a `SourceRefusalReason`, …) or a sentence. */
       reason: string;
+      /** The reason in words, as the answer states it. */
+      detail?: string;
+      /** The connections the question needs (#649). */
+      sourceKeys?: string[];
       /** Concepts of the question the ontology has no match for (reason 'no_matching_data'). */
       missingConcepts?: string[];
       missingDatasets?: string[];
@@ -1640,7 +1676,7 @@ export interface SharedChatMessage {
     plan?: {
       complexity?: string;
       intent?: string;
-      steps?: Array<{ id: number; description: string; strategy: string }>;
+      steps?: Array<{ id: number; description: string; strategy: string; datasets?: string[] } & StepSourceFields>;
     };
     stepResults?: Array<{
       stepId: number;
@@ -1650,7 +1686,9 @@ export interface SharedChatMessage {
       pythonResult?: { stdout: string; charts?: string[] };
       chartSpec?: unknown;
       error?: string;
-    }>;
+      /** Set on a step that joined results of several connections (#649); the share leaves its parts out. */
+      combine?: StepCombineOutcome;
+    } & StepSourceFields>;
     verificationReport?: {
       status?: 'passed' | 'failed' | 'skipped' | 'inconclusive';
       passed: boolean;
@@ -1678,7 +1716,12 @@ export interface SharedChatMessage {
       }>;
     };
     cannotAnswer?: {
+      /** A code (`no_matching_data`, a `SourceRefusalReason`, …) or a sentence. */
       reason: string;
+      /** The reason in words, as the answer states it. */
+      detail?: string;
+      /** The connections the question needs (#649). */
+      sourceKeys?: string[];
       /** Concepts of the question the ontology has no match for (reason 'no_matching_data'). */
       missingConcepts?: string[];
       missingDatasets?: string[];

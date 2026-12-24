@@ -190,7 +190,7 @@ describe('file connections (DuckDB)', () => {
         ['email', 'VARCHAR', 'YES'],
       ],
     }));
-    const session = new DataLakeSession(fakeDuck(query) as any, () => ({}));
+    const session = new DataLakeSession(fakeDuck(query) as any, async () => []);
 
     expect(await session.describe(`${ZERO_ROWS};`)).toEqual([
       { name: 'id', dataType: 'integer' },
@@ -203,7 +203,7 @@ describe('file connections (DuckDB)', () => {
   it('interrupts a statement past the time limit and fails with a timeout', async () => {
     const duck = fakeDuck(jest.fn());
     duck.queryCapped.mockImplementation(() => new Promise(() => undefined));
-    const session = new DataLakeSession(duck as any, () => ({}), 20);
+    const session = new DataLakeSession(duck as any, async () => [], 20);
 
     await expect(session.query('SELECT 1 AS a', 5)).rejects.toThrow('statement timeout');
     expect(duck.interrupt).toHaveBeenCalledTimes(1);
@@ -212,7 +212,7 @@ describe('file connections (DuckDB)', () => {
   it('has no time limit unless one is asked for', async () => {
     const duck = fakeDuck(jest.fn());
     duck.queryCapped.mockResolvedValue({ columns: ['a'], rows: [[1]] });
-    const session = new DataLakeSession(duck as any, () => ({}));
+    const session = new DataLakeSession(duck as any, async () => []);
 
     expect(await session.query('SELECT 1 AS a', 5)).toEqual({ columns: ['a'], rows: [[1]], rowCount: 1, truncated: false });
     expect(duck.interrupt).not.toHaveBeenCalled();

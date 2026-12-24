@@ -9,10 +9,8 @@ import * as ts from 'typescript';
  * wrong for a model across connections.
  *
  * - No new code reads the pair from a model. It asks
- *   `SemanticModelSourcesService`. Code written before #638 goes through the
- *   shim `sources/legacy-source.ts` and is listed in LEGACY_READERS with the
- *   issue that moves it. The list only gets shorter: a reader that no longer
- *   uses the shim must be taken off it.
+ *   `SemanticModelSourcesService`, or selects `sources`. There are no
+ *   exceptions: the last reader of the first source only went with #649.
  * - Only `semantic-models/sources/` touches the table `semantic_model_sources`.
  * - Whatever creates a semantic model writes its sources in the same write.
  *
@@ -21,12 +19,6 @@ import * as ts from 'typescript';
  * MODEL_NAMES.
  */
 const SRC = join(__dirname, '../../src');
-
-const LEGACY_READERS: Record<string, string> = {
-  'data-agent/agent/agent.service.ts': '#649',
-  'data-agent/diagnostics/diagnostics.service.ts': '#649',
-  'benchmarks/own-ontology/own-ontology-suite.service.ts': '#649',
-};
 
 /** Not readers: the API response, which keeps the pair for one release. */
 const RESPONSE_MAPPERS = ['semantic-models/semantic-models.service.ts'];
@@ -90,7 +82,6 @@ interface Findings {
   reads: string[];
   /** The pair asked for in a query on a model, or through a relation to one. */
   queries: string[];
-  usesShim: boolean;
   touchesTable: boolean;
   /** `semanticModel.create` calls that write no `sources`. */
   createsWithoutSources: number;
@@ -99,7 +90,7 @@ interface Findings {
 
 function inspect(text: string): Findings {
   const file = parse(text);
-  const out: Findings = { reads: [], queries: [], usesShim: false, touchesTable: false, createsWithoutSources: 0, creates: 0 };
+  const out: Findings = { reads: [], queries: [], touchesTable: false, createsWithoutSources: 0, creates: 0 };
 
   const models = new Set(MODEL_NAMES);
   visit(file, (n) => {
@@ -139,7 +130,6 @@ function inspect(text: string): Findings {
     }
     // A relation to a model: `semanticModel: { select: { connectionId: true } }`
     if (ts.isPropertyAssignment(n) && keyOf(n) === 'semanticModel') out.queries.push(...pairIn(n.initializer, ['select', 'include', 'is']));
-    if (ts.isImportDeclaration(n) && /\/legacy-source$/.test((n.moduleSpecifier as ts.StringLiteral).text)) out.usesShim = true;
   });
   return out;
 }
@@ -148,24 +138,19 @@ const files = new Map(
   sourceFiles(SRC)
     .map((abs) => [relative(SRC, abs).replace(/\\/g, '/'), readFileSync(abs, 'utf8')] as const)
     // Cheap filter before parsing: nothing below can match without one of these words
-    .filter(([, text]) => /semanticModel|legacy-source|\b(connectionId|databaseName)\b/.test(text))
+    .filter(([, text]) => /semanticModel|\b(connectionId|databaseName)\b/.test(text))
     .map(([path, text]) => [path, inspect(text)] as const),
 );
 const outside = [...files].filter(([path]) => !path.startsWith(SOURCES_FOLDER));
 
 describe('architecture: the sources of a semantic model (#638)', () => {
-  it('no code but the named exceptions reads the connection or the database from a model', () => {
-    const allowed = (path: string) => path in LEGACY_READERS || RESPONSE_MAPPERS.includes(path);
-    const readers = outside.filter(([path, f]) => f.reads.length > 0 && !allowed(path));
+  it('no code but the API response reads the connection or the database from a model', () => {
+    const readers = outside.filter(([path, f]) => f.reads.length > 0 && !RESPONSE_MAPPERS.includes(path));
     expect(readers.map(([path, f]) => `${path}: ${f.reads.join(', ')}`)).toEqual([]);
   });
 
-  it('only the named legacy readers use the shim, and each of them still does', () => {
-    expect(outside.filter(([, f]) => f.usesShim).map(([path]) => path).sort()).toEqual(Object.keys(LEGACY_READERS).sort());
-  });
-
-  it('only the named legacy readers ask a query for the pair', () => {
-    const asking = outside.filter(([path, f]) => f.queries.length > 0 && !(path in LEGACY_READERS) && !RESPONSE_MAPPERS.includes(path));
+  it('no code but the API response asks a query for the pair', () => {
+    const asking = outside.filter(([path, f]) => f.queries.length > 0 && !RESPONSE_MAPPERS.includes(path));
     expect(asking.map(([path, f]) => `${path}: ${f.queries.join(', ')}`)).toEqual([]);
   });
 

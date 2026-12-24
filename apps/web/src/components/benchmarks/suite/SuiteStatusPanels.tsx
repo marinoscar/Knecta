@@ -24,9 +24,20 @@ export interface SuiteInstallPanelProps {
 /** Not installed: what Install creates. */
 export function SuiteInstallPanel({ suite, canInstall, starting, onInstall }: SuiteInstallPanelProps) {
   const c = suite.counts;
+  // A suite over several connections names them (#649)
+  const sources = suite.sources ?? [];
   const items = [
-    `A separate PostgreSQL database on the Knecta server with ${fmt(c.tables)} tables and ${fmt(c.rows)} rows of sample data.`,
-    'A read-only login for that database and a connection that uses it.',
+    ...(sources.length > 0
+      ? [
+          `${sources.length} separate PostgreSQL databases on the Knecta server with ${fmt(c.tables)} tables and ${fmt(c.rows)} rows of sample data: ${sources
+            .map((s) => `${s.title} (${fmt(s.tables)} ${s.tables === 1 ? 'table' : 'tables'})`)
+            .join(', ')}.`,
+          'A read-only login and a connection for each of them.',
+        ]
+      : [
+          `A separate PostgreSQL database on the Knecta server with ${fmt(c.tables)} tables and ${fmt(c.rows)} rows of sample data.`,
+          'A read-only login for that database and a connection that uses it.',
+        ]),
     `The gold semantic model: ${fmt(c.datasets)} datasets, ${fmt(c.relationships)} relationships, ${fmt(c.metrics)} metrics.`,
     'An ontology built from it, hidden from the Data Agent until you switch it on.',
     `The value index and ${fmt(c.verifiedQueries)} verified examples.`,

@@ -219,8 +219,11 @@ jobs:
         run: npm run prisma:migrate
         working-directory: apps/api
 
+      # multi-connection-e2e: one semantic model over two databases, from the
+      # connections to the answer (epic #635). benchmarks-e2e.pg also matches
+      # the two-source suite (two-sources-benchmarks-e2e.pg).
       - name: Run the benchmarks end-to-end test
-        run: npx jest --config ./test/jest.config.js benchmarks-e2e.pg research-e2e.pg -w 1
+        run: npx jest --config ./test/jest.config.js benchmarks-e2e.pg research-e2e.pg multi-connection-e2e.pg -w 1
         working-directory: apps/api
 
   # Ontology Doctor (epic #565) on a real PostgreSQL and Neo4j: tables,

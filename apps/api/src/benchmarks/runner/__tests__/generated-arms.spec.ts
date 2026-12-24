@@ -43,6 +43,33 @@ function makeService(prisma: FakePrisma, generated: any, outOfDate: string | nul
 const input = (arms: StartBenchmarkInput['arms']): StartBenchmarkInput => ({ name: 'Gen', suiteKey: 'knecta-fixture', arms, orderSeed: 1 });
 const current = { ontologyId: 'gen-onto', semanticModelId: 'gen-model', modelHash: 'sha256:gen', cacheKey: 'sha256:key' };
 
+describe('BenchmarksService.start on a suite over several connections (#649)', () => {
+  const start = async (arms: StartBenchmarkInput['arms']) => {
+    const prisma = new FakePrisma();
+    const generated = { requireCurrent: jest.fn() };
+    const service = makeService(prisma, generated);
+    (service as any).registry.load.mockReturnValue({ manifest: { key: 'knecta-two-sources', version: 3, sources: { list: [], crossingRelationships: [] } }, questions: QUESTIONS });
+    try {
+      await service.start({ ...input(arms), suiteKey: 'knecta-two-sources' }, USER);
+    } finally {
+      service.onModuleDestroy();
+      expect(generated.requireCurrent).not.toHaveBeenCalled();
+    }
+    return prisma.benchmark.rows;
+  };
+  it('refuses schema_only and generated arms', async () => {
+    await expect(start([{ label: 'Control', provider: 'openai', mode: 'schema_only' }])).rejects.toMatchObject({ response: { code: 'INVALID_BENCHMARK' } });
+    await expect(start([{ label: 'Gen', provider: 'openai', semantics: 'generated' }])).rejects.toMatchObject({ response: { code: 'INVALID_BENCHMARK' } });
+  });
+  it('starts gold arms in both agent modes', async () => {
+    const rows = await start([
+      { label: 'Standard', provider: 'openai' },
+      { label: 'Research', provider: 'openai', agentMode: 'deep_research' },
+    ]);
+    expect(rows).toHaveLength(1);
+  });
+});
+
 describe('BenchmarksService.start with generated semantics', () => {
   it('needs a current generated variant: the 409 of requireCurrent reaches the caller', async () => {
     const generated = {

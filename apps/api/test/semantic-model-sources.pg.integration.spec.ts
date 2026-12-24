@@ -359,7 +359,10 @@ describeSourcesPg('Model sources on PostgreSQL (integration, #638)', () => {
               : target[property],
       });
       const install = new SuiteInstallService(client, {} as any, new SuiteRegistry(), {} as any, {} as any, {} as any, {} as any, {} as any, {} as any);
-      return (install as any).ensureGoldModel(suite, randomUUID(), connectionId, databaseName, userId);
+      // Typed as the private method, so a type check of this file fails when its signature changes
+      const gold = install as unknown as { ensureGoldModel: SuiteInstallService['ensureGoldModel'] };
+      // As the service calls it for a suite with one connection, whose part has no key
+      return gold.ensureGoldModel(suite, randomUUID(), [{ key: null, connectionId, databaseName }], userId);
     }
 
     it('creates the model with a source, then points it at the new connection under the same key', async () => {

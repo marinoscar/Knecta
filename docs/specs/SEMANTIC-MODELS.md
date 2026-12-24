@@ -43,7 +43,6 @@ The Semantic Models feature enables users to automatically generate semantic mod
 ### Current Limitations
 
 - **Discovery drivers**: schema discovery is implemented for PostgreSQL, Snowflake, S3 and Azure Blob (`getDiscoveryDriver`, `apps/api/src/connections/drivers/index.ts`). Other connection types (MySQL, SQL Server, Databricks) answer 400 "Schema discovery not yet implemented" and are deferred
-- **Several sources:** generation reads every [source](#sources-of-a-model-638) of a run, but parts of Knecta still read only the first ([Generation over several sources](#generation-over-several-sources-644))
 
 ---
 
@@ -331,7 +330,7 @@ model SemanticModelRun {
 
 ## Sources of a model (#638)
 
-A **source** is one connection and database that a model reads. A model has a list of sources in `semantic_model_sources`. The design is in [semantic-models-across-connections.md](../research/semantic-models-across-connections.md).
+A **source** is one connection and database that a model reads. A model has a list of sources in `semantic_model_sources`. The design is in [semantic-models-across-connections.md](../research/semantic-models-across-connections.md), and the user guide is [semantic models across several connections](../guides/SEMANTIC-MODELS-ACROSS-CONNECTIONS.md).
 
 | Column | Rules |
 |--------|-------|
@@ -350,7 +349,7 @@ One connection and database appears once per model. With a null database, one co
 **Who reads the sources.**
 
 - `SemanticModelSourcesService` (`apps/api/src/semantic-models/sources/`) reads them: `sourcesOf(modelId)`, `sourceOfDataset(model, dataset)` and `connectionFor(model, dataset)`. With several sources, a dataset is matched by the database in its `source`. No match, or more than one, gives no source (`connectionFor` throws 422 `SOURCE_REQUIRED`); it is never guessed.
-- Semantic model code reads the sources. Code outside it that still works on one connection (see [Who still reads the first source](#who-still-reads-the-first-source)) reads the deprecated pair through the legacy shim, `sources/legacy-source.ts`. A model or run with no connection there is 409 `MODEL_SOURCE_MISSING`. The architecture spec `apps/api/test/architecture/semantic-model-sources.spec.ts` lists every user of the shim with the issue that moves it, fails on a new direct read, and allows only `semantic-models/sources/` to touch the table.
+- No code reads the deprecated pair from a model; only the API response still returns it. A model to be read from with no source is 409 `MODEL_SOURCE_MISSING`. The architecture spec `apps/api/test/architecture/semantic-model-sources.spec.ts` fails on a direct read of the pair, and allows only `semantic-models/sources/` to touch the table. The legacy shim of #638 was removed with #649.
 - New code uses the service, never the pair.
 
 **Reading a model.** `GET /semantic-models` and `GET /semantic-models/:id` return `sources: [{ key, connectionId, connectionName, dbType, databaseName }]`, first source first, and keep `connectionId` and `databaseName` (deprecated). The list filter `connectionId` matches any source.
@@ -418,11 +417,9 @@ Every feature that opens the warehouse uses the connection and database of the d
 
 **Limits per source.** Drift runs at most `SEMANTIC_MODEL_CONCURRENCY` catalog reads at a time on each connection, connections in parallel. The source check lists at most 20 database and schema pairs for each source.
 
-### Who still reads the first source
+### The Data Agent
 
-| Reader | Issue |
-|--------|-------|
-| The Data Agent: all its SQL, its diagnostics and the benchmark suite of an ontology | #649 |
+Since #649 the Data Agent answers on a model with several sources, in Standard and Deep research mode ([DATA_AGENT.md](DATA_AGENT.md#18-answers-across-connections)). Nothing reads only the first source any more.
 
 ---
 
@@ -453,7 +450,7 @@ One run reads every source of its tables and produces one document. A run over o
 
 A failed table also carries `database` when its source covers every database of its connection. `report.metrics.notChecked` counts the kept cross-source metrics (absent when none).
 
-An ontology can be built from a model with several sources; see [Who still reads the first source](#who-still-reads-the-first-source).
+An ontology can be built from a model with several sources.
 
 ---
 
@@ -3437,32 +3434,7 @@ cancelRun(runId: string)
 
 ---
 
-### 8. useDiscovery Hook
-
-File: `apps/web/src/hooks/useDiscovery.ts`
-
-**Purpose:** Database schema discovery (the wizard does not use it: it reads the [catalog API](../API.md#catalog) through `services/catalog.ts`)
-
-**Methods:**
-```typescript
-getDatabases(connectionId: string)
-getSchemas(connectionId: string, databaseName: string)
-getTables(connectionId: string, databaseName: string, schemaName: string)
-getColumns(connectionId: string, databaseName: string, schemaName: string, tableName: string)
-```
-
-**State:**
-```typescript
-const [databases, setDatabases] = useState<string[]>([]);
-const [schemas, setSchemas] = useState<Schema[]>([]);
-const [tables, setTables] = useState<Table[]>([]);
-const [isLoading, setIsLoading] = useState(false);
-const [error, setError] = useState<string | null>(null);
-```
-
----
-
-### 9. Routing and Navigation
+### 8. Routing and Navigation
 
 **Route Definitions:**
 
@@ -4050,8 +4022,7 @@ apps/web/
     │       ├── authoring/                      # Editors of one element: shared shell, relationship, metric, dataset and field editors
     │       └── review/                         # Review screens: metrics (SMQ.11), datasets and fields (SMQ.12), relationships (SMQ.13)
     ├── hooks/
-    │   ├── useSemanticModels.ts                # State + API integration
-    │   └── useDiscovery.ts                     # Schema discovery hook
+    │   └── useSemanticModels.ts                # State + API integration
     ├── pages/
     │   ├── SemanticModelsPage.tsx              # List page
     │   ├── NewSemanticModelPage.tsx            # 3-step wizard (permission gate)
