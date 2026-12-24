@@ -8,6 +8,7 @@
 //
 //   npm -w tools/app run build
 //   xvfb-run -a node scripts/ux-screens/cli.mjs
+//   xvfb-run -a node scripts/ux-screens/cli.mjs cli-menu cli-menu-narrow   # only these
 //
 // Output: docs/ux/screenshots/cli-*.png
 import { execFileSync } from 'node:child_process';
@@ -87,11 +88,15 @@ const diagnostics = run(['scripts/demo-output.mjs', '--screen', 'diagnostics'], 
 // The Ontology Doctor screens (run --wait, status and history), from the demo's faked API answers.
 const doctor = run(['scripts/demo-output.mjs', '--screen', 'doctor'], 160);
 
+// The connection box as `app prisma migrate status` prints it, from the demo's sample values.
+const prisma = run(['scripts/demo-output.mjs', '--screen', 'prisma'], 100);
+
 const shots = [
   { name: 'cli-help', title: 'app --help', text: help.split('\n').slice(0, 26).join('\n') },
   { name: 'cli-menu', title: 'app', text: slice(demo, '╭', 'Current user').replace(/\n+$/, '') },
   { name: 'cli-output', title: 'app users list · app status', text: slice(demo, 'Current user', 'Database Connection').split('\n').slice(0, -1).join('\n') },
-  { name: 'cli-connection-box', title: 'app prisma info', text: slice(demo, 'Database Connection').split('\n').slice(-14).join('\n') },
+  // Every `app prisma <command>` prints the box on its way to Prisma; no command prints it alone.
+  { name: 'cli-connection-box', title: 'app prisma migrate status', text: prisma.replace(/^\n+|\n+$/g, '') },
   { name: 'cli-diagnostics-list', title: 'app data-agent diagnostics list --ontology <id>', text: slice(diagnostics, 'Diagnostics', 'Export').replace(/\n+$/, '') },
   { name: 'cli-diagnostics-export', title: 'app data-agent diagnostics export --ontology <id>', text: slice(diagnostics, 'Wrote') },
   { name: 'cli-doctor-run', title: 'app doctor run --ontology <id> --wait', text: slice(doctor, 'Check-up ·', 'Ontology Doctor') },
@@ -102,7 +107,9 @@ const shots = [
 
 const browser = await chromium.launch({ headless: false });
 const page = await browser.newPage({ viewport: { width: 900, height: 600 }, deviceScaleFactor: 2 });
-for (const shot of shots) {
+// Shot names as arguments take only those, as in web.mjs.
+const only = process.argv.slice(2);
+for (const shot of shots.filter((s) => only.length === 0 || only.includes(s.name))) {
   await page.setContent(`<!doctype html><html><body style="margin:0;background:#0b1220;padding:24px;display:inline-block">
     <div id="t" style="background:#0d1117;border:1px solid #253047;border-radius:10px;overflow:hidden;box-shadow:0 8px 24px rgba(0,0,0,.4);${shot.width ? `width:${shot.width}px` : 'width:max-content;min-width:640px'}">
       <div style="display:flex;align-items:center;gap:8px;padding:10px 14px;background:#141d2e;border-bottom:1px solid #253047;font:12px Inter,system-ui,sans-serif;color:#a0aabb">
