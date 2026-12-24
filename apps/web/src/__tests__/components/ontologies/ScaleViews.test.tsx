@@ -102,7 +102,7 @@ const search = () => new URLSearchParams(screen.getByTestId('location').textCont
 function renderPanel(route = '/ontologies/o1') {
   return render(
     <>
-      <OntologyGraphPanel ontologyId="o1" canWrite={false} graph={null} />
+      <OntologyGraphPanel ontologyId="o1" canWrite={false} />
       <Location />
     </>,
     { wrapperOptions: { route } },

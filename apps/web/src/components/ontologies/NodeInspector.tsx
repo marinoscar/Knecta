@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Drawer,
   Box,
@@ -8,6 +8,7 @@ import {
   Paper,
   useTheme,
   Chip,
+  CircularProgress,
   List,
   ListItemButton,
   ListItemText,
@@ -19,6 +20,7 @@ import type { GraphNode, OntologyGraph } from '../../types';
 import { datasetSources, fieldsByDataset, hasSeveralSources, relatedDatasets } from './graph/graphModel';
 import type { RelatedDataset } from './graph/graphModel';
 import type { MetricGroupSelection } from './OntologyGraph';
+import { ErrorBanner } from '../../ui';
 
 interface NodeInspectorProps {
   node: GraphNode | null;
@@ -30,18 +32,37 @@ interface NodeInspectorProps {
   group?: MetricGroupSelection | null;
   /** "Related datasets": select (and centre) that dataset in the graph. */
   onSelectNode?: (node: GraphNode) => void;
+  /** Open this field of the dataset `node`, as soon as its fields are there. */
+  fieldName?: string | null;
+  /** The details of the node are loaded on demand (#698): still loading, failed, or cut by a limit. */
+  detail?: { loading: boolean; error: string | null; onRetry: () => void; truncated: boolean };
   /** The connection's name for a source key (#648); the key itself without it. */
   connectionName?: (sourceKey: string) => string;
 }
 
 /**
  * The inspector of the Physical view. A dataset lists its fields; a metric
- * group lists its metrics; a row opens that node, with a back action.
+ * group lists its metrics; a row opens that node, with a back action. A node
+ * is read from `graph` again when its details arrive.
  */
-export function NodeInspector({ node: rootNode, open, onClose, graph, group, onSelectNode, connectionName }: NodeInspectorProps) {
+export function NodeInspector({ node: rootNode, open, onClose, graph, group, onSelectNode, fieldName, detail, connectionName }: NodeInspectorProps) {
   const [stack, setStack] = useState<GraphNode[]>([]);
-  useEffect(() => setStack([]), [rootNode, group]);
-  const node = stack.length > 0 ? stack[stack.length - 1] : rootNode;
+  /** The node whose named field was opened. */
+  const openedField = useRef<GraphNode | null>(null);
+  useEffect(() => {
+    setStack([]);
+    openedField.current = null;
+  }, [rootNode, group]);
+  const picked = stack.length > 0 ? stack[stack.length - 1] : rootNode;
+  const node = useMemo(() => (picked && graph?.nodes?.find((n) => n.id === picked.id)) || picked, [graph, picked]);
+  // A field found by the search: opened once, over its dataset ("Back" shows the dataset).
+  useEffect(() => {
+    if (!fieldName || !rootNode || !graph || openedField.current === rootNode) return;
+    const field = fieldsByDataset(graph).get(rootNode.id)?.find((f) => f.name === fieldName);
+    if (!field) return;
+    openedField.current = rootNode;
+    setStack([field.node]);
+  }, [fieldName, rootNode, graph]);
   const fields = useMemo(() => (graph && node?.label === 'Dataset' ? (fieldsByDataset(graph).get(node.id) ?? []) : []), [graph, node]);
   const related = useMemo(() => (graph && node?.label === 'Dataset' ? relatedDatasets(graph, node.id) : []), [graph, node]);
   // Named only when the datasets are on several connections; an older graph does not say.
@@ -88,6 +109,7 @@ export function NodeInspector({ node: rootNode, open, onClose, graph, group, onS
       onOpenField={(f) => setStack((s) => [...s, f])}
       related={related}
       onSelectRelated={onSelectNode}
+      detail={detail}
       connection={sourceKey ? (connectionName?.(sourceKey) ?? sourceKey) : null}
     />
   );
@@ -102,6 +124,7 @@ function NodeDetails({
   onOpenField,
   related = [],
   onSelectRelated,
+  detail,
   connection = null,
 }: {
   node: GraphNode;
@@ -112,6 +135,7 @@ function NodeDetails({
   onOpenField: (field: GraphNode) => void;
   related?: RelatedDataset[];
   onSelectRelated?: (node: GraphNode) => void;
+  detail?: NodeInspectorProps['detail'];
   /** The connection a dataset is on; null when there is only one. */
   connection?: string | null;
 }) {
@@ -155,6 +179,21 @@ function NodeDetails({
       </Box>
 
       <Divider sx={{ mb: 3 }} />
+
+      <ErrorBanner error={detail?.error ?? null} onRetry={detail?.onRetry} />
+      {detail?.loading && (
+        <Box role="status" sx={{ display: 'flex', alignItems: 'center', gap: 1.5, mb: 2 }}>
+          <CircularProgress size={18} aria-hidden />
+          <Typography variant="body2" color="text.secondary">
+            Loading the details
+          </Typography>
+        </Box>
+      )}
+      {detail?.truncated && isDataset && (
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+          This dataset is very large: only a part of its fields, relationships and metrics was loaded. Some fields or join columns are missing here.
+        </Typography>
+      )}
 
       <Box sx={{ mb: 3 }}>
         <Typography variant="subtitle1" gutterBottom sx={{ fontWeight: 600 }}>

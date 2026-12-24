@@ -663,6 +663,46 @@ export interface UpdateLlmProviderRequest {
 
 export type OntologyStatus = 'creating' | 'ready' | 'failed';
 
+/** The five steps of a build, in order (#690, D2). */
+export type OntologyBuildStepKey = 'load_graph' | 'embed_graph' | 'seed_concepts' | 'project_concepts' | 'embed_concepts';
+export type OntologyBuildStepState = 'waiting' | 'running' | 'done' | 'failed' | 'skipped';
+
+export interface OntologyBuildStep {
+  key: OntologyBuildStepKey;
+  state: OntologyBuildStepState;
+  done: number;
+  total: number;
+  /** Why the step failed or was skipped; its sentence is in `buildText.ts`. */
+  errorCode: string | null;
+}
+
+/** The progress or outcome of an ontology's latest build (#694). */
+export interface OntologyBuild {
+  kind: 'create' | 'rebuild' | 'retry';
+  status: 'running' | 'completed' | 'partial' | 'failed';
+  /** A whole number, 0 to 100; 100 only when `completed`. */
+  percent: number;
+  /** The current step, counted from 1. */
+  stepIndex: number;
+  stepCount: number;
+  startedAt: string;
+  finishedAt: string | null;
+  steps: OntologyBuildStep[];
+  report?: OntologyBuildReport | null;
+}
+
+/** Result of a rebuild (#696): counts, ids and concept names only. Every part can be absent. */
+export interface OntologyBuildReport {
+  /**
+   * `disabled`: ids of the verified queries that no longer ran and were disabled.
+   * `notChecked`: ids of those still active but not checked, and not counted in
+   * `checked`: their SQL does not tell which connection it reads (#648). Absent when there is none.
+   */
+  verifiedQueries?: { checked?: number; disabled?: string[]; notChecked?: string[] };
+  /** `gaps`: names of the concepts mapped to a table or field the semantic model no longer has. */
+  concepts?: { checked?: number; gaps?: string[] };
+}
+
 export interface Ontology {
   id: string;
   name: string;
@@ -680,6 +720,8 @@ export interface Ontology {
    * generated variant; BM.29, #300); null when none does. Absent on older APIs.
    */
   benchmarkSuiteKey?: string | null;
+  /** The latest build; null for an ontology built before builds were recorded, absent on older APIs. */
+  build?: OntologyBuild | null;
   createdByUserId: string | null;
   createdAt: string;
   updatedAt: string;
@@ -724,16 +766,6 @@ export interface VerifiedQueryPayload {
 export type VerifiedQueryValidation =
   | { ok: true; stage: 'dry_run'; skipped?: boolean; method: 'explain' }
   | { ok: false; stage: 'read_only' | 'dry_run' | 'connection' | 'source'; error: string };
-
-/** The rebuild response: the ontology plus the verified queries re-validated after it. */
-export interface OntologyRebuildResult extends Ontology {
-  verifiedQueries?: {
-    checked: number;
-    disabled: Array<{ id: string; question: string; error: string }>;
-    /** Still active but not checked: the SQL does not tell which connection it reads (#648). Absent when there is none. */
-    notChecked?: Array<{ id: string; question: string; reason: string }>;
-  };
-}
 
 /** `GET /api/ontologies/:id/values`: the value index's state, never its values (DA2.14). */
 export interface OntologyValueIndexStatus {
@@ -788,6 +820,49 @@ export interface GraphEdge {
 export interface OntologyGraph {
   nodes: GraphNode[];
   edges: GraphEdge[];
+}
+
+/**
+ * The dataset graph without fields or YAML (`GET /ontologies/:id/graph/overview`).
+ * `from`, `to` and a metric's `datasets` are indices into `datasets`.
+ */
+export interface OntologyGraphOverview {
+  ontologyId: string;
+  /** `sourceKey`: the source of the model a dataset is in (#648); absent when unknown, or until a rebuild. */
+  datasets: Array<{ name: string; label: string | null; fieldCount: number; sourceKey?: string }>;
+  /** `crossSource`: its two datasets are on different connections. */
+  relationships: Array<{ name: string; from: number; to: number; crossSource?: true }>;
+  metrics: Array<{ name: string; label: string | null; datasets: number[] }>;
+  totals: { datasets: number; fields: number; relationships: number; metrics: number };
+  /** A limit was reached: the lists are shorter than `totals`. */
+  truncated: boolean;
+}
+
+/** One dataset with its fields, YAML, relationships and metrics (`GET /ontologies/:id/graph/datasets/:name`). */
+export interface OntologyGraphDataset {
+  dataset: GraphNode;
+  fields: GraphNode[];
+  relationships: GraphEdge[];
+  /** The datasets at the other end of `relationships`. */
+  related: GraphNode[];
+  metrics: GraphNode[];
+  metricEdges: GraphEdge[];
+  truncated: boolean;
+}
+
+export interface OntologyGraphSearchItem {
+  type: 'dataset' | 'field' | 'metric';
+  name: string;
+  label: string | null;
+  /** The dataset of a field; the dataset itself for a dataset. */
+  dataset: string | null;
+  /** The datasets a metric uses. */
+  datasets?: string[];
+}
+
+export interface OntologyGraphSearchResponse {
+  items: OntologyGraphSearchItem[];
+  truncated: boolean;
 }
 
 // ==========================================

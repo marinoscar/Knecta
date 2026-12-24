@@ -9,7 +9,8 @@
  * The list row carries the first 160 characters of a description; "Read
  * more" loads the concept (`GET /business/concepts/:name`) for the rest and
  * its other names. A concept's name opens its details (the concept drawer
- * of the Graph tab) when the page passes `onOpenConcept`.
+ * of the Graph tab) when the page passes `onOpenConcept`. A model above the
+ * API's safety limit shows `LayerNotice` first (#699).
  */
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -26,8 +27,9 @@ import {
 } from '@mui/material';
 import { MenuBookOutlined as GlossaryIcon, Print as PrintIcon, Search as SearchIcon } from '@mui/icons-material';
 import { getConcept, listConcepts } from '../../../services/businessOntology';
-import type { ConceptDetail, ConceptListRow } from '../../../services/businessOntology';
+import type { ConceptDetail, ConceptListRow, LayerSlice } from '../../../services/businessOntology';
 import { EmptyState, ErrorBanner, ListSkeleton } from '../../../ui';
+import { LayerNotice } from './LayerNotice';
 
 /** Rows per request (the API's maximum). */
 export const GLOSSARY_PAGE_SIZE = 100;
@@ -70,6 +72,8 @@ export function groupByLetter(rows: ConceptListRow[]): Array<{ letter: string; r
 function useAllConcepts(ontologyId: string, q: string) {
   const [rows, setRows] = useState<ConceptListRow[]>([]);
   const [total, setTotal] = useState<number | null>(null);
+  /** Kept while a search loads, so the notice does not come and go. */
+  const [layer, setLayer] = useState<LayerSlice | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -87,6 +91,7 @@ function useAllConcepts(ontologyId: string, q: string) {
         all.push(...res.items);
         setRows([...all]);
         setTotal(res.total);
+        if (page === 1) setLayer(res);
         const pages = res.totalPages ?? Math.ceil(res.total / res.pageSize);
         if (page >= pages || res.items.length === 0 || all.length >= GLOSSARY_MAX) break;
         page += 1;
@@ -98,7 +103,7 @@ function useAllConcepts(ontologyId: string, q: string) {
       cancelled = true;
     };
   }, [ontologyId, q]);
-  return { rows, total, loading, error };
+  return { rows, total, layer, loading, error };
 }
 
 function documentDescription(detail: ConceptDetail | undefined): string | null {
@@ -223,10 +228,13 @@ export function GlossaryPanel({ ontologyId, ontologyName, q, onSearch, onOpenCon
     return () => clearTimeout(timer);
   }, [text, q]);
 
-  const { rows, total, loading, error } = useAllConcepts(ontologyId, q);
+  const { rows, total, layer, loading, error } = useAllConcepts(ontologyId, q);
   const groups = useMemo(() => groupByLetter(rows), [rows]);
   const present = new Set(groups.map((g) => g.letter));
   const anchor = (letter: string) => `glossary-${letter === OTHER ? 'other' : letter}`;
+
+  // The API counts the loaded part of a model above its safety limit (#699): without a search, say of how many.
+  const whole = !q && layer?.layerTruncated && layer.layerTotals ? layer.layerTotals.concepts : null;
 
   const jump = (letter: string) => {
     const el = document.getElementById(anchor(letter));
@@ -245,6 +253,11 @@ export function GlossaryPanel({ ontologyId, ontologyName, q, onSearch, onOpenCon
         },
       }}
     >
+      {layer?.layerTruncated && (
+        <Box sx={{ mb: 1.5 }}>
+          <LayerNotice slice={layer} />
+        </Box>
+      )}
       <Box className="no-print" sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1, mb: 1.5 }}>
         <TextField
           size="small"
@@ -265,7 +278,8 @@ export function GlossaryPanel({ ontologyId, ontologyName, q, onSearch, onOpenCon
         <Box sx={{ flex: 1 }} />
         {total !== null && (
           <Typography variant="body2" color="text.secondary" aria-live="polite">
-            {new Intl.NumberFormat('en').format(total)} {total === 1 ? 'concept' : 'concepts'}
+            {new Intl.NumberFormat('en').format(total)}
+            {whole !== null && whole > total ? ` of ${new Intl.NumberFormat('en').format(whole)}` : ''} {total === 1 ? 'concept' : 'concepts'}
           </Typography>
         )}
         <Button startIcon={<PrintIcon />} onClick={() => window.print()} sx={{ minHeight: { xs: 44, sm: 'auto' } }}>
@@ -318,7 +332,7 @@ export function GlossaryPanel({ ontologyId, ontologyName, q, onSearch, onOpenCon
       )}
       {total !== null && total > GLOSSARY_MAX && !loading && (
         <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-          Showing the first {GLOSSARY_MAX} of {total}. Search to narrow the list.
+          Showing the first {new Intl.NumberFormat('en').format(GLOSSARY_MAX)} of {new Intl.NumberFormat('en').format(total)}. Search to narrow the list.
         </Typography>
       )}
 

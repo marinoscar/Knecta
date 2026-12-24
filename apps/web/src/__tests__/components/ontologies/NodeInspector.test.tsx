@@ -65,6 +65,52 @@ describe('NodeInspector', () => {
   });
 });
 
+describe('NodeInspector with details loaded on demand (#698)', () => {
+  const bare = { id: 'd1', label: 'Dataset' as const, name: 'orders', properties: {} };
+  const detail = (o: Partial<{ loading: boolean; error: string | null; onRetry: () => void; truncated: boolean }> = {}) => ({
+    loading: false,
+    error: null,
+    onRetry: () => {},
+    truncated: false,
+    ...o,
+  });
+  const inspector = (props: Partial<React.ComponentProps<typeof NodeInspector>>) => (
+    <NodeInspector node={bare} graph={{ nodes: [bare], edges: [] }} open onClose={() => {}} {...props} />
+  );
+
+  it('says that the details are loading, then shows them', () => {
+    const { rerender } = render(inspector({ detail: detail({ loading: true }) }));
+    expect(screen.getByRole('status')).toHaveTextContent('Loading the details');
+    rerender(inspector({ graph, detail: detail() }));
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    expect(screen.getByRole('list', { name: 'Fields' })).toHaveTextContent('amount');
+  });
+
+  it('shows a failure with a retry', () => {
+    const onRetry = vi.fn();
+    render(inspector({ detail: detail({ error: 'Dataset not available', onRetry }) }));
+    expect(screen.getByText('Dataset not available')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /retry|try again/i }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+  });
+
+  it('says that a very large dataset was loaded in part', () => {
+    render(inspector({ graph, detail: detail({ truncated: true }) }));
+    expect(screen.getByText(/only a part of its fields/)).toBeInTheDocument();
+  });
+
+  it('opens the named field once the fields arrive, over the dataset', () => {
+    const { rerender } = render(inspector({ fieldName: 'amount' }));
+    expect(screen.queryByText('Net amount')).not.toBeInTheDocument();
+    rerender(inspector({ fieldName: 'amount', graph }));
+    expect(screen.getByText('Net amount')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    // Not opened again by a later load.
+    rerender(inspector({ fieldName: 'amount', graph: { ...graph } }));
+    expect(screen.getByRole('list', { name: 'Fields' })).toBeInTheDocument();
+  });
+});
+
 describe('NodeInspector over several connections (#648)', () => {
   const withSources = (orders: string | undefined, customers: string | undefined, crossSource?: boolean): OntologyGraph => ({
     nodes: [

@@ -1,0 +1,542 @@
+/** OB.4 (#694) and OB.6 (#696): the five steps of a build, how each one can end, what a reader sees meanwhile, and the retry. */
+import { Logger, UnprocessableEntityException } from '@nestjs/common';
+import { initialSteps, toBuildView, type BuildStatus, type BuildStep } from './build/build-steps';
+import { OntologyBuildService } from './build/ontology-build.service';
+import type { ProjectionHooks } from './business/business-projection.service';
+import { OntologiesService } from './ontologies.service';
+
+const ID = 'ont-1';
+const USER = 'user-1';
+const SECRET = 'Salario de Valentina Ortiz';
+const model = { semantic_model: [{ name: 'M', datasets: [{ name: 'a', source: 'db.s.a', description: SECRET }] }] };
+const embedded = (total: number, over: object = {}) => ({ total, stored: total, failed: 0, noProvider: false, errorCode: null, ...over });
+const NO_PROVIDER = { total: 9, stored: 0, failed: 0, noProvider: true, errorCode: null };
+const neoError = (code: string) => Object.assign(new Error(SECRET), { code });
+
+type Seen = { ontology: string; build: BuildStatus; steps: BuildStep[] };
+
+/** The two tables behind one Prisma, with a transaction that writes both or neither. */
+function setup() {
+  const row: any = {};
+  const buildRow: any = {};
+  /** What a reader sees after each committed write. */
+  const seen: Seen[] = [];
+  const commit = () => seen.push({ ontology: row.status, build: buildRow.status, steps: buildRow.steps ?? [] });
+  /** Like a PrismaPromise: runs when awaited, or inside $transaction. */
+  const lazy = (work: () => any, single = true) => ({
+    run: work,
+    then: (ok: any, no: any) =>
+      Promise.resolve()
+        .then(work)
+        .then((r) => (single && commit(), r))
+        .then(ok, no),
+  });
+  const failBuildWrite = jest.fn<Error | undefined, [any]>(() => undefined);
+  const prisma: any = {
+    ontology: {
+      create: jest.fn(async ({ data }: any) => ({ ...Object.assign(row, { id: ID, nodeCount: 0 }, data) })),
+      findUnique: jest.fn(async () => ({ ...row, build: buildRow.status ? { ...buildRow } : null })),
+      update: jest.fn(({ data }: any) => lazy(() => ({ ...Object.assign(row, data) }))),
+      updateMany: jest.fn(async ({ data }: any) => (Object.assign(row, data), { count: 1 })),
+    },
+    ontologyBuild: {
+      upsert: jest.fn(({ update }: any) =>
+        lazy(() => {
+          const error = failBuildWrite(update);
+          if (error) throw error;
+          Object.assign(buildRow, JSON.parse(JSON.stringify(update)));
+        }),
+      ),
+    },
+    semanticModel: { findUnique: jest.fn().mockResolvedValue({ id: 'sm-1', status: 'ready', model }) },
+    auditEvent: { create: jest.fn().mockResolvedValue({}) },
+    $executeRaw: jest.fn(async () => []),
+    $transaction: jest.fn(async (statements: any): Promise<any> => {
+      if (typeof statements === 'function') return statements(prisma);
+      const before = [{ ...row }, { ...buildRow }];
+      try {
+        const results = statements.map((s: any) => s.run());
+        commit();
+        return results;
+      } catch (error) {
+        Object.assign(row, before[0]);
+        Object.assign(buildRow, before[1]);
+        throw error;
+      }
+    }),
+  };
+  const neo = {
+    deleteGraph: jest.fn().mockResolvedValue(undefined),
+    loadGraph: jest.fn(async (_id: string, _model: any, o: any) => {
+      o.onProgress(10, 30);
+      o.onProgress(30, 30);
+      return { nodeCount: 30, relationshipCount: 20 };
+    }),
+    embedGraph: jest.fn(async (_id: string, _model: any, o: any): Promise<any> => {
+      o.onProgress(0, 29);
+      o.onProgress(29, 29);
+      return embedded(29);
+    }),
+  };
+  const seeder = {
+    seedAtCreation: jest.fn(async (): Promise<any> => ({ status: 'seeded', conceptCount: 12 })),
+    afterRebuild: jest.fn(async (): Promise<any> => ({ checked: true, concepts: 12, mappings: 3, gaps: [] })),
+  };
+  const projection = {
+    refresh: jest.fn(async (_id: string, _names: undefined, hooks: ProjectionHooks): Promise<any> => {
+      hooks.onProjectProgress!(12, 12);
+      hooks.onProjected!();
+      hooks.onEmbedProgress!(0, 40);
+      hooks.onEmbedProgress!(40, 40);
+      return { embedding: embedded(40) };
+    }),
+  };
+  const verifiedQueries = {
+    revalidateForOntology: jest.fn(async (): Promise<any> => ({ checked: 4, disabled: [{ id: 'vq-2', question: SECRET, error: SECRET }] })),
+  };
+  const grounding = { invalidate: jest.fn() };
+  const joinPaths = { invalidate: jest.fn() };
+  const valueIndex = { scheduleRefresh: jest.fn().mockResolvedValue(undefined) };
+  const events = { emit: jest.fn() };
+  const service = new OntologiesService(
+    prisma,
+    neo as any,
+    joinPaths as any,
+    grounding as any,
+    valueIndex as any,
+    verifiedQueries as any,
+    seeder as any,
+    projection as any,
+    events as any,
+    new OntologyBuildService(prisma),
+  );
+  const create = () => service.create({ name: 'Nómina', semanticModelId: 'sm-1' } as any, USER) as Promise<any>;
+  /** An ontology as an earlier build left it. */
+  const stored = (status: string, build?: { status: string; steps: BuildStep[]; kind?: string; report?: unknown }) => {
+    Object.assign(row, { id: ID, name: 'Nómina', semanticModelId: 'sm-1', status });
+    if (build) Object.assign(buildRow, { kind: 'create', report: null, ...build });
+  };
+  const idle = async () => {
+    while ((service as any).runningBuilds.size > 0) await new Promise((r) => setImmediate(r));
+  };
+  const rebuild = async () => {
+    stored('ready');
+    return (await service.rebuild(ID, USER)) as any;
+  };
+  const audit = () => prisma.auditEvent.create.mock.calls.map((c: any) => c[0].data);
+  const states = () => buildRow.steps.map((s: BuildStep) => s.state);
+  return { prisma, row, buildRow, seen, neo, seeder, projection, verifiedQueries, grounding, joinPaths, valueIndex, events, stored, idle, create, rebuild, audit, states, failBuildWrite, service };
+}
+
+describe('OntologiesService: the steps of a build', () => {
+  let logs: jest.SpyInstance[];
+  beforeEach(() => {
+    logs = (['log', 'warn', 'error'] as const).map((level) => jest.spyOn(Logger.prototype, level).mockImplementation(() => undefined));
+  });
+  afterEach(() => jest.restoreAllMocks());
+
+  it('create: all five done, the counts are real, and it answers with the build', async () => {
+    const t = setup();
+    const result = await t.create();
+
+    expect(result).toMatchObject({ status: 'ready', nodeCount: 30, build: { kind: 'create', status: 'completed', percent: 100 } });
+    expect(t.buildRow).toMatchObject({ status: 'completed', startedByUserId: USER, finishedAt: expect.any(String) });
+    expect(t.buildRow.steps.map((s: BuildStep) => [s.key, s.state, s.done, s.total])).toEqual([
+      ['load_graph', 'done', 30, 30],
+      ['embed_graph', 'done', 29, 29],
+      ['seed_concepts', 'done', 12, 12],
+      ['project_concepts', 'done', 12, 12],
+      ['embed_concepts', 'done', 40, 40],
+    ]);
+    expect(t.audit()).toEqual([
+      expect.objectContaining({
+        action: 'ontology.created',
+        meta: expect.objectContaining({ status: 'ready', buildStatus: 'completed', failedStep: null, failedStepCode: null }),
+      }),
+    ]);
+  });
+
+  it.each(['create', 'rebuild'] as const)('%s: creating during every step, ready together with the end, and the percentage never goes down', async (kind) => {
+    const t = setup();
+    await t[kind]();
+
+    const during = t.seen.filter((s) => s.build === 'running');
+    expect(new Set(during.map((s) => s.ontology))).toEqual(new Set(['creating']));
+    for (const key of ['seed_concepts', 'project_concepts', 'embed_concepts']) {
+      expect(during.some((s) => s.steps.some((step) => step.key === key && step.state === 'running'))).toBe(true);
+    }
+    expect(t.seen.at(-1)).toMatchObject({ ontology: 'ready', build: 'completed' });
+
+    const percents = t.seen.map((s) => toBuildView({ kind, status: s.build, steps: s.steps, startedAt: new Date(), finishedAt: null })!.percent);
+    expect(percents).toEqual([...percents].sort((a, b) => a - b));
+    expect(percents.filter((p) => p === 100)).toHaveLength(1);
+  });
+
+  it('rebuild: replaces the graph, checks the concepts, and announces once after ready', async () => {
+    const t = setup();
+    t.events.emit.mockImplementation(() => expect(t.row.status).toBe('ready'));
+    t.valueIndex.scheduleRefresh.mockImplementation(async () => expect(t.row.status).toBe('ready'));
+
+    const result = await t.rebuild();
+
+    expect(result).toMatchObject({ status: 'ready', build: { kind: 'rebuild', status: 'completed' } });
+    expect(result).not.toHaveProperty('business');
+    expect(result).not.toHaveProperty('verifiedQueries');
+    expect(t.verifiedQueries.revalidateForOntology).toHaveBeenCalledTimes(1);
+    expect(t.joinPaths.invalidate).toHaveBeenCalledTimes(1);
+    expect(t.grounding.invalidate).toHaveBeenCalledTimes(1);
+    expect(t.neo.deleteGraph.mock.invocationCallOrder[0]).toBeLessThan(t.neo.loadGraph.mock.invocationCallOrder[0]);
+    expect(t.seeder.seedAtCreation).not.toHaveBeenCalled();
+    expect(t.events.emit).toHaveBeenCalledTimes(1);
+    expect(t.valueIndex.scheduleRefresh).toHaveBeenCalledTimes(1);
+    expect(t.audit()).toEqual([expect.objectContaining({ action: 'ontology.rebuilt', meta: expect.objectContaining({ buildStatus: 'completed' }) })]);
+  });
+
+  const refreshFails = (error: Error, projected: boolean) => async (_id: string, _names: undefined, hooks: ProjectionHooks) => {
+    if (projected) hooks.onProjected!();
+    throw error;
+  };
+  type Setup = ReturnType<typeof setup>;
+  const failures: Array<[string, string, string, string[], (t: Setup) => void]> = [
+    ['load_graph', 'failed', 'graph_out_of_memory', ['failed', 'waiting', 'waiting', 'waiting', 'waiting'],
+      (t) => t.neo.loadGraph.mockRejectedValue(neoError('Neo.TransientError.General.MemoryPoolOutOfMemoryError'))],
+    ['embed_graph', 'partial', 'timeout', ['done', 'failed', 'done', 'done', 'done'],
+      (t) => t.neo.embedGraph.mockResolvedValue(embedded(29, { stored: 5, failed: 24, errorCode: 'timeout' }))],
+    ['embed_graph', 'partial', 'embedding_failed', ['done', 'failed', 'done', 'done', 'done'],
+      (t) => t.neo.embedGraph.mockRejectedValue(new Error(SECRET))],
+    ['seed_concepts', 'partial', 'invalid_model', ['done', 'done', 'failed', 'waiting', 'waiting'],
+      (t) => {
+        t.seeder.seedAtCreation.mockResolvedValue({ status: 'failed', conceptCount: 0, errorCode: 'invalid_model', reason: SECRET });
+        t.seeder.afterRebuild.mockResolvedValue({ checked: false, concepts: 0, mappings: 0, gaps: [], errorCode: 'invalid_model' });
+      }],
+    ['seed_concepts', 'partial', 'invalid_model', ['done', 'done', 'failed', 'waiting', 'waiting'],
+      (t) => {
+        t.seeder.seedAtCreation.mockRejectedValue(new UnprocessableEntityException(SECRET));
+        t.seeder.afterRebuild.mockRejectedValue(new UnprocessableEntityException(SECRET));
+      }],
+    ['project_concepts', 'partial', 'graph_unavailable', ['done', 'done', 'done', 'failed', 'waiting'],
+      (t) => t.projection.refresh.mockImplementation(refreshFails(neoError('ServiceUnavailable'), false))],
+    ['embed_concepts', 'partial', 'embedding_failed', ['done', 'done', 'done', 'done', 'failed'],
+      (t) =>
+        t.projection.refresh.mockImplementation(async (_id, _names, hooks) => {
+          hooks.onProjected!();
+          hooks.onEmbedProgress!(0, 40);
+          return { embedding: embedded(40, { stored: 30, failed: 10, errorCode: 'embedding_failed' }) };
+        })],
+    ['embed_concepts', 'partial', 'embedding_failed', ['done', 'done', 'done', 'done', 'failed'],
+      (t) => t.projection.refresh.mockImplementation(refreshFails(new Error(SECRET), true))],
+  ];
+
+  describe.each(['create', 'rebuild'] as const)('%s', (kind) => {
+    it.each(failures)('a failed %s ends the build %s with %s', async (step, status, code, states, fail) => {
+      const t = setup();
+      fail(t);
+      const result = await t[kind]();
+
+      const ready = status === 'partial';
+      expect(t.row.status).toBe(ready ? 'ready' : 'failed');
+      expect(t.buildRow.status).toBe(status);
+      expect(t.states()).toEqual(states);
+      expect(result.build).toMatchObject({ status, steps: expect.arrayContaining([expect.objectContaining({ key: step, state: 'failed', errorCode: code })]) });
+      expect(result.build.percent).toBeLessThan(100);
+      expect(t.audit()[0].meta).toMatchObject({ buildStatus: status, failedStep: step, failedStepCode: code });
+      expect(t.valueIndex.scheduleRefresh).toHaveBeenCalledTimes(ready ? 1 : 0);
+      expect(t.events.emit).toHaveBeenCalledTimes(ready && kind === 'rebuild' ? 1 : 0);
+
+      // No description or provider message in the build, the logs or the audit.
+      const written = JSON.stringify([t.prisma.ontologyBuild.upsert.mock.calls, t.audit(), logs.map((l) => l.mock.calls.map((c) => c.map((x: any) => x?.message ?? x)))]);
+      expect(written).not.toContain(SECRET);
+    });
+  });
+
+  it('no embedding provider: both embedding steps are skipped and the build is completed', async () => {
+    const t = setup();
+    t.neo.embedGraph.mockResolvedValue(NO_PROVIDER);
+    t.projection.refresh.mockImplementation(async (_id, _names, hooks) => {
+      hooks.onProjected!();
+      return { embedding: { ...NO_PROVIDER, total: 0 } };
+    });
+    await t.create();
+    expect(t.buildRow.status).toBe('completed');
+    expect(t.buildRow.steps.map((s: BuildStep) => s.errorCode)).toEqual([null, 'no_embedding_provider', null, null, 'no_embedding_provider']);
+  });
+
+  it('a model without datasets skips the last three steps', async () => {
+    const t = setup();
+    t.seeder.seedAtCreation.mockResolvedValue({ status: 'skipped', conceptCount: 0, reason: 'no_datasets' });
+    await t.create();
+    expect(t.states()).toEqual(['done', 'done', 'skipped', 'skipped', 'skipped']);
+    expect(t.buildRow).toMatchObject({ status: 'completed' });
+    expect(t.projection.refresh).not.toHaveBeenCalled();
+  });
+
+  it('progress that cannot be written does not fail the build; the status is then written alone', async () => {
+    const t = setup();
+    t.failBuildWrite.mockReturnValue(new Error(SECRET));
+    await expect(t.create()).resolves.toMatchObject({ status: 'ready', build: { status: 'completed' } });
+    expect(t.row.status).toBe('ready');
+    expect(JSON.stringify(logs.map((l) => l.mock.calls))).not.toContain(SECRET);
+  });
+
+  it('createInBackground answers with the build that has just started', async () => {
+    const t = setup();
+    const answer = await t.service.createInBackground({ name: 'Nómina', semanticModelId: 'sm-1' } as any, USER);
+    expect(answer).toMatchObject({ status: 'creating', build: { kind: 'create', status: 'running', percent: 0, stepIndex: 1, stepCount: 5 } });
+    while ((t.service as any).runningBuilds.size > 0) await new Promise((r) => setImmediate(r));
+    expect(t.row.status).toBe('ready');
+  });
+
+  it('rebuild: the report holds counts, ids and concept names, never a question or an error', async () => {
+    const t = setup();
+    t.seeder.afterRebuild.mockResolvedValue({
+      checked: true,
+      concepts: 12,
+      mappings: 3,
+      gaps: [{ concept: 'Bodega', path: 'x', message: SECRET }],
+    });
+    const result = await t.rebuild();
+    const report = { verifiedQueries: { checked: 4, disabled: ['vq-2'] }, concepts: { checked: 12, gaps: ['Bodega'] } };
+    expect(result.build.report).toEqual(report);
+    expect(t.buildRow.report).toEqual(report);
+    expect(JSON.stringify([result, t.audit()])).not.toContain(SECRET);
+  });
+
+  it('rebuildInBackground answers creating at once, and the build ends ready', async () => {
+    const t = setup();
+    t.stored('ready');
+    const answer = await t.service.rebuildInBackground(ID, USER);
+    expect(answer).toMatchObject({ status: 'creating', build: { kind: 'rebuild', status: 'running', percent: 0, report: null } });
+    await t.idle();
+    expect(t.row.status).toBe('ready');
+    expect(t.buildRow.status).toBe('completed');
+  });
+
+  it('a rebuild that throws outside its steps never stays creating', async () => {
+    const t = setup();
+    t.stored('ready');
+    t.verifiedQueries.revalidateForOntology.mockRejectedValue(new Error('down'));
+    await t.service.rebuildInBackground(ID, USER);
+    await t.idle();
+    expect(t.row.status).toBe('failed');
+    expect(t.buildRow.status).toBe('failed');
+  });
+
+  it('rebuild: queries whose connection cannot be told are listed by id only, and not counted as checked', async () => {
+    const t = setup();
+    t.verifiedQueries.revalidateForOntology.mockResolvedValue({
+      checked: 4,
+      disabled: [],
+      notChecked: [{ id: 'vq-7', question: SECRET, reason: 'source_ambiguous' }],
+    });
+    const result = await t.rebuild();
+
+    const verifiedQueries = { checked: 4, disabled: [], notChecked: ['vq-7'] };
+    expect(result.build.report.verifiedQueries).toEqual(verifiedQueries);
+    expect(t.buildRow.report.verifiedQueries).toEqual(verifiedQueries);
+    expect(t.audit()[0].meta).toMatchObject({ verifiedQueriesChecked: 4, verifiedQueriesNotChecked: ['vq-7'] });
+    expect(JSON.stringify([result, t.buildRow, t.audit()])).not.toMatch(new RegExp(`${SECRET}|source_ambiguous`));
+  });
+
+  it('rebuild: without such queries neither the report nor the audit row has the list', async () => {
+    const t = setup();
+    const result = await t.rebuild();
+
+    expect(result.build.report.verifiedQueries).not.toHaveProperty('notChecked');
+    expect(t.audit()[0].meta).not.toHaveProperty('verifiedQueriesNotChecked');
+  });
+
+  describe('a model over two connections (#648)', () => {
+    const rows = ['shop', 'ops'].map((key) => ({
+      key,
+      connectionId: `connection-${key}`,
+      databaseName: key,
+      connection: { name: `Conexión ${key}`, dbType: 'postgresql' },
+    }));
+    const sources = rows.map(({ connection, ...row }) => ({ ...row, connectionName: connection.name, dbType: connection.dbType }));
+    const twoSources = () => {
+      const t = setup();
+      t.prisma.semanticModel.findUnique.mockResolvedValue({ id: 'sm-1', status: 'ready', model, sources: rows });
+      return t;
+    };
+    const failedAt = (...states: BuildStep['state'][]) => initialSteps().map((s, i) => ({ ...s, state: states[i] }));
+
+    it.each(['rebuildInBackground', 'retryBuild'] as const)('%s of a failed ontology gives both to the graph load', async (method) => {
+      const t = twoSources();
+      t.stored('failed', { status: 'failed', steps: failedAt('failed', 'waiting', 'waiting', 'waiting', 'waiting') });
+
+      await t.service[method](ID, USER);
+      await t.idle();
+
+      expect(t.neo.loadGraph).toHaveBeenCalledTimes(1);
+      expect(t.neo.loadGraph.mock.calls[0][2].sources).toEqual(sources);
+      expect(t.row.status).toBe('ready');
+    });
+
+    it('retry of a later step on a ready ontology does not load the graph again', async () => {
+      const t = twoSources();
+      t.stored('ready', { status: 'partial', steps: failedAt('done', 'done', 'done', 'failed', 'waiting') });
+
+      await t.service.retryBuild(ID, USER);
+      await t.idle();
+
+      expect(t.neo.loadGraph).not.toHaveBeenCalled();
+      expect(t.neo.deleteGraph).not.toHaveBeenCalled();
+      expect(t.buildRow.status).toBe('completed');
+    });
+  });
+
+  describe('retry', () => {
+    const LATER = ['embed_graph', 'seed_concepts', 'project_concepts', 'embed_concepts'];
+    const steps = (...states: BuildStep['state'][]): BuildStep[] =>
+      initialSteps().map((s, i) => ({
+        ...s,
+        state: states[i],
+        done: states[i] === 'done' ? 10 : 0,
+        total: 10,
+        errorCode: states[i] === 'failed' ? 'graph_unavailable' : null,
+      }));
+    const retry = async (t: Setup) => {
+      const answer = (await t.service.retryBuild(ID, USER)) as any;
+      await t.idle();
+      return answer;
+    };
+    const percentsOf = (t: Setup) =>
+      t.seen.map((s) => toBuildView({ kind: 'retry', status: s.build, steps: s.steps, startedAt: new Date(), finishedAt: null })!.percent);
+
+    it.each([
+      ['embed_graph', steps('done', 'failed', 'done', 'done', 'done'), 80, ['embed_graph']],
+      ['seed_concepts', steps('done', 'done', 'failed', 'waiting', 'waiting'), 35, LATER.slice(1)],
+      ['project_concepts', steps('done', 'done', 'done', 'failed', 'waiting'), 45, LATER.slice(2)],
+      ['embed_concepts', steps('done', 'done', 'done', 'done', 'failed'), 60, LATER.slice(3)],
+    ] as const)('from %s: only what is not done runs, and the ontology stays ready', async (step, before, percent, runs) => {
+      const t = setup();
+      t.stored('ready', { status: 'partial', steps: before });
+      const answer = await retry(t);
+
+      expect(answer).toMatchObject({ status: 'ready', build: { kind: 'retry', status: 'running', percent } });
+      expect(new Set(t.seen.map((s) => s.ontology))).toEqual(new Set(['ready']));
+      const ran = new Set(t.seen.flatMap((s) => s.steps.filter((x) => x.state === 'running').map((x) => x.key)));
+      expect([...ran]).toEqual(runs);
+      expect(t.buildRow.status).toBe('completed');
+      expect(t.states()).toEqual(['done', 'done', 'done', 'done', 'done']);
+
+      const percents = percentsOf(t);
+      expect(percents[0]).toBe(percent);
+      expect(percents).toEqual([...percents].sort((a, b) => a - b));
+      expect(percents.filter((p) => p === 100)).toHaveLength(1);
+
+      expect(t.neo.loadGraph).not.toHaveBeenCalled();
+      expect(t.neo.embedGraph).toHaveBeenCalledTimes(step === 'embed_graph' ? 1 : 0);
+      if (step === 'embed_graph') expect(t.neo.embedGraph.mock.calls[0][2]).toMatchObject({ onlyMissing: true });
+      expect(t.projection.refresh).toHaveBeenCalledTimes(step === 'embed_graph' ? 0 : 1);
+      // What follows a new graph does not happen: the graph is the same one
+      expect(t.verifiedQueries.revalidateForOntology).not.toHaveBeenCalled();
+      expect(t.events.emit).not.toHaveBeenCalled();
+      expect(t.valueIndex.scheduleRefresh).not.toHaveBeenCalled();
+      expect(t.grounding.invalidate).toHaveBeenCalledTimes(1);
+      expect(t.audit()).toEqual([
+        expect.objectContaining({ action: 'ontology.build_retried', targetId: ID, meta: { step, outcome: 'completed' } }),
+      ]);
+    });
+
+    it('from load_graph: a full build, creating meanwhile, with everything that follows once', async () => {
+      const t = setup();
+      t.stored('failed', { status: 'failed', steps: steps('failed', 'waiting', 'waiting', 'waiting', 'waiting') });
+      const answer = await retry(t);
+      expect(answer).toMatchObject({ status: 'creating', errorMessage: null, build: { kind: 'retry', status: 'running', percent: 0 } });
+      expect(t.seen.at(-1)).toMatchObject({ ontology: 'ready', build: 'completed' });
+      expect(t.seeder.afterRebuild).toHaveBeenCalledTimes(1);
+      expect(t.verifiedQueries.revalidateForOntology).toHaveBeenCalledTimes(1);
+      expect(t.events.emit).toHaveBeenCalledTimes(1);
+      expect(t.valueIndex.scheduleRefresh).toHaveBeenCalledTimes(1);
+      expect(t.audit().map((a: any) => a.action)).toEqual(['ontology.rebuilt', 'ontology.build_retried']);
+      expect(t.audit()[1].meta).toEqual({ step: 'load_graph', outcome: 'completed' });
+    });
+
+    it.each([
+      ['a creation interrupted after step 1', { status: 'failed', steps: steps('done', 'failed', 'waiting', 'waiting', 'waiting') }],
+      ['a failed creation without a build row', undefined],
+    ])('%s is built again from step 1 and ends ready', async (_name, build) => {
+      const t = setup();
+      t.stored('failed', build);
+      await retry(t);
+      expect(t.neo.loadGraph).toHaveBeenCalledTimes(1);
+      expect(t.row.status).toBe('ready');
+      expect(t.buildRow).toMatchObject({ kind: 'retry', status: 'completed' });
+    });
+
+    it('that fails again ends partial, keeps the ontology ready, and can be retried', async () => {
+      const t = setup();
+      t.stored('ready', { status: 'partial', steps: steps('done', 'done', 'done', 'failed', 'waiting') });
+      const works = t.projection.refresh.getMockImplementation()!;
+      t.projection.refresh.mockImplementationOnce(refreshFails(neoError('ServiceUnavailable'), false));
+      await retry(t);
+      expect(t.row.status).toBe('ready');
+      expect(t.buildRow.status).toBe('partial');
+      expect(t.audit()[0].meta).toEqual({ step: 'project_concepts', outcome: 'partial' });
+      t.projection.refresh.mockImplementation(works);
+      await retry(t);
+      expect(t.buildRow.status).toBe('completed');
+    });
+
+    it('of the last step alone records an error of the projection there, so it can be tried again', async () => {
+      const t = setup();
+      t.stored('ready', { status: 'partial', steps: steps('done', 'done', 'done', 'done', 'failed') });
+      t.projection.refresh.mockImplementation(refreshFails(neoError('ServiceUnavailable'), false));
+      await retry(t);
+      expect(t.states()).toEqual(['done', 'done', 'done', 'done', 'failed']);
+      expect(t.buildRow.status).toBe('partial');
+    });
+
+    it('keeps the report of the rebuild it continues', async () => {
+      const t = setup();
+      const report = { verifiedQueries: { checked: 4, disabled: ['vq-2'] }, concepts: { checked: 12, gaps: [] } };
+      t.stored('ready', { status: 'partial', steps: steps('done', 'done', 'done', 'done', 'failed'), report });
+      const answer = await retry(t);
+      expect(answer.build.report).toEqual(report);
+      expect(t.buildRow.report).toEqual(report);
+    });
+
+    it.each([
+      ['no build row', undefined],
+      ['a completed build', { status: 'completed', steps: steps('done', 'done', 'done', 'done', 'done') }],
+      ['a completed build with skipped steps', { status: 'completed', steps: steps('done', 'skipped', 'done', 'done', 'skipped') }],
+    ])('409 NOTHING_TO_RETRY on a ready ontology with %s', async (_name, build) => {
+      const t = setup();
+      t.stored('ready', build);
+      await expect(t.service.retryBuild(ID, USER)).rejects.toMatchObject({ status: 409, response: { code: 'NOTHING_TO_RETRY' } });
+      expect(t.prisma.ontologyBuild.upsert).not.toHaveBeenCalled();
+      expect(t.audit()).toEqual([]);
+    });
+
+    it.each([
+      ['a build that keeps it creating', 'creating', { kind: 'rebuild', status: 'running', steps: steps('running', 'waiting', 'waiting', 'waiting', 'waiting') }],
+      ['a retry on a ready ontology', 'ready', { kind: 'retry', status: 'running', steps: steps('done', 'done', 'done', 'running', 'waiting') }],
+    ])('409 ONTOLOGY_BUILDING for retry, rebuild and delete during %s', async (_name, status, build) => {
+      const t = setup();
+      t.stored(status, build);
+      const busy = { status: 409, response: { code: 'ONTOLOGY_BUILDING' } };
+      await expect(t.service.retryBuild(ID, USER)).rejects.toMatchObject(busy);
+      await expect(t.service.rebuildInBackground(ID, USER)).rejects.toMatchObject(busy);
+      await expect(t.service.delete(ID, USER)).rejects.toMatchObject(busy);
+      expect(t.neo.deleteGraph).not.toHaveBeenCalled();
+    });
+
+    it('a build whose last write was lost blocks nothing: the retry goes on from the step it reached', async () => {
+      const t = setup();
+      t.stored('ready', { kind: 'rebuild', status: 'running', steps: steps('done', 'done', 'done', 'running', 'waiting') });
+      const answer = await retry(t);
+      expect(answer).toMatchObject({ status: 'ready', build: { percent: 45 } });
+      expect(t.buildRow.status).toBe('completed');
+    });
+
+    it('404 without the ontology, 400 when its semantic model cannot be built from', async () => {
+      const t = setup();
+      t.prisma.ontology.findUnique.mockResolvedValueOnce(null);
+      await expect(t.service.retryBuild(ID, USER)).rejects.toMatchObject({ status: 404 });
+      t.stored('failed');
+      t.prisma.semanticModel.findUnique.mockResolvedValue({ id: 'sm-1', status: 'draft', model });
+      await expect(t.service.retryBuild(ID, USER)).rejects.toMatchObject({ status: 400 });
+    });
+  });
+});

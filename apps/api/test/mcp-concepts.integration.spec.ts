@@ -1,4 +1,8 @@
 import { writeFileSync } from 'fs';
+import { PrismaClient } from '@prisma/client';
+import { mockDeep } from 'jest-mock-extended';
+import { fillStore } from './helpers/business-concept-reads.fake';
+import { installBusinessStore } from './helpers/business-store.fake';
 import { createMcpTestApp, McpTestApp, mcpTokens } from './helpers/mcp-test-app.helper';
 import { installMcpSessionStore, makeMcpAuth } from './helpers/mcp-test-utils';
 import {
@@ -69,7 +73,11 @@ describe('MCP concept tools (integration, BO.14)', () => {
       description: 'Sales data',
       status: 'ready',
     });
+    const stored = mockDeep<PrismaClient>() as any;
+    fillStore(installBusinessStore(stored), layer);
+    const pages = new BusinessOntologyReadService(stored);
     const read = readService();
+    jest.spyOn(read, 'listConcepts').mockImplementation((id, q) => pages.listConcepts(id, q));
     jest.spyOn(read, 'loadLayer').mockResolvedValue(layer);
     jest.spyOn(read, 'getConcept').mockImplementation(async (_id: string, name: string) =>
       describeConcept(layer, findConcept(layer, name)),
@@ -165,7 +173,8 @@ describe('MCP concept tools (integration, BO.14)', () => {
     expect(mapped.message.result.structuredContent).toEqual(
       expect.objectContaining({ name: 'Product', status: 'mapped', statusReason: null }),
     );
-    expect(readService().loadLayer).toHaveBeenCalledWith(ONTOLOGY_ID, { withSemanticModel: true });
+    expect(readService().listConcepts).toHaveBeenCalledWith(ONTOLOGY_ID, { domain: 'Sales', query: undefined, offset: 2, limit: 2 });
+    expect(readService().loadLayer).not.toHaveBeenCalled();
 
     // One audit entry per call, with no concept text
     const audits = prismaMock.auditEvent.create.mock.calls.map((c: any[]) => c[0].data);

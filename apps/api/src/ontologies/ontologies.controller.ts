@@ -27,6 +27,7 @@ import { PERMISSIONS } from '../common/constants/roles.constants';
 import { CreateOntologyDto } from './dto/create-ontology.dto';
 import { OntologyQueryDto } from './dto/ontology-query.dto';
 import { UpdateOntologyDto } from './dto/update-ontology.dto';
+import { OntologyListResponseDto, OntologyResponseDto } from './dto/ontology-response.dto';
 import { ValueIndexService } from './value-index/value-index.service';
 
 @ApiTags('Ontologies')
@@ -52,7 +53,7 @@ export class OntologiesController {
   })
   @ApiQuery({ name: 'sortBy', required: false, enum: ['name', 'status', 'createdAt', 'updatedAt'] })
   @ApiQuery({ name: 'sortOrder', required: false, enum: ['asc', 'desc'] })
-  @ApiResponse({ status: 200, description: 'Paginated list of ontologies' })
+  @ApiResponse({ status: 200, description: 'Paginated list of ontologies, each with its latest build', type: OntologyListResponseDto })
   async list(@Query() query: OntologyQueryDto) {
     return this.service.list(query);
   }
@@ -61,7 +62,7 @@ export class OntologiesController {
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
   @ApiOperation({ summary: 'Get ontology by ID' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiResponse({ status: 200, description: 'Ontology found' })
+  @ApiResponse({ status: 200, description: 'Ontology found, with its latest build', type: OntologyResponseDto })
   @ApiResponse({ status: 404, description: 'Ontology not found' })
   async getById(@Param('id', ParseUUIDPipe) id: string) {
     return this.service.getById(id);
@@ -72,9 +73,9 @@ export class OntologiesController {
   @ApiOperation({
     summary: 'Create a new ontology from semantic model',
     description:
-      'Checks the semantic model, creates the ontology and answers at once with status "creating". The graph, the business layer seed and the value index are built in the background: poll GET /api/ontologies/{id} until the status is "ready" or "failed" (errorMessage says why). An ontology still "creating" when the API restarts is marked "failed".',
+      'Checks the semantic model, creates the ontology and answers at once with status "creating". The graph, its embeddings and the business concepts are built in the background, in five steps: poll GET /api/ontologies/{id} until the status is "ready" or "failed" (errorMessage says why). `build` holds the progress and the outcome: a "ready" ontology whose build is "partial" lacks what the failed step would have made. The value index follows in its own background job. An ontology still "creating" when the API restarts is marked "failed".',
   })
-  @ApiResponse({ status: 201, description: 'Ontology created in status "creating"; the build continues in the background' })
+  @ApiResponse({ status: 201, description: 'Ontology created in status "creating"; the build continues in the background', type: OntologyResponseDto })
   @ApiResponse({ status: 400, description: 'Invalid request data, or the semantic model is not ready or has no data' })
   @ApiResponse({ status: 404, description: 'Semantic model not found' })
   async create(
@@ -118,7 +119,7 @@ export class OntologiesController {
   @ApiOperation({
     summary: 'Delete an ontology',
     description:
-      'Deletes the ontology from PostgreSQL and its graph from Neo4j. Refused with 409 ONTOLOGY_BUILDING while the status is "creating" (a create or a rebuild in progress): wait until it is ready or failed. Requires ontologies:delete. Audited as ontology.deleted.',
+      'Deletes the ontology from PostgreSQL and its graph from Neo4j. Refused with 409 ONTOLOGY_BUILDING while a create, a rebuild or a retry of its build runs: wait until it ends. Requires ontologies:delete. Audited as ontology.deleted.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiResponse({ status: 204, description: 'Ontology deleted' })
@@ -126,7 +127,7 @@ export class OntologiesController {
   @ApiResponse({ status: 404, description: 'Ontology not found' })
   @ApiResponse({
     status: 409,
-    description: 'ONTOLOGY_BUILDING: the ontology is still being built (status "creating"); nothing is deleted',
+    description: 'ONTOLOGY_BUILDING: a build of the ontology is running; nothing is deleted',
   })
   async delete(
     @Param('id', ParseUUIDPipe) id: string,
@@ -137,23 +138,47 @@ export class OntologiesController {
 
   @Post(':id/rebuild')
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
-  @HttpCode(HttpStatus.OK)
+  @HttpCode(HttpStatus.ACCEPTED)
   @ApiOperation({
     summary: 'Rebuild the ontology graph from its semantic model',
     description:
-      'Deletes the Neo4j graph and reloads it from the linked semantic model (datasets, fields, relationships, metrics and model context), then regenerates embeddings. Chats and preferences are kept. Requires ontologies:write. Audited as ontology.rebuilt.',
+      'Starts the rebuild in the background and answers at once with the ontology in `creating` and its `build`; poll GET /api/ontologies/:id. The rebuild deletes the Neo4j graph and reloads it from the linked semantic model (datasets, fields, relationships, metrics and model context), regenerates embeddings, then checks the business concepts and projects them again; no concept is changed, and an ontology without any gets the ones a creation makes. When it ends the status is "ready" or "failed", and `build.report` names the verified queries it disabled and the concepts whose table or field is gone. Chats and preferences are kept. Requires ontologies:write. Audited as ontology.rebuilt.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiResponse({ status: 200, description: 'Rebuild finished; status is ready or failed' })
+  @ApiResponse({ status: 202, description: 'Rebuild started; status is creating', type: OntologyResponseDto })
   @ApiResponse({ status: 400, description: 'Linked semantic model missing, not ready or empty' })
   @ApiResponse({ status: 403, description: 'Missing ontologies:write' })
   @ApiResponse({ status: 404, description: 'Ontology not found' })
-  @ApiResponse({ status: 409, description: 'Ontology graph is already being built' })
+  @ApiResponse({ status: 409, description: 'ONTOLOGY_BUILDING: a create, a rebuild or a retry of the ontology is running' })
   async rebuild(
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentUser('id') userId: string,
   ) {
-    return this.service.rebuild(id, userId);
+    return this.service.rebuildInBackground(id, userId);
+  }
+
+  @Post(':id/build/retry')
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
+  @HttpCode(HttpStatus.ACCEPTED)
+  @ApiOperation({
+    summary: 'Retry the last build from its first failed step',
+    description:
+      'Continues a build that failed or lost a part, in the background, and answers at once with the ontology and its `build` (kind "retry"); poll GET /api/ontologies/:id. A "failed" ontology is rebuilt from step 1 and is "creating" meanwhile. A "ready" one (build "partial") runs only the first failed step and the later ones that are not done: it stays "ready" and usable. Requires ontologies:write. Audited as ontology.build_retried.',
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiResponse({ status: 202, description: 'Retry started; status is creating or ready', type: OntologyResponseDto })
+  @ApiResponse({ status: 400, description: 'Linked semantic model missing, not ready or empty' })
+  @ApiResponse({ status: 403, description: 'Missing ontologies:write' })
+  @ApiResponse({ status: 404, description: 'Ontology not found' })
+  @ApiResponse({
+    status: 409,
+    description: 'ONTOLOGY_BUILDING: a build of the ontology is running. NOTHING_TO_RETRY: no step of the last build failed',
+  })
+  async retryBuild(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser('id') userId: string,
+  ) {
+    return this.service.retryBuild(id, userId);
   }
 
   @Get(':id/values')

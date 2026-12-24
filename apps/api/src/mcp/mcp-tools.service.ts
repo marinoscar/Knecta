@@ -36,7 +36,6 @@ import {
   conceptOverview,
   decodeCursor,
   encodeCursor,
-  filterConcepts,
   getConceptOutput,
   LIST_CONCEPTS_DEFAULT_LIMIT,
   LIST_CONCEPTS_MAX_LIMIT,
@@ -686,21 +685,25 @@ export class McpToolsService {
       args.limit ?? LIST_CONCEPTS_DEFAULT_LIMIT,
       LIST_CONCEPTS_MAX_LIMIT,
     );
-    // The semantic model lets describeConcept derive each concept's mapping status.
-    const layer = await this.businessRead.loadLayer(ontology.id, { withSemanticModel: true });
-    const matching = filterConcepts(layer, { domain: args.domain, query: args.query });
-    const page = matching.slice(offset, offset + limit).map(conceptListItem);
-    const next = offset + limit < matching.length ? encodeCursor(offset + limit) : null;
+    // Filters and pages first: only the concepts of this page are read and described.
+    const { total, concepts } = await this.businessRead.listConcepts(ontology.id, {
+      domain: args.domain,
+      query: args.query,
+      offset,
+      limit,
+    });
+    const page = concepts.map(conceptListItem);
+    const next = offset + limit < total ? encodeCursor(offset + limit) : null;
 
     const structured = fitArray(
-      { ontologyId: ontology.id, concepts: page, total: matching.length, nextCursor: next },
+      { ontologyId: ontology.id, concepts: page, total, nextCursor: next },
       'concepts',
     );
     const shown = (structured.concepts as unknown[]).length;
     const summary =
-      matching.length === 0
+      total === 0
         ? 'No concepts match.'
-        : `${shown} of ${matching.length} concept(s): ` +
+        : `${shown} of ${total} concept(s): ` +
           page
             .slice(0, 30)
             .map((c) => c.name)

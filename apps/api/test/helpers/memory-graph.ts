@@ -43,8 +43,8 @@ export function useMemoryGraph(prisma?: () => PrismaService): void {
   jest.spyOn(NeoGraphService.prototype, 'writeTransaction').mockImplementation(async (work: any) => work(emptyTx));
 
   const neo = NeoOntologyService.prototype;
-  jest.spyOn(neo, 'createGraph').mockImplementation(async (id, model, sources) => {
-    const payload = buildGraphPayload(model, sources);
+  jest.spyOn(neo, 'loadGraph').mockImplementation(async (id, model, options) => {
+    const payload = buildGraphPayload(model, options?.sources);
     graphs.set(id, payload);
     return { nodeCount: payload.datasetNodes.length + payload.fieldNodes.length, relationshipCount: payload.relationshipEdges.length };
   });

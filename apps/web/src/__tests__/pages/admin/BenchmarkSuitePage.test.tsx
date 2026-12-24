@@ -2,7 +2,7 @@
 // the four layers, changes from factory, benchmarks on the suite, Restore factory
 // settings, and the install, progress and failure states.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Route, Routes } from 'react-router-dom';
 import { render, mockAdminUser, type MockUser } from '../../utils/test-utils';
@@ -49,7 +49,10 @@ import {
   reloadBenchmarkSuiteData,
   restoreBenchmarkSuite,
 } from '../../../services/benchmarks';
-import { getOntology, getSemanticModel, rebuildOntology, updateOntology } from '../../../services/api';
+import { ApiError, getOntology, getSemanticModel, rebuildOntology, updateOntology } from '../../../services/api';
+import { failedBuild, ontologyBuild, partialBuild } from '../../helpers/ontologyBuild';
+import { ONTOLOGY_BUILD_POLL_MS } from '../../../hooks/useOntologyBuildPolling';
+import type { Ontology } from '../../../types';
 import BenchmarkSuitePage from '../../../pages/admin/BenchmarkSuitePage';
 import { BENCHMARKS_POLL_MS } from '../../../hooks/useBenchmarksOverview';
 import { describeChange } from '../../../components/benchmarks/suite/SuiteChangesTable';
@@ -401,19 +404,146 @@ describe('BenchmarkSuitePage', () => {
     expect(restoreBenchmarkSuite).not.toHaveBeenCalled();
   });
 
-  it('out of date: warns, disables Run benchmark and rebuilds the ontology', async () => {
-    setup('modified', {
-      detail: { ontology: { id: 'o1', name: 'Knecta fixture', status: 'ready', dataAgentEnabled: true, outOfDate: 'model_changed', builtAt: '2026-12-19T10:00:00.000Z' } },
-      changes: { ontologyOutOfDate: true, ontologyOutOfDateReason: 'model_changed' },
+  describe('out of date (#696: the rebuild runs in the background)', () => {
+    const at = (build: Ontology['build'], over: Partial<Ontology> = {}): Ontology => ({
+      id: 'o1', name: 'Knecta fixture', description: null, semanticModelId: 'm1', status: 'ready', nodeCount: 213, relationshipCount: 402, errorMessage: null,
+      dataAgentEnabled: true, createdByUserId: null, createdAt: '2026-12-20T10:00:00.000Z', updatedAt: '2026-12-20T10:00:00.000Z', build, ...over,
     });
-    vi.mocked(rebuildOntology).mockResolvedValue({} as never);
-    visit();
-    const ontology = await screen.findByRole('region', { name: 'Ontology layer' });
-    expect(within(ontology).getByText(/Ontology out of date: the semantic model changed after the last build/)).toBeInTheDocument();
-    expect(screen.getByText('Rebuild the ontology before you run a benchmark.')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Run benchmark' })).toHaveAttribute('aria-disabled', 'true');
-    await userEvent.click(within(ontology).getByRole('button', { name: 'Rebuild' }));
-    await waitFor(() => expect(rebuildOntology).toHaveBeenCalledWith('o1'));
+    const running = at(ontologyBuild({ kind: 'rebuild' }), { status: 'creating' });
+    const completed = at(ontologyBuild({ kind: 'rebuild', status: 'completed', percent: 100, finishedAt: '2026-12-23T10:05:00Z' }));
+    const outOfDate = (reason: 'model_changed' | null) => ({ ontology: { id: 'o1', name: 'Knecta fixture', status: 'ready' as const, dataAgentEnabled: true, outOfDate: reason, builtAt: '2026-12-19T10:00:00.000Z' } });
+
+    const poll = () =>
+      act(async () => {
+        await vi.advanceTimersByTimeAsync(ONTOLOGY_BUILD_POLL_MS);
+      });
+    const layer = () => screen.getByRole('region', { name: 'Ontology layer' });
+    const open = async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      setup('modified', { detail: outOfDate('model_changed') });
+      const view = visit();
+      await screen.findByRole('region', { name: 'Ontology layer' });
+      await within(layer()).findByText(/213 nodes/);
+      return view;
+    };
+    const rebuild = async () => {
+      vi.mocked(rebuildOntology).mockResolvedValue(running);
+      vi.mocked(getOntology).mockClear().mockResolvedValue(running);
+      fireEvent.click(within(layer()).getByRole('button', { name: 'Rebuild' }));
+      expect(await within(layer()).findByText('Rebuilding')).toBeInTheDocument();
+    };
+
+    it('warns, disables Run benchmark, and follows the rebuild until it ends', async () => {
+      await open();
+      expect(within(layer()).getByText(/Ontology out of date: the semantic model changed after the last build/)).toBeInTheDocument();
+      expect(screen.getByText('Rebuild the ontology before you run a benchmark.')).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: 'Run benchmark' })).toHaveAttribute('aria-disabled', 'true');
+
+      await rebuild();
+      expect(rebuildOntology).toHaveBeenCalledWith('o1');
+      expect(within(layer()).getByText('27%')).toBeInTheDocument();
+      expect(within(layer()).getByText('Step 2 of 5 · Make data searchable')).toBeInTheDocument();
+      expect(within(layer()).getByRole('button', { name: 'Rebuilding…' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Reload data' })).toBeDisabled();
+      expect(screen.getByText(/^Restore factory settings and Reload data are unavailable: The ontology is being built\./)).toBeInTheDocument();
+      expect(screen.queryByText('Ontology rebuilt')).not.toBeInTheDocument();
+
+      // Only the ontology is asked for meanwhile; a failed answer does not end it.
+      const suiteReads = vi.mocked(getBenchmarkSuite).mock.calls.length;
+      vi.mocked(getOntology).mockRejectedValueOnce(new Error('Network error'));
+      await poll();
+      await poll();
+      expect(getOntology).toHaveBeenCalledTimes(2);
+      expect(getBenchmarkSuite).toHaveBeenCalledTimes(suiteReads);
+      expect(within(layer()).getByText('Rebuilding')).toBeInTheDocument();
+
+      vi.mocked(getOntology).mockResolvedValue(completed);
+      vi.mocked(getBenchmarkSuite).mockResolvedValue(detail('modified', outOfDate(null)));
+      await poll();
+      expect(await screen.findByText('Ontology rebuilt')).toBeInTheDocument();
+      expect(getBenchmarkSuite).toHaveBeenCalledTimes(suiteReads + 1);
+      await waitFor(() => expect(screen.getByRole('link', { name: 'Run benchmark' })).not.toHaveAttribute('aria-disabled', 'true'));
+      const reads = vi.mocked(getOntology).mock.calls.length;
+      await poll();
+      expect(getOntology).toHaveBeenCalledTimes(reads);
+    });
+
+    it.each([
+      ['partial', at(partialBuild()), /^Ready, but business concepts are not connected\. Open the ontology/, 'Business concepts are not connected'],
+      ['failed', at(failedBuild(), { status: 'failed' }), /^The build stopped at step 1\. Open the ontology/, 'Stopped at step 1 of 5'],
+    ])('a %s end is shown, and stays on the card', async (_name, end, message, line) => {
+      await open();
+      await rebuild();
+      vi.mocked(getOntology).mockResolvedValue(end);
+      await poll();
+      expect(await screen.findByText(message)).toBeInTheDocument();
+      expect(within(layer()).getByText(line)).toBeInTheDocument();
+      expect(within(layer()).getByRole('link', { name: 'Open ontology' })).toHaveAttribute('href', '/ontologies/o1');
+      expect(screen.queryByText('Ontology rebuilt')).not.toBeInTheDocument();
+    });
+
+    it('says how many verified queries were disabled', async () => {
+      await open();
+      await rebuild();
+      vi.mocked(getOntology).mockResolvedValue({ ...completed, build: { ...completed.build!, report: { verifiedQueries: { checked: 8, disabled: ['a', 'b'] } } } });
+      await poll();
+      expect(await screen.findByText('Ontology rebuilt. 2 verified queries no longer run and were disabled.')).toBeInTheDocument();
+    });
+
+    it('says how many verified queries were not checked (#648)', async () => {
+      await open();
+      await rebuild();
+      vi.mocked(getOntology).mockResolvedValue({ ...completed, build: { ...completed.build!, report: { verifiedQueries: { checked: 7, disabled: [], notChecked: ['a'] } } } });
+      await poll();
+      expect(await screen.findByText(/^Ontology rebuilt\. 1 verified query was not checked, because its SQL does not tell/)).toBeInTheDocument();
+    });
+
+    it('words a retry someone else started as a retry', async () => {
+      await open();
+      vi.mocked(rebuildOntology).mockRejectedValue(new ApiError('Conflict', 409, 'ONTOLOGY_BUILDING'));
+      vi.mocked(getOntology).mockResolvedValue(at(ontologyBuild({ kind: 'retry' })));
+      fireEvent.click(within(layer()).getByRole('button', { name: 'Rebuild' }));
+      expect(await within(layer()).findByText('Retrying')).toBeInTheDocument();
+      expect(within(layer()).getByRole('button', { name: 'Retrying…' })).toBeDisabled();
+      vi.mocked(getOntology).mockResolvedValue(at({ ...completed.build!, kind: 'retry' }));
+      await poll();
+      expect(await screen.findByText('The build is complete')).toBeInTheDocument();
+      expect(screen.queryByText('Ontology rebuilt')).not.toBeInTheDocument();
+    });
+
+    it('stops asking when the page is left', async () => {
+      const { unmount } = await open();
+      await rebuild();
+      unmount();
+      const reads = vi.mocked(getOntology).mock.calls.length;
+      await poll();
+      await poll();
+      expect(getOntology).toHaveBeenCalledTimes(reads);
+    });
+
+    it('sends one request for a double click', async () => {
+      await open();
+      vi.mocked(rebuildOntology).mockReturnValue(new Promise(() => {}));
+      const button = within(layer()).getByRole('button', { name: 'Rebuild' });
+      act(() => {
+        button.click();
+        button.click();
+      });
+      expect(rebuildOntology).toHaveBeenCalledTimes(1);
+      expect(within(layer()).getByRole('button', { name: 'Rebuilding…' })).toBeDisabled();
+    });
+
+    it('409: follows the build someone else started', async () => {
+      await open();
+      vi.mocked(rebuildOntology).mockRejectedValue(new ApiError('Conflict', 409, 'ONTOLOGY_BUILDING'));
+      vi.mocked(getOntology).mockResolvedValue(running);
+      fireEvent.click(within(layer()).getByRole('button', { name: 'Rebuild' }));
+      expect(await screen.findByText('A build of this ontology is already running.')).toBeInTheDocument();
+      expect(await within(layer()).findByText('Rebuilding')).toBeInTheDocument();
+      vi.mocked(getOntology).mockResolvedValue(completed);
+      await poll();
+      expect(await screen.findByText('Ontology rebuilt')).toBeInTheDocument();
+    });
   });
 
   it('restoring: shows progress and keeps Restore disabled', async () => {

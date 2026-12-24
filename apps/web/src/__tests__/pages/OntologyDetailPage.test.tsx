@@ -6,6 +6,7 @@ import { server } from '../mocks/server';
 import { render } from '../utils/test-utils';
 import OntologyDetailPage from '../../pages/OntologyDetailPage';
 import { ConfirmProvider } from '../../ui';
+import { ontologyBuild } from '../helpers/ontologyBuild';
 import { cyInstances, lastCy } from '../helpers/cytoscapeMock';
 
 let mockCanWrite = true;
@@ -53,18 +54,20 @@ const rebuilt = {
   updatedAt: '2026-02-10T00:00:00Z',
 };
 
+const rebuilding = { ...rebuilt, status: 'creating', build: ontologyBuild({ kind: 'rebuild' }) };
+
 describe('OntologyDetailPage — Rebuild', () => {
   beforeEach(() => {
     mockCanWrite = true;
   });
 
-  it('asks for confirmation, rebuilds and shows the new counts', async () => {
+  it('asks for confirmation, then shows the progress card at once', async () => {
     const user = userEvent.setup();
     let calls = 0;
     server.use(
       http.post('*/api/ontologies/:id/rebuild', () => {
         calls += 1;
-        return HttpResponse.json({ data: rebuilt });
+        return HttpResponse.json({ data: rebuilding }, { status: 202 });
       }),
     );
 
@@ -76,9 +79,9 @@ describe('OntologyDetailPage — Rebuild', () => {
     expect(within(dialog).getByText(/Chats and preferences are kept/i)).toBeInTheDocument();
     await user.click(within(dialog).getByRole('button', { name: /^rebuild$/i }));
 
-    expect(await screen.findByText('Ontology graph rebuilt')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Rebuilding from the semantic model' })).toBeInTheDocument();
     expect(calls).toBe(1);
-    expect(screen.getByText('Nodes: 40')).toBeInTheDocument();
+    expect(screen.queryByText('Ontology graph rebuilt')).not.toBeInTheDocument();
   });
 
   it('does nothing when the confirmation is cancelled', async () => {
@@ -204,36 +207,22 @@ describe('OntologyDetailPage — Verified queries (DA2.15)', () => {
     expect(screen.queryByLabelText('Show Fields')).not.toBeInTheDocument();
   });
 
-  it('reports verified queries a rebuild disabled', async () => {
-    const user = userEvent.setup();
+  // The rebuild runs in the background: what it left to look at is in the report of the build.
+  it.each([
+    ['disabled one', { checked: 3, disabled: ['vq-2'] }, /1 verified query no longer runs and was disabled\./, false],
+    ['did not check two', { checked: 1, disabled: [], notChecked: ['vq-3', 'vq-4'] }, /2 verified queries were not checked, because their SQL does not tell which connection it reads\. Validate them in Verified queries\./, true],
+    ['disabled one and did not check one', { checked: 1, disabled: ['vq-2'], notChecked: ['vq-3'] }, /was disabled\. 1 verified query was not checked, because its SQL does not tell which connection it reads\. Validate it in Verified queries\./, true],
+  ])('says that a rebuild %s (#648)', async (_name, verifiedQueries, text, notChecked) => {
     server.use(
-      http.post('*/api/ontologies/:id/rebuild', () =>
-        HttpResponse.json({
-          data: {
-            ...rebuilt,
-            verifiedQueries: { checked: 3, disabled: [{ id: 'vq-2', question: 'Orders by channel', error: 'column gone' }] },
-          },
-        }),
+      http.get('*/api/ontologies/:id', () =>
+        HttpResponse.json({ data: { ...rebuilt, build: ontologyBuild({ kind: 'rebuild', status: 'completed', percent: 100, finishedAt: new Date().toISOString(), report: { verifiedQueries } }) } }),
       ),
     );
     renderPage();
-    await user.click(await screen.findByRole('button', { name: /^rebuild$/i }));
-    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: /^rebuild$/i }));
-    expect(await screen.findByText(/1 verified query no longer runs and was disabled/i)).toBeInTheDocument();
-    expect(screen.queryByText(/not checked/i)).not.toBeInTheDocument();
-  });
-
-  it.each([
-    ['alone', [], /^Ontology graph rebuilt\. 2 verified queries were not checked, because their SQL does not tell/],
-    ['beside a disabled one', [{ id: 'vq-2', question: 'Orders by channel', error: 'column gone' }], /was disabled: see Verified queries\. 2 verified queries were not checked/],
-  ])('says that a rebuild did not check a verified query, %s (#648)', async (_name, disabled, text) => {
-    const user = userEvent.setup();
-    const notChecked = ['vq-3', 'vq-4'].map((id) => ({ id, question: 'Invoices', reason: 'source_ambiguous' }));
-    server.use(http.post('*/api/ontologies/:id/rebuild', () => HttpResponse.json({ data: { ...rebuilt, verifiedQueries: { checked: 1, disabled, notChecked } } })));
-    renderPage();
-    await user.click(await screen.findByRole('button', { name: /^rebuild$/i }));
-    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: /^rebuild$/i }));
-    expect(await screen.findByText(text)).toBeInTheDocument();
+    const report = (await screen.findByText(text)).closest('[role="alert"]') as HTMLElement;
+    expect(within(report).getByRole('link', { name: 'Open verified queries' })).toHaveAttribute('href', expect.stringContaining('section=verified'));
+    expect(within(report).queryByRole('link', { name: 'Open the glossary' })).not.toBeInTheDocument();
+    if (!notChecked) expect(report).not.toHaveTextContent(/not checked/);
   });
 
   it.each([
@@ -263,6 +252,56 @@ describe('OntologyDetailPage — Verified queries (DA2.15)', () => {
     await waitFor(() => expect(lastCy().nodeIds()).toContain('2'));
     await waitFor(() => expect(modelReads).toBe(reads));
   }, 20_000);
+});
+
+describe('OntologyDetailPage — a connection that could not be read (#648)', () => {
+  let requests: string[] = [];
+  const serve = (reasonSkipped: string) => {
+    requests = [];
+    server.use(
+      http.get('*/api/ontologies/:id/values', ({ params }) =>
+        HttpResponse.json({
+          data: {
+            ontologyId: params.id, enabled: true, state: 'idle', progress: null, lastRefreshedAt: '2026-02-10T00:00:00Z', fieldsIndexed: 4, fieldsSkipped: 1, valuesStored: 9,
+            fields: [{ dataset: 'invoices', field: 'status', indexed: false, distinctCount: null, reasonSkipped, refreshedAt: '2026-02-10T00:00:00Z' }],
+          },
+        }),
+      ),
+      http.get('*/api/ontologies/:id/graph/overview', ({ params }) => {
+        requests.push('overview');
+        return HttpResponse.json({
+          data: {
+            ontologyId: params.id,
+            datasets: [{ name: 'orders', label: null, fieldCount: 1, sourceKey: 'crm' }, { name: 'invoices', label: null, fieldCount: 1, sourceKey: 'lake' }],
+            relationships: [], metrics: [], totals: { datasets: 2, fields: 2, relationships: 0, metrics: 0 }, truncated: false,
+          },
+        });
+      }),
+      http.get('*/api/ontologies/:id/graph', () => {
+        requests.push('graph');
+        return HttpResponse.json({ data: { nodes: [], edges: [] } });
+      }),
+      http.get('*/api/semantic-models/:id', () => {
+        requests.push('model');
+        return HttpResponse.json({ data: { id: 'sm-1', sources: [{ key: 'lake', connectionId: 'c-2', connectionName: 'Billing lake', dbType: 's3', databaseName: null }] } });
+      }),
+    );
+  };
+
+  it('names it with the Graph tab closed, from the overview and without the whole graph', async () => {
+    serve('source_unavailable');
+    renderPage('/ontologies/onto-1?section=verified');
+    expect(await screen.findByText('The connection Billing lake could not be opened, so the values of 1 field are not indexed.')).toBeInTheDocument();
+    expect(requests).toEqual(['overview', 'model']);
+  });
+
+  it('asks for nothing when every connection was read', async () => {
+    serve('too_many_values');
+    renderPage('/ontologies/onto-1?section=verified');
+    await screen.findByText(/^Values: 4 fields/);
+    await act(async () => void (await new Promise((done) => setTimeout(done, 100))));
+    expect(requests).toEqual([]);
+  });
 });
 
 describe('OntologyDetailPage — Available in the Data Agent', () => {

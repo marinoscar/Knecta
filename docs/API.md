@@ -2691,9 +2691,118 @@ The generation context of a semantic model has no length limit and is never cut.
 
 ### Ontologies
 
-Full reference: [`docs/specs/ONTOLOGY.md`](specs/ONTOLOGY.md) (list, get, create, delete, graph, RDF export). This section covers creation, deletion, the availability switch, the rebuild action, the value index and verified queries.
+Full reference: [`docs/specs/ONTOLOGY.md`](specs/ONTOLOGY.md) (list, get, create, delete, graph, RDF export). This section covers the build progress, the graph slices, creation, deletion, the availability switch, the rebuild action, the value index and verified queries.
 
 Every ontology object carries `dataAgentEnabled` ("Available in the Data Agent", default `true`). `GET /ontologies`, `GET /ontologies/:id` and `PATCH /ontologies/:id` also return `benchmarkSuiteKey` (BM.29): the key of the benchmark suite whose gold ontology or generated variant this is, else `null` (read-only). `GET /ontologies` accepts `?dataAgentEnabled=true|false` (any other value is 400).
+
+#### The `build` object (OB.4)
+
+`GET /ontologies`, `GET /ontologies/:id`, `PATCH /ontologies/:id`, `POST /ontologies` and `POST /ontologies/:id/rebuild` return `build`: the progress and outcome of the latest build. It is `null` for an ontology built before builds were recorded. Each new build replaces it.
+
+```json
+"build": {
+  "kind": "create",
+  "status": "running",
+  "percent": 27,
+  "stepIndex": 2,
+  "stepCount": 5,
+  "startedAt": "2026-12-23T10:00:00.000Z",
+  "finishedAt": null,
+  "steps": [
+    { "key": "load_graph", "state": "done", "done": 10501, "total": 10501, "errorCode": null },
+    { "key": "embed_graph", "state": "running", "done": 6400, "total": 10500, "errorCode": null },
+    { "key": "seed_concepts", "state": "waiting", "done": 0, "total": 0, "errorCode": null },
+    { "key": "project_concepts", "state": "waiting", "done": 0, "total": 0, "errorCode": null },
+    { "key": "embed_concepts", "state": "waiting", "done": 0, "total": 0, "errorCode": null }
+  ],
+  "report": null
+}
+```
+
+| Field | Content |
+|---|---|
+| `kind` | `create`, `rebuild` or `retry` |
+| `status` | `running`, `completed`, `partial` or `failed` |
+| `percent` | Whole number. Never goes down within a build. 100 only when `completed`, else at most 99 |
+| `stepIndex`, `stepCount` | 1-based: the running step; between two steps the next one; else the first failed step, or the last. `stepCount` is 5 |
+| `startedAt`, `finishedAt` | `finishedAt` is `null` while the build runs |
+| `steps` | Always five, in this order: `load_graph`, `embed_graph`, `seed_concepts`, `project_concepts`, `embed_concepts` |
+| `steps[].state` | `waiting`, `running`, `done`, `failed` or `skipped` |
+| `steps[].done`, `.total` | Nodes for `load_graph`, texts for the two `embed_` steps, concepts for the other two. 0 while the total is not known |
+| `steps[].errorCode` | For `failed`: `graph_out_of_memory`, `graph_unavailable`, `embedding_failed`, `timeout`, `invalid_model`, `interrupted` or `internal`. For `skipped`: `no_embedding_provider` or `no_datasets`. Else `null` |
+| `report` | Result of a rebuild, see [POST /ontologies/:id/rebuild](#post-ontologiesidrebuild); `null` when there is none |
+
+No step holds a provider or database message.
+
+**Status and outcome.** The ontology stays `creating` until all five steps have ended, or `load_graph` failed. Then:
+
+| Ontology `status` | `build.status` | Meaning |
+|---|---|---|
+| `failed` | `failed` | `load_graph` failed (or a restart cut the build). `errorMessage` says why |
+| `ready` | `completed` | Every step is `done` or `skipped` |
+| `ready` | `partial` | The ontology is usable, but a later step failed or did not run |
+
+**Polling.** Poll `GET /ontologies/:id` (or the list) until `status` is `ready` or `failed`, and show `build` meanwhile. Progress is stored at most once per second. Use `status`, not `build.status`, to stop: for a moment a response can show `creating` with an ended build.
+
+#### Graph slices (OB.8)
+
+Small reads of the physical graph, so that a screen does not load all of it. All three need `ontologies:read`, only read, and use the usual `{ data }` envelope. `GET /ontologies/:id/graph` is unchanged: it still returns the whole graph, with every node's `yaml`. Errors of all three: 404 unknown ontology; 400 when the ontology is not `ready`; 403 without the permission.
+
+##### GET /ontologies/:id/graph/overview
+
+Datasets, relationships and metrics, ordered by name. No fields, YAML or descriptions.
+
+```json
+{
+  "data": {
+    "ontologyId": "uuid",
+    "datasets": [
+      { "name": "customers", "label": "Customers", "fieldCount": 5 },
+      { "name": "orders", "label": "Orders", "fieldCount": 8 }
+    ],
+    "relationships": [{ "name": "fk_orders_customer_id", "from": 1, "to": 0 }],
+    "metrics": [{ "name": "total_revenue", "label": "Total revenue", "datasets": [1] }],
+    "totals": { "datasets": 2, "fields": 13, "relationships": 1, "metrics": 1 },
+    "truncated": false
+  }
+}
+```
+
+`from`, `to` and `metrics[].datasets` are indices into `datasets`. A metric's datasets are in the order of the semantic model. At most 5,000 datasets, 20,000 relationships and 5,000 metrics are returned. `truncated: true` means something is left out (a relationship or metric end whose dataset was cut is left out too); `totals` always holds the real counts. A dataset also has `sourceKey`, the source of the model it is in, and a relationship between two sources has `crossSource: true`; both are absent when a source is unknown or until the ontology is rebuilt.
+
+##### GET /ontologies/:id/graph/datasets/:name
+
+One dataset (`:name` URL-encoded) with its neighbours.
+
+| Key | Content |
+|---|---|
+| `dataset` | The dataset node, with `yaml` |
+| `fields` | Its field nodes, with `yaml`, in model order |
+| `relationships` | Its `RELATES_TO` edges, in both directions |
+| `related` | The datasets at the other end of `relationships`, **without `yaml`** |
+| `metrics`, `metricEdges` | The metrics that use the dataset, and their `USES` edges |
+| `truncated` | `true` when something is left out |
+
+Nodes and edges have the shape, ids and properties of `GET /ontologies/:id/graph`, without embeddings. At most 2,000 fields, 500 relationships and 500 metrics. 404 `DATASET_NOT_FOUND`.
+
+##### GET /ontologies/:id/graph/search?q=&limit=
+
+Datasets, metrics and fields whose name or label contains `q`, ignoring case. Datasets come first, then metrics, then fields; within each, exact matches, then prefixes, then the rest. `q` is trimmed, 1 to 200 characters. `limit` is 1 to 50, default 20. An invalid value is 400. `q` is never logged or audited (request URLs carry `q=[redacted]`).
+
+```json
+{
+  "data": {
+    "items": [
+      { "type": "dataset", "name": "customers", "label": "Customers", "dataset": "customers" },
+      { "type": "metric", "name": "customer_count", "label": "Customer count", "dataset": null, "datasets": ["customers"] },
+      { "type": "field", "name": "customer_id", "label": "Customer ID", "dataset": "orders" }
+    ],
+    "truncated": false
+  }
+}
+```
+
+`dataset` is the dataset itself, or the dataset of a field; it is `null` for a metric, which has `datasets`. `truncated: true` means there are more matches than `limit`.
 
 #### POST /ontologies
 Create an ontology from a semantic model. The API checks the request, creates the ontology and answers at once; the build continues in the background, because on a large semantic model it takes longer than a proxy waits for a request.
@@ -2719,6 +2828,7 @@ Create an ontology from a semantic model. The API checks the request, creates th
     "nodeCount": 0,
     "relationshipCount": 0,
     "errorMessage": null,
+    "build": { "kind": "create", "status": "running", "percent": 0, "stepIndex": 1, "stepCount": 5, "...": "..." },
     "createdByUserId": "uuid",
     "createdAt": "2026-12-22T00:00:00.000Z",
     "updatedAt": "2026-12-22T00:00:00.000Z"
@@ -2727,15 +2837,14 @@ Create an ontology from a semantic model. The API checks the request, creates th
 ```
 
 **The background build**, in order:
-1. Builds the graph and its embeddings.
-2. Sets status `ready` with `nodeCount` and `relationshipCount`, or `failed` with `errorMessage`.
-3. Seeds the draft business model (when `ready`). A failed seed never fails the ontology.
-4. Writes the audit event `ontology.created` (meta: `name`, `semanticModelId`, `status`, and `businessSeed`, `businessSeedConcepts` when a seed ran).
-5. Starts the value index refresh (when `ready`).
+1. Runs the five steps of [`build`](#the-build-object-ob4): load the graph, embed it, seed the draft business concepts, project them, embed them. Only a failed `load_graph` fails the ontology.
+2. Sets status `ready` with `nodeCount` and `relationshipCount`, or `failed` with `errorMessage`, and ends the build, in one transaction.
+3. Writes the audit event `ontology.created` (meta: `name`, `semanticModelId`, `status`, `buildStatus`, `failedStep`, `failedStepCode`, and `businessSeed`, `businessSeedConcepts` when a seed ran). `failedStep` is the key of the first failed step and `failedStepCode` its code; both are `null` when no step failed.
+4. Starts the value index refresh (when `ready`). It is not one of the five steps.
 
-Poll `GET /ontologies/:id` (or the list) until the status is `ready` or `failed`. The response has no `businessSeed` field. The status turns `ready` before the business model is seeded, so the business layer can appear shortly after.
+Poll as described under [`build`](#the-build-object-ob4). The response has no `businessSeed` field.
 
-**Restart:** a build runs inside the API process. At start-up the API marks every ontology still `creating` as `failed` with `errorMessage` `Creation was interrupted by an API restart. Delete this ontology and create it again.` This assumes one API process per database.
+**Restart:** a build runs inside the API process. At start-up the API marks every ontology still `creating` as `failed` with `errorMessage` `The build was interrupted by an API restart. Try the build again.` ([retry](#post-ontologiesidbuildretry)). Its `running` build ends `failed`; the `running` build of a `ready` ontology ends `partial` (`completed` when every step had ended well). The cut step has `errorCode: "interrupted"`. This assumes one API process per database.
 
 **Error Cases:**
 - 400 Bad Request - Invalid body, or the semantic model is not `ready` or has no data
@@ -2752,9 +2861,9 @@ Delete an ontology: its PostgreSQL record and its Neo4j graph. Audited as `ontol
 **Errors:**
 - 403 Forbidden - Missing `ontologies:delete`
 - 404 Not Found - Ontology not found
-- 409 Conflict - Code `ONTOLOGY_BUILDING`: the status is `creating` (a create or a rebuild in progress). Nothing is deleted. Wait until the status is `ready` or `failed`, then delete it. An ontology left `creating` by an API restart is marked `failed` at start-up, so it can always be deleted afterwards:
+- 409 Conflict - Code `ONTOLOGY_BUILDING`: a create, a rebuild or a [retry](#post-ontologiesidbuildretry) of the ontology is running (during a retry the status can be `ready`). Nothing is deleted. Wait until the build ends, then delete it. An ontology left `creating` by an API restart is marked `failed` at start-up, so it can always be deleted afterwards:
 ```json
-{ "statusCode": 409, "code": "ONTOLOGY_BUILDING", "message": "The ontology is still being built. Wait until it is ready or failed, then delete it.", "timestamp": "...", "path": "/api/ontologies/uuid" }
+{ "statusCode": 409, "code": "ONTOLOGY_BUILDING", "message": "The ontology is still being built. Wait until the build ends, then delete it.", "timestamp": "...", "path": "/api/ontologies/uuid" }
 ```
 
 #### PATCH /ontologies/:id
@@ -2781,13 +2890,15 @@ Switch the ontology on or off for the Data Agent. Off keeps it out of new chats,
 `GET /data-agent/chats/:id` keeps working and returns `ontology.dataAgentEnabled`. Behaviour table: [`docs/specs/ONTOLOGY.md`](specs/ONTOLOGY.md), "Availability in the Data Agent".
 
 #### POST /ontologies/:id/rebuild
-Rebuild an ontology's Neo4j graph from its linked semantic model. The graph is deleted and loaded again (datasets, fields, relationships, metrics and model context, as graph version 2), then dataset embeddings are regenerated. The ontology keeps its id, so its chats and preferences are kept. Synchronous: the response carries the final status. Audited as `ontology.rebuilt`.
+Rebuild an ontology's Neo4j graph from its linked semantic model. The graph is deleted and loaded again (datasets, fields, relationships, metrics and model context, as graph version 2), its embeddings are regenerated, and the business concepts are checked and projected again. The ontology keeps its id, so its chats and preferences are kept. Audited as `ontology.rebuilt`.
+
+**Changed in #696:** the route answers **202** at once, with the status `creating`; before, it answered 200 when the rebuild had ended. The rebuild runs in the background: poll `GET /ontologies/:id` until the status is `ready` or `failed`. The response fields `verifiedQueries` and `business` are gone. Their result is in `build.report` when the rebuild has ended, without question text, SQL or error messages.
 
 **Permission:** `ontologies:write`
 
 **Request Body:** none
 
-**Response (200):**
+**Response (202):** the ontology, with its `build`:
 ```json
 {
   "data": {
@@ -2796,41 +2907,77 @@ Rebuild an ontology's Neo4j graph from its linked semantic model. The graph is d
     "description": null,
     "semanticModelId": "uuid",
     "semanticModel": { "name": "Sales Model", "status": "ready" },
-    "status": "ready",
+    "status": "creating",
     "nodeCount": 152,
     "relationshipCount": 171,
     "dataAgentEnabled": true,
     "errorMessage": null,
+    "build": { "kind": "rebuild", "status": "completed", "percent": 100, "...": "..." },
     "createdByUserId": "uuid",
     "createdAt": "2026-02-09T00:00:00.000Z",
-    "updatedAt": "2026-12-13T00:00:00.000Z"
+    "updatedAt": "2026-12-13T00:00:00.000Z",
+    "build": {
+      "kind": "rebuild",
+      "status": "running",
+      "percent": 0,
+      "stepIndex": 1,
+      "stepCount": 5,
+      "startedAt": "2026-12-24T00:00:00.000Z",
+      "finishedAt": null,
+      "steps": [
+        { "key": "load_graph", "state": "waiting", "done": 0, "total": 0, "errorCode": null },
+        { "key": "embed_graph", "state": "waiting", "done": 0, "total": 0, "errorCode": null },
+        { "key": "seed_concepts", "state": "waiting", "done": 0, "total": 0, "errorCode": null },
+        { "key": "project_concepts", "state": "waiting", "done": 0, "total": 0, "errorCode": null },
+        { "key": "embed_concepts", "state": "waiting", "done": 0, "total": 0, "errorCode": null }
+      ],
+      "report": null
+    }
   }
 }
 ```
 
-A rebuild whose graph load failed still answers 200, with `status: "failed"` and `errorMessage`.
-
-After a successful rebuild every active verified query of the ontology is dry-run again; failures are disabled and listed in an extra field (absent when there is nothing to check):
+**When it ends**, `build.status` is `completed`, `partial` (the graph works, a later step failed) or `failed` (the graph could not be loaded; the ontology is `failed` with `errorMessage`). `build.report` then holds:
 
 ```json
-"verifiedQueries": { "checked": 4, "disabled": [ { "id": "uuid", "question": "Net revenue by quarter", "error": "column \"net\" does not exist" } ] }
+"report": {
+  "verifiedQueries": { "checked": 4, "disabled": ["uuid"] },
+  "concepts": { "checked": 143, "gaps": ["Inventory"] }
+}
 ```
 
-With several connections, each query is checked on the connection of its tables. One that now reads several, or whose stored `sourceKey` is no longer valid, is disabled. One whose connection cannot be told stays active, is not counted in `checked`, and is listed in `verifiedQueries.notChecked`: `[ { "id", "question", "reason": "source_ambiguous" } ]` (absent when empty). The graph's dataset nodes then carry `sourceKey` and its `RELATES_TO` edges `crossSource` ([spec](specs/ONTOLOGY.md#relates_to)).
+- `verifiedQueries`: every active verified query is dry-run again. `disabled` has the ids of those that no longer ran. The query, with its error, is in `GET /ontologies/:id/verified-queries`. With several connections, each query is checked on the connection of its tables. One that now reads several, or whose stored `sourceKey` is no longer valid, is disabled. `notChecked` (absent when empty) has the ids of those whose connection cannot be told from their SQL: they stay active and are not counted in `checked`.
+- `concepts`: the business concepts checked. `gaps` has the names of those whose mapping uses a dataset or a field the semantic model no longer has. They are kept.
+- A part that did not run is absent. `report` is `null` for a creation, while a rebuild runs, and when the graph could not be loaded.
 
-The business layer (BO.5) is never deleted or changed by a rebuild. Its mappings are checked against the new semantic model; concepts whose mapping references a dataset or field the model no longer has are listed (and kept), and the projection is refreshed:
-
-```json
-"business": { "checked": true, "concepts": 143, "mappings": 13, "gaps": [ { "concept": "Inventory", "missingDatasets": ["inventory"], "missingFields": [] } ] }
-```
-
-`checked: false` (with `reason`) when the check could not run; the rebuild still succeeds.
+A rebuild never deletes or changes a concept. Only when the ontology has no business model at all, because its creation failed before that step, does it get the one a creation seeds.
 
 **Error Cases:**
 - 400 Bad Request - The linked semantic model no longer exists, is not `ready`, or has no data
 - 403 Forbidden - Missing `ontologies:write`
 - 404 Not Found - Ontology not found
-- 409 Conflict - The ontology's graph is already being built (create or another rebuild)
+- 409 Conflict - Code `ONTOLOGY_BUILDING`: a create, a rebuild or a retry of the ontology is running
+
+#### POST /ontologies/:id/build/retry
+Continue the last build from its first failed step, in the background. Audited as `ontology.build_retried` when it ends (meta: `step`, `outcome`).
+
+**Permission:** `ontologies:write`
+
+**Request Body:** none
+
+**Response (202):** the ontology and its `build`, as for a rebuild, with `build.kind` `retry`:
+
+| The ontology is | What runs | Status meanwhile |
+|---|---|---|
+| `failed` | All five steps, as a rebuild. Also audited as `ontology.rebuilt` | `creating` |
+| `ready`, with a failed step (`build.status` `partial`) | The first failed step and the later ones that are not done. `embed_graph` embeds only what has no vector | `ready`: questions, chats and pages keep working |
+
+In the second case `build.percent` starts from the steps that are done (for example 80 when only `embed_graph` failed), and `build.report` keeps what the rebuild reported.
+
+**Error Cases:**
+- 400, 403, 404 - As for a rebuild
+- 409 Conflict - Code `ONTOLOGY_BUILDING`: a build of the ontology is running. Of several requests at the same moment, one starts and the others get this answer
+- 409 Conflict - Code `NOTHING_TO_RETRY`: the ontology is `ready` and no step of its last build failed
 
 #### GET /ontologies/:id/values
 The ontology's value index (DA2.14): whether it is on, the running build's progress, the last refresh time and, per text field, whether it is indexed (with its distinct count) or why it was skipped. **Never returns the stored values.**
@@ -3259,6 +3406,16 @@ Errors: 409 `LLM_NOT_CONFIGURED` (a model call is needed and no provider is set 
 
 Read slices for screens that must never load the whole layer, served from the Neo4j projection (see [`docs/specs/ONTOLOGY.md`, Slices](specs/ONTOLOGY.md#slices-bo7)). All `GET`, under `/ontologies/:id/business`, `ontologies:read` (a Viewer can read). No response carries an embedding or a full description: concepts carry `summary`, the first 160 characters of the description. `summary`, `overview` and the index `attributes` is cut from are cached per layer version. `status` is `mapped`, `partial`, `conflicting`, `none` or `null` (no status: value types and calculated items); `statusReason` is the reason code or `null`.
 
+**Large layers.** Above the safety limit (100,000 concepts or 250,000 relationships) the slices are cut from part of the layer, entity concepts and links first, and every response also carries `layerTruncated: true` and `layerTotals: { concepts, entityConcepts, relationships }` (both absent otherwise). `/hierarchy` returns a list, so it sends the headers `X-Layer-Truncated: true` and `X-Layer-Totals` (the same object as JSON). The layer counts of `/summary` stay the true ones; other counts, filters and lists cover the loaded part.
+
+**Response size.** Optional fields that say what was left out to stay within 290 KB:
+
+| Field | Response | Meaning |
+|---|---|---|
+| `linksTruncated`, `linkTotal` | `/overview` | Link pairs were left out (every linked concept keeps some); `linkTotal` is the count before the cut. Names are never cut |
+| `attributesTruncated` | neighbourhood | Each concept has only its first attributes; `attributeCount` is the full count |
+| `relationshipsTruncated`, `relationshipTotal` | neighbourhood | Links were left out as well, after the attributes; `relationshipTotal` is the count before the cut |
+
 | Path | Query | Response (`data`) |
 |---|---|---|
 | `/summary` | | `{ concepts, valueTypes, attributes, links, domains: [{ name, concepts, attention: { none, partial, conflicting } }], domainLinks: [{ from, to, count }], status: { mapped, partial, conflicting, none }, notConnected, calculated }`. `concepts`, `domains`, `status` and `notConnected` count entity concepts; `calculated` counts entity and value types. Domains largest first, concepts without one under `"Unassigned"`. `domainLinks`: link relationships between two different domains (`from` < `to`), most first |
@@ -3305,7 +3462,7 @@ Read slices for screens that must never load the whole layer, served from the Ne
 - 400 Bad Request - Invalid query (`pageSize` over 100, `depth` over 3, `limit` over 150, unknown `sort`, `status` or `type`, `calculated`/`connected` not `true` or `false`, `attributes` with no `concept`, more than 100 or a name over 200 characters)
 - 401 Unauthorized - No token
 - 403 Forbidden - Missing `ontologies:read`
-- 404 Not Found - Ontology, concept (neighbourhood) or `parent` (hierarchy) not found
+- 404 Not Found - Ontology, concept (neighbourhood) or `parent` (hierarchy) not found; above the safety limit, a concept that was not loaded (the message says so)
 - 503 Service Unavailable - The graph could not be read
 
 ---

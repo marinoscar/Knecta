@@ -320,7 +320,7 @@ The time comes from the `DOCTOR_CLOCK` provider (`doctor-clock.ts`), which the s
 
 `DoctorTriggerService.requestCheckup(ontologyId, trigger, userId?)` starts a quick check-up after:
 
-- a successful **rebuild** (`trigger: rebuild`), announced by `OntologiesService.rebuild` as `ontology.rebuilt` (`ontologies/ontology-events.ts`);
+- a successful **rebuild** (`trigger: rebuild`), announced by `OntologiesService` at the end of a rebuild, or of a retry that loaded the graph again, as `ontology.rebuilt` (`ontologies/ontology-events.ts`);
 - a write that raises a **semantic model's version** (`trigger: model_change`), announced as `semantic_model.changed` (`semantic-models/semantic-model-events.ts`) once the write has committed: an edit, a created or replaced element, an import, a remapped field (not its dry run), a regeneration that was merged, a review decision, a bulk action, applying or dismissing a regenerated version, "check again" of a relationship or metric, domains, the generation context. Every ontology built on the model is checked, one after the other. The context a regeneration run saves is not announced: the merge at its end is.
 
 The events are in-process. The code that makes the change waits for nothing, and a failure is logged with ids only. A new write path that raises `modelVersion` must call `announceModelChange` after its transaction, in the same file. One file is an exception: `regeneration/persist-regeneration.ts` raises the version and calls the `onMerged` callback that `agent/agent.service.ts` passes it, which announces the change.

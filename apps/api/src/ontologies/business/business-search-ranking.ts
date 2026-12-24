@@ -1,7 +1,8 @@
 /**
  * Ranking of the business search (epic #202, BO.8). Pure and deterministic:
  * lexical scoring with the grounding tokeniser, then reciprocal rank fusion
- * with the vector ranking. Every tie is broken by id.
+ * with the vector ranking. Every tie is broken by id. Candidates are taken one
+ * at a time, so a layer of any size is ranked page by page.
  */
 import { questionTerms, scoreTerms, type QuestionTerms } from '../grounding/lexical';
 import { RRF_K, reciprocalRankFusion } from '../grounding/fusion';
@@ -70,45 +71,79 @@ export function scoreCandidate(q: QuestionTerms, c: BusinessSearchCandidate): Le
   return { id: candidateId(c.type, c.key), score: best + 0.1 * rest, matchedBy };
 }
 
+const byScoreThenId = (a: LexicalScore, b: LexicalScore): number =>
+  b.score - a.score || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+
 /**
- * Rank candidates for a query: lexical ranking over names, synonyms and
+ * Ranks candidates for a query: lexical ranking over names, synonyms and
  * sentences, fused with the vector ranking (ids not among the candidates are
- * dropped). Returns at most `limit` results, best first.
+ * dropped).
+ *
+ * `add` takes the candidates in any order and keeps, of all of them, the id
+ * and score of every lexical match, and the whole candidate only where it can
+ * still be a result: a vector hit, or one of the `limit` best lexical matches.
+ * (A match by words alone below that place always has `limit` better ones.)
  */
-export function rankBusinessSearch(
-  query: string,
-  candidates: BusinessSearchCandidate[],
-  vectorHits: VectorHit[],
-  limit: number,
-): BusinessSearchResult[] {
-  const q = questionTerms(query);
-  const byId = new Map(candidates.map((c) => [candidateId(c.type, c.key), c]));
+export class BusinessSearchRanker {
+  private readonly q: QuestionTerms;
+  private readonly vectorIds: Set<string>;
+  private readonly vectorCandidates = new Map<string, BusinessSearchCandidate>();
+  private readonly lexical: LexicalScore[] = [];
+  private best: Array<{ match: LexicalScore; candidate: BusinessSearchCandidate }> = [];
+  /** Candidates added so far. */
+  count = 0;
 
-  const lexical: LexicalScore[] = [];
-  for (const c of candidates) {
-    const s = scoreCandidate(q, c);
-    if (s) lexical.push(s);
+  constructor(
+    query: string,
+    private readonly vectorHits: readonly VectorHit[],
+    private readonly limit: number,
+  ) {
+    this.q = questionTerms(query);
+    this.vectorIds = new Set(vectorHits.map((h) => h.id));
   }
-  lexical.sort((a, b) => b.score - a.score || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-  const lexicalMatch = new Map(lexical.map((l) => [l.id, l.matchedBy]));
 
-  const vector = [...vectorHits]
-    .filter((h) => byId.has(h.id))
-    .sort((a, b) => b.score - a.score || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
-    .map((h) => h.id);
+  add(candidate: BusinessSearchCandidate): void {
+    this.count += 1;
+    const id = candidateId(candidate.type, candidate.key);
+    if (this.vectorIds.has(id)) this.vectorCandidates.set(id, candidate);
+    const match = scoreCandidate(this.q, candidate);
+    if (!match) return;
+    this.lexical.push(match);
+    this.best.push({ match, candidate });
+    if (this.best.length >= 4 * this.limit) this.trim();
+  }
 
-  const fused = reciprocalRankFusion(vector, lexical.map((l) => l.id));
-  return fused.slice(0, limit).map((hit) => {
-    const c = byId.get(hit.key)!;
-    return {
-      type: c.type,
-      key: c.key,
-      title: c.title,
-      subtitle: c.subtitle,
-      snippet: c.snippet,
-      score: Math.round((hit.score / MAX_RRF) * 10_000) / 10_000,
-      matchedBy: lexicalMatch.get(hit.key) ?? 'meaning',
-      concept: c.concept,
-    };
-  });
+  private trim(): void {
+    this.best.sort((a, b) => byScoreThenId(a.match, b.match));
+    this.best = this.best.slice(0, this.limit);
+  }
+
+  /** At most `limit` results, best first. */
+  results(): BusinessSearchResult[] {
+    this.trim();
+    this.lexical.sort(byScoreThenId);
+    const lexicalMatch = new Map(this.lexical.map((l) => [l.id, l.matchedBy]));
+    const byId = new Map(this.vectorCandidates);
+    for (const b of this.best) byId.set(b.match.id, b.candidate);
+
+    const vector = this.vectorHits
+      .filter((h) => this.vectorCandidates.has(h.id))
+      .sort((a, b) => b.score - a.score || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+      .map((h) => h.id);
+
+    const fused = reciprocalRankFusion(vector, this.lexical.map((l) => l.id));
+    return fused.slice(0, this.limit).map((hit) => {
+      const c = byId.get(hit.key)!;
+      return {
+        type: c.type,
+        key: c.key,
+        title: c.title,
+        subtitle: c.subtitle,
+        snippet: c.snippet,
+        score: Math.round((hit.score / MAX_RRF) * 10_000) / 10_000,
+        matchedBy: lexicalMatch.get(hit.key) ?? 'meaning',
+        concept: c.concept,
+      };
+    });
+  }
 }
