@@ -37,6 +37,17 @@ import { SemanticModelElementsService } from '../src/semantic-models/elements/se
 import { readModelDrift } from '../src/semantic-models/regeneration/source-drift';
 import { parseDatasetSource } from '../src/semantic-models/sources/dataset-source';
 import { SourceChoiceService } from '../src/semantic-models/sources/source-choice';
+import { CROSS_SOURCE_ENGINE_CONNECTION, CROSS_SOURCE_ENGINE_TYPE } from '../src/semantic-models/sources/dataset-relation';
+import { QueryDatasets, queryDatasetView } from '../src/semantic-models/sources/dataset-statement';
+import { withQueryDatasets } from '../src/semantic-models/sources/dataset-statement-discovery';
+import { createExecutorNode } from '../src/data-agent/agent/nodes/executor.node';
+import { buildDependencyIndex } from '../src/ontologies/doctor/dependency-index';
+import { emptyAffects } from '../src/ontologies/doctor/doctor.types';
+import { findingText } from '../src/ontologies/doctor/finding-text';
+import { readQueryDatasets } from '../src/ontologies/doctor/query-dataset-reader';
+import { runQueryDatasetChecks } from '../src/ontologies/doctor/checks/query-dataset-checks';
+import { ExaminationGate, engineWarehouse } from '../src/ontologies/doctor/checks/full/examination';
+import { runQueryDatasetProofs } from '../src/ontologies/doctor/checks/full/query-dataset-proofs';
 
 const shopDb = process.env.QUERY_CROSS_IT_DATABASE;
 const crmDb = `${shopDb}_crm`;
@@ -328,6 +339,8 @@ describeIfDb('A dataset query over several connections, run in DuckDB (PostgreSQ
       { sourceKey: 'crm', table: `${S}.customers`, rows: 40, durationMs: expect.any(Number) },
     ]);
     expect(res.joinMs).toEqual(expect.any(Number));
+    // The row cap in force comes with the answer (`dataAgent.research.intermediateRowCap`)
+    expect(res.inputRowCap).toBe(10_000);
     // Both connections read in a read-only session
     expect(res.readOnlySession).toBe('in_place');
     // The email column is hidden, as for a query over one source
@@ -487,6 +500,7 @@ describeIfDb('A dataset query over several connections, run in DuckDB (PostgreSQ
     expect(res.status).toBe('inconclusive');
     expect(res.checks.find((c: any) => c.name === 'runs')).toMatchObject({ outcome: 'inconclusive', code: 'input_too_large' });
     expect(res.problems).toEqual([expect.objectContaining({ code: 'input_too_large', table: `shop.${S}.big` })]);
+    expect(res.inputRowCap).toBe(100);
     expect(res.rows).toEqual([]);
     expect(res.rowCount).toBeNull();
 
@@ -498,5 +512,202 @@ describeIfDb('A dataset query over several connections, run in DuckDB (PostgreSQ
     // Under the cap the same connection reads
     const fine: any = await t.test(JOIN_SQL, ['shop', 'crm']);
     expect(fine.status).toBe('passed');
+  });
+
+  // ─── Second pass: the Data Agent and the Ontology Doctor ────────────────────
+
+  /** The executor of the agent over the real discovery service, as `agent.service.ts` wires it; the model is a stub. */
+  function agentOver(t: Awaited<ReturnType<typeof setup>>, rowCap?: number) {
+    const model = t.stored().model;
+    const discovery = withQueryDatasets(t.discovery, new QueryDatasets(model, t.modelSources), rowCap ? { rowCap } : {});
+    const invoke = jest.fn().mockResolvedValue({ content: '', usage_metadata: {} });
+    const emit = jest.fn();
+    const tracer = { trace: jest.fn(async (_i: unknown, _m: unknown, fn: () => Promise<unknown>) => ({ response: await fn() })) };
+    // A statement over a dataset of several connections has no connection: it is sent to DuckDB's stand-in id
+    const node = createExecutorNode({ invoke, bindTools: jest.fn() }, {}, discovery as never, { executeCode: jest.fn() } as any, CROSS_SOURCE_ENGINE_CONNECTION, '', emit, tracer as any);
+    const state = (name: string, fullSql: string) => {
+      const d = t.dataset(name);
+      const view = queryDatasetView(d, t.modelSources);
+      const spec = { stepId: 1, description: 'Step 1', fullSql, expectedColumns: [], notes: '', relationshipsUsed: [], datasetsUsed: [name], measureDatasets: [], groupByColumns: [] };
+      return {
+        plan: {
+          complexity: 'simple', intent: 'x', metrics: [], dimensions: [], timeWindow: null, filters: [], grain: 'total', ambiguities: [], acceptanceChecks: [],
+          shouldClarify: false, clarificationQuestions: [], confidenceLevel: 'high',
+          steps: [{ id: 1, description: 'Step 1', strategy: 'sql', dependsOn: [], datasets: [name], expectedOutput: 'x' }],
+        },
+        querySpecs: [spec],
+        joinPlan: {
+          version: 2,
+          relevantDatasets: [{ name, description: '', source: '', yaml: `name: ${name}\n`, ...(view ?? {}) }],
+          joinPaths: [],
+          notes: '',
+          steps: [{ stepId: 1, strategy: 'sql', datasets: [name], bridgeDatasets: [], status: 'ok', tree: { datasets: [name], bridgeDatasets: [], edges: [] }, alternatives: [], droppedDatasets: [], warnings: [] }],
+        },
+        stepResults: null,
+        toolCalls: [],
+        tokensUsed: { prompt: 0, completion: 0, total: 0 },
+        databaseType: CROSS_SOURCE_ENGINE_TYPE,
+      } as any;
+    };
+    const shown = (result: unknown) => JSON.stringify([emit.mock.calls, invoke.mock.calls, result, logged]);
+    return { node, state, invoke, shown };
+  }
+
+  it('the Data Agent answers over the dataset: its tables are read one statement each, and the model\'s statement runs in DuckDB', async () => {
+    const t = await setup();
+    await t.fromQuery({ sql: JOIN_SQL, name: 'order_customers', sourceKeys: ['shop', 'crm'], primaryKey: ['order_id'] });
+    t.opened.length = 0;
+    statements.length = 0;
+    const a = agentOver(t);
+    const sql = 'SELECT segment, COUNT(*) AS orders FROM order_customers GROUP BY segment ORDER BY segment';
+
+    const result = await a.node(a.state('order_customers', sql));
+
+    expect(result.cannotAnswer ?? null).toBeNull();
+    expect(result.stepResults![0].error).toBeUndefined();
+    // 40 customers, 80 orders: two orders each; one customer has the marked segment
+    expect(result.stepResults![0].sqlResult).toMatchObject({ rowCount: 2 });
+    expect(result.executedQueries![0]).toMatchObject({ sql, queryDatasets: ['order_customers'], rowCount: 2 });
+    // Each connection was opened, read-only, and got only a SELECT of one table built in code
+    expect(new Set(t.opened)).toEqual(new Set(t.modelSources.slice(0, 2).map((s) => s.connectionId)));
+    const sent = overFixture();
+    expect(sent.length).toBeGreaterThan(0);
+    for (const statement of sent) {
+      // (a capped read is a cursor over the SELECT)
+      expect(statement).toMatch(/^\s*(SELECT|DECLARE \w+ NO SCROLL CURSOR FOR\s+SELECT|FETCH|CLOSE)/i);
+      expect(statement).not.toMatch(/\b(JOIN|INSERT|UPDATE|DELETE|DROP|ALTER|CREATE)\b/i);
+      expect(statement).not.toContain('order_customers');
+    }
+    expect(a.invoke).not.toHaveBeenCalled();
+    // The query of the dataset is shown nowhere; the values of the result are, to the person who asked
+    expect(a.shown({ ...result, stepResults: undefined })).not.toContain(MARKER);
+    expect(JSON.stringify(logged)).not.toContain(ROW_MARKER);
+  });
+
+  it('the Data Agent, a table over the row cap: "cannot answer" that names the table, never a partial result', async () => {
+    const t = await setup();
+    // Stored while it fitted; the cap of the answer is lower than its 150 rows
+    await t.fromQuery({ sql: BIG_SQL, name: 'big_customers', sourceKeys: ['shop', 'crm'], primaryKey: ['id'] });
+    const a = agentOver(t, 100);
+
+    const result = await a.node(a.state('big_customers', 'SELECT COUNT(*) AS n FROM big_customers'));
+
+    expect(result.cannotAnswer).toMatchObject({ reason: 'input_truncated', missingDatasets: ['big_customers'] });
+    expect(result.cannotAnswer!.detail).toContain(`${S}.big`);
+    expect(result.cannotAnswer!.detail).toContain('shop');
+    expect(result.stepResults![0].sqlResult).toBeUndefined();
+    expect(result.executedQueries).toEqual([]);
+    expect(a.shown(result)).not.toContain(MARKER);
+  });
+
+  it('the Data Agent, a stored query that became a write: refused before any connection is opened', async () => {
+    const t = await setup();
+    await t.fromQuery({ sql: JOIN_SQL, name: 'order_customers', sourceKeys: ['shop', 'crm'], primaryKey: ['order_id'] });
+    const before = [await count(shopDb!, 'orders'), await count(crmDb, 'customers')];
+    // Changed behind the routes, as a hand-edited document would be
+    t.stored().model.semantic_model[0].datasets.find((d: any) => d.name === 'order_customers').source = `${JOIN_SQL}; DELETE FROM shop.${S}.orders`;
+    t.opened.length = 0;
+    statements.length = 0;
+    const a = agentOver(t);
+
+    const result = await a.node(a.state('order_customers', 'SELECT COUNT(*) AS n FROM order_customers'));
+
+    expect(result.cannotAnswer).toMatchObject({ reason: 'dataset_query_refused', missingDatasets: ['order_customers'] });
+    expect(t.opened).toEqual([]);
+    expect(overFixture()).toEqual([]);
+    expect(result.executedQueries).toEqual([]);
+    expect([await count(shopDb!, 'orders'), await count(crmDb, 'customers')]).toEqual(before);
+    expect(a.shown(result)).not.toContain('DELETE');
+  });
+
+  describe('the Ontology Doctor', () => {
+    const run = (t: Awaited<ReturnType<typeof setup>>) => t.modelSources.map((s) => ({ key: s.key, connectionId: s.connectionId, connectionName: s.connectionName, databaseName: s.databaseName, dbType: s.dbType }));
+    async function quick(t: Awaited<ReturnType<typeof setup>>) {
+      const model = t.stored().model;
+      const sources = run(t);
+      const reads = await readQueryDatasets(t.discovery as never, { model, sources, max: 50, concurrency: 2, unavailable: new Map(), signal: new AbortController().signal, deadlineAt: Date.now() + 60_000 });
+      const index = buildDependencyIndex({ model, dialect: null, conceptMappings: [], verifiedQueries: [], valueIndexFields: [], sources: sources as never });
+      const checks = runQueryDatasetChecks({ model, sources, reads, index, renameSuggestion: true });
+      return { model, sources, reads, index, findings: [...checks.warehouse.findings, ...checks.semanticModel.findings] };
+    }
+
+    it('quick check-up: the query runs with zero rows per table, and a healthy dataset raises nothing', async () => {
+      const t = await setup();
+      await t.fromQuery({ sql: JOIN_SQL, name: 'order_customers', sourceKeys: ['shop', 'crm'], primaryKey: ['order_id'] });
+      statements.length = 0;
+
+      const { reads, findings } = await quick(t);
+
+      const [read] = reads.datasets;
+      expect(read).toMatchObject({ dataset: 'order_customers', sourceKey: null, sourceKeys: ['shop', 'crm'], refusal: null, missingTables: [], existenceConfirmed: true });
+      expect(read.dryRun).toMatchObject({ status: 'ok' });
+      expect(findings).toEqual([]);
+      // No row of a table left its connection: every read of the fixture is one with no row
+      const reading = overFixture().filter((s) => /^\s*SELECT/i.test(s) && !/information_schema|pg_catalog|pg_class|pg_namespace/i.test(s));
+      for (const statement of reading) expect(statement).toMatch(/LIMIT 0|WHERE 1 = 0|WHERE FALSE|WHERE 1=0/i);
+    });
+
+    it('quick check-up: a removed table of either source is reported with the source it was on', async () => {
+      const t = await setup();
+      await t.fromQuery({ sql: JOIN_SQL, name: 'order_customers', sourceKeys: ['shop', 'crm'], primaryKey: ['order_id'] });
+      await admin(crmDb, `ALTER TABLE ${S}.customers RENAME TO customers_gone`);
+      try {
+        const { reads, findings } = await quick(t);
+        expect(reads.datasets[0]).toMatchObject({ missingTables: [`${S}.customers`], missingSources: ['crm'] });
+        const removed = findings.find((f) => f.code === 'query_table_removed')!;
+        expect(removed).toMatchObject({ severity: 'breaking', subject: { kind: 'dataset', key: 'order_customers' } });
+        expect(removed.evidence).toMatchObject({ tables: [`${S}.customers`], tableSources: ['crm'], sourceKey: 'crm', sourceKeys: ['shop', 'crm'], count: 1 });
+        const text = findingText({ ...removed, concepts: [], affects: emptyAffects() } as never);
+        expect(text.sentence).toContain(`${S}.customers (connection crm)`);
+        expect(JSON.stringify(findings)).not.toContain(MARKER);
+      } finally {
+        await admin(crmDb, `ALTER TABLE ${S}.customers_gone RENAME TO customers`);
+      }
+      // Drift says the same, with the source the table was on
+      await admin(crmDb, `ALTER TABLE ${S}.customers RENAME TO customers_gone`);
+      try {
+        const drift: any = await t.drift();
+        expect(drift.removedTables).toEqual([expect.objectContaining({ dataset: 'order_customers', table: `${S}.customers`, sourceKey: 'crm', sourceKeys: ['shop', 'crm'], sourceKind: 'query' })]);
+      } finally {
+        await admin(crmDb, `ALTER TABLE ${S}.customers_gone RENAME TO customers`);
+      }
+      // And of the other source
+      await admin(shopDb!, `ALTER TABLE ${S}.orders RENAME TO orders_gone`);
+      try {
+        const { findings } = await quick(t);
+        expect(findings.find((f) => f.code === 'query_table_removed')!.evidence).toMatchObject({ tables: [`${S}.orders`], tableSources: ['shop'], sourceKey: 'shop' });
+      } finally {
+        await admin(shopDb!, `ALTER TABLE ${S}.orders_gone RENAME TO orders`);
+      }
+    });
+
+    it('full examination: the sample and the key proof run in DuckDB; a key that repeats is found', async () => {
+      const t = await setup();
+      await t.fromQuery({ sql: JOIN_SQL, name: 'order_customers', sourceKeys: ['shop', 'crm'], primaryKey: ['order_id'] });
+      const examine = async () => {
+        const { model, sources, reads, index } = await quick(t);
+        const gate = new ExaminationGate({ concurrency: 2, deadlineAt: Date.now() + 60_000, signal: new AbortController().signal });
+        const engine = engineWarehouse(t.discovery as never);
+        const ctx = { gate, warehouse: engine, warehouseOf: () => engine, engine: t.discovery as never };
+        try {
+          return await runQueryDatasetProofs(ctx as never, { model, sources, reads: reads.datasets, index, discovery: t.discovery as never, max: 50 });
+        } finally {
+          gate.close();
+        }
+      };
+      const healthy = await examine();
+      expect(healthy.findings).toEqual([]);
+      expect(healthy.layer).toMatchObject({ status: 'ok' });
+
+      // The key the person stored no longer holds: customer_id repeats in the result
+      t.stored().model.semantic_model[0].datasets.find((d: any) => d.name === 'order_customers').primary_key = ['customer_id'];
+      const broken = await examine();
+      expect(broken.findings).toHaveLength(1);
+      expect(broken.findings[0]).toMatchObject({ code: 'query_key_not_unique', subject: { kind: 'dataset', key: 'order_customers' } });
+      expect(broken.findings[0].evidence).toMatchObject({ columns: ['customer_id'], sourceKeys: ['shop', 'crm'] });
+      expect(broken.findings[0].evidence).not.toHaveProperty('sourceKey');
+      expect(JSON.stringify(broken)).not.toContain(MARKER);
+      expect(JSON.stringify(broken)).not.toContain(ROW_MARKER);
+    });
   });
 });
