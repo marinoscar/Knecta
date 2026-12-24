@@ -35,6 +35,10 @@ export interface WarehouseCheckInput {
   index: DependencyIndex;
   /** The setting `ontologyDoctor.renameSuggestion.enabled`. */
   renameSuggestion: boolean;
+  /** Names of the datasets whose source is a query (#675): they have no table to look up, and their query is checked instead. */
+  queryDatasets?: ReadonlySet<string>;
+  /** Those of them whose query the warehouse refuses now: a removed column of a table they read names them. */
+  failingQueryDatasets?: ReadonlySet<string>;
   /** Set when the catalog is one of several: its findings name the source. */
   part?: Pick<ReadPart, 'scope' | 'sourceKey' | 'datasets'> & {
     /** Sources in lower case that datasets of another part write the same way. */
@@ -108,7 +112,7 @@ export function runSourceChecks(input: Omit<WarehouseCheckInput, 'catalog' | 'pa
 
 /** Datasets for which the model does not tell the source: nothing was read, and nothing is guessed. */
 function unresolvedDatasets(
-  { model, index }: Pick<WarehouseCheckInput, 'model' | 'index'>,
+  { model, index, queryDatasets }: Pick<WarehouseCheckInput, 'model' | 'index' | 'queryDatasets'>,
   names: readonly string[],
   sharedNames: ReadonlySet<string>,
 ): DoctorCheckResult {
@@ -126,7 +130,7 @@ function unresolvedDatasets(
       evidence: { reason: 'source_unresolved', datasets: sortedNames(datasets) },
     };
   });
-  const withoutTable = names.length - [...tables.values()].reduce((n, t) => n + t.datasets.length, 0);
+  const withoutTable = names.filter((n) => !queryDatasets?.has(n)).length - [...tables.values()].reduce((n, t) => n + t.datasets.length, 0);
   return checkResult('warehouse', findings, {
     checked: 0,
     incomplete: true,
@@ -134,7 +138,7 @@ function unresolvedDatasets(
   });
 }
 
-export function runWarehouseChecks({ model, catalog, index, renameSuggestion, part }: WarehouseCheckInput): DoctorCheckResult {
+export function runWarehouseChecks({ model, catalog, index, renameSuggestion, part, queryDatasets, failingQueryDatasets }: WarehouseCheckInput): DoctorCheckResult {
   const findings: RawFinding[] = [];
   const add = (
     code: DoctorFindingCode,
@@ -180,13 +184,15 @@ export function runWarehouseChecks({ model, catalog, index, renameSuggestion, pa
     const table = tables.get(key);
     if (!table) return;
     const subject = doctorSubject.table(table.source, table.datasets[0]);
+    // #675: the datasets whose query reads this table break with it
+    const readBy = index.queryDatasetsOfTable(key, part?.sourceKey).filter((d) => !table.datasets.includes(d));
     add(
       code,
       severity,
       part?.sharedNames.has(table.source.trim().toLowerCase()) ? { ...subject, key: `${part.scope}:${table.source}` } : subject,
-      { ...evidence, datasets: sortedNames(table.datasets) },
+      { ...evidence, datasets: sortedNames(table.datasets), ...(readBy.length > 0 ? { queryDatasets: firstNames(readBy) } : {}) },
       affects ?? mergeAffects(table.datasets.map((d) => index.impactOfDataset(d))),
-      sortedNames(table.datasets.flatMap((d) => index.conceptsOf(doctorSubject.dataset(d)))),
+      sortedNames([...table.datasets, ...readBy].flatMap((d) => index.conceptsOf(doctorSubject.dataset(d)))),
     );
   };
   for (const key of catalog.missingTables) addTable('table_removed', 'breaking', key, { existenceConfirmed: catalog.missingIsCertain });
@@ -249,7 +255,16 @@ export function runWarehouseChecks({ model, catalog, index, renameSuggestion, pa
       candidates.forEach((c) => names.add(c));
       candidatesOfTable.set(r.table, names);
     }
-    add('column_removed', 'breaking', doctorSubject.column(r.dataset, r.column, sourceOf(r.table)), evidence, index.impactOfColumn(r.dataset, r.column));
+    // #675: a query that reads this table and no longer runs is taken to break with the column
+    const readBy = index.queryDatasetsOfTable(r.table, part?.sourceKey).filter((d) => failingQueryDatasets?.has(d));
+    if (readBy.length > 0) evidence.queryDatasets = firstNames(readBy);
+    add(
+      'column_removed',
+      'breaking',
+      doctorSubject.column(r.dataset, r.column, sourceOf(r.table)),
+      evidence,
+      mergeAffects([index.impactOfColumn(r.dataset, r.column), ...readBy.map((d) => index.impactOfDataset(d))]),
+    );
   }
 
   const changed = new Map<string, { dataset: string; table: string; column: string; live: ColumnInfo; change: TypeChange; from: string; fields: string[] }>();
@@ -282,6 +297,8 @@ export function runWarehouseChecks({ model, catalog, index, renameSuggestion, pa
   const schemas = [...catalog.drift.schemas.keys()].sort((a, b) => b.length - a.length);
   const newTables = new Map<string, string[]>();
   for (const t of drift.newTables) {
+    // #675: a table a dataset query reads is in the model through that query
+    if (index.queryDatasetsOfTable(t.table, part?.sourceKey).length > 0) continue;
     const schema = schemas.find((name) => t.table.startsWith(`${name}.`)) ?? '';
     const names = newTables.get(schema);
     if (names) names.push(t.table);
@@ -305,7 +322,8 @@ export function runWarehouseChecks({ model, catalog, index, renameSuggestion, pa
   }
 
   const notes: string[] = [];
-  const { unreadableSchemas, datasetsWithoutTable } = catalog;
+  const { unreadableSchemas } = catalog;
+  const datasetsWithoutTable = catalog.datasetsWithoutTable.filter((d) => !queryDatasets?.has(d));
   if (unreadableSchemas.length > 0) notes.push(`schemas_not_listed:${unreadableSchemas.length}`);
   if (datasetsWithoutTable.length > 0) notes.push(`dataset_without_table:${datasetsWithoutTable.length}`);
   if (untyped > 0) notes.push(`types_not_compared:${untyped}`);
