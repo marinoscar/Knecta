@@ -350,6 +350,27 @@ The picture is made in the browser: nothing is sent to the server except the req
 <tr><td align="center"><b>Diagnosis, dark</b><br><img src="ux/screenshots/web-ontology-doctor-desktop-dark.png" width="420" alt="Ontology Doctor diagnosis, dark"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-doctor-phone-dark.png" width="200" alt="Ontology Doctor diagnosis on a phone, dark"></td></tr>
 </table>
 
+### 4.18 While it is built
+
+**Built (#695).** A build has five steps: Load tables and fields, Make data searchable, Create business concepts, Connect concepts to data, Make concepts searchable. A rebuild calls the third "Check business concepts": your concepts are kept. Both screens refresh every few seconds while a build runs.
+
+| State | The list | The ontology page |
+|---|---|---|
+| **Creating** | Percentage, bar, "Step 2 of 5 · Make data searchable"; no counts; "When ready" instead of the Data Agent switch; Delete is blocked | The progress card only: no tabs yet, no node or relationship chips. Delete is disabled. The graph opens by itself when the build ends |
+| **Rebuilding** | The same, with the counts and the switch kept; Delete is blocked | The card above the tabs. It warns that questions asked meanwhile may fail. Delete is disabled |
+| **Partial** | A Partial chip and what is missing | "Ready, but business concepts are not connected" (or what else is missing) above the tabs, what that means for answers, and the failed step |
+| **Failed** | "Stopped at step 1 of 5"; "–" for the counts | "The build stopped at step 1", the reason with a next action, and that the semantic model is unchanged. The tabs stay; the Graph tab says "No graph was built". No node or relationship chips |
+| **Ready, search skipped** (no embedding provider) | A Ready chip, nothing added | No card. One info line: ready without search by meaning, words match only, and what to ask the administrator |
+
+The card shows real counts and the time elapsed, never a time remaining. A blocked Delete on the list stays focusable and its tooltip says "You can delete it when the build ends".
+
+<table>
+<tr><td align="center"><b>Ontologies list, dark</b><br><img src="ux/screenshots/web-ontologies-building-desktop-dark.png" width="420" alt="Ontologies list, dark"></td><td align="center"><b>Building, dark</b><br><img src="ux/screenshots/web-ontology-build-running-desktop-dark.png" width="420" alt="Building, dark"></td></tr>
+<tr><td align="center"><b>Building, phone, dark</b><br><img src="ux/screenshots/web-ontology-build-running-phone-dark.png" width="200" alt="Building, phone, dark"></td><td align="center"><b>Failed, phone, dark</b><br><img src="ux/screenshots/web-ontology-build-failed-phone-dark.png" width="200" alt="Failed, phone, dark"></td></tr>
+<tr><td align="center"><b>Partial, dark</b><br><img src="ux/screenshots/web-ontology-build-partial-desktop-dark.png" width="420" alt="Partial, dark"></td><td align="center"><b>Partial, light</b><br><img src="ux/screenshots/web-ontology-build-partial-desktop-light.png" width="420" alt="Partial, light"></td></tr>
+<tr><td align="center"><b>Search skipped, dark</b><br><img src="ux/screenshots/web-ontology-build-no-search-desktop-dark.png" width="420" alt="Ready without search by meaning, dark"></td><td align="center"><b>Search skipped, phone, dark</b><br><img src="ux/screenshots/web-ontology-build-no-search-phone-dark.png" width="200" alt="Ready without search by meaning on a phone, dark"></td></tr>
+</table>
+
 ## 5. Vocabulary
 
 | Term | Meaning | In Apache Ossie |

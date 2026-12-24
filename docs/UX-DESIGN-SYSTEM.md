@@ -1093,7 +1093,7 @@ interface ResponsiveListProps<T> {
 - Table: sticky header, `size="small"`, first column grows (or the one with `grow`), others `nowrap`, a container that scrolls sideways so the page never does. Rows are focusable and open with Enter when `onRowClick` is set; clicks on controls inside a row (buttons, links, checkboxes) do not open the row.
 - Cards: `<ul>` of `renderCard(item)`, 12 px gap; with `selection`, a 44 px checkbox beside each card and a "Select all" row.
 - Low-value columns (Last tested, Updated, Created) get `hideBelow: 'lg'`; their values still appear on the card.
-- Paging is the caller's: put `TablePagination` in `footer`.
+- Paging is the caller's: put `TablePagination` in `footer`. Below `md` a pagination footer wraps and does not scroll sideways.
 
 ### 8.4 `StatusChip`
 
@@ -1248,6 +1248,15 @@ Row actions (test, edit, delete) are icon buttons with `aria-label="Delete conne
 <td align="center"><b>Selected concept, dark</b><br><img src="ux/screenshots/web-ontology-highlight-desktop-dark.png" width="420" alt="A selected concept with its neighbours lit and the rest faded, dark"></td>
 </tr>
 </table>
+
+**Build progress card** (ontology detail, #695; `components/ontologies/build/OntologyBuildCard.tsx`; every word in `buildText.ts`). The pattern for a background job with named steps: an outlined card above the tabs with a title, "Step 2 of 5", the elapsed time, a large percentage and a bar, then the steps as an ordered list, and a line saying the person can leave the page.
+
+- Each step has an icon and a word for its state (never colour alone). The running step has its count and a thin bar.
+- Counts and percentages are only those the API reports. Elapsed time is counted from the recorded start. **No remaining time** is shown.
+- `role="status"` holds the step, or the outcome, so it is announced **when the step changes**, not on each count or second. Bars have accessible names. The spinning icon stops under reduced motion.
+- A completed build shows no card; if it skipped its search steps for lack of an embedding provider, the page shows one info line and the chip stays Ready. A `partial` or `failed` one keeps it, with a warning or error border, what is missing and one sentence with a next action per error code (never the raw code).
+- In a list, the status cell shows the chip and, for a running build, the percentage, a thin bar and the step; for a partial or failed one, one line. Delete is blocked while a build runs: the button stays focusable (`aria-disabled`) and its tooltip says "You can delete it when the build ends". An ontology that is not ready shows "–" for its counts.
+- A failed ontology keeps its tabs; the Graph tab is an `EmptyState`, "No graph was built". Node and relationship chips show only when `ready`.
 
 **Doctor tab** (ontology detail, OD.8; `components/ontologies/doctor/`; see `docs/specs/ONTOLOGY-DOCTOR.md`, "Web"). A fifth tab after Graph, Glossary, Verified queries and Review, for `ontologies:read`; its badge counts the breaking findings of the last check-up and is absent at 0. Top to bottom: a pill bar (Diagnosis, History, Schedule, Export), the verdict card with the run buttons (`ontologies:write`), four cards "What was examined", severity filters, and the findings grouped by business concept ("Whole ontology" last). A finding card puts the recommended treatment, with one button, beside the finding from `md` and under it below. A severity is a `StatusChip`, so it always has its word.
 
@@ -1801,7 +1810,7 @@ Contract:
 |---|---|---|---|
 | Draft | `draft` | default | `EditNote` |
 | Waiting | `pending`, `queued` | default | `HourglassEmpty` |
-| Live (in progress) | `planning`, `running`, `in_progress`, `generating`, `executing`, `creating`, `importing`, `parsing`, `converting`, `uploading`, `connecting` | **info** | `Autorenew` |
+| Live (in progress) | `planning`, `running`, `in_progress`, `generating`, `executing`, `creating`, `rebuilding`, `importing`, `parsing`, `converting`, `uploading`, `connecting` | **info** | `Autorenew` |
 | Done | `completed`, `complete`, `succeeded`, `ready`, `active`, `healthy` | **success** | `CheckCircleOutlined` |
 | Partial | `partial`, `degraded`, `needs_attention` | **warning** | `WarningAmber` |
 | Failed | `failed`, `error`, `revoked`, `breaking`, `needs_treatment` | **error** | `ErrorOutlined` |
@@ -1816,7 +1825,7 @@ Domain mapping, as seen in the app:
 |---|---|
 | Semantic model | `draft`, `generating`, `ready`, `failed` |
 | Model or import run | `pending`, `running`/`in_progress`, `completed`, `failed`, `cancelled`, `partial` |
-| Ontology | `creating`, `ready`, `failed` |
+| Ontology | `creating`, `ready`, `failed`; shown from its latest build also as `rebuilding` (a build of a built ontology runs) and `partial` (ready, but a step failed). The Status filter keeps the first three |
 | Data import | `pending`, `parsing`, `importing`, `completed`, `failed` |
 | Connection test | rendered as "Connected" / "Failed" chips (success / error) |
 | Access token | `active`, `expired`, `revoked` |
