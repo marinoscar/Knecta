@@ -1961,6 +1961,7 @@ getOntologyGraph(id: string) → GraphData
 - The list and the detail page re-fetch silently every 3 s while an ontology they show is "creating"
 - Polling stops when the status becomes "ready" or "failed"
 - A running deletion is polled the same way; a 404 on it means it ended
+- While all they show is a deletion that stopped, they re-fetch every 15 s (`STOPPED_DELETION_POLL_MS`), because another person may continue it
 
 ---
 

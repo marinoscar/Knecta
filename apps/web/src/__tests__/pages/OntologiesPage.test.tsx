@@ -9,7 +9,7 @@ import { mockViewportWidth } from '../utils/viewport';
 import OntologiesPage from '../../pages/OntologiesPage';
 import { completedWithoutSearch, failedBuild, ontologyBuild, partialBuild } from '../helpers/ontologyBuild';
 import { deletionPreview, ontologyDeletion, stoppedDeletion } from '../helpers/ontologyDeletion';
-import { ONTOLOGY_BUILD_POLL_MS } from '../../hooks/useOntologyBuildPolling';
+import { ONTOLOGY_BUILD_POLL_MS, STOPPED_DELETION_POLL_MS } from '../../hooks/useOntologyBuildPolling';
 
 // Mock usePermissions to control permissions
 vi.mock('../../hooks/usePermissions', () => ({
@@ -736,14 +736,49 @@ describe('OntologiesPage', () => {
       expect(screen.queryByRole('switch')).not.toBeInTheDocument();
     });
 
-    it('shows a stopped one and does not poll it', async () => {
+    const stopped = row({ status: 'deleting', deletion: stoppedDeletion() });
+    const slowPoll = () => act(async () => { await vi.advanceTimersByTimeAsync(STOPPED_DELETION_POLL_MS); });
+
+    it('shows a stopped one, and follows it at 3 s again once someone else continued it', async () => {
       let calls = 0;
-      server.use(http.get('*/api/ontologies', () => { calls += 1; return list(row({ status: 'deleting', deletion: stoppedDeletion() })); }));
+      let item = stopped;
+      server.use(http.get('*/api/ontologies', () => { calls += 1; return list(item); }));
       render(<OntologiesPage />);
       expect(await screen.findByText('Deletion stopped')).toBeInTheDocument();
       expect(screen.getByText('Stopped at step 2 of 5 · Delete the data graph')).toBeInTheDocument();
       await poll();
       expect(calls).toBe(1);
+
+      item = deleting;
+      await slowPoll();
+      expect(await screen.findByText('Deleting')).toBeInTheDocument();
+      expect(screen.queryByText('Deletion stopped')).not.toBeInTheDocument();
+      const before = calls;
+      await poll();
+      await waitFor(() => expect(calls).toBeGreaterThan(before));
+    });
+
+    it('polls at 3 s when another row runs beside a stopped one', async () => {
+      let calls = 0;
+      server.use(http.get('*/api/ontologies', () => { calls += 1; return list(stopped, { ...deleting, id: 'onto-f', name: 'Compras' }); }));
+      render(<OntologiesPage />);
+      await screen.findByText('Deletion stopped');
+      await poll();
+      await waitFor(() => expect(calls).toBe(2));
+    });
+
+    it('says a stopped one was deleted when it was continued and ended between two slow reads', async () => {
+      let listed = true;
+      server.use(
+        http.get('*/api/ontologies/onto-d', gone),
+        http.get('*/api/ontologies', () => (listed ? list(stopped, other) : list(other))),
+      );
+      render(<OntologiesPage />);
+      await screen.findByText('Deletion stopped');
+      listed = false;
+      await slowPoll();
+      expect(await screen.findByText(DONE)).toBeInTheDocument();
+      expect(screen.queryByText('Upstream operations')).not.toBeInTheDocument();
     });
 
     it('from the confirmation to the end: the row stays, then leaves with the message', async () => {

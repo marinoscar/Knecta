@@ -28,11 +28,11 @@ import {
   AccountTree as AccountTreeIcon,
 } from '@mui/icons-material';
 import { useOntologies } from '../hooks/useOntologies';
-import { useOntologyBuildPolling } from '../hooks/useOntologyBuildPolling';
+import { ONTOLOGY_BUILD_POLL_MS, STOPPED_DELETION_POLL_MS, useOntologyBuildPolling } from '../hooks/useOntologyBuildPolling';
 import { useDeleteOntology } from '../hooks/useDeleteOntology';
 import { useFinishedDeletions } from '../hooks/useFinishedDeletions';
 import { usePermissions } from '../hooks/usePermissions';
-import { deletedText, isDeletionRunning, isOntologyDeleting } from '../components/ontologies/deletion/deletionText';
+import { deletedText, isDeletionRunning, isDeletionStopped, isOntologyDeleting } from '../components/ontologies/deletion/deletionText';
 import { OntologyBuildStatus } from '../components/ontologies/build/OntologyBuildStatus';
 import { deleteBlockedReason, formatCount, isBuildRunning, isOntologyBuilding, listLine } from '../components/ontologies/build/buildText';
 import { BenchmarkSuiteChip } from '../components/ontologies/BenchmarkSuiteChip';
@@ -128,8 +128,12 @@ export default function OntologiesPage() {
 
   // An ontology is built (#535) and deleted (#751) in the background: while one
   // on this page is, the list is refreshed silently (the rows stay on screen).
-  useOntologyBuildPolling(checkingDeletions || ontologies.some((o) => isOntologyBuilding(o) || isDeletionRunning(o)), () =>
-    fetchOntologies({ page, pageSize, ...filters() }, { silent: true }),
+  // Slowly when all there is is a deletion that stopped: someone else may continue it.
+  const somethingRuns = checkingDeletions || ontologies.some((o) => isOntologyBuilding(o) || isDeletionRunning(o));
+  useOntologyBuildPolling(
+    somethingRuns || ontologies.some(isDeletionStopped),
+    () => fetchOntologies({ page, pageSize, ...filters() }, { silent: true }),
+    somethingRuns ? ONTOLOGY_BUILD_POLL_MS : STOPPED_DELETION_POLL_MS,
   );
 
   const handlePageChange = (_: unknown, newPage: number) => {

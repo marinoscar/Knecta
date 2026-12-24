@@ -26,10 +26,10 @@ import { OntologyBuildCard } from '../components/ontologies/build/OntologyBuildC
 import { BuildReportAlert } from '../components/ontologies/build/BuildReportAlert';
 import { NO_GRAPH, buildStartError, deleteBlockedReason, isBuildRunning, isOntologyBuilding, ontologyDisplayStatus, rebuildLabel, retryStepNumber, skippedSearchText } from '../components/ontologies/build/buildText';
 import { OntologyDeletionCard } from '../components/ontologies/deletion/OntologyDeletionCard';
-import { deletionDisplayStatus, isDeletionRunning, isOntologyDeleting, startedText } from '../components/ontologies/deletion/deletionText';
+import { deletionDisplayStatus, isDeletionRunning, isDeletionStopped, isOntologyDeleting, startedText } from '../components/ontologies/deletion/deletionText';
 import { useDeleteOntology } from '../hooks/useDeleteOntology';
 import { usePermissions } from '../hooks/usePermissions';
-import { useOntologyBuildPolling } from '../hooks/useOntologyBuildPolling';
+import { ONTOLOGY_BUILD_POLL_MS, STOPPED_DELETION_POLL_MS, useOntologyBuildPolling } from '../hooks/useOntologyBuildPolling';
 import { OntologyGraphPanel } from '../components/ontologies/business/OntologyGraphPanel';
 import { ImportBusinessDialog } from '../components/ontologies/business/ImportBusinessDialog';
 import { DoctorPanel } from '../components/ontologies/doctor/DoctorPanel';
@@ -164,6 +164,10 @@ export default function OntologyDetailPage() {
     try {
       const result = await getOntology(id);
       if (seq !== readSeq.current) return;
+      // Someone else continued the deletion: the focused button of the card goes, so the card takes the focus.
+      if (ontology && isDeletionStopped(ontology) && isDeletionRunning(result) && buildCardRef.current?.contains(document.activeElement)) {
+        setBuildsStarted((n) => n + 1);
+      }
       // Ignore an answer for an ontology the page has since left.
       setOntology((prev) => (prev && prev.id === result.id ? result : prev));
     } catch (err) {
@@ -176,8 +180,14 @@ export default function OntologyDetailPage() {
   // a build of it runs (#695), ask again silently. Once it is `ready` the graph
   // panel loads its data; a failed or partial build keeps its card. A failed
   // refresh is ignored and tried again. A deletion that runs is followed the
-  // same way (#751), until the API no longer has the ontology.
-  useOntologyBuildPolling(Boolean(id) && !!ontology && (isOntologyBuilding(ontology) || isDeletionRunning(ontology)), refresh);
+  // same way (#751), until the API no longer has the ontology; one that stopped
+  // slowly, because someone else may continue it.
+  const somethingRuns = !!ontology && (isOntologyBuilding(ontology) || isDeletionRunning(ontology));
+  useOntologyBuildPolling(
+    Boolean(id) && !!ontology && (somethingRuns || isDeletionStopped(ontology)),
+    refresh,
+    somethingRuns ? ONTOLOGY_BUILD_POLL_MS : STOPPED_DELETION_POLL_MS,
+  );
 
   // A build ended behind the open tabs (seen running, or found with a new end
   // time): what they show is out of date. Not `updatedAt`: the Data Agent

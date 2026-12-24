@@ -3,7 +3,7 @@ import { act, cleanup, render, screen, waitFor, fireEvent, within } from '@testi
 import { StrictMode } from 'react';
 import { BrowserRouter, MemoryRouter } from 'react-router-dom';
 import OntologyDetailPage from '../OntologyDetailPage';
-import { ONTOLOGY_BUILD_POLL_MS } from '../../hooks/useOntologyBuildPolling';
+import { ONTOLOGY_BUILD_POLL_MS, STOPPED_DELETION_POLL_MS } from '../../hooks/useOntologyBuildPolling';
 import { ConfirmProvider } from '../../ui';
 import { completedWithoutSearch, failedBuild, ontologyBuild, partialBuild } from '../../__tests__/helpers/ontologyBuild';
 import { ontologyDeletion, stoppedDeletion } from '../../__tests__/helpers/ontologyDeletion';
@@ -1242,6 +1242,61 @@ describe('OntologyDetailPage - RDF Export', () => {
       expect(await screen.findByRole('heading', { name: 'Deleting this ontology' })).toBeInTheDocument();
       await poll();
       expect(vi.mocked(getOntology).mock.calls.length).toBeGreaterThan(calls);
+    });
+
+    const slowPoll = () => act(async () => { await vi.advanceTimersByTimeAsync(STOPPED_DELETION_POLL_MS); });
+
+    it('stopped: a slow refresh leaves the focused button alone, then shows that someone else continued it', async () => {
+      vi.mocked(getOntology).mockImplementation(async () => structuredClone(stopped));
+      open();
+      const button = await screen.findByRole('button', { name: 'Continue deleting' });
+      act(() => button.focus());
+      const calls = vi.mocked(getOntology).mock.calls.length;
+      await slowPoll();
+      expect(getOntology).toHaveBeenCalledTimes(calls + 1);
+      expect(button).toHaveFocus();
+
+      vi.mocked(getOntology).mockResolvedValue(deleting);
+      await slowPoll();
+      const heading = await screen.findByRole('heading', { name: 'Deleting this ontology' });
+      // The button is gone: the focus stays in the card.
+      expect(document.activeElement).not.toBe(document.body);
+      expect(document.activeElement).toContainElement(heading);
+      const before = vi.mocked(getOntology).mock.calls.length;
+      await poll();
+      expect(getOntology).toHaveBeenCalledTimes(before + 1);
+    });
+
+    it('stopped: a refresh does not take the focus when it was elsewhere', async () => {
+      vi.mocked(getOntology).mockResolvedValue(stopped);
+      open();
+      await screen.findByText('Deletion stopped');
+      vi.mocked(getOntology).mockResolvedValue(deleting);
+      await slowPoll();
+      await screen.findByRole('heading', { name: 'Deleting this ontology' });
+      expect(document.body).toHaveFocus();
+    });
+
+    it('stopped: a refresh while the request to continue is on its way does not free the button', async () => {
+      vi.mocked(getOntology).mockResolvedValue(stopped);
+      open();
+      let answer: (o: Ontology) => void = () => undefined;
+      vi.mocked(continueOntologyDeletion).mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Continue deleting' }));
+      await slowPoll();
+      expect(screen.getByRole('button', { name: 'Continuing…' })).toBeDisabled();
+      await act(async () => answer(deleting));
+      expect(await screen.findByRole('heading', { name: 'Deleting this ontology' })).toBeInTheDocument();
+    });
+
+    it('stopped: goes to the list when someone else continued it and it ended between two reads', async () => {
+      vi.mocked(getOntology).mockResolvedValue(stopped);
+      open();
+      await screen.findByText('Deletion stopped');
+      vi.mocked(getOntology).mockRejectedValue(notFound());
+      await slowPoll();
+      expect(mockNavigate).toHaveBeenCalledTimes(1);
+      expect(mockNavigate).toHaveBeenCalledWith(...TO_LIST);
     });
 
     it('stopped: shows what runs when someone else continued it first', async () => {

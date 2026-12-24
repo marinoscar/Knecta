@@ -12,6 +12,10 @@ export const isOntologyDeleting = (ontology: Pick<Ontology, 'status'>): boolean 
 export const isDeletionRunning = (ontology: Pick<Ontology, 'status' | 'deletion'>): boolean =>
   isOntologyDeleting(ontology) && ontology.deletion?.status !== 'stopped';
 
+/** Waits for a person to continue it, who may be someone else than the one looking at it. */
+export const isDeletionStopped = (ontology: Pick<Ontology, 'status' | 'deletion'>): boolean =>
+  isOntologyDeleting(ontology) && !isDeletionRunning(ontology);
+
 /** The chip: "Deleting" or "Deletion stopped". */
 export const deletionDisplayStatus = (ontology: Pick<Ontology, 'deletion'>): string => (ontology.deletion?.status === 'stopped' ? 'deletion_stopped' : 'deleting');
 
