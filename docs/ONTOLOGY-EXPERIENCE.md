@@ -129,7 +129,7 @@ The graph does not move. Each card is tinted by its status and names the tables 
 <tr><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-physical-desktop-dark.png" width="420" alt="Physical view, desktop, dark"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-physical-phone-dark.png" width="200" alt="Physical view, phone, dark"></td></tr>
 </table>
 
-<img src="ux/screenshots/web-ontology-physical-fields-desktop-light.png" width="420" alt="Physical view with fields shown, desktop, light">
+<img src="ux/screenshots/web-ontology-physical-fields-desktop-dark.png" width="420" alt="Physical view with fields shown, desktop, dark">
 
 The tables and joins, for engineers. This is also what the Data Agent uses to write SQL, and it does not change.
 

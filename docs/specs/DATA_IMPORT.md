@@ -716,6 +716,8 @@ connecting   (Phase 4)
 | `NewDataImportPage` | `/data-imports/new` | 4-step wizard: Upload File, Configure, Review & Name, Importing |
 | `DataImportDetailPage` | `/data-imports/:id` | Overview with the tabs Tables and Config |
 
+![The Data Import list with search, a status filter and three imports showing file, type, status, rows and size](../ux/screenshots/web-data-imports-desktop-dark.png)
+
 ### Component Reference
 
 All in `apps/web/src/components/data-imports/`: `DataImportFileUpload` (drag and drop), `CsvConfigPanel`, `ExcelSheetSelector`, `ImportPreview`, `ImportProgressView`, `DataImportStatusChip`, `RunHistory`.
