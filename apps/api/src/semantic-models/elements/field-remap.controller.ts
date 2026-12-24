@@ -1,10 +1,12 @@
-import { Body, Controller, Headers, HttpCode, HttpStatus, Param, ParseUUIDPipe, Post } from '@nestjs/common';
+import { Body, Controller, Get, Headers, HttpCode, HttpStatus, Param, ParseUUIDPipe, Post } from '@nestjs/common';
 import { ApiHeader, ApiOperation, ApiParam, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { Auth } from '../../auth/decorators/auth.decorator';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import type { RequestUser } from '../../auth/interfaces/authenticated-user.interface';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { RemapFieldDto } from '../dto/elements.dto';
+import { DatasetQueryCheckService } from '../dataset-queries/dataset-query-check.service';
+import { DatasetColumnsService } from './dataset-columns.service';
 import { FieldRemapService } from './field-remap.service';
 import { parseModelVersion } from './semantic-model-elements.service';
 
@@ -12,7 +14,38 @@ import { parseModelVersion } from './semantic-model-elements.service';
 @ApiTags('Semantic Models')
 @Controller('semantic-models/:id/elements')
 export class FieldRemapController {
-  constructor(private readonly service: FieldRemapService) {}
+  constructor(
+    private readonly service: FieldRemapService,
+    private readonly columns: DatasetColumnsService,
+    private readonly queryChecks: DatasetQueryCheckService,
+  ) {}
+
+  @Get(':elementId/columns')
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
+  @ApiOperation({
+    summary: 'The columns behind a dataset: of its table, or of the result of its query',
+    description:
+      'For "Add from columns" and the remap of a field. A table dataset answers the live columns of its table, read from the catalog. ' +
+      'A dataset whose `source` is a query (`sourceKind: "query"`) answers the columns and types of the result of its query, by a run of zero rows in the read-only session: no row is read. ' +
+      'That answer is remembered per model version (`cached: true` on a later read; at most 10 minutes), so only a read that runs the query counts toward the 20 query tests per user per minute (429 RATE_LIMITED). ' +
+      'Names and types only, never a value. Requires `semantic_models:write`; not audited.',
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiParam({ name: 'elementId', type: String, format: 'uuid', description: 'A dataset element' })
+  @ApiResponse({ status: 200, description: '{ modelVersion, dataset, sourceKind: table|query, columns: [{ name, dataType }], cached }' })
+  @ApiResponse({ status: 400, description: 'NOT_A_DATASET' })
+  @ApiResponse({ status: 403, description: 'QUERY_DATASETS_DISABLED, for a query dataset while datasets from a query are switched off' })
+  @ApiResponse({ status: 404, description: 'Model not found, or ELEMENT_NOT_FOUND' })
+  @ApiResponse({ status: 409, description: 'ELEMENT_NOT_IN_MODEL' })
+  @ApiResponse({ status: 429, description: 'RATE_LIMITED' })
+  @ApiResponse({ status: 503, description: 'CATALOG_UNAVAILABLE with `details.reason`: the columns could not be read (for a query dataset, the reason code of its check)' })
+  async datasetColumns(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('elementId', ParseUUIDPipe) elementId: string,
+    @CurrentUser() user: RequestUser,
+  ) {
+    return this.columns.ofElement(id, elementId, () => this.queryChecks.checkRateLimit(user.id));
+  }
 
   @Post(':elementId/remap')
   @HttpCode(HttpStatus.OK)

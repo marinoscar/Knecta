@@ -121,7 +121,8 @@ export class ElementAuthoringController {
       'A dataset whose `source` is a query is checked against the query instead of the catalog: the read-only rules (a refused query is `valid: false` with `check.reasonCode` QUERY_NOT_READ_ONLY, and no connection is opened), ' +
       'the tables (QUERY_TABLE_NOT_FOUND), a zero-row run (QUERY_FAILS), every field\'s column in the result (QUERY_COLUMN_MISSING) with a type that fits (QUERY_TYPE_MISMATCH), ' +
       'and the primary key without a duplicate (KEY_NOT_UNIQUE) and without a null (KEY_HAS_NULLS). ' +
-      'A relationship with a query dataset at either end, and a metric whose dry run would read one, are not checked on the warehouse yet: `inconclusive` with QUERY_DATASET_NOT_SUPPORTED_YET, and no statement is sent. ' +
+      'A relationship with a query dataset at either end is proved over the query in place of a table, and the dry run of a metric reads it the same way, with the same measures and reason codes, in the read-only session. ' +
+      'When the stored query no longer passes the read-only rules nothing is sent: `inconclusive` with QUERY_NOT_READ_ONLY. A query dataset over several sources is `inconclusive` with QUERY_DATASET_NOT_SUPPORTED_YET. ' +
       'Requires `semantic_models:write`; 30 per user per minute; audited `semantic_model.candidate_checked` (ids, kind and outcome).',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })

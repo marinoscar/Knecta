@@ -8,6 +8,7 @@ import { validateReadOnly, ReadOnlyViolationError } from '../../../connections/d
 import { DatasetQueryCheckService } from '../../dataset-queries/dataset-query-check.service';
 import { DatasetQueryTestService } from '../../dataset-queries/dataset-query-test.service';
 import { checkElementSchema, createElementSchema, datasetFromQuerySchema, remapFieldSchema, replaceElementSchema } from '../../dto/elements.dto';
+import { DatasetColumnsService } from '../dataset-columns.service';
 import { ElementAuthoringService } from '../element-authoring.service';
 import { ElementCheckService } from '../element-check.service';
 import { FieldRemapService } from '../field-remap.service';
@@ -106,8 +107,10 @@ async function setup(options: Options = {}) {
   // The sources of the model are those of the stub above; no request here names another connection
   const sourceChoice = new SourceChoiceService(prisma, {} as never);
   const authoring = new ElementAuthoringService(prisma, elements, sources as any, sourceChoice, events, queryChecks);
-  const checks = new ElementCheckService(prisma, discovery as any, settings, sourceChoice, queryChecks);
-  const remaps = new FieldRemapService(prisma, discovery as any, elements, events, queryChecks);
+  // One reader of columns for the check and the remap, as in the module (#673)
+  const columns = new DatasetColumnsService(prisma, discovery as any, queryChecks);
+  const checks = new ElementCheckService(prisma, discovery as any, settings, sourceChoice, queryChecks, columns);
+  const remaps = new FieldRemapService(prisma, discovery as any, elements, events, queryChecks, columns);
   prisma.dataConnection = { findUnique: async () => ({ dbType: 'postgresql' }) };
   const proofs = new RelationshipRecheckService(prisma, discovery as any, settings, events);
   const metricChecks = new MetricRecheckService(prisma, discovery as any, settings, events);
@@ -127,7 +130,7 @@ async function setup(options: Options = {}) {
   const remap = (key: string, toColumn: string, dryRun = false) =>
     remaps.remap(id, row('field', key).id, remapFieldSchema.parse({ toColumn, dryRun }), version(), { id: USER, canReadOntologies: true });
   const snapshot = () => JSON.stringify([prisma.models, prisma.elements]);
-  return { proofs, metricChecks, authoring, prisma, warehouse, session, discovery, events, id, version, def, row, dataset, driverCalls, fromQuery, create, put, check, remap, snapshot };
+  return { columns, queryChecks, proofs, metricChecks, authoring, prisma, warehouse, session, discovery, events, id, version, def, row, dataset, driverCalls, fromQuery, create, put, check, remap, snapshot };
 }
 
 async function refusal(p: Promise<unknown>): Promise<any> {
@@ -555,10 +558,25 @@ describe('datasets from a query, adversarially (#670)', () => {
     });
   });
 
-  describe('readers that do not know a query dataset yet send nothing to the warehouse (review of #670, until #673)', () => {
-    const REASON = 'QUERY_DATASET_NOT_SUPPORTED_YET';
+  describe('the proof and the dry run read a query dataset through its query (#673)', () => {
     const toCustomers = (extra: Record<string, unknown> = {}) => ({ name: 'co_to_customers', from: CO, to: 'customers', from_columns: ['customer_id'], to_columns: ['customer_id'], ...extra });
+    const toQuery = { name: 'orders_to_co', from: 'orders', to: CO, from_columns: ['customer_id'], to_columns: ['customer_id'] };
     const metric = (name: string, formula: string) => ({ name, expression: expr(formula) });
+    /** A warehouse on which every key is unique and every row has its match. */
+    const proving = (t: Setup) =>
+      t.discovery.runRelationshipProof.mockImplementation((async (_c: string, _d: string, request: any) => {
+        if (request.kind === 'probe') return { data: { hit: true } };
+        if (request.kind === 'containment') {
+          // Only the join under test matches; a decoy column of the target holds none of the keys
+          const matched = request.to.columns[0] === 'customer_id' ? 3 : 0;
+          return { data: { fromRows: 3, fromDistinct: 3, matchedDistinct: matched, orphanRows: 3 - matched } };
+        }
+        if (request.kind === 'integer_range') return { data: { distinct: 3, span: 300 } };
+        return { data: { rows: 3, distinct: 3 } };
+      }) as never);
+    const requests = (t: Setup): any[] => t.discovery.runRelationshipProof.mock.calls.map((c: any[]) => c[2]);
+    /** Every table or query a proof request reads. */
+    const sides = (t: Setup): any[] => requests(t).flatMap((r) => (r.from ? [r.from, r.to] : [r]));
     const noWarehouse = (t: Setup) => {
       expect(t.discovery.runRelationshipProof).not.toHaveBeenCalled();
       expect(t.discovery.validateQuery).not.toHaveBeenCalled();
@@ -570,30 +588,67 @@ describe('datasets from a query, adversarially (#670)', () => {
 
     it.each([
       ['from a query dataset', toCustomers()],
-      ['to a query dataset', { name: 'orders_to_co', from: 'orders', to: CO, from_columns: ['customer_id'], to_columns: ['customer_id'] }],
-    ])('check of a relationship %s: inconclusive, never passed, no driver call', async (_name, fragment) => {
+      ['to a query dataset', toQuery],
+    ])('check of a relationship %s: the proof reads the query, never the name of the dataset as a table', async (_name, fragment) => {
       const t = await withQueryDataset();
+      proving(t);
       const r = await t.check({ kind: 'relationship', fragment });
       expect(r.valid).toBe(true);
-      expect(r.check).toMatchObject({ status: 'inconclusive', reasonCode: REASON });
-      noWarehouse(t);
+      expect(r.check).toMatchObject({ status: 'passed' });
+      const read = sides(t);
+      const ofQuery = read.filter((s) => s.relation);
+      expect(ofQuery.length).toBeGreaterThan(0);
+      for (const side of ofQuery) {
+        expect(side).toMatchObject({ schema: '', table: CO });
+        expect(side.relation.dataset.source).toBe(SQL);
+        expect(side.relation.sources.map((x: any) => x.key)).toEqual(['shop']);
+      }
+      // The table end is named as before, with no query
+      const ofTable = read.filter((s) => !s.relation);
+      expect(ofTable.length).toBeGreaterThan(0);
+      for (const side of ofTable) expect(side).toMatchObject({ schema: 'public' });
       expect(JSON.stringify([r, t.prisma.audits, logs])).not.toContain(MARKER);
     });
 
-    it('check of a relationship to a query dataset that is not saved yet (datasetFragment): the same', async () => {
-      const t = await setup();
-      const r = await t.check({
-        kind: 'relationship',
-        fragment: { name: 'orders_to_co', from: 'orders', to: CO, from_columns: ['customer_id'], to_columns: ['customer_id'] },
-        datasetFragment: queryFragment(),
-      });
-      expect(r.check).toMatchObject({ status: 'inconclusive', reasonCode: REASON });
-      expect(t.discovery.runRelationshipProof).not.toHaveBeenCalled();
-      expect(t.discovery.listTables).not.toHaveBeenCalled();
-      expect(t.warehouse.statements).toEqual([]);
+    it('a failed proof over a query dataset keeps its reason code', async () => {
+      const t = await withQueryDataset();
+      t.discovery.runRelationshipProof.mockImplementation((async (_c: string, _d: string, request: any) => {
+        if (request.kind === 'probe') return { data: { hit: false } };
+        return { data: { rows: 3, distinct: 3 } };
+      }) as never);
+      const r = await t.check({ kind: 'relationship', fragment: toCustomers() });
+      expect(r.check).toMatchObject({ status: 'failed', reasonCode: 'join_empty' });
     });
 
-    it('a relationship between two tables is still proven on the warehouse', async () => {
+    it('check of a relationship to a query dataset that is not saved yet (datasetFragment): proved over its query, no catalog lookup of a table', async () => {
+      const t = await setup();
+      proving(t);
+      const r = await t.check({ kind: 'relationship', fragment: toQuery, datasetFragment: queryFragment() });
+      expect(r.check).toMatchObject({ status: 'passed' });
+      expect(t.discovery.listTables).not.toHaveBeenCalled();
+      expect(sides(t).some((s) => s.relation?.dataset.source === SQL)).toBe(true);
+    });
+
+    const NOT_READ_ONLY: [string, string][] = [
+      ['a write', WRITE_SQL],
+      ['two statements', 'SELECT c.customer_id, c.name, 1 AS amount FROM public.customers c; DROP TABLE public.customers'],
+      ['a locking clause', 'SELECT c.customer_id, c.name, 1 AS amount FROM public.customers c FOR SHARE'],
+      ['a quoted denied function', 'SELECT "pg_sleep"(9) AS customer_id, c.name, 1 AS amount FROM public.customers c'],
+    ];
+
+    it.each(NOT_READ_ONLY)('a stored query that is no longer read-only (%s): the proof is inconclusive with QUERY_NOT_READ_ONLY and sends nothing', async (_name, sql) => {
+      const t = await withQueryDataset();
+      storeSource(t, sql);
+      const r = await t.check({ kind: 'relationship', fragment: toCustomers() });
+      expect(r.check).toMatchObject({ status: 'inconclusive', reasonCode: 'QUERY_NOT_READ_ONLY' });
+      expect((r.check!.evidence as any).warehouseQueries).toBe(0);
+      const m = await t.check({ kind: 'metric', fragment: metric('co_average', 'SUM(customer_orders.amount) / COUNT(DISTINCT customer_orders.customer_id)') });
+      expect(m.check).toMatchObject({ status: 'inconclusive', reasonCode: 'QUERY_NOT_READ_ONLY' });
+      noWarehouse(t);
+      expect(JSON.stringify([r, m, t.prisma.audits, logs])).not.toContain(MARKER);
+    });
+
+    it('a relationship between two tables is still proven on the warehouse, with no query in its requests', async () => {
       const t = await withQueryDataset();
       await t.check({ kind: 'relationship', fragment: { name: 'orders_customers_again', from: 'orders', to: 'customers', from_columns: ['customer_id'], to_columns: ['customer_id'] }, elementId: undefined });
       expect(t.discovery.runRelationshipProof).toHaveBeenCalled();
@@ -602,37 +657,59 @@ describe('datasets from a query, adversarially (#670)', () => {
       expect(sent).not.toContain(MARKER);
     });
 
-    it('"Run the proof again" on a stored relationship with a query dataset: stored inconclusive, no driver call', async () => {
+    it('"Run the proof again" on a stored relationship with a query dataset: proved over the query and stored', async () => {
       const t = await withQueryDataset();
       await t.authoring.create(t.id, createElementSchema.parse({ kind: 'relationship', fragment: toCustomers() }), t.version(), USER);
       for (const fn of Object.values(t.discovery)) fn.mockClear();
+      proving(t);
       const row = t.row('relationship', 'co_to_customers');
       const r = await t.proofs.recheck(t.id, row.id, t.version(), USER);
-      expect(r.element).toMatchObject({ checkStatus: 'inconclusive', reasonCode: REASON });
-      expect(t.row('relationship', 'co_to_customers')).toMatchObject({ checkStatus: 'inconclusive', reasonCode: REASON, reviewStatus: 'needs_review' });
-      expect(t.row('relationship', 'co_to_customers').evidence.warehouseQueries).toBe(0);
-      noWarehouse(t);
+      expect(r.element).toMatchObject({ checkStatus: 'passed' });
+      expect(t.row('relationship', 'co_to_customers')).toMatchObject({ checkStatus: 'passed', reviewStatus: 'needs_review' });
+      expect(t.row('relationship', 'co_to_customers').evidence.warehouseQueries).toBeGreaterThan(0);
+      expect(sides(t).some((s) => s.relation?.dataset.source === SQL)).toBe(true);
       expect(JSON.stringify([r, t.prisma.audits, logs])).not.toContain(MARKER);
     });
 
-    it('check of a metric over a query dataset: the dry run is inconclusive and sends nothing', async () => {
+    it('"Run the proof again" when the stored query is no longer read-only: stored inconclusive, no driver call', async () => {
       const t = await withQueryDataset();
-      const r = await t.check({ kind: 'metric', fragment: metric('co_average', 'SUM(customer_orders.amount) / COUNT(DISTINCT customer_orders.customer_id)') });
-      expect(r.valid).toBe(true);
-      expect(r.check).toMatchObject({ status: 'inconclusive', reasonCode: REASON });
-      expect((r.check!.evidence as any).checks.dry_run).toBe('inconclusive');
+      await t.authoring.create(t.id, createElementSchema.parse({ kind: 'relationship', fragment: toCustomers() }), t.version(), USER);
+      storeSource(t, WRITE_SQL);
+      for (const fn of Object.values(t.discovery)) fn.mockClear();
+      const r = await t.proofs.recheck(t.id, t.row('relationship', 'co_to_customers').id, t.version(), USER);
+      expect(r.element).toMatchObject({ checkStatus: 'inconclusive', reasonCode: 'QUERY_NOT_READ_ONLY' });
+      expect(t.row('relationship', 'co_to_customers').evidence.warehouseQueries).toBe(0);
       noWarehouse(t);
     });
 
-    it('"Check again" on a stored metric over a query dataset: stored inconclusive, no driver call', async () => {
+    const dryRunSql = (t: Setup): string[] => [...t.discovery.validateQuery.mock.calls, ...t.discovery.executeQuery.mock.calls].map((c: any[]) => c.find((a) => typeof a === 'string' && /select/i.test(a)) as string);
+
+    it('check of a metric over a query dataset: the dry run reads the query in brackets under the name of the dataset', async () => {
+      const t = await withQueryDataset();
+      const r = await t.check({ kind: 'metric', fragment: metric('co_average', 'SUM(customer_orders.amount) / COUNT(DISTINCT customer_orders.customer_id)') });
+      expect(r.valid).toBe(true);
+      expect(r.check).toMatchObject({ status: 'passed' });
+      expect((r.check!.evidence as any).checks.dry_run).toBe('passed');
+      const sent = dryRunSql(t);
+      expect(sent.length).toBeGreaterThan(0);
+      for (const sql of sent) {
+        expect(sql).toContain(`FROM (\n${SQL}\n) AS customer_orders`);
+        // The dataset is never named as a table
+        expect(sql).not.toMatch(/FROM\s+"?customer_orders"?\s/i);
+        expect(sql).not.toContain('"public"."customer_orders"');
+      }
+      expect(JSON.stringify([r, t.prisma.audits, logs])).not.toContain(MARKER);
+    });
+
+    it('"Check again" on a stored metric over a query dataset: dry-run over the query and stored', async () => {
       const t = await withQueryDataset();
       await t.authoring.create(t.id, createElementSchema.parse({ kind: 'metric', fragment: metric('co_average', 'SUM(customer_orders.amount) / COUNT(DISTINCT customer_orders.customer_id)') }), t.version(), USER);
       for (const fn of Object.values(t.discovery)) fn.mockClear();
       const row = t.row('metric', 'co_average');
       const r = await t.metricChecks.recheck(t.id, row.id, t.version(), USER);
-      expect(r.element).toMatchObject({ checkStatus: 'inconclusive', reasonCode: REASON });
-      expect(t.row('metric', 'co_average')).toMatchObject({ checkStatus: 'inconclusive', reasonCode: REASON });
-      noWarehouse(t);
+      expect(r.element).toMatchObject({ checkStatus: 'passed' });
+      expect(dryRunSql(t).every((sql) => sql.includes(`(\n${SQL}\n) AS customer_orders`))).toBe(true);
+      expect(dryRunSql(t).length).toBeGreaterThan(0);
     });
 
     it('a metric over tables alone still dry-runs in a model that has a query dataset, and its statement names no query dataset', async () => {
@@ -643,6 +720,148 @@ describe('datasets from a query, adversarially (#670)', () => {
       const sent = JSON.stringify([t.discovery.validateQuery.mock.calls, t.discovery.executeQuery.mock.calls]);
       expect(sent).not.toContain(CO);
       expect(sent).not.toContain(MARKER);
+    });
+  });
+
+  describe('the columns of a query dataset are read once per model version (#673)', () => {
+    /** Zero-row runs since the dataset was created. */
+    const describes = (t: Setup) => t.warehouse.statements.length;
+    const columnsOf = (t: Setup) => t.columns.ofElement(t.id, t.row('dataset', CO).id, () => t.queryChecks.checkRateLimit(USER));
+
+    it('"Add from columns" on a query dataset: the columns and types of the zero-row run, then the remembered answer', async () => {
+      const t = await withQueryDataset();
+      const first = await columnsOf(t);
+      expect(first).toEqual({ modelVersion: t.version(), dataset: CO, sourceKind: 'query', columns: RESULT, cached: false });
+      expect(describes(t)).toBe(1);
+      // Zero rows: the statement of the run asks for none
+      expect(t.warehouse.statements.every((sql) => /LIMIT 0/i.test(sql))).toBe(true);
+      expect(t.session.query).not.toHaveBeenCalled();
+
+      const second = await columnsOf(t);
+      expect(second).toEqual({ ...first, cached: true });
+      expect(describes(t)).toBe(1);
+      expect(t.discovery.openReadOnlySession).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify([first, logs])).not.toContain(MARKER);
+    });
+
+    it('the check of a field and the remap of a field use the same remembered columns', async () => {
+      const t = await withQueryDataset();
+      t.warehouse.columns = [...RESULT, { name: 'full_name', dataType: 'text' }];
+      await columnsOf(t);
+      expect(describes(t)).toBe(1);
+      const field = await t.check({ kind: 'field', dataset: CO, fragment: typed('full_name', 'text') });
+      expect(field.check?.status).toBe('passed');
+      await t.remap(`${CO}.name`, 'full_name', true);
+      expect(describes(t)).toBe(1);
+    });
+
+    it('a new model version reads the columns again, and the old answer is dropped', async () => {
+      const t = await withQueryDataset();
+      t.warehouse.columns = [...RESULT, { name: 'full_name', dataType: 'text' }];
+      await columnsOf(t);
+      expect(t.columns.cache.size).toBe(1);
+      // The remap writes the model: version + 1. It finds its column in the remembered answer
+      await t.remap(`${CO}.name`, 'full_name');
+      expect(describes(t)).toBe(1);
+      const after = await columnsOf(t);
+      expect(after.cached).toBe(false);
+      expect(describes(t)).toBe(2);
+      expect(t.columns.cache.size).toBe(1);
+    });
+
+    it('a column the remembered answer lacks is looked for in a run made now, never refused from memory', async () => {
+      const t = await withQueryDataset();
+      await columnsOf(t);
+      // The table under the query gains a column; the model does not change
+      t.warehouse.columns = [...RESULT, { name: 'full_name', dataType: 'text' }];
+      const field = await t.check({ kind: 'field', dataset: CO, fragment: typed('full_name', 'text') });
+      expect(field.check?.status).toBe('passed');
+      expect(describes(t)).toBe(2);
+      await t.remap(`${CO}.name`, 'full_name', true);
+      expect(describes(t)).toBe(2);
+      // A column that is nowhere: asked again, and refused by that run
+      expect(await refusal(t.remap(`${CO}.name`, 'nowhere', true))).toMatchObject({ status: 409, code: 'COLUMN_NOT_FOUND' });
+      expect(describes(t)).toBe(3);
+    });
+
+    it('a query that fails is not remembered: the next read asks again', async () => {
+      const t = await withQueryDataset();
+      t.warehouse.describeError = Object.assign(new Error(`relation gone ${MARKER}`), { code: '42P01' });
+      const failed = await refusal(columnsOf(t));
+      expect(failed).toMatchObject({ status: 503, code: 'CATALOG_UNAVAILABLE' });
+      expect(JSON.stringify(failed)).not.toContain(MARKER);
+      expect(t.columns.cache.size).toBe(0);
+      t.warehouse.describeError = null;
+      expect((await columnsOf(t)).cached).toBe(false);
+    });
+
+    it('a stored query that is no longer read-only: no driver call, and nothing remembered', async () => {
+      const t = await withQueryDataset();
+      storeSource(t, WRITE_SQL);
+      expect(await refusal(columnsOf(t))).toMatchObject({ status: 503, code: 'CATALOG_UNAVAILABLE' });
+      expect(t.discovery.openReadOnlySession).not.toHaveBeenCalled();
+      expect(t.warehouse.statements).toEqual([]);
+      expect(t.columns.cache.size).toBe(0);
+    });
+
+    it('only a read that runs the query counts toward the limit of the query test', async () => {
+      const t = await withQueryDataset();
+      const counted = jest.fn();
+      await t.columns.ofElement(t.id, t.row('dataset', CO).id, counted);
+      await t.columns.ofElement(t.id, t.row('dataset', CO).id, counted);
+      await t.columns.ofElement(t.id, t.row('dataset', CO).id, counted);
+      expect(counted).toHaveBeenCalledTimes(1);
+    });
+
+    it('a table dataset answers the live columns of its table, and an element that is no dataset is refused', async () => {
+      const t = await withQueryDataset();
+      t.discovery.listColumns.mockResolvedValue({ data: [{ name: 'customer_id', dataType: 'text', nativeType: 'text', isNullable: false, isPrimaryKey: true }] } as never);
+      const r = await t.columns.ofElement(t.id, t.row('dataset', 'customers').id);
+      expect(r).toMatchObject({ dataset: 'customers', sourceKind: 'table', cached: false, columns: [{ name: 'customer_id', dataType: 'text' }] });
+      expect(t.discovery.openReadOnlySession).not.toHaveBeenCalled();
+      expect(await refusal(t.columns.ofElement(t.id, t.row('field', `${CO}.name`).id))).toMatchObject({ status: 400, code: 'NOT_A_DATASET' });
+    });
+  });
+
+  describe('a query dataset takes no datasetSource (#673)', () => {
+    const ELSEWHERE = { connectionId: '00000000-0000-4000-8000-0000000000c2', database: 'other' };
+
+    it.each([
+      ['a new connection', ELSEWHERE],
+      ['a source of the model', { sourceKey: 'shop' }],
+    ])('POST elements with a query dataset and %s: 422 QUERY_DATASET_SOURCE_NOT_ALLOWED, nothing read or written', async (_name, datasetSource) => {
+      const t = await setup();
+      const before = t.snapshot();
+      const body = createElementSchema.parse({ kind: 'dataset', fragment: queryFragment(), datasetSource });
+      const error = await refusal(t.authoring.create(t.id, body, t.version(), USER));
+      expect(error).toMatchObject({ status: 422, code: 'QUERY_DATASET_SOURCE_NOT_ALLOWED' });
+      expect(JSON.stringify(error)).not.toContain(MARKER);
+      expect(t.snapshot()).toBe(before);
+      expect(t.driverCalls()).toBe(0);
+      expect(t.prisma.audits).toEqual([]);
+    });
+
+    it('a query dataset that only its text gives away is refused the same way', async () => {
+      const t = await setup();
+      const fragment = { ...queryFragment(), custom_extensions: undefined };
+      delete (fragment as any).custom_extensions;
+      const error = await refusal(t.authoring.create(t.id, createElementSchema.parse({ kind: 'dataset', fragment, datasetSource: ELSEWHERE }), t.version(), USER));
+      expect(error).toMatchObject({ status: 422, code: 'QUERY_DATASET_SOURCE_NOT_ALLOWED' });
+      expect(t.driverCalls()).toBe(0);
+    });
+
+    it('the check of an unsaved query dataset with a datasetSource is refused before any statement', async () => {
+      const t = await setup();
+      expect(await refusal(t.check({ kind: 'dataset', fragment: queryFragment(), datasetSource: ELSEWHERE }))).toMatchObject({ status: 422, code: 'QUERY_DATASET_SOURCE_NOT_ALLOWED' });
+      const relationship = { kind: 'relationship', fragment: { name: 'orders_to_co', from: 'orders', to: CO, from_columns: ['customer_id'], to_columns: ['customer_id'] }, datasetFragment: queryFragment(), datasetSource: ELSEWHERE };
+      expect(await refusal(t.check(relationship))).toMatchObject({ status: 422, code: 'QUERY_DATASET_SOURCE_NOT_ALLOWED' });
+      expect(t.driverCalls()).toBe(0);
+    });
+
+    it('without a datasetSource the query dataset is created in the source its query reads', async () => {
+      const t = await setup();
+      await t.create(queryFragment());
+      expect(t.row('dataset', CO)).toBeTruthy();
     });
   });
 });

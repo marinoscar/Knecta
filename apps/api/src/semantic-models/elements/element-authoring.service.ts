@@ -38,7 +38,7 @@ import { SemanticModelElementsService, requireModelVersion, throwStaleModelVersi
 import { addModelSources } from '../sources/source-rows';
 import { RunSource, engineOfDataset, keyRejectedDatasets } from '../sources/run-sources';
 import { SemanticModelSourcesService } from '../sources/semantic-model-sources.service';
-import { ChosenSource, SourceChoiceService, assertKnownSource, placeDataset } from '../sources/source-choice';
+import { assertNoSourceChoiceForQuery, ChosenSource, SourceChoiceService, assertKnownSource, placeDataset } from '../sources/source-choice';
 
 type Obj = Record<string, any>;
 type Tx = Prisma.TransactionClient;
@@ -197,6 +197,8 @@ export class ElementAuthoringService {
       ...(body.kind === 'field' ? { dataset: body.dataset! } : {}),
       ...(body.kind === 'dataset' ? { relationships: (body.relationships ?? []).map((r) => normalizeFragment('relationship', r)) } : {}),
     };
+    // #673: the query of a dataset is checked against the sources the model has, so it is placed in none other
+    if (candidate.kind === 'dataset') assertNoSourceChoiceForQuery(candidate.fragment, body.datasetSource, modelSources);
     // #670: the rules of a query dataset first; they fill in the sources its query reads, which place it below
     const sourceKind = await this.queryRules(semanticModelId, candidate);
     // The document with the sources the model has after this write; the stored one stays what the rows are compared with

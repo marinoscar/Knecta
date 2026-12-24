@@ -5,26 +5,24 @@ import {
   Logger,
   NotFoundException,
   Optional,
-  ServiceUnavailableException,
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { DiscoveryService } from '../../discovery/discovery.service';
-import type { ColumnInfo } from '../../connections/drivers/driver.interface';
 import { readFieldDependents } from '../../ontologies/field-dependents';
 import { ossieSpecColumns } from '../agent/osi/ossie-document';
 import { knectaValue } from '../agent/osi/knecta-extensions';
-import { readTableColumns } from '../catalog/catalog-listing';
 import { TypeChange, classifyTypeChange } from '../catalog/type-compatibility';
 import { DatasetQueryCheckService } from '../dataset-queries/dataset-query-check.service';
 import type { RemapFieldBody } from '../dto/elements.dto';
-import { datasetTable, isQueryDataset } from '../sources/dataset-source';
-import { RunSource, connectionOfDataset, engineOfDataset } from '../sources/run-sources';
+import { isQueryDataset } from '../sources/dataset-source';
+import { engineOfDataset } from '../sources/run-sources';
 import { MODEL_SOURCES_INCLUDE, sourcesToRead } from '../sources/source-rows';
 import { announceModelChange } from '../semantic-model-events';
 import { computeModelStats } from '../utils/compute-model-stats';
+import { DatasetColumnsService } from './dataset-columns.service';
 import { chunked, runBulkTransaction } from './element-batch';
 import { extractElements } from './element-document';
 import { syncElements } from './element-sync';
@@ -80,7 +78,13 @@ export class FieldRemapService {
     private readonly elements: SemanticModelElementsService,
     @Optional() private readonly events?: EventEmitter2,
     @Optional() private readonly queryChecks?: DatasetQueryCheckService,
+    @Optional() private columns?: DatasetColumnsService,
   ) {}
+
+  /** The reader of a dataset's columns (#673): the one of the module, else one of its own. */
+  private datasetColumns(): DatasetColumnsService {
+    return (this.columns ??= new DatasetColumnsService(this.prisma, this.discovery, this.queryChecks));
+  }
 
   async remap(
     semanticModelId: string,
@@ -118,7 +122,10 @@ export class FieldRemapService {
     const databaseType = engineOfDataset(dataset, sources);
     // #670: a field of a query dataset is pointed at another column of the query's result, not of a table
     const ofQuery = isQueryDataset(dataset, sources);
-    const liveColumns = ofQuery ? await this.resultColumns(semanticModelId, dataset) : await this.liveColumns(semanticModelId, dataset, sources);
+    // (#673) the result columns of a query are remembered per model version: a remap of each field reads them once
+    const liveColumns = ofQuery
+      ? await this.datasetColumns().resultColumns(model, dataset, body.toColumn)
+      : await this.datasetColumns().tableColumns(semanticModelId, dataset, sources);
     const column =
       liveColumns.find((c) => c.name === body.toColumn) ?? liveColumns.find((c) => c.name.toLowerCase() === body.toColumn.toLowerCase());
     if (!column) {
@@ -234,45 +241,6 @@ export class FieldRemapService {
         verifiedQueryCount: found.verifiedQueries.length,
       },
     };
-  }
-
-  /** The live columns of the field's table, on its own connection; 503 when they cannot be told. */
-  private async liveColumns(semanticModelId: string, dataset: unknown, sources: readonly RunSource[]): Promise<ColumnInfo[]> {
-    const table = datasetTable(dataset, sources);
-    if (!table) this.unavailable('no_table');
-    const at = connectionOfDataset(dataset, sources);
-    if (!at) this.unavailable('source_unknown');
-    if (!(await this.discovery.supportsCatalog(at.connectionId))) this.unavailable('unsupported_engine');
-    const read = await readTableColumns(this.discovery, { connectionId: at.connectionId, databaseName: at.database }, table, {
-      onReadFailed: (errorName, reason) => this.logger.warn(`Catalog read failed for model ${semanticModelId} (${errorName}, ${reason})`),
-    });
-    if (read.status !== 'checked') this.unavailable(read.reasonCode);
-    // A table always has columns: an empty listing means it is gone or hidden from this login
-    if (read.items.length === 0) this.unavailable('table_not_listed');
-    return read.items;
-  }
-
-  /** The columns of the result of a query dataset's query, by a zero-row run in the read-only session; 503 when they cannot be told. */
-  private async resultColumns(semanticModelId: string, dataset: Record<string, any>): Promise<ColumnInfo[]> {
-    if (!this.queryChecks) throw new Error('DatasetQueryCheckService is not provided');
-    const result = await this.queryChecks.columns(semanticModelId, dataset);
-    if (result.status !== 'found') this.unavailable(result.reasonCode);
-    const key = new Set((Array.isArray(dataset.primary_key) ? dataset.primary_key : []).map((k: unknown) => String(k).toLowerCase()));
-    return result.columns.map((c) => ({
-      name: c.name,
-      dataType: c.dataType,
-      nativeType: c.dataType,
-      isNullable: true,
-      isPrimaryKey: key.has(c.name.toLowerCase()),
-    }));
-  }
-
-  private unavailable(reason: string): never {
-    throw new ServiceUnavailableException({
-      code: 'CATALOG_UNAVAILABLE',
-      message: 'The columns of the table could not be read from the data source, so nothing was changed',
-      details: { reason },
-    });
   }
 
   private async elementIds(semanticModelId: string, keys: Record<'relationship' | 'metric' | 'field', string[]>): Promise<Map<string, string>> {

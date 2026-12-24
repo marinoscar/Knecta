@@ -10,11 +10,12 @@ import { checkMetric } from '../agent/metrics/metric-checks';
 import { isCrossSourceProof, proveBetween } from '../agent/relationships/cross-source/prove-between';
 import { CatalogTarget, isTableMissing, readSchemaTables, readTableColumns } from '../catalog/catalog-listing';
 import { QUERY_REASON, resultColumn } from '../dataset-queries/dataset-query-check';
+import { DatasetColumnsService } from './dataset-columns.service';
 import { DatasetQueryCheckService } from '../dataset-queries/dataset-query-check.service';
 import type { CheckElementBody } from '../dto/elements.dto';
-import { QUERY_DATASET_NOT_SUPPORTED_YET, datasetTable, isQueryDataset, setQuerySources } from '../sources/dataset-source';
+import { datasetTable, isQueryDataset, setQuerySources } from '../sources/dataset-source';
 import { RunSource, connectionOfDataset, engineOfDataset } from '../sources/run-sources';
-import { SourceChoiceService, assertKnownSource, placeDataset } from '../sources/source-choice';
+import { assertNoSourceChoiceForQuery, SourceChoiceService, assertKnownSource, placeDataset } from '../sources/source-choice';
 import { MODEL_SOURCES_INCLUDE, sourcesToRead } from '../sources/source-rows';
 import { Candidate, ElementProblem, candidateKey, checkCandidate, normalizeFragment, sameDatasetQuery } from './candidate-fragment';
 import { assertDatasetExists } from './element-authoring.service';
@@ -53,6 +54,7 @@ export interface ElementCheckResult {
 
 interface CheckTarget {
   id: string;
+  modelVersion: number;
   sources: readonly RunSource[];
 }
 
@@ -77,7 +79,13 @@ export class ElementCheckService {
     private readonly systemSettings: SystemSettingsService,
     private readonly sourceChoice: SourceChoiceService,
     @Optional() private readonly queryChecks?: DatasetQueryCheckService,
+    @Optional() private columns?: DatasetColumnsService,
   ) {}
+
+  /** The reader of a dataset's columns (#673): the one of the module, else one of its own. */
+  private datasetColumns(): DatasetColumnsService {
+    return (this.columns ??= new DatasetColumnsService(this.prisma, this.discovery, this.queryChecks));
+  }
 
   async check(semanticModelId: string, body: CheckElementBody, expectedVersion: number | undefined, userId: string): Promise<ElementCheckResult> {
     this.checkRateLimit(userId);
@@ -102,6 +110,8 @@ export class ElementCheckService {
     if (stored && candidate.kind === 'dataset') assertKnownSource(candidate.fragment, sources, stored.element.fragment);
     const started = Date.now();
     const isQuery = candidate.kind === 'dataset' && isQueryDataset(candidate.fragment, modelSources);
+    // #673: as on a create, a query dataset takes no `datasetSource`: its query names the source it reads
+    assertNoSourceChoiceForQuery(candidate.kind === 'dataset' ? candidate.fragment : candidate.datasetFragment, body.datasetSource, modelSources);
     // #670: the rules of a query come first, and a query they refuse opens no connection. They
     // also say which source the query reads, so they come before the dataset is placed in one
     const refused = isQuery ? await this.queryRules(semanticModelId, candidate, stored?.element.fragment) : null;
@@ -115,7 +125,7 @@ export class ElementCheckService {
       candidate[candidate.kind === 'dataset' ? 'fragment' : 'datasetFragment'] = placed.fragment;
     }
     candidate.sources = sources;
-    const target: CheckTarget = { id: model.id, sources };
+    const target: CheckTarget = { id: model.id, modelVersion: model.modelVersion, sources };
     assertDatasetExists(base, candidate);
 
     const result = checkCandidate(base, candidate, this.engineOf(base, stored?.element, sources));
@@ -278,7 +288,8 @@ export class ElementCheckService {
 
   /** #670: the column of a field of a query dataset is a column of the query's result (a zero-row run). */
   private async checkQueryField(target: CheckTarget, dataset: Obj, column: string): Promise<CandidateCheck> {
-    const result = await this.queries().columns(target.id, dataset);
+    // (#673) remembered per model version: checking the fields of one dataset reads its columns once
+    const result = await this.datasetColumns().queryColumns(target, dataset, undefined, column);
     if (result.status !== 'found') return { status: result.status, reasonCode: result.reasonCode, evidence: { dataset: dataset.name } };
     const live = resultColumn(result.columns, column);
     return live
@@ -333,13 +344,9 @@ export class ElementCheckService {
     warnings: CandidateWarning[],
   ): Promise<CandidateCheck> {
     const datasets = documentDatasets(document);
-    // #670: the proof names tables. With a query dataset at either end nothing is sent to the
-    // warehouse and the outcome is open, until #673 reads a query dataset as a relation
-    const ofQuery = [relationship.fragment.from, relationship.fragment.to]
-      .map((name) => datasets.find((d) => d.name === name))
-      .find((d) => isQueryDataset(d, target.sources));
-    if (ofQuery) return { status: 'inconclusive', reasonCode: QUERY_DATASET_NOT_SUPPORTED_YET, evidence: { dataset: ofQuery.name } };
-    if (candidate.datasetFragment) {
+    // #673: a query dataset at either end is proved over its query (`proveBetween`), and has no
+    // table to look up in the catalog
+    if (candidate.datasetFragment && !isQueryDataset(candidate.datasetFragment, target.sources)) {
       const table = await this.catalogTable(target, candidate.datasetFragment);
       if (table.status !== 'found') return { status: 'inconclusive', reasonCode: table.reasonCode, evidence: { dataset: candidate.datasetFragment.name } };
     }
