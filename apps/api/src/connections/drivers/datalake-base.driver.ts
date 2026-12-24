@@ -435,7 +435,8 @@ export abstract class DataLakeBaseDriver implements DiscoveryDriver {
    * so a pooled session stays locked.
    */
   async openSession(params: ConnectionParams, options: SessionOptions = {}): Promise<WarehouseSession> {
-    const session = await DuckDBSession.create(this.buildSessionOptions(params));
+    // Only a process of its own can be stopped when the time limit fires (#686)
+    const session = await DuckDBSession.create(this.buildSessionOptions(params), { killable: hasTimeLimit(options.statementTimeoutMs) });
     try {
       await session.lockDown();
     } catch (error) {
@@ -699,18 +700,14 @@ export class DataLakeSession implements WarehouseSession {
 
   /**
    * DuckDB has no statement timeout. Past the limit the call fails with a
-   * timeout, DuckDB is asked to stop (`interrupt`) and the session is closed,
-   * so it takes no further statement and is released without waiting for the
-   * caller.
-   *
-   * What this does not do: stop the statement. Measured on `duckdb` 1.4.4
-   * (#669): the binding queues `interrupt` and `close` behind the statement
-   * that is running, so it runs to its end, on the session's `threads` and
-   * within its `memory_limit`, and the instance is freed right after.
+   * timeout and the session is closed: it takes no further statement. Its
+   * process is killed (`openSession` gives a session with a time limit one of
+   * its own), so the statement stops and its threads and memory are freed
+   * (#686).
    */
   private async withinTimeLimit<T>(work: Promise<T>): Promise<T> {
     const limit = this.statementTimeoutMs;
-    if (typeof limit !== 'number' || !Number.isFinite(limit) || limit <= 0) return work;
+    if (!hasTimeLimit(limit)) return work;
     let timer: NodeJS.Timeout | undefined;
     const expired = new Promise<never>((_, reject) => {
       timer = setTimeout(() => {
@@ -811,6 +808,10 @@ export class DataLakeSession implements WarehouseSession {
       }
     }
   }
+}
+
+function hasTimeLimit(ms: number | undefined): ms is number {
+  return typeof ms === 'number' && Number.isFinite(ms) && ms > 0;
 }
 
 /** The error with the names the statement wrote in its message. */

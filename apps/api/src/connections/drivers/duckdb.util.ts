@@ -1,4 +1,5 @@
 import { validateReadOnly as validateReadOnlySql } from './read-only-sql';
+import { DuckDBProcess } from './duckdb-process';
 import { OWN_CATALOG, type ParseTree } from './reserved-lake-names';
 
 // duckdb is intentionally NOT imported at the top level.
@@ -28,6 +29,15 @@ export interface AzureBlobCredentials {
 export interface DuckDBSessionOptions {
   storageType: 's3' | 'azure_blob';
   credentials: S3Credentials | AzureBlobCredentials;
+}
+
+export interface DuckDBSessionPlace {
+  /**
+   * The session runs in a process of its own, so that `interrupt` and `close`
+   * stop a running statement (#686). For a session with a time limit: inside
+   * the API process nothing stops a statement of DuckDB.
+   */
+  killable?: boolean;
 }
 
 // ==========================================
@@ -158,6 +168,14 @@ export interface ViewLocation {
   schema: string;
 }
 
+function duckDBUnavailable(cause: unknown): Error {
+  return new Error(
+    'The duckdb native module is not available in this environment. ' +
+      'Install the optional "duckdb" package to use DuckDB storage connections.',
+    { cause },
+  );
+}
+
 /**
  * Lazily loads the duckdb native module.
  * Throws a descriptive error if the module is not installed.
@@ -167,11 +185,7 @@ function loadDuckDB(): typeof import('duckdb') {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     return require('duckdb') as typeof import('duckdb');
   } catch (err) {
-    throw new Error(
-      'The duckdb native module is not available in this environment. ' +
-        'Install the optional "duckdb" package to use DuckDB storage connections.',
-      { cause: err },
-    );
+    throw duckDBUnavailable(err);
   }
 }
 
@@ -181,6 +195,9 @@ function loadDuckDB(): typeof import('duckdb') {
  * Design: one session per query operation.  DuckDB starts in milliseconds so
  * there is no benefit to pooling.  Each session is created via the static
  * factory, used, then closed in a `finally` block.
+ *
+ * A `killable` session has the same surface and runs the same statements, but
+ * its DuckDB lives in a process of its own (`duckdb-process.ts`).
  */
 export class DuckDBSession {
   // Typed as `any` because duckdb is not imported at the top level.
@@ -189,11 +206,14 @@ export class DuckDBSession {
   private readonly db: any;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   private readonly conn: any;
+  /** The process of a killable session, which then has no `db` and `conn` here. */
+  private readonly process?: DuckDBProcess;
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  private constructor(db: any, conn: any) {
+  private constructor(db: any, conn: any, process?: DuckDBProcess) {
     this.db = db;
     this.conn = conn;
+    this.process = process;
   }
 
   // ----------------------------------------
@@ -204,8 +224,8 @@ export class DuckDBSession {
    * Creates an in-memory DuckDB instance, sets its memory and thread limits,
    * installs the appropriate cloud extension, and configures credentials.
    */
-  static async create(options: DuckDBSessionOptions): Promise<DuckDBSession> {
-    const session = await DuckDBSession.open();
+  static async create(options: DuckDBSessionOptions, place?: DuckDBSessionPlace): Promise<DuckDBSession> {
+    const session = await DuckDBSession.open(place);
     try {
       await session.configureCredentials(options);
     } catch (error) {
@@ -221,15 +241,12 @@ export class DuckDBSession {
    * registers the complete results of earlier findings in it, then locks it
    * down before the model-written statement runs.
    */
-  static async createInMemory(): Promise<DuckDBSession> {
-    return DuckDBSession.open();
+  static async createInMemory(place?: DuckDBSessionPlace): Promise<DuckDBSession> {
+    return DuckDBSession.open(place);
   }
 
-  private static async open(): Promise<DuckDBSession> {
-    const duckdb = loadDuckDB();
-    const db = new duckdb.Database(':memory:');
-    const conn = db.connect();
-    const session = new DuckDBSession(db, conn);
+  private static async open(place: DuckDBSessionPlace = {}): Promise<DuckDBSession> {
+    const session = place.killable ? await DuckDBSession.inOwnProcess() : DuckDBSession.inApi();
     try {
       await session.applyLimits();
     } catch (error) {
@@ -237,6 +254,20 @@ export class DuckDBSession {
       throw error;
     }
     return session;
+  }
+
+  private static inApi(): DuckDBSession {
+    const duckdb = loadDuckDB();
+    const db = new duckdb.Database(':memory:');
+    return new DuckDBSession(db, db.connect());
+  }
+
+  private static async inOwnProcess(): Promise<DuckDBSession> {
+    try {
+      return new DuckDBSession(undefined, undefined, await DuckDBProcess.start());
+    } catch (error) {
+      throw (error as { unavailable?: boolean }).unavailable ? duckDBUnavailable(error) : error;
+    }
   }
 
   /**
@@ -380,6 +411,7 @@ export class DuckDBSession {
    * Executes a SQL statement that returns rows and returns columns + rows.
    */
   async query(sql: string): Promise<{ columns: string[]; rows: unknown[][] }> {
+    if (this.process) return this.process.query(sql);
     const rawRows = await this.runAll(sql);
 
     if (rawRows.length === 0) {
@@ -401,6 +433,7 @@ export class DuckDBSession {
    * first row (none for an empty result), as `query` does.
    */
   async queryCapped(sql: string, limit: number): Promise<{ columns: string[]; rows: unknown[][] }> {
+    if (this.process) return this.process.queryCapped(sql, limit);
     const rawRows: Record<string, unknown>[] = [];
     if (limit > 0) {
       const stream = this.conn.stream(sql) as AsyncIterable<Record<string, unknown>>;
@@ -432,6 +465,7 @@ export class DuckDBSession {
    * Executes a SQL statement that does not return rows (DDL, SET, etc.).
    */
   async exec(sql: string): Promise<void> {
+    if (this.process) return this.process.exec(sql);
     return new Promise<void>((resolve, reject) => {
       this.conn.exec(sql, (err: Error | null) => {
         if (err) reject(err);
@@ -458,20 +492,21 @@ export class DuckDBSession {
   // Lifecycle
   // ----------------------------------------
 
-  /** Asks DuckDB to stop the running statement (#669). Never throws; a build without `interrupt` does nothing. */
+  /**
+   * Stops the running statement by ending the session's process (#686): the
+   * session takes no further statement. In a session that is not `killable`
+   * nothing can stop a statement, and this does nothing.
+   */
   interrupt(): void {
-    try {
-      if (typeof this.conn?.interrupt === 'function') this.conn.interrupt();
-      else if (typeof this.db?.interrupt === 'function') this.db.interrupt();
-    } catch {
-      // The statement is abandoned either way
-    }
+    this.process?.kill();
   }
 
   /**
-   * Closes the DuckDB instance.  Safe to call multiple times.
+   * Closes the DuckDB instance.  Safe to call multiple times. The process of a
+   * killable session is gone when this resolves, also with a statement running.
    */
   async close(): Promise<void> {
+    if (this.process) return this.process.close();
     try {
       this.db.close();
     } catch {
