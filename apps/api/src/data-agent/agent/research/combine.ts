@@ -129,6 +129,21 @@ export function buildDependencyContext(deps: CombineDependency[]): string {
   );
 }
 
+/**
+ * What a sub-question builds on when it, or a dependency, needs several
+ * connections (#649): the earlier steps in words only. No statement and no
+ * value of one connection goes into a query of another; the sub-question
+ * reads each connection again and its results are joined in memory.
+ */
+export function buildDependencyTopics(deps: ReadonlyArray<{ subQuestionId: string; text: string }>): string {
+  if (deps.length === 0) return '';
+  return (
+    '## Earlier steps this step builds on\n\n' +
+    deps.map((d) => `- ${d.subQuestionId}: ${d.text}`).join('\n') +
+    '\n\nTheir results are on several connections and are not available here. Read what this step needs from the datasets again, with the same filters, in one step.'
+  );
+}
+
 // ─── Tables and statements (shared with Standard mode: `combine/locked-combine.ts`) ───
 
 export { buildCombinePrompt, checkCombineTables, inferColumnType, sqlFromReply, uniqueColumnNames, type CombineSession } from '../combine/locked-combine';

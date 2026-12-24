@@ -4,10 +4,12 @@ import type { DataAgentGraphDeps } from '../graph';
 import { resolveGraphModels } from '../phase-models';
 import { FULL_QUERY_ROW_CAP } from '../utils/result-caveats';
 import { SOURCE_CHANGED } from '../utils/source-changes';
-import { isSourceRefusal, routeSteps, unknownConnection, type AnswerRoute } from '../utils/source-routing';
+import { answeringSteps } from '../utils/step-engine';
+import { isSourceRefusal, refusal, SEVERAL_CONNECTIONS, routeSteps, unknownConnection, type AnswerRoute } from '../utils/source-routing';
 import { ResearchBudget, emitResearchActivity, runInSubQuestion, type BudgetCounter } from './budget';
 import {
   buildDependencyContext,
+  buildDependencyTopics,
   combineFindings,
   combineInputOf,
   dependencyOf,
@@ -142,7 +144,7 @@ function nextSubQuestionId(ids: string[]): string {
 }
 
 function rowCountOf(r: Pick<ResearchFindingRaw, 'stepResults'>): number | null {
-  const counts = r.stepResults.map((s) => s.sqlResult?.rowCount).filter((n): n is number => typeof n === 'number');
+  const counts = answeringSteps(r.stepResults).map((s) => s.sqlResult?.rowCount).filter((n): n is number => typeof n === 'number');
   return counts.length ? counts[counts.length - 1] : null;
 }
 
@@ -171,7 +173,8 @@ export function createResearchInvestigateNode(deps: ResearchInvestigateDeps) {
     const caveats: string[] = [];
     let stoppedBy: ResearchStop | null = null;
     let reflectStop = false;
-    let refusedAcross = false;
+    /** Sub-questions a reflection wrote: it reads result rows. */
+    const addedByReflection = new Set<string>();
 
     const record = (raw: ResearchFindingRaw) => {
       findings.set(raw.subQuestionId, raw);
@@ -231,14 +234,14 @@ export function createResearchInvestigateNode(deps: ResearchInvestigateDeps) {
       return out;
     };
 
-    /** The sub-question needs data that no single connection holds (#649): nothing of it is shown as an answer. */
-    const refuseAcross = (raw: ResearchFindingRaw, refusal: CannotAnswerArtifact) => {
+    /** The sub-question needs data of several connections that cannot be joined (#649): nothing of it is shown as an answer, and the report names it as a gap. */
+    const refuseAcross = (raw: ResearchFindingRaw, cannotAnswer: CannotAnswerArtifact) => {
       raw.outcome = 'not_answerable';
-      raw.reason = refusal.reason;
-      raw.cannotAnswer = refusal;
+      raw.reason = cannotAnswer.reason;
+      raw.cannotAnswer = cannotAnswer;
       raw.resultData = {};
       raw.truncated = false;
-      if (refusal.detail) raw.caveats = [...raw.caveats, refusal.detail];
+      if (cannotAnswer.detail) raw.caveats = [...raw.caveats, cannotAnswer.detail];
     };
 
     /** Every dataset behind the results of `sq`'s dependencies, theirs included. */
@@ -255,13 +258,40 @@ export function createResearchInvestigateNode(deps: ResearchInvestigateDeps) {
 
     /**
      * The connection that holds the inputs of a combine and what the
-     * sub-question itself reads (#649); null when the model has one. Results
-     * of several connections are not combined yet.
+     * sub-question itself reads (#649); null when the model has one.
+     * `several`: no statement and no result is passed on (`buildDependencyTopics`).
      */
     const combineRoute = (sq: ResearchSubQuestion, loc: LocatedSubQuestion): AnswerRoute | null => {
       const sources = deps.graph.sources;
       if (!sources) return null;
       return routeSteps(sources, [{ datasets: [...new Set([...datasetsBehind(sq), ...loc.mappings.map((m) => m.dataset)])] }]);
+    };
+
+    /**
+     * Whether a sub-question a reflection wrote names a value read from
+     * another connection than those it reads (#649): it would become a filter
+     * there. A value the person wrote in the question may go anywhere.
+     */
+    const namesForeignValue = (sq: ResearchSubQuestion, loc: LocatedSubQuestion): boolean => {
+      const sources = deps.graph.sources;
+      if (!sources || !addedByReflection.has(sq.id)) return false;
+      const keysOf = (datasets: string[]) => datasets.map((d) => sources.sourceKeyOf(d));
+      const reads = keysOf([...loc.mappings.map((m) => m.dataset), ...datasetsBehind(sq)]);
+      const asked = [input.brief.interpretation, ...input.brief.subQuestions.map((s) => s.text)].join('\n').toLowerCase();
+      const text = `${sq.text}\n${sq.purpose}`.toLowerCase();
+      for (const f of findings.values()) {
+        const from = keysOf(datasetsBehind({ ...sq, dependsOn: [f.subQuestionId] }));
+        if (new Set([...reads, ...from]).size < 2) continue;
+        for (const data of Object.values(f.resultData)) {
+          for (const row of data.rows) {
+            for (const cell of row) {
+              const value = typeof cell === 'string' ? cell.trim().toLowerCase() : '';
+              if (value.length >= 3 && text.includes(value) && !asked.includes(value)) return true;
+            }
+          }
+        }
+      }
+      return false;
     };
 
     /**
@@ -390,7 +420,23 @@ export function createResearchInvestigateNode(deps: ResearchInvestigateDeps) {
       }
       located.push(loc.located);
       raw.located = loc.located;
-      if (loc.located.notAnswerable || truncatedDeps.length > 0) {
+      // #649: built on data of several connections: it reads them itself, so nothing is passed on
+      const behind = deps_.length > 0 && !loc.located.notAnswerable ? combineRoute(sq, loc.located) : null;
+      if (behind?.status === 'refused') {
+        refuseAcross(raw, behind.cannotAnswer);
+        raw.durationMs = Date.now() - sqStarted;
+        return raw;
+      }
+      if (namesForeignValue(sq, loc.located)) {
+        refuseAcross(
+          raw,
+          refusal(SEVERAL_CONNECTIONS, 'This step named a value read from another connection. Values of one connection are not sent to another, so it was not run.'),
+        );
+        raw.durationMs = Date.now() - sqStarted;
+        return raw;
+      }
+      const readsAgain = behind?.status === 'several';
+      if (loc.located.notAnswerable || (truncatedDeps.length > 0 && !readsAgain)) {
         raw.outcome = 'not_answerable';
         raw.reason = loc.located.notAnswerable?.reason ?? 'input_truncated';
         if (isSourceRefusal(loc.located.notAnswerable)) raw.cannotAnswer = loc.located.notAnswerable;
@@ -419,7 +465,7 @@ export function createResearchInvestigateNode(deps: ResearchInvestigateDeps) {
       });
 
       // Results this one builds on (#345): pushed down as CTEs, or combined in DuckDB
-      const inputs = deps_.map(dependencyOf).filter((d): d is CombineDependency => d !== null);
+      const inputs = (readsAgain ? [] : deps_).map(dependencyOf).filter((d): d is CombineDependency => d !== null);
       const allInputs = inputs.length > 0 && inputs.length === sq.dependsOn.length && raw.dependencyIssues.length === 0;
       if (allInputs && inputs.some((d) => d.engine === 'duckdb')) {
         // Rule 2: a result produced by DuckDB cannot be pushed down to the warehouse
@@ -446,6 +492,7 @@ export function createResearchInvestigateNode(deps: ResearchInvestigateDeps) {
         },
         conversationContext: input.conversationContext,
         ...(pushDown.length > 0 ? { dependencyContext: buildDependencyContext(pushDown) } : {}),
+        ...(readsAgain ? { dependencyContext: buildDependencyTopics(deps_.map((f) => ({ subQuestionId: f.subQuestionId, text: f.subQuestion.text }))) } : {}),
         ...(deps.graph.sources ? { carriedDatasets: datasetsBehind(sq) } : {}),
       });
       Object.assign(raw, {
@@ -460,7 +507,7 @@ export function createResearchInvestigateNode(deps: ResearchInvestigateDeps) {
         queries: result.queries,
         llmCalls: result.llmCalls,
         tokensUsed: result.tokensUsed,
-        truncated: result.stepResults.some((s) => s.sqlResult?.truncated === true),
+        truncated: answeringSteps(result.stepResults).some((s) => s.sqlResult?.truncated === true),
         // Graph state for corroboration (#346): the evidence and the checks read them
         pack: loc.pack,
         plan: result.plan,
@@ -484,7 +531,7 @@ export function createResearchInvestigateNode(deps: ResearchInvestigateDeps) {
         raw.durationMs = Date.now() - sqStarted;
         return raw;
       }
-      const hasResult = result.stepResults.some((s) => !!s.sqlResult);
+      const hasResult = answeringSteps(result.stepResults).some((s) => !!s.sqlResult);
       if (hasResult) raw.engine = 'warehouse';
       const stepError = result.stepResults.find((s) => s.error)?.error;
       if (hasResult) {
@@ -545,12 +592,6 @@ export function createResearchInvestigateNode(deps: ResearchInvestigateDeps) {
       );
       if (budget.stopped) {
         stopWith(budget.stopped);
-        break;
-      }
-
-      // The question needs data of several connections: the run ends in `cannotAnswer`, so nothing more is run for it
-      if (ended.some((r) => isSourceRefusal(r.cannotAnswer))) {
-        refusedAcross = true;
         break;
       }
 
@@ -651,6 +692,7 @@ export function createResearchInvestigateNode(deps: ResearchInvestigateDeps) {
             concepts,
           };
           brief.subQuestions.push(sq);
+          addedByReflection.add(id);
           added.push(id);
         }
         if (added.length) reflection.added = added;
@@ -668,7 +710,7 @@ export function createResearchInvestigateNode(deps: ResearchInvestigateDeps) {
     // ── What is still planned when the loop stops ──
     for (const sq of pending()) {
       const raw = baseRaw(sq, FULL_QUERY_ROW_CAP);
-      raw.reason = stoppedBy ? (stoppedBy as ResearchStop).cap : refusedAcross ? 'not_run' : reflectStop ? 'enough_evidence' : 'dependency_not_run';
+      raw.reason = stoppedBy ? (stoppedBy as ResearchStop).cap : reflectStop ? 'enough_evidence' : 'dependency_not_run';
       record(raw);
       complete(raw);
     }

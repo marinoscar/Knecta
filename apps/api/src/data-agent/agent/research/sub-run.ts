@@ -78,7 +78,7 @@ export interface SubRunDeps {
    * Builder's prompt. Absent for a sub-question with no answered dependency.
    */
   dependencyContext?: string;
-  /** Datasets of the results the sub-question builds on (#649): they must be in the connection the sub-run uses. */
+  /** Datasets of the results the sub-question builds on (#649): the sub-run reads their connections too. */
   carriedDatasets?: string[];
 }
 
@@ -265,6 +265,9 @@ function assemble(
   subQuestionId: string,
 ): SubRunResult {
   const stepResults = s.stepResults ?? [];
+  // #649: a result that only feeds a combine is no result of the sub-question
+  const resultData = { ...(s.resultData ?? {}) };
+  for (const r of stepResults) if (r.partOf !== undefined) delete resultData[r.stepId];
   const verificationReport = s.verificationReport ?? null;
   const routing = s.routing ?? null;
   const plan = s.plan ?? null;
@@ -287,7 +290,7 @@ function assemble(
     plan,
     joinPlan: s.joinPlan ?? null,
     requirementsReport: s.requirementsReport ?? null,
-    resultData: s.resultData ?? {},
+    resultData,
     error,
     stoppedBy,
     clarificationAsAssumption: clarified,

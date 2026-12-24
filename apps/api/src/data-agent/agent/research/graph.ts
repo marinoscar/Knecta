@@ -386,25 +386,6 @@ export function buildResearchGraph(deps: ResearchGraphDeps) {
       for (const raw of research.findingsRaw) addTokens(tokensUsed, raw.tokensUsed);
       const stoppedBy = research.stoppedBy ?? budget.stopped;
 
-      // The question needs data of several connections (#649): a report on the parts one of them holds is no answer
-      const across = research.findingsRaw.map((r) => r.cannotAnswer).find((c) => isSourceRefusal(c));
-      if (across) {
-        logger.log(`Research run messageId=${input.messageId} refused: ${across.reason}`);
-        return {
-          ...base(scope, 'cannot_answer'),
-          brief: research.brief,
-          located: research.located,
-          reflections: research.reflections,
-          droppedSubQuestions: research.droppedSubQuestions,
-          findingsRaw: research.findingsRaw,
-          stoppedBy,
-          executedQueries: collectExecutedQueries(research.findingsRaw, []),
-          cannotAnswer: across,
-          answer: `I cannot answer this question.\n\n${across.detail}`,
-          durationMs: Date.now() - started,
-        };
-      }
-
       // ── 4 Corroborate: code only, the unwrapped discovery service, its own query counting ──
       const corroborationQueries: ExecutedQuery[] = [];
       const corroborate = stages.corroborate ?? corroborateFindings;
@@ -436,6 +417,10 @@ export function buildResearchGraph(deps: ResearchGraphDeps) {
       });
       addTokens(tokensUsed, report.tokensUsed);
 
+      // #649: nothing was answered, and a connection is the reason: its own words, as in Standard mode
+      const across = research.findingsRaw.map((r) => r.cannotAnswer).find((c) => isSourceRefusal(c) && c.reason === report.cannotAnswer?.reason);
+      const cannotAnswer = report.cannotAnswer && (across ?? report.cannotAnswer);
+
       const executedQueries = collectExecutedQueries(research.findingsRaw, corroborationQueries);
       const durationMs = Date.now() - started;
       logger.log(
@@ -456,7 +441,7 @@ export function buildResearchGraph(deps: ResearchGraphDeps) {
         report,
         stoppedBy,
         executedQueries,
-        ...(report.cannotAnswer ? { cannotAnswer: report.cannotAnswer } : {}),
+        ...(cannotAnswer ? { cannotAnswer } : {}),
         budget,
         tokensUsed,
         durationMs,
