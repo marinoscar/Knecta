@@ -1,0 +1,129 @@
+/**
+ * #713 against a real PostgreSQL: the reads that no longer load the whole
+ * business layer (one concept, a page of concepts, search) answer what the
+ * whole layer gives, on the three Ossie examples and on a layer with a
+ * reference in every place one can stand.
+ *
+ * Opt-in: runs only when BUSINESS_IT_DATABASE names a database with all
+ * migrations applied, on the server given by POSTGRES_HOST / POSTGRES_PORT /
+ * POSTGRES_USER / POSTGRES_PASSWORD. It deletes what it creates.
+ *   BUSINESS_IT_DATABASE=appdb POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 POSTGRES_PASSWORD=postgres \
+ *     npx jest --config ./test/jest.config.js test/business-reads.pg
+ */
+import { randomUUID } from 'crypto';
+import { readFileSync } from 'fs';
+import { join } from 'path';
+import { load } from 'js-yaml';
+import { Logger } from '@nestjs/common';
+import { Prisma, PrismaClient } from '@prisma/client';
+import { readSemanticModelIndex } from '../src/ontologies/business/business-concept-reads';
+import { indexSemanticModel } from '../src/ontologies/business/business-expressions';
+import { BusinessOntologyReadService, type BusinessLayer } from '../src/ontologies/business/business-ontology-read.service';
+import { BusinessSearchService, SEARCH_PAGE_SIZE } from '../src/ontologies/business/business-search.service';
+import type { BusinessSearchType } from '../src/ontologies/business/dto/business-search.dto';
+import type { PrismaService } from '../src/prisma/prisma.service';
+import { layerRows } from './helpers/business-concept-reads.fake';
+import { expectReadsMatchLayer, ORDER_REFERRERS } from './helpers/business-reads.expectations';
+import { buildCandidates, rankBusinessSearch, type NestedConceptRow } from './helpers/whole-layer-search';
+import { makeReferenceLayer } from './fixtures/business-references.fixture';
+
+const database = process.env.BUSINESS_IT_DATABASE;
+const describeIfDb = database ? describe : describe.skip;
+const yaml = (f: string) => load(readFileSync(join(__dirname, 'fixtures/ossie', f), 'utf8')) as any;
+
+describeIfDb('business reads without the whole layer on PostgreSQL (integration, #713)', () => {
+  let prisma: PrismaClient;
+  let db: PrismaService;
+  let reader: BusinessOntologyReadService;
+  const connectionId = randomUUID();
+
+  async function store(layer: Pick<BusinessLayer, 'ontology' | 'document' | 'mappings'>): Promise<string> {
+    const { id, semanticModel } = layer.ontology;
+    const semanticModelId = randomUUID();
+    await prisma.semanticModel.create({ data: { id: semanticModelId, name: `reads ${id}`, connectionId, databaseName: 'db', model: semanticModel as Prisma.InputJsonValue } });
+    await prisma.ontology.create({ data: { id, name: `reads ${id}`, semanticModelId } });
+    const rows = layerRows(id, layer.document.concepts, layer.mappings);
+    const json = (list: Record<string, any>[]) => list.map((r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, k === 'annotations' && v === null ? Prisma.DbNull : v]))) as any[];
+    await prisma.ontologyConcept.createMany({ data: json(rows.concepts) });
+    await prisma.ontologyConceptRelationship.createMany({ data: json(rows.relationships) });
+    await prisma.ontologyConceptMapping.createMany({ data: json(rows.mappings) });
+    return id;
+  }
+
+  beforeAll(async () => {
+    const user = encodeURIComponent(process.env.POSTGRES_USER || 'postgres');
+    const password = encodeURIComponent(process.env.POSTGRES_PASSWORD || '');
+    prisma = new PrismaClient({ datasourceUrl: `postgresql://${user}:${password}@${process.env.POSTGRES_HOST || '127.0.0.1'}:${process.env.POSTGRES_PORT || '5432'}/${database}` });
+    db = prisma as unknown as PrismaService;
+    reader = new BusinessOntologyReadService(db);
+    await prisma.dataConnection.create({ data: { id: connectionId, name: 'reads-it', dbType: 'postgresql', host: 'localhost', port: 5432 } });
+    jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+  });
+
+  afterAll(async () => {
+    jest.restoreAllMocks();
+    await prisma.dataConnection.delete({ where: { id: connectionId } }).catch(() => undefined);
+    await prisma.$disconnect();
+  });
+
+  it('every concept of the layer with references in every place', async () => {
+    const id = await store(makeReferenceLayer(randomUUID()));
+    await expectReadsMatchLayer(reader, id);
+    const order = await reader.getConcept(id, 'Order');
+    expect(order.referencedBy).toEqual(ORDER_REFERRERS);
+    expect(order.subtypes).toEqual(['WebOrder']);
+  });
+
+  it.each(['flights', 'people', 'sap_business_partner'])('every concept of the %s example', async (name) => {
+    const id = await store({
+      ontology: { id: randomUUID(), name, description: null, semanticModelName: name, semanticModel: yaml(`${name}.semantic_model.yaml`) },
+      document: yaml(`${name}.ontology.yaml`),
+      mappings: yaml(`${name}.mapping.yaml`).concept_mappings,
+    });
+    expect((await expectReadsMatchLayer(reader, id)).length).toBeGreaterThan(0);
+  });
+
+  it('indexes the names of any stored semantic model as indexSemanticModel does', async () => {
+    const layer = makeReferenceLayer(randomUUID());
+    const id = await store({ ...layer, document: { ...layer.document, concepts: [] }, mappings: [] });
+    const { semanticModelId } = await prisma.ontology.findUniqueOrThrow({ where: { id } });
+    const models: Prisma.InputJsonValue[] = [
+      layer.ontology.semanticModel as Prisma.InputJsonValue,
+      {},
+      [],
+      'text',
+      { semantic_model: [] },
+      { semantic_model: { datasets: [{ name: 'not_a_list' }] } },
+      { semantic_model: [null, 'x', { datasets: 'x' }, { datasets: [null, 3, { name: 4 }, { name: 'a', fields: 'x' }, { name: 'b', fields: [null, 'x', { name: 1 }, { name: 'F' }] }] }] },
+      { datasets: [{ name: 'bare', fields: [{ name: 'id' }] }] },
+      { datasets: [{ name: 'A', fields: [{ name: 'root' }] }], semantic_model: [{ datasets: [{ name: 'a', fields: [{ name: 'nested' }] }] }] },
+    ];
+    for (const model of models) {
+      await prisma.semanticModel.update({ where: { id: semanticModelId! }, data: { model } });
+      expect(await readSemanticModelIndex(db, id)).toEqual(indexSemanticModel(model));
+    }
+  });
+
+  it('search over more than one page gives the ranking of the whole layer', async () => {
+    const layer = makeReferenceLayer(randomUUID());
+    const filler = Array.from({ length: SEARCH_PAGE_SIZE + 50 }, (_, i) => ({
+      name: `Filler${i}`,
+      type: 'EntityType' as const,
+      description: `Text ${i}`,
+      annotations: { 'knecta:display_name': `Order item ${i}`, 'knecta:synonyms': [`line ${i % 7}`] },
+      relationships: [{ name: `part_of_${i}`, roles: [{ concept: 'Order' }], verbalizes: [`{Filler${i}} is part of {Order}`], requires: i % 50 === 0 ? ['Order.total > 0'] : [] }],
+    }));
+    const id = await store({ ...layer, document: { ...layer.document, concepts: [...layer.document.concepts, ...filler] } });
+    const nested = (await prisma.ontologyConcept.findMany({ where: { ontologyId: id }, include: { relationships: true }, orderBy: [{ position: 'asc' }, { name: 'asc' }] })) as unknown as NestedConceptRow[];
+    const service = new BusinessSearchService(db, { readTransaction: async () => [] } as any, { getEnabledProviders: () => [] } as any, {} as any);
+    const all: BusinessSearchType[] = ['concept', 'relationship', 'rule'];
+    for (const types of [all, ...all.map((t) => [t])]) {
+      for (const q of ['order', 'sales order placed by customer', 'line 3', 'order item 2048', 'nothing here']) {
+        for (const limit of [1, 20, 50]) {
+          const { results } = await service.search(id, { q, types, limit });
+          expect(results).toEqual(rankBusinessSearch(q, buildCandidates(new Set(types), nested, [], []), [], limit));
+        }
+      }
+    }
+  });
+});

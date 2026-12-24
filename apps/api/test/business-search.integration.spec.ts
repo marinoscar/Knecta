@@ -41,6 +41,7 @@ describe('Business search API (Integration)', () => {
     pm.ontologyBusinessModel.findUnique.mockResolvedValue({ requires: [], projectionStale: false });
     pm.ontologyConcept.findMany.mockResolvedValue([
       {
+        id: 'c1',
         name: 'Well',
         type: 'entity',
         displayName: 'Well',
@@ -48,11 +49,11 @@ describe('Business search API (Integration)', () => {
         description: 'A drilled hole.',
         synonyms: ['borehole'],
         requires: ['Well.depth > 0'],
-        relationships: [
-          { name: 'produces', description: null, verbalizes: ['{Well} produces {Product}'], requires: [], annotations: null },
-        ],
       },
-      { name: 'Product', type: 'entity', displayName: null, domain: null, description: null, synonyms: [], requires: [], relationships: [] },
+      { id: 'c2', name: 'Product', type: 'entity', displayName: null, domain: null, description: null, synonyms: [], requires: [] },
+    ]);
+    pm.ontologyConceptRelationship.findMany.mockResolvedValue([
+      { id: 'r1', conceptId: 'c1', name: 'produces', description: null, verbalizes: ['{Well} produces {Product}'], requires: [], annotations: null },
     ]);
   });
 

@@ -1,5 +1,6 @@
 import { randomUUID } from 'crypto';
 import { Prisma } from '@prisma/client';
+import { installConceptReads } from './business-concept-reads.fake';
 
 /**
  * In-memory stand-in for the four business layer tables on the shared Prisma
@@ -129,6 +130,7 @@ export function installBusinessStore(prismaMock: any): BusinessStore {
   install(prismaMock.ontologyConceptRelationship, table(store.relationships, () => ({ roles: [], derivedBy: [], requires: [], position: 0 })));
   install(prismaMock.ontologyConceptMapping, table(store.mappings, () => ({ objectMappings: [], linkMappings: [] })));
 
+  installConceptReads(prismaMock, store);
   prismaMock.$transaction.mockImplementation(async (arg: any) => (typeof arg === 'function' ? arg(prismaMock) : Promise.all(arg)));
   prismaMock.auditEvent.create.mockResolvedValue({});
   return store;
