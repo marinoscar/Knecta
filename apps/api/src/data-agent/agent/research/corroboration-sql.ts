@@ -1,8 +1,9 @@
 import { sourceParts } from '../../../semantic-models/sources/dataset-source';
 import { Parser } from 'node-sql-parser';
 import { metricUsage } from '../evidence/build-evidence';
-import { analyzeSql, datasetOfTable, SQL_PARSER_GRAMMARS } from '../sql/sql-analysis';
+import { analyzeSql, datasetOfTable, isQueryRef, SQL_PARSER_GRAMMARS } from '../sql/sql-analysis';
 import type { DatasetTableRef, SqlDialect } from '../sql/sql-analysis';
+import { relationNameOf } from '../utils/dataset-queries';
 
 /**
  * Corroboration statements of a research finding (DA4.13, #346;
@@ -453,8 +454,10 @@ export function buildSecondRoute(input: SecondRouteInput): CorroborationBuild<Se
   if (resultIndex < 0) return notApplicable(`the result column computing ${route.used.name} was not found`);
 
   const dataset = input.datasets.find((d) => lower(d.name) === lower(route.other.datasets[0]));
-  if (!dataset?.source) return notApplicable(`the dataset of ${route.other.name} is not in the context pack`);
-  const sql = `SELECT ${route.other.expression} AS corroborate_second_route FROM ${tableRefOfSource(dataset.source, input.dialect)}`;
+  // A query dataset (#674) is read by its own name: its query is put in front when the statement is sent
+  const relation = dataset && isQueryRef(dataset) ? relationNameOf(dataset) : dataset?.source ? tableRefOfSource(dataset.source, input.dialect) : null;
+  if (!dataset || !relation) return notApplicable(`the dataset of ${route.other.name} is not in the context pack`);
+  const sql = `SELECT ${route.other.expression} AS corroborate_second_route FROM ${relation}`;
   return {
     ok: true,
     plan: {

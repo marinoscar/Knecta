@@ -62,6 +62,7 @@ export class ExecutedQueryRecorder {
       dialect: ctx.dialect ?? (engine === 'duckdb' ? 'duckdb' : this.dialect),
       ...(ctx.sourceKey ? { sourceKey: ctx.sourceKey } : {}),
       sql: run.sql,
+      ...(run.queryDatasets?.length ? { queryDatasets: [...run.queryDatasets] } : {}),
       runnableOnSource: ctx.runnableOnSource ?? engine === 'warehouse',
       ...(ctx.standaloneSql ? { standaloneSql: ctx.standaloneSql } : {}),
       rowCount: run.rowCount,
