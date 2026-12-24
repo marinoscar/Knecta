@@ -438,6 +438,11 @@ export class FakeCy {
     return this;
   }
 
+  /** Animations of the fake end at once: nothing to stop. */
+  stop(): this {
+    return this;
+  }
+
   center(eles?: unknown): this {
     this.calls.center.push(eles);
     return this;

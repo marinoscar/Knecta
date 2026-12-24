@@ -262,6 +262,49 @@ describe('a large ontology', () => {
     await waitFor(() => expect(screen.getByRole('note', { name: 'What is drawn', hidden: true })).toHaveTextContent('orders is very large'));
   });
 
+  it('fits the view again when fields change the cards, and keeps the zoom of the user otherwise', async () => {
+    serve(largeShape(), { hits: [{ type: 'dataset', name: 'archive', label: null, dataset: 'archive' }] });
+    renderPanel();
+    await notice();
+    const cy = lastCy();
+    const fits = () => cy.calls.fit.length;
+    const cardHeight = (id: string) => Number(cy.node(id)?.data.cardHeight);
+
+    // Opening a dataset loads its join columns: nothing is re-arranged.
+    cy.emit('scrollzoom');
+    let before = fits();
+    act(() => cy.tapNode('d:orders'));
+    await waitFor(() => expect(requests).toContain('dataset:orders'));
+    await settle();
+    fireEvent.keyDown(screen.getByRole('list', { name: 'Fields' }), { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('list', { name: 'Fields' })).not.toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: 'Join labels' }));
+    expect(fits()).toBe(before);
+
+    const closed = cardHeight('d:orders');
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Show Fields' }));
+    await waitFor(() => expect(cardHeight('d:orders')).toBeGreaterThan(closed));
+    expect(fits()).toBeGreaterThan(before);
+
+    // Another dataset: fitted when it is drawn, and again when its fields arrive and its card grows.
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    server.use(
+      http.get('*/api/ontologies/:id/graph/datasets/:name', async ({ params }) => {
+        await held;
+        return HttpResponse.json({ data: datasetOf(largeShape(), String(params.name)) });
+      }),
+    );
+    await searchAndPick('archive', /archive/);
+    await waitFor(() => expect(drawnDatasets()).toEqual(['d:archive']));
+    await settle();
+    before = fits();
+    const small = cardHeight('d:archive');
+    release();
+    await waitFor(() => expect(cardHeight('d:archive')).toBeGreaterThan(small));
+    expect(fits()).toBeGreaterThan(before);
+  });
+
   it('asks once for a dataset that cannot be loaded while fields are shown', async () => {
     serve(largeShape(), { datasetFails: true });
     renderPanel();

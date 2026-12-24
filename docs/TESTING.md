@@ -1023,7 +1023,7 @@ KNECTA_API_URL=http://localhost:8319/api KNECTA_PAT=pat_... KNECTA_ONTOLOGY_ID=<
   node scripts/ontology-scale-check.mjs --seed
 ```
 
-`--seed` replaces that ontology's business layer with the large fixture, in process through `BusinessOntologyService.seed` (it needs `apps/api` built and the API's `POSTGRES_*` and `NEO4J_*` variables in the environment: `POST /import` cannot carry a 2 MB document, the body limit is 1 MiB). Use a throwaway ontology. Without `--seed` it measures whatever the ontology holds. Search needs an embedding provider for its meaning leg: without one the API answers `mode: "lexical"` and the script says the meaning leg was not measured. The pure parts (targets, verdicts, report, arguments) are unit-tested in `scripts/lib/ontology-scale.test.mjs`, run by `npm run test:scripts`.
+`--seed` replaces that ontology's business layer with the large fixture, in process: it reads the current layer version, stores the fixture over it with `BusinessOntologyService.seed`, then refreshes the Neo4j projection with `refreshProjection`, and ends with an error when that refresh fails (it needs `apps/api` built and the API's `POSTGRES_*` and `NEO4J_*` variables in the environment: `POST /import` cannot carry a 2 MB document, the body limit is 1 MiB). Use a throwaway ontology whose status is `ready`: while it is `creating`, its own seed can meet the replacement (409). You can run `--seed` again on the same ontology. Without `--seed` it measures whatever the ontology holds. Search needs an embedding provider for its meaning leg: without one the API answers `mode: "lexical"` and the script says the meaning leg was not measured. The pure parts (targets, verdicts, report, arguments, the steps of `--seed`) are unit-tested in `scripts/lib/ontology-scale.test.mjs`, run by `npm run test:scripts`.
 
 ### Large layers (#699)
 
@@ -1125,7 +1125,7 @@ The variables are those of the CI job **Ontology Doctor End to End** (`.github/w
 
 The other real-database specs of the Doctor are `test/ontology-doctor-*.pg.integration.spec.ts` and run the same way, with `'ontology-doctor.*\.pg'` as the pattern.
 
-**Scale.** To record how the Doctor behaves on a large ontology, seed the 3,000-concept ontology with [the scale script](#the-scale-script) (`--seed`). Create the ontology first and wait for the API's log line `Business seed (initial) of ontology <id>` before you run `--seed`: the seed of a new ontology runs in the background and would otherwise meet the replacement. The targets and the last measured values are in [specs/ONTOLOGY-DOCTOR.md](specs/ONTOLOGY-DOCTOR.md#17-scale).
+**Scale.** To record how the Doctor behaves on a large ontology, seed the 3,000-concept ontology with [the scale script](#the-scale-script) (`--seed`). Create the ontology first and wait until its status is `ready` before you run `--seed`: the seed of a new ontology runs in the background and would otherwise meet the replacement. The targets and the last measured values are in [specs/ONTOLOGY-DOCTOR.md](specs/ONTOLOGY-DOCTOR.md#17-scale).
 
 ## Semantic Model Authoring Tests (epic #618)
 

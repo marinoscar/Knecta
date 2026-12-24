@@ -153,7 +153,14 @@ export function OntologyGraph({
     () => buildElements(graph, { showFields, showMetrics, showJoinLabels, expanded, expandedGroups, focus, visible: scope?.visible }),
     [graph, showFields, showMetrics, showJoinLabels, expanded, expandedGroups, focus, scope?.visible],
   );
+  const scoped = !!scope;
   const elements = useMemo(() => toCardElements(model, fontFamily), [model, fontFamily]);
+  // In a part of a large ontology a card can change size after it was drawn ("Show Fields", or its fields arrive
+  // later), which re-arranges the same nodes: fit again. Join labels and a selection change no size and keep the view.
+  const fitKey = useMemo(
+    () => (scoped ? elements.filter((el) => el.group === 'nodes').map(({ data }) => `${data.id}:${data.cardWidth}x${data.cardHeight}`).join('|') : undefined),
+    [scoped, elements],
+  );
   const stylesheet = useMemo(() => buildGraphStylesheet(theme), [theme]);
   const legend = useMemo(() => buildGraphLegend(legendEntries(model), theme), [model, theme]);
 
@@ -305,6 +312,7 @@ export function OntologyGraph({
         elements={elements}
         stylesheet={stylesheet}
         layout={layout}
+        fitKey={fitKey}
         legend={legend}
         legendPlacement={toolbar ? 'bottom-left' : 'top-right'}
         onNodeTap={handleNodeTap}

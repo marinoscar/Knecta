@@ -2757,6 +2757,8 @@ const SHOTS = [
   // #698: 2,000 tables. Drawn around the most connected one, with what is not drawn said above the canvas; the search
   // asks the API; a dataset's fields and YAML are loaded when it is opened.
   { name: 'ontology-physical-large', phoneScroll: true, path: '/ontologies/o-9?view=physical', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 3000, respond: largeGraphRespond },
+  // #733: with fields the cards grow, and the view is fitted again.
+  { name: 'ontology-physical-large-fields', phoneScroll: true, path: '/ontologies/o-9?view=physical', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 2500, respond: largeGraphRespond, action: async (p) => { await p.getByLabel('Show Fields').check(); await p.waitForTimeout(1500); } },
   {
     name: 'ontology-physical-large-search', phoneScroll: true, path: '/ontologies/o-9?view=physical', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500, respond: largeGraphRespond,
     action: async (p) => { await p.getByRole('combobox', { name: 'Find a dataset, field or metric' }).fill('cost'); await p.getByRole('option').first().waitFor(); await p.waitForTimeout(500); },
