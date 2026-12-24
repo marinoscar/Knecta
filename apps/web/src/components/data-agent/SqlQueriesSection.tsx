@@ -27,6 +27,7 @@ import {
   describeQueryResult,
   kindLabelOf,
   needsCombineNote,
+  queryDatasetsNote,
   type SqlQueriesView,
   type SqlQueryEntry,
 } from './executedQueries';
@@ -135,6 +136,7 @@ function QueryEntry({ entry, displayLabel }: { entry: SqlQueryEntry; displayLabe
   const dialect = dialectLabel(entry);
   const meta = describeQueryResult(entry);
   const connectionName = useConnectionName();
+  const reads = queryDatasetsNote(entry.queryDatasets);
   return (
     <Box sx={{ py: 1 }} data-testid="sql-query-entry">
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 0.5 }}>
@@ -167,6 +169,11 @@ function QueryEntry({ entry, displayLabel }: { entry: SqlQueryEntry; displayLabe
       {entry.standaloneSql && (
         <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.5 }}>
           One statement for your database: the earlier queries as named subqueries, then this step.
+        </Typography>
+      )}
+      {reads && (
+        <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.5, overflowWrap: 'anywhere' }} data-testid="query-datasets-note">
+          {reads}
         </Typography>
       )}
       {needsCombineNote(entry) && (
