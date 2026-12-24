@@ -2,11 +2,13 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { fireEvent, act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
+import { Link, useLocation } from 'react-router-dom';
 import { server } from '../mocks/server';
 import { render } from '../utils/test-utils';
 import { mockViewportWidth } from '../utils/viewport';
 import OntologiesPage from '../../pages/OntologiesPage';
 import { completedWithoutSearch, failedBuild, ontologyBuild, partialBuild } from '../helpers/ontologyBuild';
+import { deletionPreview, ontologyDeletion, stoppedDeletion } from '../helpers/ontologyDeletion';
 import { ONTOLOGY_BUILD_POLL_MS } from '../../hooks/useOntologyBuildPolling';
 
 // Mock usePermissions to control permissions
@@ -235,56 +237,15 @@ describe('OntologiesPage', () => {
       });
     });
 
-    it('opens delete confirmation dialog when delete button is clicked', async () => {
+    it('asks before deleting, and does nothing when cancelled', async () => {
+      let deletes = 0;
+      server.use(http.delete('*/api/ontologies/:id', () => { deletes += 1; return new HttpResponse(null, { status: 500 }); }));
       render(<OntologiesPage />);
-
-      await waitFor(() => {
-        expect(screen.getByText('Test Ontology')).toBeInTheDocument();
-      });
-
-      // Find the table row
-      const row = screen.getByText('Test Ontology').closest('tr');
-      const deleteButton = within(row!).getAllByRole('button')[1]; // Second button is delete
-
-      await userEvent.click(deleteButton);
-
-      await waitFor(() => {
-        expect(screen.getByRole('dialog', { name: /delete ontology/i })).toBeInTheDocument();
-        expect(screen.getByText(/Are you sure you want to delete/i)).toBeInTheDocument();
-      });
-    });
-
-    it('deletes the ontology when the confirmation is accepted', async () => {
-      render(<OntologiesPage />);
-
-      await waitFor(() => {
-        expect(screen.getByText('Test Ontology')).toBeInTheDocument();
-      });
-
-      await userEvent.click(screen.getByRole('button', { name: 'Delete Test Ontology' }));
-      const dialog = await screen.findByRole('dialog', { name: /delete ontology/i });
-      await userEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
-
-      await waitFor(() => {
-        expect(screen.getByText('Ontology deleted successfully')).toBeInTheDocument();
-      });
-    });
-
-    it('does not delete when the confirmation is cancelled', async () => {
-      render(<OntologiesPage />);
-
-      await waitFor(() => {
-        expect(screen.getByText('Test Ontology')).toBeInTheDocument();
-      });
-
-      await userEvent.click(screen.getByRole('button', { name: 'Delete Test Ontology' }));
-      const dialog = await screen.findByRole('dialog', { name: /delete ontology/i });
+      await userEvent.click(await screen.findByRole('button', { name: 'Delete Test Ontology' }));
+      const dialog = await screen.findByRole('dialog', { name: 'Delete “Test Ontology”?' });
       await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
-
-      await waitFor(() => {
-        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-      });
-      expect(screen.queryByText('Ontology deleted successfully')).not.toBeInTheDocument();
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      expect(deletes).toBe(0);
     });
   });
 
@@ -736,6 +697,146 @@ describe('OntologiesPage', () => {
       expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
       await advance(ONTOLOGY_BUILD_POLL_MS * 3);
       expect(calls).toBe(3);
+    });
+  });
+
+  describe('Deletion (#751)', () => {
+    let restoreViewport: () => void = () => undefined;
+    beforeEach(() => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+      restoreViewport();
+      restoreViewport = () => undefined;
+    });
+
+    const row = (over: object = {}) => ({
+      id: 'onto-d', name: 'Upstream operations', description: null, status: 'ready', nodeCount: 14_063, relationshipCount: 318, dataAgentEnabled: true,
+      semanticModel: { name: 'Upstream' }, createdAt: '2026-12-21T00:00:00Z', updatedAt: '2026-12-21T00:00:00Z', build: null, deletion: null, ...over,
+    });
+    const deleting = row({ status: 'deleting', deletion: ontologyDeletion({ stepIndex: 3, percent: 71 }) });
+    const other = row({ id: 'onto-e', name: 'Ventas' });
+    const list = (...items: object[]) => HttpResponse.json({ data: { items, total: items.length, page: 1, pageSize: 20, totalPages: 1 } });
+    const poll = () => act(async () => { await vi.advanceTimersByTimeAsync(ONTOLOGY_BUILD_POLL_MS); });
+    const gone = () => HttpResponse.json({ message: 'Not found' }, { status: 404 });
+    const DONE = '“Upstream operations” was deleted. Its semantic model is still there.';
+
+    it.each([1440, 390])('shows how far it is, with no other action, at %i px', async (width) => {
+      restoreViewport = mockViewportWidth(width);
+      server.use(http.get('*/api/ontologies', () => list(deleting)));
+      render(<OntologiesPage />);
+      expect(await screen.findByText('Deleting')).toBeInTheDocument();
+      expect(screen.queryByText('Creating')).not.toBeInTheDocument();
+      expect(screen.getByRole('progressbar', { name: 'Progress of the deletion of Upstream operations' })).toHaveAttribute('aria-valuenow', '71');
+      expect(screen.getByText('Step 3 of 5 · Delete the business glossary')).toBeInTheDocument();
+      expect(screen.getByText('No longer available')).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: 'See progress of Upstream operations' })).toHaveAttribute('href', '/ontologies/onto-d');
+      expect(screen.queryByRole('button', { name: /^(Delete|View) / })).not.toBeInTheDocument();
+      expect(screen.queryByRole('switch')).not.toBeInTheDocument();
+    });
+
+    it('shows a stopped one and does not poll it', async () => {
+      let calls = 0;
+      server.use(http.get('*/api/ontologies', () => { calls += 1; return list(row({ status: 'deleting', deletion: stoppedDeletion() })); }));
+      render(<OntologiesPage />);
+      expect(await screen.findByText('Deletion stopped')).toBeInTheDocument();
+      expect(screen.getByText('Stopped at step 2 of 5 · Delete the data graph')).toBeInTheDocument();
+      await poll();
+      expect(calls).toBe(1);
+    });
+
+    it('from the confirmation to the end: the row stays, then leaves with the message', async () => {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      let state: 'ready' | 'deleting' | 'gone' = 'ready';
+      server.use(
+        http.get('*/api/ontologies/onto-d/deletion/preview', () => HttpResponse.json({ data: deletionPreview() })),
+        http.get('*/api/ontologies/onto-d', gone),
+        http.get('*/api/ontologies', () => (state === 'gone' ? list(other) : list(state === 'ready' ? row() : deleting, other))),
+        http.delete('*/api/ontologies/onto-d', () => { state = 'deleting'; return HttpResponse.json({ data: deleting }, { status: 202 }); }),
+      );
+      render(<OntologiesPage />);
+      await user.click(await screen.findByRole('button', { name: 'Delete Upstream operations' }));
+      await user.type(await screen.findByRole('textbox', { name: /to confirm/ }), 'Upstream operations');
+      await user.click(screen.getByRole('button', { name: 'Delete ontology' }));
+      expect(await screen.findByText('Deleting')).toBeInTheDocument();
+      await poll();
+      expect(screen.getByText('Deleting')).toBeInTheDocument();
+      expect(screen.queryByText(DONE)).not.toBeInTheDocument();
+
+      state = 'gone';
+      await poll();
+      expect(await screen.findByText(DONE)).toBeInTheDocument();
+      expect(screen.queryByText('Upstream operations')).not.toBeInTheDocument();
+      expect(screen.getByText('Ventas')).toBeInTheDocument();
+    });
+
+    it('says nothing when the row left the list but the ontology is still there', async () => {
+      let asked = 0;
+      let listed = true;
+      server.use(
+        http.get('*/api/ontologies/onto-d', () => { asked += 1; return HttpResponse.json({ data: deleting }); }),
+        http.get('*/api/ontologies', () => (listed ? list(deleting) : list(other))),
+      );
+      render(<OntologiesPage />);
+      await screen.findByText('Deleting');
+      listed = false;
+      await poll();
+      await waitFor(() => expect(asked).toBe(1));
+      expect(screen.queryByText(/was deleted/)).not.toBeInTheDocument();
+      expect(screen.getByText('Ventas')).toBeInTheDocument();
+    });
+
+    it('asks again when it could not tell', async () => {
+      let asked = 0;
+      let listed = true;
+      server.use(
+        http.get('*/api/ontologies/onto-d', () => { asked += 1; return asked === 1 ? new HttpResponse(null, { status: 503 }) : gone(); }),
+        http.get('*/api/ontologies', () => (listed ? list(deleting) : list(other))),
+      );
+      render(<OntologiesPage />);
+      await screen.findByText('Deleting');
+      listed = false;
+      await poll();
+      await waitFor(() => expect(asked).toBe(1));
+      expect(screen.queryByText(/was deleted/)).not.toBeInTheDocument();
+      await poll();
+      expect(await screen.findByText(DONE)).toBeInTheDocument();
+    });
+
+    it('keeps the last progress when a refresh fails', async () => {
+      let calls = 0;
+      server.use(http.get('*/api/ontologies', () => { calls += 1; return calls === 1 ? list(deleting) : new HttpResponse(null, { status: 500 }); }));
+      render(<OntologiesPage />);
+      await screen.findByText('71%');
+      await poll();
+      await waitFor(() => expect(calls).toBeGreaterThan(1));
+      expect(screen.getByText('71%')).toBeInTheDocument();
+    });
+
+    it('says the end to a person who comes from the page of the ontology, once', async () => {
+      server.use(http.get('*/api/ontologies', () => list(other)));
+      const State = () => <output data-testid="state">{JSON.stringify(useLocation().state)}</output>;
+      render(
+        <>
+          <Link to="/ontologies" state={{ deletedOntology: 'Upstream operations' }}>Arrive</Link>
+          <State />
+          <OntologiesPage />
+        </>,
+      );
+      await screen.findByText('Ventas');
+      expect(screen.queryByText(DONE)).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole('link', { name: 'Arrive' }));
+      expect(await screen.findByText(DONE)).toBeInTheDocument();
+      // Not kept in the history: a reload or "back" does not say it again.
+      expect(screen.getByTestId('state')).toHaveTextContent('null');
+    });
+
+    it('offers the status in the filter', async () => {
+      render(<OntologiesPage />);
+      await screen.findByText('Test Ontology');
+      fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Status' }));
+      expect(await screen.findByRole('option', { name: 'Deleting' })).toBeInTheDocument();
     });
   });
 });

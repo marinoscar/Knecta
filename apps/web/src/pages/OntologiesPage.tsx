@@ -1,8 +1,9 @@
 import { useState, useEffect, useCallback } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link as RouterLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   Typography,
   Box,
+  Button,
   Stack,
   Card,
   CardActionArea,
@@ -28,7 +29,10 @@ import {
 } from '@mui/icons-material';
 import { useOntologies } from '../hooks/useOntologies';
 import { useOntologyBuildPolling } from '../hooks/useOntologyBuildPolling';
+import { useDeleteOntology } from '../hooks/useDeleteOntology';
+import { useFinishedDeletions } from '../hooks/useFinishedDeletions';
 import { usePermissions } from '../hooks/usePermissions';
+import { deletedText, isDeletionRunning, isOntologyDeleting } from '../components/ontologies/deletion/deletionText';
 import { OntologyBuildStatus } from '../components/ontologies/build/OntologyBuildStatus';
 import { deleteBlockedReason, formatCount, isBuildRunning, isOntologyBuilding, listLine } from '../components/ontologies/build/buildText';
 import { BenchmarkSuiteChip } from '../components/ontologies/BenchmarkSuiteChip';
@@ -42,19 +46,18 @@ import {
   PageHeader,
   ResponsiveList,
   statusLabel,
-  useConfirm,
   type Column,
 } from '../ui';
 import type { Ontology, OntologyStatus } from '../types';
 
-const STATUS_OPTIONS: OntologyStatus[] = ['creating', 'ready', 'failed'];
+const STATUS_OPTIONS: OntologyStatus[] = ['creating', 'ready', 'failed', 'deleting'];
 
 const formatDate = (dateString: string) => new Date(dateString).toLocaleString();
 
 /** Its first build is running: nothing to count or to offer in the Data Agent yet. */
 const firstBuild = (o: Ontology) => isBuildRunning(o.build) && o.build.kind === 'create';
-/** The build has more to show than the status chip. */
-const hasBuildLine = (o: Ontology) => Boolean(o.build && listLine(o.build));
+/** Its build or deletion has more to show than the status chip. */
+const hasProgressLine = (o: Ontology) => (isOntologyDeleting(o) ? Boolean(o.deletion) : Boolean(o.build && listLine(o.build)));
 /** Not built yet, or its build failed: no graph to count. */
 const noGraphYet = (o: Ontology) => o.status !== 'ready';
 const countOf = (o: Ontology, count: number) => (noGraphYet(o) ? '–' : formatCount(count));
@@ -64,7 +67,7 @@ const wrapped = (text: string, minWidth: number) => <Box sx={{ minWidth, whiteSp
 
 export default function OntologiesPage() {
   const navigate = useNavigate();
-  const confirm = useConfirm();
+  const location = useLocation();
   const {
     ontologies,
     total,
@@ -73,7 +76,6 @@ export default function OntologiesPage() {
     isLoading,
     error,
     fetchOntologies,
-    deleteOntology,
     replaceOntology,
   } = useOntologies();
 
@@ -104,9 +106,29 @@ export default function OntologiesPage() {
 
   const refetch = () => fetchOntologies({ page, pageSize, ...filters() });
 
-  // An ontology is built in the background (#535): while one on this page is
-  // being built, the list is refreshed silently (the rows stay on screen).
-  useOntologyBuildPolling(ontologies.some(isOntologyBuilding), () =>
+  // A deletion ended while the list showed it: say so. One that left through a filter or a page did not end.
+  const checkingDeletions = useFinishedDeletions(ontologies, (names) =>
+    setSnackbar({ open: true, message: deletedText(names), severity: 'success' }),
+  );
+
+  // The page of a deleted ontology sends the person here with its name (#751).
+  const deletedElsewhere = (location.state as { deletedOntology?: unknown } | null)?.deletedOntology;
+  useEffect(() => {
+    if (typeof deletedElsewhere !== 'string') return;
+    setSnackbar({ open: true, message: deletedText([deletedElsewhere]), severity: 'success' });
+    // Said once: not again after a reload or on the way back.
+    navigate(location.pathname + location.search, { replace: true, state: null });
+  }, [deletedElsewhere, navigate, location.pathname, location.search]);
+
+  // The last row of the last page was deleted: show the page before it.
+  const pastTheEnd = ontologies.length === 0 && page > 1 && total > 0 && !isLoading && !error;
+  useEffect(() => {
+    if (pastTheEnd) void fetchOntologies({ page: page - 1, pageSize, ...filters() });
+  }, [pastTheEnd, page, pageSize, filters, fetchOntologies]);
+
+  // An ontology is built (#535) and deleted (#751) in the background: while one
+  // on this page is, the list is refreshed silently (the rows stay on screen).
+  useOntologyBuildPolling(checkingDeletions || ontologies.some((o) => isOntologyBuilding(o) || isDeletionRunning(o)), () =>
     fetchOntologies({ page, pageSize, ...filters() }, { silent: true }),
   );
 
@@ -132,25 +154,23 @@ export default function OntologiesPage() {
     await refetch();
   };
 
-  const handleDeleteClick = async (ontology: Ontology) => {
-    const ok = await confirm({
-      title: 'Delete ontology?',
-      body: `Are you sure you want to delete the ontology "${ontology.name}"? This action cannot be undone.`,
-      confirmLabel: 'Delete',
-      destructive: true,
-    });
-    if (!ok) return;
-    try {
-      await deleteOntology(ontology.id);
-      setSnackbar({ open: true, message: 'Ontology deleted successfully', severity: 'success' });
-    } catch (err) {
-      setSnackbar({
-        open: true,
-        message: err instanceof Error ? err.message : 'Failed to delete ontology',
-        severity: 'error',
-      });
-    }
-  };
+  const { askToDelete } = useDeleteOntology({
+    canWrite,
+    onStarted: (deleting) => {
+      replaceOntology(deleting);
+      setSnackbar({ open: true, message: `Deleting “${deleting.name}”. You can leave this page.`, severity: 'info' });
+      // Newer than a refresh that was on its way and still shows it as it was.
+      void fetchOntologies({ page, pageSize, ...filters() }, { silent: true });
+    },
+    onSwitchedOff: (updated) => {
+      replaceOntology(updated);
+      setSnackbar({ open: true, message: `“${updated.name}” is off for the Data Agent. Nothing was deleted.`, severity: 'success' });
+    },
+    onError: (message, outOfDate) => {
+      setSnackbar({ open: true, message, severity: 'error' });
+      if (outOfDate) void fetchOntologies({ page, pageSize, ...filters() }, { silent: true });
+    },
+  });
 
   const availabilitySwitch = (o: Ontology) => (
     <OntologyAvailabilitySwitch
@@ -170,7 +190,25 @@ export default function OntologiesPage() {
     />
   );
 
+  /** The Data Agent column: the switch, or why there is none. */
+  const availability = (o: Ontology) => {
+    const text = isOntologyDeleting(o) ? 'No longer available' : firstBuild(o) ? 'When ready' : null;
+    if (!text) return availabilitySwitch(o);
+    return (
+      <Typography variant="body2" color="text.secondary" sx={{ minHeight: { xs: 44, md: 0 }, maxWidth: { md: 100 }, whiteSpace: 'normal', display: 'flex', alignItems: 'center' }}>
+        {text}
+      </Typography>
+    );
+  };
+
   const rowActions = (ontology: Ontology) => {
+    if (isOntologyDeleting(ontology)) {
+      return (
+        <Button component={RouterLink} to={`/ontologies/${ontology.id}`} size="small" aria-label={`See progress of ${ontology.name}`} sx={{ minHeight: { xs: 44, md: 0 }, minWidth: 0, px: { xs: 0.75, md: 0 }, whiteSpace: 'nowrap' }}>
+          See progress
+        </Button>
+      );
+    }
     const blocked = deleteBlockedReason(ontology);
     return (
       <Box sx={{ display: 'flex', gap: 0.5, justifyContent: 'flex-end', '& .MuiIconButton-root': { minWidth: { xs: 44, md: 0 }, minHeight: { xs: 44, md: 0 } } }}>
@@ -187,7 +225,7 @@ export default function OntologiesPage() {
               color={blocked ? 'default' : 'error'}
               aria-label={`Delete ${ontology.name}`}
               aria-disabled={blocked ? true : undefined}
-              onClick={blocked ? undefined : () => void handleDeleteClick(ontology)}
+              onClick={blocked ? undefined : () => void askToDelete(ontology)}
               sx={blocked ? { color: 'action.disabled', cursor: 'default' } : undefined}
             >
               <DeleteIcon />
@@ -222,7 +260,7 @@ export default function OntologiesPage() {
     { key: 'status', header: 'Status', render: (o) => <OntologyBuildStatus ontology={o} /> },
     { key: 'nodes', header: 'Nodes', align: 'right', render: (o) => countOf(o, o.nodeCount) },
     { key: 'relationships', header: 'Relationships', align: 'right', render: (o) => countOf(o, o.relationshipCount) },
-    { key: 'dataAgent', header: wrapped(AVAILABILITY_LABEL, 110), render: (o) => (firstBuild(o) ? <Typography variant="body2" color="text.secondary">When ready</Typography> : availabilitySwitch(o)) },
+    { key: 'dataAgent', header: wrapped(AVAILABILITY_LABEL, 110), render: availability },
     { key: 'created', header: 'Created', hideBelow: 'lg', render: (o) => wrapped(formatDate(o.createdAt), 90) },
     { key: 'actions', header: 'Actions', align: 'right', render: rowActions },
   ];
@@ -237,7 +275,7 @@ export default function OntologiesPage() {
             </Typography>
             <Stack direction="row" spacing={0.5} useFlexGap sx={{ flexWrap: 'wrap', justifyContent: 'flex-end' }}>
               <BenchmarkSuiteChip ontology={o} />
-              {!hasBuildLine(o) && <OntologyBuildStatus ontology={o} />}
+              {!hasProgressLine(o) && <OntologyBuildStatus ontology={o} />}
             </Stack>
           </Stack>
           {o.description && (
@@ -245,7 +283,7 @@ export default function OntologiesPage() {
               {o.description}
             </Typography>
           )}
-          {hasBuildLine(o) && (
+          {hasProgressLine(o) && (
             <Box sx={{ mt: 1.5 }}>
               <OntologyBuildStatus ontology={o} fullWidth />
             </Box>
@@ -264,13 +302,7 @@ export default function OntologiesPage() {
           <Typography variant="caption" color="text.secondary">
             {AVAILABILITY_LABEL}
           </Typography>
-          {firstBuild(o) ? (
-            <Typography variant="body2" color="text.secondary" sx={{ minHeight: 44, display: 'flex', alignItems: 'center' }}>
-              When ready
-            </Typography>
-          ) : (
-            availabilitySwitch(o)
-          )}
+          {availability(o)}
         </Box>
         {rowActions(o)}
       </CardActions>
@@ -342,6 +374,7 @@ export default function OntologiesPage() {
             columns={columns}
             renderCard={renderCard}
             getKey={(o) => o.id}
+            isHighlighted={isOntologyDeleting}
             getLabel={(o) => o.name}
             onRowClick={(o) => handleView(o.id)}
             footer={

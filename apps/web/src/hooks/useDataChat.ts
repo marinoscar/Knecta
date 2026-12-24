@@ -1,6 +1,6 @@
 import { useState, useCallback, useRef } from 'react';
 import { answerResearchNow, getDataChat, sendDataAgentMessage, updateDataChat } from '../services/api';
-import { ONTOLOGY_NOT_AVAILABLE, hasErrorCode } from '../services/errorCodes';
+import { ONTOLOGY_DELETING, ONTOLOGY_NOT_AVAILABLE, hasErrorCode } from '../services/errorCodes';
 import { api } from '../services/api';
 import type { AgentMode, DataChat, DataChatMessage, DataAgentStreamEvent } from '../types';
 import type { AnswerNowState } from '../components/data-agent/ResearchRunPanel';
@@ -32,6 +32,8 @@ interface UseDataChatResult {
    * the API's 409 `ONTOLOGY_NOT_AVAILABLE` on a send.
    */
   ontologyUnavailable: boolean;
+  /** Why it is unavailable: the ontology is being deleted, and this chat with it (#751). */
+  ontologyDeleting: boolean;
   loadChat: (id: string) => Promise<void>;
   /** `mode` defaults to Standard; `deep_research` runs Deep research (DA4.16). */
   sendMessage: (content: string, mode?: AgentMode) => Promise<void>;
@@ -62,6 +64,7 @@ export function useDataChat(): UseDataChatResult {
   >([]);
   const [error, setError] = useState<string | null>(null);
   const [refusedAsUnavailable, setRefusedAsUnavailable] = useState(false);
+  const [refusedAsDeleting, setRefusedAsDeleting] = useState(false);
   const [answerNowState, setAnswerNowState] = useState<AnswerNowState>('idle');
   const abortControllerRef = useRef<AbortController | null>(null);
   const chatRef = useRef<DataChat | null>(null);
@@ -101,6 +104,7 @@ export function useDataChat(): UseDataChatResult {
     setIsLoading(true);
     setError(null);
     setRefusedAsUnavailable(false);
+    setRefusedAsDeleting(false);
     try {
       const data = await getDataChat(id);
       setChat(data);
@@ -329,9 +333,16 @@ export function useDataChat(): UseDataChatResult {
           }
         }
       } catch (err: any) {
-        if (hasErrorCode(err, ONTOLOGY_NOT_AVAILABLE)) {
+        if (hasErrorCode(err, ONTOLOGY_DELETING)) {
+          setRefusedAsDeleting(true);
+        } else if (hasErrorCode(err, ONTOLOGY_NOT_AVAILABLE)) {
           // The chat shows a notice and a disabled composer instead of an error banner.
           setRefusedAsUnavailable(true);
+          // Switched off or being deleted: the chat was opened before, so ask what its ontology is now.
+          getDataChat(chat.id).then(
+            (now) => setChat((prev) => (prev && now && prev.id === now.id ? { ...prev, ontology: now.ontology } : prev)),
+            () => undefined,
+          );
         } else if (err.name !== 'AbortError') {
           setError(err.message || 'Failed to send message');
         }
@@ -404,7 +415,8 @@ export function useDataChat(): UseDataChatResult {
 
   const clearAutoSavedPreferences = useCallback(() => setAutoSavedPreferences([]), []);
 
-  const ontologyUnavailable = refusedAsUnavailable || chat?.ontology?.dataAgentEnabled === false;
+  const ontologyDeleting = refusedAsDeleting || chat?.ontology?.status === 'deleting';
+  const ontologyUnavailable = ontologyDeleting || refusedAsUnavailable || chat?.ontology?.dataAgentEnabled === false;
 
   return {
     chat,
@@ -416,6 +428,7 @@ export function useDataChat(): UseDataChatResult {
     autoSavedPreferences,
     error,
     ontologyUnavailable,
+    ontologyDeleting,
     loadChat,
     sendMessage,
     answerNow,

@@ -1127,6 +1127,58 @@ const buildRespond = (id, over) => (method, path) => {
   if (/\/api\/ontologies$/.test(p)) return page(BUILD_ONTOLOGIES);
   return id && p.endsWith(`/ontologies/${id}`) ? { ...BUILD_ONTOLOGIES.find((o) => o.id === id), ...over } : undefined;
 };
+// Deleting an ontology (#750, #751): the content of docs/ux/mocks/ontology-delete. `states` as for a build.
+const DELETION_STEPS = ['take_out_of_use', 'delete_graph', 'delete_glossary', 'delete_chats', 'delete_rest'];
+const ontologyDeletion = (over, states) => ({
+  status: 'running', stepCount: 5, errorCode: null, startedAt: ago(4), startedBy: { id: 'u-2', displayName: 'María López' }, stoppedAt: null, ...over,
+  steps: DELETION_STEPS.map((key, i) => { const [state = 'waiting', done = 0, total = null, errorCode = null] = states[i] ?? []; return { key, state, done, total, errorCode }; }),
+});
+const DELETIONS = {
+  running: ontologyDeletion({ percent: 45, stepIndex: 2 }, [['done', 1, 1], ['running', 8412, 14380]]),
+  listed: ontologyDeletion({ percent: 71, stepIndex: 3 }, [['done', 1, 1], ['done', 14380, 14380], ['running', 190, 706]]),
+  stopped: ontologyDeletion({ status: 'stopped', errorCode: 'graph_unavailable', stoppedAt: ago(1), percent: 45, stepIndex: 2 }, [['done', 1, 1], ['failed', 8412, 14380, 'graph_unavailable']]),
+};
+const deleteTarget = buildOntology({ id: 'o-d1', name: 'Upstream operations', description: 'Wells, facilities, production and maintenance', semanticModel: { name: 'Upstream operations', status: 'ready' }, nodeCount: 14062, relationshipCount: 13968, dataAgentEnabled: true, build: null });
+const DELETE_LIST = [
+  deleteTarget,
+  buildOntology({ id: 'o-d2', name: 'Sales', description: 'Customers, orders and products', build: null }),
+  buildOntology({ id: 'o-d3', name: 'Asset maintenance', description: 'Equipment, work orders and crews', semanticModel: { name: 'Asset maintenance', status: 'ready' }, nodeCount: 152, relationshipCount: 171, build: null }),
+];
+const DELETE_PREVIEW = {
+  chats: { count: 47, people: 9, yours: 12, activeShares: 6 }, concepts: { count: 386, byPeople: 124 }, verifiedQueries: 23,
+  graph: { datasets: 412, fields: 13640, metrics: 10, relationships: 318 }, checkups: 58, semanticModel: { id: 'm-1', name: 'Upstream operations' }, blockedBy: null,
+};
+/** The list and the ontology in the state `over` gives it. */
+const deletionRespond = (over = {}) => (method, path) => {
+  const p = path.split('?')[0];
+  if (method !== 'GET') return undefined;
+  if (/\/api\/ontologies$/.test(p)) return page([{ ...deleteTarget, ...over }, ...DELETE_LIST.slice(1)]);
+  if (/\/ontologies\/o-d1\/deletion\/preview$/.test(p)) return DELETE_PREVIEW;
+  return /\/ontologies\/o-d1$/.test(p) ? { ...deleteTarget, ...over } : undefined;
+};
+const askToDelete = async (p) => {
+  await p.getByRole('button', { name: 'Delete Upstream operations' }).click();
+  await p.getByText('Deleted for good').waitFor();
+  await p.waitForTimeout(700);
+};
+/** The row is there once, then gone; the ontology answers 404, and that ends the round for the next picture. */
+let deletedListReads = 0;
+const DELETED = {
+  respond: (method, path) => {
+    if (method !== 'GET' || !/\/api\/ontologies$/.test(path.split('?')[0])) return undefined;
+    deletedListReads += 1;
+    return page(deletedListReads === 1 ? [{ ...deleteTarget, status: 'deleting', deletion: DELETIONS.listed }, ...DELETE_LIST.slice(1)] : DELETE_LIST.slice(1));
+  },
+  mock: (method, p) => {
+    if (method !== 'GET' || !/\/ontologies\/o-d1$/.test(p)) return undefined;
+    deletedListReads = 0;
+    return { status: 404, json: { code: 'NOT_FOUND', message: 'Ontology not found' } };
+  },
+  action: async (p) => {
+    await p.getByText('was deleted. Its semantic model is still there.').waitFor({ timeout: 15000 });
+    await p.waitForTimeout(500);
+  },
+};
 /** The benchmark suite's own ontology with a build. */
 const suiteBuildRespond = (over) => (method, path) =>
   method === 'GET' && /\/ontologies\/o-bench$/.test(path) ? buildOntology({ id: 'o-bench', name: 'Knecta fixture', nodeCount: 213, relationshipCount: 402, ...over }) : undefined;
@@ -2833,6 +2885,29 @@ const SHOTS = [
   },
   { name: 'semantic-model-datasets-field', path: '/semantic-models/m-1/datasets?dataset=orders&field=orders.order_date', viewports: ['phone'], modes: ['light', 'dark'], tall: true, maxHeight: { phone: 844 }, settle: 1200 },
   { name: 'ontologies', path: '/ontologies', viewports: ['desktop', 'phone'], modes: ['light'] },
+  // Deleting an ontology: the confirmation (#750), the progress and the end (#751; mocks in docs/ux/mocks/ontology-delete).
+  { name: 'ontology-delete-confirm', path: '/ontologies', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], respond: deletionRespond(), action: askToDelete },
+  {
+    name: 'ontology-delete-confirm-no-counts', path: '/ontologies', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], respond: deletionRespond(), action: askToDelete,
+    mock: (method, p) => (/\/deletion\/preview$/.test(p) ? { status: 503, json: { message: 'Service unavailable' } } : undefined),
+  },
+  { name: 'ontologies-deleting', path: '/ontologies', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], respond: deletionRespond({ status: 'deleting', deletion: DELETIONS.listed }) },
+  { name: 'ontology-delete-running', path: '/ontologies/o-d1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, respond: deletionRespond({ status: 'deleting', deletion: DELETIONS.running }) },
+  { name: 'ontology-delete-stopped', path: '/ontologies/o-d1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, respond: deletionRespond({ status: 'deleting', deletion: DELETIONS.stopped }) },
+  { name: 'ontologies-deleted', path: '/ontologies', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], ...DELETED },
+  // A semantic model with ontologies is not deleted (#746)
+  {
+    name: 'semantic-model-in-use', path: '/semantic-models/m-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200,
+    mock: (method, p) => (method === 'DELETE' && /\/semantic-models\/m-1$/.test(p)
+      ? { status: 409, json: { code: 'SEMANTIC_MODEL_IN_USE', message: 'The semantic model is used by 2 ontologies', details: { ontologies: [{ id: 'o-7', name: 'Ventas de Bogotá' }, { id: 'o-1', name: 'Sales knowledge graph' }] } } } : undefined),
+    action: async (p, vp) => {
+      if (vp === 'phone') await p.getByRole('button', { name: 'More', exact: true }).first().click();
+      await p.getByRole(vp === 'phone' ? 'menuitem' : 'button', { name: 'Delete', exact: true }).first().click();
+      await p.getByRole('dialog').getByRole('button', { name: 'Delete', exact: true }).click();
+      await p.getByText('Delete them first.').waitFor();
+      await p.waitForTimeout(500);
+    },
+  },
   // The progress and outcome of an ontology build (#695; mocks in docs/ux/mocks/ontology-build).
   { name: 'ontologies-building', path: '/ontologies', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, respond: buildRespond() },
   { name: 'ontology-build-running', path: '/ontologies/o-b1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, respond: buildRespond('o-b1') },

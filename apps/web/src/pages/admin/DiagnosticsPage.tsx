@@ -208,7 +208,8 @@ export default function DiagnosticsPage() {
     setOntologiesError(null);
     getOntologies({ pageSize: 100, sortBy: 'name', sortOrder: 'asc' })
       .then((res) => {
-        if (!cancelled) setOntologies(res.items);
+        // The answers of one that is being deleted go with it.
+        if (!cancelled) setOntologies(res.items.filter((o) => o.status !== 'deleting'));
       })
       .catch((err) => {
         if (!cancelled) setOntologiesError(err instanceof Error && err.message ? err.message : 'Failed to load the ontologies');

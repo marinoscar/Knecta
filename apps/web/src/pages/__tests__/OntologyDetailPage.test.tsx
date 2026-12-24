@@ -1,11 +1,13 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, cleanup, render, screen, waitFor, fireEvent, within } from '@testing-library/react';
+import { StrictMode } from 'react';
 import { BrowserRouter, MemoryRouter } from 'react-router-dom';
 import OntologyDetailPage from '../OntologyDetailPage';
 import { ONTOLOGY_BUILD_POLL_MS } from '../../hooks/useOntologyBuildPolling';
 import { ConfirmProvider } from '../../ui';
 import { completedWithoutSearch, failedBuild, ontologyBuild, partialBuild } from '../../__tests__/helpers/ontologyBuild';
-import { getOntology, getOntologyGraph, getOntologyGraphOverview, exportOntologyRdf, deleteOntology, rebuildOntology, retryOntologyBuild, updateOntology } from '../../services/api';
+import { ontologyDeletion, stoppedDeletion } from '../../__tests__/helpers/ontologyDeletion';
+import { getOntology, getOntologyGraph, getOntologyGraphOverview, exportOntologyRdf, continueOntologyDeletion, deleteOntology, rebuildOntology, retryOntologyBuild, updateOntology } from '../../services/api';
 import type { Ontology, OntologyBuildReport, OntologyGraph } from '../../types';
 import { getBusinessModel, getMostConnectedConcept, getNeighbourhood, listConcepts } from '../../services/businessOntology';
 
@@ -29,6 +31,8 @@ vi.mock('../../services/api', () => ({
   getOntologyGraphOverview: vi.fn(),
   exportOntologyRdf: vi.fn(),
   deleteOntology: vi.fn(),
+  continueOntologyDeletion: vi.fn(),
+  getOntologyDeletionPreview: vi.fn(() => new Promise(() => {})),
   rebuildOntology: vi.fn(),
   retryOntologyBuild: vi.fn(),
   updateOntology: vi.fn(),
@@ -593,23 +597,24 @@ describe('OntologyDetailPage - RDF Export', () => {
       return screen.findByRole('button', { name: 'Delete' });
     };
 
-    it('deletes after confirmation and returns to the list', async () => {
-      vi.mocked(deleteOntology).mockResolvedValue(undefined);
+    it('deletes after confirmation, stays and shows the progress', async () => {
+      const deleting: Ontology = { ...mockReadyOntology, status: 'deleting', deletion: ontologyDeletion() };
+      vi.mocked(deleteOntology).mockResolvedValue(deleting);
       fireEvent.click(await renderReady());
+      const dialog = await screen.findByRole('dialog', { name: 'Delete “Test Ontology”?' });
+      fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'Test Ontology' } });
+      vi.mocked(getOntology).mockResolvedValue(deleting);
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Delete ontology' }));
 
-      const dialog = await screen.findByRole('dialog', { name: /delete ontology/i });
-      fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
-
-      await waitFor(() => {
-        expect(deleteOntology).toHaveBeenCalledWith('test-ontology-id');
-        expect(mockNavigate).toHaveBeenCalledWith('/ontologies');
-      });
+      expect(await screen.findByRole('heading', { name: 'Deleting this ontology' })).toBeInTheDocument();
+      expect(deleteOntology).toHaveBeenCalledWith('test-ontology-id');
+      expect(mockNavigate).not.toHaveBeenCalled();
     });
 
     it('does nothing when the confirmation is cancelled', async () => {
       fireEvent.click(await renderReady());
 
-      const dialog = await screen.findByRole('dialog', { name: /delete ontology/i });
+      const dialog = await screen.findByRole('dialog', { name: 'Delete “Test Ontology”?' });
       fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
 
       await waitFor(() => {
@@ -1006,12 +1011,13 @@ describe('OntologyDetailPage - RDF Export', () => {
 
     it('failed: "Delete" asks first', async () => {
       await open(failed);
-      vi.mocked(deleteOntology).mockResolvedValue(undefined);
+      vi.mocked(deleteOntology).mockResolvedValue({ ...failed, status: 'deleting', deletion: ontologyDeletion() });
       fireEvent.click(within(card()).getByRole('button', { name: 'Delete' }));
-      const dialog = await screen.findByRole('dialog', { name: /delete ontology/i });
+      const dialog = await screen.findByRole('dialog', { name: 'Delete “Test Ontology”?' });
       expect(deleteOntology).not.toHaveBeenCalled();
-      fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
-      await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('/ontologies'));
+      fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'Test Ontology' } });
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Delete ontology' }));
+      expect(await screen.findByRole('heading', { name: 'Deleting this ontology' })).toBeInTheDocument();
     });
 
     it.each([
@@ -1151,6 +1157,125 @@ describe('OntologyDetailPage - RDF Export', () => {
       expect(await screen.findByRole('heading', { name: 'The build stopped at step 1' })).toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Try again' })).toBeEnabled();
       expect(screen.queryByText('Ontology graph rebuilt')).not.toBeInTheDocument();
+    });
+  });
+
+  describe('Deletion (#751)', () => {
+    beforeEach(() => {
+      permissions.delete = true;
+      mockNavigate.mockClear();
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+    });
+    afterEach(() => {
+      permissions.delete = true;
+      vi.useRealTimers();
+    });
+    const deleting: Ontology = { ...mockReadyOntology, status: 'deleting', build: ontologyBuild({ status: 'completed' }), deletion: ontologyDeletion() };
+    const stopped: Ontology = { ...deleting, deletion: stoppedDeletion() };
+    const notFound = () => Object.assign(new Error('Not found'), { status: 404 });
+    const poll = () => act(async () => { await vi.advanceTimersByTimeAsync(ONTOLOGY_BUILD_POLL_MS); });
+    const open = (strict = false) => {
+      const page = (
+        <MemoryRouter>
+          <ConfirmProvider>
+            <OntologyDetailPage />
+          </ConfirmProvider>
+        </MemoryRouter>
+      );
+      render(strict ? <StrictMode>{page}</StrictMode> : page);
+    };
+    const TO_LIST = ['/ontologies', { replace: true, state: { deletedOntology: 'Test Ontology' } }] as const;
+
+    it('a person who opens the link sees who deletes it and how far it is, and nothing to use', async () => {
+      vi.mocked(getOntology).mockResolvedValue(deleting);
+      open();
+      expect(await screen.findByRole('heading', { name: 'Deleting this ontology' })).toBeInTheDocument();
+      expect(screen.getByText('Deleting')).toBeInTheDocument();
+      expect(screen.queryByText('Creating')).not.toBeInTheDocument();
+      expect(screen.getByText(/^Started by María López at /)).toBeInTheDocument();
+      expect(screen.getByRole('progressbar', { name: 'Progress of the deletion' })).toHaveAttribute('aria-valuenow', '45');
+      expect(screen.queryByRole('tab')).not.toBeInTheDocument();
+      expect(screen.queryByRole('switch')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    });
+
+    it.each([false, true])('ends on the list with the message (strict mode: %s)', async (strict) => {
+      vi.mocked(getOntology).mockResolvedValue(deleting);
+      open(strict);
+      await screen.findByRole('heading', { name: 'Deleting this ontology' });
+      vi.mocked(getOntology).mockRejectedValue(notFound());
+      await poll();
+      await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(1));
+      expect(mockNavigate).toHaveBeenCalledWith(...TO_LIST);
+      await poll();
+      expect(mockNavigate).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps the last progress when a poll fails', async () => {
+      vi.mocked(getOntology).mockResolvedValue(deleting);
+      open();
+      await screen.findByText('45%');
+      vi.mocked(getOntology).mockRejectedValue(Object.assign(new Error('down'), { status: 503 }));
+      await poll();
+      expect(screen.getByText('45%')).toBeInTheDocument();
+      expect(mockNavigate).not.toHaveBeenCalled();
+    });
+
+    it('a person who comes after the end is told there is no such ontology, not that it was deleted', async () => {
+      vi.mocked(getOntology).mockRejectedValue(notFound());
+      open(true);
+      expect(await screen.findByRole('alert')).toHaveTextContent('Not found');
+      expect(mockNavigate).not.toHaveBeenCalled();
+    });
+
+    it('stopped: continues, and follows it again', async () => {
+      vi.mocked(getOntology).mockResolvedValue(stopped);
+      open();
+      expect(await screen.findByText('Deletion stopped')).toBeInTheDocument();
+      const calls = vi.mocked(getOntology).mock.calls.length;
+      await poll();
+      expect(getOntology).toHaveBeenCalledTimes(calls);
+
+      vi.mocked(continueOntologyDeletion).mockResolvedValue(deleting);
+      vi.mocked(getOntology).mockResolvedValue(deleting);
+      fireEvent.click(screen.getByRole('button', { name: 'Continue deleting' }));
+      expect(await screen.findByRole('heading', { name: 'Deleting this ontology' })).toBeInTheDocument();
+      await poll();
+      expect(vi.mocked(getOntology).mock.calls.length).toBeGreaterThan(calls);
+    });
+
+    it('stopped: shows what runs when someone else continued it first', async () => {
+      vi.mocked(getOntology).mockResolvedValue(stopped);
+      open();
+      await screen.findByText('Deletion stopped');
+      vi.mocked(continueOntologyDeletion).mockRejectedValue(Object.assign(new Error('Conflict'), { status: 409, code: 'DELETION_RUNNING' }));
+      vi.mocked(getOntology).mockResolvedValue(deleting);
+      fireEvent.click(screen.getByRole('button', { name: 'Continue deleting' }));
+      expect(await screen.findByText('Someone else already continued it.')).toBeInTheDocument();
+      expect(await screen.findByText('Deleting')).toBeInTheDocument();
+    });
+
+    it('stopped, without ontologies:delete: the reason but no button', async () => {
+      permissions.delete = false;
+      vi.mocked(getOntology).mockResolvedValue(stopped);
+      open();
+      expect(await screen.findByText(/The graph database did not answer/)).toBeInTheDocument();
+      expect(screen.getByText(/Ask someone who can delete ontologies/)).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /continue/i })).not.toBeInTheDocument();
+    });
+
+    it('refused because someone else already deletes it: says so and shows it', async () => {
+      vi.mocked(getOntologyGraph).mockResolvedValue(mockGraph);
+      vi.mocked(getOntology).mockResolvedValue(mockReadyOntology);
+      open();
+      fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
+      const dialog = await screen.findByRole('dialog');
+      fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'Test Ontology' } });
+      vi.mocked(deleteOntology).mockRejectedValue(Object.assign(new Error('Conflict'), { status: 409, code: 'ONTOLOGY_DELETING' }));
+      vi.mocked(getOntology).mockResolvedValue(deleting);
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Delete ontology' }));
+      expect(await screen.findByRole('heading', { name: 'Deleting this ontology' })).toBeInTheDocument();
+      expect(screen.getByText('This ontology is already being deleted.')).toBeInTheDocument();
     });
   });
 });

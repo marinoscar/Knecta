@@ -28,7 +28,6 @@ describe('useOntologies', () => {
 
       expect(typeof result.current.fetchOntologies).toBe('function');
       expect(typeof result.current.createOntology).toBe('function');
-      expect(typeof result.current.deleteOntology).toBe('function');
     });
   });
 
@@ -297,72 +296,6 @@ describe('useOntologies', () => {
       });
 
       // List should be refreshed (even if it's still 1 item due to mock)
-      expect(result.current.ontologies).toHaveLength(1);
-    });
-  });
-
-  describe('deleteOntology', () => {
-    it('should delete an ontology successfully', async () => {
-      const { result } = renderHook(() => useOntologies());
-
-      // First fetch to populate the list
-      await act(async () => {
-        await result.current.fetchOntologies();
-      });
-
-      await act(async () => {
-        await result.current.deleteOntology('onto-1');
-      });
-
-      await waitFor(() => {
-        expect(result.current.isLoading).toBe(false);
-      });
-
-      expect(result.current.error).toBeNull();
-    });
-
-    it('should handle deletion errors', async () => {
-      server.use(
-        http.delete('*/api/ontologies/:id', () => {
-          return new HttpResponse(null, { status: 404 });
-        }),
-      );
-
-      const { result } = renderHook(() => useOntologies());
-
-      let errorThrown = false;
-      await act(async () => {
-        try {
-          await result.current.deleteOntology('nonexistent-id');
-        } catch (err) {
-          errorThrown = true;
-        }
-      });
-
-      expect(errorThrown).toBe(true);
-      expect(result.current.error).toBeTruthy();
-    });
-
-    it('should refresh ontologies list after successful deletion', async () => {
-      const { result } = renderHook(() => useOntologies());
-
-      // First fetch
-      await act(async () => {
-        await result.current.fetchOntologies();
-      });
-
-      expect(result.current.ontologies).toHaveLength(1);
-
-      // Delete
-      await act(async () => {
-        await result.current.deleteOntology('onto-1');
-      });
-
-      await waitFor(() => {
-        expect(result.current.isLoading).toBe(false);
-      });
-
-      // List should be refreshed
       expect(result.current.ontologies).toHaveLength(1);
     });
   });
