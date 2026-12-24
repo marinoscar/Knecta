@@ -15,7 +15,7 @@
  *   chip. One that could not be compared is listed under "Not checked" with
  *   why, and "Edit query" where changing the query settles it.
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import {
   Alert,
   AlertTitle,
@@ -143,13 +143,25 @@ interface DriftListsProps {
   onEditDataset?: (dataset: string) => void;
 }
 
-/** The dataset of an entry, with the chip that says its source is a query. */
-function DatasetName({ entry, children }: { entry: { dataset: string; sourceKind?: 'query' }; children?: React.ReactNode }) {
+/** #676: the names of the connections a query over several reads ("Warehouse + Operations"); null outside such a group. */
+const AcrossLabel = createContext<((keys: string[]) => string) | null>(null);
+
+/** An entry of a dataset whose query reads several connections (#676). */
+const isAcross = (entry: EntryScope): boolean => (entry.sourceKeys?.length ?? 0) > 1;
+
+/** The dataset of an entry, with the chip that says its source is a query, and its connections when the query reads several. */
+function DatasetName({ entry, children }: { entry: { dataset: string; sourceKind?: 'query'; sourceKeys?: string[] }; children?: React.ReactNode }) {
+  const across = useContext(AcrossLabel);
   if (!isQueryEntry(entry)) return <Mono>{children ?? entry.dataset}</Mono>;
   return (
     <Box component="span" sx={{ display: 'inline-flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 0.75, rowGap: 0.25, minWidth: 0, verticalAlign: 'middle' }}>
       <Mono>{children ?? entry.dataset}</Mono>
       <QueryChip />
+      {across && isAcross(entry) && (
+        <Typography component="span" variant="caption" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>
+          {across(entry.sourceKeys ?? [])}
+        </Typography>
+      )}
     </Box>
   );
 }
@@ -291,9 +303,14 @@ function DriftLists({ drift, picked, onPick, canGenerate, onAddDataset, addActio
   );
 }
 
-/** The part of a drift that one source is in; `null` for datasets whose source is not known. */
-function driftOf(d: SchemaDrift, key: string | null): SchemaDrift {
-  const own = <T extends EntryScope>(items: T[]) => items.filter((x) => (x.sourceKey ?? null) === key);
+/**
+ * The part of a drift that one source is in; `null` for datasets whose source
+ * is not known; `ACROSS` for datasets whose query reads several connections
+ * (#676), which are on none of them alone.
+ */
+const ACROSS = Symbol('across');
+function driftOf(d: SchemaDrift, key: string | null | typeof ACROSS): SchemaDrift {
+  const own = <T extends EntryScope>(items: T[]) => items.filter((x) => (key === ACROSS ? isAcross(x) : !isAcross(x) && (x.sourceKey ?? null) === key));
   const part = {
     schemas: own(d.schemas),
     newTables: own(d.newTables),
@@ -365,6 +382,8 @@ export function SchemaDriftDialog({ open, modelId, sources, canGenerate, onClose
   const hasQuery = !!drift && [drift.inconclusiveTables, drift.removedTables, drift.newColumns, drift.removedColumns, drift.changedTypes].some((list) => list.some(isQueryEntry));
   const statuses = drift?.sources ?? [];
   const unplaced = drift ? driftOf(drift, null) : null;
+  const across = drift ? driftOf(drift, ACROSS) : null;
+  const acrossLabel = (keys: string[]) => keys.map((key) => keyLabel(key, sources ?? [])).join(' + ');
   const pickedTables = drift ? drift.newTables.filter((t) => picked.includes(tableId(t))) : [];
   const addAction = canGenerate && drift && (
     <Button
@@ -453,6 +472,21 @@ export function SchemaDriftDialog({ open, modelId, sources, canGenerate, onClose
                     </Box>
                   );
                 })}
+                {across && driftChangeCount(across) + notCheckedCount(across) > 0 && (
+                  <Box component="section" aria-label="Queries over several connections" sx={GROUP_SX}>
+                    <Box>
+                      <Typography variant="subtitle1" component="h3" sx={{ fontWeight: 600 }}>
+                        Queries over several connections
+                      </Typography>
+                      <Typography variant="body2" color="text.secondary">
+                        Datasets whose query reads tables of two or more connections. Each is compared with the result of its query.
+                      </Typography>
+                    </Box>
+                    <AcrossLabel.Provider value={acrossLabel}>
+                      <DriftLists drift={across} {...lists} inGroup />
+                    </AcrossLabel.Provider>
+                  </Box>
+                )}
                 {unplaced && unplaced.inconclusiveTables.length + unplaced.schemas.length > 0 && (
                   <Box component="section" aria-label="Connection not known" sx={GROUP_SX}>
                     <Typography variant="subtitle1" component="h3" sx={{ fontWeight: 600 }}>

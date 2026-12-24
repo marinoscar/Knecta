@@ -102,7 +102,7 @@ import { listElementsWhere } from './filterElements';
 import { FieldPanel } from './FieldPanel';
 import { datasetDomain, datasetsOf, fieldSourceColumn, findDataset, findField, isKeyField } from './datasetDocument';
 import { RemapFieldDialog } from '../RemapFieldDialog';
-import { datasetOfTable, datasetSourceLabel, failedTableRequest, placeOfDataset, scopeLabel, severalSources, sourceLabel, tableId } from '../modelSources';
+import { datasetOfTable, datasetSourceLabel, failedTableRequest, scopeLabel, severalSources, sourceKeysOfDataset, sourceLabel, tableId } from '../modelSources';
 import { failedNoun, queryDatasetOf } from '../queryEntries';
 import { ProposalChip, ProposalNotice } from '../regeneration/ProposalCompare';
 import type { RegenerationTarget } from '../regeneration/RegenerateDialog';
@@ -310,10 +310,14 @@ export function DatasetsReviewTab({
   const rowSource = (d: ModelElement) => datasetSourceLabel(described(d), sources);
   // The list follows the model version, not each new document object
   const onSource = useRef<(d: ModelElement) => boolean>(() => true);
-  onSource.current = (d) => (placeOfDataset(described(d), sources)?.source.key ?? UNKNOWN_SOURCE) === sourceFilter;
+  // #676: a dataset whose query reads several connections is listed under each of them
+  onSource.current = (d) => {
+    const keys = sourceKeysOfDataset(described(d), sources);
+    return keys.length > 0 ? keys.includes(sourceFilter) : sourceFilter === UNKNOWN_SOURCE;
+  };
   /** Datasets nobody can place have a choice of their own, so no filter hides them silently. */
   const someUnknown = useMemo(
-    () => several && [...datasetsOf(document), ...(datasets?.items ?? []).map(described)].some((d) => !placeOfDataset(d, sources)),
+    () => several && [...datasetsOf(document), ...(datasets?.items ?? []).map(described)].some((d) => sourceKeysOfDataset(d, sources).length === 0),
     [several, document, datasets, described, sources],
   );
 

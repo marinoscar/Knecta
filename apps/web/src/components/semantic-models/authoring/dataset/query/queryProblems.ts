@@ -39,7 +39,9 @@ export function problemSentence(p: QueryProblem, sql: string): string {
     case 'write_refused':
       return 'The database refused the query in its read-only session: it tried to change data.';
     case 'unknown_table':
-      return `The table ${p.table ?? 'named here'} was not found. Write it with its schema${p.suggestion ? `. Did you mean ${p.suggestion}?` : '.'}`;
+      return unknownTableSentence(p);
+    case 'input_too_large':
+      return inputTooLargeSentence(p.table);
     case 'unknown_column':
       return `The column ${p.columnName ?? 'named here'} was not found${p.suggestion ? `. Did you mean ${p.suggestion}?` : '.'}`;
     case 'duplicate_column':
@@ -52,6 +54,40 @@ export function problemSentence(p: QueryProblem, sql: string): string {
       return `The query has a problem (${p.code}).`;
   }
 }
+
+/**
+ * A name that is no table of the model. In a query over several connections
+ * (#676) the API says why (`reason`): which table, and what to write instead.
+ */
+function unknownTableSentence(p: QueryProblem): string {
+  const table = p.table ?? 'named here';
+  const meant = p.suggestion ? ` Did you mean ${p.suggestion}?` : '';
+  switch (p.reason) {
+    case 'source_missing':
+      return `The table ${table} does not start with a connection of this query. With several connections, write each table as source.schema.table, the source as it is in "Insert a table".${meant}`;
+    case 'source_not_chosen':
+      return `The table ${table} is on a connection this query does not read. Add that connection with "+ Connection", or take the table out of the query.`;
+    case 'not_a_table':
+      return `${p.table ?? 'What is named here'} is not a table of a connection of this query. A query over several connections reads tables only: write source.schema.table, not a file, an address or a function.`;
+    case 'table_as_column':
+      return `The table ${table} stands where a column is read. Name the columns you need, such as alias.column, not the whole table.`;
+    default:
+      return `The table ${table} was not found. Write it with its schema${p.suggestion ? `. Did you mean ${p.suggestion}?` : '.'}`;
+  }
+}
+
+/**
+ * #676: a table of a query over several connections has more rows than
+ * Knecta reads from one table. Nothing ran, so this says nothing about the
+ * query itself.
+ */
+export function inputTooLargeSentence(table: string | undefined): string {
+  return `${table ? `The table ${table}` : 'A table of the query'} has more rows than Knecta reads from one table for a query over several connections (${INPUT_ROW_CAP_WORDS}). Nothing ran, so nothing says your query is wrong. Read fewer or smaller tables in the query, or filter the rows upstream, in a view on the connection.`;
+}
+
+/** The default of `dataAgent.research.intermediateRowCap`, the most rows read of one table; an administrator can change it, and the test does not say the value in force. */
+export const INPUT_ROW_CAP_DEFAULT = '10,000';
+const INPUT_ROW_CAP_WORDS = `${INPUT_ROW_CAP_DEFAULT} unless an administrator changed the limit`;
 
 /** "Line 4", or nothing when the problem has no place. */
 export const problemPlace = (p: QueryProblem): string | null => (p.line !== undefined ? `Line ${p.line}` : null);
@@ -70,6 +106,12 @@ const CHECK_PASSED: Record<QueryCheckName, string> = {
   column_names: 'Every column of the result has a name of its own.',
 };
 
+/** #676: the same checks, said for a query that Knecta runs itself over several connections. */
+const CHECK_PASSED_SEVERAL: Partial<Record<QueryCheckName, string>> = {
+  tables_exist: 'Every table the query names is on its connection.',
+  runs: 'Knecta read each table on its own connection, read-only, and ran the query itself.',
+};
+
 const INCONCLUSIVE: Record<string, string> = {
   connection_unavailable: 'The connection could not be reached.',
   timeout: 'The database did not answer in time.',
@@ -79,10 +121,14 @@ const INCONCLUSIVE: Record<string, string> = {
   database_unknown: 'The query names a database that is not the one of this model.',
 };
 
-/** What one check found, in a sentence. */
-export function checkSentence(c: QueryTestCheck): string {
-  if (c.outcome === 'passed') return CHECK_PASSED[c.name];
+/** The table of the `input_too_large` problem of a result, when it names one. */
+const tooLargeTable = (result: Pick<QueryTestResult, 'problems'> | undefined): string | undefined => result?.problems.find((p) => p.code === 'input_too_large')?.table;
+
+/** What one check found, in a sentence. `result` gives the table an inconclusive check is about, and whether Knecta ran the query itself. */
+export function checkSentence(c: QueryTestCheck, result?: Pick<QueryTestResult, 'problems' | 'inputs'>): string {
+  if (c.outcome === 'passed') return result?.inputs ? (CHECK_PASSED_SEVERAL[c.name] ?? CHECK_PASSED[c.name]) : CHECK_PASSED[c.name];
   if (c.outcome === 'not_run') return 'Not run, because a check before it did not pass.';
+  if (c.outcome === 'inconclusive' && c.code === 'input_too_large') return `Could not be checked. ${inputTooLargeSentence(tooLargeTable(result))}`;
   if (c.outcome === 'inconclusive') return `Could not be checked. ${INCONCLUSIVE[c.code ?? ''] ?? 'Try again.'}`;
   return c.name === 'read_only' ? 'The query was refused before it reached the database.' : 'Did not pass: see the problems.';
 }
@@ -94,6 +140,8 @@ export const OUTCOME_STATUS: Record<QueryCheckOutcome, string> = { passed: 'comp
 /** Why a test that did not pass could not be finished, in a sentence. */
 export function inconclusiveSentence(result: QueryTestResult): string {
   const open = result.checks.find((c) => c.outcome === 'inconclusive');
+  // Not a fault of the query, and testing again changes nothing: the table has to get smaller
+  if (open?.code === 'input_too_large' || (!open && tooLargeTable(result) !== undefined)) return `The query could not be tested. ${inputTooLargeSentence(tooLargeTable(result))}`;
   return `The query could not be tested. ${INCONCLUSIVE[open?.code ?? ''] ?? 'A check could not run.'} Nothing says it is wrong: test it again.`;
 }
 

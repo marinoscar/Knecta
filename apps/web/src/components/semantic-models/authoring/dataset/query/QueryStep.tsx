@@ -11,14 +11,20 @@
  * They are never put in a store, a cache, the browser's storage or a log,
  * they are not part of what `onContinue` hands on, and they are gone when the
  * dialog closes. The conversation with the AI is kept the same way.
+ *
+ * #676 (mock 05): "+ Connection" adds another connection of the model. With
+ * two or more the query is DuckDB SQL, each table starts with its source,
+ * and Knecta reads each table on its own connection and joins the rows
+ * itself. With one connection nothing here differs from #672.
  */
 import { useEffect, useId, useRef, useState } from 'react';
-import { Alert, Box, Button, Chip, CircularProgress, Dialog, IconButton, Link, MenuItem, Step, StepLabel, Stepper, TextField, Tooltip, Typography } from '@mui/material';
+import { Alert, Box, Button, Chip, CircularProgress, Dialog, IconButton, Link, ListItemText, Menu, MenuItem, Step, StepLabel, Stepper, TextField, Tooltip, Typography } from '@mui/material';
 import {
   Add as AddIcon,
   ArrowForward as ContinueIcon,
   Close as CloseIcon,
   FormatAlignLeft as FormatIcon,
+  HubOutlined as JoinedIcon,
   LockOutlined as LockIcon,
   PlayArrow as TestIcon,
   StorageOutlined as SourceIcon,
@@ -41,13 +47,13 @@ import { SqlCodeEditor, StatusChip, useBreakpoint, useConfirm, type SqlCodeEdito
 import { formatSql } from '../../../../../ui/sql/sqlFormat';
 import { AiButton } from '../../EditorParts';
 import { useAiAvailable } from '../../useAiDraft';
-import { engineLabel, sourceKeysOf, sourceLabel, type ModelSource } from '../modelSource';
+import { engineLabel, readsSeveral, sourceAlias, sourceKeysOf, sourceLabel, sourceNamesByKey, sourcesOfQuery, tableNameIn, type ModelSource } from '../modelSource';
 import { TablePicker } from '../TablePicker';
 import { AskAiPanel, type AiTurn } from './AskAiPanel';
 import { ReadOnlyChip, ReadsChips } from './QueryParts';
 import { QueryTestPanel, type PanelTab } from './QueryTestPanel';
-import { readName, tablesNamedIn } from './queryDataset';
-import { problemSentence } from './queryProblems';
+import { readNameOf, tablesNamedIn } from './queryDataset';
+import { INPUT_ROW_CAP_DEFAULT, problemSentence } from './queryProblems';
 
 /** A query that passed its test: what the dataset step is made from. Never a row. */
 export interface TestedQuery {
@@ -68,11 +74,12 @@ export interface QueryStepProps {
   source: ModelSource;
   /**
    * The connections of a model with several: the person chooses the one the
-   * query reads. Empty or left out, the query reads `source` and nothing is
-   * asked. A query over several connections comes with #676.
+   * query reads, and can add more of them (#676; `source.also` then holds
+   * the further ones). Empty or left out, the query reads `source` and
+   * nothing is asked.
    */
   sources?: ModelSource[];
-  /** Another connection was chosen; `source` then follows. */
+  /** The connections the query reads changed; `source` then follows (the first, with the others in `also`). */
   onSource?: (source: ModelSource) => void;
   /** `edit`: the query of a dataset that is open in the editor. */
   mode?: 'new' | 'edit';
@@ -98,6 +105,12 @@ const CHIP = {
 
 let nextTurn = 0;
 
+/** A list of connections as one `ModelSource`: the first, with the others in `also`. */
+function asSource(list: ModelSource[]): ModelSource {
+  const [first, ...rest] = list.map(({ also: _also, ...s }) => s);
+  return rest.length > 0 ? { ...first, also: rest } : first;
+}
+
 export function QueryStep({ modelId, source, sources = [], onSource, mode = 'new', datasetName, initial, aiEnabled, onContinue, onClose }: QueryStepProps) {
   const { isPhone, isDesktop } = useBreakpoint();
   const confirm = useConfirm();
@@ -111,6 +124,11 @@ export function QueryStep({ modelId, source, sources = [], onSource, mode = 'new
   const [sql, setSql] = useState(() => initial?.sql ?? '');
   const sqlRef = useRef(sql);
   sqlRef.current = sql;
+
+  /** #676: two or more connections. The query is then DuckDB SQL over `<source>.<schema>.<table>`. */
+  const several = readsSeveral(source);
+  /** A table the API says the query reads, as the query writes it. */
+  const nameOfRead = (r: QueryRead) => readNameOf(r, several, (key) => !!sourcesOfQuery(source).find((s) => s.key === key)?.databaseName);
 
   // ---------------------------------------------------------------- test
   /** The answer of the last test, rows included. Only here. */
@@ -140,6 +158,7 @@ export function QueryStep({ modelId, source, sources = [], onSource, mode = 'new
     setDrafted(null);
     try {
       const answer = await testDatasetQuery(modelId, asked, sourceKeysOf(source).sourceKeys);
+      // The connections changed while it ran: the answer is about the others (`changeSources` moved the counter)
       if (mine !== testSeq.current) return;
       setResult(answer);
       setTestedSql(asked);
@@ -194,7 +213,7 @@ export function QueryStep({ modelId, source, sources = [], onSource, mode = 'new
         id: ++nextTurn,
         role: 'assistant',
         text: answer.explanation.trim() || (answer.sql ? 'The query is in the editor.' : 'No query came out of this. Say it another way.'),
-        reads: answer.reads.map(readName),
+        reads: answer.reads.map(nameOfRead),
         problems: answer.sql === null ? answer.problems.map((p) => problemSentence(p, '')) : [],
       };
       if (answer.sql !== null && sqlRef.current !== asked) {
@@ -250,13 +269,18 @@ export function QueryStep({ modelId, source, sources = [], onSource, mode = 'new
     onClose();
   };
 
-  const [picking, setPicking] = useState(false);
+  /** "Insert a table": the connection whose tables are listed. With several, the person says which first. */
+  const [picking, setPicking] = useState<ModelSource | null>(null);
+  const [pickMenu, setPickMenu] = useState<HTMLElement | null>(null);
+  const [addMenu, setAddMenu] = useState<HTMLElement | null>(null);
 
-  /** The connection the query reads changed: a test, or a draft of the AI, was about the other one. */
   const choosable = sources.length > 1 && onSource !== undefined;
-  const changeSource = (key: string) => {
-    const next = sources.find((s) => s.key === key);
-    if (!next || next.key === source.key) return;
+  /** Every connection the query reads now, and those of the model it does not read yet. */
+  const chosen = sourcesOfQuery(source);
+  const addable = choosable ? sources.filter((s) => !chosen.some((c) => c.key === s.key)) : [];
+  /** The connections the query reads changed: a test, or a draft of the AI, was about the others. */
+  const changeSources = (next: ModelSource[]) => {
+    if (next.length === 0 || next.map((s) => s.key).join('\u0000') === chosen.map((s) => s.key).join('\u0000')) return;
     testSeq.current += 1;
     aiSeq.current += 1;
     setTesting(false);
@@ -266,8 +290,21 @@ export function QueryStep({ modelId, source, sources = [], onSource, mode = 'new
     setCarried(null);
     setTestError(null);
     setDrafted(null);
-    onSource?.(next);
+    onSource?.(asSource(next));
   };
+  const changeSource = (key: string) => {
+    const next = sources.find((s) => s.key === key);
+    if (next) changeSources([next]);
+  };
+  /** Why "+ Connection" is off. */
+  const addHint =
+    mode === 'edit' && sources.length === 0
+      ? 'The connections of a stored dataset stay as they are. To read another one, add a new dataset from a query.'
+      : sources.length > 1
+        ? 'The query already reads every connection of this model.'
+        : 'This model has one connection. A query can read the connections of its model only.';
+  /** `shop_warehouse.schema.table`: how a table of the first connection is written. */
+  const exampleTable = `${sourceAlias(chosen[0]?.key ?? 'source')}.schema.table`;
   const insert = (text: string) => {
     if (editorRef.current?.insert(text)) return;
     setSql((cur) => (cur === '' || /\s$/.test(cur) ? `${cur}${text}` : `${cur} ${text}`));
@@ -276,8 +313,9 @@ export function QueryStep({ modelId, source, sources = [], onSource, mode = 'new
   const marks: SqlLineMark[] = fresh
     ? result.problems.filter((p) => p.line !== undefined).map((p) => ({ line: p.line as number, ...(p.column !== undefined ? { column: p.column } : {}), severity: 'error' as const, message: problemSentence(p, sql) }))
     : [];
-  const reads = fresh && result.reads.length > 0 ? result.reads.map(readName) : byAi && drafted.reads.length > 0 ? drafted.reads : tested ? tested.reads.map(readName) : tablesNamedIn(sql);
-  const engine = engineLabel(source.dbType);
+  const reads = fresh && result.reads.length > 0 ? result.reads.map(nameOfRead) : byAi && drafted.reads.length > 0 ? drafted.reads : tested ? tested.reads.map(nameOfRead) : tablesNamedIn(sql);
+  const engine = several ? 'DuckDB' : engineLabel(source.dbType);
+  const tooLarge = fresh && result.status === 'inconclusive' && result.checks.some((c) => c.code === 'input_too_large');
 
   const hint = testing
     ? 'Running the query read-only...'
@@ -289,12 +327,16 @@ export function QueryStep({ modelId, source, sources = [], onSource, mode = 'new
         ? 'Change the query so that it only reads, then test it.'
         : status === 'passed'
           ? fresh
-            ? 'The query runs and only reads. Each column becomes a field in the next step.'
+            ? several
+              ? `The query runs and only reads, on ${chosen.length === 2 ? 'both' : `all ${chosen.length}`} connections. Each column becomes a field in the next step.`
+              : 'The query runs and only reads. Each column becomes a field in the next step.'
             : 'Tested, and not changed since. Test again to see the rows.'
           : fresh && result.status === 'failed'
             ? 'Fix the problem, then test again.'
-            : fresh && result.status === 'inconclusive'
-              ? 'Could not be tested. Test again.'
+            : tooLarge
+              ? 'A table is too large to read. Read fewer or smaller tables, then test again.'
+              : fresh && result.status === 'inconclusive'
+                ? 'Could not be tested. Test again.'
               : 'Not tested yet. Test runs the query read-only and shows the first rows.';
 
   const testButton = (
@@ -374,7 +416,32 @@ export function QueryStep({ modelId, source, sources = [], onSource, mode = 'new
               <Typography variant="body2" color="text.secondary">
                 Reads from
               </Typography>
-              {choosable ? (
+              {several ? (
+                <Box component="ul" aria-label="Connections the query reads" sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1, m: 0, p: 0, listStyle: 'none', minWidth: 0 }}>
+                  {chosen.map((s) => (
+                    <Box component="li" key={s.key ?? s.connectionId} sx={{ minWidth: 0, maxWidth: '100%' }}>
+                      <Chip
+                        variant="outlined"
+                        icon={<SourceIcon aria-hidden />}
+                        label={sourceLabel(s)}
+                        {...(choosable
+                          ? {
+                              onDelete: () => changeSources(chosen.filter((c) => c.key !== s.key)),
+                              disabled: testing || aiLoading,
+                              deleteIcon: (
+                                // 44 px to touch: the cross itself stays small
+                                <Box component="span" role="button" aria-label={`Remove ${s.connectionName}`} sx={{ display: 'grid', placeItems: 'center', minWidth: { xs: 44, sm: 32 }, minHeight: { xs: 44, sm: 32 }, mr: '-4px !important' }}>
+                                  <CloseIcon fontSize="small" />
+                                </Box>
+                              ),
+                            }
+                          : {})}
+                        sx={{ maxWidth: '100%', height: 'auto', minHeight: { xs: 44, sm: 32 } }}
+                      />
+                    </Box>
+                  ))}
+                </Box>
+              ) : choosable ? (
                 <TextField
                   select
                   size="small"
@@ -393,14 +460,47 @@ export function QueryStep({ modelId, source, sources = [], onSource, mode = 'new
               ) : (
                 <Chip variant="outlined" icon={<SourceIcon aria-hidden />} label={sourceLabel(source)} sx={{ maxWidth: '100%' }} />
               )}
-              <Tooltip title="A query reads one connection for now. Joining tables of several connections comes later.">
+              <Tooltip title={addable.length > 0 ? '' : addHint}>
                 <span>
-                  <Button variant="outlined" size="small" startIcon={<AddIcon aria-hidden />} disabled sx={{ minHeight: { xs: 44, sm: 32 }, textTransform: 'none' }}>
+                  <Button
+                    variant="outlined"
+                    size="small"
+                    startIcon={<AddIcon aria-hidden />}
+                    disabled={addable.length === 0 || testing || aiLoading}
+                    onClick={(e) => setAddMenu(e.currentTarget)}
+                    aria-haspopup="menu"
+                    aria-expanded={addMenu !== null}
+                    sx={{ minHeight: { xs: 44, sm: 32 }, textTransform: 'none' }}
+                  >
                     Connection
                   </Button>
                 </span>
               </Tooltip>
+              <Menu anchorEl={addMenu} open={addMenu !== null} onClose={() => setAddMenu(null)} MenuListProps={{ 'aria-label': 'Add a connection of the model' }}>
+                {addable.map((s) => (
+                  <MenuItem
+                    key={s.key}
+                    sx={{ minHeight: 44 }}
+                    onClick={() => {
+                      setAddMenu(null);
+                      changeSources([...chosen, s]);
+                    }}
+                  >
+                    <ListItemText primary={sourceLabel(s)} secondary={s.databaseName || undefined} />
+                  </MenuItem>
+                ))}
+              </Menu>
             </Box>
+
+            {several && (
+              <Alert severity="info" role="note" icon={<JoinedIcon fontSize="inherit" aria-hidden />} sx={{ '& .MuiAlert-message': { minWidth: 0, overflowWrap: 'anywhere' } }}>
+                <strong>{chosen.length === 2 ? 'Two connections' : `${chosen.length} connections`}: the query runs in Knecta.</strong> Write it in DuckDB SQL and start each table with its source, such as{' '}
+                <Box component="code" sx={{ fontFamily: 'monospace' }}>
+                  {exampleTable}
+                </Box>
+                . Knecta reads each table on its own connection, read-only, and joins the rows itself. It reads at most {INPUT_ROW_CAP_DEFAULT} rows of a table, unless an administrator changed the limit. This is slower than a query on one connection, because the rows are copied first. Such a dataset works only inside Knecta: the export keeps the query, but other tools cannot run it.
+              </Alert>
+            )}
 
             <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1 }}>
               <Typography component="h3" variant="subtitle1" sx={{ fontWeight: 600 }}>
@@ -412,9 +512,28 @@ export function QueryStep({ modelId, source, sources = [], onSource, mode = 'new
               <ReadOnlyChip />
               <Box sx={{ flex: '1 1 0' }} />
               <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, '& .MuiButton-root': { minHeight: { xs: 44, sm: 36 }, textTransform: 'none' } }}>
-                <Button variant="outlined" startIcon={<TableIcon aria-hidden />} onClick={() => setPicking(true)}>
+                <Button
+                  variant="outlined"
+                  startIcon={<TableIcon aria-hidden />}
+                  onClick={(e) => (several ? setPickMenu(e.currentTarget) : setPicking(source))}
+                  {...(several ? { 'aria-haspopup': 'menu' as const, 'aria-expanded': pickMenu !== null } : {})}
+                >
                   Insert a table
                 </Button>
+                <Menu anchorEl={pickMenu} open={pickMenu !== null} onClose={() => setPickMenu(null)} MenuListProps={{ 'aria-label': 'Connection of the table' }}>
+                  {chosen.map((s) => (
+                    <MenuItem
+                      key={s.key ?? s.connectionId}
+                      sx={{ minHeight: 44 }}
+                      onClick={() => {
+                        setPickMenu(null);
+                        setPicking(s);
+                      }}
+                    >
+                      <ListItemText primary={`A table of ${s.connectionName}`} secondary={s.key ? `Written ${sourceAlias(s.key)}.schema.table` : undefined} secondaryTypographyProps={{ sx: { fontFamily: 'monospace' } }} />
+                    </MenuItem>
+                  ))}
+                </Menu>
                 <Button variant="outlined" startIcon={<FormatIcon aria-hidden />} onClick={() => setSql((cur) => formatSql(cur))} disabled={empty}>
                   Format
                 </Button>
@@ -441,7 +560,7 @@ export function QueryStep({ modelId, source, sources = [], onSource, mode = 'new
               maxHeight="360px"
               marks={marks}
               changedLines={byAi ? drafted.changed : []}
-              placeholder="SELECT ... FROM schema.table"
+              placeholder={several ? `SELECT ... FROM ${exampleTable}` : 'SELECT ... FROM schema.table'}
               aria-label="Query"
             />
 
@@ -461,7 +580,7 @@ export function QueryStep({ modelId, source, sources = [], onSource, mode = 'new
             )}
 
             {result ? (
-              <QueryTestPanel key={panelTab.n} result={result} sql={testedSql ?? sql} connectionName={source.connectionName} stale={!fresh} initialTab={panelTab.tab} />
+              <QueryTestPanel key={panelTab.n} result={result} sql={testedSql ?? sql} connectionName={several ? null : source.connectionName} stale={!fresh} initialTab={panelTab.tab} sourceNames={sourceNamesByKey(source)} />
             ) : (
               <Alert severity="info" icon={<LockIcon fontSize="inherit" aria-hidden />}>
                 <strong>Only reading is possible.</strong> Knecta refuses anything that is not one SELECT before it reaches the database, and runs it in a read-only session. No insert, update or delete.
@@ -512,13 +631,13 @@ export function QueryStep({ modelId, source, sources = [], onSource, mode = 'new
       {picking && (
         <TablePicker
           modelId={modelId}
-          source={source}
+          source={picking}
           pick={(table) => {
-            setPicking(false);
-            insert([source.databaseName, table.schema, table.table].filter(Boolean).join('.'));
+            setPicking(null);
+            insert(tableNameIn(picking, table, several));
           }}
-          onBack={() => setPicking(false)}
-          onClose={() => setPicking(false)}
+          onBack={() => setPicking(null)}
+          onClose={() => setPicking(null)}
         />
       )}
     </>

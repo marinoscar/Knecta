@@ -39,7 +39,7 @@ import { getElementDetail } from '../../services/semanticModelRegeneration';
 import { applyFieldRemap, previewFieldRemap, remapErrorMessage, type FieldRemapResult } from '../../services/semanticModelRemap';
 import type { ColumnInfo } from '../../types';
 import { ErrorBanner, useBreakpoint } from '../../ui';
-import { placeOfDataset, severalSources, sourceLabel } from './modelSources';
+import { datasetSourceLabel, placeOfDataset, severalSources, sourceLabel, sourcesOfCrossQuery } from './modelSources';
 import { isQueryDataset } from './authoring/dataset/query/queryDataset';
 import { queryColumnsErrorMessage, resultColumns } from './queryColumns';
 import { reasonSentence } from './review/reasonSentences';
@@ -104,7 +104,8 @@ async function loadField(modelId: string, elementId: string, currentColumn: stri
   // The columns are those of the connection the dataset is on, which need not be the model's first
   const { sources } = model;
   const place = placeOfDataset(dataset, sources);
-  const connection = severalSources(sources) && place ? sourceLabel(place.source, sources) : null;
+  // #676: a query over several connections names each of them
+  const connection = sourcesOfCrossQuery(dataset, sources).length > 0 ? datasetSourceLabel(dataset, sources) : severalSources(sources) && place ? sourceLabel(place.source, sources) : null;
   const ofQuery = isQueryDataset(dataset);
   const loaded = { modelVersion: model.modelVersion, current: fieldSourceColumn(field) ?? currentColumn, usedBy, connection, ofQuery };
   if (ofQuery) {

@@ -2,7 +2,7 @@
  * "Add dataset from a query" in a model with several connections (#672 on
  * #647): a query reads one of them, the person says which, and every request
  * about the query names it (`sourceKeys`). A query over several connections
- * is #676.
+ * (#676) is in `acrossConnections.test.tsx`.
  */
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
@@ -68,8 +68,8 @@ describe('a query in a model with several connections', () => {
     // The step of a table ("Which connection is the table on?") is not asked: the query step has the choice
     expect(screen.queryByRole('dialog', { name: 'Which connection is the table on?' })).not.toBeInTheDocument();
     expect(connection()).toHaveTextContent('Warehouse');
-    // Several connections in one query is #676
-    expect(screen.getByRole('button', { name: 'Connection' })).toBeDisabled();
+    // #676: another connection of the model can be added (`acrossConnections.test.tsx`)
+    expect(screen.getByRole('button', { name: 'Connection' })).toBeEnabled();
     await user.click(connection());
     expect(await screen.findByRole('option', { name: /Warehouse/ })).toBeInTheDocument();
     expect(screen.getByRole('option', { name: /Operations/ })).toBeInTheDocument();

@@ -31,6 +31,16 @@ export function isQueryDataset(dataset: unknown): boolean {
 /** `database.schema.table` of a table a test or a draft says the query reads. */
 export const readName = (r: QueryRead): string => [r.database, r.schema, r.table].filter(Boolean).join('.');
 
+/**
+ * The same for a query over several connections (#676), as such a query
+ * writes its tables: the source first. The database is left out where the
+ * source has one of its own (`fixed`), since the source then says it.
+ */
+export function readNameOf(r: QueryRead, several: boolean, fixed: (sourceKey: string) => boolean = () => true): string {
+  if (!several || !r.sourceKey) return readName(r);
+  return [r.sourceKey.replace(/-/g, '_'), fixed(r.sourceKey) ? null : r.database, r.schema, r.table].filter(Boolean).join('.');
+}
+
 /** The table names after FROM and JOIN, as written, without the names the query gives its own parts (WITH). */
 export function tablesNamedIn(sql: string): string[] {
   const tokens = sqlTokens(sql).filter((t) => t.kind !== 'space' && t.kind !== 'comment');
@@ -74,10 +84,10 @@ export interface QueryOrigin {
   from: Record<string, string>;
 }
 
-export function originOf(columns: QueryColumn[], reads: QueryRead[]): QueryOrigin {
+export function originOf(columns: QueryColumn[], reads: QueryRead[], several = false): QueryOrigin {
   const from: Record<string, string> = {};
   for (const c of columns) if (c.fromTable) from[c.name] = c.fromTable;
-  return { reads: reads.map(readName), from };
+  return { reads: reads.map((r) => readNameOf(r, several)), from };
 }
 
 function fieldOfColumn(column: QueryColumn, taken: string[]): Fragment {
@@ -93,11 +103,13 @@ function fieldOfColumn(column: QueryColumn, taken: string[]): Fragment {
  * the name and texts of the dataset, the fields whose column is still there,
  * and the key when all its fields are.
  *
- * `sourceKey` is the connection the query reads in a model with several: the
- * dataset then says so the way the API stores it (`source_kind`,
- * `source_keys`), which is how its check knows where to run.
+ * `sourceKeys` holds the connections the query reads in a model with several
+ * (one, or with #676 two or more): the dataset then says so the way the API
+ * stores it (`source_kind`, `source_keys`), which is how its check knows where
+ * to run.
  */
-export function datasetFromQuery(sql: string, columns: QueryColumn[], carry: Fragment | null = null, sourceKey?: string): Fragment {
+export function datasetFromQuery(sql: string, columns: QueryColumn[], carry: Fragment | null = null, sourceKeys?: string | string[]): Fragment {
+  const keys = (Array.isArray(sourceKeys) ? sourceKeys : sourceKeys ? [sourceKeys] : []).filter(Boolean);
   const before = new Map((carry ? fieldsOf(carry) : []).map((f) => [nameOf(f).toLowerCase(), f]));
   const fields: Fragment[] = [];
   for (const column of columns) {
@@ -110,11 +122,11 @@ export function datasetFromQuery(sql: string, columns: QueryColumn[], carry: Fra
   const names = new Set(fields.map(nameOf));
   const key = carry && Array.isArray(carry.primary_key) ? carry.primary_key.filter((k): k is string => typeof k === 'string') : [];
   const dataset: Fragment = { name: '', ...texts, source: sql, primary_key: [], fields };
-  if (sourceKey) {
+  if (keys.length > 0) {
     // The list of what was carried is not written to
     if (Array.isArray(dataset.custom_extensions)) dataset.custom_extensions = [...dataset.custom_extensions];
     setKnectaValue(dataset, 'source_kind', 'query');
-    setKnectaValue(dataset, 'source_keys', [sourceKey]);
+    setKnectaValue(dataset, 'source_keys', keys);
   }
   return withPrimaryKey(dataset, key.length > 0 && key.every((k) => names.has(k)) ? key : []);
 }

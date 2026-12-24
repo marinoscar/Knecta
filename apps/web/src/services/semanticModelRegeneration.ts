@@ -39,6 +39,8 @@ export interface RegenerationRequest {
 export interface EntryScope {
   sourceKey?: string;
   database?: string;
+  /** #676: the sources of a dataset whose query reads several connections, in place of `sourceKey`. */
+  sourceKeys?: string[];
 }
 
 export interface OutstandingFailedTable extends EntryScope {
