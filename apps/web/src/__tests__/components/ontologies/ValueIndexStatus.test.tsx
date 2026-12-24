@@ -63,3 +63,34 @@ describe('ValueIndexStatus', () => {
     expect(screen.queryByRole('button', { name: 'Refresh values' })).not.toBeInTheDocument();
   });
 });
+
+describe('ValueIndexStatus over several connections (#648)', () => {
+  const skipped = (dataset: string, field: string, reasonSkipped: string) => ({ dataset, field, indexed: false, distinctCount: null, reasonSkipped, refreshedAt: new Date().toISOString() });
+  const fields = [
+    skipped('invoices', 'status', 'source_unavailable'),
+    skipped('invoices', 'region', 'source_unavailable'),
+    skipped('stores', 'city', 'source_unresolved'),
+    skipped('orders', 'code', 'too_many_values'),
+  ];
+
+  it('names the connection that could not be opened and the dataset without one', async () => {
+    server.use(http.get(API, () => HttpResponse.json({ data: status({ fields }) })));
+    render(<ValueIndexStatus ontologyId="onto-1" canRefresh connectionOf={(d) => (d === 'invoices' ? 'Billing lake' : null)} />);
+    const list = await screen.findByRole('list', { name: 'Values that are not indexed' });
+    expect(list).toHaveTextContent('The connection Billing lake could not be opened, so the values of 2 fields are not indexed.');
+    expect(list).toHaveTextContent('does not say which connection the dataset stores is on, so the values of 1 field are not indexed.');
+  });
+
+  it('still says so when the name is not known', async () => {
+    server.use(http.get(API, () => HttpResponse.json({ data: status({ fields }) })));
+    render(<ValueIndexStatus ontologyId="onto-1" canRefresh />);
+    expect(await screen.findByText(/^A connection of the semantic model could not be opened/)).toBeInTheDocument();
+  });
+
+  it('shows only the chip for the other reasons', async () => {
+    server.use(http.get(API, () => HttpResponse.json({ data: status({ fields: [fields[3]] }) })));
+    render(<ValueIndexStatus ontologyId="onto-1" canRefresh />);
+    await screen.findByText('Values: 4 fields · just now');
+    expect(screen.queryByRole('list')).not.toBeInTheDocument();
+  });
+});

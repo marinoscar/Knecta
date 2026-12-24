@@ -5,7 +5,9 @@ import { Prisma } from '@prisma/client';
  * In-memory stand-in for the Prisma calls of the SMQ.5 element service:
  * semanticModel, semanticModelElement, semanticModelRun, auditEvent and an
  * interactive $transaction (rolled back on a throw). The context parts of a
- * model (SMC.7) are a table too, joined by `select.contextParts`. Supports the where
+ * model (SMC.7) and its sources (#638) are tables too, joined by `select` or
+ * `include`; a model created without sources gets one for its connection.
+ * Supports the where
  * operators the service uses: equality, in, not, startsWith, contains
  * (insensitive), AND, OR and a JSON path equals.
  */
@@ -56,6 +58,19 @@ function pick(row: Row, select?: Row): Row {
   return Object.fromEntries(Object.keys(select).filter((k) => select[k]).map((k) => [k, row[k]]));
 }
 
+function sorted(list: Row[], orderBy?: any): Row[] {
+  if (!orderBy) return list;
+  const order = Array.isArray(orderBy) ? orderBy : [orderBy];
+  return [...list].sort((a, b) => {
+    for (const o of order) {
+      const [k, dir] = Object.entries(o)[0] as [string, string];
+      if (a[k] < b[k]) return dir === 'asc' ? -1 : 1;
+      if (a[k] > b[k]) return dir === 'asc' ? 1 : -1;
+    }
+    return 0;
+  });
+}
+
 function table(rows: Row[], defaults: () => Row, unique?: (a: Row, b: Row) => boolean) {
   return {
     rows,
@@ -63,23 +78,12 @@ function table(rows: Row[], defaults: () => Row, unique?: (a: Row, b: Row) => bo
       const r = rows.find((x) => matches(x, where));
       return r ? pick(r, select) : null;
     },
-    findFirst: async ({ where, select }: any) => {
-      const r = rows.find((x) => matches(x, where));
+    findFirst: async ({ where, select, orderBy }: any) => {
+      const r = sorted(rows.filter((x) => matches(x, where)), orderBy)[0];
       return r ? pick(r, select) : null;
     },
     findMany: async ({ where, select, orderBy, skip = 0, take }: any = {}) => {
-      let list = rows.filter((x) => matches(x, where));
-      if (orderBy) {
-        const order = Array.isArray(orderBy) ? orderBy : [orderBy];
-        list = [...list].sort((a, b) => {
-          for (const o of order) {
-            const [k, dir] = Object.entries(o)[0] as [string, string];
-            if (a[k] < b[k]) return dir === 'asc' ? -1 : 1;
-            if (a[k] > b[k]) return dir === 'asc' ? 1 : -1;
-          }
-          return 0;
-        });
-      }
+      const list = sorted(rows.filter((x) => matches(x, where)), orderBy);
       return list.slice(skip, take === undefined ? undefined : skip + take).map((r) => pick(r, select));
     },
     count: async ({ where }: any = {}) => rows.filter((x) => matches(x, where)).length,
@@ -144,29 +148,43 @@ export function createFakePrisma() {
   const elements: Row[] = [];
   const runs: Row[] = [];
   const audits: Row[] = [];
+  const sources: Row[] = [];
   const contextParts: Row[] = [];
   const modelTable = table(models, () => ({ modelVersion: 1 }));
-  /** The `contextParts` relation of a selected model, in position order. */
+  const sourceTable = table(sources, () => ({ databaseName: null, connection: { name: 'Shop', dbType: 'postgresql' } }));
+  /** The `contextParts` and `sources` relations of a selected model, in position order. */
   const withParts =
     (find: (args: any) => Promise<Row | null>) =>
     async (args: any) => {
       const row = await find(args);
-      if (!row || !args.select?.contextParts) return row;
-      const { select } = args.select.contextParts;
+      if (!row) return row;
       const id = models.find((m) => matches(m, args.where))?.id;
-      const parts = contextParts
-        .filter((p) => p.semanticModelId === id)
-        .sort((a, b) => a.position - b.position)
-        .map((p) => pick(p, select));
-      return { ...row, contextParts: parts };
+      const out = { ...row };
+      for (const [name, rows] of [['contextParts', contextParts], ['sources', sources]] as const) {
+        const relation = args.select?.[name] ?? args.include?.[name];
+        if (!relation) continue;
+        out[name] = rows
+          .filter((p) => p.semanticModelId === id)
+          .sort((a, b) => a.position - b.position)
+          .map((p) => pick(p, relation.select));
+      }
+      return out;
     };
+  const createModel = async ({ data }: any) => {
+    const { sources: own, ...columns } = data;
+    const model = await modelTable.create({ data: columns });
+    const given = own ?? (data.connectionId ? [{ key: 'shop', connectionId: data.connectionId, databaseName: data.databaseName ?? null }] : []);
+    for (const [position, source] of given.entries()) await sourceTable.create({ data: { semanticModelId: model.id, position, ...source } });
+    return model;
+  };
   const fake: any = {
     models,
     elements,
     runs,
     audits,
+    sources,
     contextParts,
-    semanticModel: { ...modelTable, findUnique: withParts(modelTable.findUnique), findFirst: withParts(modelTable.findFirst) },
+    semanticModel: { ...modelTable, create: createModel, findUnique: withParts(modelTable.findUnique), findFirst: withParts(modelTable.findFirst) },
     semanticModelContextPart: table(
       contextParts,
       () => ({ title: '', addedById: null, addedAt: new Date() }),
@@ -189,14 +207,15 @@ export function createFakePrisma() {
       }),
       (a, b) => a.semanticModelId === b.semanticModelId && a.kind === b.kind && a.key === b.key,
     ),
+    semanticModelSource: sourceTable,
     semanticModelRun: table(runs, () => ({})),
     auditEvent: table(audits, () => ({})),
     $transaction: async (fn: (tx: any) => Promise<unknown>) => {
-      const snapshot = [models, elements, runs, audits, contextParts].map((t) => t.map((r) => ({ ...r })));
+      const snapshot = [models, elements, runs, audits, contextParts, sources].map((t) => t.map((r) => ({ ...r })));
       try {
         return await fn(fake);
       } catch (e) {
-        [models, elements, runs, audits, contextParts].forEach((t, i) => t.splice(0, t.length, ...snapshot[i]));
+        [models, elements, runs, audits, contextParts, sources].forEach((t, i) => t.splice(0, t.length, ...snapshot[i]));
         throw e;
       }
     },

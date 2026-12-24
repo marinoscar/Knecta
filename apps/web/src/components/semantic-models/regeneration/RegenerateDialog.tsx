@@ -32,6 +32,8 @@ import {
   type RegenerationRequest,
   type RegenerationScope,
 } from '../../../services/semanticModelRegeneration';
+import type { SemanticModelSource, TableRequest } from '../../../types';
+import { requestId, requestLabel, scopeLabel, tableRequest } from '../modelSources';
 import { reasonSentence } from '../review/reasonSentences';
 import { contextSummary, getGenerationContext, type GenerationContext } from '../../../services/semanticModelSuggestions';
 import { ContextButton } from '../context/ContextButton';
@@ -42,7 +44,7 @@ import { useModelContextInfo } from '../context/modelContextInfo';
 export interface RegenerationTarget {
   scope: RegenerationScope;
   datasets?: string[];
-  tables?: string[];
+  tables?: TableRequest[];
 }
 
 export interface RegenerateDialogProps {
@@ -51,6 +53,8 @@ export interface RegenerateDialogProps {
   target: RegenerationTarget | null;
   /** Outstanding failed tables: listed with a checkbox each for `failed_tables`. */
   failedTables?: OutstandingFailedTable[];
+  /** The sources of the model: with several, a table is named with its connection. */
+  sources?: readonly SemanticModelSource[];
   onClose: () => void;
   /** Starts the run; a rejected promise is shown in the dialog. */
   onConfirm: (request: RegenerationRequest) => Promise<void>;
@@ -58,17 +62,17 @@ export interface RegenerateDialogProps {
 
 const list = (items: string[]) => (items.length <= 3 ? items.join(', ') : `${items.slice(0, 3).join(', ')} and ${items.length - 3} more`);
 
-export function regenerationTitle(target: RegenerationTarget): string {
+export function regenerationTitle(target: RegenerationTarget, sources?: readonly SemanticModelSource[]): string {
   if (target.scope === 'datasets') {
     const ds = target.datasets ?? [];
     return ds.length === 1 ? `Regenerate ${ds[0]}` : `Regenerate ${ds.length} datasets`;
   }
   if (target.scope === 'failed_tables') {
     const t = target.tables ?? [];
-    return t.length === 1 ? `Retry ${t[0]}` : 'Retry failed tables';
+    return t.length === 1 ? `Retry ${requestLabel(t[0], sources)}` : 'Retry failed tables';
   }
   const t = target.tables ?? [];
-  return t.length === 1 ? `Add ${t[0]}` : `Add ${t.length} new tables`;
+  return t.length === 1 ? `Add ${requestLabel(t[0], sources)}` : `Add ${t.length} new tables`;
 }
 
 const CONFIRM_LABEL: Record<RegenerationScope, string> = {
@@ -77,7 +81,7 @@ const CONFIRM_LABEL: Record<RegenerationScope, string> = {
   new_tables: 'Add tables',
 };
 
-export function RegenerateDialog({ modelId, target, failedTables = [], onClose, onConfirm }: RegenerateDialogProps) {
+export function RegenerateDialog({ modelId, target, failedTables = [], sources, onClose, onConfirm }: RegenerateDialogProps) {
   const { isPhone } = useBreakpoint();
   const info = useModelContextInfo();
   const [ctx, setCtx] = useState<GenerationContext | null>(null);
@@ -86,11 +90,12 @@ export function RegenerateDialog({ modelId, target, failedTables = [], onClose, 
   const [contextOpen, setContextOpen] = useState(false);
   const [instructions, setInstructions] = useState('');
   const [includeMetrics, setIncludeMetrics] = useState(false);
-  const [selected, setSelected] = useState<string[]>([]);
+  const [selected, setSelected] = useState<TableRequest[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const failedRef = useRef(failedTables);
-  failedRef.current = failedTables;
+  const failedRequests = failedTables.map((t) => tableRequest(t, sources));
+  const failedRef = useRef(failedRequests);
+  failedRef.current = failedRequests;
 
   // A new target starts clean; a retry of every failed table starts with all ticked
   useEffect(() => {
@@ -99,7 +104,7 @@ export function RegenerateDialog({ modelId, target, failedTables = [], onClose, 
     setIncludeMetrics(false);
     setError(null);
     setBusy(false);
-    setSelected(target.scope === 'failed_tables' ? target.tables ?? failedRef.current.map((t) => t.table) : []);
+    setSelected(target.scope === 'failed_tables' ? target.tables ?? failedRef.current : []);
     setOverride(null);
     setSaveContext(false);
     setContextOpen(false);
@@ -147,13 +152,13 @@ export function RegenerateDialog({ modelId, target, failedTables = [], onClose, 
     target.scope === 'datasets'
       ? `Only ${list(target.datasets ?? [])} ${target.datasets?.length === 1 ? 'is' : 'are'} generated again, with the relationships that touch ${target.datasets?.length === 1 ? 'it' : 'them'}. Other datasets are not changed.`
       : target.scope === 'new_tables'
-        ? `${list(target.tables ?? [])} ${target.tables?.length === 1 ? 'is' : 'are'} profiled, described and added to the model as new datasets waiting for review, with the relationships that connect ${target.tables?.length === 1 ? 'it' : 'them'} to the model.`
+        ? `${list((target.tables ?? []).map((t) => requestLabel(t, sources)))} ${target.tables?.length === 1 ? 'is' : 'are'} profiled, described and added to the model as new datasets waiting for review, with the relationships that connect ${target.tables?.length === 1 ? 'it' : 'them'} to the model.`
         : 'Each table that failed is generated again. A table that succeeds becomes a dataset waiting for review and leaves the failed list.';
 
   return (
     <Dialog open onClose={busy ? undefined : onClose} fullWidth maxWidth="sm" fullScreen={isPhone} aria-labelledby="regenerate-dialog-title">
       <DialogTitle id="regenerate-dialog-title" sx={{ overflowWrap: 'anywhere' }}>
-        {regenerationTitle(target)}
+        {regenerationTitle(target, sources)}
       </DialogTitle>
       <DialogContent sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
         <Typography variant="body2">{scopeSentence}</Typography>
@@ -180,29 +185,35 @@ export function RegenerateDialog({ modelId, target, failedTables = [], onClose, 
               </Typography>
             ) : (
               <FormGroup>
-                {failedTables.map((t) => (
-                  <FormControlLabel
-                    key={t.table}
-                    sx={{ alignItems: 'flex-start', minHeight: 44, mr: 0 }}
-                    control={
-                      <Checkbox
-                        checked={selected.includes(t.table)}
-                        onChange={(e) => setSelected((s) => (e.target.checked ? [...s, t.table] : s.filter((x) => x !== t.table)))}
-                        sx={{ width: 44, height: 44 }}
-                      />
-                    }
-                    label={
-                      <Box sx={{ pt: 1.25, minWidth: 0 }}>
-                        <Typography variant="body2" sx={{ fontFamily: 'monospace', overflowWrap: 'anywhere' }}>
-                          {t.table}
-                        </Typography>
-                        <Typography variant="caption" color="text.secondary">
-                          {reasonSentence(t.reasonCode)}
-                        </Typography>
-                      </Box>
-                    }
-                  />
-                ))}
+                {failedTables.map((t, i) => {
+                  const request = failedRequests[i];
+                  const id = requestId(request);
+                  const where = scopeLabel(t, sources);
+                  return (
+                    <FormControlLabel
+                      key={id}
+                      sx={{ alignItems: 'flex-start', minHeight: 44, mr: 0 }}
+                      control={
+                        <Checkbox
+                          checked={selected.some((s) => requestId(s) === id)}
+                          onChange={(e) => setSelected((s) => (e.target.checked ? [...s, request] : s.filter((x) => requestId(x) !== id)))}
+                          sx={{ width: 44, height: 44 }}
+                        />
+                      }
+                      label={
+                        <Box sx={{ pt: 1.25, minWidth: 0 }}>
+                          <Typography variant="body2" sx={{ fontFamily: 'monospace', overflowWrap: 'anywhere' }}>
+                            {t.table}
+                          </Typography>
+                          <Typography variant="caption" color="text.secondary">
+                            {where && `${where} · `}
+                            {reasonSentence(t.reasonCode)}
+                          </Typography>
+                        </Box>
+                      }
+                    />
+                  );
+                })}
               </FormGroup>
             )}
           </Box>

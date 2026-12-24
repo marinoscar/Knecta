@@ -257,11 +257,11 @@ Permissions are those of today unless stated. Naming a connection also needs `co
 
 The run stores `selection`, each table once. A `description` is kept in the run's `plan` (`{ kind: "generation", description }`) until persist writes it to the model. A connection made by a data import, and the suite connection of a benchmark's generated variant, need no successful test.
 
-The `MULTI_SOURCE_NOT_SUPPORTED` refusal comes from the stream route: the run is marked `failed` and the answer is a 422 JSON body, not a stream.
+In force only until #644: the `MULTI_SOURCE_NOT_SUPPORTED` refusal comes from the stream route: the run is marked `failed` and the answer is a 422 JSON body, not a stream.
 
-Source rows are written with the model at persist. Until #644, a run with more than one source is stored and then fails at execution with `MULTI_SOURCE_NOT_SUPPORTED`, before any warehouse or model call.
+Source rows are written with the model at persist. In force only until #644: a run with more than one source is stored and then fails at execution with `MULTI_SOURCE_NOT_SUPPORTED`, before any warehouse or model call.
 
-**Model names.** #643 asks for a unique name; today names are not unique. `POST /api/semantic-models/runs` answers 409 `SEMANTIC_MODEL_NAME_TAKEN` when a model already has the name (compared without case). The wizard checks on blur with `GET /api/semantic-models?search=`. No database constraint is added, so existing duplicates, renames and regeneration are unaffected.
+**Model names.** #643 asks for a unique name; today names are not unique. `POST /api/semantic-models/runs` answers 409 `SEMANTIC_MODEL_NAME_TAKEN` when a model already has the name (compared trimmed and without case). The benchmark's generated variant is exempt: it is built next to the one of the same name it replaces. The wizard checks on blur with `GET /api/semantic-models?search=`. No database constraint is added, so existing duplicates, renames and regeneration are unaffected.
 
 **Data imports** are connections (their database is the bucket, their schema `_root`). They are chosen in `selection` like any other; `dataImportId` stays optional and is only checked for `ready`.
 
@@ -313,9 +313,9 @@ Response:
 
 ### 8.7a Runs and progress (#644 to #646)
 
-`GET /api/semantic-models/runs/:runId`, `GET /api/semantic-models/runs` and `GET /api/semantic-models/:id/runs` add `selection`, `sources: [{ key, connectionId, connectionName, dbType, databaseName }]` and `contextSummary: { parts, characters }` (never the text). For an old run, `selection` is derived from `selectedTables`. The wizard's retry restores it.
+`GET /api/semantic-models/runs/:runId`, `GET /api/semantic-models/runs` and `GET /api/semantic-models/:id/runs` add `selection`, `sources: [{ key, connectionId, connectionName, dbType, databaseName }]` and `contextSummary: { parts, files, characters }` (never the text). For an old run, `selection` is derived from `selectedTables`. The wizard's retry restores it.
 
-- `progress` gains `relationships: [{ fromDataset, fromColumns, toDataset, toColumns, crossSource, outcome, reasonCode?, engine, sampledKeys?, matchRate? }]`, with `outcome` one of `passed`, `failed`, `inconclusive`. Names, counts and ratios only. `report` gains per-source counts: `[{ sourceKey, tables, failedTables, durationMs }]`.
+- `progress` gains `relationships: [{ fromDataset, fromColumns, toDataset, toColumns, crossSource, outcome, reasonCode?, engine, sampledKeys?, matchedKeys?, matchRate? }]`, with `outcome` one of `passed`, `failed`, `inconclusive`. Names, counts and ratios only. `report` gains per-source counts: `[{ sourceKey, tables, failedTables, durationMs }]`.
 - The phase list shows `relationships` as "Relationships inside each connection" and `cross_source_relationships` as "Relationships across connections", each with found, proved and candidate counts.
 - The stream route sends the existing events; after each proof it adds `relationship_checked` with one entry of the shape above.
 
@@ -337,7 +337,7 @@ Every existing list stays, and each entry gains `sourceKey`. `sources[].status` 
 |---|---|
 | `GET /:id/tables/available` | Takes `sourceKey`, or `connectionId` and `database`. Default: the first source |
 | `POST /:id/elements/from-table` | Takes the same, with `table` |
-| `POST /:id/elements` and `POST /:id/elements/check` | For a dataset, take `datasetSource: { sourceKey } | { connectionId, database }`. A new connection adds the source in the same write. With several sources and no way to tell which: 422 `SOURCE_REQUIRED` |
+| `POST /:id/elements` and `POST /:id/elements/check` | For a dataset (`check`: a new one, or the `datasetFragment` of a relationship), take `datasetSource: { sourceKey } | { connectionId, database }`. A new connection adds the source in the same write. With several sources and no way to tell which: 422 `SOURCE_REQUIRED` |
 | `POST /:id/elements/check`, kind relationship | Across sources it runs the proof of section 12. `RELATIONSHIP_NOT_PROVEN` is unchanged: `failed` blocks accept, `inconclusive` does not |
 
 `datasetSource` is request data; it is never written into the document except as `source_key`.
@@ -428,6 +428,8 @@ New module `semantic-models/agent/relationships/cross-source/`. It is used by ge
 2. **From the context:** the relationships phase reads all of it. A link a person wrote ("X in A is the same code as Y in B") is a candidate. A statement that two keys differ removes the candidate and is recorded as the reason.
 3. **From the model** (phase `relationships`): validated in code. Both fields must exist, or the proposal is dropped and reported.
 
+Two connections with the same schema give an `id` to `id` candidate for each pair of same-named tables. One that ends `inconclusive` is kept for review.
+
 ### 12.2 Sampling
 
 Each side cannot be sampled on its own: two random samples of 5,000 keys from large tables barely overlap, and a true relationship would fail. So the sample is taken from the `from` side, and the `to` side is asked for exactly those keys.
@@ -457,6 +459,10 @@ Compared values are text, made the same way on both sides. These coercions, and 
 | integer, decimal, text (with UUID and enum), in any pairing | yes |
 | date and time, boolean, float with a fraction, binary, JSON, other | no candidate; a recheck is `inconclusive`, `unsupported_type` |
 
+A decimal with a fraction keeps its scale in the key text (`numeric(10,2)` gives `0.50`, `numeric(10,4)` gives `0.5000`), so keys of different scales do not match.
+
+Lower-casing of accented letters follows the collation of the PostgreSQL column or database ("C" lower-cases ASCII only). Such keys can fail to match but never match wrongly.
+
 **Zero padding is a hint, never applied.** When a proof would fail and one side is numeric text and the other numeric, a second lookup with leading zeros removed records `zeroPaddingMatchRate` in the evidence. The outcome stays as it was.
 
 ### 12.4 Measures and outcome
@@ -468,18 +474,20 @@ The thresholds are those of the in-source proof (`agent/relationships/prove-rela
 | Sample size | fewer than 20 distinct `from` keys | `inconclusive`, `sample_too_small` (`no_rows` when there are none) |
 | Join | no key matches | `failed`, `join_empty` |
 | Containment: matched ÷ sampled | below `MIN_CONTAINMENT` 0.5 | `failed`, `low_containment` |
-| Better than chance: the same lookup against up to `MAX_DECOYS` 2 other columns of the target with its type family, returning a count only | the candidate does not beat the best decoy by `DECOY_MARGIN` 0.2 | `failed`, `no_better_than_chance` |
+| Better than chance: the same lookup against up to `MAX_DECOYS` 2 other columns of the target with its type family, returning a count only. A target column that is itself a dense run of integers, whose own range explains its share (it does not beat that density by `DECOY_MARGIN`), is left out as a decoy when it would otherwise fail the candidate: any serial key matches such a column, and it would reject a true relationship. The evidence counts these as `denseLeftOut` | the candidate does not beat the best decoy by `DECOY_MARGIN` 0.2 | `failed`, `no_better_than_chance` |
 | Target uniqueness: declared, else the existing count query in the `to` source | not unique | `inconclusive`, `target_not_unique` |
-| Dense integers: both sides fill at least `DENSE_MIN_DENSITY` 0.9 of a span of at most `DENSE_MAX_SPAN` 100,000 | no name evidence and no link in the context | `inconclusive`, `dense_integer_keys` |
+| Dense integers: the target key is an integer, and the match rate does not beat the density of its range by `DECOY_MARGIN` 0.2. Stricter than in one source, because two systems give the same names to unrelated serial numbers | no link in the context; a name is not enough | `inconclusive`, `dense_integer_keys` |
 | No decoy column, or a composite key | no name evidence and no link in the context | `inconclusive`, `no_decoy_columns` |
 | A side cannot be read, or DuckDB fails | | `inconclusive`: `timeout`, `permission_denied`, `unsupported_engine`, `query_failed`, `duckdb_failed` |
+
+An integer column is an integer type or a decimal with scale 0. The recorded types leave out the scale, so it is read from the catalog: one more catalog read for a decimal target column, which includes every whole number of Snowflake (listed as `NUMBER`). Digits stored as text and `numeric` keys without a stated scale are not recognised as serial numbers.
 
 Otherwise `passed`. A check that cannot run is never `passed`. Unmatched sampled keys are a warning on a passed proof. A `failed` candidate is not added to the model and is reported with its rate; one the context excludes is reported with that reason.
 
 ### 12.5 What is stored
 
 - A normal Ossie relationship. The Knecta extension value `cross_source: true` is informational: the model is valid without it, and it is kept out of `ai_context` and the model hash.
-- Element evidence: `kind: "cross_source"`, `engine: "duckdb"`, `sampledKeys`, `matchedKeys`, `matchRate`, `coercions`, and the check results. Counts and ratios only. Key values are never stored, logged or audited.
+- Element evidence: `kind: "cross_source"`, `engine: "duckdb"`, `sampledKeys`, `matchedKeys`, `matchRate`, `coercions`, and the check results (`decoys.denseLeftOut` counts the decoy columns left out). Counts and ratios only. Key values are never stored, logged or audited.
 - With `semanticModel.crossSource.enabled` off, generation looks for no cross-source relationship. A recheck of an existing one still proves it.
 
 ## 13. Ontology, value index, verified queries and the Doctor (#648)
@@ -490,6 +498,15 @@ Otherwise `passed`. A check that cannot run is never `passed`. Unmatched sampled
 - **Verified queries:** all datasets in one source: validated and dry-run there. Spanning sources: `POST`, `PATCH` and `validate` answer 422 `VERIFIED_QUERY_CROSS_SOURCE`, and the UI says so. This record defines **no stored cross-source form**, so #649 leaves them refused.
 - **Ontology Doctor:** the catalog reader reads each source. An unreadable source gives `inconclusive` findings for its subjects, so the verdict is `needs_attention` at best. The full examination proves in-source relationships in the source and cross-source ones with section 12. A new finding code follows the Doctor rules (`FINDING_CATALOGUE`, the spec, the export allow-list). No values in findings.
 - Benchmark suite ontologies stay single-source, except the two-source variant of #649.
+
+**As built (#648).** Where it says more than, or differs from, the list above:
+
+- A verified query has a column `source_key`: the connection a person named because a table name is in two of them. It is not a cross-source form. Two more codes: `VERIFIED_QUERY_SOURCE_AMBIGUOUS` and `VERIFIED_QUERY_SOURCE_INVALID` (422).
+- A rebuild disables a stored query that is now across connections, and lists one whose connection cannot be told as `notChecked`. The SQL of an answer review is refused across connections (`SQL_CROSS_SOURCE`).
+- The Doctor gives one finding for an unreadable source (`source:<key>`), not one per subject; its affected elements are listed on it. No finding code was added, only reasons and evidence keys.
+- A metric over several connections is not run. A verified query on no one connection gets no quick finding (a layer note), and an inconclusive one in the full examination.
+- `source_model_hash` hashes the document (each dataset's `source` and `source_key`), not the source rows.
+- Graphs built before have no `sourceKey` or `crossSource` until a rebuild.
 
 ## 14. Data Agent (#649)
 
@@ -546,7 +563,7 @@ No other setting and no environment variable is added. The limits of decision 4 
 
 ## 18. Relation to semantic model authoring (epic #618)
 
-[semantic-model-authoring.md](semantic-model-authoring.md) is binding for epic #618 (PR [#633](https://github.com/marinoscar/knecta/pull/633)), which builds on one connection per model. **#618 finishes and merges to `main` first.** Only #636 and #637 start before that; this epic is not branched from the #618 branch. #647 amends the authoring record after the merge.
+[semantic-model-authoring.md](semantic-model-authoring.md) is binding for epic #618 (PR [#633](https://github.com/marinoscar/knecta/pull/633)), which was written for a single connection. **#618 finishes and merges to `main` first.** Only #636 and #637 start before that; this epic is not branched from the #618 branch. #647 amends the authoring record after the merge.
 
 | # | Area | What #618 adds | What this epic changes | Handled in |
 |---|---|---|---|---|
@@ -556,13 +573,13 @@ No other setting and no environment variable is added. The limits of decision 4 
 | 4 | Relationship check | `POST elements/check` proves on one connection; `RELATIONSHIP_NOT_PROVEN` (#620) | The same check proves a cross-connection pair in DuckDB | SMC.10 |
 | 5 | Model tabs | New dataset, relationship and metric editors (#623 to #625) | Source chips and filters on the same Datasets and Relationships tabs | SMC.11, built on the merged editors |
 | 6 | Table picker | A single-select picker for one connection (#623) | The cross-connection picker | SMC.6: one shared component, not two pickers |
-| 7 | Design record | `docs/research/semantic-model-authoring.md` is binding and says one connection per model | Amended to point to this epic's record | SMC.12, after #633 merges; **not** in SMC.1 |
+| 7 | Design record | `docs/research/semantic-model-authoring.md` is binding and says one connection per model | Points to this record for sources | SMC.12, after #633 merges; **not** in SMC.1 |
 | 8 | Shared docs | `docs/specs/SEMANTIC-MODELS.md`, `docs/API.md`, `AGENTS.md` | The same files | Each issue rebases on `main` after #633 |
 | 9 | PostgreSQL driver | Fix in the column listing (`postgresql.driver.ts`) | New table listing in the same file | SMC.2: different function; rebase if #633 merges first |
 
 What #618 does not touch, and so cannot conflict: the Prisma schema, `NewSemanticModelPage.tsx`, the Data Agent, ontologies and the Ontology Doctor.
 
-**Shim (#638).** `SemanticModelSourcesService` (`semantic-models/sources/`: `sourcesOf`, `sourceOfDataset`, `connectionFor`) is the only reader of the sources. `authoring-tables.service.ts`, `table-dataset.ts`, `drafts.service.ts` and the services of #620 are named exceptions of the architecture spec until #647 migrates them.
+**Shim (#638).** Only `semantic-models/sources/` reads the sources table. The services of #618 read the sources through it; the remaining users of the legacy pair are the Ontology Doctor, value index and verified queries (#648) and the Data Agent side (#649), named in the architecture spec.
 
 ## 19. Plan and out of scope
 
@@ -581,7 +598,7 @@ What #618 does not touch, and so cannot conflict: the Prisma schema, `NewSemanti
 
 **Closing (#650).** An end-to-end test (two PostgreSQL databases as two connections, from wizard API path to a Standard mode and a Deep research answer, stating which model calls were stubbed), the guide `docs/guides/SEMANTIC-MODELS-ACROSS-CONNECTIONS.md`, one pass over the specs and `AGENTS.md`, new screenshots (three steps, run page, Relationships tab; desktop and phone, dark and light; old wizard shots removed), and a check of the data lake note of section 1.2: fix it or file a bug with a reproduction.
 
-**Legacy columns.** #647 removes every read of `connection_id` and `database_name` and the shim. The columns (on models and runs), and the `generation_context` column, are dropped by a later migration, one release after.
+**Legacy columns.** #648 and #649 remove the last reads of `connection_id` and `database_name`, and the shim goes with them. The columns (on models and runs), and the `generation_context` column, are dropped by a later migration, one release after.
 
 **Out of scope**
 

@@ -10,6 +10,8 @@ import type { DraftMode } from '../draft-types';
 export interface DatasetDraftPromptParams {
   profile: TableProfile;
   databaseName: string;
+  /** The connection of the dataset and its engine, in a model with several sources. */
+  connection?: string;
   modelName: string;
   batch: DescribeBatch;
   mode: DraftMode;
@@ -29,6 +31,7 @@ export function buildDatasetDraftPrompt(p: DatasetDraftPromptParams): string {
   return buildDescribeDatasetPrompt({
     profile: p.profile,
     databaseName: p.databaseName,
+    connection: p.connection,
     modelName: p.modelName,
     batch: p.batch,
     context: p.context,

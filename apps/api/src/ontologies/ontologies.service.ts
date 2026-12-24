@@ -26,6 +26,7 @@ import { OntologyQueryDto } from './dto/ontology-query.dto';
 import { UpdateOntologyDto } from './dto/update-ontology.dto';
 import { exportGraphToTurtle } from './utils/rdf-exporter.util';
 import { hashSemanticModel } from '../semantic-models/utils/semantic-model-hash';
+import { MODEL_SOURCES_INCLUDE, toModelSources, type ModelSource } from '../semantic-models/sources/source-rows';
 import { BusinessProjectionService } from './business/business-projection.service';
 
 /** Error message of an ontology whose creation was cut short by an API restart (#535). */
@@ -182,8 +183,8 @@ export class OntologiesService implements OnApplicationBootstrap {
    * `createInBackground`.
    */
   async create(dto: CreateOntologyDto, userId: string) {
-    const { ontology, model } = await this.createRecord(dto, userId);
-    return this.build(ontology, model, userId);
+    const { ontology, model, sources } = await this.createRecord(dto, userId);
+    return this.build(ontology, model, sources, userId);
   }
 
   /**
@@ -195,10 +196,10 @@ export class OntologiesService implements OnApplicationBootstrap {
    * build that throws does not leave the row in `creating`.
    */
   async createInBackground(dto: CreateOntologyDto, userId: string) {
-    const { ontology, model } = await this.createRecord(dto, userId);
+    const { ontology, model, sources } = await this.createRecord(dto, userId);
     const id: string = ontology.id;
     this.runningBuilds.add(id);
-    void this.build(ontology, model, userId)
+    void this.build(ontology, model, sources, userId)
       .catch(async (error) => {
         const reason = error instanceof Error ? error.message : String(error);
         this.logger.error(`Background creation of ontology ${id} failed: ${reason}`);
@@ -226,6 +227,7 @@ export class OntologiesService implements OnApplicationBootstrap {
     // Find the semantic model by ID and verify it exists
     const semanticModel = await this.prisma.semanticModel.findUnique({
       where: { id: dto.semanticModelId },
+      include: { sources: MODEL_SOURCES_INCLUDE },
     });
 
     if (!semanticModel) {
@@ -262,7 +264,7 @@ export class OntologiesService implements OnApplicationBootstrap {
       },
     });
 
-    return { ontology, model: semanticModel.model };
+    return { ontology, model: semanticModel.model, sources: toModelSources(semanticModel.sources) };
   }
 
   /**
@@ -270,7 +272,7 @@ export class OntologiesService implements OnApplicationBootstrap {
    * and the model hash) or `failed`, the business seed, the audit event and
    * the value index schedule.
    */
-  private async build(created: any, model: any, userId: string) {
+  private async build(created: any, model: any, sources: readonly ModelSource[], userId: string) {
     let ontology = created;
 
     try {
@@ -279,6 +281,7 @@ export class OntologiesService implements OnApplicationBootstrap {
         await this.neoOntologyService.createGraph(
           ontology.id,
           model,
+          sources,
         );
 
       // Update PG record with success. The model hash marks what the graph
@@ -486,6 +489,7 @@ export class OntologiesService implements OnApplicationBootstrap {
 
     const semanticModel = await this.prisma.semanticModel.findUnique({
       where: { id: existing.semanticModelId },
+      include: { sources: MODEL_SOURCES_INCLUDE },
     });
 
     if (!semanticModel) {
@@ -522,7 +526,7 @@ export class OntologiesService implements OnApplicationBootstrap {
     try {
       await this.neoOntologyService.deleteGraph(id);
       const { nodeCount, relationshipCount } =
-        await this.neoOntologyService.createGraph(id, semanticModel.model);
+        await this.neoOntologyService.createGraph(id, semanticModel.model, toModelSources(semanticModel.sources));
 
       ontology = await this.prisma.ontology.update({
         where: { id },
@@ -581,6 +585,7 @@ export class OntologiesService implements OnApplicationBootstrap {
         ? {
             verifiedQueriesChecked: verifiedQueries.checked,
             verifiedQueriesDisabled: verifiedQueries.disabled.map((d) => d.id),
+            ...(verifiedQueries.notChecked ? { verifiedQueriesNotChecked: verifiedQueries.notChecked.map((q) => q.id) } : {}),
           }
         : {}),
       ...(business?.checked

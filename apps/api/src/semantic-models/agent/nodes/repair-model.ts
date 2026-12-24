@@ -12,6 +12,7 @@
  */
 import { Logger } from '@nestjs/common';
 import { BaseChatModel } from '@langchain/core/language_models/chat_models';
+import { fallbackModelName } from '../../sources/run-sources';
 import { AgentStateType } from '../state';
 import { SemanticModelsService } from '../../semantic-models.service';
 import { extractTokenUsage } from '../utils';
@@ -90,7 +91,7 @@ export function createRepairModelNode(
     let semanticModel = state.semanticModel;
     let updated = findings;
     try {
-      const prompt = buildRepairPrompt({ modelName: state.modelName || `Model for ${state.databaseName}`, elements, instructions: state.instructions || undefined });
+      const prompt = buildRepairPrompt({ modelName: state.modelName || fallbackModelName(state.sources), elements, instructions: state.instructions || undefined });
       const { candidate, raw } = await invokeStructured(llm, RepairOutputSchema, 'repair_model', prompt, {
         phase: 'repair',
         ...window,

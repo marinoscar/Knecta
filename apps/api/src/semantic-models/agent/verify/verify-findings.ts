@@ -48,6 +48,8 @@ export interface VerifyFinding {
    * quote a description, so it never reaches a log or the run report.
    */
   suggestedFix?: string;
+  /** The source of the element's dataset, in a run with several (#644). */
+  sourceKey?: string;
   /** Reported, not a failure (an isolated dataset): no review status change. */
   informational?: boolean;
   status: 'open' | 'repaired';
@@ -64,6 +66,7 @@ export interface StoredFinding {
   message: string;
   status: VerifyFinding['status'];
   pass: number;
+  sourceKey?: string;
   informational?: boolean;
   hasSuggestedFix?: boolean;
 }
@@ -77,6 +80,7 @@ export function storedFinding(f: VerifyFinding): StoredFinding {
     message: f.message,
     status: f.status,
     pass: f.pass,
+    ...(f.sourceKey ? { sourceKey: f.sourceKey } : {}),
     ...(f.informational ? { informational: true } : {}),
     ...(f.suggestedFix ? { hasSuggestedFix: true } : {}),
   };
@@ -380,7 +384,12 @@ function firstExpression(expr: unknown): string | undefined {
  * instructions, data types, time flags, keys and joins, metric expressions.
  * Never a sample value, a min or a max.
  */
-export function compactView(doc: unknown, datasetNames?: Set<string>): Record<string, unknown> {
+export function compactView(
+  doc: unknown,
+  datasetNames?: Set<string>,
+  /** The connection of a dataset and its engine, in a run with several sources. */
+  connectionOf: (dataset: unknown) => string | undefined = () => undefined,
+): Record<string, unknown> {
   const def = definitionOf(doc);
   if (!def) return { datasets: [], relationships: [], metrics: [] };
   const datasets: Obj[] = (Array.isArray(def.datasets) ? def.datasets : []).filter(
@@ -407,6 +416,7 @@ export function compactView(doc: unknown, datasetNames?: Set<string>): Record<st
   return {
     datasets: datasets.map((ds) => ({
       key: ds.name,
+      ...(connectionOf(ds) ? { connection: connectionOf(ds) } : {}),
       ...(datasetLabel(ds) ? { label: datasetLabel(ds) } : {}),
       ...(short(ds.description) ? { description: short(ds.description) } : {}),
       ...aiContextOf(ds),

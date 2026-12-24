@@ -29,6 +29,7 @@ import { ElementAuthoringService } from '../src/semantic-models/elements/element
 import { ElementCheckService } from '../src/semantic-models/elements/element-check.service';
 import { FieldRemapService } from '../src/semantic-models/elements/field-remap.service';
 import { SemanticModelElementsService } from '../src/semantic-models/elements/semantic-model-elements.service';
+import { SourceChoiceService } from '../src/semantic-models/sources/source-choice';
 
 const database = process.env.DATASET_QUERY_IT_DATABASE;
 const describeIfDb = database ? describe : describe.skip;
@@ -144,7 +145,7 @@ describeIfDb('A dataset from a query: create, check, replace (PostgreSQL integra
       ],
     };
     const model = await prisma.semanticModel.create({
-      data: { name: 'shop', model: document, modelVersion: 1, connectionId: connection.id, databaseName: database, connection: { dbType: 'postgresql' }, sources: [] },
+      data: { name: 'shop', model: document, modelVersion: 1, connectionId: connection.id, databaseName: database, connection: { dbType: 'postgresql' }, sources: [{ key: 'shop', connectionId: connection.id, databaseName: database, connection: { name: 'it', dbType: 'postgresql' } }] },
     });
     const elements = new SemanticModelElementsService(prisma);
     await elements.ensureRows(model.id);
@@ -155,8 +156,10 @@ describeIfDb('A dataset from a query: create, check, replace (PostgreSQL integra
     const tester = new DatasetQueryTestService(prisma, discovery, sources as any, settings);
     const queryChecks = new DatasetQueryCheckService(tester);
     const events: any = { emit: jest.fn() };
-    const authoring = new ElementAuthoringService(prisma, elements, events, queryChecks);
-    const checks = new ElementCheckService(prisma, discovery, settings, queryChecks);
+  // The sources of the model are those of the stub above; no request here names another connection
+  const sourceChoice = new SourceChoiceService(prisma, {} as never);
+    const authoring = new ElementAuthoringService(prisma, elements, sources as any, sourceChoice, events, queryChecks);
+    const checks = new ElementCheckService(prisma, discovery, settings, sourceChoice, queryChecks);
     const remaps = new FieldRemapService(prisma, discovery, elements, events, queryChecks);
 
     const id = model.id as string;

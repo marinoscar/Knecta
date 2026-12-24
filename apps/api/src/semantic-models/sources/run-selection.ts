@@ -88,7 +88,7 @@ export function selectionNames(connectionId: string) {
   return { selection: { array_contains: [{ connectionId: connectionId.toLowerCase() }] } };
 }
 
-interface StoredRun {
+export interface StoredRun {
   selection?: unknown;
   connectionId: string | null;
   databaseName: string | null;
@@ -107,14 +107,24 @@ export function selectionOfRun(run: StoredRun): TableReference[] {
 }
 
 /**
- * Until #644 the agent reads one source. A run with more is refused, before
- * any warehouse or model call, rather than answered from its first source.
+ * The connections and databases a stored run reads, in the order its tables
+ * name them. A run that recorded no table names those of its deprecated columns.
  */
-export function multiSourceRefusal(run: StoredRun): { code: 'MULTI_SOURCE_NOT_SUPPORTED'; message: string } | null {
-  const sources = sourcesOfSelection(selectionOfRun(run)).length;
-  if (sources <= 1) return null;
-  return {
-    code: 'MULTI_SOURCE_NOT_SUPPORTED',
-    message: `The run reads ${sources} sources (a connection and a database each). Generating a model from more than one is not supported yet.`,
-  };
+export function sourcesOfRun(run: StoredRun): SourcePair[] {
+  const sources = sourcesOfSelection(selectionOfRun(run)).map((s) => ({ ...s, databaseName: s.databaseName || null }));
+  if (sources.length > 0 || !run.connectionId) return sources;
+  return [{ connectionId: run.connectionId, databaseName: run.databaseName || null }];
+}
+
+/** A schema a run read; `connectionId` is null for an old run whose connection is gone. */
+export interface RunSchema {
+  connectionId: string | null;
+  database: string;
+  schema: string;
+}
+
+/** The schemas a stored run was over; an older run states them beside its connection and database. */
+export function schemasOfRun(run: Omit<StoredRun, 'selectedTables'> & { selectedSchemas: string[] | null }): RunSchema[] {
+  if (Array.isArray(run.selection)) return run.selection as TableReference[];
+  return (run.selectedSchemas ?? []).map((schema) => ({ connectionId: run.connectionId, database: run.databaseName ?? '', schema }));
 }

@@ -35,7 +35,10 @@ import { ElementReplacePlan, ReplaceDependent, droppedFieldDependents, planEleme
 import { syncElements } from './element-sync';
 import { recheckedElement } from './recheck-response';
 import { SemanticModelElementsService, requireModelVersion, throwStaleModelVersion } from './semantic-model-elements.service';
-import { firstSourceType } from '../sources/legacy-source';
+import { addModelSources } from '../sources/source-rows';
+import { RunSource, engineOfDataset, keyRejectedDatasets } from '../sources/run-sources';
+import { SemanticModelSourcesService } from '../sources/semantic-model-sources.service';
+import { ChosenSource, SourceChoiceService, assertKnownSource, placeDataset } from '../sources/source-choice';
 
 type Obj = Record<string, any>;
 type Tx = Prisma.TransactionClient;
@@ -106,6 +109,8 @@ export class ElementAuthoringService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly elements: SemanticModelElementsService,
+    private readonly sources: SemanticModelSourcesService,
+    private readonly sourceChoice: SourceChoiceService,
     @Optional() private readonly events?: EventEmitter2,
     @Optional() private readonly queryChecks?: DatasetQueryCheckService,
   ) {}
@@ -184,16 +189,29 @@ export class ElementAuthoringService {
       throw new BadRequestException({ code: 'METRIC_SCOPE_NOT_SUPPORTED', message: 'A metric belongs to the model, not to a dataset' });
     }
     const document = await this.currentDocument(semanticModelId, version);
+    const modelSources = await this.sources.sourcesOf(semanticModelId);
     const candidate: Candidate = {
+      sources: modelSources,
       kind: body.kind,
       fragment: normalizeFragment(body.kind, body.fragment),
       ...(body.kind === 'field' ? { dataset: body.dataset! } : {}),
       ...(body.kind === 'dataset' ? { relationships: (body.relationships ?? []).map((r) => normalizeFragment('relationship', r)) } : {}),
     };
-    assertDatasetExists(document, candidate);
+    // #670: the rules of a query dataset first; they fill in the sources its query reads, which place it below
     const sourceKind = await this.queryRules(semanticModelId, candidate);
-    assertNoConflict(document, candidate);
-    const result = checkCandidate(document, candidate);
+    // The document with the sources the model has after this write; the stored one stays what the rows are compared with
+    let base = document;
+    let added: RunSource[] = [];
+    if (candidate.kind === 'dataset') {
+      const choice: ChosenSource | null = body.datasetSource ? await this.sourceChoice.choose(modelSources, body.datasetSource) : null;
+      const placed = placeDataset(document, candidate.fragment, modelSources, choice);
+      base = placed.document;
+      Object.assign(candidate, { fragment: placed.fragment, sources: placed.sources });
+      added = choice?.added ?? [];
+    }
+    assertDatasetExists(base, candidate);
+    assertNoConflict(base, candidate);
+    const result = checkCandidate(base, candidate);
     if (!result.checked) throw candidateInvalid(result);
     const checked = result.checked;
 
@@ -203,6 +221,8 @@ export class ElementAuthoringService {
 
     await runBulkTransaction(this.prisma, async (tx) => {
       await this.elements.storeDocument(tx, semanticModelId, version, checked);
+      await addModelSources(tx, semanticModelId, added);
+      if (modelSources.length === 1 && added.length > 0) await keyRejectedDatasets(tx, semanticModelId, modelSources);
       const reused = await rowsOf(tx, semanticModelId, created);
       if (body.kind === 'dataset') await deleteOrphans(tx, semanticModelId, main.key, new Set(reused.map((r) => r.id)));
       await syncElements(tx, semanticModelId, document, checked.document, { origin: 'user' });
@@ -230,6 +250,7 @@ export class ElementAuthoringService {
             key: main.key,
             fields: created.filter((e) => e.kind === 'field').length,
             relationships: created.filter((e) => e.kind === 'relationship').length,
+            ...(added.length > 0 ? { sourcesAdded: added.map(({ connectionId, databaseName }) => ({ connectionId, databaseName })) } : {}),
             modelVersion: version + 1,
             ...sourceKind,
             ...(datasetCheck ? { checkStatus: datasetCheck.status, reasonCode: datasetCheck.reasonCode } : {}),
@@ -261,9 +282,11 @@ export class ElementAuthoringService {
     const version = requireModelVersion(expectedVersion);
     const document = await this.currentDocument(semanticModelId, version);
     const { row, element } = await this.storedElement(semanticModelId, id, document);
-    const databaseType = await this.databaseType(semanticModelId);
+    const sources = await this.sources.sourcesOf(semanticModelId);
+    const databaseType = engineOfDataset(extractElements(document).find((e) => e.kind === 'dataset' && e.key === element.dataset)?.fragment, sources);
     const fragment = normalizeFragment(element.kind, body.fragment, element.fragment);
-    const candidate: Candidate = { kind: element.kind, fragment, replaceKey: element.key };
+    if (element.kind === 'dataset') assertKnownSource(fragment, sources, element.fragment);
+    const candidate: Candidate = { kind: element.kind, fragment, replaceKey: element.key, sources };
     const sourceKind = await this.queryRules(semanticModelId, candidate);
     const removable = sourceKind.sourceKind ? await this.fieldsLeavingResult(semanticModelId, document, element, fragment, userId) : [];
     if (removable.length > 0) candidate.removableFields = removable;
@@ -431,11 +454,6 @@ export class ElementAuthoringService {
     const element = row.inModel ? extractElements(document).find((e) => e.kind === row.kind && e.key === row.key) : undefined;
     if (!element) throw new ConflictException({ code: 'ELEMENT_NOT_IN_MODEL', message: 'The element is rejected or not in the model document' });
     return { row, element };
-  }
-
-  private async databaseType(semanticModelId: string): Promise<string | null> {
-    const model = await this.prisma.semanticModel.findUnique({ where: { id: semanticModelId }, select: { connection: { select: { dbType: true } } } });
-    return firstSourceType(model);
   }
 
   /** The rows of document elements, in document order. */

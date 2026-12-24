@@ -7,7 +7,15 @@
  *
  * Logs hold table names, counts, reason codes and token totals only.
  */
-import { datasetNameFor } from '../../sources/dataset-source';
+import { datasetNameFor, setSourceKey } from '../../sources/dataset-source';
+import {
+  databaseOfProfile,
+  failedTableScope,
+  fallbackModelName,
+  namedSource,
+  promptConnection,
+  tableOfProfile,
+} from '../../sources/run-sources';
 import { Logger } from '@nestjs/common';
 import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import type { SemanticModelsService } from '../../semantic-models.service';
@@ -18,7 +26,7 @@ import { injectFieldDataTypes } from '../utils/inject-field-data-types';
 import { FailedTable, RunDescribeReport, truncateMessage } from '../report/run-report';
 import { describeTable, DescribeTableResult } from '../describe/describe-table';
 import { countFieldsWithoutSynonyms } from '../describe/describe-output';
-import { tableConcurrency } from './profile-tables';
+import { tableConcurrency } from '../utils/source-reads';
 import type { ColumnInfo } from '../../../connections/drivers/driver.interface';
 import type { TableProfile } from '../profile/table-profile';
 import { ContextExceedsModelWindowError, PhaseWindow, usesMarkedCache } from '../../context/context-window';
@@ -27,6 +35,7 @@ const logger = new Logger('DescribeDatasets');
 
 interface TableStatusEntry {
   tableName: string;
+  sourceKey?: string;
   status: 'pending' | 'generating' | 'completed' | 'failed';
   error?: string;
   startedAt?: string;
@@ -48,7 +57,6 @@ function columnsOf(profile: TableProfile): ColumnInfo[] {
 export function createDescribeDatasetsNode(
   llm: BaseChatModel,
   semanticModelsService: SemanticModelsService,
-  databaseName: string,
   runId: string,
   emitProgress: (event: object) => void,
   settings: {
@@ -60,7 +68,10 @@ export function createDescribeDatasetsNode(
   return async (state: AgentStateType) => {
     const profiles = state.tableProfiles ?? [];
     const totalTables = state.selectedTables.length;
-    const modelName = state.modelName || `Model for ${databaseName}`;
+    const { sources } = state;
+    const modelName = state.modelName || fallbackModelName(sources);
+    // The place of each profile among the selected tables
+    const positions = profiles.map((p) => tableOfProfile(p, state.tables));
     const startTimeMs = Date.now();
     const startTime = new Date().toISOString();
 
@@ -72,7 +83,11 @@ export function createDescribeDatasetsNode(
     const results: (OSIDataset | null)[] = new Array(profiles.length).fill(null);
     const tokensUsed = { ...state.tokensUsed };
     const report: RunDescribeReport = { calls: 0, batches: 0, retries: 0, droppedNames: 0, needsReview: [], fieldsWithoutSynonyms: 0 };
-    const tableStatus: TableStatusEntry[] = profiles.map((p) => ({ tableName: p.table, status: 'pending' }));
+    const tableStatus: TableStatusEntry[] = profiles.map((p) => ({
+      tableName: p.table,
+      ...namedSource(p.sourceKey, sources),
+      status: 'pending',
+    }));
     let completed = failedTables.length;
 
     const progress = () => Math.round(20 + (completed / Math.max(1, totalTables)) * 45);
@@ -102,6 +117,7 @@ export function createDescribeDatasetsNode(
     const limit = createConcurrencyLimiter(tableConcurrency());
     await Promise.allSettled(
       profiles.map((profile, i) => {
+        const named = namedSource(profile.sourceKey, sources);
         const before = cacheContext ? cacheWritten : null;
         const described = limit(async () => {
           await before;
@@ -111,9 +127,10 @@ export function createDescribeDatasetsNode(
           tableStatus[i].startedAt = new Date().toISOString();
           emitProgress({
             type: 'progress',
-            currentTable: state.selectedTables.indexOf(profile.table) + 1,
+            currentTable: positions[i] + 1,
             totalTables,
             tableName: profile.table,
+            ...named,
             phase: 'generate',
             percentComplete: progress(),
           });
@@ -121,7 +138,8 @@ export function createDescribeDatasetsNode(
           let result: DescribeTableResult;
           try {
             result = await describeTable(llm, profile, {
-              databaseName,
+              databaseName: databaseOfProfile(profile, sources),
+              connection: promptConnection(profile.sourceKey, sources),
               datasetName: names[i],
               modelName,
               instructions: state.instructions ?? undefined,
@@ -161,6 +179,7 @@ export function createDescribeDatasetsNode(
               profile.columns.filter((c) => c.sampleValues.length > 0).map((c) => [c.name.toLowerCase(), c.sampleValues]),
             );
             injectFieldDataTypes(result.dataset, columnsOf(profile), samples);
+            if (named.sourceKey) setSourceKey(result.dataset, named.sourceKey);
             results[i] = result.dataset;
             report.needsReview.push(...result.needsReview);
             report.fieldsWithoutSynonyms = (report.fieldsWithoutSynonyms ?? 0) + countFieldsWithoutSynonyms(result.dataset);
@@ -169,7 +188,8 @@ export function createDescribeDatasetsNode(
             emitProgress({
               type: 'table_complete',
               tableName: profile.table,
-              tableIndex: state.selectedTables.indexOf(profile.table) + 1,
+              ...named,
+              tableIndex: positions[i] + 1,
               totalTables,
               datasetName: result.dataset.name,
             });
@@ -179,11 +199,16 @@ export function createDescribeDatasetsNode(
             );
           } else {
             failedTables.push(profile.table);
-            failedTableDetails.push({ table: profile.table, reasonCode: result.reasonCode, message: truncateMessage(result.message) });
+            failedTableDetails.push({
+              table: profile.table,
+              ...failedTableScope(state.tables[positions[i]], sources),
+              reasonCode: result.reasonCode,
+              message: truncateMessage(result.message),
+            });
             tableStatus[i].status = 'failed';
             tableStatus[i].error = result.message;
             tableStatus[i].completedAt = new Date().toISOString();
-            emitProgress({ type: 'table_error', tableName: profile.table, error: result.message });
+            emitProgress({ type: 'table_error', tableName: profile.table, ...named, error: result.message });
             logger.warn(`Failed to describe ${profile.table} (${result.reasonCode})`);
           }
           await persistProgress();

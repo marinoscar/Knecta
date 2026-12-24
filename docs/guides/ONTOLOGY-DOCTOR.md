@@ -52,6 +52,8 @@ There are two kinds:
 
 A quick check-up keeps the results of the last full examination while the semantic model has not changed. Such a finding says "Found by the full examination on" and the date.
 
+When the model uses several connections, each is checked on its own. A connection that cannot be reached is one finding that names it and what stands on it; the others are still checked, and the verdict is **Needs attention** at best. The full examination proves a relationship between two connections by comparing a sample of keys, and does not run a metric that uses data from two.
+
 A check-up runs in the background. You can leave the page, or **Cancel** it. One runs at a time for each ontology.
 
 The **Semantic model** card of a quick check-up may say that some relationships and metrics have never been checked. That does not change the verdict; a full examination tests them.

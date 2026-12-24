@@ -11,6 +11,8 @@
  * the dataset `label` at the top). Readers accept both places.
  */
 
+import { sourceNames } from '../sourceNames';
+
 type Obj = Record<string, any>;
 
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -93,6 +95,12 @@ function locate(doc: unknown, key: string, kind: 'dataset' | 'field'): Located |
   return fieldIndex < 0 ? null : { datasetIndex, fieldIndex };
 }
 
+/** Every dataset of the document. */
+export function datasetsOf(doc: unknown): Obj[] {
+  const list = definition(doc)?.datasets;
+  return Array.isArray(list) ? list.filter(isObj) : [];
+}
+
 /** The dataset's Ossie object, or null when it is not in the document. */
 export function findDataset(doc: unknown, key: string): Obj | null {
   const at = locate(doc, key, 'dataset');
@@ -144,7 +152,10 @@ export function fieldSourceColumn(field: Obj | null): string | null {
 
 /** The schema and table of a dataset's source (`db.schema.table`), in the stored letter case, or null. */
 export function sourceTable(dataset: Obj | null): { schema: string; table: string } | null {
-  const parts = text(dataset?.source).trim().replace(/["`[\]]/g, '').split('.');
+  const source = text(dataset?.source).trim();
+  const names = sourceNames(source);
+  // A source stored before names were quoted can have a dot in one of them
+  const parts = names && names.length <= 3 ? names : source.replace(/["`[\]]/g, '').split('.');
   const [schema, table] = parts.slice(-2);
   return parts.length >= 2 && schema && table ? { schema, table } : null;
 }

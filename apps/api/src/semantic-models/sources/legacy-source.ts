@@ -5,7 +5,8 @@ import { ConflictException } from '@nestjs/common';
  * first source of a model or a run from the deprecated columns through these
  * functions, and nowhere else. Every caller is a named exception in
  * `test/architecture/semantic-model-sources.spec.ts`, with the issue that
- * moves it to `SemanticModelSourcesService`; #647 deletes this file.
+ * moves it to `SemanticModelSourcesService`. The last of them (#645, #648,
+ * #649) deletes this file.
  */
 
 interface LegacyPair {

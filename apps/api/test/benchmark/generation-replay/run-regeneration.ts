@@ -4,6 +4,7 @@
  * against any Prisma-shaped store (the in-memory fake of the element tests,
  * or a real PostgreSQL). No model key; no paid call.
  */
+import { fixtureScope } from './run-replay';
 import { buildAgentGraph } from '../../../src/semantic-models/agent/graph';
 import { FIXTURE_SCHEMA } from '../../../src/benchmarks/packs/knecta-fixture/data';
 import { inlineKnectaDocument } from '../../../src/semantic-models/agent/osi/knecta-extensions';
@@ -32,26 +33,17 @@ export async function runRegeneration(opts: {
   connectionId?: string;
 }) {
   const service = { updateRunProgress: async () => undefined };
-  const connectionId = opts.connectionId ?? REPLAY_CONNECTION;
   const graph = buildAgentGraph(
     opts.llm as any,
     opts.discovery as any,
     opts.prisma,
     service as any,
-    connectionId,
-    opts.userId,
-    'fixture',
-    [FIXTURE_SCHEMA],
-    opts.context.tables,
     opts.runId,
     () => undefined,
   );
   return graph.invoke({
-    connectionId,
+    ...fixtureScope(opts.connectionId ?? REPLAY_CONNECTION, opts.context.tables),
     userId: opts.userId,
-    databaseName: 'fixture',
-    selectedSchemas: [FIXTURE_SCHEMA],
-    selectedTables: opts.context.tables,
     runId: opts.runId,
     modelName: 'knecta_fixture_generated',
     semanticModelId: opts.context.semanticModelId,

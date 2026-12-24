@@ -43,9 +43,10 @@ describe('Semantic model import, validate and export (Integration)', () => {
     resetPrismaMock();
     setupBaseMocks();
     mockPrismaTransaction();
-    context.prismaMock.semanticModel.findUnique.mockResolvedValue(
-      createMockSemanticModel({ id, connectionId, name: 'Shop', model: storedShop(), modelVersion: 3, tableCount: 3 }),
-    );
+    context.prismaMock.semanticModel.findUnique.mockResolvedValue({
+      ...createMockSemanticModel({ id, connectionId, name: 'Shop', model: storedShop(), modelVersion: 3, tableCount: 3 }),
+      sources: [{ key: 'shop', connectionId, databaseName: 'testdb', connection: { name: 'Shop', dbType: 'postgresql' } }],
+    });
     // The source check cannot reach a connection here: it reports inconclusive
     context.prismaMock.dataConnection.findUnique.mockResolvedValue(null);
   });

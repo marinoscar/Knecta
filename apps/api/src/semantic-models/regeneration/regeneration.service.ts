@@ -5,7 +5,7 @@ import { DiscoveryService } from '../../discovery/discovery.service';
 import { SemanticModelsService } from '../semantic-models.service';
 import { definitionOf } from '../elements/element-document';
 import { inlineKnectaDocument } from '../agent/osi/knecta-extensions';
-import type { CreateRegenerationRunBody } from '../dto/create-regeneration-run.dto';
+import type { CreateRegenerationRunBody, RegenerationTable } from '../dto/create-regeneration-run.dto';
 import { effectiveRunInstructions, normalizeGenerationContext } from '../context/generation-context';
 import { GenerationContextService } from '../context/generation-context.service';
 import {
@@ -17,17 +17,51 @@ import {
   outstandingFailedTables,
   tableNameKey,
 } from './regeneration-types';
-import { DriftCatalog, computeSchemaDrift, modelTables } from './schema-drift';
-import { CatalogReadOptions, catalogSchemas, readModelColumns, readSchemaTables } from '../catalog/catalog-listing';
-import { withFirstSource } from '../sources/legacy-source';
-import { TableKeys, datasetsNotRead, datasetTable } from '../sources/dataset-source';
-import { MODEL_SOURCES_INCLUDE, toModelSources } from '../sources/source-rows';
+import { readModelDrift } from './source-drift';
+import { SourceRef, TableKeys, datasetTable, sourceOfDataset } from '../sources/dataset-source';
+import { MODEL_SOURCES_INCLUDE, sourcesToRead, toModelSources } from '../sources/source-rows';
+import { unknownSource } from '../sources/source-choice';
+import { runTableName, sourceOfPair } from '../sources/run-sources';
+import {
+  TableReference,
+  assertSelectionSize,
+  normalizeSelection,
+  runSelectionColumns,
+  schemasOfRun,
+  selectionOfLegacyBody,
+  sourcesOfSelection,
+} from '../sources/run-selection';
 
 /** Statuses of a run that is not over. */
 const LIVE_RUN_STATUSES = ['pending', 'planning', 'executing'] as const;
 
 type Obj = Record<string, any>;
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/** A table in a source of the model. The database is that of the source; `named` counts when the source covers them all. */
+const tableIn = (source: SourceRef, schema: string, table: string, named?: string | null): TableReference => ({
+  connectionId: source.connectionId,
+  database: source.databaseName || named || '',
+  schema,
+  table,
+});
+
+const tableNameOf = (table: RegenerationTable): string => (typeof table === 'string' ? table : runTableName(table));
+
+/** `tableIn` for a table known as `schema.table`. */
+const tableNamed = (source: SourceRef, name: string, database?: string | null): TableReference =>
+  selectionOfLegacyBody({ connectionId: source.connectionId, databaseName: source.databaseName || database || '', selectedTables: [name] })[0];
+
+/** Where a failed table was read. */
+function locateFailed(failed: OutstandingFailedTable, sources: readonly SourceRef[]): TableReference {
+  const source = sources.find((s) => s.key === failed.sourceKey) ?? sources[0];
+  return tableNamed(source, failed.table, failed.database);
+}
+
+const sameReference = (a: TableReference, b: TableReference): boolean =>
+  a.connectionId.toLowerCase() === b.connectionId.toLowerCase() &&
+  a.database === b.database &&
+  tableNameKey(runTableName(a)) === tableNameKey(runTableName(b));
 
 /**
  * SMQ.16 (#324): regenerate part of an existing semantic model (one or more
@@ -50,7 +84,14 @@ export class SemanticModelRegenerationService {
   async createRun(modelId: string, body: CreateRegenerationRunBody, userId: string, expectedVersion?: number) {
     const model = await this.prisma.semanticModel.findUnique({
       where: { id: modelId },
-      select: { id: true, name: true, connectionId: true, databaseName: true, model: true, modelVersion: true, generationContext: true },
+      select: {
+        id: true,
+        name: true,
+        model: true,
+        modelVersion: true,
+        generationContext: true,
+        sources: MODEL_SOURCES_INCLUDE,
+      },
     });
     if (!model) throw new NotFoundException(`Semantic model with ID ${modelId} not found`);
     if (!model.model || !definitionOf(model.model)) {
@@ -75,7 +116,11 @@ export class SemanticModelRegenerationService {
       });
     }
 
-    const { datasets, tables } = await this.resolveScope(modelId, model.model, body);
+    const sources: SourceRef[] = sourcesToRead(model);
+    const { datasets, selection } = await this.resolveScope(modelId, model.model, body, sources);
+    assertSelectionSize(selection);
+    const added = sourcesOfSelection(selection).filter((pair) => !sourceOfPair(pair, sources));
+    if (added.length > 0) await this.semanticModels.assertNewSources(added.map((s) => s.connectionId));
 
     // SMS.1: the run reads the model's saved context (default) or the one given for this run,
     // in the same prompt block as the one-off instructions (context first)
@@ -91,18 +136,14 @@ export class SemanticModelRegenerationService {
       kind: 'regeneration',
       scope: body.scope,
       datasets,
-      tables,
+      tables: selection.map(runTableName),
       includeMetrics: body.includeMetrics ?? false,
       baseModelVersion,
     };
-    const source = withFirstSource(model);
     const run = await this.prisma.semanticModelRun.create({
       data: {
         semanticModelId: modelId,
-        connectionId: source.connectionId,
-        databaseName: source.databaseName,
-        selectedSchemas: [...new Set(tables.map((t) => t.split('.')[0]))],
-        selectedTables: tables,
+        ...runSelectionColumns(selection),
         name: model.name,
         instructions,
         status: 'pending',
@@ -121,6 +162,7 @@ export class SemanticModelRegenerationService {
           scope: plan.scope,
           datasets: plan.datasets.length,
           tables: plan.tables.length,
+          ...(added.length > 0 ? { sourcesAdded: added.map(({ connectionId, databaseName }) => ({ connectionId, databaseName })) } : {}),
           includeMetrics: plan.includeMetrics,
           baseModelVersion: plan.baseModelVersion,
           contextMode,
@@ -135,8 +177,13 @@ export class SemanticModelRegenerationService {
     return this.semanticModels.getRun(run.id);
   }
 
-  /** Datasets and `schema.table` names of a scope; 400/409 with the offending keys. */
-  private async resolveScope(modelId: string, doc: unknown, body: CreateRegenerationRunBody): Promise<{ datasets: string[]; tables: string[] }> {
+  /** The datasets of a scope and where its tables are; 400/409 with the offending keys. */
+  private async resolveScope(
+    modelId: string,
+    doc: unknown,
+    body: CreateRegenerationRunBody,
+    sources: readonly SourceRef[],
+  ): Promise<{ datasets: string[]; selection: TableReference[] }> {
     const def = definitionOf(doc)!;
     const modelDatasets: Obj[] = (Array.isArray(def.datasets) ? def.datasets : []).filter(isObj);
     if (body.scope === 'datasets') {
@@ -145,51 +192,91 @@ export class SemanticModelRegenerationService {
       if (unknown.length > 0) {
         throw new BadRequestException({ code: 'UNKNOWN_DATASETS', message: 'These datasets are not in the model', details: { keys: unknown } });
       }
-      const tables: string[] = [];
+      const selection: TableReference[] = [];
       const noSource: string[] = [];
       for (const n of names) {
-        const s = datasetTable(modelDatasets.find((d) => d.name === n));
-        if (s) tables.push(`${s.schema}.${s.table}`);
+        const dataset = modelDatasets.find((d) => d.name === n);
+        const table = datasetTable(dataset, sources);
+        const source = sourceOfDataset(dataset, sources);
+        if (table && source) selection.push(tableIn(source, table.schema, table.table, table.database));
         else noSource.push(n);
       }
       if (noSource.length > 0) {
-        throw new BadRequestException({ code: 'DATASET_WITHOUT_TABLE', message: 'These datasets name no schema.table source', details: { keys: noSource } });
+        throw new BadRequestException({
+          code: 'DATASET_WITHOUT_TABLE',
+          message: 'These datasets name no schema.table source, or not which connection of the model it is in',
+          details: { keys: noSource },
+        });
       }
-      return { datasets: names, tables: [...new Set(tables)] };
+      return { datasets: names, selection: normalizeSelection(selection) };
     }
+
+    const asked = (body.tables ?? []).map((t) => ({ name: tableNameOf(t), at: this.locate(t, sources) }));
     if (body.scope === 'failed_tables') {
-      const outstanding = await this.failedTables(modelId, doc);
+      const outstanding = await this.failedTables(modelId, doc, sources);
       if (outstanding.length === 0) {
         throw new ConflictException({ code: 'NO_FAILED_TABLES', message: 'The model has no failed table to retry' });
       }
-      const byKey = new Map(outstanding.map((f) => [tableNameKey(f.table), f.table]));
-      const asked = body.tables ? [...new Set(body.tables)] : outstanding.map((f) => f.table);
-      const notFailed = asked.filter((t) => !byKey.has(tableNameKey(t)));
+      const failed = outstanding.map((f) => ({ name: tableNameKey(f.table), at: locateFailed(f, sources) }));
+      if (!body.tables) return { datasets: [], selection: normalizeSelection(failed.map((f) => f.at)) };
+      const notFailed: string[] = [];
+      const selection = body.tables.flatMap((t, i) => {
+        const same = failed.filter((f) => f.name === tableNameKey(asked[i].name));
+        const there = same.filter((f) => sameReference(f.at, asked[i].at));
+        // A plain name is of the first source; when it did not fail there, wherever a table of that name did
+        const found = there.length > 0 || typeof t !== 'string' ? there : same;
+        if (found.length === 0) notFailed.push(asked[i].name);
+        return found.map((f) => f.at);
+      });
       if (notFailed.length > 0) {
         throw new BadRequestException({ code: 'NOT_FAILED_TABLES', message: 'These tables are not failed tables of the model', details: { keys: notFailed } });
       }
-      return { datasets: [], tables: asked.map((t) => byKey.get(tableNameKey(t))!) };
+      return { datasets: [], selection: normalizeSelection(selection) };
     }
-    const keys = new TableKeys(modelDatasets);
+
+    const keys = new TableKeys(modelDatasets, sources);
     const present = new Set(modelDatasets.map((d) => keys.ofDataset(d)).filter(Boolean));
-    const asked = [...new Set(body.tables ?? [])];
-    const already = asked.filter((t) => present.has(tableNameKey(t)));
+    const already = asked.filter(({ name, at }) => {
+      const source = sourceOfPair({ connectionId: at.connectionId, databaseName: at.database }, sources);
+      const key = source && keys.ofName(name, { sourceKey: source.key, database: at.database });
+      return !!key && present.has(key);
+    });
     if (already.length > 0) {
-      throw new ConflictException({ code: 'TABLES_IN_MODEL', message: 'These tables are already in the model', details: { keys: already } });
+      throw new ConflictException({
+        code: 'TABLES_IN_MODEL',
+        message: 'These tables are already in the model',
+        details: { keys: already.map((t) => t.name) },
+      });
     }
-    return { datasets: [], tables: asked };
+    return { datasets: [], selection: normalizeSelection(asked.map((t) => t.at)) };
+  }
+
+  /** Where a table of the request is; 400 `UNKNOWN_SOURCE` for a key the model does not have. */
+  private locate(table: RegenerationTable, sources: readonly SourceRef[]): TableReference {
+    if (typeof table === 'string') return tableNamed(sources[0], table);
+    if ('connectionId' in table) return table;
+    const source = sources.find((s) => s.key === table.sourceKey);
+    if (!source) throw unknownSource(table.sourceKey);
+    return tableIn(source, table.schema, table.table);
   }
 
   /** Tables that failed in a completed run of the model and are still not in it. */
-  async failedTables(modelId: string, doc?: unknown): Promise<OutstandingFailedTable[]> {
-    const model = doc === undefined ? await this.prisma.semanticModel.findUnique({ where: { id: modelId }, select: { model: true } }) : { model: doc };
+  async failedTables(modelId: string, doc?: unknown, sources?: readonly SourceRef[]): Promise<OutstandingFailedTable[]> {
+    if (doc === undefined || !sources) {
+      const model = await this.prisma.semanticModel.findUnique({
+        where: { id: modelId },
+        select: { model: true, sources: MODEL_SOURCES_INCLUDE },
+      });
+      doc = model?.model ?? null;
+      sources = toModelSources(model?.sources);
+    }
     const runs = await this.prisma.semanticModelRun.findMany({
       where: { semanticModelId: modelId, status: 'completed' },
       orderBy: { createdAt: 'desc' },
       select: { id: true, report: true },
       take: 50,
     });
-    return outstandingFailedTables(model?.model ?? null, runs);
+    return outstandingFailedTables(doc, runs, sources);
   }
 
   /**
@@ -219,35 +306,30 @@ export class SemanticModelRegenerationService {
 
   /**
    * `GET /api/semantic-models/:id/drift`: the model against the live catalog.
-   * Read-only discovery calls (table and column listings), no model call. A
-   * listing that fails is `inconclusive` with a reason code, never "no drift".
+   * Read-only discovery calls (table and column listings) on each source of the
+   * model, no model call. A listing that fails is `inconclusive` with a reason
+   * code, and a source that cannot be read `unavailable`, never "no drift".
    */
   async drift(modelId: string) {
     const model = await this.prisma.semanticModel.findUnique({
       where: { id: modelId },
-      select: { id: true, connectionId: true, databaseName: true, model: true, modelVersion: true, sources: MODEL_SOURCES_INCLUDE },
+      select: { id: true, model: true, modelVersion: true, sources: MODEL_SOURCES_INCLUDE },
     });
     if (!model) throw new NotFoundException(`Semantic model with ID ${modelId} not found`);
     if (!model.model || !definitionOf(model.model)) {
       throw new ConflictException({ code: 'MODEL_EMPTY', message: 'The semantic model has no document' });
     }
 
-    const source = withFirstSource(model);
-    const runs = await this.prisma.semanticModelRun.findMany({ where: { semanticModelId: modelId }, select: { selectedSchemas: true }, take: 50 });
-    const notRead = datasetsNotRead(definitionOf(model.model)!.datasets ?? [], toModelSources(model.sources));
-    const schemas = catalogSchemas(model.model, runs.flatMap((r) => r.selectedSchemas ?? []), notRead);
-    const options: CatalogReadOptions = {
+    const sources = sourcesToRead(model);
+    const runs = await this.prisma.semanticModelRun.findMany({
+      where: { semanticModelId: modelId },
+      select: { selection: true, connectionId: true, databaseName: true, selectedSchemas: true },
+      take: 50,
+    });
+    const failed = await this.failedTables(modelId, model.model, sources);
+    const drift = await readModelDrift(this.discovery, model.model, sources, runs.flatMap(schemasOfRun), failed, {
       onReadFailed: (errorName, reason) => this.logger.warn(`Drift catalog read failed (${errorName}, ${reason})`),
-    };
-    const schemaReads = await readSchemaTables(this.discovery, source, schemas, options);
-    const catalog: DriftCatalog = {
-      schemas: schemaReads,
-      columns: await readModelColumns(this.discovery, source, model.model, schemaReads, options, notRead),
-      notRead,
-    };
-
-    const failed = await this.failedTables(modelId, model.model);
-    const drift = computeSchemaDrift(model.model, catalog, failed.map((f) => f.table));
+    });
     this.logger.log(`Drift of model ${modelId}: ${drift.status} ${JSON.stringify(drift.counts)}`);
     return {
       semanticModelId: modelId,

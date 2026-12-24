@@ -12,6 +12,7 @@ import { CheckedOssieDocument, checkOssieDocument } from '../agent/osi/ossie-doc
 import { validateAndFixModel } from '../agent/validation/structural-validator';
 import { normalizedDatasetQuery } from '../sources/dataset-query';
 import {
+  SourceRef,
   TableKeys,
   datasetTable,
   isQueryDataset,
@@ -53,6 +54,8 @@ export interface Candidate {
   datasetFragment?: Obj;
   /** Stored fields a replaced query dataset may lose: their column left the result of its new query (#670). */
   removableFields?: readonly string[];
+  /** The sources of the model, to tell the tables of its datasets apart. */
+  sources?: readonly SourceRef[];
 }
 
 /** Where a part of the candidate sits in the spliced document. */
@@ -147,7 +150,7 @@ export function candidateConflicts(document: unknown, c: Candidate): { key: stri
   let sourceDataset: string | null = null;
   if (c.kind === 'dataset' && typeof c.fragment.source === 'string') {
     const stored = elements.find((e) => e.kind === 'dataset' && e.key === c.replaceKey);
-    const keys = new TableKeys([...elements.filter((e) => e.kind === 'dataset').map((e) => e.fragment), c.fragment]);
+    const keys = new TableKeys([...elements.filter((e) => e.kind === 'dataset').map((e) => e.fragment), c.fragment], c.sources);
     if (!stored || !sameSource(stored.fragment, c.fragment, keys)) {
       const other = elements.find((e) => e.kind === 'dataset' && e.key !== c.replaceKey && sameSource(e.fragment, c.fragment, keys));
       sourceDataset = other?.key ?? null;

@@ -161,3 +161,31 @@ describe('regeneration flow', () => {
     expect(screen.queryByTestId('agent-log')).not.toBeInTheDocument();
   });
 });
+
+/** #647: two connections of the model have the same failed table. */
+it('retries the failed table of one connection, not its namesake on the other', async () => {
+  serve();
+  const sources = [
+    { key: 'sales', connectionId: 'c-1', connectionName: 'Sales Postgres', dbType: 'postgresql', databaseName: 'retail' },
+    { key: 'ops', connectionId: 'c-2', connectionName: 'Operations Postgres', dbType: 'postgresql', databaseName: 'ops' },
+  ];
+  const failed: OutstandingFailedTable[] = sources.map((s) => ({ table: 'public.inventory', sourceKey: s.key, reasonCode: 'timeout', message: 'timed out', runId: 'r-0' }));
+  function Several() {
+    const flow = useRegenerationFlow({ modelId: MODEL, modelVersion: 7, failedTables: failed, sources, onFinished: vi.fn() });
+    return (
+      <>
+        <button onClick={() => flow.start({ scope: 'failed_tables' })}>open</button>
+        {flow.dialogs}
+      </>
+    );
+  }
+  const user = userEvent.setup();
+  render(<Several />);
+  await user.click(screen.getByRole('button', { name: 'open' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Retry failed tables' });
+  await user.click(within(dialog).getByRole('checkbox', { name: /Sales Postgres/ }));
+  expect(within(dialog).getByRole('checkbox', { name: /Operations Postgres/ })).toBeChecked();
+  await user.click(within(dialog).getByRole('button', { name: 'Retry' }));
+  await waitFor(() => expect(posted).toHaveLength(1));
+  expect(posted[0].body).toEqual({ scope: 'failed_tables', tables: [{ sourceKey: 'ops', schema: 'public', table: 'inventory' }], includeMetrics: false });
+});

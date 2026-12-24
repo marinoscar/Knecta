@@ -24,7 +24,13 @@ export interface TreatmentContext {
   index: DependencyIndex;
   /** The engine only: a finding is stored and exported, so it never holds the connection's user or role name. */
   connection: Pick<GrantConnection, 'dbType'>;
+  /** The engine of each source, by key; a finding with a `sourceKey` in its evidence is about that one. */
+  dbTypes?: ReadonlyMap<string, string>;
 }
+
+/** The source a finding names; null for a model with one. */
+export const sourceKeyOf = (evidence: Record<string, unknown>): string | null =>
+  typeof evidence.sourceKey === 'string' ? evidence.sourceKey : null;
 
 type Params = TreatmentOption['params'];
 type TreatmentRule = (finding: RawFinding, ctx: TreatmentContext) => Treatment;
@@ -135,8 +141,9 @@ function tableRemoved(finding: RawFinding, { index }: TreatmentContext): Treatme
   return concepts.length > 0 ? treatment(option('open_concept_mapping', oneOrMore('concept', 'concepts', concepts)), [remove]) : treatment(remove);
 }
 
-function tableUnreadable(finding: RawFinding, { connection }: TreatmentContext): Treatment {
+function tableUnreadable(finding: RawFinding, { connection, dbTypes }: TreatmentContext): Treatment {
   const { evidence, subject } = finding;
+  if (evidence.reason === 'source_unresolved') return treatment(option('edit_model', oneOrMore('dataset', 'datasets', datasetsOf(finding))));
   if (evidence.reason !== 'permission_denied') return treatment(option('rerun_checkup'));
   // The warehouse check lists the hidden columns in `columns` of a `partial` finding
   const listed = namesIn(finding, 'hiddenColumns');
@@ -145,7 +152,7 @@ function tableUnreadable(finding: RawFinding, { connection }: TreatmentContext):
   return treatment(
     option('grant_read_access', {
       source,
-      statement: buildGrantStatement({ dbType: connection.dbType, grantee: null, source, hiddenColumns }),
+      statement: buildGrantStatement({ dbType: dbTypes?.get(sourceKeyOf(evidence) ?? '') ?? connection.dbType, grantee: null, source, hiddenColumns }),
       ...(hiddenColumns.length > 0 ? { hiddenColumns } : {}),
     }),
   );

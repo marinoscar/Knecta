@@ -14,6 +14,7 @@ import { createFreshDatabase, describeSourcesPg, dropDatabase, migrateDatabase, 
 import { createPersistNode } from '../src/semantic-models/agent/nodes/persist-model';
 import { SemanticModelsService } from '../src/semantic-models/semantic-models.service';
 import { newModelSources } from '../src/semantic-models/sources/source-rows';
+import { loadRunScope } from '../src/semantic-models/sources/run-sources';
 import { runSelectionColumns } from '../src/semantic-models/sources/run-selection';
 import { SemanticModelSourcesService } from '../src/semantic-models/sources/semantic-model-sources.service';
 import { findConnectionUse, removeConnection } from '../src/connections/connection-removal';
@@ -86,11 +87,35 @@ describeSourcesPg('Model sources on PostgreSQL (integration, #638)', () => {
     await dropDatabase(DB);
   });
 
+  describe('the name of a new run (#643)', () => {
+    const create = async (name: string, options = {}) =>
+      service.createRun(
+        { name, selection: [{ connectionId: await newConnection(), database: 'db', schema: 'public', table: 't' }] },
+        userId,
+        options,
+      );
+
+    it('is refused when a model has it, whatever its case and outer spaces; wildcards are plain characters', async () => {
+      const connectionId = await newConnection();
+      for (const name of [' Margen 100%_\\ Ñandú ', 'Costos']) await newModel(name, { connectionId, databaseName: 'db' });
+      const before = await prisma.semanticModelRun.count();
+
+      for (const name of ['margen 100%_\\ ñandú', 'COSTOS', ' costos ']) {
+        expect(await refusal(create(name))).toMatchObject({ code: 'SEMANTIC_MODEL_NAME_TAKEN' });
+      }
+      expect(await prisma.semanticModelRun.count()).toBe(before);
+
+      for (const name of ['Cost%', 'Costo_', '%', 'Costo']) await create(name);
+      // The benchmark's generated variant is built next to the one it replaces
+      await create('Costos', { trustedConnections: true, allowTakenName: true });
+      expect(await prisma.semanticModelRun.count()).toBe(before + 5);
+    });
+  });
+
   describe('storing a generated model', () => {
-    const state = (connectionId: string, runId: string, name: string): any => ({
+    const state = async (connectionId: string, runId: string, name: string): Promise<any> => ({
       runId,
-      connectionId,
-      databaseName: 'ventas',
+      ...(await loadRunScope(prisma, [{ connectionId, database: 'ventas', schema: 'public', table: 'orders' }])),
       userId,
       modelName: name,
       selectedTables: ['public.orders'],
@@ -100,8 +125,8 @@ describeSourcesPg('Model sources on PostgreSQL (integration, #638)', () => {
       datasets: [],
       phases: [],
     });
-    const persist = (connectionId: string, runId: string, name: string) =>
-      createPersistNode(asPrisma())(state(connectionId, runId, name));
+    const persist = async (connectionId: string, runId: string, name: string) =>
+      createPersistNode(asPrisma())(await state(connectionId, runId, name));
     const nothingStored = async (name: string, connectionId: string) => {
       expect(await prisma.semanticModel.count({ where: { name } })).toBe(0);
       expect(await prisma.semanticModelSource.count({ where: { connectionId } })).toBe(0);
@@ -204,6 +229,37 @@ describeSourcesPg('Model sources on PostgreSQL (integration, #638)', () => {
     it('keeps the key when the connection is renamed', async () => {
       await prisma.dataConnection.update({ where: { id: first }, data: { name: 'Otro Nombre' } });
       expect((await sources.sourcesOf(modelId))[0]).toMatchObject({ key: 'lectura-uno', connectionName: 'Otro Nombre' });
+    });
+  });
+
+  describe('reading runs (#646)', () => {
+    it('gives their sources and counts the parts of their context, without its text in the counts', async () => {
+      const [first, second] = [await newConnection('Corrida Uno'), await newConnection('Corrida Dos', 'snowflake')];
+      const model = await newModel('run sources', { connectionId: first, databaseName: 'db' }, { connectionId: second, databaseName: null });
+      const semanticModelId = model.id;
+      const part = (kind: string, text: string) => ({ kind, title: kind === 'file' ? 'a.md' : '', text });
+      const contextParts = [part('file', 'uno ñ 🚀'), part('text', 'dos'), part('file', 'tres')];
+      const whole = await newRun([second, first], { semanticModelId, contextParts, instructions: 'joined text 🚀' });
+      const oldText = await newRun([first], { semanticModelId, selection: undefined, instructions: 'old' });
+      const empty = await newRun([first], { semanticModelId });
+
+      const uno = { key: 'corrida-uno', connectionId: first, connectionName: 'Corrida Uno', dbType: 'postgresql', databaseName: 'db' };
+      const dos = { key: 'corrida-dos', connectionId: second, connectionName: 'Corrida Dos', dbType: 'snowflake', databaseName: 'db' };
+      const expected = new Map([
+        [whole.id, { sources: [dos, uno], contextSummary: { parts: 3, files: 2, characters: 'joined text 🚀'.length } }],
+        [oldText.id, { sources: [uno], contextSummary: { parts: null, files: null, characters: 3 } }],
+        [empty.id, { sources: [uno], contextSummary: { parts: 0, files: 0, characters: 0 } }],
+      ]);
+
+      const listed = await service.listRuns(semanticModelId);
+      const all = (await service.listAllRuns({ pageSize: 100 })).runs;
+      expect(listed).toHaveLength(3);
+      for (const [id, view] of expected) {
+        for (const run of [listed.find((r) => r.id === id), all.find((r) => r.id === id), await service.getRunWithContext(id)]) {
+          expect(run).toMatchObject(view);
+        }
+      }
+      expect(listed[0]).not.toHaveProperty('contextParts');
     });
   });
 

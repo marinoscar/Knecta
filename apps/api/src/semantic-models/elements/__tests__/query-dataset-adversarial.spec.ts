@@ -17,6 +17,7 @@ import { SemanticModelElementsService } from '../semantic-model-elements.service
 import { authoringDocument, typed } from './authoring-fixtures';
 import { createFakePrisma } from './fake-prisma';
 import { expr } from './fixtures';
+import { SourceChoiceService } from '../../sources/source-choice';
 
 const USER = '00000000-0000-4000-8000-000000000001';
 /** A literal of the query: it may never reach a log line or an audit row. */
@@ -39,7 +40,7 @@ async function setup(options: Options = {}) {
   const prisma: any = createFakePrisma();
   prisma.ontology = { findMany: async () => [] };
   const model = await prisma.semanticModel.create({
-    data: { name: 'shop', model: authoringDocument(), modelVersion: 1, connectionId: 'conn-1', databaseName: 'db', connection: { dbType: 'postgresql' }, sources: [] },
+    data: { name: 'shop', model: authoringDocument(), modelVersion: 1, connectionId: 'conn-1', databaseName: 'db', connection: { dbType: 'postgresql' }, sources: [{ key: 'shop', connectionId: 'conn-1', databaseName: 'db', connection: { name: 'Shop', dbType: 'postgresql' } }] },
   });
   const elements = new SemanticModelElementsService(prisma);
   await elements.ensureRows(model.id);
@@ -102,11 +103,13 @@ async function setup(options: Options = {}) {
   const tester = new DatasetQueryTestService(prisma, discovery as any, sources as any, settings);
   const queryChecks = new DatasetQueryCheckService(tester);
   const events: any = { emit: jest.fn() };
-  const authoring = new ElementAuthoringService(prisma, elements, events, queryChecks);
-  const checks = new ElementCheckService(prisma, discovery as any, settings, queryChecks);
+  // The sources of the model are those of the stub above; no request here names another connection
+  const sourceChoice = new SourceChoiceService(prisma, {} as never);
+  const authoring = new ElementAuthoringService(prisma, elements, sources as any, sourceChoice, events, queryChecks);
+  const checks = new ElementCheckService(prisma, discovery as any, settings, sourceChoice, queryChecks);
   const remaps = new FieldRemapService(prisma, discovery as any, elements, events, queryChecks);
   prisma.dataConnection = { findUnique: async () => ({ dbType: 'postgresql' }) };
-  const proofs = new RelationshipRecheckService(prisma, discovery as any, events);
+  const proofs = new RelationshipRecheckService(prisma, discovery as any, settings, events);
   const metricChecks = new MetricRecheckService(prisma, discovery as any, settings, events);
 
   const id = model.id as string;

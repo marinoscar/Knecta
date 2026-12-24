@@ -11,6 +11,7 @@ import { useCallback, useMemo, useRef, useState } from 'react';
 import { Box } from '@mui/material';
 import type { ModelElement } from '../../../services/semanticModelElements';
 import type { CheckElementResult, ElementCheck, Fragment } from '../../../services/semanticModelAuthoring';
+import type { SourceChoice } from '../../../types';
 import { ElementEditorDialog } from './ElementEditorDialog';
 import { RelationshipCandidates } from './RelationshipCandidates';
 import { RelationshipCheckView } from './RelationshipCheckView';
@@ -41,6 +42,8 @@ export interface RelationshipEditorProps {
   initialFragment?: Fragment;
   /** A dataset that is not stored yet; it stays one of the two ends. */
   datasetFragment?: Fragment;
+  /** Where the table of that dataset is, when the person chose a connection. */
+  datasetSource?: SourceChoice;
   /** The other unsaved relationships of the same editor: their names are taken, and the AI does not repeat them. */
   otherDrafts?: Fragment[];
   canWrite: boolean;
@@ -61,6 +64,7 @@ export function RelationshipEditor({
   element: opened = null,
   initialFragment,
   datasetFragment,
+  datasetSource,
   otherDrafts = NO_DRAFTS,
   canWrite,
   apply,
@@ -86,7 +90,7 @@ export function RelationshipEditor({
     canWrite,
     fallbackName: 'the new relationship',
     missing: (f, stored) => missingInRelationship(f, namesTaken(stored?.element.key), fixed),
-    ...(datasetFragment ? { datasetFragment } : {}),
+    ...(datasetFragment ? { datasetFragment, datasetSource } : {}),
     ...(apply ? { apply } : {}),
     onSaved: (outcome) => onSaved?.(outcome),
     onClose,

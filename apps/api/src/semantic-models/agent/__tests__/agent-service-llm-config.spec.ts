@@ -21,7 +21,7 @@ describe('AgentService LLM settings (SMQ.3)', () => {
   let service: AgentService;
   const prisma = {
     llmTrace: { create: jest.fn().mockResolvedValue({ id: 't' }) },
-    dataConnection: { findUnique: jest.fn().mockResolvedValue({ dbType: 'snowflake' }) },
+    dataConnection: { findMany: jest.fn().mockResolvedValue([{ id: 'conn', name: 'Shop', dbType: 'snowflake' }]) },
   };
 
   beforeEach(() => {
@@ -46,8 +46,9 @@ describe('AgentService LLM settings (SMQ.3)', () => {
     );
   });
 
+  const SELECTION = [{ connectionId: 'conn', database: 'db', schema: 'public', table: 'a' }];
   const create = () =>
-    service.createAgentGraph('conn', 'user', 'db', ['public'], ['public.a'], 'run-1', {} as any, () => undefined);
+    service.createAgentGraph(SELECTION, 'user', 'run-1', {} as any, () => undefined);
   const modelsPassed = () => (buildAgentGraph as jest.Mock).mock.calls[0][0];
   const modelName = (m: any) => m.model ?? m.modelName;
 
@@ -94,7 +95,7 @@ describe('AgentService LLM settings (SMQ.3)', () => {
     // 600,000 characters are about 150,000 tokens: within 400,000 (gpt-5.2), over 128,000 (gpt-4o)
     const context = 'x'.repeat(600_000);
     const run = service.createAgentGraph(
-      'conn', 'user', 'db', ['public'], ['public.a'], 'run-1', {} as any, () => undefined, undefined, undefined, context,
+      SELECTION, 'user', 'run-1', {} as any, () => undefined, undefined, undefined, context,
     );
     await expect(run).rejects.toMatchObject({
       code: 'CONTEXT_EXCEEDS_MODEL_WINDOW',

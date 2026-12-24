@@ -8,17 +8,19 @@ import { contextBlock } from '../../context/context-block';
 export interface RepairMetricsPromptParams {
   /** The engine in plain words, or null when unknown. */
   engine: string | null;
-  metrics: { name: string; expression: string; error: string }[];
+  /** `engine` of a metric: with several sources, that of its own. */
+  metrics: { name: string; expression: string; error: string; engine?: string | null }[];
   /** The generation context (and run instructions): first in the prompt, whole. */
   instructions?: string;
 }
 
 export function buildRepairMetricsPrompt(p: RepairMetricsPromptParams): string {
-  const engine = p.engine ?? 'the source database';
-  return `${contextBlock(p.instructions)}These metric formulas of a semantic model do not run on ${engine}. Correct the SQL of each one so that ${engine} runs it and it means exactly the same.
+  const ownEngines = p.metrics.some((m) => m.engine !== undefined);
+  const engine = ownEngines ? 'its database' : (p.engine ?? 'the source database');
+  return `${contextBlock(p.instructions)}These metric formulas of a semantic model do not run on ${ownEngines ? 'their databases' : engine}. Correct the SQL of each one so that ${engine} runs it and it means exactly the same.
 
 ## Metrics
-${p.metrics.map((m) => `### ${m.name}\nFormula: ${m.expression}\nError from the database: ${m.error}`).join('\n\n')}
+${p.metrics.map((m) => `### ${m.name}${m.engine ? `\nDatabase: ${m.engine}` : ''}\nFormula: ${m.expression}\nError from the database: ${m.error}`).join('\n\n')}
 
 ## Rules
 1. Change only what the error is about. Keep the business meaning, the filters and the literal values.

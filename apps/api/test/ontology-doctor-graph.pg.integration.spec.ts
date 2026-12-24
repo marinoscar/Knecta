@@ -109,7 +109,7 @@ describeDoctorPg('Ontology Doctor graph check on PostgreSQL and Neo4j', () => {
       data: { name: 'od18-it', dbType: 'postgresql', host: 'localhost', port: 5432 },
     });
     const semanticModel = await prisma.semanticModel.create({
-      data: { name: 'od18-it', connectionId: connection.id, databaseName: 'warehouse', model: doctorFixture().model as object },
+      data: { name: 'od18-it', connectionId: connection.id, databaseName: 'warehouse', sources: { create: { key: 'main', connectionId: connection.id, databaseName: 'warehouse', position: 0 } }, model: doctorFixture().model as object },
     });
     semanticModelId = semanticModel.id;
   }, 180_000);

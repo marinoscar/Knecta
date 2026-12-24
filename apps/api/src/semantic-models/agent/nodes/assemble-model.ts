@@ -7,6 +7,7 @@ import { validateAndFixModel } from '../validation/structural-validator';
 import { contextDatasets } from '../../regeneration/regeneration-graph';
 import { mergeCounts, mergeRegeneration } from '../../regeneration/merge-regeneration';
 import { liveColumnsOf } from '../../regeneration/persist-regeneration';
+import { databasesLabel, fallbackModelName, severalSources } from '../../sources/run-sources';
 import { readDomains, writeDomains } from '../../domains/domain-document';
 
 const logger = new Logger('AssembleModel');
@@ -17,7 +18,7 @@ export function createAssembleModelNode(
   emitProgress: (event: object) => void,
 ) {
   return async (state: AgentStateType) => {
-    const modelName = state.modelName || `Model for ${state.databaseName}`;
+    const modelName = state.modelName || fallbackModelName(state.sources);
 
     // Flatten per-table metrics into a single array
     const allMetrics = [
@@ -48,7 +49,7 @@ export function createAssembleModelNode(
         rows: ctx.baseRows,
         generated: partial,
         scope: { datasets: ctx.datasets, includeMetrics: ctx.includeMetrics },
-        liveColumns: liveColumnsOf(state.tableProfiles ?? []),
+        liveColumns: liveColumnsOf(state.tableProfiles ?? [], ctx.base, partial),
       });
       logger.log(`Regeneration of model ${ctx.semanticModelId} merged: ${JSON.stringify(mergeCounts(merge))}`);
       return {
@@ -62,8 +63,8 @@ export function createAssembleModelNode(
     let semanticModel: OSISemanticModel = {
       semantic_model: [{
         name: modelName,
-        description: `Semantic model for ${state.databaseName}`,
-        ai_context: state.modelAiContext || { synonyms: [], instructions: `Semantic model for the ${state.databaseName} database` },
+        description: `Semantic model for ${databasesLabel(state.sources)}`,
+        ai_context: state.modelAiContext || { synonyms: [], instructions: `Semantic model for the ${databasesLabel(state.sources)} ${severalSources(state.sources) ? 'databases' : 'database'}` },
         datasets: state.datasets,
         relationships: state.relationships,
         metrics: allMetrics,

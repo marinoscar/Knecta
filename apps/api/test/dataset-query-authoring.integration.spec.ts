@@ -100,7 +100,7 @@ describe('Query dataset authoring routes (HTTP, #670)', () => {
 
     fake = createFakePrisma();
     await fake.semanticModel.create({
-      data: { id: MODEL_ID, name: 'shop', model: authoringDocument(), modelVersion: 1, connectionId: source.connectionId, databaseName: 'db', connection: { dbType: 'postgresql' }, sources: [] },
+      data: { id: MODEL_ID, name: 'shop', model: authoringDocument(), modelVersion: 1, connectionId: source.connectionId, databaseName: 'db', connection: { dbType: 'postgresql' }, sources: [{ key: source.key, connectionId: source.connectionId, databaseName: source.databaseName, connection: { name: source.connectionName, dbType: source.dbType } }] },
     });
     const mock = context.prismaMock;
     for (const name of ['semanticModel', 'semanticModelElement', 'auditEvent'] as const) {

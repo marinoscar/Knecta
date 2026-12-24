@@ -1470,6 +1470,9 @@ model DataAgentVerifiedQuery {
   question            String    @db.Text
   sql                 String    @db.Text
   notes               String?   @db.Text
+  /// Source of the model the SQL runs on, when a person had to say which (several
+  /// sources hold a table of that name); null: told by the tables
+  sourceKey           String?   @map("source_key") @db.VarChar(40)
   /// Embedding of the question (same provider as the ontology's node embeddings)
   embedding           Float[]   @default([])
   sourceMessageId     String?   @map("source_message_id") @db.Uuid

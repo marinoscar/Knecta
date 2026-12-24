@@ -132,7 +132,10 @@ export function MetricPanel({ metric, canWrite, busy = false, rechecking = false
       <PanelField label="Checks">
         {checks.length === 0 ? (
           <Typography variant="body2" color="text.secondary">
-            {metric.checkStatus === 'not_checked' ? 'Not checked yet. The checks run when the model is generated, and with Check again.' : 'No check details were recorded.'}
+            {metric.checkStatus === 'not_checked' && metricReasonCode(metric) === 'cross_source_metric'
+              ? 'None.'
+              : metric.checkStatus === 'not_checked'
+                ? 'Not checked yet. The checks run when the model is generated, and with Check again.' : 'No check details were recorded.'}
           </Typography>
         ) : (
           <MetricCheckList checks={checks} evidence={metric.evidence} />
