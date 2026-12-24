@@ -14,9 +14,8 @@ import {
   useTheme,
 } from '@mui/material';
 import { Delete as DeleteIcon, Download as DownloadIcon, Autorenew as RebuildIcon, UploadFileOutlined as ImportIcon } from '@mui/icons-material';
-import { getOntology, getOntologyGraph, exportOntologyRdf, deleteOntology, rebuildOntology } from '../services/api';
-import type { Ontology, OntologyGraph, GraphNode } from '../types';
-import { NodeInspector } from '../components/ontologies/NodeInspector';
+import { getOntology, exportOntologyRdf, deleteOntology, rebuildOntology } from '../services/api';
+import type { Ontology } from '../types';
 import { VerifiedQueriesPanel } from '../components/ontologies/VerifiedQueriesPanel';
 import { AnswerFeedbackReviewPanel } from '../components/ontologies/AnswerFeedbackReviewPanel';
 import { ValueIndexStatus } from '../components/ontologies/ValueIndexStatus';
@@ -28,7 +27,6 @@ import { ImportBusinessDialog } from '../components/ontologies/business/ImportBu
 import { DoctorPanel } from '../components/ontologies/doctor/DoctorPanel';
 import { plural } from '../components/ontologies/doctor/findingText';
 import { useOntologyDoctor } from '../hooks/useOntologyDoctor';
-import type { MetricGroupSelection } from '../components/ontologies/OntologyGraph';
 
 // The Glossary tab (BO.12): its own chunk, loaded when opened.
 const GlossaryPanel = lazy(() => import('../components/ontologies/business/GlossaryPanel'));
@@ -65,14 +63,8 @@ export default function OntologyDetailPage() {
   const canRead = hasPermission('ontologies:read');
 
   const [ontology, setOntology] = useState<Ontology | null>(null);
-  const [graph, setGraph] = useState<OntologyGraph | null>(null);
   const [loading, setLoading] = useState(true);
-  const [graphLoading, setGraphLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [selectedNode, setSelectedNode] = useState<GraphNode | null>(null);
-  const [selectedGroup, setSelectedGroup] = useState<MetricGroupSelection | null>(null);
-  /** The node selected in the Physical view; the inspector's "Related datasets" moves it. */
-  const [physicalSelectedId, setPhysicalSelectedId] = useState<string | null>(null);
   const [rebuilding, setRebuilding] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -121,7 +113,7 @@ export default function OntologyDetailPage() {
   }, [id]);
 
   // The ontology is built in the background (#535): while it is `creating`,
-  // ask again silently. Once it is `ready` the effect below loads the graph;
+  // ask again silently. Once it is `ready` the graph panel loads its data;
   // once `failed` the page shows its error message. A failed refresh is
   // ignored and tried again.
   useOntologyBuildPolling(Boolean(id) && ontology?.status === 'creating', async () => {
@@ -134,50 +126,6 @@ export default function OntologyDetailPage() {
       // Keep the creating state; the next tick asks again.
     }
   });
-
-  // Fetch graph data (only if ontology is ready)
-  useEffect(() => {
-    if (!id || !ontology || ontology.status !== 'ready') {
-      setGraph(null);
-      return;
-    }
-
-    const fetchGraph = async () => {
-      setGraphLoading(true);
-      try {
-        const result = await getOntologyGraph(id);
-        setGraph(result);
-      } catch (err) {
-        console.error('Failed to load graph:', err);
-        setError(err instanceof Error ? err.message : 'Failed to load graph');
-      } finally {
-        setGraphLoading(false);
-      }
-    };
-
-    fetchGraph();
-  }, [id, ontology]);
-
-  const handleNodeClick = (node: GraphNode) => {
-    setSelectedGroup(null);
-    setSelectedNode(node);
-  };
-
-  const handleMetricGroupClick = (group: MetricGroupSelection) => {
-    setSelectedNode(null);
-    setSelectedGroup(group);
-  };
-
-  const handleSelectRelated = (node: GraphNode) => {
-    setSelectedGroup(null);
-    setSelectedNode(node);
-    setPhysicalSelectedId(node.id);
-  };
-
-  const closeInspector = () => {
-    setSelectedNode(null);
-    setSelectedGroup(null);
-  };
 
   const handleExportRdf = async () => {
     if (!ontology) return;
@@ -240,7 +188,6 @@ export default function OntologyDetailPage() {
     });
     if (!ok) return;
     setRebuilding(true);
-    setSelectedNode(null);
     try {
       const { verifiedQueries, ...result } = await rebuildOntology(ontology.id);
       setOntology(result);
@@ -366,9 +313,6 @@ export default function OntologyDetailPage() {
         </Stack>
       </PageHeader>
 
-      {/* A graph that failed to load, with the ontology itself loaded. */}
-      <ErrorBanner error={error} onClose={() => setError(null)} />
-
       {ontology.status === 'failed' && ontology.errorMessage && <ErrorBanner error={ontology.errorMessage} />}
 
       {ontology.status === 'creating' && (
@@ -472,13 +416,8 @@ export default function OntologyDetailPage() {
                   ontologyId={ontology.id}
                   semanticModelId={ontology.semanticModelId}
                   canWrite={canWrite}
-                  graph={graph}
-                  graphLoading={graphLoading}
+                  graphKey={ontology.updatedAt}
                   semanticModelName={ontology.semanticModel?.name ?? null}
-                  onPhysicalNodeClick={handleNodeClick}
-                  onMetricGroupClick={handleMetricGroupClick}
-                  physicalSelectedId={physicalSelectedId}
-                  onPhysicalSelectionChange={setPhysicalSelectedId}
                   ontologyName={ontology.name}
                   onFullscreenChange={setGraphFullscreen}
                   onNoticeHeightChange={setGraphNoticeHeight}
@@ -486,16 +425,6 @@ export default function OntologyDetailPage() {
               </Box>
             </Box>
           </Paper>
-
-          {/* Node Inspector Drawer */}
-          <NodeInspector
-            node={selectedNode}
-            group={selectedGroup}
-            graph={graph}
-            open={!!selectedNode || !!selectedGroup}
-            onClose={closeInspector}
-            onSelectNode={handleSelectRelated}
-          />
         </>
       )}
 

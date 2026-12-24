@@ -8,7 +8,7 @@ import { render } from '../../utils/test-utils';
 import { BusinessGraph } from '../../../components/ontologies/business/BusinessGraph';
 import type { Neighbourhood } from '../../../services/businessOntology';
 import { lastCy, resetCytoscapeMock } from '../../helpers/cytoscapeMock';
-import { LONG_DESCRIPTION, salesNeighbourhood, salesPhysicalGraph } from '../../fixtures/businessNeighbourhood';
+import { LONG_DESCRIPTION, salesNeighbourhood, salesOverview } from '../../fixtures/businessNeighbourhood';
 
 function legendLabels(): string[] {
   return within(screen.getByLabelText('Legend'))
@@ -32,7 +32,7 @@ describe('BusinessGraph', () => {
   });
 
   it('draws concept cards, a relationship node, a group and KPIs on one instance', () => {
-    render(<BusinessGraph neighbourhood={salesNeighbourhood} view="business" physicalGraph={salesPhysicalGraph} />);
+    render(<BusinessGraph neighbourhood={salesNeighbourhood} view="business" kpiSource={salesOverview} />);
     const cy = lastCy();
     expect(cy.nodeIds()).toEqual(expect.arrayContaining(['c:Order', 'c:Customer', 'r:SalesRep.closed', 'g:Order.contains', 'k:Order:Revenue']));
     expect(cy.calls.layout[0].options).toMatchObject({ name: 'dagre' });
@@ -73,7 +73,7 @@ describe('BusinessGraph', () => {
   });
 
   it('shows no table or column name in the Business view; the Mapping view names the sources', async () => {
-    const { rerender } = render(<BusinessGraph neighbourhood={salesNeighbourhood} view="business" physicalGraph={salesPhysicalGraph} />);
+    const { rerender } = render(<BusinessGraph neighbourhood={salesNeighbourhood} view="business" kpiSource={salesOverview} />);
     const text = await cardLayerText();
     const canvasText = lastCy()
       .store.map((e) => `${String(e.data.label ?? '')} ${String(e.data.title ?? '')} ${String(e.data.subtitle ?? '')}`)
@@ -85,7 +85,7 @@ describe('BusinessGraph', () => {
       expect(page).not.toContain(table);
     }
 
-    rerender(<BusinessGraph neighbourhood={salesNeighbourhood} view="mapping" physicalGraph={salesPhysicalGraph} />);
+    rerender(<BusinessGraph neighbourhood={salesNeighbourhood} view="mapping" kpiSource={salesOverview} />);
     await waitFor(() => expect(screen.getByTestId('card-label-layer').textContent).toContain('sales.orders'));
   });
 
@@ -109,7 +109,7 @@ describe('BusinessGraph', () => {
     const { rerender } = render(<BusinessGraph neighbourhood={lone} view="business" />);
     expect(legendLabels()).toEqual(['Business concept', 'Mapped']);
 
-    rerender(<BusinessGraph neighbourhood={salesNeighbourhood} view="business" physicalGraph={salesPhysicalGraph} />);
+    rerender(<BusinessGraph neighbourhood={salesNeighbourhood} view="business" kpiSource={salesOverview} />);
     expect(legendLabels()).toEqual([
       'Business concept',
       'Calculated concept',

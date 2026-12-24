@@ -4,7 +4,7 @@ import { BrowserRouter, MemoryRouter } from 'react-router-dom';
 import OntologyDetailPage from '../OntologyDetailPage';
 import { ONTOLOGY_BUILD_POLL_MS } from '../../hooks/useOntologyBuildPolling';
 import { ConfirmProvider } from '../../ui';
-import { getOntology, getOntologyGraph, exportOntologyRdf, deleteOntology } from '../../services/api';
+import { getOntology, getOntologyGraph, getOntologyGraphOverview, exportOntologyRdf, deleteOntology } from '../../services/api';
 import type { Ontology, OntologyGraph } from '../../types';
 import { getBusinessModel, getMostConnectedConcept, getNeighbourhood, listConcepts } from '../../services/businessOntology';
 
@@ -24,6 +24,7 @@ vi.mock('react-router-dom', async () => {
 vi.mock('../../services/api', () => ({
   getOntology: vi.fn(),
   getOntologyGraph: vi.fn(),
+  getOntologyGraphOverview: vi.fn(),
   exportOntologyRdf: vi.fn(),
   deleteOntology: vi.fn(),
 }));
@@ -123,6 +124,14 @@ const mockBusinessModel = {
 };
 
 function mockBusinessLayer(exists = true) {
+  vi.mocked(getOntologyGraphOverview).mockResolvedValue({
+    ontologyId: 'test-ontology-id',
+    datasets: [{ name: 'customers', label: null, fieldCount: 1 }],
+    relationships: [],
+    metrics: [],
+    totals: { datasets: 1, fields: 1, relationships: 0, metrics: 0 },
+    truncated: false,
+  });
   vi.mocked(getBusinessModel).mockResolvedValue(
     exists ? mockBusinessModel : { ...mockBusinessModel, exists: false, version: 0, counts: { concepts: 0, entityTypes: 0, valueTypes: 0, relationships: 0, mappings: 0 } },
   );
@@ -646,7 +655,9 @@ describe('OntologyDetailPage - RDF Export', () => {
       expect(screen.getByRole('tab', { name: 'Graph' })).toBeInTheDocument();
       expect(screen.getByRole('button', { name: /export to rdf/i })).toBeInTheDocument();
       expect(screen.queryByRole('status', { name: 'Loading' })).not.toBeInTheDocument();
-      expect(getOntologyGraph).toHaveBeenCalledWith('test-ontology-id');
+      // The whole graph waits for the Physical view (#698): the business view reads the small overview.
+      expect(getOntologyGraphOverview).toHaveBeenCalledWith('test-ontology-id');
+      expect(getOntologyGraph).not.toHaveBeenCalled();
 
       await advance(ONTOLOGY_BUILD_POLL_MS * 3);
       expect(getOntology).toHaveBeenCalledTimes(2);
