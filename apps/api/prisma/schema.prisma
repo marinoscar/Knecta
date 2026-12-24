@@ -76,6 +76,7 @@ model User {
   doctorRunsStarted           OntologyDoctorRun[]             @relation("UserDoctorRuns")
   doctorAcknowledgements      OntologyDoctorAcknowledgement[] @relation("UserDoctorAcknowledgements")
   doctorSchedulesUpdated      OntologyDoctorSchedule[]        @relation("UserDoctorSchedules")
+  startedOntologyBuilds       OntologyBuild[]               @relation("UserOntologyBuilds")
 
   @@map("users")
 }
@@ -793,11 +794,48 @@ model Ontology {
   doctorFindings         OntologyDoctorFinding[]         @relation("OntologyDoctorFindings")
   doctorAcknowledgements OntologyDoctorAcknowledgement[] @relation("OntologyDoctorAcknowledgements")
   doctorSchedule         OntologyDoctorSchedule?         @relation("OntologyDoctorSchedule")
+  build                  OntologyBuild?                  @relation("OntologyBuild")
 
   @@index([createdByUserId])
   @@index([semanticModelId])
   @@index([status])
   @@map("ontologies")
+}
+
+enum OntologyBuildKind {
+  create
+  rebuild
+  retry
+}
+
+enum OntologyBuildStatus {
+  running
+  completed
+  partial
+  failed
+}
+
+// The latest build of an ontology (epic #690, OB.4): one row per ontology,
+// replaced by each new build. Ontologies built earlier have no row.
+model OntologyBuild {
+  ontologyId      String              @id @map("ontology_id") @db.Uuid
+  kind            OntologyBuildKind
+  status          OntologyBuildStatus @default(running)
+  // Five entries { key, state, done, total, errorCode }: codes and counts only,
+  // never a provider or database message
+  steps           Json                @db.JsonB
+  // Result of a rebuild (#696)
+  report          Json?               @db.JsonB
+  startedByUserId String?             @map("started_by_user_id") @db.Uuid
+  startedAt       DateTime            @default(now()) @map("started_at") @db.Timestamptz
+  finishedAt      DateTime?           @map("finished_at") @db.Timestamptz
+  updatedAt       DateTime            @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  // Relations
+  ontology      Ontology @relation("OntologyBuild", fields: [ontologyId], references: [id], onDelete: Cascade)
+  startedByUser User?    @relation("UserOntologyBuilds", fields: [startedByUserId], references: [id], onDelete: SetNull)
+
+  @@map("ontology_builds")
 }
 
 // =============================================================================
