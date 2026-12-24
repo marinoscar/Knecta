@@ -11,7 +11,7 @@ import { Box, Typography } from '@mui/material';
 import { WarningAmber as WarningIcon } from '@mui/icons-material';
 import type { ReactNode } from 'react';
 import type { ElementCheck, Fragment } from '../../../services/semanticModelAuthoring';
-import { reasonSentence } from '../review/reasonSentences';
+import { QUERY_DATASET_NOT_SUPPORTED_YET, reasonSentence } from '../review/reasonSentences';
 import { percent, proofSentence, relationshipEvidence } from '../review/relationshipEvidence';
 import { CheckResultCard } from './EditorParts';
 import { relationshipValues } from './relationshipFragment';
@@ -83,8 +83,11 @@ export function RelationshipCheckView({ fragment, check, checkedAt }: Relationsh
     title = low && c ? `Check failed: only ${percent(c.ratio)} of the values of ${v.from}.${columns} exist in ${v.to}` : `Check failed: ${lowerFirst(proofSentence({ checkStatus: 'failed', reasonCode: check.reasonCode, evidence: check.evidence }))}`;
     text = `${low ? 'A check fails when fewer than half of the values are found.' : reasonSentence(check.reasonCode) ?? ''} Only counts are shown. Change the columns and check again, or save it for later.`.trim();
   } else {
-    title = 'Could not be checked';
-    text = `${reasonSentence(check.reasonCode) ?? 'The check could not finish.'} The data neither proves nor disproves the join.`;
+    const fromQuery = check.reasonCode === QUERY_DATASET_NOT_SUPPORTED_YET;
+    title = fromQuery ? 'Not checked yet' : 'Could not be checked';
+    text = fromQuery
+      ? `${reasonSentence(check.reasonCode)} Nothing ran on the warehouse.`
+      : `${reasonSentence(check.reasonCode) ?? 'The check could not finish.'} The data neither proves nor disproves the join.`;
   }
 
   return (

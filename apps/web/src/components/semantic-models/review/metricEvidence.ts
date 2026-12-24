@@ -26,7 +26,7 @@
  * the evidence does not say passed.
  */
 import type { CheckStatus, ModelElement } from '../../../services/semanticModelElements';
-import { reasonSentence, type CheckOutcomeStatus, type ReasonParams } from './reasonSentences';
+import { QUERY_DATASET_NOT_SUPPORTED_YET, reasonSentence, type CheckOutcomeStatus, type ReasonParams } from './reasonSentences';
 
 export interface MetricCheck {
   id: string;
@@ -129,6 +129,13 @@ export function metricDryRun(evidence: ModelElement['evidence']): DryRun | null 
   };
 }
 
+/** The dry run did not run because a dataset the metric uses comes from a query (epic #666): not checked, never a pass. */
+export function dryRunWaitsForQuery(evidence: ModelElement['evidence'], reasonCode?: string | null): boolean {
+  if (reasonCode === QUERY_DATASET_NOT_SUPPORTED_YET) return true;
+  const d = isObj(evidence) ? evidence.dryRun : undefined;
+  return isObj(d) && (d.reason === QUERY_DATASET_NOT_SUPPORTED_YET || d.reasonCode === QUERY_DATASET_NOT_SUPPORTED_YET);
+}
+
 /** The checks recorded on a metric, known ones first in their order. */
 export function metricChecks(evidence: ModelElement['evidence']): MetricCheck[] {
   const raw = isObj(evidence) ? evidence.checks : undefined;
@@ -171,7 +178,11 @@ export function passedChecks(checks: MetricCheck[]): number {
 }
 
 /** What a check of the list found, in a sentence: names, counts and timings, never a value. Null when nothing ran. */
-export function metricCheckDetail(check: MetricCheck, evidence: ModelElement['evidence']): string | null {
+export function metricCheckDetail(check: MetricCheck, evidence: ModelElement['evidence'], elementReason?: string | null): string | null {
+  // The dry run was left out because a dataset reads a query: said whether the API put the reason on the check or on the element
+  if (check.id === 'dry_run' && check.status !== 'passed' && dryRunWaitsForQuery(evidence, check.reasonCode ?? elementReason)) {
+    return reasonSentence(QUERY_DATASET_NOT_SUPPORTED_YET);
+  }
   if (check.status === 'not_checked') return null;
   if (check.status !== 'passed') return reasonSentence(check.reasonCode, metricReasonParams({ evidence }));
   const used = strings(isObj(evidence) ? evidence.datasetsUsed : undefined);
@@ -281,6 +292,7 @@ export function recheckMessage(before: ModelElement, after: ModelElement): { tex
 export function metricVerdictSentence(element: Pick<ModelElement, 'reasonCode' | 'evidence' | 'checkStatus'>): string | null {
   if (element.checkStatus !== 'failed' && element.checkStatus !== 'inconclusive') return null;
   if (earlierDryRunFailed(element)) return 'An earlier dry run on the warehouse failed, and no dry run has passed since.';
+  if (element.checkStatus === 'inconclusive' && dryRunWaitsForQuery(element.evidence, element.reasonCode)) return reasonSentence(QUERY_DATASET_NOT_SUPPORTED_YET);
   const sentence = reasonSentence(metricReasonCode(element), metricReasonParams(element));
   if (element.checkStatus === 'inconclusive') return sentence ? `A check could not run. ${sentence}` : 'A check could not run.';
   return sentence ?? 'A check failed.';

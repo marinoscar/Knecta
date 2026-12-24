@@ -120,3 +120,16 @@ export function withQuery(dataset: Fragment, sql: string, columns: QueryColumn[]
   next.fields = [...(Array.isArray(next.fields) ? next.fields : []), ...added];
   return { fragment: next, added: added.map(nameOf), lost: fields.map(nameOf).filter((n) => n && !result.has(n.toLowerCase())) };
 }
+
+/**
+ * Why the stored check of a query dataset has no result any more: the API
+ * resets it to `not_checked` when the query or the primary key changes, and
+ * says which in the evidence. Null for any other state.
+ */
+export function uncheckedSince(element: { checkStatus: string; evidence?: unknown } | null | undefined): string | null {
+  if (!element || element.checkStatus !== 'not_checked') return null;
+  const ev = typeof element.evidence === 'object' && element.evidence !== null ? (element.evidence as Record<string, unknown>) : {};
+  if (ev.queryEdited === true) return 'Not checked since the query changed.';
+  if (ev.primaryKeyEdited === true) return 'Not checked since the primary key changed.';
+  return null;
+}

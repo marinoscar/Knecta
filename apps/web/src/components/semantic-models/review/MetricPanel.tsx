@@ -12,8 +12,8 @@ import { Close as CloseIcon } from '@mui/icons-material';
 import type { ModelElement } from '../../../services/semanticModelElements';
 import { MetricCheckList } from './MetricCheckList';
 import { CheckOutcome, CodeText, PanelField, ReopenButton, ReviewStatusChip } from './ReviewParts';
-import { dryRunText, metricChecks, metricDoesNotRun, metricDryRun, metricReasonCode, metricRepaired, metricVerdictSentence, REPAIRED_TEXT } from './metricEvidence';
-import { reasonSentence } from './reasonSentences';
+import { dryRunText, dryRunWaitsForQuery, metricChecks, metricDoesNotRun, metricDryRun, metricReasonCode, metricRepaired, metricVerdictSentence, REPAIRED_TEXT } from './metricEvidence';
+import { QUERY_DATASET_NOT_SUPPORTED_YET, reasonSentence } from './reasonSentences';
 
 export interface MetricPanelProps {
   metric: ModelElement;
@@ -49,6 +49,16 @@ export function metricScope(metric: Pick<ModelElement, 'dataset'>): string {
 
 function DryRunText({ metric }: { metric: ModelElement }) {
   const dry = metricDryRun(metric.evidence);
+  if (dry?.status !== 'passed' && dryRunWaitsForQuery(metric.evidence, metric.reasonCode)) {
+    return (
+      <Box sx={{ display: 'flex', gap: 1, alignItems: 'flex-start', flexWrap: 'wrap' }}>
+        <CheckOutcome status="inconclusive" />
+        <Typography variant="body2" sx={{ flex: '1 1 200px', minWidth: 0 }}>
+          {reasonSentence(QUERY_DATASET_NOT_SUPPORTED_YET)}
+        </Typography>
+      </Box>
+    );
+  }
   if (!dry || dry.status === 'not_checked') return <Typography variant="body2" color="text.secondary">Not run</Typography>;
   if (dry.status === 'passed') {
     return (
@@ -135,7 +145,7 @@ export function MetricPanel({ metric, canWrite, busy = false, rechecking = false
             {metric.checkStatus === 'not_checked' ? 'Not checked yet. The checks run when the model is generated, and with Check again.' : 'No check details were recorded.'}
           </Typography>
         ) : (
-          <MetricCheckList checks={checks} evidence={metric.evidence} />
+          <MetricCheckList checks={checks} evidence={metric.evidence} reasonCode={metric.reasonCode} />
         )}
       </PanelField>
 

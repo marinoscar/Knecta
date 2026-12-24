@@ -8,7 +8,7 @@
  * only signal.
  */
 import type { CheckStatus, ModelElement, ReviewStatus } from '../../../services/semanticModelElements';
-import { reasonSentence, type ReviewChip } from './reasonSentences';
+import { QUERY_DATASET_NOT_SUPPORTED_YET, reasonSentence, type ReviewChip } from './reasonSentences';
 
 type Obj = Record<string, unknown>;
 
@@ -98,6 +98,7 @@ export function proofSentence(el: Pick<ModelElement, 'checkStatus' | 'reasonCode
     case 'passed':
       return typeof ratio === 'number' ? `Join returned rows. ${percent(ratio)} match` : 'Join returned rows';
     case 'inconclusive':
+      if (el.reasonCode === QUERY_DATASET_NOT_SUPPORTED_YET) return 'Not checked yet: one of its datasets comes from a query';
       return `Not proven: ${NOT_PROVEN[el.reasonCode ?? ''] ?? (el.reasonCode ? el.reasonCode.replace(/_/g, ' ') : 'the proof could not finish')}`;
     case 'failed':
       if (el.reasonCode === 'no_better_than_chance') return 'Match no better than chance';
@@ -227,6 +228,8 @@ export function relationshipVerdict(el: Pick<ModelElement, 'origin' | 'checkStat
     return declared ? `${head} Every value matches.` : `${head} The data supports it: every value is found in ${to}.`;
   }
   const why = reasonSentence(el.reasonCode) ?? (el.checkStatus === 'failed' ? 'The proof failed.' : 'The proof could not finish.');
+  // Nothing ran, so nothing is said about the data
+  if (el.reasonCode === QUERY_DATASET_NOT_SUPPORTED_YET) return `${why} Accept it only if you know the join is right.`;
   if (el.checkStatus === 'inconclusive') return `${why} The data neither proves nor disproves the join; check it before you accept it.`;
   return el.inModel
     ? `${why} It cannot be accepted. Change its columns and check it again, or reject it.`

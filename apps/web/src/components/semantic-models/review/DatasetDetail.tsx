@@ -16,7 +16,7 @@ import { CodeText, PanelField, ReopenButton, ReviewStatusChip } from './ReviewPa
 import { reasonSentence } from './reasonSentences';
 import { datasetView, domainsTabPath, findDataset, uniqueKeyBasis } from './datasetDocument';
 import { QueryChip, ReadsChips } from '../authoring/dataset/query/QueryParts';
-import { isQueryDataset, tablesNamedIn } from '../authoring/dataset/query/queryDataset';
+import { isQueryDataset, tablesNamedIn, uncheckedSince } from '../authoring/dataset/query/queryDataset';
 
 export interface FailedTable {
   table: string;
@@ -100,6 +100,7 @@ export function DatasetDetail({
   const view = datasetView(fragment, datasetKey);
   /** The source is a query (#672): shown as the tables it reads, not as a long text. */
   const ofQuery = isQueryDataset(fragment);
+  const unchecked = ofQuery ? uncheckedSince(element) : null;
   const reads = ofQuery ? tablesNamedIn(view.source) : [];
   const reopen = canWrite && element && onReopen ? <ReopenButton reviewStatus={element.reviewStatus} onClick={onReopen} disabled={reopening} /> : null;
   const edit = (
@@ -186,6 +187,17 @@ export function DatasetDetail({
 
       {errorSlot && <Box sx={{ mb: 1.5 }}>{errorSlot}</Box>}
       {proposalSlot && <Box sx={{ mb: 1.5 }}>{proposalSlot}</Box>}
+
+      {unchecked && (
+        <Box role="note" sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 1.5, rowGap: 0.5, mb: 1.5 }}>
+          <Typography variant="body2">{unchecked}</Typography>
+          {canWrite && (
+            <Button variant="outlined" size="small" onClick={onEdit} sx={{ minHeight: { xs: 44, sm: 32 } }}>
+              Open to check
+            </Button>
+          )}
+        </Box>
+      )}
 
       {failed && (
         <Typography variant="body2" color="error.main" sx={{ mb: 1.5 }}>
