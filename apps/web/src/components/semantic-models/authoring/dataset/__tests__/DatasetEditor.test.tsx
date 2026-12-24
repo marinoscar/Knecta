@@ -188,6 +188,33 @@ describe('name, source and keys of a stored dataset', () => {
   }, 20000);
 });
 
+describe('the field list of the dataset', () => {
+  /** The `min-width` of each breakpoint that the element's own styles set. jsdom does no layout, so the rules are read. */
+  const minWidths = (element: Element): Record<string, string> => {
+    const found: Record<string, string> = {};
+    const read = (rules: CSSRuleList, media: string) => {
+      for (const rule of Array.from(rules)) {
+        if ('media' in rule) read((rule as CSSMediaRule).cssRules, (rule as CSSMediaRule).media.mediaText);
+        else {
+          const { selectorText, style } = rule as CSSStyleRule;
+          const width = style?.getPropertyValue('min-width');
+          if (width && element.matches(selectorText)) found[media] = width;
+        }
+      }
+    };
+    for (const sheet of Array.from(document.styleSheets)) read(sheet.cssRules, '');
+    return found;
+  };
+
+  it('gives the field name cell a minimum width from md, so a name keeps its line', async () => {
+    open();
+    const edit = await screen.findByRole('button', { name: 'Edit status' });
+    const cell = edit.closest('tr')!.querySelector('td')!;
+    expect(cell).toHaveTextContent('status');
+    expect(minWidths(cell.firstElementChild!)).toMatchObject({ '(min-width:0px)': '0', '(min-width:900px)': '170px' });
+  });
+});
+
 describe('typing while the AI providers are still asked for', () => {
   /** The form is open, and the providers answer only when `answer` is called. */
   const held = () => {

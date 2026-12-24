@@ -173,6 +173,22 @@ describe('a statement that reads a query dataset', () => {
     await userEvent.click(screen.getByRole('button', { name: /how this was answered|details/i }));
     expect(await screen.findByTestId('query-datasets-note')).toHaveTextContent(NOTE_ONE);
   });
+
+  it('shows it in the Details of an answer card', async () => {
+    const message = {
+      id: 'm-3', chatId: 'c-1', role: 'assistant', status: 'complete', createdAt: '2026-12-24T10:00:00.000Z', content: 'Revenue by region.',
+      metadata: {
+        evidence,
+        executedQueries: [q({ queryDatasets: ['active_orders'] })],
+        // Stored rows make it a card: the receipt then sits under "How I read your question"
+        stepResults: [{ stepId: 1, description: 'Revenue by region', strategy: 'sql', sqlResult: { rowCount: 1, columns: ['region'], data: '', rows: [['Permian']] } }],
+      },
+    } as unknown as DataChatMessage;
+    render(<ChatMessage message={message} />);
+    const reading = within(screen.getByTestId('how-i-read'));
+    await userEvent.click(reading.getByRole('button', { name: /details/i }));
+    expect(reading.getByTestId('query-datasets-note')).toHaveTextContent(NOTE_ONE);
+  });
 });
 
 describe('a query dataset in the join graph', () => {
