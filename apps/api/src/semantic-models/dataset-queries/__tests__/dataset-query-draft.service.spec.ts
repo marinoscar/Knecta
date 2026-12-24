@@ -130,6 +130,7 @@ describe('DatasetQueryDraftService (QDS.5)', () => {
       getDistinctColumnValues: rows,
       getTopColumnValues: rows,
       getTopValuesOfColumns: rows,
+      countUniqueColumns: rows,
       profileColumnStats: rows,
       runRelationshipProof: rows,
       executeQuery: rows,

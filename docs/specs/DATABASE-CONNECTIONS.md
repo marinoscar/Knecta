@@ -664,7 +664,7 @@ The statement is never rewritten for the cap, so a query's own `ORDER BY` and `L
 
 **Lanes** (#756). A caller may name a lane (`PoolTarget.lane`): sessions of its own on the same connection, with their own maximum, idle time, wait and session options. Lane name and session options are part of the key, so work in a lane never takes a session of the Data Agent, and the reverse. Eviction and shutdown close lane sessions too. Without a lane, nothing changes.
 
-The one lane is `profile`: the statistics and sample values that semantic model generation reads (`profileColumnStats`, `getTopValuesOfColumns`, `getTopColumnValues`).
+The one lane is `profile`: the statistics, sample values and unique key counts that semantic model generation reads (`profileColumnStats`, `getTopValuesOfColumns`, `getTopColumnValues`, `countUniqueColumns`).
 
 | | Agent SQL (no lane) | `profile` |
 |---|---|---|

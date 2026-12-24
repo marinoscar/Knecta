@@ -204,7 +204,7 @@ export function buildDataset(
   });
 
   const primaryKey = profile.columns.filter((c) => c.isPrimaryKey).map((c) => c.name);
-  // Declared unique constraints first, then single columns unique on the sample
+  // Declared unique constraints first, then single columns unique over the whole table (#775)
   const uniqueKeys = [...(profile.declaredUniqueKeys ?? []), ...profile.uniqueKeyCandidates.map((c) => [c])];
   const instructions = cleanText(answer?.dataset.instructions);
   const description = cleanText(answer ? answer.dataset.description : profile.comment);

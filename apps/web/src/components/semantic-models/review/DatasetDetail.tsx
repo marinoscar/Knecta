@@ -1,7 +1,8 @@
 /**
  * The detail card of one dataset (SMQ.12, mock 2): display name,
  * description, source, primary key, unique keys (with "Proven unique" when a
- * declared constraint says so, "Unique in sampled rows" when only the sample
+ * declared constraint says so, "Checked on all rows" when a check over the
+ * whole table says so, "Unique in sampled rows" when only the sample
  * does), synonyms and instructions for AI. Edit opens a form; "Regenerate
  * this dataset" (SMQ.16) asks for confirmation and starts a regeneration
  * run. A table no run could generate shows its reason and "Retry this table".
@@ -265,6 +266,7 @@ export function DatasetDetail({
                   <Box component="li" key={k.join(',')} sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.75, alignItems: 'center' }}>
                     <CodeText>{k.join(', ')}</CodeText>
                     {basis === 'declared' && <Chip size="small" color="success" icon={<ProvenIcon aria-hidden />} label="Proven unique" />}
+                    {basis === 'full' && <Chip size="small" color="success" variant="outlined" label="Checked on all rows" />}
                     {basis === 'sample' && <Chip size="small" color="info" variant="outlined" label="Unique in sampled rows" />}
                   </Box>
                 );

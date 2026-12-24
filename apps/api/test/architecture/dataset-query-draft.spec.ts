@@ -34,7 +34,7 @@ const users = () => files.filter((f) => PRIVATE.test(f.text)).map((f) => f.path)
 
 /** Discovery methods that read rows or run SQL on a warehouse. */
 const ROW_READS =
-  /\b(getSampleData|getColumnStats|getColumnValueOverlap|getDistinctColumnValues|getTopColumnValues|getTopValuesOfColumns|profileColumnStats|runRelationshipProof|executeQuery|validateQuery|runValidatedQuery|describeQuery)\b/;
+  /\b(getSampleData|getColumnStats|getColumnValueOverlap|getDistinctColumnValues|getTopColumnValues|getTopValuesOfColumns|countUniqueColumns|profileColumnStats|runRelationshipProof|executeQuery|validateQuery|runValidatedQuery|describeQuery)\b/;
 
 describe('the dataset query draft is a person\'s action (architecture)', () => {
   const draftFiles = files.filter((f) => DRAFT_FILE.test(f.path));

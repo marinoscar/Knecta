@@ -275,8 +275,8 @@ jobs:
   # checks, the query test, proofs, the readers of a model, queries over two
   # connections (DuckDB), the Data Agent's executor and the datasets-only
   # rule of a model of tables (#736). Also the relationship proof over tables
-  # (#315, #759) and the top values of a table profile (#756). Each spec is opt-in by
-  # its own variable, set here. The whole path through the HTTP API
+  # (#315, #759) and the top values and unique keys of a table profile (#756, #775).
+  # Each spec is opt-in by its own variable, set here. The whole path through the HTTP API
   # (dataset-query-e2e.pg) runs in "Benchmarks End to End (fake model)".
   # No Neo4j, no provider key.
   dataset-query-integration:

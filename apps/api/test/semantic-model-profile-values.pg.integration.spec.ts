@@ -1,10 +1,11 @@
 /**
- * #756 against a real PostgreSQL: the top values of many columns in one
- * statement. The real discovery service, pool and driver; only the connection
+ * #756 and #775 against a real PostgreSQL: the top values of many columns in
+ * one statement, and the check of unique keys over the whole table. The real discovery service, pool and driver; only the connection
  * row is a stand-in. It checks what a mock cannot: the statement runs on text,
  * enum and uuid columns with odd names, gives the values that one statement
  * per column gives, leaves only its column out when one of them cannot be
- * read, and ends at a time limit without a second statement.
+ * read, and ends at a time limit without a second statement; and that a column
+ * which repeats only after the sample is no unique key.
  *
  * Opt-in: runs only when SMQ_VALUES_IT_DATABASE names a throwaway UTF-8
  * database on the server given by POSTGRES_HOST / POSTGRES_PORT /
@@ -48,6 +49,13 @@ const SETUP = `
   CREATE TABLE ${SCHEMA}.wide AS SELECT ${wide.map((c, i) => `'k' || ((n * ${i + 1}) % ${(i % 9) + 2}) AS ${c}`).join(', ')} FROM generate_series(1, 300) AS n;
   -- Two collations in one CASE have no common one: PostgreSQL refuses the combined statement
   CREATE TABLE ${SCHEMA}.collations AS SELECT ('a' || i % 3) COLLATE "C" AS plain, ('b' || i % 3) COLLATE "POSIX" AS other FROM generate_series(1, 30) AS i;
+  -- #775: ticket repeats and serial_no is empty only after the first 1,000 rows; every amount differs
+  CREATE TABLE ${SCHEMA}.tickets AS SELECT i AS line_no, 'T' || (i % 1990) AS ticket, 'D' || i AS "Doc ""ref",
+    CASE WHEN i < 1990 THEN 'S' || i END AS serial_no, i * 7 AS cost_amount, 'k' || (i % 4) AS kind
+    FROM generate_series(0, 1999) AS i;
+  CREATE TABLE ${SCHEMA}.small AS SELECT * FROM ${SCHEMA}.tickets LIMIT 60;
+  CREATE VIEW ${SCHEMA}.slow_after AS SELECT line_no, kind, CASE WHEN line_no = 1999 THEN (SELECT 'x' FROM pg_sleep(5)) ELSE ticket END AS ticket FROM ${SCHEMA}.tickets;
+  CREATE VIEW ${SCHEMA}.fails_after AS SELECT line_no, kind, CASE WHEN line_no = 1999 THEN (1 / (line_no - 1999))::text ELSE ticket END AS ticket FROM ${SCHEMA}.tickets;
   CREATE VIEW ${SCHEMA}.slow AS SELECT status, "select", (SELECT 1 FROM pg_sleep(5))::text AS waited FROM ${SCHEMA}.orders;`;
 
 describeIfDb('top values of many columns on PostgreSQL (#756)', () => {
@@ -117,7 +125,9 @@ describeIfDb('top values of many columns on PostgreSQL (#756)', () => {
   it('profiles a table with one statement for statistics and one for values, and names no denied column in the second', async () => {
     const p = await profile('orders');
     expect(p.status).toBe('profiled');
-    expect(statements).toHaveLength(2);
+    // The third is the check of `id`: the table is as long as the sample, so there could be more rows (#775)
+    expect(statements).toHaveLength(3);
+    expect(statements[2]).toMatch(/^SELECT COUNT\(\*\) AS "n", COUNT\(DISTINCT "id"\) AS "d0", COUNT\("id"\) AS "k0" FROM \S+$/);
     expect(statements[1]).not.toContain('email');
     expect(p.columns.find((c) => c.name === 'email')).toMatchObject({ sampleValues: [], sampleValuesReason: 'deny_pattern' });
     expect(p.columns.find((c) => c.name === 'status')!.sampleValues).toHaveLength(3);
@@ -134,6 +144,37 @@ describeIfDb('top values of many columns on PostgreSQL (#756)', () => {
     const p = await profile('collations');
     expect(statements).toHaveLength(1 + 1 + 2);
     expect(p.columns.map((c) => c.sampleValues)).toEqual([['a0', 'a1', 'a2'], ['b0', 'b1', 'b2']]);
+  });
+
+  describe('unique keys (#775)', () => {
+    it('one more statement over the whole table: a column that repeats or is empty after the sample is no key', async () => {
+      const p = await profile('tickets');
+      expect(statements).toHaveLength(3);
+      expect(statements[2]).not.toMatch(/LIMIT|cost_amount/);
+      expect(p.sampledRows).toBe(1000);
+      expect(p.uniqueKeyBasis).toBe('full');
+      expect(p.uniqueKeyCandidates).toEqual(['line_no', 'Doc "ref']);
+      expect(p.uniqueKeysLeftOut).toEqual([{ column: 'ticket', reason: 'not_unique' }, { column: 'serial_no', reason: 'has_nulls' }]);
+      expect(p.columns.find((c) => c.name === 'ticket')).toMatchObject({ status: 'profiled', isUnique: false });
+    });
+
+    it('no statement more when the sample held the whole table', async () => {
+      const p = await profile('small');
+      expect(statements).toHaveLength(2);
+      expect(p).toMatchObject({ uniqueKeyBasis: 'sample', uniqueKeyCandidates: ['line_no', 'ticket', 'Doc "ref', 'serial_no'] });
+    });
+
+    it.each([
+      ['timeout', 'slow_after', 1000],
+      ['check_failed', 'fails_after', undefined],
+    ])('%s: the columns are left out, and the table stays profiled', async (reason, view, limit) => {
+      limitMs = limit;
+      const p = await profile(view);
+      expect(statements).toHaveLength(3);
+      expect(p.status).toBe('profiled');
+      expect(p.uniqueKeyCandidates).toEqual([]);
+      expect(p.uniqueKeysLeftOut).toEqual(['line_no', 'ticket'].map((column) => ({ column, reason })));
+    });
   });
 
   it('stops at the time limit: one statement, every column inconclusive', async () => {

@@ -4,9 +4,11 @@ import {
   buildColumnStatsSql,
   buildTopValuesOfColumnsSql,
   buildTopValuesSql,
+  buildUniqueColumnsSql,
   columnKind,
   parseColumnStatsRow,
   parseTopValuesOfColumns,
+  parseUniqueColumnsRow,
   profileDialectFor,
   profileTableRef,
   quoteIdent,
@@ -117,6 +119,41 @@ describe('table profiling SQL (SMQ.6)', () => {
       const rows = [[0, 'a'], ['0', 'b'], [1n, 'c'], ['1.0', 'd'], [2, null], [null, 'x'], [7, 'y'], [-1, 'z'], [2, '']];
       expect(parseTopValuesOfColumns(rows, 3)).toEqual([['a', 'b'], ['c', 'd'], []]);
       expect(parseTopValuesOfColumns([], 2)).toEqual([[], []]);
+    });
+  });
+
+  describe('whether columns are unique over the whole table (#775)', () => {
+    const sql = buildUniqueColumnsSql('"DB"."S"."V"', ['TICKET_NO', 'odd "na.me; DROP TABLE t; --']);
+
+    it('counts over the relation, named once, with no sample', () => {
+      expect(sql).toBe(
+        'SELECT COUNT(*) AS "n", COUNT(DISTINCT "TICKET_NO") AS "d0", COUNT("TICKET_NO") AS "k0", ' +
+          'COUNT(DISTINCT "odd ""na.me; DROP TABLE t; --") AS "d1", COUNT("odd ""na.me; DROP TABLE t; --") AS "k1" FROM "DB"."S"."V"',
+      );
+    });
+
+    it.each(['postgresql', 'snowflake', 'duckdb'] as const)('is one read-only statement on %s, also behind the WITH clause of a query dataset', (dialect) => {
+      expect(() => validateReadOnly(sql, { dialect })).not.toThrow();
+      expect(() => validateReadOnly(`WITH knecta_rows AS (SELECT 1 AS a)\n${buildUniqueColumnsSql('knecta_rows', ['a'])}`, { dialect })).not.toThrow();
+    });
+
+    it('the DuckDB driver finds its one table by analysis', () => {
+      expect(tableRefsForDuckDb(buildUniqueColumnsSql('"lake"."sales"."orders"', ['id', 'code']))).toEqual({
+        exact: true,
+        refs: [{ database: 'lake', schema: 'sales', name: 'orders' }],
+      });
+    });
+
+    it('takes 1 to 50 columns', () => {
+      const names = Array.from({ length: 51 }, (_, i) => `c${i}`);
+      expect(() => buildUniqueColumnsSql('"t"', names.slice(1))).not.toThrow();
+      expect(() => buildUniqueColumnsSql('"t"', names)).toThrow('1 to 50 columns');
+      expect(() => buildUniqueColumnsSql('"t"', [])).toThrow('1 to 50 columns');
+    });
+
+    it('reads counts in every form an engine returns; a missing one is unknown', () => {
+      expect(parseUniqueColumnsRow(['5', 5n, 4], 1)).toEqual({ rowCount: 5, columns: [{ distinctCount: 5, nonNullCount: 4 }] });
+      expect(parseUniqueColumnsRow([], 1)).toEqual({ rowCount: null, columns: [{ distinctCount: null, nonNullCount: null }] });
     });
   });
 

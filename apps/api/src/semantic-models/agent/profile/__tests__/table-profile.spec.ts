@@ -1,12 +1,14 @@
 import type { ColumnInfo } from '../../../../connections/drivers/driver.interface';
 import { DEFAULT_VALUE_INDEX_DENY_PATTERNS } from '../../../../common/schemas/settings.schema';
 import { CrossSourceError } from '../../../sources/cross-source-relation';
+import { describeColumnLine } from '../../prompts/describe-dataset-prompt';
 import {
   ProfileDiscovery,
   TableProfileError,
   columnEvidence,
   deriveFlags,
   detectDateFormat,
+  isKeyLikeName,
   profileTable,
   summarizeTableProfile,
 } from '../table-profile';
@@ -34,12 +36,14 @@ function fakeDiscovery(columns: ColumnInfo[], rows: Record<string, unknown>[], o
   statsError?: (columns: string[]) => Error | undefined;
   /** The same for a statement over the values of several columns, and for one over one column (`single`). */
   valuesError?: (columns: string[], single: boolean) => Error | undefined;
+  /** Fails the check over the whole table (#775). */
+  uniqueError?: Error;
   comment?: string | null;
   failColumns?: boolean;
   uniqueConstraints?: string[][];
 } = {}) {
   /** The columns of each statement: statistics, values of several columns, values of one column. */
-  const calls = { stats: [] as string[][], values: [] as string[][], singles: [] as string[] };
+  const calls = { stats: [] as string[][], values: [] as string[][], singles: [] as string[], unique: [] as string[][] };
   const topValues = (column: string, sample: Record<string, unknown>[], limit: number): string[] => {
     const counts = new Map<string, number>();
     for (const r of sample) {
@@ -89,6 +93,19 @@ function fakeDiscovery(columns: ColumnInfo[], rows: Record<string, unknown>[], o
       if (error) throw error;
       if (names.some((n) => opts.failValuesFor?.includes(n))) throw new Error('values failed');
       return { data: names.map((n) => topValues(n, rows.slice(0, sampleRows), limit)) };
+    }),
+    countUniqueColumns: jest.fn(async (_c, _d, _s, _t, names) => {
+      calls.unique.push(names);
+      if (opts.uniqueError) throw opts.uniqueError;
+      return {
+        data: {
+          rowCount: rows.length,
+          columns: names.map((n) => {
+            const vals = rows.map((r) => r[n]).filter((v) => v !== null && v !== undefined);
+            return { distinctCount: new Set(vals).size, nonNullCount: vals.length };
+          }),
+        },
+      };
     }),
     getTopColumnValues: jest.fn(async (_c, _d, _s, _t, column, sampleRows, limit) => {
       calls.singles.push(column);
@@ -297,7 +314,7 @@ describe('profileTable', () => {
     it.each(TIMEOUTS)('of the statistics (%s), nothing more is read of the table', async (_name, error) => {
       const { discovery, calls } = fakeDiscovery(COLUMNS, rowsOf(30), { statsError: () => error });
       const p = await profileTable(discovery, input());
-      expect(calls).toEqual({ stats: [COLUMNS.map((c) => c.name)], values: [], singles: [] });
+      expect(calls).toEqual({ stats: [COLUMNS.map((c) => c.name)], values: [], singles: [], unique: [] });
       expect(p.status).toBe('partial');
       expect(p.sampledRows).toBeNull();
       expect(p.columns.every((c) => c.status === 'inconclusive' && c.reasonCode === 'timeout' && c.isUnique === null)).toBe(true);
@@ -356,6 +373,127 @@ describe('profileTable', () => {
       expect(calls.stats).toHaveLength(1 + COLUMNS.length);
       expect(p.status).toBe('profiled');
     });
+  });
+
+  describe('unique keys are unique over the whole table (#775)', () => {
+    const KEYS = [
+      col('doc_id', 'integer'),
+      col('ticket', 'text'),
+      col('parent_ref', 'text'),
+      col('serial_no', 'text'),
+      col('cost_amount', 'number'),
+      col('kind', 'text'),
+    ];
+    /** 200 rows, of which 100 are sampled: `parent_ref` repeats and `serial_no` is empty only after them. */
+    const keyRows = Array.from({ length: 200 }, (_, i) => ({
+      doc_id: i,
+      ticket: `T${i}`,
+      parent_ref: `P${i % 150}`,
+      serial_no: i < 150 ? `S${i}` : null,
+      cost_amount: i + 0.5,
+      kind: `k${i % 3}`,
+    }));
+    const sampled = (sampleRows: number, extra = {}) => input({ settings: { ...settings, sampleRows }, ...extra });
+
+    it('checks the candidates in one statement and keeps those with no repeat and no empty row, basis full', async () => {
+      const { discovery, calls } = fakeDiscovery(KEYS, keyRows);
+      const p = await profileTable(discovery, sampled(100));
+      // Not the amount, though every value differs
+      expect(calls.unique).toEqual([['doc_id', 'ticket', 'parent_ref', 'serial_no']]);
+      expect(p.uniqueKeyCandidates).toEqual(['doc_id', 'ticket']);
+      expect(p.uniqueKeysLeftOut).toEqual([{ column: 'parent_ref', reason: 'not_unique' }, { column: 'serial_no', reason: 'has_nulls' }]);
+      // Columns, comment, constraints, statistics, values, and the check
+      expect(p.warehouseQueries).toBe(6);
+      const summary = summarizeTableProfile(p);
+      expect(summary.uniqueKeys).toEqual([{ columns: ['doc_id'], basis: 'full' }, { columns: ['ticket'], basis: 'full' }]);
+      expect(summary.uniqueKeysLeftOut).toEqual(p.uniqueKeysLeftOut);
+    });
+
+    it('a column shown to repeat is no longer unique for prompts and checks; one with empty rows still is', async () => {
+      const p = await profileTable(fakeDiscovery(KEYS, keyRows).discovery, sampled(100));
+      const unique = (name: string) => p.columns.find((c) => c.name === name)!.isUnique;
+      expect([unique('parent_ref'), unique('serial_no'), unique('ticket')]).toEqual([false, true, true]);
+      expect(describeColumnLine(p.columns.find((c) => c.name === 'parent_ref')!, p)).not.toContain('unique');
+      expect(summarizeTableProfile(p).uniqueColumns).not.toContain('parent_ref');
+    });
+
+    it.each([
+      ['the sample held every row', 201, 'sample', 0],
+      ['the sample is as long as the table, so there may be more', 200, 'full', 1],
+    ])('when %s', async (_name, sampleRows, basis, statements) => {
+      const complete = keyRows.map(({ doc_id, ticket, kind }) => ({ doc_id, ticket, kind }));
+      const { discovery, calls } = fakeDiscovery([KEYS[0], KEYS[1], KEYS[5]], complete);
+      const p = await profileTable(discovery, sampled(sampleRows));
+      expect(calls.unique).toHaveLength(statements);
+      expect(summarizeTableProfile(p).uniqueKeys).toEqual([{ columns: ['doc_id'], basis }, { columns: ['ticket'], basis }]);
+      expect(p).not.toHaveProperty('uniqueKeysLeftOut');
+      expect(summarizeTableProfile(p)).not.toHaveProperty('uniqueKeysLeftOut');
+    });
+
+    it('sends nothing without a candidate', async () => {
+      const { discovery, calls } = fakeDiscovery([KEYS[4], KEYS[5]], keyRows);
+      await profileTable(discovery, sampled(100));
+      expect(calls.unique).toEqual([]);
+    });
+
+    it.each([
+      ['timeout', Object.assign(new Error('canceling statement due to statement timeout'), { code: '57014' })],
+      ['check_failed', new Error('permission denied: "secret"')],
+    ])('a check that ends in %s leaves the columns out with that reason, once, and the table stays profiled', async (reason, uniqueError) => {
+      const { discovery, calls } = fakeDiscovery(KEYS, keyRows, { uniqueError, uniqueConstraints: [['cost_amount']] });
+      const p = await profileTable(discovery, sampled(100));
+      expect(calls.unique).toHaveLength(1);
+      expect(p.uniqueKeyCandidates).toEqual([]);
+      expect(p.uniqueKeysLeftOut).toEqual(['doc_id', 'ticket', 'parent_ref', 'serial_no'].map((column) => ({ column, reason })));
+      expect(p.status).toBe('profiled');
+      expect(p.columns.every((c) => c.status === 'profiled' && c.reasonCode === undefined)).toBe(true);
+      // A declared constraint is a key whatever its type and name
+      expect(summarizeTableProfile(p).uniqueKeys).toEqual([{ columns: ['cost_amount'], basis: 'declared' }]);
+      expect(JSON.stringify(summarizeTableProfile(p))).not.toContain('secret');
+    });
+
+    it('is not sent after a time limit of the table', async () => {
+      const { discovery, calls } = fakeDiscovery(KEYS, keyRows, { valuesError: () => new Error('statement timeout') });
+      const p = await profileTable(discovery, sampled(100));
+      expect(calls.unique).toEqual([]);
+      expect(p.uniqueKeyCandidates).toEqual([]);
+      expect(p.uniqueKeysLeftOut).toHaveLength(4);
+      expect(p.uniqueKeysLeftOut!.every((k) => k.reason === 'timeout')).toBe(true);
+      // A sample that held the whole table needs no statement, so its keys stay
+      const whole = await profileTable(fakeDiscovery([KEYS[1]], keyRows, { valuesError: () => new Error('statement timeout') }).discovery, sampled(1000));
+      expect(whole.uniqueKeyCandidates).toEqual(['ticket']);
+    });
+
+    it('counts it does not get are no proof', async () => {
+      const { discovery } = fakeDiscovery([KEYS[1]], keyRows);
+      discovery.countUniqueColumns = async () => ({ data: { rowCount: null, columns: [{ distinctCount: null, nonNullCount: null }] } });
+      expect((await profileTable(discovery, sampled(100))).uniqueKeysLeftOut).toEqual([{ column: 'ticket', reason: 'check_failed' }]);
+    });
+
+    it('checks at most 50 columns, in one statement, and names the others', async () => {
+      const many = Array.from({ length: 53 }, (_, i) => col(`c${i}`, 'text'));
+      const rows = Array.from({ length: 120 }, (_, r) => Object.fromEntries(many.map((c) => [c.name, `v${r}`])));
+      const { discovery, calls } = fakeDiscovery(many, rows);
+      const p = await profileTable(discovery, sampled(100));
+      expect(calls.unique.map((c) => c.length)).toEqual([50]);
+      expect(p.uniqueKeyCandidates).toHaveLength(50);
+      expect(p.uniqueKeysLeftOut).toEqual(['c50', 'c51', 'c52'].map((column) => ({ column, reason: 'too_many_candidates' })));
+    });
+
+    it('a number that is unique by accident is no key, also when the sample held the whole table', async () => {
+      const p = await profileTable(fakeDiscovery(KEYS, keyRows).discovery, sampled(1000));
+      expect(p.uniqueKeyCandidates).not.toContain('cost_amount');
+      expect(p.uniqueKeyCandidates).toContain('doc_id');
+    });
+
+    it.each(['id', 'ID', 'order_id', 'orderId', 'orderID', 'CUSTOMER_NO', 'customer key', 'custkey', 'BARCODE', 'ss_item_sk', 'id_customer', 'invoiceNumber', 'line_seq', 'ACCOUNT_CODE_2', 'UUID'])(
+      '%s reads like a key',
+      (name) => expect(isKeyLikeName(name)).toBe(true),
+    );
+    it.each(['FIELD_ESTIMATE_AMOUNT', 'DAILY_FIELD_COST', 'paid', 'humidity', 'notes', 'num_orders', 'NUMBER_OF_WELLS', 'no_of_items', 'ref_price', 'depth', 'idle_minutes', '', '42'])(
+      '"%s" does not',
+      (name) => expect(isKeyLikeName(name)).toBe(false),
+    );
   });
 
   it('marks every column inconclusive (no_rows) on an empty table, not all empty', async () => {

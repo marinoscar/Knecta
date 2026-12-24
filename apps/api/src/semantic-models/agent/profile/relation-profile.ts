@@ -18,8 +18,10 @@ import {
   buildColumnStatsSql,
   buildTopValuesOfColumnsSql,
   buildTopValuesSql,
+  buildUniqueColumnsSql,
   parseColumnStatsRow,
   parseTopValuesOfColumns,
+  parseUniqueColumnsRow,
 } from '../../../discovery/table-profile-sql';
 import {
   type RelationDiscovery,
@@ -103,6 +105,10 @@ export async function profileQueryDataset(discovery: RelationDiscovery, input: P
         getTopValuesOfColumns: async (_c, _d, _s, _t, names, sampleRows, limit) => {
           const result = await session.query(buildTopValuesOfColumnsSql(session.relation(), names, sampleRows, limit), names.length * limit);
           return { data: parseTopValuesOfColumns(result.rows, names.length) };
+        },
+        countUniqueColumns: async (_c, _d, _s, _t, names) => {
+          const result = await session.query(buildUniqueColumnsSql(session.relation(), names), 1);
+          return { data: parseUniqueColumnsRow(result.rows[0] ?? [], names.length) };
         },
         getTopColumnValues: async (_c, _d, _s, _t, column, sampleRows, limit) => {
           const result = await session.query(buildTopValuesSql(session.relation(), column, sampleRows, limit), limit);

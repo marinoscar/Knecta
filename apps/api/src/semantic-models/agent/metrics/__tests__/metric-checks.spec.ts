@@ -109,6 +109,35 @@ describe('check_metrics: one failing and one passing expression per check (SMQ.8
     expect(ok.reasonCode).toBeUndefined();
   });
 
+  it.each(['integer', 'number'])('not_key → aggregates_key for a %s that was unique in the sample and repeats in the table (#775)', (dataType) => {
+    const withTicket = {
+      ...ctx,
+      datasets: RETAIL_DATASETS.map((d) =>
+        d.name === 'orders'
+          ? { ...d, fields: [...(d.fields ?? []), { name: 'ticket_no', expression: { dialects: [{ dialect: 'ANSI_SQL' as const, expression: 'ticket_no' }] } }] }
+          : d,
+      ),
+      profiles: RETAIL_PROFILES.map((p) =>
+        p.name === 'orders'
+          ? {
+              ...p,
+              columns: [...p.columns, { ...p.columns[1], name: 'ticket_no', dataType, isUnique: false }],
+              uniqueKeysLeftOut: [{ column: 'ticket_no', reason: 'not_unique' as const }],
+            }
+          : p,
+      ),
+    };
+    for (const aggregate of ['SUM', 'AVG']) {
+      const bad = check(`${aggregate}(orders.ticket_no) / COUNT(*)`, withTicket);
+      expect(bad.reasonCode).toBe('aggregates_key');
+      expect(bad.evidence).toMatchObject({ field: 'orders.ticket_no', basis: 'profiled_unique' });
+    }
+    // An amount of the same table can be added up
+    expect(check('SUM(orders.tax_amount) / NULLIF(COUNT(*), 0)', withTicket).reasonCode).toBeUndefined();
+    // The column repeats, so counting it does not count entities
+    expect(check('COUNT(orders.ticket_no)', withTicket).reasonCode).toBe('plain_aggregate');
+  });
+
   it('not_code → aggregates_code for a code by name or a text column', () => {
     const bad = check('AVG(customers.postal_code)');
     expect(bad.reasonCode).toBe('aggregates_code');
