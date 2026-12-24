@@ -65,11 +65,27 @@ function causeOf(finding: Fingerprinted): Cause {
   return { finding, affected, removedDatasets };
 }
 
-function explains(cause: Cause, { subject, code }: RawFinding): boolean {
+/** Breaking findings about a dataset query itself: with one open, what reads the dataset fails for that reason. */
+const QUERY_BROKEN: ReadonlySet<DoctorFindingCode> = new Set<DoctorFindingCode>(['query_table_removed', 'query_dry_run_failed', 'query_not_read_only']);
+
+/**
+ * The query datasets whose own query made the dry run of a verified query fail (#675): the
+ * statement was sent with their queries in front, and the warehouse refused one of those.
+ */
+function failingQueryDatasets({ code, evidence }: RawFinding): string[] {
+  if (code !== 'verified_query_dry_run_failed' || evidence.reason !== 'query_dataset_fails' || !Array.isArray(evidence.datasets)) return [];
+  return evidence.datasets.filter((d): d is string => typeof d === 'string');
+}
+
+function explains(cause: Cause, finding: RawFinding): boolean {
+  const { subject, code } = finding;
   // The change itself is explained by a change in the source only, not by what else it breaks
   if (FOLDED_WAREHOUSE.has(code) && !QUERY_CAUSES.has(cause.finding.code)) return false;
   if (code === 'query_table_removed' && cause.finding.code !== 'table_removed') return false;
   if (LISTS_OF_KIND[subject.kind]?.some((list) => cause.affected.has(`${list}:${subject.key}`))) return true;
+  // A verified query that fails because the query of a dataset fails, under the finding about that dataset
+  const failing = failingQueryDatasets(finding);
+  if (failing.some((d) => cause.removedDatasets.has(d) || (QUERY_BROKEN.has(cause.finding.code) && cause.finding.subject.dataset === d))) return true;
   const onDataset = subject.kind === 'dataset' || subject.kind === 'field' || subject.kind === 'column';
   return onDataset && subject.dataset !== undefined && cause.removedDatasets.has(subject.dataset);
 }

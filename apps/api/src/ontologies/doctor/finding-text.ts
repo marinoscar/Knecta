@@ -131,7 +131,12 @@ const REASONS: Record<string, string> = {
   query_failed: 'A query on the warehouse failed.',
   unsupported_engine: 'This check does not run on this type of database.',
   query_not_read_only: 'A dataset it reads has a query that no longer passes the read-only rules, so nothing was run.',
-  query_dataset_not_supported_yet: 'It reads a dataset whose source is a query. This check does not run such a query yet, so it was not checked.',
+  query_dataset_not_supported_yet: 'It reads a dataset whose query reads tables of several connections. This check does not run such a query yet, so it was not checked.',
+  query_dataset_fails: 'The query of a dataset it reads fails on the warehouse. Its own SQL is not at fault.',
+  table_not_a_dataset: 'Its SQL reads a table that is not a dataset of the model. The model has a dataset from a query, and a statement over such a model reads datasets only, so it can no longer be validated as written.',
+  statement_not_read: 'Its SQL cannot be read for certain. The model has a dataset from a query, and a statement over such a model is sent only when every table it reads is recognised, so it can no longer be validated as written.',
+  dataset_reference_not_supported: 'Its SQL names a dataset from a query in a form that cannot be read as the dataset, so it can no longer be validated as written.',
+  dataset_name_redefined: 'Its SQL declares a WITH query under the name of a dataset from a query, so it can no longer be validated as written.',
   no_rows: 'No row of the source table has a value in the joined columns.',
   join_empty: 'Joining the two tables returns no rows.',
   target_not_unique: 'The target columns are not unique, so the join can repeat rows.',
@@ -256,7 +261,7 @@ export const SAME_RESULT: Partial<Record<DoctorFindingCode, Readonly<Record<stri
     source_ambiguous: 'Another examination gives the same result until the SQL names the schema or the database of its tables, so that they are on one connection only.',
     dry_run_skipped: 'Another examination skips it again: this kind of statement has no dry run. Check by hand that the query runs.',
     unsupported_engine: 'Another examination gives the same result on this type of database. Check by hand that the query runs.',
-    query_dataset_not_supported_yet: 'Another examination gives the same result while the SQL reads a dataset whose source is a query. Check by hand that the query runs.',
+    query_dataset_not_supported_yet: 'Another examination gives the same result while the SQL reads a dataset whose query reads tables of several connections. Check by hand that the query runs.',
   },
   query_dry_run_inconclusive: {
     query_dataset_not_supported_yet: 'Another examination gives the same result while the query reads tables of several connections. Check by hand that it runs.',
@@ -531,10 +536,20 @@ export const FINDING_TEXT: Readonly<Record<DoctorFindingCode, (f: FindingTextInp
     title: `Metric ${subjectName(f.subject)} could not be tested`,
     sentence: `${sameResultText(f) ? 'It has no dry run that could judge it' : 'Its dry run did not finish'}, so it is not reported as healthy.${reason(f.evidence)}`,
   }),
-  verified_query_dry_run_failed: (f) => ({
-    title: 'A verified query does not run',
-    sentence: `It cannot be used as an example until it is corrected. It stays active: the Doctor disables nothing.${reason(f.evidence)}`,
-  }),
+  verified_query_dry_run_failed: (f) => {
+    // #675: the query of a dataset it reads fails, so the dataset is what is corrected
+    const datasets = evidenceText(f.evidence, 'reason') === 'query_dataset_fails' ? evidenceNames(f.evidence, 'datasets') : [];
+    if (datasets.length > 0) {
+      return {
+        title: 'A verified query reads a dataset whose query fails',
+        sentence: `The query of dataset ${joinNames(datasets)} fails on the warehouse, so the verified query cannot run. Its own SQL is not at fault. It stays active: the Doctor disables nothing.`,
+      };
+    }
+    return {
+      title: 'A verified query does not run',
+      sentence: `It cannot be used as an example until it is corrected. It stays active: the Doctor disables nothing.${reason(f.evidence)}`,
+    };
+  },
   verified_query_dry_run_inconclusive: (f) => ({
     title: 'A verified query could not be tested',
     sentence: `${sameResultText(f) ? 'It has no dry run that could judge it' : 'Its dry run did not finish'}, so it is not reported as healthy.${reason(f.evidence)}`,

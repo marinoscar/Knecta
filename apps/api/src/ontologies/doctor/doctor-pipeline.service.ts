@@ -34,7 +34,7 @@ import { expectedPhysicalCounts, graphLayerResult } from './checks/graph-checks'
 import { STORED_CHECKS_NOT_RUN, runModelChecks } from './checks/model-checks';
 import { runOntologyChecks } from './checks/ontology-checks';
 import { runQueryDatasetChecks, type QueryDatasetCheckResult } from './checks/query-dataset-checks';
-import { runSourceQueryChecks } from './checks/verified-query-checks';
+import { QUERIES_NOT_COMPARED, runSourceQueryChecks } from './checks/verified-query-checks';
 import { runSourceChecks } from './checks/warehouse-checks';
 import { buildDependencyIndex, type DependencyIndex } from './dependency-index';
 import { DoctorAcknowledgementService } from './doctor-acknowledgement.service';
@@ -353,14 +353,29 @@ export class DoctorPipeline {
     const { inputs, index } = required(ctx.source, 'source');
     const { model, sources } = inputs.semanticModel;
     const result = await runVerifiedQueryDryRuns(this.fullChecks(ctx, 'dry_running_verified_queries'), {
-      queryDatasets: new Set(queryDatasetsOf(model, sources).map((d) => d.name)),
+      model,
+      sources,
       queries: inputs.verifiedQueries,
       index,
       known: knownFailures(ctx.findings).verifiedQueries,
       max: ctx.settings.full.maxVerifiedQueries,
     });
+    if (Object.keys(result.notChecked).length === 0 && !result.findings.some((f) => f.severity === 'inconclusive')) this.dropNotComparedNote(ctx);
     this.addResult(ctx, 'verified_queries', result);
     ctx.findings.push(...examinationIncomplete('verified_queries', [result.notChecked]));
+  }
+
+  /**
+   * A query the catalog comparison could not compare (it reads a dataset from a query, which is no
+   * table of the catalog) is judged by its dry run. Only when the dry runs judged every active
+   * query: one left out or inconclusive keeps the gap.
+   */
+  private dropNotComparedNote(ctx: DoctorRunContext): void {
+    const { notes = [], ...layer } = this.layerOf(ctx, 'verified_queries');
+    const kept = notes.filter((note) => !note.startsWith(`${QUERIES_NOT_COMPARED}:`));
+    if (kept.length === notes.length) return;
+    const status = layerStatus(ctx.findings.filter((f) => f.layer === 'verified_queries'), hasGapNote({ notes: kept }));
+    ctx.layers.set('verified_queries', { ...layer, status, ...(kept.length > 0 ? { notes: kept } : {}) });
   }
 
   /** What the checks take: one gate for the run, opened by the first, so that its limits hold for all of them. */

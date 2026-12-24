@@ -200,6 +200,13 @@ function queryNotRun(finding: RawFinding, { connection, dbTypes }: TreatmentCont
 
 const regenerate: TreatmentRule = (finding) => treatment(option('regenerate_datasets', { datasets: datasetsOf(finding) }));
 
+/** #675: when the query of a dataset it reads fails, that query is what a person corrects; the SQL of the verified query otherwise. */
+function verifiedQueryFails(finding: RawFinding): Treatment {
+  const edit = option('edit_verified_query', subjectParams(finding.subject));
+  const [dataset] = finding.evidence.reason === 'query_dataset_fails' ? namesIn(finding, 'datasets') : [];
+  return dataset ? treatment(option('edit_query', { dataset }), [edit]) : treatment(edit);
+}
+
 /** A `Record` over the union, so a code without a treatment fails typecheck. */
 const TREATMENTS: Readonly<Record<DoctorFindingCode, TreatmentRule>> = {
   table_removed: tableRemoved,
@@ -245,7 +252,7 @@ const TREATMENTS: Readonly<Record<DoctorFindingCode, TreatmentRule>> = {
   relationship_proof_inconclusive: always('rerun_checkup'),
   metric_dry_run_failed: onSubject('edit_metric'),
   metric_dry_run_inconclusive: always('rerun_checkup'),
-  verified_query_dry_run_failed: onSubject('edit_verified_query'),
+  verified_query_dry_run_failed: verifiedQueryFails,
   verified_query_dry_run_inconclusive: always('rerun_checkup'),
   query_key_not_unique: ({ subject }) => treatment(option('choose_key', subject.dataset ? { dataset: subject.dataset } : {}), [option('edit_query', subject.dataset ? { dataset: subject.dataset } : {})]),
   query_key_inconclusive: always('rerun_checkup'),

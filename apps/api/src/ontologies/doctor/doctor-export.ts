@@ -201,6 +201,12 @@ type ReasonCode =
   | 'verified_query_cross_source'
   | 'verified_query_source_invalid'
   | 'source_ambiguous'
+  // A verified query of a model with query datasets (#675): why its statement can no longer be validated as written
+  | 'query_dataset_fails'
+  | 'table_not_a_dataset'
+  | 'statement_not_read'
+  | 'dataset_reference_not_supported'
+  | 'dataset_name_redefined'
   // Value index
   | 'source_unavailable'
   | 'stats_failed'
@@ -274,6 +280,11 @@ const REASONS: Readonly<Record<ReasonCode, true>> = {
   unknown_table: true,
   query_not_read_only: true,
   query_dataset_not_supported_yet: true,
+  query_dataset_fails: true,
+  table_not_a_dataset: true,
+  statement_not_read: true,
+  dataset_reference_not_supported: true,
+  dataset_name_redefined: true,
   query_table_not_in_model: true,
   write_refused: true,
   query_fails: true,
@@ -337,7 +348,8 @@ const PROOF: Rules = {
 };
 const STORED_PROOF: Rules = { reason, sourceKeys: names };
 const METRIC_DRY_RUN: Rules = { ...TESTED, reason, engineCode, portableFormRuns: flag, missing: names, datasets: names };
-const QUERY_DRY_RUN: Rules = { ...TESTED, reason, engineCode };
+/** `datasets`: the query datasets a refusal of the statement names (#675). */
+const QUERY_DRY_RUN: Rules = { ...TESTED, reason, engineCode, datasets: names };
 const UNRESOLVED: Rules = { count, missing: names, reason };
 
 /** The evidence keys of each code that are exported. A `Record` over the codes: a new one fails typecheck. */
