@@ -137,9 +137,30 @@ export interface ConceptMappingResponse {
   mapping: ConceptMapping | null;
 }
 
+// --- Layers above the safety limit (#699) ---------------------------------------
+
+/** True size of a business layer above the safety limit of the slices. */
+export interface LayerTotals {
+  /** Entity concepts and value types. */
+  concepts: number;
+  entityConcepts: number;
+  relationships: number;
+}
+
+/**
+ * On every slice of a layer above the safety limit, and absent otherwise: the
+ * slice was cut from the part that is loaded (entity concepts and links
+ * first), so its lists and totals cover that part only. Not the `truncated`
+ * of a neighbourhood, which is about its `limit`.
+ */
+export interface LayerSlice {
+  layerTruncated?: true;
+  layerTotals?: LayerTotals;
+}
+
 // --- GET /business/summary (BO.7) ---------------------------------------------
 
-export interface BusinessSummary {
+export interface BusinessSummary extends LayerSlice {
   /** Entity concepts. */
   concepts: number;
   valueTypes: number;
@@ -157,7 +178,7 @@ export interface BusinessSummary {
 
 // --- GET /business/overview (BO.7) --------------------------------------------
 
-export interface BusinessOverview {
+export interface BusinessOverview extends LayerSlice {
   names: string[];
   /** Index into `domains`, per concept. */
   domain: number[];
@@ -168,6 +189,9 @@ export interface BusinessOverview {
   domains: string[];
   /** Flat index pairs into `names`: [a0, b0, a1, b1, ...]. */
   links: number[];
+  /** Pairs were left out to keep the response within its size; `linkTotal` is their number before the cut. */
+  linksTruncated?: true;
+  linkTotal?: number;
 }
 
 /** `overview.status` codes: the index is the code (0 none, 1 partial, 2 conflicting, 3 mapped). */
@@ -200,7 +224,7 @@ export interface ConceptAttributes {
   attributes: ConceptAttribute[];
 }
 
-export interface ConceptAttributesResponse {
+export interface ConceptAttributesResponse extends LayerSlice {
   /** In the order asked; a name that is not a concept is left out. */
   items: ConceptAttributes[];
   layerVersion: number;
@@ -244,8 +268,9 @@ export interface ConceptListQuery {
   sort?: 'name' | 'degree' | 'attributes';
 }
 
-export interface ConceptListPage {
+export interface ConceptListPage extends LayerSlice {
   items: ConceptListRow[];
+  /** Matches; of the loaded part only when `layerTruncated`. */
   total: number;
   page: number;
   pageSize: number;
@@ -315,7 +340,7 @@ export interface NeighbourhoodGroup {
   count: number;
 }
 
-export interface Neighbourhood {
+export interface Neighbourhood extends LayerSlice {
   center: string;
   concepts: NeighbourhoodConcept[];
   relationships: NeighbourhoodRelationship[];
@@ -323,6 +348,11 @@ export interface Neighbourhood {
   truncated: boolean;
   /** Distinct concepts within `depth` of the centre, groups expanded and nothing cut (centre included). */
   total?: number;
+  /** Attributes were left out to keep the response within its size; `attributeCount` is the full count. */
+  attributesTruncated?: true;
+  /** Links were left out as well; `relationshipTotal` is their number before the cut. */
+  relationshipsTruncated?: true;
+  relationshipTotal?: number;
 }
 
 export interface NeighbourhoodQuery {
@@ -343,7 +373,8 @@ export interface HierarchyNode {
   parents: string[];
 }
 
-export interface HierarchyLevel {
+/** The layer fields come from the X-Layer-Truncated and X-Layer-Totals headers. */
+export interface HierarchyLevel extends LayerSlice {
   rows: HierarchyNode[];
   /** Rows of the level before `limit` (the X-Total-Count header). */
   total: number;
@@ -451,16 +482,29 @@ export function getNeighbourhood(
   return api.get<Neighbourhood>(`${base(ontologyId)}/concepts/${enc(name)}/neighbourhood${queryString({ ...query })}`);
 }
 
+/** The layer fields of a response that is a bare array; none when the layer is whole. */
+function layerFromHeaders(headers: Headers): LayerSlice {
+  if (headers.get('X-Layer-Truncated') !== 'true') return {};
+  try {
+    const totals = JSON.parse(headers.get('X-Layer-Totals') ?? '') as LayerTotals;
+    return { layerTruncated: true, layerTotals: totals };
+  } catch {
+    return { layerTruncated: true };
+  }
+}
+
 /** One level of the "kind of" hierarchy: the roots without `parent`. */
 export async function getHierarchy(ontologyId: string, parent?: string, limit?: number): Promise<HierarchyLevel> {
   let header: string | null = null;
+  let layer: LayerSlice = {};
   const rows = await api.get<HierarchyNode[]>(`${base(ontologyId)}/hierarchy${queryString({ parent, limit })}`, {
     onResponse: (res) => {
       header = res.headers.get('X-Total-Count');
+      layer = layerFromHeaders(res.headers);
     },
   });
   const total = header === null ? NaN : Number(header);
-  return { rows, total: Number.isFinite(total) ? total : rows.length };
+  return { rows, total: Number.isFinite(total) ? total : rows.length, ...layer };
 }
 
 /**
