@@ -309,7 +309,9 @@ describe('Business ontology API (Integration)', () => {
       async (name) => {
         const user = await createMockContributorUser(context);
         const auth = authHeader(user.accessToken);
-        store.ontologies.get(ontologyId).semanticModel = { name: 'sm', model: fixture(`${name}.semantic_model.yaml`) };
+        // Stored as Knecta stores a model: wrapped, and named other than its row.
+        const stored = fixture(`${name}.semantic_model.yaml`);
+        store.ontologies.get(ontologyId).semanticModel = { name: 'sm', model: { semantic_model: [{ ...stored, name: 'inner_name' }] } };
 
         const imported = await request(server())
           .post(`${base}/import`)
@@ -331,7 +333,11 @@ describe('Business ontology API (Integration)', () => {
         const exported = JSON.parse(mapping.text);
         const byConcept = (list: any[]) => [...list].sort((a, b) => a.concept.localeCompare(b.concept));
         expect(byConcept(exported.concept_mappings)).toEqual(byConcept(originalMapping.concept_mappings));
-        expect(exported).toMatchObject({ version: '0.3.0.dev0', ontology_ref: { name: original.name }, semantic_model_ref: { name: 'sm' } });
+        expect(exported).toMatchObject({
+          version: '0.3.0.dev0',
+          ontology_ref: { name: original.name, iri: `./${original.name}.ontology.json` },
+          semantic_model_ref: { name: 'inner_name', iri: './sm.ossie-0.3.json' },
+        });
 
         // Importing the export again changes nothing
         const again = await request(server())
@@ -341,6 +347,15 @@ describe('Business ontology API (Integration)', () => {
           .expect(200);
         expect(again.body.data).toMatchObject({ added: [], changed: [], removed: [] });
         expect(load((await request(server()).get(`${base}/export`).set(auth)).text)).toEqual({ ...original, version: '0.3.0.dev0' });
+
+        // The YAML download, iri references included, merges back without a change (#766)
+        const mappingYaml = await request(server()).get(`${base}/export?part=mapping`).set(auth).expect(200);
+        const merged = await request(server())
+          .post(`${base}/import`)
+          .set(auth)
+          .send({ mode: 'merge', ontology: yaml.text, mapping: mappingYaml.text })
+          .expect(200);
+        expect(merged.body.data).toMatchObject({ valid: true, added: [], changed: [], removed: [] });
 
         const concept = original.concepts[0];
         const one = await request(server()).get(`${base}/concepts/${encodeURIComponent(concept.name)}/export?format=json`).set(auth).expect(200);
@@ -398,6 +413,39 @@ describe('Business ontology API (Integration)', () => {
         .set('If-Match', '"1"')
         .send({ mode: 'merge', ontology: { version: '0.3.0.dev0', name: 'X', concepts: [] } })
         .expect(409);
+    });
+  });
+
+  describe('the ontology document version (#767)', () => {
+    const concepts = [{ name: 'Rig', type: 'EntityType' }];
+
+    it.each([
+      ['no', {}, ''],
+      ['a wrong', { version: '0.2.0' }, '/version'],
+    ])('import and validate refuse a document with %s version, writing nothing', async (_what, version, path) => {
+      const user = await createMockContributorUser(context);
+      const auth = authHeader(user.accessToken);
+      await create(user, field);
+      const before = JSON.stringify(store);
+      const ontology = { ...version, name: 'Upstream', concepts };
+      const refused = [expect.objectContaining({ code: 'shape', path, severity: 'error' })];
+
+      for (const mode of ['replace', 'merge']) {
+        const dry = await request(server()).post(`${base}/import`).set(auth).send({ mode, dryRun: true, ontology }).expect(200);
+        expect(dry.body.data).toMatchObject({ valid: false, problems: refused });
+        const applied = await request(server()).post(`${base}/import`).set(auth).send({ mode, ontology }).expect(422);
+        expect(applied.body.details.problems).toEqual(refused);
+      }
+      const validated = await request(server()).post(`${base}/validate`).set(auth).send({ ontology }).expect(200);
+      expect(validated.body.data).toMatchObject({ valid: false, problems: refused });
+      expect(JSON.stringify(store)).toBe(before);
+    });
+
+    it('a concept write and the seed, which take no document, still work', async () => {
+      const user = await createMockContributorUser(context);
+      await create(user, field);
+      await request(server()).post(`${base}/seed`).set(authHeader(user.accessToken)).send({ mode: 'add_missing' }).expect(201);
+      expect(store.concepts.map((c) => c.name)).toContain('WellMaster');
     });
   });
 
