@@ -35,15 +35,15 @@ import {
 import { ErrorBanner, ListSkeleton, useBreakpoint } from '../../../../ui';
 import { ColumnPreviewDrawer, TableList, TablePager, TableSearchField, useDebounced } from '../../tables';
 import type { TableDraft } from './DatasetEditor';
-import type { ModelSource } from './modelSource';
+import type { ModelSource, TablePlace } from './modelSource';
 
 export interface TablePickerProps {
   modelId: string;
   source: ModelSource;
   /** "Use this table": the draft of the dataset the API makes from it. */
   onUse?: (draft: TableDraft) => void;
-  /** Only choose a table ("Insert a table" of the query step, #672): nothing is asked of the API for it. */
-  pick?: (table: AvailableTable) => void;
+  /** Only choose a table ("Insert a table" of the query step, #672): nothing is asked of the API for it. `place` is where the list was read (#676). */
+  pick?: (table: AvailableTable, place: TablePlace) => void;
   onBack: () => void;
   onClose: () => void;
 }
@@ -93,7 +93,7 @@ export function TablePicker({ modelId, source, onUse, pick, onBack, onClose }: T
     if (!picked) return;
     if (pick) {
       const table = data?.items.find((t) => keyOf(t) === picked);
-      if (table) pick(table);
+      if (table) pick(table, { database: data?.database, databaseFixed: data?.databaseFixed });
       return;
     }
     const mine = seq.current;

@@ -34,6 +34,12 @@ export interface DraftCatalogTable {
   columns?: readonly Pick<ColumnInfo, 'name' | 'dataType' | 'isNullable' | 'isPrimaryKey' | 'comment'>[];
   /** Declared unique constraints, one column list each. */
   uniqueKeys?: readonly (readonly string[])[];
+  /**
+   * #676: what a query over several sources writes in front of `schema.table`
+   * for a table of this source (`shop.`, or `lake.raw.` where the source covers
+   * several databases). Absent for a query over one source.
+   */
+  prefix?: string;
 }
 
 export type DraftTableReason = 'current_query' | 'request' | 'foreign_key' | 'catalog';
@@ -184,12 +190,14 @@ const columnList = (columns: readonly string[]) => `(${columns.join(', ')})`;
 /** The foreign keys that start or end at the table, as `(a) -> schema.table (b)` lines. */
 function foreignKeyLines(table: DraftCatalogTable, foreignKeys: readonly ForeignKeyInfo[]): string[] {
   const key = draftTableKey(table);
+  // A foreign key stays inside its source: both ends are written the same way
+  const prefix = table.prefix ?? '';
   const lines: string[] = [];
   for (const fk of foreignKeys) {
     if (draftTableKey({ schema: fk.fromSchema, table: fk.fromTable }) === key) {
-      lines.push(`  foreign key: ${columnList(fk.fromColumns)} -> ${fk.toSchema}.${fk.toTable} ${columnList(fk.toColumns)}`);
+      lines.push(`  foreign key: ${columnList(fk.fromColumns)} -> ${prefix}${fk.toSchema}.${fk.toTable} ${columnList(fk.toColumns)}`);
     } else if (draftTableKey({ schema: fk.toSchema, table: fk.toTable }) === key) {
-      lines.push(`  referenced by: ${fk.fromSchema}.${fk.fromTable} ${columnList(fk.fromColumns)} -> ${columnList(fk.toColumns)}`);
+      lines.push(`  referenced by: ${prefix}${fk.fromSchema}.${fk.fromTable} ${columnList(fk.fromColumns)} -> ${columnList(fk.toColumns)}`);
     }
   }
   return lines;
@@ -202,7 +210,7 @@ export function tableBlock(table: DraftCatalogTable, foreignKeys: readonly Forei
   const primaryKey = columns.filter((c) => c.isPrimaryKey).map((c) => c.name);
   const shown = columns.slice(0, MAX_COLUMNS_PER_TABLE);
   return [
-    `${table.schema}.${table.table} (${table.type === 'VIEW' ? 'view' : 'table'})${comment ? `: ${comment}` : ''}`,
+    `${table.prefix ?? ''}${table.schema}.${table.table} (${table.type === 'VIEW' ? 'view' : 'table'})${comment ? `: ${comment}` : ''}`,
     primaryKey.length > 0 ? `  primary key: ${columnList(primaryKey)}` : null,
     ...(table.uniqueKeys ?? []).filter((k) => k.length > 0).map((k) => `  unique: ${columnList(k)}`),
     ...foreignKeyLines(table, foreignKeys),
@@ -226,7 +234,7 @@ export function shortTableBlock(table: DraftCatalogTable, foreignKeys: readonly 
   const columns = table.columns ?? [];
   const primaryKey = columns.filter((c) => c.isPrimaryKey).map((c) => c.name);
   const head = [
-    `${table.schema}.${table.table} (${table.type === 'VIEW' ? 'view' : 'table'})`,
+    `${table.prefix ?? ''}${table.schema}.${table.table} (${table.type === 'VIEW' ? 'view' : 'table'})`,
     primaryKey.length > 0 ? `  primary key: ${columnList(primaryKey)}` : null,
     ...foreignKeyLines(table, foreignKeys),
     '  columns (names and types only):',
@@ -281,7 +289,7 @@ export function catalogText(
   let shortened = 0;
   const add = (table: DraftCatalogTable, block: string) => {
     blocks.push(block);
-    considered.push(`${table.schema}.${table.table}`);
+    considered.push(`${table.prefix ?? ''}${table.schema}.${table.table}`);
     used += block.length + 2;
   };
   const readable = ranked.filter(({ table }) => (table.columns?.length ?? 0) > 0);

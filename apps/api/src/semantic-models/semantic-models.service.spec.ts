@@ -2,6 +2,7 @@ import { UnprocessableEntityException } from '@nestjs/common';
 import * as yaml from 'js-yaml';
 import { SemanticModelsService } from './semantic-models.service';
 import { readKnectaExtension } from './agent/osi/knecta-extensions';
+import { setDatasetQuery } from './sources/dataset-source';
 
 const expr = (e: string) => ({ dialects: [{ dialect: 'ANSI_SQL', expression: e }] });
 
@@ -171,6 +172,34 @@ describe('SemanticModelsService: export (SMQ.17)', () => {
     const out = await service.exportDocument('m-1', { spec: '0.1.1', format: 'yaml' });
     expect(out).toMatchObject({ fileName: 'Shop.yaml', specVersion: '0.1.1', developmentVersion: false, schemaValid: true, findings: [], lossyMappings: 0 });
     expect((yaml.load(out.body) as any).semantic_model[0].name).toBe('Shop');
+  });
+
+  it('a dataset whose query reads several sources keeps its query and is listed as lossy, in both versions (#676)', async () => {
+    const sql = 'SELECT o.id, c.name FROM shop.public.orders o JOIN crm.public.customers c ON c.id = o.customer_id';
+    const model = legacyModel();
+    const across: any = { name: 'order_names', source: 'x', primary_key: ['id'], fields: [{ name: 'id', expression: expr('id') }, { name: 'name', expression: expr('name') }] };
+    setDatasetQuery(across, sql, ['shop', 'crm']);
+    const one: any = { name: 'big_orders', source: 'x', primary_key: ['id'], fields: [{ name: 'id', expression: expr('id') }] };
+    setDatasetQuery(one, 'SELECT id FROM public.orders WHERE amount > 100', ['shop']);
+    model.semantic_model[0].datasets.push(across, one);
+    const { service, prisma } = setup({ model });
+
+    const stored = await service.exportDocument('m-1', { spec: '0.1.1', format: 'json' }, 'u-1');
+    // Only the query over several sources: one source reads its own query as it is
+    expect(stored).toMatchObject({ specVersion: '0.1.1', lossyMappings: 1, crossSourceQueryDatasets: ['order_names'] });
+    const kept = JSON.parse(stored.body).semantic_model[0].datasets.find((d: any) => d.name === 'order_names');
+    expect(kept.source).toBe(sql);
+    expect(readKnectaExtension(kept)).toMatchObject({ source_kind: 'query', source_keys: ['shop', 'crm'] });
+
+    const next = await service.exportDocument('m-1', { spec: '0.3', format: 'json' });
+    expect(next.crossSourceQueryDatasets).toEqual(['order_names']);
+    expect(next.lossyMappings).toBe(next.findings.filter((f) => f.lossy).length + 1);
+    expect(JSON.stringify(JSON.parse(next.body).datasets.find((d: any) => d.name === 'order_names'))).toContain('shop.public.orders');
+
+    // The audit row has counts, never the query
+    const audit = JSON.stringify(prisma.auditEvent.create.mock.calls);
+    expect(audit).toContain('"crossSourceQueryDatasets":1');
+    expect(audit).not.toContain('shop.public.orders o');
   });
 
   it('a model with no semantic model to export is a 400', async () => {

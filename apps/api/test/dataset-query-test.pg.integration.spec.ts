@@ -381,14 +381,14 @@ ORDER BY c.customer_id, o.order_id;`;
     expect(response.truncated).toBe(true);
   });
 
-  it('DEFECT: a cast failure on a stored value that reads like "column x does not exist" stays query_failed', async () => {
+  it('a cast failure on a stored value that reads like "column x does not exist" stays query_failed', async () => {
     const { service } = serviceFor('owner');
     const response = await service.test(MODEL, { sql: `SELECT note_id, body::int AS n FROM ${SCHEMA}.notes` }, USER);
 
     expect(response.problems).toEqual([{ code: 'query_failed', engineCode: '22P02' }]);
   });
 
-  it('DEFECT: places an unknown column as the editor counts it after an emoji', async () => {
+  it('places an unknown column as the editor counts it after an emoji', async () => {
     const { service } = serviceFor('reader');
     const sql = `SELECT '\u{1F600}' AS mood, c.emial FROM ${SCHEMA}.customers c`;
     const response = await service.test(MODEL, { sql }, USER);

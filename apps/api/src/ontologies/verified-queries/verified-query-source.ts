@@ -15,6 +15,7 @@ import { analyzeSql, ident, parseSelect, sqlDialectOf, type SqlDialect } from '.
 import { definitionOf } from '../../semantic-models/elements/element-document';
 import { datasetTable, parseDatasetSource } from '../../semantic-models/sources/dataset-source';
 import type { RunSource } from '../../semantic-models/sources/run-sources';
+import { CROSS_SOURCE_ENGINE, isCrossSourceQueryDataset } from '../../semantic-models/sources/dataset-relation';
 import type { VerifiedQueryConnection } from './verified-query-dry-run';
 
 export const CROSS_SOURCE_CODE = 'VERIFIED_QUERY_CROSS_SOURCE';
@@ -71,17 +72,22 @@ function tablesOf(sql: string, dialect: SqlDialect): TableName[] | null {
   return names;
 }
 
-function modelTables(model: unknown, sources: readonly RunSource[]): ModelTable[] {
+function modelTables(model: unknown, sources: readonly RunSource[], engineKey: string | null = null): ModelTable[] {
   const datasets = definitionOf(model)?.datasets;
   return (Array.isArray(datasets) ? datasets : []).flatMap((d: { name?: unknown }): ModelTable[] => {
     const ref = datasetTable(d, sources);
     if (ref) return [{ sourceKey: ref.sourceKey, database: ref.database, schema: ref.schema, table: ref.table, dataset: String(d.name ?? '') }];
     const parsed = parseDatasetSource(d, sources);
     if (parsed.kind !== 'query' || typeof d.name !== 'string' || !d.name.trim()) return [];
-    // Over several sources no connection runs it (#676): its source stays unknown, and the statement is refused where it is sent
-    const sourceKey = parsed.sourceKeys.length === 1 ? parsed.sourceKeys[0] : null;
+    // Over several sources no connection runs it (#676): it is of the engine that does
+    const sourceKey = parsed.sourceKeys.length === 1 ? parsed.sourceKeys[0] : engineKey;
     return [{ sourceKey, database: null, schema: null, table: d.name, dataset: d.name, query: true as const }];
   });
+}
+
+function hasCrossSourceQuery(model: unknown, sources: readonly RunSource[]): boolean {
+  const datasets = definitionOf(model)?.datasets;
+  return (Array.isArray(datasets) ? datasets : []).some((d: unknown) => isCrossSourceQueryDataset(d, sources));
 }
 
 /** The datasets a table of the statement can be: by its names, else by the dataset's own name. */
@@ -126,17 +132,25 @@ function decide<S extends RunSource>(sql: string, dialect: SqlDialect, model: re
  */
 export function decideQuerySource<S extends RunSource>(
   model: unknown,
-  sources: readonly S[],
+  modelSources: readonly S[],
   sql: string,
   sourceKey?: string | null,
 ): QuerySourceDecision<S> {
+  if (modelSources.length === 1) {
+    const only = sourceKey ? modelSources.find((s) => s.key === sourceKey) : modelSources[0];
+    if (!only) return { status: 'invalid_source', sourceKeys: modelSources.map((s) => s.key) };
+    return { status: 'source', source: only, database: only.databaseName ?? '' };
+  }
+  // #676: a dataset whose query reads several sources is on no connection. A statement over such datasets
+  // runs in DuckDB, which stands here as one more source a statement can be routed to
+  const engine = hasCrossSourceQuery(model, modelSources) ? (CROSS_SOURCE_ENGINE as unknown as S) : null;
+  const sources: readonly S[] = engine ? [...modelSources, engine] : modelSources;
   const stated = sourceKey ? (sources.find((s) => s.key === sourceKey) ?? null) : null;
   if (sourceKey && !stated) return { status: 'invalid_source', sourceKeys: sources.map((s) => s.key) };
-  if (sources.length === 1) return { status: 'source', source: sources[0], database: sources[0].databaseName ?? '' };
 
   const dialectOf = (s: RunSource) => sqlDialectOf(s.dbType);
   const dialects = new Set([...(stated ? [stated] : []), ...sources].map(dialectOf).filter((d): d is SqlDialect => d !== null));
-  const tables = modelTables(model, sources);
+  const tables = modelTables(model, modelSources, engine?.key ?? null);
   let refused: QuerySourceDecision<S> | null = null;
   for (const dialect of dialects) {
     const decision = decide(sql, dialect, tables, sources, stated);

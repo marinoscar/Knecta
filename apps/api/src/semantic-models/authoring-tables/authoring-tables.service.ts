@@ -46,6 +46,13 @@ export interface AvailableTablesResponse {
   schema: string | null;
   items: { schema: string; table: string; type: TableInfo['type']; rowCountEstimate?: number }[];
   total: number;
+  /**
+   * #676: the database that was read (empty when the connection has none to name), and whether the
+   * source fixes it. A query over several sources names a table `<source>.<schema>.<table>`, with
+   * the database in front of the schema when the source does not fix one.
+   */
+  database: string;
+  databaseFixed: boolean;
 }
 
 export type FromTableWarningCode = 'table_comment_unreadable' | 'unique_keys_unreadable' | 'foreign_keys_unreadable';
@@ -65,6 +72,8 @@ interface LoadedModel {
   relationshipNames: string[];
   /** Datasets that are not in the source and database the catalog is read from. */
   notRead: ReadonlySet<string>;
+  /** True when the source names its database; false for a source of a whole connection. */
+  databaseFixed: boolean;
   /** The source the catalog is read from; only when the model has, or is about to get, several. */
   sourceKey?: string;
 }
@@ -110,7 +119,8 @@ export class AuthoringTablesService {
 
     const schema = query.schema ? matchName(names, query.schema) : this.defaultSchema(names, modelSchemas);
     if (query.schema && !schema) this.schemaNotFound();
-    if (!schema) return { schemas, schema: null, items: [], total: 0 };
+    const place = { database: model.at.databaseName, databaseFixed: model.databaseFixed };
+    if (!schema) return { schemas, schema: null, items: [], total: 0, ...place };
 
     const inModel = modelTableKeys(model);
     const q = query.q?.toLowerCase();
@@ -128,6 +138,7 @@ export class AuthoringTablesService {
         ...rowEstimateOf(t),
       })),
       total: tables.length,
+      ...place,
     };
   }
 
@@ -207,6 +218,7 @@ export class AuthoringTablesService {
     return {
       id,
       at: { connectionId: source.connectionId, databaseName },
+      databaseFixed: Boolean(source.databaseName),
       model: model.model,
       datasets,
       notRead: new Set(datasets.map((d) => d.name).filter((name) => !read.has(name))),

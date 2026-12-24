@@ -79,13 +79,15 @@ export class SemanticModelRegenerationController {
       'a field whose column left the result (`removedColumns`) and a changed type (`changedTypes`), each with `sourceKind: "query"` and an empty `table`. ' +
       'The columns come from a zero-row run in a read-only session; a query that cannot be read is in `inconclusiveTables` with `sourceKind: "query"` and a reason code ' +
       '(`query_not_read_only`, with nothing sent; `query_table_missing`, `query_column_missing`, `query_fails`, `timeout`, `permission_denied`, `connection_unavailable`, ...), never "no drift". ' +
-      'A query never adds a `newTables` entry.',
+      'A query never adds a `newTables` entry. 20 per user per minute (429).',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiResponse({ status: 200, description: 'The drift report' })
   @ApiResponse({ status: 404, description: 'Model not found' })
   @ApiResponse({ status: 409, description: 'MODEL_EMPTY or MODEL_SOURCE_MISSING' })
-  async drift(@Param('id', ParseUUIDPipe) id: string) {
+  @ApiResponse({ status: 429, description: 'TOO_MANY_REQUESTS (details.retryAfterSeconds): 20 per user per minute' })
+  async drift(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: RequestUser) {
+    this.service.checkDriftRateLimit(user.id);
     return this.service.drift(id);
   }
 }

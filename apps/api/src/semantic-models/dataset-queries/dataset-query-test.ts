@@ -9,7 +9,7 @@
  * code, a position and a name of the query's own; its text is never kept.
  */
 import type { WarehouseFailure } from '../../connections/drivers/warehouse-error';
-import type { DatasetQueryRead } from '../sources/dataset-query';
+import { isSensitiveResultColumn, type DatasetQueryRead, type SensitiveColumns } from '../sources/dataset-query';
 
 export type DatasetQueryTestStatus = 'passed' | 'failed' | 'blocked' | 'inconclusive';
 export type DatasetQueryCheckName = 'read_only' | 'tables_exist' | 'runs' | 'column_names';
@@ -47,6 +47,12 @@ export const TEST_PROBLEM_CODES = {
   queryFailed: 'query_failed',
   /** The database's own read-only session refused the statement: it tried to write past the rules. */
   writeRefused: 'write_refused',
+  /** #676: a table of a query over several sources has more rows than the cap; nothing ran. */
+  inputTooLarge: 'input_too_large',
+  /** #676: a column of a table of a query over several sources has a type or a value that cannot be loaded exactly; nothing ran. */
+  inputTypeNotSupported: 'input_type_not_supported',
+  /** #676: the login of a connection may not read a table (or a column) the query reads. */
+  permissionDenied: 'permission_denied',
 } as const;
 
 export interface DatasetQueryTestColumn {
@@ -81,6 +87,24 @@ export interface DatasetQueryTestResponse {
   readOnlyLogin: true | false | 'unknown';
   /** The state of the engine's read-only session, as it is: never "in place" where the database offers none. */
   readOnlySession: ReadOnlySessionState;
+  /**
+   * #676, only for a query over several sources: what was read of each table
+   * on its own connection (counts and timings, never a value), and the time
+   * spent joining in DuckDB.
+   */
+  inputs?: DatasetQueryTestInput[];
+  joinMs?: number;
+  /** #676, only for a query over several sources: the most rows one table may have (`dataAgent.research.intermediateRowCap`); over it nothing runs. */
+  inputRowCap?: number;
+}
+
+/** One table a query over several sources read. */
+export interface DatasetQueryTestInput {
+  sourceKey: string;
+  /** `schema.table`, with the database in front where the source covers several. */
+  table: string;
+  rows: number;
+  durationMs: number;
 }
 
 export const HIDDEN_VALUE = '[hidden]';
@@ -194,16 +218,19 @@ function jsonValue(value: unknown, ancestors: object[] = []): unknown {
 }
 
 /**
- * The rows as the response carries them: every value of a column whose name
- * matches a deny pattern is replaced. A safeguard on screen, not access
- * control: a column renamed by the query is not hidden.
+ * The rows as the response carries them: every value of a sensitive column is
+ * replaced. A column is sensitive when its name matches a deny pattern, or
+ * (`sensitive`, from `sensitiveColumnsOfQuery`) when the query derives it from
+ * a column whose name does: `ssn AS a` and `ssn || ''` are hidden too. A
+ * safeguard on screen, not access control.
  */
 export function maskRows(
   columns: readonly { name: string }[],
   rows: readonly unknown[][],
   deny: readonly RegExp[],
+  sensitive: SensitiveColumns = { all: false, names: [], indexes: null },
 ): { hidden: boolean[]; rows: unknown[][] } {
-  const hidden = columns.map((c) => deny.some((re) => re.test(c.name)));
+  const hidden = columns.map((c, i) => isSensitiveResultColumn(sensitive, c.name, i, deny));
   return { hidden, rows: rows.map((row) => columns.map((_, i) => (hidden[i] ? HIDDEN_VALUE : jsonValue(row[i])))) };
 }
 

@@ -11,7 +11,7 @@ import {
   withoutDatasetQuery,
 } from './dataset-statement';
 import { QUERY_NOT_READ_ONLY } from './dataset-relation';
-import { QUERY_DATASET_NOT_SUPPORTED_YET, setDatasetQuery } from './dataset-source';
+import { setDatasetQuery } from './dataset-source';
 
 const QUERY = 'SELECT c.id, c.name FROM public.customers c JOIN public.orders_raw o ON o.customer_id = c.id WHERE o.total > 100';
 const source = (key: string, connectionId: string, dbType = 'postgresql', databaseName = 'shop') => ({ key, connectionId, databaseName, dbType });
@@ -133,12 +133,12 @@ describe('QueryDatasets (#674)', () => {
     expect(all.expand('SELECT * FROM big_customers b JOIN sneaky s ON s.id = b.id', at).ok).toBe(false);
   });
 
-  it('refuses a query over several sources (#676) and a dataset of another connection', () => {
+  it('refuses, on a connection, a query over several sources (#676: it runs in DuckDB) and a dataset of another connection', () => {
     const other = source('crm', 'c2', 'postgresql', 'crm');
     const across = { name: 'both', fields: [] };
     setDatasetQuery(across, 'SELECT a.id FROM shop.public.customers a JOIN crm.public.accounts b ON b.id = a.id', ['main', 'crm']);
     const all = new QueryDatasets(modelOf(BIG, across), [MAIN, other]);
-    expect(all.expand('SELECT * FROM "both"', at)).toMatchObject({ ok: false, code: QUERY_DATASET_NOT_SUPPORTED_YET, repairable: false });
+    expect(all.expand('SELECT * FROM "both"', at)).toMatchObject({ ok: false, code: QUERY_DATASET_OTHER_CONNECTION, repairable: false });
     expect(all.expand('SELECT * FROM big_customers', { connectionId: 'c2', databaseName: 'crm' })).toMatchObject({
       ok: false,
       code: QUERY_DATASET_OTHER_CONNECTION,

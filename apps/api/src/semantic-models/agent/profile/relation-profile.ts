@@ -22,6 +22,8 @@ import {
   relationFailureCode,
   withDatasetRelation,
 } from '../../sources/dataset-relation-session';
+import { compileDenyPatterns } from '../../../ontologies/value-index/field-selection';
+import { sensitiveFieldsOfQueryDataset } from '../../sources/dataset-query';
 import { tableKey } from '../../sources/dataset-source';
 import { ProfileDiscovery, ProfileSettings, TableProfile, TableProfileError, profileTable } from './table-profile';
 
@@ -39,6 +41,10 @@ export interface ProfileQueryDatasetInput {
 
 const MESSAGES: Record<string, string> = {
   multi_source_not_supported: 'A query over several sources is not read yet',
+  input_too_large: 'A table the query reads has more rows than are read for a query over several sources; nothing was profiled over a part of them',
+  input_type_not_supported: 'A column of a table the query reads has a type or a value that cannot be read exactly outside its database; nothing was profiled',
+  database_unknown: 'The query does not say which database of a source a table is in',
+  input_not_loaded: 'A table the query reads could not be loaded',
   source_unresolved: 'The source of the query is not a source of the model',
   engine_not_supported: 'No dataset query runs on this kind of connection',
   query_not_read_only: 'The stored query does not pass the read-only rules; nothing was sent',
@@ -59,7 +65,8 @@ const failed = (reasonCode: string): TableProfileError =>
 export async function profileQueryDataset(discovery: RelationDiscovery, input: ProfileQueryDatasetInput): Promise<TableProfile> {
   const dataset = input.dataset as { name?: unknown; primary_key?: unknown } | null;
   const name = typeof dataset?.name === 'string' ? dataset.name : '';
-  const prepared = prepareDatasetRelation(input.dataset, input.sources);
+  // #676: a query over several sources is profiled too, in DuckDB, each table read whole up to the row cap
+  const prepared = prepareDatasetRelation(input.dataset, input.sources, { crossSource: true });
   if (!prepared.ok) throw failed(prepared.reasonCode);
   const primaryKey = new Set((Array.isArray(dataset?.primary_key) ? dataset!.primary_key : []).map((c: unknown) => String(c).toLowerCase()));
 
@@ -99,6 +106,8 @@ export async function profileQueryDataset(discovery: RelationDiscovery, input: P
         foreignKeys: [],
         rowCountEstimate: null,
         settings: input.settings,
+        // No sample value of a column the query derives from a sensitive one reaches a describe prompt
+        isSensitiveColumn: sensitiveFieldsOfQueryDataset(input.dataset, compileDenyPatterns(input.settings.denyPatterns), prepared.dialect),
       });
     });
   } catch (error) {

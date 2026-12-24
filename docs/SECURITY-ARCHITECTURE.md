@@ -1474,11 +1474,31 @@ cp .env.example .env
 
 The Data Agent and the semantic model agent send LLM-written SQL to customer warehouses. The LLM reads user questions and, with web search on, web content, so that SQL is untrusted input. Warehouse access is read-only by construction, not by a keyword list alone:
 
-1. **Application layer.** Every driver that runs agent SQL calls `validateReadOnly` (`apps/api/src/connections/drivers/read-only-sql.ts`) before it opens a connection: exactly one statement, starting with `SELECT` or `WITH` (or a dialect's discovery statement), write keywords checked on tokens outside literals and comments, data-modifying CTEs rejected, ambiguous lexical rules checked every way.
+1. **Application layer.** Every driver that runs agent SQL calls `validateReadOnly` (`apps/api/src/connections/drivers/read-only-sql.ts`) before it opens a connection: exactly one statement, starting with `SELECT` or `WITH` (or a dialect's discovery statement), write keywords checked on tokens outside literals and comments, data-modifying CTEs rejected, ambiguous lexical rules checked every way. [What the validator also refuses](#what-the-validator-also-refuses-676) lists more.
 2. **Engine layer, where the engine offers one.** PostgreSQL runs the statement in a `READ ONLY` transaction over the single-statement extended protocol; Snowflake receives it with `MULTI_STATEMENT_COUNT = 1` (it has no read-only session mode); DuckDB sessions for S3 and Azure Blob disable the local file system and lock their configuration. Statement timeouts are 30 seconds on PostgreSQL and Snowflake.
 3. **Warehouse privileges.** Admins connect with a read-only role. This is the only layer that stops every side effect, and the connection form and `docs/specs/DATABASE-CONNECTIONS.md` say so.
 
 Rejections return `read-only: statement type not allowed (<reason>)` to the agent and are logged at warn level with the reason only, never the SQL.
+
+#### What the validator also refuses (#676)
+
+These rules hold for every statement `read-only-sql.ts` checks, not only dataset queries.
+
+- **Uncertain quoting.** Where a quoting rule is uncertain, the statement is read both ways. A disagreement is refused.
+- **Backslash in a double-quoted name.** On Snowflake, DuckDB and SQL Server a backslash never ends or escapes a `"…"` name. PostgreSQL is deliberately read both ways, because the names Knecta builds there are also read by other engines' rules. MySQL, Databricks and unknown dialects are read both ways too.
+- **Snowflake `SYSTEM$` functions** are refused.
+- **`seq.NEXTVAL` and `seq.CURRVAL`** after a dot are refused in every dialect except PostgreSQL and DuckDB. There `t.nextval` is a column, and a sequence moves only by a call (`nextval()`, `setval()`), which is refused.
+- **DuckDB settings, secrets, variables and environment.** No DuckDB statement may use `current_setting`, `getenv`, `getvariable`, `which_secret`, `duckdb_settings`, `duckdb_secrets`, `pg_settings` or any `pragma_*`, as a call or as a relation, quoted or not. A column with one of these names is allowed.
+- **PostgreSQL administration, file and run-SQL-as-text functions.** A function is matched by its name, quoted or not, in any schema. The families are:
+  - backends, configuration, WAL, backup, recovery and promotion (`pg_terminate_backend`, `pg_cancel_backend`, `pg_reload_conf`, `pg_rotate_logfile*`, `pg_switch_wal`, `pg_promote`, `pg_wal_replay_pause`, backup start and stop, and the like);
+  - replication slots and origins (`pg_replication_origin_*`, slot create, copy, drop, advance and changes);
+  - statistics and catalog changes (`pg_stat_reset*`, `pg_stat_statements_reset`, `pg_import_system_collations`, `pg_export_snapshot`);
+  - session effects (`set_config`, `pg_sleep*`, `pg_advisory_*`, `pg_try_advisory_*`, `pg_notify`, `pg_logical_emit_message`, `nextval`, `setval`);
+  - files and large objects (`pg_read_*`, `pg_ls_*`, `pg_stat_file`, `pg_file_*`, `lo_*`);
+  - SQL given as text or other connections (`query_to_xml*`, `table_to_xml*`, `cursor_to_xml*`, `database_to_xml*`, `schema_to_xml*`, `ts_stat`, `ts_rewrite`, `dblink*`, `http`, `http_*`).
+- **Data lake relations.** A table written with its folder must be in the folder's listing. Otherwise the statement is refused before anything is registered or sent, so a name such as `data.csv` is never read as a file. A bare name that is not found and may be a CTE is left to DuckDB, whose local file system is disabled.
+
+**Known limit.** The S3 credentials of a data-lake connection are still session settings of its DuckDB session. The functions that read settings are refused. Moving the credentials to a DuckDB secret was not verified and is not done.
 
 ### Validation before execution (Data Agent v2)
 
@@ -1495,11 +1515,11 @@ The row cap (500 rows) is applied at the warehouse by each driver (cursor or str
 
 A dataset query is SQL a person wrote, or an AI drafted, that Knecta runs on a customer warehouse. `POST /api/semantic-models/:id/dataset-queries/test` (`semantic_models:write`, 20 per user per minute) is the only route that runs one so far. Its layers:
 
-1. **Rules before any connection.** `checkDatasetQuery` (`apps/api/src/semantic-models/sources/dataset-query.ts`): one `SELECT` or `WITH … SELECT` that parses, no write or lock, only schema-qualified tables of the model's sources, no file and no function in `FROM` other than `generate_series` and `unnest`. A refused query opens no connection. Each statement also passes `validateReadOnly`.
+1. **Rules before any connection.** `checkDatasetQuery` (`apps/api/src/semantic-models/sources/dataset-query.ts`): one `SELECT` or `WITH … SELECT` that parses, no write or lock, only schema-qualified tables of the model's sources, no file, no system catalog and no function in `FROM` other than `generate_series` and `unnest`. The tables are read twice, by the SQL parser and by a token scan, and the two must agree. A refused query opens no connection. Each statement also passes `validateReadOnly`.
 2. **Read-only session where the engine offers one.** PostgreSQL only. Snowflake and file connections (DuckDB) offer none, and the response says so (`readOnlySession: not_offered`), never "in place". `write_refused` reports a write that the session or the validator stopped after the rules passed it.
 3. **The login.** On PostgreSQL Knecta checks whether the login may insert, update, delete or truncate the tables the query reads (`readOnlyLogin`). It is reported, not enforced, and speaks only of table-level privileges on those tables. Elsewhere `unknown`. Use a read-only role: it is the layer that stops every side effect.
 
-Each of the three statements of a test has a time limit and returns at most `testRowLimit` rows. **On a file connection the limit does not stop the statement** (measured on `duckdb` 1.4.4): the call fails and the session takes no further statement, but the statement runs to its natural end, holding its threads and memory (`DUCKDB_THREADS`, `DUCKDB_MEMORY_LIMIT`) ([#686](https://github.com/marinoscar/knecta/issues/686)). Values of columns whose name matches `dataAgent.valueIndex.denyPatterns` are hidden, at any depth of a nested value with its column; an aliased column is not. **Known limit, awaiting the owner's decision (asked 2026-12-23):** where a default pattern joins words it allows no space or hyphen, so names such as `E-Mail` or `Full Name` are not matched, here or in the value index, which shares the patterns.
+Each of the three statements of a test has a time limit and returns at most `testRowLimit` rows. **On a file connection the limit does not stop the statement** (measured on `duckdb` 1.4.4): the call fails and the session takes no further statement, but the statement runs to its natural end, holding its threads and memory (`DUCKDB_THREADS`, `DUCKDB_MEMORY_LIMIT`) ([#686](https://github.com/marinoscar/knecta/issues/686)). A column is hidden when its name, or any column it derives from, matches `dataAgent.valueIndex.denyPatterns`, whatever its alias. When derivation cannot be proven and a deny-pattern name appears in the query, every result column is hidden. A hidden value is hidden at any depth of a nested value. The value index and the profile samples use the same function. The route shows rows that the connection's login can read to any holder of `semantic_models:write`. Deny patterns are a safeguard on screen, not access control. **Known limit, awaiting the owner's decision (asked 2026-12-23):** where a default pattern joins words it allows no space or hyphen, so names such as `E-Mail` or `Full Name` are not matched, here or in the value index, which shares the patterns ([#738](https://github.com/marinoscar/knecta/issues/738)).
 
 A database's error message is read for an unknown column's name only when its error code means undefined column (PostgreSQL `42703`, Snowflake `000904`), or, on an engine without codes, when the message starts in the engine's own form; only a name the query itself holds is returned. Any other failure is `query_failed` with the engine's code.
 

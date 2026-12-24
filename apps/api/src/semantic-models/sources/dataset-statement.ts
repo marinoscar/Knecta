@@ -20,9 +20,14 @@
  * - a statement that reads a relation that is no dataset of the model, or a
  *   query dataset in any form but its accepted name: it is never sent as
  *   written, where the engine would read a table of that name;
- * - a query dataset whose stored query no longer passes the rules, that reads
- *   several sources (#676), that is on another connection than the statement,
- *   or whose engine runs no dataset query.
+ * - a query dataset whose stored query no longer passes the rules, that is on
+ *   another connection than the statement, or whose engine runs no dataset
+ *   query.
+ *
+ * A dataset whose query reads several sources (#676) is on no connection: a
+ * statement over it runs in DuckDB (`CROSS_SOURCE_ENGINE_CONNECTION`), where
+ * the tables of its query are loaded under names of their own. There the
+ * statement reads such datasets only, and the same rules hold.
  * A model without a query dataset is not concerned: its statements go as
  * they are.
  *
@@ -31,9 +36,28 @@
  */
 import { ident as identOf, parseSelect, sqlDialectOf, subqueryAst, type SqlDialect } from '../../data-agent/agent/sql/sql-analysis';
 import { definitionOf } from '../elements/element-document';
-import { LexicalDisagreementError, datasetQueryReads, isReservedName, relationAlias, statementTokens, type StatementToken } from './dataset-query';
-import { checkedDatasetCte, datasetQueryDialect, isDatasetQueryNotSupported, isDatasetQueryRefused, QUERY_NOT_READ_ONLY } from './dataset-relation';
+import {
+  LexicalDisagreementError,
+  crossSourcePlanOf,
+  datasetQueryBody,
+  datasetQueryReads,
+  isReservedName,
+  prefixedCrossSourcePlan,
+  relationAlias,
+  statementTokens,
+  type StatementToken,
+} from './dataset-query';
+import {
+  CROSS_SOURCE_ENGINE_CONNECTION,
+  checkedDatasetCte,
+  datasetQueryDialect,
+  isCrossSourceQueryDataset,
+  isDatasetQueryNotSupported,
+  isDatasetQueryRefused,
+  QUERY_NOT_READ_ONLY,
+} from './dataset-relation';
 import { QUERY_DATASET_NOT_SUPPORTED_YET, formatDatasetSource, isQueryDataset, parseDatasetSource, type SourceRef } from './dataset-source';
+import { readRelationTokens as readTokens, unquotedName as unquoted, type RelationToken } from './relation-tokens';
 
 /** A source of the model with its engine (`ModelSource` and `RunSource` fit). */
 export interface StatementSource extends SourceRef {
@@ -70,6 +94,17 @@ export const TABLE_NOT_A_DATASET = 'TABLE_NOT_A_DATASET';
 export const QUERY_DATASET_FAILS = 'QUERY_DATASET_FAILS';
 /** The query dataset is on another connection than the statement. */
 export const QUERY_DATASET_OTHER_CONNECTION = 'QUERY_DATASET_OTHER_CONNECTION';
+/**
+ * A table of a query over several sources has more rows than may be read
+ * (#676): nothing ran, and no answer is given from part of the rows.
+ */
+export const QUERY_DATASET_INPUT_TOO_LARGE = 'QUERY_DATASET_INPUT_TOO_LARGE';
+/**
+ * A column of a table of a query over several sources has a type, or a value,
+ * that cannot be loaded exactly (#676): nothing ran, and no answer that could
+ * differ from the database's is given.
+ */
+export const QUERY_DATASET_INPUT_TYPE_NOT_SUPPORTED = 'QUERY_DATASET_INPUT_TYPE_NOT_SUPPORTED';
 /** The engine of the connection runs no dataset query. */
 export const QUERY_DATASET_ENGINE_NOT_SUPPORTED = 'QUERY_DATASET_ENGINE_NOT_SUPPORTED';
 
@@ -82,6 +117,8 @@ export type StatementRefusalCode =
   | typeof QUERY_NOT_READ_ONLY
   | typeof QUERY_DATASET_NOT_SUPPORTED_YET
   | typeof QUERY_DATASET_OTHER_CONNECTION
+  | typeof QUERY_DATASET_INPUT_TOO_LARGE
+  | typeof QUERY_DATASET_INPUT_TYPE_NOT_SUPPORTED
   | typeof QUERY_DATASET_ENGINE_NOT_SUPPORTED;
 
 export type ExpandedStatement =
@@ -93,6 +130,12 @@ export type ExpandedStatement =
       datasets: string[];
       /** Where the parts of `sql` come from; only when a query was put in front. */
       layout?: StatementLayout;
+      /**
+       * #676, a statement that runs in DuckDB: the datasets whose tables have to be
+       * loaded first, each with the prefix its tables have in `sql`. Not listed with
+       * the fields.
+       */
+      engineParts?: Array<{ dataset: string; prefix: string }>;
     }
   | {
       ok: false;
@@ -142,9 +185,12 @@ export function queryDatasetView(dataset: unknown, sources: readonly StatementSo
   const dialect = datasetQueryDialect(own[0]?.dbType ?? sources[0]?.dbType) ?? 'postgresql';
   let tables: string[] = [];
   try {
-    tables = datasetQueryReads(parsed.sql, dialect, sources, { maxQueryLength: Number.MAX_SAFE_INTEGER }).map((r) =>
-      formatDatasetSource({ database: r.database, schema: r.schema, table: r.table }),
-    );
+    // Over several sources (#676) the query is read as DuckDB reads it, each table under its source
+    const reads =
+      parsed.engine === 'duckdb'
+        ? datasetQueryReads(parsed.sql, 'duckdb', sources, { maxQueryLength: Number.MAX_SAFE_INTEGER, sourceKeys: parsed.sourceKeys, crossSource: true })
+        : datasetQueryReads(parsed.sql, dialect, sources, { maxQueryLength: Number.MAX_SAFE_INTEGER });
+    tables = reads.map((r) => formatDatasetSource({ database: r.database, schema: r.schema, table: r.table }));
   } catch {
     tables = [];
   }
@@ -184,193 +230,6 @@ function nameKey(text: string, quoted: boolean, dialect: SqlDialect): string {
 function loose(text: string, dialect: SqlDialect): string {
   const lower = text.toLowerCase();
   return dialect === 'postgresql' ? Buffer.from(lower, 'utf8').subarray(0, 63).toString('latin1') : lower;
-}
-
-/** The text inside a quoted identifier. */
-function unquoted(raw: string): string {
-  const close = raw[0] === '[' ? ']' : raw[0];
-  return raw.slice(1, -1).split(close + close).join(close);
-}
-
-/** One name of a relation as the statement writes it. */
-interface NamePart {
-  text: string;
-  quoted: boolean;
-}
-
-/** A relation the tokens of a statement place after FROM or JOIN. */
-interface RelationToken {
-  /** `database.schema.table`, as many parts as are written. */
-  parts: NamePart[];
-  /** ONLY, LATERAL or TABLE in front of it. */
-  modifier: string | null;
-  /** Inside brackets that are no subquery: `FROM (a JOIN b …)`, `FROM (a)`. */
-  bracketed: boolean;
-  /** Followed by an opening bracket: a function after FROM. */
-  fn: boolean;
-  /** The string that is the first argument of that function: `IDENTIFIER('name')` reads the table it names. */
-  argument: string | null;
-}
-
-/** What the tokens alone say; the second reading of a statement. */
-interface TokenReading {
-  relations: RelationToken[];
-  /** The names declared as CTEs. */
-  ctes: NamePart[];
-  leadingWith: { start: number; end: number } | null;
-  /** Where the first token starts. */
-  start: number;
-}
-
-const isWord = (t: StatementToken | undefined, ...words: string[]): boolean => !!t && t.type === 'word' && words.includes(t.value.toUpperCase());
-const isName = (t: StatementToken | undefined): boolean => !!t && (t.type === 'word' || t.type === 'quoted_identifier');
-
-/** Functions whose brackets hold a FROM that is no FROM clause: `EXTRACT(year FROM d)`, `TRIM(BOTH 'x' FROM s)`. */
-const FROM_INSIDE = ['EXTRACT', 'SUBSTRING', 'TRIM', 'OVERLAY', 'POSITION', 'DATE_PART'];
-/** Words that end the FROM list of their level. */
-const AFTER_FROM = ['WHERE', 'GROUP', 'HAVING', 'ORDER', 'LIMIT', 'WINDOW', 'UNION', 'INTERSECT', 'EXCEPT', 'MINUS', 'OFFSET', 'FETCH', 'FOR', 'QUALIFY', 'RETURNING'];
-/** What follows a WITH that declares no CTE: `WITH ORDINALITY`, `WITH TIME ZONE`, `WITH TIES`. */
-const WITH_NO_CTE = ['ORDINALITY', 'TIME', 'TIES', 'LOCAL', 'NO', 'DATA', 'CHECK', 'OFFSET'];
-
-/**
- * The relations and the CTE names of a statement, by its tokens: the name
- * that stands where a relation is expected, which is directly after FROM or
- * JOIN, after ONLY, LATERAL or TABLE there, after a comma of a FROM list, or
- * after an opening bracket there that opens no subquery. A FROM list ends at
- * the next clause of its level; the FROM inside EXTRACT and its like, and IS
- * DISTINCT FROM, start none. A name anywhere else (a column, an alias, a
- * type, a function, a literal) is no relation.
- */
-function readTokens(sql: string, all: StatementToken[]): TokenReading {
-  interface Level {
-    inFrom: boolean;
-    expect: boolean;
-    bracketed: boolean;
-    fromInside: boolean;
-    inWith: boolean;
-    expectCte: boolean;
-    modifier: string | null;
-  }
-  const level = (over: Partial<Level> = {}): Level => ({ inFrom: false, expect: false, bracketed: false, fromInside: false, inWith: false, expectCte: false, modifier: null, ...over });
-  const stack: Level[] = [level()];
-  const relations: RelationToken[] = [];
-  const ctes: NamePart[] = [];
-  const partOf = (t: StatementToken): NamePart => {
-    const raw = sql.slice(t.start, t.end);
-    return t.type === 'quoted_identifier' ? { text: unquoted(raw), quoted: true } : { text: raw, quoted: false };
-  };
-  /** `name [ (columns) ] AS [ [NOT] MATERIALIZED ] (`: a CTE of that name. */
-  const declaresCte = (i: number): boolean => {
-    let at = i + 1;
-    if (all[at]?.type === 'open_paren') {
-      let depth = 0;
-      for (; at < all.length; at += 1) {
-        if (all[at].type === 'open_paren') depth += 1;
-        else if (all[at].type === 'close_paren' && (depth -= 1) === 0) break;
-      }
-      at += 1;
-    }
-    if (!isWord(all[at], 'AS')) return false;
-    at += 1;
-    if (isWord(all[at], 'NOT')) at += 1;
-    if (isWord(all[at], 'MATERIALIZED')) at += 1;
-    return all[at]?.type === 'open_paren';
-  };
-
-  for (let i = 0; i < all.length; i += 1) {
-    const t = all[i];
-    const top = stack[stack.length - 1];
-    if (t.type === 'open_paren') {
-      if (top.expect) {
-        const subquery = isWord(all[i + 1], 'SELECT', 'WITH', 'VALUES', 'TABLE');
-        top.expect = false;
-        top.modifier = null;
-        stack.push(subquery ? level() : level({ inFrom: true, expect: true, bracketed: true }));
-      } else {
-        stack.push(level({ fromInside: isWord(all[i - 1], ...FROM_INSIDE) }));
-      }
-      continue;
-    }
-    if (t.type === 'close_paren') {
-      if (stack.length > 1) stack.pop();
-      continue;
-    }
-    if (t.type === 'comma') {
-      if (top.inFrom) {
-        top.expect = true;
-        top.modifier = null;
-      }
-      if (top.inWith) top.expectCte = true;
-      continue;
-    }
-    if (!isName(t)) {
-      top.expect = false;
-      continue;
-    }
-    const bare = t.type === 'word';
-    if (top.inWith && top.expectCte) {
-      if (bare && isWord(t, 'RECURSIVE') && isName(all[i + 1])) continue;
-      top.expectCte = false;
-      if (declaresCte(i)) {
-        ctes.push(partOf(t));
-        continue;
-      }
-    }
-    if (top.expect) {
-      if (bare && isWord(t, 'ONLY', 'LATERAL', 'TABLE')) {
-        top.modifier = t.value.toUpperCase();
-        continue;
-      }
-      // Whatever name stands here is the relation, also one that is a clause word elsewhere (`FROM t, qualify x`)
-      if (!(bare && isWord(t, 'SELECT', 'WITH', 'VALUES'))) {
-        const parts = [partOf(t)];
-        let j = i;
-        while (all[j + 1]?.type === 'dot' && isName(all[j + 2])) {
-          parts.push(partOf(all[j + 2]));
-          j += 2;
-        }
-        const fn = all[j + 1]?.type === 'open_paren';
-        const argument = fn && all[j + 2]?.type === 'string' ? sql.slice(all[j + 2].start, all[j + 2].end) : null;
-        relations.push({ parts, modifier: top.modifier, bracketed: top.bracketed, fn, argument });
-        top.expect = false;
-        top.modifier = null;
-        i = j;
-        continue;
-      }
-      top.expect = false;
-      top.modifier = null;
-    }
-    if (!bare) continue;
-    if (isWord(t, 'WITH')) {
-      if (isName(all[i + 1]) && !isWord(all[i + 1], ...WITH_NO_CTE)) {
-        top.inWith = true;
-        top.expectCte = true;
-      }
-    } else if (isWord(t, 'SELECT', 'VALUES')) {
-      top.inWith = false;
-      top.expectCte = false;
-      top.inFrom = false;
-    } else if (isWord(t, 'FROM')) {
-      const distinctFrom = isWord(all[i - 1], 'DISTINCT') && isWord(all[i - 2], 'IS', 'NOT');
-      if (!top.fromInside && !distinctFrom) {
-        top.inFrom = true;
-        top.expect = true;
-      }
-    } else if (isWord(t, 'JOIN')) {
-      top.inFrom = true;
-      top.expect = true;
-    } else if (isWord(t, 'TABLE') && isName(all[i + 1]) && !isWord(all[i - 1], 'CREATE', 'ALTER', 'DROP', 'TRUNCATE')) {
-      // `TABLE name` stands for `SELECT * FROM name`
-      top.expect = true;
-      top.modifier = 'TABLE';
-    } else if (isWord(t, ...AFTER_FROM)) {
-      top.inFrom = false;
-    }
-  }
-  const first = all[0];
-  const second = all[1];
-  const leadingWith = isWord(first, 'WITH') ? { start: first.start, end: isWord(second, 'RECURSIVE') ? second.end : first.end } : null;
-  return { relations, ctes, leadingWith, start: first ? first.start : sql.length };
 }
 
 /** A table the grammar places after FROM or JOIN. */
@@ -468,12 +327,14 @@ export class QueryDatasets {
   private readonly byName = new Map<string, { name: string; dataset: unknown }>();
   /** The tables of the table datasets: what a statement of this model may read beside the query datasets. */
   private readonly tables: DatasetTable[] = [];
+  private readonly all: unknown[];
 
   constructor(
     model: unknown,
     private readonly sources: readonly StatementSource[],
   ) {
     const datasets = definitionOf(model)?.datasets;
+    this.all = Array.isArray(datasets) ? datasets : [];
     for (const d of Array.isArray(datasets) ? datasets : []) {
       if (typeof d?.name !== 'string' || !d.name.trim()) continue;
       if (isQueryDataset(d, sources)) {
@@ -504,6 +365,13 @@ export class QueryDatasets {
   view(name: string): QueryDatasetView | null {
     const entry = this.byName.get(lc(name));
     return entry ? queryDatasetView(entry.dataset, this.sources) : null;
+  }
+
+  /** The stored dataset and the sources of the model, for a dataset whose query reads several sources (#676); null for another. */
+  crossSourceOf(name: string): { dataset: unknown; sources: readonly StatementSource[]; datasets: unknown[] } | null {
+    const entry = this.byName.get(lc(name));
+    if (!entry || !isCrossSourceQueryDataset(entry.dataset, this.sources)) return null;
+    return { dataset: entry.dataset, sources: this.sources, datasets: this.all };
   }
 
   /** The source key of a query dataset over one source; null over several, or when it cannot be told. */
@@ -556,13 +424,15 @@ export class QueryDatasets {
       return this.names.filter((n) => set.has(n));
     };
 
+    // #676: the statement runs in DuckDB, over datasets whose query reads several sources
+    const inEngine = target.connectionId === CROSS_SOURCE_ENGINE_CONNECTION;
     const at = this.sources.filter((s) => s.connectionId === target.connectionId);
     const database = (target.databaseName ?? '').trim();
     const here = at.filter((s) => !s.databaseName || !database || lc(s.databaseName) === lc(database));
-    const engine = (here[0] ?? at[0])?.dbType ?? null;
+    const engine = inEngine ? 'duckdb' : ((here[0] ?? at[0])?.dbType ?? null);
     // The grammar of the connection the statement runs on; one the parser lacks is read as PostgreSQL to find names only
     const dialect = sqlDialectOf(engine) ?? 'postgresql';
-    const queryDialect = datasetQueryDialect(engine);
+    const queryDialect = inEngine ? 'duckdb' : datasetQueryDialect(engine);
     const aliasDialect = queryDialect ?? dialect;
     const plainName = (name: string) => `\`${relationAlias(name, aliasDialect)}\``;
     const howToRead = `Read a dataset that is a table by its table, and ${this.names.length === 1 ? 'the dataset' : 'each of the datasets'} ${this.names
@@ -768,12 +638,46 @@ export class QueryDatasets {
     if (usedNames.length === 0) return { ok: true, sql, datasets: [] };
 
     const ctes: Array<{ dataset: string; text: string; queryStart: number }> = [];
+    const engineParts: Array<{ dataset: string; prefix: string }> = [];
     for (const name of usedNames) {
       const { dataset } = this.byName.get(lc(name))!;
       const parsed = parseDatasetSource(dataset, this.sources);
       if (parsed.kind !== 'query') continue;
       if (parsed.sourceKeys.length > 1) {
-        return refuse(QUERY_DATASET_NOT_SUPPORTED_YET, false, [name], `The dataset "${name}" is a query over several connections, which is not read yet.`);
+        if (!inEngine) {
+          return refuse(
+            QUERY_DATASET_OTHER_CONNECTION,
+            false,
+            [name],
+            `The dataset "${name}" is read through a query over several connections, which runs on none of them alone: not on the one this statement runs on.`,
+          );
+        }
+        try {
+          // The rules again, at this moment; a query that no longer passes them throws
+          checkedDatasetCte({ dataset, sources: this.sources, inDuckDb: true }, 'duckdb', name);
+        } catch (error) {
+          if (isDatasetQueryRefused(error)) {
+            return refuse(
+              QUERY_NOT_READ_ONLY,
+              false,
+              [name],
+              `The query of the dataset "${name}" no longer passes the read-only rules (${error.problemCodes.join(', ') || 'not readable'}), so nothing was run.`,
+              error.problemCodes,
+            );
+          }
+          if (isDatasetQueryNotSupported(error)) {
+            return refuse(QUERY_DATASET_NOT_SUPPORTED_YET, false, [name], `The dataset "${name}" is a query over several connections that cannot be placed, so nothing was run.`);
+          }
+          throw error;
+        }
+        const plan = crossSourcePlanOf(parsed.sql, this.sources, parsed.sourceKeys);
+        if (!plan) return refuse(QUERY_NOT_READ_ONLY, false, [name], `The query of the dataset "${name}" no longer passes the read-only rules (not readable), so nothing was run.`);
+        // Its tables under names of their own: two datasets of one statement never share one
+        const prefix = `kq${engineParts.length}_`;
+        engineParts.push({ dataset: name, prefix });
+        const head = `${relationAlias(name, 'duckdb')} AS (\n`;
+        ctes.push({ dataset: name, text: `${head}${datasetQueryBody(prefixedCrossSourcePlan(plan, prefix).sql, 'duckdb')}\n)`, queryStart: head.length });
+        continue;
       }
       const source = this.sources.find((s) => s.key === parsed.sourceKeys[0]);
       if (!source || !here.some((s) => s.key === source.key)) {
@@ -823,6 +727,7 @@ export class QueryDatasets {
     const expanded: ExpandedStatement = { ok: true, sql: text + sql.slice(rest), datasets: usedNames };
     // Not listed with the fields: offsets for `locateInStatement`, which nothing stores or prints
     Object.defineProperty(expanded, 'layout', { value: layout, enumerable: false });
+    if (engineParts.length > 0) Object.defineProperty(expanded, 'engineParts', { value: engineParts, enumerable: false });
     return expanded;
   }
 }
@@ -880,12 +785,17 @@ export class DatasetStatementRefusedError extends Error {
   readonly code: StatementRefusalCode;
   readonly datasets: string[];
   readonly problemCodes: string[];
-  constructor(refusal: Pick<Extract<ExpandedStatement, { ok: false }>, 'message' | 'code' | 'datasets' | 'problemCodes'>) {
+  /** #676: the table of a query over several sources that the refusal is about: its source key and name, never a value. */
+  readonly input?: { sourceKey: string; table: string };
+  constructor(
+    refusal: Pick<Extract<ExpandedStatement, { ok: false }>, 'message' | 'code' | 'datasets' | 'problemCodes'> & { input?: { sourceKey: string; table: string } },
+  ) {
     super(refusal.message);
     this.name = 'DatasetStatementRefusedError';
     this.code = refusal.code;
     this.datasets = refusal.datasets;
     this.problemCodes = refusal.problemCodes;
+    if (refusal.input) this.input = { ...refusal.input };
   }
 }
 

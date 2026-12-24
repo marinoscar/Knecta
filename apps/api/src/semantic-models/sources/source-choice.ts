@@ -130,6 +130,12 @@ export function placeDataset<D, F extends Record<string, any>>(
   const sources = choice?.sources ?? modelSources;
   if (sources.length === 0) return { document, fragment, sources };
   if (!choice) assertKnownSource(fragment, sources);
+  // #676: a query over several sources is in none of them: its `source_keys` name every source it reads, and no `source_key` is written
+  const queryKeys = !choice && isQueryDataset(fragment, sources) ? [...new Set(statedSourceKeys(fragment))] : [];
+  if (queryKeys.length > 1) {
+    if (queryKeys.some((key) => !sources.some((s) => s.key === key))) throw sourceRequired(String(fragment.name ?? ''));
+    return { document: withSourceKeys(document, modelSources), fragment, sources };
+  }
   const source = choice?.source ?? sourceOfDataset(fragment, sources);
   if (!source) throw sourceRequired(String(fragment.name ?? ''));
   const own = JSON.parse(JSON.stringify(fragment)) as F;

@@ -13,9 +13,22 @@
  *    `not_parsed` and refused: never run on a guess.
  * 3. The table rules: every table has at least a schema, is no function and
  *    no file, and belongs to a source of the model.
+ * 4. The relations are read twice, by the grammar and by the tokens that
+ *    stand where a relation stands (`relation-tokens.ts`, the reading of
+ *    #674), and the two must find the same ones, by name and by count. A
+ *    relation only one reading sees is refused: the rules never pass a
+ *    statement on what one reader alone took it for.
  *
  * A problem holds a code and a position, never the SQL. The tables a query
  * reads are derived here when needed and never stored.
+ *
+ * A query over several sources (#676, section 16) is written in DuckDB SQL and
+ * names each table `<source>.<schema>.<table>` (`<source>.<database>.<schema>.<table>`
+ * where the source covers several databases), `<source>` being the source key
+ * with `-` written as `_`. `analyzeDatasetQuery` with `crossSource` holds it to
+ * the same rules and returns the plan of its run: the statement DuckDB runs,
+ * in which each table is one loaded input, and those inputs. A query over one
+ * source is not touched by any of this.
  */
 import {
   LOCKING_AFTER_FOR,
@@ -31,6 +44,7 @@ import {
 } from '../../connections/drivers/read-only-sql';
 import { ident, parseSelect, subqueryAst, type SqlDialect } from '../../data-agent/agent/sql/sql-analysis';
 import { datasetTable, formatDatasetSource, parseDatasetSource, sourceCovering, type SourceRef } from './dataset-source';
+import { readRelationTokens, type TokenReading } from './relation-tokens';
 
 /** `semanticModel.queryDatasets.maxQueryLength` when the caller passes none. */
 export const DEFAULT_MAX_QUERY_LENGTH = 20000;
@@ -53,6 +67,53 @@ export interface DatasetQueryProblem {
   table?: string;
   /** `unknown_table`: the qualified name of a table of the model with that name. */
   suggestion?: string;
+  /** `unknown_table`: why the reference names no table of the model (always for a query over several sources). */
+  reason?: CrossSourceTableReason;
+}
+
+/** Why a reference of a query over several sources is no table of the model. */
+export type CrossSourceTableReason =
+  /** The name does not start with a source of the model, or has no schema. */
+  | 'source_missing'
+  /** It starts with a source of the model that the query was not given. */
+  | 'source_not_chosen'
+  /** A function, a file or an address in FROM, or a function that reads outside the loaded tables. */
+  | 'not_a_table'
+  /** A table name stands where a column is read. */
+  | 'table_as_column'
+  /**
+   * The grammar and the tokens do not find the same relations (also for a
+   * query over one source): the statement is not read one way only.
+   */
+  | 'not_read_for_certain'
+  /**
+   * A table of the engine's own catalog (`pg_catalog`, `information_schema`,
+   * Snowflake's `ACCOUNT_USAGE`): logins, grants, settings and the statements
+   * of other sessions are no data of the model (also for a query over one source).
+   */
+  | 'system_catalog';
+
+/** Schemas (and databases) that hold an engine's own catalog, lower case. */
+const SYSTEM_SCHEMAS = new Set([
+  'pg_catalog',
+  'information_schema',
+  'pg_toast',
+  // Snowflake: the shared database and its schemas
+  'snowflake',
+  'account_usage',
+  'reader_account_usage',
+  'organization_usage',
+  'data_sharing_usage',
+]);
+
+/** Whether the schema or the database a table is written with is an engine's own catalog. */
+export function isSystemCatalog(qualifiers: ReadonlyArray<string | null | undefined>): boolean {
+  return qualifiers.some((name, i) => {
+    const n = (name ?? '').trim().toLowerCase();
+    // DuckDB: `system.main.x` and `temp.main.x` are the catalogs of the session itself
+    const sessionCatalog = i === 0 && qualifiers.length > 1 && (n === 'system' || n === 'temp');
+    return sessionCatalog || SYSTEM_SCHEMAS.has(n) || /^pg_(temp|toast)/.test(n);
+  });
 }
 
 export interface DatasetQueryCheck {
@@ -78,11 +139,53 @@ export interface DatasetQueryOptions {
   sourceKeys?: readonly string[];
   /** The datasets of the model, for the qualified name suggested for a bare one. */
   datasets?: readonly unknown[];
+  /**
+   * #676: the query reads several sources and runs in DuckDB. `dialect` is
+   * then `duckdb`, `sources` is required and every table is written with its
+   * source in front. Absent or false: a query over one source, as ever.
+   */
+  crossSource?: boolean;
+}
+
+/** A source with its engine, as far as a query over several sources needs it (`ModelSource` and `RunSource` fit). */
+export type CrossSourceRef = SourceRef & { dbType?: string | null };
+
+/** One table of a query over several sources: read on its own connection and loaded under `name`. */
+export interface CrossSourceInput {
+  /** The table name in the statement DuckDB runs: a plain identifier the query does not hold. */
+  name: string;
+  sourceKey: string;
+  /** Null when neither the reference nor the source names a database. */
+  database: string | null;
+  schema: string;
+  table: string;
+}
+
+/** How a query over several sources runs. Pure data: no row, no value. */
+export interface CrossSourcePlan {
+  /** The statement DuckDB runs: the query with each table reference replaced by the name of its input. */
+  sql: string;
+  inputs: CrossSourceInput[];
+  /**
+   * Lower-case names of every identifier the query writes: a column of an
+   * input that is not among them is not read. Null when that cannot be told
+   * (`*`, `COLUMNS(...)`, a whole row): every column is read.
+   */
+  columnNames: string[] | null;
+  /**
+   * Per input (its `name`), the columns the query reads of it by a name that
+   * can only mean that table (`o.amount`, where `o` is its one alias), as
+   * written. A column among them that the table no longer has is known to be
+   * missing on that source. Absent where nothing is certain.
+   */
+  qualifiedColumns?: Record<string, string[]>;
 }
 
 export interface DatasetQueryAnalysis extends DatasetQueryCheck {
   /** The tables read that passed the table rules; empty when the statement did not parse. */
   reads: DatasetQueryRead[];
+  /** #676: the plan of a query over several sources that passed every rule; absent otherwise. */
+  crossSource?: CrossSourcePlan;
 }
 
 // ─── Positions ───────────────────────────────────────────────────────────────
@@ -252,6 +355,10 @@ interface TableReference {
   names: string[];
   /** A function or another source that is no table. */
   notATable?: boolean;
+  /** The name of a CTE that is visible where it is read: no table. */
+  cte?: boolean;
+  /** One of `ALLOWED_FROM_FUNCTIONS`: it reads no table and no file. */
+  allowedFunction?: boolean;
 }
 
 /** Lower case of the ASCII letters only: what an engine folds for certain. */
@@ -409,6 +516,7 @@ function tableReferences(root: any, canon: (name: string) => string | null): Tab
       const [database, schema] = item.schema ? [ident(item.db), ident(item.schema)] : [null, ident(item.db)];
       const known = canon(table);
       if (!schema && !database && known !== null && ctes.has(known)) {
+        out.push({ names: [table], cte: true });
         walk(item.on, ctes);
         return;
       }
@@ -428,7 +536,7 @@ function tableReferences(root: any, canon: (name: string) => string | null): Tab
     const parts: unknown[] = Array.isArray(expr.name?.name) ? expr.name.name : [];
     const name = ident(parts[parts.length - 1]) ?? ident(expr.name) ?? String(expr.type ?? 'function');
     const allowed = expr.type === 'function' && parts.length === 1 && !expr.name?.schema && ALLOWED_FROM_FUNCTIONS.has(lc(name));
-    if (!allowed) out.push({ names: [name], notATable: true });
+    out.push(allowed ? { names: [name], allowedFunction: true } : { names: [name], notATable: true });
     walk(expr.args, ctes);
     walk(item.on, ctes);
   };
@@ -562,6 +670,38 @@ function restoreNames(node: any, names: ReadonlyMap<string, string>, seen = new 
 }
 
 /**
+ * The text the grammar reads where the statement holds `FROM a JOIN b ON … , c`:
+ * the grammar takes what follows that comma for part of the join condition,
+ * so the comma is written `CROSS JOIN` for it, which reads the same relations.
+ * Only the parse reads this text; what runs is the text as written.
+ */
+function withoutCommasAfterJoin(sql: string, reading: TokenReading): string {
+  let out = sql;
+  for (const at of [...reading.commasAfterJoin].sort((a, b) => b - a)) out = `${out.slice(0, at)} CROSS JOIN ${out.slice(at + 1)}`;
+  return out;
+}
+
+const relationKey = (names: readonly string[], fn: boolean) => `${names.map(lc).join('\u0000')}${fn ? '()' : ''}`;
+
+/**
+ * The relations only one of the two readings found, or found more often: the
+ * grammar's (tables, CTE names and the functions that may stand in FROM) and
+ * the tokens'. Empty when the readings agree.
+ */
+function relationsNotAgreed(references: readonly TableReference[], reading: TokenReading): string[][] {
+  const counts = new Map<string, { names: string[]; n: number }>();
+  const add = (names: readonly string[], fn: boolean, by: number) => {
+    const key = relationKey(names, fn);
+    const entry = counts.get(key) ?? { names: [...names], n: 0 };
+    entry.n += by;
+    counts.set(key, entry);
+  };
+  for (const ref of references) add(ref.names, !!ref.allowedFunction || !!ref.notATable, 1);
+  for (const r of reading.relations) add(r.parts.map((p) => p.text), r.fn, -1);
+  return [...counts.values()].filter((c) => c.n !== 0).map((c) => c.names);
+}
+
+/**
  * The read-only rules and the tables of a dataset query in one pass. The order
  * is the token rules, then the parse, then the tables, so a locking clause is
  * `locks_rows` and not `not_parsed`.
@@ -570,12 +710,20 @@ export function analyzeDatasetQuery(sql: string, dialect: SqlDialect, options: D
   const refused = (problems: DatasetQueryProblem[]): DatasetQueryAnalysis => ({ ok: false, problems, reads: [] });
   if (typeof sql !== 'string') return refused([{ code: 'not_parsed', ...START }]);
   if (sql.length > (options.maxQueryLength ?? DEFAULT_MAX_QUERY_LENGTH)) return refused([{ code: 'query_too_long', ...START }]);
+  if (options.crossSource) return analyzeCrossSourceQuery(sql, options);
 
   const tokenRules = readOnlyProblems(sql, dialect);
   if (tokenRules.length > 0) return refused(tokenRules);
 
+  // The second reading: the tokens that stand where a relation stands, under one lexical reading only
+  let reading: TokenReading;
+  try {
+    reading = readRelationTokens(sql, statementTokens(sql, dialect));
+  } catch {
+    return refused([{ code: 'not_parsed', ...START }]);
+  }
   // The grammar misreads a doubled quote inside a quoted name (`"a""b"` as `a`): it gets a stand-in name to parse
-  const plain = withoutDoubledQuotes(sql, dialect);
+  const plain = withoutDoubledQuotes(withoutCommasAfterJoin(sql, reading), dialect);
   if (!plain) return refused([{ code: 'not_parsed', ...START }]);
   const parsed = parseSelect(plain.sql, dialect);
   if (!parsed.parsed) {
@@ -597,11 +745,17 @@ export function analyzeDatasetQuery(sql: string, dialect: SqlDialect, options: D
   const problems: DatasetQueryProblem[] = [];
   const reads = new Map<string, DatasetQueryRead>();
   for (const ref of references) {
+    if (ref.cte || ref.allowedFunction) continue;
     const unknown = (suggestion?: string) =>
       problems.push({ code: 'unknown_table', ...locate(ref.names, !!ref.notATable), table: ref.names.join('.'), ...(suggestion ? { suggestion } : {}) });
     // A function, or a name DuckDB would read as a file: a part that is a path, an address or a string literal
     if (ref.notATable || ref.names.some((name) => looksLikePath(name) || names.isLiteral(name))) {
       unknown();
+      continue;
+    }
+    // The catalog of the engine is no table of the model, whatever the listing of the connection shows
+    if (isSystemCatalog(ref.names.slice(0, -1))) {
+      problems.push({ code: 'unknown_table', ...locate(ref.names, false), table: ref.names.join('.'), reason: 'system_catalog' });
       continue;
     }
     // A bare name could be a dataset, a CTE of a statement around it, a file or a table of another schema
@@ -621,6 +775,13 @@ export function analyzeDatasetQuery(sql: string, dialect: SqlDialect, options: D
     }
     const key = JSON.stringify([read.sourceKey, lc(read.database), lc(schema), lc(table)]);
     if (!reads.has(key)) reads.set(key, read);
+  }
+  // Every relation passed the rules: both readings must have found the same ones
+  if (problems.length === 0) {
+    for (const names of relationsNotAgreed(references, reading)) {
+      problems.push({ code: 'unknown_table', ...locate(names, false), table: names.join('.'), reason: 'not_read_for_certain' });
+    }
+    if (problems.length > 0) return { ok: false, problems, reads: [] };
   }
   return { ok: problems.length === 0, problems, reads: [...reads.values()] };
 }
@@ -648,6 +809,408 @@ export function datasetQueryReads(
   options: Omit<DatasetQueryOptions, 'sources'> = {},
 ): DatasetQueryRead[] {
   return analyzeDatasetQuery(sql, dialect, { ...options, sources }).reads;
+}
+
+// ─── A query over several sources (#676) ─────────────────────────────────────
+
+/** The source key as a query over several sources writes it: `-` as `_` (a key holds no `_`, so the mapping is exact). */
+export function sourceAlias(key: string): string {
+  return key.replace(/-/g, '_');
+}
+
+const PLAIN_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/** A name as DuckDB SQL writes it: bare when it is a plain identifier and no reserved word, else in double quotes. */
+function duckdbName(name: string): string {
+  return PLAIN_NAME.test(name) && !isReservedName(name, 'duckdb') ? name : quoteName(name, 'duckdb');
+}
+
+/**
+ * A table as a query over several sources names it: `<source>.<schema>.<table>`,
+ * with the database after the source where the source covers several. For
+ * "Insert a table" and the catalog an AI draft is given.
+ */
+export function crossSourceTableName(source: SourceRef, table: { database?: string | null; schema: string; table: string }): string {
+  const parts = [sourceAlias(source.key), ...(source.databaseName === null && table.database ? [table.database] : []), table.schema, table.table];
+  return parts.map(duckdbName).join('.');
+}
+
+/** What stands in front of `schema.table` for the tables of a source in a query over several: `shop.`, or `lake.raw.`. */
+export function crossSourceTablePrefix(source: SourceRef, database?: string | null): string {
+  return `${[sourceAlias(source.key), ...(source.databaseName === null && database ? [database] : [])].map(duckdbName).join('.')}.`;
+}
+
+/** How the engine of a source reads a name of a query over several sources: as its own SQL would. */
+function foldForSource(name: string, quoted: boolean, dbType: string | null | undefined): string {
+  if (dbType === 'postgresql' || dbType === 'snowflake') return foldName(name, quoted, dbType);
+  return name;
+}
+
+/**
+ * Table and file functions a query over several sources may not call anywhere:
+ * its session holds the loaded inputs and nothing else is read (the list of
+ * the combine step of #649).
+ */
+const DENIED_CROSS_SOURCE_FUNCTIONS =
+  /^(READ_\w+|SNIFF_CSV|GLOB|PARQUET_\w+|DUCKDB_\w+|PRAGMA_\w+|ICEBERG_\w+|DELTA_SCAN|SQLITE_\w+|POSTGRES_\w+|MYSQL_\w+|QUERY|QUERY_TABLE|WHICH_SECRET|LOAD_EXTENSION|HTTP_\w+|GETENV|CURRENT_SETTING|GETVARIABLE)$/;
+
+const isNameToken = (t: SqlTokenSpan | undefined): t is SqlTokenSpan => !!t && (t.type === 'word' || t.type === 'quoted_identifier');
+
+/** Every node of a parsed statement, subqueries included. */
+function eachNode(node: any, visit: (n: any) => void, seen = new Set<object>()): void {
+  if (!node || typeof node !== 'object' || seen.has(node)) return;
+  seen.add(node);
+  if (Array.isArray(node)) {
+    for (const n of node) eachNode(n, visit, seen);
+    return;
+  }
+  visit(node);
+  for (const [key, value] of Object.entries(node)) {
+    if (key !== 'tableList' && key !== 'columnList' && key !== 'loc') eachNode(value, visit, seen);
+  }
+}
+
+/**
+ * The rules and the plan of a query over several sources. In this order:
+ * the token rules on the text as written (DuckDB); each table reference, a
+ * dotted name that starts with a source, replaced by the name of its input;
+ * the parse of that statement; then every table it reads must be an input.
+ * What reads anything else is refused: nothing is guessed.
+ */
+/** The calls of a function a query over several sources may not make, each as an `unknown_table` problem. */
+function deniedCrossSourceCalls(sql: string, tokens: readonly SqlTokenSpan[]): DatasetQueryProblem[] {
+  const problems: DatasetQueryProblem[] = [];
+  for (let i = 0; i < tokens.length; i += 1) {
+    const t = tokens[i];
+    if (!isNameToken(t) || tokens[i + 1]?.type !== 'open_paren') continue;
+    if (DENIED_CROSS_SOURCE_FUNCTIONS.test((nameOfToken(sql, t) ?? '').toUpperCase())) {
+      problems.push({ code: 'unknown_table', ...positionAt(sql, t.start), table: nameOfToken(sql, t) ?? '', reason: 'not_a_table' });
+    }
+  }
+  return problems;
+}
+
+function analyzeCrossSourceQuery(sql: string, options: DatasetQueryOptions): DatasetQueryAnalysis {
+  const dialect: SqlDialect = 'duckdb';
+  const refused = (problems: DatasetQueryProblem[]): DatasetQueryAnalysis => ({ ok: false, problems, reads: [] });
+  const sources: readonly CrossSourceRef[] = options.sources ?? [];
+  const allowed = options.sourceKeys ? sources.filter((s) => options.sourceKeys!.includes(s.key)) : sources;
+
+  const tokenRules = readOnlyProblems(sql, dialect);
+  if (tokenRules.length > 0) {
+    // The validator of DuckDB statements refuses a function that reads the settings or the
+    // environment too: the query is told which name is no table, as for one that reads a file
+    if (tokenRules.every((p) => p.code === 'writes_data')) {
+      try {
+        const named = deniedCrossSourceCalls(sql, statementTokens(sql, dialect));
+        if (named.length > 0) return refused(named);
+      } catch {
+        // not read one way only: the refusal of the rules stands
+      }
+    }
+    return refused(tokenRules);
+  }
+
+  let tokens: SqlTokenSpan[];
+  let asWritten: TokenReading;
+  try {
+    tokens = statementTokens(sql, dialect);
+    asWritten = readRelationTokens(sql, tokens);
+  } catch {
+    return refused([{ code: 'not_parsed', ...START }]);
+  }
+  /** Where a relation stands in the text as written, by the tokens. */
+  const relationStarts = new Set(asWritten.relations.map((r) => r.start));
+
+  const problems: DatasetQueryProblem[] = [];
+  const byAlias = new Map(sources.map((s) => [lc(sourceAlias(s.key)), s]));
+  const lowered = sql.toLowerCase();
+  let stem = 'knecta_in';
+  while (lowered.includes(stem)) stem += '_';
+
+  const inputs = new Map<string, CrossSourceInput>();
+  /** Replacements in the order of the text. */
+  const replaced: { start: number; end: number; name: string }[] = [];
+  /** Each place a table of a source is named: as a relation, or in front of a column (`shop.public.orders.id`). */
+  const places: { replacement: { start: number; end: number; name: string }; input: CrossSourceInput; relation: boolean; aliased: boolean; table: string }[] = [];
+  for (let i = 0; i < tokens.length; i += 1) {
+    const first = tokens[i];
+    if (!isNameToken(first) || tokens[i - 1]?.type === 'dot') continue;
+    const chain = [first];
+    while (tokens[i + chain.length * 2 - 1]?.type === 'dot' && isNameToken(tokens[i + chain.length * 2])) chain.push(tokens[i + chain.length * 2]);
+    const source = byAlias.get(lc(nameOfToken(sql, first)));
+    if (!source) continue;
+    // Source, [database,] schema, table; a shorter name is a column of an alias named like the source
+    const length = source.databaseName === null ? 4 : 3;
+    if (chain.length < length) continue;
+    const last = chain[length - 1];
+    // `source.schema.name(...)` is a call, never a table
+    if (chain.length === length && tokens[i + length * 2 - 1]?.type === 'open_paren') continue;
+    const written = chain.slice(0, length).map((t) => nameOfToken(sql, t) ?? '').join('.');
+    if (!allowed.includes(source)) {
+      problems.push({ code: 'unknown_table', ...positionAt(sql, first.start), table: written, reason: 'source_not_chosen' });
+      i += length * 2 - 2;
+      continue;
+    }
+    const [database, schema, table] = [...(length === 4 ? [] : [null]), ...chain.slice(1, length)].map((t) =>
+      t ? foldForSource(nameOfToken(sql, t) ?? '', t.type === 'quoted_identifier', source.dbType) : source.databaseName,
+    ) as [string | null, string, string];
+    if ([database, schema, table].some((name) => name !== null && looksLikePath(name))) {
+      problems.push({ code: 'unknown_table', ...positionAt(sql, first.start), table: written, reason: 'not_a_table' });
+      i += length * 2 - 2;
+      continue;
+    }
+    if (isSystemCatalog([schema, ...(length === 4 ? [database] : [])])) {
+      problems.push({ code: 'unknown_table', ...positionAt(sql, first.start), table: written, reason: 'system_catalog' });
+      i += length * 2 - 2;
+      continue;
+    }
+    const fold = source.dbType === 'postgresql' || source.dbType === 'snowflake' ? (n: string | null) => n ?? '' : lc;
+    const key = JSON.stringify([source.key, fold(database), fold(schema), fold(table)]);
+    let input = inputs.get(key);
+    if (!input) {
+      input = { name: `${stem}_${inputs.size}`, sourceKey: source.key, database, schema, table };
+      inputs.set(key, input);
+    }
+    const replacement = { start: first.start, end: last.end, name: input.name };
+    replaced.push(replacement);
+    const after = tokens[i + length * 2 - 1];
+    places.push({
+      replacement,
+      input,
+      relation: chain.length === length && after?.type !== 'dot' && relationStarts.has(first.start),
+      // `AS name`, or a name that is no clause word, follows: the table has an alias
+      aliased: isWord(after, 'AS') || after?.type === 'quoted_identifier' || (after?.type === 'word' && !isReservedName(after.value, dialect)),
+      table: nameOfToken(sql, last) ?? '',
+    });
+    i += length * 2 - 2;
+  }
+
+  // A table read without an alias answers to its own name, as it does on its engine (`SELECT orders.id FROM shop.public.orders`):
+  // the loaded table gets that name as its alias. Not where the query also writes the whole name in front of a column
+  // (`shop.public.orders.id`), which then reads the loaded table by its own name, and not where two tables would share it.
+  const bare = places.filter((p) => p.relation && !p.aliased);
+  for (const place of bare) {
+    const qualifies = places.some((p) => p.input === place.input && !p.relation);
+    const shared = bare.filter((p) => lc(p.table) === lc(place.table)).length > 1;
+    if (!qualifies && !shared && place.table) place.replacement.name = `${place.input.name} AS ${quoteName(place.table, dialect)}`;
+  }
+
+  // A function that reads a file, an address, another catalog or the settings of the engine, wherever it stands:
+  // by its name without quotes and without what stands in front of it (`"getenv"(…)`, `main.read_text(…)`)
+  problems.push(...deniedCrossSourceCalls(sql, tokens));
+
+  let engineSql = sql;
+  for (const r of [...replaced].reverse()) engineSql = engineSql.slice(0, r.start) + r.name + engineSql.slice(r.end);
+  /** The place in the query as written of a place in the statement DuckDB runs. */
+  const written = (at: { line: number; column: number }): { line: number; column: number } => {
+    let offset = 0;
+    for (let line = 1, i = 0; i < engineSql.length && line < at.line; i += 1) {
+      if (engineSql[i] === '\n') {
+        line += 1;
+        offset = i + 1;
+      }
+    }
+    offset += at.column - 1;
+    let shift = 0;
+    for (const r of replaced) {
+      const start = r.start + shift;
+      if (offset < start) break;
+      if (offset < start + r.name.length) return positionAt(sql, r.start);
+      shift += r.name.length - (r.end - r.start);
+    }
+    return positionAt(sql, offset - shift);
+  };
+
+  // The second reading, of the statement DuckDB runs: the tokens that stand where a relation stands
+  let reading: TokenReading;
+  try {
+    reading = readRelationTokens(engineSql, statementTokens(engineSql, dialect));
+  } catch {
+    return refused(problems.length > 0 ? problems : [{ code: 'not_parsed', ...START }]);
+  }
+  const plain = withoutDoubledQuotes(withoutCommasAfterJoin(engineSql, reading), dialect);
+  if (!plain) return refused([{ code: 'not_parsed', ...START }]);
+  const parsed = parseSelect(plain.sql, dialect);
+  if (!parsed.parsed) {
+    // A table that was refused above stays in the text as written, and may be why it does not parse
+    if (problems.length > 0) return refused(problems);
+    const code = parsed.reason.startsWith('not_a_query') ? 'not_a_select' : parsed.reason.startsWith('multiple_statements') ? 'multiple_statements' : 'not_parsed';
+    return refused([{ code, ...START }]);
+  }
+  restoreNames(parsed.root, plain.names);
+  const names = namesOfText(engineSql, dialect);
+  let references: TableReference[];
+  try {
+    references = tableReferences(parsed.root, names.canon);
+  } catch {
+    return refused([{ code: 'not_parsed', ...START }]);
+  }
+
+  const byName = new Map([...inputs.values()].map((input) => [input.name, input]));
+  const locate = referenceLocator(engineSql, dialect);
+  const read = new Map<string, CrossSourceInput>();
+  for (const ref of references) {
+    if (ref.cte || ref.allowedFunction) continue;
+    const input = !ref.notATable && ref.names.length === 1 ? byName.get(lc(ref.names[0])) : undefined;
+    if (input) {
+      read.set(input.name, input);
+      continue;
+    }
+    const isFile = ref.notATable || ref.names.some((name) => looksLikePath(name) || names.isLiteral(name));
+    problems.push({
+      code: 'unknown_table',
+      ...written(locate(ref.names, !!ref.notATable)),
+      table: ref.names.join('.'),
+      reason: isFile ? 'not_a_table' : 'source_missing',
+    });
+  }
+
+  // What stands where a column is read: a table name there is a whole row, and an alias of a table too
+  const aliases = new Set<string>();
+  let wholeRow = false;
+  eachNode(parsed.root, (n) => {
+    // Of a table or a subquery in FROM only: an alias of the select list is no row
+    if (typeof n.as === 'string' && ('table' in n || n.expr?.ast)) aliases.add(lc(n.as));
+  });
+  eachNode(parsed.root, (n) => {
+    if (n.type !== 'column_ref') return;
+    const column = lc(ident(n.column));
+    if (ident(n.table) === null && byName.has(column)) {
+      problems.push({ code: 'unknown_table', ...START, table: byName.get(column)!.table, reason: 'table_as_column' });
+    } else if (ident(n.table) === null && aliases.has(column)) {
+      wholeRow = true;
+    }
+  });
+  // Every relation passed the rules: both readings must have found the same ones
+  if (problems.length === 0) {
+    for (const names of relationsNotAgreed(references, reading)) {
+      const input = names.length === 1 ? byName.get(lc(names[0])) : undefined;
+      problems.push({ code: 'unknown_table', ...written(locate(names, false)), table: input ? input.table : names.join('.'), reason: 'not_read_for_certain' });
+    }
+  }
+  if (problems.length > 0) {
+    const sorted = [...problems].sort((a, b) => a.line - b.line || a.column - b.column);
+    return { ok: false, problems: sorted, reads: [] };
+  }
+
+  // Which columns the query can read: every name it writes, unless it reads columns it does not name
+  const engineTokens = tokenizeSqlSpans(engineSql, defaultLexicalRules(dialect)).filter((t) => t.type !== 'comment');
+  const operand = (t: SqlTokenSpan | undefined) =>
+    !!t && (t.type === 'number' || t.type === 'string' || t.type === 'quoted_identifier' || t.type === 'close_paren' || (t.type === 'word' && !STAR_BEFORE.has(t.value)));
+  /** What a multiplication can have on its right: a value, a name, a bracket. */
+  const operandStart = (t: SqlTokenSpan | undefined) =>
+    !!t && (t.type === 'number' || t.type === 'string' || t.type === 'quoted_identifier' || t.type === 'open_paren' || (t.type === 'word' && !isReservedName(t.value, dialect)) || isWord(t, 'CASE') || isWord(t, 'CAST') || isWord(t, 'NULL'));
+  let products = 0;
+  let unnamed = engineTokens.some((t, i) => {
+    const text = engineSql.slice(t.start, t.end);
+    // Constructs that read columns the query does not name, or name them by their place
+    if (t.type === 'word' && UNNAMED_COLUMN_WORDS.has(t.value)) return true;
+    // `TABLE t` stands for `SELECT * FROM t`
+    if (isWord(t, 'TABLE') && isNameToken(engineTokens[i + 1])) return true;
+    // A column list on an alias renames by position in the whole table: `orders AS o(id, amount)`
+    if (isNameToken(t) && byName.has(lc(nameOfToken(engineSql, t)))) {
+      let j = i + 1;
+      if (isWord(engineTokens[j], 'AS')) j += 1;
+      if (isNameToken(engineTokens[j]) && engineTokens[j + 1]?.type === 'open_paren') return true;
+    }
+    if (text !== '*') return false;
+    const [prev, next] = [engineTokens[i - 1], engineTokens[i + 1]];
+    // COUNT(*) reads no column
+    if (prev?.type === 'open_paren' && next?.type === 'close_paren' && engineTokens[i - 2]?.type === 'word' && engineTokens[i - 2].value === 'COUNT') return false;
+    // `a * b` multiplies: a value on both sides. Anything else is every column (`DISTINCT ON (x) *`)
+    if (operand(prev) && operandStart(next)) {
+      products += 1;
+      return false;
+    }
+    return true;
+  });
+  // The grammar is asked too. Where it reads the select list differently, nothing is left out:
+  // a `*` it takes for every column, an alias with a column list, or another number of products than the tokens found
+  if (!unnamed) {
+    let parsedProducts = 0;
+    eachNode(parsed.root, (n) => {
+      if (n.type === 'binary_expr' && n.operator === '*') parsedProducts += 1;
+      if (typeof n.as === 'string' && 'table' in n && n.as.includes('(')) unnamed = true;
+      if (n.type === 'column_ref' && n.column === '*' && n.table) unnamed = true;
+    });
+    if (parsedProducts !== products) unnamed = true;
+  }
+  const columnNames =
+    unnamed || wholeRow
+      ? null
+      : [...new Set(engineTokens.filter(isNameToken).map((t) => lc(nameOfToken(engineSql, t))))].filter((name) => !byName.has(name));
+
+  // The columns read of one table for certain: `alias.column`, where the alias is used once in the whole
+  // statement and stands for an input (or is the name of the input itself)
+  const aliasUses = new Map<string, number>();
+  const aliasInput = new Map<string, CrossSourceInput>([...byName]);
+  eachNode(parsed.root, (n) => {
+    for (const cte of Array.isArray(n.with) ? n.with : []) {
+      const name = lc(ident(cte?.name));
+      if (name) aliasUses.set(name, (aliasUses.get(name) ?? 0) + 2);
+    }
+    if (typeof n.as !== 'string') return;
+    const alias = lc(n.as);
+    aliasUses.set(alias, (aliasUses.get(alias) ?? 0) + 1);
+    const input = 'table' in n && !n.db && !n.schema ? byName.get(lc(ident(n.table))) : undefined;
+    if (input) aliasInput.set(alias, input);
+  });
+  const qualified = new Map<string, Set<string>>();
+  eachNode(parsed.root, (n) => {
+    if (n.type !== 'column_ref' || n.column === '*') return;
+    const [table, column] = [lc(ident(n.table)), ident(n.column)];
+    const input = table ? aliasInput.get(table) : undefined;
+    if (!input || !column || column === '*' || (aliasUses.get(table) ?? 0) > 1 || (byName.has(table) && aliasUses.has(table))) return;
+    qualified.set(input.name, (qualified.get(input.name) ?? new Set()).add(column));
+  });
+
+  const used = [...inputs.values()].filter((input) => read.has(input.name));
+  return {
+    ok: true,
+    problems: [],
+    reads: used.map(({ sourceKey, database, schema, table }) => ({ sourceKey, database, schema, table })),
+    crossSource: {
+      sql: engineSql,
+      inputs: used,
+      columnNames,
+      ...(qualified.size > 0 ? { qualifiedColumns: Object.fromEntries([...qualified].map(([name, columns]) => [name, [...columns]])) } : {}),
+    },
+  };
+}
+
+/** Words of a query that reads columns it does not name: every column of its tables is read then. */
+const UNNAMED_COLUMN_WORDS = new Set(['COLUMNS', 'NATURAL', 'EXCLUDE', 'PIVOT', 'UNPIVOT', 'PIVOT_WIDER', 'PIVOT_LONGER', 'POSITIONAL', 'SUMMARIZE', 'DESCRIBE']);
+
+/** Words after which `*` is every column, never a multiplication. */
+const STAR_BEFORE = new Set(['SELECT', 'DISTINCT', 'ALL', 'ON', 'BY', 'WHEN', 'THEN', 'ELSE', 'AND', 'OR', 'NOT', 'RETURNING']);
+
+/**
+ * The plan of a stored query over several sources, decided again on every
+ * read: null when it no longer passes the rules. The length limit is not
+ * applied: a stored query was held to it when it was written.
+ */
+export function crossSourcePlanOf(sql: string, sources: readonly CrossSourceRef[], sourceKeys: readonly string[]): CrossSourcePlan | null {
+  const analysis = analyzeDatasetQuery(sql, 'duckdb', { maxQueryLength: Number.MAX_SAFE_INTEGER, sources, sourceKeys, crossSource: true });
+  return analysis.ok ? (analysis.crossSource ?? null) : null;
+}
+
+/**
+ * The plan with each loaded table under `prefix` + its name. The names of a
+ * plan are words the query as written does not hold (`analyzeCrossSource`
+ * picks the stem so), so every place one stands is a table of the plan.
+ */
+export function prefixedCrossSourcePlan(plan: CrossSourcePlan, prefix: string): CrossSourcePlan {
+  if (!prefix || plan.inputs.length === 0) return plan;
+  const names = plan.inputs.map((input) => input.name).sort((a, b) => b.length - a.length);
+  const escaped = names.map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  const pattern = new RegExp(`(?<![A-Za-z0-9_$])(${escaped.join('|')})(?![A-Za-z0-9_$])`, 'g');
+  return {
+    sql: plan.sql.replace(pattern, (name) => prefix + name),
+    inputs: plan.inputs.map((input) => ({ ...input, name: prefix + input.name })),
+    columnNames: plan.columnNames,
+    ...(plan.qualifiedColumns ? { qualifiedColumns: Object.fromEntries(Object.entries(plan.qualifiedColumns).map(([name, columns]) => [prefix + name, columns])) } : {}),
+  };
 }
 
 // ─── The relation in generated SQL ───────────────────────────────────────────
@@ -858,7 +1421,19 @@ export function datasetRelationRef(dataset: unknown, dialect: SqlDialect, source
   const parsed = parseDatasetSource(dataset, sources);
   if (parsed.kind === 'none') throw new DatasetRelationError('no_source');
   if (parsed.kind === 'table') return tableReference(parsed, dialect);
-  return `(\n${datasetQueryBody(parsed.sql, dialect)}\n)`;
+  return `(\n${queryBodyOf(parsed, dialect, sources)}\n)`;
+}
+
+/**
+ * The query of a query dataset as a statement holds it. Over several sources
+ * (#676) that is the statement DuckDB runs, in which each table is the name of
+ * a loaded input: the text as written names tables no engine has.
+ */
+function queryBodyOf(parsed: { sql: string; sourceKeys: string[]; engine: 'connection' | 'duckdb' }, dialect: SqlDialect, sources: readonly SourceRef[]): string {
+  if (parsed.engine !== 'duckdb') return datasetQueryBody(parsed.sql, dialect);
+  const plan = crossSourcePlanOf(parsed.sql, sources, parsed.sourceKeys);
+  if (!plan) throw new DatasetRelationError('not_parsed');
+  return datasetQueryBody(plan.sql, 'duckdb');
 }
 
 /**
@@ -870,5 +1445,178 @@ export function datasetCteSql(dataset: unknown, dialect: SqlDialect, name: strin
   const parsed = parseDatasetSource(dataset, sources);
   if (parsed.kind === 'none') throw new DatasetRelationError('no_source');
   if (parsed.kind === 'table') return null;
-  return `${relationAlias(name, dialect)} AS (\n${datasetQueryBody(parsed.sql, dialect)}\n)`;
+  return `${relationAlias(name, dialect)} AS (\n${queryBodyOf(parsed, dialect, sources)}\n)`;
+}
+
+// ─── Sensitive columns of a query (S4) ───────────────────────────────────────
+
+/** Which result columns of a dataset query hold values of a sensitive column. */
+export interface SensitiveColumns {
+  /** The derivation of the columns is not certain and the query names a sensitive column: every column is sensitive. */
+  all: boolean;
+  /** Names of the sensitive result columns, lower case. */
+  names: string[];
+  /** Their places in the select list, from 0; null when a `*` makes the places unknown. */
+  indexes: number[] | null;
+}
+
+const EVERY_COLUMN: SensitiveColumns = { all: true, names: [], indexes: null };
+
+/**
+ * The result columns of a dataset query that are derived from a column whose
+ * name matches a deny pattern (`dataAgent.valueIndex.denyPatterns`), or from a
+ * whole row. `SELECT ssn AS a` and `ssn || ''` hid nothing while only the name
+ * of the result column was tested: the values came back in clear, and the
+ * field `a` entered the value index and the prompts.
+ *
+ * Fail-safe. The derivation is read per column only for one SELECT over
+ * tables: no CTE, no subquery, no set operation, no `*` beside a column that
+ * has no name. Anywhere else, or when the tokens name a sensitive column that
+ * the grammar does not show, every column is sensitive as soon as the query
+ * names one. A query that is not read is sensitive as a whole. Pure; one
+ * function for the test of a query, the value index and the profile.
+ */
+export function sensitiveColumnsOfQuery(sql: string, dialect: SqlDialect, deny: readonly RegExp[]): SensitiveColumns {
+  return readSensitiveColumns(sql, dialect, deny) ?? EVERY_COLUMN;
+}
+
+/** `sensitiveColumnsOfQuery`; null when the statement is not read in this dialect. */
+function readSensitiveColumns(sql: string, dialect: SqlDialect, deny: readonly RegExp[]): SensitiveColumns | null {
+  const matches = (name: string | null | undefined): boolean => !!name && deny.some((re) => re.test(name));
+  let mentions: number;
+  let root: any;
+  try {
+    const tokens = statementTokens(sql, dialect);
+    mentions = tokens.filter((t) => (t.type === 'word' || t.type === 'quoted_identifier') && matches(nameOfToken(sql, t))).length;
+    const plain = withoutDoubledQuotes(withoutCommasAfterJoin(sql, readRelationTokens(sql, tokens)), dialect);
+    const parsed = plain ? parseSelect(plain.sql, dialect) : null;
+    if (!plain || !parsed?.parsed) return null;
+    restoreNames(parsed.root, plain.names);
+    root = parsed.root;
+  } catch {
+    return null;
+  }
+
+  // `WITH x AS (<select>) SELECT * FROM x`: the result is the result of `x`, column for column
+  const only = Array.isArray(root.with) && root.with.length === 1 ? root.with[0] : null;
+  const outerFrom: any[] = Array.isArray(root.from) ? root.from : [];
+  const outerColumns: any[] = Array.isArray(root.columns) ? root.columns : [];
+  const lone = outerColumns.length === 1 ? (outerColumns[0]?.expr ?? outerColumns[0]) : null;
+  if (
+    only &&
+    !only.recursive &&
+    !only.columns &&
+    root.type === 'select' &&
+    !root._next &&
+    !root.set_op &&
+    !root.distinct?.type &&
+    outerFrom.length === 1 &&
+    !outerFrom[0].expr &&
+    !ident(outerFrom[0].db) &&
+    lc(ident(outerFrom[0].table)) === lc(ident(only.name?.value ?? only.name)) &&
+    lone?.type === 'column_ref' &&
+    !ident(lone.table) &&
+    (lone.column === '*' || ident(lone.column) === '*')
+  ) {
+    const inner = subqueryAst(only.stmt) ?? only.stmt?.ast ?? null;
+    if (inner?.type === 'select') root = inner;
+  }
+
+  const from: any[] = Array.isArray(root.from) ? root.from : [];
+  let selects = 0;
+  eachNode(root, (n) => {
+    if (n.type === 'select') selects += 1;
+  });
+  const items: any[] = Array.isArray(root.columns) ? root.columns : [];
+  const simple =
+    root.type === 'select' && selects === 1 && !root.with && !root._next && !root.set_op && Array.isArray(root.columns) && from.length > 0 && from.every((f) => f && typeof f === 'object' && !f.expr && ident(f.table));
+
+  // The names a whole row is read by: the alias of a table, or its name
+  const rowNames = new Set<string>();
+  eachNode(root, (n) => {
+    if ('table' in n && 'db' in n && n.type !== 'column_ref') for (const name of [typeof n.as === 'string' ? n.as : null, ident(n.table)]) if (name) rowNames.add(lc(name));
+  });
+  const isStar = (n: any) => n?.type === 'column_ref' && (n.column === '*' || ident(n.column) === '*');
+  const wholeRow = (n: any, top: boolean) => n?.type === 'column_ref' && ((isStar(n) && !top) || (!ident(n.table) && rowNames.has(lc(ident(n.column)))));
+
+  if (!simple) {
+    let row = false;
+    eachNode(root, (n) => {
+      if (n.type === 'column_ref' && !isStar(n) && wholeRow(n, false)) row = true;
+    });
+    return mentions > 0 || row ? EVERY_COLUMN : { all: false, names: [], indexes: null };
+  }
+
+  // Every sensitive name the grammar shows: columns, result names, tables and their aliases
+  let shown = 0;
+  eachNode(root, (n) => {
+    if (n.type === 'column_ref' && !isStar(n) && matches(ident(n.column))) shown += 1;
+    if (n.type === 'column_ref' && matches(ident(n.table))) shown += 1;
+  });
+  for (const f of from) shown += [ident(f.table), ...String(ident(f.db) ?? '').split(/\s*\.\s*/), typeof f.as === 'string' ? f.as : null].filter(matches).length; // db: `catalog.schema` of the grammar, names only
+  for (const item of items) if (typeof item?.as === 'string' && matches(item.as)) shown += 1;
+  if (shown !== mentions) return EVERY_COLUMN;
+
+  const names: string[] = [];
+  const indexes: number[] = [];
+  let star = false;
+  let unnamed = false;
+  items.forEach((item, i) => {
+    const expr = item?.expr ?? item;
+    if (item === '*' || isStar(expr)) {
+      star = true;
+      return;
+    }
+    let sensitive = false;
+    eachNode(expr, (n) => {
+      if (n.type === 'column_ref' && ((!isStar(n) && matches(ident(n.column))) || wholeRow(n, false))) sensitive = true;
+    });
+    if (!sensitive) return;
+    indexes.push(i);
+    const name = typeof item.as === 'string' && item.as !== '' ? item.as : expr?.type === 'column_ref' ? ident(expr.column) : null;
+    if (name) names.push(lc(name));
+    else unnamed = true;
+  });
+  // Behind a `*` the place of a column is not known, and one without a name cannot be found again
+  if (star && unnamed) return EVERY_COLUMN;
+  return { all: false, names, indexes: star ? null : indexes };
+}
+
+/** Whether a result column is sensitive: by `sensitiveColumnsOfQuery`, or by its own name. */
+export function isSensitiveResultColumn(sensitive: SensitiveColumns, name: string, index: number | null, deny: readonly RegExp[]): boolean {
+  return (
+    sensitive.all ||
+    deny.some((re) => re.test(name)) ||
+    sensitive.names.includes(name.trim().toLowerCase()) ||
+    (index !== null && (sensitive.indexes?.includes(index) ?? false))
+  );
+}
+
+/**
+ * The sensitive result columns of a stored query dataset, for a reader that
+ * names fields: the value index and the profile. Computed from the stored
+ * query each time, nothing is stored. Without a dialect the query is read in
+ * each dialect a dataset query runs in, and a column any reading finds
+ * sensitive is sensitive; a query no reading reads is sensitive as a whole.
+ * Returns whether a field that reads `column` (a result column, or an
+ * expression over result columns) is sensitive.
+ */
+export function sensitiveFieldsOfQueryDataset(
+  dataset: unknown,
+  deny: readonly RegExp[],
+  dialect?: SqlDialect | null,
+): ((column: string) => boolean) & { queryNotRead: boolean } {
+  const sql = typeof (dataset as { source?: unknown } | null)?.source === 'string' ? ((dataset as { source: string }).source as string) : '';
+  const dialects: SqlDialect[] = dialect ? [dialect] : ['postgresql', 'snowflake', 'duckdb'];
+  const readings = dialects.map((d) => readSensitiveColumns(sql, d, deny)).filter((r): r is SensitiveColumns => r !== null);
+  const all = readings.length === 0 || readings.some((r) => r.all);
+  const names = new Set(readings.flatMap((r) => r.names));
+  const sensitive = (column: string): boolean => {
+    if (all) return true;
+    // The names an expression over result columns holds; a text in it is no name
+    const words = column.replace(/'(?:[^']|'')*'/g, ' ').match(/[\p{L}_][\p{L}\p{N}_$]*/gu) ?? [];
+    return words.some((w) => names.has(w.toLowerCase()) || deny.some((re) => re.test(w)));
+  };
+  // No reading reads the query: the rules refuse it too, so no reader sends it (their reason is the one to show)
+  return Object.assign(sensitive, { queryNotRead: readings.length === 0 });
 }

@@ -1,10 +1,10 @@
-import { TableKeys, isQueryDataset, statedSourceKey } from '../../sources/dataset-source';
+import { TableKeys, isQueryDataset } from '../../sources/dataset-source';
 import { candidateEnds } from '../types/relationship-candidate';
 import { z } from 'zod';
 import { AgentStateType } from '../state';
 import { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import { SemanticModelsService } from '../../semantic-models.service';
-import { databasesLabel, fallbackModelName, promptConnection } from '../../sources/run-sources';
+import { databasesLabel, fallbackModelName, promptConnectionOfDataset } from '../../sources/run-sources';
 import { OSIAIContext, OSIDataset } from '../osi/types';
 import { buildGenerateRelationshipsPrompt } from '../prompts/generate-relationships-prompt';
 import {
@@ -70,7 +70,7 @@ export function createGenerateRelationshipsNode(
 
     // Build dataset summaries for the prompt
     const connectionOf = (ds: OSIDataset) => {
-      const connection = promptConnection(statedSourceKey(ds), state.sources);
+      const connection = promptConnectionOfDataset(ds, state.sources ?? [], { stated: true });
       return connection ? { connection } : {};
     };
     const datasetSummaries = state.datasets.map(ds => ({

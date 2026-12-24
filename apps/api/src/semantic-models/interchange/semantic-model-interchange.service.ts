@@ -33,10 +33,10 @@ import {
   mergeDocuments,
   parseImportDocument,
 } from './import-document';
-import { datasetTable, isQueryDataset, sourceOfDataset, tableKey } from '../sources/dataset-source';
+import { datasetTable, isQueryDataset, parseDatasetSource, sourceOfDataset, tableKey } from '../sources/dataset-source';
 import { resolveSemanticModelSettings } from '../../common/schemas/settings.schema';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
-import { analyzeDatasetQuery } from '../sources/dataset-query';
+import { analyzeDatasetQuery, type DatasetQueryRead } from '../sources/dataset-query';
 import { datasetQueryDialect } from '../sources/dataset-relation';
 import { checkImportQueries, IMPORT_QUERY_CODES } from './import-queries';
 import { MODEL_SOURCES_INCLUDE, ModelSource, ModelSourceRow, sourcesToRead, toModelSources } from '../sources/source-rows';
@@ -431,9 +431,9 @@ export class SemanticModelInterchangeService {
           out.unchecked.push({ ...at, source: '', reason: 'query_not_read' });
           continue;
         }
-        for (const read of reads.tables) {
-          const database = read.database ?? reads.source.databaseName ?? '';
-          const bySchema = groups.get(reads.source)!;
+        for (const { source: readOn, read } of reads) {
+          const database = read.database ?? readOn.databaseName ?? '';
+          const bySchema = groups.get(readOn)!;
           const k = `${database.toLowerCase()}\u0000${read.schema.toLowerCase()}`;
           if (!bySchema.has(k)) bySchema.set(k, { database, schema: read.schema, items: [] });
           bySchema.get(k)!.items.push({ entry: { ...at, source: tableKey(read) }, table: read.table });
@@ -466,13 +466,23 @@ export class SemanticModelInterchangeService {
    * The tables the query of a query dataset reads, by the rules alone; null
    * when the query does not pass them or no one source reads it.
    */
-  private queryReads(dataset: unknown, sources: readonly ModelSource[]) {
+  private queryReads(dataset: unknown, sources: readonly ModelSource[]): { source: ModelSource; read: DatasetQueryRead }[] | null {
+    const sql = (dataset as { source?: unknown } | null)?.source;
+    if (typeof sql !== 'string') return null;
+    const parsed = parseDatasetSource(dataset, sources);
+    if (parsed.kind === 'query' && parsed.sourceKeys.length > 1) {
+      // #676: each table of a query over several sources is looked up on its own source
+      const named = parsed.sourceKeys.map((key) => sources.find((s) => s.key === key));
+      if (named.some((s) => !s || !datasetQueryDialect(s.dbType))) return null;
+      const analysis = analyzeDatasetQuery(sql, 'duckdb', { maxQueryLength: Number.MAX_SAFE_INTEGER, sources, sourceKeys: parsed.sourceKeys, crossSource: true });
+      if (!analysis.ok) return null;
+      return analysis.reads.map((read) => ({ source: sources.find((s) => s.key === read.sourceKey)!, read }));
+    }
     const source = sourceOfDataset(dataset, sources);
     const dialect = datasetQueryDialect(source?.dbType);
-    const sql = (dataset as { source?: unknown } | null)?.source;
-    if (!source || !dialect || typeof sql !== 'string') return null;
+    if (!source || !dialect) return null;
     const analysis = analyzeDatasetQuery(sql, dialect, { maxQueryLength: Number.MAX_SAFE_INTEGER, sources, sourceKeys: [source.key] });
-    return analysis.ok ? { source, tables: analysis.reads } : null;
+    return analysis.ok ? analysis.reads.map((read) => ({ source, read })) : null;
   }
 
   /** The tables of one source, one schema after the other. */

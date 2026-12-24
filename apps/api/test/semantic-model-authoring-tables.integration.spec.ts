@@ -196,6 +196,9 @@ describe('Tables of a semantic model (Integration, SMA.3)', () => {
           { schema: 'public', table: 'returns_v', type: 'VIEW' },
         ],
         total: 3,
+        // #676: the database that was read, for a table name that needs it, and whether the source fixes it
+        database: 'db',
+        databaseFixed: true,
       });
     });
 
@@ -227,7 +230,8 @@ describe('Tables of a semantic model (Integration, SMA.3)', () => {
     it('answers an empty schema and a database without schemas with no items', async () => {
       expect((await list('?schema=empty_one').expect(200)).body.data).toMatchObject({ schema: 'empty_one', items: [], total: 0 });
       tables = {};
-      expect((await list().expect(200)).body.data).toEqual({ schemas: [], schema: null, items: [], total: 0 });
+      // (#676: with the database that was read, and whether the source fixes it)
+      expect((await list().expect(200)).body.data).toEqual({ schemas: [], schema: null, items: [], total: 0, database: 'db', databaseFixed: true });
     });
 
     it('404 SCHEMA_NOT_FOUND for a schema the database does not have', async () => {

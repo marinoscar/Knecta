@@ -68,10 +68,12 @@ export class MetricRecheckService {
       throw new ConflictException({ code: 'ELEMENT_NOT_FOUND_IN_MODEL', message: 'The metric is not in the model document' });
     }
 
-    const { dryRun } = resolveSemanticModelSettings((await this.systemSettings.getSettings())?.semanticModel).metrics;
+    const settings = resolveSemanticModelSettings((await this.systemSettings.getSettings())?.semanticModel);
+    const { dryRun } = settings.metrics;
+    const engineOptions = { statementTimeoutMs: settings.queryDatasets.testTimeoutSeconds * 1000 };
     const { dataset: owner, name } = splitChildKey('metric', row.key);
     const dataset = owner || undefined;
-    const source = metricSource(this.discovery, model.model, { name, fragment, dataset }, sourcesToRead(model));
+    const source = metricSource(this.discovery, model.model, { name, fragment, dataset }, sourcesToRead(model), engineOptions);
     const { databaseType } = source;
     const started = Date.now();
     const outcome = await checkMetric(
@@ -80,6 +82,7 @@ export class MetricRecheckService {
       {
         dryRunEnabled: dryRun.enabled,
         dryRun: source.dryRun,
+        dryRunInEngine: source.dryRunInEngine,
         // #620: a person may want a plain aggregate as a metric; only a generated one fails for it
         plainAggregate: row.origin === 'user' || row.editedByUser ? 'warn' : 'fail',
       },

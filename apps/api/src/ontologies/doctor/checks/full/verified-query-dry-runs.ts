@@ -15,12 +15,18 @@ import {
   DATASET_REFERENCE_NOT_SUPPORTED,
   QUERY_DATASET_ENGINE_NOT_SUPPORTED,
   QUERY_DATASET_FAILS,
+  QUERY_DATASET_INPUT_TOO_LARGE,
+  QUERY_DATASET_INPUT_TYPE_NOT_SUPPORTED,
   QUERY_DATASET_OTHER_CONNECTION,
+  QueryDatasets,
   STATEMENT_NOT_READ,
   TABLE_NOT_A_DATASET,
   type StatementRefusalCode,
   type StatementSource,
 } from '../../../../semantic-models/sources/dataset-statement';
+import { withQueryDatasets } from '../../../../semantic-models/sources/dataset-statement-discovery';
+import { QUERY_DATASET_NOT_SUPPORTED_YET, statedSourceKeys } from '../../../../semantic-models/sources/dataset-source';
+import { queryDatasetsOf } from '../../query-dataset-reader';
 import { discoveryOverModel } from '../../../sources/load-query-datasets';
 import { dryRunVerifiedQuery } from '../../../verified-queries/verified-query-dry-run';
 import type { DependencyIndex } from '../../dependency-index';
@@ -28,7 +34,7 @@ import { doctorSubject, emptyAffects, type DoctorEvidence, type RawFinding } fro
 import type { QuerySourceDecision, QuerySourceRefusal } from '../../../verified-queries/verified-query-source';
 import { connectionOfDecision } from '../../../verified-queries/verified-query-source';
 import { doctorReason, firstNames } from '../check-helpers';
-import { examineElements, testedOn, type ExaminationWarehouse, type FullCheckContext, type FullCheckResult } from './examination';
+import { aboutInput, engineDiscovery, examineElements, isEngineWarehouse, testedOn, type ExaminationWarehouse, type FullCheckContext, type FullCheckResult } from './examination';
 
 export interface VerifiedQueryDryRunInput {
   /** The ontology's verified queries; only the active ones are run. `decision`: where, for a model with several sources; or why nowhere. */
@@ -69,11 +75,17 @@ const REFUSALS: Partial<Record<StatementRefusalCode, { failed: boolean; reason: 
   [DATASET_NAME_REDEFINED]: { failed: true, reason: 'dataset_name_redefined' },
   [QUERY_DATASET_FAILS]: { failed: true, reason: QUERY_DATASET_FAILS_REASON },
   [QUERY_DATASET_OTHER_CONNECTION]: { failed: false, reason: 'verified_query_cross_source' },
+  // #676: a table of a dataset over several sources has more rows than the cap; nothing ran over a part
+  [QUERY_DATASET_INPUT_TOO_LARGE]: { failed: false, reason: 'input_too_large' },
+  // #676: a column of such a table cannot be loaded exactly; nothing ran
+  [QUERY_DATASET_INPUT_TYPE_NOT_SUPPORTED]: { failed: false, reason: 'input_type_not_supported' },
   [QUERY_DATASET_ENGINE_NOT_SUPPORTED]: { failed: false, reason: 'unsupported_engine' },
 };
 
 export function runVerifiedQueryDryRuns(ctx: FullCheckContext, input: VerifiedQueryDryRunInput): Promise<FullCheckResult> {
   const { discovery } = ctx.warehouse;
+  const sourcesOfModel = input.sources ?? [];
+  const crossSourceNames = input.model === undefined ? [] : queryDatasetsOf(input.model, sourcesOfModel as never).filter((d) => statedSourceKeys(d).length > 1).map((d) => d.name);
   const placeOf = (decision: QuerySourceDecision | undefined): ExaminationWarehouse | 'source_unresolved' => {
     if (!decision) return ctx.warehouse;
     if (decision.status !== 'source') return 'source_unresolved';
@@ -105,9 +117,6 @@ export function runVerifiedQueryDryRuns(ctx: FullCheckContext, input: VerifiedQu
       const { warehouse } = watched;
       const { connectionId, databaseName, databaseType: dbType } = warehouse;
       // The watched client is the one wrapped: the gate sees what the warehouse answered, before it is reduced
-      const client = input.model === undefined ? watched.client : discoveryOverModel(watched.client, input.model, input.sources ?? []);
-      const run = await dryRunVerifiedQuery(client, { connectionId, databaseName, dbType }, sql);
-      if (run.outcome === 'ok') return { finding: null };
       const subject = doctorSubject.verifiedQuery(id);
       const finding = (failed: boolean, evidence: DoctorEvidence): RawFinding => ({
         code: failed ? 'verified_query_dry_run_failed' : 'verified_query_dry_run_inconclusive',
@@ -118,15 +127,33 @@ export function runVerifiedQueryDryRuns(ctx: FullCheckContext, input: VerifiedQu
         affects: emptyAffects(),
         evidence: { ...evidence, ...testedOn(warehouse) },
       });
+      // #676: a statement over datasets whose query reads several sources runs in DuckDB, each table
+      // read on its own connection within the time the examination has left
+      const inEngine = isEngineWarehouse(warehouse);
+      const engine = inEngine ? engineDiscovery(ctx, watched) : null;
+      if (inEngine && (!engine || input.model === undefined)) return { finding: finding(false, { reason: doctorReason(QUERY_DATASET_NOT_SUPPORTED_YET) }) };
+      const client =
+        input.model === undefined
+          ? watched.client
+          : engine
+            ? withQueryDatasets(engine, new QueryDatasets(input.model, input.sources ?? []), { deadlineAt: ctx.gate.deadlineAt, signal: ctx.gate.signalOf(warehouse) })
+            : discoveryOverModel(watched.client, input.model, input.sources ?? []);
+      const run = await dryRunVerifiedQuery(client, { connectionId, databaseName, dbType }, sql);
+      if (run.outcome === 'ok') return { finding: null };
       if (run.refusal) {
-        const { code, datasets } = run.refusal;
-        const refusal = REFUSALS[code] ?? { failed: false, reason: doctorReason(code) };
+        const { code, datasets, input: about } = run.refusal;
+        // A dataset over several sources in a statement that was placed on one connection (no
+        // decision said DuckDB): the check could not open its connections, which is no fault of the SQL
+        const across = new Set(crossSourceNames);
+        const notOpened = code === QUERY_DATASET_OTHER_CONNECTION && !inEngine && datasets.some((d) => across.has(d));
+        const refusal = notOpened ? { failed: false, reason: doctorReason(QUERY_DATASET_NOT_SUPPORTED_YET) } : (REFUSALS[code] ?? { failed: false, reason: doctorReason(code) });
         // The engine's code of a dataset query that fails is that of the statement last sent
         const engineCode = code === QUERY_DATASET_FAILS ? watched.lastFailure()?.engineCode : undefined;
         return {
           finding: finding(refusal.failed, {
             reason: refusal.reason,
             ...(datasets.length > 0 ? { datasets: firstNames(datasets) } : {}),
+            ...aboutInput(about),
             ...(engineCode ? { engineCode: String(engineCode) } : {}),
           }),
         };

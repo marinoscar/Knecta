@@ -7,6 +7,7 @@ import * as yaml from 'js-yaml';
 import { buildGraphPayload, datasetNodeSource, datasetNodeYaml } from './graph-payload.util';
 import { exportGraphToTurtle } from './rdf-exporter.util';
 import { NeoOntologyService } from '../neo-ontology.service';
+import { setDatasetQuery } from '../../semantic-models/sources/dataset-source';
 
 const QUERY = 'SELECT c.id, c.name FROM sales.customers_raw c JOIN sales.orders_raw o ON o.customer_id = c.id WHERE o.total > 100';
 const SOURCES = [{ key: 'main', connectionId: 'c1', databaseName: 'shop', dbType: 'postgresql' }];
@@ -53,6 +54,38 @@ describe('graph payload of a query dataset', () => {
     broken.semantic_model[0].datasets[0].source = 'SELECT ((( FROM';
     const node = buildGraphPayload(broken, SOURCES).datasetNodes.find((d) => d.name === 'big_customers')!;
     expect(node).toMatchObject({ source: '', sourceKind: 'query', sourceTables: [] });
+  });
+});
+
+describe('graph payload of a dataset whose query reads several sources (#676)', () => {
+  const TWO = [...SOURCES, { key: 'crm', connectionId: 'c2', databaseName: 'crm', dbType: 'snowflake' }];
+  const model = JSON.parse(JSON.stringify(MODEL));
+  setDatasetQuery(model.semantic_model[0].datasets[0], 'SELECT c.id, c.name FROM main.sales.customers_raw c JOIN crm.public.accounts a ON a.id = c.id', ['main', 'crm']);
+  const payload = buildGraphPayload(model, TWO);
+  const big = payload.datasetNodes.find((d) => d.name === 'big_customers')!;
+
+  it('names every source in `sourceKeys`, is on none of them, and holds the tables with their source', () => {
+    expect(big).toMatchObject({ source: '', sourceKind: 'query', sourceKey: null, sourceKeys: ['main', 'crm'] });
+    expect(big.sourceTables).toHaveLength(2);
+    expect(JSON.stringify(payload)).not.toContain('JOIN crm');
+  });
+
+  it('a dataset of one source, table or query, has no `sourceKeys`', () => {
+    expect(payload.datasetNodes.find((d) => d.name === 'orders')!.sourceKeys).toBeNull();
+    const one = buildGraphPayload(MODEL, SOURCES);
+    expect(one.datasetNodes.map((d) => d.sourceKeys)).toEqual([null, null]);
+  });
+
+  it('a relationship with it is between sources: no warehouse may be asked to join it', () => {
+    // `orders` names its database, which is that of `main`
+    expect(payload.relationshipEdges).toEqual([expect.objectContaining({ name: 'orders_customer', crossSource: true })]);
+    // With one source there is nothing to cross
+    expect(buildGraphPayload(MODEL, SOURCES).relationshipEdges[0].crossSource).toBe(false);
+  });
+
+  it('adds no node and no edge: the counts the Ontology Doctor compares are those of the model', () => {
+    const before = buildGraphPayload(MODEL, SOURCES);
+    expect([payload.datasetNodes.length, payload.fieldNodes.length, payload.relationshipEdges.length]).toEqual([before.datasetNodes.length, before.fieldNodes.length, before.relationshipEdges.length]);
   });
 });
 

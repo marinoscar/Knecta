@@ -22,9 +22,12 @@
 import { classifyWarehouseError } from '../../../../connections/drivers/warehouse-error';
 import { keyStatements, primaryKeyColumns } from '../../../../semantic-models/dataset-queries/dataset-query-check';
 import {
+  INPUT_TOO_LARGE,
+  INPUT_TYPE_NOT_SUPPORTED,
   isQueryFault,
   prepareDatasetRelation,
   relationFailureCode,
+  relationFailureInput,
   withDatasetRelation,
   type RelationDiscovery,
   type RelationSource,
@@ -34,7 +37,7 @@ import { doctorSubject, type DoctorEvidence, type DoctorFindingCode, type Doctor
 import { findingCause } from '../../fingerprint';
 import { queryDatasetsOf, statementLimitMs, type QueryDatasetRead } from '../../query-dataset-reader';
 import { WRITE_REFUSED } from '../query-dataset-checks';
-import { examineElements, testedOn, type FullCheckContext, type FullCheckResult } from './examination';
+import { aboutInput, examineElements, testedOn, type FullCheckContext, type FullCheckResult } from './examination';
 
 export interface QueryDatasetProofInput {
   /** The stored document; never changed. */
@@ -86,16 +89,19 @@ export async function runQueryDatasetProofs(ctx: FullCheckContext, input: QueryD
     examine: async (dataset, watched) => {
       const where = testedOn(watched.warehouse);
       const finding = (code: DoctorFindingCode, severity: DoctorSeverity, evidence: DoctorEvidence, cause?: string) =>
-        findingOf(dataset.name, code, severity, { ...evidence, ...where }, cause);
+        findingOf(dataset.name, code, severity, { ...evidence, ...where, ...sourceKeys }, cause);
 
       // The rules again: the stored query is judged on every read
-      const prepared = prepareDatasetRelation(dataset, input.sources);
+      // (#676: also a query over several sources, whose tables are read whole, up to the row cap)
+      const prepared = prepareDatasetRelation(dataset, input.sources, { crossSource: true });
       if (!prepared.ok) return { finding: null };
+      const across = prepared.crossSource !== undefined;
+      const sourceKeys: DoctorEvidence = across ? { sourceKeys: [...new Set(prepared.reads.map((r) => r.sourceKey ?? '').filter(Boolean))] } : {};
 
       const key = primaryKeyColumns(dataset, ran.get(dataset.name) ?? []);
       // The quick check-up reports a key column that is missing; without it there is no key to prove
       const provable = key.fields.length > 0 && key.missing.length === 0 && key.columns.length > 0;
-      const keyNotProven = (reason: string) => finding('query_key_inconclusive', 'inconclusive', { reason });
+      const keyNotProven = (reason: string, about: DoctorEvidence = {}) => finding('query_key_inconclusive', 'inconclusive', { reason, ...about });
 
       const statementTimeoutMs = statementLimitMs(ctx.gate.deadlineAt);
       // No time left to start a statement: not checked, which the examination reports
@@ -106,7 +112,15 @@ export async function runQueryDatasetProofs(ctx: FullCheckContext, input: QueryD
       let rowsRead = false;
       try {
         const found = await watched.watch(() =>
-          withDatasetRelation(input.discovery, prepared, { statementTimeoutMs, onOpened: () => (opened = true) }, async (session) => {
+          withDatasetRelation(
+            input.discovery,
+            prepared,
+            {
+              statementTimeoutMs,
+              onOpened: () => (opened = true),
+              ...(across ? { deadlineAt: ctx.gate.deadlineAt, signal: ctx.gate.signalOf(watched.warehouse) } : {}),
+            },
+            async (session) => {
             // Rows first. The session drops them: not even their number is kept here
             await session.sampleRows(QUERY_ROW_SAMPLE);
             rowsRead = true;
@@ -115,7 +129,8 @@ export async function runQueryDatasetProofs(ctx: FullCheckContext, input: QueryD
             const duplicates = (await session.query(statements.duplicates, 1)).rowCount > 0;
             const nulls = (await session.query(statements.nulls, 1)).rowCount > 0;
             return { duplicates, nulls };
-          }),
+            },
+          ),
         );
         if (!found) return { finding: key.fields.length === 0 ? keyNotProven('no_primary_key') : null };
         if (!found.duplicates && !found.nulls) return { finding: null };
@@ -133,7 +148,13 @@ export async function runQueryDatasetProofs(ctx: FullCheckContext, input: QueryD
         if (ctx.gate.signalOf(watched.warehouse).aborted) throw error;
         const code = relationFailureCode(error, !opened);
         // A session that did not open judged nothing, whatever its error looks like
-        const reason = !opened && isQueryFault(code) ? 'connection_unavailable' : code;
+        // (a failed read of a query over several sources carries its own code, exact wherever it failed)
+        const reason = !across && !opened && isQueryFault(code) ? 'connection_unavailable' : code;
+        const about = aboutInput(across ? relationFailureInput(error) : undefined);
+        // #676: a table over the row cap; nothing was read in part, and neither the rows nor the key were judged
+        if (reason === INPUT_TOO_LARGE) return { finding: keyNotProven(INPUT_TOO_LARGE, about) };
+        // #676: a column that cannot be loaded exactly, or a table the login may no longer read: not judged, and said so
+        if (reason === INPUT_TYPE_NOT_SUPPORTED || (across && reason === 'permission_denied')) return { finding: keyNotProven(reason, about) };
         if (reason === 'query_not_read_only') return { finding: finding('query_not_read_only', 'breaking', { reason: WRITE_REFUSED }, findingCause([WRITE_REFUSED])) };
         if (isQueryFault(reason) && !rowsRead) {
           // The same relation ran with zero rows a moment ago: it is reading rows that fails
@@ -150,8 +171,8 @@ export async function runQueryDatasetProofs(ctx: FullCheckContext, input: QueryD
         const lost = watched.lastFailure()?.class === 'connection';
         return {
           // A key statement the warehouse refuses over a query that reads rows: the key was not judged
-          finding: keyNotProven(isQueryFault(reason) ? 'query_fails' : lost ? 'connection_failed' : reason),
-          connectionFailed: lost || !opened,
+          finding: keyNotProven(isQueryFault(reason) ? 'query_fails' : lost ? 'connection_failed' : reason, about),
+          connectionFailed: lost || (!across && !opened) || reason === 'connection_unavailable',
         };
       }
     },

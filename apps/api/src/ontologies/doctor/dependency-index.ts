@@ -700,7 +700,8 @@ export function buildDependencyIndex(input: DependencyInput): DependencyIndex {
   const queryDatasetsByTable = new Map<string, { dataset: string; sourceKey: string | null }[]>();
   const queryDatasetsByColumn = new Map<string, { dataset: string; sourceKey: string | null }[]>();
   for (const ds of input.sources?.length ? datasets : []) {
-    const prepared = prepareDatasetRelation(ds.fragment, input.sources!);
+    // (#676: also of a query over several sources, each table with the source it is on)
+    const prepared = prepareDatasetRelation(ds.fragment, input.sources!, { crossSource: true });
     if (!prepared.ok) continue;
     const reads = prepared.reads.map(({ sourceKey, schema, table }) => ({ sourceKey, schema, table }));
     queryReads.set(ds.name, reads);

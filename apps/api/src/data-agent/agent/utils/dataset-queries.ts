@@ -9,10 +9,16 @@
  * the check that a statement names the dataset instead of the tables its
  * query reads. Names and codes only: never the text of a query.
  */
-import { datasetRelationName, QUERY_DATASET_FAILS, type DatasetStatementRefusedError } from '../../../semantic-models/sources/dataset-statement';
+import {
+  datasetRelationName,
+  QUERY_DATASET_FAILS,
+  QUERY_DATASET_INPUT_TOO_LARGE,
+  QUERY_DATASET_INPUT_TYPE_NOT_SUPPORTED,
+  type DatasetStatementRefusedError,
+} from '../../../semantic-models/sources/dataset-statement';
 import { sourceNames } from '../../../semantic-models/sources/dataset-source';
 import type { CannotAnswerArtifact } from '../types';
-import { DATASET_QUERY_REFUSED, refusal } from './source-routing';
+import { DATASET_QUERY_REFUSED, INPUT_TRUNCATED, refusal } from './source-routing';
 
 /** What the agent carries of a query dataset beside its name, fields and description. */
 export interface QueryDatasetFields {
@@ -72,6 +78,28 @@ export function datasetSourceLabel(d: QueryDatasetFields & { name: string; sourc
  * model and no other SQL of the answer can help.
  */
 export function datasetQueryRefusal(error: Pick<DatasetStatementRefusedError, 'message' | 'code' | 'datasets'>): CannotAnswerArtifact {
+  // #676: a table of a query over several connections is over the row cap. As for a cut input of a combine (#649):
+  // no answer from part of the rows
+  if (error.code === QUERY_DATASET_INPUT_TOO_LARGE) {
+    return {
+      ...refusal(
+        INPUT_TRUNCATED,
+        `${error.message} The question was not answered, because an answer from part of the rows would be incomplete. ` +
+          'The dataset needs a narrower query in the semantic model (a filter, or fewer rows per table), or a higher row cap.',
+      ),
+      missingDatasets: [...error.datasets],
+    };
+  }
+  // #676: a column that cannot be read exactly outside its database. No answer that could differ from the database's
+  if (error.code === QUERY_DATASET_INPUT_TYPE_NOT_SUPPORTED) {
+    return {
+      ...refusal(
+        DATASET_QUERY_REFUSED,
+        `${error.message} The question was not answered. The dataset needs a query in the semantic model that does not read that column, or that casts it in a dataset on its own connection.`,
+      ),
+      missingDatasets: [...error.datasets],
+    };
+  }
   const outcome =
     error.code === QUERY_DATASET_FAILS
       ? 'The question was not answered: the mistake is in the query of the dataset, not in the SQL of this answer. Correct the query of the dataset in the semantic model.'

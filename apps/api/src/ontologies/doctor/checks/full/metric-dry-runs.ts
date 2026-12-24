@@ -7,6 +7,7 @@ import type { WarehouseErrorClass } from '../../../../connections/drivers/wareho
 import {
   CROSS_SOURCE_METRIC,
   checkMetricStatic,
+  createEngineMetricDryRunner,
   createValidatedMetricDryRunner,
   dryRunMetric,
   metricFragment,
@@ -20,6 +21,8 @@ import { doctorSubject, emptyAffects, type DoctorEvidence, type DoctorSeverity }
 import type { RunSource } from '../../../../semantic-models/sources/run-sources';
 import { doctorReason, firstNames } from '../check-helpers';
 import {
+  aboutInput,
+  engineDiscovery,
   examineElements,
   testedOn,
   warehouseOfDatasets,
@@ -160,10 +163,21 @@ export async function runMetricDryRuns(ctx: FullCheckContext, input: MetricDryRu
     const { proposal, context, verdict } = checkStatic(element, watched.warehouse);
     if (verdict) return verdict;
 
+    const engine = engineDiscovery(ctx, watched);
     const dryRun = async (expression: string): Promise<DryRunVerdict> => {
       const run = await dryRunMetric(metricFragment({ ...proposal, expression }), context, {
         dryRunEnabled: true,
         dryRun: createValidatedMetricDryRunner(watched.client, connectionId, databaseName),
+        // #676: a formula over a dataset whose query reads several sources is computed in DuckDB,
+        // each table read on its own connection within the time the examination has left
+        ...(engine && input.sources
+          ? {
+              dryRunInEngine: createEngineMetricDryRunner(engine, input.model, input.sources, {
+                deadlineAt: ctx.gate.deadlineAt,
+                signal: ctx.gate.signalOf(watched.warehouse),
+              }),
+            }
+          : {}),
       });
       if (run.outcome === 'passed') return { status: 'passed' };
       const failure = watched.lastFailure();
@@ -175,7 +189,7 @@ export async function runMetricDryRuns(ctx: FullCheckContext, input: MetricDryRu
       if (failure) return { status: 'failed', runs: false, evidence: { reason: 'dry_run_failed', ...engineCode } };
       if (run.reason === 'returns_null' || run.reason === 'no_rows') return { status: 'failed', runs: true, evidence: { reason: 'returns_null' } };
       if (run.outcome === 'failed') return { status: 'failed', runs: false, evidence: { reason: 'dry_run_failed' } };
-      return inconclusive({ reason: doctorReason(run.reason ?? 'dry_run_error') });
+      return inconclusive({ reason: doctorReason(run.reason ?? 'dry_run_error'), ...aboutInput(run.input) });
     };
 
     const stored = await dryRun(proposal.expression);

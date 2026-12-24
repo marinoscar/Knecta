@@ -2,6 +2,7 @@ import { Logger } from '@nestjs/common';
 import { AgentStateType } from '../state';
 import { SemanticModelsService } from '../../semantic-models.service';
 import { SourceReads } from '../utils/source-reads';
+import { isCrossSourceQueryDataset } from '../../sources/dataset-relation';
 import { connectionOfDataset, namedSource, severalSources } from '../../sources/run-sources';
 import { ProofRunner, ProveContext, proveRelationship, RelationshipProof } from '../relationships/prove-relationship';
 import { RELATIONSHIP_CHECKED, checkedRelationship } from '../relationships/relationship-progress';
@@ -54,7 +55,16 @@ export function createProveRelationshipsNode(
         proposals.map(async (r) => {
           // Both ends are in one source: candidates and proposals are made inside each
           const at = connectionOfDataset(state.datasets.find((d) => d.name === r.from), state.sources);
-          if (!at) return null;
+          if (!at) {
+            // #676: a dataset whose query reads several sources is on no connection. The proof says why it
+            // cannot be read here (before any statement), so the relationship is `inconclusive`, not silently unchecked
+            const across = [r.from, r.to].some((name) => isCrossSourceQueryDataset(state.datasets.find((d) => d.name === name), state.sources ?? []));
+            if (!across) return null;
+            const proof = await proveRelationship(r, { ...ctx, connectionId: '', database: '' }, runner);
+            logger.log(`Relationship ${r.name} (${r.origin}): ${proof.checkStatus}${proof.reasonCode ? ` ${proof.reasonCode}` : ''}`);
+            emitProgress({ type: 'text', content: `Relationship ${r.name}: ${proof.checkStatus}${proof.reasonCode ? ` (${proof.reasonCode})` : ''}` });
+            return proof;
+          }
           return reads.run({ key: at.sourceKey, connectionId: at.connectionId }, async () => {
             const proof = await proveRelationship(r, { ...ctx, connectionId: at.connectionId, database: at.database }, runner);
             logger.log(`Relationship ${r.name} (${r.origin}): ${proof.checkStatus}${proof.reasonCode ? ` ${proof.reasonCode}` : ''}`);

@@ -14,7 +14,7 @@ import { DatasetColumnsService } from './dataset-columns.service';
 import { DatasetQueryCheckService } from '../dataset-queries/dataset-query-check.service';
 import type { CheckElementBody } from '../dto/elements.dto';
 import { datasetTable, isQueryDataset, setQuerySources } from '../sources/dataset-source';
-import { RunSource, connectionOfDataset, engineOfDataset } from '../sources/run-sources';
+import { RunSource, connectionOfDataset, formulaEngineOfDataset } from '../sources/run-sources';
 import { takeSourceChoiceOfQuery, SourceChoiceService, assertKnownSource, placeDataset } from '../sources/source-choice';
 import { MODEL_SOURCES_INCLUDE, sourcesToRead } from '../sources/source-rows';
 import { Candidate, ElementProblem, candidateKey, checkCandidate, normalizeFragment, sameDatasetQuery } from './candidate-fragment';
@@ -168,7 +168,7 @@ export class ElementCheckService {
 
   /** The engine a replaced dataset or field is on: its formulas are rewritten in that dialect. */
   private engineOf(document: unknown, stored: DocElement | undefined, sources: readonly RunSource[]): string | null {
-    return engineOfDataset(documentDatasets(document).find((d) => d.name === stored?.dataset), sources);
+    return formulaEngineOfDataset(documentDatasets(document).find((d) => d.name === stored?.dataset), sources);
   }
 
   private checkRateLimit(userId: string): void {
@@ -371,15 +371,18 @@ export class ElementCheckService {
   // ----------------------------------------------------------------- metric
 
   private async checkMetric(target: CheckTarget, document: Obj, metric: DocElement, warnings: CandidateWarning[]): Promise<CandidateCheck> {
-    const { dryRun } = resolveSemanticModelSettings((await this.systemSettings.getSettings())?.semanticModel).metrics;
+    const settings = resolveSemanticModelSettings((await this.systemSettings.getSettings())?.semanticModel);
+    const { dryRun } = settings.metrics;
+    const engineOptions = { statementTimeoutMs: settings.queryDatasets.testTimeoutSeconds * 1000 };
     const { dataset, name } = splitChildKey('metric', metric.key);
-    const source = metricSource(this.discovery, document, { name, fragment: metric.fragment, dataset: dataset || undefined }, target.sources);
+    const source = metricSource(this.discovery, document, { name, fragment: metric.fragment, dataset: dataset || undefined }, target.sources, engineOptions);
     const outcome = await checkMetric(
       metricProposalFromFragment(name, metric.fragment, source.databaseType),
       source.context,
       {
         dryRunEnabled: dryRun.enabled,
         dryRun: source.dryRun,
+        dryRunInEngine: source.dryRunInEngine,
         plainAggregate: 'warn',
       },
       otherFormulas(document, metric.key, source.databaseType),

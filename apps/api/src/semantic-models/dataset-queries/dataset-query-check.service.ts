@@ -91,7 +91,7 @@ export class DatasetQueryCheckService {
       ok: refused === null,
       code: refused?.reasonCode ?? null,
       problems: inspection.problems,
-      sourceKeys: [inspection.sourceKey],
+      sourceKeys: inspection.sourceKeys,
     };
   }
 
@@ -100,7 +100,7 @@ export class DatasetQueryCheckService {
     const inspection = await this.tester.inspect(modelId, this.bodyOf(dataset));
     const refused = checkOfInspection(inspection);
     if (refused) return { status: refused.status === 'failed' ? 'failed' : 'inconclusive', reasonCode: refused.reasonCode!, problems: inspection.problems };
-    return { status: 'found', columns: inspection.columns, sourceKeys: [inspection.sourceKey] };
+    return { status: 'found', columns: inspection.columns, sourceKeys: inspection.sourceKeys };
   }
 
   /** Which fields lose their column when `fragment` replaces `stored` with another query. */

@@ -57,7 +57,7 @@ export interface QueryDatasetCheckResult {
 
 /** The read-only session refused a write that the rules did not see (a function that writes). */
 export const WRITE_REFUSED = 'write_refused';
-/** No check reads a dataset query over several connections yet (#676). */
+/** A reader that cannot open the connections of a dataset query over several (#676) did not run it. */
 export const NOT_SUPPORTED_YET = 'query_dataset_not_supported_yet';
 
 const SEVERITY_OF_CHANGE: Record<TypeChange, DoctorSeverity> = { breaking: 'breaking', unknown: 'degraded', compatible: 'info' };
@@ -86,7 +86,17 @@ export function runQueryDatasetChecks({ model, sources, reads, index, renameSugg
 
   for (const read of reads.datasets) {
     const { dataset } = read;
-    const where: DoctorEvidence = sources.length > 1 && read.sourceKey ? { sourceKey: read.sourceKey } : {};
+    // A query over several sources (#676) is on none of them: the finding names them all, and the
+    // one a table is on where it is about a table
+    const where: DoctorEvidence = read.sourceKeys ? { sourceKeys: read.sourceKeys } : sources.length > 1 && read.sourceKey ? { sourceKey: read.sourceKey } : {};
+    /** The sources of these tables, in their order; `sourceKey` too when they are all on one. */
+    const sourcesOf = (tableSources: readonly string[] | undefined): DoctorEvidence => {
+      if (!tableSources || tableSources.length === 0) return {};
+      const first = firstNames([...tableSources]);
+      const out: DoctorEvidence = { tableSources: first };
+      if (new Set(tableSources).size === 1) out.sourceKey = tableSources[0];
+      return out;
+    };
     const add = (
       code: DoctorFindingCode,
       severity: DoctorSeverity,
@@ -116,8 +126,9 @@ export function runQueryDatasetChecks({ model, sources, reads, index, renameSugg
         'query_table_removed',
         'breaking',
         'warehouse',
-        { tables: firstNames(read.missingTables), count: read.missingTables.length, existenceConfirmed: read.existenceConfirmed },
-        doctorSubject.queryDataset(dataset, findingCause([], read.missingTables)),
+        { tables: firstNames(read.missingTables), count: read.missingTables.length, existenceConfirmed: read.existenceConfirmed, ...sourcesOf(read.missingSources) },
+        // Two sources can hold a table of one name: the source is part of what is gone
+        doctorSubject.queryDataset(dataset, findingCause([], read.missingSources ? read.missingTables.map((t, i) => `${read.missingSources![i]}:${t}`) : read.missingTables)),
       );
     }
 
@@ -125,9 +136,18 @@ export function runQueryDatasetChecks({ model, sources, reads, index, renameSugg
     if (dryRun.status === 'not_run') continue;
     if (dryRun.status !== 'ok') {
       const engineCode: DoctorEvidence = dryRun.engineCode ? { engineCode: dryRun.engineCode } : {};
+      // #676: the table of a query over several sources the outcome is about, with its source, and its column when the outcome names one
+      const about: DoctorEvidence = dryRun.input
+        ? { tables: [dryRun.input.table], ...sourcesOf([dryRun.input.sourceKey]), ...(dryRun.input.column ? { columns: [dryRun.input.column] } : {}) }
+        : {};
       if (dryRun.status === 'inconclusive') {
         // With a missing grant the treatment names the tables the query reads
-        add('query_dry_run_inconclusive', 'inconclusive', 'warehouse', { reason: dryRun.reason, ...engineCode, ...(dryRun.reason === 'permission_denied' ? { tables: firstNames(read.reads) } : {}) });
+        add('query_dry_run_inconclusive', 'inconclusive', 'warehouse', {
+          reason: dryRun.reason,
+          ...engineCode,
+          ...(dryRun.reason === 'permission_denied' ? { tables: firstNames(read.reads), ...sourcesOf(read.readSources) } : {}),
+          ...about,
+        });
       }
       else if (dryRun.reason === 'query_not_read_only') add('query_not_read_only', 'breaking', 'semantic_model', { reason: WRITE_REFUSED }, doctorSubject.queryDataset(dataset, findingCause([WRITE_REFUSED])));
       else {
@@ -135,7 +155,7 @@ export function runQueryDatasetChecks({ model, sources, reads, index, renameSugg
           'query_dry_run_failed',
           'breaking',
           'warehouse',
-          { reason: dryRun.reason, ...engineCode, tables: firstNames(read.reads) },
+          { reason: dryRun.reason, ...engineCode, tables: firstNames(read.reads), ...sourcesOf(read.readSources), ...about },
           doctorSubject.queryDataset(dataset, findingCause([dryRun.reason, dryRun.engineCode])),
         );
       }

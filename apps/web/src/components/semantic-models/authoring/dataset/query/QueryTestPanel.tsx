@@ -11,7 +11,7 @@
  */
 import { useId, useState } from 'react';
 import { Alert, AlertTitle, Box, Tab, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Tabs, Typography } from '@mui/material';
-import { InfoOutlined as InfoIcon } from '@mui/icons-material';
+import { InfoOutlined as InfoIcon, MergeType as JoinIcon, StorageOutlined as SourceIcon } from '@mui/icons-material';
 import type { QueryColumn, QueryProblem, QueryTestResult } from '../../../../../services/semanticModelDatasetQueries';
 import { StatusChip, useBreakpoint } from '../../../../../ui';
 import { ReadOnlyChip } from './QueryParts';
@@ -27,6 +27,8 @@ export interface QueryTestPanelProps {
   stale?: boolean;
   /** Open on this tab ("See the checks"). */
   initialTab?: PanelTab;
+  /** #676: the connection name of each source key, for the rows read per connection. */
+  sourceNames?: Record<string, string>;
 }
 
 export type PanelTab = 'result' | 'checks' | 'columns';
@@ -45,7 +47,7 @@ function cellText(value: unknown): string {
   return String(value);
 }
 
-export function QueryTestPanel({ result, sql, connectionName, stale = false, initialTab }: QueryTestPanelProps) {
+export function QueryTestPanel({ result, sql, connectionName, stale = false, initialTab, sourceNames = {} }: QueryTestPanelProps) {
   const passed = result.status === 'passed';
   const [tab, setTab] = useState<PanelTab>(initialTab ?? (passed ? 'result' : 'checks'));
   const id = useId();
@@ -64,7 +66,7 @@ export function QueryTestPanel({ result, sql, connectionName, stale = false, ini
       {result.status === 'failed' && (
         <Alert severity="error" role="alert">
           <AlertTitle>The query did not pass the test</AlertTitle>
-          <ProblemList problems={result.problems} sql={sql} />
+          <ProblemList problems={result.problems} sql={sql} inputRowCap={result.inputRowCap} />
         </Alert>
       )}
       {result.status === 'inconclusive' && (
@@ -108,7 +110,12 @@ export function QueryTestPanel({ result, sql, connectionName, stale = false, ini
         )}
       </Box>
       <Box role="tabpanel" id={`${id}-panel`} aria-labelledby={`${id}-${shown}`} sx={{ minWidth: 0 }}>
-        {shown === 'result' && <Rows result={result} />}
+        {shown === 'result' && (
+          <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5, minWidth: 0 }}>
+            <Inputs result={result} sourceNames={sourceNames} />
+            <Rows result={result} />
+          </Box>
+        )}
         {shown === 'checks' && <Checks result={result} connectionName={connectionName} />}
         {shown === 'columns' && <Columns columns={result.columns} />}
       </Box>
@@ -116,7 +123,7 @@ export function QueryTestPanel({ result, sql, connectionName, stale = false, ini
   );
 }
 
-function ProblemList({ problems, sql }: { problems: QueryProblem[]; sql: string }) {
+function ProblemList({ problems, sql, inputRowCap }: { problems: QueryProblem[]; sql: string; inputRowCap?: number }) {
   if (problems.length === 0) return null;
   return (
     <Box component="ul" aria-label="Problems of the query" sx={{ m: 0, p: 0, listStyle: 'none', display: 'flex', flexDirection: 'column', gap: 0.5 }}>
@@ -128,7 +135,7 @@ function ProblemList({ problems, sql }: { problems: QueryProblem[]; sql: string 
             </Typography>
           )}
           <Typography component="span" variant="body2">
-            {problemSentence(p, sql)}
+            {problemSentence(p, sql, inputRowCap)}
           </Typography>
         </Box>
       ))}
@@ -143,7 +150,7 @@ function Blocked({ result, sql, connectionName }: { result: QueryTestResult; sql
     <Box component="section" aria-label="Test result" sx={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
       <Alert severity="error" role="alert">
         <AlertTitle>{refusedBySession ? 'The database refused this query' : 'This query was not sent to the database'}</AlertTitle>
-        <ProblemList problems={result.problems} sql={sql} />
+        <ProblemList problems={result.problems} sql={sql} inputRowCap={result.inputRowCap} />
         <Typography variant="body2" sx={{ mt: 1 }}>
           Test and Continue are off until the query only reads.
         </Typography>
@@ -195,7 +202,7 @@ function Checks({ result, connectionName }: { result: QueryTestResult; connectio
                 {CHECK_LABEL[c.name]}
               </Typography>
               <Typography variant="body2" color="text.secondary">
-                {checkSentence(c)}
+                {checkSentence(c, result)}
               </Typography>
             </Box>
             <StatusChip status={OUTCOME_STATUS[c.outcome]} label={OUTCOME_LABEL[c.outcome]} />
@@ -203,6 +210,37 @@ function Checks({ result, connectionName }: { result: QueryTestResult; connectio
         ))}
       </Box>
       <Layers result={result} connectionName={connectionName} />
+    </Box>
+  );
+}
+
+/**
+ * #676, mock 05: what Knecta read of each table on its own connection, and
+ * how long the join took. Counts and timings only. Nothing for a query over
+ * one connection.
+ */
+function Inputs({ result, sourceNames }: { result: QueryTestResult; sourceNames: Record<string, string> }) {
+  if (!result.inputs || result.inputs.length === 0) return null;
+  return (
+    <Box component="ul" aria-label="Rows read per connection" sx={{ m: 0, p: 0, listStyle: 'none', display: 'flex', flexWrap: 'wrap', columnGap: 3, rowGap: 0.5, minWidth: 0 }}>
+      {result.inputs.map((input, i) => (
+        <Typography component="li" variant="body2" color="text.secondary" key={`${input.sourceKey}:${input.table}:${i}`} sx={{ display: 'flex', alignItems: 'flex-start', gap: 0.75, minWidth: 0, overflowWrap: 'anywhere' }}>
+          <SourceIcon fontSize="small" aria-hidden />
+          <span>
+            {sourceNames[input.sourceKey] ?? input.sourceKey} · <Box component="span" sx={{ fontFamily: 'monospace' }}>{input.table}</Box>:{' '}
+            <Box component="strong" sx={{ color: 'text.primary' }}>
+              {n(input.rows)}
+            </Box>{' '}
+            {input.rows === 1 ? 'row' : 'rows'} read in {seconds(input.durationMs)}
+          </span>
+        </Typography>
+      ))}
+      {result.joinMs !== undefined && (
+        <Typography component="li" variant="body2" color="text.secondary" sx={{ display: 'flex', alignItems: 'flex-start', gap: 0.75 }}>
+          <JoinIcon fontSize="small" aria-hidden />
+          <span>Joined in Knecta in {seconds(result.joinMs)}</span>
+        </Typography>
+      )}
     </Box>
   );
 }

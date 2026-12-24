@@ -92,7 +92,7 @@ export class ElementAuthoringController {
     status: 422,
     description:
       'PRIMARY_KEY_REQUIRED (none given, or a name that is no result column); QUERY_NOT_READ_ONLY, QUERY_TABLE_NOT_FOUND or QUERY_FAILS with `details.problems` (the test was blocked or failed); ' +
-      'QUERY_TOO_LONG, SOURCE_REQUIRED, SOURCE_NOT_FOUND, MULTI_SOURCE_NOT_SUPPORTED, SOURCE_NOT_DISCOVERABLE; MODEL_INVALID or OSSIE_SCHEMA_INVALID',
+      'QUERY_TOO_LONG, SOURCE_REQUIRED, SOURCE_NOT_FOUND, SOURCE_NOT_DISCOVERABLE; MODEL_INVALID or OSSIE_SCHEMA_INVALID',
   })
   @ApiResponse({ status: 428, description: 'If-Match missing' })
   @ApiResponse({ status: 429, description: 'RATE_LIMITED (details.retryAfterSeconds)' })
@@ -124,7 +124,7 @@ export class ElementAuthoringController {
       'the tables (QUERY_TABLE_NOT_FOUND), a zero-row run (QUERY_FAILS), every field\'s column in the result (QUERY_COLUMN_MISSING) with a type that fits (QUERY_TYPE_MISMATCH), ' +
       'and the primary key without a duplicate (KEY_NOT_UNIQUE) and without a null (KEY_HAS_NULLS). ' +
       'A relationship with a query dataset at either end is proved over the query in place of a table, and the dry run of a metric reads it the same way, with the same measures and reason codes, in the read-only session. ' +
-      'When the stored query no longer passes the read-only rules nothing is sent: `inconclusive` with QUERY_NOT_READ_ONLY. A query dataset over several sources is `inconclusive` with QUERY_DATASET_NOT_SUPPORTED_YET. ' +
+      'When the stored query no longer passes the read-only rules nothing is sent: `inconclusive` with QUERY_NOT_READ_ONLY. A query dataset over several sources is read in DuckDB: each of its tables on its own connection, at most `dataAgent.research.intermediateRowCap` rows (a table over that is `inconclusive` with `input_too_large`, nothing is joined); a relationship with such a dataset is proven on sampled keys, as one between connections. A metric that mixes such a dataset with a table of a connection is `inconclusive` with QUERY_DATASET_NOT_SUPPORTED_YET. ' +
       'Requires `semantic_models:write`; 30 per user per minute; audited `semantic_model.candidate_checked` (ids, kind and outcome).',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })

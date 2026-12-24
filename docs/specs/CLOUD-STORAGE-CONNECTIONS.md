@@ -984,6 +984,10 @@ DuckDB sessions used for `executeReadOnlyQuery` enforce read-only access at two 
 
 1. **SQL validation**: The driver rejects any SQL statement beginning with or containing DML/DDL keywords (`INSERT`, `UPDATE`, `DELETE`, `DROP`, `CREATE`, `ALTER`, `TRUNCATE`, `COPY`)
 2. **View-only architecture**: Table references are pre-registered as `CREATE VIEW ... AS SELECT * FROM read_parquet(...)`. The underlying Parquet files on cloud storage are accessed read-only by the DuckDB `httpfs` / `azure` extensions — no write operations are possible against Parquet files via these extensions
+3. **Catalog tables only (#676).** A relation written with its folder is read only when that folder's listing has it (names compared with letter case aside). Otherwise the statement fails with `Catalog Error: Table with name X does not exist!` before any view is registered or anything runs. In DuckDB `data.csv` is also a file name, so this keeps it from being read as a file. A bare name that is not found and may be a CTE is left to DuckDB, where the local file system is disabled.
+4. **No settings or secrets.** The shared validator refuses `current_setting`, `getenv`, `getvariable`, `which_secret`, `duckdb_settings`, `duckdb_secrets`, `pg_settings` and `pragma_*` ([SECURITY-ARCHITECTURE.md](../SECURITY-ARCHITECTURE.md#what-the-validator-also-refuses-676)).
+
+**Known limit.** The S3 credentials are still session settings of the DuckDB session. Moving them to a DuckDB secret was not verified and is not done.
 
 ### Transport Security
 

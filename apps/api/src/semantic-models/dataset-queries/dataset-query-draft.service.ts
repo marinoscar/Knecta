@@ -36,16 +36,21 @@ import { definitionOf } from '../elements/element-document';
 import type { CatalogRead } from '../regeneration/schema-drift';
 import {
   analyzeDatasetQuery,
+  crossSourceTableName,
+  crossSourceTablePrefix,
+  sourceAlias,
   datasetQueryNameMatch,
   type DatasetQueryNameMatch,
   type DatasetQueryOptions,
   type DatasetQueryRead,
 } from '../sources/dataset-query';
+import { datasetQueryDialect } from '../sources/dataset-relation';
 import { datasetTable } from '../sources/dataset-source';
 import { SemanticModelSourcesService } from '../sources/semantic-model-sources.service';
 import type { ModelSource } from '../sources/source-rows';
 import { tracedStructuredCall } from '../utils/traced-structured-call';
 import {
+  DRAFT_CATALOG_TOKEN_BUDGET,
   MAX_DRAFT_TABLES,
   catalogText,
   changedLines,
@@ -115,6 +120,8 @@ interface DraftCatalog {
   text: DraftCatalogText;
   /** Schemas whose tables are unknown: beyond the schema limit, or their listing failed. */
   schemasNotListed: number;
+  /** #676: the catalog of each source of a query over several; the fields above then hold their sum. */
+  bySource?: Map<string, DraftCatalog>;
 }
 
 /**
@@ -208,13 +215,17 @@ export class DatasetQueryDraftService {
     }
 
     const sources = await this.sources.sourcesOf(modelId);
-    const source = this.sourceOf(sources, req.sourceKeys ?? null);
-    progress.meta = { ...progress.meta, sourceKeys: [source.key], refine: currentSql !== null };
-    const dialect = sqlDialectOf(source.dbType);
+    const chosen = this.sourcesOf(sources, req.sourceKeys ?? null);
+    const source = chosen[0];
+    // #676: a query over several sources is DuckDB SQL, each table written with its source in front
+    const cross = chosen.length > 1;
+    const sourceKeys = chosen.map((s) => s.key);
+    progress.meta = { ...progress.meta, sourceKeys, refine: currentSql !== null };
+    const dialect = cross ? 'duckdb' : sqlDialectOf(source.dbType);
     // An engine no grammar reads: its queries could not be checked
-    if (!dialect) throw catalogUnavailable('engine_not_supported');
+    if (!dialect || (cross && chosen.some((s) => !datasetQueryDialect(s.dbType)))) throw catalogUnavailable('engine_not_supported');
     const datasets = datasetsOf(stored.model);
-    const rules: DatasetQueryOptions = { maxQueryLength: queryDatasets.maxQueryLength, sources, sourceKeys: [source.key], datasets };
+    const rules: DatasetQueryOptions = { maxQueryLength: queryDatasets.maxQueryLength, sources, sourceKeys, datasets, ...(cross ? { crossSource: true } : {}) };
 
     // Before the catalog: a deployment without a provider answers without a warehouse round trip
     const chat = await this.chatModel();
@@ -222,20 +233,55 @@ export class DatasetQueryDraftService {
     const history = (req.history ?? []).filter((t) => t.text.trim());
     const queryAnalysis = currentSql ? analyzeDatasetQuery(currentSql, dialect, rules) : null;
     // A current query that does not pass the check gives no reads: its tables are then found by name alone
-    const queryReads = queryAnalysis ? (queryAnalysis.ok ? queryAnalysis.reads : [...queryAnalysis.reads, ...tableNamesIn(currentSql!)]) : [];
-    const catalog = await this.readCatalog(modelId, source, {
-      queryReads,
-      words: requestWords(req.request, ...history.filter((t) => t.role === 'user').map((t) => t.text)),
-      modelTables: datasets.flatMap((d) => {
-        const table = datasetTable(d, sources);
-        return table && (sources.length === 1 || table.sourceKey === source.key) ? [table] : [];
-      }),
-    });
+    const queryReads: { sourceKey?: string | null; schema: string; table: string }[] = queryAnalysis
+      ? queryAnalysis.ok
+        ? queryAnalysis.reads
+        : [...queryAnalysis.reads, ...tableNamesIn(currentSql!)]
+      : [];
+    const words = requestWords(req.request, ...history.filter((t) => t.role === 'user').map((t) => t.text));
+    const catalogOf = (of: ModelSource, limits?: { maxTables: number; tokenBudget: number }) =>
+      this.readCatalog(
+        modelId,
+        of,
+        {
+          // A read that names its source counts for that source only; a name found without a grammar for each
+          queryReads: queryReads.filter((r) => !cross || r.sourceKey == null || r.sourceKey === of.key),
+          words,
+          modelTables: datasets.flatMap((d) => {
+            const table = datasetTable(d, sources);
+            return table && (sources.length === 1 || table.sourceKey === of.key) ? [table] : [];
+          }),
+        },
+        cross ? { prefix: (database: string) => crossSourceTablePrefix(of, database), limits } : undefined,
+      );
+    let catalog: DraftCatalog;
+    if (cross) {
+      // The room of the prompt is shared out between the sources
+      const limits = { maxTables: Math.max(1, Math.floor(MAX_DRAFT_TABLES / chosen.length)), tokenBudget: Math.floor(DRAFT_CATALOG_TOKEN_BUDGET / chosen.length) };
+      const parts = await Promise.all(chosen.map((s) => catalogOf(s, limits)));
+      catalog = {
+        schemaNames: [],
+        listed: new Map(),
+        tables: parts.flatMap((c) => c.tables),
+        foreignKeys: [],
+        text: {
+          text: parts.map((c) => c.text.text).filter((t) => t).join('\n\n'),
+          considered: parts.flatMap((c) => c.text.considered),
+          omitted: parts.reduce((n, c) => n + c.text.omitted, 0),
+          shortened: parts.reduce((n, c) => n + c.text.shortened, 0),
+        },
+        schemasNotListed: parts.reduce((n, c) => n + c.schemasNotListed, 0),
+        bySource: new Map(chosen.map((s, i) => [s.key, parts[i]])),
+      };
+    } else {
+      catalog = await catalogOf(source);
+    }
 
     const context = normalizeGenerationContext(stored.generationContext);
     const prompt = buildQueryDraftPrompt({
-      engine: warehouseEngineName(source.dbType) ?? 'ANSI SQL',
-      database: source.databaseName,
+      engine: cross ? 'DuckDB' : (warehouseEngineName(source.dbType) ?? 'ANSI SQL'),
+      database: cross ? null : source.databaseName,
+      ...(cross ? { sources: chosen.map((s) => ({ name: sourceAlias(s.key), engine: warehouseEngineName(s.dbType) ?? 'files' })) } : {}),
       catalog: catalog.text.text,
       omittedTables: catalog.text.omitted,
       omittedSchemas: catalog.schemasNotListed,
@@ -248,7 +294,7 @@ export class DatasetQueryDraftService {
 
     const auditBase = {
       semanticModelId: modelId,
-      sourceKeys: [source.key],
+      sourceKeys,
       tableCount: catalog.text.considered.length,
       catalogTables: catalog.tables.length,
       refine: currentSql !== null,
@@ -315,7 +361,11 @@ export class DatasetQueryDraftService {
       }
 
       const analysis = analyzeDatasetQuery(answer.sql, dialect, rules);
-      problems = analysis.ok ? missingTables(answer.sql, analysis.reads, catalog, datasetQueryNameMatch(answer.sql, dialect)) : analysis.problems;
+      problems = !analysis.ok
+        ? analysis.problems
+        : cross
+          ? missingTablesAcrossSources(analysis.reads, catalog, chosen)
+          : missingTables(answer.sql, analysis.reads, catalog, datasetQueryNameMatch(answer.sql, dialect));
       if (problems.length === 0) {
         await finish('drafted', attempt + 1, traceId, []);
         return {
@@ -341,35 +391,31 @@ export class DatasetQueryDraftService {
     };
   }
 
-  /** The one source the draft reads; several sources in one query come with #676. */
-  private sourceOf(sources: ModelSource[], keys: string[] | null): ModelSource {
+  /** The source the draft reads, or the sources of a query over several (#676), in the order asked for. */
+  private sourcesOf(sources: ModelSource[], keys: string[] | null): ModelSource[] {
     if (sources.length === 0) {
       throw new ConflictException({ code: 'MODEL_SOURCE_MISSING', message: 'The semantic model has no connection to read from' });
     }
     const asked = [...new Set(keys ?? [])];
-    if (asked.length > 1) {
-      throw new UnprocessableEntityException({
-        code: 'MULTI_SOURCE_NOT_SUPPORTED',
-        message: 'A dataset query over more than one source is not supported yet',
-      });
-    }
     if (asked.length === 0) {
-      if (sources.length === 1) return sources[0];
+      if (sources.length === 1) return [sources[0]];
       throw new UnprocessableEntityException({
         code: 'SOURCE_REQUIRED',
-        message: 'The model has several sources: say which one the query reads (sourceKeys)',
+        message: 'The model has several sources: say which the query reads (sourceKeys)',
         details: { sourceKeys: sources.map((s) => s.key) },
       });
     }
-    const source = sources.find((s) => s.key === asked[0]);
-    if (!source) {
-      throw new UnprocessableEntityException({
-        code: 'SOURCE_NOT_FOUND',
-        message: 'The model has no source with that key',
-        details: { sourceKeys: sources.map((s) => s.key) },
-      });
-    }
-    return source;
+    return asked.map((key) => {
+      const source = sources.find((s) => s.key === key);
+      if (!source) {
+        throw new UnprocessableEntityException({
+          code: 'SOURCE_NOT_FOUND',
+          message: 'The model has no source with that key',
+          details: { sourceKeys: sources.map((s) => s.key) },
+        });
+      }
+      return source;
+    });
   }
 
   /**
@@ -383,6 +429,8 @@ export class DatasetQueryDraftService {
     modelId: string,
     source: ModelSource,
     want: { queryReads: { schema: string; table: string }[]; words: string[]; modelTables: { schema: string; table: string }[] },
+    /** #676: how a query over several sources writes the tables of this one, and its share of the prompt. */
+    across?: { prefix: (database: string) => string; limits?: { maxTables: number; tokenBudget: number } },
   ): Promise<DraftCatalog> {
     if (!(await this.discovery.supportsCatalog(source.connectionId))) throw catalogUnavailable('catalog_not_supported');
     const target: CatalogTarget = { connectionId: source.connectionId, databaseName: source.databaseName ?? '' };
@@ -420,7 +468,9 @@ export class DatasetQueryDraftService {
     // In the order of the schemas, whatever order the listings came back in
     const tables: DraftCatalogTable[] = schemas.flatMap((schema) => {
       const read = listed.get(schema.toLowerCase());
-      return read?.status === 'checked' ? read.items.map((t) => ({ schema, table: t.name, type: t.type, comment: t.comment ?? null })) : [];
+      return read?.status === 'checked'
+        ? read.items.map((t) => ({ schema, table: t.name, type: t.type, comment: t.comment ?? null, ...(across ? { prefix: across.prefix(target.databaseName) } : {}) }))
+        : [];
     });
 
     // By name first: the columns of the most likely tables are read, then the choice is made again with them
@@ -444,7 +494,7 @@ export class DatasetQueryDraftService {
     await Promise.all(
       ranked
         .filter(({ table }) => (table.columns?.length ?? 0) > 0)
-        .slice(0, MAX_DRAFT_TABLES)
+        .slice(0, across?.limits?.maxTables ?? MAX_DRAFT_TABLES)
         .map(({ table }) =>
         limit(async () => {
           const unique = await readCatalog(
@@ -456,7 +506,7 @@ export class DatasetQueryDraftService {
       ),
     );
     const schemasNotListed = schemaNames.length - reads.filter((r) => r.status === 'checked').length;
-    return { schemaNames, listed, tables, foreignKeys, text: catalogText(ranked, foreignKeys), schemasNotListed };
+    return { schemaNames, listed, tables, foreignKeys, text: catalogText(ranked, foreignKeys, across?.limits), schemasNotListed };
   }
 
   /** The explanation, with the tables considered when the catalog was cut to fit. */
@@ -540,6 +590,39 @@ function missingTables(sql: string, reads: readonly DatasetQueryRead[], catalog:
     if (!missing) continue;
     const suggestion = nearestTable(read, catalog.tables);
     problems.push({ code: 'unknown_table', ...placeOf(sql, read), table: `${read.schema}.${read.table}`, ...(suggestion ? { suggestion } : {}) });
+  }
+  return problems;
+}
+
+/**
+ * #676: the tables a query over several sources reads that the catalog of
+ * their source lacks. The names were read as the engine of each source reads
+ * them, so they are compared as they are (without case for a file source).
+ */
+function missingTablesAcrossSources(reads: readonly DatasetQueryRead[], catalog: DraftCatalog, sources: readonly ModelSource[]): QueryDraftProblem[] {
+  const problems: QueryDraftProblem[] = [];
+  for (const read of reads) {
+    const source = sources.find((s) => s.key === read.sourceKey);
+    const own = source && catalog.bySource?.get(source.key);
+    if (!source || !own) continue;
+    const exact = source.dbType === 'postgresql' || source.dbType === 'snowflake';
+    const same = (a: string, b: string) => (exact ? a === b : a.toLowerCase() === b.toLowerCase());
+    const schemas = own.schemaNames.filter((s) => same(read.schema, s));
+    const missing =
+      schemas.length === 0 ||
+      schemas.every((schema) => {
+        const listing = own.listed.get(schema.toLowerCase());
+        return listing?.status === 'checked' && !listing.items.some((t) => same(read.table, t.name));
+      });
+    if (!missing) continue;
+    const suggestion = nearestTable(read, own.tables);
+    problems.push({
+      code: 'unknown_table',
+      line: 1,
+      column: 1,
+      table: crossSourceTableName(source, read),
+      ...(suggestion ? { suggestion: `${crossSourceTablePrefix(source, read.database)}${suggestion}` } : {}),
+    });
   }
   return problems;
 }

@@ -150,6 +150,10 @@ export const REASON_SENTENCES: Record<string, Sentence> = {
   engine_not_supported: 'This type of connection runs no dataset query.',
   not_supported: 'The connection cannot run the query.',
   connection_unavailable: 'The connection did not answer.',
+  // #676: a proof or a dry run over a dataset whose query reads several connections; nothing ran over a part of the rows or an inexact copy
+  input_too_large: 'A dataset it uses has a query over several connections, and a table that query reads has more rows than Knecta reads. Nothing ran, so it was not checked.',
+  input_type_not_supported:
+    'A dataset it uses has a query over several connections, and a column of a table that query reads has a type or a value that Knecta cannot carry exactly into the join. Nothing was joined, so it was not checked. Leave the column out of the query, or create a view in that database that casts it.',
   // Review
   referenced: 'Other elements of the model use it.',
 };
@@ -157,9 +161,14 @@ export const REASON_SENTENCES: Record<string, Sentence> = {
 /** Reasons that read differently for a query than for a table: there is no one table to name. */
 const QUERY_SENTENCES: Record<string, string> = {
   timeout: 'The database did not answer the query in time.',
-  permission_denied: 'Knecta may not read a table of the query.',
+  permission_denied: 'The login of a connection can no longer read a table of the query, or cannot tell whether it exists.',
   discovery_failed: 'Its tables could not be listed, so it is not known whether one is gone.',
   source_unknown: 'The model does not say which of its connections the query runs on.',
+  // #676: a query over several connections; nothing is compared over a part of the rows
+  input_too_large: 'A table the query reads has more rows than Knecta reads for a query over several connections.',
+  // Nothing was joined. A cast in the query does not help: the table is read before the query runs
+  input_type_not_supported:
+    'A column of a table the query reads has a type or a value that Knecta cannot carry exactly into the join of a query over several connections. Leave the column out of the query, or create a view in that database that casts it.',
 };
 
 /** Reasons a person settles by changing the query, so "Edit query" is offered beside them. */
@@ -172,6 +181,8 @@ const QUERY_EDIT_REASONS = new Set([
   'query_table_not_in_model',
   'multi_source_not_supported',
   'source_unresolved',
+  // The column is left out of the query, or the query reads a view that casts it
+  'input_type_not_supported',
 ]);
 
 export const queryReasonNeedsEdit = (code: string | null | undefined): boolean => !!code && QUERY_EDIT_REASONS.has(code);

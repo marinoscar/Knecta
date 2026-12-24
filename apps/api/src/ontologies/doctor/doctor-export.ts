@@ -239,6 +239,10 @@ const REASONS: Readonly<Record<ReasonCode, true>> = {
   unknown_source: true,
   unsupported_engine: true,
   query_failed: true,
+  // #676: a table of a query over several sources holds more rows than the cap
+  input_too_large: true,
+  // #676: a column of such a table has a type or a value that cannot be loaded exactly
+  input_type_not_supported: true,
   parse_error: true,
   no_join_path: true,
   aggregates_key: true,
@@ -326,6 +330,8 @@ const GRAPH_PARTS = ['Dataset', 'Field', 'Metric', 'OntologyMeta', 'HAS_FIELD', 
 /** The source a finding is on, by its key, in a model with several; `sourceKeys` when it is about more than one. */
 const SOURCE: Rules = { sourceKey: name };
 const TESTED: Rules = { ...SOURCE, sourceKeys: names };
+/** A dataset from a query: its one source, or the sources a query over several reads (#676). */
+const QUERY_SOURCE: Rules = { ...SOURCE, sourceKeys: names };
 
 const PROOF: Rules = {
   ...TESTED,
@@ -345,11 +351,16 @@ const PROOF: Rules = {
   matchRate: count,
   zeroPaddingMatchRate: count,
   denseLeftOut: count,
+  // #676: the table of a query over several sources that the reason (`input_too_large`) is about
+  tables: names,
+  tableSources: names,
+  columns: names,
 };
 const STORED_PROOF: Rules = { reason, sourceKeys: names };
-const METRIC_DRY_RUN: Rules = { ...TESTED, reason, engineCode, portableFormRuns: flag, missing: names, datasets: names };
+// #676: `tables` and `tableSources` name the table of a query over several sources that a reason (`input_too_large`) is about
+const METRIC_DRY_RUN: Rules = { ...TESTED, reason, engineCode, portableFormRuns: flag, missing: names, datasets: names, tables: names, tableSources: names, columns: names };
 /** `datasets`: the query datasets a refusal of the statement names (#675). */
-const QUERY_DRY_RUN: Rules = { ...TESTED, reason, engineCode, datasets: names };
+const QUERY_DRY_RUN: Rules = { ...TESTED, reason, engineCode, datasets: names, tables: names, tableSources: names, columns: names };
 const UNRESOLVED: Rules = { count, missing: names, reason };
 
 /** The evidence keys of each code that are exported. A `Record` over the codes: a new one fails typecheck. */
@@ -364,14 +375,15 @@ const EVIDENCE: Readonly<Record<DoctorFindingCode, Rules>> = {
   new_column: { ...SOURCE, count, columns: names },
 
   // Datasets from a query (#675): names, types, codes and counts; never the query
-  query_table_removed: { ...SOURCE, tables: names, count, existenceConfirmed: flag },
-  query_dry_run_failed: { ...SOURCE, reason, engineCode, tables: names, sampleRows: count },
-  query_dry_run_inconclusive: { ...SOURCE, reason, engineCode, tables: names },
-  query_not_read_only: { ...SOURCE, reason, rules: ruleCodes },
-  query_unreadable: { ...SOURCE, reason },
-  query_column_missing: { ...SOURCE, fields: names, storedType: typeName, renameCandidates: names },
-  query_column_type_changed: { ...SOURCE, fields: names, storedType: typeName, liveType: typeName, change: oneOf('breaking', 'unknown', 'compatible') },
-  query_new_column: { ...SOURCE, count, columns: names },
+  // #676, a query over several sources: `sourceKeys` are those it reads, `tableSources` the source of each of `tables`
+  query_table_removed: { ...QUERY_SOURCE, tables: names, tableSources: names, count, existenceConfirmed: flag },
+  query_dry_run_failed: { ...QUERY_SOURCE, reason, engineCode, tables: names, tableSources: names, columns: names, sampleRows: count },
+  query_dry_run_inconclusive: { ...QUERY_SOURCE, reason, engineCode, tables: names, tableSources: names, columns: names },
+  query_not_read_only: { ...QUERY_SOURCE, reason, rules: ruleCodes },
+  query_unreadable: { ...QUERY_SOURCE, reason },
+  query_column_missing: { ...QUERY_SOURCE, fields: names, storedType: typeName, renameCandidates: names },
+  query_column_type_changed: { ...QUERY_SOURCE, fields: names, storedType: typeName, liveType: typeName, change: oneOf('breaking', 'unknown', 'compatible') },
+  query_new_column: { ...QUERY_SOURCE, count, columns: names },
 
   model_schema_invalid: { count, truncated: flag, pointers },
   // Without `issues`: they are messages, not codes
@@ -408,8 +420,9 @@ const EVIDENCE: Readonly<Record<DoctorFindingCode, Rules>> = {
   metric_dry_run_inconclusive: METRIC_DRY_RUN,
   verified_query_dry_run_failed: QUERY_DRY_RUN,
   verified_query_dry_run_inconclusive: QUERY_DRY_RUN,
-  query_key_not_unique: { ...SOURCE, columns: names, reason, hasNulls: flag },
-  query_key_inconclusive: { ...SOURCE, reason },
+  query_key_not_unique: { ...QUERY_SOURCE, columns: names, reason, hasNulls: flag },
+  // #676: `columns` is the column of the table a reason (`input_type_not_supported`) is about
+  query_key_inconclusive: { ...QUERY_SOURCE, reason, tables: names, tableSources: names, columns: names },
   examination_incomplete: { notChecked: count, reason },
 };
 
@@ -449,6 +462,8 @@ const TREATMENT_PARAMS: Readonly<Record<TreatmentAction, Rules>> = {
   revalidate_verified_query: { queryId: id },
   refresh_value_index: {},
   grant_read_access: { source: name, statement: grantTemplate, hiddenColumns: names, dataset: name, tables: names },
+  // #676: the table of a dataset query over several connections that kept a check from running; `reason` is a code of the finding
+  change_query_input: { reason: oneOf('input_type_not_supported', 'input_too_large', 'permission_denied'), dataset: name, table: name, sourceKey: name, column: name },
   test_connection: {},
   open_model_validation: {},
   rerun_checkup: {},

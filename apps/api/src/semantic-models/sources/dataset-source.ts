@@ -182,6 +182,33 @@ export function sourceNames(source: unknown, databases: Iterable<string | null> 
 const needsQuotes = (name: string, isFirst: boolean) =>
   /[."]/.test(name) || /^[`[]/.test(name) || name !== name.trim() || (isFirst && notAName(name));
 
+/** Characters a statement is written with, and no name of a table has outside quotes. */
+const SQL_CHARACTERS = /[;(),'=<>*]|--|\/\*/;
+/** The words a statement that is not a query starts with. */
+const STATEMENT_START =
+  /^(delete|insert|update|merge|upsert|replace|drop|truncate|alter|create|grant|revoke|call|exec|execute|do|copy|set|reset|vacuum|analyze|attach|detach|install|load|export|import|pragma|use|begin|commit|rollback|lock|comment|refresh|explain|show|describe|values|table)\s/i;
+
+/**
+ * Why a `source` a person writes is not stored as the name of a table (#676):
+ * it is neither names separated by dots, nor a query. `DELETE FROM shop.decoy`
+ * split at its dot into two "names", and was stored and reported as valid;
+ * nothing ever ran it, since a name reaches a database in quotes, but a
+ * statement is not a dataset. A name that starts as a statement or holds a
+ * character of SQL is written in quotes (`"update log".items`). Null when the text is a name; the
+ * caller has ruled out a query. Reading a stored source does not use this.
+ */
+export function tableSourceProblem(source: unknown, databases: Iterable<string | null> = []): string | null {
+  if (typeof source !== 'string' || source.trim() === '') return null;
+  const parts = sourceParts(source, databases);
+  if (!parts) return 'the source is neither the name of a table nor a query';
+  const unquoted = parts.filter((p) => !p.quoted).map((p) => p.name);
+  // A name may hold a space (`Sales.Order Lines`); a statement starts with its word and goes on after a space
+  const statement = STATEMENT_START.test(source.trim()) && !parts[0].quoted;
+  return statement || unquoted.some((name) => SQL_CHARACTERS.test(name))
+    ? 'the source is neither the name of a table nor a read-only query; a name that reads as SQL is written in quotes'
+    : null;
+}
+
 /** The `source` of a table. Without a database it names schema and table only. */
 export function formatDatasetSource(ref: { database?: string | null; schema: string; table: string }): string {
   return [ref.database, ref.schema, ref.table]

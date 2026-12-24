@@ -329,6 +329,8 @@ export class SemanticModelsController {
       'version, produced by the export adapter). Sent as an attachment. Response headers: X-Ossie-Spec-Version, ' +
       'X-Ossie-Spec-Status (released or development), X-Ossie-Schema-Valid (true or false against the pinned schema of that ' +
       'version) and, for 0.3, X-Ossie-Lossy-Mappings (how many mappings could not carry information portably). ' +
+      'A dataset whose query reads several sources of the model keeps its query as `source` in both versions and is lossy: it ' +
+      'counts in X-Ossie-Lossy-Mappings, sent then for 0.1.1 too, and is named in X-Ossie-Lossy-Datasets (names URL-encoded, comma-separated). ' +
       'Audited as semantic_model.exported (ids, format, spec and counts; never the document).',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
@@ -351,7 +353,11 @@ export class SemanticModelsController {
       .header('X-Ossie-Spec-Version', out.specVersion)
       .header('X-Ossie-Spec-Status', out.developmentVersion ? 'development' : 'released')
       .header('X-Ossie-Schema-Valid', String(out.schemaValid));
-    if (query.spec === '0.3') res.header('X-Ossie-Lossy-Mappings', String(out.lossyMappings));
+    // #676: a dataset whose query reads several sources is lossy in both versions, and named
+    if (query.spec === '0.3' || out.crossSourceQueryDatasets.length > 0) res.header('X-Ossie-Lossy-Mappings', String(out.lossyMappings));
+    if (out.crossSourceQueryDatasets.length > 0) {
+      res.header('X-Ossie-Lossy-Datasets', out.crossSourceQueryDatasets.map((name) => encodeURIComponent(name)).join(','));
+    }
     res.send(out.body);
   }
 

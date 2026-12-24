@@ -87,7 +87,7 @@ describe('the reasons of a query dataset', () => {
 
   it('uses the words of the issue, and never an empty sentence', () => {
     expect(queryNotCheckedSentence('query_table_missing')).toBe('Not checked: the query reads a table that no longer exists.');
-    expect(queryNotCheckedSentence('permission_denied')).toBe('Not checked: Knecta may not read a table of the query.');
+    expect(queryNotCheckedSentence('permission_denied')).toBe('Not checked: the login of a connection can no longer read a table of the query, or cannot tell whether it exists.');
     expect(queryNotCheckedSentence(null)).toBe('Not checked: the query could not be read.');
     expect(queryNotCheckedSentence('something_new')).toBe('Not checked. Reason: something new.');
     expect(reasonSentence('QUERY_NOT_READ_ONLY')).toBe('Not checked: the stored query is not read-only. Edit the query.');

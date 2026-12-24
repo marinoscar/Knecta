@@ -300,6 +300,12 @@ export interface ProfileTableInput {
   foreignKeys: ForeignKeyInfo[];
   rowCountEstimate: number | null;
   settings: ProfileSettings;
+  /**
+   * S4: for the relation of a dataset query, whether a column is derived from
+   * a column whose name matches a deny pattern (`ssn AS a`): no value of it is
+   * read, as for a column named like one.
+   */
+  isSensitiveColumn?: (name: string) => boolean;
 }
 
 /** Thrown when the columns of a table cannot be listed: the table cannot be described. */
@@ -409,7 +415,7 @@ export async function profileTable(discovery: ProfileDiscovery, input: ProfileTa
       p.sampleValuesReason = 'not_text';
       continue;
     }
-    if (deny.some((re) => re.test(p.name))) {
+    if (deny.some((re) => re.test(p.name)) || input.isSensitiveColumn?.(p.name)) {
       // No value of a deny-pattern column is read at all
       p.sampleValuesReason = 'deny_pattern';
       continue;

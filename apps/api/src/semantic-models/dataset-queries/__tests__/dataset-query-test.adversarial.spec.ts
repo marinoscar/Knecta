@@ -86,7 +86,7 @@ describe('what a database message may put into a problem', () => {
     expect(problem).toEqual({ code: 'query_failed', engineCode: '22P02' });
   });
 
-  it('DEFECT: a cast failure on a value that reads like "column x does not exist" stays query_failed', () => {
+  it('a cast failure on a value that reads like "column x does not exist" stays query_failed', () => {
     const sql = 'SELECT c.note::int AS n, c.email FROM public.customers c';
     // The quoted text is a row value of the column `note`, not the database speaking
     const error = Object.assign(new Error('invalid input syntax for type integer: "column email does not exist"'), { code: '22P02' });
@@ -94,7 +94,7 @@ describe('what a database message may put into a problem', () => {
     expect(problem).toEqual({ code: 'query_failed', engineCode: '22P02' });
   });
 
-  it('DEFECT: counts the column as the editor does when an emoji stands before the error', () => {
+  it('counts the column as the editor does when an emoji stands before the error', () => {
     const sql = "SELECT '😀' AS mood, c.emial FROM public.customers c";
     const sent = statement(sql);
     // PostgreSQL counts characters (code points) from 1; JavaScript counts UTF-16 units

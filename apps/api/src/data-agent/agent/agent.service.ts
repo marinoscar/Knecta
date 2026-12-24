@@ -257,7 +257,10 @@ export class DataAgentAgentService {
     // Query datasets (#674): the model names each as a relation, and the statement is completed with its
     // checked query at the moment it is sent. A model with none keeps the service as it is.
     const queryDatasets = new QueryDatasets(semanticModel.model, modelSources);
-    const discoveryService = withQueryDatasets(this.discoveryService, queryDatasets);
+    // #676: a statement over datasets whose query reads several connections runs in DuckDB; the row cap of
+    // its tables is that of a cross-connection input (#649), known once the settings are read below
+    const engineOptions: { rowCap?: number } = {};
+    const discoveryService = withQueryDatasets(this.discoveryService, queryDatasets, engineOptions);
     const connectionId = sources ? '' : modelSources[0].connectionId;
     const databaseName = sources ? '' : (modelSources[0].databaseName ?? '');
     const databaseType = sources ? sources.commonDatabaseType : modelSources[0].dbType;
@@ -283,6 +286,7 @@ export class DataAgentAgentService {
     // summaries (full SQL of the most recent one), message text, clarification
     // exchanges in full, all within a token budget.
     const agentSettings = await this.agentSettings();
+    engineOptions.rowCap = agentSettings.research.intermediateRowCap;
     // DA5.1: activity events, the model call time limit and visible retries
     const activityOptions = this.activityOptions(agentSettings, startedAt);
     const activity = createActivityEmitter(onEvent, activityOptions);

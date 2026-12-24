@@ -23,6 +23,14 @@ import { validateReadOnly } from '../../connections/drivers/read-only-sql';
 import { classifyThrownDryRunError, classifyWarehouseError } from '../../connections/drivers/warehouse-error';
 import type { SqlDialect } from '../../data-agent/agent/sql/sql-analysis';
 import { analyzeDatasetQuery, datasetRelationSql, type DatasetQueryRead } from './dataset-query';
+import {
+  isCrossSourceError,
+  prepareCrossSourceRelation,
+  withCrossSourceRelation,
+  type CrossSourceDiscovery,
+  type CrossSourceInputRead,
+  type PreparedCrossSource,
+} from './cross-source-relation';
 import { datasetQueryDialect } from './dataset-relation';
 import { parseDatasetSource, type SourceRef } from './dataset-source';
 
@@ -52,6 +60,15 @@ export type RelationRefusal =
   | 'query_not_read_only'
   | 'query_table_not_in_model';
 
+/** Reason code of a check over a query of several sources when a table has more rows than the cap: nothing ran (#676). */
+export const INPUT_TOO_LARGE = 'input_too_large';
+/**
+ * Reason code of a check over a query of several sources when a column of a
+ * table has a type, or a value, that cannot be loaded exactly: nothing ran,
+ * and nothing was judged (#676).
+ */
+export const INPUT_TYPE_NOT_SUPPORTED = 'input_type_not_supported';
+
 export interface PreparedRelation {
   ok: true;
   dataset: unknown;
@@ -62,6 +79,12 @@ export interface PreparedRelation {
   reads: DatasetQueryRead[];
   /** The database the session opens; undefined: that of the connection. */
   database: string | undefined;
+  /**
+   * #676: set for a query over several sources. It runs in DuckDB: `dialect`
+   * is `duckdb`, `source` is the first source it reads and no session of one
+   * connection is opened for it.
+   */
+  crossSource?: PreparedCrossSource;
 }
 
 export interface RefusedRelation {
@@ -79,12 +102,27 @@ export interface RefusedRelation {
 export function prepareDatasetRelation(
   dataset: unknown,
   sources: readonly RelationSource[],
-  options: { maxQueryLength?: number; datasets?: readonly unknown[] } = {},
+  options: {
+    maxQueryLength?: number;
+    datasets?: readonly unknown[];
+    /**
+     * #676: also read a query over several sources, in DuckDB. A reader says
+     * so once it handles `input_too_large` and the cost of reading every table
+     * of the query; without it such a dataset is `multi_source_not_supported`.
+     */
+    crossSource?: boolean;
+  } = {},
 ): PreparedRelation | RefusedRelation {
   const refused = (reasonCode: RelationRefusal, problemCodes: string[] = []): RefusedRelation => ({ ok: false, reasonCode, problemCodes });
   const parsed = parseDatasetSource(dataset, sources);
   if (parsed.kind !== 'query') return refused('not_a_query');
-  if (parsed.sourceKeys.length > 1) return refused('multi_source_not_supported');
+  if (parsed.sourceKeys.length > 1) {
+    if (!options.crossSource) return refused('multi_source_not_supported');
+    const cross = prepareCrossSourceRelation(dataset, sources, options);
+    if (!cross.ok) return refused(cross.reasonCode === 'not_cross_source' ? 'multi_source_not_supported' : cross.reasonCode, cross.problemCodes);
+    if (cross.inputs.length === 0) return refused('source_unresolved');
+    return { ok: true, dataset, source: cross.inputs[0].source, sources, dialect: 'duckdb', reads: cross.reads, database: undefined, crossSource: cross };
+  }
   const source = sources.find((s) => s.key === parsed.sourceKeys[0]);
   if (!source) return refused('source_unresolved');
   const dialect = datasetQueryDialect(source.dbType);
@@ -129,6 +167,8 @@ export interface RelationSession {
   sampleRows(maxRows: number): Promise<number>;
   /** True when the engine itself refuses a write in this session. */
   readOnlySession: boolean;
+  /** #676: what was read of each table of a query over several sources; absent for a query over one. */
+  inputs?: CrossSourceInputRead[];
 }
 
 /**
@@ -141,15 +181,40 @@ export async function withDatasetRelation<T>(
   prepared: PreparedRelation,
   options: {
     statementTimeoutMs: number;
+    /** #676, a query over several sources: rows a table may have, and `none` for a dry run that reads no row. */
+    rowCap?: number;
+    rows?: 'all' | 'none';
+    signal?: AbortSignal;
+    /**
+     * #676, a query over several sources: when all of its statements have to be done, in ms since the
+     * epoch. Each statement gets no more time than is left; with none left it is a `timeout`.
+     */
+    deadlineAt?: number;
     /**
      * Called once the session is open. A caller that has not been called when this rejects knows the
      * session never opened, which says nothing about the query (`relationFailureCode(error, true)`).
+     * For a query over several sources (#676): once the first connection it reads has answered; a
+     * failure there carries its own code, which is never one of the query's while a connection opens.
      */
     onOpened?: () => void;
   },
   work: (session: RelationSession) => Promise<T>,
 ): Promise<T> {
   const { dataset, dialect, sources, source } = prepared;
+  if (prepared.crossSource) {
+    if (typeof (discovery as Partial<CrossSourceDiscovery>).listColumns !== 'function') throw new Error('not supported for a query over several sources');
+    return withCrossSourceRelation(discovery as CrossSourceDiscovery, prepared.crossSource, options, (session) =>
+      work({
+        dialect: session.dialect,
+        relation: session.relation,
+        query: session.query,
+        columns: session.columns,
+        sampleRows: session.sampleRows,
+        readOnlySession: false,
+        inputs: session.inputs,
+      }),
+    );
+  }
   const session = await discovery.openReadOnlySession(source.connectionId, prepared.database, { statementTimeoutMs: options.statementTimeoutMs });
   try {
     options.onOpened?.();
@@ -188,6 +253,8 @@ export async function withDatasetRelation<T>(
  * opened: no statement was judged, so the code is never one of the query's.
  */
 export function relationFailureCode(error: unknown, opening = false): string {
+  // A query over several sources (#676) fails with its own code: `input_too_large`, or one of those below
+  if (isCrossSourceError(error)) return error.reasonCode;
   const failure = opening ? classifyThrownDryRunError(error) : classifyWarehouseError(error);
   // 25006: PostgreSQL refused a write in a read-only transaction
   if (failure.class === 'read_only' || failure.engineCode === '25006') return 'query_not_read_only';
@@ -207,6 +274,11 @@ export function relationFailureCode(error: unknown, opening = false): string {
     default:
       return 'connection_unavailable';
   }
+}
+
+/** The table a failed read of a query over several sources names (#676): its source key and name, never a value. */
+export function relationFailureInput(error: unknown): { sourceKey: string; table: string; column?: string } | undefined {
+  return isCrossSourceError(error) ? error.input : undefined;
 }
 
 /** True for the codes of `relationFailureCode` that say the query itself is at fault. */

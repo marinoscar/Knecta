@@ -139,7 +139,8 @@ describe('the Ontology Doctor over a query dataset (#675)', () => {
   };
   const overTwo = () => {
     const d = queryDataset();
-    setDatasetQuery(d, SQL, ['ventas', 'ops']);
+    // In the naming of a query over several sources (#676); this examination is given nothing that opens them
+    setDatasetQuery(d, SQL.replace('sales.orders', 'ventas.sales.orders'), ['ventas', 'ops']);
     return d;
   };
   const untouched = () => {
@@ -203,7 +204,7 @@ describe('the Ontology Doctor over a query dataset (#675)', () => {
 
   it.each([
     ['fails the read-only rules', refused, [VENTAS], 'query_not_read_only'],
-    ['reads several connections', overTwo, [VENTAS, OPS], 'query_dataset_not_supported_yet'],
+    ['reads several connections, in an examination that cannot open them', overTwo, [VENTAS, OPS], 'query_dataset_not_supported_yet'],
   ] as const)('sends nothing for a query that %s: every check is inconclusive, never healthy', async (_what, view, sources, reason) => {
     const { calls, client } = untouched();
     const result = await examine(fixture(view()), client, [...sources]);

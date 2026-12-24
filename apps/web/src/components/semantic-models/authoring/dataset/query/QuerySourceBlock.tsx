@@ -10,7 +10,7 @@ import { Alert, Box, Button, CircularProgress, Typography } from '@mui/material'
 import { Edit as EditIcon, PlayArrow as TestIcon } from '@mui/icons-material';
 import { queryTestErrorMessage, testDatasetQuery, type QueryTestResult } from '../../../../../services/semanticModelDatasetQueries';
 import { SqlCodeEditor } from '../../../../../ui';
-import { sourceKeysOf, sourceLabel, type ModelSource } from '../modelSource';
+import { readsSeveral, sourceKeysOf, sourceLabel, sourceNamesByKey, sourcesOfQuery, type ModelSource } from '../modelSource';
 import { QueryChip, ReadOnlyChip, ReadsChips } from './QueryParts';
 import { QueryTestPanel } from './QueryTestPanel';
 import { originOf, type QueryOrigin } from './queryDataset';
@@ -34,6 +34,7 @@ export interface QuerySourceBlockProps {
 }
 
 export function QuerySourceBlock({ modelId, sql, reads, source, readOnly, editBlocked = null, onEditQuery, onTested, problem }: QuerySourceBlockProps) {
+  const several = readsSeveral(source);
   const [result, setResult] = useState<QueryTestResult | null>(null);
   const [testing, setTesting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -65,7 +66,7 @@ export function QuerySourceBlock({ modelId, sql, reads, source, readOnly, editBl
       const answer = await testDatasetQuery(modelId, sql, sourceKeysOf(source).sourceKeys);
       if (mine !== seq.current) return;
       setResult(answer);
-      if (answer.status === 'passed') handed.current(originOf(answer.columns, answer.reads));
+      if (answer.status === 'passed') handed.current(originOf(answer.columns, answer.reads, readsSeveral(source)));
     } catch (err) {
       if (mine === seq.current) setError(queryTestErrorMessage(err));
     } finally {
@@ -106,16 +107,25 @@ export function QuerySourceBlock({ modelId, sql, reads, source, readOnly, editBl
         <Box sx={{ flex: '1 1 240px', minWidth: 0 }}>
           <ReadsChips tables={reads} />
         </Box>
-        <Typography variant="caption" color="text.secondary">
-          {source ? sourceLabel(source) : 'The connection of this model was deleted, so the query cannot be run.'}
+        <Typography variant="caption" color="text.secondary" sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+          {source
+            ? several
+              ? `${sourcesOfQuery(source).map(sourceLabel).join(' + ')} · joined in Knecta`
+              : sourceLabel(source)
+            : 'The connection of this model was deleted, so the query cannot be run.'}
         </Typography>
       </Box>
+      {several && (
+        <Typography variant="caption" color="text.secondary" role="note">
+          DuckDB SQL over {sourcesOfQuery(source).length} connections. Knecta reads each table on its own connection, read-only, and joins the rows itself. The dataset works only inside Knecta: the export keeps the query, but other tools cannot run it.
+        </Typography>
+      )}
       {error && (
         <Alert severity="error" role="alert">
           {error}
         </Alert>
       )}
-      {result && <QueryTestPanel result={result} sql={sql} connectionName={source?.connectionName ?? null} />}
+      {result && <QueryTestPanel result={result} sql={sql} connectionName={several ? null : (source?.connectionName ?? null)} sourceNames={sourceNamesByKey(source)} />}
     </Box>
   );
 }

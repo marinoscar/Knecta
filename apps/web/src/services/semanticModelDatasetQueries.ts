@@ -35,6 +35,17 @@ export interface QueryProblem {
   /** The nearest name of the catalog. */
   suggestion?: string;
   engineCode?: string;
+  /** #676, `unknown_table` of a query over several connections: why the name is no table of the model. */
+  reason?: 'source_missing' | 'source_not_chosen' | 'not_a_table' | 'table_as_column' | (string & {});
+}
+
+/** #676: one table a query over several connections read on its own connection. Counts and timings, never a value. */
+export interface QueryTestInput {
+  sourceKey: string;
+  /** `schema.table`, with the database in front where the source covers several. */
+  table: string;
+  rows: number;
+  durationMs: number;
 }
 
 export interface QueryColumn {
@@ -70,6 +81,11 @@ export interface QueryTestResult {
   durationMs: number;
   readOnlyLogin: ReadOnlyLogin;
   readOnlySession: ReadOnlySession;
+  /** #676, only for a query over several connections: what was read of each table, and the time of the join in Knecta. */
+  inputs?: QueryTestInput[];
+  joinMs?: number;
+  /** #676, only for a query over several connections: the most rows one table may have; over it nothing runs. */
+  inputRowCap?: number;
 }
 
 /** Most characters of a request to the AI. */
@@ -89,7 +105,7 @@ export interface QueryDraftBody {
   /** The text in the editor, when it holds a query to change. */
   currentSql?: string;
   history?: QueryDraftTurn[];
-  /** The one source of the model the query reads; needed when the model has several. */
+  /** The sources of the model the query reads; needed when the model has several. Two or more: DuckDB SQL (#676). */
   sourceKeys?: string[];
 }
 
@@ -108,9 +124,11 @@ export interface QueryDraftResult {
 const base = (modelId: string) => `/semantic-models/${modelId}`;
 
 /**
- * Run a query read-only. `sourceKeys` names the one source of the model the
+ * Run a query read-only. `sourceKeys` names the sources of the model the
  * query reads: needed when the model has several (422 `SOURCE_REQUIRED`
- * without it), left out with one. Several keys come with #676.
+ * without it), left out with one. With two or more keys (#676) the query is
+ * DuckDB SQL over `<source>.<schema>.<table>` and the answer has `inputs` and
+ * `joinMs`.
  */
 export function testDatasetQuery(modelId: string, sql: string, sourceKeys?: string[]): Promise<QueryTestResult> {
   return api.post<QueryTestResult>(`${base(modelId)}/dataset-queries/test`, { sql, ...(sourceKeys?.length ? { sourceKeys } : {}) });
@@ -125,7 +143,7 @@ export interface QueryDatasetBody {
   name: string;
   /** Result columns of the query. A query declares no key, so one is required. */
   primaryKey: string[];
-  /** The one source of the model the query reads; needed when the model has several. */
+  /** The sources of the model the query reads; needed when the model has several. */
   sourceKeys?: string[];
 }
 
@@ -148,9 +166,8 @@ export interface CreateQueryDatasetResult extends CreateElementResult {
  * Store a new dataset whose `source` is a query: `POST elements/from-query`
  * (#670). The API runs the test itself (a result the web holds is never
  * taken), stores one field per result column, then checks the dataset and
- * its key. The one place that knows the route. `sourceKeys` holds the one
- * source the query reads in a model with several; a query over several
- * connections comes with #676.
+ * its key. The one place that knows the route. `sourceKeys` holds the
+ * sources the query reads in a model with several (two or more: #676).
  */
 export function createQueryDataset(modelId: string, body: QueryDatasetBody, modelVersion: number): Promise<CreateQueryDatasetResult> {
   return api.post<CreateQueryDatasetResult>(`${base(modelId)}/elements/from-query`, body, { headers: { 'If-Match': `"${modelVersion}"` } });
@@ -177,7 +194,7 @@ function sharedMessage(err: ApiError): string | null {
     case 'QUERY_TOO_LONG':
       return 'The query is too long. An administrator sets the longest query under Administration, Semantic models.';
     case 'MULTI_SOURCE_NOT_SUPPORTED':
-      return 'A query can read one connection for now.';
+      return 'A query over several connections is not possible here. Read one connection, or ask an administrator.';
     case 'SOURCE_REQUIRED': {
       const keys = (err.details as { sourceKeys?: unknown } | undefined)?.sourceKeys;
       // Several sources and none named: the model has its connections, the request did not say which

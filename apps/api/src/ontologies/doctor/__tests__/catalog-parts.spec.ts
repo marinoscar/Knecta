@@ -1,6 +1,6 @@
 /** #648: what is read of a model with several sources, and what the warehouse layer says when a part cannot be read. */
 import { Logger } from '@nestjs/common';
-import { setSourceKey } from '../../../semantic-models/sources/dataset-source';
+import { setDatasetQuery, setSourceKey } from '../../../semantic-models/sources/dataset-source';
 import type { RunSource } from '../../../semantic-models/sources/run-sources';
 import { catalogModelOf, catalogPartsOf, joinedSources, partOfDataset, sharedTableNames, type DoctorCatalog } from '../catalog-parts';
 import { runSourceChecks } from '../checks/warehouse-checks';
@@ -30,6 +30,16 @@ const shapes = (parts: ReturnType<typeof catalogPartsOf>['parts']) =>
   parts.map((p) => ({ scope: p.scope, sourceKey: p.sourceKey, connectionId: p.connectionId, databaseName: p.databaseName, datasets: p.datasets }));
 
 describe('catalogPartsOf', () => {
+  it('a dataset whose query reads several sources is of no part, and is not unresolved (#676)', () => {
+    const across: any = dataset('order_customers', 'x', [plainField('id')], {});
+    setDatasetQuery(across, 'SELECT o.id FROM ventas.s.orders o JOIN ops.s.customers c ON c.id = o.id', ['ventas', 'ops']);
+    const { parts, unresolved } = catalogPartsOf(doc(at('orders', 'warehouse.s.orders', 'ventas'), at('customers', 'ops.s.customers', 'ops'), across), [VENTAS, OPS]);
+    // Nothing about it is unknown: the warehouse layer has no gap because of it
+    expect(unresolved).toEqual([]);
+    expect(parts.map((p) => p.datasets)).toEqual([['orders'], ['customers']]);
+    for (const part of parts) expect(part.datasets).not.toContain('order_customers');
+  });
+
   it('is one unnamed part for a model with one source', () => {
     const { parts, unresolved } = catalogPartsOf(doc(at('a', 'warehouse.s.a'), at('view', 'not a table')), [VENTAS]);
     expect(shapes(parts)).toEqual([{ scope: null, sourceKey: 'ventas', connectionId: 'connection-1', databaseName: 'warehouse', datasets: ['a', 'view'] }]);

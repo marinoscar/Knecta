@@ -1710,7 +1710,7 @@ A part query runs through `runValidatedQuery` like any other statement. A `{{ste
 The combine step runs `combine/linked-combine.ts` on the shared locked DuckDB session (`combine/locked-combine.ts`), the one Deep research uses (DATA_AGENT_RESEARCH.md, "Combine as built").
 
 1. The part check is run again on the SQL that actually ran.
-2. Each part's rows become a typed table `step_<id>`. A cut input is refused (`input_truncated`).
+2. Each part's rows become a typed table `step_<id>`. A cut input is refused (`input_truncated`). Column types are decided by the shared loader: a decimal column loads as `DECIMAL(38, scale)` with every fraction digit kept (`DOUBLE`, not exact, when digits and scale pass 38), bytes load as `BLOB`, and dates are in UTC. A timestamp that arrives as a JavaScript `Date` keeps milliseconds only. This changed for answers across connections too (#676). The PostgreSQL driver reads `date` and `timestamp` without time zone as UTC, whatever the time zone of the API process.
 3. Join keys are normalised as the relationship proof normalises them: numbers without an empty fraction, text trimmed and lower-cased, NULL never matches, decimals at a common scale. Inexact numbers, text against a fraction, dates and booleans are refused.
 4. One model call writes the statement. It sees the table schemas and 5 sample rows, as data. It uses the `sql` phase's model, and one repair uses the repair model. It may answer `CANNOT_COMBINE: <reason>`.
 5. The statement passes the read-only validator, a table check (only `step_` tables, no file or table functions), a dry run, and a join check (`combine/check-combine-joins.ts`). Tables join only on equality of the link's key between the two link tables. Cross joins, natural joins, comma joins and other equalities are refused. So is **fan-out**: an aggregate that would count rows more than once, re-aggregating an average, ratio, distinct or extreme value, and `SUM(DISTINCT)`.
@@ -1847,8 +1847,10 @@ A refusal holds dataset names and codes, never the query.
 | `DATASET_REFERENCE_NOT_SUPPORTED` | A query dataset's name stands where a relation stands, in a form other than its accepted name: a schema in front; `ONLY`; brackets around it or around a join; other quoting or letter case; a longer spelling the engine would cut to the name; a table function or a string in `IDENTIFIER(...)` or `TABLE(...)`; `TABLESAMPLE` or `SAMPLE`; or the two readings disagree about it | Failed dry run; repairable |
 | `QUERY_DATASET_FAILS` | The statement was sent and the database places the error inside the dataset's query | `dataset_query_refused`; not repairable |
 | `QUERY_NOT_READ_ONLY` | The stored query no longer passes the rules | `dataset_query_refused` |
-| `QUERY_DATASET_OTHER_CONNECTION` | The dataset is read on another connection than the statement | `dataset_query_refused` |
-| `QUERY_DATASET_NOT_SUPPORTED_YET` | A query over several connections (#676) | `dataset_query_refused` |
+| `QUERY_DATASET_OTHER_CONNECTION` | A statement that runs on a connection reads a dataset whose query reads several connections; or it names a one-connection query dataset of another connection (a DuckDB statement included) | `dataset_query_refused` |
+| `QUERY_DATASET_INPUT_TOO_LARGE` | A table that a query over several connections reads has more rows than the cap | `input_truncated` |
+| `QUERY_DATASET_INPUT_TYPE_NOT_SUPPORTED` | A column that a query over several connections reads has a type that cannot be carried faithfully ([types](SEMANTIC-MODELS.md#several-connections-676)). The message names the dataset and says to cast or drop the column | `dataset_query_refused` |
+| `QUERY_DATASET_NOT_SUPPORTED_YET` | A query over several connections that cannot be placed on the DuckDB engine | `dataset_query_refused` |
 | `QUERY_DATASET_ENGINE_NOT_SUPPORTED` | The connection's engine runs no dataset query | `dataset_query_refused` |
 
 `cannotAnswer.reason` `dataset_query_refused` carries `missingDatasets`, and no repair is tried. For the codes refused before sending, no warehouse statement is sent. With `QUERY_DATASET_FAILS` a statement was sent; when that happens at execution, its `executedQueries` entry holds the reduced error. In a Deep research report the sub-question is listed as unanswered. Diagnostics know the reason code, and a bundle never holds a `source` that is a query.
@@ -1868,11 +1870,19 @@ PostgreSQL gives a position, DuckDB a line only, Snowflake none. A failure that 
 
 ### Across connections
 
-A query dataset over one source belongs to that connection, and a statement that names it is routed there ([section 18](#18-answers-across-connections)). A query that itself reads several connections is not supported until #676.
+A query dataset over one source belongs to that connection, and a statement that names it is routed there ([section 18](#18-answers-across-connections)).
+
+**A query that reads several connections (#676).** No connection can run it. The dataset sits on a stand-in DuckDB source of the answer. The model writes DuckDB SQL and reads the dataset by its name. It never sees the query or the tables behind it.
+
+- Each table is read on its own connection with one read-only statement built in code, and loaded into a locked in-memory DuckDB session ([SEMANTIC-MODELS.md](SEMANTIC-MODELS.md#several-connections-676)).
+- Each such dataset of a statement is first run with zero rows, so a failure is put on the dataset (`QUERY_DATASET_FAILS`).
+- A table over `dataAgent.research.intermediateRowCap` rows gives `cannotAnswer` with `input_truncated` and `missingDatasets`. No partial result is used.
+- Every rule of this section holds: datasets only, one reading, the accepted name form, reduced database errors and no query in any prompt, event or metadata.
+- A DuckDB statement reads such datasets only. A step that also needs a dataset of a connection goes through [answers across connections](#18-answers-across-connections).
 
 ### Verified queries and reviews
 
-A verified query and an answer review's corrected SQL may name a query dataset. Their dry runs, and the benchmark of your own ontology, add the CTE the same way ([ONTOLOGY.md](ONTOLOGY.md#verified-queries-and-connections)). The Ontology Doctor's verified query dry runs do not yet (#675).
+A verified query and an answer review's corrected SQL may name a query dataset. Their dry runs, and the benchmark of your own ontology, add the CTE the same way ([ONTOLOGY.md](ONTOLOGY.md#verified-queries-and-connections)). The [Ontology Doctor](ONTOLOGY-DOCTOR.md#query-datasets)'s verified query dry runs do the same (#675, #676). A verified query that reads a dataset over several connections together with a warehouse table is refused.
 
 ### Limits
 

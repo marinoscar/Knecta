@@ -10,10 +10,11 @@
  *
  * The connection comes first (#647) when there is one to choose: the model
  * has several, or the person may read connections and add from another one.
- * A choice goes with every request about the new dataset. A query reads one
- * connection of the model: with several, its own step says which.
+ * A choice goes with every request about the new dataset. A query reads
+ * connections of the model: with several, its own step says which, one or
+ * more of them (#676).
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, IconButton, Radio, RadioGroup, Typography } from '@mui/material';
 import { alpha, type Theme } from '@mui/material/styles';
 import { Close as CloseIcon, DataObject as QueryIcon, Edit as HandIcon, TableChartOutlined as TableIcon } from '@mui/icons-material';
@@ -23,7 +24,7 @@ import type { SaveOutcome } from '../saveSequence';
 import { DatasetEditor, type TableDraft } from './DatasetEditor';
 import type { SemanticModelSource, SourceChoice } from '../../../../types';
 import { severalSources, type TableScope } from '../../modelSources';
-import { modelSourceOfEntry, querySources, type ModelSource } from './modelSource';
+import { modelSourceOfEntry, querySources, readsSeveral, sourcesOfQuery, type ModelSource } from './modelSource';
 import { SourceStep } from './SourceStep';
 import { TablePicker } from './TablePicker';
 import { QueryStep, type QueryStepState, type TestedQuery } from './query/QueryStep';
@@ -77,10 +78,15 @@ export function AddDatasetFlow({ modelId, modelVersion, document, modelName, sou
   const edit = useCallback((draft: TableDraft | null) => setStep({ at: 'edit', draft }), []);
   const feature = useQueryDatasetsFeature();
   const chosenStart: Start = start === 'query' && !feature.enabled ? 'hand' : start;
-  /** #672: the connections a query can read, in a model with several, and the one it reads. */
+  /** #672: the connections a query can read, in a model with several, and those it reads (#676: one or more, in the order they were added). */
   const [queryChoices] = useState(() => querySources(sources));
-  const [queryKey, setQueryKey] = useState<string | undefined>(undefined);
-  const queryFrom: ModelSource | null = several ? (queryChoices.find((c) => c.key === queryKey) ?? queryChoices[0] ?? null) : only;
+  const [queryKeys, setQueryKeys] = useState<string[]>([]);
+  const queryFrom: ModelSource | null = useMemo(() => {
+    if (!several) return only;
+    const picked = queryKeys.flatMap((key) => queryChoices.find((c) => c.key === key) ?? []);
+    const [first, ...rest] = picked.length > 0 ? picked : queryChoices.slice(0, 1);
+    return first ? (rest.length > 0 ? { ...first, also: rest } : first) : null;
+  }, [several, only, queryKeys, queryChoices]);
   /** The query step as the person left it, and what they had typed in the dataset step. No row of a test. */
   const [query, setQuery] = useState<{ state: QueryStepState | null; carry: Fragment | null; n: number }>({ state: null, carry: null, n: 0 });
 
@@ -95,7 +101,7 @@ export function AddDatasetFlow({ modelId, modelVersion, document, modelName, sou
         opened={null}
         initialFragment={step.fragment}
         query={{
-          origin: originOf(step.tested.columns, step.tested.reads),
+          origin: originOf(step.tested.columns, step.tested.reads, readsSeveral(queryFrom)),
           onEditQuery: (fragment) => {
             // The query as the draft has it now: it may have been changed in the YAML tab since its test
             const sql = typeof fragment.source === 'string' ? fragment.source : null;
@@ -115,12 +121,12 @@ export function AddDatasetFlow({ modelId, modelVersion, document, modelName, sou
         modelId={modelId}
         source={queryFrom}
         sources={queryChoices}
-        onSource={(chosen) => setQueryKey(chosen.key)}
+        onSource={(chosen) => setQueryKeys(sourcesOfQuery(chosen).flatMap((s) => s.key ?? []))}
         initial={query.state ?? undefined}
         aiEnabled={feature.ai}
         onContinue={(state) => {
           setQuery((c) => ({ state, carry: c.carry, n: c.n + 1 }));
-          setStep({ at: 'dataset', tested: state.tested, fragment: datasetFromQuery(state.tested.sql, state.tested.columns, query.carry, queryFrom.key), n: query.n + 1 });
+          setStep({ at: 'dataset', tested: state.tested, fragment: datasetFromQuery(state.tested.sql, state.tested.columns, query.carry, sourcesOfQuery(queryFrom).flatMap((s) => s.key ?? [])), n: query.n + 1 });
         }}
         onClose={onClose}
       />

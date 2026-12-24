@@ -21,7 +21,15 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
 import type { DatasetQueryTestBody } from '../dto/dataset-query-test.dto';
 import { definitionOf } from '../elements/element-document';
-import { analyzeDatasetQuery, datasetQueryBody, type DatasetQueryRead } from '../sources/dataset-query';
+import {
+  isCrossSourceError,
+  prepareCrossSourceQuery,
+  withCrossSourceRelation,
+  type CrossSourceError,
+  type PreparedCrossSource,
+} from '../sources/cross-source-relation';
+import { analyzeDatasetQuery, crossSourceTableName, datasetQueryBody, sensitiveColumnsOfQuery, sourceAlias, type DatasetQueryRead } from '../sources/dataset-query';
+import { datasetQueryDialect } from '../sources/dataset-relation';
 import { formatDatasetSource } from '../sources/dataset-source';
 import { SemanticModelSourcesService } from '../sources/semantic-model-sources.service';
 import type { ModelSource } from '../sources/source-rows';
@@ -56,8 +64,8 @@ const RELATION_SUFFIX = '\n) AS q';
 
 type Checks = Record<DatasetQueryCheckName, DatasetQueryTestCheck>;
 
-/** A table the query reads, with the database it is in. */
-type CatalogTable = DatasetQueryRead & { database: string };
+/** A table the query reads, with the database it is in and the source it is read on. */
+type CatalogTable = DatasetQueryRead & { database: string; source: ModelSource };
 
 /** The answer while it is put together. */
 interface Draft {
@@ -71,6 +79,9 @@ interface Draft {
   truncated: boolean;
   readOnlyLogin: DatasetQueryTestResponse['readOnlyLogin'];
   readOnlySession: DatasetQueryTestResponse['readOnlySession'];
+  /** #676: only for a query over several sources. */
+  inputs?: DatasetQueryTestResponse['inputs'];
+  joinMs?: number;
 }
 
 const lower = (text: string): string => text.toLowerCase();
@@ -110,6 +121,15 @@ interface Prepared {
   sources: ModelSource[];
   source: ModelSource;
   dialect: SqlDialect;
+  /**
+   * #676: the sources of a query over several, in the order asked for. Such a
+   * query is DuckDB SQL (`dialect`), names each table with its source in
+   * front, and runs in DuckDB over the rows of its tables; `source` is then
+   * the first of them and no statement of the query runs on it.
+   */
+  cross: ModelSource[] | null;
+  /** Rows a table of a query over several sources may have (`dataAgent.research.intermediateRowCap`). */
+  inputRowCap: number;
 }
 
 /**
@@ -162,16 +182,20 @@ export class DatasetQueryTestService {
 
     // 1. The rules, before any connection
     const reads = this.rules(draft, prepared, body.sql);
-    if (!reads) return this.finish(draft, { modelId, userId, source, started });
+    const sourceKeys = (prepared.cross ?? [source]).map((s) => s.key);
+    // #676: the row cap in force, with every answer about a query over several sources
+    const cap = prepared.cross ? { inputRowCap: prepared.inputRowCap } : {};
+    if (!reads) return this.finish(draft, { modelId, userId, sourceKeys, started, ...cap });
 
     // 2. The tables, against the live catalog
-    const tables = await this.tablesExist(draft, source, reads);
+    const tables = await this.tablesExist(draft, prepared, reads);
     if (tables) {
       // 3 to 5. Columns, first rows and the row count, in one read-only session
-      await this.run(draft, { sql: body.sql, dialect: prepared.dialect, source, tables, limits: prepared.limits, denyPatterns: prepared.denyPatterns });
-      if (draft.readOnlySession !== 'not_checked') draft.readOnlyLogin = await this.readOnlyLogin(source, tables);
+      if (prepared.cross) await this.runAcrossSources(draft, prepared, { sql: body.sql, tables, denyPatterns: prepared.denyPatterns });
+      else await this.run(draft, { sql: body.sql, dialect: prepared.dialect, source, tables, limits: prepared.limits, denyPatterns: prepared.denyPatterns });
+      if (draft.readOnlySession !== 'not_checked') draft.readOnlyLogin = await this.readOnlyLogin(tables);
     }
-    return this.finish(draft, { modelId, userId, source, started });
+    return this.finish(draft, { modelId, userId, sourceKeys, started, ...cap });
   }
 
   /**
@@ -188,9 +212,17 @@ export class DatasetQueryTestService {
     const draft = this.newDraft();
     const reads = this.rules(draft, prepared, body.sql);
     if (reads && !options.rulesOnly) {
-      const tables = await this.tablesExist(draft, source, reads);
-      if (tables) {
-        const { withSession } = options;
+      const tables = await this.tablesExist(draft, prepared, reads);
+      const { withSession } = options;
+      if (tables && prepared.cross) {
+        await this.runAcrossSources(draft, prepared, {
+          sql: body.sql,
+          tables,
+          denyPatterns: [],
+          columnsOnly: true,
+          after: withSession && ((run, columns) => withSession(run, columns, { dialect: prepared.dialect, sources: prepared.sources })),
+        });
+      } else if (tables) {
         await this.run(draft, {
           sql: body.sql,
           dialect: prepared.dialect,
@@ -217,6 +249,7 @@ export class DatasetQueryTestService {
       problems: draft.problems,
       columns: draft.columns.map(({ name, dataType }) => ({ name, dataType })),
       sourceKey: source.key,
+      sourceKeys: (prepared.cross ?? [source]).map((s) => s.key),
       readOnlySession: draft.readOnlySession,
     };
   }
@@ -248,8 +281,11 @@ export class DatasetQueryTestService {
     const model = await this.prisma.semanticModel.findUnique({ where: { id: modelId }, select: { id: true, model: true } });
     if (!model) throw new NotFoundException(`Semantic model with ID ${modelId} not found`);
     const sources = await this.sources.sourcesOf(model.id);
-    const source = this.sourceOf(sources, body.sourceKeys);
-    if (!supportsDiscovery(source.dbType)) throw sourceNotDiscoverable(source.connectionId, 'no_discovery');
+    const cross = this.sourcesOfCrossQuery(sources, body.sourceKeys);
+    const source = cross ? cross[0] : this.sourceOf(sources, body.sourceKeys);
+    for (const s of cross ?? [source]) {
+      if (!supportsDiscovery(s.dbType) || (cross && !datasetQueryDialect(s.dbType))) throw sourceNotDiscoverable(s.connectionId, 'no_discovery');
+    }
     const datasets = definitionOf(model.model)?.datasets;
     return {
       modelId,
@@ -258,7 +294,9 @@ export class DatasetQueryTestService {
       datasets: Array.isArray(datasets) ? datasets : [],
       sources,
       source,
-      dialect: dialectOf(source.dbType),
+      dialect: cross ? 'duckdb' : dialectOf(source.dbType),
+      cross,
+      inputRowCap: resolveDataAgentSettings(settings.dataAgent).research.intermediateRowCap,
     };
   }
 
@@ -287,8 +325,9 @@ export class DatasetQueryTestService {
     const analysis = analyzeDatasetQuery(sql, prepared.dialect, {
       maxQueryLength: prepared.limits.maxQueryLength,
       sources: prepared.sources,
-      sourceKeys: [prepared.source.key],
+      sourceKeys: (prepared.cross ?? [prepared.source]).map((s) => s.key),
       datasets: prepared.datasets,
+      ...(prepared.cross ? { crossSource: true } : {}),
     });
     draft.reads = analysis.reads;
     if (!analysis.ok) {
@@ -309,15 +348,26 @@ export class DatasetQueryTestService {
 
   // ─── The source ────────────────────────────────────────────────────────────
 
-  /** The one source the query reads; several sources come with #676. */
+  /** #676: the sources of a query that names two or more; null for a query over one. 422 `SOURCE_NOT_FOUND` for a key the model lacks. */
+  private sourcesOfCrossQuery(sources: readonly ModelSource[], sourceKeys: readonly string[] | undefined): ModelSource[] | null {
+    const keys = [...new Set(sourceKeys ?? [])];
+    if (keys.length < 2) return null;
+    return keys.map((key) => {
+      const source = sources.find((s) => s.key === key);
+      if (!source) {
+        throw new UnprocessableEntityException({
+          code: 'SOURCE_NOT_FOUND',
+          message: 'The semantic model has no source with that key',
+          details: { sourceKey: key },
+        });
+      }
+      return source;
+    });
+  }
+
+  /** The one source a query over one source reads. */
   private sourceOf(sources: readonly ModelSource[], sourceKeys: readonly string[] | undefined): ModelSource {
     const keys = [...new Set(sourceKeys ?? [])];
-    if (keys.length > 1) {
-      throw new UnprocessableEntityException({
-        code: 'MULTI_SOURCE_NOT_SUPPORTED',
-        message: 'A query over several sources of a model is not supported yet',
-      });
-    }
     if (keys.length === 1) {
       const source = sources.find((s) => s.key === keys[0]);
       if (!source) {
@@ -349,22 +399,24 @@ export class DatasetQueryTestService {
    * tables when all exist; otherwise the check has failed (`unknown_table`,
    * with the nearest table name of the schema) or could not run.
    */
-  private async tablesExist(draft: Draft, source: ModelSource, reads: readonly DatasetQueryRead[]): Promise<CatalogTable[] | null> {
+  private async tablesExist(draft: Draft, prepared: Prepared, reads: readonly DatasetQueryRead[]): Promise<CatalogTable[] | null> {
     const tables: CatalogTable[] = [];
     for (const read of reads) {
-      const database = read.database ?? source.databaseName;
-      if (!database) {
+      // A query over several sources names the source of each table; over one, it is that one
+      const source = prepared.cross ? prepared.cross.find((s) => s.key === read.sourceKey) : prepared.source;
+      const database = read.database ?? source?.databaseName;
+      if (!source || !database) {
         this.inconclusive(draft, 'tables_exist', 'database_unknown');
         return null;
       }
-      tables.push({ ...read, database });
+      tables.push({ ...read, database, source });
     }
 
     const missing: CatalogTable[] = [];
     try {
-      for (const database of new Set(tables.map((t) => t.database))) {
-        const wanted = tables.filter((t) => t.database === database);
-        const existing = await this.existingTables(source.connectionId, database, wanted);
+      for (const place of new Set(tables.map((t) => JSON.stringify([t.source.key, t.database])))) {
+        const wanted = tables.filter((t) => JSON.stringify([t.source.key, t.database]) === place);
+        const existing = await this.existingTables(wanted[0].source.connectionId, wanted[0].database, wanted);
         missing.push(...wanted.filter((t) => !existing.some((e) => sameTable(e, t))));
       }
     } catch (error) {
@@ -375,12 +427,17 @@ export class DatasetQueryTestService {
       draft.checks.tables_exist.outcome = 'passed';
       return tables;
     }
+    // The name as the query writes it: with its source in front in a query over several
+    const written = (table: CatalogTable, name: string): string =>
+      prepared.cross
+        ? crossSourceTableName(table.source, { database: table.database, schema: table.schema, table: name })
+        : formatDatasetSource({ schema: table.schema, table: name });
     for (const table of missing) {
-      const suggestion = await this.nearestTable(source.connectionId, table);
+      const suggestion = await this.nearestTable(table);
       draft.problems.push({
         code: TEST_PROBLEM_CODES.unknownTable,
-        table: formatDatasetSource({ schema: table.schema, table: table.table }),
-        ...(suggestion ? { suggestion } : {}),
+        table: written(table, table.table),
+        ...(suggestion ? { suggestion: written(table, suggestion) } : {}),
       });
     }
     this.fail(draft, 'tables_exist', TEST_PROBLEM_CODES.unknownTable);
@@ -403,15 +460,14 @@ export class DatasetQueryTestService {
     return existing;
   }
 
-  /** `schema.table` of the table of the schema with the nearest name; none when the schema cannot be listed. */
-  private async nearestTable(connectionId: string, table: CatalogTable): Promise<string | undefined> {
+  /** The table of the schema with the nearest name; none when the schema cannot be listed. */
+  private async nearestTable(table: CatalogTable): Promise<string | undefined> {
     try {
-      const { data } = await this.discovery.listTables(connectionId, table.database, table.schema);
-      const nearest = nearestName(
+      const { data } = await this.discovery.listTables(table.source.connectionId, table.database, table.schema);
+      return nearestName(
         table.table,
         data.map((t) => t.name),
       );
-      return nearest ? formatDatasetSource({ schema: table.schema, table: nearest }) : undefined;
     } catch {
       return undefined;
     }
@@ -466,7 +522,7 @@ export class DatasetQueryTestService {
         try {
           described = await session.describe(describe.text);
         } catch (error) {
-          await this.statementFailed(draft, error, sql, describe, source, tables);
+          await this.statementFailed(draft, error, sql, describe, tables);
           return;
         }
         if (!this.columnNamesPass(draft, described.map((c) => c.name))) {
@@ -485,7 +541,7 @@ export class DatasetQueryTestService {
           try {
             empty = await session.query(describe.text, 1);
           } catch (error) {
-            await this.statementFailed(draft, error, sql, describe, source, tables);
+            await this.statementFailed(draft, error, sql, describe, tables);
             return;
           }
           draft.checks.runs.outcome = 'passed';
@@ -510,7 +566,7 @@ export class DatasetQueryTestService {
       try {
         result = await session.query(first.text, limits.testRowLimit);
       } catch (error) {
-        await this.statementFailed(draft, error, sql, first, source, tables);
+        await this.statementFailed(draft, error, sql, first, tables);
         return;
       }
       draft.checks.runs.outcome = 'passed';
@@ -523,7 +579,9 @@ export class DatasetQueryTestService {
           return;
         }
       }
-      const masked = maskRows(columns, result.rows, compileDenyPatterns(input.denyPatterns));
+      const deny = compileDenyPatterns(input.denyPatterns);
+      // S4: also a column the query derives from a sensitive one (`ssn AS a`), not only one named like it
+      const masked = maskRows(columns, result.rows, deny, sensitiveColumnsOfQuery(sql, input.dialect, deny));
       draft.columns = this.columnsOf(columns, tables, masked.hidden);
       draft.rows = masked.rows;
       draft.truncated = result.truncated;
@@ -543,6 +601,127 @@ export class DatasetQueryTestService {
       }
     } finally {
       await session.close();
+    }
+  }
+
+  /**
+   * #676, steps 3 to 5 for a query over several sources. Each table is read
+   * on its own connection by a statement built in code (read-only path, row
+   * cap), the rows are loaded into a locked DuckDB session and the query runs
+   * there. A table over the cap: nothing runs and the check is inconclusive.
+   * With `columnsOnly` and nothing to run after it, no row is read at all.
+   */
+  private async runAcrossSources(
+    draft: Draft,
+    prepared: Prepared,
+    input: {
+      sql: string;
+      tables: readonly CatalogTable[];
+      denyPatterns: string[];
+      columnsOnly?: boolean;
+      after?: (run: InspectionStatement, columns: readonly DatasetQueryTestColumn[]) => Promise<void>;
+    },
+  ): Promise<void> {
+    const { limits } = prepared;
+    const cross = prepareCrossSourceQuery(input.sql, prepared.cross!.map((s) => s.key), prepared.sources, { maxQueryLength: limits.maxQueryLength, datasets: prepared.datasets });
+    if (!cross.ok) {
+      // The rules passed a moment ago: only a source without an engine for this is left
+      this.inconclusive(draft, 'runs', cross.reasonCode);
+      return;
+    }
+    try {
+      await withCrossSourceRelation(
+        this.discovery,
+        cross,
+        { statementTimeoutMs: limits.testTimeoutSeconds * 1000, rowCap: prepared.inputRowCap, rows: input.columnsOnly && !input.after ? 'none' : 'all' },
+        async (session) => {
+          draft.readOnlySession = session.inputsReadOnly ? 'in_place' : 'not_offered';
+          draft.inputs = session.inputs;
+          try {
+            // 3. Columns and types: no row of the result is read
+            const columns = await session.columns();
+            if (!this.columnNamesPass(draft, columns.map((c) => c.name))) {
+              draft.checks.runs.outcome = 'passed';
+              draft.columns = this.columnsOf(columns, input.tables, []);
+              return;
+            }
+            if (input.columnsOnly) {
+              draft.checks.runs.outcome = 'passed';
+              draft.columns = this.columnsOf(columns, input.tables, []);
+              if (input.after) await input.after((text, maxRows) => session.query(text, maxRows), draft.columns);
+              return;
+            }
+
+            // 4. The first rows
+            const result = await session.firstRows(limits.testRowLimit);
+            draft.checks.runs.outcome = 'passed';
+            const deny = compileDenyPatterns(input.denyPatterns);
+            const masked = maskRows(columns, result.rows, deny, sensitiveColumnsOfQuery(input.sql, 'duckdb', deny));
+            draft.columns = this.columnsOf(columns, input.tables, masked.hidden);
+            draft.rows = masked.rows;
+            draft.truncated = result.truncated;
+
+            // 5. The row count
+            try {
+              const n = await session.countRows();
+              if (n !== null) {
+                draft.rowCount = n;
+                draft.truncated = result.truncated || n > draft.rows.length;
+              } else {
+                draft.rowCountReason = 'unavailable';
+              }
+            } catch (error) {
+              draft.rowCountReason = isCrossSourceError(error) && error.reasonCode === 'timeout' ? 'timeout' : 'unavailable';
+            }
+          } finally {
+            draft.joinMs = session.joinMs();
+          }
+        },
+      );
+    } catch (error) {
+      if (!isCrossSourceError(error)) throw error;
+      this.crossSourceFailed(draft, error, prepared);
+    }
+  }
+
+  /**
+   * A read of a query over several sources failed. Only a refusal of the query
+   * itself is a failure; a table over the row cap, a lost connection, the time
+   * limit or a missing permission leave the check inconclusive. The error is
+   * a code and the name of a table: nothing of a database's message.
+   */
+  private crossSourceFailed(draft: Draft, error: CrossSourceError, prepared: Prepared): void {
+    const source = error.input && prepared.cross?.find((s) => s.key === error.input!.sourceKey);
+    const table = error.input && source ? `${sourceAlias(source.key)}.${error.input.table}` : undefined;
+    switch (error.reasonCode) {
+      case 'query_not_read_only':
+        draft.problems.push({ code: TEST_PROBLEM_CODES.writeRefused });
+        this.fail(draft, 'read_only', TEST_PROBLEM_CODES.writeRefused);
+        return;
+      case 'query_table_missing':
+        draft.problems.push({ code: TEST_PROBLEM_CODES.unknownTable, ...(table ? { table } : {}) });
+        this.fail(draft, 'tables_exist', TEST_PROBLEM_CODES.unknownTable);
+        return;
+      case 'query_column_missing':
+      case 'query_fails':
+        // In DuckDB, or a column of a table that went away between the listing and the read
+        draft.problems.push({ code: TEST_PROBLEM_CODES.queryFailed, ...(table ? { table } : {}) });
+        this.fail(draft, 'runs', TEST_PROBLEM_CODES.queryFailed);
+        return;
+      case 'input_too_large':
+        draft.problems.push({ code: TEST_PROBLEM_CODES.inputTooLarge, ...(table ? { table } : {}) });
+        this.inconclusive(draft, 'runs', TEST_PROBLEM_CODES.inputTooLarge);
+        return;
+      case 'input_type_not_supported':
+      case 'permission_denied': {
+        // Names the table, and the column where it is known: nothing ran, and nothing was judged
+        const code = error.reasonCode === 'permission_denied' ? TEST_PROBLEM_CODES.permissionDenied : TEST_PROBLEM_CODES.inputTypeNotSupported;
+        draft.problems.push({ code, ...(table ? { table } : {}), ...(error.input?.column ? { columnName: error.input.column } : {}) });
+        this.inconclusive(draft, 'runs', code);
+        return;
+      }
+      default:
+        this.inconclusive(draft, 'runs', error.reasonCode);
     }
   }
 
@@ -581,7 +760,6 @@ export class DatasetQueryTestService {
     error: unknown,
     sql: string,
     sent: SentStatement,
-    source: ModelSource,
     tables: readonly CatalogTable[],
   ): Promise<void> {
     const failure: WarehouseFailure = classifyWarehouseError(error);
@@ -597,7 +775,7 @@ export class DatasetQueryTestService {
     }
     const problem = problemOfSqlError(error, failure, sql, sent);
     if (problem.code === TEST_PROBLEM_CODES.unknownColumn && problem.columnName) {
-      const suggestion = nearestName(problem.columnName, await this.columnNames(source.connectionId, tables));
+      const suggestion = nearestName(problem.columnName, await this.columnNames(tables));
       if (suggestion) problem.suggestion = suggestion;
     }
     draft.problems.push(problem);
@@ -607,11 +785,11 @@ export class DatasetQueryTestService {
   }
 
   /** The column names of the tables the query reads, for a suggestion; what cannot be read is left out. */
-  private async columnNames(connectionId: string, tables: readonly CatalogTable[]): Promise<string[]> {
+  private async columnNames(tables: readonly CatalogTable[]): Promise<string[]> {
     const names: string[] = [];
     for (const table of tables.slice(0, MAX_TABLES_FOR_SUGGESTION)) {
       try {
-        const { data } = await this.discovery.listColumns(connectionId, table.database, table.schema, table.table);
+        const { data } = await this.discovery.listColumns(table.source.connectionId, table.database, table.schema, table.table);
         names.push(...data.map((c) => c.name));
       } catch {
         // No suggestion from this table
@@ -621,15 +799,13 @@ export class DatasetQueryTestService {
   }
 
   /** Layer 3: whether the login can only read the tables of the query; `unknown` where the engine cannot tell. */
-  private async readOnlyLogin(source: ModelSource, tables: readonly CatalogTable[]): Promise<DatasetQueryTestResponse['readOnlyLogin']> {
+  private async readOnlyLogin(tables: readonly CatalogTable[]): Promise<DatasetQueryTestResponse['readOnlyLogin']> {
     if (tables.length === 0) return 'unknown';
     try {
-      for (const database of new Set(tables.map((t) => t.database))) {
-        const writable = await this.discovery.canWriteTables(
-          source.connectionId,
-          database,
-          tables.filter((t) => t.database === database),
-        );
+      // One answer for the query: a login that can write any of its tables, on any connection, is not read-only
+      for (const place of new Set(tables.map((t) => JSON.stringify([t.source.key, t.database])))) {
+        const here = tables.filter((t) => JSON.stringify([t.source.key, t.database]) === place);
+        const writable = await this.discovery.canWriteTables(here[0].source.connectionId, here[0].database, here);
         if (writable === null) return 'unknown';
         if (writable) return false;
       }
@@ -651,7 +827,7 @@ export class DatasetQueryTestService {
 
   private async finish(
     draft: Draft,
-    context: { modelId: string; userId: string; source: ModelSource; started: number },
+    context: { modelId: string; userId: string; sourceKeys: string[]; started: number; inputRowCap?: number },
   ): Promise<DatasetQueryTestResponse> {
     const checks = [draft.checks.read_only, draft.checks.tables_exist, draft.checks.runs, draft.checks.column_names];
     const status = statusOf(checks);
@@ -670,6 +846,8 @@ export class DatasetQueryTestService {
       durationMs: Date.now() - context.started,
       readOnlyLogin: draft.readOnlyLogin,
       readOnlySession: draft.readOnlySession,
+      ...(draft.inputs ? { inputs: draft.inputs, joinMs: draft.joinMs ?? 0 } : {}),
+      ...(context.inputRowCap !== undefined ? { inputRowCap: context.inputRowCap } : {}),
     };
     const codes = checks.filter((c) => c.code).map((c) => `${c.name}:${c.code}`);
     this.logger.log(
@@ -677,7 +855,8 @@ export class DatasetQueryTestService {
         `${codes.length ? ` (${codes.join(', ')})` : ''}, ${response.columns.length} columns, ${response.rows.length} rows, ${response.durationMs} ms`,
     );
     await this.audit(context.userId, context.modelId, {
-      sourceKeys: [context.source.key],
+      sourceKeys: context.sourceKeys,
+      ...(draft.inputs ? { engine: 'duckdb', inputs: draft.inputs.length, inputRows: draft.inputs.reduce((n, i) => n + i.rows, 0) } : {}),
       status,
       columnCount: response.columns.length,
       rowCount: response.rowCount,

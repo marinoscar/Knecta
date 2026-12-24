@@ -155,9 +155,15 @@ describe('proveRelationship over a query dataset, with the sources of the model 
 
   it('a query over several sources stays inconclusive and sends nothing (#676)', async () => {
     const two: RunSource[] = [...SOURCES, { key: 'ops', connectionId: 'c2', databaseName: 'ops', dbType: 'postgresql' }];
-    const { proof, runner } = await prove(marked(SQL, ['shop', 'ops']), 'customer_totals', 'customers', two);
+    // Written for several sources (each table with its source in front): the proof inside one source cannot read it
+    const across = `SELECT o.customer_id, SUM(o.amount) AS total FROM shop.public.orders o JOIN ops.public.notes n ON n.id = o.id GROUP BY o.customer_id`;
+    const { proof, runner } = await prove(marked(across, ['shop', 'ops']), 'customer_totals', 'customers', two);
     expect(proof).toMatchObject({ checkStatus: 'inconclusive', reasonCode: QUERY_DATASET_NOT_SUPPORTED_YET });
     expect(runner.runRelationshipProof).not.toHaveBeenCalled();
+    // Not written for them: it does not pass the rules of such a query
+    const refused = await prove(marked(SQL, ['shop', 'ops']), 'customer_totals', 'customers', two);
+    expect(refused.proof).toMatchObject({ checkStatus: 'inconclusive', reasonCode: QUERY_NOT_READ_ONLY });
+    expect(refused.runner.runRelationshipProof).not.toHaveBeenCalled();
   });
 
   it('an engine that runs no dataset query: inconclusive, nothing sent', async () => {

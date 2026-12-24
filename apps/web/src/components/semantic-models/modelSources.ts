@@ -117,9 +117,31 @@ export function placeOfDataset(dataset: unknown, sources: readonly SemanticModel
   return matches.length === 1 ? at(matches[0]) : null;
 }
 
-/** The connection of a dataset in words for a model with several; null with one. */
+/**
+ * #676: the sources of a dataset whose query reads two or more connections,
+ * in the order the dataset states them. Empty for every other dataset; a key
+ * the model no longer has is left out.
+ */
+export function sourcesOfCrossQuery(dataset: unknown, sources: readonly SemanticModelSource[] | undefined): SemanticModelSource[] {
+  if (!severalSources(sources) || knectaValue(dataset, 'source_kind') !== 'query') return [];
+  const keys = knectaValue(dataset, 'source_keys');
+  if (!Array.isArray(keys) || keys.length < 2) return [];
+  return keys.flatMap((key) => sources.find((s) => s.key === key) ?? []);
+}
+
+/** The keys of the sources a dataset is on: one for a table or a query on one connection, several for a query over several; empty when not known. */
+export function sourceKeysOfDataset(dataset: unknown, sources: readonly SemanticModelSource[] | undefined): string[] {
+  const cross = sourcesOfCrossQuery(dataset, sources);
+  if (cross.length > 0) return cross.map((s) => s.key);
+  const place = placeOfDataset(dataset, sources);
+  return place ? [place.source.key] : [];
+}
+
+/** The connection of a dataset in words for a model with several; null with one. A query over several connections names each: "Warehouse + Operations". */
 export function datasetSourceLabel(dataset: unknown, sources: readonly SemanticModelSource[] | undefined): string | null {
   if (!severalSources(sources) || !dataset) return null;
+  const cross = sourcesOfCrossQuery(dataset, sources);
+  if (cross.length > 0) return cross.map((s) => sourceLabel(s, sources)).join(' + ');
   const place = placeOfDataset(dataset, sources);
   return place ? sourceLabel(place.source, sources) : 'Not known';
 }

@@ -1,4 +1,4 @@
-import { Client, QueryConfig } from 'pg';
+import { Client, QueryConfig, types as pgTypes } from 'pg';
 import { validateReadOnly } from './read-only-sql';
 import {
   DiscoveryDriver,
@@ -170,6 +170,7 @@ export class PostgreSQLDriver implements DiscoveryDriver {
       ssl: params.useSsl ? { rejectUnauthorized: false } : undefined,
       connectionTimeoutMillis: 10000,
       query_timeout: queryTimeoutMs,
+      types: UTC_TYPES,
     });
     try {
       await client.connect();
@@ -618,6 +619,37 @@ export class PostgreSQLDriver implements DiscoveryDriver {
     return session;
   }
 }
+
+const DATE_VALUE = /^(\d{4})-(\d{2})-(\d{2})$/;
+const TIMESTAMP_VALUE = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,6}))?$/;
+
+/** The moment a date or a timestamp without time zone names when read as UTC; null for a text of another form. */
+function utcMoment(text: string): Date | null {
+  const m = TIMESTAMP_VALUE.exec(text) ?? DATE_VALUE.exec(text);
+  if (!m) return null;
+  const [year, month, day, hour = '0', minute = '0', second = '0', fraction = ''] = m.slice(1);
+  const moment = new Date(0);
+  // Not Date.UTC, which reads a year under 100 as 19xx
+  moment.setUTCFullYear(Number(year), Number(month) - 1, Number(day));
+  moment.setUTCHours(Number(hour), Number(minute), Number(second), Number((fraction ?? '').padEnd(3, '0').slice(0, 3) || 0));
+  return moment;
+}
+
+/**
+ * How values are read from PostgreSQL. A `date` and a `timestamp` (without
+ * time zone) name no moment: the default parser of `pg` reads them in the time
+ * zone of this process, so `2024-02-29` became another day when the API does
+ * not run in UTC. Here they are read as UTC, the same in every process; a
+ * process in UTC reads what it read before. Everything else is `pg`'s own.
+ */
+const UTC_TYPES = {
+  getTypeParser(oid: number, format?: 'text' | 'binary'): (value: any) => unknown {
+    const fallback = (format === 'binary' ? pgTypes.getTypeParser(oid, 'binary') : pgTypes.getTypeParser(oid, 'text')) as (value: any) => unknown;
+    // 1082 date, 1114 timestamp without time zone
+    if (format === 'binary' || (oid !== 1082 && oid !== 1114)) return fallback;
+    return (value: any) => (typeof value === 'string' ? utcMoment(value) : null) ?? fallback(value);
+  },
+};
 
 /** How long after the server's statement timeout the client gives up by itself. */
 const PG_CLIENT_TIMEOUT_MARGIN_MS = 5000;

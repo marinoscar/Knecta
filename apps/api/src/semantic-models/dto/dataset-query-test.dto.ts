@@ -5,7 +5,8 @@ import { z } from 'zod';
  * Body of `POST /api/semantic-models/:id/dataset-queries/test` (#669). The
  * length a query may have is the setting `semanticModel.queryDatasets.maxQueryLength`
  * (422 `QUERY_TOO_LONG`); the limit here is the top of that setting's range.
- * More than one source key is answered 422 `MULTI_SOURCE_NOT_SUPPORTED` by the service.
+ * More than one source key (#676): the query is DuckDB SQL, each table written
+ * `<source>.<schema>.<table>`, and it runs in DuckDB over the rows of its tables.
  */
 export const datasetQueryTestSchema = z
   .object({

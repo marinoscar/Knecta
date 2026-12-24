@@ -30,6 +30,11 @@ export interface QueryDraftPromptParams {
   currentSql: string | null;
   history: readonly DraftTurn[];
   context: string | null;
+  /**
+   * #676: the sources of a query over several. The query is then DuckDB SQL,
+   * and each table is written with its source in front, as the catalog lists it.
+   */
+  sources?: readonly { name: string; engine: string }[];
 }
 
 const fenced = (sql: string) => `\`\`\`sql\n${sql}\n\`\`\``;
@@ -53,8 +58,14 @@ export function buildQueryDraftPrompt(p: QueryDraftPromptParams): string {
 - Dialect: ${p.engine}. Use only syntax this engine accepts.
 - One statement: a single SELECT, which may start with WITH. No second statement and no trailing semicolon.
 - Read only. Never INSERT, UPDATE, DELETE, MERGE, TRUNCATE, CREATE, ALTER, DROP, GRANT, COPY, CALL or EXECUTE, never SELECT ... INTO, never a session or transaction statement, and never a locking clause or hint (FOR UPDATE, FOR SHARE, LOCK IN SHARE MODE, WITH (NOLOCK) and the like).
-- Write every table with its schema, exactly as the catalog lists it (schema.table). A table name without a schema is refused. Only the names of your own WITH queries are written without one.
-- No function in FROM except generate_series and unnest. Never read a file, a path or an address.
+${
+      p.sources
+        ? `- The query reads tables of ${p.sources.length} sources (${p.sources.map((s) => `${s.name}: ${s.engine}`).join('; ')}). Each table is read on its own connection and the join runs in DuckDB: no source sees the tables of another.
+- Write every table with its source in front, exactly as the catalog lists it (source.schema.table, or source.database.schema.table where the catalog lists a database). A table name without its source is refused. Only the names of your own WITH queries are written without one.
+- No function in FROM except generate_series and unnest. Never read a file, a path or an address, and never ATTACH anything.`
+        : `- Write every table with its schema, exactly as the catalog lists it (schema.table). A table name without a schema is refused. Only the names of your own WITH queries are written without one.
+- No function in FROM except generate_series and unnest. Never read a file, a path or an address.`
+    }
 - Use only tables and columns of the catalog below, spelled as listed. Never invent a table or a column. When the catalog does not hold what the request needs, set "sql" to null and say in "explanation" what is missing.
 - Join tables on declared keys and foreign keys where the catalog lists them.
 - Give every result column a plain, distinct name: alias every expression, and alias columns of different tables that share a name.

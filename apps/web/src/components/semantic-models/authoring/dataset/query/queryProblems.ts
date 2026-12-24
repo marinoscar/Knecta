@@ -17,8 +17,8 @@ const RULE_CODES = new Set(['not_a_select', 'multiple_statements', 'writes_data'
 
 export const isRuleProblem = (p: QueryProblem): boolean => RULE_CODES.has(p.code);
 
-/** One problem in a sentence. `sql` gives the word at its place ("DELETE changes data"). */
-export function problemSentence(p: QueryProblem, sql: string): string {
+/** One problem in a sentence. `sql` gives the word at its place ("DELETE changes data"); `inputRowCap` is the row limit the test answered (#676). */
+export function problemSentence(p: QueryProblem, sql: string, inputRowCap?: number): string {
   const word = p.line !== undefined && p.column !== undefined ? sqlTokenAt(sql, p.line, p.column)?.text : undefined;
   const keyword = word && /^[A-Za-z_]+$/.test(word) ? word.toUpperCase() : null;
   switch (p.code) {
@@ -39,7 +39,13 @@ export function problemSentence(p: QueryProblem, sql: string): string {
     case 'write_refused':
       return 'The database refused the query in its read-only session: it tried to change data.';
     case 'unknown_table':
-      return `The table ${p.table ?? 'named here'} was not found. Write it with its schema${p.suggestion ? `. Did you mean ${p.suggestion}?` : '.'}`;
+      return unknownTableSentence(p);
+    case 'input_too_large':
+      return inputTooLargeSentence(p.table, inputRowCap);
+    case 'input_type_not_supported':
+      return inputTypeNotSupportedSentence(p.table, p.columnName);
+    case 'permission_denied':
+      return permissionDeniedSentence(p.table, p.columnName);
     case 'unknown_column':
       return `The column ${p.columnName ?? 'named here'} was not found${p.suggestion ? `. Did you mean ${p.suggestion}?` : '.'}`;
     case 'duplicate_column':
@@ -51,6 +57,74 @@ export function problemSentence(p: QueryProblem, sql: string): string {
     default:
       return `The query has a problem (${p.code}).`;
   }
+}
+
+/**
+ * A name that is no table of the model. In a query over several connections
+ * (#676) the API says why (`reason`): which table, and what to write instead.
+ */
+function unknownTableSentence(p: QueryProblem): string {
+  const table = p.table ?? 'named here';
+  const meant = p.suggestion ? ` Did you mean ${p.suggestion}?` : '';
+  switch (p.reason) {
+    case 'source_missing':
+      return `The table ${table} does not start with a connection of this query. With several connections, write each table as source.schema.table, the source as it is in "Insert a table".${meant}`;
+    case 'source_not_chosen':
+      return `The table ${table} is on a connection this query does not read. Add that connection with "+ Connection", or take the table out of the query.`;
+    case 'not_a_table':
+      return `${p.table ?? 'What is named here'} is not a table of a connection of this query. A query over several connections reads tables only: write source.schema.table, not a file, an address or a function.`;
+    case 'table_as_column':
+      return `The table ${table} stands where a column is read. Name the columns you need, such as alias.column, not the whole table.`;
+    case 'system_catalog':
+      return `${p.table ? `${p.table} is a system table of the database` : 'What is named here is a system table of the database'}. A dataset query cannot read the database's system tables: read the tables that hold your data.`;
+    case 'not_read_for_certain':
+      return `Knecta could not read the table list of this query one way only${p.table ? `, at ${p.table}` : ''}, so the query is not sent. Write the tables after FROM and JOIN in the plain form: schema.table, with an alias if you need one.`;
+    default:
+      return `The table ${table} was not found. Write it with its schema${p.suggestion ? `. Did you mean ${p.suggestion}?` : '.'}`;
+  }
+}
+
+/** The row limit a test answered (`inputRowCap`), as "10,000"; null when the answer has none. */
+export const rowCapWords = (cap: number | null | undefined): string | null => (typeof cap === 'number' && Number.isFinite(cap) && cap > 0 ? cap.toLocaleString('en-US') : null);
+
+/**
+ * #676: a table of a query over several connections has more rows than
+ * Knecta reads from one table. Nothing ran, so this says nothing about the
+ * query itself. `inputRowCap` is the limit in force, as the test answered it
+ * (`dataAgent.research.intermediateRowCap`); without it no number is said.
+ */
+export function inputTooLargeSentence(table: string | undefined, inputRowCap?: number): string {
+  const cap = rowCapWords(inputRowCap);
+  return `${table ? `The table ${table}` : 'A table of the query'} has more rows than Knecta reads from one table for a query over several connections${cap ? ` (${cap})` : ''}. Nothing ran, so nothing says your query is wrong. Read fewer or smaller tables in the query, or filter the rows upstream, in a view on the connection.`;
+}
+
+/**
+ * #676: a column of a table of a query over several connections has a type
+ * (an interval, an enum, a number with more digits than fit) or a value that
+ * cannot be carried into the join so that it compares and adds up as in its
+ * own database. Nothing was joined. A cast in the query does not help: the
+ * table is read before the query runs.
+ */
+export function inputTypeNotSupportedSentence(table: string | undefined, column: string | undefined): string {
+  const where = column ? `The column ${column}${table ? ` of the table ${table}` : ''}` : table ? `A column of the table ${table}` : 'A column of a table of the query';
+  return `${where} has a type or a value that Knecta cannot carry exactly into the join of a query over several connections. Nothing was joined, so nothing says your query is wrong. Leave the column out of the query, or create a view in that database that casts it, and read the view.`;
+}
+
+/** #676: the login of a connection may not read a table (or a column) of a query over several connections, or cannot tell whether it exists. */
+export function permissionDeniedSentence(table: string | undefined, column: string | undefined): string {
+  const what = column ? `the column ${column}${table ? ` of the table ${table}` : ''}` : table ? `the table ${table}` : 'a table of the query';
+  return `The login of the connection can no longer read ${what}, or cannot tell whether it exists. Nothing ran, so nothing says your query is wrong. Ask the owner of the connection for read access, then test again.`;
+}
+
+/**
+ * The row limit in the note of a query over several connections: the number
+ * once a test answered it, else that an administrator sets one.
+ */
+export function inputRowCapNote(inputRowCap?: number): string {
+  const cap = rowCapWords(inputRowCap);
+  return cap
+    ? `A table with more than ${cap} rows is not read, and the query then does not run.`
+    : 'A table with more rows than the limit an administrator sets is not read, and the query then does not run.';
 }
 
 /** "Line 4", or nothing when the problem has no place. */
@@ -70,6 +144,12 @@ const CHECK_PASSED: Record<QueryCheckName, string> = {
   column_names: 'Every column of the result has a name of its own.',
 };
 
+/** #676: the same checks, said for a query that Knecta runs itself over several connections. */
+const CHECK_PASSED_SEVERAL: Partial<Record<QueryCheckName, string>> = {
+  tables_exist: 'Every table the query names is on its connection.',
+  runs: 'Knecta read each table on its own connection, read-only, and ran the query itself.',
+};
+
 const INCONCLUSIVE: Record<string, string> = {
   connection_unavailable: 'The connection could not be reached.',
   timeout: 'The database did not answer in time.',
@@ -79,10 +159,29 @@ const INCONCLUSIVE: Record<string, string> = {
   database_unknown: 'The query names a database that is not the one of this model.',
 };
 
-/** What one check found, in a sentence. */
-export function checkSentence(c: QueryTestCheck): string {
-  if (c.outcome === 'passed') return CHECK_PASSED[c.name];
+/** The table of the `input_too_large` problem of a result, when it names one. */
+const tooLargeTable = (result: Pick<QueryTestResult, 'problems'> | undefined): string | undefined => result?.problems.find((p) => p.code === 'input_too_large')?.table;
+
+/**
+ * Why a query over several connections did not run, when the answer names the
+ * table (and the column) it stopped at: a sentence with what to do. Null for
+ * every other reason.
+ */
+function inputSentence(code: string | undefined, result: Pick<QueryTestResult, 'problems' | 'inputRowCap'> | undefined): string | null {
+  const problem = (c: string) => result?.problems.find((p) => p.code === c);
+  if (code === 'input_too_large' || (code === undefined && tooLargeTable(result) !== undefined)) return inputTooLargeSentence(tooLargeTable(result), result?.inputRowCap);
+  if (code === 'input_type_not_supported') return inputTypeNotSupportedSentence(problem(code)?.table, problem(code)?.columnName);
+  // A check of a query on one connection has the code and no problem: the short sentence then
+  if (code === 'permission_denied' && problem(code)) return permissionDeniedSentence(problem(code)?.table, problem(code)?.columnName);
+  return null;
+}
+
+/** What one check found, in a sentence. `result` gives the table an inconclusive check is about, and whether Knecta ran the query itself. */
+export function checkSentence(c: QueryTestCheck, result?: Pick<QueryTestResult, 'problems' | 'inputs' | 'inputRowCap'>): string {
+  if (c.outcome === 'passed') return result?.inputs ? (CHECK_PASSED_SEVERAL[c.name] ?? CHECK_PASSED[c.name]) : CHECK_PASSED[c.name];
   if (c.outcome === 'not_run') return 'Not run, because a check before it did not pass.';
+  const input = c.outcome === 'inconclusive' && c.code ? inputSentence(c.code, result) : null;
+  if (input) return `Could not be checked. ${input}`;
   if (c.outcome === 'inconclusive') return `Could not be checked. ${INCONCLUSIVE[c.code ?? ''] ?? 'Try again.'}`;
   return c.name === 'read_only' ? 'The query was refused before it reached the database.' : 'Did not pass: see the problems.';
 }
@@ -94,6 +193,9 @@ export const OUTCOME_STATUS: Record<QueryCheckOutcome, string> = { passed: 'comp
 /** Why a test that did not pass could not be finished, in a sentence. */
 export function inconclusiveSentence(result: QueryTestResult): string {
   const open = result.checks.find((c) => c.outcome === 'inconclusive');
+  // Not a fault of the query, and testing again changes nothing: the table, the column or the access has to change
+  const input = inputSentence(open?.code, result);
+  if (input) return `The query could not be tested. ${input}`;
   return `The query could not be tested. ${INCONCLUSIVE[open?.code ?? ''] ?? 'A check could not run.'} Nothing says it is wrong: test it again.`;
 }
 

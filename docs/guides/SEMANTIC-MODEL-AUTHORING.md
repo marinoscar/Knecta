@@ -52,6 +52,29 @@ The **Relationships** section has three sources: the foreign keys of the databas
 
 **Save and accept** accepts the new dataset, its fields and the ticked relationships. It works only when the check of the dataset and of every ticked relationship passed: untick the ones that failed, or save without accepting.
 
+## Add a dataset from a query
+
+A dataset can be the result of a read-only query. On the **Datasets** tab press **Add dataset**, then choose **From a query**. The choice is hidden when an administrator turned query datasets off.
+
+1. Write the query, or press **Ask AI** and describe the dataset.
+2. Press **Test query**. You see the columns, the first rows and the checks. Nothing is stored.
+3. Press **Continue to the dataset**. Name it, choose the primary key and save.
+
+### Read two connections in one query
+
+1. In the query step press **Connection** (the + button) and choose the other connection. A note says what changes.
+2. Write DuckDB SQL. Start each table with its source, such as `shop_warehouse.public.orders`. **Insert a table** asks which connection and writes the name for you. If a connection has no fixed database, the name also holds the database. Type it yourself when the model uses none of its databases yet.
+3. Press **Test query**. You see how many rows were read on each connection and how long the join took.
+4. Continue and save as above.
+
+Keep in mind:
+
+- Knecta reads each table on its own connection, read-only, and joins the rows itself. A table with more rows than the limit is not read, and the query does not run.
+- It is slower than a query on one connection, and it works only inside Knecta. The export keeps the query, but other tools cannot run it.
+- You cannot change the connections of a stored dataset. Add a new dataset instead.
+
+Design picture: [a query over two connections](../ux/mocks/semantic-model-query-datasets/05-two-connections.png). Rules: [Several connections](../specs/SEMANTIC-MODELS.md#several-connections-676).
+
 ## Edit a dataset or a field
 
 Press **Edit** on a dataset. A field of a stored dataset opens in its own editor and is saved on its own. This is the only place to rename a stored field. **Add field** above the fields table adds one.

@@ -58,6 +58,8 @@ const CASES: Record<TreatmentAction, Case> = {
   revalidate_verified_query: { params: { queryId: 'q-1' }, expected: { kind: 'link', label: 'Open verified query', to: '/ontologies/onto-1?section=verified&query=q-1' }, needs: 'edit ontologies' },
   refresh_value_index: { params: {}, expected: { kind: 'action', label: 'Refresh stored values', action: 'refresh_value_index' }, needs: 'edit ontologies' },
   grant_read_access: { params: { statement: 'GRANT SELECT ON t TO <role>;' }, expected: { kind: 'copy', label: 'Copy the grant statement', text: 'GRANT SELECT ON t TO <role>;' } },
+  // #676: done in the warehouse or in the query editor; the confirming check-up is its own step
+  change_query_input: { params: { reason: 'input_too_large', table: 'crm.accounts' }, expected: null },
   test_connection: { params: {}, expected: { kind: 'link', label: 'Open connections', to: '/connections' }, needs: 'test connections' },
   open_model_validation: { params: {}, expected: { kind: 'link', label: 'Open the semantic model', to: '/semantic-models/sm-1' }, needs: 'edit semantic models' },
   rerun_checkup: { params: {}, expected: { kind: 'action', label: 'Run check-up', action: 'rerun_checkup' }, needs: 'edit ontologies' },

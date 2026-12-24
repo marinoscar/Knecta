@@ -34,6 +34,8 @@ import { type CatalogRead, SchemaDrift, computeSchemaDrift } from './schema-drif
 export interface InSource {
   sourceKey?: string;
   database?: string;
+  /** #676: the sources of a query dataset over several sources, in place of `sourceKey`. */
+  sourceKeys?: string[];
 }
 
 type Lists = Pick<
@@ -183,12 +185,26 @@ export async function readModelDrift(
   }
 
   for (const q of queries) {
-    const at: InSource & FromQuery = { ...(several && q.sourceKey ? { sourceKey: q.sourceKey } : {}), sourceKind: 'query' };
+    const at: InSource & FromQuery = {
+      ...(several && q.sourceKey ? { sourceKey: q.sourceKey } : {}),
+      ...(q.sourceKeys ? { sourceKeys: q.sourceKeys } : {}),
+      sourceKind: 'query',
+    };
     for (const list of ['removedTables', 'newColumns', 'removedColumns', 'changedTypes'] as const) {
       (merged[list] as object[]).push(...q[list].map((entry) => ({ ...at, ...entry })));
     }
     // Not compared: said with its reason, so that it never reads as "no drift"
-    if (!q.checked) merged.inconclusiveTables.push({ ...at, dataset: q.dataset, table: '', reasonCode: q.reasonCode ?? QUERY_NOT_READ });
+    // (#676: with the table of a query over several sources that the reason is about, and its source)
+    if (!q.checked) {
+      merged.inconclusiveTables.push({
+        ...at,
+        ...(q.input ? { sourceKey: q.input.sourceKey } : {}),
+        dataset: q.dataset,
+        table: q.input?.table ?? '',
+        ...(q.input?.column ? { column: q.input.column } : {}),
+        reasonCode: q.reasonCode ?? QUERY_NOT_READ,
+      });
+    }
   }
 
   const status = statusOf(drifts, queries);
@@ -210,7 +226,7 @@ export async function readModelDrift(
             sourceStatus(
               s.key,
               drifts.filter((_, i) => scopes[i].source === s),
-              queries.filter((q) => q.sourceKey === s.key),
+              queries.filter((q) => q.sourceKey === s.key || q.sourceKeys?.includes(s.key)),
             ),
           ),
         }

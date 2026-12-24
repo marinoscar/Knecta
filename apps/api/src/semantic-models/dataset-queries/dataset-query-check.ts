@@ -60,6 +60,8 @@ export interface DatasetQueryInspection {
   columns: QueryResultColumn[];
   /** The source the query runs on. */
   sourceKey: string;
+  /** Every source the query reads: one, or those of a query over several sources (#676). */
+  sourceKeys: string[];
   readOnlySession: 'in_place' | 'not_offered' | 'not_checked';
 }
 
@@ -187,7 +189,8 @@ export function datasetFromQuery(input: {
   sql: string;
   columns: readonly QueryResultColumn[];
   primaryKey: readonly string[];
-  sourceKey: string;
+  /** The source the query reads; several for a query run in DuckDB (#676). */
+  sourceKeys: readonly string[];
 }): OSIDataset {
   const key = new Set(input.primaryKey.map(lc));
   const { dataset } = buildDataset(
@@ -217,6 +220,6 @@ export function datasetFromQuery(input: {
   );
   // The 0.1.1 schema has no place for the data types and the dataset label but the extension
   moveKnectaDataToExtensions({ semantic_model: [{ datasets: [dataset] }] });
-  setDatasetQuery(dataset, input.sql, [input.sourceKey]);
+  setDatasetQuery(dataset, input.sql, [...input.sourceKeys]);
   return dataset;
 }
