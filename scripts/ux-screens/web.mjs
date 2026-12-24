@@ -220,6 +220,60 @@ const sma5Model = () => {
   model.model.semantic_model[0].datasets.find((d) => d.name === 'order_items').fields = [smField('order_item_id', 'Order item id', 'integer', 'Identifier of the order line.', { pk: true })];
   return model;
 };
+// QDS.6 (#672, mocks of docs/ux/mocks/semantic-model-query-datasets/): a dataset from a query. Made-up names and values only.
+const QDS_SQL = [
+  'SELECT c.customer_id,', '       c.full_name,', '       c.email,', '       d.segment,', '       d.loyalty_tier,', '       d.city,', '       d.signed_up_at',
+  'FROM public.customers c', 'JOIN public.customer_details d', '  ON d.customer_id = c.customer_id',
+].join('\n');
+const QDS_BLOCKED_SQL = `${QDS_SQL};\nDELETE FROM public.customer_details WHERE loyalty_tier IS NULL`;
+const QDS_READS = ['customers', 'customer_details'].map((table) => ({ sourceKey: 'main', database: 'retail', schema: 'public', table }));
+const QDS_COLUMNS = [
+  ['customer_id', 'integer', 'customers'], ['full_name', 'text', 'customers'], ['email', 'text', 'customers', true], ['segment', 'text', 'customer_details'],
+  ['loyalty_tier', 'text', 'customer_details'], ['city', 'text', 'customer_details'], ['signed_up_at', 'timestamp', 'customer_details'],
+].map(([name, dataType, table, hidden]) => ({ name, dataType, fromTable: `retail.public.${table}`, ...(hidden ? { hidden: true } : {}) }));
+const QDS_ROWS = [
+  [1041, 'María Fernández', '[hidden]', 'Retail', 'Gold', 'San José', '2024-03-11T09:12:00Z'], [1042, 'José Ramírez', '[hidden]', 'Wholesale', 'Silver', 'Heredia', '2024-03-14T16:40:00Z'],
+  [1043, 'Camila Ortega', '[hidden]', 'Retail', 'Bronze', 'Cartago', '2024-04-02T11:05:00Z'], [1044, 'Andrés Morales', '[hidden]', 'Retail', 'Gold', 'Alajuela', '2024-04-19T08:31:00Z'],
+  [1045, 'Valentina Rojas', '[hidden]', 'Wholesale', 'Gold', 'San José', '2024-05-06T14:22:00Z'],
+];
+const QDS_CHECKS = (outcomes) => ['read_only', 'tables_exist', 'runs', 'column_names'].map((name, i) => ({ name, outcome: outcomes[i] }));
+const QDS_PASSED = {
+  status: 'passed', checks: QDS_CHECKS(['passed', 'passed', 'passed', 'passed']), problems: [], columns: QDS_COLUMNS, reads: QDS_READS, rows: QDS_ROWS,
+  rowCount: 18204, rowCountReason: null, truncated: true, durationMs: 840, readOnlyLogin: true, readOnlySession: 'in_place',
+};
+// A blocked query opens no connection, so the two layers behind the rules were not checked (record §21)
+const QDS_BLOCKED = {
+  status: 'blocked', checks: QDS_CHECKS(['failed', 'not_run', 'not_run', 'not_run']), problems: [{ code: 'writes_data', line: 11, column: 1 }, { code: 'multiple_statements', line: 11, column: 1 }],
+  columns: [], reads: [], rows: [], rowCount: null, rowCountReason: null, truncated: false, durationMs: 3, readOnlyLogin: 'unknown', readOnlySession: 'not_checked',
+};
+const qdsRespond = (test = QDS_PASSED) => (method, path) => {
+  const p = path.split('?')[0];
+  if (/\/dataset-queries\/test$/.test(p)) return test;
+  if (/\/dataset-queries\/draft$/.test(p)) return { sql: QDS_SQL, explanation: 'Each customer with the details kept in customer_details, joined on customer_id. One row per customer.', reads: QDS_READS, changed: [], problems: [], traceId: 'tr-q1' };
+  if (/\/elements\/check$/.test(p)) return sma5Check({ status: 'passed', reasonCode: null, evidence: { fields: 7, computedFields: 0, resultColumns: 7, primaryKey: ['customer_id'], readOnlySession: 'in_place' } });
+  if (method === 'GET' && /\/semantic-models\/m-1$/.test(p)) return sma5Model();
+  return undefined;
+};
+/** "Add dataset", "From a query", Continue: the query step. */
+const qdsQueryStep = async (p) => {
+  await p.getByRole('radio', { name: /From a query/ }).check();
+  await p.getByRole('button', { name: 'Continue', exact: true }).click();
+  await p.getByRole('heading', { name: 'New dataset from a query' }).waitFor();
+};
+const qdsAskAi = async (p) => {
+  await p.getByRole('button', { name: 'Ask AI' }).click();
+  await p.getByLabel('Ask for a query or a change').fill('Customers with their segment, loyalty tier and city');
+  await p.getByRole('button', { name: 'Send to the AI' }).click();
+  await p.getByText('In the editor').waitFor();
+};
+const qdsWrite = async (p, sql) => {
+  await p.getByRole('textbox', { name: 'Query' }).fill(sql);
+};
+const qdsTest = async (p, text) => {
+  await p.getByRole('button', { name: 'Test query' }).click();
+  await p.getByText(text).first().waitFor();
+};
+
 /** A stored dataset or field: what the dry run of a rename answers, and the relationships of orders. */
 const SMA5_DEPENDENTS = [
   { kind: 'relationship', key: 'orders_to_customers', change: 'check_reset' },
@@ -1236,8 +1290,8 @@ const systemSettings = {
   ui: { allowUserThemeOverride: true }, features: { dataImports: true, webSearch: false, sharing: true },
   auth: { password: { minLength: 12, blockCommon: true, lockoutThreshold: 5, lockoutMinutes: 15 } },
   agents: {},
-  // Semantic models card (SMQ.21, #484): the domain suggestion, as the API defaults it.
-  semanticModel: { domains: { enabled: true, max: 12 } },
+  // Semantic models card (SMQ.21, #484; QDS.6, #672): the domain suggestion and datasets from a query, as the API defaults them.
+  semanticModel: { domains: { enabled: true, max: 12 }, queryDatasets: { enabled: true, maxQueryLength: 20000, testRowLimit: 50, testTimeoutSeconds: 30, ai: { enabled: true } } },
   // Ontology Doctor card (OD.13, #581), as the API defaults it.
   ontologyDoctor: {
     enabled: true, schedule: { enabled: true, quickTimeUtc: '06:00', fullWeekday: 0, fullTimeUtc: '02:00' }, quick: { timeoutSeconds: 120 },
@@ -2172,6 +2226,33 @@ const SHOTS = [
     },
   ].map(({ name, check = () => SMA5_CHECKS[0], ...shot }) => ({
     name: `semantic-model-add-dataset-${name}`, path: '/semantic-models/m-1/datasets?dataset=orders&addDataset=1', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: sma5Respond(check), ...shot,
+  })),
+  // QDS.6 (#672): a dataset from a query. The choice with its three ways, the query with Ask AI, a passed test,
+  // a query that was refused, the dataset step, and the query step on a phone.
+  ...[
+    { name: 'choice', viewports: ['desktop', 'phone'], action: async (p) => { await p.getByRole('radio', { name: /From a query/ }).check(); await p.waitForTimeout(300); } },
+    { name: 'ask-ai', viewports: ['desktop', 'phone'], action: async (p) => { await qdsQueryStep(p); await qdsAskAi(p); await p.waitForTimeout(500); } },
+    { name: 'tested', viewports: ['desktop', 'phone'], tall: true, action: async (p) => { await qdsQueryStep(p); await qdsWrite(p, QDS_SQL); await qdsTest(p, 'Test passed'); await p.waitForTimeout(500); } },
+    {
+      name: 'blocked', viewports: ['desktop', 'phone'], tall: true, respond: qdsRespond(QDS_BLOCKED),
+      action: async (p) => { await qdsQueryStep(p); await qdsWrite(p, QDS_BLOCKED_SQL); await qdsTest(p, 'This query was not sent to the database'); await p.waitForTimeout(500); },
+    },
+    {
+      name: 'dataset', viewports: ['desktop', 'phone'], tall: true,
+      action: async (p) => {
+        await qdsQueryStep(p);
+        await qdsWrite(p, QDS_SQL);
+        await qdsTest(p, 'Test passed');
+        await p.getByRole('button', { name: /Continue to the dataset|Continue/ }).last().click();
+        await p.getByRole('heading', { name: 'New dataset', exact: true }).waitFor();
+        await p.getByLabel(/^Name/).first().fill('customers_360');
+        await sma6Pick(p, /Primary key/, 'customer_id');
+        await p.getByRole('heading', { name: 'New dataset', exact: true }).click();
+        await p.waitForTimeout(500);
+      },
+    },
+  ].map(({ name, ...shot }) => ({
+    name: `semantic-model-query-dataset-${name}`, path: '/semantic-models/m-1/datasets?dataset=orders&addDataset=1', modes: ['dark'], settle: 1200, respond: qdsRespond(), ...shot,
   })),
   // A stored dataset in the editor, one of its fields with a new name, and what a rename changes
   ...[
