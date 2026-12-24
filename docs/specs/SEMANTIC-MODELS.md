@@ -302,7 +302,7 @@ model SemanticModelRun {
 | `selection` | JSONB | No | `[{ connectionId, database, schema, table }]`, the tables of the run. Null on older runs; the API then derives it from the columns above |
 | `status` | Enum | Yes | Run status (pending, planning, executing, completed, failed, cancelled) |
 | `plan` | JSONB | No | What the run was asked to do beyond its tables: the scope of a regeneration run, or `{ kind: "generation", description }` when the creator gave a model description. Null otherwise |
-| `progress` | JSONB | No | Per-table progress: `{ completedTables, totalTables, percentComplete, partialModel, tableStatus[], tokensUsed, elapsedMs }` |
+| `progress` | JSONB | No | Per-table progress: `{ completedTables, totalTables, percentComplete, partialModel, tableStatus[], tokensUsed, elapsedMs }`. While the tables are profiled: `{ currentStep: "profile_tables", currentStepLabel, profiledTables, totalTables, failedTables[], completedTables: 0, percentComplete (0-20), tokensUsed, steps }`, written when the step starts and as tables end; `profiledTables` counts the tables that ended, failed ones included (#755) |
 | `errorMessage` | String | No | Error details if status is failed |
 | `report` | JSONB | No | Run report (SMQ.2), see "Run report". Written when the run ends, whatever the outcome; null on runs recorded before SMQ.2 |
 | `promptTokens` | Int | No | Prompt tokens of every LLM call of the run (BM.19). Null on runs recorded before the column existed |
@@ -1548,7 +1548,8 @@ POST /api/semantic-models/runs/:runId/stream
 | `run_start` | `{}` | Agent execution started |
 | `step_start` | `{ step, label }` | Node execution started |
 | `step_end` | `{ step }` | Node execution completed |
-| `progress` | `{ currentTable, totalTables, tableName, sourceKey?, phase, percentComplete }` | Per-table progress update (`sourceKey` on this and the next two: several sources only) |
+| `progress` | `{ currentTable, totalTables, tableName, sourceKey?, phase, percentComplete }` | Per-table progress update (`sourceKey` on this and the next three: several sources only) |
+| `table_profiled` | `{ tableName, sourceKey?, profiledTables, totalTables, percentComplete }` | A table was profiled, or failed to be: `profiledTables` of `totalTables` have ended (#755) |
 | `table_complete` | `{ tableName, sourceKey?, tableIndex, totalTables, datasetName }` | Table processing completed |
 | `table_error` | `{ tableName, sourceKey?, error }` | Table processing failed |
 | `text` | `{ content }` | Step description or LLM-generated text |

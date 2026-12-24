@@ -53,6 +53,7 @@ export type RunWithStarter = RunWithReport & { createdByUserId?: string | null }
 export type RunProgressEvent =
   | { type: 'step_start'; step: string; label: string }
   | { type: 'progress'; totalTables: number; percentComplete: number }
+  | { type: 'table_profiled'; profiledTables: number; totalTables: number; percentComplete: number }
   | { type: 'table_complete'; totalTables: number }
   | { type: 'table_error'; tableName: string }
   | { type: 'token_update'; tokensUsed: { prompt: number; completion: number; total: number } }
@@ -63,7 +64,7 @@ const orderOf = (step: string | null | undefined) => (RUN_STEPS as readonly stri
 /**
  * `next` over `prev`. The API replaces the whole progress at each step, so a
  * field can be missing from the next one, and it can announce a step after a
- * later one: what is known stays, and the step never goes back.
+ * later one: what is known stays, and the step and the profiled tables never go back.
  */
 export function mergeProgress(prev: RunProgressState | null, next: RunProgressState | null): RunProgressState {
   const merged: RunProgressState = { ...prev };
@@ -72,6 +73,7 @@ export function mergeProgress(prev: RunProgressState | null, next: RunProgressSt
     merged.currentStep = prev.currentStep;
     merged.currentStepLabel = prev.currentStepLabel;
   }
+  if (prev?.profiledTables !== undefined) merged.profiledTables = Math.max(prev.profiledTables, merged.profiledTables ?? 0);
   merged.percentComplete = Math.max(prev?.percentComplete ?? 0, next?.percentComplete ?? 0);
   return merged;
 }
@@ -84,6 +86,9 @@ export function applyRunEvent(prev: RunProgressState, event: { type: string }): 
       return mergeProgress(prev, { currentStep: e.step, currentStepLabel: e.label });
     case 'progress':
       return mergeProgress(prev, { totalTables: e.totalTables, percentComplete: e.percentComplete });
+    // A failed table counts here too; its name comes with `table_error`
+    case 'table_profiled':
+      return mergeProgress(prev, { profiledTables: e.profiledTables, totalTables: e.totalTables, percentComplete: e.percentComplete });
     case 'table_complete':
       return mergeProgress(prev, { totalTables: e.totalTables, completedTables: (prev.completedTables ?? 0) + 1 });
     case 'table_error':

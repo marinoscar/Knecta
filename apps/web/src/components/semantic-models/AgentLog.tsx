@@ -64,6 +64,8 @@ type StreamEvent =
   | { type: 'step_start'; step: string; label: string }
   | { type: 'step_end'; step: string }
   | { type: 'progress'; currentTable: number; totalTables: number; tableName: string; phase: 'discover' | 'generate'; percentComplete: number }
+  /** Only for `onEvent`: the log already has a line per table. */
+  | { type: 'table_profiled'; tableName: string; sourceKey?: string; profiledTables: number; totalTables: number; percentComplete: number }
   | { type: 'table_complete'; tableName: string; tableIndex: number; totalTables: number; datasetName: string }
   | { type: 'table_error'; tableName: string; error: string }
   | { type: 'relationship_checked'; relationship: CheckedRelationship | null }

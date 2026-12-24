@@ -130,6 +130,52 @@ describe('a run over one connection', () => {
   });
 });
 
+describe('profiling the tables (#755)', () => {
+  const PROFILING: RunProgressState = { currentStep: 'profile_tables', currentStepLabel: 'Profiling Tables', profiledTables: 23, completedTables: 0, totalTables: 66, failedTables: [], percentComplete: 7 };
+  const profileDetail = (p: RunProgressState, outcome: 'running' | 'completed' | 'stopped' = 'running') => runPhases(p, { sources: 1, tables: 66, outcome })[0].detail;
+
+  it('counts the tables from the polled progress, then says how many there were', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let polled: RunProgressState = { ...PROFILING, profiledTables: 24, failedTables: ['public.a', 'public.b'] };
+    server.use(http.get('*/api/semantic-models/runs/run-1', () => HttpResponse.json({ data: live(polled) })));
+    show(live(PROFILING));
+    expect(phase('Profile the tables')).toHaveTextContent('23 of 66In progress');
+    expect(phase('Describe tables and fields')).toHaveTextContent('Waiting');
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(RUN_POLL_MS + 50);
+    });
+    expect(await screen.findByText('24 of 66, 2 failed')).toBeInTheDocument();
+    polled = { currentStep: 'describe_datasets', currentStepLabel: 'Describing Datasets', completedTables: 1, totalTables: 66, percentComplete: 21 };
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(RUN_POLL_MS + 50);
+    });
+    expect(await screen.findByText('66 tables')).toBeInTheDocument();
+    expect(phase('Profile the tables')).toHaveTextContent('66 tablesDone');
+  });
+
+  it('counts from the start of the step, and keeps the count of a run that stopped in it', () => {
+    expect(profileDetail({ ...PROFILING, profiledTables: 0 })).toBe('0 of 66');
+    expect(profileDetail({ ...PROFILING, failedTables: ['public.a'] }, 'stopped')).toBe('23 of 66, 1 failed');
+    expect(profileDetail(PROFILING, 'completed')).toBe('66 tables');
+  });
+
+  it('says only how many tables there are when the run does not count them', () => {
+    const { profiledTables: _, ...older } = PROFILING;
+    expect(profileDetail(older)).toBe('66 tables');
+    expect(mergeProgress(older, older)).not.toHaveProperty('profiledTables');
+  });
+
+  it('follows the stream: a failed table is counted once, and the count never goes back', () => {
+    const profiled = (profiledTables: number, percentComplete: number) => ({ type: 'table_profiled', tableName: 'public.a', profiledTables, totalTables: 66, percentComplete });
+    const events = [{ type: 'step_start', step: 'profile_tables', label: 'Profiling Tables' }, { type: 'table_error', tableName: 'public.a' }, profiled(2, 1), profiled(1, 0)];
+    const p = events.reduce<RunProgressState>(applyRunEvent, {});
+    expect(p).toEqual({ currentStep: 'profile_tables', currentStepLabel: 'Profiling Tables', profiledTables: 2, totalTables: 66, percentComplete: 1, failedTables: ['public.a'] });
+    expect(profileDetail(p)).toBe('2 of 66, 1 failed');
+    expect(mergeProgress(p, { profiledTables: 1 }).profiledTables).toBe(2);
+    expect(mergeProgress(p, { currentStep: 'describe_datasets' }).profiledTables).toBe(2);
+  });
+});
+
 describe('progress', () => {
   it('collects the events of the stream; a null relationship was not checked', () => {
     const events = [
