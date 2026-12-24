@@ -1219,6 +1219,15 @@ Without Neo4j, a local run can add `E2E_MEMORY_GRAPH=1`, which holds the graph i
 
 CI runs the other opt-in PostgreSQL specs of query datasets in the job **Dataset Query Integration** (`dataset-query-integration` in `.github/workflows/ci.yml`): `dataset-query-authoring.pg`, `dataset-query-test.pg`, `dataset-query-proofs.pg`, `dataset-query-readers.pg`, `dataset-query-data-agent.pg`, `dataset-query-cross-source.pg` and `dataset-query-cross-source-fidelity.adversarial.pg`, with `dataset-query-cross-source-timezone.pg` as its own step under `TZ=Asia/Tokyo`.
 
+`apps/api/test/driver-names.pg.integration.spec.ts` checks that the PostgreSQL driver, and the discovery service over it (the distinct values of the value index), read the table they are asked for when names hold a hyphen, a space, a dot, a quote, mixed case or an accent (#740); every odd name has decoy tables beside it. It runs only when `DRIVER_NAMES_IT_DATABASE` names a throwaway database, creates and drops its own schemas, and has its own step in the same CI job:
+
+```bash
+cd apps/api
+DRIVER_NAMES_IT_DATABASE=it740 POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 \
+  POSTGRES_USER=postgres POSTGRES_PASSWORD=postgres \
+  npx jest --config ./test/jest.config.js driver-names.pg
+```
+
 ## Test Configuration
 
 ### Backend Configuration

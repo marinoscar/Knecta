@@ -842,6 +842,19 @@ All drivers follow the same pattern:
 - Databricks: `@databricks/sql`
 - Snowflake: `snowflake-sdk`
 
+### Names in the SQL a driver builds
+
+A driver builds SQL itself for sample data, column statistics, value overlap and some listings. It never changes a name in it (#740): a name that lost a character could be the name of another table, whose rows would then be read (`sec-ret` read as `secret`).
+
+- **One helper.** `quoteIdentifier` and `quoteAddress` in `apps/api/src/connections/drivers/query-helpers.ts` write the name in double quotes, with each `"` inside doubled. PostgreSQL, Snowflake and the data lake drivers (DuckDB) use it. Hyphens, spaces, dots, quotes, letter case and accents all reach the engine as they are. A new driver uses the helper too, or one with its engine's quote character.
+- **Discovery SQL too.** `DiscoveryService.getDistinctColumnValues` (the value index), profiling, the relationship proofs and the key reads quote through the same helper (`quoteIdent` and `profileTableRef` in `apps/api/src/discovery/table-profile-sql.ts`). `quoteIdent` does not know the engine: the 63-byte limit is checked for the table of each statement, and for the columns of a key read and of `getDistinctColumnValues`, but not for the columns of a profile or a relationship proof.
+- **One name per argument.** A caller passes the schema, the table and the column apart. `public.orders` passed as a table is the table with that dot in its name.
+- **Refused, not read.** A name that would not reach the engine unchanged is an error that names the table (`Cannot read table "s1"."...": the name ... is empty`), before the driver connects: an empty name, one with a NUL character, one that is not valid Unicode text, and on PostgreSQL one longer than 63 bytes in UTF-8, which the server would cut without an error.
+- **Where a name is a value** (`information_schema`, `pg_class`), it is a bound parameter and is not quoted.
+- MySQL, SQL Server and Databricks build no SQL with names: they have only the connection test.
+
+`apps/api/test/driver-names.pg.integration.spec.ts` checks it on a real PostgreSQL, with decoy tables beside each odd name (`docs/TESTING.md`).
+
 ### Snowflake schema discovery
 
 `SnowflakeDriver` (`apps/api/src/connections/drivers/snowflake.driver.ts`) lists what the connection's role can see.
@@ -855,7 +868,7 @@ All drivers follow the same pattern:
 
 - `SHOW` does not depend on the session's current database, because the schema name is fully qualified.
 - The list holds every kind of table and view, including external tables and materialized views.
-- The schema and table listings quote names exactly as given, with `"` doubled.
+- Every statement quotes names exactly as given ([Names in the SQL a driver builds](#names-in-the-sql-a-driver-builds)).
 - Row counts come from the `rows` column of `SHOW TABLES`. Views have none.
 
 **Known limit.** Snowflake returns at most 10,000 rows per `SHOW` statement. A schema with more than 10,000 tables, or more than 10,000 views, is listed in part.
