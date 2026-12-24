@@ -235,9 +235,6 @@ import type {
   SemanticModelValidation,
   SemanticModelRun,
   CreateRunPayload,
-  DatabaseInfo,
-  SchemaInfo,
-  TableInfo,
   ColumnInfo,
   LLMProviderInfo,
   LLMProviderDetail,
@@ -250,7 +247,6 @@ import type {
   OntologyGraphDataset,
   OntologyGraphOverview,
   OntologyGraphSearchResponse,
-  OntologyRebuildResult,
   VerifiedQuery,
   VerifiedQueriesResponse,
   VerifiedQueryPayload,
@@ -517,18 +513,6 @@ export async function deleteSemanticModelRun(runId: string): Promise<void> {
 // Discovery API
 // ==========================================
 
-export async function getConnectionDatabases(connectionId: string): Promise<DatabaseInfo[]> {
-  return api.get<DatabaseInfo[]>(`/connections/${connectionId}/databases`);
-}
-
-export async function getConnectionSchemas(connectionId: string, database: string): Promise<SchemaInfo[]> {
-  return api.get<SchemaInfo[]>(`/connections/${connectionId}/databases/${encodeURIComponent(database)}/schemas`);
-}
-
-export async function getConnectionTables(connectionId: string, database: string, schema: string): Promise<TableInfo[]> {
-  return api.get<TableInfo[]>(`/connections/${connectionId}/databases/${encodeURIComponent(database)}/schemas/${encodeURIComponent(schema)}/tables`);
-}
-
 export async function getConnectionColumns(connectionId: string, database: string, schema: string, table: string): Promise<ColumnInfo[]> {
   return api.get<ColumnInfo[]>(`/connections/${connectionId}/databases/${encodeURIComponent(database)}/schemas/${encodeURIComponent(schema)}/tables/${encodeURIComponent(table)}/columns`);
 }
@@ -604,8 +588,14 @@ export async function deleteOntology(id: string): Promise<void> {
   await api.delete<void>(`/ontologies/${id}`);
 }
 
-export async function rebuildOntology(id: string): Promise<OntologyRebuildResult> {
-  return api.post<OntologyRebuildResult>(`/ontologies/${id}/rebuild`);
+/** Starts a rebuild in the background (202): the ontology comes back `creating`, with its running `build`. */
+export async function rebuildOntology(id: string): Promise<Ontology> {
+  return api.post<Ontology>(`/ontologies/${id}/rebuild`);
+}
+
+/** Continues the last build from its first failed step, in the background (202). */
+export async function retryOntologyBuild(id: string): Promise<Ontology> {
+  return api.post<Ontology>(`/ontologies/${id}/build/retry`);
 }
 
 // Verified queries (DA2.15): listing needs ontologies:read, changes ontologies:write
@@ -638,9 +628,12 @@ export async function deleteVerifiedQuery(ontologyId: string, queryId: string): 
 export async function validateVerifiedQuery(
   ontologyId: string,
   queryId: string,
+  /** The connection to check it on, when its SQL does not tell (#648). */
+  sourceKey?: string,
 ): Promise<{ validation: VerifiedQueryValidation; item: VerifiedQuery }> {
   return api.post<{ validation: VerifiedQueryValidation; item: VerifiedQuery }>(
     `/ontologies/${ontologyId}/verified-queries/${queryId}/validate`,
+    sourceKey ? { sourceKey } : undefined,
   );
 }
 

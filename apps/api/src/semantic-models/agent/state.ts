@@ -10,15 +10,24 @@ import type { MetricOutcome, ProposedMetric } from './metrics/metric-checks';
 import type { MetricsProposalReport, RunRepairsReport } from './report/run-report';
 import type { VerifyFinding } from './verify/verify-findings';
 import type { RegenerationContext } from '../regeneration/regeneration-types';
+import type { RunSource, RunTable } from '../sources/run-sources';
+import type { SourceScope } from '../sources/dataset-source';
 import type { DomainProposal } from './nodes/suggest-domains';
 
 export const AgentState = Annotation.Root({
   // Input context
-  connectionId: Annotation<string>,
   userId: Annotation<string>,
-  databaseName: Annotation<string>,
-  selectedSchemas: Annotation<string[]>,
-  selectedTables: Annotation<string[]>,   // format: "schema.table"
+  // #644: the sources of the model the run stores, and the source and database of each table
+  sources: Annotation<RunSource[]>({
+    reducer: (_, next) => next,
+    default: () => [],
+  }),
+  tables: Annotation<RunTable[]>({
+    reducer: (_, next) => next,
+    default: () => [],
+  }),
+  // The names of `tables` ("schema.table"), as progress and the report show them
+  selectedTables: Annotation<string[]>,
   runId: Annotation<string>,
 
   // User-provided context
@@ -53,7 +62,7 @@ export const AgentState = Annotation.Root({
     reducer: (_, next) => next,
     default: () => [],
   }),
-  foreignKeys: Annotation<ForeignKeyInfo[]>({
+  foreignKeys: Annotation<(ForeignKeyInfo & SourceScope)[]>({
     reducer: (_, next) => next,
     default: () => [],
   }),
@@ -195,6 +204,16 @@ export const AgentState = Annotation.Root({
   regenerationOwned: Annotation<string[]>({
     reducer: (_, next) => next,
     default: () => [],
+  }),
+
+  // #644: milliseconds each step spent reading a source, added up per source key
+  sourceDurations: Annotation<Record<string, number>>({
+    reducer: (prev, next) => {
+      const sum = { ...(prev ?? {}) };
+      for (const [key, ms] of Object.entries(next ?? {})) sum[key] = (sum[key] ?? 0) + ms;
+      return sum;
+    },
+    default: () => ({}),
   }),
 
   // SMQ.2: one entry per finished phase (appended by the phase wrapper in graph.ts)

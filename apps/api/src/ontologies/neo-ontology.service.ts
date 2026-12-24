@@ -1,8 +1,11 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { NeoGraphService } from '../neo-graph/neo-graph.service';
 import { NeoVectorService } from '../neo-graph/neo-vector.service';
+import { runYielding } from '../common/utils/yield-to-event-loop';
+import { embedInBatches } from '../embedding/embed-in-batches';
 import { EmbeddingService } from '../embedding/embedding.service';
 import type { EmbeddingProvider } from '../embedding/providers/embedding-provider.interface';
+import type { SourceRef } from '../semantic-models/sources/dataset-source';
 import { batchesOf, deleteInBatches, toCount } from '../neo-graph/neo-batch.util';
 import {
   asStringArray,
@@ -13,8 +16,8 @@ import {
   type GraphCounts,
   type GraphEmbeddingInput,
 } from './utils/graph-payload.util';
-import { buildErrorCode, errorClass } from './build/build-error-code';
-import type { EmbeddingOutcome, EmbeddingProgress } from './build/embedding-outcome';
+import { errorClass } from './build/build-error-code';
+import { embeddingOutcome, type EmbeddingOutcome, type EmbeddingProgress } from './build/embedding-outcome';
 import { ONTOLOGY_GRAPH_VERSION } from './utils/graph-v2.util';
 import {
   datasetEmbeddingText,
@@ -28,7 +31,36 @@ export const EMBEDDING_BATCH_SIZE = 256;
 /** Characters of YAML in one write transaction, about: a wide or well described table weighs more than a row count shows. */
 const MAX_BATCH_YAML_CHARS = 2_000_000;
 
+/** The nodes of an ontology that have no vector yet. */
+export const NODES_WITHOUT_EMBEDDING = (['Dataset', 'Field', 'Metric'] as const)
+  .map(
+    (label) =>
+      `MATCH (n:${label} {ontologyId: $ontologyId}) WHERE n.embedding IS NULL RETURN '${label}' AS kind, n.datasetName AS datasetName, n.name AS name`,
+  )
+  .join('\nUNION ALL\n');
+
+/** One node to embed. */
+type GraphEmbeddingItem =
+  | ({ kind: 'Dataset' } & GraphEmbeddingInput['datasets'][number])
+  | ({ kind: 'Field' } & GraphEmbeddingInput['fields'][number])
+  | ({ kind: 'Metric' } & GraphEmbeddingInput['metrics'][number]);
+
+/** Field names repeat across datasets; no other label has a dataset. */
+const nodeKey = (kind: string, datasetName: unknown, name: unknown) =>
+  JSON.stringify([kind, kind === 'Field' ? datasetName : null, name]);
+const itemKey = (item: GraphEmbeddingItem) =>
+  nodeKey(item.kind, item.kind === 'Field' ? item.datasetName : null, item.name);
+
+export interface EmbedGraphOptions {
+  /** Called with the texts stored so far, first with 0. */
+  onProgress?: EmbeddingProgress;
+  /** Embed only the nodes that have no vector yet (the retry of a failed step). */
+  onlyMissing?: boolean;
+}
+
 export interface LoadGraphOptions {
+  /** The sources of the model (#648); without them a dataset has the source its document states. */
+  sources?: readonly SourceRef[];
   /** Called after each batch with the nodes written so far and the nodes the whole graph has. */
   onProgress?: (done: number, total: number) => void;
 }
@@ -111,6 +143,7 @@ const CREATE_DATASETS = `
     name: d.name,
     label: d.label,
     source: d.source,
+    sourceKey: d.sourceKey,
     description: d.description,
     yaml: d.yaml,
     primaryKey: d.primaryKey,
@@ -147,7 +180,8 @@ const CREATE_RELATIONSHIPS = `
     fromColumns: r.fromColumns,
     toColumns: r.toColumns,
     yaml: r.yaml,
-    aiContext: r.aiContext
+    aiContext: r.aiContext,
+    crossSource: r.crossSource
   }]->(toDs)`;
 
 const CREATE_METRICS = `
@@ -263,7 +297,7 @@ export class NeoOntologyService {
     model: any,
     options: LoadGraphOptions = {},
   ): Promise<{ nodeCount: number; relationshipCount: number }> {
-    const rows = graphRows(model);
+    const rows = graphRows(model, options.sources);
 
     // Indexes are schema operations and run in their own transaction
     await this.ensureIndexes();
@@ -339,13 +373,13 @@ export class NeoOntologyService {
    * Generate and store the embeddings of a graph `loadGraph` has written. The
    * input is built from the model again, so the rows of the load are not kept.
    * A provider or a write that fails is in the outcome, not thrown.
+   *
+   * With `onlyMissing` the outcome counts only the nodes that had no vector
+   * (`total` 0 when none is missing); it throws when they cannot be read.
    */
-  async embedGraph(
-    ontologyId: string,
-    model: any,
-    options: { onProgress?: EmbeddingProgress } = {},
-  ): Promise<EmbeddingOutcome> {
-    return this.generateAndStoreEmbeddings(ontologyId, graphEmbeddingInput(model), options.onProgress);
+  async embedGraph(ontologyId: string, model: any, options: EmbedGraphOptions = {}): Promise<EmbeddingOutcome> {
+    const input = await runYielding(graphEmbeddingInput(model));
+    return this.generateAndStoreEmbeddings(ontologyId, input, options);
   }
 
   /**
@@ -383,104 +417,98 @@ export class NeoOntologyService {
 
   /**
    * Generate embeddings for Dataset, Field and Metric nodes (DA2.6) and store
-   * them in Neo4j, in batches. Each node gets a short text naming it the way
-   * a question would (see `utils/embedding-text.util.ts`); datasets no longer
-   * embed their full YAML. A failure is logged and returned, and does not fail
-   * the graph: retrieval then falls back to lexical matching.
+   * them in Neo4j, with `embedInBatches`: a failed batch costs that batch
+   * only, and each batch of vectors is stored in transactions of its own. Each
+   * node gets a short text naming it the way a question would (see
+   * `utils/embedding-text.util.ts`); datasets no longer embed their full YAML.
+   * A failure is logged and returned, and does not fail the graph: retrieval
+   * then falls back to lexical matching.
    */
   private async generateAndStoreEmbeddings(
     ontologyId: string,
     input: GraphEmbeddingInput,
-    onProgress?: EmbeddingProgress,
+    { onProgress, onlyMissing }: EmbedGraphOptions = {},
   ): Promise<EmbeddingOutcome> {
-    const total = input.datasets.length + input.fields.length + input.metrics.length;
+    let items: GraphEmbeddingItem[] = [
+      ...input.datasets.map((d) => ({ kind: 'Dataset' as const, ...d })),
+      ...input.fields.map((f) => ({ kind: 'Field' as const, ...f })),
+      ...input.metrics.map((m) => ({ kind: 'Metric' as const, ...m })),
+    ];
+    if (onlyMissing) {
+      const missing = await this.nodesWithoutEmbedding(ontologyId);
+      items = items.filter((item) => missing.has(itemKey(item)));
+    }
+
     let provider: EmbeddingProvider;
     try {
       provider = this.embeddingService.getProvider();
     } catch {
-      this.logger.warn(`No embedding provider is configured: ontology ${ontologyId} has no embeddings`);
-      return { total, stored: 0, failed: 0, noProvider: true, errorCode: null };
+      this.logger.warn(`No embedding provider is configured: ontology ${ontologyId} has no new embeddings`);
+      return { total: items.length, stored: 0, failed: 0, noProvider: true, errorCode: null };
     }
 
-    let stored = 0;
-    const storedMore = (count: number) => {
-      stored += count;
-      onProgress?.(stored, total);
-    };
-    storedMore(0);
-    try {
-      const labels = new Map(input.datasets.map((d) => [d.name, d.label]));
+    const labels = new Map(input.datasets.map((d) => [d.name, d.label]));
+    onProgress?.(0, items.length);
+    const result = await embedInBatches({
+      provider,
+      items,
+      textOf: (item) =>
+        item.kind === 'Dataset'
+          ? datasetEmbeddingText(item)
+          : item.kind === 'Field'
+            ? fieldEmbeddingText({ ...item, datasetLabel: labels.get(item.datasetName) })
+            : metricEmbeddingText(item),
+      batchSize: EMBEDDING_BATCH_SIZE,
+      storeBatch: (batch, vectors) => this.storeGraphEmbeddings(ontologyId, batch, vectors),
+      onProgress,
+    });
 
-      const embed = async (texts: string[]): Promise<number[][]> => {
-        const vectors = await provider.generateEmbeddings(texts);
-        if (vectors.length !== texts.length) throw new Error('the provider returned another number of vectors than texts');
-        return vectors;
-      };
-      const embedAll = async (texts: string[]): Promise<number[][]> => {
-        const out: number[][] = [];
-        for (let i = 0; i < texts.length; i += EMBEDDING_BATCH_SIZE) {
-          out.push(...(await embed(texts.slice(i, i + EMBEDDING_BATCH_SIZE))));
-        }
-        return out;
-      };
-
-      this.logger.log(
-        `Generating embeddings for ${input.datasets.length} datasets, ${input.fields.length} fields and ${input.metrics.length} metrics`,
-      );
-
-      if (input.datasets.length > 0) {
-        const vectors = await embedAll(input.datasets.map((d) => datasetEmbeddingText(d)));
-        await this.neoVectorService.updateNodeEmbeddings(
-          ontologyId,
+    if (result.stored > 0) {
+      try {
+        // Kept for the deprecated NeoVectorService.searchSimilar; scoped search needs no index.
+        await this.neoVectorService.ensureVectorIndex(
+          'dataset_embedding',
           'Dataset',
-          input.datasets.map((d, i) => ({ name: d.name, embedding: vectors[i] })),
+          'embedding',
+          provider.getDimensions(),
+          'cosine',
         );
-        storedMore(input.datasets.length);
+      } catch (error) {
+        this.logger.warn(`Could not ensure the dataset vector index (${errorClass(error)})`);
       }
-
-      for (let i = 0; i < input.fields.length; i += EMBEDDING_BATCH_SIZE) {
-        const chunk = input.fields.slice(i, i + EMBEDDING_BATCH_SIZE);
-        const vectors = await embed(
-          chunk.map((f) => fieldEmbeddingText({ ...f, datasetLabel: labels.get(f.datasetName) })),
-        );
-        await this.neoVectorService.updateFieldEmbeddings(
-          ontologyId,
-          chunk.map((f, j) => ({ datasetName: f.datasetName, name: f.name, embedding: vectors[j] })),
-        );
-        storedMore(chunk.length);
-      }
-
-      if (input.metrics.length > 0) {
-        const vectors = await embedAll(input.metrics.map((m) => metricEmbeddingText(m)));
-        await this.neoVectorService.updateNodeEmbeddings(
-          ontologyId,
-          'Metric',
-          input.metrics.map((m, i) => ({ name: m.name, embedding: vectors[i] })),
-        );
-        storedMore(input.metrics.length);
-      }
-    } catch (error) {
-      // The kind of error only: a provider may repeat its input in the message.
+    }
+    if (result.failed > 0) {
+      // Counts and the kind of error only: a provider may repeat its input in the message.
       this.logger.warn(
-        `Embeddings of ontology ${ontologyId} are incomplete: ${stored} of ${total} stored (${errorClass(error)})`,
+        `Embeddings of ontology ${ontologyId} are incomplete: ${result.stored} of ${result.total} stored, ${result.failedBatches} batches failed (${result.errorKind}${result.stopped ? ', stopped early' : ''})`,
       );
-      return { total, stored, failed: total - stored, noProvider: false, errorCode: buildErrorCode(error, 'embed_graph') };
+    } else {
+      this.logger.log(`${result.stored} embeddings stored for ontology ${ontologyId}`);
     }
+    return embeddingOutcome(result);
+  }
 
-    try {
-      // Kept for the deprecated NeoVectorService.searchSimilar; scoped search needs no index.
-      await this.neoVectorService.ensureVectorIndex(
-        'dataset_embedding',
-        'Dataset',
-        'embedding',
-        provider.getDimensions(),
-        'cosine',
-      );
-    } catch (error) {
-      this.logger.warn(`Could not ensure the dataset vector index (${errorClass(error)})`);
-    }
-    this.logger.log(`Embeddings stored for ontology ${ontologyId}`);
-    return { total, stored, failed: 0, noProvider: false, errorCode: null };
+  /** Store the vectors of one batch; `vectors[i]` belongs to `batch[i]`. */
+  private async storeGraphEmbeddings(
+    ontologyId: string,
+    batch: GraphEmbeddingItem[],
+    vectors: number[][],
+  ): Promise<void> {
+    const nodes: Record<'Dataset' | 'Metric', Array<{ name: string; embedding: number[] }>> = { Dataset: [], Metric: [] };
+    const fields: Array<{ datasetName: string; name: string; embedding: number[] }> = [];
+    batch.forEach((item, i) => {
+      if (item.kind === 'Field') fields.push({ datasetName: item.datasetName, name: item.name, embedding: vectors[i] });
+      else nodes[item.kind].push({ name: item.name, embedding: vectors[i] });
+    });
+    if (nodes.Dataset.length > 0) await this.neoVectorService.updateNodeEmbeddings(ontologyId, 'Dataset', nodes.Dataset);
+    if (fields.length > 0) await this.neoVectorService.updateFieldEmbeddings(ontologyId, fields);
+    if (nodes.Metric.length > 0) await this.neoVectorService.updateNodeEmbeddings(ontologyId, 'Metric', nodes.Metric);
+  }
+
+  /** The keys (`itemKey`) of the ontology's nodes that have no vector. */
+  private async nodesWithoutEmbedding(ontologyId: string): Promise<Set<string>> {
+    const result = await this.neoGraphService.readTransaction((tx) => tx.run(NODES_WITHOUT_EMBEDDING, { ontologyId }));
+    return new Set(result.records.map((r) => nodeKey(r.get('kind'), r.get('datasetName'), r.get('name'))));
   }
 
   /**

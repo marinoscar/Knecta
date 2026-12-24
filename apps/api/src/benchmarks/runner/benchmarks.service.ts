@@ -364,6 +364,10 @@ export class BenchmarksService implements OnApplicationBootstrap, OnModuleDestro
         throw this.invalid(`Arm "${a.label}" is schema_only: it has no semantics, so it cannot use "generated"`);
       }
     }
+    // #649: both work on one database: a control call reads one schema dump, a generation one connection
+    if (suite.manifest.sources && (usesGenerated || ontologyArms.length < input.arms.length)) {
+      throw this.invalid(`Suite "${input.suiteKey}" reads several connections: its arms use mode "ontology" with gold semantics only`);
+    }
     let generatedInfo: Awaited<ReturnType<GeneratedSemanticsService['requireCurrent']>> | null = null;
     if (usesGenerated) {
       if (!this.generated) {

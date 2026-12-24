@@ -957,6 +957,7 @@ describe('Semantic Models (Integration)', () => {
         id: '123e4567-e89b-12d3-a456-426614174001',
         name: 'Test DB',
         createdByUserId: contributor.id,
+        lastTestResult: true,
       });
 
       const mockRun = createMockSemanticModelRun({
@@ -1110,6 +1111,11 @@ describe('Semantic Models (Integration)', () => {
   // ==========================================================================
 
   describe('GET /api/semantic-models/runs/:runId', () => {
+    beforeEach(() => {
+      // The names of the run's connections (#646)
+      context.prismaMock.dataConnection.findMany.mockResolvedValue([]);
+    });
+
     it('should return 200 with run status', async () => {
       const contributor = await createMockContributorUser(context);
 

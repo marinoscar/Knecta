@@ -20,6 +20,8 @@ import {
   RemoveCircleOutline as NotCheckedIcon,
 } from '@mui/icons-material';
 import type { CheckStatus, ModelElement, ReviewStatus } from '../../../services/semanticModelElements';
+import { AcrossConnectionsChip } from '../AcrossConnectionsChip';
+import { isCrossSource } from './crossSourceProof';
 import { CheckOutcome, CodeText, PanelField, ReopenButton } from './ReviewParts';
 import { cardinalityLabel, joinConditions, originLabel, proofSteps, relationshipStatus, relationshipVerdict, relationshipEvidence } from './relationshipEvidence';
 
@@ -38,6 +40,8 @@ export interface RelationshipPanelProps {
   onRecheck: () => void;
   onClose: () => void;
   headingId?: string;
+  /** The two datasets are in different connections (#646). */
+  acrossConnections?: boolean;
   /** SMQ.16: the "New version available" notice, when a regenerated version waits. */
   proposalSlot?: React.ReactNode;
 }
@@ -67,7 +71,7 @@ export function relationshipTitle(r: Pick<ModelElement, 'summary' | 'name'>): st
   return r.summary.from && r.summary.to ? `${r.summary.from} to ${r.summary.to}` : r.name;
 }
 
-export function RelationshipPanel({ relationship: r, canWrite, busy = false, rechecking = false, onAccept, onReject, onReopen, onEdit, onRecheck, onClose, headingId, proposalSlot }: RelationshipPanelProps) {
+export function RelationshipPanel({ relationship: r, canWrite, busy = false, rechecking = false, onAccept, onReject, onReopen, onEdit, onRecheck, onClose, headingId, acrossConnections = false, proposalSlot }: RelationshipPanelProps) {
   const steps = proofSteps(r);
   const ev = relationshipEvidence(r);
   const notInModel = !r.inModel;
@@ -90,6 +94,11 @@ export function RelationshipPanel({ relationship: r, canWrite, busy = false, rec
           <CloseIcon />
         </IconButton>
       </Box>
+      {acrossConnections && (
+        <Box>
+          <AcrossConnectionsChip />
+        </Box>
+      )}
       {proposalSlot}
 
       <PanelField label={<>Join (Ossie <code>from_columns</code>, <code>to_columns</code>)</>}>
@@ -105,8 +114,8 @@ export function RelationshipPanel({ relationship: r, canWrite, busy = false, rec
         </PanelField>
       </Box>
 
-      <PanelField label="Proof, run against the warehouse">
-        {r.checkStatus === 'not_checked' && !ev.containment ? (
+      <PanelField label={isCrossSource(ev) ? 'Proof, on samples of the keys compared in DuckDB' : 'Proof, run against the warehouse'}>
+        {r.checkStatus === 'not_checked' && !ev.containment && typeof ev.sampledKeys !== 'number' ? (
           <Typography variant="body2" color="text.secondary">
             {ev.joinEdited ? 'Not checked since the join was edited.' : 'Not checked yet.'}
           </Typography>
@@ -127,7 +136,7 @@ export function RelationshipPanel({ relationship: r, canWrite, busy = false, rec
                 {s.outcome.kind === 'check' ? (
                   <CheckOutcome status={s.outcome.status} />
                 ) : (
-                  <Typography variant="body2" sx={{ fontWeight: 600, flexShrink: 0, color: s.outcome.text === 'Not run' ? 'text.secondary' : 'text.primary' }}>
+                  <Typography variant="body2" sx={{ fontWeight: 600, flexShrink: isCrossSource(ev) ? 1 : 0, textAlign: 'right', color: s.outcome.text === 'Not run' ? 'text.secondary' : 'text.primary' }}>
                     {s.outcome.text}
                   </Typography>
                 )}

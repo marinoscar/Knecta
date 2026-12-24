@@ -14,6 +14,7 @@ export type SemanticModelPhaseModelMap = Partial<Record<SemanticModelPhaseKey, B
  * phase:
  * - `describe_datasets` describes a dataset and its fields → `describe` (SMQ.6)
  * - `generate_relationships` names relationships and model metrics → `relationships`
+ * - `cross_source_relationships` reads the context for links between connections and proposes more → `relationships` (#645)
  * - `verify_model` runs the reviewer call over the assembled model → `verifier` (SMQ.9)
  * - `repair_model` proposes the single repair pass → `repair` (SMQ.9)
  * - `propose_metrics` proposes the model's business metrics → `metrics` (SMQ.8)
@@ -24,6 +25,7 @@ export type SemanticModelPhaseModelMap = Partial<Record<SemanticModelPhaseKey, B
 export const NODE_PHASES: Readonly<Record<string, SemanticModelPhaseKey>> = {
   describe_datasets: 'describe',
   generate_relationships: 'relationships',
+  cross_source_relationships: 'relationships',
   verify_model: 'verifier',
   repair_model: 'repair',
   validate_model: 'verifier',

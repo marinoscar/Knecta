@@ -2,9 +2,11 @@ import { AgentStateType } from '../state';
 import { DiscoveryService } from '../../../discovery/discovery.service';
 import { SemanticModelsService } from '../../semantic-models.service';
 import { ForeignKeyInfo } from '../../../connections/drivers/driver.interface';
-import { RelationshipCandidate, OverlapEvidence } from '../types/relationship-candidate';
+import { RelationshipCandidate, OverlapEvidence, candidateEnds } from '../types/relationship-candidate';
+import { SourceScope, TableKeys } from '../../sources/dataset-source';
 import { generateFKCandidates } from '../utils/naming-heuristics';
-import { createConcurrencyLimiter } from '../utils/concurrency';
+import { SourceReads } from '../utils/source-reads';
+import { connectionOfDataset } from '../../sources/run-sources';
 import { Logger } from '@nestjs/common';
 import { knectaValue } from '../osi/knecta-extensions';
 
@@ -30,8 +32,11 @@ const AUDIT_COLUMNS = new Set([
 /**
  * Convert explicit FK to RelationshipCandidate
  */
-function explicitFKToCandidate(fk: ForeignKeyInfo): RelationshipCandidate {
+function explicitFKToCandidate(fk: ForeignKeyInfo & SourceScope): RelationshipCandidate {
+  // Both ends of a declared key are in the source it was read from
+  const source = fk.sourceKey || fk.database ? { sourceKey: fk.sourceKey, database: fk.database } : undefined;
   return {
+    ...(source ? { fromSource: source, toSource: source } : {}),
     fromSchema: fk.fromSchema,
     fromTable: fk.fromTable,
     fromColumns: fk.fromColumns,
@@ -44,27 +49,15 @@ function explicitFKToCandidate(fk: ForeignKeyInfo): RelationshipCandidate {
   };
 }
 
-/**
- * Check if a candidate is in the selected tables
- */
-function isCandidateInSelectedTables(
-  candidate: RelationshipCandidate,
-  datasets: AgentStateType['datasets'],
-): boolean {
-  const fromFQN = `${candidate.fromSchema}.${candidate.fromTable}`;
-  const toFQN = `${candidate.toSchema}.${candidate.toTable}`;
+/** The candidate, on both ends, is between tables of the datasets. */
+function isBetweenDatasets(candidate: RelationshipCandidate, keys: TableKeys, tables: ReadonlySet<string>): boolean {
+  return candidateEnds(candidate).every((end) => tables.has(keys.of(end)));
+}
 
-  const fromExists = datasets.some((ds) => {
-    const source = ds.source.toLowerCase();
-    return source.endsWith(fromFQN.toLowerCase()) || source === fromFQN.toLowerCase();
-  });
-
-  const toExists = datasets.some((ds) => {
-    const source = ds.source.toLowerCase();
-    return source.endsWith(toFQN.toLowerCase()) || source === toFQN.toLowerCase();
-  });
-
-  return fromExists && toExists;
+/** The tables and first columns a candidate joins, whatever found it. */
+function joinKey(c: RelationshipCandidate, keys: TableKeys): string {
+  const [from, to] = candidateEnds(c);
+  return `${keys.of(from)}.${c.fromColumns[0]}→${keys.of(to)}.${c.toColumns[0]}`.toLowerCase();
 }
 
 /**
@@ -73,18 +66,10 @@ function isCandidateInSelectedTables(
 function deduplicateCandidates(
   explicitCandidates: RelationshipCandidate[],
   namingCandidates: RelationshipCandidate[],
+  keys: TableKeys,
 ): RelationshipCandidate[] {
-  const explicitSet = new Set<string>();
-
-  for (const c of explicitCandidates) {
-    const key = `${c.fromSchema}.${c.fromTable}.${c.fromColumns[0]}→${c.toSchema}.${c.toTable}.${c.toColumns[0]}`;
-    explicitSet.add(key.toLowerCase());
-  }
-
-  const dedupedNaming = namingCandidates.filter((c) => {
-    const key = `${c.fromSchema}.${c.fromTable}.${c.fromColumns[0]}→${c.toSchema}.${c.toTable}.${c.toColumns[0]}`;
-    return !explicitSet.has(key.toLowerCase());
-  });
+  const explicitSet = new Set(explicitCandidates.map((c) => joinKey(c, keys)));
+  const dedupedNaming = namingCandidates.filter((c) => !explicitSet.has(joinKey(c, keys)));
 
   return [...explicitCandidates, ...dedupedNaming];
 }
@@ -146,10 +131,13 @@ export function detectJunctionTables(
 ): string[] {
   const junctions: string[] = [];
 
+  const keys = new TableKeys(state.datasets);
   // Group candidates by fromTable
   const candidatesByTable = new Map<string, RelationshipCandidate[]>();
   for (const c of candidates) {
-    const key = `${c.fromSchema}.${c.fromTable}`;
+    const plain = `${c.fromSchema}.${c.fromTable}`;
+    // With several sources, the key that also names the source
+    const key = c.fromSource ? keys.of(candidateEnds(c)[0]) || plain : plain;
     if (!candidatesByTable.has(key)) {
       candidatesByTable.set(key, []);
     }
@@ -158,15 +146,13 @@ export function detectJunctionTables(
 
   for (const [tableFQN, tableCandidates] of candidatesByTable.entries()) {
     // Two or more distinct target tables
-    const targets = new Set(tableCandidates.map((c) => `${c.toSchema}.${c.toTable}`.toLowerCase()));
+    const targets = new Set(tableCandidates.map((c) => keys.of(candidateEnds(c)[1])));
     if (targets.size < 2) {
       continue;
     }
 
-    const dataset = state.datasets.find((ds) => {
-      const source = ds.source.toLowerCase();
-      return source.endsWith(tableFQN.toLowerCase()) || source === tableFQN.toLowerCase();
-    });
+    const table = keys.of(candidateEnds(tableCandidates[0])[0]);
+    const dataset = table ? state.datasets.find((ds) => keys.ofDataset(ds) === table) : undefined;
 
     if (!dataset || !dataset.fields) {
       continue;
@@ -198,14 +184,15 @@ export function detectJunctionTables(
 function targetDeclaredUnique(c: RelationshipCandidate, state: AgentStateType): boolean {
   const want = c.toColumns.map((x) => x.toLowerCase());
   const same = (list: string[]) => list.length === want.length && list.every((x) => want.includes(x.toLowerCase()));
-  const profile = (state.tableProfiles ?? []).find(
-    (p) => p.schema.toLowerCase() === c.toSchema.toLowerCase() && p.name.toLowerCase() === c.toTable.toLowerCase(),
-  );
+  const keys = new TableKeys(state.datasets);
+  const target = keys.of(candidateEnds(c)[1]);
+  if (!target) return false;
+  const profile = (state.tableProfiles ?? []).find((p) => keys.ofName(p.table, p) === target);
   if (profile) {
     const pk = profile.columns.filter((col) => col.isPrimaryKey).map((col) => col.name);
     return (pk.length > 0 && same(pk)) || profile.declaredUniqueKeys.some(same);
   }
-  const ds = state.datasets.find((d) => d.source.toLowerCase().endsWith(`${c.toSchema}.${c.toTable}`.toLowerCase()));
+  const ds = state.datasets.find((d) => keys.ofDataset(d) === target);
   const pk = Array.isArray(ds?.primary_key) && ds!.primary_key!.length > 0
     ? ds!.primary_key!
     : (ds?.fields ?? []).filter((f) => knectaValue(f, 'is_primary_key') === true).map((f) => f.name);
@@ -220,8 +207,6 @@ function confidenceFromSource(c: RelationshipCandidate): RelationshipCandidate {
 
 export function createDiscoverRelationshipsNode(
   discoveryService: DiscoveryService,
-  connectionId: string,
-  databaseName: string,
   semanticModelsService: SemanticModelsService,
   runId: string,
   emitProgress: (event: object) => void,
@@ -240,9 +225,11 @@ export function createDiscoverRelationshipsNode(
     logger.log('Phase 1: Generating relationship candidates...');
 
     // 1a. Convert explicit FKs to candidates (filter to only selected tables)
+    const keys = new TableKeys(state.datasets);
+    const tables = new Set(state.datasets.map((d) => keys.ofDataset(d)).filter(Boolean));
     const explicitCandidates = state.foreignKeys
       .map((fk) => explicitFKToCandidate(fk))
-      .filter((c) => isCandidateInSelectedTables(c, state.datasets));
+      .filter((c) => isBetweenDatasets(c, keys, tables));
 
     logger.log(`Found ${explicitCandidates.length} explicit FK constraints in selected tables`);
 
@@ -251,7 +238,7 @@ export function createDiscoverRelationshipsNode(
     logger.log(`Found ${namingCandidates.length} naming-based candidates`);
 
     // 1c. Deduplicate
-    const dedupedCandidates = deduplicateCandidates(explicitCandidates, namingCandidates);
+    const dedupedCandidates = deduplicateCandidates(explicitCandidates, namingCandidates, keys);
 
     // 1d. SMQ.7: drop type-only fallback candidates unless the target is a declared unique key
     const allCandidates = proveRelationships
@@ -286,21 +273,21 @@ export function createDiscoverRelationshipsNode(
     // Phase 2: Value Overlap Validation (parallel)
     logger.log('Phase 2: Validating candidates with value overlap...');
 
-    const concurrency = Math.min(
-      Math.max(parseInt(process.env.SEMANTIC_MODEL_CONCURRENCY || '5', 10) || 5, 1),
-      20,
-    );
-    logger.log(`Using concurrency=${concurrency} for overlap validation`);
-
-    const limit = createConcurrencyLimiter(concurrency);
+    const reads = new SourceReads();
+    const connectionOf = (candidate: RelationshipCandidate) => {
+      const table = keys.of(candidateEnds(candidate)[0]);
+      return connectionOfDataset(state.datasets.find((d) => keys.ofDataset(d) === table), state.sources);
+    };
 
     const validationResults = await Promise.allSettled(
-      allCandidates.map((candidate) =>
-        limit(async () => {
+      allCandidates.map(async (candidate) => {
+        const at = connectionOf(candidate);
+        if (!at) return { candidate, overlap: null };
+        return reads.run({ key: at.sourceKey, connectionId: at.connectionId }, async () => {
           try {
             const overlapResult = await discoveryService.getColumnValueOverlap(
-              connectionId,
-              databaseName,
+              at.connectionId,
+              at.database,
               candidate.fromSchema,
               candidate.fromTable,
               candidate.fromColumns[0],
@@ -316,8 +303,8 @@ export function createDiscoverRelationshipsNode(
             );
             return { candidate, overlap: null };
           }
-        }),
-      ),
+        });
+      }),
     );
 
     // Update candidates with overlap evidence
@@ -423,6 +410,7 @@ export function createDiscoverRelationshipsNode(
       relationshipCandidates: allRelationshipCandidates,
       rejectedRelationshipCandidates: allCandidates.length - validatedCandidates.length,
       junctionTables,
+      sourceDurations: reads.durations(),
       relationshipDetail: { proofEnabled: false, candidates: validatedCandidates.length, junctions: junctionTables.length },
     };
   };

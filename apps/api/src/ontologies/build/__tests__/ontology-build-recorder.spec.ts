@@ -140,8 +140,8 @@ describe('OntologyBuildRecorder', () => {
   it('finish stores the outcome, the time and the report, once', async () => {
     const { recorder, writes, last, hooks } = setup();
     for (const { key } of initialSteps()) await recorder.stepEnded(key, 'done');
-    await recorder.finish('completed', { conceptsChecked: 3 });
-    expect(last()).toMatchObject({ status: 'completed', report: { conceptsChecked: 3 }, finishedAt: expect.any(Date) });
+    await recorder.finish('completed', { concepts: { checked: 3, gaps: [] } });
+    expect(last()).toMatchObject({ status: 'completed', report: { concepts: { checked: 3, gaps: [] } }, finishedAt: expect.any(Date) });
     const count = writes.length;
     await recorder.finish('failed');
     await recorder.stepStarted('embed_graph', 1);

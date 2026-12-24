@@ -219,9 +219,18 @@ jobs:
         run: npm run prisma:migrate
         working-directory: apps/api
 
+      # multi-connection-e2e: one semantic model over two databases, from the
+      # connections to the answer (epic #635). benchmarks-e2e.pg also matches
+      # the two-source suite (two-sources-benchmarks-e2e.pg).
+      # benchmark-generated-semantics.pg is opt-in by BENCHMARK_SUITE_IT, set for
+      # this step only; no other spec of these patterns reads it.
       - name: Run the benchmarks end-to-end test
-        run: npx jest --config ./test/jest.config.js benchmarks-e2e.pg research-e2e.pg -w 1
+        run: >-
+          npx jest --config ./test/jest.config.js -w 1
+          benchmarks-e2e.pg research-e2e.pg multi-connection-e2e.pg benchmark-generated-semantics.pg
         working-directory: apps/api
+        env:
+          BENCHMARK_SUITE_IT: '1'
 
   # Ontology Doctor (epic #565) on a real PostgreSQL and Neo4j: tables,
   # catalog reads under a restricted login, check-ups and the end-to-end
@@ -289,31 +298,36 @@ jobs:
 
       # Semantic model authoring (epic #618) on the same servers. The story of
       # test/semantic-model-authoring.e2e.spec.ts builds its ontology here:
-      # with CI set it never skips the steps that need Neo4j. The two other
-      # specs are the epic's opt-in PostgreSQL specs.
+      # with CI set it never skips the steps that need Neo4j. The other specs
+      # are opt-in PostgreSQL specs: two of the epic, and the catalog (#640).
       - name: Run the semantic model authoring specs
         run: >-
           npx jest --config ./test/jest.config.js -w 1
           'semantic-model-authoring\.e2e'
           'semantic-model-element-authoring\.pg'
           'semantic-model-authoring-tables\.pg'
+          'semantic-model-sources.*\.pg'
+          'semantic-model-context\.pg'
+          'catalog-listing\.pg'
         working-directory: apps/api
         env:
           SEMANTIC_AUTHORING_IT: '1'
           ELEMENT_AUTHORING_IT: '1'
           # The tables spec drops and creates two schemas in this database
           SMA_TABLES_IT_DATABASE: postgres
+          CATALOG_IT_DATABASE: postgres
           POSTGRES_HOST: 127.0.0.1
           POSTGRES_PORT: '5432'
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
 
       # The raw SQL that finds what refers to a concept, and the paged search,
-      # against the whole business layer (#713). `migrate deploy` creates the database.
-      - name: Run the business reads spec
+      # against the whole business layer (#713); and who may build an ontology,
+      # with simultaneous requests and a restart (#696). `migrate deploy` creates the database.
+      - name: Run the business reads and ontology build specs
         run: |
           npx prisma migrate deploy
-          npx jest --config ./test/jest.config.js -w 1 'test/business-reads\.pg'
+          npx jest --config ./test/jest.config.js -w 1 'test/(business-reads|ontology-build)\.pg'
         working-directory: apps/api
         env:
           DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/business_reads

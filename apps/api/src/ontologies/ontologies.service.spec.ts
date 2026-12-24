@@ -1,10 +1,6 @@
 import { BadRequestException, ConflictException, Logger, NotFoundException } from '@nestjs/common';
-import {
-  CREATION_INTERRUPTED_MESSAGE,
-  ONTOLOGY_BUILDING,
-  ONTOLOGY_BUILDING_MESSAGE,
-  OntologiesService,
-} from './ontologies.service';
+import { ONTOLOGY_BUILDING, ONTOLOGY_BUILDING_MESSAGE } from './build/ontology-build.service';
+import { CREATION_INTERRUPTED_MESSAGE, OntologiesService } from './ontologies.service';
 
 /** Every text of the graph got its vector. */
 const embedGraph = jest.fn(async () => ({ total: 3, stored: 3, failed: 0, noProvider: false, errorCode: null }));
@@ -294,7 +290,7 @@ describe('OntologiesService.createInBackground (#535)', () => {
     expect(result).toMatchObject({ id: t.ontologyId, status: 'creating', name: t.dto.name });
     expect(result).not.toHaveProperty('businessSeed');
     await new Promise((resolve) => setImmediate(resolve));
-    expect(t.neo.loadGraph).toHaveBeenCalledWith(t.ontologyId, t.model, expect.anything());
+    expect(t.neo.loadGraph).toHaveBeenCalledWith(t.ontologyId, t.model, expect.objectContaining({ sources: [] }));
     expect(t.prisma.ontology.update).not.toHaveBeenCalled();
     expect(t.seed).not.toHaveBeenCalled();
     expect(t.prisma.auditEvent.create).not.toHaveBeenCalled();
@@ -356,7 +352,7 @@ describe('OntologiesService.createInBackground (#535)', () => {
     expect(t.prisma.ontology.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({ where: { id: t.ontologyId, status: 'creating' } }),
     );
-    expect(errorLog).toHaveBeenCalledWith(`Background creation of ontology ${t.ontologyId} failed (Error)`);
+    expect(errorLog).toHaveBeenCalledWith(`Background build of ontology ${t.ontologyId} failed (Error)`);
   });
 
   it('only logs when marking the row failed rejects too', async () => {
@@ -405,6 +401,61 @@ describe('OntologiesService.create (#535)', () => {
     expect(result).toMatchObject({ status: 'ready', nodeCount: 7, businessSeed: { status: 'seeded', conceptCount: 4 } });
     expect(t.prisma.auditEvent.create).toHaveBeenCalledTimes(1);
     expect(t.valueIndex.scheduleRefresh).toHaveBeenCalledWith(t.ontologyId);
+  });
+});
+
+describe('OntologiesService passes the sources of the model to the graph load (#648)', () => {
+  const sourceRow = (key: string, dbType: string) => ({
+    key,
+    connectionId: `connection-${key}`,
+    databaseName: key,
+    connection: { name: `Conexión ${key}`, dbType },
+  });
+  const rows = [sourceRow('shop', 'postgresql'), sourceRow('ops', 'snowflake')];
+  const sources = rows.map(({ key, connectionId, databaseName, connection }) => ({
+    key,
+    connectionId,
+    databaseName,
+    connectionName: connection.name,
+    dbType: connection.dbType,
+  }));
+
+  function setup() {
+    const t = creationSetup();
+    t.prisma.semanticModel.findUnique.mockResolvedValue({ id: 'sm-1', status: 'ready', model: t.model, sources: rows });
+    t.prisma.ontology.findUnique = jest.fn().mockImplementation(async () => ({ ...t.row, semanticModelId: 'sm-1' }));
+    return t;
+  }
+
+  const expectSources = (t: ReturnType<typeof setup>, times: number) => {
+    expect(t.neo.loadGraph).toHaveBeenCalledTimes(times);
+    for (const [id, model, options] of t.neo.loadGraph.mock.calls) {
+      expect([id, model]).toEqual([t.ontologyId, t.model]);
+      expect(options.sources).toEqual(sources);
+    }
+    for (const [query] of t.prisma.semanticModel.findUnique.mock.calls) expect(query.include.sources).toBeDefined();
+  };
+
+  it('create', async () => {
+    const t = setup();
+    await t.service.create(t.dto, 'user-1');
+    expectSources(t, 1);
+  });
+
+  it('createInBackground', async () => {
+    const t = setup();
+    await t.service.createInBackground(t.dto, 'user-1');
+    await t.settled();
+    expectSources(t, 1);
+  });
+
+  it('rebuild', async () => {
+    const t = setup();
+    Object.assign(t.row, { id: t.ontologyId, status: 'ready' });
+    // The claim of a rebuild filters on `status: { not: 'creating' }`
+    t.prisma.ontology.updateMany.mockResolvedValue({ count: 1 });
+    await t.service.rebuild(t.ontologyId, 'user-1');
+    expectSources(t, 1);
   });
 });
 
@@ -573,7 +624,7 @@ describe('OntologiesService.delete while the graph is being built (#535)', () =>
     expect(error.getResponse()).toEqual({ code: ONTOLOGY_BUILDING, message: ONTOLOGY_BUILDING_MESSAGE });
     expect(ONTOLOGY_BUILDING).toBe('ONTOLOGY_BUILDING');
     expect(ONTOLOGY_BUILDING_MESSAGE).toBe(
-      'The ontology is still being built. Wait until it is ready or failed, then delete it.',
+      'The ontology is still being built. Wait until the build ends, then delete it.',
     );
 
     expect(neo.deleteGraph).not.toHaveBeenCalled();

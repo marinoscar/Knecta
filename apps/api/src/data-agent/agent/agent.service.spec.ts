@@ -64,11 +64,14 @@ describe('DataAgentAgentService', () => {
       semanticModelId: 'model-123',
       semanticModel: {
         id: 'model-123',
-        connectionId: mockConnectionId,
-        connection: {
-          id: mockConnectionId,
-          dbType: 'postgresql',
-        },
+        sources: [
+          {
+            key: 'main',
+            connectionId: mockConnectionId,
+            databaseName: 'warehouse',
+            connection: { name: 'Main', dbType: 'postgresql' },
+          },
+        ],
       },
     },
   };
@@ -739,7 +742,7 @@ describe('DataAgentAgentService', () => {
         sandboxService: mockSandboxService,
         ontologyId: mockOntologyId,
         connectionId: mockConnectionId,
-        databaseName: undefined,
+        databaseName: 'warehouse',
         databaseType: 'postgresql',
         // DA5.1: the run's emit records activity events for metadata.activity
         emit: expect.any(Function),
@@ -759,6 +762,7 @@ describe('DataAgentAgentService', () => {
         userId: mockUserId,
         ontologyId: mockOntologyId,
         connectionId: mockConnectionId,
+        databaseName: 'warehouse',
         databaseType: 'postgresql',
         conversationContext: expect.any(String),
         previousTurn: null,

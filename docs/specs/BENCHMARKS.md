@@ -86,7 +86,9 @@ Benchmarks makes measurement a product feature, in Administration:
 | **Your ontology** | The owner's warehouse, through the existing read-only connection; nothing is copied | The semantic model the ontology already has | The ontology itself | Its active verified queries; each tested query is held out of the prompt examples | Not applicable |
 | **Public packs** (`bird-minidev`, `livesqlbench-base-lite`, BM.21, §4.6) | Downloaded from the publisher by an administrator's explicit action, checked against a pinned SHA-256, loaded into its own PostgreSQL database; **not shipped**, because their licences are share-alike | None ships: Knecta's semantic-model agent generates one (§4.3); the pack's column descriptions are column comments it reads | Built from the generated model | The pack's questions and gold SQL (BIRD: 500, or a stratified sample of 150; LiveSQLBench: the 180 read-only tasks), graded by the pack's own rule | No: optional download |
 
-P3 is met by the two built-in suites. A deployment with no internet access can install and run them.
+A third built-in suite, **Knecta two sources** (`knecta-two-sources`, §4.7), spreads its data over two databases.
+
+P3 is met by the built-in suites. A deployment with no internet access can install and run them.
 
 ### 4.1 The built-in pack moves into the product
 
@@ -183,7 +185,7 @@ Implementation: `apps/api/src/benchmarks/own-ontology/` (`ontology-suite.ts`, `o
 - **Start** needs `benchmarks:run` and `ontologies:read`, a ready ontology, at least 5 active verified queries, and an ontology whose recorded build hash equals its model's (an ontology built before hashes were recorded is accepted). `schema_only` arms are refused: there is no frozen schema dump. Audit meta holds ids and counts, never a question.
 - **Each trial** reads its verified query again; if the selected queries no longer hash to the benchmark's version (edited, disabled or deleted after the start), the trial is an `error` (`grader_error`) rather than graded against another reference.
 - **Hold-out.** The query under test is passed as `excludeVerifiedQueryIds` through `executeAgent` to `GroundingService.buildContextPack` and `VerifiedQueriesService.findSimilar`, so it never reaches its own trial's prompt. Nothing stored changes; a normal chat's call is unchanged.
-- **Reference SQL** runs first, on the ontology's connection, through `runValidatedQuery` (no repair), with the trial row cap. A failure (dry run, execution, row cap) is an `error` verdict with reason `reference_error` and a failed `reference` check holding the error, recorded for every arm, and the agent is not called; a connection failure is `warehouse_unreachable`. The final SQL is re-run the same way. Errors raised while a statement ran have quoted text removed (they can quote a value read). Rows are compared in memory only.
+- **Reference SQL** runs first, on the connection of the tables it reads, through `runValidatedQuery` (no repair), with the trial row cap. A failure (dry run, execution, row cap) is an `error` verdict with reason `reference_error` and a failed `reference` check holding the error, recorded for every arm, and the agent is not called; a connection failure is `warehouse_unreachable`. The final SQL is re-run the same way. Errors raised while a statement ran have quoted text removed (they can quote a value read). Rows are compared in memory only.
 - **Availability.** It works on an ontology switched off in the Data Agent (§6: the trial executor's bypass).
 - The trial page does not show the question or reference SQL of an ontology suite (`question: null`); they stay on the ontology's Verified queries tab.
 
@@ -268,6 +270,21 @@ Checked by downloading each file through the session's network proxy and hashing
 
 **Tests.** `public-packs/__tests__/`: the adapters against a small stand-in archive built under the OS temp directory (questions, descriptions, dump parsing with COPY, quoted mixed-case names, `OWNER TO` dropped, sample shares, gold SQL renaming); the checksum-mismatch abort (file deleted, pack not opened, audit `failed`), the blocked host, the 409 refusals; the grading rules. `test/benchmark-public-packs.pg.integration.spec.ts` (opt-in, `BENCHMARK_PUBLIC_PACKS_IT=1`): the install and uninstall through the service on a real PostgreSQL, with the stand-in, or with the real archive when `BIRD_MINIDEV_ZIP` points at a downloaded copy. Web: `PublicPacksSection.test.tsx` shows that source, licence and size appear before the download is confirmed.
 
+### 4.7 The two-source suite (#649)
+
+`knecta-two-sources` (pack version 1, `apps/api/src/benchmarks/packs/knecta-two-sources/`) measures answers over several connections ([DATA_AGENT.md](DATA_AGENT.md#18-answers-across-connections)). It is a separate pack: the fixture suite and its version do not change.
+
+- **Story.** An invented software reseller. Sales are in one database (schema `bench_erp`), support tickets in another (schema `bench_support`). One hand-written gold model covers both.
+- **Size.** 7 tables, 915 rows, 7 datasets, 6 relationships (2 cross the databases: `tickets_to_customers`, `tickets_to_products`), 3 metrics, 2 verified queries (each on one database), 5 value phrases.
+- **Questions.** 18 in 8 categories: 12 need both databases, 4 need one, 2 expect `cannot_answer` (`web_sessions` has no declared relationship).
+- **Databases.** `<BENCHMARK_DB_NAME>_two_sources` and `<BENCHMARK_DB_NAME>_two_sources_support`, each with its own read-only login and its own connection (`Benchmark: Knecta two sources (ERP)` and `(Support)`).
+- **Install, reload, restore, uninstall** work on all its databases and connections. Install and restore also prove both crossing relationships with the product's recheck, as the signed-in user; a relationship that does not pass fails the operation. `GET /api/benchmarks/suites/:key` adds `sources: [{ key, title, tables, databaseName }]` (`null` for a suite of one database).
+- **Arms.** Only `mode: "ontology"` with gold semantics. A `schema_only` or `generated` arm is 400 `INVALID_BENCHMARK`; `POST .../suites/:key/generated` is 409 `GENERATED_SEMANTICS_NOT_SUPPORTED`.
+- **Grading.** A reference statement joins both schemas, which no warehouse can run. Each table is read whole, as text, into an in-memory DuckDB (at most 50,000 rows) and typed from the pack's DDL; the reference runs there. An answer's final statement is run again on its connection. A combined answer re-runs its last successful part queries and its stored combine statement through the agent's own combine, with no model call. At most 10,000 result rows are compared. `declared_joins` also checks the joins of the combine.
+- **Component checks** resolve join paths across the connections.
+
+The paid benchmark of this suite has not been run (no LLM key).
+
 ## 5. Editing the suite and restoring factory settings
 
 ![Suite page: layers, changes from factory, restore](../ux/screenshots/web-benchmarks-suite-desktop-dark.png)
@@ -278,7 +295,7 @@ The suite page (`/admin/settings/benchmarks/suites/:key`) shows the four layers 
 |---|---|---|
 | Data | No | It is the ground truth of the reference answers. **Reload data** re-creates it from the pack. |
 | Semantic model | **Yes** | The existing semantic model editor (`PATCH /api/semantic-models/:id`, permission `semantic_models:write`, answers 422 when the model is invalid). |
-| Ontology | **Yes** | Rebuilt from the edited model with the existing `POST /api/ontologies/:id/rebuild` (`OntologiesService.rebuild`: keeps the ontology id, schedules the value index, re-validates verified queries); verified queries edited through the existing endpoints. |
+| Ontology | **Yes** | Rebuilt from the edited model with the existing `POST /api/ontologies/:id/rebuild` (in the background; the suite install calls `OntologiesService.rebuild` and waits: keeps the ontology id, schedules the value index, re-validates verified queries); verified queries edited through the existing endpoints. |
 | Questions and reference answers | No | Fixed per suite version, so results stay comparable. |
 
 **Factory or modified.** At install the server stores `factoryModelHash` (SHA-256 of the canonical JSON of the gold model) and `factoryExamplesHash` (of the verified examples). The suite is **modified** when the current hashes differ. `GET /api/benchmarks/suites/:key/changes` returns the differences by element (dataset, field, relationship, metric, verified example) with the factory value and the current value. A model edited after the last ontology build is reported as "ontology out of date" with a Rebuild action; a benchmark cannot start on an out-of-date ontology. **Decision (BM.6, #243): a hash of the model stored at each build.** `ontologies.source_model_hash` holds the canonical SHA-256 of the semantic model the graph was last built from; `OntologiesService.create` and `rebuild` set it when the build succeeds (any ontology, not only a suite's). The ontology is out of date when that hash differs from the hash of the model now (`model_changed`), or when it is null because the ontology was built before the column existed (`build_not_recorded`; a rebuild sets it). A hash rather than timestamps: a model saved again unchanged, or edited and edited back, is not reported, and the same function gives the factory hash. The hash (`hashSemanticModel` in `apps/api/src/semantic-models/utils/semantic-model-hash.ts`, with tests) sorts object keys and the arrays whose order has no meaning (`semantic_model`, `datasets`, `fields`, `relationships` and `metrics` by name; `custom_extensions`, `dialects`, `synonyms`, outer `unique_keys` by value) and keeps the order of `primary_key`, `from_columns` and `to_columns`. Verified examples are hashed as a set of question, SQL, notes and status (`hashVerifiedExamples`); disabling a factory example is a modification. `changes` also lists model-level properties (name, description, AI context) with kind `model`, so a modified state never has an empty change list.
@@ -296,7 +313,7 @@ The suite page (`/admin/settings/benchmarks/suites/:key`) shows the four layers 
 7. Keeps the generated variant (§4.3) unless the body says `{ "removeGenerated": true }`.
 8. Writes an audit event `benchmark.suite_restored`.
 
-Uninstall (`DELETE /api/benchmarks/suites/:key`) removes the database, connection, model and ontology, and the generated variant's model and ontology; benchmark results are kept and show "suite not installed".
+Uninstall (`DELETE /api/benchmarks/suites/:key`) removes the database, connection, model and ontology, and the generated variant's model and ontology; benchmark results are kept and show "suite not installed". If a semantic model that a user made (not one of the suite's two) uses the suite's connection, uninstall answers 409 and removes nothing; delete that model first. Public pack uninstall does the same.
 
 ## 6. Ontology availability in the Data Agent
 
@@ -552,7 +569,7 @@ Permissions: `benchmarks:read` and `benchmarks:run`, Admin only by default. They
 | `POST /api/benchmarks/suites/:key/restore` | run (+ `ontologies:write`) | 202; 409 `BENCHMARK_RUNNING` while a benchmark is live; `{ "removeGenerated": true }` also deletes the generated variant |
 | `DELETE /api/benchmarks/suites/:key` | run | Uninstall (200 `{ key, uninstalled: true }`), generated variant included; 409 `BENCHMARK_RUNNING` while a benchmark is live, `SUITE_BUSY` while busy |
 | `GET /api/benchmarks/suites/:key/generated` | read | Generated variant: status, run tokens, cost, stale, score (§4.3) |
-| `POST /api/benchmarks/suites/:key/generated` | run (+ `ontologies:write`) | 202; reuses a current variant (`reused: true`) unless `{ "regenerate": true }`; spends tokens; 409 `SUITE_NOT_READY`, `SUITE_BUSY`, `BENCHMARK_RUNNING` |
+| `POST /api/benchmarks/suites/:key/generated` | run (+ `ontologies:write`) | 202; reuses a current variant (`reused: true`) unless `{ "regenerate": true }`; spends tokens; 409 `SUITE_NOT_READY`, `SUITE_BUSY`, `BENCHMARK_RUNNING`, `GENERATED_SEMANTICS_NOT_SUPPORTED` (a suite with several connections, §4.7) |
 | `DELETE /api/benchmarks/suites/:key/generated` | run | Remove the generated model and ontology |
 | `GET /api/benchmarks/public-packs`, `GET /api/benchmarks/public-packs/:key` | read | Public packs (§4.6): source, licence, files with host, size and checksum status, supplied files, blockers, grading rule, hints, sample option, install state |
 | `POST /api/benchmarks/public-packs/:key/install` | run | 202; body `{ "acknowledgeSourceAndLicence": true, "sampleSize"?: n \| null }` (400 `VALIDATION_ERROR` without the acknowledgement); 409 `CHECKSUM_UNKNOWN`, `SUPPLIED_FILE_MISSING`, `SUITE_BUSY` |
@@ -575,7 +592,7 @@ No MCP tool starts, reads or changes a benchmark: it spends money and is an admi
 
 System settings, block `benchmarks` (defaults in `apps/api/src/common/schemas/settings.schema.ts`): `enabled` (true), `defaultTrials` (3), `defaultBudgetUsd` (20), `trialTimeoutSeconds` (180), `healthMaxErrorRate` (0.05), `maxArms` (6), `prices` (overrides).
 
-Environment: `BENCHMARK_DB_NAME` (default `knecta_benchmark`): the fixture's database, and the base of the other suites' databases (`knecta_benchmark_scale`, `knecta_benchmark_bird`, `knecta_benchmark_livesql`, §4.2). `BENCHMARK_PACKS_DIR` (default `data/benchmark-packs` under the API's working directory): where public packs are downloaded. `BENCHMARK_PACK_SHA256_<PACK>_<ARTIFACT>`: overrides a public pack file's pinned checksum (§4.6).
+Environment: `BENCHMARK_DB_NAME` (default `knecta_benchmark`): the fixture's database, and the base of the other suites' databases (`knecta_benchmark_scale`, `knecta_benchmark_two_sources`, `knecta_benchmark_two_sources_support`, `knecta_benchmark_bird`, `knecta_benchmark_livesql`, §4.2, §4.7). `BENCHMARK_PACKS_DIR` (default `data/benchmark-packs` under the API's working directory): where public packs are downloaded. `BENCHMARK_PACK_SHA256_<PACK>_<ARTIFACT>`: overrides a public pack file's pinned checksum (§4.6).
 
 Audit events, named in the house style of `ontology.rebuilt` and `verified_query.created` (singular noun, dot, past tense): `benchmark.started`, `benchmark.cancelled`, `benchmark.deleted`, `benchmark.exported`, `benchmark.trace_viewed`, `benchmark.baseline_set`, `benchmark.suite_installed`, `benchmark.suite_restored`, `benchmark.suite_uninstalled`, `benchmark.suite_generated`, `benchmark.suite_generated_removed`, `benchmark.checks_run`, `benchmark.public_pack_installed` (with `outcome` and, on failure, the error class), `benchmark.public_pack_uninstalled`. Audit meta holds ids, names, counts and outcomes: never a question's text for a customer suite, a value, a prompt or SQL.
 
@@ -620,6 +637,7 @@ The implementation is proven with unit and integration tests against a fake prov
 - The built-in fixture is small (13 tables). It finds reasoning and guard regressions, not scale problems; the scale pack (§4.4) addresses that. The scale pack's questions are templated, so their wording is plainer than a person's, and its data is uniform random: it measures retrieval and joins at width, not realistic distributions.
 - Reference SQL is written by people and can be wrong. A question whose reference fails to run is an `error` for every arm and is listed.
 - Public packs are contaminated to an unknown degree (models have seen them) and have known annotation errors; use them for comparison with the field, not as the headline.
+- The two-source suite (§4.7) is small and has one invented story. It checks that answers across connections are right, not how they behave at scale.
 - Three trials give wide intervals. The UI says "tied" and "provisional" where that applies.
 - Provider drift: compare benchmarks run close together.
 

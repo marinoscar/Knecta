@@ -17,20 +17,19 @@ import {
   createMockSemanticModel,
 } from './fixtures/test-data.factory';
 import { randomBytes } from 'crypto';
+import { OntologiesService } from '../src/ontologies/ontologies.service';
 import { NeoOntologyService } from '../src/ontologies/neo-ontology.service';
 import { JoinPathResolverService } from '../src/ontologies/join-paths/join-path-resolver.service';
 import { ValueIndexService } from '../src/ontologies/value-index/value-index.service';
 
 /**
- * POST /api/ontologies answers with the ontology in `creating` and builds it in
- * the background (#535). The `ontology.created` audit event is the build's last
- * write, so its presence means the build has ended.
+ * A create, a rebuild and a retry answer at once and build in the background
+ * (#535, #696). The audit event is a build's last write.
  */
-async function waitForCreationBuild(context: TestContext): Promise<void> {
-  const built = () =>
-    context.prismaMock.auditEvent.create.mock.calls.some((c: any[]) => c[0]?.data?.action === 'ontology.created');
-  for (let i = 0; i < 200 && !built(); i++) await new Promise((resolve) => setTimeout(resolve, 10));
-  expect(built()).toBe(true);
+async function waitForBuild(context: TestContext): Promise<void> {
+  const running: Set<string> = (context.module.get(OntologiesService) as any).runningBuilds;
+  for (let i = 0; i < 200 && running.size > 0; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+  expect(running.size).toBe(0);
 }
 
 describe('Ontologies (Integration)', () => {
@@ -489,7 +488,7 @@ describe('Ontologies (Integration)', () => {
       expect(response.body.data.nodeCount).toBeNull();
       expect(context.prismaMock.ontology.create).toHaveBeenCalled();
 
-      await waitForCreationBuild(context);
+      await waitForBuild(context);
       expect(context.prismaMock.ontology.update).toHaveBeenCalledWith(
         expect.objectContaining({
           where: { id: mockOntology.id },
@@ -551,7 +550,7 @@ describe('Ontologies (Integration)', () => {
       expect(context.prismaMock.ontology.update).not.toHaveBeenCalled();
 
       release({ nodeCount: 1, relationshipCount: 0 });
-      await waitForCreationBuild(context);
+      await waitForBuild(context);
       expect(context.prismaMock.ontology.update).toHaveBeenCalledWith(
         expect.objectContaining({ data: expect.objectContaining({ status: 'ready' }) }),
       );
@@ -627,7 +626,7 @@ describe('Ontologies (Integration)', () => {
       expect(response.body.data.relationshipCount).toBeNull();
 
       // The background build records the failure on the row.
-      await waitForCreationBuild(context);
+      await waitForBuild(context);
       expect(context.prismaMock.ontology.update).toHaveBeenCalledWith(
         expect.objectContaining({
           where: { id: mockOntology.id },
@@ -758,13 +757,13 @@ describe('Ontologies (Integration)', () => {
         createMockOntology({ id: ontologyId, semanticModelId, status: 'creating' }),
       );
       context.prismaMock.semanticModel.findUnique.mockResolvedValue(readyModel());
-      context.prismaMock.ontology.updateMany.mockResolvedValue({ count: 0 });
 
-      await request(context.app.getHttpServer()).post(url).set(authHeader(contributor.accessToken)).expect(409);
+      const response = await request(context.app.getHttpServer()).post(url).set(authHeader(contributor.accessToken)).expect(409);
+      expect(response.body.code).toBe('ONTOLOGY_BUILDING');
       expect(neo().deleteGraph).not.toHaveBeenCalled();
     });
 
-    it('should delete and reload the graph, set ready and audit ontology.rebuilt', async () => {
+    it('should answer 202 at once, then delete and reload the graph, set ready and audit ontology.rebuilt', async () => {
       const contributor = await createMockContributorUser(context);
       const existing = createMockOntology({
         id: ontologyId,
@@ -791,17 +790,23 @@ describe('Ontologies (Integration)', () => {
       const response = await request(context.app.getHttpServer())
         .post(url)
         .set(authHeader(contributor.accessToken))
-        .expect(200);
+        .expect(202);
 
-      expect(response.body.data).toMatchObject({ id: ontologyId, status: 'ready', nodeCount: 12, relationshipCount: 10 });
+      expect(response.body.data).toMatchObject({
+        id: ontologyId,
+        status: 'creating',
+        build: { kind: 'rebuild', status: 'running', percent: 0, stepIndex: 1, stepCount: 5, report: null },
+      });
+      expect(response.body.data).not.toHaveProperty('business');
+      await waitForBuild(context);
 
       // Claimed atomically, then delete before create
       expect(context.prismaMock.ontology.updateMany).toHaveBeenCalledWith({
-        where: { id: ontologyId, status: { not: 'creating' } },
+        where: { id: ontologyId },
         data: { status: 'creating', errorMessage: null },
       });
       expect(neo().deleteGraph).toHaveBeenCalledWith(ontologyId);
-      expect(neo().loadGraph).toHaveBeenCalledWith(ontologyId, readyModel().model, expect.anything());
+      expect(neo().loadGraph).toHaveBeenCalledWith(ontologyId, readyModel().model, expect.objectContaining({ sources: [] }));
       expect(neo().deleteGraph.mock.invocationCallOrder[0]).toBeLessThan(
         neo().loadGraph.mock.invocationCallOrder[0],
       );
@@ -833,7 +838,8 @@ describe('Ontologies (Integration)', () => {
 
       const invalidate = jest.spyOn(context.module.get(JoinPathResolverService), 'invalidate');
       try {
-        await request(context.app.getHttpServer()).post(url).set(authHeader(contributor.accessToken)).expect(200);
+        await request(context.app.getHttpServer()).post(url).set(authHeader(contributor.accessToken)).expect(202);
+        await waitForBuild(context);
         expect(invalidate).toHaveBeenCalledWith(ontologyId);
         expect(invalidate.mock.invocationCallOrder[0]).toBeGreaterThan(
           neo().loadGraph.mock.invocationCallOrder[0],
@@ -859,18 +865,71 @@ describe('Ontologies (Integration)', () => {
       neo().deleteGraph.mockResolvedValue(undefined);
       neo().loadGraph.mockRejectedValue(new Error('Neo4j down'));
 
-      const response = await request(context.app.getHttpServer())
-        .post(url)
-        .set(authHeader(contributor.accessToken))
-        .expect(200);
+      await request(context.app.getHttpServer()).post(url).set(authHeader(contributor.accessToken)).expect(202);
+      await waitForBuild(context);
 
-      expect(response.body.data).toMatchObject({ status: 'failed', errorMessage: 'Neo4j down' });
       expect(context.prismaMock.ontology.update).toHaveBeenCalledWith(
         expect.objectContaining({ data: { status: 'failed', errorMessage: 'Neo4j down' } }),
       );
       expect(context.prismaMock.auditEvent.create).toHaveBeenCalledWith({
         data: expect.objectContaining({ action: 'ontology.rebuilt', meta: expect.objectContaining({ status: 'failed' }) }),
       });
+    });
+  });
+
+  describe('POST /api/ontologies/:id/build/retry', () => {
+    const ontologyId = '123e4567-e89b-12d3-a456-426614174001';
+    const semanticModelId = '11111111-1111-1111-1111-111111111111';
+    const url = `/api/ontologies/${ontologyId}/build/retry`;
+    const step = (key: string, state: string) => ({ key, state, done: 0, total: 0, errorCode: state === 'failed' ? 'graph_unavailable' : null });
+    const steps = (...states: string[]) =>
+      ['load_graph', 'embed_graph', 'seed_concepts', 'project_concepts', 'embed_concepts'].map((key, i) => step(key, states[i]));
+    const stored = (status: string, build: object | null) => {
+      context.prismaMock.ontology.findUnique.mockResolvedValue({
+        ...createMockOntology({ id: ontologyId, semanticModelId, status }),
+        build: build && { kind: 'create', report: null, startedAt: new Date(), finishedAt: new Date(), ...build },
+      });
+      context.prismaMock.semanticModel.findUnique.mockResolvedValue(
+        createMockSemanticModel({
+          id: semanticModelId,
+          status: 'ready',
+          model: { semantic_model: [{ name: 'Test', datasets: [{ name: 'users', source: 'db.public.users' }] }] },
+        }),
+      );
+      context.prismaMock.auditEvent.create.mockResolvedValue({} as any);
+    };
+    const post = async (as = createMockContributorUser) =>
+      request(context.app.getHttpServer()).post(url).set(authHeader((await as(context)).accessToken));
+
+    it('needs a signed-in user with ontologies:write', async () => {
+      await request(context.app.getHttpServer()).post(url).expect(401);
+      expect((await post(createMockViewerUser)).status).toBe(403);
+    });
+
+    it('404 for an unknown ontology', async () => {
+      context.prismaMock.ontology.findUnique.mockResolvedValue(null);
+      expect((await post()).status).toBe(404);
+    });
+
+    it('202 and still ready when a later step failed', async () => {
+      stored('ready', { status: 'partial', steps: steps('done', 'failed', 'done', 'done', 'done') });
+      const response = await post();
+      await waitForBuild(context);
+      expect(response.status).toBe(202);
+      expect(response.body.data).toMatchObject({ status: 'ready', build: { kind: 'retry', status: 'running', percent: 80, stepIndex: 2 } });
+      expect(context.prismaMock.auditEvent.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({ action: 'ontology.build_retried', meta: { step: 'embed_graph', outcome: 'completed' } }),
+      });
+    });
+
+    it.each([
+      ['NOTHING_TO_RETRY', 'ready', { status: 'completed', steps: steps('done', 'done', 'done', 'done', 'done') }],
+      ['ONTOLOGY_BUILDING', 'ready', { kind: 'retry', status: 'running', steps: steps('done', 'done', 'running', 'waiting', 'waiting') }],
+    ])('409 %s', async (code, status, build) => {
+      stored(status, build);
+      const response = await post();
+      expect(response.status).toBe(409);
+      expect(response.body.code).toBe(code);
     });
   });
 

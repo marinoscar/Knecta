@@ -156,7 +156,7 @@ describeIfDb('Administrator diagnostics on PostgreSQL (integration)', () => {
       data: { id: connectionId, name: `diag518-${run}`, dbType: 'postgresql', host: 'localhost', port: 5432 },
     });
     await prisma.semanticModel.create({
-      data: { id: semanticModelId, name: `diag518-${run}`, connectionId, databaseName: 'db' },
+      data: { id: semanticModelId, name: `diag518-${run}`, connectionId, databaseName: 'db', sources: { create: { key: 'main', connectionId, databaseName: 'db', position: 0 } } },
     });
     for (const [ontologyId, name] of [[ontologyA, 'a'], [ontologyB, 'b'], [ontologyBig, 'big']]) {
       await prisma.ontology.create({ data: { id: ontologyId, name: `diag518-${name}-${run}`, semanticModelId } });
@@ -208,6 +208,8 @@ describeIfDb('Administrator diagnostics on PostgreSQL (integration)', () => {
   afterAll(async () => {
     await prisma.auditEvent.deleteMany({ where: { actorUserId: admin } }).catch(() => undefined);
     // Cascades to the semantic model, ontologies, chats, messages, traces, feedback and values
+    await prisma.semanticModelRun.deleteMany({ where: { connectionId } }).catch(() => undefined);
+    await prisma.semanticModel.deleteMany({ where: { connectionId } }).catch(() => undefined);
     await prisma.dataConnection.delete({ where: { id: connectionId } }).catch(() => undefined);
     await prisma.benchmark.delete({ where: { id: benchmarkId } }).catch(() => undefined);
     await prisma.user.deleteMany({ where: { id: { in: [admin, owner1, owner2] } } }).catch(() => undefined);

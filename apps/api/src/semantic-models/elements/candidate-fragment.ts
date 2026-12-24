@@ -10,7 +10,7 @@
 import { copyKnectaDisplayOnly, knectaValue, setKnectaValues } from '../agent/osi/knecta-extensions';
 import { CheckedOssieDocument, checkOssieDocument } from '../agent/osi/ossie-document';
 import { validateAndFixModel } from '../agent/validation/structural-validator';
-import { schemaTableOf, splitSource } from '../regeneration/regeneration-types';
+import { SourceRef, TableKeys, parseDatasetSource, sameSourceText, setSourceKey, statedSourceKey } from '../sources/dataset-source';
 import { ElementDocumentError, ElementKind, definitionOf, elementPointer, extractElements, metricKey } from './element-document';
 import { planElementReplace, sameJoin } from './element-replace';
 
@@ -41,6 +41,8 @@ export interface Candidate {
   relationships?: Obj[];
   /** A dataset that is not stored, used as one side of a relationship. */
   datasetFragment?: Obj;
+  /** The sources of the model, to tell the tables of its datasets apart. */
+  sources?: readonly SourceRef[];
 }
 
 /** Where a part of the candidate sits in the spliced document. */
@@ -135,19 +137,21 @@ export function candidateConflicts(document: unknown, c: Candidate): { key: stri
   let sourceDataset: string | null = null;
   if (c.kind === 'dataset' && typeof c.fragment.source === 'string') {
     const stored = elements.find((e) => e.kind === 'dataset' && e.key === c.replaceKey);
-    if (!stored || !sameSource(stored.fragment.source, c.fragment.source)) {
-      const other = elements.find((e) => e.kind === 'dataset' && e.key !== c.replaceKey && sameSource(e.fragment.source, c.fragment.source));
+    const keys = new TableKeys([...elements.filter((e) => e.kind === 'dataset').map((e) => e.fragment), c.fragment], c.sources);
+    if (!stored || !sameSource(stored.fragment, c.fragment, keys)) {
+      const other = elements.find((e) => e.kind === 'dataset' && e.key !== c.replaceKey && sameSource(e.fragment, c.fragment, keys));
       sourceDataset = other?.key ?? null;
     }
   }
   return { key: taken ? key : null, sourceDataset };
 }
 
-/** The same table: by `schema.table` when both name one, else by the text. */
-function sameSource(a: unknown, b: unknown): boolean {
-  if (typeof a !== 'string' || typeof b !== 'string' || a.trim() === '' || b.trim() === '') return false;
-  if (splitSource(a) && splitSource(b)) return schemaTableOf(a) === schemaTableOf(b);
-  return a.trim().toLowerCase() === b.trim().toLowerCase();
+/** The same table: by its key when both datasets name one, else by the text. */
+function sameSource(a: Obj, b: Obj, keys: TableKeys): boolean {
+  if (typeof a.source !== 'string' || typeof b.source !== 'string' || a.source.trim() === '' || b.source.trim() === '') return false;
+  if (!parseDatasetSource(a) || !parseDatasetSource(b)) return sameSourceText(a, b);
+  const key = keys.ofDataset(a);
+  return key !== '' && key === keys.ofDataset(b);
 }
 
 /**
@@ -164,6 +168,8 @@ export function normalizeFragment(kind: ElementKind, fragment: Obj, stored?: Obj
   if (kind === 'metric') moveToExtension(out, 'label', (v) => typeof v === 'string');
   if (kind === 'dataset') {
     copyKnectaDisplayOnly(stored ?? {}, out, 'dataset');
+    // Left out, the source of the dataset stays the one it has
+    if (statedSourceKey(out) === null) setSourceKey(out, statedSourceKey(stored));
     for (const f of objects(out.fields)) moveToExtension(f, 'data_type', (v) => typeof v === 'string');
     for (const m of objects(out.metrics)) moveToExtension(m, 'label', (v) => typeof v === 'string');
   }

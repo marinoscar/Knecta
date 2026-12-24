@@ -704,6 +704,13 @@ describe('OntologiesPage', () => {
       expect(calls).toBe(1);
     });
 
+    it('shows a retry as "Retrying"', async () => {
+      server.use(http.get('*/api/ontologies', () => list(row({ build: ontologyBuild({ kind: 'retry' }) }))));
+      render(<OntologiesPage />);
+      expect(await screen.findByText('Retrying')).toBeInTheDocument();
+      expect(screen.queryByText('Rebuilding')).not.toBeInTheDocument();
+    });
+
     it('polls a rebuild of a ready ontology, keeps the last state on a failed poll, and stops when it ends', async () => {
       const rebuilding = row({ build: ontologyBuild({ kind: 'rebuild', percent: 84, stepIndex: 5, steps: { embed_graph: { state: 'done' }, seed_concepts: { state: 'done' }, project_concepts: { state: 'done' }, embed_concepts: { state: 'running', done: 6, total: 10 } } }) });
       let calls = 0;

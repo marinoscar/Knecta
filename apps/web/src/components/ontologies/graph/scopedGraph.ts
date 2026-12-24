@@ -38,7 +38,7 @@ export function overviewToGraph(overview: OntologyGraphOverview, loaded: Ontolog
   const nodes = new Map<string, GraphNode>();
   overview.datasets.forEach((d) => {
     const id = datasetNodeId(d.name);
-    nodes.set(id, { id, label: 'Dataset', name: d.name, properties: { label: d.label ?? '', fieldCount: d.fieldCount } });
+    nodes.set(id, { id, label: 'Dataset', name: d.name, properties: { label: d.label ?? '', fieldCount: d.fieldCount, ...(d.sourceKey ? { sourceKey: d.sourceKey } : {}) } });
   });
   overview.metrics.forEach((m) => {
     const id = metricNodeId(m.name);
@@ -84,7 +84,7 @@ export function overviewToGraph(overview: OntologyGraphOverview, loaded: Ontolog
     const target = datasetNodeId(to.name);
     // Already there, with its columns.
     if (joins.has(relationshipKey(r.name, source, target))) return;
-    edges.set(`r:${i}`, { id: `r:${i}`, source, target, type: 'RELATES_TO', properties: { name: r.name } });
+    edges.set(`r:${i}`, { id: `r:${i}`, source, target, type: 'RELATES_TO', properties: { name: r.name, ...(r.crossSource ? { crossSource: true } : {}) } });
   });
   overview.metrics.forEach((m) => {
     for (const index of m.datasets) {

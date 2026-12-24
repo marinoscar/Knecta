@@ -6,6 +6,8 @@
  * (SMQ.2). The warehouse is `fixture-warehouse.ts`. No connection row, no
  * Prisma: persistence is captured in memory.
  */
+import { selectionOfLegacyBody } from '../../../src/semantic-models/sources/run-selection';
+import { runScope } from '../../../src/semantic-models/sources/run-sources';
 import { buildAgentGraph } from '../../../src/semantic-models/agent/graph';
 import { FIXTURE_SCHEMA, TABLE_ORDER } from '../../../src/benchmarks/packs/knecta-fixture/data';
 import type { FixtureDiscovery } from './fixture-warehouse';
@@ -23,6 +25,7 @@ function capturePrisma() {
     created: null as any,
     runUpdates: [] as any[],
     elements: [] as any[],
+    dataConnection: { findMany: async ({ where }: any) => where.id.in.map((id: string) => ({ id, name: 'Shop' })) },
     semanticModel: { create: async (args: any) => (self.created = { id: 'replay-model', ...args.data }) },
     semanticModelRun: {
       update: async (args: any) => {
@@ -43,6 +46,13 @@ function capturePrisma() {
   return self;
 }
 
+/** The part of the graph state that says what a run reads: tables of the fixture database. */
+export function fixtureScope(connectionId: string, selectedTables: string[]) {
+  const source = { key: 'fixture', connectionId, databaseName: 'fixture', dbType: null };
+  const selection = selectionOfLegacyBody({ connectionId, databaseName: 'fixture', selectedTables });
+  return { ...runScope(selection, [], [source]), selectedTables };
+}
+
 export async function runReplay(llm: unknown, discovery: FixtureDiscovery): Promise<ReplayResult> {
   const prisma = capturePrisma();
   const service = { updateRunProgress: async () => undefined };
@@ -52,20 +62,12 @@ export async function runReplay(llm: unknown, discovery: FixtureDiscovery): Prom
     discovery as any,
     prisma as any,
     service as any,
-    'replay-connection',
-    'replay-user',
-    'fixture',
-    [FIXTURE_SCHEMA],
-    tables,
     'replay-run',
     () => undefined,
   );
   await graph.invoke({
-    connectionId: 'replay-connection',
+    ...fixtureScope('replay-connection', tables),
     userId: 'replay-user',
-    databaseName: 'fixture',
-    selectedSchemas: [FIXTURE_SCHEMA],
-    selectedTables: tables,
     runId: 'replay-run',
     modelName: 'knecta_fixture_generated',
   });

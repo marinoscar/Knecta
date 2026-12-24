@@ -186,7 +186,7 @@ export class SuggestionsService {
         ? this.joinOrMetricSubject(model.model, row.kind, row.key, { ...req, count, context })
         : await this.datasetOrFieldSubject(modelId, model.model, { ...row, kind: row.kind }, { ...req, count, context });
     const purpose = `suggest_${req.target}`;
-    const call = await this.callModel(modelId, req.mode, SuggestionOutputSchema, purpose, subject.prompt);
+    const call = await this.callModel(modelId, req.mode, SuggestionOutputSchema, purpose, subject.prompt, context);
     const auditBase = {
       semanticModelId: modelId,
       elementId: row.id,
@@ -372,7 +372,11 @@ export class SuggestionsService {
           { mode: req.mode, fields: batch.map((t) => t.field), context: req.context, countPerField: req.countPerField },
           factsOpts,
           index,
-        );
+        ).catch((err) => {
+          // Not a failed batch (a context that does not fit the model): start no other one
+          next = batches.length;
+          throw err;
+        });
         results[i] = { batch, run };
       }
     };
@@ -523,7 +527,7 @@ export class SuggestionsService {
     const count = Math.min(MAX_SYNONYM_SUGGESTIONS, Math.max(1, Math.floor(req.countPerField ?? DEFAULT_BULK_SYNONYMS_PER_FIELD)));
 
     const prompt = buildBulkSynonymPrompt({ mode: req.mode, count, dataset: datasetFacts, fields, context });
-    const call = await this.callModel(modelId, req.mode, BulkSynonymOutputSchema, 'suggest_synonyms_bulk', prompt);
+    const call = await this.callModel(modelId, req.mode, BulkSynonymOutputSchema, 'suggest_synonyms_bulk', prompt, context);
     const parsed = call.error ? null : BulkSynonymOutputSchema.safeParse(call.candidate);
     if (!parsed?.success) {
       if (!call.error) this.logger.warn(`Suggestion call suggest_synonyms_bulk on model ${modelId} answered outside the schema (trace ${call.traceId ?? 'not stored'})`);
@@ -592,9 +596,9 @@ export class SuggestionsService {
   }
 
   /** One structured call, traced in one `llm_traces` row linked to the model. */
-  private async callModel(modelId: string, mode: SuggestionMode, schema: ZodTypeAny, purpose: string, prompt: string): Promise<CallResult> {
+  private async callModel(modelId: string, mode: SuggestionMode, schema: ZodTypeAny, purpose: string, prompt: string, context: string | null): Promise<CallResult> {
     const { llm, provider, info } = await this.phaseModel(mode);
-    return tracedStructuredCall(this.prisma, this.logger, { modelId, llm, provider, info, phase: 'suggest', purpose, schema, prompt, what: 'suggestion' });
+    return tracedStructuredCall(this.prisma, this.logger, { modelId, llm, provider, info, phase: 'suggest', purpose, schema, prompt, context, what: 'suggestion' });
   }
 
   private fail(call: CallResult, modelId: string, purpose: string, log = true): never {

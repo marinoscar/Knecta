@@ -1,3 +1,4 @@
+import type { EmbedInBatchesResult } from '../../embedding/embed-in-batches';
 import type { BuildErrorCode } from './build-error-code';
 
 /**
@@ -21,3 +22,11 @@ export interface EmbeddingOutcome {
 
 /** Texts stored so far, and texts to embed. Called first with 0. */
 export type EmbeddingProgress = (done: number, total: number) => void;
+
+/**
+ * The outcome of a run of `embedInBatches`. Any failure is `embedding_failed`:
+ * the kind of error is for the log only.
+ */
+export function embeddingOutcome({ total, stored, failed }: EmbedInBatchesResult): EmbeddingOutcome {
+  return { total, stored, failed, noProvider: false, errorCode: failed > 0 ? 'embedding_failed' : null };
+}

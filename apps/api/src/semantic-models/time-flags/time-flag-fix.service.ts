@@ -7,6 +7,9 @@ import type { ProfileSettings } from '../agent/profile/table-profile';
 import { planTimeFlags, type TimeFlagDecision, type TimeFlagReason } from '../agent/utils/time-flag-plan';
 import { SemanticModelElementsService } from '../elements/semantic-model-elements.service';
 import { probeTimeFlag } from './time-flag-probe';
+import { extractElements } from '../elements/element-document';
+import { connectionOfDataset } from '../sources/run-sources';
+import { MODEL_SOURCES_INCLUDE, sourcesToRead } from '../sources/source-rows';
 
 export interface TimeFlagField {
   /** `dataset.field` */
@@ -69,17 +72,23 @@ export class TimeFlagFixService {
   private async fixModel(modelId: string, settings: ProfileSettings, dryRun: boolean): Promise<TimeFlagModelResult> {
     const model = await this.prisma.semanticModel.findUnique({
       where: { id: modelId },
-      select: { id: true, model: true, modelVersion: true, connectionId: true, databaseName: true },
+      select: { id: true, model: true, modelVersion: true, sources: MODEL_SOURCES_INCLUDE },
     });
     if (!model) throw new NotFoundException({ code: 'MODEL_NOT_FOUND', message: 'No semantic model has this id' });
 
+    const elements = extractElements(model.model);
+    const connectionOf = (field: string) => {
+      const name = elements.find((e) => e.kind === 'field' && e.key === field)?.dataset;
+      return connectionOfDataset(elements.find((e) => e.kind === 'dataset' && e.key === name)?.fragment, sourcesToRead(model));
+    };
     const fields: TimeFlagField[] = [];
     for (const planned of planTimeFlags(model.model)) {
       if (planned.decision !== 'probe') {
         fields.push({ key: planned.key, decision: planned.decision, reason: planned.reason! });
         continue;
       }
-      const probe = await probeTimeFlag(this.discovery, model, planned, settings);
+      const at = connectionOf(planned.key);
+      const probe = await probeTimeFlag(this.discovery, at && { connectionId: at.connectionId, databaseName: at.database }, planned, settings);
       if (probe.error) this.logger.warn(`Model ${modelId}: ${planned.key} could not be probed (${probe.error})`);
       fields.push({ key: planned.key, decision: probe.decision, reason: probe.reason });
     }

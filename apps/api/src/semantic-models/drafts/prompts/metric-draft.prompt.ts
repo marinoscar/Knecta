@@ -1,7 +1,8 @@
 /**
  * The metric draft reuses the metrics prompt of generation as it is
  * (`buildProposeMetricsPrompt`), asking for one metric. What the person wants
- * goes in the prompt's "Business context from the user" block. Pure.
+ * goes in the prompt's "Business context from the user" block; the generation
+ * context stays first. Pure.
  */
 import {
   buildProposeMetricsPrompt,
@@ -47,7 +48,6 @@ function formLines(f: MetricFormState): string {
 
 export function buildMetricDraftPrompt(p: MetricDraftPromptParams): string {
   const instructions = [
-    p.context,
     p.request
       ? `A person asks for one metric: ${p.request}`
       : 'A person asks for a better version of the metric below: keep what it measures, and improve its texts and its formula where they are unclear or wrong.',
@@ -64,6 +64,7 @@ export function buildMetricDraftPrompt(p: MetricDraftPromptParams): string {
     datasets: p.datasets,
     relationships: p.relationships,
     maxMetrics: 1,
+    context: p.context,
     instructions,
     engine: p.engine,
   });

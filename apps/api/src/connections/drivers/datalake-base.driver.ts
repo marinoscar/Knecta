@@ -15,7 +15,8 @@ import {
   WarehouseSession,
 } from './driver.interface';
 import { errorMessage, isDryRunnable, stripTrailingSemicolons } from './query-helpers';
-import { DuckDBSession, DuckDBSessionOptions, validateReadOnly, mapDuckDBType } from './duckdb.util';
+import { DuckDBSession, DuckDBSessionOptions, ViewLocation, validateReadOnly, mapDuckDBType } from './duckdb.util';
+import { catalogOf, hasReservedName, mayNameOwnTables, withoutReservedNames, withRealNames } from './reserved-lake-names';
 import { analyzeSql } from '../../data-agent/agent/sql/sql-analysis';
 
 // ==========================================
@@ -27,6 +28,18 @@ export interface TableManifestEntry {
   uri: string;
   /** Whether the URI is a glob pattern over a partitioned folder. */
   partitioned: boolean;
+}
+
+/** A table as a statement names it; a part the statement leaves out is null. */
+export interface LakeTableRef {
+  database: string | null;
+  schema: string | null;
+  name: string;
+}
+
+/** A table a statement reads, and the files behind it. */
+export interface LakeView extends TableManifestEntry {
+  ref: LakeTableRef;
 }
 
 // ==========================================
@@ -411,22 +424,28 @@ export abstract class DataLakeBaseDriver implements DiscoveryDriver {
       await session.close();
       throw error;
     }
-    const defaultDatabase = this.resolveDefaultDatabase(params);
-    return new DataLakeSession(session, (sql) => this.resolveTableManifest(params, sql, defaultDatabase));
+    const folders = new LakeFolders(
+      (database) => this.listSchemas(params, database),
+      (database, schema) => this.listTables(params, database, schema),
+    );
+    return new DataLakeSession(session, (sql) => this.resolveViews(params, sql, folders));
   }
 
   // ----------------------------------------
   // Private helpers
   // ----------------------------------------
 
-  /** The default database (bucket / container) from the connection params. */
-  private resolveDefaultDatabase(params: ConnectionParams): string {
+  /**
+   * The bucket or container of a table that names none: the database the
+   * caller asked for, else the one configured on the connection.
+   */
+  private resolveDefaultDatabase(params: ConnectionParams): string | null {
     const options = params.options as Record<string, unknown> | undefined;
     return (
-      (options?.['bucket'] as string | undefined) ??
-      (options?.['containerName'] as string | undefined) ??
-      params.databaseName ??
-      ''
+      params.databaseName ||
+      (options?.['bucket'] as string | undefined) ||
+      (options?.['containerName'] as string | undefined) ||
+      null
     );
   }
 
@@ -456,45 +475,100 @@ export abstract class DataLakeBaseDriver implements DiscoveryDriver {
   }
 
   /**
-   * Resolves the map of table name → TableManifestEntry that must be
-   * registered as DuckDB views before executing the SQL.
+   * The views a statement needs, each at the address its table has in the
+   * store (#650): bucket or container, folder and table, a single file or a
+   * partitioned folder, as `listColumns` and `getSampleData` read it.
    *
-   * Strategy:
-   * 1. If `params.options.tableManifest` is provided, use it directly.
-   * 2. Otherwise, extract table names from the SQL and derive URIs using the
-   *    convention: `buildParquetUri` for single-file, `buildPartitionedUri`
-   *    for partitioned datasets.
-   *
-   * Note: isPartitionedDataset requires a cloud SDK call which is async.  To
-   * keep this helper synchronous we assume single-file layout by convention
-   * when no manifest is supplied; callers that need partitioned support should
-   * supply a manifest.
+   * - `params.options.tableManifest`, when given, is used as it is.
+   * - `database.schema.table` and `schema.table` are read as written; the
+   *   default database fills in a missing one.
+   * - A bare name is looked up in the folders of the default database (or is in
+   *   `params.options.defaultSchema`, when given). In several folders it is an
+   *   error: which one was meant is not guessed.
    */
-  private resolveTableManifest(
-    params: ConnectionParams,
-    sql: string,
-    defaultDatabase: string,
-  ): Record<string, TableManifestEntry> {
+  private async resolveViews(params: ConnectionParams, sql: string, folders: LakeFolders): Promise<LakeView[]> {
     const options = params.options as Record<string, unknown> | undefined;
-
-    // Use explicit manifest if available
     if (options?.['tableManifest']) {
-      return options['tableManifest'] as Record<string, { uri: string; partitioned: boolean }>;
+      const manifest = options['tableManifest'] as Record<string, TableManifestEntry>;
+      return Object.entries(viewsToRegister(manifest, sql)).map(([name, entry]) => ({
+        ref: { database: null, schema: null, name },
+        ...entry,
+      }));
     }
 
-    // Fall back to the table names the SQL reads and building URIs by convention
-    const tableNames = tableNamesForDuckDb(sql);
-    const defaultSchema = (options?.['defaultSchema'] as string | undefined) ?? 'default';
-
-    const manifest: Record<string, { uri: string; partitioned: boolean }> = {};
-    for (const tableName of tableNames) {
-      manifest[tableName] = {
-        uri: this.buildParquetUri(params, defaultDatabase, defaultSchema, tableName),
-        partitioned: false,
-      };
+    const { refs, exact } = tableRefsForDuckDb(sql);
+    const views: LakeView[] = [];
+    for (const ref of refs) {
+      const known = this.resolveDefaultDatabase(params);
+      // DuckDB reads names with letter case aside: `MAIN.sales.orders` is the known `main`
+      const database = ref.database && ref.database.toLowerCase() !== known?.toLowerCase() ? ref.database : known;
+      if (!database) {
+        throw new Error(`No bucket or container is known for table "${ref.name}": write it as database.schema.table`);
+      }
+      const schema = ref.schema ?? (options?.['defaultSchema'] as string | undefined);
+      const at = schema ? { schema, name: ref.name } : await folders.find(database, ref.name);
+      if (!at) {
+        // The regular expression also finds names that are no tables (a CTE): DuckDB judges those
+        if (!exact) continue;
+        // In DuckDB's words, which the error classes and name suggestions read
+        throw new Error(`Catalog Error: Table with name ${ref.name} does not exist!`);
+      }
+      const partitioned = await this.isPartitionedDataset(params, database, at.schema, at.name);
+      const uri = partitioned
+        ? this.buildPartitionedUri(params, database, at.schema, at.name)
+        : this.buildParquetUri(params, database, at.schema, at.name);
+      views.push({ ref, uri, partitioned });
     }
+    return views;
+  }
+}
 
-    return manifest;
+// ==========================================
+// Which folder a bare table name is in
+// ==========================================
+
+/** How long a session trusts what it listed. */
+const FOLDERS_TTL_MS = 60_000;
+/** Folders listed at the same time. */
+const FOLDERS_AT_ONCE = 8;
+
+/** The tables of each database, listed when a statement first names a table without its folder. */
+export class LakeFolders {
+  private readonly listed = new Map<string, { at: number; tables: TableInfo[] }>();
+
+  constructor(
+    private readonly listSchemas: (database: string) => Promise<SchemaInfo[]>,
+    private readonly listTables: (database: string, schema: string) => Promise<TableInfo[]>,
+  ) {}
+
+  /**
+   * The one folder with a table of this name: as written, else with letter
+   * case aside. Null when there is none; throws when there are several.
+   */
+  async find(database: string, name: string): Promise<{ schema: string; name: string } | null> {
+    const tables = await this.tablesOf(database);
+    const exact = tables.filter((t) => t.name === name);
+    const matches = exact.length > 0 ? exact : tables.filter((t) => t.name.toLowerCase() === name.toLowerCase());
+    // A file and a folder of one name are one table
+    const found = [...new Map(matches.map((t) => [JSON.stringify([t.schema, t.name]), t])).values()];
+    if (found.length > 1) {
+      const places = found.map((t) => `"${t.schema}"."${t.name}"`).join(', ');
+      throw new Error(`Ambiguous table name "${name}": it can be ${places}. Write it as schema.table`);
+    }
+    return found[0] ? { schema: found[0].schema, name: found[0].name } : null;
+  }
+
+  private async tablesOf(database: string): Promise<TableInfo[]> {
+    const known = this.listed.get(database);
+    if (known && Date.now() - known.at < FOLDERS_TTL_MS) return known.tables;
+    const schemas = await this.listSchemas(database);
+    const tables: TableInfo[] = [];
+    for (let i = 0; i < schemas.length; i += FOLDERS_AT_ONCE) {
+      const some = await Promise.all(schemas.slice(i, i + FOLDERS_AT_ONCE).map((s) => this.listTables(database, s.name)));
+      tables.push(...some.flat());
+    }
+    this.listed.set(database, { at: Date.now(), tables });
+    return tables;
   }
 }
 
@@ -511,35 +585,44 @@ export abstract class DataLakeBaseDriver implements DiscoveryDriver {
  */
 export class DataLakeSession implements WarehouseSession {
   private readonly registered = new Map<string, string>();
+  /** Databases (buckets, containers) that have a catalog of their own in the session. */
+  private readonly attached = new Set<string>();
   private closed = false;
 
   constructor(
     private readonly session: DuckDBSession,
-    private readonly manifestFor: (sql: string) => Record<string, TableManifestEntry>,
+    private readonly viewsFor: (sql: string) => Promise<LakeView[]>,
   ) {}
 
   async query(sql: string, maxRows: number): Promise<QueryResult> {
     validateReadOnly(sql);
     const cap = Math.max(0, Math.floor(maxRows));
-    await this.registerViews(sql);
-    // Reads at most cap + 1 rows from the result stream, then stops.
-    const { columns, rows } = await this.session.queryCapped(sql, cap + 1);
-    const truncated = rows.length > cap;
-    const kept = rows.slice(0, cap);
-    return { columns, rows: kept, rowCount: kept.length, truncated };
+    let statement = sql;
+    try {
+      statement = await this.prepare(sql);
+      // Reads at most cap + 1 rows from the result stream, then stops.
+      const { columns, rows } = await this.session.queryCapped(statement, cap + 1);
+      const truncated = rows.length > cap;
+      const kept = rows.slice(0, cap);
+      // DuckDB names a column without an alias after its expression, table name included
+      return { columns: statement === sql ? columns : columns.map(withRealNames), rows: kept, rowCount: kept.length, truncated };
+    } catch (error) {
+      throw statement === sql ? error : named(error);
+    }
   }
 
   async validate(sql: string): Promise<QueryValidationResult> {
     validateReadOnly(sql);
     if (!isDryRunnable(sql, ['FROM'])) return { ok: true, skipped: true };
+    let statement = sql;
     try {
-      await this.registerViews(sql);
+      statement = await this.prepare(sql);
       // EXPLAIN binds and plans the statement without running it.
-      await this.session.query(`EXPLAIN\n${stripTrailingSemicolons(sql)}\n`);
+      await this.session.query(`EXPLAIN\n${stripTrailingSemicolons(statement)}\n`);
       return { ok: true };
     } catch (error) {
       if (this.closed) throw error;
-      return { ok: false, error: errorMessage(error) };
+      return { ok: false, error: statement === sql ? errorMessage(error) : withRealNames(errorMessage(error)) };
     }
   }
 
@@ -559,18 +642,86 @@ export class DataLakeSession implements WarehouseSession {
     await this.session.close();
   }
 
-  private async registerViews(sql: string): Promise<void> {
-    for (const [tableName, entry] of Object.entries(viewsToRegister(this.manifestFor(sql), sql))) {
-      const key = `${entry.partitioned ? 'p' : 's'}:${entry.uri}`;
-      if (this.registered.get(tableName) === key) continue;
-      if (entry.partitioned) {
-        await this.session.registerPartitionedView(tableName, entry.uri);
-      } else {
-        await this.session.registerView(tableName, entry.uri);
+  /**
+   * Registers the views a statement needs and returns the statement for DuckDB:
+   * the same one, unless a bucket or folder has a name DuckDB reserves (#706).
+   */
+  private async prepare(sql: string): Promise<string> {
+    const views = await this.viewsFor(sql);
+    const reserved = views.some((v) => hasReservedName(v.ref));
+    try {
+      await this.registerViews(views);
+    } catch (error) {
+      throw reserved ? named(error) : error;
+    }
+    if (!reserved && !mayNameOwnTables(sql)) return sql;
+    const statement = await withoutReservedNames(sql, (text) => this.session.parseTree(text));
+    if (statement !== sql) validateReadOnly(statement);
+    return statement;
+  }
+
+  /**
+   * A view per table, under the name the statement uses: `table` and
+   * `schema.table` in the session's own catalog, `database.schema.table` in a
+   * catalog of that name (or its alias, `catalogOf`).
+   */
+  private async registerViews(views: LakeView[]): Promise<void> {
+    const wanted = new Map<string, { view: LakeView; at: ViewLocation | undefined; key: string }>();
+    for (const view of views) {
+      const at = locationOf(view.ref);
+      const name = JSON.stringify([at?.catalog ?? null, at?.schema ?? null, view.ref.name]).toLowerCase();
+      const key = `${view.partitioned ? 'p' : 's'}:${view.uri}`;
+      const same = wanted.get(name);
+      if (same && same.key !== key) {
+        throw new Error(`Table "${view.ref.name}" names two different tables in this statement`);
       }
-      this.registered.set(tableName, key);
+      wanted.set(name, { view, at, key });
+    }
+    await this.detachShadowing([...wanted.values()].map((w) => w.view.ref));
+
+    for (const [name, { view, at, key }] of wanted) {
+      if (this.registered.get(name) === key) continue;
+      if (at?.catalog) this.attached.add(at.catalog.toLowerCase());
+      if (view.partitioned) await this.session.registerPartitionedView(view.ref.name, view.uri, ...(at ? [at] : []));
+      else await this.session.registerView(view.ref.name, view.uri, ...(at ? [at] : []));
+      this.registered.set(name, key);
     }
   }
+
+  /**
+   * DuckDB refuses `sales.orders` while there is both a folder and a catalog
+   * `sales`. A catalog that an earlier statement needed, and this one does
+   * not, is dropped.
+   */
+  private async detachShadowing(refs: LakeTableRef[]): Promise<void> {
+    const needed = new Set(refs.flatMap((r) => (r.database ? [r.database.toLowerCase()] : [])));
+    for (const ref of refs) {
+      const name = ref.database ? null : ref.schema?.toLowerCase();
+      if (!name || needed.has(name) || !this.attached.has(name)) continue;
+      await this.session.detachCatalog(name);
+      this.attached.delete(name);
+      for (const key of [...this.registered.keys()]) {
+        if ((JSON.parse(key) as Array<string | null>)[0] === name) this.registered.delete(key);
+      }
+    }
+  }
+}
+
+/** The error with the names the statement wrote in its message. */
+function named(error: unknown): unknown {
+  const e = error as { message?: unknown } | null;
+  if (typeof e?.message === 'string') e.message = withRealNames(e.message);
+  return error;
+}
+
+/**
+ * Where the view of a table goes; undefined for the session's temporary views.
+ * `main` is the schema of those: DuckDB reads `main.orders` from them first.
+ */
+function locationOf(ref: LakeTableRef): ViewLocation | undefined {
+  if (ref.database) return { catalog: catalogOf(ref.database), schema: ref.schema ?? 'main' };
+  if (!ref.schema || ref.schema.toLowerCase() === 'main') return undefined;
+  return { schema: ref.schema };
 }
 
 // ==========================================
@@ -578,14 +729,28 @@ export class DataLakeSession implements WarehouseSession {
 // ==========================================
 
 /**
- * The base tables a DuckDB statement reads (DA4.3): from the SQL analysis
- * (CTE names and subquery aliases excluded), else from the regular
- * expression below when the statement cannot be parsed.
+ * The base tables a DuckDB statement reads, as it names them (DA4.3, #650):
+ * from the SQL analysis (CTE names and subquery aliases excluded), else from
+ * the regular expression below when the statement cannot be parsed
+ * (`exact: false`: some of the names may be no tables).
  */
-export function tableNamesForDuckDb(sql: string): string[] {
+export function tableRefsForDuckDb(sql: string): { refs: LakeTableRef[]; exact: boolean } {
   const analysis = analyzeSql(sql, 'duckdb');
-  if (!analysis.parsed) return extractTableNamesFromSql(sql);
-  return [...new Set(analysis.tables.map((t) => t.name))];
+  const refs = analysis.parsed
+    ? analysis.tables.map((t) => ({ database: t.database ?? null, schema: t.schema, name: t.name }))
+    : extractTableRefsFromSql(sql).filter((r) => r.schema !== null || !isCteOf(sql, r.name));
+  return { refs: [...new Map(refs.map((r) => [JSON.stringify(r), r])).values()], exact: analysis.parsed };
+}
+
+/** Whether the text defines the name as a CTE: `name AS (` or `name (columns) AS (`. */
+function isCteOf(sql: string, name: string): boolean {
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(?:^|[\\s,"])${escaped}"?\\s*(?:\\([^)]*\\)\\s*)?AS\\s*(?:(?:NOT\\s+)?MATERIALIZED\\s*)?\\(`, 'i').test(sql);
+}
+
+/** The names of `tableRefsForDuckDb`, without schema and database. */
+export function tableNamesForDuckDb(sql: string): string[] {
+  return [...new Set(tableRefsForDuckDb(sql).refs.map((r) => r.name))];
 }
 
 /**
@@ -605,58 +770,46 @@ export function viewsToRegister(
   return Object.fromEntries(keys.map((k) => [k!, manifest[k!]]));
 }
 
+/** Keywords and functions that can follow FROM or JOIN where a table name would. */
+const NOT_A_TABLE = new Set([
+  'select',
+  'where',
+  'group',
+  'order',
+  'having',
+  'limit',
+  'offset',
+  'union',
+  'intersect',
+  'except',
+  'lateral',
+  'unnest',
+]);
+
+const IDENTIFIER = '(?:"(?:[^"]|"")+"|`[^`]+`|[a-zA-Z_][a-zA-Z0-9_]*)';
+
 /**
- * Extracts simple table names referenced in a SQL query.
- *
- * Handles the most common patterns:
- *   FROM tableName
- *   JOIN tableName
- *   FROM schema.tableName  (takes the table part only)
- *   FROM "tableName"       (quoted identifiers)
- *
- * This is a best-effort parser for the happy-path Data Agent SQL output.
- * It does not handle CTEs as table sources or subquery aliases.
+ * The tables after FROM and JOIN, with the schema and database written in
+ * front of them, bare or quoted. Best effort, for a statement the parser
+ * cannot read: it does not tell a CTE from a table.
  */
-export function extractTableNamesFromSql(sql: string): string[] {
+export function extractTableRefsFromSql(sql: string): LakeTableRef[] {
   // Strip single-line comments
   const stripped = sql.replace(/--[^\n]*/g, ' ');
+  const tablePattern = new RegExp(`\\b(?:FROM|JOIN)\\s+(${IDENTIFIER}(?:\\s*\\.\\s*${IDENTIFIER})*)`, 'gi');
 
-  // Match FROM and JOIN clauses: (FROM|JOIN) [schema.]table_name
-  const tablePattern =
-    /(?:FROM|JOIN)\s+(?:"([^"]+)"|`([^`]+)`|([a-zA-Z_][a-zA-Z0-9_.]*))(?:\s+(?:AS\s+)?[a-zA-Z_][a-zA-Z0-9_]*)?/gi;
-
-  const names = new Set<string>();
-  let match: RegExpExecArray | null;
-
-  while ((match = tablePattern.exec(stripped)) !== null) {
-    // Prefer the quoted form, then the bare identifier
-    const raw = match[1] ?? match[2] ?? match[3] ?? '';
-    if (!raw) continue;
-
-    // If the identifier contains a dot, take only the last segment (table name)
-    const segments = raw.split('.');
-    const tableName = segments[segments.length - 1];
-
-    // Skip SQL keywords that can follow FROM/JOIN
-    const keywords = new Set([
-      'select',
-      'where',
-      'group',
-      'order',
-      'having',
-      'limit',
-      'offset',
-      'union',
-      'intersect',
-      'except',
-      'lateral',
-      'unnest',
-    ]);
-
-    if (tableName && !keywords.has(tableName.toLowerCase())) {
-      names.add(tableName);
-    }
+  const refs: LakeTableRef[] = [];
+  for (const [, path] of stripped.matchAll(tablePattern)) {
+    const parts = path.match(new RegExp(IDENTIFIER, 'g')) ?? [];
+    if (parts.length === 1 && NOT_A_TABLE.has(parts[0].toLowerCase())) continue;
+    if (parts.length > 3) continue; // a column with its full table name, as in EXTRACT(year FROM a.b.c.d)
+    const names = parts.map((p) => (p[0] === '"' ? p.slice(1, -1).replace(/""/g, '"') : p[0] === '`' ? p.slice(1, -1) : p));
+    refs.push({ database: names.at(-3) ?? null, schema: names.at(-2) ?? null, name: names.at(-1)! });
   }
+  return refs;
+}
 
-  return Array.from(names);
+/** The table names of `extractTableRefsFromSql`, without schema and database. */
+export function extractTableNamesFromSql(sql: string): string[] {
+  return [...new Set(extractTableRefsFromSql(sql).map((r) => r.name))];
 }

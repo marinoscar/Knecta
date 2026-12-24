@@ -3,10 +3,11 @@ import type { DoctorFinding } from '../../../services/ontologyDoctor';
 import { DoctorTreatmentButton, type DoctorTreatmentHandlers } from './DoctorTreatmentButton';
 import { treatmentText } from './findingText';
 import { afterOptionsText, treatmentSteps } from './treatmentSteps';
+import { useFindingConnection } from './useFindingConnection';
 
 /** "Recommended treatment" as numbered steps, with the other options under them. */
 export function DoctorTreatmentPlan({ finding, ...handlers }: DoctorTreatmentHandlers & { finding: DoctorFinding }) {
-  const steps = treatmentSteps(finding);
+  const steps = treatmentSteps(finding, useFindingConnection(finding, handlers.context)?.name);
   const { alternatives } = finding.treatment;
   const after = afterOptionsText(finding);
   return (

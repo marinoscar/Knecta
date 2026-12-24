@@ -1146,7 +1146,7 @@ interface ConfirmOptions {
 type Confirm = (options: ConfirmOptions) => Promise<boolean>; // true on confirm; false on Cancel, Escape, backdrop; never rejects
 
 const confirm = useConfirm();
-if (await confirm({ title: 'Delete this connection?', body: 'Models built on it stop syncing.',
+if (await confirm({ title: 'Delete this connection?', body: 'A connection that a semantic model uses cannot be deleted.',
                     confirmLabel: 'Delete', destructive: true })) await remove(id);
 ```
 
@@ -1215,7 +1215,7 @@ Row actions (test, edit, delete) are icon buttons with `aria-label="Delete conne
 
 ### 9.2 Detail page (Semantic model, Ontology, Data import)
 
-`PageContainer wide` (or none for a canvas such as the ontology graph) → `PageHeader` with `back` (to the list), title, description as `subtitle`, `StatusChip` (and meta chips) as `children`, `primary` = the main verb (e.g. "Run import"), `actions` = Export and **Delete** (`color: 'error'`, permission-gated via `hidden`, confirmed, then navigate to the list). Loading: `CardSkeleton`. Not found: `ErrorBanner` with Retry. Tabs: `variant="scrollable" allowScrollButtonsMobile`. The semantic model page addresses its tabs by URL (`/semantic-models/:id/:tab`) and shows a review progress card above them; the Metrics tab opens a detail panel (side panel on desktop, full screen on a phone). See `docs/specs/SEMANTIC-MODELS.md`, "SemanticModelDetailPage".
+`PageContainer wide` (or none for a canvas such as the ontology graph) → `PageHeader` with `back` (to the list), title, description as `subtitle`, `StatusChip` (and meta chips) as `children`, `primary` = the main verb (e.g. "Run import"), `actions` = Export and **Delete** (`color: 'error'`, permission-gated via `hidden`, confirmed, then navigate to the list). Loading: `CardSkeleton`. Not found: `ErrorBanner` with Retry. Tabs: `variant="scrollable" allowScrollButtonsMobile`. The semantic model page addresses its tabs by URL (`/semantic-models/:id/:tab`) and shows a review progress card above them; the Metrics tab opens a detail panel (side panel on desktop, full screen on a phone). See `docs/specs/SEMANTIC-MODELS.md`, "SemanticModelDetailPage". A model over several connections names them in a header line, offers a **Connection** filter on Datasets and an **Across connections** filter on Relationships, and marks a link between two connections with a chip of words and an icon, never colour alone.
 
 **Context button** (semantic models). Text that the AI reads for an action is opened by a small outlined pill labelled **Context** (32 px high, 44 px on a phone) placed next to that action: the page header, a suggestion panel, a confirm dialog. A copper dot, also said in the accessible name, means the text was changed for this request only. Its dialog reads first and edits on **Edit**, and asks whether an edit is for this request or saved for everyone. Reuse `ContextButton`; do not build another. See `docs/guides/SEMANTIC-MODEL-REVIEW.md`.
 
@@ -1255,6 +1255,7 @@ Row actions (test, edit, delete) are icon buttons with `aria-label="Delete conne
 - Counts and percentages are only those the API reports. Elapsed time is counted from the recorded start. **No remaining time** is shown.
 - `role="status"` holds the step, or the outcome, so it is announced **when the step changes**, not on each count or second. Bars have accessible names. The spinning icon stops under reduced motion.
 - A completed build shows no card; if it skipped its search steps for lack of an embedding provider, the page shows one info line and the chip stays Ready. A `partial` or `failed` one keeps it, with a warning or error border, what is missing and one sentence with a next action per error code (never the raw code).
+- A partial build offers **Retry from step N** and **Open the graph**. A failed one offers **Try again** and **Delete**, and the header then hides **Rebuild** and **Delete**. Retry, try again and delete need their permission (`ontologies:write`, `ontologies:delete`). A build started on the page moves the focus to the card.
 - In a list, the status cell shows the chip and, for a running build, the percentage, a thin bar and the step; for a partial or failed one, one line. Delete is blocked while a build runs: the button stays focusable (`aria-disabled`) and its tooltip says "You can delete it when the build ends". An ontology that is not ready shows "–" for its counts.
 - A failed ontology keeps its tabs; the Graph tab is an `EmptyState`, "No graph was built". Node and relationship chips show only when `ready`.
 
@@ -1331,11 +1332,11 @@ A finding has a new id in every check-up. When one ends while the page is open, 
 | `/ontologies/:id?section=doctor` | The Doctor tab; `&view=history\|schedule\|export` (`&page=<n>` in History), `&severity=breaking\|degraded\|inconclusive\|info`, `&finding=<id>`, `&run=<id>` (a past check-up, alone, with `finding`, or with `view=export` to export it) |
 | `/ontologies/:id?section=verified&query=<id>` | Verified queries with that query first and marked; `&edit=1` also opens its edit dialog (`ontologies:write`) |
 | `/semantic-models/:id/datasets?regenerate=<dataset>` (repeated) | The regenerate dialog for those datasets (`semantic_models:generate`) |
-| `/semantic-models/:id?addTables=<schema.table>` (repeated) | The dialog that adds tables (`semantic_models:generate`) |
+| `/semantic-models/:id?addTables=<schema.table>` (repeated), with `&source=<key>` in a model with several connections and `&database=<name>` when that source covers several databases | The dialog that adds tables (`semantic_models:generate`); "Schema changes" when the source or database cannot be told |
 | `/semantic-models/:id?changes=1` | The "Schema changes" dialog (used instead of `addTables` for more than 20 tables) |
 | `/semantic-models/:id/metrics?element=<key>`, `.../relationships?element=<key>` | That element's detail panel |
 
-`regenerate`, `addTables`, `changes` and `element` are removed from the address once read, so a reload or Back does not open the dialog again.
+`regenerate`, `addTables` (with its `source` and `database`), `changes` and `element` are removed from the address once read, so a reload or Back does not open the dialog again.
 
 **Graph canvas (ontology detail, Data Agent join graph).** The graph is drawn with Cytoscape in `apps/web/src/components/ontologies/graph/` (the canvas, layout, card text, the dataset view) and `apps/web/src/components/ontologies/business/` (the business view), each loaded as its own chunk (`React.lazy`; the fallback is a centred `CircularProgress`). `GraphCanvas` knows nothing about what it draws; each view supplies elements, stylesheet, layout, legend, toolbar and an optional overlay.
 
@@ -1408,6 +1409,8 @@ A finding has a new id in every check-up. When one ends while the page is open, 
 ### 9.3 Wizard (New semantic model, New data import)
 
 `PageContainer default`, `PageHeader` with `back`. Stepper horizontal from `sm`, vertical or `alternativeLabel` on a phone. Step buttons: Back (text) + Next (contained). On a phone they stack full width, 44 px high, main action on top.
+
+**New semantic model** differs: `PageContainer wide`, and its first step is three panels (from `lg`), stacked below, and three tabs with a sticky footer on a phone (`docs/specs/SEMANTIC-MODELS.md`). A table picker is built of `components/semantic-models/tables` (`TableList`, `TablePager`, `TableSearchField`, `TableTypeFilter`, `ColumnPreviewDrawer`), used by this wizard and the dataset editor. Its step 3 and the run page show a running run with the same view (`components/semantic-models/runs/RunOverview.tsx`): summary and phases, plus, over several connections, the relationships found so far (two columns from `lg`); the detailed log waits behind a button.
 
 ### 9.4 Settings and administration pages
 
@@ -1715,8 +1718,9 @@ Contract:
 
 `/admin/settings/benchmarks/suites/:key` (`pages/admin/BenchmarkSuitePage.tsx`, spec `docs/specs/BENCHMARKS.md` §5, §11.6; mock `docs/benchmarks/mocks/06-suite-factory-settings.html`) is a wide page under the Benchmarks card (same route guard). It uses `PageContainer` and `PageHeader` directly, because its title is the suite's, with a back link to **Benchmarks** (omitted below `sm`). Data: `hooks/useBenchmarkSuite.ts`.
 
-- **Header:** the suite title and description; chips "Built in · v3" and a state chip (`Factory` in the success tone, `Modified from factory` in the warning tone, or the operation under way: Installing, Reloading data, Restoring, Install failed). Primary **Run benchmark** links to `/admin/settings/benchmarks/new?suite=<key>` (hidden without `benchmarks:run`; disabled while the suite is not installed, busy, or its ontology is out of date). Secondary **Restore factory settings** (hidden without `benchmarks:run` and `ontologies:write`). A line under the chips says why Restore and Reload data are unavailable when they are.
+- **Header:** the suite title and description; chips "Built in · v3" and a state chip (`Factory` in the success tone, `Modified from factory` in the warning tone, or the operation under way: Installing, Reloading data, Restoring, Install failed). Primary **Run benchmark** links to `/admin/settings/benchmarks/new?suite=<key>` (hidden without `benchmarks:run`; disabled while the suite is not installed, busy, its ontology is being built, or its ontology is out of date). Secondary **Restore factory settings** (hidden without `benchmarks:run` and `ontologies:write`). A line under the chips says why Restore and Reload data are unavailable when they are.
 - **Layers** (`components/benchmarks/suite/SuiteLayerCards.tsx`): four outlined cards in a grid, each titled with an `h2` (they are the first sections under the page's `h1`, so no heading level is skipped), (one column below `sm`, two to `lg`, four from `lg`). **Data**: tables and rows, database name, read-only role, **Reload data** (confirmed with `useConfirm`). **Semantic model**: `Factory` or `Modified · 3 changes`, counts, **Edit semantic model** linking to the existing editor `/semantic-models/:id` (needs `semantic_models:read`). **Ontology**: status chip, nodes, relationships, value index fields, built date, the **Available in the Data Agent** switch (`ontologies:write`), a warning `Alert` "Ontology out of date …" with **Rebuild** when the model changed after the last build, and **Open ontology**. **Questions**: count in categories, verified examples, **View questions** (a read-only dialog, full screen on a phone, filterable by category; each question expands to its reference SQL in a copyable code block, or its expected outcome).
+- **While the suite's ontology is built** (#696): the Ontology card shows the progress in place of its status chip. **Restore factory settings**, **Reload data**, **Run benchmark** and the generated semantics actions (**Generate**, **Regenerate**, **Delete**) wait. A partial or failed build stays on the card, with a line that says to open the ontology to see why and try again.
 - **Changes from factory** (`SuiteChangesTable.tsx`): a `ResponsiveList` with Element, Kind, Change (Added, Removed, Changed chips), Factory and Now; a changed element shows only the properties that differ; an added one reads "Not present" on the factory side. Empty: an `As shipped` chip.
 - **Generated semantics** (`components/benchmarks/suite/GeneratedSemanticsSection.tsx`, BM.28 #295, spec §4.3): an outlined section, shown once the suite is installed, for the second semantic model Knecta's own agent writes for the suite (`GET /api/benchmarks/suites/:key/generated`). A state chip: `Not generated` (draft), `Generating` (info, with an indeterminate progress bar in an info `Alert`; the section polls every 5 seconds), `Ready` (success), `Stale` (warning, with a warning `Alert` "Made with other settings, suite version or data. Benchmarks refuse it until you regenerate it."), `Failed` (error, the API's message in an error `Alert`). Facts in a two-column grid (four from `md`): Model ("openai · gpt-5.5"), Cost ("$0.412", "at least …" when a price is unknown), Usage ("15 model calls · 48,210 tokens"), Generated (date), the score against gold (Relationships, Metrics, Primary keys as "F1 91.4% (16 of 18 matched)"; Metrics "Inconclusive" when it could not be scored) and **Open generated ontology** (needs `ontologies:read`). Actions (hidden without `benchmarks:run`; 44 px): **Generate** (state none) or **Regenerate**: needs `ontologies:write` as well (disabled with "… needs the ontologies:write permission" otherwise); it first asks for the cost (the benchmark estimate's `generation` line, `estimateGeneratedSemantics` in `services/benchmarks.ts`) and shows it in a `useConfirm` dialog ("Estimated cost about $0.39, from the last generation at today's prices", "no cost estimate" when none has run, "the last generation cost …" when regenerating an up-to-date model); a reused variant says "nothing was spent". **Delete** (outlined, error colour) confirms with `useConfirm` (destructive). Both are disabled while a generation runs, the suite is busy or a benchmark on it is live, with the reason on a line under the text. A refused request (409) shows in an `ErrorBanner`.
 - **Benchmarks on this suite** (`SuiteBenchmarksList.tsx`): name (a link to the benchmark, §9.7h), a semantics chip per run (`Factory`, `Modified`, `Generated` when every ontology arm ran on the generated variant, `Not recorded`), status, accuracy with its interval, start time. Empty state "No benchmark on this suite yet".
@@ -1811,7 +1815,7 @@ Contract:
 |---|---|---|---|
 | Draft | `draft` | default | `EditNote` |
 | Waiting | `pending`, `queued` | default | `HourglassEmpty` |
-| Live (in progress) | `planning`, `running`, `in_progress`, `generating`, `executing`, `creating`, `rebuilding`, `importing`, `parsing`, `converting`, `uploading`, `connecting` | **info** | `Autorenew` |
+| Live (in progress) | `planning`, `running`, `in_progress`, `generating`, `executing`, `creating`, `rebuilding`, `retrying`, `importing`, `parsing`, `converting`, `uploading`, `connecting` | **info** | `Autorenew` |
 | Done | `completed`, `complete`, `succeeded`, `ready`, `active`, `healthy` | **success** | `CheckCircleOutlined` |
 | Partial | `partial`, `degraded`, `needs_attention` | **warning** | `WarningAmber` |
 | Failed | `failed`, `error`, `revoked`, `breaking`, `needs_treatment` | **error** | `ErrorOutlined` |
@@ -1826,7 +1830,7 @@ Domain mapping, as seen in the app:
 |---|---|
 | Semantic model | `draft`, `generating`, `ready`, `failed` |
 | Model or import run | `pending`, `running`/`in_progress`, `completed`, `failed`, `cancelled`, `partial` |
-| Ontology | `creating`, `ready`, `failed`; shown from its latest build also as `rebuilding` (a build of a built ontology runs) and `partial` (ready, but a step failed). The Status filter keeps the first three |
+| Ontology | `creating`, `ready`, `failed`; shown from its latest build also as `rebuilding` (a rebuild runs), `retrying` (a retry of the last build runs) and `partial` (ready, but a step failed). The Status filter keeps the first three |
 | Data import | `pending`, `parsing`, `importing`, `completed`, `failed` |
 | Connection test | rendered as "Connected" / "Failed" chips (success / error) |
 | Access token | `active`, `expired`, `revoked` |
@@ -2113,7 +2117,22 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet>-<light|dark>.png`
 | `semantic-model-run-live` | `/semantic-models/runs/r-live` | desktop, phone | light, dark |
 | `semantic-model-runs` | `/semantic-models` | desktop, phone | light, dark |
 | `semantic-model-wizard-tables` | `/semantic-models/new` | desktop, phone | light, dark |
+| `semantic-model-wizard-browse` | `/semantic-models/new` (the Browse tab) | phone | light, dark |
+| `semantic-model-wizard-selected` | `/semantic-models/new` (the Selected tab) | phone | light, dark |
+| `semantic-model-wizard-columns` | `/semantic-models/new` (the columns of a table) | desktop, phone | light, dark |
+| `semantic-model-wizard-partial` | `/semantic-models/new` (a connection that could not be read) | desktop, phone | light, dark |
+| `semantic-model-wizard-context-empty` | `/semantic-models/new` (Name and context, nothing written) | desktop, phone | light, dark |
+| `semantic-model-wizard-context` | `/semantic-models/new` (Name and context) | desktop, phone | light, dark |
+| `semantic-model-wizard-context-over` | `/semantic-models/new` (a context over the model's window) | desktop, phone | light, dark |
 | `semantic-model-run-view` | `/semantic-models/new` | desktop, phone | light, dark |
+| `semantic-model-run-connections` | `/semantic-models/new` (a run over two connections) | desktop, phone | dark |
+| `semantic-model-run-page-connections` | `/semantic-models/runs/r-646` | desktop, phone | dark |
+| `semantic-model-runs-connections` | `/semantic-models` (the Runs tab) | desktop, phone | dark |
+| `semantic-model-run-report-connections` | `/semantic-models/m-1/run-report` | desktop, phone | dark |
+| `semantic-model-overview-connections` | `/semantic-models/m-1` | desktop, phone | dark |
+| `semantic-model-relationships-across` | `/semantic-models/m-1/relationships` (the filter and a relationship's panel) | desktop, phone | dark |
+| `semantic-model-relationships-across-list` | `/semantic-models/m-1/relationships` | phone | dark |
+| `semantic-model-datasets-connection-filter` | `/semantic-models/m-1/datasets` | desktop, phone | dark |
 | `semantic-model-datasets` | `/semantic-models/m-1/datasets?dataset=orders&field=orders.order_date` | desktop, phone | light, dark |
 | `semantic-model-remap-row` | `/semantic-models/m-1/datasets?dataset=orders` (full height, with "Change source column" on each field) | desktop, phone | light, dark |
 | `semantic-model-remap` | `/semantic-models/m-1/datasets?dataset=orders` (the remap dialog with its preview) | desktop, phone | light, dark |
@@ -2129,9 +2148,23 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet>-<light|dark>.png`
 | `semantic-model-edit-dataset-rename` | `/semantic-models/m-1/datasets?dataset=orders` (what the rename changes in the model) | desktop, phone | dark |
 | `semantic-model-regenerate` | `/semantic-models/m-1/datasets?dataset=orders` | desktop, phone | light, dark |
 | `semantic-model-drift` | `/semantic-models/m-1` | desktop, phone | light, dark |
+| `semantic-model-drift-connections` | `/semantic-models/m-1` (schema changes of a model over several connections, full height) | desktop, phone | dark |
+| `semantic-model-dataset-connection` | `/semantic-models/m-1/datasets?dataset=orders` (the connection in the dataset list and detail, full height) | desktop, phone | dark |
+| `semantic-model-add-dataset-connection` | `/semantic-models/m-1/datasets?dataset=orders&addDataset=1` (which connection the table is on) | desktop, phone | dark |
+| `semantic-model-import-connections` | `/semantic-models/m-1` (import: a connection chosen for each source of the document) | desktop, phone | dark |
+| `semantic-model-import-connections-checked` | `/semantic-models/m-1` (import: the dry run, per connection) | desktop, phone | dark |
 | `semantic-model-proposal` | `/semantic-models/m-1/datasets?dataset=orders&field=orders.status` | desktop, phone | light, dark |
 | `semantic-model-datasets-field` | `/semantic-models/m-1/datasets?dataset=orders&field=orders.order_date` | phone | light, dark |
 | `ontologies` | `/ontologies` | desktop, phone | light |
+| `ontologies-building` | `/ontologies` (builds that run, lost a part or failed) | desktop, phone | light, dark |
+| `ontology-build-running` | `/ontologies/o-b1` (a first build) | desktop, phone | light, dark |
+| `ontology-build-rebuilding` | `/ontologies/o-b2` (a rebuild) | desktop, phone | light, dark |
+| `ontology-build-partial` | `/ontologies/o-b3` (a partial build) | desktop, phone | light, dark |
+| `ontology-build-retrying` | `/ontologies/o-b3` (a retry from step 4) | desktop, phone | light, dark |
+| `ontology-build-report` | `/ontologies/o-b2` (what a rebuild reported) | desktop, phone | light, dark |
+| `ontology-build-failed-old` | `/ontologies/o-b5` (failed before builds were recorded) | desktop, phone | light, dark |
+| `ontology-build-no-search` | `/ontologies/o-b2` (ready, search by meaning skipped) | desktop, phone | light, dark |
+| `ontology-build-failed` | `/ontologies/o-b5` (a failed build) | desktop, phone | light, dark |
 | `ontology-detail` | `/ontologies/o-1 (Business view; a phone opens on Browse)` | desktop, phone | light, dark |
 | `ontology-business` | `/ontologies/o-1?entry=explore (the graph on a phone)` | phone | light, dark |
 | `ontology-mapping` | `/ontologies/o-1?view=mapping` | desktop, phone | light, dark |
@@ -2150,6 +2183,8 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet>-<light|dark>.png`
 | `ontology-glossary` | `/ontologies/o-2?section=glossary` | desktop, phone | light, dark |
 | `ontology-highlight` | `/ontologies/o-1?concept=Customer (neighbours lit)` | desktop | light, dark |
 | `ontology-physical` | `/ontologies/o-1?view=physical` | desktop, phone | light, dark |
+| `ontology-over-limit` | `/ontologies/o-2?entry=overview` (a layer above the safety limit) | desktop, phone | light, dark |
+| `ontology-over-limit-glossary` | `/ontologies/o-2?section=glossary` (the same) | desktop, phone | light, dark |
 | `ontology-physical-large` | `/ontologies/o-9?view=physical` (2,000 datasets) | desktop, phone | light, dark |
 | `ontology-physical-large-search` | the same, with a search typed | desktop, phone | light, dark |
 | `ontology-physical-large-dataset` | the same, with a dataset found and opened | desktop, phone | light, dark |
@@ -2250,6 +2285,8 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet>-<light|dark>.png`
 | `benchmarks-compare` | `/admin/settings/benchmarks/<id>/compare/<id>` | desktop, phone | light, dark |
 | `benchmarks-trial` | `/admin/settings/benchmarks/<id>/trials/<trialId>` | desktop, phone | light, dark |
 | `benchmarks-suite` | `/admin/settings/benchmarks/suites/knecta-fixture` | desktop, phone | light, dark |
+| `benchmarks-suite-rebuilding` | `/admin/settings/benchmarks/suites/knecta-fixture` (its ontology is being rebuilt) | desktop, phone | light, dark |
+| `benchmarks-suite-partial` | the same, with a partial build of its ontology | desktop, phone | light, dark |
 | `login` | `/login` (signed out) | desktop, phone | light |
 | `login-password` | `/login` | desktop, phone | light, dark |
 | `login-password-only` | `/login` | desktop | dark |

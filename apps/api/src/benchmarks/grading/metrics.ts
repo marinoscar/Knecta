@@ -26,7 +26,8 @@ export function classifyOutcome(events: TimedEvent[]): OutcomeType {
  * The SQL behind the final answer: the last full (not pilot) `query_database`
  * call that succeeded. Pilot calls end with a "Pilot OK" result; full calls end
  * with "<n> rows returned". Later calls win, so a revision replaces earlier SQL.
- * For plans with several SQL steps this is the last step's query.
+ * For plans with several SQL steps this is the last step's query. An answer
+ * over several connections ends with the combine of their results (#649).
  */
 export function extractFinalSql(events: TimedEvent[]): string | null {
   let pending: { stepId: unknown; sql: string } | null = null;
@@ -39,6 +40,8 @@ export function extractFinalSql(events: TimedEvent[]): string | null {
       const result = String(event.result ?? '');
       if (!result.startsWith('Pilot OK') && /rows? returned/.test(result)) last = pending.sql;
       pending = null;
+    } else if (event.type === 'tool_end' && event.name === 'query_database' && event.executedQuery?.kind === 'combine') {
+      if (/rows? returned/.test(String(event.result ?? ''))) last = event.executedQuery.sql;
     } else if (event.type === 'tool_error' && event.name === 'query_database') {
       pending = null;
     }

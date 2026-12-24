@@ -17,14 +17,17 @@
  * Logs hold ids, counts and reason codes only: never a description, a message
  * of the reviewer or a prompt.
  */
+import { fallbackModelName, promptConnection, severalSources } from '../../sources/run-sources';
+import { statedSourceKey } from '../../sources/dataset-source';
 import { AgentStateType } from '../state';
 import { BaseChatModel } from '@langchain/core/language_models/chat_models';
-import { HumanMessage } from '@langchain/core/messages';
 import type { ZodTypeAny } from 'zod';
 import { SemanticModelsService } from '../../semantic-models.service';
 import { validateAndFixModel } from '../validation/structural-validator';
 import { buildVerifierPrompt } from '../prompts/verify-prompt';
 import { extractTokenUsage } from '../utils';
+import { contextBlock } from '../../context/context-block';
+import { ContextCall, ContextExceedsModelWindowError, PhaseWindow, runWithContext } from '../../context/context-window';
 import { checkOssieDocument } from '../osi/ossie-document';
 import { summarizeOssieProblems } from '../osi/ossie-schema-validator';
 import { candidateFromRaw } from '../describe/describe-table';
@@ -57,8 +60,10 @@ const logger = new Logger('VerifyModel');
 export interface VerifierSettings {
   /** `semanticModel.verifier.enabled` */
   enabled: boolean;
-  /** `semanticModel.verifier.tokenBudget` (estimated prompt tokens per reviewer call) */
+  /** `semanticModel.verifier.tokenBudget` (estimated prompt tokens per reviewer call, the generation context left out) */
   tokenBudget: number;
+  /** The model of the `verifier` phase and its context window. */
+  window?: PhaseWindow;
 }
 
 export const DEFAULT_VERIFIER_SETTINGS: VerifierSettings = {
@@ -81,6 +86,7 @@ export async function invokeStructured(
   schema: ZodTypeAny,
   name: string,
   prompt: string,
+  call?: ContextCall,
 ): Promise<{ candidate: unknown; raw: any }> {
   let structured: { invoke: (input: unknown) => Promise<any> } | null = null;
   try {
@@ -89,11 +95,21 @@ export async function invokeStructured(
     structured = null; // the model has no tool calling
   }
   if (structured) {
-    const result = await structured.invoke([new HumanMessage(prompt)]);
+    const result = await runWithContext(llm, prompt, call, (message) => structured!.invoke([message]));
     return { candidate: result?.parsed ?? candidateFromRaw(result?.raw), raw: result?.raw };
   }
-  const raw = await llm.invoke([new HumanMessage(prompt)]);
+  const raw = await runWithContext(llm, prompt, call, (message) => llm.invoke([message]));
   return { candidate: candidateFromRaw(raw), raw };
+}
+
+/** Findings that name the source of their dataset; `doc` is null in a run with one source, which names none. */
+function withSourceOf(findings: VerifyFinding[], doc: unknown): VerifyFinding[] {
+  if (!doc) return findings;
+  const keys = new Map<string, string | null>(((definitionOf(doc) as any)?.datasets ?? []).map((d: any) => [d?.name, statedSourceKey(d)]));
+  return findings.map((f) => {
+    const key = f.elementKind === 'dataset' || f.elementKind === 'field' ? keys.get(f.elementKey.split('.')[0]) : null;
+    return key ? { ...f, sourceKey: key } : f;
+  });
 }
 
 export function createVerifyModelNode(
@@ -202,7 +218,7 @@ export function createVerifyModelNode(
 
     // Step 3: the reviewer, per connected group when the model is over the budget
     const index = buildElementIndex(semanticModel);
-    const modelName = state.modelName || `Model for ${state.databaseName}`;
+    const modelName = state.modelName || fallbackModelName(state.sources);
     const knownFor = (names?: Set<string>) =>
       consistency.findings
         .filter((f) => !f.informational)
@@ -211,20 +227,24 @@ export function createVerifyModelNode(
     const promptFor = (names?: Set<string>) =>
       buildVerifierPrompt({
         modelName,
-        view: compactView(semanticModel, names),
+        view: compactView(semanticModel, names, (d) => promptConnection(statedSourceKey(d), state.sources)),
+        severalConnections: severalSources(state.sources),
         knownIssues: knownFor(names),
         instructions: state.instructions || undefined,
       });
 
+    // The context is always sent whole: the budget is for the view of the model
+    const contextLength = contextBlock(state.instructions).length;
+    const ownTokens = (prompt: string) => estimateTokens(prompt.slice(contextLength));
     let prompts: (string | null)[] = [promptFor()];
-    if (estimateTokens(prompts[0]!) > settings.tokenBudget) {
+    if (ownTokens(prompts[0]!) > settings.tokenBudget) {
       const def = definitionOf(semanticModel) as any;
       const groups = connectedDatasetGroups(def?.datasets ?? [], def?.relationships ?? []);
       prompts =
         groups.length > 1
           ? groups.map((g) => {
               const p = promptFor(new Set(g.map((d) => d.name)));
-              return estimateTokens(p) > settings.tokenBudget ? null : p;
+              return ownTokens(p) > settings.tokenBudget ? null : p;
             })
           : [null];
     }
@@ -249,7 +269,12 @@ export function createVerifyModelNode(
       if (prompt === null) continue;
       entry.calls += 1;
       try {
-        const { candidate, raw } = await invokeStructured(llm, ReviewerOutputSchema, 'verify_model', prompt);
+        const { candidate, raw } = await invokeStructured(llm, ReviewerOutputSchema, 'verify_model', prompt, {
+          phase: 'verifier',
+          ...settings.window,
+          context: state.instructions,
+          cache: prompts.filter((p) => p !== null).length > 1,
+        });
         const usage = extractTokenUsage(raw ?? {});
         tokensUsed = {
           prompt: tokensUsed.prompt + usage.prompt,
@@ -266,6 +291,7 @@ export function createVerifyModelNode(
         entry.droppedFindings += sanitised.dropped;
         entry.invalidFindings += sanitised.invalid;
       } catch (err: any) {
+        if (err instanceof ContextExceedsModelWindowError) throw err;
         entry.failedCalls += 1;
         failureReason ??= REVIEW_SKIPPED.reviewError;
         logger.warn(`Reviewer call ${entry.calls} of run ${runId} failed (${err?.name ?? 'Error'})`);
@@ -283,7 +309,7 @@ export function createVerifyModelNode(
     }
     entry.reviewerFindings = reviewerFindings.length;
 
-    const current = [...consistency.findings, ...reviewerFindings];
+    const current = withSourceOf([...consistency.findings, ...reviewerFindings], severalSources(state.sources) ? semanticModel : null);
     const findings = pass > 1 ? combinePasses(state.verifyFindings ?? [], current) : current;
     const passes = [...previousPasses, entry];
     const ran = passes.some((p) => p.reviewer !== 'skipped');

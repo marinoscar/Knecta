@@ -1,4 +1,5 @@
 import { Logger } from '@nestjs/common';
+import { isSourceRefusal } from '../utils/source-routing';
 import type { DataAgentGraphDeps } from '../graph';
 import { resolveGraphModels } from '../phase-models';
 import type { CannotAnswerArtifact } from '../types';
@@ -393,6 +394,7 @@ export function buildResearchGraph(deps: ResearchGraphDeps) {
         connectionId: g.connectionId,
         databaseName: g.databaseName,
         databaseType: g.databaseType,
+        ...(g.sources ? { sources: g.sources } : {}),
         budget,
         emit,
         sqlErrors: g.sqlErrors ?? null,
@@ -415,6 +417,10 @@ export function buildResearchGraph(deps: ResearchGraphDeps) {
       });
       addTokens(tokensUsed, report.tokensUsed);
 
+      // #649: nothing was answered, and a connection is the reason: its own words, as in Standard mode
+      const across = research.findingsRaw.map((r) => r.cannotAnswer).find((c) => isSourceRefusal(c) && c.reason === report.cannotAnswer?.reason);
+      const cannotAnswer = report.cannotAnswer && (across ?? report.cannotAnswer);
+
       const executedQueries = collectExecutedQueries(research.findingsRaw, corroborationQueries);
       const durationMs = Date.now() - started;
       logger.log(
@@ -435,7 +441,7 @@ export function buildResearchGraph(deps: ResearchGraphDeps) {
         report,
         stoppedBy,
         executedQueries,
-        ...(report.cannotAnswer ? { cannotAnswer: report.cannotAnswer } : {}),
+        ...(cannotAnswer ? { cannotAnswer } : {}),
         budget,
         tokensUsed,
         durationMs,

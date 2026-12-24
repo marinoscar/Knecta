@@ -13,7 +13,8 @@
  * else `many_to_one`) goes in the Knecta extension of the relationship.
  */
 import type { OSIDataset, OSIRelationship } from '../osi/types';
-import type { RelationshipProof } from './prove-relationship';
+import { AnyRelationshipProof, isCrossSourceProof } from './cross-source/prove-between';
+import type { CheckedRelationship } from './relationship-progress';
 import { ProposedRelationship, relationshipFragment } from './relationship-proposals';
 import { readKnectaExtension } from '../osi/knecta-extensions';
 
@@ -55,9 +56,32 @@ export interface RunRelationshipsDetail {
   junctionDatasets?: number;
   checks?: { passed: number; inconclusive: number; failed: number; notChecked: number };
   reasons?: Record<string, number>;
+  /** #645: the step for relationships between connections; absent when it did not run. */
+  crossSource?: CrossSourceDetail;
 }
 
-export function outcomeOf(r: ProposedRelationship, proof: RelationshipProof | null): RelationshipOutcome {
+/** Names, codes, counts and ratios. */
+export interface CrossSourceDetail {
+  /** Pairs that were proven: found in code, linked in the generation context, proposed by the model. */
+  candidates: number;
+  fromCode: number;
+  fromContext: number;
+  modelProposed: number;
+  /** Pairs of the model's answer with a name that does not exist or cannot be a key. */
+  dropped: number;
+  /** Candidates over `semanticModel.crossSource.maxCandidates`: not checked. */
+  overLimit: number;
+  /** Candidates that the context says are not the same key. */
+  excluded: Array<Pick<CheckedRelationship, 'fromDataset' | 'fromColumns' | 'toDataset' | 'toColumns'> & { reasonCode: string }>;
+  /** Candidates whose proof failed, with their match rate. */
+  rejected: CheckedRelationship[];
+  /** The model call failed: the context was not read for links, and only candidates of code were proven. */
+  selectionFailed: boolean;
+  checks: NonNullable<RunRelationshipsDetail['checks']>;
+  reasons: Record<string, number>;
+}
+
+export function outcomeOf(r: ProposedRelationship, proof: AnyRelationshipProof | null): RelationshipOutcome {
   if (!proof) {
     return {
       key: r.name,
@@ -79,7 +103,7 @@ export function outcomeOf(r: ProposedRelationship, proof: RelationshipProof | nu
     reviewStatus: !inModel ? 'rejected' : accepted ? 'accepted' : 'needs_review',
     inModel,
     evidence: { ...proof.evidence, ...(proof.cardinality ? { cardinality: proof.cardinality } : {}), fullyMatching: proof.fullyMatching },
-    fragment: relationshipFragment(r, { cardinality: proof.cardinality, checkStatus: proof.checkStatus }),
+    fragment: relationshipFragment(r, { cardinality: proof.cardinality, checkStatus: proof.checkStatus, crossSource: isCrossSourceProof(proof) }),
   };
 }
 

@@ -237,7 +237,8 @@ describe('Semantic model suggestions (Integration, SMS.2)', () => {
     await post({ target: 'labels' }).expect(400);
     await post({ target: 'synonyms', mode: 'wild' }).expect(400);
     await post({ target: 'synonyms', count: 9 }).expect(400);
-    await post({ target: 'synonyms', context: 'x'.repeat(8001) }).expect(400);
+    // SMC.7: no length limit; only a text that cannot be stored is refused
+    await post({ target: 'synonyms', context: 'a\u0000b' }).expect(400);
     await post({ target: 'synonyms', extra: true }).expect(400);
     expect(fake.prompts).toHaveLength(0);
   });

@@ -4,6 +4,7 @@
  * chart switch. Nothing here calls the server.
  */
 import type { ChartSpec, DataChatMessage, ResultCell, ResultColumn, StepResultMetadata } from '../../types';
+import { answeringSteps } from './answerSources';
 
 /** Rows the API stores per step (`STATE_ROW_LIMIT`). */
 export const STORED_ROW_LIMIT = 100;
@@ -27,9 +28,9 @@ function columnsOf(step: StepResultMetadata): ResultColumn[] {
   return names.map((name) => ({ name, label: name, type: 'string' as const }));
 }
 
-/** Steps of the message with stored rows, in step order. */
+/** Steps of the message with stored rows, in step order; what a step only read for another one is no table (#649). */
 export function tableSteps(message: DataChatMessage): TableStep[] {
-  return (message.metadata?.stepResults ?? [])
+  return answeringSteps(message.metadata?.stepResults)
     .filter((s) => Array.isArray(s.sqlResult?.rows))
     .map((s) => ({
       stepId: s.stepId,

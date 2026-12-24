@@ -1,6 +1,8 @@
 import { HttpException, Logger } from '@nestjs/common';
 import { knectaValue } from '../../agent/osi/knecta-extensions';
 import { createElementSchema, replaceElementSchema } from '../../dto/elements.dto';
+import { SemanticModelSourcesService } from '../../sources/semantic-model-sources.service';
+import { SourceChoiceService } from '../../sources/source-choice';
 import { ElementAuthoringService } from '../element-authoring.service';
 import { SemanticModelElementsService } from '../semantic-model-elements.service';
 import { createFakePrisma } from './fake-prisma';
@@ -33,7 +35,7 @@ async function setup() {
   // Every stored element was looked at: a change to another element must leave it alone
   for (const e of prisma.elements) Object.assign(e, { reviewStatus: 'accepted', checkStatus: 'passed' });
   const events: any = { emit: jest.fn() };
-  const service = new ElementAuthoringService(prisma, elements, events);
+  const service = new ElementAuthoringService(prisma, elements, new SemanticModelSourcesService(prisma), new SourceChoiceService(prisma, {} as never), events);
   const id = model.id as string;
   const version = () => prisma.models[0].modelVersion as number;
   const def = () => prisma.models[0].model.semantic_model[0];

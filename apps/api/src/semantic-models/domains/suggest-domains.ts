@@ -8,10 +8,11 @@
  * the schema candidates of step 1 and is recorded (`fallback`). Nothing is
  * logged here; the report holds counts and reason codes only.
  */
-import { HumanMessage, SystemMessage } from '@langchain/core/messages';
+import { SystemMessage } from '@langchain/core/messages';
 import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import { candidateFromRaw } from '../agent/describe/describe-table';
 import { extractTokenUsage } from '../agent/utils';
+import { ContextCall, ContextExceedsModelWindowError, PhaseWindow, runWithContext } from '../context/context-window';
 import type { RunDomainsReport } from '../agent/report/run-report';
 import type { DomainAssignments, DomainDatasetInfo, DomainEntry } from './domain-document';
 import { schemaDomains } from './schema-domains';
@@ -25,8 +26,10 @@ export interface SuggestDomainsInput {
   datasets: DomainDatasetInfo[];
   /** Proven relationships as pairs. */
   relationships: Array<{ from: string; to: string }>;
-  /** The user's generation instructions, if any. */
+  /** The generation context (and run instructions), whole. */
   instructions?: string | null;
+  /** The model of the `domains` phase and its context window. */
+  window?: PhaseWindow;
   /** `semanticModel.domains.max`. */
   max: number;
   /**
@@ -51,8 +54,8 @@ export interface SuggestDomainsResult {
 const lc = (s: string) => s.trim().toLowerCase();
 
 /** One call; the raw message is kept so a schema-invalid answer can be read and its error fed back. */
-async function invokeSuggestDomains(llm: BaseChatModel, prompt: string): Promise<{ candidate: unknown; raw: any }> {
-  const messages = [new SystemMessage(SUGGEST_DOMAINS_SYSTEM_PROMPT), new HumanMessage(prompt)];
+async function invokeSuggestDomains(llm: BaseChatModel, prompt: string, call: ContextCall): Promise<{ candidate: unknown; raw: any }> {
+  const system = new SystemMessage(SUGGEST_DOMAINS_SYSTEM_PROMPT);
   let structured: { invoke: (input: unknown) => Promise<any> } | null = null;
   try {
     structured = llm.withStructuredOutput(SuggestDomainsOutputSchema, { name: 'suggest_domains', includeRaw: true }) as any;
@@ -60,10 +63,10 @@ async function invokeSuggestDomains(llm: BaseChatModel, prompt: string): Promise
     structured = null; // the model has no tool calling: plain text with JSON
   }
   if (structured) {
-    const result = await structured.invoke(messages);
+    const result = await runWithContext(llm, prompt, call, (message) => structured!.invoke([system, message]));
     return { candidate: result?.parsed ?? candidateFromRaw(result?.raw), raw: result?.raw };
   }
-  const raw = await llm.invoke(messages);
+  const raw = await runWithContext(llm, prompt, call, (message) => llm.invoke([system, message]));
   return { candidate: candidateFromRaw(raw), raw };
 }
 
@@ -110,8 +113,9 @@ export async function suggestDomains(input: SuggestDomainsInput): Promise<Sugges
     let call: { candidate: unknown; raw: any };
     try {
       calls += 1;
-      call = await invokeSuggestDomains(input.llm, prompt);
-    } catch {
+      call = await invokeSuggestDomains(input.llm, prompt, { phase: 'domains', ...input.window, context: input.instructions });
+    } catch (err) {
+      if (err instanceof ContextExceedsModelWindowError) throw err;
       failure = 'llm_error';
       previousError = undefined; // a provider error: ask the same again
       continue;

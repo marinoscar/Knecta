@@ -442,6 +442,11 @@ export class PublicPackService implements OnApplicationBootstrap {
     }
     await this.suites.assertNoLiveBenchmark(key);
     this.suites.assertNotGenerating(row);
+    // Before anything is removed: a model someone else built on this connection stops the uninstall
+    if (row.connectionId) {
+      const own = [row.semanticModelId, row.generatedSemanticModelId].filter((id): id is string => !!id);
+      await this.connections.assertNotInUse(row.connectionId, own);
+    }
     const generated = await this.suites.removeGeneratedVariant(row, user.id);
     if (row.connectionId && (await this.prisma.dataConnection.findUnique({ where: { id: row.connectionId }, select: { id: true } }))) {
       await this.connections.delete(row.connectionId, user.id);

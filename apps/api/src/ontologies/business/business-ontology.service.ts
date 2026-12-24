@@ -476,7 +476,14 @@ export class BusinessOntologyService {
     mode: 'replace' | 'add_missing' | 'map_unmapped',
     userId: string | null,
   ): Promise<WriteResult> {
-    const options: WriteOptions = { userId, origin: 'seeded', reviewStatus: 'draft', semanticModel: documents.semanticModel };
+    const options: WriteOptions = {
+      userId,
+      origin: 'seeded',
+      reviewStatus: 'draft',
+      semanticModel: documents.semanticModel,
+      // Replaces nothing but an empty layer: a concept someone wrote since the seed read it stays (409).
+      ...(mode === 'replace' ? { expectedLayerVersion: 0 } : {}),
+    };
     const result = await this.write(ontologyId, options, (layer) =>
       mode === 'map_unmapped'
         ? this.mapUnmappedMutation(layer, documents.ontology.concepts, documents.mapping?.concept_mappings ?? [])

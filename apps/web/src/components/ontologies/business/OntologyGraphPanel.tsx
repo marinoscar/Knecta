@@ -64,6 +64,7 @@ import type {
   ConceptWriteResult,
   Neighbourhood,
 } from '../../../services/businessOntology';
+import type { OntologyGraphOverview } from '../../../types';
 import { EmptyState, ErrorBanner, useBreakpoint, useConfirm } from '../../../ui';
 import type { GraphEntry, GraphViewMode } from './GraphToolbar';
 import { BusinessSearchField } from './BusinessSearchField';
@@ -118,14 +119,14 @@ export function parseView(value: string | null): GraphViewMode {
 export interface OntologyGraphPanelProps {
   ontologyId: string;
   canWrite: boolean;
-  /** Changes when the ontology graph was built again: the dataset graph is loaded again. */
-  graphKey?: string;
   /** Name of the semantic model, for the concept drawer's Data tab. */
   semanticModelName?: string | null;
   /** The semantic model, for the drawer's "Semantic model" download (BO.11). */
   semanticModelId?: string | null;
   /** Shown first in the full-screen toolbar. */
   ontologyName?: string;
+  /** Told the overview of the dataset graph when a view has loaded it. */
+  onDatasetOverview?: (overview: OntologyGraphOverview) => void;
   /** Told when full screen starts or ends (the page hides its header and tabs). */
   onFullscreenChange?: (active: boolean) => void;
   /**
@@ -153,9 +154,9 @@ export function OntologyGraphPanel({ ontologyName, onFullscreenChange, ...props 
 function GraphPanelBody({
   ontologyId,
   canWrite,
-  graphKey,
   semanticModelName,
   semanticModelId,
+  onDatasetOverview,
   onNoticeHeightChange,
 }: Omit<OntologyGraphPanelProps, 'ontologyName' | 'onFullscreenChange'>) {
   const [params, setParams] = useSearchParams();
@@ -256,7 +257,11 @@ function GraphPanelBody({
   const entry = parseEntry(params.get('entry'), conceptCount, isPhone);
   const exploring = businessView && hasConcepts && entry === 'explore';
   // The dataset graph: its overview gives the concept cards their KPIs, the rest waits for the Physical view.
-  const physical = usePhysicalGraph({ ontologyId, needsOverview: exploring, physical: !businessView, reloadKey: graphKey });
+  const physical = usePhysicalGraph({ ontologyId, needsOverview: exploring, physical: !businessView });
+  const datasetOverview = physical.overview;
+  useEffect(() => {
+    if (datasetOverview) onDatasetOverview?.(datasetOverview);
+  }, [datasetOverview, onDatasetOverview]);
   const [kpiErrorClosed, setKpiErrorClosed] = useState(false);
 
   // The default centre: the most connected concept (of the domain, when filtered).
@@ -547,6 +552,7 @@ function GraphPanelBody({
       <Suspense fallback={spinner}>
         <PhysicalGraphView
           ontologyId={ontologyId}
+          semanticModelId={semanticModelId}
           physical={physical}
           showFields={showFields}
           onShowFieldsChange={setShowFields}

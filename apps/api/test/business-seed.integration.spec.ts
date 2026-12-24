@@ -91,6 +91,16 @@ describe('Business seed (Integration)', () => {
     return { ...res.body.data, status: store.ontologies.get(id).status as string };
   }
 
+  /** A rebuild through the route, waited for: its last write is the `ontology.rebuilt` audit event. */
+  async function rebuild(auth: Record<string, string>, id: string): Promise<any> {
+    const last = () => audits().filter((a: any) => a.action === 'ontology.rebuilt' && a.targetId === id).at(-1);
+    const before = last();
+    await request(server()).post(`/api/ontologies/${id}/rebuild`).set(auth).expect(202);
+    for (let i = 0; i < 500 && last() === before; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(last()).not.toBe(before);
+    return last();
+  }
+
   const createdAuditOf = (id: string) => audits().find((a: any) => a.action === 'ontology.created' && a.targetId === id);
 
   async function exportYaml(token: string, id: string, part: 'ontology' | 'mapping') {
@@ -509,9 +519,8 @@ describe('Business seed (Integration)', () => {
       const snapshot = JSON.stringify(store.concepts.map(({ updatedAt, ...c }) => c));
 
       refreshSpy.mockClear();
-      const rebuilt = await request(server()).post(`/api/ontologies/${created.id}/rebuild`).set(auth).expect(200);
-      expect(rebuilt.body.data.business).toMatchObject({ checked: true, gaps: [] });
-      expect(rebuilt.body.data.business.concepts).toBe(store.concepts.length);
+      const audit = await rebuild(auth, created.id);
+      expect(audit.meta).toMatchObject({ businessConcepts: store.concepts.length, businessConceptsWithGaps: [] });
       expect(refreshSpy).toHaveBeenCalledWith(created.id, undefined, expect.anything());
 
       // Nothing about any concept changed; the edit is there.
@@ -531,12 +540,10 @@ describe('Business seed (Integration)', () => {
       def.datasets = def.datasets.filter((d: any) => d.name !== 'inventory');
       def.relationships = def.relationships.filter((r: any) => r.from !== 'inventory');
 
-      const rebuilt = await request(server()).post(`/api/ontologies/${created.id}/rebuild`).set(auth).expect(200);
-      expect(rebuilt.body.data.business.gaps).toEqual([{ concept: 'Inventory', missingDatasets: ['inventory'], missingFields: [] }]);
+      const audit = await rebuild(auth, created.id);
       expect(store.mappings).toHaveLength(mappingsBefore);
       const inv = await request(server()).get(`/api/ontologies/${created.id}/business/concepts/Inventory/mapping`).set(auth).expect(200);
       expect(JSON.stringify(inv.body.data.mapping)).toContain('inventory.units_on_hand');
-      const audit = audits().find((a: any) => a.action === 'ontology.rebuilt');
       expect(audit.meta).toMatchObject({ businessConceptsWithGaps: ['Inventory'] });
     });
   });

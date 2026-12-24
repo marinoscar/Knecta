@@ -5,6 +5,7 @@
 // `ontologies:write`; Run benchmark needs `benchmarks:run`. Restore and Reload
 // are disabled while a benchmark on the suite is queued or running. Polls every
 // 5 s while the suite is installing, reloading or restoring, or a benchmark is live.
+// Rebuild (#696) runs in the background: the page follows the build until it ends.
 // Generated semantics (BM.28, #295): the suite's generated variant with Generate,
 // Regenerate and Delete (`GeneratedSemanticsSection`, spec §4.3).
 import InsightsOutlinedIcon from '@mui/icons-material/InsightsOutlined';
@@ -12,7 +13,7 @@ import PlayArrowIcon from '@mui/icons-material/PlayArrow';
 import RestoreIcon from '@mui/icons-material/Restore';
 import ListAltOutlinedIcon from '@mui/icons-material/ListAltOutlined';
 import { Button, Chip, Paper, Stack, Typography } from '@mui/material';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useParams } from 'react-router-dom';
 
 import { GeneratedSemanticsSection } from '../../components/benchmarks/suite/GeneratedSemanticsSection';
@@ -21,6 +22,7 @@ import { SuiteChangesTable } from '../../components/benchmarks/suite/SuiteChange
 import { SuiteLayerCards } from '../../components/benchmarks/suite/SuiteLayerCards';
 import { SuiteQuestionsDialog } from '../../components/benchmarks/suite/SuiteQuestionsDialog';
 import { SuiteFailurePanel, SuiteInstallPanel, SuiteOperationProgress } from '../../components/benchmarks/suite/SuiteStatusPanels';
+import { buildDoneText, buildStartError, cardTitle, disabledQueriesText, rebuildReport, uncheckedQueriesText } from '../../components/ontologies/build/buildText';
 import { suiteStateChip } from '../../components/benchmarks/format';
 import { useSaveFeedback } from '../../components/settings/useSaveFeedback';
 import { useBenchmarkSuite } from '../../hooks/useBenchmarkSuite';
@@ -67,11 +69,12 @@ export default function BenchmarkSuitePage() {
   const { hasPermission } = usePermissions();
   const confirm = useConfirm();
   const { isPhone } = useBreakpoint();
-  const { suite, changes, benchmarks, model, ontology, busy, benchmarkLive, polling, reload } = useBenchmarkSuite(key);
+  const { suite, changes, benchmarks, model, ontology, busy, benchmarkLive, polling, ontologyBuilding, followOntology, reload } = useBenchmarkSuite(key);
   const { succeed, fail, feedback } = useSaveFeedback();
   const [actionError, setActionError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
-  const [rebuilding, setRebuilding] = useState(false);
+  const [startingRebuild, setStartingRebuild] = useState(false);
+  const rebuilding = startingRebuild || ontologyBuilding;
   const [toggling, setToggling] = useState(false);
   const [questionsOpen, setQuestionsOpen] = useState(false);
 
@@ -89,7 +92,9 @@ export default function BenchmarkSuitePage() {
     ? 'An operation on this suite is under way.'
     : benchmarkLive
       ? 'A benchmark on this suite is queued or running. Wait for it or cancel it first.'
-      : null;
+      : ontologyBuilding
+        ? 'The ontology is being built. Wait until the build ends.'
+        : null;
 
   const run = async (op: () => Promise<unknown>, started: string, failed: string) => {
     setStarting(true);
@@ -135,21 +140,42 @@ export default function BenchmarkSuitePage() {
     if (ok) await run(() => restoreBenchmarkSuite(key), 'Restore started', 'Could not start the restore');
   };
 
+  const startingRef = useRef(false);
   const rebuild = async () => {
     const id = detail?.ontology?.id;
-    if (!id) return;
-    setRebuilding(true);
+    // The ref stops a second click before the button is disabled.
+    if (!id || startingRef.current) return;
+    startingRef.current = true;
+    setStartingRebuild(true);
     setActionError(null);
     try {
-      await rebuildOntology(id);
-      succeed('Ontology rebuilt');
+      followOntology(await rebuildOntology(id));
     } catch (err) {
-      fail(err, 'Failed to rebuild the ontology');
-    } finally {
-      setRebuilding(false);
+      fail(new Error(buildStartError(err).message), 'Failed to rebuild the ontology');
+      // Someone else's build may be running: show it and follow it.
       await reload();
+    } finally {
+      startingRef.current = false;
+      setStartingRebuild(false);
     }
   };
+
+  // The build ended while this page followed it. An operation on the suite (busy) reports its own end.
+  const wasBuilding = useRef(false);
+  useEffect(() => {
+    const ended = wasBuilding.current && !ontologyBuilding && !busy;
+    wasBuilding.current = ontologyBuilding;
+    if (!ended || !ontology) return;
+    const { build } = ontology;
+    if (ontology.status !== 'ready' || build?.status === 'partial') {
+      fail(new Error(build ? `${cardTitle(build)}. Open the ontology to see why and try again.` : (ontology.errorMessage ?? '')), 'Failed to rebuild the ontology');
+      return;
+    }
+    const { disabledQueries = 0, uncheckedQueries = 0 } = rebuildReport(build) ?? {};
+    const unchecked = uncheckedQueries > 0 ? ` ${uncheckedQueriesText(uncheckedQueries)}` : '';
+    if (disabledQueries > 0) fail(new Error(`${buildDoneText(build)}. ${disabledQueriesText(disabledQueries)}${unchecked}`), '');
+    else succeed(unchecked ? `${buildDoneText(build)}.${unchecked}` : buildDoneText(build));
+  }, [ontology, ontologyBuilding, busy, succeed, fail]);
 
   const setAvailability = async (enabled: boolean) => {
     const id = detail?.ontology?.id;
@@ -167,7 +193,7 @@ export default function BenchmarkSuitePage() {
   };
 
   // ─── Header ────────────────────────────────────────────────────────────────
-  const runBlocked = !installed || busy || outOfDate !== null;
+  const runBlocked = !installed || busy || rebuilding || outOfDate !== null;
   const primary: PageAction = {
     key: 'run',
     label: 'Run benchmark',
@@ -205,7 +231,7 @@ export default function BenchmarkSuitePage() {
             Restore factory settings and Reload data are unavailable: {operationBlocked}
           </Typography>
         )}
-        {detail && installed && outOfDate && canRun && (
+        {detail && installed && outOfDate && !rebuilding && canRun && (
           <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
             Rebuild the ontology before you run a benchmark.
           </Typography>
@@ -260,7 +286,8 @@ export default function BenchmarkSuitePage() {
               canRun={canRun}
               canWriteOntology={canWriteOntology}
               canOpenOntology={hasPermission('ontologies:read')}
-              blocked={operationBlocked}
+              // The API generates a model from one connection only (409 `GENERATED_SEMANTICS_NOT_SUPPORTED`, #649)
+              blocked={detail.sources?.length ? 'this suite reads several connections and is measured with its gold semantics only.' : operationBlocked}
             />
           )}
 

@@ -286,6 +286,52 @@ describe('a large ontology', () => {
   });
 });
 
+describe('a large ontology over several connections (#648)', () => {
+  const reader = { ...mockUser, permissions: [...mockUser.permissions, 'semantic_models:read'] };
+  const sourced = (other: string): Shape => {
+    const shape = largeShape();
+    return { ...shape, sources: Object.fromEntries(shape.datasets.map((name) => [name, name === 'dim_001' ? other : 'crm'])) };
+  };
+  const open = (shape: Shape) => {
+    serve(shape);
+    server.use(
+      http.get('*/api/semantic-models/:id', () => {
+        requests.push('model');
+        const source = (key: string, connectionName: string) => ({ key, connectionId: key, connectionName, dbType: 'postgresql', databaseName: 'db' });
+        return HttpResponse.json({ data: { id: 'sm-1', sources: [source('crm', 'Sales warehouse'), source('lake', 'Billing lake')] } });
+      }),
+    );
+    render(<OntologyGraphPanel ontologyId="o1" canWrite={false} ontologyName="Sales" semanticModelId="sm-1" />, { wrapperOptions: { route: '/?view=physical', user: reader } });
+    return notice();
+  };
+
+  it('names the connection in the inspector and marks the join between two', async () => {
+    await open(sourced('lake'));
+    await waitFor(() => expect(requests).toEqual(['overview', 'model']));
+    act(() => lastCy().pointer('mouseover', 'r:1'));
+    expect(screen.getByRole('tooltip')).toHaveTextContent('orders_to_dim_001');
+    expect(screen.getByRole('tooltip')).toHaveTextContent('Links two connections');
+    act(() => lastCy().pointer('mouseover', 'r:0'));
+    expect(screen.getByRole('tooltip')).not.toHaveTextContent('Links two connections');
+    act(() => lastCy().tapNode('d:dim_001'));
+    expect(await screen.findByText('Billing lake')).toBeInTheDocument();
+    expect(screen.getByRole('list', { name: 'Related datasets' })).toHaveTextContent('Links two connections');
+    await screen.findByRole('list', { name: 'Fields' });
+    expect(screen.getByText('Billing lake')).toBeInTheDocument();
+    expect(screen.getByRole('list', { name: 'Related datasets' })).toHaveTextContent('Links two connections');
+    expect(requests).toEqual(['overview', 'model', 'dataset:dim_001']);
+  });
+
+  it('names nothing and does not read the model on one connection', async () => {
+    await open(sourced('crm'));
+    act(() => lastCy().tapNode('d:dim_001'));
+    await screen.findByRole('list', { name: 'Fields' });
+    expect(screen.queryByText('Connection')).not.toBeInTheDocument();
+    expect(screen.queryByText('Links two connections')).not.toBeInTheDocument();
+    expect(requests).toEqual(['overview', 'dataset:dim_001']);
+  });
+});
+
 describe('a large ontology on a phone', () => {
   let restore: () => void;
   beforeEach(() => {

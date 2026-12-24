@@ -68,6 +68,25 @@ describe('NeoOntologyService batches', () => {
     expect(embeddings.getProvider).not.toHaveBeenCalled();
   });
 
+  it('writes the source of each dataset and which relationships cross, across batches, and reports progress', async () => {
+    const { service, store } = setup();
+    const m = model(1002, 1);
+    // t0, the end of every relationship, is in `main`; t1001, in the second batch, is in `ops`
+    for (const [i, d] of m.semantic_model[0].datasets.entries()) d.source = `${i === 1001 ? 'ops' : 'main'}.public.t${i}`;
+    const sources = ['main', 'ops'].map((key) => ({ key, connectionId: `c-${key}`, databaseName: key, dbType: 'postgresql' }));
+    const progress: number[] = [];
+
+    await service.loadGraph(ONTOLOGY_ID, m, { sources, onProgress: (done) => progress.push(done) });
+
+    const written = (param: string) => store.transactions.flatMap((t) => t.flatMap((s) => s.params?.[param] ?? []));
+    const datasets = written('datasets');
+    expect(datasets.map((d: any) => d.sourceKey)).toEqual([...Array(1001).fill('main'), 'ops']);
+    const crossing = written('relationships').filter((r: any) => r.crossSource);
+    expect(crossing.map((r: any) => r.fromDataset)).toEqual(['t1001']);
+    expect(written('relationships').filter((r: any) => r.crossSource === false)).toHaveLength(1000);
+    expect(progress.at(-1)).toBe(1002 + 1002 + 1 + 1);
+  });
+
   it('starts a new batch when the YAML of the rows gets large', async () => {
     const { service, store } = setup();
     await service.loadGraph(ONTOLOGY_ID, model(5, 1, 'x'.repeat(900_000)));

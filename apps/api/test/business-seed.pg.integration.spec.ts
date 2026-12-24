@@ -19,6 +19,7 @@ import { BusinessOntologyReadService, serializeDocument } from '../src/ontologie
 import { BusinessProjectionService } from '../src/ontologies/business/business-projection.service';
 import { BusinessSeedService } from '../src/ontologies/business/business-seed.service';
 import { validateBusinessModel } from '../src/ontologies/business/business-validator';
+import { OntologyBuildService } from '../src/ontologies/build/ontology-build.service';
 import { OntologiesService } from '../src/ontologies/ontologies.service';
 import type { PrismaService } from '../src/prisma/prisma.service';
 import { buildOsiModel } from '../src/benchmarks/packs/knecta-fixture/osi-model';
@@ -56,19 +57,24 @@ describeIfDb('Business seed on PostgreSQL (integration)', () => {
     reader = new BusinessOntologyReadService(db);
     writer = new BusinessOntologyService(db, reader, projection);
     seeder = new BusinessSeedService(db, writer, reader, projection);
-    ontologies = new OntologiesService(db, neo as any, { invalidate: jest.fn() } as any, undefined, undefined, undefined, seeder, projection);
+    ontologies = new OntologiesService(db, neo as any, { invalidate: jest.fn() } as any, undefined, undefined, undefined, seeder, projection, undefined, new OntologyBuildService(db));
     connectionId = randomUUID();
     semanticModelId = randomUUID();
     userId = randomUUID();
     await prisma.user.create({ data: { id: userId, email: `bo5-it-${userId}@example.test` } as any });
     await prisma.dataConnection.create({ data: { id: connectionId, name: 'bo5-it', dbType: 'postgresql', host: 'localhost', port: 5432 } as any });
     await prisma.semanticModel.create({
-      data: { id: semanticModelId, name: 'knecta_benchmark_retail', connectionId, databaseName: 'db', status: 'ready', model: buildOsiModel() as any },
+      data: { id: semanticModelId, name: 'knecta_benchmark_retail', connectionId, databaseName: 'db', sources: { create: { key: 'main', connectionId, databaseName: 'db', position: 0 } }, status: 'ready', model: buildOsiModel() as any },
     });
   });
 
   afterAll(async () => {
-    if (connectionId) await prisma.dataConnection.delete({ where: { id: connectionId } }).catch(() => undefined);
+    if (connectionId) {
+      // The connection FKs are ON DELETE RESTRICT: models and runs go first
+      await prisma.semanticModelRun.deleteMany({ where: { connectionId } }).catch(() => undefined);
+      await prisma.semanticModel.deleteMany({ where: { connectionId } }).catch(() => undefined);
+      await prisma.dataConnection.delete({ where: { id: connectionId } }).catch(() => undefined);
+    }
     if (userId) {
       await prisma.auditEvent.deleteMany({ where: { actorUserId: userId } }).catch(() => undefined);
       await prisma.user.delete({ where: { id: userId } }).catch(() => undefined);
@@ -113,7 +119,7 @@ describeIfDb('Business seed on PostgreSQL (integration)', () => {
     await writer.replaceConcept(o.id, 'Customer', { ...customer.document, description: 'Edited by a person.' }, customer.version, userId);
 
     const rebuilt: any = await ontologies.rebuild(o.id, userId);
-    expect(rebuilt.business).toMatchObject({ checked: true, gaps: [] });
+    expect(rebuilt.build.report.concepts).toEqual({ checked: await prisma.ontologyConcept.count({ where: { ontologyId: o.id } }), gaps: [] });
     expect((await reader.getConcept(o.id, 'Customer')).document.description).toBe('Edited by a person.');
 
     // The semantic model loses the inventory dataset.
@@ -124,7 +130,7 @@ describeIfDb('Business seed on PostgreSQL (integration)', () => {
     try {
       const before = await prisma.ontologyConcept.findMany({ where: { ontologyId: o.id }, orderBy: { name: 'asc' } });
       const again: any = await ontologies.rebuild(o.id, userId);
-      expect(again.business.gaps).toEqual([{ concept: 'Inventory', missingDatasets: ['inventory'], missingFields: [] }]);
+      expect(again.build.report.concepts).toEqual({ checked: before.length, gaps: ['Inventory'] });
       const after = await prisma.ontologyConcept.findMany({ where: { ontologyId: o.id }, orderBy: { name: 'asc' } });
       expect(after.map((c) => [c.name, c.version, c.updatedAt.toISOString()])).toEqual(before.map((c) => [c.name, c.version, c.updatedAt.toISOString()]));
       expect((await reader.getConceptMapping(o.id, 'Inventory')).mapping).not.toBeNull();

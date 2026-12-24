@@ -2,6 +2,10 @@
  * "Add dataset" (#623): choose how to start (mock 01), pick a table (mock 02),
  * then the dataset editor. `table` skips to the editor with that table
  * ("Add without AI" of the schema changes).
+ *
+ * The connection comes first (#647) when there is one to choose: the model
+ * has several, or the person may read connections and add from another one.
+ * A choice goes with every request about the new dataset.
  */
 import { useCallback, useEffect, useState } from 'react';
 import { Alert, Box, Button, Dialog, DialogActions, DialogContent, IconButton, Radio, RadioGroup, Typography } from '@mui/material';
@@ -11,11 +15,14 @@ import { datasetFromTable, tablesErrorMessage } from '../../../../services/seman
 import { ErrorBanner, ListSkeleton, useBreakpoint } from '../../../../ui';
 import type { SaveOutcome } from '../saveSequence';
 import { DatasetEditor, type TableDraft } from './DatasetEditor';
-import type { ModelSource } from './modelSource';
+import type { SemanticModelSource, SourceChoice } from '../../../../types';
+import { severalSources, type TableScope } from '../../modelSources';
+import { modelSourceOfEntry, type ModelSource } from './modelSource';
+import { SourceStep } from './SourceStep';
 import { TablePicker } from './TablePicker';
 
 type Start = 'table' | 'hand';
-type Step = { at: 'choose' } | { at: 'pick' } | { at: 'load'; table: string } | { at: 'edit'; draft: TableDraft | null };
+type Step = { at: 'choose' } | { at: 'source' } | { at: 'pick' } | { at: 'load'; table: string } | { at: 'edit'; draft: TableDraft | null };
 
 export interface AddDatasetFlowProps {
   modelId: string;
@@ -24,16 +31,32 @@ export interface AddDatasetFlowProps {
   modelName: string;
   /** Null when the model's connection is gone: only "By hand" is left. */
   source: ModelSource | null;
+  /** Every source of the model. */
+  sources?: readonly SemanticModelSource[];
+  /** `connections:read`: a table of a connection the model does not use yet can be added. */
+  canReadConnections?: boolean;
   /** "public.returns": start with this table. */
   table?: string;
+  /** Where that table is, as the API named it. */
+  tableScope?: Omit<TableScope, 'table'>;
   onSaved: (outcome: SaveOutcome) => void;
   onClose: () => void;
   onReload: () => void;
 }
 
-export function AddDatasetFlow({ modelId, modelVersion, document, modelName, source, table, onSaved, onClose, onReload }: AddDatasetFlowProps) {
-  const [step, setStep] = useState<Step>(table ? { at: 'load', table } : { at: 'choose' });
-  const [start, setStart] = useState<Start>(source ? 'table' : 'hand');
+export function AddDatasetFlow({ modelId, modelVersion, document, modelName, source: only, sources = [], canReadConnections = false, table, tableScope, onSaved, onClose, onReload }: AddDatasetFlowProps) {
+  const listed = sources.length > 0;
+  const several = severalSources(sources);
+  /** Where the table is: the only connection of the model until another one is chosen. */
+  const [source, setSource] = useState<ModelSource | null>(() => {
+    if (table && tableScope) return modelSourceOfEntry(tableScope, sources) ?? (several ? null : only);
+    return several ? null : only;
+  });
+  const hasConnection = several || only !== null;
+  // A table of a connection this page does not know yet is not looked for in another one
+  const [step, setStep] = useState<Step>(() => (!table ? { at: 'choose' } : several && !source ? { at: 'source' } : { at: 'load', table }));
+  const [start, setStart] = useState<Start>(hasConnection ? 'table' : 'hand');
+  const asksSource = several || (start === 'table' && canReadConnections && listed);
   const edit = useCallback((draft: TableDraft | null) => setStep({ at: 'edit', draft }), []);
 
   if (step.at === 'edit')
@@ -52,15 +75,36 @@ export function AddDatasetFlow({ modelId, modelVersion, document, modelName, sou
         onReload={onReload}
       />
     );
-  if (step.at === 'load') return <TableLoader modelId={modelId} table={step.table} onLoaded={edit} onOther={source ? () => setStep({ at: 'pick' }) : undefined} onClose={onClose} />;
-  if (step.at === 'pick' && source) return <TablePicker modelId={modelId} source={source} onUse={edit} onBack={() => setStep({ at: 'choose' })} onClose={onClose} />;
+  if (step.at === 'load') return <TableLoader modelId={modelId} table={step.table} onLoaded={edit} choice={source?.choice} onOther={source ? () => setStep({ at: 'pick' }) : undefined} onClose={onClose} />;
+  if (step.at === 'pick' && source) return <TablePicker modelId={modelId} source={source} onUse={edit} onBack={() => setStep({ at: asksSource ? 'source' : 'choose' })} onClose={onClose} />;
+  if (step.at === 'source')
+    return (
+      <SourceStep
+        sources={sources}
+        canReadConnections={canReadConnections}
+        chosen={source}
+        onContinue={(chosen) => {
+          setSource(chosen);
+          if (start === 'table') setStep({ at: 'pick' });
+          else edit(null);
+        }}
+        onBack={() => setStep({ at: 'choose' })}
+        onClose={onClose}
+      />
+    );
   return (
     <ChooseStart
-      subtitle={source ? `${modelName} · connection ${source.connectionName}` : modelName}
-      hasConnection={source !== null}
+      subtitle={several ? `${modelName} · ${sources.length} connections` : only ? `${modelName} · connection ${only.connectionName}` : modelName}
+      hasConnection={hasConnection}
       start={start}
       onStart={setStart}
-      onContinue={() => (start === 'table' ? setStep({ at: 'pick' }) : edit(null))}
+      onContinue={() => {
+        if (asksSource) return setStep({ at: 'source' });
+        // Going back can have left another choice
+        setSource(only);
+        if (start === 'table') setStep({ at: 'pick' });
+        else edit(null);
+      }}
       onClose={onClose}
     />
   );
@@ -153,20 +197,20 @@ function ChooseStart({ subtitle, hasConnection, start, onStart, onContinue, onCl
   );
 }
 
-function TableLoader({ modelId, table, onLoaded, onOther, onClose }: { modelId: string; table: string; onLoaded: (draft: TableDraft) => void; onOther?: () => void; onClose: () => void }) {
+function TableLoader({ modelId, table, choice, onLoaded, onOther, onClose }: { modelId: string; table: string; choice?: SourceChoice; onLoaded: (draft: TableDraft) => void; onOther?: () => void; onClose: () => void }) {
   const { isPhone } = useBreakpoint();
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let live = true;
     setError(null);
-    datasetFromTable(modelId, table)
+    datasetFromTable(modelId, table, choice)
       .then((d) => live && onLoaded({ ...d, table }))
       .catch((err) => live && setError(tablesErrorMessage(err)));
     return () => {
       live = false;
     };
-  }, [modelId, table, attempt, onLoaded]);
+  }, [modelId, table, choice, attempt, onLoaded]);
   return (
     <Dialog open onClose={onClose} fullWidth maxWidth="md" fullScreen={isPhone} aria-labelledby="table-loader-title">
       <DialogContent>

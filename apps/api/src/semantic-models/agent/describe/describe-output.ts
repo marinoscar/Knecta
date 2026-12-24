@@ -6,6 +6,7 @@
  */
 import { z } from 'zod';
 import type { OSIAIContext, OSIDataset, OSIField } from '../osi/types';
+import { formatDatasetSource } from '../../sources/dataset-source';
 import type { ColumnProfile, TableProfile } from '../profile/table-profile';
 import { resolveTimeFlag } from '../utils/time-flag';
 
@@ -156,10 +157,10 @@ export interface NeedsReview {
 }
 
 /**
- * What `buildDataset` reads of a table. A `TableProfile` has all of it; a
+ * What `buildDataset` reads of a table; `name` is the name of the dataset. A `TableProfile` has all of it; a
  * dataset added by hand (SMA.3, #621) fills it from the catalog alone.
  */
-export type DatasetTable = Pick<TableProfile, 'table' | 'name' | 'comment' | 'declaredUniqueKeys' | 'uniqueKeyCandidates'> & {
+export type DatasetTable = Pick<TableProfile, 'schema' | 'table' | 'name' | 'comment' | 'declaredUniqueKeys' | 'uniqueKeyCandidates'> & {
   columns: Pick<ColumnProfile, 'name' | 'kind' | 'isPrimaryKey' | 'comment' | 'dateFormat' | 'allEmpty'>[];
 };
 
@@ -210,7 +211,11 @@ export function buildDataset(
   const label = cleanText(answer?.dataset.label) ?? humanizeName(profile.name);
   const dataset: OSIDataset = {
     name: profile.name,
-    source: `${databaseName}.${profile.table}`,
+    source: formatDatasetSource({
+      database: databaseName,
+      schema: profile.schema,
+      table: profile.table.slice(profile.schema.length + 1), // `table` is `schema.table`
+    }),
     label,
     primary_key: primaryKey,
     ...(uniqueKeys.length > 0 ? { unique_keys: uniqueKeys } : {}),

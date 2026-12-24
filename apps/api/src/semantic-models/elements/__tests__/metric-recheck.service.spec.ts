@@ -180,7 +180,7 @@ describe('check again: what it refuses and what it keeps (#563)', () => {
 
   it('a dataset or a field is 400 through the route', async () => {
     const t = await setup();
-    const relationships = new RelationshipRecheckService(t.prisma, {} as any);
+    const relationships = new RelationshipRecheckService(t.prisma, {} as any, {} as any);
     const controller = new RelationshipRecheckController(relationships, t.service);
     for (const kind of ['dataset', 'field']) {
       const row = t.prisma.elements.find((e: any) => e.kind === kind);

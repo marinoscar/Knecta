@@ -111,7 +111,7 @@ describe('SemanticModelDetailPage', () => {
     await user.type(within(dialog).getByRole('textbox', { name: 'Context' }), 'EMEA retail.');
     await user.click(within(dialog).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(puts).toHaveLength(1));
-    expect(puts[0]).toEqual({ body: { context: 'EMEA retail.' }, ifMatch: '"1"' });
+    expect(puts[0]).toEqual({ body: { parts: [{ kind: 'text', title: '', text: 'EMEA retail.' }] }, ifMatch: '"1"' });
     expect(await screen.findByText('Version 2')).toBeInTheDocument();
     expect(modelLoads).toBe(1);
     puts = [];
@@ -303,6 +303,41 @@ describe('SemanticModelDetailPage', () => {
       expect(within(progress).getByText('14 need review')).toBeInTheDocument();
       expect(within(progress).getByText('8 rejected by checks')).toBeInTheDocument();
       expect(within(progress).getByText('1 table failed')).toBeInTheDocument();
+    });
+
+    describe('sources of the model (#646)', () => {
+      const ventas = { key: 'ventas', connectionId: 'conn-1', connectionName: 'Ventas', dbType: 'postgresql', databaseName: 'retail' };
+      const ops = { key: 'ops', connectionId: 'conn-2', connectionName: 'Operaciones', dbType: 'snowflake', databaseName: null };
+
+      it('names the one connection in the header; Overview stays as it was', async () => {
+        serveModel({ connection: { name: 'Ventas', dbType: 'postgresql' } });
+        renderPage();
+        expect(await screen.findByText('Source: Ventas (PostgreSQL)')).toBeInTheDocument();
+        expect(screen.getByText('Connection')).toBeInTheDocument();
+        expect(screen.getByText('Database')).toBeInTheDocument();
+        expect(screen.getByText('retail')).toBeInTheDocument();
+      });
+
+      it('lists every source, in the header and on Overview', async () => {
+        serveModel({ connection: { name: 'Ventas', dbType: 'postgresql' }, sources: [ventas, ops] });
+        renderPage();
+        expect(await screen.findByText('Sources: Ventas (PostgreSQL), Operaciones (Snowflake)')).toBeInTheDocument();
+        const rows = within(screen.getByRole('list', { name: 'Connections' })).getAllByRole('listitem');
+        expect(rows.map((r) => r.textContent)).toEqual(['VentasPostgreSQLDatabase retail', 'OperacionesSnowflakeAll databases']);
+      });
+
+      it('adds the database when two sources are of one connection', async () => {
+        serveModel({ sources: [ventas, { ...ventas, key: 'ventas_2', databaseName: 'stock' }] });
+        renderPage();
+        expect(await screen.findByText('Sources: Ventas · retail (PostgreSQL), Ventas · stock (PostgreSQL)')).toBeInTheDocument();
+      });
+
+      it('names none when the connection was deleted', async () => {
+        serveModel({ connectionId: null, connection: null });
+        renderPage();
+        await screen.findByText('Version 7');
+        expect(screen.queryByText(/^Sources?:/)).not.toBeInTheDocument();
+      });
     });
 
     it('counts the schema problems of an invalid model', async () => {
@@ -572,6 +607,46 @@ describe('SemanticModelDetailPage with a regeneration link', () => {
   it('?regenerate= opens the regenerate dialog for the datasets', async () => {
     open('?regenerate=orders');
     expect(await screen.findByRole('dialog', { name: 'Regenerate orders' })).toBeInTheDocument();
+  });
+
+  describe('?addTables= in a model with two connections (#648)', () => {
+    const sources = [
+      { key: 'sales', connectionId: 'c-1', connectionName: 'Sales Postgres', dbType: 'postgresql', databaseName: 'retail' },
+      { key: 'ops', connectionId: 'c-2', connectionName: 'Operations Postgres', dbType: 'postgresql', databaseName: 'ops' },
+    ];
+    let posted: unknown[] = [];
+    beforeEach(() => {
+      posted = [];
+      server.use(
+        http.get('*/api/semantic-models/:id', ({ params }) =>
+          HttpResponse.json({
+            data: {
+              id: params.id, name: 'Test Semantic Model', description: null, connectionId: 'c-1', databaseName: 'retail', status: 'ready', sources,
+              model: { semantic_model: [{ name: 'm', datasets: [] }] }, modelVersion: 1, tableCount: 0, fieldCount: 0, relationshipCount: 0, metricCount: 0,
+              createdByUserId: 'u', createdAt: '2026-12-12T00:00:00.000Z', updatedAt: '2026-12-12T00:00:00.000Z', hasGenerationContext: false,
+            },
+          }),
+        ),
+        http.post('*/api/semantic-models/:id/runs', async ({ request }) => {
+          posted.push(await request.json());
+          return HttpResponse.json({ code: 'RUN_IN_PROGRESS', message: 'busy' }, { status: 409 });
+        }),
+      );
+    });
+
+    it('asks for the table of the connection in the link', async () => {
+      open('?addTables=public.returns&source=ops');
+      const dialog = await screen.findByRole('dialog', { name: 'Add public.returns (Operations Postgres)' });
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Add tables' }));
+      await waitFor(() => expect(posted).toHaveLength(1));
+      expect(posted[0]).toMatchObject({ scope: 'new_tables', tables: [{ sourceKey: 'ops', schema: 'public', table: 'returns' }] });
+    });
+
+    it('opens Schema changes for a connection the model does not have', async () => {
+      open('?addTables=public.returns&source=gone');
+      expect(await screen.findByRole('dialog', { name: /schema changes/i })).toBeInTheDocument();
+      expect(screen.queryByRole('dialog', { name: /^Add / })).not.toBeInTheDocument();
+    });
   });
 
   it('?changes=1 opens Schema changes', async () => {

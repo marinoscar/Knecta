@@ -92,7 +92,7 @@ export function OntologyBuildCard({ build, opensWhenDone = false, actions, child
 
       {running && (
         <Typography color="text.secondary" sx={{ mt: 2.5, pt: 2.5, borderTop: 1, borderColor: 'divider', fontSize: 14 }}>
-          {footerText(opensWhenDone)}
+          {footerText(build.kind, opensWhenDone)}
         </Typography>
       )}
       {actions && (

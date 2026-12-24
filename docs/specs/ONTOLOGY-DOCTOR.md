@@ -20,8 +20,8 @@ A run lives in the API process that started it and runs in the background, in th
 
 | Stage | Layer | Does |
 |-------|-------|------|
-| `loading` | | Reads the ontology, semantic model, concept mappings, value-index outcomes, verified queries and element check results; builds the dependency index (section 6) |
-| `catalog` | | Reads the live catalog of the model's tables |
+| `loading` | | Reads the ontology, semantic model and its connections, concept mappings, value-index outcomes, verified queries and element check results; builds the dependency index (section 6) |
+| `catalog` | | Reads the live catalog of the model's tables, on each of its connections |
 | `warehouse` | `warehouse` | Compares the model with the catalog |
 | `semantic_model` | `semantic_model` | Checks the stored model |
 | `business_ontology` | `business_ontology` | Checks the ontology's state, mappings and value index, and that the graph in Neo4j matches PostgreSQL |
@@ -33,7 +33,9 @@ A run lives in the API process that started it and runs in the background, in th
 
 `progress` is `{ stage, done, total }`. `done` counts finished stages of `total` (7, or 10 for a full examination). In the three full-only stages it counts the elements of that stage, and is 0 of 0 until their number is known.
 
-**Catalog read.** The schemas listed are those of the model's datasets and those selected by up to 50 of its generation runs, 4 reads at a time, with the same listing code as the drift route. PostgreSQL, Snowflake, S3 and Azure Blob connections have a catalog read; other engines give `catalog_unsupported_engine`. When nothing could be listed, the connection is probed, and a connection that does not open gives `connection_unavailable`. On PostgreSQL an extra existence lookup tells a table or column the login may not read from one that is gone. Without it (other engines, or a failed lookup) a missing table may only lack a grant (`existenceConfirmed: false`). A table that lists no column is treated as unreadable, not as emptied.
+**Several connections.** A model can have several sources ([Dataset source](SEMANTIC-MODELS.md#dataset-source-639)). Each source is read, proved and dry-run on its own connection, a source that covers several databases database by database (`catalog-parts.ts`). A dataset is looked up in its own source only. A source that is down gives `connection_unavailable` with the subject `source:<key>` and stops its own checks only; being `inconclusive`, it leaves the verdict `needs_attention` at best. A dataset whose source the model does not tell is not read: its table is `table_unreadable` with the reason `source_unresolved`. A model with one connection and one database is checked as before, and its findings name no source.
+
+**Catalog read.** For each source, read at the same time, the schemas listed are those of the model's datasets and those selected by up to 50 of its generation runs, 4 reads at a time, with the same listing code as the drift route. PostgreSQL, Snowflake, S3 and Azure Blob connections have a catalog read; other engines give `catalog_unsupported_engine`. When nothing could be listed, the connection is probed, and a connection that does not open gives `connection_unavailable`. On PostgreSQL an extra existence lookup tells a table or column the login may not read from one that is gone. Without it (other engines, or a failed lookup) a missing table may only lack a grant (`existenceConfirmed: false`). A table that lists no column is treated as unreadable, not as emptied.
 
 **Graph check.** The ontology's status, model, stale flag and concept counts are read from PostgreSQL again, right before the counts in Neo4j, so an edit during the catalog read is not a difference. Two parts are compared by number of nodes and relationships, not by their properties:
 
@@ -45,11 +47,11 @@ Both are skipped, with the note `graph_check_skipped`, unless the ontology is `r
 ### Full examination
 
 - **Elements.** Relationships and metrics that are in the model and not rejected, and active verified queries. An element that a breaking finding already explains (it is in the `affects` of a breaking warehouse finding, or has a breaking finding of its own) is not tested and not counted as unchecked.
-- **Relationships.** The proof counts rows on the warehouse. A key that the model only declares is not taken as proof that the target is unique. A passing proof is still reported when the share of from-side rows with no match is at or above `full.orphanWarnPercent`; rows with an empty key do not count.
-- **Metrics.** Names and join path are checked first, then the stored formula runs. When the warehouse refuses it, the portable form that the Data Agent uses is tried too (`portableFormRuns`).
-- **Verified queries.** The same dry run as the validate route, without storing its result. A query that fails stays active.
+- **Relationships.** Inside one source the proof counts rows on the warehouse. Between two sources (or two databases of one) it is [the proof across connections](SEMANTIC-MODELS.md#relationships-between-connections-645): a sample of distinct keys (`semanticModel.crossSource.sampleKeys`) is read on each side with read-only queries and compared in memory in DuckDB, and no key is stored. A key that the model only declares is not taken as proof that the target is unique. A passing proof is still reported when the share of from-side rows with no match is at or above `full.orphanWarnPercent`; rows with an empty key do not count. Between two sources the share is of sampled keys.
+- **Metrics.** Names and join path are checked first, then the stored formula runs on the source of its datasets. When the warehouse refuses it, the portable form that the Data Agent uses is tried too (`portableFormRuns`). A metric over several sources is never sent to a warehouse (`cross_source_metric`).
+- **Verified queries.** The same dry run as the validate route, on the source of its tables (the stored `sourceKey` counts), without storing its result. A query that fails stays active. A query that runs on no one source is not run and is `verified_query_dry_run_inconclusive`.
 - **Limits.** One set of limits for the three stages: `full.concurrency` elements at a time, a cap per kind, and an end 10 to 60 seconds before `full.timeoutSeconds` (a tenth of it), so that the results can be stored. What is left is reported in `examination_incomplete`, and the run completes.
-- **Connection.** After 3 connection failures in a row, or when the catalog stage could not open the connection, nothing more is tried. One inconclusive finding shows the failure and the rest is counted in `examination_incomplete` (`connection_lost`). A lost connection never counts as a failed element.
+- **Connection.** After 3 connection failures in a row, or when the catalog stage could not open the connection, nothing more is tried. One inconclusive finding shows the failure and the rest is counted in `examination_incomplete` (`connection_lost`). A lost connection never counts as a failed element. With several sources the failures are counted per source, only the elements of the source that is down are left out, and a relationship between two sources needs both. The limits above are shared by the run, and `examination_incomplete` names no source.
 
 ## 3. Layers
 
@@ -91,7 +93,7 @@ A note is `code` or `code:<count>`, never a sentence or a name. A new note that 
 | `graph_check_skipped` | business_ontology | The graph, or its business part, was not compared (section 2) | yes |
 | `queries_catalog_unread:<n>` | verified_queries | No catalog; active queries not compared. Absent when there is no active query | yes |
 | `queries_sql_unread:<n>` | verified_queries | Queries whose SQL could not be parsed | yes |
-| `queries_not_compared:<n>` | verified_queries | Queries that could only be compared in part | yes |
+| `queries_not_compared:<n>` | verified_queries | Queries that could only be compared in part, or that run on no one source of the model | yes |
 
 ## 4. Finding catalogue
 
@@ -100,6 +102,12 @@ A finding is `{ id, fingerprint, code, severity, layer, subject, concepts, affec
 `subject` is `{ kind, key, dataset?, field?, source? }`. The key is the source string for a table (`<schema>.*` for new tables), `dataset.column` or `dataset.field`, the name of a dataset, relationship or concept, the metric name (`dataset::name` for a dataset metric), the verified query id, `ontology`, or `examination:<layer>:<reason>` for `examination_incomplete`. The graph findings are about the ontology too, with the keys `graph:physical`, `graph:business` and `graph`.
 
 `concepts` are the business concepts the finding belongs to (empty: the whole ontology). `affects` is `{ fields, relationships, metrics, concepts, verifiedQueries, valueIndexFields }`, each a sorted list of `{ kind, key, name }`; findings of the business ontology and verified query layers have empty lists.
+
+With several sources:
+
+- A warehouse finding has `evidence.sourceKey`, and so has a full-examination finding tested on one source. `evidence.sourceKeys` is set on a finding about a relationship between two sources, a metric over several, or a verified query that runs on no one source.
+- `connection_unavailable` and `catalog_unsupported_engine` have the kind `ontology` and the key `source:<key>`, or `source:<key>/<database>` when the source is read database by database. Their `concepts` and `affects` are those of the source's datasets.
+- A table's key stays the source string. When datasets of two sources write it the same way it is `<key>:<source>` (`unresolved:<source>` for a dataset whose source cannot be told). The key for new tables is `<key>:<schema>.*`. In these prefixes `<key>` is `<key>/<database>` when the source is read database by database.
 
 Evidence lists of names hold at most 50 entries; `count` is the full number.
 
@@ -115,7 +123,7 @@ The treatment is `{ action, params, alternatives }`. `treatments.ts` (`buildTrea
 | Snowflake | `GRANT SELECT ON TABLE`; a view needs `ON VIEW` instead |
 | S3, Azure Blob, or a source that is not a table name | A sentence, no SQL |
 
-The stored statement always has the placeholder `<role>`, never a user or role name. The findings routes replace it only for a caller with `connections:read`, from the connection as it is now: its user name on PostgreSQL, `options.role` on Snowflake, where a user is not a role. The placeholder stays when that name is not set. The result is not stored or logged.
+The engine is that of the source of the finding. The stored statement always has the placeholder `<role>`, never a user or role name. The findings routes replace it only for a caller with `connections:read`, from that source's connection as it is now: its user name on PostgreSQL, `options.role` on Snowflake, where a user is not a role. The placeholder stays when that name is not set. The result is not stored or logged.
 
 ### Warehouse
 
@@ -124,9 +132,9 @@ The stored statement always has the placeholder `<role>`, never a user or role n
 | `table_removed` | breaking | table | `datasets`, `existenceConfirmed` | `open_concept_mapping` when a concept is mapped to the dataset (alternative `remove_dataset`), else `remove_dataset` |
 | `column_removed` | breaking | column | `fields`, `storedType?`, `renameCandidates?` | `remap_field` for exactly one rename candidate (alternative `remove_field`); else `remove_field` (one `remap_field` alternative per candidate); `edit_field` when only computed fields read it; `edit_model` when no field does |
 | `column_type_changed` | breaking; `degraded` for an unknown pair of types; `info` for a compatible change | column | `fields`, `storedType`, `liveType`, `change` (`breaking`, `unknown`, `compatible`) | `regenerate_datasets` |
-| `table_unreadable` | inconclusive | table | `datasets`, `reason` (`permission_denied`, `discovery_failed`); for hidden columns also `partial`, `count`, `hiddenColumns` | `grant_read_access` for `permission_denied`, else `rerun_checkup` |
-| `catalog_unsupported_engine` | inconclusive | ontology | none | `none` |
-| `connection_unavailable` | inconclusive | ontology | `reason` (`credentials_unreadable`, `authentication_failed`, `permission_denied`, `timeout`, `unreachable`, `connection_failed`) | `test_connection` |
+| `table_unreadable` | inconclusive | table | `datasets`, `reason` (`permission_denied`, `discovery_failed`, `source_unresolved`); for hidden columns also `partial`, `count`, `hiddenColumns` | `grant_read_access` for `permission_denied`, `edit_model` for `source_unresolved`, else `rerun_checkup` |
+| `catalog_unsupported_engine` | inconclusive | ontology, or `source:<key>` | none; for a source `sourceKey`, `count`, `datasets` | `none` |
+| `connection_unavailable` | inconclusive | ontology, or `source:<key>` | `reason` (`credentials_unreadable`, `authentication_failed`, `permission_denied`, `timeout`, `unreachable`, `connection_failed`); for a source also `sourceKey`, `count`, `datasets` | `test_connection` |
 | `new_table` | info | one per schema | `count`, `tables` | `add_tables` |
 | `new_column` | info | dataset | `count`, `columns` | `regenerate_datasets` |
 
@@ -142,9 +150,9 @@ A removed column is reported once per dataset and column, also when only a compu
 | `model_rule_broken` | breaking; `inconclusive` when the validator cannot walk the document | the element, or ontology | `count`, `issues` (validator messages); or `reason: check_failed` | `edit_model` |
 | `metric_unresolved` | breaking when a name is missing; `inconclusive` when the expression cannot be read | metric | `count`, `missing`; or `reason` | `edit_metric` |
 | `computed_field_unresolved` | as above | field | `count`, `missing`; or `reason` | `edit_field` |
-| `relationship_check_failed` | degraded | relationship | `reason?` | `review_relationship` |
+| `relationship_check_failed` | degraded | relationship | `reason?`, `sourceKeys?` | `review_relationship` |
 | `metric_check_failed` | degraded | metric | `reason?` | `edit_metric` |
-| `relationship_check_inconclusive` | inconclusive | relationship | `reason?` | `review_relationship` |
+| `relationship_check_inconclusive` | inconclusive | relationship | `reason?` (also `sample_too_small`, `unsupported_type`, `duckdb_failed`, `unknown_source`), `sourceKeys?` | `review_relationship` |
 | `metric_check_inconclusive` | inconclusive | metric | `reason?` | `edit_metric` |
 
 The last four come from the stored check of an element that is in the model and not rejected: `failed` gives the first two, `inconclusive` (it ended without a result) the other two. An `inconclusive` check is not reported for an element that already has a finding of this layer. It never counts as a known failure, so a full examination still tests the element; once it did, whatever the result, the `_check_inconclusive` finding is left out (section 8). `relationship_check_failed` is left out when a full examination decided on the relationship: its proof replaces the stored result (section 8). The structural validator runs on a copy of the document.
@@ -157,7 +165,7 @@ The last four come from the stored check of an element that is in the model and 
 | `ontology_out_of_date` | degraded | ontology | none | `rebuild_ontology` |
 | `concept_mapping_broken` | breaking | concept | `missingDatasets`, `missingFields` | `open_concept_mapping` |
 | `projection_stale` | degraded | ontology | none | `rebuild_ontology` |
-| `value_index_field_failed` | info | field | `reason` (`stats_failed`, `values_failed`) | `refresh_value_index` |
+| `value_index_field_failed` | info | field | `reason` (`stats_failed`, `values_failed`, `source_unavailable`, `source_unresolved`) | `refresh_value_index` |
 | `graph_out_of_sync` | degraded; `inconclusive` when the stored model cannot be read as a graph | ontology, one per part | `part` (`physical`, `business`), `expected`, `actual` (totals of the part), `labels` (those that differ) and `<label>_expected`, `<label>_actual` for each; or `part` and `reason: model_unreadable` | `rebuild_ontology` |
 | `graph_unreachable` | inconclusive | ontology | `reason` (`timeout`, `unavailable`, `access_denied`, `query_failed`, `check_failed`) | `rerun_checkup` |
 
@@ -170,6 +178,8 @@ The last four come from the stored check of an element that is in the model and 
 | `verified_query_will_fail` | breaking | verified query | `missingTables`, `missingColumns` | `edit_verified_query` |
 | `verified_query_disabled` | info | verified query | none | `revalidate_verified_query` |
 
+With several sources a query is compared with the catalog of the source its tables are in. One that runs on no one source is not compared (`queries_not_compared`).
+
 `verified_query_will_fail` is raised for an active query only when a missing name is certain. A table or column that may be hidden from the login, a table of another database, one that is outside the model, an ambiguous name and SQL that cannot be parsed give no finding: the query is counted in a layer note. `verified_query_disabled` is a disabled query with a stored validation error; the error text is not copied.
 
 ### Full examination
@@ -178,23 +188,25 @@ The last four come from the stored check of an element that is in the model and 
 |------|-------|----------|---------|----------|-----------|
 | `relationship_proof_failed` | semantic_model | breaking for `join_empty`; else degraded | relationship | `reason` (`join_empty`, `target_not_unique`, `low_containment`, `no_better_than_chance`), proof counts | `review_relationship` |
 | `relationship_orphan_rows` | semantic_model | degraded | relationship | `orphanRows`, `fromRows`, `orphanPercent`, other proof counts | `review_relationship` |
-| `relationship_proof_inconclusive` | semantic_model | inconclusive | relationship | `reason` (`timeout`, `permission_denied`, `unsupported_engine`, `query_failed`, `connection_failed`, `no_rows`, `column_missing`, `no_decoy_columns`, `dense_integer_keys`), proof counts | `rerun_checkup` |
+| `relationship_proof_inconclusive` | semantic_model | inconclusive | relationship | `reason` (`timeout`, `permission_denied`, `unsupported_engine`, `query_failed`, `connection_failed`, `no_rows`, `column_missing`, `no_decoy_columns`, `dense_integer_keys`, `sample_too_small`, `unsupported_type`, `duckdb_failed`, `source_unresolved`), proof counts, `sourceKey?`, `sourceKeys?` | `rerun_checkup` |
 | `metric_dry_run_failed` | semantic_model | breaking; degraded when it runs but gives no value, or only the portable form runs | metric | `reason` (`column_missing`, `no_join_path`, `dry_run_failed`, `returns_null`), `engineCode?`, `missing?`, `datasets?`, `portableFormRuns?` | `edit_metric` |
-| `metric_dry_run_inconclusive` | semantic_model | inconclusive | metric | `reason` (such as `no_expression`, `parse_error`, `dry_run_not_built`, `timeout`, `permission_denied`, `connection_failed`, `unsupported_engine`), `engineCode?` | `rerun_checkup` |
+| `metric_dry_run_inconclusive` | semantic_model | inconclusive | metric | `reason` (such as `no_expression`, `parse_error`, `dry_run_not_built`, `timeout`, `permission_denied`, `connection_failed`, `unsupported_engine`, `cross_source_metric`, `source_unresolved`), `engineCode?`, `sourceKey?`, `sourceKeys?` | `rerun_checkup` |
 | `verified_query_dry_run_failed` | verified_queries | breaking | verified query | `reason` (such as `query_failed`, `read_only_violation`), `engineCode?` | `edit_verified_query` |
-| `verified_query_dry_run_inconclusive` | verified_queries | inconclusive | verified query | `reason` (such as `dry_run_skipped`, `connection_failed`), `engineCode?` | `rerun_checkup` |
+| `verified_query_dry_run_inconclusive` | verified_queries | inconclusive | verified query | `reason` (such as `dry_run_skipped`, `connection_failed`, `verified_query_cross_source`, `verified_query_source_invalid`, `source_ambiguous`), `engineCode?`, `sourceKey?`, `sourceKeys?` | `rerun_checkup` |
 | `examination_incomplete` | of the elements | inconclusive | one per layer and reason | `notChecked`, `reason` (`time_limit`, `over_limit`, `connection_lost`) | `rerun_checkup` |
 
 **When another examination cannot help.** For the reasons below, the same model, data and settings give the same result every time. The stored treatment stays `rerun_checkup`, but its text says what to do instead, the web offers no button, and the sentence does not say that the check did not finish. The finding is still `inconclusive`. The list is `SAME_RESULT` in `finding-text.ts`; the web has a copy in `doctorFeatures.ts` and the CLI has the codes, and tests compare them.
 
 | Code | Reasons |
 |------|---------|
-| `relationship_proof_inconclusive` | `no_decoy_columns`, `dense_integer_keys`, `unsupported_engine`, `no_rows`, `column_missing` |
-| `metric_dry_run_inconclusive` | `no_expression`, `parse_error`, `dry_run_not_built`, `unsupported_engine` |
-| `verified_query_dry_run_inconclusive` | `dry_run_skipped`, `unsupported_engine` |
+| `relationship_proof_inconclusive` | `no_decoy_columns`, `dense_integer_keys`, `unsupported_engine`, `no_rows`, `column_missing`, `sample_too_small`, `unsupported_type`, `source_unresolved` |
+| `metric_dry_run_inconclusive` | `no_expression`, `parse_error`, `cross_source_metric`, `source_unresolved`, `dry_run_not_built`, `unsupported_engine` |
+| `verified_query_dry_run_inconclusive` | `verified_query_cross_source`, `verified_query_source_invalid`, `source_ambiguous`, `dry_run_skipped`, `unsupported_engine` |
 | `examination_incomplete` | `over_limit` |
 
-Proof counts are `fromRows`, `fromDistinct`, `matchedDistinct`, `orphanRows`, `orphanPercent`, `toKeyRows`, `toKeyDistinct`, `otherColumnMatchPercent` and `comparedAsText`, as far as the proof got.
+Proof counts are `fromRows`, `fromDistinct`, `matchedDistinct`, `orphanRows`, `orphanPercent`, `toKeyRows`, `toKeyDistinct`, `otherColumnMatchPercent` and `comparedAsText`, as far as the proof got. A proof between two sources has, instead of the row counts and `comparedAsText`, `sampledKeys` (distinct keys read), `matchedKeys` (those found on the other side), `matchRate`, `zeroPaddingMatchRate` (on a failed proof, the rate without leading zeros) and `denseLeftOut` (comparison columns left out because they are runs of whole numbers); both rates are shares of 1. `sourceKeys` names the two sources, and `sourceKey`, when set on an inconclusive proof, the one whose query failed.
+
+For a relationship between connections `join_empty`, `low_containment`, `no_decoy_columns` and `dense_integer_keys` have sentences of their own in `finding-text.ts` (`REASONS_BETWEEN`, `SAME_RESULT_BETWEEN`) and in the web's copy.
 
 ## 5. Settings
 
@@ -308,7 +320,7 @@ The time comes from the `DOCTOR_CLOCK` provider (`doctor-clock.ts`), which the s
 
 `DoctorTriggerService.requestCheckup(ontologyId, trigger, userId?)` starts a quick check-up after:
 
-- a successful **rebuild** (`trigger: rebuild`), announced by `OntologiesService.rebuild` as `ontology.rebuilt` (`ontologies/ontology-events.ts`);
+- a successful **rebuild** (`trigger: rebuild`), announced by `OntologiesService` at the end of a rebuild, or of a retry that loaded the graph again, as `ontology.rebuilt` (`ontologies/ontology-events.ts`);
 - a write that raises a **semantic model's version** (`trigger: model_change`), announced as `semantic_model.changed` (`semantic-models/semantic-model-events.ts`) once the write has committed: an edit, a created or replaced element, an import, a remapped field (not its dry run), a regeneration that was merged, a review decision, a bulk action, applying or dismissing a regenerated version, "check again" of a relationship or metric, domains, the generation context. Every ontology built on the model is checked, one after the other. The context a regeneration run saves is not announced: the merge at its end is.
 
 The events are in-process. The code that makes the change waits for nothing, and a failure is logged with ids only. A new write path that raises `modelVersion` must call `announceModelChange` after its transaction, in the same file. One file is an exception: `regeneration/persist-regeneration.ts` raises the version and calls the `onMerged` callback that `agent/agent.service.ts` passes it, which announces the change.
@@ -593,7 +605,7 @@ While a run is live the state is read every 2 seconds, each read after the one b
 | `edit_metric` | Edit &lt;metric&gt; | `/semantic-models/:m/metrics?element=<key>` | `semantic_models:write` |
 | `edit_model` | Edit the semantic model | `/semantic-models/:m/yaml` | `semantic_models:write` |
 | `regenerate_datasets` | Regenerate &lt;datasets&gt; | `/semantic-models/:m/datasets?regenerate=<dataset>` | `semantic_models:generate` |
-| `add_tables` | Add the new table(s) | `/semantic-models/:m?addTables=<schema.table>`, or `?changes=1` for more than 20 | `semantic_models:generate` |
+| `add_tables` | Add the new table(s) | `/semantic-models/:m?addTables=<schema.table>` (repeated), with `&source=<key>` in a model with several connections and `&database=<name>` when that source covers several databases; `?changes=1` for more than 20. The page opens "Schema changes" when the source or database cannot be told | `semantic_models:generate` |
 | `review_relationship` | Review relationship | `/semantic-models/:m/relationships?element=<key>` | `semantic_models:write` |
 | `open_model_validation` | Open the semantic model | `/semantic-models/:m` | `semantic_models:write` |
 | `open_concept_mapping` | Open concept mapping | `/ontologies/:id?concept=<name>&tab=data` | `ontologies:write` |

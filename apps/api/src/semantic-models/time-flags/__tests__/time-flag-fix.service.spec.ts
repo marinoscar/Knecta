@@ -85,6 +85,39 @@ describe('TimeFlagFixService (#561)', () => {
   });
   afterEach(() => jest.restoreAllMocks());
 
+  describe('a model with several sources (#647)', () => {
+    async function twoSources(eventsSource: string) {
+      const document = eventsModel(['created_txt', 'comment']);
+      const events = document.semantic_model[0].datasets.find((d: any) => d.name === 'events');
+      events.source = eventsSource;
+      const t = await setup([document]);
+      t.prisma.sources.splice(0, t.prisma.sources.length);
+      for (const [position, key] of ['lake', 'ops'].entries()) {
+        await t.prisma.semanticModelSource.create({ data: { semanticModelId: 'm1', position, key, connectionId: `conn-${key}`, databaseName: key } });
+      }
+      return t;
+    }
+
+    it('probes a field on the connection and database of its dataset', async () => {
+      const t = await twoSources('ops.main.events');
+      await t.service.fixAll({ dryRun: true });
+      expect(t.getTopColumnValues.mock.calls.length).toBeGreaterThan(0);
+      for (const call of t.getTopColumnValues.mock.calls) expect(call.slice(0, 2)).toEqual(['conn-ops', 'ops']);
+    });
+
+    it('leaves a field alone, and reads nothing, when the source of its dataset is unknown', async () => {
+      const t = await twoSources('crm.main.events');
+      const result = await t.service.fixAll({ dryRun: false });
+      expect(result.models[0].fields.map((f: any) => [f.key, f.decision, f.reason])).toEqual([
+        ['events.created_txt', 'left', 'probe_failed'],
+        ['events.comment', 'left', 'probe_failed'],
+      ]);
+      expect(t.getTopColumnValues).not.toHaveBeenCalled();
+      expect(t.flags()).toEqual(['events.created_txt', 'events.comment']);
+      expect(logged.join(' ')).toContain('SourceUnknown');
+    });
+  });
+
   it('clears wrong flags in one write, raises the version once and keeps the rows in step', async () => {
     const t = await setup();
     Object.assign(t.row('events.discount'), { reviewStatus: 'accepted', decidedByUserId: 'u1' });

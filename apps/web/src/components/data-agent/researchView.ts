@@ -20,6 +20,7 @@ import type {
 } from '../../types';
 import type { KnownStatus } from '../../ui';
 import type { ReceiptEvidence } from './EvidenceReceipt';
+import { SOURCE_REFUSAL_TEXT } from './answerSources';
 
 // ─── Words and chips ───
 
@@ -91,7 +92,8 @@ export const UNANSWERED_REASON_TEXT: Record<string, string> = {
   no_matching_data: 'nothing in the ontology matches it',
   source_changed: 'a data element it needs changed in the source or no longer works',
   no_join_path: 'no declared relationship connects the data it needs',
-  input_truncated: 'an earlier result it needs was cut at the row limit',
+  // Data of several connections (#649), `input_truncated` among them
+  ...Object.fromEntries(Object.entries(SOURCE_REFUSAL_TEXT).map(([code, text]) => [code, text.words])),
   cannot_combine: 'the earlier results could not be combined',
   dependency_failed: 'a sub-question it depends on was not answered',
   dependency_not_run: 'a sub-question it depends on was not run',
@@ -152,6 +154,11 @@ export const NO_DATA_YET_HELP =
 /** An unanswered item is there because a concept has no mapping. */
 export function hasUnmappedRefusal(unanswered: ReadonlyArray<Pick<ResearchUnanswered, 'reason'>>): boolean {
   return unanswered.some((u) => unansweredReasonCode(u.reason) === 'no_data_yet');
+}
+
+/** An unanswered item is there because a relationship between connections is not confirmed (#649). */
+export function hasUncheckedLinkRefusal(unanswered: ReadonlyArray<Pick<ResearchUnanswered, 'reason'>>): boolean {
+  return unanswered.some((u) => unansweredReasonCode(u.reason) === 'connection_link_not_checked');
 }
 
 /** The business view of an ontology, where a concept is mapped to data. */

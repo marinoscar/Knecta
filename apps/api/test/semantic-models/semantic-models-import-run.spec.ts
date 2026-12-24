@@ -193,6 +193,7 @@ describe('Semantic Models — Import-Based Run Validation', () => {
       const mockConnection = createMockConnection({
         id: connectionId,
         name: 'Direct Connection',
+        lastTestResult: true,
         dbType: 'postgresql',
         createdByUserId: contributor.id,
       });

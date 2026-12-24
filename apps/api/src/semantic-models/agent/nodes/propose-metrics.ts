@@ -8,7 +8,7 @@
  */
 import { Logger } from '@nestjs/common';
 import { BaseChatModel } from '@langchain/core/language_models/chat_models';
-import { HumanMessage } from '@langchain/core/messages';
+import { fallbackModelName, promptConnection, severalSources } from '../../sources/run-sources';
 import { AgentStateType } from '../state';
 import { SemanticModelsService } from '../../semantic-models.service';
 import { OSIDataset, OSIRelationship } from '../osi/types';
@@ -21,48 +21,47 @@ import {
   MetricPromptRelationship,
 } from '../prompts/propose-metrics-prompt';
 import { extractTokenUsage } from '../utils';
+import { lengthWithoutContext } from '../../context/context-block';
+import { ContextCall, ContextExceedsModelWindowError, PhaseWindow, runWithContext } from '../../context/context-window';
 import { warehouseEngineName } from '../metrics/warehouse-engine';
 import { candidateFromRaw } from '../describe/describe-table';
 import type { MetricsProposalReport } from '../report/run-report';
 import type { TableProfile } from '../profile/table-profile';
+import { byDataset, statedSourceKey } from '../../sources/dataset-source';
 
 const logger = new Logger('ProposeMetrics');
 
-/** Prompt size (estimated tokens, 4 characters each) above which the model is split into connected groups. */
+/** Prompt size without the generation context (estimated tokens, 4 characters each) above which the model is split into connected groups. */
 export const METRICS_PROMPT_TOKEN_BUDGET = 30000;
 
 export interface ProposeMetricsSettings {
   maxPerModel: number;
-  /** #563: `dbType` of the connection, so the prompt names the engine. */
-  databaseType?: string | null;
+  /** The model of the `metrics` phase and its context window. */
+  window?: PhaseWindow;
 }
 
 const lc = (s: unknown) => (typeof s === 'string' ? s.trim().toLowerCase() : '');
-
-function schemaTable(source: string): string {
-  return source
-    .split('.')
-    .map((p) => p.replace(/^"|"$/g, '').toLowerCase())
-    .slice(-2)
-    .join('.');
-}
 
 /** Dataset summaries for the prompt: labels, data types and flags; no values. */
 export function metricPromptDatasets(
   datasets: OSIDataset[],
   relationships: OSIRelationship[],
   profiles: TableProfile[],
+  /** The connection of a dataset and its engine, in a model with several sources. */
+  connectionOf: (dataset: unknown) => string | undefined = () => undefined,
 ): MetricPromptDataset[] {
-  const byTable = new Map(profiles.map((p) => [lc(p.table), p]));
+  const profileOf = byDataset(datasets, profiles);
   return datasets.map((ds) => {
-    const profile = byTable.get(schemaTable(ds.source || ds.name));
+    const profile = profileOf(ds);
     const fks = new Set(
       relationships.filter((r) => r.from === ds.name).flatMap((r) => r.from_columns.map(lc)),
     );
     for (const fk of profile?.foreignKeys ?? []) fk.fromColumns.forEach((c) => fks.add(lc(c)));
     const pk = new Set((ds.primary_key ?? []).map(lc));
+    const connection = connectionOf(ds);
     return {
       name: ds.name,
+      ...(connection ? { connection } : {}),
       label: typeof knectaValue(ds, 'label') === 'string' ? (knectaValue(ds, 'label') as string) : ds.label,
       description: ds.description,
       fields: (ds.fields ?? []).map((f) => {
@@ -111,7 +110,11 @@ export function connectedDatasetGroups(datasets: OSIDataset[], relationships: OS
  * read when the parsed answer is missing), plain text with a JSON object
  * otherwise. Throws on a provider error.
  */
-export async function invokeProposeMetrics(llm: BaseChatModel, prompt: string): Promise<{ candidate: unknown; raw: any }> {
+export async function invokeProposeMetrics(
+  llm: BaseChatModel,
+  prompt: string,
+  call?: ContextCall,
+): Promise<{ candidate: unknown; raw: any }> {
   let structured: { invoke: (input: unknown) => Promise<any> } | null = null;
   try {
     structured = llm.withStructuredOutput(ProposeMetricsOutputSchema, { name: 'propose_metrics', includeRaw: true }) as any;
@@ -119,10 +122,10 @@ export async function invokeProposeMetrics(llm: BaseChatModel, prompt: string): 
     structured = null; // the model has no tool calling
   }
   if (structured) {
-    const result = await structured.invoke([new HumanMessage(prompt)]);
+    const result = await runWithContext(llm, prompt, call, (message) => structured!.invoke([message]));
     return { candidate: result?.parsed ?? candidateFromRaw(result?.raw), raw: result?.raw };
   }
-  const raw = await llm.invoke([new HumanMessage(prompt)]);
+  const raw = await runWithContext(llm, prompt, call, (message) => llm.invoke([message]));
   return { candidate: candidateFromRaw(raw), raw };
 }
 
@@ -144,24 +147,25 @@ export function createProposeMetricsNode(
       return { proposedMetrics: [], metricsProposal: report };
     }
 
-    const modelName = state.modelName || `Model for ${state.databaseName}`;
+    const modelName = state.modelName || fallbackModelName(state.sources);
     const relationships = state.relationships ?? [];
     const build = (datasets: OSIDataset[]) => {
       const names = new Set(datasets.map((d) => d.name));
       const rels = relationships.filter((r) => names.has(r.from) && names.has(r.to));
       return buildProposeMetricsPrompt({
         modelName,
-        datasets: metricPromptDatasets(datasets, rels, state.tableProfiles ?? []),
+        datasets: metricPromptDatasets(datasets, rels, state.tableProfiles ?? [], (d) => promptConnection(statedSourceKey(d), state.sources)),
         relationships: promptRelationships(rels),
         maxMetrics: settings.maxPerModel,
-        instructions: state.instructions || undefined,
-        engine: warehouseEngineName(settings.databaseType),
+        context: state.instructions,
+        // #563: the engine the formulas must run on; with several sources each dataset names its own
+        engine: severalSources(state.sources) ? null : warehouseEngineName(state.sources[0]?.dbType),
       });
     };
 
     let prompts = [build(state.datasets)];
     let groups = 1;
-    if (prompts[0].length / 4 > METRICS_PROMPT_TOKEN_BUDGET) {
+    if (lengthWithoutContext(prompts[0], state.instructions) / 4 > METRICS_PROMPT_TOKEN_BUDGET) {
       const split = connectedDatasetGroups(state.datasets, relationships);
       if (split.length > 1) {
         prompts = split.map(build);
@@ -176,7 +180,12 @@ export function createProposeMetricsNode(
     for (const prompt of prompts) {
       calls += 1;
       try {
-        const { candidate, raw } = await invokeProposeMetrics(llm, prompt);
+        const { candidate, raw } = await invokeProposeMetrics(llm, prompt, {
+          phase: 'metrics',
+          ...settings.window,
+          context: state.instructions,
+          cache: prompts.length > 1,
+        });
         const usage = extractTokenUsage(raw ?? {});
         tokensUsed.prompt += usage.prompt;
         tokensUsed.completion += usage.completion;
@@ -187,6 +196,7 @@ export function createProposeMetricsNode(
         }
         answers.push(candidate);
       } catch (error) {
+        if (error instanceof ContextExceedsModelWindowError) throw error;
         failure ??= 'llm_error';
         logger.warn(`Run ${runId}: metrics call ${calls} of ${prompts.length} failed (${(error as Error)?.name ?? 'Error'})`);
       }

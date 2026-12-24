@@ -16,7 +16,10 @@ function makePrisma() {
         name: 'O',
         semanticModelId: 'sm-1',
         status: 'ready',
-        semanticModel: { connectionId: 'conn-1', databaseName: 'shop', connection: { dbType: 'postgresql' } },
+        semanticModel: {
+          model: {},
+          sources: [{ key: 'shop', connectionId: 'conn-1', databaseName: 'shop', connection: { name: 'Shop', dbType: 'postgresql' } }],
+        },
       }),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       update: jest.fn().mockImplementation(async ({ data }: any) => ({ id: ONTOLOGY, name: 'O', ...data })),
@@ -213,10 +216,9 @@ describe('VerifiedQueriesService (DA2.15)', () => {
       const result: any = await ontologies.rebuild(ONTOLOGY, USER);
 
       expect(result.status).toBe('ready');
-      expect(result.verifiedQueries).toEqual({
-        checked: 2,
-        disabled: [{ id: 'vq-2', question: 'Breaks', error: 'column "gone" does not exist' }],
-      });
+      // Ids only: the question, the SQL and the error stay with the verified query (#696)
+      expect(result.build.report).toEqual({ verifiedQueries: { checked: 2, disabled: ['vq-2'] } });
+      expect(result).not.toHaveProperty('verifiedQueries');
       expect(prisma._rows.get('vq-1').status).toBe('active');
       expect(prisma._rows.get('vq-2')).toMatchObject({ status: 'disabled', lastValidationError: 'column "gone" does not exist' });
       expect(discovery.validateQuery).toHaveBeenCalledTimes(2);

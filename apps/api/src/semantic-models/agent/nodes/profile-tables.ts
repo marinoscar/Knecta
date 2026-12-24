@@ -1,9 +1,11 @@
 /**
  * `profile_tables` (SMQ.6, #314): deterministic evidence about every selected
  * table before any model call. Read-only, through the discovery service.
- * Tables run through the same concurrency limiter as description. A table
- * whose columns cannot be listed is failed with a reason code; any other
- * failed query leaves that evidence inconclusive and the table continues.
+ * Each connection has its own places (`SEMANTIC_MODEL_CONCURRENCY`) and the
+ * connections run in parallel (#644). A table whose columns cannot be listed
+ * is failed with a reason code; any other failed query leaves that evidence
+ * inconclusive and the table continues. A connection that cannot be read
+ * fails its own tables only.
  *
  * Logs hold table names, counts and reason codes: never a sample value,
  * min/max or comment.
@@ -13,132 +15,147 @@ import type { ForeignKeyInfo } from '../../../connections/drivers/driver.interfa
 import type { DiscoveryService } from '../../../discovery/discovery.service';
 import type { SemanticModelsService } from '../../semantic-models.service';
 import type { AgentStateType } from '../state';
-import { createConcurrencyLimiter } from '../utils/concurrency';
+import { SourceReads } from '../utils/source-reads';
 import { FailedTable, truncateMessage } from '../report/run-report';
 import { ProfileSettings, TableProfile, TableProfileError, profileTable } from '../profile/table-profile';
+import type { SourceScope } from '../../sources/dataset-source';
+import { RunSource, RunTable, failedTableScope, namedSource, runTableName, severalSources, statedScope } from '../../sources/run-sources';
+
+export { DEFAULT_TABLE_CONCURRENCY, tableConcurrency } from '../utils/source-reads';
 
 const logger = new Logger('ProfileTables');
 
-export const DEFAULT_TABLE_CONCURRENCY = 5;
-
-/** Concurrency from `SEMANTIC_MODEL_CONCURRENCY` (default 5, clamped to 1-20). */
-export function tableConcurrency(): number {
-  const raw = parseInt(process.env.SEMANTIC_MODEL_CONCURRENCY || String(DEFAULT_TABLE_CONCURRENCY), 10);
-  return Math.max(1, Math.min(20, isNaN(raw) ? DEFAULT_TABLE_CONCURRENCY : raw));
+/** What the catalog of one database says about the tables of the run in it, read once per schema. */
+interface DatabaseCatalog {
+  foreignKeys: Map<string, ForeignKeyInfo[]>;
+  /** Row count estimate per `schema.table`; a failed listing leaves them unknown. */
+  estimates: Map<string, number | null>;
+  /** No listing could be read: the connection may not answer. */
+  unreadable: boolean;
 }
 
-function schemaOf(tableFQN: string): string {
-  return tableFQN.substring(0, tableFQN.indexOf('.'));
-}
-
-/** Foreign keys of every schema of the selection, fetched once per schema. */
-export async function prefetchForeignKeys(
-  discoveryService: Pick<DiscoveryService, 'getForeignKeys'>,
+async function readCatalog(
+  discovery: Pick<DiscoveryService, 'getForeignKeys' | 'listTables'>,
   connectionId: string,
-  databaseName: string,
-  tableFQNs: string[],
-): Promise<Map<string, ForeignKeyInfo[]>> {
-  const fkCache = new Map<string, ForeignKeyInfo[]>();
-  for (const schemaName of new Set(tableFQNs.map(schemaOf))) {
+  database: string,
+  schemas: Iterable<string>,
+): Promise<DatabaseCatalog> {
+  const catalog: DatabaseCatalog = { foreignKeys: new Map(), estimates: new Map(), unreadable: true };
+  const wanted = [...new Set(schemas)];
+  for (const schema of wanted) {
     try {
-      const fkResult = await discoveryService.getForeignKeys(connectionId, databaseName, schemaName);
-      fkCache.set(schemaName, fkResult.data);
+      catalog.foreignKeys.set(schema, (await discovery.getForeignKeys(connectionId, database, schema)).data);
+      catalog.unreadable = false;
     } catch (err) {
-      logger.warn(`Failed to fetch foreign keys for schema ${schemaName} (${(err as Error)?.name ?? 'error'})`);
-      fkCache.set(schemaName, []);
+      logger.warn(`Failed to fetch foreign keys for schema ${schema} (${(err as Error)?.name ?? 'error'})`);
     }
   }
-  return fkCache;
-}
-
-/** Row count estimates per `schema.table`, from one catalog listing per schema. A failure leaves them unknown. */
-async function prefetchRowEstimates(
-  discoveryService: Pick<DiscoveryService, 'listTables'>,
-  connectionId: string,
-  databaseName: string,
-  tableFQNs: string[],
-): Promise<Map<string, number | null>> {
-  const out = new Map<string, number | null>();
-  for (const schemaName of new Set(tableFQNs.map(schemaOf))) {
+  for (const schema of wanted) {
     try {
-      const res = await discoveryService.listTables(connectionId, databaseName, schemaName);
-      for (const t of res.data ?? []) {
+      const listed = await discovery.listTables(connectionId, database, schema);
+      for (const t of listed.data ?? []) {
         const n = typeof t.rowCountEstimate === 'number' && t.rowCountEstimate >= 0 ? t.rowCountEstimate : null;
-        out.set(`${schemaName}.${t.name}`, n);
+        catalog.estimates.set(`${schema}.${t.name}`, n);
       }
+      catalog.unreadable = false;
     } catch (err) {
-      logger.warn(`Failed to list tables of schema ${schemaName} for row estimates (${(err as Error)?.name ?? 'error'})`);
+      logger.warn(`Failed to list tables of schema ${schema} for row estimates (${(err as Error)?.name ?? 'error'})`);
     }
   }
-  return out;
+  return catalog;
 }
 
 export function createProfileTablesNode(
   discoveryService: DiscoveryService,
   semanticModelsService: SemanticModelsService,
-  connectionId: string,
-  databaseName: string,
   runId: string,
   emitProgress: (event: object) => void,
   settings: ProfileSettings,
 ) {
   return async (state: AgentStateType) => {
-    const tables = state.selectedTables;
+    const { sources, tables } = state;
     const totalTables = tables.length;
-    const fkCache = await prefetchForeignKeys(discoveryService, connectionId, databaseName, tables);
-    const estimates = await prefetchRowEstimates(discoveryService, connectionId, databaseName, tables);
-
+    const reads = new SourceReads();
     const profiles: (TableProfile | null)[] = new Array(totalTables).fill(null);
+    const foreignKeys: (ForeignKeyInfo & SourceScope)[] = [];
     const failedTables: string[] = [];
     const failedTableDetails: FailedTable[] = [];
     let done = 0;
 
-    const limit = createConcurrencyLimiter(tableConcurrency());
-    await Promise.allSettled(
-      tables.map((tableFQN, i) =>
-        limit(async () => {
-          const schemaName = schemaOf(tableFQN);
-          const tableName = tableFQN.substring(schemaName.length + 1);
-          emitProgress({
-            type: 'progress',
-            currentTable: i + 1,
-            totalTables,
-            tableName: tableFQN,
-            phase: 'discover',
-            percentComplete: Math.round((done / Math.max(1, totalTables)) * 20),
-          });
-          try {
-            const tableFKs = (fkCache.get(schemaName) ?? []).filter(
-              (fk) => fk.fromTable === tableName || fk.toTable === tableName,
-            );
-            profiles[i] = await profileTable(discoveryService, {
-              connectionId,
-              databaseName,
-              tableFQN,
-              foreignKeys: tableFKs,
-              rowCountEstimate: estimates.get(tableFQN) ?? null,
-              settings,
-            });
-            const p = profiles[i]!;
-            const inconclusive = p.columns.filter((c) => c.status === 'inconclusive').length;
-            logger.log(
-              `Profiled ${tableFQN}: ${p.columns.length} columns, ${inconclusive} inconclusive, ` +
-                `${p.sampledRows ?? '-'} sampled rows, ${p.warehouseQueries} queries`,
-            );
-          } catch (err) {
-            const reasonCode = err instanceof TableProfileError ? err.reasonCode : 'discovery_failed';
-            failedTables.push(tableFQN);
-            failedTableDetails.push({
-              table: tableFQN,
-              reasonCode,
-              message: truncateMessage(err instanceof TableProfileError ? err.message : 'The table could not be profiled'),
-            });
-            emitProgress({ type: 'table_error', tableName: tableFQN, error: 'The table could not be profiled' });
-            logger.warn(`Failed to profile ${tableFQN} (${reasonCode})`);
-          } finally {
-            done++;
-          }
-        }),
+    const profileOne = async (i: number, source: RunSource, catalog: DatabaseCatalog, unreachable: boolean) => {
+      const table = tables[i];
+      const name = runTableName(table);
+      const named = namedSource(source.key, sources);
+      emitProgress({
+        type: 'progress',
+        currentTable: i + 1,
+        totalTables,
+        tableName: name,
+        ...named,
+        phase: 'discover',
+        percentComplete: Math.round((done / Math.max(1, totalTables)) * 20),
+      });
+      const label = named.sourceKey ? `${name} of source ${named.sourceKey}` : name;
+      try {
+        if (unreachable) throw new TableProfileError('discovery_failed', 'The connection could not be read');
+        const tableKeys = (catalog.foreignKeys.get(table.schema) ?? []).filter(
+          (fk) => fk.fromTable === table.table || fk.toTable === table.table,
+        );
+        const p = await profileTable(discoveryService, {
+          connectionId: source.connectionId,
+          databaseName: table.database,
+          tableFQN: name,
+          foreignKeys: tableKeys,
+          rowCountEstimate: catalog.estimates.get(name) ?? null,
+          settings,
+        });
+        profiles[i] = { ...p, ...statedScope(table, sources) };
+        const inconclusive = p.columns.filter((c) => c.status === 'inconclusive').length;
+        logger.log(
+          `Profiled ${label}: ${p.columns.length} columns, ${inconclusive} inconclusive, ` +
+            `${p.sampledRows ?? '-'} sampled rows, ${p.warehouseQueries} queries`,
+        );
+      } catch (err) {
+        const reasonCode = err instanceof TableProfileError ? err.reasonCode : 'discovery_failed';
+        failedTables.push(name);
+        failedTableDetails.push({
+          table: name,
+          ...failedTableScope(table, sources),
+          reasonCode,
+          message: truncateMessage(err instanceof TableProfileError ? err.message : 'The table could not be profiled'),
+        });
+        emitProgress({ type: 'table_error', tableName: name, ...named, error: 'The table could not be profiled' });
+        logger.warn(`Failed to profile ${label} (${reasonCode})`);
+      } finally {
+        done++;
+      }
+    };
+
+    /** The tables of the run in one database of one source. */
+    const profileDatabase = async (source: RunSource, database: string, indexes: number[]) => {
+      const catalog = await reads.run(source, () =>
+        readCatalog(discoveryService, source.connectionId, database, indexes.map((i) => tables[i].schema)),
+      );
+      const scope = statedScope({ sourceKey: source.key, database }, sources);
+      for (const fk of [...catalog.foreignKeys.values()].flat()) foreignKeys.push({ ...fk, ...scope });
+
+      const profile = (i: number, unreachable: boolean) =>
+        reads.run(source, () => profileOne(i, source, catalog, unreachable));
+      if (!severalSources(sources) || !catalog.unreadable) {
+        await Promise.all(indexes.map((i) => profile(i, false)));
+        return;
+      }
+      // Nothing of the catalog could be read. The first table decides: when its columns
+      // cannot be listed either, the others are not tried one time limit after the other
+      const [first, ...rest] = indexes;
+      await profile(first, false);
+      const unreachable = profiles[first] === null;
+      await Promise.all(rest.map((i) => profile(i, unreachable)));
+    };
+
+    await Promise.all(
+      groupTables(tables).map(({ sourceKey, database, indexes }) =>
+        profileDatabase(sources.find((s) => s.key === sourceKey)!, database, indexes),
       ),
     );
 
@@ -157,9 +174,22 @@ export function createProfileTablesNode(
 
     return {
       tableProfiles: profiles.filter((p): p is TableProfile => p !== null),
-      foreignKeys: Array.from(fkCache.values()).flat(),
+      foreignKeys,
       failedTables,
       failedTableDetails,
+      sourceDurations: reads.durations(),
     };
   };
+}
+
+/** The tables of the run per source and database, as indexes, in the order they first appear. */
+function groupTables(tables: readonly RunTable[]): { sourceKey: string; database: string; indexes: number[] }[] {
+  const groups = new Map<string, { sourceKey: string; database: string; indexes: number[] }>();
+  tables.forEach(({ sourceKey, database }, i) => {
+    const key = JSON.stringify([sourceKey, database]);
+    const group = groups.get(key) ?? { sourceKey, database, indexes: [] };
+    group.indexes.push(i);
+    groups.set(key, group);
+  });
+  return [...groups.values()];
 }

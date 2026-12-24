@@ -1,5 +1,6 @@
 import { AnswerCheckMetadata, CannotAnswerArtifact, JoinPlanArtifact, CannotAnswerConcept, RequirementsReport, RoutingInfo, StepResult, VerificationReport, VerificationStatus } from '../types';
 import type { MetricConformanceOutcome, SourceChangesOutcome } from '../evidence/types';
+import { combineCaveats } from '../combine/combine-caveats';
 import { requirementCaveats } from './question-requirements';
 import { emptyResultProbeCaveat } from './empty-result-caveat';
 import { ambiguousDateCaveats } from './ambiguous-date';
@@ -80,12 +81,15 @@ export function buildResultCaveats(
         `Step ${r.stepId}: showing the first ${cap} rows; the query returned more rows than the ${cap}-row limit, so anything computed from them may be incomplete.`,
       );
     }
-    if (r.sqlResult && r.sqlResult.rowCount > STATE_ROW_LIMIT) {
+    if (r.sqlResult && r.partOf === undefined && r.sqlResult.rowCount > STATE_ROW_LIMIT) {
       caveats.push(
         `Step ${r.stepId}: only the first ${STATE_ROW_LIMIT} of ${r.sqlResult.rowCount} rows were used to write this answer.`,
       );
     }
   }
+
+  // Several connections (#649): what was joined, and keys that did not match
+  caveats.push(...combineCaveats(stepResults));
 
   // Empty-result probe (DA3.2): a repair, a genuine empty intersection, a filter that matched nothing,
   // or filters that could not be checked. The matching check finding has the same text (deduplicated below).

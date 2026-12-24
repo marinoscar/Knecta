@@ -220,7 +220,7 @@ describeDoctorPg("The Doctor's treatments over HTTP on PostgreSQL (OD.7, #575)",
       },
     });
     const model = await prisma.semanticModel.create({
-      data: { name: 'm', connectionId: connection.id, databaseName: DB, status: 'ready', model: MODEL, createdByUserId: owner.id },
+      data: { name: 'm', connectionId: connection.id, databaseName: DB, sources: { create: { key: 'main', connectionId: connection.id, databaseName: DB, position: 0 } }, status: 'ready', model: MODEL, createdByUserId: owner.id },
     });
     ontologyId = (
       await prisma.ontology.create({

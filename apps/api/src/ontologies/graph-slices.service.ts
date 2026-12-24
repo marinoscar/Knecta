@@ -11,9 +11,10 @@ export const GRAPH_DATASET_LIMITS = { fields: 2000, relationships: 500, metrics:
 
 export interface GraphOverview {
   ontologyId: string;
-  datasets: Array<{ name: string; label: string; fieldCount: number }>;
+  /** `sourceKey`: the source of the model the dataset is in (#648); absent when unknown or until a rebuild. */
+  datasets: Array<{ name: string; label: string; fieldCount: number; sourceKey?: string }>;
   /** `from` and `to` are indices into `datasets`. */
-  relationships: Array<{ name: string; from: number; to: number }>;
+  relationships: Array<{ name: string; from: number; to: number; /** Only when its datasets are in two sources. */ crossSource?: true }>;
   /** `datasets` are indices into the overview's `datasets`, in model order. */
   metrics: Array<{ name: string; label: string; datasets: number[] }>;
   totals: { datasets: number; fields: number; relationships: number; metrics: number };
@@ -58,13 +59,13 @@ const searchCypher = (label: 'Dataset' | 'Metric' | 'Field', extra: string) => `
 export const GRAPH_SLICE_CYPHER = {
   datasets: `
     MATCH (d:Dataset {ontologyId: $ontologyId})
-    RETURN elementId(d) AS id, d.name AS name, d.label AS label,
+    RETURN elementId(d) AS id, d.name AS name, d.label AS label, d.sourceKey AS sourceKey,
            COUNT { (d)-[:HAS_FIELD]->() } AS fieldCount
     ORDER BY name, id
     LIMIT $limit`,
   relationships: `
     MATCH (a:Dataset {ontologyId: $ontologyId})-[r:RELATES_TO]->(b:Dataset {ontologyId: $ontologyId})
-    RETURN r.name AS name, elementId(a) AS from, elementId(b) AS to
+    RETURN r.name AS name, elementId(a) AS from, elementId(b) AS to, r.crossSource AS crossSource
     ORDER BY name, a.name, b.name
     LIMIT $limit`,
   metrics: `
@@ -186,7 +187,13 @@ export class GraphSlicesService {
       const indexOf = new Map<string, number>();
       const datasets = datasetRows.rows.map((r, i) => {
         indexOf.set(r.get('id'), i);
-        return { name: text(r.get('name')), label: text(r.get('label')), fieldCount: num(r.get('fieldCount')) };
+        const sourceKey = text(r.get('sourceKey'));
+        return {
+          name: text(r.get('name')),
+          label: text(r.get('label')),
+          fieldCount: num(r.get('fieldCount')),
+          ...(sourceKey ? { sourceKey } : {}),
+        };
       });
 
       // An end that a limit left out has no index: its edge is left out too.
@@ -194,7 +201,9 @@ export class GraphSlicesService {
       for (const r of relationshipRows.rows) {
         const from = indexOf.get(r.get('from'));
         const to = indexOf.get(r.get('to'));
-        if (from !== undefined && to !== undefined) relationships.push({ name: text(r.get('name')), from, to });
+        if (from === undefined || to === undefined) continue;
+        const crossSource = r.get('crossSource') === true ? { crossSource: true as const } : {};
+        relationships.push({ name: text(r.get('name')), from, to, ...crossSource });
       }
 
       // Model order: a KPI goes to the concept of its first dataset, as with GET /graph.

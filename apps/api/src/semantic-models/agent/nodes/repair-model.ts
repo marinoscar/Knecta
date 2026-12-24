@@ -12,9 +12,11 @@
  */
 import { Logger } from '@nestjs/common';
 import { BaseChatModel } from '@langchain/core/language_models/chat_models';
+import { fallbackModelName } from '../../sources/run-sources';
 import { AgentStateType } from '../state';
 import { SemanticModelsService } from '../../semantic-models.service';
 import { extractTokenUsage } from '../utils';
+import { ContextExceedsModelWindowError, PhaseWindow } from '../../context/context-window';
 import { invokeStructured } from './verify-model';
 import { buildRepairPrompt, RepairPromptElement } from '../prompts/verify-prompt';
 import { RepairOutputSchema, RepairRecord, applyRepairEdits, markRepaired } from '../verify/repair-edits';
@@ -51,6 +53,8 @@ export function createRepairModelNode(
   semanticModelsService: SemanticModelsService,
   runId: string,
   emitProgress: (event: object) => void,
+  /** The model of the `repair` phase and its context window. */
+  window?: PhaseWindow,
 ) {
   return async (state: AgentStateType) => {
     const findings = state.verifyFindings ?? [];
@@ -87,8 +91,12 @@ export function createRepairModelNode(
     let semanticModel = state.semanticModel;
     let updated = findings;
     try {
-      const prompt = buildRepairPrompt({ modelName: state.modelName || `Model for ${state.databaseName}`, elements });
-      const { candidate, raw } = await invokeStructured(llm, RepairOutputSchema, 'repair_model', prompt);
+      const prompt = buildRepairPrompt({ modelName: state.modelName || fallbackModelName(state.sources), elements, instructions: state.instructions || undefined });
+      const { candidate, raw } = await invokeStructured(llm, RepairOutputSchema, 'repair_model', prompt, {
+        phase: 'repair',
+        ...window,
+        context: state.instructions,
+      });
       const usage = extractTokenUsage(raw ?? {});
       tokensUsed = {
         prompt: tokensUsed.prompt + usage.prompt,
@@ -109,6 +117,7 @@ export function createRepairModelNode(
         items: records,
       };
     } catch (err: any) {
+      if (err instanceof ContextExceedsModelWindowError) throw err;
       const reason = err?.name === 'InvalidResponse' ? 'invalid_response' : 'repair_error';
       logger.warn(`Repair call of run ${runId} failed (${err?.name ?? 'Error'}); findings stay open`);
       const records: RepairRecord[] = [

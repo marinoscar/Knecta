@@ -90,7 +90,7 @@ describeDoctorPg('The Doctor schedule on PostgreSQL (OD.13, #581)', () => {
     const id = randomUUID();
     const prisma = clients[0];
     await prisma.semanticModel.create({
-      data: { id, name: `od581-${id}`, connectionId, databaseName: 'shop', status: 'ready', model: checkOssieDocument(raw).document as any },
+      data: { id, name: `od581-${id}`, connectionId, databaseName: 'shop', sources: { create: { key: 'main', connectionId, databaseName: 'shop', position: 0 } }, status: 'ready', model: checkOssieDocument(raw).document as any },
     });
     return id;
   }
@@ -329,8 +329,8 @@ describeDoctorPg('The Doctor schedule on PostgreSQL (OD.13, #581)', () => {
     it('a rebuild starts one run', async () => {
       const id = await addOntology(await addModel());
       const res = await api.as(admin).post(`/api/ontologies/${id}/rebuild`, {});
-      expect(res.status).toBe(200);
-      expect(res.body.data.status).toBe('ready');
+      expect(res.status).toBe(202);
+      expect(res.body.data.status).toBe('creating');
       expect(await ended(id, 1)).toEqual([{ trigger: 'rebuild', status: 'completed', tier: 'quick', started_by_user_id: adminId }]);
       await pause(500);
       expect(await runsOf(id)).toHaveLength(1);

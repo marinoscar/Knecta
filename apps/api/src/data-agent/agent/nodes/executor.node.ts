@@ -3,6 +3,12 @@ import { DataAgentStateType } from '../state';
 import { CannotAnswerArtifact, QuerySpec, StepResult, StepResultData, TrackedToolCall } from '../types';
 import { EmitFn } from '../graph';
 import { neededByStatements, type SourceChangeGuard } from '../utils/source-changes';
+import { combineRefusal, metricRefusal, statementRoute, truncatedRefusal, type StatementRoute } from '../utils/source-routing';
+import { databaseTypeOfStep, dialectOfStep, sharesConnection } from '../utils/step-engine';
+import { checkPart, sidesOf } from '../combine/check-part';
+import { runLinkedCombine, type CombinePart } from '../combine/linked-combine';
+import type { StepCombine } from '../combine/types';
+import { applyUsedJoins } from '../utils/join-check';
 import { buildExecutorRepairPrompt, buildPythonGenerationPrompt } from '../prompts/executor.prompt';
 import { DiscoveryService } from '../../../discovery/discovery.service';
 import { SandboxService } from '../../../sandbox/sandbox.service';
@@ -10,12 +16,12 @@ import { extractTokenUsage, mergeTokenUsage } from '../utils/token-tracker';
 import { DataAgentTracer } from '../utils/data-agent-tracer';
 import { extractTextContent } from '../utils/content-extractor';
 import { runValidatedQuery } from '../utils/validated-query';
-import { sqlDialectOf } from '../sql/sql-analysis';
+import { datasetsIn, sqlDialectOf, tableRef } from '../sql/sql-analysis';
 import { fillStepRefs, findStepRefs, StepValueUse } from '../sql/step-values';
 import type { SqlErrorContext, SqlErrorLog, SqlFailure } from '../../diagnostics/sql-error-log';
 import { dialectOf, ExecutedQueryRecorder } from '../executed-queries/recorder';
 import type { ExecutedQuery } from '../executed-queries/types';
-import { adaptedMetrics } from '../evidence/build-evidence';
+import { adaptedMetrics, metricUsage } from '../evidence/build-evidence';
 import { Logger } from '@nestjs/common';
 import { formatNameSuggestions, suggestRepairNames } from '../utils/name-suggestions';
 import { FULL_QUERY_ROW_CAP, STATE_ROW_LIMIT } from '../utils/result-caveats';
@@ -134,6 +140,18 @@ export interface ExecutorEmptyResultProbeConfig {
   denyPatterns: string[];
 }
 
+/**
+ * The combine of results of several connections (#649). `inputRowCap`: rows a
+ * result may have (`dataAgent.research.intermediateRowCap`); a longer one is
+ * refused, never cut. `llm` writes the statement. `suggestResearch`: a refusal
+ * may point to Deep research (Standard mode).
+ */
+export interface ExecutorCombineConfig {
+  inputRowCap: number;
+  llm: any;
+  suggestResearch: boolean;
+}
+
 export function createExecutorNode(
   llm: any,
   structuredLlm: any,
@@ -151,6 +169,7 @@ export function createExecutorNode(
   sharedQueryIds: { next: number } | null = null, // DA4.15: a research run shares one id counter across its sub-runs
   sqlErrors: SqlErrorLog | null = null, // DIAG2.2: categories of the errors nothing else keeps; never changes the run
   sourceChanges: SourceChangeGuard | null = null, // OD.17: stops a failed query that needs a broken element; null when the guard is off
+  combineConfig: ExecutorCombineConfig | null = null, // #649; null while the model has one connection
 ) {
   // Bind web search (server-side) once at node creation time so all invocations
   // within this node share the same bound LLM instance.
@@ -171,6 +190,18 @@ export function createExecutorNode(
     const structuredResults = new Map<number, StepResultData>();
     // OD.17: set when a failed query needs an element the Ontology Doctor reports as broken
     const sourceChanged: { refusal: CannotAnswerArtifact | null } = { refusal: null };
+    const notRouted: { refusal: CannotAnswerArtifact | null } = { refusal: null };
+    // #649: with several connections, each step's statements run on its own and are refused when they read another
+    const placeOf = (stepId: number): { databaseType: string; route?: StatementRoute; dialect?: string } => {
+      if (!state.sources) return { databaseType: state.databaseType };
+      const sourceKey = groundedById.get(stepId)?.sourceKey ?? null;
+      const databaseType = databaseTypeOfStep(state, stepId);
+      return { databaseType, dialect: dialectOf(databaseType), route: statementRoute(state.sources, sourceKey, state.contextPack?.metrics) };
+    };
+    const sourceOf = (stepId: number): { sourceKey?: string } => {
+      const sourceKey = state.sources ? groundedById.get(stepId)?.sourceKey : undefined;
+      return sourceKey ? { sourceKey } : {};
+    };
     const groundedById = new Map((state.joinPlan?.steps ?? []).map((g) => [g.stepId, g]));
     const resultDataOf = (): Record<number, StepResultData> => Object.fromEntries(structuredResults);
     // Business labels of result columns (DA4.21): field labels of the pack's dataset YAML
@@ -179,8 +210,16 @@ export function createExecutorNode(
       (columnLabels ??= buildColumnLabelIndex(state.contextPack?.datasets ?? state.joinPlan?.relevantDatasets ?? []));
     // #558: the queries with the values of earlier steps filled in; what ran is what the later phases read
     const filledSpecs = new Map<number, QuerySpec>();
-    const filledQuerySpecs = (): Partial<DataAgentStateType> =>
-      filledSpecs.size > 0 ? { querySpecs: (state.querySpecs ?? []).map((q) => filledSpecs.get(q.stepId) ?? q) } : {};
+    // #649: the statements of combine steps, written here
+    const combineSpecs: QuerySpec[] = [];
+    const filledQuerySpecs = (): Partial<DataAgentStateType> => {
+      if (filledSpecs.size === 0 && combineSpecs.length === 0) return {};
+      const querySpecs = [...(state.querySpecs ?? []).map((q) => filledSpecs.get(q.stepId) ?? q), ...combineSpecs];
+      return { querySpecs, ...(combineSpecs.length > 0 && state.joinPlan ? { joinPlan: applyUsedJoins(state.joinPlan, querySpecs, combineSpecs.map((q) => ({ stepId: q.stepId, violations: [], source: 'parsed_sql' }))) } : {}) };
+    };
+    /** The results of earlier steps that a statement of this one may hold: with several connections, those of its own. */
+    const valuesFor = (stepId: number): Map<number, StepResultData> =>
+      state.sources ? new Map([...structuredResults].filter(([id]) => sharesConnection(state, stepId, id))) : structuredResults;
     // DA4.20: every statement this attempt sends to the warehouse, in run order (never logged)
     const recorder = new ExecutedQueryRecorder(dialectOf(state.databaseType), queryIds);
 
@@ -195,13 +234,43 @@ export function createExecutorNode(
       sqlErrors?.record(
         {
           kind,
-          engine: state.databaseType,
+          engine: placeOf(stepId).databaseType,
           stepId,
           queryId,
           datasets: state.contextPack?.datasets ?? state.joinPlan?.relevantDatasets ?? [],
         },
         failures,
       );
+
+    /** The result of a step, in the state and in the message. */
+    const storeResult = (stepResult: StepResult, data: { columns: string[]; rows: any[][]; rowCount: number; truncated?: boolean }, cap: number) => {
+      // Format as pipe-separated table (truncate to 100 rows for state)
+      const header = data.columns.join(' | ');
+      const separator = data.columns.map(() => '---').join(' | ');
+      const rows = data.rows
+        .slice(0, STATE_ROW_LIMIT)
+        .map((row: any[]) => row.map((v) => (v === null ? 'NULL' : String(v))).join(' | '))
+        .join('\n');
+
+      stepResult.executedAt = new Date().toISOString();
+      stepResult.sqlResult = {
+        rowCount: data.rowCount,
+        columns: data.columns,
+        data: `${header}\n${separator}\n${rows}`,
+        rowCap: cap,
+        // Reported by the driver: it reads maxRows + 1 rows at the warehouse
+        truncated: data.truncated,
+        // The rows the answer card's table shows (DA4.21); same cap as `data`
+        rows: storedRows(data.rows, STATE_ROW_LIMIT),
+      };
+      stepResult.columns = describeResultColumns(data.columns, data.rows.slice(0, STATE_ROW_LIMIT), labelsOf());
+      structuredResults.set(stepResult.stepId, {
+        columns: data.columns,
+        rows: data.rows,
+        rowCount: data.rowCount,
+        truncated: Boolean(data.truncated),
+      });
+    };
 
     // One extra query, no repair: a failure only makes the fan-out check not applicable.
     const runReconcileQuery = async (
@@ -212,15 +281,17 @@ export function createExecutorNode(
     ): Promise<NonNullable<StepResult['reconcile']>> => {
       const failures: SqlFailure[] = [];
       let reconcileQueryId: string | null = null;
+      const { route, dialect } = placeOf(stepId);
       const outcome = await runValidatedQuery({
         discoveryService,
         connectionId,
         databaseName,
+        ...(route ? { route } : {}),
         sql,
         maxRows: 2,
         filledLiterals,
         repair: async () => null,
-        onExecuted: recorder.hook({ kind: 'reconcile', origin, repairedOrigin: false, stepId }, (q) => {
+        onExecuted: recorder.hook({ kind: 'reconcile', origin, repairedOrigin: false, stepId, ...(dialect ? { dialect } : {}), ...sourceOf(stepId) }, (q) => {
           reconcileQueryId = q.id;
         }),
         onFailure: (f) => failures.push(f),
@@ -237,6 +308,104 @@ export function createExecutorNode(
       return { sql, columns: outcome.result.columns, row };
     };
 
+    // ── Several connections (#649) ──
+    const combineOf = (stepId: number) => plan.steps.find((s) => s.id === stepId)?.combine;
+    const keysOf = (combine: StepCombine | undefined) => [...new Set((combine?.inputs ?? []).map((i) => i.sourceKey))];
+    const truncatedPart = (combineId: number, partId: number, cap: number) => {
+      const combine = combineOf(combineId);
+      const input = combine?.inputs.find((i) => i.stepId === partId);
+      const connection = state.sources?.label(input?.sourceKey) ?? input?.sourceKey ?? '';
+      return truncatedRefusal(connection, input?.datasets ?? [], cap, keysOf(combine), combineConfig?.suggestResearch ?? false);
+    };
+
+    /** Joins the results of the connections in DuckDB (`runLinkedCombine`). Sets the result, or its error, on `stepResult`. */
+    const runCombineStep = async (step: (typeof plan.steps)[number], combine: StepCombine, stepResult: StepResult): Promise<void> => {
+      const fail = (error: string) => {
+        stepResult.error = error;
+        emit({ type: 'tool_error', phase: 'executor', stepId: step.id, name: 'combine_findings', error });
+      };
+      const tables = (joinPlan?.relevantDatasets ?? []).map(tableRef);
+      const parts: CombinePart[] = [];
+      for (const input of combine.inputs) {
+        const result = stepResults.find((r) => r.stepId === input.stepId);
+        const data = structuredResults.get(input.stepId);
+        if (!result || !data) return fail(`The results were not joined: step ${input.stepId} (${input.datasets.join(', ')}) returned no result.`);
+        const ran = recorder.list().find((q) => q.id === result.queryId)?.sql ?? '';
+        // The text that ran, after any repair, not the one the SQL Builder was checked for
+        const check = checkPart(ran, dialectOfStep(state, input.stepId), sidesOf(combine.links, input.stepId), datasetsIn(tables, input.sourceKey));
+        if (check.problems.length > 0) return fail(`The results were not joined: in step ${input.stepId}, ${check.problems.join('; ')}.`);
+        parts.push({ stepId: input.stepId, description: result.description, data, kinds: check.kinds, filtered: check.filtered });
+      }
+
+      const crossing = (state.contextPack?.metrics ?? []).filter((m) => m.crossSource);
+      let refusedMetric: string[] = [];
+      const outcome = await runLinkedCombine(
+        {
+          combine,
+          parts,
+          question:
+            `Question: ${state.userQuestion}\n\nStep: ${step.description}\nExpected result: ${step.expectedOutput}` +
+            (step.chartType ? `\nA ${step.chartType} chart is drawn from it.` : '') +
+            (state.revisionCount > 0 && state.verificationReport?.diagnosis ? `\n\nThe previous result was rejected: ${state.verificationReport.diagnosis}` : ''),
+          queryId: `step-${step.id}`,
+          rowCap,
+          check: (sql) => {
+            refusedMetric = crossing.length > 0 ? metricUsage([sql], crossing).map((m) => m.name) : [];
+            return refusedMetric.length > 0 ? `the metric ${refusedMetric.join(', ')} reads several connections and may not be computed here; leave it out` : null;
+          },
+        },
+        {
+          call: async (kind, messages) => {
+            const model = kind === 'write' ? (combineConfig?.llm ?? llm) : repairLlm;
+            const { response } = await tracer.trace<any>(
+              { phase: 'executor', stepId: step.id, purpose: kind === 'write' ? `combine_step_${step.id}` : `sql_repair_combine_step_${step.id}`, structuredOutput: false },
+              messages,
+              () => model.invoke(messages),
+            );
+            nodeTokens = mergeTokenUsage(nodeTokens, extractTokenUsage(response));
+            return extractTextContent(response.content);
+          },
+          emit: (event) => emit({ ...event, stepId: step.id }),
+          phase: 'executor',
+          sqlErrors,
+        },
+      );
+
+      const query = outcome.query;
+      const ran = query
+        ? recorder.record(
+            { kind: 'combine', origin: query.origin, repairedOrigin: false, stepId: step.id, engine: 'duckdb', runnableOnSource: false },
+            { ok: query.error === undefined, sql: query.sql, repaired: false, rowCount: query.rowCount, truncated: query.truncated, durationMs: query.durationMs, executedAt: query.executedAt, ...(query.error !== undefined ? { error: query.error } : {}) },
+          )
+        : null;
+      if (ran) stepResult.queryId = ran.id;
+      if (outcome.links) {
+        stepResult.combine = { inputs: combine.inputs.map((i) => ({ ...i, rowCount: structuredResults.get(i.stepId)!.rowCount })), links: outcome.links };
+      }
+      if (!outcome.data || !query) {
+        fail(`The results of the connections were not joined: ${outcome.cannotCombine ?? outcome.error ?? 'nothing ran'}.`);
+        notRouted.refusal = refusedMetric.length > 0 ? metricRefusal(refusedMetric) : combineRefusal(keysOf(combine));
+        return;
+      }
+      if (query.origin === 'repaired') stepResult.repaired = true;
+      storeResult(stepResult, { ...outcome.data, rows: outcome.data.rows as any[][] }, rowCap);
+      combineSpecs.push({
+        stepId: step.id,
+        description: step.description,
+        fullSql: query.sql,
+        expectedColumns: outcome.data.columns,
+        notes: '',
+        relationshipsUsed: [...new Set(combine.links.map((l) => l.relationship))],
+        datasetsUsed: [...new Set(combine.inputs.flatMap((i) => i.datasets))],
+        measureDatasets: [],
+        groupByColumns: [],
+        engine: 'duckdb',
+      });
+      if (ran) emit({ type: 'tool_end', phase: 'executor', stepId: step.id, name: 'query_database', result: `${outcome.data.rowCount} rows returned`, queryId: ran.id, executedQuery: ran });
+      emit(buildStepResultEvent(step.id, outcome.data));
+      trackedToolCalls.push({ phase: 'executor', stepId: step.id, name: 'combine_findings', args: { sql: query.sql }, result: `${outcome.data.rowCount} rows` });
+    };
+
     try {
       for (const step of plan.steps) {
         emit({ type: 'step_start', stepId: step.id, description: step.description, strategy: step.strategy });
@@ -245,7 +414,11 @@ export function createExecutorNode(
           stepId: step.id,
           description: step.description,
           strategy: step.strategy,
+          ...sourceOf(step.id),
+          ...(step.partOf !== undefined ? { partOf: step.partOf } : {}),
         };
+        // #649: a result to combine must be complete, so it may be longer than one to show
+        const stepCap = step.partOf !== undefined ? (combineConfig?.inputRowCap ?? rowCap) : rowCap;
 
         // Build context from dependent steps
         const priorContext = step.dependsOn
@@ -260,10 +433,15 @@ export function createExecutorNode(
           .join('\n\n');
 
         // ── SQL Execution ──
-        if (step.strategy === 'sql' || step.strategy === 'sql_then_python') {
+        if (step.combine) {
+          await runCombineStep(step, step.combine, stepResult);
+        } else if (step.strategy === 'sql' || step.strategy === 'sql_then_python') {
           let querySpec = state.querySpecs?.find((q) => q.stepId === step.id);
           // ── Values of earlier steps (#558): filled in before anything is sent; no guess when they cannot be ──
-          const dialect = sqlDialectOf(state.databaseType);
+          const place = placeOf(step.id);
+          const dialect = sqlDialectOf(place.databaseType);
+          const at = { ...(place.dialect ? { dialect: place.dialect } : {}), ...sourceOf(step.id) };
+          const routed = place.route ? { route: place.route } : {};
           const filledLiterals = new Set<string>();
           const dependencyIds = new Set<number>(step.dependsOn);
           let fillError: string | null = null;
@@ -280,7 +458,7 @@ export function createExecutorNode(
             const reconcileRefs = findStepRefs(spec.reconcileSql, dialect);
             for (const r of refs) dependencyIds.add(r.stepId);
             if (refs.length > 0) {
-              const filled = fillStepRefs(spec.fullSql, structuredResults, dialect);
+              const filled = fillStepRefs(spec.fullSql, valuesFor(step.id), dialect);
               if (filled.ok) {
                 spec.fullSql = filled.sql;
                 recordFill(filled.used, filled.literals);
@@ -290,7 +468,7 @@ export function createExecutorNode(
             }
             if (reconcileRefs.length > 0 && !fillError) {
               // A reconcile query that cannot be filled is never sent; the reason is recorded where it would have run
-              const filled = fillStepRefs(spec.reconcileSql!, structuredResults, dialect);
+              const filled = fillStepRefs(spec.reconcileSql!, valuesFor(step.id), dialect);
               if (filled.ok) {
                 spec.reconcileSql = filled.sql;
                 recordFill(filled.used, filled.literals);
@@ -328,8 +506,9 @@ export function createExecutorNode(
               discoveryService,
               connectionId,
               databaseName,
+              ...routed,
               sql: spec.fullSql,
-              maxRows: rowCap,
+              maxRows: stepCap,
               // Simple tier (DA2.13): the validate phase already dry-ran this SQL
               skipDryRun: spec.dryRunPassed === true,
               filledLiterals,
@@ -347,16 +526,16 @@ export function createExecutorNode(
               onValidationError: (errMsg) =>
                 emit({ type: 'tool_error', phase: 'executor', stepId: step.id, name: 'query_database', error: errMsg }),
               // DA4.20: the text that ran, `repaired` after a dry-run or conformance repair
-              onExecuted: recorder.hook({ kind: 'answer', origin: 'model', stepId: step.id }, (q) => {
+              onExecuted: recorder.hook({ kind: 'answer', origin: 'model', stepId: step.id, ...at }, (q) => {
                 answerQuery = q;
               }),
               onFailure: (f) => failures.push(f),
               repair: async (failedSql, errMsg) => {
-                const dialectType = (state.databaseType === 's3' || state.databaseType === 'azure_blob') ? 'DuckDB' : state.databaseType;
+                const dialectType = (place.databaseType === 's3' || place.databaseType === 'azure_blob') ? 'DuckDB' : place.databaseType;
                 // DA3.5: closest real names for an unknown table or column, from the context pack in state only
                 const named = suggestRepairNames({
                   error: errMsg,
-                  databaseType: state.databaseType,
+                  databaseType: place.databaseType,
                   datasets: state.contextPack?.datasets ?? joinPlan?.relevantDatasets ?? [],
                   datasetsUsed: spec.datasetsUsed ?? groundedById.get(step.id)?.datasets ?? [],
                 });
@@ -369,7 +548,7 @@ export function createExecutorNode(
                   datasetSchemas,
                   named ? formatNameSuggestions(named) : undefined,
                   // #558: the model wrote this query before the earlier steps ran
-                  buildEarlierResults(stepResults.filter((r) => dependencyIds.has(r.stepId))) || undefined,
+                  buildEarlierResults(stepResults.filter((r) => dependencyIds.has(r.stepId) && sharesConnection(state, step.id, r.stepId))) || undefined,
                 );
                 const repairMessages = [
                   new SystemMessage('You are a SQL repair expert. Fix the broken SQL query and return ONLY the corrected SQL.'),
@@ -387,7 +566,7 @@ export function createExecutorNode(
                 );
                 if (!repairedSql) return null;
                 if (findStepRefs(repairedSql, dialect).length > 0) {
-                  const filled = fillStepRefs(repairedSql, structuredResults, dialect);
+                  const filled = fillStepRefs(repairedSql, valuesFor(step.id), dialect);
                   // Not filled: the placeholder check of the dry run stops it
                   if (filled.ok) {
                     repairedSql = filled.sql;
@@ -432,7 +611,8 @@ export function createExecutorNode(
                   discoveryService,
                   connectionId,
                   databaseName,
-                  databaseType: state.databaseType,
+                  ...routed,
+                  databaseType: place.databaseType,
                   sql: outcome.sql,
                   filledLiterals,
                   maxFilters: emptyResultProbe.maxFilters,
@@ -441,11 +621,11 @@ export function createExecutorNode(
                   fieldValues: state.contextPack?.fieldValues,
                   valueMatches: state.contextPack?.valueMatches,
                   groupByColumns: spec.groupByColumns ?? [],
-                  maxRows: rowCap,
+                  maxRows: stepCap,
                   // DA4.20: probe and evidence queries are code-built; the literal repair is the model's, repaired
                   onExecuted: (role, record) => {
                     const q = recorder.record(
-                      { kind: 'probe', origin: role === 'repair' ? 'repaired' : 'code', repairedOrigin: false, stepId: step.id },
+                      { kind: 'probe', origin: role === 'repair' ? 'repaired' : 'code', repairedOrigin: false, stepId: step.id, ...at },
                       record,
                     );
                     if (role === 'repair') probeRepairQuery = q;
@@ -501,32 +681,9 @@ export function createExecutorNode(
                 }
               }
 
-              // Format as pipe-separated table (truncate to 100 rows for state)
-              const header = data.columns.join(' | ');
-              const separator = data.columns.map(() => '---').join(' | ');
-              const rows = data.rows
-                .slice(0, STATE_ROW_LIMIT)
-                .map((row: any[]) => row.map((v) => (v === null ? 'NULL' : String(v))).join(' | '))
-                .join('\n');
+              storeResult(stepResult, data, stepCap);
 
-              stepResult.executedAt = new Date().toISOString();
-              stepResult.sqlResult = {
-                rowCount: data.rowCount,
-                columns: data.columns,
-                data: `${header}\n${separator}\n${rows}`,
-                rowCap,
-                // Reported by the driver: it reads maxRows + 1 rows at the warehouse
-                truncated: data.truncated,
-                // The rows the answer card's table shows (DA4.21); same cap as `data`
-                rows: storedRows(data.rows, STATE_ROW_LIMIT),
-              };
-              stepResult.columns = describeResultColumns(data.columns, data.rows.slice(0, STATE_ROW_LIMIT), labelsOf());
-              structuredResults.set(step.id, {
-                columns: data.columns,
-                rows: data.rows,
-                rowCount: data.rowCount,
-                truncated: Boolean(data.truncated),
-              });
+              if (data.truncated && step.partOf !== undefined) notRouted.refusal = truncatedPart(step.partOf, step.id, stepCap);
 
               const ranQuery = answerQuery as ExecutedQuery | null;
               if (ranQuery) stepResult.queryId = ranQuery.id;
@@ -541,7 +698,7 @@ export function createExecutorNode(
                 ...(ranQuery ? { queryId: ranQuery.id, executedQuery: ranQuery } : {}),
               });
               // Early result: the client can render the table before the narrative starts
-              emit(buildStepResultEvent(step.id, data));
+              if (step.partOf === undefined) emit(buildStepResultEvent(step.id, data));
               trackedToolCalls.push({ phase: 'executor', stepId: step.id, name: 'query_database', args: { sql: ranSql }, result: `${data.rowCount} rows` });
 
               // ── Fan-out reconcile query (DA2.8): the measure on its own dataset, same filters ──
@@ -566,6 +723,8 @@ export function createExecutorNode(
             } else {
               stepResult.error = `SQL Error: ${outcome.error}`;
               stepResult.failedStage = outcome.stage;
+              // #649: the statement was not sent, because it does not read the one connection of its step
+              if (outcome.notRouted) notRouted.refusal = outcome.notRouted;
               // A statement that reached the warehouse and failed is still listed (DA4.20)
               const failedQuery = answerQuery as ExecutedQuery | null;
               if (failedQuery) stepResult.queryId = failedQuery.id;
@@ -592,7 +751,7 @@ export function createExecutorNode(
           const source = sourceStepId !== undefined ? structuredResults.get(sourceStepId) : undefined;
 
           if (source) {
-            const sourceSpec = state.querySpecs?.find((q) => q.stepId === sourceStepId);
+            const sourceSpec = [...combineSpecs, ...(state.querySpecs ?? [])].find((q) => q.stepId === sourceStepId);
             const chartNotes: string[] = [];
             let intent: ChartIntent | null = null;
             const problem = validateChartIntent(sourceSpec?.chart, sourceSpec?.expectedColumns ?? []);
@@ -691,9 +850,10 @@ export function createExecutorNode(
 
         stepResults.push(stepResult);
         emit({ type: 'step_complete', stepId: step.id });
-        if (sourceChanged.refusal) break; // the question is refused: the other steps would not answer it
+        if (sourceChanged.refusal ?? notRouted.refusal) break; // the question is refused: the other steps would not answer it
       }
 
+      const refusal = sourceChanged.refusal ?? notRouted.refusal;
       emit({ type: 'phase_artifact', phase: 'executor', artifact: stepResults });
       emit({ type: 'token_update', phase: 'executor', tokensUsed: nodeTokens });
       emit({ type: 'phase_complete', phase: 'executor' });
@@ -703,7 +863,7 @@ export function createExecutorNode(
         ...filledQuerySpecs(),
         resultData: resultDataOf(),
         executedQueries: recorder.list(),
-        ...(sourceChanged.refusal ? { cannotAnswer: sourceChanged.refusal } : {}),
+        ...(refusal ? { cannotAnswer: refusal } : {}),
         currentPhase: 'executor',
         toolCalls: trackedToolCalls,
         tokensUsed: nodeTokens,

@@ -1,4 +1,5 @@
 import { validateReadOnly as validateReadOnlySql } from './read-only-sql';
+import { OWN_CATALOG, type ParseTree } from './reserved-lake-names';
 
 // duckdb is intentionally NOT imported at the top level.
 // The native module may not be present in all environments (e.g. the Docker
@@ -120,6 +121,12 @@ export function mapDuckDBType(duckdbType: string): string {
 // ==========================================
 // DuckDB session
 // ==========================================
+
+/** Schema of a view, and its catalog when that is not the session's own. */
+export interface ViewLocation {
+  catalog?: string;
+  schema: string;
+}
 
 /**
  * Lazily loads the duckdb native module.
@@ -271,10 +278,10 @@ export class DuckDBSession {
    *
    * @param viewName  - Name of the view (used in subsequent SQL queries)
    * @param parquetUri - Full URI of the Parquet file (e.g. s3://bucket/path/file.parquet)
+   * @param at - Schema (and catalog) of the view; a temporary view without it
    */
-  async registerView(viewName: string, parquetUri: string): Promise<void> {
-    const readExpr = `read_parquet(${sqlString(parquetUri)})`;
-    await this.exec(`CREATE OR REPLACE TEMP VIEW "${viewName}" AS SELECT * FROM ${readExpr};`);
+  async registerView(viewName: string, parquetUri: string, at?: ViewLocation): Promise<void> {
+    await this.createView(viewName, `read_parquet(${sqlString(parquetUri)})`, at);
   }
 
   /**
@@ -284,10 +291,27 @@ export class DuckDBSession {
    * @param viewName - Name of the view (used in subsequent SQL queries)
    * @param globUri  - Glob URI pointing to all Parquet files under the folder
    *                   (e.g. s3://bucket/path/folder/**\/*.parquet)
+   * @param at - Schema (and catalog) of the view; a temporary view without it
    */
-  async registerPartitionedView(viewName: string, globUri: string): Promise<void> {
-    const readExpr = `read_parquet(${sqlString(globUri)}, hive_partitioning=true)`;
-    await this.exec(`CREATE OR REPLACE TEMP VIEW "${viewName}" AS SELECT * FROM ${readExpr};`);
+  async registerPartitionedView(viewName: string, globUri: string, at?: ViewLocation): Promise<void> {
+    await this.createView(viewName, `read_parquet(${sqlString(globUri)}, hive_partitioning=true)`, at);
+  }
+
+  private async createView(viewName: string, readExpr: string, at?: ViewLocation): Promise<void> {
+    if (!at) {
+      await this.exec(`CREATE OR REPLACE TEMP VIEW ${sqlIdentifier(viewName)} AS SELECT * FROM ${readExpr};`);
+      return;
+    }
+    // An in-memory catalog: no file, so it works after `lockDown`
+    if (at.catalog) await this.exec(`ATTACH IF NOT EXISTS ':memory:' AS ${sqlIdentifier(at.catalog)};`);
+    const schema = `${sqlIdentifier(at.catalog ?? OWN_CATALOG)}.${sqlIdentifier(at.schema)}`;
+    await this.exec(`CREATE SCHEMA IF NOT EXISTS ${schema};`);
+    await this.exec(`CREATE OR REPLACE VIEW ${schema}.${sqlIdentifier(viewName)} AS SELECT * FROM ${readExpr};`);
+  }
+
+  /** Drops a catalog that `registerView` attached, with its views. */
+  async detachCatalog(catalog: string): Promise<void> {
+    await this.exec(`DETACH DATABASE IF EXISTS ${sqlIdentifier(catalog)};`);
   }
 
   // ----------------------------------------
@@ -354,6 +378,16 @@ export class DuckDBSession {
     if (rawRows.length === 0) return { columns: [], rows: [] };
     const columns = Object.keys(rawRows[0]);
     return { columns, rows: rawRows.map((row) => columns.map((col) => row[col])) };
+  }
+
+  /**
+   * DuckDB's own parse tree of a statement, which is neither bound nor run
+   * (#706). A statement it cannot parse or serialize gives `{ error: true, ... }`.
+   * `json` is built in, so this works after `lockDown`.
+   */
+  async parseTree(sql: string): Promise<ParseTree> {
+    const { rows } = await this.query(`SELECT json_serialize_sql(${sqlString(sql)}) AS tree`);
+    return JSON.parse(String(rows[0][0])) as ParseTree;
   }
 
   // ----------------------------------------

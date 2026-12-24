@@ -1,3 +1,4 @@
+import { sourceNames } from '../../../semantic-models/sources/dataset-source';
 import { Logger } from '@nestjs/common';
 import type { BreakingSubject, OpenBreakingSubjects } from '../../../ontologies/doctor/doctor-read.service';
 import type { ContextPack } from '../../../ontologies/grounding/grounding.types';
@@ -79,12 +80,16 @@ export function neededByStatements(
   queries: ReadonlyArray<Pick<QuerySpec, 'datasetsUsed' | 'relationshipsUsed'> & { sql: string; reconcileSql?: string | null }>,
   joinPlan?: JoinPlanArtifact | null,
 ): NeededElements {
+  const at = state.sources && queries.length > 0 ? state.sources.forSql(queries[0].sql) : null;
+  const source = at?.status === 'source' ? at.source : null;
   return {
     datasets: queries.flatMap((q) => q.datasetsUsed ?? []),
     relationships: queries.flatMap((q) => q.relationshipsUsed ?? []),
     statements: queries.flatMap((q) => [q.sql, q.reconcileSql ?? '']).filter((s) => s.trim() !== ''),
-    databaseType: state.databaseType,
-    schemas: schemasOf(state, joinPlan),
+    // Before the answer is routed to one of several connections (#649), the statement's own
+    databaseType: state.databaseType || (state.sources ? (source?.databaseType ?? '') : state.databaseType),
+    // Two connections may hold a table of the same name
+    schemas: schemasOf(state, joinPlan).filter((d) => !source || (state.sources!.sourceKeyOf(d.name) ?? source.sourceKey) === source.sourceKey),
     packMetrics: state.contextPack?.metrics ?? [],
   };
 }
@@ -220,7 +225,7 @@ export function matchBreakingSubjects(subjects: readonly BreakingSubject[], need
   const unknownName = unknown ? lower(lastPart(unknown.name)) : null;
   const unknownDatasets = new Set(
     unknown?.kind === 'table'
-      ? schemas.filter((s) => lower(s.name) === unknownName || lower(lastPart(s.source ?? '')) === unknownName).map((s) => lower(s.name))
+      ? schemas.filter((s) => lower(s.name) === unknownName || lower(sourceNames(s.source)?.at(-1) ?? '') === unknownName).map((s) => lower(s.name))
       : [],
   );
 

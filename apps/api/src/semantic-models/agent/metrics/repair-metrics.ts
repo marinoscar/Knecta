@@ -6,16 +6,17 @@
  * The code decides whether to take a repaired formula: it must use exactly the
  * columns of the original and pass every static check and the dry run again.
  * Otherwise the metric stays rejected with its first outcome. A failed call
- * changes nothing and never fails the run. The error texts can quote a
+ * changes nothing and never fails the run, except one whose context does not
+ * fit the model. The error texts can quote a
  * warehouse value: they are in the prompt only, never in evidence, state, the
  * report or a log.
  */
 import { z } from 'zod';
-import { HumanMessage } from '@langchain/core/messages';
 import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import { candidateFromRaw } from '../describe/describe-table';
 import { buildRepairMetricsPrompt } from '../prompts/repair-metrics-prompt';
 import { extractTokenUsage } from '../utils';
+import { ContextCall, ContextExceedsModelWindowError, PhaseWindow, runWithContext } from '../../context/context-window';
 import { CheckMetricsOptions, checkMetric, MetricCheckContext, MetricOutcome, ProposedMetric, resolvedColumns } from './metric-checks';
 import { MAX_EXPRESSION_LENGTH } from './propose-metrics-output';
 
@@ -38,12 +39,18 @@ export interface RepairMetricsInput {
   /** The engine in plain words (`Snowflake`), or null when unknown. */
   engine: string | null;
   proposals: ProposedMetric[];
+  /** With several sources: the engine of each metric by its name, instead of `engine`. */
+  engineOf?: (outcome: MetricOutcome) => string | null;
   /** Outcome of each proposal, in the same order. */
   outcomes: MetricOutcome[];
   /** Warehouse error per metric name (`CheckMetricsOptions.onQueryFailed`). */
   errors: ReadonlyMap<string, string>;
   ctx: MetricCheckContext;
   opts: CheckMetricsOptions;
+  /** The generation context (and run instructions), whole. */
+  instructions?: string | null;
+  /** The model of the `metrics` phase and its context window. */
+  window?: PhaseWindow;
 }
 
 export interface RepairMetricsResult {
@@ -56,7 +63,7 @@ export interface RepairMetricsResult {
   usage: { prompt: number; completion: number; total: number };
 }
 
-async function invokeRepair(llm: BaseChatModel, prompt: string): Promise<{ candidate: unknown; raw: unknown }> {
+async function invokeRepair(llm: BaseChatModel, prompt: string, call: ContextCall): Promise<{ candidate: unknown; raw: unknown }> {
   let structured: { invoke: (input: unknown) => Promise<any> } | null = null;
   try {
     structured = llm.withStructuredOutput(RepairMetricsOutputSchema, { name: 'repair_metrics', includeRaw: true }) as any;
@@ -64,10 +71,10 @@ async function invokeRepair(llm: BaseChatModel, prompt: string): Promise<{ candi
     structured = null; // the model has no tool calling
   }
   if (structured) {
-    const result = await structured.invoke([new HumanMessage(prompt)]);
+    const result = await runWithContext(llm, prompt, call, (message) => structured!.invoke([message]));
     return { candidate: result?.parsed ?? candidateFromRaw(result?.raw), raw: result?.raw };
   }
-  const raw = await llm.invoke([new HumanMessage(prompt)]);
+  const raw = await runWithContext(llm, prompt, call, (message) => llm.invoke([message]));
   return { candidate: candidateFromRaw(raw), raw };
 }
 
@@ -82,9 +89,11 @@ export async function repairFailedMetrics(input: RepairMetricsInput): Promise<Re
   const refused = (i: number) => outcomes[i].metric.expression.dialects[0].expression;
   const prompt = buildRepairMetricsPrompt({
     engine,
+    instructions: input.instructions || undefined,
     metrics: failed.map((i) => ({
       name: outcomes[i].name,
       expression: refused(i),
+      ...(input.engineOf ? { engine: input.engineOf(outcomes[i]) } : {}),
       error: errors.get(outcomes[i].name)!.replace(/\s+/g, ' ').trim().slice(0, MAX_REPAIR_ERROR_LENGTH),
     })),
   });
@@ -92,7 +101,7 @@ export async function repairFailedMetrics(input: RepairMetricsInput): Promise<Re
   const answers = new Map<string, string>();
   let failure: RepairMetricsResult['failure'];
   try {
-    const { candidate, raw } = await invokeRepair(input.llm, prompt);
+    const { candidate, raw } = await invokeRepair(input.llm, prompt, { phase: 'metrics', ...input.window, context: input.instructions });
     Object.assign(usage, extractTokenUsage(raw ?? {}));
     const parsed = RepairMetricsOutputSchema.safeParse(candidate);
     if (parsed.success) {
@@ -100,7 +109,8 @@ export async function repairFailedMetrics(input: RepairMetricsInput): Promise<Re
     } else {
       failure = 'invalid_response';
     }
-  } catch {
+  } catch (err) {
+    if (err instanceof ContextExceedsModelWindowError) throw err;
     failure = 'llm_error';
   }
 
