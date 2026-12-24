@@ -2532,7 +2532,7 @@ Create an ontology from a semantic model. The API checks the request, creates th
 
 Poll `GET /ontologies/:id` (or the list) until the status is `ready` or `failed`. The response has no `businessSeed` field. The status turns `ready` before the business model is seeded, so the business layer can appear shortly after.
 
-**Restart:** a build runs inside the API process. At start-up the API marks every ontology still `creating` as `failed` with `errorMessage` `Creation was interrupted by an API restart. Delete this ontology and create it again.` This assumes one API process per database.
+**Restart:** a build runs inside the API process. At start-up the API marks every ontology still `creating` as `failed` with `errorMessage` `The build was interrupted by an API restart. Try the build again.` ([retry](#post-ontologiesidbuildretry)). This assumes one API process per database.
 
 **Error Cases:**
 - 400 Bad Request - Invalid body, or the semantic model is not `ready` or has no data
@@ -2549,9 +2549,9 @@ Delete an ontology: its PostgreSQL record and its Neo4j graph. Audited as `ontol
 **Errors:**
 - 403 Forbidden - Missing `ontologies:delete`
 - 404 Not Found - Ontology not found
-- 409 Conflict - Code `ONTOLOGY_BUILDING`: the status is `creating` (a create or a rebuild in progress). Nothing is deleted. Wait until the status is `ready` or `failed`, then delete it. An ontology left `creating` by an API restart is marked `failed` at start-up, so it can always be deleted afterwards:
+- 409 Conflict - Code `ONTOLOGY_BUILDING`: a create, a rebuild or a [retry](#post-ontologiesidbuildretry) of the ontology is running (during a retry the status can be `ready`). Nothing is deleted. Wait until the build ends, then delete it. An ontology left `creating` by an API restart is marked `failed` at start-up, so it can always be deleted afterwards:
 ```json
-{ "statusCode": 409, "code": "ONTOLOGY_BUILDING", "message": "The ontology is still being built. Wait until it is ready or failed, then delete it.", "timestamp": "...", "path": "/api/ontologies/uuid" }
+{ "statusCode": 409, "code": "ONTOLOGY_BUILDING", "message": "The ontology is still being built. Wait until the build ends, then delete it.", "timestamp": "...", "path": "/api/ontologies/uuid" }
 ```
 
 #### PATCH /ontologies/:id
@@ -2578,13 +2578,15 @@ Switch the ontology on or off for the Data Agent. Off keeps it out of new chats,
 `GET /data-agent/chats/:id` keeps working and returns `ontology.dataAgentEnabled`. Behaviour table: [`docs/specs/ONTOLOGY.md`](specs/ONTOLOGY.md), "Availability in the Data Agent".
 
 #### POST /ontologies/:id/rebuild
-Rebuild an ontology's Neo4j graph from its linked semantic model. The graph is deleted and loaded again (datasets, fields, relationships, metrics and model context, as graph version 2), then dataset embeddings are regenerated. The ontology keeps its id, so its chats and preferences are kept. Synchronous: the response carries the final status. Audited as `ontology.rebuilt`.
+Rebuild an ontology's Neo4j graph from its linked semantic model. The graph is deleted and loaded again (datasets, fields, relationships, metrics and model context, as graph version 2), its embeddings are regenerated, and the business concepts are checked and projected again. The ontology keeps its id, so its chats and preferences are kept. Audited as `ontology.rebuilt`.
+
+**Changed in #696:** the route answers **202** at once, with the status `creating`; before, it answered 200 when the rebuild had ended. The rebuild runs in the background: poll `GET /ontologies/:id` until the status is `ready` or `failed`. The response fields `verifiedQueries` and `business` are gone. Their result is in `build.report` when the rebuild has ended, without question text, SQL or error messages.
 
 **Permission:** `ontologies:write`
 
 **Request Body:** none
 
-**Response (200):**
+**Response (202):** the ontology, with its `build`:
 ```json
 {
   "data": {
@@ -2593,39 +2595,76 @@ Rebuild an ontology's Neo4j graph from its linked semantic model. The graph is d
     "description": null,
     "semanticModelId": "uuid",
     "semanticModel": { "name": "Sales Model", "status": "ready" },
-    "status": "ready",
+    "status": "creating",
     "nodeCount": 152,
     "relationshipCount": 171,
     "dataAgentEnabled": true,
     "errorMessage": null,
     "createdByUserId": "uuid",
     "createdAt": "2026-02-09T00:00:00.000Z",
-    "updatedAt": "2026-12-13T00:00:00.000Z"
+    "updatedAt": "2026-12-13T00:00:00.000Z",
+    "build": {
+      "kind": "rebuild",
+      "status": "running",
+      "percent": 0,
+      "stepIndex": 1,
+      "stepCount": 5,
+      "startedAt": "2026-12-24T00:00:00.000Z",
+      "finishedAt": null,
+      "steps": [
+        { "key": "load_graph", "state": "waiting", "done": 0, "total": 0, "errorCode": null },
+        { "key": "embed_graph", "state": "waiting", "done": 0, "total": 0, "errorCode": null },
+        { "key": "seed_concepts", "state": "waiting", "done": 0, "total": 0, "errorCode": null },
+        { "key": "project_concepts", "state": "waiting", "done": 0, "total": 0, "errorCode": null },
+        { "key": "embed_concepts", "state": "waiting", "done": 0, "total": 0, "errorCode": null }
+      ],
+      "report": null
+    }
   }
 }
 ```
 
-A rebuild whose graph load failed still answers 200, with `status: "failed"` and `errorMessage`.
-
-After a successful rebuild every active verified query of the ontology is dry-run again; failures are disabled and listed in an extra field (absent when there is nothing to check):
+**When it ends**, `build.status` is `completed`, `partial` (the graph works, a later step failed) or `failed` (the graph could not be loaded; the ontology is `failed` with `errorMessage`). `build.report` then holds:
 
 ```json
-"verifiedQueries": { "checked": 4, "disabled": [ { "id": "uuid", "question": "Net revenue by quarter", "error": "column \"net\" does not exist" } ] }
+"report": {
+  "verifiedQueries": { "checked": 4, "disabled": ["uuid"] },
+  "concepts": { "checked": 143, "gaps": ["Inventory"] }
+}
 ```
 
-The business layer (BO.5) is never deleted or changed by a rebuild. Its mappings are checked against the new semantic model; concepts whose mapping references a dataset or field the model no longer has are listed (and kept), and the projection is refreshed:
+- `verifiedQueries`: every active verified query is dry-run again. `disabled` has the ids of those that no longer ran. The query, with its error, is in `GET /ontologies/:id/verified-queries`.
+- `concepts`: the business concepts checked. `gaps` has the names of those whose mapping uses a dataset or a field the semantic model no longer has. They are kept.
+- A part that did not run is absent. `report` is `null` for a creation, while a rebuild runs, and when the graph could not be loaded.
 
-```json
-"business": { "checked": true, "concepts": 143, "mappings": 13, "gaps": [ { "concept": "Inventory", "missingDatasets": ["inventory"], "missingFields": [] } ] }
-```
-
-`checked: false` (with `reason`) when the check could not run; the rebuild still succeeds.
+A rebuild never deletes or changes a concept. Only when the ontology has no business model at all, because its creation failed before that step, does it get the one a creation seeds.
 
 **Error Cases:**
 - 400 Bad Request - The linked semantic model no longer exists, is not `ready`, or has no data
 - 403 Forbidden - Missing `ontologies:write`
 - 404 Not Found - Ontology not found
-- 409 Conflict - The ontology's graph is already being built (create or another rebuild)
+- 409 Conflict - Code `ONTOLOGY_BUILDING`: a create, a rebuild or a retry of the ontology is running
+
+#### POST /ontologies/:id/build/retry
+Continue the last build from its first failed step, in the background. Audited as `ontology.build_retried` when it ends (meta: `step`, `outcome`).
+
+**Permission:** `ontologies:write`
+
+**Request Body:** none
+
+**Response (202):** the ontology and its `build`, as for a rebuild, with `build.kind` `retry`:
+
+| The ontology is | What runs | Status meanwhile |
+|---|---|---|
+| `failed` | All five steps, as a rebuild. Also audited as `ontology.rebuilt` | `creating` |
+| `ready`, with a failed step (`build.status` `partial`) | The first failed step and the later ones that are not done. `embed_graph` embeds only what has no vector | `ready`: questions, chats and pages keep working |
+
+In the second case `build.percent` starts from the steps that are done (for example 80 when only `embed_graph` failed), and `build.report` keeps what the rebuild reported.
+
+**Error Cases:**
+- 400, 403, 404 - As for a rebuild
+- 409 Conflict - Code `ONTOLOGY_BUILDING`: a build of the ontology is running. Of several requests at the same moment, one starts and the others get this answer
+- 409 Conflict - Code `NOTHING_TO_RETRY`: the ontology is `ready` and no step of its last build failed
 
 #### GET /ontologies/:id/values
 The ontology's value index (DA2.14): whether it is on, the running build's progress, the last refresh time and, per text field, whether it is indexed (with its distinct count) or why it was skipped. **Never returns the stored values.**
