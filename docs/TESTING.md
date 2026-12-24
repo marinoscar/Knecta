@@ -978,6 +978,22 @@ xvfb-run -a node scripts/e2e-password.mjs --build    # rebuild the API and the w
 
 It covers one password-only deployment: the sign-in page with no single sign-on, the first administrator signing in with the environment password and being forced to choose their own, an administrator adding a user with a generated "must change" password, the user choosing their own, wrong passwords to lockout, and an administrator setting a new password (unlock) so the user signs in and chooses again. Mixed mode and the upgrade case are covered by the API specs above.
 
+## Ontology Deletion Tests (epic #744)
+
+Unit and in-memory specs run in CI (`src/ontologies/deletion/__tests__/`, `test/ontology-deletion-guards.integration.spec.ts`, `test/ontology-deletion-preview.integration.spec.ts`, `test/architecture/ontology-deletion.spec.ts`). Three specs need a real database and run only when `ONTOLOGY_DELETION_IT_DATABASE` names a throwaway PostgreSQL database with all migrations applied (`POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_USER`, `POSTGRES_PASSWORD`; `NEO4J_HOST`, `NEO4J_PORT`, `NEO4J_USER`, `NEO4J_PASSWORD` where Neo4j is used). They delete what they create. CI runs them in the Ontology Doctor job:
+
+| Spec | Checks |
+|---|---|
+| `test/ontology-deletion.pg.integration.spec.ts` | A whole deletion; each of the five steps cut half-way and finished by another process; two processes; failures of either database; races with every other writer; an answer that is streaming. It resumes every abandoned deletion in the database it is given |
+| `test/ontology-deletion-preview.pg.integration.spec.ts` | The preview's counts, and its answer with Neo4j down |
+| `test/semantic-model-in-use.pg.integration.spec.ts` | A semantic model with ontologies is not deleted, also while an ontology is being created |
+
+```bash
+cd apps/api
+ONTOLOGY_DELETION_IT_DATABASE=<throwaway database> POSTGRES_HOST=127.0.0.1 POSTGRES_PASSWORD=postgres \
+  NEO4J_PASSWORD=<password> npx jest --config ./test/jest.config.js 'ontology-deletion.*\.pg|semantic-model-in-use\.pg' -w 1
+```
+
 ## Business Ontology Tests (epic #202)
 
 The business layer (concepts, relationships, mappings; [`specs/ONTOLOGY.md`](specs/ONTOLOGY.md#business-layer)) is tested at four sizes. Only the last two need anything outside the repository.
@@ -1069,6 +1085,7 @@ node scripts/ontology-build-scale-check.mjs --tables 2000 --extra-checks --yes-t
 | `--fields N` | Fields per table (default 20) |
 | `--embedding-delay-ms N` | Wait of the stub embedding provider per call (default 0) |
 | `--extra-checks` | Also read what the ontology page reads, rebuild and delete |
+| `--chats <n>` | With `--extra-checks`, give the ontology `n` chats before the delete: 6 messages, 8 traces (20 KB prompt, 2 KB response) and 1 rating each, a shared link for every tenth |
 | `--yes-throwaway-database` | Required. Without it the script does nothing |
 
 The report has one line per build step: state, seconds, longest block of the main thread, peak heap and process memory, counts and error code. It also shows the stored build, the ontology status, `projection_stale` and the time of the seed transaction.
@@ -1079,7 +1096,7 @@ The report has one line per build step: state, seconds, longest block of the mai
 | Longest block of the main thread | under 1,000 ms |
 | Peak process memory, with `NODE_OPTIONS=--max-old-space-size=1024` (set by the script) | under 1,300 MB (10^6 bytes) |
 | Seed transaction | under 30 s, half of its 60 s limit |
-| With `--extra-checks` | the same block and memory limits for the page reads, rebuild and delete; no business slice response of 300 KB or more; delete leaves no row or graph node |
+| With `--extra-checks` | the same block and memory limits for the page reads, rebuild and delete; no business slice response of 300 KB or more; the deletion answers in under 2 s, ends all five steps and leaves no row or graph node; its preview has the right counts |
 
 Exit codes: 0 every target met, 1 a target missed (also a crash of the build, such as out of memory), 2 not run or not cleaned up, 130 interrupted.
 
@@ -1100,6 +1117,17 @@ Measured on 2026-12-24 on a machine with 4 cores and 16 GB:
 | 500 | 39.2 s | 16.3 s | 6.5 s | 204 ms | 277 MB | 570 MB | 1.2 s | all targets met |
 | 1,000 | 84.8 s | 30.9 s | 13.9 s | 173 ms | 340 MB | 757 MB | 2.5 s | all targets met |
 | 2,000 | 176.7 s | 67.0 s | 27.5 s | 232 ms | 504 MB | 1,062 MB | 5.3 s | all targets met |
+
+**Deletion in the background (epic #744)**, measured on 2026-12-24 with `--extra-checks --chats <n>` and no embedding delay. Other work ran on the same 4 cores, so the times are rough:
+
+| Tables, chats | Answer (202) | Preview, first read | Graph | Glossary | Chats | Rest | Delete, total | Longest block | Peak process memory, delete / whole run | Rows and nodes left |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 500, 0 | 18 ms | 0.2 s | 2.3 s | 8.0 s | 0.0 s | 0.4 s | 10.7 s | 9 ms | 536 / 557 MB | 0 |
+| 1,000, 0 | 25 ms | 0.2 s | 4.8 s | 16.4 s | 0.0 s | 0.1 s | 21.4 s | 8 ms | 781 / 781 MB | 0 |
+| 2,000, 0 | 27 ms | 0.2 s | 10.3 s | 33.6 s | 0.0 s | 0.3 s | 44.4 s | 78 ms | 920 / 1,047 MB | 0 |
+| 2,000, 1,000 | 31 ms | 0.1 s | 8.4 s | 31.7 s | 3.2 s | 0.3 s | 43.7 s | 76 ms | 1,201 / 1,239 MB | 0 |
+
+The answer and the preview are service calls, without HTTP. The memory peak is that of the rebuild before the deletion, close to the limit of 1,300 MB. The value index, verified queries and Doctor history had no rows, so a large value index is not measured.
 
 These are one run per size. The speed of a real embedding provider changes the time of the embedding steps (`embed_graph`, `embed_concepts`), and so of create and rebuild.
 
