@@ -1,11 +1,12 @@
 import { Divider } from '@mui/material';
 
 import { AgentConfigSettings } from '../../components/admin/AgentConfigSettings';
+import { DatasetsOnlyGuardForm } from '../../components/admin/DatasetsOnlyGuardForm';
 import { DiagnosticsSettingsForm } from '../../components/admin/DiagnosticsSettingsForm';
 import { LiveActivitySettingsForm } from '../../components/admin/LiveActivitySettingsForm';
 import { SystemSettingsFrame } from './SystemSettingsFrame';
 
-/** `/admin/settings/agents`: per-provider parameters of the two agents, each under its own h6 title, and the Data Agent's live activity and diagnostics. */
+/** `/admin/settings/agents`: per-provider parameters of the two agents, each under its own h6 title, and the Data Agent's live activity, datasets-only guard and diagnostics. */
 export default function AgentConfigPage() {
   return (
     <SystemSettingsFrame path="/admin/settings/agents">
@@ -24,6 +25,13 @@ export default function AgentConfigPage() {
             llm={settings.dataAgent?.llm}
             // Only these two blocks: the API merges them key by key over the stored Data Agent settings.
             onSave={(value) => save('dataAgent', value)}
+            disabled={disabled}
+          />
+          <Divider sx={{ my: 4 }} />
+          <DatasetsOnlyGuardForm
+            settings={settings.dataAgent?.guards?.datasetsOnly}
+            // Only this guard: the API merges guards one by one over the stored ones.
+            onSave={(datasetsOnly) => save('dataAgent', { guards: { datasetsOnly } })}
             disabled={disabled}
           />
           <Divider sx={{ my: 4 }} />
