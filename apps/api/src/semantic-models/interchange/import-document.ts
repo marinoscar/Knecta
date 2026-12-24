@@ -257,6 +257,29 @@ function mergeByName(base: unknown, incoming: unknown, mergeEntry?: (old: Obj, n
 }
 
 /**
+ * `checkDocument` gives the model and each dataset a default `ai_context`. A
+ * merge would take that for something the document says and clear the stored
+ * one (#773), so a copy of `checked` without those defaults is what is merged.
+ * `given` is the document before the check, with its datasets in the same
+ * order. One that is given, also empty or null, stays and replaces the stored.
+ */
+export function withoutDefaultAiContext(checked: Obj, given: Obj): Obj {
+  const out = clone(checked);
+  const def = definitionOf(out);
+  const givenDef = definitionOf(given);
+  if (!def || !givenDef) return out;
+  if (givenDef.ai_context === undefined) delete def.ai_context;
+  if (Array.isArray(def.datasets) && Array.isArray(givenDef.datasets)) {
+    const before: unknown[] = givenDef.datasets;
+    def.datasets.forEach((ds: unknown, i: number) => {
+      const own = before[i];
+      if (isObj(ds) && isObj(own) && own.ai_context === undefined) delete ds.ai_context;
+    });
+  }
+  return out;
+}
+
+/**
  * `merge`: the imported document adds and updates by name and never deletes.
  * Model-level properties and a dataset's own properties given by the import
  * replace the stored ones, and those it leaves out are kept (a dataset listed
