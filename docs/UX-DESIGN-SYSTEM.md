@@ -1372,6 +1372,7 @@ A finding has a new id in every check-up. When one ends while the page is open, 
 - **Explore.** Search field (meaning, not keywords), results grouped Concepts, Relationships, KPIs, Rules in rank order with a "matched by" hint and a relevance bar; choosing one draws that concept's neighbourhood ("12 of 2,900 concepts", never more than 150 cards, "Show more" widens in steps of 60). A lexical answer says so. Filters (domain, hops) live in the URL.
 - **Browse.** "Kinds of things" (a tree of "is a kind of"; a concept with two parents appears under both) beside a `ResponsiveList` of concepts (50 per page) filtered by domain, Calculated, Not connected and Needs attention, with a name search. On a phone the tree collapses behind a "Kinds of things" button.
 - **Glossary.** A tab beside Graph and Verified queries: every concept A to Z with its domain and meaning, a letter index, "Read more", and a print layout.
+- **Partial layer** (#699; `business/LayerNotice.tsx`). Above the API's safety limit, an info `Alert` "Part of this business model is not shown" gives the true totals above the graph panel views and the Glossary; links left out of a graph view are told as "Showing X of Y links". Hidden in full screen. Screens: `ontology-over-limit`, `ontology-over-limit-glossary`.
 
 **Concept drawer** (BO.10 #212, BO.11 #213; `business/ConceptDrawer.tsx`, one `Concept*Tab.tsx` per tab).
 
