@@ -62,10 +62,12 @@ export function PhysicalGraphView({ ontologyId, physical, showFields, onShowFiel
   );
 
   // A centre the overview does not hold (it was cut) is loaded first; with "Show Fields" its fields are listed.
+  // By name: `load` changes with every dataset loaded, and would ask again after a failure, without end.
   const centreMissing = large && !!centreId && !part;
+  const centreToLoad = large && centreId && (centreMissing || showFields) ? detailNameOf(centreId) : null;
   useEffect(() => {
-    if (large && centreId && (centreMissing || showFields)) load(centreId);
-  }, [large, centreId, centreMissing, showFields, load]);
+    if (centreToLoad !== null) loadDataset(centreToLoad);
+  }, [centreToLoad, loadDataset]);
 
   const inspect = (node: GraphNode, field?: string) => {
     if (large) load(node.id);
@@ -79,8 +81,9 @@ export function PhysicalGraphView({ ontologyId, physical, showFields, onShowFiel
   };
   const pick = (item: OntologyGraphSearchItem) => {
     const used = item.datasets ?? [];
-    // A metric over one dataset is drawn at that dataset, among its other metrics.
-    const at = item.type !== 'metric' ? datasetNodeId(item.dataset || item.name) : used.length === 1 ? datasetNodeId(used[0]) : metricNodeId(item.name);
+    // A metric over one dataset is drawn at that dataset, among its other metrics; so is one the cut overview does not hold.
+    const atDataset = used.length === 1 || (used.length > 0 && !partial?.nodes.some((n) => n.id === metricNodeId(item.name)));
+    const at = item.type !== 'metric' ? datasetNodeId(item.dataset || item.name) : atDataset ? datasetNodeId(used[0]) : metricNodeId(item.name);
     setCentreId(at);
     setSelectedId(at);
     const id = item.type === 'metric' ? metricNodeId(item.name) : at;

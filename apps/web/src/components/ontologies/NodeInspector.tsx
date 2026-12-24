@@ -45,11 +45,15 @@ interface NodeInspectorProps {
  */
 export function NodeInspector({ node: rootNode, open, onClose, graph, group, onSelectNode, fieldName, detail }: NodeInspectorProps) {
   const [stack, setStack] = useState<GraphNode[]>([]);
-  useEffect(() => setStack([]), [rootNode, group]);
+  /** The node whose named field was opened. */
+  const openedField = useRef<GraphNode | null>(null);
+  useEffect(() => {
+    setStack([]);
+    openedField.current = null;
+  }, [rootNode, group]);
   const picked = stack.length > 0 ? stack[stack.length - 1] : rootNode;
   const node = useMemo(() => (picked && graph?.nodes?.find((n) => n.id === picked.id)) || picked, [graph, picked]);
   // A field found by the search: opened once, over its dataset ("Back" shows the dataset).
-  const openedField = useRef<GraphNode | null>(null);
   useEffect(() => {
     if (!fieldName || !rootNode || !graph || openedField.current === rootNode) return;
     const field = fieldsByDataset(graph).get(rootNode.id)?.find((f) => f.name === fieldName);
