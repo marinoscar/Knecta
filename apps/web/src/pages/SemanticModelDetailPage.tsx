@@ -95,7 +95,7 @@ function asTab(segment: string | undefined): ModelTab {
 /** The connection the model's tables are on; null when it was deleted. */
 function modelSource(model: SemanticModel): ModelSource | null {
   return model.connectionId && model.connection
-    ? { connectionId: model.connectionId, connectionName: model.connection.name, databaseName: model.databaseName }
+    ? { connectionId: model.connectionId, connectionName: model.connection.name, databaseName: model.databaseName, dbType: model.connection.dbType }
     : null;
 }
 

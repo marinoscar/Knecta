@@ -47,10 +47,11 @@ export interface ChipsInputProps {
   readOnly?: boolean;
   error?: boolean;
   helperText?: ReactNode;
+  required?: boolean;
 }
 
 /** Several short texts as chips: a key's fields, synonyms. Text left in the input is added when it loses focus. */
-export function ChipsInput({ label, value, onValue, options = [], freeSolo = false, commaSeparated = false, placeholder, mono = false, readOnly = false, error, helperText }: ChipsInputProps) {
+export function ChipsInput({ label, value, onValue, options = [], freeSolo = false, commaSeparated = false, placeholder, mono = false, readOnly = false, error, helperText, required = false }: ChipsInputProps) {
   const [typed, setTyped] = useState('');
   const put = (next: string[]) => {
     const seen = new Set<string>();
@@ -85,7 +86,7 @@ export function ChipsInput({ label, value, onValue, options = [], freeSolo = fal
         })
       }
       renderInput={(params) => (
-        <TextField {...params} label={label} error={error} helperText={helperText} placeholder={freeSolo || value.length === 0 ? placeholder : undefined} InputLabelProps={{ ...params.InputLabelProps, shrink: true }} />
+        <TextField {...params} label={label} error={error} helperText={helperText} placeholder={freeSolo || value.length === 0 ? placeholder : undefined} InputLabelProps={{ ...params.InputLabelProps, shrink: true, required }} inputProps={{ ...params.inputProps, 'aria-required': required || undefined }} />
       )}
       sx={TOUCH}
     />

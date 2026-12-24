@@ -1,0 +1,153 @@
+/**
+ * Sentences for what the API says about a dataset query (#672): the problems
+ * of a test or a draft, the four checks and the three read-only layers.
+ * The API answers codes, places and names; the words are here.
+ */
+import type {
+  QueryCheckName,
+  QueryCheckOutcome,
+  QueryProblem,
+  QueryTestCheck,
+  QueryTestResult,
+} from '../../../../../services/semanticModelDatasetQueries';
+import { sqlTokenAt } from '../../../../../ui/sql/sqlTokens';
+
+/** Problems of the rules: such a query is never sent to the database. */
+const RULE_CODES = new Set(['not_a_select', 'multiple_statements', 'writes_data', 'locks_rows', 'not_parsed', 'query_too_long', 'write_requested', 'write_refused']);
+
+export const isRuleProblem = (p: QueryProblem): boolean => RULE_CODES.has(p.code);
+
+/** One problem in a sentence. `sql` gives the word at its place ("DELETE changes data"). */
+export function problemSentence(p: QueryProblem, sql: string): string {
+  const word = p.line !== undefined && p.column !== undefined ? sqlTokenAt(sql, p.line, p.column)?.text : undefined;
+  const keyword = word && /^[A-Za-z_]+$/.test(word) ? word.toUpperCase() : null;
+  switch (p.code) {
+    case 'writes_data':
+      return `${keyword ?? 'This statement'} changes data. A dataset query can only read: one SELECT.`;
+    case 'multiple_statements':
+      return 'A second statement. Only one statement is allowed.';
+    case 'not_a_select':
+      return `${keyword ? `${keyword} is not a SELECT` : 'This is not a SELECT'}. A dataset query is one SELECT, or WITH followed by one.`;
+    case 'locks_rows':
+      return 'FOR UPDATE and FOR SHARE lock rows. A dataset query only reads.';
+    case 'not_parsed':
+      return 'The query could not be read as SQL here. Check the text around this place.';
+    case 'query_too_long':
+      return 'The query is longer than an administrator allows.';
+    case 'write_requested':
+      return 'The request asks to change data. A dataset query can only read.';
+    case 'write_refused':
+      return 'The database refused the query in its read-only session: it tried to change data.';
+    case 'unknown_table':
+      return `The table ${p.table ?? 'named here'} was not found. Write it with its schema${p.suggestion ? `. Did you mean ${p.suggestion}?` : '.'}`;
+    case 'unknown_column':
+      return `The column ${p.columnName ?? 'named here'} was not found${p.suggestion ? `. Did you mean ${p.suggestion}?` : '.'}`;
+    case 'duplicate_column':
+      return `Two columns of the result are named ${p.columnName ?? 'the same'}. Each column becomes a field, so give one another name with AS.`;
+    case 'unnamed_column':
+      return 'A column of the result has no name. Give it one with AS.';
+    case 'query_failed':
+      return `The database could not run the query${p.engineCode ? ` (code ${p.engineCode})` : ''}.`;
+    default:
+      return `The query has a problem (${p.code}).`;
+  }
+}
+
+/** "Line 4", or nothing when the problem has no place. */
+export const problemPlace = (p: QueryProblem): string | null => (p.line !== undefined ? `Line ${p.line}` : null);
+
+export const CHECK_LABEL: Record<QueryCheckName, string> = {
+  read_only: 'Only reads',
+  tables_exist: 'Tables exist',
+  runs: 'Runs on the database',
+  column_names: 'Column names',
+};
+
+const CHECK_PASSED: Record<QueryCheckName, string> = {
+  read_only: 'One SELECT, and nothing in it changes data.',
+  tables_exist: 'Every table the query names is on the connection.',
+  runs: 'The database ran it in a read-only session.',
+  column_names: 'Every column of the result has a name of its own.',
+};
+
+const INCONCLUSIVE: Record<string, string> = {
+  connection_unavailable: 'The connection could not be reached.',
+  timeout: 'The database did not answer in time.',
+  permission_denied: 'The login of the connection may not read this.',
+  not_supported: 'This kind of connection cannot do this check.',
+  columns_unknown: 'The database did not say which columns the result has.',
+  database_unknown: 'The query names a database that is not the one of this model.',
+};
+
+/** What one check found, in a sentence. */
+export function checkSentence(c: QueryTestCheck): string {
+  if (c.outcome === 'passed') return CHECK_PASSED[c.name];
+  if (c.outcome === 'not_run') return 'Not run, because a check before it did not pass.';
+  if (c.outcome === 'inconclusive') return `Could not be checked. ${INCONCLUSIVE[c.code ?? ''] ?? 'Try again.'}`;
+  return c.name === 'read_only' ? 'The query was refused before it reached the database.' : 'Did not pass: see the problems.';
+}
+
+export const OUTCOME_LABEL: Record<QueryCheckOutcome, string> = { passed: 'Passed', failed: 'Failed', not_run: 'Not run', inconclusive: 'Could not be checked' };
+/** The `StatusChip` status that draws each outcome. */
+export const OUTCOME_STATUS: Record<QueryCheckOutcome, string> = { passed: 'completed', failed: 'failed', not_run: 'inconclusive', inconclusive: 'needs_attention' };
+
+/** Why a test that did not pass could not be finished, in a sentence. */
+export function inconclusiveSentence(result: QueryTestResult): string {
+  const open = result.checks.find((c) => c.outcome === 'inconclusive');
+  return `The query could not be tested. ${INCONCLUSIVE[open?.code ?? ''] ?? 'A check could not run.'} Nothing says it is wrong: test it again.`;
+}
+
+export interface ReadOnlyLayer {
+  title: string;
+  text: string;
+  /** In words: never a tick alone. */
+  state: string;
+  status: 'completed' | 'failed' | 'inconclusive' | 'needs_attention';
+}
+
+/**
+ * The three layers that keep a query from writing, with the state each one
+ * really has for this test: a layer that was not reached or not checked says
+ * so, and a database without a read-only session is never "in place".
+ */
+export function readOnlyLayers(result: QueryTestResult, connectionName: string | null): ReadOnlyLayer[] {
+  const rules = result.checks.find((c) => c.name === 'read_only')?.outcome ?? 'not_run';
+  const refusedByRules = rules === 'failed' && !result.problems.some((p) => p.code === 'write_refused');
+  const session: Pick<ReadOnlyLayer, 'state' | 'status'> =
+    result.readOnlySession === 'in_place'
+      ? result.problems.some((p) => p.code === 'write_refused')
+        ? { state: 'Blocked', status: 'failed' }
+        : { state: 'In place', status: 'completed' }
+      : result.readOnlySession === 'not_offered'
+        ? { state: 'Not offered by this database', status: 'needs_attention' }
+        : { state: refusedByRules ? 'Not reached' : 'Not checked', status: 'inconclusive' };
+  const login: Pick<ReadOnlyLayer, 'state' | 'status'> =
+    result.readOnlyLogin === true
+      ? { state: 'Read-only login', status: 'completed' }
+      : result.readOnlyLogin === false
+        ? { state: 'The login can write', status: 'needs_attention' }
+        : { state: 'Not checked', status: 'inconclusive' };
+  const who = connectionName ? `${connectionName}: ` : '';
+  return [
+    {
+      title: '1 · Knecta reads the query first',
+      text: 'It must be one SELECT. INSERT, UPDATE, DELETE, MERGE, DDL, procedure calls and several statements are refused here, before any connection is opened.',
+      ...(refusedByRules ? { state: 'Blocked', status: 'failed' as const } : rules === 'passed' || rules === 'failed' ? { state: 'Passed', status: 'completed' as const } : { state: 'Not checked', status: 'inconclusive' as const }),
+    },
+    {
+      title: '2 · Read-only session',
+      text:
+        result.readOnlySession === 'not_offered'
+          ? 'This database has no read-only session, so the first and the third layer are the protection. The query still runs with a time limit and a row limit.'
+          : 'A query that passes still runs in a session the database itself holds read-only, with a time limit and a row limit.',
+      ...session,
+    },
+    {
+      title: '3 · Read-only login',
+      text: `The connection's login should have read permission only. ${who}${
+        result.readOnlyLogin === true ? 'read-only login.' : result.readOnlyLogin === false ? 'the login can change data. Ask for a login that can only read.' : 'not checked for this query.'
+      }`,
+      ...login,
+    },
+  ];
+}

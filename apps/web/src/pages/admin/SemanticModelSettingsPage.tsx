@@ -12,6 +12,8 @@ export default function SemanticModelSettingsPage() {
           // Only what changed: the API merges it over the stored semantic model settings.
           onSave={(changes) => save('semanticModel', changes)}
           disabled={disabled}
+          queryDatasets={settings.semanticModel?.queryDatasets}
+          onSaveQueryDatasets={(queryDatasets) => save('semanticModel', { queryDatasets })}
         />
       )}
     </SystemSettingsFrame>

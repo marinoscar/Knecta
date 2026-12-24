@@ -34,7 +34,7 @@ describe('Data Agent per-phase settings (DA2.9)', () => {
     vi.mocked(api.getLlmProviders).mockResolvedValue({ providers });
   });
 
-  it('shows a collapsed "Advanced: per phase" section for the Data Agent only', async () => {
+  it('shows a collapsed "Advanced: per phase" section, with the phases of each agent', async () => {
     const { unmount } = render(
       <AgentConfigSettings agentKey="dataAgent" agentDisplayName="Data Agent" settings={settingsWith({})} onSave={onSave} />,
       { wrapperOptions: { user: mockAdminUser } },
@@ -49,7 +49,25 @@ describe('Data Agent per-phase settings (DA2.9)', () => {
       { wrapperOptions: { user: mockAdminUser } },
     );
     await screen.findByText('Semantic Model Agent Configuration');
-    expect(screen.queryByText(/Advanced: per phase/i)).not.toBeInTheDocument();
+    // The semantic model agent lists its own phases, the query draft (#672) among them
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: /Advanced: per phase/i }));
+    expect(await screen.findByLabelText('Query draft model')).toBeInTheDocument();
+    expect(screen.getByLabelText('Describe model')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Router model')).not.toBeInTheDocument();
+  });
+
+  it('saves the model of the query draft phase under the semantic model agent', async () => {
+    const user = userEvent.setup();
+    render(
+      <AgentConfigSettings agentKey="semanticModel" agentDisplayName="Semantic Model Agent" settings={settingsWith({})} onSave={onSave} />,
+      { wrapperOptions: { user: mockAdminUser } },
+    );
+    await user.click(await screen.findByRole('button', { name: /Advanced: per phase/i }));
+    await user.type(await screen.findByLabelText('Query draft model'), 'gpt-5.2-mini');
+    await user.click(screen.getByRole('button', { name: /Save/i }));
+    await waitFor(() => expect(onSave).toHaveBeenCalled());
+    expect(JSON.stringify(onSave.mock.calls[0])).toContain('"queryDraft":{"model":"gpt-5.2-mini"}');
   });
 
   it('saves a phase model and effort under phases', async () => {

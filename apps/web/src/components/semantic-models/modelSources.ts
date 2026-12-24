@@ -94,6 +94,11 @@ export function placeOfDataset(dataset: unknown, sources: readonly SemanticModel
   if (sources.length === 1) return at(sources[0]);
   const key = knectaValue(dataset, 'source_key');
   if (typeof key === 'string' && key.trim() !== '') return at(sources.find((s) => s.key === key));
+  // #672: a query over one source belongs to it; over several, to none of them alone
+  if (knectaValue(dataset, 'source_kind') === 'query') {
+    const keys = knectaValue(dataset, 'source_keys');
+    return Array.isArray(keys) && keys.length === 1 ? at(sources.find((s) => s.key === keys[0])) : null;
+  }
   if (!named) return null;
   const exact = sources.filter((s) => s.databaseName !== null && lc(s.databaseName) === lc(named));
   const matches = exact.length > 0 ? exact : sources.filter((s) => !s.databaseName);
