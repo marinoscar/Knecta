@@ -9,7 +9,7 @@ import type { RequestUser } from '../../auth/interfaces/authenticated-user.inter
 import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SemanticModelsService } from '../semantic-models.service';
-import { setSourceKey, sourceOfDataset, statedSourceKey } from './dataset-source';
+import { isQueryDataset, setQuerySources, setSourceKey, sourceOfDataset, statedSourceKey, statedSourceKeys, type SourceRef } from './dataset-source';
 import { normalizeSelection } from './run-selection';
 import { RunSource, runScope, severalSources, withSourceKeys } from './run-sources';
 
@@ -43,6 +43,45 @@ export function sourceRequired(dataset: string): UnprocessableEntityException {
     message: `The model does not tell which of its connections the dataset ${dataset} belongs to`,
     details: { dataset },
   });
+}
+
+/**
+ * #673: the `datasetSource` of a dataset whose source is a query. A query says
+ * which source it reads by `source_keys`, and its rules are checked against
+ * the sources the model has. So:
+ *
+ * - `{ sourceKey }` of a source the model has is the query's one source: the
+ *   same as `source_keys: [key]` in the fragment, which is written here
+ *   (mutates `dataset`). A fragment that states another source is 422
+ *   `QUERY_DATASET_SOURCE_NOT_ALLOWED`; a key the model lacks is 400
+ *   `UNKNOWN_SOURCE`.
+ * - a connection and database is refused with 422
+ *   `QUERY_DATASET_SOURCE_NOT_ALLOWED`, also when the model already reads it:
+ *   placing the query in a new source would store a query nobody checked there.
+ *
+ * Before anything is read or written. Returns true when the dataset is a query
+ * dataset and the choice was taken here: the caller then places the dataset by
+ * its `source_keys` and passes the choice no further.
+ */
+export function takeSourceChoiceOfQuery(dataset: unknown, choice: unknown, sources: readonly SourceRef[] = []): boolean {
+  if (choice === undefined || choice === null || !isQueryDataset(dataset, sources)) return false;
+  const key = (choice as { sourceKey?: unknown }).sourceKey;
+  if (typeof key !== 'string' || key === '') {
+    throw querySourceNotAllowed(
+      'A dataset from a query reads the source its query names (`source_keys`); a connection in `datasetSource` applies to the table of a dataset. Add the source to the model first, then name it by its key',
+    );
+  }
+  if (!sources.some((s) => s.key === key)) throw unknownSource(key);
+  const stated = [...new Set([...statedSourceKeys(dataset), ...(statedSourceKey(dataset) === null ? [] : [statedSourceKey(dataset)!])])];
+  if (stated.some((k) => k !== key)) {
+    throw querySourceNotAllowed('`datasetSource` names another source than the `source_keys` of the dataset: state one of them, or the same key in both');
+  }
+  setQuerySources(dataset as object, [key]);
+  return true;
+}
+
+function querySourceNotAllowed(message: string): UnprocessableEntityException {
+  return new UnprocessableEntityException({ code: 'QUERY_DATASET_SOURCE_NOT_ALLOWED', message, details: { pointer: '/datasetSource' } });
 }
 
 @Injectable()

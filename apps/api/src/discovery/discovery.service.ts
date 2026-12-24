@@ -40,6 +40,9 @@ import {
   parseUniquenessRow,
 } from './relationship-proof-sql';
 import { KeyReadRequest, KeyReadResult, buildKeyReadSql, keyReadMaxRows, parseKeyRead } from './key-read-sql';
+import { checkedDatasetCte } from '../semantic-models/sources/dataset-relation';
+import type { ProofRelationRef } from './relationship-proof-sql';
+import type { ProfileDialect } from './table-profile-sql';
 
 /** The connection's engine has no dialect for SQL built in code (profiling, relationship proof). */
 export class ProofNotSupportedError extends Error {
@@ -48,6 +51,33 @@ export class ProofNotSupportedError extends Error {
     this.name = 'ProofNotSupportedError';
   }
 }
+
+/**
+ * What a statement built in code names for each thing it reads (#673): the
+ * quoted table, or, for a query dataset, the name of a CTE that holds its
+ * query, with the `WITH` clause to put in front of the statement. The rules of
+ * a dataset query are checked here, on every statement and before any
+ * connection: a query that does not pass throws `DatasetQueryRefusedError`.
+ */
+export function relationRefs(
+  dialect: ProfileDialect,
+  database: string,
+  reads: readonly { name: string; of: ProofRelationRef }[],
+): { refs: string[]; withClause: string } {
+  const ctes: string[] = [];
+  const refs = reads.map(({ name, of }) => {
+    const cte = of.relation ? checkedDatasetCte(of.relation, dialect, name) : null;
+    if (cte === null) return profileTableRef(dialect, database, of.schema, of.table);
+    ctes.push(cte);
+    return name;
+  });
+  return { refs, withClause: ctes.length > 0 ? `WITH ${ctes.join(',\n')}\n` : '' };
+}
+
+/** Names of the CTEs that hold the query of a query dataset in a statement built in code. */
+const FROM_RELATION = 'knecta_from_rows';
+const TO_RELATION = 'knecta_to_rows';
+const ONE_RELATION = 'knecta_rows';
 
 /**
  * Warehouse timings of one agent statement (DA2.11). `connectMs` is 0 when a
@@ -663,7 +693,11 @@ LIMIT ${limit}`;
    * One statement of the relationship proof (SMQ.7, #315), built in code from
    * table and column names (`relationship-proof-sql.ts`), sent through the
    * read-only validator and the driver's read-only path. Returns counts only;
-   * never a warehouse value. Throws `ProofNotSupportedError` for an engine
+   * never a warehouse value. A side that is a query dataset (#673) is read
+   * through its query, written as a CTE in front of the statement: the rules of
+   * a dataset query are checked first (`DatasetQueryRefusedError`, before any
+   * connection), and the whole statement then takes the same path, the
+   * validator on the final text and the read-only session of the engine. Throws `ProofNotSupportedError` for an engine
    * without a dialect, and the driver's error when the statement fails: the
    * caller makes the relationship `inconclusive`. Nothing here is logged but
    * the statement kind and the table names.
@@ -676,35 +710,40 @@ LIMIT ${limit}`;
     const { params, dbType } = await this.getConnectionParams(connectionId);
     const dialect = profileDialectFor(dbType);
     if (!dialect) throw new ProofNotSupportedError(dbType);
-    const ref = (schema: string, table: string) => profileTableRef(dialect, database, schema, table);
     const run = (sql: string, maxRows: number) => this.runProfileQuery(dbType, { ...params, databaseName: database }, sql, maxRows);
+    // A query dataset is read through its query, as a CTE in front of the statement (#673)
+    const one = (of: ProofRelationRef) => {
+      const { refs, withClause } = relationRefs(dialect, database, [{ name: ONE_RELATION, of }]);
+      return { tableRef: refs[0], withClause };
+    };
+    const both = (from: ProofRelationRef & { columns: string[] }, to: ProofRelationRef & { columns: string[] }) => {
+      const { refs, withClause } = relationRefs(dialect, database, [
+        { name: FROM_RELATION, of: from },
+        { name: TO_RELATION, of: to },
+      ]);
+      return { from: { tableRef: refs[0], columns: from.columns }, to: { tableRef: refs[1], columns: to.columns }, withClause };
+    };
     let data: RelationshipProofResult;
     switch (request.kind) {
       case 'uniqueness': {
-        const r = await run(buildUniquenessSql({ tableRef: ref(request.schema, request.table), columns: request.columns }), 1);
+        const { tableRef, withClause } = one(request);
+        const r = await run(withClause + buildUniquenessSql({ tableRef, columns: request.columns }), 1);
         data = parseUniquenessRow(r.rows[0]);
         break;
       }
       case 'containment': {
-        const sql = buildContainmentSql(
-          { tableRef: ref(request.from.schema, request.from.table), columns: request.from.columns },
-          { tableRef: ref(request.to.schema, request.to.table), columns: request.to.columns },
-          request.castToText,
-        );
-        data = parseContainmentRow((await run(sql, 1)).rows[0]);
+        const { from, to, withClause } = both(request.from, request.to);
+        data = parseContainmentRow((await run(withClause + buildContainmentSql(from, to, request.castToText), 1)).rows[0]);
         break;
       }
       case 'probe': {
-        const sql = buildJoinProbeSql(
-          { tableRef: ref(request.from.schema, request.from.table), columns: request.from.columns },
-          { tableRef: ref(request.to.schema, request.to.table), columns: request.to.columns },
-          request.castToText,
-        );
-        data = { hit: (await run(sql, 1)).rows.length > 0 };
+        const { from, to, withClause } = both(request.from, request.to);
+        data = { hit: (await run(withClause + buildJoinProbeSql(from, to, request.castToText), 1)).rows.length > 0 };
         break;
       }
       case 'integer_range': {
-        const r = await run(buildIntegerRangeSql({ tableRef: ref(request.schema, request.table), columns: [request.column] }), 1);
+        const { tableRef, withClause } = one(request);
+        const r = await run(withClause + buildIntegerRangeSql({ tableRef, columns: [request.column] }), 1);
         data = parseIntegerRangeRow(r.rows[0]);
         break;
       }
@@ -722,8 +761,8 @@ LIMIT ${limit}`;
     const { params, dbType } = await this.getConnectionParams(connectionId);
     const dialect = profileDialectFor(dbType);
     if (!dialect) throw new ProofNotSupportedError(dbType);
-    const tableRef = profileTableRef(dialect, database, request.table.schema, request.table.table);
-    const sql = buildKeyReadSql(dialect, tableRef, request);
+    const { refs, withClause } = relationRefs(dialect, database, [{ name: ONE_RELATION, of: request.table }]);
+    const sql = withClause + buildKeyReadSql(dialect, refs[0], request);
     const result = await this.runProfileQuery(dbType, { ...params, databaseName: database }, sql, keyReadMaxRows(request));
     this.logger.debug?.(`Key read ${request.kind} ran for connection ${connectionId}`);
     return { data: parseKeyRead(request, result.rows) };

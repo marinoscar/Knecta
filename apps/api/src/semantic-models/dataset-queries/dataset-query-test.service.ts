@@ -221,13 +221,21 @@ export class DatasetQueryTestService {
     };
   }
 
+  /**
+   * 403 `QUERY_DATASETS_DISABLED` while `semanticModel.queryDatasets.enabled`
+   * is off. For an authoring path that may answer without running anything
+   * (a remembered answer, #673): the switch holds there too.
+   */
+  async assertEnabled(): Promise<void> {
+    const settings = await this.systemSettingsService.getSettings();
+    if (!resolveSemanticModelSettings(settings.semanticModel).queryDatasets.enabled) throw queryDatasetsDisabled();
+  }
+
   /** The switch, the length limit, the model and the one source: whatever refuses a request before it is looked at. */
   private async prepare(modelId: string, body: DatasetQueryTestBody): Promise<Prepared> {
     const settings = await this.systemSettingsService.getSettings();
     const limits = resolveSemanticModelSettings(settings.semanticModel).queryDatasets;
-    if (!limits.enabled) {
-      throw new ForbiddenException({ code: 'QUERY_DATASETS_DISABLED', message: 'Datasets from a query are switched off' });
-    }
+    if (!limits.enabled) throw queryDatasetsDisabled();
     const sql = body.sql;
     if (sql.length > limits.maxQueryLength) {
       throw new UnprocessableEntityException({
@@ -694,4 +702,8 @@ export class DatasetQueryTestService {
       this.logger.warn(`The audit row of a dataset query test on semantic model ${modelId} could not be written`);
     }
   }
+}
+
+function queryDatasetsDisabled(): ForbiddenException {
+  return new ForbiddenException({ code: 'QUERY_DATASETS_DISABLED', message: 'Datasets from a query are switched off' });
 }

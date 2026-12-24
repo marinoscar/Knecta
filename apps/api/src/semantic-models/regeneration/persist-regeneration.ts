@@ -39,7 +39,7 @@ import { definitionOf, elementId, ElementKind } from '../elements/element-docume
 import { TableKeys } from '../sources/dataset-source';
 import { RunSource, keyRejectedDatasets, severalSources, sourceOfPair, withSourceKeys } from '../sources/run-sources';
 import { ModelSource, addModelSources, readModelSources } from '../sources/source-rows';
-import { MergeResult, mergeCounts, mergeRegeneration } from './merge-regeneration';
+import { MergeResult, mergeCounts, mergeRegeneration, queryColumnsKey } from './merge-regeneration';
 import { MergeRow, RegenerationContext } from './regeneration-types';
 
 const logger = new Logger('PersistRegeneration');
@@ -55,7 +55,7 @@ export function liveColumnsOf(profiles: TableProfile[], current: unknown, genera
   const keys = new TableKeys([current, generated].flatMap((doc) => definitionOf(doc)?.datasets ?? []));
   const out: Record<string, string[] | null> = {};
   for (const p of profiles) {
-    out[keys.ofName(p.table, p)] = p.status === 'failed' || p.columns.length === 0 ? null : p.columns.map((c) => c.name.toLowerCase());
+    out[p.queryDataset ? queryColumnsKey(p.queryDataset) : keys.ofName(p.table, p)] = p.status === 'failed' || p.columns.length === 0 ? null : p.columns.map((c) => c.name.toLowerCase());
   }
   return out;
 }

@@ -136,9 +136,65 @@ export const REASON_SENTENCES: Record<string, Sentence> = {
   cross_source_metric: 'Uses tables of several connections, so it cannot be tested.',
   source_unknown: 'The model does not say which of its connections this dataset is in, so it could not be checked.',
   other_source: 'The table is on another connection, so it was not checked.',
+  // A dataset whose source is a query, read by a proof, a dry run, a regeneration or the value index (#673)
+  QUERY_NOT_READ_ONLY: 'Not checked: the stored query is not read-only. Edit the query.',
+  query_not_read_only: 'The stored query is not read-only, so nothing was sent to the database. Edit the query.',
+  query_table_missing: 'The query reads a table that no longer exists.',
+  query_column_missing: 'The query names a column that no longer exists.',
+  query_fails: 'The database refused the query.',
+  query_table_not_in_model: 'The query reads a table outside the connections of the model, so nothing was sent to the database.',
+  query_not_read: 'The query could not be read.',
+  query_not_supported: 'This type of connection runs no dataset query.',
+  multi_source_not_supported: 'The query reads tables of several connections, which Knecta cannot run yet.',
+  source_unresolved: 'The connection of the query is not one of the connections of the model.',
+  engine_not_supported: 'This type of connection runs no dataset query.',
+  not_supported: 'The connection cannot run the query.',
+  connection_unavailable: 'The connection did not answer.',
   // Review
   referenced: 'Other elements of the model use it.',
 };
+
+/** Reasons that read differently for a query than for a table: there is no one table to name. */
+const QUERY_SENTENCES: Record<string, string> = {
+  timeout: 'The database did not answer the query in time.',
+  permission_denied: 'Knecta may not read a table of the query.',
+  discovery_failed: 'Its tables could not be listed, so it is not known whether one is gone.',
+  source_unknown: 'The model does not say which of its connections the query runs on.',
+};
+
+/** Reasons a person settles by changing the query, so "Edit query" is offered beside them. */
+const QUERY_EDIT_REASONS = new Set([
+  'QUERY_NOT_READ_ONLY',
+  'query_not_read_only',
+  'query_table_missing',
+  'query_column_missing',
+  'query_fails',
+  'query_table_not_in_model',
+  'multi_source_not_supported',
+  'source_unresolved',
+]);
+
+export const queryReasonNeedsEdit = (code: string | null | undefined): boolean => !!code && QUERY_EDIT_REASONS.has(code);
+
+/**
+ * Why a query dataset was not checked (schema changes, #673): what was not
+ * done, then why. Never empty: a dataset that was not compared never reads
+ * as unchanged.
+ */
+export function queryNotCheckedSentence(code: string | null | undefined): string {
+  if (!code) return 'Not checked: the query could not be read.';
+  const known = QUERY_SENTENCES[code] ?? REASON_SENTENCES[code];
+  if (typeof known !== 'string') return `Not checked. Reason: ${words(code).toLowerCase()}.`;
+  if (known.startsWith('Not checked')) return known;
+  // A name keeps its capital
+  return `Not checked: ${known.startsWith('Knecta') ? known : `${known.charAt(0).toLowerCase()}${known.slice(1)}`}`;
+}
+
+/** Why a query dataset could not be generated again, or read: the same reasons without "Not checked". */
+export function queryReasonSentence(code: string | null | undefined): string | null {
+  if (!code) return null;
+  return QUERY_SENTENCES[code] ?? reasonSentence(code);
+}
 
 /** "aggregates_key" → "Aggregates key". */
 function words(code: string): string {

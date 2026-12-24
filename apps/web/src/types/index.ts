@@ -533,7 +533,7 @@ export interface SemanticModel {
   /** Outcome and failed tables of the newest generation run (SMQ.2); null without a run. */
   lastRun?: SemanticModelLastRun | null;
   /** Failed tables of every completed run that no later run recovered (SMQ.16), newest first. */
-  failedTables?: { table: string; sourceKey?: string; database?: string; reasonCode: string; message: string; runId: string }[];
+  failedTables?: { table: string; sourceKey?: string; database?: string; reasonCode: string; message: string; runId: string; sourceKind?: 'query'; dataset?: string }[];
   /** SMS.1: the model has a saved generation context (the text is read from `GET .../context`). */
   hasGenerationContext?: boolean;
 }
@@ -547,7 +547,7 @@ export interface OssieSchemaProblem {
 export interface SemanticModelLastRun {
   id: string;
   outcome: 'completed' | 'completed_with_warnings' | 'failed' | null;
-  failedTables: { table: string; sourceKey?: string; database?: string; reasonCode: string; message: string }[];
+  failedTables: { table: string; sourceKey?: string; database?: string; reasonCode: string; message: string; sourceKind?: 'query'; dataset?: string }[];
 }
 
 /** `POST /semantic-models/validate`: structural checks and the Ossie schema; nothing is saved. */

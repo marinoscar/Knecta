@@ -60,6 +60,7 @@ export function createCheckMetricsNode(
       relationships: state.relationships ?? [],
       profiles: state.tableProfiles ?? [],
       foreignKeys: state.foreignKeys ?? [],
+      sources: state.sources,
     };
     const reads = new SourceReads();
     /** A metric is run in the source of its datasets (the checks let none of two sources through). */

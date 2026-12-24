@@ -73,6 +73,11 @@ export class DatasetQueryCheckService {
     this.tester.checkRateLimit(userId);
   }
 
+  /** 403 `QUERY_DATASETS_DISABLED` while datasets from a query are switched off. */
+  assertEnabled(): Promise<void> {
+    return this.tester.assertEnabled();
+  }
+
   /** The test of #669, run on the server for a create: its result is never taken from the client. */
   test(modelId: string, body: DatasetQueryTestBody, userId: string): Promise<DatasetQueryTestResponse> {
     return this.tester.test(modelId, body, userId);

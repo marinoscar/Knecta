@@ -25,8 +25,9 @@ import type { ColumnInfo } from '../../../../connections/drivers/driver.interfac
 import { KeyColumn, KeyReadRequest, KeyReadResult, KeyTable, MAX_HASHES_PER_READ } from '../../../../discovery/key-read-sql';
 import type { IntegerRangeCounts, RelationshipProofRequest, UniquenessCounts } from '../../../../discovery/relationship-proof-sql';
 import { withSourceColumns } from '../../../elements/source-columns';
-import { QUERY_DATASET_NOT_SUPPORTED_YET, byDataset, isQueryDataset } from '../../../sources/dataset-source';
-import type { RunConnection } from '../../../sources/run-sources';
+import { byDataset } from '../../../sources/dataset-source';
+import type { DatasetRelation } from '../../../sources/dataset-relation';
+import type { RunConnection, RunSource } from '../../../sources/run-sources';
 import type { OSIDataset } from '../../osi/types';
 import type { TableProfile } from '../../profile/table-profile';
 import {
@@ -44,6 +45,8 @@ import {
   integerDensity,
   pickDecoys,
   proofErrorReason,
+  queryDatasetObstacle,
+  relationOf,
   round4,
   typeFamily,
   unprovenReason,
@@ -93,6 +96,8 @@ export interface CrossSourceProofOptions {
   profiles: TableProfile[];
   sampleKeys: number;
   timeoutMs?: number;
+  /** The sources of the model (#673): with them a query dataset at either end is read through its query. */
+  sources?: readonly RunSource[];
   signal?: AbortSignal;
   /** Runs one statement when its connection has a free place (generation). */
   schedule?: <T>(at: RunConnection, read: () => Promise<T>) => Promise<T>;
@@ -107,6 +112,8 @@ interface Side {
   schema: string;
   table: string;
   columns: string[];
+  /** Set for a query dataset: its statements read the query, and it has no catalog entry. */
+  relation?: DatasetRelation;
 }
 
 class ProofStopped extends Error {
@@ -208,10 +215,11 @@ export async function proveAcrossSources(
     };
   };
 
-  // #670: the reads below name a table. A query dataset has none, and its query runs only in the
-  // read-only session of the query test, so nothing is sent for it (as in `proveRelationship`)
-  if ([r.from, r.to].some((name) => isQueryDataset(options.datasets.find((d) => d.name === name)))) {
-    return finish('inconclusive', QUERY_DATASET_NOT_SUPPORTED_YET);
+  // #673: a query dataset is read through its query (as in `proveRelationship`). Its rules are
+  // checked here, before any read: a query that no longer passes sends nothing
+  for (const name of [r.from, r.to]) {
+    const obstacle = queryDatasetObstacle(options.datasets.find((d) => d.name === name), options.sources);
+    if (obstacle) return finish('inconclusive', obstacle);
   }
 
   const statement = async <T>(where: RunConnection, run: () => Promise<{ data: unknown }>): Promise<T> => {
@@ -243,7 +251,7 @@ export async function proveAcrossSources(
     const dataset = withSourceColumns(stored);
     const known = new Set((dataset.fields ?? []).map((f) => lc(f.name)));
     if (!table.columns.every((c) => known.has(lc(c)))) return null;
-    return { at: where, dataset, profile: profileOf(stored), ...table };
+    return { at: where, dataset, profile: profileOf(stored), ...table, ...relationOf(stored, options.sources) };
   };
   const from = sideOf(r.from, at.from, { schema: r.fromSchema, table: r.fromTable, columns: r.fromColumns });
   const to = sideOf(r.to, at.to, { schema: r.toSchema, table: r.toTable, columns: r.toColumns });
@@ -252,6 +260,8 @@ export async function proveAcrossSources(
   const catalog = new Map<Side, LiveColumn[]>();
   const liveColumn = async (side: Side, column: string): Promise<LiveColumn | undefined> => {
     let live = catalog.get(side);
+    // The result of a query is in no catalog: what its document does not record stays unknown
+    if (!live && side.relation) live = [];
     if (!live) {
       live = await statement<LiveColumn[]>(side.at, () => runner.listColumns(side.at.connectionId, side.at.database, side.schema, side.table));
       catalog.set(side, live);
@@ -259,13 +269,15 @@ export async function proveAcrossSources(
     return live.find((l) => lc(l.name) === lc(column));
   };
 
+  const readOf = (side: Side) => (side.relation ? { relation: side.relation } : {});
+
   /** The key columns of a side with their kinds; an unknown type is looked up in the catalog. */
   const keyTableOf = async (side: Side): Promise<KeyTable> => {
     const types = side.columns.map((c) => columnTypeOf(side.profile, side.dataset, c));
     for (const [i, c] of side.columns.entries()) types[i] ??= (await liveColumn(side, c))?.dataType ?? null;
     const columns = side.columns.map((name, i) => ({ name, kind: keyColumnKind(types[i]) }));
     if (columns.some((c) => c.kind === null)) throw new ProofStopped('unsupported_type');
-    return { schema: side.schema, table: side.table, columns: columns as KeyColumn[] };
+    return { schema: side.schema, table: side.table, columns: columns as KeyColumn[], ...readOf(side) };
   };
   /** A float with a fraction is no key: its text differs between engines. */
   const refuseFractions = (table: KeyTable, keys: string[]) => {
@@ -276,7 +288,7 @@ export async function proveAcrossSources(
   };
   const isUnique = async (side: Side): Promise<RelationshipProofEvidence['uniqueness']> => {
     if (declaredUnique(side.profile, side.columns, side.dataset)) return { status: 'declared' };
-    const u = await count<UniquenessCounts>(side, { kind: 'uniqueness', schema: side.schema, table: side.table, columns: side.columns });
+    const u = await count<UniquenessCounts>(side, { kind: 'uniqueness', schema: side.schema, table: side.table, columns: side.columns, ...readOf(side) });
     return { status: u.rows > 0 && u.rows === u.distinct ? 'unique' : 'not_unique', keyRows: u.rows, keyDistinct: u.distinct };
   };
 
@@ -287,7 +299,7 @@ export async function proveAcrossSources(
     return live !== undefined && isIntegerColumn(live);
   };
   const chanceOf = async (side: Side, column: string, share: number) =>
-    chanceMatch(share, await count<IntegerRangeCounts>(side, { kind: 'integer_range', schema: side.schema, table: side.table, column }));
+    chanceMatch(share, await count<IntegerRangeCounts>(side, { kind: 'integer_range', schema: side.schema, table: side.table, column, ...readOf(side) }));
 
   try {
     const [fromKey, toKey] = [await keyTableOf(from), await keyTableOf(to)];

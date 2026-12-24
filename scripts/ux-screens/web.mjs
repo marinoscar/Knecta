@@ -603,7 +603,11 @@ const SM16_DRIFT = {
   newColumns: [{ dataset: 'orders', table: 'public.orders', column: 'sales_channel', dataType: 'character varying' }],
   removedColumns: [{ dataset: 'orders', table: 'public.orders', field: 'orders.legacy_flag', column: 'legacy_flag' }],
   changedTypes: [{ dataset: 'customers', table: 'public.customers', field: 'customers.postal_code', column: 'postal_code', modelType: 'integer', liveType: 'character varying' }],
-  inconclusiveTables: [{ dataset: 'stores', table: 'public.stores', reasonCode: 'permission_denied' }],
+  // #673: a dataset from a query has no table; one that was not compared says why
+  inconclusiveTables: [
+    { dataset: 'stores', table: 'public.stores', reasonCode: 'permission_denied' },
+    { dataset: 'store_sales', table: '', reasonCode: 'query_table_missing', sourceKind: 'query' },
+  ],
   uncheckedFields: 2,
   counts: { newTables: 2, removedTables: 0, newColumns: 1, removedColumns: 1, changedTypes: 1 },
 };

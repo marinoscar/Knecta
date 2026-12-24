@@ -9,6 +9,7 @@ import { Accordion, AccordionDetails, AccordionSummary, Alert, AlertTitle, Box, 
 import { ExpandMore as ExpandIcon } from '@mui/icons-material';
 import { Link as RouterLink } from 'react-router-dom';
 import type { RegenerationReport } from '../../../services/semanticModelRegeneration';
+import { runTableWords } from '../queryEntries';
 
 type Outcome = keyof RegenerationReport['items'];
 
@@ -51,7 +52,7 @@ export function RegenerationSummary({ report }: { report: RegenerationReport }) 
       </Box>
       {scopeList.length > 0 && (
         <Typography variant="body2" sx={{ fontFamily: 'monospace', overflowWrap: 'anywhere' }}>
-          {scopeList.join(', ')}
+          {scopeList.map(runTableWords).join(', ')}
         </Typography>
       )}
 

@@ -27,6 +27,7 @@ import type { CheckedRelationship } from '../../services/semanticModelRunProgres
 import { api } from '../../services/api';
 import { useNotifications } from '../../contexts/NotificationContext';
 import { useCancelRun } from './runs/useCancelRun';
+import { RunTableName, failedCountWords, runTableName, runTableWords } from './queryEntries';
 
 /** Where a run with a model ends: the model's Run report tab (SMQ.14). */
 export function runReportPathOf(semanticModelId: string): string {
@@ -563,7 +564,7 @@ export function AgentLog({ runId, onRetry, onExit, onViewModel, viewModelLabel, 
                       <CircularProgress size={14} />
                     )}
                     <Typography variant="body2" fontFamily="monospace" sx={{ flex: 1 }}>
-                      {entry.tableName}
+                      <RunTableName name={entry.tableName} />
                     </Typography>
                     <Typography variant="caption" color="text.secondary">
                       {entry.phase === 'discovering' && 'Discovering...'}
@@ -596,9 +597,9 @@ export function AgentLog({ runId, onRetry, onExit, onViewModel, viewModelLabel, 
         <Box sx={{ mt: 2 }}>
           {failedTables.length > 0 && (
             <Alert severity="warning" sx={{ mb: 1 }}>
-              {failedTables.length} table(s) failed during generation and were skipped:
+              {failedTables.some((t) => runTableName(t) !== t) ? failedCountWords(failedTables) : `${failedTables.length} table(s)`} failed during generation and {failedTables.length === 1 && failedTables.some((t) => runTableName(t) !== t) ? 'was' : 'were'} skipped:
               <br />
-              {failedTables.join(', ')}
+              {failedTables.map(runTableWords).join(', ')}
             </Alert>
           )}
           <Alert severity="success" icon={<CheckCircleIcon />}>

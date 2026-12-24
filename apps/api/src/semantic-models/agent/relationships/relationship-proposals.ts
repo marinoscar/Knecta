@@ -13,7 +13,7 @@
 import { z } from 'zod';
 import type { OSIDataset, OSIRelationship } from '../osi/types';
 import { candidateEnds, type CandidateSource, type RelationshipCandidate } from '../types/relationship-candidate';
-import { TableKeys, datasetTable, type TableRef } from '../../sources/dataset-source';
+import { TableKeys, datasetTable, isQueryDataset, type TableRef } from '../../sources/dataset-source';
 import { extractFKSuffix, matchTableName } from '../utils/naming-heuristics';
 import { knectaValue } from '../osi/knecta-extensions';
 
@@ -79,8 +79,12 @@ export interface NumberedCandidate {
 
 const norm = (s: unknown) => (typeof s === 'string' ? s.trim().toLowerCase() : '');
 
-/** The table of a dataset. A source that names none keeps its text, so a statement on it fails instead of reading another table. */
-export function tableOfDataset(dataset: Pick<OSIDataset, 'source'> | undefined, name = ''): { schema: string; table: string } {
+/**
+ * The table of a dataset. A source that names none keeps its text, so a statement on it fails instead of reading
+ * another table. A query dataset has no table: it goes by its own name, and its query never stands for a table name.
+ */
+export function tableOfDataset(dataset: (Pick<OSIDataset, 'source'> & { name?: string }) | undefined, name = ''): { schema: string; table: string } {
+  if (isQueryDataset(dataset)) return { schema: '', table: name || dataset?.name || '' };
   return datasetTable(dataset) ?? { schema: '', table: String(dataset?.source ?? name) };
 }
 

@@ -102,7 +102,8 @@ import { listElementsWhere } from './filterElements';
 import { FieldPanel } from './FieldPanel';
 import { datasetDomain, datasetsOf, fieldSourceColumn, findDataset, findField, isKeyField } from './datasetDocument';
 import { RemapFieldDialog } from '../RemapFieldDialog';
-import { datasetOfTable, datasetSourceLabel, placeOfDataset, scopeLabel, severalSources, sourceLabel, tableId, tableRequest } from '../modelSources';
+import { datasetOfTable, datasetSourceLabel, failedTableRequest, placeOfDataset, scopeLabel, severalSources, sourceLabel, tableId } from '../modelSources';
+import { failedNoun, queryDatasetOf } from '../queryEntries';
 import { ProposalChip, ProposalNotice } from '../regeneration/ProposalCompare';
 import type { RegenerationTarget } from '../regeneration/RegenerateDialog';
 
@@ -221,7 +222,7 @@ export function DatasetsReviewTab({
   const [selectedField, setSelectedField] = useState<ModelElement | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
   /** #623: the stored dataset open in the editor. Kept apart from the selection, which reloads after every write. */
-  const [editingDataset, setEditingDataset] = useState<StoredElement | null>(null);
+  const [editingDataset, setEditingDataset] = useState<(StoredElement & { onQuery?: boolean }) | null>(null);
   const [addingField, setAddingField] = useState(false);
   const [toast, setToast] = useState<{ text: string; severity: 'success' | 'warning' } | null>(null);
   /** SMS.7: a dataset reopen in flight, and the error of the last action on the open dataset. */
@@ -253,11 +254,11 @@ export function DatasetsReviewTab({
   const textWrap = chipBelow ? { flex: '1 1 100%' } : {};
   /** Failed tables by the dataset they are of. Two connections can have a table of the same name. */
   const failedByName = useMemo(
-    () => new Map(failedTables.map((t) => [several ? (datasetOfTable(document, t, sources) ?? tableId(t)) : tableName(t.table), t])),
+    () => new Map(failedTables.map((t) => [queryDatasetOf(t) ?? (several ? (datasetOfTable(document, t, sources) ?? tableId(t)) : tableName(t.table)), t])),
     [failedTables, several, sources, document],
   );
   /** What opens a failed table that has no dataset. */
-  const failedKey = useCallback((t: FailedTable) => (several ? tableId(t) : tableName(t.table)), [several]);
+  const failedKey = useCallback((t: FailedTable) => queryDatasetOf(t) ?? (several ? tableId(t) : tableName(t.table)), [several]);
 
   const setDirty = useCallback((d: boolean) => {
     dirty.current = d;
@@ -288,7 +289,7 @@ export function DatasetsReviewTab({
   }, []);
 
   const select = useCallback(
-    (next: { dataset?: string | null; field?: string | null }) => {
+    (next: { dataset?: string | null; field?: string | null; edit?: string | null }) => {
       setParams(
         (cur) => {
           const p = new URLSearchParams(cur);
@@ -345,7 +346,8 @@ export function DatasetsReviewTab({
 
   // Failed tables the model has no dataset for, listed under the datasets (first page, no search)
   const failedOnly = useMemo(
-    () => (q || dsPage !== 1 ? [] : failedTables.filter((t) =>
+    // A failed query dataset is still a dataset of the model (#673): it is in the list above, never here
+    () => (q || dsPage !== 1 ? [] : failedTables.filter((t) => queryDatasetOf(t) === null || !findDataset(document, queryDatasetOf(t)!)).filter((t) =>
             several ? !datasetOfTable(document, t, sources) && (sourceFilter === ANY_SOURCE || (t.sourceKey ?? UNKNOWN_SOURCE) === sourceFilter) : !findDataset(document, tableName(t.table)),
           )),
     [q, dsPage, failedTables, document, several, sources, sourceFilter],
@@ -636,20 +638,32 @@ export function DatasetsReviewTab({
   const openEditor = async (start: () => void) => {
     if (await guard()) start();
   };
-  const editDataset = async (key: string) => {
+  const editDataset = async (key: string, onQuery = false) => {
     setDatasetError(null);
     try {
       // The row of the open dataset can still be on its way, or be gone: renamed elsewhere since the document was loaded
       const row =
         selectedRow?.key === key ? selectedRow : (await listElements(modelId, { kind: 'dataset', dataset: key, pageSize: 1 })).items.find((d) => d.key === key);
       const fragment = findDataset(document, key);
-      if (row?.inModel && fragment) setEditingDataset({ element: row, fragment });
+      if (row?.inModel && fragment) setEditingDataset({ element: row, fragment, onQuery });
       // The list and the document are of different versions: a blank editor would replace the dataset with nothing
       else setDatasetError({ message: STALE_VERSION_MESSAGE, stale: true });
     } catch (err) {
       setDatasetError({ message: err instanceof Error ? err.message : 'The dataset could not be loaded', stale: false });
     }
   };
+  // #673: a link with `?edit=query` (the "Edit query" of Schema changes) opens the editor of its dataset on its query, once; `?edit=1` the editor alone
+  const editParam = params.get('edit');
+  const editAsked = editParam === '1' || editParam === 'query';
+  const editRef = useRef(editDataset);
+  editRef.current = editDataset;
+  useEffect(() => {
+    if (!editAsked) return;
+    // The document can still be on its way: the link waits for it
+    if (canWrite && datasetParam && !document) return;
+    select({ edit: null });
+    if (canWrite && datasetParam) void editRef.current(datasetParam, editParam === 'query');
+  }, [editAsked, editParam, canWrite, datasetParam, document, select]);
   /** A save that stopped half way is a warning. */
   const afterEditor = (outcome: SaveOutcome, newKey?: string) => afterWrite(outcome.message, newKey, outcome.complete ? 'success' : 'warning');
   const reloadModel = () => {
@@ -780,7 +794,7 @@ export function DatasetsReviewTab({
                 sx={{ minHeight: 44, borderRadius: 1, gap: 1, ...rowWrap }}
               >
                 <ListItemText
-                  primary={tableName(t.table)}
+                  primary={queryDatasetOf(t) ?? tableName(t.table)}
                   title={t.table}
                   sx={{ minWidth: 0, ...textWrap }}
                   primaryTypographyProps={{ noWrap: true, sx: { fontFamily: 'monospace' } }}
@@ -804,7 +818,11 @@ export function DatasetsReviewTab({
           onClick={() => onRegenerate({ scope: 'failed_tables' })}
           sx={{ mt: 1, minHeight: 44 }}
         >
-          {failedTables.length === 1 ? 'Retry the failed table' : `Retry ${failedTables.length.toLocaleString('en-US')} failed tables`}
+          {failedTables.length === 1
+            ? queryDatasetOf(failedTables[0]) !== null
+              ? `Retry ${queryDatasetOf(failedTables[0])}`
+              : 'Retry the failed table'
+            : `Retry ${failedTables.length.toLocaleString('en-US')} failed ${failedNoun(failedTables)}`}
         </Button>
       )}
     </Paper>
@@ -863,7 +881,7 @@ export function DatasetsReviewTab({
         onEdit={() => void openEditor(() => void editDataset(datasetKey))}
         canGenerate={canGenerate && !!onRegenerate}
         onRegenerate={() => onRegenerate?.({ scope: 'datasets', datasets: [datasetKey] })}
-        onRetry={failedSelected ? () => onRegenerate?.({ scope: 'failed_tables', tables: [tableRequest(failedSelected, sources)] }) : undefined}
+        onRetry={failedSelected ? () => onRegenerate?.({ scope: 'failed_tables', tables: [failedTableRequest(failedSelected, sources)] }) : undefined}
         onAcceptAll={datasetInModel ? () => void openAcceptAll('dataset') : undefined}
         acceptAllCount={selectedRow?.reviewCounts?.needs_review ?? null}
         onReopen={selectedRow && selectedRow.key === datasetKey ? () => void reopenDataset(selectedRow) : undefined}
@@ -972,6 +990,7 @@ export function DatasetsReviewTab({
           document={document}
           source={editorSource}
           opened={editingDataset}
+          startWithQuery={editingDataset.onQuery === true}
           canWrite={canWrite}
           onSaved={(outcome) => {
             setEditingDataset(null);

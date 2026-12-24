@@ -15,6 +15,7 @@ import type { ProofReasonCode } from '../../semantic-models/agent/relationships/
 import type { CrossSourceReasonCode } from '../../semantic-models/agent/relationships/cross-source/prove-across-sources';
 import type { CatalogReadReason } from '../../semantic-models/catalog/catalog-listing';
 import type { QUERY_DATASET_NOT_SUPPORTED_YET } from '../../semantic-models/sources/dataset-source';
+import type { QUERY_NOT_READ_ONLY } from '../../semantic-models/sources/dataset-relation';
 import type { VerifiedQueryDryRunErrorCode } from '../verified-queries/verified-query-dry-run';
 import type { NotCheckedReason } from './checks/full/examination';
 import type { DoctorTrigger } from './doctor-run.types';
@@ -160,16 +161,17 @@ const pointers: Rule = (v) => (Array.isArray(v) ? v.filter((p): p is string => t
 /** SQLSTATE or the engine's number. */
 const engineCode = matching(/^(?:[0-9A-Z]{5}|\d{1,6})$/);
 
-// #670: `QUERY_DATASET_NOT_SUPPORTED_YET` (a proof or dry run that does not read a query dataset
-// yet) is not in the report: the allow-list and the schema gain it, or the checks read query
-// datasets, with #673
+// The reasons of a proof or dry run over a query dataset are not in the report: `QUERY_DATASET_NOT_SUPPORTED_YET`
+// (#670) and `QUERY_NOT_READ_ONLY` (#673). The Doctor's checks do not read query datasets yet, so neither reaches
+// a finding; the allow-list and the schema gain them with #675
+type QueryDatasetReason = typeof QUERY_DATASET_NOT_SUPPORTED_YET | typeof QUERY_NOT_READ_ONLY;
 type ReasonCode =
   | ConnectionFailureReason
   | CatalogReadReason
-  | Exclude<ProofReasonCode, typeof QUERY_DATASET_NOT_SUPPORTED_YET>
-  | Exclude<CrossSourceReasonCode, typeof QUERY_DATASET_NOT_SUPPORTED_YET>
+  | Exclude<ProofReasonCode, QueryDatasetReason>
+  | Exclude<CrossSourceReasonCode, QueryDatasetReason>
   | MetricReasonCode
-  | Exclude<DryRunInconclusiveReason, typeof QUERY_DATASET_NOT_SUPPORTED_YET>
+  | Exclude<DryRunInconclusiveReason, QueryDatasetReason>
   | VerifiedQueryDryRunErrorCode
   | NotCheckedReason
   // Checks that did not finish or could not start

@@ -10,6 +10,7 @@ import { compileDenyPatterns } from '../../ontologies/value-index/field-selectio
 import { datasetLabel, knectaValue } from '../agent/osi/knecta-extensions';
 import { synonymKey } from '../agent/describe/describe-output';
 import { definitionOf, extractElements, metricContext, summarizeFragment } from '../elements/element-document';
+import { isQueryDataset } from '../sources/dataset-source';
 import type { DatasetFacts, FieldFacts, FieldProfileFacts, MetricFacts, RelationshipFacts, SuggestionConflict } from './suggestion-types';
 
 type Obj = Record<string, any>;
@@ -91,13 +92,17 @@ export function buildFieldFacts(datasetName: string, field: Obj, evidence: unkno
   };
 }
 
+/** How a prompt names the source of a query dataset: never its query text (#673). */
+export const QUERY_SOURCE_LABEL = 'a query';
+
 /** Facts of one dataset, with the names of its fields. Pure. */
 export function buildDatasetFacts(dataset: Obj, evidence: unknown): DatasetFacts {
   const ev = isObj(evidence) ? evidence : {};
   return {
     name: dataset.name,
     ...(text(datasetLabel(dataset)) ? { label: text(datasetLabel(dataset)) } : {}),
-    ...(text(dataset.source) ? { source: text(dataset.source) } : {}),
+    // A query dataset is named as a query: its text never enters a prompt (#673)
+    ...(isQueryDataset(dataset) ? { source: QUERY_SOURCE_LABEL } : text(dataset.source) ? { source: text(dataset.source) } : {}),
     ...(text(dataset.description) ? { description: text(dataset.description) } : {}),
     synonyms: synonymsOf(dataset),
     primaryKey: Array.isArray(dataset.primary_key) ? dataset.primary_key.filter((c: unknown) => typeof c === 'string') : [],

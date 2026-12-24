@@ -38,6 +38,7 @@ import { SemanticModelSourcesService } from './sources/semantic-model-sources.se
 import { DatasetQueryTestController } from './dataset-queries/dataset-query-test.controller';
 import { DatasetQueryTestService } from './dataset-queries/dataset-query-test.service';
 import { DatasetQueryCheckService } from './dataset-queries/dataset-query-check.service';
+import { DatasetColumnsService } from './elements/dataset-columns.service';
 import { SourceChoiceService } from './sources/source-choice';
 import { TimeFlagFixService } from './time-flags/time-flag-fix.service';
 import { DatasetQueryDraftController } from './dataset-queries/dataset-query-draft.controller';
@@ -82,6 +83,7 @@ import { DatasetQueryDraftService } from './dataset-queries/dataset-query-draft.
     AuthoringTablesService,
     DatasetQueryTestService,
     DatasetQueryCheckService,
+    DatasetColumnsService,
     TimeFlagFixService,
     SemanticModelSourcesService,
     DatasetQueryDraftService,

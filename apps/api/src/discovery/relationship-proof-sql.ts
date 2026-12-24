@@ -14,24 +14,34 @@
  * the first rows cannot show containment. A statement that takes too long is
  * stopped by the caller's timeout and the relationship is `inconclusive`.
  */
+import type { DatasetRelation } from '../semantic-models/sources/dataset-relation';
 import { quoteIdent } from './table-profile-sql';
 
 export interface ProofSide {
-  /** Table reference, already quoted (`profileTableRef`). */
+  /** Table reference, already quoted (`profileTableRef`), or the name of the CTE that holds a query dataset. */
   tableRef: string;
   columns: string[];
 }
 
 /** Statements the proof can ask for. */
 export type RelationshipProofRequest =
-  | { kind: 'uniqueness'; schema: string; table: string; columns: string[] }
+  | ({ kind: 'uniqueness'; columns: string[] } & ProofRelationRef)
   | { kind: 'containment'; from: ProofTable; to: ProofTable; castToText: boolean }
   | { kind: 'probe'; from: ProofTable; to: ProofTable; castToText: boolean }
-  | { kind: 'integer_range'; schema: string; table: string; column: string };
+  | ({ kind: 'integer_range'; column: string } & ProofRelationRef);
 
-export interface ProofTable {
+/**
+ * What a statement reads: a table by its names, or (#673) a query dataset by
+ * `relation`. With a `relation` that is a query dataset the names are not
+ * used: the statement holds the query as a CTE, after its rules were checked.
+ */
+export interface ProofRelationRef {
   schema: string;
   table: string;
+  relation?: DatasetRelation;
+}
+
+export interface ProofTable extends ProofRelationRef {
   columns: string[];
 }
 

@@ -507,6 +507,61 @@ function suggestionFor(name: string, datasets: readonly unknown[], sources: read
 }
 
 /**
+ * The text for the grammar parser, which misreads a doubled quote inside a
+ * quoted name (`FROM "a""b"` as the table `a`, `AS "a""b"` as an error): each
+ * such name is replaced by a quoted stand-in that the text does not hold, and
+ * `names` leads back from the stand-in to the name. Only the parse reads this
+ * text: the token rules, the validator and every statement that runs keep the
+ * text as written. Null when the text cannot be tokenized.
+ */
+function withoutDoubledQuotes(sql: string, dialect: SqlDialect): { sql: string; names: Map<string, string> } | null {
+  const names = new Map<string, string>();
+  let tokens: SqlTokenSpan[];
+  try {
+    tokens = tokenizeSqlSpans(sql, defaultLexicalRules(dialect));
+  } catch {
+    return null;
+  }
+  const doubled = tokens.filter((t) => {
+    if (t.type !== 'quoted_identifier') return false;
+    const text = sql.slice(t.start, t.end);
+    const close = text[text.length - 1];
+    return text.slice(1, -1).includes(close + close);
+  });
+  if (doubled.length === 0) return { sql, names };
+  let stem = 'kq_name';
+  while (sql.includes(stem)) stem += '_';
+  const standIns = new Map<string, string>();
+  let out = sql;
+  for (const t of [...doubled].reverse()) {
+    const text = sql.slice(t.start, t.end);
+    const name = nameOfToken(sql, t)!;
+    let standIn = standIns.get(text);
+    if (!standIn) {
+      standIn = `${stem}_${standIns.size}`;
+      standIns.set(text, standIn);
+      names.set(standIn, name);
+    }
+    out = out.slice(0, t.start) + text[0] + standIn + text[text.length - 1] + out.slice(t.end);
+  }
+  return { sql: out, names };
+}
+
+/** Writes the names back into a parsed statement, wherever a stand-in is a whole name (mutates the tree). */
+function restoreNames(node: any, names: ReadonlyMap<string, string>, seen = new Set<object>()): void {
+  if (names.size === 0 || !node || typeof node !== 'object' || seen.has(node)) return;
+  seen.add(node);
+  for (const [key, value] of Object.entries(node)) {
+    if (typeof value === 'string') {
+      const name = names.get(value);
+      if (name !== undefined) node[key] = name;
+    } else {
+      restoreNames(value, names, seen);
+    }
+  }
+}
+
+/**
  * The read-only rules and the tables of a dataset query in one pass. The order
  * is the token rules, then the parse, then the tables, so a locking clause is
  * `locks_rows` and not `not_parsed`.
@@ -519,11 +574,15 @@ export function analyzeDatasetQuery(sql: string, dialect: SqlDialect, options: D
   const tokenRules = readOnlyProblems(sql, dialect);
   if (tokenRules.length > 0) return refused(tokenRules);
 
-  const parsed = parseSelect(sql, dialect);
+  // The grammar misreads a doubled quote inside a quoted name (`"a""b"` as `a`): it gets a stand-in name to parse
+  const plain = withoutDoubledQuotes(sql, dialect);
+  if (!plain) return refused([{ code: 'not_parsed', ...START }]);
+  const parsed = parseSelect(plain.sql, dialect);
   if (!parsed.parsed) {
     const code = parsed.reason.startsWith('not_a_query') ? 'not_a_select' : parsed.reason.startsWith('multiple_statements') ? 'multiple_statements' : 'not_parsed';
     return refused([{ code, ...START }]);
   }
+  restoreNames(parsed.root, plain.names);
   const names = namesOfText(sql, dialect);
   let references: TableReference[];
   try {
@@ -722,11 +781,19 @@ function tableReference(table: { database: string | null; schema: string; table:
  * `checkDatasetQuery` does, and the driver's validator is the final gate.
  */
 export function datasetRelationSql(dataset: unknown, dialect: SqlDialect, alias: string, sources: readonly SourceRef[] = []): string {
+  return `${datasetRelationRef(dataset, dialect, sources)} AS ${relationAlias(alias, dialect)}`;
+}
+
+/**
+ * `datasetRelationSql` without the alias, for a statement that writes its own
+ * (a metric names a dataset the way its formula does): the quoted table, or
+ * the query in brackets on lines of its own.
+ */
+export function datasetRelationRef(dataset: unknown, dialect: SqlDialect, sources: readonly SourceRef[] = []): string {
   const parsed = parseDatasetSource(dataset, sources);
   if (parsed.kind === 'none') throw new DatasetRelationError('no_source');
-  const as = relationAlias(alias, dialect);
-  if (parsed.kind === 'table') return `${tableReference(parsed, dialect)} AS ${as}`;
-  return `(\n${datasetQueryBody(parsed.sql, dialect)}\n) AS ${as}`;
+  if (parsed.kind === 'table') return tableReference(parsed, dialect);
+  return `(\n${datasetQueryBody(parsed.sql, dialect)}\n)`;
 }
 
 /**

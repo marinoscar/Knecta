@@ -902,7 +902,7 @@ Returns the state of the ontology's value index, never its values:
 }
 ```
 
-`state` is `running` while a build runs (then `progress` has `fieldsDone`, `fieldsTotal`, `startedAt`). `reasonSkipped` is one of `not_text`, `calculated`, `key`, `time`, `sensitive`, `deny_pattern`, `no_source`, `stats_failed`, `no_values`, `too_many_values`, `field_cap`, `values_failed`, and with several connections `source_unavailable`, `source_unresolved`.
+`state` is `running` while a build runs (then `progress` has `fieldsDone`, `fieldsTotal`, `startedAt`). `reasonSkipped` is one of `not_text`, `calculated`, `key`, `time`, `sensitive`, `deny_pattern`, `no_source`, `stats_failed`, `no_values`, `too_many_values`, `field_cap`, `values_failed`, with several connections `source_unavailable`, `source_unresolved`, and for a query dataset `query_not_read_only`, `query_not_supported`.
 
 **Response (404):** ontology not found
 
@@ -944,6 +944,16 @@ From the semantic model (`field-selection.ts`):
 A background job runs after a successful ontology create and rebuild, and on `POST /api/ontologies/:id/values/refresh`. It reads each selected field's distinct values with `DiscoveryService.getDistinctColumnValues(..., sampleRows: null)` (the whole column, read-only path), replaces that field's rows and statistics in one transaction, and at the end removes rows of fields the run did not refresh. A field that fails (count or read) is recorded (`stats_failed`, `values_failed`) and the others go on; the ontology's own status never changes. The job checks the switch before each field and stops when the index is turned off. The running job is tracked in memory per API process.
 
 With several sources (#648) each field is read on the connection of its dataset. Each connection and database is opened once first: the fields of one that does not open are skipped with `source_unavailable`, those of a dataset whose source the model does not tell with `source_unresolved`, and the rest are indexed. Values stored for a skipped field by an earlier build are removed, as for any field a run did not refresh. A model with no connection fails the build (`MODEL_SOURCE_MISSING`). The log names the class of a warehouse error, not its text.
+
+**Query datasets (#673).** A field of a dataset whose source is a [query](SEMANTIC-MODELS.md#reading-a-query-dataset-673) is a candidate under the same rules, deny patterns and caps; its column is a column of the query result. The stored query is checked against the read-only rules first, then read in a read-only session with `semanticModel.queryDatasets.testTimeoutSeconds` for each statement (`COUNT(DISTINCT)`, then `SELECT DISTINCT` up to the cap). This works while `semanticModel.queryDatasets.enabled` is off. Skip reasons:
+
+| `reasonSkipped` | When |
+|---|---|
+| `query_not_read_only` | The stored query no longer passes the rules, a table outside the model included. Nothing is sent |
+| `query_not_supported` | A query over several sources, or a connection that runs no dataset query |
+| `source_unresolved` | The model has no source the query names |
+| `source_unavailable` | The session did not open |
+| `stats_failed`, `values_failed` | The count or the read of one field failed |
 
 The ontology detail page shows the indexed field count, the build progress and the last refresh time next to the other counts, with a refresh button for `ontologies:write`.
 

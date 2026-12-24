@@ -8,7 +8,7 @@
  * the stored model with `mergeRegeneration` instead of creating a new model.
  */
 
-import { SourceRef, TableKeys } from '../sources/dataset-source';
+import { SourceRef, TableKeys, isQueryDataset } from '../sources/dataset-source';
 
 export const REGENERATION_SCOPES = ['datasets', 'failed_tables', 'new_tables'] as const;
 export type RegenerationScope = (typeof REGENERATION_SCOPES)[number];
@@ -21,6 +21,13 @@ export interface RegenerationPlan {
   datasets: string[];
   /** `schema.table` of every table in scope (the run's `selectedTables`; its `selection` says where each is). */
   tables: string[];
+  /**
+   * Query datasets in scope, by name (#673): each is described again from the
+   * profile of its query, and its query is kept as stored. They are in
+   * `tables` as `(query).<name>` and never in the run's `selection`. Absent
+   * on a run with none.
+   */
+  queryDatasets?: string[];
   /** Propose metrics again (default false). */
   includeMetrics: boolean;
   /** Model version the run was created against. */
@@ -73,6 +80,10 @@ export interface OutstandingFailedTable {
   reasonCode: string;
   message: string;
   runId: string;
+  /** Set when what failed is a query dataset (#673): `table` is `(query).<dataset>`, and no table. */
+  sourceKind?: 'query';
+  /** The query dataset that failed. */
+  dataset?: string;
 }
 
 /**
@@ -80,10 +91,14 @@ export interface OutstandingFailedTable {
  * (SMQ.16): the newest run's reason wins. A table retried with success is in
  * the model and so drops off the list. A failed table without a source is in
  * the first one: its run knew no other. Pure; `runs` newest first.
+ *
+ * A query dataset that could not be read (#673) stays in the model, so it is
+ * outstanding while the model has it as a query dataset and no newer run
+ * described it (`plan.queryDatasets` of a run that does not list it failed).
  */
 export function outstandingFailedTables(
   doc: unknown,
-  runs: { id: string; report: unknown }[],
+  runs: { id: string; report: unknown; plan?: unknown }[],
   sources: readonly SourceRef[] = [],
 ): OutstandingFailedTable[] {
   const def = doc && typeof doc === 'object' && Array.isArray((doc as any).semantic_model) ? (doc as any).semantic_model[0] : null;
@@ -91,11 +106,32 @@ export function outstandingFailedTables(
   const keys = new TableKeys(datasets, sources);
   const present = new Set(datasets.map((d) => keys.ofDataset(d)).filter(Boolean));
   const out = new Map<string, OutstandingFailedTable>();
+  const queryDatasets = new Set(datasets.filter((d) => isQueryDataset(d, sources)).map((d) => String((d as { name?: unknown }).name)));
+  /** Query datasets a newer run settled: described, or failed there. */
+  const settled = new Set<string>();
   for (const run of Array.isArray(runs) ? runs : []) {
     const failed = (run.report as any)?.datasets?.failed;
+    const planned: unknown = (run.plan as any)?.queryDatasets;
+    const failedQueries = new Set<string>();
+    for (const f of Array.isArray(failed) ? failed : []) {
+      if (!f || f.sourceKind !== 'query' || typeof f.dataset !== 'string' || typeof f.table !== 'string') continue;
+      failedQueries.add(f.dataset);
+      if (settled.has(f.dataset) || !queryDatasets.has(f.dataset)) continue;
+      settled.add(f.dataset);
+      out.set(JSON.stringify(['query', f.dataset]), {
+        table: f.table,
+        ...(sources.length > 1 && typeof f.sourceKey === 'string' ? { sourceKey: f.sourceKey } : {}),
+        reasonCode: String(f.reasonCode ?? 'unknown_error'),
+        message: String(f.message ?? ''),
+        runId: run.id,
+        sourceKind: 'query',
+        dataset: f.dataset,
+      });
+    }
+    for (const name of Array.isArray(planned) ? planned : []) if (typeof name === 'string' && !failedQueries.has(name)) settled.add(name);
     if (!Array.isArray(failed)) continue;
     for (const f of failed) {
-      if (!f || typeof f.table !== 'string') continue;
+      if (!f || typeof f.table !== 'string' || f.sourceKind === 'query') continue;
       // The model no longer reads that connection
       if (typeof f.sourceKey === 'string' && !sources.some((s) => s.key === f.sourceKey)) continue;
       const sourceKey: string | undefined = typeof f.sourceKey === 'string' ? f.sourceKey : sources[0]?.key;

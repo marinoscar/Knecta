@@ -11,7 +11,7 @@ import { buildAgentGraph } from './graph';
 import { OsiSpecService } from './osi/osi-spec.service';
 import { SemanticModelTracer } from './utils/semantic-model-tracer';
 import { resolveDataAgentSettings, resolveSemanticModelSettings } from '../../common/schemas/settings.schema';
-import { loadRunScope, runTableName, severalSources, withSourceKeys } from '../sources/run-sources';
+import { loadRunScope, queryRunTables, runTableName, severalSources, withSourceKeys } from '../sources/run-sources';
 import type { TableReference } from '../sources/run-selection';
 import type { RegenerationContext } from '../regeneration/regeneration-types';
 import { resolveSemanticModelAgentConfig } from '../domains/domains-llm';
@@ -66,7 +66,10 @@ export class AgentService {
     /** SMQ.16: regenerate part of an existing model (merged into it, never a new model) */
     regeneration?: RegenerationContext | null,
   ) {
-    const { sources, added, tables } = await loadRunScope(this.prisma, selection, regeneration?.semanticModelId);
+    const scope = await loadRunScope(this.prisma, selection, regeneration?.semanticModelId);
+    const { sources, added } = scope;
+    // The query datasets a regeneration describes again are read through their query, after the tables (#673)
+    const tables = [...scope.tables, ...queryRunTables(regeneration?.queryDatasets ?? [], regeneration?.base, sources)];
     if (regeneration && severalSources(sources)) {
       // The stored datasets name their source from the start, as they will when the run is merged
       const modelSources = sources.filter((s) => !added.includes(s));
@@ -95,6 +98,7 @@ export class AgentService {
       maxSampleValues: semanticModelSettings.profiling.maxSampleValues,
       columnsPerCall: semanticModelSettings.describe.columnsPerCall,
       denyPatterns: resolveDataAgentSettings(systemSettings?.dataAgent).valueIndex.denyPatterns,
+      queryTimeoutSeconds: semanticModelSettings.queryDatasets.testTimeoutSeconds,
       proveRelationships: semanticModelSettings.proveRelationships.enabled,
       // SMQ.8: propose_metrics limit and check_metrics dry run
       metricsMaxPerModel: semanticModelSettings.metrics.maxPerModel,

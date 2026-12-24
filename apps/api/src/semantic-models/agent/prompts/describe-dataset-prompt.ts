@@ -88,11 +88,21 @@ Example 2 (opaque name, no evidence of meaning):
 {"name":"x7_flag","type":"integer","distinct":2,"empty":"40%","range":["0","1"]}
 → {"name":"x7_flag","label":"X7 Flag","description":null,"is_time":false,"synonyms":[]}`;
 
+/**
+ * How a prompt names the source of a query dataset: the tables it reads, never
+ * the query text (docs/research/datasets-from-a-query.md, section 21, point 92).
+ */
+export function queryDatasetLabel(reads: readonly string[] | undefined): string {
+  return reads && reads.length > 0 ? `a query over ${reads.join(', ')}` : 'a query';
+}
+
 export function buildDescribeDatasetPrompt(params: DescribePromptParams): string {
   const { profile, batch } = params;
   const partial = batch.count > 1;
+  // A query dataset (#673) is named by its dataset and the tables it reads: the query text never enters a prompt
+  const query = profile.queryDataset !== undefined;
   const header = [
-    `Table: ${profile.table}`,
+    query ? `Dataset: ${profile.queryDataset} (${queryDatasetLabel(profile.queryReads)})` : `Table: ${profile.table}`,
     `Database: ${params.databaseName}`,
     params.connection ? `Connection: ${params.connection}` : null,
     `Model: ${params.modelName}`,
@@ -106,7 +116,9 @@ export function buildDescribeDatasetPrompt(params: DescribePromptParams): string
     ? `\n\nThis table is wide and is described in ${batch.count} parts. This is part ${batch.index} of ${batch.count}: describe only the ${batch.columns.length} columns listed below. All column names of the table, for context: ${profile.columns.map((c) => c.name).join(', ')}`
     : '';
 
-  return `${contextBlock(params.context)}You describe one database table for a semantic model, from the evidence below.
+  return `${contextBlock(params.context)}You describe one ${query ? 'dataset, the result of a query,' : 'database table'} for a semantic model, from the evidence below.${
+    query ? ' Its columns are the columns of the result; describe it as you would a table.' : ''
+  }
 
 ## Table
 ${header}${summary}
@@ -123,7 +135,7 @@ ${params.instructions ? `\n## Instructions from the user\n${params.instructions}
 - "is_time" is true only for date or time columns, or text columns with a "date_format".
 - A column with "all_empty" gets a label only; its description is written by the system.
 - Return exactly one entry in "fields" for each column listed above, with "name" exactly as given. Do not add columns.
-- "dataset.name" is the table name without the schema: ${profile.name}.
+- "dataset.name" is ${query ? 'the name of the dataset' : 'the table name without the schema'}: ${profile.name}.
 - Labels are short and readable ("Customer ID" for customer_id). Descriptions are one or two plain sentences.
 
 ## Output

@@ -534,7 +534,7 @@ A `failed` pair is stored `rejected`, outside the model, with its proposal. A `p
 
 Ossie allows a dataset `source` to be a query. The design is in [datasets-from-a-query.md](../research/datasets-from-a-query.md) (sections 6, 7, 9, 10 and 11); it is binding and has the detail.
 
-**Built by #668:** recognising a query, the extension values, the read-only check, the list of tables read, the relation helper and the settings. **Built by #669:** the test of a query ([below](#testing-a-dataset-query-669)), the only step that runs one on a warehouse. **Built by #671:** the [AI draft](#drafting-a-dataset-query-with-ai-671). **Built by #670:** [creating and checking](#creating-and-checking-a-dataset-from-a-query-670) a query dataset. There is no web screen yet. The editor, the other readers of the model, the Data Agent, the Ontology Doctor and queries over several connections come in #672 to #677. Until then, do not assume that any of them handles a query dataset.
+**Built by #668:** recognising a query, the extension values, the read-only check, the list of tables read, the relation helper and the settings. **Built by #669:** the test of a query ([below](#testing-a-dataset-query-669)). **Built by #671:** the [AI draft](#drafting-a-dataset-query-with-ai-671). **Built by #670:** [creating and checking](#creating-and-checking-a-dataset-from-a-query-670) a query dataset. **Built by #673:** the [other readers of the model](#reading-a-query-dataset-673). There is no web screen yet. The editor (#672), the Data Agent (#674), the Ontology Doctor (#675) and queries over several connections (#676) are not built. Until then, do not assume that any of them handles a query dataset.
 
 **How a query is recognised.** `parseDatasetSource(dataset, sources?)` returns `ParsedSource`, with `kind: 'table'`, `'query'` or `'none'`; `datasetTable` gives the table of a table dataset (else null) and `isQueryDataset` answers the question alone. The text is classified before it is split at dots:
 
@@ -755,20 +755,48 @@ A row from the first is `KEY_HAS_NULLS`, a row from the second `KEY_NOT_UNIQUE`.
 
 **Origin and audit.** Origin is `user`. `from-query` writes `semantic_model.dataset_query_tested` and `semantic_model.element_created`. The create, replace, check and remap rows carry `sourceKind: "query"`, never the query. Only the authoring routes use `DatasetQueryCheckService`; no MCP tool and no Data Agent code does (`apps/api/test/architecture/semantic-model-authoring.spec.ts`).
 
-**Proofs and dry runs do not read a query dataset yet.** A relationship proof with a query dataset at either end, and a metric dry run that would read one, are `inconclusive` with reason `QUERY_DATASET_NOT_SUPPORTED_YET`, and send nothing to the warehouse. This holds for `elements/check`, `recheck` (**Run the proof again**, **Check again**), generation and regeneration, and the Ontology Doctor's full examination, until #673 and #675. The guards are in `proveRelationship` (`agent/relationships/prove-relationship.ts`), in the proof between connections (`proveBetween` and `proveAcrossSources`, `agent/relationships/cross-source/`) and in `dryRunMetric` (`agent/metrics/metric-checks.ts`).
+**Known limit.** The 429 of a replace is tested at service level, not over HTTP.
 
-**Known limits.**
+**Not exercised:** Snowflake and DuckDB.
 
-- The parser refuses a doubled quote in an alias (`AS "a""b"`), and in some table name positions, as `not_parsed`. It fails closed.
-- The guards of the proof and the dry run recognise a query dataset from the dataset in the document alone, without the model's sources.
-- The AI drafts and suggestions put the query text into the model prompt where the table name goes. To be reviewed in #673.
-- Schema drift skips a query dataset without saying so, until #673.
-- The 429 of a replace is tested at service level, not over HTTP.
+### Reading a query dataset (#673)
 
-**Not exercised:** Snowflake and DuckDB. Relationship proofs and the other readers over a query dataset are #673.
+Design record: [datasets-from-a-query.md](../research/datasets-from-a-query.md), sections 14.1 and 21. Code: `sources/dataset-relation.ts` (pure), `sources/dataset-relation-session.ts`, `discovery/discovery.service.ts` (`relationRefs`), `elements/dataset-columns.service.ts`, `regeneration/query-drift.ts`, `interchange/import-queries.ts`.
+
+Every reader checks the stored query against the [read-only rules](#query-as-a-dataset-source-668) again before anything connects. The length limit is not applied again. A query over several sources is not read (#676).
+
+**Proofs and dry runs.** Both forms are built in code:
+
+| Reader | Form |
+|---|---|
+| Relationship proof, recheck and the key reads between two connections | A CTE in front of the statement: `WITH knecta_from_rows AS (<query>) ...` |
+| Metric dry run | The query in brackets under the dataset's name, run through `runValidatedQuery` |
+
+The measures and reason codes are those of a table. The rules are checked twice: before the check starts, and again where the statement is built. The whole statement then passes `validateReadOnly` and runs on the driver's read-only path.
+
+| Outcome of `inconclusive` | When |
+|---|---|
+| `QUERY_NOT_READ_ONLY` | The stored query no longer passes the rules (nothing is sent), or PostgreSQL refuses a write (`25006`) |
+| `QUERY_DATASET_NOT_SUPPORTED_YET` | A query over several sources (#676), or a caller that passes no sources (the Ontology Doctor, #675) |
+| `unsupported_engine` | The connection runs no dataset query |
+
+**Columns.** The columns of a query dataset are those of its result, read by a zero-row run and used by the remap of a field, the check of a field and `GET .../elements/:elementId/columns`. They are cached in the API process per model version and query, for at most 10 minutes and 200 entries. Limits:
+
+- The tables under a query can change while the model does not, so an answer can be up to 10 minutes old. A column that is not in the cached answer is looked for in a new run.
+- Only a successful answer is cached. Only a run counts toward the 20 query tests per user per minute.
+- `queryDatasets.enabled` is looked at before the cache: while it is off, the columns route, the remap of a field and the check of a field of a query dataset answer 403 `QUERY_DATASETS_DISABLED`, a cached answer included.
+
+**Read-only session.** Drift, the profile of a regeneration and the value index read a stored query in a session of their own (`withDatasetRelation`), with `testTimeoutSeconds` for each statement. Each statement passes `validateReadOnly`. They work while `queryDatasets.enabled` is off.
+
+**Import.** `POST import` checks each query dataset in code: the rules for one source of the model, a `primary_key`, `enabled`, and the tables it reads by catalog listing. No query is run. A failure is a problem in `IMPORT_INVALID`, on a dry run too (codes in [API.md](../API.md#post-semantic-modelsidimport)). Imported query datasets get `source_kind` and `source_keys`. A `source` that is neither a table nor a query and has a space outside quotes is refused unless the model already stores it.
+
+**Export.** Both `spec=0.1.1` and `spec=0.3` write the query as the `source` string. There is no 0.3 import.
+
+**Prompts.** No prompt of the generation steps, the element drafts or the suggestions holds a dataset's query text. A description prompt names the dataset and the tables the query reads; the others say "a query". The [query draft](#drafting-a-dataset-query-with-ai-671) is the exception by design: it sends the query in the editor.
+
+**Not exercised:** Snowflake, file connections on a real driver, and a model call.
 
 ---
-
 ## API Endpoints
 
 All endpoints require authentication. Base path: `/api/semantic-models`
@@ -1951,7 +1979,7 @@ The dry run (last) builds the SQL with `buildMetricSql` and runs it through `run
 **Portable form and repair** (#563).
 
 - `portableMetricExpression` (`agent/metrics/portable-expression.ts`, code, no model) rewrites `AGG(x) FILTER (WHERE c)` to `AGG(CASE WHEN c THEN x END)` on every warehouse (`COUNT(*)` to `COUNT(CASE WHEN c THEN 1 END)`; `DISTINCT` stays; `count_if(x)` takes both conditions joined with `AND`). Nothing else in the text changes. The text is left as it is when it does not parse or a filter has no exact form (several arguments, a function that is not a known aggregate). `pickExpression` (`ontologies/utils/graph-v2.util.ts`) and the earlier-turn metric definitions in the Data Agent's conversation context apply the same rewrite, so existing ontologies need no rebuild; what is stored does not change.
-- Metrics that fail only because the warehouse refused the formula (not a transient error) then get **one** structured call together (`agent/metrics/repair-metrics.ts`, `agent/prompts/repair-metrics-prompt.ts`; phase `metrics`), each with its warehouse error (at most 500 characters). A repaired formula is taken only when it uses the same columns and passes every check and the dry run again; otherwise the metric stays `dry_run_failed`. A failed call changes nothing and never fails the run. The error text goes into the prompt only (and so the LLM trace), never into evidence, state, the report or a log.
+- Metrics that fail only because the warehouse refused the formula (not a transient error) then get **one** structured call together (`agent/metrics/repair-metrics.ts`, `agent/prompts/repair-metrics-prompt.ts`; phase `metrics`), each with its warehouse error (at most 500 characters; for a metric whose dry run read a query dataset, only the kind and the code of the error, such as `undefined column (SQLSTATE 42703)`, never the message, which can quote the query). A repaired formula is taken only when it uses the same columns and passes every check and the dry run again; otherwise the metric stays `dry_run_failed`. A failed call changes nothing and never fails the run. The error text goes into the prompt only (and so the LLM trace), never into evidence, state, the report or a log.
 - `evidence.repaired` is `true` when the formula that passed is not the one written (portable form or repair), `false` when a repair was tried and the metric stays rejected.
 
 **Element rows** (`elements/metric-elements.ts`): a kept metric gets an element with check status `passed`, `inconclusive` or `not_checked` ([cross-source](#generation-over-several-sources-644)) and review status `needs_review`. A rejected metric gets an element with its `proposal`, review status `rejected`, check status `failed` and the reason code. Evidence holds names and codes only: never a value, the SQL or a warehouse error text.
@@ -2587,7 +2615,7 @@ The same `POST .../elements/:elementId/recheck` also takes a metric (datasets an
 
 **Field name and column name.** After a remap a field and its column can have different names. Whatever turns the document into SQL reads the column: the relationship proof, the metric checks and the `fromColumns` / `toColumns` of the ontology graph (`sourceColumnsOf`, `withSourceColumns`). A model whose fields are named like their columns gives the same result as before.
 
-**Query datasets.** For a field of a [query dataset](#creating-and-checking-a-dataset-from-a-query-670) the columns are those of the query result, read by a zero-row run.
+**Query datasets.** For a field of a [query dataset](#creating-and-checking-a-dataset-from-a-query-670) the columns are those of the query result, read by a zero-row run and [cached](#reading-a-query-dataset-673).
 
 **Dry run.** `dryRun: true` returns the same response and writes nothing. `If-Match` is then optional, but a stale one is still 409.
 
@@ -2986,7 +3014,7 @@ A person can regenerate one or more datasets of a stored model, retry the tables
 | Field | Type | Notes |
 |---|---|---|
 | `scope` | `datasets` \| `failed_tables` \| `new_tables` | Required |
-| `datasets` | string[] (1-200) | Required for `datasets`: dataset names of the model. Each must name a `schema.table` source |
+| `datasets` | string[] (1-200) | Required for `datasets`: dataset names of the model. Each names a `schema.table` source or a query |
 | `tables` | array (1-200), see below | Required for `new_tables` (tables not in the model). Optional for `failed_tables` (default: every outstanding failed table) |
 | `instructions` | string (any length) | One-off instructions of this run, read after the context |
 | `includeMetrics` | boolean (default `false`) | Propose and check metrics again; off, `propose_metrics` is skipped with `metrics.answerReason: not_in_scope` |
@@ -3014,6 +3042,8 @@ The scope is stored in the run's `plan` column: `{ kind: "regeneration", scope, 
 The run's `instructions` column stores what the run reads: the context, a blank line, then the one-off `instructions` (either may be absent). Without a context it holds the one-off instructions unchanged, so every prompt is byte-identical to a run without the feature. The audit meta of `semantic_models:run:create` adds `contextMode`, `contextLength` and `contextSaved` (never the text).
 
 **Failed tables.** A table is an outstanding failed table when a completed run of the model reported it in `report.datasets.failed` and no dataset of the model has it as its source. `GET /api/semantic-models/:id` returns them as `failedTables: [{ table, sourceKey?, database?, reasonCode, message, runId }]` (newest first); retrying one that succeeds removes it from the list.
+
+**Query datasets.** `datasets` and `failed_tables` take a [query dataset](#reading-a-query-dataset-673). The run names it `(query).<dataset>` in `plan.tables`, `selectedTables`, progress and failed entries, and lists it in `plan.queryDatasets`; it is never in the stored selection of tables. Its fields are described from a profile of the query, read in the read-only session with the usual sample size and deny patterns. The run never rewrites the query: `source`, `source_keys` and `primary_key` stay as stored (`unique_keys` can change with the sample). A field whose column left the result is flagged `column_missing`. A query that cannot be read fails with a reason code (such as `query_not_read_only`, `query_fails`, `query_column_missing`, `timeout`), stays in the model and is listed in `failedTables` with `sourceKind: "query"` until a later run describes it. `new_tables` takes tables only; a table that only a query reads is not in the model.
 
 ### How the graph runs
 
@@ -3082,6 +3112,8 @@ A regeneration run's report adds a `regeneration` block: `semanticModelId`, `sco
 A catalog read that fails makes that schema (`schemas[].status: inconclusive` with `reasonCode`) or table inconclusive (never "no drift"); `status` is `partial` when some reads failed and `inconclusive` when none succeeded. A field with a computed expression is counted in `uncheckedFields`.
 
 **Several sources.** The response adds `sources: [{ key, status, reasonCode? }]`, and every entry of `schemas`, `newTables`, `removedTables`, `newColumns`, `removedColumns`, `changedTypes` and `inconclusiveTables` carries `sourceKey`, and `database` when the source has several databases. A source's `status` is `checked`; `partial` when some of its reads failed; `unavailable` when none answered. A source with nothing to read (no dataset in the model and no schema from a run) is left out of `sources`. The datasets of an unavailable source are in `inconclusiveTables`: nothing is said about their changes. A dataset whose source cannot be told is there with `source_unknown`, and makes the overall status `partial` (or `inconclusive` when nothing was read). With one source there is no `sources` and no `sourceKey`. Type comparison uses the field's stored `data_type` (compared case-insensitively); a field with no stored type is not compared. 409 `MODEL_EMPTY` when the model has no document.
+
+**Query datasets.** A [query dataset](#reading-a-query-dataset-673) is compared through its query: a table it reads that the listing no longer has (`removedTables`), and its result columns, read by a zero-row run, against its fields (`newColumns`, `removedColumns`, `changedTypes`). Its entries have `sourceKind: "query"`, and the column entries an empty `table`. It never adds a `newTables` entry. When it cannot be compared it is in `inconclusiveTables` with a reason code, never "no drift": `query_not_read_only` or `query_table_not_in_model` (nothing is sent), `multi_source_not_supported`, `source_unresolved`, `engine_not_supported`, `query_table_missing`, `query_column_missing`, `query_fails`, `timeout`, `permission_denied`, `not_supported`, `connection_unavailable`, or the reason of a listing that failed. Limits: a query that names a dropped column fails as `query_column_missing` and is not in `removedColumns` (only a `SELECT *` style query is); a table the login can no longer see looks removed. The web drift dialog does not show `sourceKind` or these codes yet.
 
 Code: `apps/api/src/semantic-models/regeneration/`. Tests: `regeneration/__tests__/` (merge rules, drift, proposals), `apps/api/test/benchmark/__tests__/generation-regeneration-replay.spec.ts` (a stubbed regeneration of one dataset and a failed-table retry through the real graph on the fixture suite) and `apps/api/test/semantic-model-regeneration.pg.integration.spec.ts` (drift and run creation on PostgreSQL, opt-in with `SMQ_REGEN_IT_DATABASE`).
 

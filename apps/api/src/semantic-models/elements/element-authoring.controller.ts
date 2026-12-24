@@ -41,6 +41,7 @@ export class ElementAuthoringController {
       'The new rows have origin `user`, `needs_review` and `not_checked`, also when a rejected element had the same key. No statement runs on the data source: check again after the save. ' +
       '422 carries `details.problems` with pointers inside the fragment (`/relationships/<i>` for a relationship of the dataset) and `details.documentProblems` with pointers into the model. ' +
       'A dataset whose `source` is a query is taken when the read-only rules pass and it has a `primary_key` (no connection is opened): 422 QUERY_NOT_READ_ONLY or QUERY_TABLE_NOT_FOUND with `details.problems`, PRIMARY_KEY_REQUIRED; 403 QUERY_DATASETS_DISABLED. ' +
+      'For such a dataset `datasetSource` may be `{ sourceKey }` of a source the model has, which is the one source its query reads (as `source_keys: [key]` in the fragment); a connection, or a fragment that states another source, is 422 QUERY_DATASET_SOURCE_NOT_ALLOWED. ' +
       'Requires `semantic_models:write`; audited `semantic_model.element_created` (ids, kind, key and counts; `sourceKind: "query"` for a query dataset, never the query).',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
@@ -116,12 +117,14 @@ export class ElementAuthoringController {
       'When it is valid and `run` is not false, the read-only check of its kind runs: the table and columns of a dataset or field in the live catalog, the proof of a relationship ' +
       '(`datasetFragment` gives a side that is not saved yet), or the checks and dry run of a metric. A check that cannot run is `inconclusive`. ' +
       'It runs on the connection of the dataset; `datasetSource` names it for a dataset that is not stored yet (the `fragment` of a new dataset, or the `datasetFragment` of a relationship), as in the create body, and stores nothing. ' +
+      'For a query dataset `datasetSource` is `{ sourceKey }` of a source the model has (the source its query reads); a connection is 422 QUERY_DATASET_SOURCE_NOT_ALLOWED. ' +
       'A relationship between two connections is proven on a sample of keys. A metric over two connections is `not_checked`. ' +
       '`warnings` (`plain_aggregate`, `rows_without_match`) never change the status. Nothing is stored. ' +
       'A dataset whose `source` is a query is checked against the query instead of the catalog: the read-only rules (a refused query is `valid: false` with `check.reasonCode` QUERY_NOT_READ_ONLY, and no connection is opened), ' +
       'the tables (QUERY_TABLE_NOT_FOUND), a zero-row run (QUERY_FAILS), every field\'s column in the result (QUERY_COLUMN_MISSING) with a type that fits (QUERY_TYPE_MISMATCH), ' +
       'and the primary key without a duplicate (KEY_NOT_UNIQUE) and without a null (KEY_HAS_NULLS). ' +
-      'A relationship with a query dataset at either end, and a metric whose dry run would read one, are not checked on the warehouse yet: `inconclusive` with QUERY_DATASET_NOT_SUPPORTED_YET, and no statement is sent. ' +
+      'A relationship with a query dataset at either end is proved over the query in place of a table, and the dry run of a metric reads it the same way, with the same measures and reason codes, in the read-only session. ' +
+      'When the stored query no longer passes the read-only rules nothing is sent: `inconclusive` with QUERY_NOT_READ_ONLY. A query dataset over several sources is `inconclusive` with QUERY_DATASET_NOT_SUPPORTED_YET. ' +
       'Requires `semantic_models:write`; 30 per user per minute; audited `semantic_model.candidate_checked` (ids, kind and outcome).',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })

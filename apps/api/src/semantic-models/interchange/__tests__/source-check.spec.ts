@@ -45,7 +45,7 @@ describe('checkSources with several sources (#647)', () => {
     const t = service({ 'conn-ventas/erp': ['orders'] });
     const out = await t.check(doc(at('lost', 'crm.public.orders'), at('view', 'SELECT 1')));
     expect(out.status).toBe('inconclusive');
-    expect(out.unchecked.map((u) => [u.dataset, u.reason])).toEqual([['lost', 'source_unknown'], ['view', 'unparsed_source']]);
+    expect(out.unchecked.map((u) => [u.dataset, u.reason])).toEqual([['lost', 'source_unknown'], ['view', 'query_not_read']]);
     expect(t.listTables).not.toHaveBeenCalled();
   });
 

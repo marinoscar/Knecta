@@ -63,7 +63,8 @@ export function engineOfMetric(document: unknown, metric: StoredMetric, sources:
 const engineAt = (at: RunConnection | null, sources: readonly RunSource[]) => sources.find((s) => s.key === at?.sourceKey)?.dbType ?? null;
 
 function locateMetric(document: unknown, metric: StoredMetric, sources: readonly RunSource[]): { context: MetricCheckContext; at: RunConnection | null } {
-  const context = metricCheckContext(severalSources(sources) ? withSourceKeys(document, sources) : document, metric.dataset);
+  // With the sources, the dry run reads a query dataset through its query (#673)
+  const context = { ...metricCheckContext(severalSources(sources) ? withSourceKeys(document, sources) : document, metric.dataset), sources };
   // Every dialect of a formula names the same datasets
   const proposal = metricProposalFromFragment(metric.name, metric.fragment, null);
   const used = severalSources(sources)

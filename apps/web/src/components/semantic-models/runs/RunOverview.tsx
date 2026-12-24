@@ -3,6 +3,7 @@
  * stream) and on the run page (fed by polling): what it covers, its phases,
  * and, over several connections, the relationships it has checked.
  */
+import { failedCountWords, runTableName, runTableWords } from '../queryEntries';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Alert, Box, CircularProgress, LinearProgress, Paper, Typography } from '@mui/material';
 import { Block as StoppedIcon, CheckCircle as DoneIcon, RadioButtonUnchecked as WaitingIcon } from '@mui/icons-material';
@@ -157,7 +158,7 @@ export function RunOverview({ name, sources, tables, nameOf, context, startedBy,
         </Box>
         {failed.length > 0 && (
           <Alert severity="warning" sx={{ mt: 2, overflowWrap: 'anywhere' }}>
-            {`${failed.length} table(s) failed so far: ${failed.join(', ')}`}
+            {`${failed.some((t) => runTableName(t) !== t) ? failedCountWords(failed) : `${failed.length} table(s)`} failed so far: ${failed.map(runTableWords).join(', ')}`}
           </Alert>
         )}
         {children}

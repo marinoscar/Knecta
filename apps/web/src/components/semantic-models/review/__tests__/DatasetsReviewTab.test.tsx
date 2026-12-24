@@ -671,3 +671,93 @@ describe('connection of a dataset', () => {
     expect(screen.queryByRole('combobox', { name: 'Connection' })).not.toBeInTheDocument();
   });
 });
+
+/** #673: a dataset whose source is a query, on the screens that read one. */
+describe('DatasetsReviewTab, a dataset from a query', () => {
+  const QUERY = 'SELECT o.order_id, c.name FROM public.orders o JOIN public.customers c ON c.customer_id = o.customer_id';
+  const withQuery = () => {
+    const document = makeDocument();
+    document.semantic_model[0].datasets.push({
+      name: 'order_names',
+      source: QUERY,
+      primary_key: ['order_id'],
+      custom_extensions: knecta({ source_kind: 'query' }),
+      fields: [{ name: 'order_id', expression: expr('order_id') }],
+    } as never);
+    return document;
+  };
+  const FAILED = [{ table: '(query).order_names', sourceKind: 'query' as const, dataset: 'order_names', reasonCode: 'query_table_missing', message: 'gone', runId: 'run-0' }];
+
+  beforeEach(() => {
+    datasets = [...DATASETS, element({ id: 'd-3', key: 'order_names', name: 'order_names', dataset: 'order_names' })];
+    fields = FIELDS;
+    serve();
+  });
+  afterEach(() => {
+    restoreViewport?.();
+    restoreViewport = null;
+  });
+
+  it('keeps a failed query dataset as the dataset it is, and regenerates it by its name', async () => {
+    viewport(1400);
+    const user = userEvent.setup();
+    const onRegenerate = vi.fn();
+    renderTab({ document: withQuery(), canGenerate: true, onRegenerate, failedTables: FAILED, lastRun: null });
+
+    const list = await screen.findByRole('list', { name: 'Datasets of the model' });
+    // One row, marked failed: never a second row for a table that does not exist
+    await waitFor(() => expect(within(list).getAllByRole('button')).toHaveLength(3));
+    expect(list).not.toHaveTextContent('(query)');
+    await user.click(within(list).getByText('order_names'));
+
+    const detail = await screen.findByRole('region', { name: 'order_names' });
+    expect(detail).toHaveTextContent('The last generation run could not describe this dataset again from its query. The query reads a table that no longer exists.');
+    expect(detail).not.toHaveTextContent('(query)');
+    await user.click(within(detail).getByRole('button', { name: 'Regenerate this dataset' }));
+    expect(onRegenerate).toHaveBeenLastCalledWith({ scope: 'datasets', datasets: ['order_names'] });
+  });
+
+  it('opens the editor of the dataset a link with ?edit=1 names', async () => {
+    viewport(1400);
+    renderTab({ document: withQuery() }, `/semantic-models/${MODEL}/datasets?dataset=orders&edit=1`);
+    expect(await screen.findByRole('dialog', { name: 'Edit orders' })).toBeInTheDocument();
+  });
+
+  it('opens the editor on the query step for a link with ?edit=query ("Edit query" of Schema changes), once', async () => {
+    viewport(1400);
+    const user = userEvent.setup();
+    renderTab({ document: withQuery(), source: { connectionId: 'c-1', connectionName: 'Sales Postgres', dbType: 'postgresql', databaseName: 'retail' } as never }, `/semantic-models/${MODEL}/datasets?dataset=order_names&edit=query`);
+    expect(await screen.findByRole('heading', { name: 'Edit the query of order_names' })).toBeInTheDocument();
+    // Under the query step is the editor of the dataset; closing the step leaves it, and the link does not open it again
+    await user.click(within(screen.getAllByRole('dialog').slice(-1)[0]).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('heading', { name: 'Edit the query of order_names' })).not.toBeInTheDocument());
+    expect(screen.getByRole('dialog', { name: 'Edit order_names' })).toBeInTheDocument();
+  });
+
+  it('opens the editor alone for a table dataset, whatever the link says', async () => {
+    viewport(1400);
+    renderTab({ document: withQuery() }, `/semantic-models/${MODEL}/datasets?dataset=orders&edit=query`);
+    expect(await screen.findByRole('dialog', { name: 'Edit orders' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: /Edit the query of/ })).not.toBeInTheDocument();
+  });
+
+  it('names what a retry of every failure is about: the dataset, or tables and queries', async () => {
+    viewport(1400);
+    const onRegenerate = vi.fn();
+    const { unmount } = render(
+      <DatasetsReviewTab modelId={MODEL} document={withQuery()} modelVersion={VERSION} lastRun={null} canWrite canGenerate onRegenerate={onRegenerate} failedTables={FAILED} onChanged={vi.fn()} onReload={vi.fn()} />,
+      { wrapperOptions: { route: `/semantic-models/${MODEL}/datasets` } },
+    );
+    expect(await screen.findByRole('button', { name: 'Retry order_names' })).toBeInTheDocument();
+    unmount();
+    renderTab({ document: withQuery(), canGenerate: true, onRegenerate, lastRun: null, failedTables: [...FAILED, { table: 'public.inventory_snapshots', reasonCode: 'timeout', message: 'timed out', runId: 'run-0' }] });
+    expect(await screen.findByRole('button', { name: 'Retry 2 failed tables and queries' })).toBeInTheDocument();
+  });
+
+  it('opens no editor from the link without the write permission', async () => {
+    viewport(1400);
+    renderTab({ document: withQuery(), canWrite: false }, `/semantic-models/${MODEL}/datasets?dataset=orders&edit=1`);
+    await screen.findByRole('region', { name: 'orders' });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+});

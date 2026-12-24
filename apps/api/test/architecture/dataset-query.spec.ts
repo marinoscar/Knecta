@@ -22,9 +22,11 @@ const PARSER = 'semantic-models/sources/dataset-source.ts';
 /** Files under `semantic-models/` that call the drivers' validator, and on what. */
 const OTHER_VALIDATOR_USERS: Record<string, string> = {
   'semantic-models/elements/relationship-recheck.service.ts': 'the proof statement of a relationship, built in code',
+  'semantic-models/sources/dataset-relation-session.ts':
+    'the final statement over the relation of a query dataset (drift, profile, value index: #673), after the decider passed the query',
 };
 
-const DECIDER_FUNCTIONS = ['checkDatasetQuery', 'analyzeDatasetQuery', 'datasetQueryReads', 'datasetRelationSql', 'datasetCteSql', 'datasetQueryBody'];
+const DECIDER_FUNCTIONS = ['checkDatasetQuery', 'analyzeDatasetQuery', 'datasetQueryReads', 'datasetRelationSql', 'datasetRelationRef', 'datasetCteSql', 'datasetQueryBody'];
 /** The verdicts only the decider gives. `not_parsed`, `multiple_statements` and `unknown_table` are words other code uses too. */
 const VERDICT_CODES = ['not_a_select', 'writes_data', 'locks_rows', 'query_too_long'];
 

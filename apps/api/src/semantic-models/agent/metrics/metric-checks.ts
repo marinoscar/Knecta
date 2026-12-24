@@ -25,6 +25,12 @@
  * row). A dry run that cannot run (switched off, no connection, a timeout or
  * a permission error) is `inconclusive`, never `passed`.
  *
+ * A metric over a query dataset (#673) is checked the same way: its columns
+ * are the fields of the dataset, its join path the relationships of the model,
+ * and its dry run reads the query of the dataset in brackets, never the name
+ * of the dataset as a table. A query that no longer passes the rules of a
+ * dataset query sends nothing: `inconclusive`, `QUERY_NOT_READ_ONLY`.
+ *
  * Evidence holds check outcomes, `dataset.field` names, counts and timings:
  * never a warehouse value, the metric value, the expression or an error text
  * from the warehouse (it can quote a value).
@@ -53,7 +59,11 @@ import {
   isQueryDataset,
   sourceNames,
   statedSourceKey,
+  statedSourceKeys,
 } from '../../sources/dataset-source';
+import { QUERY_NOT_READ_ONLY, checkedDatasetRef, datasetQueryDialect } from '../../sources/dataset-relation';
+import { engineOfDataset, type RunSource } from '../../sources/run-sources';
+import { queryDatasetObstacle } from '../relationships/prove-relationship';
 import type { DiscoveryService } from '../../../discovery/discovery.service';
 import {
   MetricAst,
@@ -64,6 +74,7 @@ import {
   tryParseMetricExpression,
 } from './metric-expression';
 import { portableMetricExpression } from './portable-expression';
+import { dryRunErrorKind } from './dry-run-error-kind';
 
 export const METRIC_CHECKS = [
   'parses',
@@ -94,7 +105,11 @@ export type DryRunInconclusiveReason =
   | 'dry_run_unavailable'
   | 'dry_run_not_built'
   | 'dry_run_error'
-  /** #670: the metric reads a query dataset, which the dry run cannot write as a relation yet (#673). */
+  /** #673: the query of a query dataset the metric reads no longer passes the read-only rules; nothing was sent. */
+  | typeof QUERY_NOT_READ_ONLY
+  /** The engine of a query dataset the metric reads runs no dataset query. */
+  | 'unsupported_engine'
+  /** The metric reads a query dataset that the dry run cannot read: one over several sources (#676), or a caller that gives no sources. */
   | typeof QUERY_DATASET_NOT_SUPPORTED_YET;
 
 /** Reason of a metric that no check can run: its datasets are in several sources (#644). */
@@ -192,12 +207,22 @@ export interface MetricCheckContext {
   foreignKeys?: (ForeignKeyInfo & SourceScope)[];
   /** Dataset that an unqualified column belongs to (a metric declared on a dataset). */
   defaultDataset?: string;
+  /**
+   * The sources of the model (#673). With them the dry run reads a query
+   * dataset through its query; without them it cannot tell the engine of the
+   * query or check its tables, and stays `inconclusive`.
+   */
+  sources?: readonly RunSource[];
 }
 
-/** Result of one dry run, without any value. `error` is for the repair prompt only: never store or log it. */
+/**
+ * Result of one dry run, without any value. `error` is for the repair prompt
+ * only: never store or log it. `errorCode` is the code the driver set on the
+ * error (SQLSTATE or a number), never text.
+ */
 export type MetricDryRunResult =
   | { ok: true; rows: number; firstValueNull: boolean; ms: number }
-  | { ok: false; stage: 'validate' | 'execute'; transient: boolean; ms: number; error?: string };
+  | { ok: false; stage: 'validate' | 'execute'; transient: boolean; ms: number; error?: string; errorCode?: string | number };
 
 /** `datasets` are the names of those the SQL reads, all of one source. */
 export type MetricDryRunner = (sql: string, datasets: string[]) => Promise<MetricDryRunResult>;
@@ -210,6 +235,10 @@ export interface CheckMetricsOptions {
    * Gets the warehouse error of a metric whose formula the warehouse refused
    * (`query_failed`, not transient). In memory only: the text can quote a
    * value, so it never enters an outcome, a log or the run report.
+   *
+   * #673: for a metric whose statement read a query dataset, `error` is not
+   * the message of the database, which can quote the person's query: it is
+   * the kind and the code of the error alone (`dryRunErrorKind`).
    */
   onQueryFailed?: (metricName: string, error: string) => void;
   /** Default `fail`. */
@@ -248,7 +277,9 @@ class ModelIndex {
 
   /** The keys of the sources these datasets name; one at most while the model has one source. */
   sourcesOf(names: string[]): string[] {
-    return [...new Set(names.map((n) => statedSourceKey(this.byName.get(lc(n)))).filter((k): k is string => k !== null))];
+    // A query dataset states the sources it reads, not one source of its own
+    const keysOf = (d: OSIDataset | undefined) => (isQueryDataset(d) ? statedSourceKeys(d) : [statedSourceKey(d)]);
+    return [...new Set(names.flatMap((n) => keysOf(this.byName.get(lc(n)))).filter((k): k is string => k !== null))];
   }
 
   dataset(name: string): OSIDataset | undefined {
@@ -627,9 +658,33 @@ export async function dryRunMetric(
   const model = {
     semantic_model: [{ name: 'check', datasets: ctx.datasets, relationships: ctx.relationships ?? [], metrics: [] }],
   };
-  const built = buildMetricSql(model, metric);
+  // #673: a query dataset is read through its query, in brackets where a table would be named.
+  // Its rules are checked while the statement is built: one that no longer passes sends nothing
+  type Obstacle = NonNullable<ReturnType<typeof queryDatasetObstacle>>;
+  const obstacles: Obstacle[] = [];
+  const sources = ctx.sources;
+  /** Whether the statement holds the query of a dataset: its error text then goes nowhere. */
+  let readsQuery = false;
+  const relationOf = (dataset: OSIDataset): string | null => {
+    if (!isQueryDataset(dataset, sources ?? [])) return null;
+    readsQuery = true;
+    const found = queryDatasetObstacle(dataset, sources);
+    const dialect = found ? null : datasetQueryDialect(engineOfDataset(dataset, sources!));
+    if (found || !dialect) {
+      obstacles.push(found ?? 'unsupported_engine');
+      // Never sent: the statement is dropped below
+      return '(SELECT 1)';
+    }
+    return checkedDatasetRef({ dataset, sources: sources! }, dialect);
+  };
+  let built: ReturnType<typeof buildMetricSql>;
+  try {
+    built = buildMetricSql(model, metric, { relationOf });
+  } catch {
+    return { outcome: 'inconclusive', reason: QUERY_NOT_READ_ONLY, stage: 'build' };
+  }
+  if (obstacles.length > 0) return { outcome: 'inconclusive', reason: obstacles[0], stage: 'build' };
   if ('error' in built) return { outcome: 'inconclusive', reason: 'dry_run_not_built', stage: 'build' };
-  if (readsQueryDataset(ctx, metric, built.sql)) return { outcome: 'inconclusive', reason: QUERY_DATASET_NOT_SUPPORTED_YET, stage: 'build' };
   let res: MetricDryRunResult;
   try {
     res = await opts.dryRun(built.sql, datasetsUsed);
@@ -637,7 +692,7 @@ export async function dryRunMetric(
     return { outcome: 'inconclusive', reason: 'dry_run_error' };
   }
   if (!res.ok) {
-    if (!res.transient && res.error) opts.onQueryFailed?.(metric.name, res.error);
+    if (!res.transient && res.error) opts.onQueryFailed?.(metric.name, readsQuery ? dryRunErrorKind(res.error, res.errorCode) : res.error);
     return res.transient
       ? { outcome: 'inconclusive', reason: 'dry_run_error', stage: res.stage, ms: res.ms }
       : { outcome: 'failed', reason: 'query_failed', stage: res.stage, ms: res.ms };
@@ -645,23 +700,6 @@ export async function dryRunMetric(
   if (res.rows !== 1) return { outcome: 'failed', reason: res.rows === 0 ? 'no_rows' : 'query_failed', rows: res.rows, ms: res.ms };
   if (res.firstValueNull) return { outcome: 'failed', reason: 'returns_null', rows: 1, ms: res.ms };
   return { outcome: 'passed', rows: 1, ms: res.ms };
-}
-
-/**
- * #670: whether the dry run of a metric would read a query dataset. The
- * statement names every dataset as a table, and a query dataset has none: its
- * name could be another table of the warehouse. The statement is built again
- * from the table datasets alone; when that gives another statement, or none,
- * a query dataset is part of it and nothing is sent (#673 reads it as a
- * relation).
- */
-function readsQueryDataset(ctx: MetricCheckContext, metric: OSIMetric, sql: string): boolean {
-  const tables = ctx.datasets.filter((d) => !isQueryDataset(d));
-  if (tables.length === ctx.datasets.length) return false;
-  const names = new Set(tables.map((d) => d.name));
-  const relationships = (ctx.relationships ?? []).filter((r) => names.has(r.from) && names.has(r.to));
-  const built = buildMetricSql({ semantic_model: [{ name: 'check', datasets: tables, relationships, metrics: [] }] }, metric);
-  return 'error' in built || built.sql !== sql;
 }
 
 /** Errors that say nothing about the expression: the dry run is `inconclusive`. */
@@ -681,6 +719,7 @@ export function createValidatedMetricDryRunner(
 ): (sql: string) => Promise<MetricDryRunResult> {
   return async (sql: string) => {
     const started = Date.now();
+    let errorCode: string | number | undefined;
     const outcome = await runValidatedQuery({
       discoveryService,
       connectionId,
@@ -688,9 +727,14 @@ export function createValidatedMetricDryRunner(
       sql,
       maxRows: 1,
       repair: async () => null,
+      onFailure: (failure) => {
+        if (failure.attempt === 'final') errorCode = failure.code;
+      },
     });
     const ms = Date.now() - started;
-    if (!outcome.ok) return { ok: false, stage: outcome.stage, transient: TRANSIENT_ERROR.test(outcome.error), ms, error: outcome.error };
+    if (!outcome.ok) {
+      return { ok: false, stage: outcome.stage, transient: TRANSIENT_ERROR.test(outcome.error), ms, error: outcome.error, ...(errorCode !== undefined ? { errorCode } : {}) };
+    }
     const rows = outcome.result.rows ?? [];
     const first = rows[0] as unknown;
     const value = Array.isArray(first) ? first[0] : first && typeof first === 'object' ? Object.values(first as object)[0] : undefined;
