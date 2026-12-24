@@ -188,6 +188,11 @@ export function treatmentTarget(option: TreatmentOption, finding: DoctorFinding,
       // A data lake has no GRANT: the text is then a sentence for its administrator.
       return free(text ? { kind: 'copy', label: /^\s*grant\s/i.test(text) ? 'Copy the grant statement' : 'Copy the request', text } : null);
     }
+    case 'change_query_input': {
+      // #677: the change is made in the warehouse or in the query; when the treatment names the dataset, its query is one click away
+      const named = paramText(option, 'dataset');
+      return named ? needs('semantic_models:write', { kind: 'link', label: 'Open the dataset', to: datasetPath(modelId, named, null) }) : free(null);
+    }
     case 'test_connection':
       return needs('connections:test', {
         kind: 'link',

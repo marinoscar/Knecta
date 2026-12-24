@@ -229,7 +229,10 @@ export function readOnlyLayers(result: QueryTestResult, connectionName: string |
       : result.readOnlyLogin === false
         ? { state: 'The login can write', status: 'needs_attention' }
         : { state: 'Not checked', status: 'inconclusive' };
-  const who = connectionName ? `${connectionName}: ` : '';
+  // After a connection name the finding goes on in lower case ("Warehouse: read-only login."); with no name
+  // (not known, or a query over several connections) it is a sentence of its own.
+  const finding = result.readOnlyLogin === true ? 'read-only login.' : result.readOnlyLogin === false ? 'the login can change data. Ask for a login that can only read.' : 'not checked for this query.';
+  const loginFinding = connectionName ? `${connectionName}: ${finding}` : `${finding.charAt(0).toUpperCase()}${finding.slice(1)}`;
   return [
     {
       title: '1 · Knecta reads the query first',
@@ -246,9 +249,7 @@ export function readOnlyLayers(result: QueryTestResult, connectionName: string |
     },
     {
       title: '3 · Read-only login',
-      text: `The connection's login should have read permission only. ${who}${
-        result.readOnlyLogin === true ? 'read-only login.' : result.readOnlyLogin === false ? 'the login can change data. Ask for a login that can only read.' : 'not checked for this query.'
-      }`,
+      text: `The connection's login should have read permission only. ${loginFinding}`,
       ...login,
     },
   ];

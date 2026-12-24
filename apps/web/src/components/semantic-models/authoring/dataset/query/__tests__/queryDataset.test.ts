@@ -72,4 +72,18 @@ describe('what the API says about a query, in words', () => {
     // An engine with no read-only session says so
     expect(readOnlyLayers(passed({ readOnlySession: 'not_offered', readOnlyLogin: false }), 'Warehouse').slice(1).every((l) => l.status !== 'completed')).toBe(true);
   });
+
+  it('writes the login layer as whole sentences, with or without a connection name', () => {
+    const login = (r: Parameters<typeof readOnlyLayers>[0], name: string | null) => readOnlyLayers(r, name)[2].text;
+    const lead = "The connection's login should have read permission only. ";
+    expect(login(passed(), 'Warehouse')).toBe(`${lead}Warehouse: read-only login.`);
+    expect(login(passed(), null)).toBe(`${lead}Read-only login.`);
+    expect(login(passed({ readOnlyLogin: false }), null)).toBe(`${lead}The login can change data. Ask for a login that can only read.`);
+    expect(login(passed({ readOnlyLogin: null }), null)).toBe(`${lead}Not checked for this query.`);
+    expect(login(passed({ readOnlyLogin: false }), 'Warehouse')).toBe(`${lead}Warehouse: the login can change data. Ask for a login that can only read.`);
+    // No sentence starts in lower case, whatever the result
+    for (const r of [passed(), passed({ readOnlyLogin: false }), passed({ readOnlyLogin: null }), passed({ readOnlySession: 'not_offered' }), blocked()]) {
+      for (const layer of readOnlyLayers(r, null)) expect(layer.text).not.toMatch(/(^|[.!?] )[a-z]/);
+    }
+  });
 });

@@ -58,7 +58,7 @@ const CASES: Record<TreatmentAction, Case> = {
   revalidate_verified_query: { params: { queryId: 'q-1' }, expected: { kind: 'link', label: 'Open verified query', to: '/ontologies/onto-1?section=verified&query=q-1' }, needs: 'edit ontologies' },
   refresh_value_index: { params: {}, expected: { kind: 'action', label: 'Refresh stored values', action: 'refresh_value_index' }, needs: 'edit ontologies' },
   grant_read_access: { params: { statement: 'GRANT SELECT ON t TO <role>;' }, expected: { kind: 'copy', label: 'Copy the grant statement', text: 'GRANT SELECT ON t TO <role>;' } },
-  // #676: done in the warehouse or in the query editor; the confirming check-up is its own step
+  // #676: done in the warehouse or in the query editor; without a dataset in its params there is nowhere to send the person
   change_query_input: { params: { reason: 'input_too_large', table: 'crm.accounts' }, expected: null },
   test_connection: { params: {}, expected: { kind: 'link', label: 'Open connections', to: '/connections' }, needs: 'test connections' },
   open_model_validation: { params: {}, expected: { kind: 'link', label: 'Open the semantic model', to: '/semantic-models/sm-1' }, needs: 'edit semantic models' },
@@ -81,6 +81,17 @@ describe('treatmentTarget', () => {
       const { button } = treatmentTarget({ action, params: {} }, bare, ctx());
       expect(JSON.stringify(button)).not.toMatch(/undefined|"null"|=null/);
     }
+  });
+
+  it('leads from a query input to change to the dataset that has the query, when the treatment names it (#677)', () => {
+    const option = { action: 'change_query_input' as const, params: { reason: 'input_type_not_supported', dataset: 'customer_support', table: 'dbo.support_tickets', column: 'location' } };
+    expect(treatmentTarget(option, column, ctx())).toEqual({
+      button: { kind: 'link', label: 'Open the dataset', to: '/semantic-models/sm-1/datasets?dataset=customer_support' },
+      missing: null,
+    });
+    expect(treatmentTarget(option, column, ctx({ hasPermission: () => false }))).toEqual({ button: null, missing: 'edit semantic models' });
+    // The dataset of the finding's subject is not the treatment's: no dataset in the params, no button
+    expect(treatmentTarget({ ...option, params: { reason: 'input_too_large' } }, column, ctx()).button).toBeNull();
   });
 
   it('opens the remap dialog from the finding page, with the write permission', () => {
