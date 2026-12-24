@@ -18,6 +18,7 @@
  * (Apache-2.0, NVIDIA/auto-ontology commit 6fd52f0); the code is Knecta's own.
  */
 import type { QueryResult } from '../../../connections/drivers';
+import { compileDenyPatterns } from '../../../ontologies/value-index/deny-patterns';
 import type { FieldValueList, ValueMatch } from '../../../ontologies/value-index/value-index.types';
 import type { EmptyResultProbeInfo } from '../types';
 import { buildEmptyResultRepairPrompt, EmptyResultRepairFilter } from '../prompts/empty-result.prompt';
@@ -34,7 +35,6 @@ import {
   filterConditionSql,
   isEmptyResult,
   literalOnlyChanges,
-  matchesDenyPattern,
   MAX_EVIDENCE_VALUES,
   ProbeDataset,
   ResolvedFilter,
@@ -175,8 +175,9 @@ export async function runEmptyResultProbe(opts: EmptyResultProbeOptions): Promis
   info.outcome = 'unmatched';
   const withEvidence: Array<{ r: ResolvedFilter; evidence: Evidence }> = [];
   let restricted = 0;
+  const deny = compileDenyPatterns(opts.denyPatterns);
   for (const r of unmatched) {
-    if (r.sensitive || matchesDenyPattern([r.field, r.filter.column], opts.denyPatterns)) {
+    if (r.sensitive || deny.name(r.field) || deny.name(r.filter.column)) {
       restricted++; // no values for a denied or sensitive field: only "no row matches this filter"
       continue;
     }

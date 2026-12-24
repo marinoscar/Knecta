@@ -1,5 +1,6 @@
 import type { OSIDataset, OSIMetric, OSIRelationship } from '../../semantic-models/agent/osi/types';
-import { capitalize, compilePatterns, firstDimensionOfMetric, metricLabel } from './dimensions';
+import { capitalize, firstDimensionOfMetric, metricLabel } from './dimensions';
+import { compileDenyPatterns } from '../value-index/deny-patterns';
 
 /**
  * Starter questions of an ontology (DA4.22, #356). Pure: no I/O, no model
@@ -44,7 +45,7 @@ export function modelParts(model: unknown): StarterModelParts {
  * index's) keep sensitive fields, such as a person's name, out.
  */
 export function templateQuestions(parts: StarterModelParts, denyPatterns: ReadonlyArray<string> = []): string[] {
-  const deny = compilePatterns(denyPatterns);
+  const deny = compileDenyPatterns(denyPatterns);
   const out: string[] = [];
   for (const m of parts.metrics) {
     const dim = firstDimensionOfMetric(m, parts.datasets, parts.relationships, deny);

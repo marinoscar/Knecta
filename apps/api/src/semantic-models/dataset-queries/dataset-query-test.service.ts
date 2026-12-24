@@ -16,7 +16,7 @@ import { sourceNotDiscoverable } from '../../connections/source-discoverable';
 import type { SqlDialect } from '../../data-agent/agent/sql/sql-analysis';
 import { DiscoveryService } from '../../discovery/discovery.service';
 import { InMemoryRateLimiter } from '../../oauth/rate-limiter';
-import { compileDenyPatterns } from '../../ontologies/value-index/field-selection';
+import { compileDenyPatterns } from '../../ontologies/value-index/deny-patterns';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
 import type { DatasetQueryTestBody } from '../dto/dataset-query-test.dto';

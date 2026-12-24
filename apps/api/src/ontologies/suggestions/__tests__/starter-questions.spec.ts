@@ -1,6 +1,7 @@
 import { buildOsiModel } from '../../../benchmarks/packs/knecta-fixture/osi-model';
 import { DEFAULT_VALUE_INDEX_DENY_PATTERNS } from '../../../common/schemas/settings.schema';
 import { buildStarterQuestions, MAX_STARTER_QUESTIONS, modelParts, templateQuestions } from '../starter-questions';
+import { compileDenyPatterns } from '../../value-index/deny-patterns';
 import { dimensionFields, firstDimensionOfMetric, humanize, metricDatasets } from '../dimensions';
 
 /**
@@ -82,6 +83,12 @@ describe('starter questions on the fixture ontology (DA4.22)', () => {
     ]);
     const gross = parts.metrics.find((m) => m.name === 'gross_revenue')!;
     expect(firstDimensionOfMetric(gross, parts.datasets, parts.relationships)).toMatchObject({ dataset: 'products', field: 'product_name' });
+  });
+
+  it('nor a sensitive field named with a space or a hyphen (#738)', () => {
+    const fields = ['Full Name', 'E-Mail', 'Order Status'].map((name) => ({ name, dimension: { is_time: false } })) as any;
+    const deny = compileDenyPatterns(DEFAULT_VALUE_INDEX_DENY_PATTERNS);
+    expect(dimensionFields({ name: 'people', fields }, deny).map((d) => d.field)).toEqual(['Order Status']);
   });
 
   it('never takes a key or a time field as a dimension', () => {

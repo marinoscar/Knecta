@@ -43,6 +43,7 @@ import {
   type SqlTokenSpan,
 } from '../../connections/drivers/read-only-sql';
 import { ident, parseSelect, subqueryAst, type SqlDialect } from '../../data-agent/agent/sql/sql-analysis';
+import { namesInExpression, type DenyMatcher } from '../../ontologies/value-index/deny-patterns';
 import { datasetTable, formatDatasetSource, parseDatasetSource, sourceCovering, type SourceRef } from './dataset-source';
 import { readRelationTokens, type TokenReading } from './relation-tokens';
 
@@ -1476,13 +1477,13 @@ const EVERY_COLUMN: SensitiveColumns = { all: true, names: [], indexes: null };
  * names one. A query that is not read is sensitive as a whole. Pure; one
  * function for the test of a query, the value index and the profile.
  */
-export function sensitiveColumnsOfQuery(sql: string, dialect: SqlDialect, deny: readonly RegExp[]): SensitiveColumns {
+export function sensitiveColumnsOfQuery(sql: string, dialect: SqlDialect, deny: DenyMatcher): SensitiveColumns {
   return readSensitiveColumns(sql, dialect, deny) ?? EVERY_COLUMN;
 }
 
 /** `sensitiveColumnsOfQuery`; null when the statement is not read in this dialect. */
-function readSensitiveColumns(sql: string, dialect: SqlDialect, deny: readonly RegExp[]): SensitiveColumns | null {
-  const matches = (name: string | null | undefined): boolean => !!name && deny.some((re) => re.test(name));
+function readSensitiveColumns(sql: string, dialect: SqlDialect, deny: DenyMatcher): SensitiveColumns | null {
+  const matches = deny.name;
   let mentions: number;
   let root: any;
   try {
@@ -1583,10 +1584,10 @@ function readSensitiveColumns(sql: string, dialect: SqlDialect, deny: readonly R
 }
 
 /** Whether a result column is sensitive: by `sensitiveColumnsOfQuery`, or by its own name. */
-export function isSensitiveResultColumn(sensitive: SensitiveColumns, name: string, index: number | null, deny: readonly RegExp[]): boolean {
+export function isSensitiveResultColumn(sensitive: SensitiveColumns, name: string, index: number | null, deny: DenyMatcher): boolean {
   return (
     sensitive.all ||
-    deny.some((re) => re.test(name)) ||
+    deny.name(name) ||
     sensitive.names.includes(name.trim().toLowerCase()) ||
     (index !== null && (sensitive.indexes?.includes(index) ?? false))
   );
@@ -1603,7 +1604,7 @@ export function isSensitiveResultColumn(sensitive: SensitiveColumns, name: strin
  */
 export function sensitiveFieldsOfQueryDataset(
   dataset: unknown,
-  deny: readonly RegExp[],
+  deny: DenyMatcher,
   dialect?: SqlDialect | null,
 ): ((column: string) => boolean) & { queryNotRead: boolean } {
   const sql = typeof (dataset as { source?: unknown } | null)?.source === 'string' ? ((dataset as { source: string }).source as string) : '';
@@ -1612,10 +1613,9 @@ export function sensitiveFieldsOfQueryDataset(
   const all = readings.length === 0 || readings.some((r) => r.all);
   const names = new Set(readings.flatMap((r) => r.names));
   const sensitive = (column: string): boolean => {
-    if (all) return true;
-    // The names an expression over result columns holds; a text in it is no name
-    const words = column.replace(/'(?:[^']|'')*'/g, ' ').match(/[\p{L}_][\p{L}\p{N}_$]*/gu) ?? [];
-    return words.some((w) => names.has(w.toLowerCase()) || deny.some((re) => re.test(w)));
+    // A result column by its name as it is, or the names an expression over result columns holds
+    if (all || names.has(column.trim().toLowerCase())) return true;
+    return namesInExpression(column).some((n) => names.has(n.toLowerCase()) || deny.name(n));
   };
   // No reading reads the query: the rules refuse it too, so no reader sends it (their reason is the one to show)
   return Object.assign(sensitive, { queryNotRead: readings.length === 0 });

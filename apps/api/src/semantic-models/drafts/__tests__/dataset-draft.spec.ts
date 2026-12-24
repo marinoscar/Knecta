@@ -70,6 +70,20 @@ describe('profileFromFragment (SMA.4)', () => {
     expect(text).not.toContain('SECRET');
   });
 
+  it('does so for a column whose name has a space or a hyphen, and not for `table.column` (#738)', () => {
+    const dataset = {
+      ...people(),
+      fields: [
+        samples('E-Mail', ['SECRET-4']),
+        samples('contact', ['SECRET-5'], { expression: expr('"E-Mail"') }),
+        samples('greeting', ['SECRET-6'], { expression: expr('UPPER("Full Name")') }),
+        samples('segment', ['retail'], { expression: expr('UPPER(customer.name)') }),
+      ],
+    };
+    const profile = build(dataset, { facts: { maxSampleValues: 3, denyPatterns: ['e_?mail', '(full|customer)_?name'] } });
+    expect(profile.columns.map((c) => c.sampleValues)).toEqual([[], [], [], ['retail']]);
+  });
+
   it('reads an unsaved dataset as profile unavailable and a stored one with its counts', () => {
     const unsaved = build({ ...people(), fields: [field('person_id')] });
     expect(unsaved.columns[0]).toMatchObject({ status: 'inconclusive', distinctCount: null, isPrimaryKey: true });

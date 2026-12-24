@@ -9,6 +9,7 @@
  * code, a position and a name of the query's own; its text is never kept.
  */
 import type { WarehouseFailure } from '../../connections/drivers/warehouse-error';
+import type { DenyMatcher } from '../../ontologies/value-index/deny-patterns';
 import { isSensitiveResultColumn, type DatasetQueryRead, type SensitiveColumns } from '../sources/dataset-query';
 
 export type DatasetQueryTestStatus = 'passed' | 'failed' | 'blocked' | 'inconclusive';
@@ -227,7 +228,7 @@ function jsonValue(value: unknown, ancestors: object[] = []): unknown {
 export function maskRows(
   columns: readonly { name: string }[],
   rows: readonly unknown[][],
-  deny: readonly RegExp[],
+  deny: DenyMatcher,
   sensitive: SensitiveColumns = { all: false, names: [], indexes: null },
 ): { hidden: boolean[]; rows: unknown[][] } {
   const hidden = columns.map((c, i) => isSensitiveResultColumn(sensitive, c.name, i, deny));

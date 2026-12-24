@@ -6,7 +6,7 @@
  * flags and the list of fields come from the fragment and never change.
  * Pure: no database, no logging.
  */
-import { compileDenyPatterns } from '../../ontologies/value-index/field-selection';
+import { compileDenyPatterns } from '../../ontologies/value-index/deny-patterns';
 import { columnKind } from '../../discovery/table-profile-sql';
 import { ALL_EMPTY_DESCRIPTION, validateDescribeAnswer, type DescribeOutput } from '../agent/describe/describe-output';
 import { knectaValue, setKnectaValues } from '../agent/osi/knecta-extensions';
@@ -41,7 +41,7 @@ export function profileFromFragment(
       const f = buildFieldFacts(dataset.name, field, evidenceName ? opts.evidence.field.get(`${evidenceName}.${field.name}`) : undefined, opts.facts);
       const column = sourceColumnOf(field);
       // A renamed field keeps the deny rule of the column behind it; a computed one may read a denied column
-      const readsDenied = deny.some((re) => re.test(column ?? storedFormula(field, null)));
+      const readsDenied = column === null ? deny.expression(storedFormula(field, null)) : deny.name(column);
       const sampleValues = readsDenied ? [] : f.sampleValues;
       const known = f.profile !== undefined || sampleValues.length > 0;
       const comment = [f.description, column === null ? `Computed as ${storedFormula(field, null)}` : ''].filter(Boolean).join(' ');

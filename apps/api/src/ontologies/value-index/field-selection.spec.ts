@@ -106,6 +106,19 @@ describe('value index field selection', () => {
     expect(reason('ext_marked')).toBe('sensitive');
   });
 
+  it('skips a name or a label written with spaces, hyphens or dots, whatever its letter case (#738)', () => {
+    const names = ['E-Mail', 'Full Name', 'full.name', 'EMAIL', 'full_name', 'Order Status', 'Product Name'];
+    const labelled = { ...text('contact'), label: 'E-Mail' };
+    const model = { semantic_model: [{ datasets: [{ name: 'people', source: 'shop.public.people', fields: [...names.map((n) => text(n)), labelled] }] }] };
+    const { skipped } = selectFieldCandidates(model, 'shop', { denyPatterns: DEFAULT_VALUE_INDEX_DENY_PATTERNS });
+    expect(skipped.filter((s) => s.reason === 'deny_pattern').map((s) => s.field)).toEqual(['E-Mail', 'Full Name', 'full.name', 'EMAIL', 'full_name', 'contact']);
+  });
+
+  it('still matches a pattern written for a label with `_` for its spaces only (#738)', () => {
+    const model = { semantic_model: [{ datasets: [{ name: 'd', source: 'a.b.d', fields: [{ ...text('x'), label: 'Part-time Reason' }] }] }] };
+    expect(selectFieldCandidates(model, 'a', { denyPatterns: ['^part-time_reason$'] }).skipped).toEqual([{ dataset: 'd', field: 'x', reason: 'deny_pattern' }]);
+  });
+
   it('uses the deny patterns of the setting', () => {
     const result = selectFieldCandidates(MODEL, 'shopdb', { denyPatterns: ['^state$', 'segment'] });
     expect(result.skipped.find((s) => s.field === 'state')?.reason).toBe('deny_pattern');

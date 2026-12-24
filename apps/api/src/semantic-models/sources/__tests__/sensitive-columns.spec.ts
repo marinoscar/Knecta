@@ -2,9 +2,10 @@
  * S4 (security review of epic #666): a column of a dataset query is sensitive
  * by what it is derived from, not only by the name the query gives it.
  */
+import { compileDenyPatterns } from '../../../ontologies/value-index/deny-patterns';
 import { isSensitiveResultColumn, sensitiveColumnsOfQuery } from '../dataset-query';
 
-const DENY = [/ssn/i, /(^|_)password/i, /email/i];
+const DENY = compileDenyPatterns(['ssn', '(^|_)password', 'e_?mail', '(first|last|full)_?name']);
 const of = (sql: string, dialect: any = 'postgresql') => sensitiveColumnsOfQuery(sql, dialect, DENY);
 const hidden = (sql: string, columns: string[], dialect: any = 'postgresql') => {
   const s = of(sql, dialect);
@@ -71,6 +72,16 @@ describe('sensitiveColumnsOfQuery', () => {
     expect(hidden('WITH x AS (SELECT id, name FROM hr.people) SELECT id, name FROM x', ['id', 'name'])).toEqual([]);
   });
 
+  it('a column written with a hyphen, a space or a dot is found by name and by derivation (#738)', () => {
+    for (const dialect of ['postgresql', 'snowflake', 'duckdb']) {
+      expect(hidden('SELECT id, p."E-Mail", p."Full Name" AS a, upper(p."full.name") AS b, p."Order Status" AS c FROM hr.people p', ['id', 'E-Mail', 'a', 'b', 'c'], dialect)).toEqual(['E-Mail', 'a', 'b']);
+    }
+    // The Snowflake grammar takes a quoted name without a table for a text: not certain, so every column is hidden
+    expect(of('SELECT id, "E-Mail" AS a FROM hr.people', 'snowflake').all).toBe(true);
+    // The derivation is not certain: naming one is enough
+    expect(of('WITH x AS (SELECT id, "E-Mail" AS a FROM hr.people) SELECT a FROM x').all).toBe(true);
+  });
+
   it('a text or a comment that holds the word is not a column', () => {
     expect(hidden("SELECT id, 'ssn' AS label /* ssn */ FROM hr.people", ['id', 'label'])).toEqual([]);
   });
@@ -89,7 +100,7 @@ describe('one rule for the test of a query, the value index and the profile (S4)
   const selectValueFields = (sql: string, fields: string[]) => {
     const dataset: any = { name: 'people', primary_key: ['id'], fields: fields.map((name) => ({ name, expression: { dialects: [{ dialect: 'ANSI_SQL', expression: name }] } })) };
     setDatasetQuery(dataset, sql, ['shop']);
-    return selectFieldCandidates({ semantic_model: [{ name: 'm', datasets: [dataset] }] }, 'db', { denyPatterns: ['ssn', 'email'] });
+    return selectFieldCandidates({ semantic_model: [{ name: 'm', datasets: [dataset] }] }, 'db', { denyPatterns: ['ssn', 'e_?mail', 'full_?name'] });
   };
 
   it('the test of a query hides the values of a renamed sensitive column', () => {
@@ -107,6 +118,23 @@ describe('one rule for the test of a query, the value index and the profile (S4)
     expect(sensitive('upper(a)')).toBe(true);
     expect(sensitive('name')).toBe(false);
     expect(sensitive("'a'")).toBe(false);
+  });
+
+  it('a quoted name with a space, a hyphen or a dot is one name, also inside an expression (#738)', () => {
+    const plain = sensitiveFieldsOfQueryDataset({ source: 'SELECT p.id, p."E-Mail", p."Full Name", p."Order Status" FROM hr.people p' }, DENY);
+    for (const c of ['"E-Mail"', 'E-Mail', 'upper("Full Name")', '`Full Name`', '[full.name]']) expect([c, plain(c)]).toEqual([c, true]);
+    for (const c of ['"Order Status"', 'Order Status', 'id', "'E-Mail'", "'Full Name'"]) expect([c, plain(c)]).toEqual([c, false]);
+
+    // Renamed to a name with a space: found by that whole name, quoted or as the profile passes it
+    const renamed = sensitiveFieldsOfQueryDataset({ source: 'SELECT p.id, p."E-Mail" AS "Contact Info", p.city FROM hr.people p' }, DENY);
+    for (const c of ['"Contact Info"', 'Contact Info', 'lower("Contact Info")']) expect([c, renamed(c)]).toEqual([c, true]);
+    expect(renamed('city')).toBe(false);
+  });
+
+  it('the value index skips the fields of such columns, renamed ones too (#738)', () => {
+    const out = selectValueFields('SELECT p.id, p."E-Mail" AS a, p."Full Name" AS b, p."Order Status" AS c FROM hr.people p', ['a', 'b', 'c']);
+    expect(out.skipped.map((s: any) => [s.field, s.reason])).toEqual([['a', 'deny_pattern'], ['b', 'deny_pattern']]);
+    expect(out.candidates.map((c: any) => c.field)).toEqual(['c']);
   });
 
   it('a query no dialect reads is sensitive as a whole', () => {

@@ -6,7 +6,7 @@
  */
 import { Logger } from '@nestjs/common';
 import { DEFAULT_VALUE_INDEX_DENY_PATTERNS } from '../../../common/schemas/settings.schema';
-import { compileDenyPatterns } from '../../../ontologies/value-index/field-selection';
+import { compileDenyPatterns } from '../../../ontologies/value-index/deny-patterns';
 import {
   maskRows,
   problemOfSqlError,
@@ -48,12 +48,12 @@ describe('masking by the default deny patterns', () => {
   const deny = compileDenyPatterns(DEFAULT_VALUE_INDEX_DENY_PATTERNS);
   const hidden = (name: string) => maskRows([{ name }], [['value']], deny).hidden[0];
 
-  it.each(['email', 'EMAIL', 'Email', 'E_Mail', 'Customer Email', 'customerEMail2', 'PHONE_NUMBER', 'SSN', 'Password_Hash', 'API_KEY', 'DOB', 'FULL_NAME', 'IbAn'])(
+  it.each(['email', 'EMAIL', 'Email', 'E_Mail', 'Customer Email', 'customerEMail2', 'PHONE_NUMBER', 'SSN', 'Password_Hash', 'API_KEY', 'DOB', 'FULL_NAME', 'IbAn', 'E-Mail', 'Full Name', 'full.name', 'Credit\u00a0Card'])(
     'hides %s whatever its letter case',
     (name) => expect(hidden(name)).toBe(true),
   );
 
-  it.each(['customer_id', 'segment', 'name', 'total'])('leaves %s', (name) => expect(hidden(name)).toBe(false));
+  it.each(['customer_id', 'segment', 'name', 'total', 'Order Status', 'Product Name', 'net.sales'])('leaves %s', (name) => expect(hidden(name)).toBe(false));
 
   it('hides a null as much as a value, so a hidden column does not tell which rows are empty', () => {
     const out = maskRows([{ name: 'EMAIL' }, { name: 'n' }], [[null, null], [undefined, undefined], ['a@x.example', 1]], deny);
