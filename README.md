@@ -18,9 +18,9 @@
 </p>
 
 - **Connect** PostgreSQL, MySQL, SQL Server, Databricks, Snowflake, and Parquet files in AWS S3 or Azure Blob Storage. CSV and Excel files can be imported.
-- **Understand** the schema. An agent builds a semantic model, proves its relationships against the data and leaves the decision to you.
+- **Understand** the schema. An agent builds a semantic model over one or several connections, proves its relationships against the data and leaves the decision to you. You can also add to it by hand.
 - **Model** the business as an ontology: datasets and joins, plus concepts and relationships in plain sentences.
-- **Ask** in plain English. Answers stream with charts, evidence and caveats.
+- **Ask** in plain English, across connections too. Answers stream with charts, evidence and caveats.
 - **Research** bigger questions as a report with findings and evidence.
 - **Trace** every answer to its datasets, joins, filters and time windows.
 - **Keep it healthy**: the [Ontology Doctor](docs/guides/ONTOLOGY-DOCTOR.md) tells you what broke when a source database changes, and how to fix it.
@@ -71,8 +71,25 @@ Why an ontology:
 - **Guards.** The agent refuses when a needed concept is missing, asks when a date field is ambiguous and probes empty results, instead of guessing.
 - **Verified queries** approved by a person guide similar questions. **Charts** are built in code from the result rows.
 - **Starter questions and follow-ups** are offered without extra model calls. Users can rate answers and ask for a review.
+- **Answers across connections:** code decides the split. Each connection gets its own validated read-only query, and Knecta joins the results (DuckDB) only on a declared relationship that passed its check or that a person accepted. It refuses rather than answer from one connection when the question needs two.
+- **Live activity:** while it works, the agent shows its steps and model calls, and says when a model call is slow.
+- **Diagnostics:** a portable record of each answer, with a redacted level for sharing. Chat owners download their own; administrators find and export every user's (**Administration** → **Diagnostics**, or `app data-agent diagnostics`).
+- **Answer reviews:** for a rated or flagged answer, a reviewer can record the root cause and corrected SQL.
+
+<p align="center">
+  <a href="docs/specs/DATA_AGENT.md"><img src="docs/ux/screenshots/web-agent-cross-connection-evidence-desktop-dark.png" alt="Evidence of an answer that reads two connections, listing the connections and the join made in Knecta with matched key counts" width="49%"></a>
+  <a href="docs/specs/DATA_AGENT.md"><img src="docs/ux/screenshots/web-agent-activity-log-desktop-dark.png" alt="Live activity log while the agent works, with timed steps such as resolving joins and the model writing the query" width="49%"></a>
+  <br>
+  <sub>An answer that joins two connections, and the agent at work.</sub>
+</p>
 
 In short: a router reads the grounded context and, for a simple question, writes the single query (2 model calls in total). Analytical questions go through a planner, SQL builder, executor and verifier. An explainer streams the answer with its caveats and lineage. The full pipeline is in [docs/specs/DATA_AGENT.md](docs/specs/DATA_AGENT.md).
+
+<p align="center">
+  <a href="docs/specs/DATA_AGENT.md"><img src="docs/ux/screenshots/web-admin-diagnostics-desktop-dark.png" alt="Administrator Diagnostics page listing answers with mode, outcome, duration, rating and signals, with export" width="70%"></a>
+  <br>
+  <sub>Diagnostics: every answer, ready to filter and export.</sub>
+</p>
 
 ## Deep research
 
@@ -108,8 +125,15 @@ Details: [docs/specs/DATA_AGENT_RESEARCH.md](docs/specs/DATA_AGENT_RESEARCH.md).
 - **Import and export** [Apache Ossie](https://github.com/apache/ossie) documents as YAML or JSON.
 - **Built for large models**: screens load slices, so an ontology can hold thousands of concepts.
 - A draft model is seeded from the semantic model. Only people with write access change it.
+- **Built in the background** in five recorded steps with visible progress. A failed or partial build can be retried. A rebuild keeps chats and never changes a business concept.
 - The Data Agent always uses the business concepts that match a question.
 - **Ontology Doctor:** check-ups on demand, on a schedule or after a change find source changes that broke something, show what they affect and recommend a fix. It changes nothing ([guide](docs/guides/ONTOLOGY-DOCTOR.md)).
+
+<p align="center">
+  <a href="docs/specs/ONTOLOGY.md"><img src="docs/ux/screenshots/web-ontology-build-running-desktop-dark.png" alt="Ontology build in progress showing five steps and a percentage" width="70%"></a>
+  <br>
+  <sub>A build shows where it is.</sub>
+</p>
 
 Details: [docs/specs/ONTOLOGY.md](docs/specs/ONTOLOGY.md) and [docs/ONTOLOGY-EXPERIENCE.md](docs/ONTOLOGY-EXPERIENCE.md).
 
@@ -121,13 +145,23 @@ Details: [docs/specs/ONTOLOGY.md](docs/specs/ONTOLOGY.md) and [docs/ONTOLOGY-EXP
   <sub>Each relationship shows the proof behind it and waits for your decision.</sub>
 </p>
 
-- Each relationship is **proven in SQL** before it enters the model, and metrics are **dry-run** on the warehouse.
+- Each generated relationship is **proven against the data** before it enters the model, and metrics are **dry-run** on the warehouse.
 - **Accept or reject** every dataset, field, relationship and metric.
+- **Add and edit by hand:** datasets (from a table in the catalog, no AI call), fields, relationships and metrics. Optional AI drafts only fill the form, and nothing is saved without your click.
+- **Datasets from a query:** for example, one dataset over two tables. Write it or draft it with AI and test it read-only in the editor; it needs a primary key. Apart from that AI draft, no prompt holds the query.
+- **Several connections in one model:** pick tables from a catalog of your connections. Each table is read on its own connection, and generated relationships between connections are proven first.
 - A **run report** says what was kept, rejected or failed, and why.
 - **Domains**: the AI suggests a business domain for each dataset, and people review, edit, merge or move them in the semantic model and in the ontology.
 - **AI suggestions** for synonyms and descriptions, guided by a **generation context** you write for each model. Nothing is saved until you save.
 - **Schema drift** shows what changed in the database; **regenerate part** of a model without losing accepted or edited elements.
 - Documents are checked against **Apache Ossie 0.1.1**, with import and export, also in the 0.3 draft (a development version).
+
+<p align="center">
+  <a href="docs/specs/SEMANTIC-MODELS.md"><img src="docs/ux/screenshots/web-semantic-model-query-dataset-tested-desktop-dark.png" alt="New dataset from a query, with the query, a passed read-only test and the first result rows" width="36%"></a>
+  <a href="docs/guides/SEMANTIC-MODEL-AUTHORING.md"><img src="docs/ux/screenshots/web-semantic-model-add-dataset-tables-desktop-dark.png" alt="Adding a dataset from a table by picking it from the database catalog" width="62%"></a>
+  <br>
+  <sub>A dataset from a tested query, or from a table in the catalog.</sub>
+</p>
 
 Details: [docs/specs/SEMANTIC-MODELS.md](docs/specs/SEMANTIC-MODELS.md), [reviewing a semantic model](docs/guides/SEMANTIC-MODEL-REVIEW.md), [adding to it by hand](docs/guides/SEMANTIC-MODEL-AUTHORING.md), [models across several connections](docs/guides/SEMANTIC-MODELS-ACROSS-CONNECTIONS.md) and the [quality review](docs/research/semantic-model-quality.md).
 
@@ -140,7 +174,7 @@ Details: [docs/specs/SEMANTIC-MODELS.md](docs/specs/SEMANTIC-MODELS.md), [review
   <sub>A scorecard, and a comparison with a baseline. Sample data, not a published result.</sub>
 </p>
 
-- **Built-in suites**: a fixture suite of 101 questions and a larger scale suite over 121 tables.
+- **Built-in suites**: a fixture suite of 101 questions, a larger scale suite over 121 tables and a two-source suite for answers that span two databases.
 - **Deterministic grading.** Result rows and joins are compared with reference answers. No model judges a model.
 - A **schema-only control arm** shows what the ontology adds, and you can **compare with a baseline**.
 - **Component checks** run with no chat-model spend.
@@ -301,7 +335,7 @@ cd apps/web && npm test
 
 - [Data Agent v2](docs/research/data-agent-v2.md), [Deep research](docs/research/data-agent-deep-research.md)
 - [Semantic model quality](docs/research/semantic-model-quality.md), [Ontology landscape](docs/research/ontology-landscape-2026-12.md)
-- [Semantic model authoring](docs/research/semantic-model-authoring.md), [Semantic models across connections](docs/research/semantic-models-across-connections.md) (design records)
+- [Semantic model authoring](docs/research/semantic-model-authoring.md), [Semantic models across connections](docs/research/semantic-models-across-connections.md), [Datasets from a query](docs/research/datasets-from-a-query.md), [Ontology Doctor](docs/research/ontology-doctor.md) (design records)
 
 **Design and brand**
 
