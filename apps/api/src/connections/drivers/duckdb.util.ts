@@ -118,6 +118,32 @@ export function s3SecretSql(creds: S3Credentials): string {
 }
 
 // ==========================================
+// Azure secret
+// ==========================================
+
+/**
+ * The statement that gives a session the credentials of an Azure connection
+ * (#741): a connection string, because the `azure` extension has no secret
+ * option for a SAS token. Both sign-in methods use the account URL of the
+ * connection, as the listing client does (`AzureBlobDriver`). A `;` separates
+ * the settings of a connection string and has no escape, so a value that holds
+ * one is refused: it would add a setting, such as another endpoint.
+ */
+export function azureSecretSql(creds: AzureBlobCredentials): string {
+  const parts: Array<[string, string]> = [
+    ['account URL', creds.accountUrl],
+    ['storage account name', creds.accountName],
+    ['SAS token', creds.sasToken ?? ''],
+    ['account key', creds.accountKey ?? ''],
+  ];
+  for (const [what, value] of parts) {
+    if (value.includes(';')) throw new Error(`Could not connect to the storage: the ${what} of the connection holds a semicolon, which it cannot have`);
+  }
+  const signIn = creds.sasToken ? `SharedAccessSignature=${creds.sasToken}` : `AccountName=${creds.accountName};AccountKey=${creds.accountKey ?? ''}`;
+  return `CREATE SECRET azure_secret (TYPE AZURE, CONNECTION_STRING ${sqlString(`BlobEndpoint=${creds.accountUrl};${signIn}`)});`;
+}
+
+// ==========================================
 // Read-only SQL guard
 // ==========================================
 
@@ -306,26 +332,7 @@ export class DuckDBSession {
 
       await this.exec('INSTALL azure;');
       await this.exec('LOAD azure;');
-
-      if (creds.sasToken) {
-        // SAS token authentication
-        await this.createSecret(
-          `CREATE SECRET azure_secret (` +
-            `TYPE AZURE, ` +
-            `PROVIDER SERVICE_PRINCIPAL, ` +
-            `ACCOUNT_NAME ${sqlString(creds.accountName)}, ` +
-            `SAS_TOKEN ${sqlString(creds.sasToken)}` +
-            `);`,
-        );
-      } else {
-        // Account Key authentication via connection string
-        const connStr =
-          `DefaultEndpointsProtocol=https;` +
-          `AccountName=${creds.accountName};` +
-          `AccountKey=${creds.accountKey ?? ''};` +
-          `EndpointSuffix=core.windows.net`;
-        await this.createSecret(`CREATE SECRET azure_secret (TYPE AZURE, CONNECTION_STRING ${sqlString(connStr)});`);
-      }
+      await this.createSecret(azureSecretSql(creds));
     }
   }
 

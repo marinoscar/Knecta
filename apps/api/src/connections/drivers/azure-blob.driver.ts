@@ -80,9 +80,8 @@ export class AzureBlobDriver extends DataLakeBaseDriver {
   /**
    * Builds the DuckDBSessionOptions for Azure Blob Storage.
    *
-   * The DuckDB azure extension supports two authentication modes:
-   *   - Account key:  passed via a connection string secret
-   *   - SAS token:    passed via a service-principal-style secret with SAS_TOKEN
+   * Both sign-in methods, account key and SAS token, reach the DuckDB azure
+   * extension as a connection string secret (`azureSecretSql`).
    */
   protected buildSessionOptions(params: ConnectionParams): DuckDBSessionOptions {
     const authMethod = (params.options?.authMethod as string | undefined) ?? 'key';
@@ -91,7 +90,7 @@ export class AzureBlobDriver extends DataLakeBaseDriver {
 
     if (authMethod === 'sas') {
       const rawSas = params.password ?? '';
-      // Normalise SAS token: DuckDB expects it without a leading '?'
+      // Normalise SAS token: a connection string takes it without the leading '?'
       const sasToken = rawSas.startsWith('?') ? rawSas.slice(1) : rawSas;
 
       return {

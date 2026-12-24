@@ -316,7 +316,7 @@ jobs:
         env:
           TZ: Asia/Tokyo
 
-      # The one spec with the real httpfs extension (#741): a Parquet table in
+      # The spec with the real httpfs extension (#741): a Parquet table in
       # an S3-compatible store, read with the credentials as a DuckDB secret.
       # DuckDB downloads the extension from extensions.duckdb.org.
       - name: Run the S3 credentials spec (moto as the store)
@@ -332,6 +332,14 @@ jobs:
           S3_IT_ACCESS_KEY_ID: knecta-it-id
           S3_IT_SECRET_ACCESS_KEY: knecta-it-planted-key
           S3_IT_BUCKET: knecta-it
+
+      # The same for Azure (#741), with the real azure extension; the store is
+      # an HTTP server inside the spec.
+      - name: Run the Azure credentials spec
+        run: npx jest --config ./test/jest.config.js -w 1 'azure-duckdb-secret\.integration'
+        working-directory: apps/api
+        env:
+          AZURE_IT: '1'
 
   # Ontology Doctor (epic #565) on a real PostgreSQL and Neo4j: tables,
   # catalog reads under a restricted login, check-ups and the end-to-end

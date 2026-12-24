@@ -1217,6 +1217,15 @@ S3_IT_SECRET_ACCESS_KEY=knecta-it-planted-key S3_IT_BUCKET=knecta-it \
 
 The bucket is created when it is missing. The spec writes under its own folder and deletes the file it wrote.
 
+## Azure Credentials in DuckDB
+
+`apps/api/test/azure-duckdb-secret.integration.spec.ts` ([#741](https://github.com/marinoscar/knecta/issues/741)) uses the real `azure` extension. The store is a small HTTP server inside the spec, not Azure. It reads a table through `AzureBlobDriver` with a SAS token and with an account key, and checks that errors, settings and secrets show neither, and that the extension copies no `AZURE_*` variable into its settings. It runs only with `AZURE_IT=1` and needs the `duckdb` native module and access to `extensions.duckdb.org` (or the extension already installed). CI runs it after the S3 spec.
+
+```bash
+cd apps/api
+AZURE_IT=1 npx jest --config ./test/jest.config.js azure-duckdb-secret -w 1
+```
+
 ## Trace Retention Tests
 
 `trace-retention.pg.integration.spec.ts` (Data Agent answers, #519) and `semantic-model-trace-retention.pg.integration.spec.ts` (AI suggestions and drafts, #741) run the two daily jobs on a real PostgreSQL. Each creates, migrates and drops its own database, because the jobs delete across the whole table. They use the `AUTH_E2E_*` variables of [Password sign-in end to end](#password-sign-in-end-to-end); CI runs both in the job **Password Sign-in End to End**.

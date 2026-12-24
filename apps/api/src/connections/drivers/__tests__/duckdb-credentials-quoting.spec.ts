@@ -40,7 +40,7 @@ jest.mock(
   { virtual: !mockDuckdbInstalled() },
 );
 
-import { DuckDBSession, s3SecretSql, sqlString } from '../duckdb.util';
+import { azureSecretSql, DuckDBSession, s3SecretSql, sqlString } from '../duckdb.util';
 import { classifyWarehouseError } from '../warehouse-error';
 
 function readLiteral(literal: string): Promise<string> {
@@ -188,28 +188,42 @@ describe('DuckDB credentials with a single quote (D2)', () => {
     });
   });
 
-  it('configures an Azure session with a SAS token: account name and token are quoted', async () => {
-    const creds = { accountName: "acc'ount", sasToken: "sv=2024&sig=a'b", accountUrl: 'https://acc.blob.core.windows.net' };
-    const session = await DuckDBSession.create({ storageType: 'azure_blob', credentials: creds });
-    await session.close();
+  describe('Azure: one connection string for both sign-in methods (#741)', () => {
+    const accountUrl = 'https://acc.blob.core.windows.net';
+    const secretOf = async (credentials: Parameters<typeof azureSecretSql>[0]) => {
+      await (await DuckDBSession.create({ storageType: 'azure_blob', credentials })).close();
+      return mockExecCalls.find((s) => s.startsWith('CREATE SECRET'))!;
+    };
 
-    const secret = mockExecCalls.find((s) => s.startsWith('CREATE SECRET'))!;
-    expect(secret).toContain("ACCOUNT_NAME 'acc''ount'");
-    expect(secret).toContain("SAS_TOKEN 'sv=2024&sig=a''b'");
-    const values = await Promise.all(literalsOf(secret).map(readLiteral));
-    expect(values).toEqual([creds.accountName, creds.sasToken]);
-  });
+    it('a SAS token: account URL and token, quoted, and no provider the extension refuses', async () => {
+      const secret = await secretOf({ accountName: 'acc', sasToken: "sv=2024&sig=a'b%3D", accountUrl });
+      expect(secret).toBe(
+        "CREATE SECRET azure_secret (TYPE AZURE, CONNECTION_STRING 'BlobEndpoint=https://acc.blob.core.windows.net;SharedAccessSignature=sv=2024&sig=a''b%3D');",
+      );
+      await expect(Promise.all(literalsOf(secret).map(readLiteral))).resolves.toEqual([`BlobEndpoint=${accountUrl};SharedAccessSignature=sv=2024&sig=a'b%3D`]);
+    });
 
-  it('configures an Azure session with an account key: the connection string is quoted', async () => {
-    const creds = { accountName: "acc'ount", accountKey: "k'e'y==", accountUrl: 'https://acc.blob.core.windows.net' };
-    const session = await DuckDBSession.create({ storageType: 'azure_blob', credentials: creds });
-    await session.close();
+    it('an account key: account URL, name and key, quoted', async () => {
+      const secret = await secretOf({ accountName: "acc'ount", accountKey: "k'e'y==", accountUrl: 'https://acc.blob.core.usgovcloudapi.net' });
+      await expect(Promise.all(literalsOf(secret).map(readLiteral))).resolves.toEqual([
+        "BlobEndpoint=https://acc.blob.core.usgovcloudapi.net;AccountName=acc'ount;AccountKey=k'e'y==",
+      ]);
+    });
 
-    const secret = mockExecCalls.find((s) => s.startsWith('CREATE SECRET'))!;
-    const values = await Promise.all(literalsOf(secret).map(readLiteral));
-    expect(values).toEqual([
-      "DefaultEndpointsProtocol=https;AccountName=acc'ount;AccountKey=k'e'y==;EndpointSuffix=core.windows.net",
-    ]);
+    it.each([
+      ['account URL', { accountName: 'acc', accountUrl: 'https://PLANTED;AccountKey=x', sasToken: 's' }],
+      ['storage account name', { accountName: 'PLANTED;BlobEndpoint=http://evil.example', accountUrl, accountKey: 'k' }],
+      ['SAS token', { accountName: 'acc', accountUrl, sasToken: 'sig=PLANTED;BlobEndpoint=http://evil.example' }],
+      ['account key', { accountName: 'acc', accountUrl, accountKey: 'PLANTED;BlobEndpoint=http://evil.example' }],
+    ])('refuses a semicolon in the %s without repeating the value', async (what, credentials) => {
+      mockClose.mockClear();
+      const error: Error = await DuckDBSession.create({ storageType: 'azure_blob', credentials }).then(() => { throw new Error('expected a refusal'); }, (e) => e);
+      expect(error.message).toBe(`Could not connect to the storage: the ${what} of the connection holds a semicolon, which it cannot have`);
+      expect(JSON.stringify(error, Object.getOwnPropertyNames(error))).not.toContain('PLANTED');
+      expect(classifyWarehouseError(error).class).toBe('connection');
+      expect(mockExecCalls.some((s) => s.startsWith('CREATE SECRET'))).toBe(false);
+      expect(mockClose).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('quotes a Parquet URI with a single quote when registering a view', async () => {
