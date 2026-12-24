@@ -28,6 +28,7 @@ import type { OSISemanticModel } from '../../semantic-models/agent/osi/types';
 import { definitionOf, metricKey } from '../../semantic-models/elements/element-document';
 import { fieldColumn } from '../../semantic-models/regeneration/merge-regeneration';
 import { datasetTable, sameSourceText, sourceNames, sourceOfDataset, tableKey as catalogKeyOf } from '../../semantic-models/sources/dataset-source';
+import { prepareDatasetRelation } from '../../semantic-models/sources/dataset-relation-session';
 import type { RunSource } from '../../semantic-models/sources/run-sources';
 import { emptyAffects, type Affects, type DoctorSubject, type Ref } from './doctor.types';
 
@@ -122,7 +123,23 @@ export interface VerifiedQueryReferences {
   complete: boolean;
 }
 
+/** A table the query of a query dataset reads (#675), as the query names it. */
+export interface QueryDatasetTable {
+  /** Null only when the model's sources are not known. */
+  sourceKey: string | null;
+  schema: string;
+  table: string;
+}
+
 export interface DependencyIndex {
+  /**
+   * The tables the query of a query dataset reads (#675); [] for a table
+   * dataset, for a query the read-only rules refuse, and when the index was
+   * built without the model's sources.
+   */
+  tablesOfQueryDataset(dataset: string): QueryDatasetTable[];
+  /** The query datasets whose query reads `schema.table`, sorted; `sourceKey` narrows it in a model with several sources. */
+  queryDatasetsOfTable(table: string, sourceKey?: string | null): string[];
   /** Fields that read the column, directly or through another computed field. */
   fieldsOfColumn(dataset: string, column: string): Ref[];
   impactOfColumn(dataset: string, column: string): Affects;
@@ -671,6 +688,23 @@ export function buildDependencyIndex(input: DependencyInput): DependencyIndex {
   );
   const knowsName = (ds: DatasetEntry, name: string) => ds.physical.has(lc(name)) || ds.fields.get(name) !== undefined;
 
+  // #675: a query dataset depends on the tables its query reads. Derived from the stored query on
+  // every build, by the one decider of dataset queries; a query the rules refuse reads nothing here
+  const queryReads = new Map<string, QueryDatasetTable[]>();
+  const queryDatasetsByTable = new Map<string, { dataset: string; sourceKey: string | null }[]>();
+  for (const ds of input.sources?.length ? datasets : []) {
+    const prepared = prepareDatasetRelation(ds.fragment, input.sources!);
+    if (!prepared.ok) continue;
+    const reads = prepared.reads.map(({ sourceKey, schema, table }) => ({ sourceKey, schema, table }));
+    queryReads.set(ds.name, reads);
+    for (const read of reads) {
+      pushTo(queryDatasetsByTable, `${lc(read.schema)}.${lc(read.table)}`, { dataset: ds.name, sourceKey: read.sourceKey });
+      // What stands on the query dataset depends on the datasets of the tables it reads
+      const onTable = ((read.sourceKey && tablesOfSource.get(read.sourceKey)) || tables).find(read.table, read.schema) ?? [];
+      for (const other of onTable) if (other !== ds) other.node.out.add(ds.node);
+    }
+  }
+
   /** The datasets and the name a dotted reference means (several datasets may share a table); [] when no dataset, or more than one table, matches. */
   const resolveParts = (parts: string[], own: DatasetEntry | null): DatasetReference[] => {
     const name = parts[parts.length - 1];
@@ -858,6 +892,13 @@ export function buildDependencyIndex(input: DependencyInput): DependencyIndex {
   };
 
   return {
+    tablesOfQueryDataset: (dataset) => queryReads.get(byName.get(dataset)?.name ?? dataset) ?? [],
+    queryDatasetsOfTable: (table, sourceKey) =>
+      sorted(
+        (queryDatasetsByTable.get(lc(table)) ?? [])
+          .filter((q) => !sourceKey || q.sourceKey === null || q.sourceKey === sourceKey)
+          .map((q) => q.dataset),
+      ),
     fieldsOfColumn: (dataset, column) => impactOfColumn(dataset, column).fields,
     impactOfColumn,
     impactOfField,

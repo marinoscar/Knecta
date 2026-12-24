@@ -1,5 +1,5 @@
 /** Unit tests of the read-access template (OD.7, #575). */
-import { buildGrantStatement, granteeOf, ROLE_PLACEHOLDER } from '../grant-statements';
+import { buildGrantStatement, buildGrantStatements, granteeOf, ROLE_PLACEHOLDER } from '../grant-statements';
 
 const postgres = (source: string, grantee: string | null = null, hiddenColumns?: string[]) =>
   buildGrantStatement({ dbType: 'postgresql', source, grantee, hiddenColumns });
@@ -119,5 +119,23 @@ describe('granteeOf', () => {
 
   it('leaves the placeholder unquoted', () => {
     expect(ROLE_PLACEHOLDER).toBe('<role>');
+  });
+});
+
+describe('the tables a dataset query reads (#675)', () => {
+  it('grants each table once, and the schema of several tables once', () => {
+    expect(buildGrantStatements({ dbType: 'postgresql', grantee: '"lector"', sources: ['sales.orders', 'sales.customers', 'crm.accounts', 'sales.orders'] })).toBe(
+      [
+        'GRANT USAGE ON SCHEMA "sales" TO "lector";',
+        'GRANT SELECT ON "sales"."orders" TO "lector";',
+        'GRANT SELECT ON "sales"."customers" TO "lector";',
+        'GRANT USAGE ON SCHEMA "crm" TO "lector";',
+        'GRANT SELECT ON "crm"."accounts" TO "lector";',
+      ].join('\n'),
+    );
+  });
+
+  it('is empty without a table', () => {
+    expect(buildGrantStatements({ dbType: 'postgresql', grantee: null, sources: [] })).toBe('');
   });
 });
