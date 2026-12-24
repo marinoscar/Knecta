@@ -112,6 +112,39 @@ describe('server finding text', () => {
     expect(metric).toMatch(/ The column is billing_period of table crm\.accounts, on connection ops\.$/);
   });
 
+  it('says what to do about the table that kept a check over a dataset query from running, by the reason (#676)', () => {
+    const quick = { ...bare('query_dry_run_inconclusive'), subject: doctorSubject.dataset('customers_360') };
+    const full = { ...bare('query_key_inconclusive'), subject: doctorSubject.dataset('customers_360') };
+    const at = { dataset: 'customers_360', table: 'crm.accounts', sourceKey: 'ops' };
+    const text = (params: TreatmentOption['params'], f: FindingTextInput = quick) => treatmentText({ action: 'change_query_input', params }, f);
+
+    expect(text({ reason: 'input_type_not_supported', ...at, column: 'billing_period' })).toBe(
+      'Leave the column billing_period of the table crm.accounts (connection ops) out of the query of dataset customers_360, or create a view in that database that casts it and read the view instead. Another examination gives the same result until then.',
+    );
+    expect(text({ reason: 'input_type_not_supported', ...at })).toBe(
+      'Leave the column of the table crm.accounts (connection ops) that cannot be carried over out of the query of dataset customers_360, or create a view in that database that casts it and read the view instead. Another examination gives the same result until then.',
+    );
+    expect(text({ reason: 'input_too_large', ...at })).toBe(
+      'Narrow the table crm.accounts (connection ops) with a view in that database and read the view in the query of dataset customers_360, or ask an administrator to raise the row limit of a query over several connections in Administration. Then run the check-up again.',
+    );
+    expect(text({ reason: 'permission_denied', ...at })).toBe('Give the login of the connection read access to the table crm.accounts (connection ops), then run the check-up again.');
+    // What only the full examination tests is confirmed by one
+    expect(text({ reason: 'input_too_large', ...at }, full)).toMatch(/ Then run the full examination again\.$/);
+    expect(text({ reason: 'permission_denied', dataset: 'customers_360' }, full)).toBe(
+      'Give the login of the connection read access to the tables the query of dataset customers_360 reads, then run the full examination again.',
+    );
+    expect(treatmentText({ action: 'grant_read_access', params: {} }, full)).toBe('Ask the warehouse administrator to grant read access, then run the full examination again.');
+    expect(treatmentText({ action: 'grant_read_access', params: {} }, quick)).toBe('Ask the warehouse administrator to grant read access, then run the check-up again.');
+    // Without a dataset or a table it is still a sentence, and never the one about stating a connection
+    for (const reason of ['input_type_not_supported', 'input_too_large', 'permission_denied', 'something_else']) {
+      for (const f of [quick, full, bare('metric_dry_run_inconclusive')]) {
+        expect(text({ reason }, f)).toMatch(/^[A-Z][^]+\.$/);
+        expect(text({ reason }, f)).not.toMatch(/undefined|null|State the connection/);
+      }
+    }
+    expect(text({}, full)).toBe('Run the full examination again.');
+  });
+
   it('says that a login can no longer read a table of a dataset query: not checked, never broken (#676)', () => {
     const evidence = { reason: 'permission_denied', sourceKeys: ['sales', 'ops'], tables: ['crm.accounts'], tableSources: ['ops'], sourceKey: 'ops' };
     for (const code of ['query_key_inconclusive', 'query_dry_run_inconclusive'] as const) {
@@ -254,6 +287,14 @@ describe('the web says the same', () => {
       {},
       { dataset: 'customers', field: 'region_code', toColumn: 'region_id', metric: 'orders::Revenue', concept: 'Customer', dependents: '1', tables: ['crm.leads'], statement: 'GRANT SELECT ON "a" TO <role>;' },
       { datasets: ['customers', 'orders'], fields: ['name', 'email'], concepts: ['Customer', 'Order'], dependents: '6', tables: ['crm.leads', 'crm.visits'], statement: 'Ask for access' },
+      // #676: the table of a dataset query that kept a check from running
+      { reason: 'input_type_not_supported', dataset: 'customers_360', table: 'crm.accounts', sourceKey: 'ops', column: 'billing_period' },
+      { reason: 'input_type_not_supported', table: 'crm.accounts' },
+      { reason: 'input_too_large', dataset: 'customers_360', table: 'crm.accounts', sourceKey: 'ops' },
+      { reason: 'input_too_large' },
+      { reason: 'permission_denied', dataset: 'customers_360' },
+      { reason: 'permission_denied', table: 'crm.accounts', sourceKey: 'ops' },
+      { reason: 'a_reason_without_a_sentence' },
     ];
     for (const code of CODES) {
       // Only this treatment reads the reason

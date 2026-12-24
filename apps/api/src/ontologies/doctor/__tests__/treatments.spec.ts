@@ -284,6 +284,69 @@ describe('table_unreadable with permission_denied', () => {
   });
 });
 
+describe('a table that kept a check over a dataset query from running (#676)', () => {
+  const dataset = doctorSubject.dataset('customers_360');
+  const ABOUT = { sourceKeys: ['sales', 'ops'], tables: ['crm.accounts'], tableSources: ['ops'], sourceKey: 'ops' };
+  const ctx: TreatmentContext = { ...contextOf(), dbTypes: new Map([['sales', 'postgresql'], ['ops', 'snowflake']]) };
+  const QUERY_CODES = ['query_dry_run_inconclusive', 'query_key_inconclusive'] as const;
+  const OTHER_CODES = [
+    ['relationship_proof_inconclusive', relationship],
+    ['metric_dry_run_inconclusive', metric],
+    ['verified_query_dry_run_inconclusive', query],
+  ] as const;
+
+  it.each(QUERY_CODES)('%s: a column that cannot be carried over is left out or cast, by name', (code) => {
+    const raw = finding(code, dataset, { reason: 'input_type_not_supported', ...ABOUT, columns: ['billing_period'] });
+    expect(buildTreatment(raw, ctx)).toEqual(
+      of('change_query_input', { reason: 'input_type_not_supported', dataset: 'customers_360', table: 'crm.accounts', sourceKey: 'ops', column: 'billing_period' }),
+    );
+    // Without the column the table is still named
+    expect(buildTreatment(finding(code, dataset, { reason: 'input_type_not_supported', ...ABOUT }), ctx).params).toEqual({
+      reason: 'input_type_not_supported',
+      dataset: 'customers_360',
+      table: 'crm.accounts',
+      sourceKey: 'ops',
+    });
+  });
+
+  it.each(QUERY_CODES)('%s: a table over the row limit is narrowed, and its columns are not named', (code) => {
+    const raw = finding(code, dataset, { reason: 'input_too_large', ...ABOUT, columns: ['billing_period'] });
+    expect(buildTreatment(raw, ctx)).toEqual(of('change_query_input', { reason: 'input_too_large', dataset: 'customers_360', table: 'crm.accounts', sourceKey: 'ops' }));
+  });
+
+  it.each(QUERY_CODES)('%s: a table the login may not read gets the grant of its own engine', (code) => {
+    const out = buildTreatment(finding(code, dataset, { reason: 'permission_denied', ...ABOUT }), ctx);
+    expect(out).toMatchObject({ action: 'grant_read_access', params: { dataset: 'customers_360', tables: ['crm.accounts'] }, alternatives: [] });
+    expect(out.params.statement).toContain('TO ROLE <role>;');
+  });
+
+  it.each(QUERY_CODES)('%s: a denied permission that names no table still says what to give, never "run it again"', (code) => {
+    expect(buildTreatment(finding(code, dataset, { reason: 'permission_denied' }), ctx)).toEqual(
+      of('change_query_input', { reason: 'permission_denied', dataset: 'customers_360' }),
+    );
+  });
+
+  it.each(OTHER_CODES)('%s: the same treatments when the evidence names the table', (code, subject) => {
+    const typed = buildTreatment(finding(code, subject, { reason: 'input_type_not_supported', ...ABOUT, columns: ['billing_period'] }), ctx);
+    expect(typed).toEqual(of('change_query_input', { reason: 'input_type_not_supported', table: 'crm.accounts', sourceKey: 'ops', column: 'billing_period' }));
+    const large = buildTreatment(finding(code, subject, { reason: 'input_too_large', ...ABOUT, datasets: ['customers_360'] }), ctx);
+    expect(large).toEqual(of('change_query_input', { reason: 'input_too_large', dataset: 'customers_360', table: 'crm.accounts', sourceKey: 'ops' }));
+    expect(buildTreatment(finding(code, subject, { reason: 'permission_denied', ...ABOUT }), ctx).action).toBe('grant_read_access');
+  });
+
+  it.each(OTHER_CODES)('%s: any other reason, and a denied permission that names no table, is examined again', (code, subject) => {
+    for (const reason of ['timeout', 'permission_denied', 'query_failed', 'connection_failed']) {
+      expect(buildTreatment(finding(code, subject, { reason }), ctx)).toEqual(of('rerun_checkup'));
+    }
+  });
+
+  it('keeps the other treatments of a query that was not run', () => {
+    expect(buildTreatment(finding('query_dry_run_inconclusive', dataset, { reason: 'connection_unavailable', ...ABOUT }), ctx)).toEqual(of('test_connection'));
+    expect(buildTreatment(finding('query_dry_run_inconclusive', dataset, { reason: 'source_unresolved' }), ctx)).toEqual(of('edit_query', { dataset: 'customers_360' }));
+    for (const code of QUERY_CODES) expect(buildTreatment(finding(code, dataset, { reason: 'timeout', ...ABOUT }), ctx)).toEqual(of('rerun_checkup'));
+  });
+});
+
 describe('the connection user', () => {
   const connection: GrantConnection = { dbType: 'postgresql', userName: 'mariana_lopez', role: 'ANALISTA_GOMEZ' };
   // A caller that passes the whole connection row, which the type allows

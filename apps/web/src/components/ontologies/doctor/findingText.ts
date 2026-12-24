@@ -649,6 +649,35 @@ const theFields = (o: TreatmentOption, f: FindingTextInput) => named(o, 'field',
 /** Reads "it" for one name and "them" for several. */
 const itOrThem = (o: TreatmentOption, many: string) => (paramList(o, many).length > 1 ? 'them' : 'it');
 
+/** #676: "the table crm.accounts (connection ops)", or `fallback` when the treatment names none. */
+function inputTable(o: TreatmentOption, fallback: string): string {
+  const table = paramText(o, 'table');
+  const at = paramText(o, 'sourceKey');
+  return table ? `the table ${table}${at ? ` (connection ${at})` : ''}` : fallback;
+}
+
+/** #676: what to do about the table that kept a check over a dataset query from running, by the reason. */
+function queryInputText(o: TreatmentOption, again: string): string | null {
+  const dataset = paramText(o, 'dataset');
+  const query = dataset ? `the query of dataset ${dataset}` : 'the query of the dataset';
+  switch (paramText(o, 'reason')) {
+    case 'input_type_not_supported': {
+      const column = paramText(o, 'column');
+      const what = column ? `the column ${column}${paramText(o, 'table') ? ` of ${inputTable(o, '')}` : ''}` : `the column of ${inputTable(o, 'the table')} that cannot be carried over`;
+      return `Leave ${what} out of ${query}, or create a view in that database that casts it and read the view instead. Another examination gives the same result until then.`;
+    }
+    case 'input_too_large':
+      return `Narrow ${inputTable(o, 'the table')} with a view in that database and read the view in ${query}, or ask an administrator to raise the row limit of a query over several connections in Administration. Then ${again}.`;
+    case 'permission_denied':
+      return `Give the login of the connection read access to ${inputTable(o, `the tables ${query} reads`)}, then ${again}.`;
+    default:
+      return null;
+  }
+}
+
+/** "run the check-up again", or the full examination for a finding only it tests. */
+const runAgain = (f: FindingTextInput) => (needsFullExamination(f.code) ? 'run the full examination again' : 'run the check-up again');
+
 const TREATMENT: Record<TreatmentAction, TreatmentText> = {
   remap_field: (o, f) =>
     `If the column was renamed, point ${theFields(o, f)} at ${paramText(o, 'toColumn') ?? 'its new column'}. It is a suggestion; you confirm it.`,
@@ -690,10 +719,11 @@ const TREATMENT: Record<TreatmentAction, TreatmentText> = {
   edit_verified_query: () => 'Change the SQL of the verified query, or delete it.',
   revalidate_verified_query: () => 'Validate the verified query again. Change its SQL if it still fails.',
   refresh_value_index: () => 'Refresh the stored values.',
-  grant_read_access: (o) =>
-    `Ask the warehouse administrator to grant read access, then run the check-up again.${
+  grant_read_access: (o, f) =>
+    `Ask the warehouse administrator to grant read access, then ${runAgain(f)}.${
       paramText(o, 'statement')?.includes('<role>') ? ' Replace <role> in the statement with the role Knecta uses.' : ''
     }`,
+  change_query_input: (o, f) => queryInputText(o, runAgain(f)) ?? `${runAgain(f).charAt(0).toUpperCase()}${runAgain(f).slice(1)}.`,
   test_connection: () => 'Test the connection and correct its settings, then run the check-up again.',
   open_model_validation: () => 'Open the semantic model and choose “Validate against Ossie” to see each problem.',
   edit_query: (o, f) =>

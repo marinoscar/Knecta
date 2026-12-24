@@ -180,6 +180,7 @@ const ACTIONS: Record<TreatmentAction, RegExp> = {
   revalidate_verified_query: /^Validate the verified query again/,
   refresh_value_index: /^Refresh the stored values/,
   grant_read_access: /grant read access, then run the check-up again/,
+  change_query_input: /^Run the check-up again\.$/,
   test_connection: /^Test the connection/,
   open_model_validation: /Validate against Ossie/,
   edit_query: /^Edit the query of dataset /,
@@ -193,6 +194,20 @@ describe('treatmentText', () => {
     const text = treatmentText({ action, params: {} }, finding({ code: 'column_removed', severity: 'info', subject: column }));
     expect(text).toMatch(expected);
     expect(text).not.toMatch(/undefined|null|NaN|_/);
+  });
+
+  it('says what to do about a table that kept a check over a dataset query from running, by the reason (#676)', () => {
+    const f = finding({ code: 'query_key_inconclusive', severity: 'inconclusive', subject: { kind: 'dataset', key: 'customers_360', dataset: 'customers_360' } });
+    const at = { dataset: 'customers_360', table: 'crm.accounts', sourceKey: 'ops' };
+    const text = (params: Record<string, string>) => treatmentText({ action: 'change_query_input', params }, f);
+    expect(text({ reason: 'input_type_not_supported', ...at, column: 'billing_period' })).toBe(
+      'Leave the column billing_period of the table crm.accounts (connection ops) out of the query of dataset customers_360, or create a view in that database that casts it and read the view instead. Another examination gives the same result until then.',
+    );
+    expect(text({ reason: 'input_too_large', ...at })).toBe(
+      'Narrow the table crm.accounts (connection ops) with a view in that database and read the view in the query of dataset customers_360, or ask an administrator to raise the row limit of a query over several connections in Administration. Then run the full examination again.',
+    );
+    expect(text({ reason: 'permission_denied', ...at })).toBe('Give the login of the connection read access to the table crm.accounts (connection ops), then run the full examination again.');
+    expect(text({ reason: 'permission_denied', ...at })).not.toContain('State the connection');
   });
 
   it('counts dependents and names several', () => {

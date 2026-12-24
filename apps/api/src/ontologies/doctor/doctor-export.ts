@@ -421,7 +421,8 @@ const EVIDENCE: Readonly<Record<DoctorFindingCode, Rules>> = {
   verified_query_dry_run_failed: QUERY_DRY_RUN,
   verified_query_dry_run_inconclusive: QUERY_DRY_RUN,
   query_key_not_unique: { ...QUERY_SOURCE, columns: names, reason, hasNulls: flag },
-  query_key_inconclusive: { ...QUERY_SOURCE, reason, tables: names, tableSources: names },
+  // #676: `columns` is the column of the table a reason (`input_type_not_supported`) is about
+  query_key_inconclusive: { ...QUERY_SOURCE, reason, tables: names, tableSources: names, columns: names },
   examination_incomplete: { notChecked: count, reason },
 };
 
@@ -461,6 +462,8 @@ const TREATMENT_PARAMS: Readonly<Record<TreatmentAction, Rules>> = {
   revalidate_verified_query: { queryId: id },
   refresh_value_index: {},
   grant_read_access: { source: name, statement: grantTemplate, hiddenColumns: names, dataset: name, tables: names },
+  // #676: the table of a dataset query over several connections that kept a check from running; `reason` is a code of the finding
+  change_query_input: { reason: oneOf('input_type_not_supported', 'input_too_large', 'permission_denied'), dataset: name, table: name, sourceKey: name, column: name },
   test_connection: {},
   open_model_validation: {},
   rerun_checkup: {},
