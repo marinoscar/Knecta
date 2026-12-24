@@ -589,3 +589,144 @@ describe('phone', () => {
     expect(screen.getByRole('dialog', { name: 'Add dataset from a table' }).className).toContain('MuiDialog-paperFullScreen');
   });
 });
+
+/** #647: which connection the table is on, and the choice in every request about the new dataset. */
+describe('several connections', () => {
+  const sales = { key: 'sales', connectionId: 'c1', connectionName: 'Warehouse', dbType: 'postgresql', databaseName: 'retail' };
+  const ops = { key: 'ops', connectionId: 'c2', connectionName: 'Operations', dbType: 'snowflake', databaseName: 'OPS' };
+  const catalogConnection = (id: string, name: string, discovery = true) => ({ id, name, dbType: 'postgresql', databaseName: null, lastTestedAt: null, lastTestResult: null, capabilities: { discovery } });
+  const routes: Record<string, Route> = {
+    'GET tables/available': () => ok({ schemas: [{ name: 'public', inModel: true }], schema: 'public', items: [{ schema: 'public', table: 'returns', type: 'BASE TABLE', rowCountEstimate: 5 }], total: 1 }),
+    'POST elements/from-table': fromTable(),
+    'POST elements': created,
+    'GET catalog/connections': () => ok([catalogConnection('c9', 'Finance'), catalogConnection('c8', 'Old files', false)]),
+    'GET catalog/connections/c9/tree': () => ok({ databases: [{ name: 'ledger' }, { name: 'archive' }] }),
+  };
+
+  async function toEditor(user: ReturnType<typeof setup>) {
+    await user.click(button('Continue'));
+    await user.click(await screen.findByRole('radio', { name: /returns/ }));
+    await user.click(button('Use this table'));
+    await waitForEditor();
+  }
+
+  it('sends the chosen source with the table, both checks and the save', async () => {
+    const api = serve(routes);
+    const user = setup();
+    const { onSaved } = open({ sources: [sales, ops] });
+    await user.click(button('Continue'));
+    expect(await screen.findByRole('dialog', { name: 'Which connection is the table on?' })).toBeInTheDocument();
+    expect(screen.queryByRole('radio', { name: /Another connection/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: /Warehouse/ })).toBeChecked();
+    await user.click(screen.getByRole('radio', { name: /Operations/ }));
+    await toEditor(user);
+    expect(Object.fromEntries(api.to('GET tables/available')[0].query)).toEqual({ sourceKey: 'ops', pageSize: '50', page: '1' });
+    expect(api.to('POST elements/from-table')[0].body).toEqual({ table: 'public.returns', sourceKey: 'ops' });
+
+    await user.click(button('Check'));
+    await waitFor(() => expect(api.to('POST elements/check')).toHaveLength(2));
+    expect(api.to('POST elements/check').map((c) => [c.body.kind, c.body.datasetSource])).toEqual([
+      ['dataset', { sourceKey: 'ops' }],
+      ['relationship', { sourceKey: 'ops' }],
+    ]);
+    await waitFor(() => expect(button('Save dataset and 1 relationship')).toBeEnabled());
+    await user.click(button('Save dataset and 1 relationship'));
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+    expect(api.to('POST elements')[0].body.datasetSource).toEqual({ sourceKey: 'ops' });
+  }, 20000);
+
+  it('adds a table of a connection the model does not use yet', async () => {
+    const api = serve(routes);
+    const user = setup();
+    open({ sources: [sales], canReadConnections: true });
+    await user.click(button('Continue'));
+    await user.click(await screen.findByRole('radio', { name: /Another connection/ }));
+    expect(button('Continue')).toBeDisabled();
+    await screen.findByRole('combobox', { name: 'Connection' });
+    await user.click(screen.getByRole('combobox', { name: 'Connection' }));
+    // Only connections whose tables can be listed
+    expect((await screen.findAllByRole('option')).map((o) => o.textContent)).toEqual([expect.stringContaining('Finance')]);
+    await user.click(screen.getByRole('option', { name: /Finance/ }));
+    await screen.findByRole('combobox', { name: 'Database' });
+    await pick(user, /^Database$/, 'ledger');
+    await toEditor(user);
+    const place = { connectionId: 'c9', database: 'ledger' };
+    expect(Object.fromEntries(api.to('GET tables/available')[0].query)).toEqual({ ...place, pageSize: '50', page: '1' });
+    expect(api.to('POST elements/from-table')[0].body).toEqual({ table: 'public.returns', ...place });
+    await user.click(button('Check'));
+    await waitFor(() => expect(api.to('POST elements/check')).toHaveLength(2));
+    expect(api.to('POST elements/check').map((c) => c.body.datasetSource)).toEqual([place, place]);
+  }, 20000);
+
+  it('sends no source when the only connection of the model is chosen', async () => {
+    const api = serve(routes);
+    const user = setup();
+    const { onSaved } = open({ sources: [sales], canReadConnections: true });
+    await user.click(button('Continue'));
+    await screen.findByRole('radio', { name: /Warehouse/ });
+    await toEditor(user);
+    expect(Object.fromEntries(api.to('GET tables/available')[0].query)).toEqual({ pageSize: '50', page: '1' });
+    expect(api.to('POST elements/from-table')[0].body).toEqual({ table: 'public.returns' });
+    await user.click(button('Check'));
+    await waitFor(() => expect(api.to('POST elements/check')).toHaveLength(2));
+    await waitFor(() => expect(button('Save dataset and 1 relationship')).toBeEnabled());
+    await user.click(button('Save dataset and 1 relationship'));
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+    for (const call of [...api.to('POST elements/check'), ...api.to('POST elements')]) expect(call.body).not.toHaveProperty('datasetSource');
+  }, 20000);
+
+  it('goes straight to the tables with one connection and no permission to read others', async () => {
+    const api = serve(routes);
+    const user = setup();
+    open({ sources: [sales] });
+    await user.click(button('Continue'));
+    expect(await screen.findByRole('radio', { name: /returns/ })).toBeInTheDocument();
+    expect(api.to('GET catalog/connections')).toEqual([]);
+  });
+
+  it('reads the table of a schema change where the change was found', async () => {
+    const api = serve(routes);
+    open({ sources: [sales, ops], table: 'public.returns', tableScope: { sourceKey: 'ops' } });
+    await waitForEditor();
+    expect(api.to('POST elements/from-table')[0].body).toEqual({ table: 'public.returns', sourceKey: 'ops' });
+  });
+
+  it('checks a relationship opened from the unsaved dataset on the same connection', async () => {
+    const api = serve(routes);
+    const user = setup();
+    open({ sources: [sales, ops], table: 'public.returns', tableScope: { sourceKey: 'ops' } });
+    await waitForEditor();
+    await user.click(button('Add relationship'));
+    await pick(user, /To dataset/, 'items');
+    await pick(user, /Column of returns/, 'sku');
+    await pick(user, /Column of items/, 'sku');
+    await user.click(button('Check'));
+    await waitFor(() => expect(api.to('POST elements/check')).toHaveLength(1));
+    expect(api.to('POST elements/check')[0].body).toMatchObject({ kind: 'relationship', datasetFragment: { name: 'returns' }, datasetSource: { sourceKey: 'ops' } });
+  }, 20000);
+
+  it.each([
+    [400, 'UNKNOWN_SOURCE', undefined, /no longer has this connection/],
+    [403, 'FORBIDDEN', undefined, /need the permission to read connections/],
+    [422, 'SOURCE_NOT_DISCOVERABLE', { reason: 'not_tested' }, /has not passed a test/],
+    [422, 'SOURCE_NOT_DISCOVERABLE', { reason: 'no_discovery' }, /cannot list the tables of this type/],
+    [503, 'CATALOG_UNAVAILABLE', undefined, /could not be read from the data source/],
+  ])('says in words why the tables cannot be listed (%s %s)', async (status, code, details, words) => {
+    serve({ ...routes, 'GET tables/available': () => fail(status, code, details, status === 403 ? 'Naming a connection needs the permission connections:read' : code) });
+    const user = setup();
+    open({ sources: [sales, ops] });
+    await user.click(button('Continue'));
+    await user.click(button('Continue'));
+    expect(await screen.findByText(words)).toBeInTheDocument();
+  });
+
+  it('says which dataset has no connection when a relationship check is refused with SOURCE_REQUIRED', async () => {
+    serve({ ...routes, 'POST elements/check': (c) => (c.body.kind === 'relationship' ? fail(422, 'SOURCE_REQUIRED', { dataset: 'returns' }) : ok(PASSED)) });
+    const user = setup();
+    open({ sources: [sales, ops], table: 'public.returns', tableScope: { sourceKey: 'ops' } });
+    await waitForEditor();
+    await user.click(button('Check'));
+    expect(await screen.findByText(/does not tell which of its connections the dataset returns is on/)).toBeInTheDocument();
+    expect(button('Save and accept')).toBeDisabled();
+  }, 20000);
+});

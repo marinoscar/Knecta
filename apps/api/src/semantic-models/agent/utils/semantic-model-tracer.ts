@@ -240,6 +240,10 @@ export function traceRow(runId: string, trace: SemanticModelTrace): Prisma.LlmTr
 
 function serializeMessage(msg: any): { role: string; content: string } {
   const role = typeof msg?._getType === 'function' ? msg._getType() : String(msg?.role ?? 'unknown');
-  const content = typeof msg?.content === 'string' ? msg.content : JSON.stringify(msg?.content ?? '');
+  const parts: unknown = msg?.content ?? '';
+  // Text blocks (a context marked for the prompt cache) are stored as the one text the model reads
+  const isText = (p: any): p is { type: 'text'; text: string } => p?.type === 'text' && typeof p.text === 'string';
+  const content =
+    typeof parts === 'string' ? parts : Array.isArray(parts) && parts.every(isText) ? parts.map((p) => p.text).join('') : JSON.stringify(parts);
   return { role, content };
 }

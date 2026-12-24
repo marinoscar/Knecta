@@ -321,6 +321,70 @@ describe('OntologiesService: the steps of a build', () => {
     expect(t.buildRow.status).toBe('failed');
   });
 
+  it('rebuild: queries whose connection cannot be told are listed by id only, and not counted as checked', async () => {
+    const t = setup();
+    t.verifiedQueries.revalidateForOntology.mockResolvedValue({
+      checked: 4,
+      disabled: [],
+      notChecked: [{ id: 'vq-7', question: SECRET, reason: 'source_ambiguous' }],
+    });
+    const result = await t.rebuild();
+
+    const verifiedQueries = { checked: 4, disabled: [], notChecked: ['vq-7'] };
+    expect(result.build.report.verifiedQueries).toEqual(verifiedQueries);
+    expect(t.buildRow.report.verifiedQueries).toEqual(verifiedQueries);
+    expect(t.audit()[0].meta).toMatchObject({ verifiedQueriesChecked: 4, verifiedQueriesNotChecked: ['vq-7'] });
+    expect(JSON.stringify([result, t.buildRow, t.audit()])).not.toMatch(new RegExp(`${SECRET}|source_ambiguous`));
+  });
+
+  it('rebuild: without such queries neither the report nor the audit row has the list', async () => {
+    const t = setup();
+    const result = await t.rebuild();
+
+    expect(result.build.report.verifiedQueries).not.toHaveProperty('notChecked');
+    expect(t.audit()[0].meta).not.toHaveProperty('verifiedQueriesNotChecked');
+  });
+
+  describe('a model over two connections (#648)', () => {
+    const rows = ['shop', 'ops'].map((key) => ({
+      key,
+      connectionId: `connection-${key}`,
+      databaseName: key,
+      connection: { name: `Conexión ${key}`, dbType: 'postgresql' },
+    }));
+    const sources = rows.map(({ connection, ...row }) => ({ ...row, connectionName: connection.name, dbType: connection.dbType }));
+    const twoSources = () => {
+      const t = setup();
+      t.prisma.semanticModel.findUnique.mockResolvedValue({ id: 'sm-1', status: 'ready', model, sources: rows });
+      return t;
+    };
+    const failedAt = (...states: BuildStep['state'][]) => initialSteps().map((s, i) => ({ ...s, state: states[i] }));
+
+    it.each(['rebuildInBackground', 'retryBuild'] as const)('%s of a failed ontology gives both to the graph load', async (method) => {
+      const t = twoSources();
+      t.stored('failed', { status: 'failed', steps: failedAt('failed', 'waiting', 'waiting', 'waiting', 'waiting') });
+
+      await t.service[method](ID, USER);
+      await t.idle();
+
+      expect(t.neo.loadGraph).toHaveBeenCalledTimes(1);
+      expect(t.neo.loadGraph.mock.calls[0][2].sources).toEqual(sources);
+      expect(t.row.status).toBe('ready');
+    });
+
+    it('retry of a later step on a ready ontology does not load the graph again', async () => {
+      const t = twoSources();
+      t.stored('ready', { status: 'partial', steps: failedAt('done', 'done', 'done', 'failed', 'waiting') });
+
+      await t.service.retryBuild(ID, USER);
+      await t.idle();
+
+      expect(t.neo.loadGraph).not.toHaveBeenCalled();
+      expect(t.neo.deleteGraph).not.toHaveBeenCalled();
+      expect(t.buildRow.status).toBe('completed');
+    });
+  });
+
   describe('retry', () => {
     const LATER = ['embed_graph', 'seed_concepts', 'project_concepts', 'embed_concepts'];
     const steps = (...states: BuildStep['state'][]): BuildStep[] =>

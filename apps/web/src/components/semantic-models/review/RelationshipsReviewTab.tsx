@@ -4,6 +4,8 @@
  * the database, Inferred, Not proven) and a search by dataset or column; one
  * page of 50 at a time from `GET /elements?kind=relationship`. Rejected
  * proposals are listed too, as "Rejected by checks", and can be accepted.
+ * In a model over several connections, the relationships between two of them
+ * carry a chip and have a filter of their own (#646).
  * Selecting a relationship opens its panel beside the list (from `md` up) or
  * in a drawer (full screen on a phone).
  *
@@ -47,17 +49,21 @@ import {
   type ModelElement,
   type ReviewStatus,
 } from '../../../services/semanticModelElements';
+import type { SemanticModelSource } from '../../../types';
 import type { Fragment } from '../../../services/semanticModelAuthoring';
 import { EmptyState, ErrorBanner, ListSkeleton, ResponsiveList, useBreakpoint, useConfirm, type Column } from '../../../ui';
-import { CodeText, decisionMessage } from './ReviewParts';
+import { CodeText, breakAtDots, decisionMessage } from './ReviewParts';
 import { RelationshipPanel, RelationshipStatusChip, relationshipTitle } from './RelationshipPanel';
 import { ProposalChip, ProposalNotice } from '../regeneration/ProposalCompare';
 import { RelationshipEditor, type SaveOutcome } from '../authoring';
 import { findRelationship } from './relationshipDocument';
+import { AcrossConnectionsChip } from '../AcrossConnectionsChip';
+import { acrossConnectionsOf } from './acrossConnections';
+import { listElementsWhere } from './filterElements';
 import { cardinalityLabel, joinText, originLabel, proofSentence } from './relationshipEvidence';
 import { useElementLink } from './useElementLink';
 
-export type RelationshipFilter = 'all' | 'declared' | 'inferred' | 'not_proven';
+export type RelationshipFilter = 'all' | 'declared' | 'inferred' | 'across' | 'not_proven';
 
 interface OriginCounts {
   declared: number;
@@ -68,10 +74,12 @@ const FILTERS: { value: RelationshipFilter; label: string; query: Partial<Elemen
   { value: 'all', label: 'All', query: {} },
   { value: 'declared', label: 'Declared in the database', query: { origin: ['declared'] } },
   { value: 'inferred', label: 'Inferred', query: { origin: ['inferred', 'model_suggested'] } },
+  { value: 'across', label: 'Across connections', query: {} },
   { value: 'not_proven', label: 'Not proven', query: { check: ['inconclusive', 'failed', 'not_checked'] } },
 ];
 
-function filterCount(f: RelationshipFilter, counts: ElementCounts | null, origins: OriginCounts | null): number | null {
+function filterCount(f: RelationshipFilter, counts: ElementCounts | null, origins: OriginCounts | null, across: number | null): number | null {
+  if (f === 'across') return across;
   if (f === 'all') return counts?.total ?? null;
   if (f === 'not_proven') return counts ? counts.total - counts.checks.passed : null;
   return origins ? origins[f] : null;
@@ -84,6 +92,8 @@ export interface RelationshipsReviewTabProps {
   modelId: string;
   /** The stored Ossie document (Edit reads the relationship and the dataset fields from it). */
   document: Record<string, unknown> | null;
+  /** The sources of the model: with several, the relationships between two of them are told apart (#646). */
+  sources?: readonly SemanticModelSource[];
   /** The version every write sends as `If-Match`. */
   modelVersion: number;
   /** Relationship counts of `GET /elements/summary`; null while loading. */
@@ -97,7 +107,7 @@ export interface RelationshipsReviewTabProps {
 
 const plural = (n: number, one: string, many: string) => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
 
-export function RelationshipsReviewTab({ modelId, document, modelVersion, counts, canWrite, onChanged, onReload }: RelationshipsReviewTabProps) {
+export function RelationshipsReviewTab({ modelId, document, sources, modelVersion, counts, canWrite, onChanged, onReload }: RelationshipsReviewTabProps) {
   const { isPhone, isDesktop } = useBreakpoint();
   const confirm = useConfirm();
   const panelHeadingId = useId();
@@ -118,6 +128,14 @@ export function RelationshipsReviewTab({ modelId, document, modelVersion, counts
   /** The open editor: a stored relationship with its fragment, or a new one. */
   const [editing, setEditing] = useState<{ element: ModelElement | null; fragment?: Fragment } | null>(null);
   const request = useRef(0);
+  const { several, isAcross } = useMemo(() => acrossConnectionsOf(document, sources), [document, sources]);
+  const joinLabel = (r: ModelElement) => (several ? breakAtDots(joinText(r)) : joinText(r));
+  // The list follows the model version, not each new document object
+  const isAcrossRef = useRef(isAcross);
+  isAcrossRef.current = isAcross;
+  /** How many there are: known once the filter has read them. */
+  const [acrossCount, setAcrossCount] = useState<number | null>(null);
+  useEffect(() => setAcrossCount(null), [modelId, modelVersion]);
 
   useElementLink({ modelId, kind: 'relationship', onFound: setSelected, onMissing: (text) => setToast({ text, severity: 'info' }) });
 
@@ -138,9 +156,10 @@ export function RelationshipsReviewTab({ modelId, document, modelVersion, counts
     const id = ++request.current;
     setLoading(true);
     setLoadError(null);
-    listElements(modelId, query)
+    (filter === 'across' ? listElementsWhere(modelId, { kind: 'relationship', ...(q ? { q } : {}) }, isAcrossRef.current, page) : listElements(modelId, query))
       .then((result) => {
         if (id !== request.current) return;
+        if (filter === 'across' && q === '') setAcrossCount(result.total);
         setData(result);
         setSelected((s) => (s ? result.items.find((i) => i.id === s.id) ?? s : s));
       })
@@ -150,7 +169,7 @@ export function RelationshipsReviewTab({ modelId, document, modelVersion, counts
       .finally(() => {
         if (id === request.current) setLoading(false);
       });
-  }, [modelId, query, reloadKey, modelVersion]);
+  }, [modelId, query, filter, q, page, reloadKey, modelVersion]);
 
   // Counts by origin: two one-row requests (the summary counts by status only)
   useEffect(() => {
@@ -252,9 +271,16 @@ export function RelationshipsReviewTab({ modelId, document, modelVersion, counts
       key: 'join',
       header: 'From and to',
       render: (r) => (
-        <Typography variant="body2" sx={{ minWidth: 160, fontFamily: 'monospace', fontWeight: 500, color: 'primary.main', overflowWrap: 'anywhere', whiteSpace: 'normal' }}>
-          {joinText(r)}
-        </Typography>
+        <>
+          <Typography variant="body2" sx={{ minWidth: 160, fontFamily: 'monospace', fontWeight: 500, color: 'primary.main', overflowWrap: 'anywhere', whiteSpace: 'normal' }}>
+            {joinLabel(r)}
+          </Typography>
+          {isAcross(r) && (
+            <Box sx={{ mt: 0.5 }}>
+              <AcrossConnectionsChip />
+            </Box>
+          )}
+        </>
       ),
     },
     { key: 'cardinality', header: 'Cardinality', render: (r) => <Typography variant="body2" sx={{ whiteSpace: 'normal', minWidth: 64 }}>{cardinalityLabel(r)}</Typography> },
@@ -295,10 +321,15 @@ export function RelationshipsReviewTab({ modelId, document, modelVersion, counts
         <CardContent sx={{ display: 'flex', flexDirection: 'column', gap: 0.75 }}>
           <Box sx={{ display: 'flex', justifyContent: 'space-between', gap: 1, alignItems: 'flex-start' }}>
             <Box sx={{ minWidth: 0 }}>
-              <CodeText>{joinText(r)}</CodeText>
+              <CodeText>{joinLabel(r)}</CodeText>
             </Box>
             <RelationshipStatusChip reviewStatus={r.reviewStatus} checkStatus={r.checkStatus} />
           </Box>
+          {isAcross(r) && (
+            <Box>
+              <AcrossConnectionsChip />
+            </Box>
+          )}
           {r.regeneratedProposal && (
             <Box>
               <ProposalChip />
@@ -318,6 +349,7 @@ export function RelationshipsReviewTab({ modelId, document, modelVersion, counts
   const panel = selected ? (
     <RelationshipPanel
       relationship={selected}
+      acrossConnections={isAcross(selected)}
       canWrite={canWrite}
       busy={busy}
       rechecking={rechecking}
@@ -367,8 +399,8 @@ export function RelationshipsReviewTab({ modelId, document, modelVersion, counts
             '& .MuiToggleButtonGroup-grouped.Mui-selected': { borderColor: 'primary.main' },
           }}
         >
-          {FILTERS.map((f) => {
-            const n = filterCount(f.value, counts, origins);
+          {FILTERS.filter((f) => several || f.value !== 'across').map((f) => {
+            const n = filterCount(f.value, counts, origins, acrossCount);
             return (
               <ToggleButton key={f.value} value={f.value}>
                 {n === null ? f.label : `${f.label} · ${n.toLocaleString('en-US')}`}

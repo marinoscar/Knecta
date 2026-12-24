@@ -182,6 +182,7 @@ export function renderBundleMarkdown(bundle: DiagnosticBundle): string {
     out.push(...bullets('Missing concepts', o.cannotAnswer.missingConcepts));
     out.push(...bullets('Missing datasets', o.cannotAnswer.missingDatasets));
     out.push(...bullets('Missing joins', o.cannotAnswer.missingJoins));
+    out.push(...bullets('Connections', o.cannotAnswer.sourceKeys ?? []));
     out.push(...bullets('Concepts with no data yet', o.cannotAnswer.concepts));
     out.push(...bullets('Broken elements', (o.cannotAnswer.changedElements ?? []).map((e) => `${e.name} (${e.kind ?? dash}, ${e.findingCode ?? dash})`)));
   }
@@ -347,7 +348,7 @@ export function renderBundleMarkdown(bundle: DiagnosticBundle): string {
     for (const q of bundle.queries) {
       const where = [q.stepId !== null ? `step ${q.stepId}` : null, q.subQuestionId, q.findingId].filter(Boolean).join(', ');
       out.push(
-        `### ${q.id ?? dash}: ${q.kind ?? dash} (${q.origin ?? dash}, ${q.engine ?? dash}/${q.dialect ?? dash})${where ? ` — ${where}` : ''}`,
+        `### ${q.id ?? dash}: ${q.kind ?? dash} (${q.origin ?? dash}, ${q.engine ?? dash}/${q.dialect ?? dash}${q.sourceKey ? `, ${q.sourceKey}` : ''})${where ? ` — ${where}` : ''}`,
         '',
         `Rows: ${q.rowCount ?? dash}${q.truncated ? ' (truncated)' : ''}; duration: ${duration(q.durationMs)}; at: ${q.executedAt ?? dash}`,
         '',

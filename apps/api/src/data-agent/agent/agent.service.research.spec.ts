@@ -40,7 +40,7 @@ const chat = {
     name: 'O',
     status: 'ready',
     semanticModelId: 'sm-1',
-    semanticModel: { id: 'sm-1', connectionId: 'conn-1', connection: { id: 'conn-1', dbType: 'postgresql' } },
+    semanticModel: { id: 'sm-1', sources: [{ key: 'main', connectionId: 'conn-1', databaseName: null, connection: { name: 'Main', dbType: 'postgresql' } }] },
   },
 };
 

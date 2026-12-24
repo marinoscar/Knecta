@@ -44,6 +44,14 @@ class OntologyBuildVerifiedQueriesDto {
 
   @ApiProperty({ type: [String], format: 'uuid', description: 'Ids of the verified queries that no longer ran and were disabled' })
   disabled!: string[];
+
+  @ApiProperty({
+    type: [String],
+    format: 'uuid',
+    required: false,
+    description: 'Ids of the active verified queries not checked, because their SQL does not tell which connection they use; absent when none',
+  })
+  notChecked?: string[];
 }
 
 class OntologyBuildConceptsDto {

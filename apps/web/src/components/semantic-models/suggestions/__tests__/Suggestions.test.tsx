@@ -125,10 +125,11 @@ function serve(opts: { suggest?: () => Response } = {}) {
     }),
     http.get('*/api/semantic-models/:id/context', () => HttpResponse.json({ data: SAVED_CONTEXT })),
     http.put('*/api/semantic-models/:id/context', async ({ request }) => {
-      const body = (await request.json()) as { context: string };
+      const body = (await request.json()) as { parts: { text: string }[] };
       puts.push({ body, ifMatch: request.headers.get('if-match') });
+      const context = body.parts.map((p) => p.text).join('\n\n');
       return HttpResponse.json({
-        data: { ...SAVED_CONTEXT, context: body.context, length: body.context.length, updatedBy: { id: 'u-3', name: 'Ana Ruiz' }, modelVersion: VERSION + 1, changed: true },
+        data: { ...SAVED_CONTEXT, context, length: context.length, updatedBy: { id: 'u-3', name: 'Ana Ruiz' }, modelVersion: VERSION + 1, changed: true },
       });
     }),
   );
@@ -296,7 +297,7 @@ describe('field suggestions (SMS.3)', () => {
 
     await waitFor(() => expect(puts).toHaveLength(1));
     expect(puts[0].ifMatch).toBe(`"${VERSION}"`);
-    expect(puts[0].body).toEqual({ context: `${SAVED_CONTEXT.context} Net means after discounts.` });
+    expect(puts[0].body).toEqual({ parts: [{ kind: 'text', title: '', text: `${SAVED_CONTEXT.context} Net means after discounts.` }] });
     expect(onContextSaved).toHaveBeenCalledWith(expect.objectContaining({ modelVersion: VERSION + 1 }));
     await waitFor(() => expect(suggestionBodies).toHaveLength(2));
     expect(suggestionBodies[1]).toEqual({ target: 'synonyms', mode: 'grounded' });

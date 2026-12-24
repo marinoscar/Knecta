@@ -8,7 +8,6 @@ import {
 } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Prisma } from '@prisma/client';
-import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import { PrismaService } from '../../prisma/prisma.service';
 import { LlmService } from '../../llm/llm.service';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
@@ -35,7 +34,8 @@ import {
   writeDomains,
 } from './domain-document';
 import { suggestDomains } from './suggest-domains';
-import { DOMAIN_SUGGEST_RATE_LIMIT, DOMAIN_SUGGEST_RATE_WINDOW_MS, domainsChatModel, hitDomainSuggestRateLimit } from './domains-llm';
+import { normalizeGenerationContext } from '../context/generation-context';
+import { DOMAIN_SUGGEST_RATE_LIMIT, DOMAIN_SUGGEST_RATE_WINDOW_MS, domainsChatModelWithWindow, hitDomainSuggestRateLimit } from './domains-llm';
 
 export { DOMAIN_SUGGEST_RATE_LIMIT, DOMAIN_SUGGEST_RATE_WINDOW_MS };
 
@@ -321,12 +321,16 @@ export class SemanticModelDomainsService {
       return this.suggestion(model.model, model.modelVersion, current, [], {}, report, { prompt: 0, completion: 0 });
     }
 
-    const llm = await this.domainsModel(body.llmProvider);
+    // SMC.7: this step reads the generation context like every other one
+    const saved = await this.prisma.semanticModel.findUnique({ where: { id: semanticModelId }, select: { generationContext: true } });
+    const { llm, window } = await this.domainsModel(body.llmProvider);
     const result = await suggestDomains({
       llm,
       modelName: model.name,
       datasets,
       relationships: domainRelationshipPairs(model.model),
+      instructions: normalizeGenerationContext(saved?.generationContext),
+      window,
       max: settings.max,
     });
 
@@ -395,7 +399,7 @@ export class SemanticModelDomainsService {
   }
 
   /** The chat model of the `domains` phase; 409 LLM_NOT_CONFIGURED when none can be built. */
-  private async domainsModel(llmProvider?: string): Promise<BaseChatModel> {
-    return domainsChatModel(this.llmService, () => this.agentService.resolveAgentConfig(llmProvider), this.logger);
+  private async domainsModel(llmProvider?: string) {
+    return domainsChatModelWithWindow(this.llmService, () => this.agentService.resolveAgentConfig(llmProvider), this.logger);
   }
 }

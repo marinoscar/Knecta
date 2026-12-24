@@ -12,7 +12,8 @@
  */
 import { z } from 'zod';
 import type { OSIDataset, OSIRelationship } from '../osi/types';
-import type { CandidateSource, RelationshipCandidate } from '../types/relationship-candidate';
+import { candidateEnds, type CandidateSource, type RelationshipCandidate } from '../types/relationship-candidate';
+import { TableKeys, parseDatasetSource, type TableRef } from '../../sources/dataset-source';
 import { extractFKSuffix, matchTableName } from '../utils/naming-heuristics';
 import { knectaValue } from '../osi/knecta-extensions';
 
@@ -78,28 +79,22 @@ export interface NumberedCandidate {
 
 const norm = (s: unknown) => (typeof s === 'string' ? s.trim().toLowerCase() : '');
 
-/** `db.schema.table` or `schema.table` → `{ schema, table }` (original case). */
-export function splitSource(source: string): { schema: string; table: string } {
-  const parts = String(source ?? '').replace(/["`[\]]/g, '').split('.');
-  if (parts.length >= 2) return { schema: parts[parts.length - 2], table: parts[parts.length - 1] };
-  return { schema: 'public', table: parts[0] ?? '' };
-}
-
-function datasetForTable(datasets: OSIDataset[], schema: string, table: string): OSIDataset | undefined {
-  const key = `${norm(schema)}.${norm(table)}`;
-  return datasets.find((d) => {
-    const s = splitSource(d.source);
-    return `${norm(s.schema)}.${norm(s.table)}` === key;
-  });
+/** The table of a dataset. A source that names none keeps its text, so a statement on it fails instead of reading another table. */
+export function tableOfDataset(dataset: Pick<OSIDataset, 'source'> | undefined, name = ''): { schema: string; table: string } {
+  return parseDatasetSource(dataset) ?? { schema: '', table: String(dataset?.source ?? name) };
 }
 
 /** Number the candidates that sit between two selected datasets: `c1`, `c2`, ... in input order. */
 export function numberCandidates(candidates: RelationshipCandidate[], datasets: OSIDataset[]): NumberedCandidate[] {
   const out: NumberedCandidate[] = [];
+  const keys = new TableKeys(datasets);
+  const datasetAt = (end: TableRef) => {
+    const key = keys.of(end);
+    return key ? datasets.find((d) => keys.ofDataset(d) === key) : undefined;
+  };
   for (const c of candidates) {
     if (c.isJunctionRelationship) continue; // never a many-to-many relationship (SMQ.7)
-    const from = datasetForTable(datasets, c.fromSchema, c.fromTable);
-    const to = datasetForTable(datasets, c.toSchema, c.toTable);
+    const [from, to] = candidateEnds(c).map(datasetAt);
     if (!from || !to) continue;
     out.push({ id: `c${out.length + 1}`, candidate: c, from: from.name, to: to.name });
   }
@@ -143,7 +138,7 @@ export interface SanitisedSelection {
   relationships: ProposedRelationship[];
   /** Ids the model returned that are not candidates. */
   unknownIds: number;
-  /** Proposed pairs dropped: a dataset or field name that does not exist, or a malformed pair. */
+  /** Proposed pairs dropped: a dataset or field name that does not exist, a malformed pair, or datasets of two sources. */
   droppedNames: number;
   /** Proposed pairs that were already a candidate (taken as picking it). */
   duplicateProposals: number;
@@ -196,7 +191,7 @@ function fromCandidate(n: NumberedCandidate, used: Set<string>): ProposedRelatio
  * Turn the model's answer into relationships to prove. Declared keys always
  * go on (they are proven like the rest); a non-declared candidate only when
  * picked. A proposed pair must name existing datasets and fields exactly
- * (case aside), with the same number of columns on both sides; anything else
+ * (case aside) in one source, with the same number of columns on both sides; anything else
  * is dropped and counted. A `null` selection (the call failed) keeps the
  * declared keys only and leaves the other candidates unreviewed.
  */
@@ -205,6 +200,8 @@ export function sanitiseSelection(
   numbered: NumberedCandidate[],
   datasets: OSIDataset[],
 ): SanitisedSelection {
+  const keys = new TableKeys(datasets);
+  const scopeOf = (d: OSIDataset) => keys.scopeOf(parseDatasetSource(d) ?? {});
   const used = new Set<string>();
   const byId = new Map(numbered.map((n) => [n.id.toLowerCase(), n]));
   const picked = new Set<string>();
@@ -229,6 +226,9 @@ export function sanitiseSelection(
     if (
       !fromDs ||
       !toDs ||
+      // Between two sources, or where that cannot be told: not proposed here (#645)
+      scopeOf(fromDs) === null ||
+      scopeOf(fromDs) !== scopeOf(toDs) ||
       fromCols.length === 0 ||
       fromCols.length !== toCols.length ||
       fromCols.some((c) => !c) ||
@@ -249,8 +249,8 @@ export function sanitiseSelection(
       relationships.push(fromCandidate(candidate, used));
       continue;
     }
-    const f = splitSource(fromDs.source);
-    const t = splitSource(toDs.source);
+    const f = tableOfDataset(fromDs);
+    const t = tableOfDataset(toDs);
     m += 1;
     relationships.push({
       id: `m${m}`,
@@ -289,13 +289,14 @@ export type RelationshipCardinality = 'one_to_one' | 'many_to_one';
  */
 export function relationshipFragment(
   r: ProposedRelationship,
-  knecta: { cardinality?: RelationshipCardinality; checkStatus?: string } = {},
+  knecta: { cardinality?: RelationshipCardinality; checkStatus?: string; crossSource?: boolean } = {},
 ): OSIRelationship {
   const values: Record<string, unknown> = {
     source: r.origin === 'model_suggested' ? 'model_suggested' : r.candidateSource ?? r.origin,
   };
   if (knecta.cardinality) values.cardinality = knecta.cardinality;
   if (knecta.checkStatus) values.check_status = knecta.checkStatus;
+  if (knecta.crossSource) values.cross_source = true;
   return {
     name: r.name,
     from: r.from,

@@ -1,7 +1,8 @@
 /**
  * The live catalog of the tables a semantic model uses: the one listing behind
- * the drift route (SMQ.16) and the Ontology Doctor's `CatalogReader` (OD.4,
- * #572). Read-only discovery calls (table and column names and types), never a
+ * the drift route (SMQ.16), the Ontology Doctor's `CatalogReader` (OD.4,
+ * #572), the tables a dataset can be added from (SMA.3, #621) and
+ * `/api/catalog` (#640). Read-only discovery calls (table and column names and types), never a
  * query on warehouse data and never a value. A read that fails is
  * `inconclusive` with a reason code, so a caller cannot take it for "nothing
  * changed"; the error text itself is not kept.
@@ -9,10 +10,10 @@
  * Plain functions over `DiscoveryService`, so that `semantic-models` and
  * `ontologies` share them without a module cycle.
  */
-import type { ColumnInfo, TableInfo } from '../../connections/drivers/driver.interface';
+import { ServiceUnavailableException } from '@nestjs/common';
+import type { ColumnInfo, DatabaseInfo, SchemaInfo, TableInfo } from '../../connections/drivers/driver.interface';
 import { definitionOf } from '../elements/element-document';
-import { splitSource } from '../regeneration/regeneration-types';
-import { modelTables } from '../regeneration/schema-drift';
+import { parseDatasetSource, tableKey } from '../sources/dataset-source';
 import type { CatalogRead } from '../regeneration/schema-drift';
 import { createConcurrencyLimiter } from '../agent/utils/concurrency';
 
@@ -22,7 +23,13 @@ export const CATALOG_CONCURRENCY = 4;
 /** Why one schema or table could not be read. */
 export type CatalogReadReason = 'permission_denied' | 'discovery_failed';
 
-/** The two discovery calls the listing needs (`DiscoveryService`). */
+/** The discovery calls behind browsing a data source (`DiscoveryService`). */
+export interface CatalogBrowser extends CatalogDiscovery {
+  listDatabases(connectionId: string): Promise<{ data: DatabaseInfo[] }>;
+  listSchemas(connectionId: string, database: string): Promise<{ data: SchemaInfo[] }>;
+}
+
+/** The two discovery calls the listing of a model needs (`DiscoveryService`). */
 export interface CatalogDiscovery {
   listTables(connectionId: string, database: string, schema: string): Promise<{ data: TableInfo[] }>;
   listColumns(connectionId: string, database: string, schema: string, table: string): Promise<{ data: ColumnInfo[] }>;
@@ -51,14 +58,19 @@ const datasetsOf = (doc: unknown): Obj[] => {
 /**
  * The schemas to list: those of the model's datasets, then those its runs
  * selected. Lower-case name to the stored letter case, which the catalog needs.
+ * Datasets in `notRead` are in another source and add nothing.
  */
-export function catalogSchemas(doc: unknown, selectedSchemas: Iterable<string> = []): Map<string, string> {
+export function catalogSchemas(
+  doc: unknown,
+  selectedSchemas: Iterable<string> = [],
+  notRead?: ReadonlySet<string>,
+): Map<string, string> {
   const schemas = new Map<string, string>();
   const add = (schema: string) => {
     if (!schemas.has(schema.toLowerCase())) schemas.set(schema.toLowerCase(), schema);
   };
   for (const ds of datasetsOf(doc)) {
-    const s = splitSource(ds.source);
+    const s = notRead?.has(ds.name) ? null : parseDatasetSource(ds);
     if (s) add(s.schema);
   }
   for (const s of selectedSchemas) add(s);
@@ -66,11 +78,11 @@ export function catalogSchemas(doc: unknown, selectedSchemas: Iterable<string> =
 }
 
 /** The model's tables: `schema.table` in lower case to the stored letter case. */
-export function modelSources(doc: unknown): Map<string, { schema: string; table: string }> {
+export function modelSources(doc: unknown, notRead?: ReadonlySet<string>): Map<string, { schema: string; table: string }> {
   const sources = new Map<string, { schema: string; table: string }>();
   for (const ds of datasetsOf(doc)) {
-    const s = splitSource(ds.source);
-    if (s) sources.set(`${s.schema}.${s.table}`.toLowerCase(), s);
+    const s = notRead?.has(ds.name) ? null : parseDatasetSource(ds);
+    if (s) sources.set(tableKey(s), { schema: s.schema, table: s.table });
   }
   return sources;
 }
@@ -106,6 +118,54 @@ export async function readCatalog<T>(fn: () => Promise<{ data: T[] }>, options: 
   }
 }
 
+/** The databases the login may read. */
+export function readDatabases(
+  discovery: Pick<CatalogBrowser, 'listDatabases'>,
+  connectionId: string,
+  options: CatalogReadOptions = {},
+): Promise<CatalogRead<DatabaseInfo>> {
+  return readCatalog(() => discovery.listDatabases(connectionId), options);
+}
+
+/** The schemas of the target's database. */
+export function readSchemas(
+  discovery: Pick<CatalogBrowser, 'listSchemas'>,
+  target: CatalogTarget,
+  options: CatalogReadOptions = {},
+): Promise<CatalogRead<SchemaInfo>> {
+  return readCatalog(() => discovery.listSchemas(target.connectionId, target.databaseName), options);
+}
+
+/** The tables and views of one schema, in its stored letter case. */
+export function readTables(
+  discovery: Pick<CatalogDiscovery, 'listTables'>,
+  target: CatalogTarget,
+  schema: string,
+  options: CatalogReadOptions = {},
+): Promise<CatalogRead<TableInfo>> {
+  return readCatalog(() => discovery.listTables(target.connectionId, target.databaseName, schema), options);
+}
+
+/** The name as asked for, else the first one equal to it without letter case. */
+export function matchName(names: readonly string[], asked: string): string | undefined {
+  return names.find((n) => n === asked) ?? names.find((n) => n.toLowerCase() === asked.toLowerCase());
+}
+
+/** The estimate as a property to spread; none when the engine does not know (a negative number is not an estimate). */
+export function rowEstimateOf(table: TableInfo): { rowCountEstimate?: number } {
+  const estimate = table.rowCountEstimate;
+  return typeof estimate === 'number' && estimate >= 0 ? { rowCountEstimate: estimate } : {};
+}
+
+/** 503 `CATALOG_UNAVAILABLE`: the source could not be read. The driver's text is not passed on. */
+export function catalogUnavailable(reason: string): ServiceUnavailableException {
+  return new ServiceUnavailableException({
+    code: 'CATALOG_UNAVAILABLE',
+    message: 'The catalog of the data source could not be read',
+    details: { reason },
+  });
+}
+
 /** The tables of each schema, keyed by the schema in lower case. */
 export async function readSchemaTables(
   discovery: CatalogDiscovery,
@@ -118,7 +178,7 @@ export async function readSchemaTables(
   await Promise.all(
     [...schemas.entries()].map(([key, schema]) =>
       limit(async () => {
-        out.set(key, await readCatalog(() => discovery.listTables(target.connectionId, target.databaseName, schema), options));
+        out.set(key, await readTables(discovery, target, schema, options));
       }),
     ),
   );
@@ -145,15 +205,14 @@ export async function readModelColumns(
   doc: unknown,
   schemaReads: ReadonlyMap<string, CatalogRead<TableInfo>>,
   options: CatalogReadOptions = {},
+  notRead?: ReadonlySet<string>,
 ): Promise<Map<string, CatalogRead<ColumnInfo>>> {
-  const sources = modelSources(doc);
   const limit = createConcurrencyLimiter(CATALOG_CONCURRENCY);
   const out = new Map<string, CatalogRead<ColumnInfo>>();
   await Promise.all(
-    [...new Set(modelTables(doc).map((t) => t.table))].map((table) =>
+    [...modelSources(doc, notRead)].map(([table, s]) =>
       limit(async () => {
-        const s = sources.get(table);
-        if (!s || isTableMissing(schemaReads, table)) return;
+        if (isTableMissing(schemaReads, s)) return;
         out.set(table, await readTableColumns(discovery, target, s, options));
       }),
     ),
@@ -161,9 +220,11 @@ export async function readModelColumns(
   return out;
 }
 
-/** True when the schema was listed and the table (`schema.table`, lower case) is not in it. */
-export function isTableMissing(schemaReads: ReadonlyMap<string, CatalogRead<TableInfo>>, table: string): boolean {
-  const schema = table.split('.')[0];
-  const read = schemaReads.get(schema);
-  return read?.status === 'checked' && !read.items.some((t) => `${schema}.${t.name}`.toLowerCase() === table);
+/** True when the schema was listed and the table is not in it. Letter case is ignored. */
+export function isTableMissing(
+  schemaReads: ReadonlyMap<string, CatalogRead<TableInfo>>,
+  { schema, table }: { schema: string; table: string },
+): boolean {
+  const read = schemaReads.get(schema.toLowerCase());
+  return read?.status === 'checked' && !read.items.some((t) => t.name.toLowerCase() === table.toLowerCase());
 }

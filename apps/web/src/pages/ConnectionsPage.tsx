@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   Box,
   Card,
@@ -25,10 +26,12 @@ import {
   Add as AddIcon,
   Storage as StorageIcon,
 } from '@mui/icons-material';
+import { getConnection } from '../services/api';
 import { useConnections } from '../hooks/useConnections';
 import { usePermissions } from '../hooks/usePermissions';
-import type { DataConnection, DatabaseType, CreateConnectionPayload } from '../types';
+import type { ConnectionInUseDetails, DataConnection, DatabaseType, CreateConnectionPayload } from '../types';
 import { ConnectionDialog } from '../components/connections/ConnectionDialog';
+import { ConnectionInUseDialog, connectionInUseDetails } from '../components/connections/ConnectionInUseDialog';
 import {
   EmptyState,
   ErrorBanner,
@@ -82,11 +85,37 @@ export default function ConnectionsPage() {
   const [testingId, setTestingId] = useState<string | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingConnection, setEditingConnection] = useState<DataConnection | null>(null);
+  // Kept after closing, so the dialog's text does not blank mid-transition.
+  const [inUse, setInUse] = useState<{ open: boolean; name: string } & ConnectionInUseDetails>({
+    open: false,
+    name: '',
+    semanticModels: [],
+    activeRuns: 0,
+  });
   const [snackbar, setSnackbar] = useState<{
     open: boolean;
     message: string;
     severity: 'success' | 'error';
   }>({ open: false, message: '', severity: 'success' });
+
+  // `?connection=<id>` (a link from the Ontology Doctor, #648): that connection comes first, marked, on whatever page it is.
+  const linkedId = useSearchParams()[0].get('connection');
+  const [linked, setLinked] = useState<DataConnection | null>(null);
+  useEffect(() => {
+    if (!linkedId) {
+      setLinked(null);
+      return undefined;
+    }
+    let live = true;
+    // Read again with the list, so that its last test stays right
+    getConnection(linkedId)
+      .then((c) => live && setLinked(c))
+      .catch(() => live && setLinked(null));
+    return () => {
+      live = false;
+    };
+  }, [linkedId, connections]);
+  const shown = linked && !search && !dbTypeFilter ? [linked, ...connections.filter((c) => c.id !== linked.id)] : connections;
 
   // The skeleton shows until the first load has finished; later loads dim the list instead.
   const sawLoading = useRef(false);
@@ -133,7 +162,7 @@ export default function ConnectionsPage() {
   const handleDelete = async (id: string, name: string) => {
     const ok = await confirm({
       title: 'Delete this connection?',
-      body: `“${name}” will be deleted. Semantic models built on it stop working.`,
+      body: `“${name}” will be deleted. A connection that a semantic model uses cannot be deleted.`,
       confirmLabel: 'Delete',
       destructive: true,
     });
@@ -142,6 +171,11 @@ export default function ConnectionsPage() {
       await deleteConnection(id);
       setSnackbar({ open: true, message: 'Connection deleted successfully', severity: 'success' });
     } catch (err) {
+      const use = connectionInUseDetails(err);
+      if (use) {
+        setInUse({ open: true, name, ...use });
+        return;
+      }
       setSnackbar({
         open: true,
         message: err instanceof Error ? err.message : 'Failed to delete connection',
@@ -240,7 +274,7 @@ export default function ConnectionsPage() {
   );
 
   const nameCell = (connection: DataConnection) => (
-    <Box sx={{ minWidth: 0 }}>
+    <Box sx={{ minWidth: 0, ...(connection.id === linkedId ? { borderLeft: 3, borderColor: 'primary.main', pl: 1.5 } : {}) }}>
       <Typography variant="body2" sx={{ fontWeight: 500, overflowWrap: 'anywhere' }}>
         {connection.name}
       </Typography>
@@ -362,7 +396,7 @@ export default function ConnectionsPage() {
         <Box sx={{ opacity: isLoading ? 0.6 : 1, transition: 'opacity 120ms' }} aria-busy={isLoading}>
           <ResponsiveList
             aria-label="Connections"
-            items={connections}
+            items={shown}
             columns={columns}
             getKey={(c) => c.id}
             getLabel={(c) => c.name}
@@ -392,6 +426,15 @@ export default function ConnectionsPage() {
           {snackbar.message}
         </Alert>
       </Snackbar>
+
+      <ConnectionInUseDialog
+        open={inUse.open}
+        connectionName={inUse.name}
+        semanticModels={inUse.semanticModels}
+        activeRuns={inUse.activeRuns}
+        canOpenModels={hasPermission('semantic_models:read')}
+        onClose={() => setInUse((s) => ({ ...s, open: false }))}
+      />
 
       <ConnectionDialog
         open={dialogOpen}

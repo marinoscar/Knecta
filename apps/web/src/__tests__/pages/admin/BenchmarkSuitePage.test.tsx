@@ -490,6 +490,14 @@ describe('BenchmarkSuitePage', () => {
       expect(await screen.findByText('Ontology rebuilt. 2 verified queries no longer run and were disabled.')).toBeInTheDocument();
     });
 
+    it('says how many verified queries were not checked (#648)', async () => {
+      await open();
+      await rebuild();
+      vi.mocked(getOntology).mockResolvedValue({ ...completed, build: { ...completed.build!, report: { verifiedQueries: { checked: 7, disabled: [], notChecked: ['a'] } } } });
+      await poll();
+      expect(await screen.findByText(/^Ontology rebuilt\. 1 verified query was not checked, because its SQL does not tell/)).toBeInTheDocument();
+    });
+
     it('words a retry someone else started as a retry', async () => {
       await open();
       vi.mocked(rebuildOntology).mockRejectedValue(new ApiError('Conflict', 409, 'ONTOLOGY_BUILDING'));

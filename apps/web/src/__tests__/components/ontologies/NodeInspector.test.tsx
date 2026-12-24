@@ -110,3 +110,30 @@ describe('NodeInspector with details loaded on demand (#698)', () => {
     expect(screen.getByRole('list', { name: 'Fields' })).toBeInTheDocument();
   });
 });
+
+describe('NodeInspector over several connections (#648)', () => {
+  const withSources = (orders: string | undefined, customers: string | undefined, crossSource?: boolean): OntologyGraph => ({
+    nodes: [
+      { id: 'd1', label: 'Dataset', name: 'orders', properties: orders ? { sourceKey: orders } : {} },
+      { id: 'd2', label: 'Dataset', name: 'customers', properties: customers ? { sourceKey: customers } : {} },
+    ],
+    edges: [{ id: 'j1', source: 'd1', target: 'd2', type: 'RELATES_TO', properties: { fromColumns: '["customer_id"]', toColumns: '["id"]', ...(crossSource === undefined ? {} : { crossSource }) } }],
+  });
+  const show = (g: OntologyGraph) => render(<NodeInspector node={g.nodes[0]} graph={g} open onClose={() => {}} connectionName={(k) => (k === 'crm' ? 'Sales warehouse' : k)} />);
+
+  it('names the connection of a dataset and marks a relationship between two', () => {
+    show(withSources('crm', 'lake', true));
+    expect(screen.getByText('Connection')).toBeInTheDocument();
+    expect(screen.getByText('Sales warehouse')).toBeInTheDocument();
+    expect(screen.getByRole('list', { name: 'Related datasets' })).toHaveTextContent('Links two connections');
+  });
+
+  it.each([
+    ['one connection', withSources('crm', 'crm', false)],
+    ['a graph built before', withSources(undefined, undefined)],
+  ])('says nothing for %s', (_name, g) => {
+    show(g);
+    expect(screen.queryByText('Connection')).not.toBeInTheDocument();
+    expect(screen.queryByText(/two connections/)).not.toBeInTheDocument();
+  });
+});

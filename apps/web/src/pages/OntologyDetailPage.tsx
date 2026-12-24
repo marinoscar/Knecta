@@ -31,6 +31,7 @@ import { ImportBusinessDialog } from '../components/ontologies/business/ImportBu
 import { DoctorPanel } from '../components/ontologies/doctor/DoctorPanel';
 import { plural } from '../components/ontologies/doctor/findingText';
 import { useOntologyDoctor } from '../hooks/useOntologyDoctor';
+import { useDatasetConnections } from '../hooks/useDatasetConnections';
 
 // The Glossary tab (BO.12): its own chunk, loaded when opened.
 const GlossaryPanel = lazy(() => import('../components/ontologies/business/GlossaryPanel'));
@@ -95,8 +96,11 @@ export default function OntologyDetailPage() {
   const [snackbar, setSnackbar] = useState<{
     open: boolean;
     message: string;
-    severity: 'success' | 'error';
+    severity: 'success' | 'warning' | 'error';
   }>({ open: false, message: '', severity: 'success' });
+
+  // Several connections (#648): named where one could not be read.
+  const connections = useDatasetConnections(ontology);
 
   // Read with the page, not with the tab: the tab's badge shows the breaking findings.
   const doctor = useOntologyDoctor(id, canRead && !!ontology && ontology.status !== 'creating');
@@ -402,6 +406,8 @@ export default function OntologyDetailPage() {
               ontologyId={ontology.id}
               canRefresh={canWrite}
               reloadKey={ontology.updatedAt}
+              connectionOf={connections.connectionOf}
+              onConnectionsNeeded={connections.load}
               onError={(message) => setSnackbar({ open: true, message, severity: 'error' })}
             />
           )}
@@ -488,6 +494,7 @@ export default function OntologyDetailPage() {
       {tab === 'verified' && ontology.status !== 'creating' && (
         <VerifiedQueriesPanel
           ontologyId={ontology.id}
+          semanticModelId={ontology.semanticModelId}
           canWrite={canWrite}
           reloadKey={verifiedReloadKey}
           linkedId={searchParams.get('query')}
@@ -509,6 +516,7 @@ export default function OntologyDetailPage() {
       {tab === 'review' && ontology.status !== 'creating' && (
         <AnswerFeedbackReviewPanel
           ontologyId={ontology.id}
+          semanticModelId={ontology.semanticModelId}
           onNotify={(message, severity) => setSnackbar({ open: true, message, severity })}
           onVerifiedQuerySaved={() => setVerifiedReloadKey((k) => k + 1)}
         />
@@ -555,6 +563,7 @@ export default function OntologyDetailPage() {
                   canWrite={canWrite}
                   semanticModelName={ontology.semanticModel?.name ?? null}
                   ontologyName={ontology.name}
+                  onDatasetOverview={connections.keep}
                   onFullscreenChange={setGraphFullscreen}
                   onNoticeHeightChange={setGraphNoticeHeight}
                 />

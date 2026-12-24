@@ -1,0 +1,276 @@
+{
+  "version": "0.3.0.dev0",
+  "name": "shop",
+  "description": "Shop",
+  "ai_context": {
+    "synonyms": [],
+    "instructions": ""
+  },
+  "datasets": [
+    {
+      "name": "customers",
+      "source": "db.public.customers",
+      "primary_key": [
+        "customer_id"
+      ],
+      "ai_context": {
+        "synonyms": []
+      },
+      "fields": [
+        {
+          "name": "customer_id",
+          "display_name": "customer_id",
+          "expression": {
+            "sql": "customer_id"
+          },
+          "datatype": "String",
+          "ai_context": {
+            "synonyms": []
+          },
+          "nonportable_extensions": [
+            {
+              "vendor_name": "KNECTA",
+              "data": {
+                "data_type": "text"
+              }
+            }
+          ]
+        },
+        {
+          "name": "name",
+          "display_name": "name",
+          "expression": {
+            "sql": "name"
+          },
+          "datatype": "String",
+          "ai_context": {
+            "synonyms": []
+          },
+          "nonportable_extensions": [
+            {
+              "vendor_name": "KNECTA",
+              "data": {
+                "data_type": "text"
+              }
+            }
+          ]
+        },
+        {
+          "name": "region",
+          "display_name": "region",
+          "expression": {
+            "sql": "region"
+          },
+          "datatype": "String",
+          "ai_context": {
+            "synonyms": []
+          },
+          "nonportable_extensions": [
+            {
+              "vendor_name": "KNECTA",
+              "data": {
+                "data_type": "text"
+              }
+            }
+          ]
+        }
+      ],
+      "nonportable_extensions": [
+        {
+          "vendor_name": "KNECTA",
+          "data": {
+            "label": "Customers"
+          }
+        }
+      ]
+    },
+    {
+      "name": "orders",
+      "source": "db.public.orders",
+      "primary_key": [
+        "order_id"
+      ],
+      "ai_context": {
+        "synonyms": []
+      },
+      "fields": [
+        {
+          "name": "order_id",
+          "display_name": "order_id",
+          "expression": {
+            "sql": "order_id"
+          },
+          "datatype": "String",
+          "ai_context": {
+            "synonyms": []
+          },
+          "nonportable_extensions": [
+            {
+              "vendor_name": "KNECTA",
+              "data": {
+                "data_type": "text"
+              }
+            }
+          ]
+        },
+        {
+          "name": "customer_id",
+          "display_name": "customer_id",
+          "expression": {
+            "sql": "customer_id"
+          },
+          "datatype": "String",
+          "ai_context": {
+            "synonyms": []
+          },
+          "nonportable_extensions": [
+            {
+              "vendor_name": "KNECTA",
+              "data": {
+                "data_type": "text"
+              }
+            }
+          ]
+        },
+        {
+          "name": "amount",
+          "display_name": "amount",
+          "expression": {
+            "sql": "amount"
+          },
+          "datatype": "String",
+          "ai_context": {
+            "synonyms": []
+          },
+          "nonportable_extensions": [
+            {
+              "vendor_name": "KNECTA",
+              "data": {
+                "data_type": "text"
+              }
+            }
+          ]
+        },
+        {
+          "name": "order_date",
+          "display_name": "order_date",
+          "expression": {
+            "sql": "order_date"
+          },
+          "datatype": "String",
+          "dimension": {
+            "is_time": true
+          },
+          "ai_context": {
+            "synonyms": []
+          },
+          "nonportable_extensions": [
+            {
+              "vendor_name": "KNECTA",
+              "data": {
+                "data_type": "text"
+              }
+            }
+          ]
+        }
+      ],
+      "nonportable_extensions": [
+        {
+          "vendor_name": "KNECTA",
+          "data": {
+            "label": "Orders"
+          }
+        }
+      ]
+    },
+    {
+      "name": "notes",
+      "source": "db.public.notes",
+      "ai_context": {
+        "synonyms": []
+      },
+      "fields": [
+        {
+          "name": "note_id",
+          "display_name": "note_id",
+          "expression": {
+            "sql": "note_id"
+          },
+          "datatype": "String",
+          "ai_context": {
+            "synonyms": []
+          },
+          "nonportable_extensions": [
+            {
+              "vendor_name": "KNECTA",
+              "data": {
+                "data_type": "text"
+              }
+            }
+          ]
+        },
+        {
+          "name": "body",
+          "display_name": "body",
+          "expression": {
+            "sql": "body"
+          },
+          "datatype": "String",
+          "ai_context": {
+            "synonyms": []
+          },
+          "nonportable_extensions": [
+            {
+              "vendor_name": "KNECTA",
+              "data": {
+                "data_type": "text"
+              }
+            }
+          ]
+        }
+      ],
+      "nonportable_extensions": [
+        {
+          "vendor_name": "KNECTA",
+          "data": {
+            "label": "Notes"
+          }
+        }
+      ]
+    }
+  ],
+  "relationships": [
+    {
+      "name": "orders_to_customers",
+      "from": "orders",
+      "to": "customers",
+      "from_columns": [
+        "customer_id"
+      ],
+      "to_columns": [
+        "customer_id"
+      ]
+    }
+  ],
+  "metrics": [
+    {
+      "name": "total_revenue",
+      "description": "Revenue\nSecond line",
+      "expression": {
+        "sql": "SUM(orders.amount)"
+      }
+    },
+    {
+      "name": "order_count",
+      "expression": {
+        "sql": "COUNT(DISTINCT orders.order_id)"
+      }
+    },
+    {
+      "name": "customer_count",
+      "expression": {
+        "sql": "COUNT(DISTINCT customers.customer_id)"
+      }
+    }
+  ]
+}

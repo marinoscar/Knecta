@@ -1,0 +1,37 @@
+# Labelled value phrases of the two-source suite (#649): values of both connections.
+
+valuePhrases:
+  - id: vp_segment_enterprise
+    question: How many tickets came from Enterprise customers?
+    phrase: Enterprise
+    dataset: customers
+    field: segment
+    value: Enterprise
+
+  - id: vp_region_north
+    question: Orders from the North region by month
+    phrase: North
+    dataset: customers
+    field: region
+    value: North
+
+  - id: vp_category_networking
+    question: Revenue of Networking products
+    phrase: Networking
+    dataset: products
+    field: category
+    value: Networking
+
+  - id: vp_priority_urgent
+    question: List the urgent tickets
+    phrase: urgent
+    dataset: tickets
+    field: priority
+    value: Urgent
+
+  - id: vp_team_billing
+    question: Hours worked by the Billing desk
+    phrase: Billing desk
+    dataset: agents
+    field: team
+    value: Billing desk

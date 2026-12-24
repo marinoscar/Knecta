@@ -1,0 +1,67 @@
+// The Semantic models card's page (SMC.10, #645): the stored blocks reach the
+// form, and the PATCH body holds only what changed.
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { render, mockAdminUser } from '../../utils/test-utils';
+import SemanticModelSettingsPage from '../../../pages/admin/SemanticModelSettingsPage';
+import type { SystemSettings } from '../../../types';
+
+vi.mock('../../../hooks/useSystemSettings', () => ({ useSystemSettings: vi.fn() }));
+vi.mock('../../../hooks/usePermissions', () => ({ usePermissions: vi.fn() }));
+
+import { useSystemSettings } from '../../../hooks/useSystemSettings';
+import { usePermissions } from '../../../hooks/usePermissions';
+
+function setup(permissions: string[], semanticModel?: SystemSettings['semanticModel']) {
+  const updateSettings = vi.fn().mockResolvedValue(undefined);
+  vi.mocked(useSystemSettings).mockReturnValue({
+    settings: { ui: { allowUserThemeOverride: true }, features: {}, semanticModel, updatedAt: '2026-12-20T10:30:00Z', updatedBy: null, version: 4 } as SystemSettings,
+    isLoading: false,
+    error: null,
+    isSaving: false,
+    updateSettings,
+    replaceSettings: vi.fn(),
+    refresh: vi.fn(),
+  });
+  vi.mocked(usePermissions).mockReturnValue({
+    permissions: new Set(permissions),
+    roles: new Set(['admin']),
+    hasPermission: (perm: string) => permissions.includes(perm),
+    hasAnyPermission: vi.fn(),
+    hasAllPermissions: vi.fn(),
+    hasRole: vi.fn(),
+    hasAnyRole: vi.fn(),
+    isAdmin: true,
+  });
+  render(<SemanticModelSettingsPage />, { wrapperOptions: { user: mockAdminUser } });
+  return updateSettings;
+}
+
+describe('SemanticModelSettingsPage', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('loads the stored block and saves only the changed key of it', async () => {
+    const user = userEvent.setup();
+    const updateSettings = setup(['system_settings:read', 'system_settings:write'], {
+      domains: { enabled: true, max: 12 },
+      crossSource: { enabled: true, sampleKeys: 800, maxCandidates: 7 },
+    });
+    expect(screen.getByLabelText('Most distinct key values read per check')).toHaveValue(800);
+    const pairs = screen.getByLabelText('Most pairs checked per run');
+    expect(pairs).toHaveValue(7);
+    await user.clear(pairs);
+    await user.type(pairs, '10');
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await waitFor(() => expect(updateSettings).toHaveBeenCalledTimes(1));
+    expect(updateSettings).toHaveBeenCalledWith({ semanticModel: { crossSource: { maxCandidates: 10 } } });
+  });
+
+  it('shows the defaults, read-only, for an API without the block and a user without write', () => {
+    setup(['system_settings:read']);
+    expect(screen.getByLabelText('Find relationships between connections')).toBeChecked();
+    expect(screen.getByLabelText('Find relationships between connections')).toBeDisabled();
+    expect(screen.getByLabelText('Most distinct key values read per check')).toHaveValue(5000);
+    expect(screen.getByRole('button', { name: 'Save Changes' })).toBeDisabled();
+  });
+});

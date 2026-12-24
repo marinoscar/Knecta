@@ -4,6 +4,9 @@
  *
  * - `GET /semantic-models/:id/context` reads the saved context;
  *   `PUT .../context` replaces it with `If-Match` (409 `MODEL_VERSION_STALE`).
+ *   It is an ordered list of parts (#642) with no length limit.
+ * - `POST /semantic-models/context/measure` sizes a context; it stores nothing
+ *   and calls no model.
  * - `POST /semantic-models/:id/elements/:elementId/suggestions` asks for
  *   suggestions. It never writes the model: a kept suggestion only fills the
  *   reviewer's form, which saves through the normal edit path.
@@ -11,18 +14,39 @@
 import { api, ApiError } from './api';
 import { STALE_VERSION_MESSAGE, isStaleVersion } from './semanticModelElements';
 
-/** Most characters of a generation context (the API refuses more). */
-export const MAX_CONTEXT = 8000;
-
 export interface ContextUser {
   id: string;
   name: string | null;
 }
 
+export type ContextPartKind = 'text' | 'file';
+
+/** One stored part of a generation context. */
+export interface ContextPart {
+  id: string;
+  kind: ContextPartKind;
+  /** The file name, or empty. */
+  title: string;
+  text: string;
+  addedBy: ContextUser | null;
+  addedAt: string;
+}
+
+/** A part as it is sent; with the id of a stored part it keeps who added it and when. */
+export interface ContextPartInput {
+  id?: string;
+  kind: ContextPartKind;
+  title: string;
+  text: string;
+}
+
 /** `GET`/`PUT /semantic-models/:id/context`. */
 export interface GenerationContext {
   semanticModelId: string;
+  /** The joined text of the parts, as the AI reads it. */
   context: string | null;
+  /** The parts in order. */
+  parts: ContextPart[];
   length: number;
   createdBy: ContextUser | null;
   updatedBy: ContextUser | null;
@@ -36,8 +60,57 @@ export function getGenerationContext(modelId: string): Promise<GenerationContext
   return api.get<GenerationContext>(`/semantic-models/${modelId}/context`);
 }
 
-export function saveGenerationContext(modelId: string, context: string, modelVersion: number): Promise<GenerationContext> {
-  return api.put<GenerationContext>(`/semantic-models/${modelId}/context`, { context }, { headers: { 'If-Match': `"${modelVersion}"` } });
+/** Replaces the whole context: a string is one text part (`""` clears), an array is the new list of parts (`[]` clears). */
+export function saveGenerationContext(modelId: string, context: string | ContextPartInput[], modelVersion: number): Promise<GenerationContext> {
+  const body = typeof context === 'string' ? { context } : { parts: context };
+  return api.put<GenerationContext>(`/semantic-models/${modelId}/context`, body, { headers: { 'If-Match': `"${modelVersion}"` } });
+}
+
+/** True when saving the context as one text loses nothing: no part, or one untitled text part. */
+export function isPlainContext(ctx: Pick<GenerationContext, 'parts'>): boolean {
+  // An answer without `parts` holds one text
+  const parts = ctx.parts ?? [];
+  return parts.length === 0 || (parts.length === 1 && parts[0].kind === 'text' && !parts[0].title);
+}
+
+/** Either `parts` or `text`. `perRun*` are answered only when `tables` and `columns` are sent. */
+export type MeasureContextRequest = ({ parts: ContextPartInput[]; text?: never } | { text: string; parts?: never }) & {
+  provider?: string;
+  tables?: number;
+  columns?: number;
+};
+
+export interface ContextMeasure {
+  characters: number;
+  /** An estimate: say "about". */
+  tokensEstimate: number;
+  /** `characters_per_4`, or another method once a tokenizer is available. */
+  estimateMethod: string;
+  /** Null when the window of the model is not known; so are `share` and `fitsOneCall`. */
+  modelWindowTokens: number | null;
+  share: number | null;
+  fitsOneCall: boolean | null;
+  perRunCalls: number | null;
+  perRunTokensEstimate: number | null;
+}
+
+/** `POST /semantic-models/context/measure`: the size of a context. Stores nothing, calls no model. */
+export function measureContext(body: MeasureContextRequest): Promise<ContextMeasure> {
+  return api.post<ContextMeasure>('/semantic-models/context/measure', body);
+}
+
+/**
+ * Words for a request refused because of its size, or null for any other
+ * error: 413 (the transport limit of the API or of a proxy, whose answer may
+ * have no code) and 422 `CONTEXT_EXCEEDS_MODEL_WINDOW`.
+ */
+export function contextSizeMessage(err: unknown): string | null {
+  if (!(err instanceof ApiError)) return null;
+  if (err.status === 413) return 'The text is too large to send in one request (the limit is 20 MB), so nothing was saved or started. Shorten the context, then try again.';
+  if (err.code !== 'CONTEXT_EXCEEDS_MODEL_WINDOW') return null;
+  const window = (err.details as { modelWindowTokens?: unknown } | undefined)?.modelWindowTokens;
+  const reads = typeof window === 'number' ? `, which reads at most ${window.toLocaleString('en-US')} tokens in one call` : '';
+  return `The context does not fit the AI model${reads}. Knecta never cuts it, so nothing was sent. Shorten the context, or ask an administrator for a model that reads more.`;
 }
 
 export type SuggestionTarget = 'synonyms' | 'description';
@@ -85,6 +158,8 @@ export function retryAfterSeconds(err: unknown): number | null {
 /** Words for a failed suggestion request, by status and code. */
 export function suggestionErrorMessage(err: unknown): string {
   if (!(err instanceof ApiError)) return err instanceof Error ? err.message : 'Suggestions could not be loaded';
+  const size = contextSizeMessage(err);
+  if (size) return size;
   if (err.status === 429) {
     const s = retryAfterSeconds(err);
     return s ? `Too many suggestion requests. Try again in ${s} ${s === 1 ? 'second' : 'seconds'}.` : 'Too many suggestion requests. Try again in a minute.';
@@ -99,7 +174,7 @@ export function suggestionErrorMessage(err: unknown): string {
 /** Words for a failed context write. */
 export function contextErrorMessage(err: unknown): string {
   if (isStaleVersion(err)) return STALE_VERSION_MESSAGE;
-  return err instanceof Error ? err.message : 'The context could not be saved';
+  return contextSizeMessage(err) ?? (err instanceof Error ? err.message : 'The context could not be saved');
 }
 
 /** "12 Dec 2026" */

@@ -6,7 +6,7 @@ import { runWarehouseChecks } from '../checks/warehouse-checks';
 import type { DependencyInput } from '../dependency-index';
 import type { RawFinding } from '../doctor.types';
 import { computedField, dataset, datasetIn, doctorFixture, plainField, VERIFIED_QUERY_IDS } from './doctor-fixture';
-import { column, columnsOfTable, dropColumn, indexOf, readCatalog, setType, Warehouse, warehouseOf } from './fake-warehouse';
+import { column, columnsOfTable, dropColumn, indexOf, readCatalog, setType, Warehouse, warehouseOf, oneSourceCatalog } from './fake-warehouse';
 
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
@@ -330,7 +330,7 @@ describe('column names that need quoting in SQL (#614)', () => {
     const index = indexOf(input);
     return {
       warehouse: runWarehouseChecks({ model: input.model, catalog, index, renameSuggestion: true }),
-      model: runModelChecks({ model: input.model, catalog, index, elements: [] }),
+      model: runModelChecks({ model: input.model, catalog: oneSourceCatalog(input, catalog), index, elements: [] }),
       drift: computeSchemaDrift(input.model, catalog.drift),
     };
   }

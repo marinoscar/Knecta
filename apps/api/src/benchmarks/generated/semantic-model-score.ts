@@ -52,6 +52,7 @@
  * The score holds table, column, dataset and metric names, counts and
  * reasons: never a metric value or any other warehouse value.
  */
+import { sourceNames } from '../../semantic-models/sources/dataset-source';
 import type { OSIDataset, OSIMetric, OSIRelationship, OSISemanticModel } from '../../semantic-models/agent/osi/types';
 import { knectaValue } from '../../semantic-models/agent/osi/knecta-extensions';
 import { AGGREGATE_FUNCTIONS, type MetricAst, normaliseMetricAst, tryParseMetricExpression } from '../../semantic-models/agent/metrics/metric-expression';
@@ -164,8 +165,7 @@ function stripQuotes(s: string): string {
 
 /** `db.schema.Orders` → `orders`. */
 export function tableOf(dataset: Pick<OSIDataset, 'name' | 'source'>): string {
-  const parts = (dataset.source || dataset.name || '').split('.').map(stripQuotes).filter(Boolean);
-  return (parts[parts.length - 1] ?? dataset.name ?? '').toLowerCase();
+  return (sourceNames(dataset.source)?.at(-1) ?? dataset.name ?? '').toLowerCase();
 }
 
 const col = (c: string) => stripQuotes(String(c)).toLowerCase();
@@ -510,8 +510,7 @@ function ident(name: string): string {
 
 /** `schema.table` of a dataset source (last two parts), each part quoted when needed. */
 function sourceRef(d: OSIDataset): string {
-  const parts = (d.source || d.name).split('.').map(stripQuotes).filter(Boolean);
-  return parts.slice(-2).map(ident).join('.');
+  return (sourceNames(d.source) ?? [d.name]).slice(-2).map(ident).join('.');
 }
 
 export type MetricSql = { sql: string } | { error: string };

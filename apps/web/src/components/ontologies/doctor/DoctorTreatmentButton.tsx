@@ -2,6 +2,7 @@ import { Button, Typography } from '@mui/material';
 import { Link as RouterLink } from 'react-router-dom';
 import type { DoctorFinding, TreatmentOption } from '../../../services/ontologyDoctor';
 import { treatmentTarget, type DoctorAction, type RemapRequest, type TreatmentContext } from './treatmentLinks';
+import { useFindingConnection } from './useFindingConnection';
 
 export interface DoctorTreatmentHandlers {
   context: TreatmentContext;
@@ -33,7 +34,8 @@ export function DoctorTreatmentButton({
   /** The first step of a treatment on the finding's page. */
   primary?: boolean;
 }) {
-  const { button, missing } = treatmentTarget(option, finding, context);
+  const connection = useFindingConnection(finding, context);
+  const { button, missing } = treatmentTarget(option, finding, { ...context, connection });
   if (missing) {
     return (
       <Typography variant="body2" color="text.secondary">

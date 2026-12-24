@@ -9,9 +9,10 @@ import { TypeChange, classifyTypeChange, columnTypeLabel, isSameType } from '../
 import { definitionOf } from '../../../semantic-models/elements/element-document';
 import { knectaValue } from '../../../semantic-models/agent/osi/knecta-extensions';
 import { fieldColumn } from '../../../semantic-models/regeneration/merge-regeneration';
-import { schemaTableOf } from '../../../semantic-models/regeneration/regeneration-types';
+import { parseDatasetSource, tableKey } from '../../../semantic-models/sources/dataset-source';
 import { computeSchemaDrift, modelTables } from '../../../semantic-models/regeneration/schema-drift';
 import { CatalogResult, isHiddenColumn } from '../catalog-reader.service';
+import { sharedTableNames, type DoctorCatalog, type ReadPart } from '../catalog-parts';
 import type { DependencyIndex } from '../dependency-index';
 import {
   DoctorCheckResult,
@@ -25,7 +26,7 @@ import {
   emptyAffects,
 } from '../doctor.types';
 import { modelColumnsByTable, renameCandidates } from '../rename-candidates';
-import { checkResult, firstNames, mergeAffects, sortedNames } from './check-helpers';
+import { checkResult, firstNames, mergeAffects, mergeCheckResults, sortedNames } from './check-helpers';
 
 export interface WarehouseCheckInput {
   /** The stored document; never changed. */
@@ -34,6 +35,11 @@ export interface WarehouseCheckInput {
   index: DependencyIndex;
   /** The setting `ontologyDoctor.renameSuggestion.enabled`. */
   renameSuggestion: boolean;
+  /** Set when the catalog is one of several: its findings name the source. */
+  part?: Pick<ReadPart, 'scope' | 'sourceKey' | 'datasets'> & {
+    /** Sources in lower case that datasets of another part write the same way. */
+    sharedNames: ReadonlySet<string>;
+  };
 }
 
 interface ModelTable {
@@ -46,13 +52,14 @@ const SEVERITY_OF_CHANGE: Record<TypeChange, DoctorSeverity> = { breaking: 'brea
 /** The worst first, for a column that several fields read. */
 const CHANGES: readonly TypeChange[] = ['breaking', 'unknown', 'compatible'];
 
-/** The model's tables by `schema.table` in lower case. */
-function tablesOfModel(doc: unknown): Map<string, ModelTable> {
+/** The tables of the datasets that were read, by `schema.table` in lower case. */
+function tablesOfModel(doc: unknown, notRead?: ReadonlySet<string>): Map<string, ModelTable> {
   const out = new Map<string, ModelTable>();
   const datasets: unknown = definitionOf(doc)?.datasets;
   for (const ds of Array.isArray(datasets) ? datasets : []) {
-    const key = schemaTableOf(ds?.source);
-    if (typeof ds?.name !== 'string' || !key.includes('.')) continue;
+    const ref = parseDatasetSource(ds);
+    if (typeof ds?.name !== 'string' || !ref || notRead?.has(ds.name)) continue;
+    const key = tableKey(ref);
     const table = out.get(key);
     if (table) table.datasets.push(ds.name);
     else out.set(key, { source: ds.source, datasets: [ds.name] });
@@ -71,8 +78,8 @@ interface ComputedReference {
   field: string;
 }
 
-function computedReferences(doc: unknown, index: DependencyIndex): ComputedReference[] {
-  const tables = modelTables(doc);
+function computedReferences(doc: unknown, index: DependencyIndex, notRead?: ReadonlySet<string>): ComputedReference[] {
+  const tables = modelTables(doc, notRead);
   const tableOf = new Map(tables.map((t) => [t.dataset, t.table]));
   const out: ComputedReference[] = [];
   for (const t of tables) {
@@ -87,7 +94,47 @@ function computedReferences(doc: unknown, index: DependencyIndex): ComputedRefer
   return out;
 }
 
-export function runWarehouseChecks({ model, catalog, index, renameSuggestion }: WarehouseCheckInput): DoctorCheckResult {
+/** Every source of the model, one after the other. With one part this is `runWarehouseChecks` over it. */
+export function runSourceChecks(input: Omit<WarehouseCheckInput, 'catalog' | 'part'> & { catalog: DoctorCatalog }): DoctorCheckResult {
+  const { parts, unresolved } = input.catalog;
+  const sharedNames = sharedTableNames(input.model, input.catalog);
+  const results = parts.map(({ catalog, ...part }) =>
+    runWarehouseChecks({ ...input, catalog, ...(part.scope === null ? {} : { part: { ...part, sharedNames } }) }),
+  );
+  if (unresolved.length > 0) results.push(unresolvedDatasets(input, unresolved, sharedNames));
+  if (results.length === 0) return checkResult('warehouse', [], { checked: 0, incomplete: false, notes: [] });
+  return results.reduce(mergeCheckResults);
+}
+
+/** Datasets for which the model does not tell the source: nothing was read, and nothing is guessed. */
+function unresolvedDatasets(
+  { model, index }: Pick<WarehouseCheckInput, 'model' | 'index'>,
+  names: readonly string[],
+  sharedNames: ReadonlySet<string>,
+): DoctorCheckResult {
+  const others = new Set<string>((definitionOf(model)?.datasets ?? []).map((d: { name: string }) => d?.name).filter((n: string) => !names.includes(n)));
+  const tables = tablesOfModel(model, others);
+  const findings = [...tables.values()].map(({ source, datasets }): RawFinding => {
+    const table = doctorSubject.table(source, datasets[0]);
+    return {
+      code: 'table_unreadable',
+      severity: 'inconclusive',
+      layer: 'warehouse',
+      subject: sharedNames.has(source.trim().toLowerCase()) ? { ...table, key: `unresolved:${source}` } : table,
+      concepts: sortedNames(datasets.flatMap((d) => index.conceptsOf(doctorSubject.dataset(d)))),
+      affects: mergeAffects(datasets.map((d) => index.impactOfDataset(d))),
+      evidence: { reason: 'source_unresolved', datasets: sortedNames(datasets) },
+    };
+  });
+  const withoutTable = names.length - [...tables.values()].reduce((n, t) => n + t.datasets.length, 0);
+  return checkResult('warehouse', findings, {
+    checked: 0,
+    incomplete: true,
+    notes: withoutTable > 0 ? [`dataset_without_table:${withoutTable}`] : [],
+  });
+}
+
+export function runWarehouseChecks({ model, catalog, index, renameSuggestion, part }: WarehouseCheckInput): DoctorCheckResult {
   const findings: RawFinding[] = [];
   const add = (
     code: DoctorFindingCode,
@@ -96,20 +143,34 @@ export function runWarehouseChecks({ model, catalog, index, renameSuggestion }: 
     evidence: DoctorEvidence,
     affects: Affects = emptyAffects(),
     concepts: string[] = index.conceptsOf(subject),
-  ) => findings.push({ code, severity, layer: 'warehouse', subject, concepts, affects, evidence });
+  ) => findings.push({ code, severity, layer: 'warehouse', subject, concepts, affects, evidence: part ? { ...evidence, sourceKey: part.sourceKey } : evidence });
+  /** Nothing of the source was read. With several, the finding is about this one and what stands on it. */
+  const addUnread = (code: DoctorFindingCode, evidence: DoctorEvidence) => {
+    if (!part) return add(code, 'inconclusive', doctorSubject.ontology(), evidence);
+    const { datasets, scope } = part;
+    add(
+      code,
+      'inconclusive',
+      { kind: 'ontology', key: `source:${scope}` },
+      { ...evidence, count: datasets.length, datasets: firstNames(datasets) },
+      mergeAffects(datasets.map((d) => index.impactOfDataset(d))),
+      sortedNames(datasets.flatMap((d) => index.conceptsOf(doctorSubject.dataset(d)))),
+    );
+  };
 
   if (!catalog.engineSupported) {
-    add('catalog_unsupported_engine', 'inconclusive', doctorSubject.ontology(), {});
+    addUnread('catalog_unsupported_engine', {});
     return checkResult('warehouse', findings, { checked: 0, incomplete: true, notes: [] });
   }
   if (!catalog.connectionAvailable) {
-    add('connection_unavailable', 'inconclusive', doctorSubject.ontology(), { reason: catalog.connectionReason ?? 'connection_failed' });
+    addUnread('connection_unavailable', { reason: catalog.connectionReason ?? 'connection_failed' });
     return checkResult('warehouse', findings, { checked: 0, incomplete: true, notes: [] });
   }
 
-  const tables = tablesOfModel(model);
-  const usedColumns = modelColumnsByTable(model);
-  const computed = computedReferences(model, index);
+  const { notRead } = catalog.drift;
+  const tables = tablesOfModel(model, notRead);
+  const usedColumns = modelColumnsByTable(model, notRead);
+  const computed = computedReferences(model, index, notRead);
   const computedColumns = new Map<string, Set<string>>();
   for (const c of computed) computedColumns.set(c.table, (computedColumns.get(c.table) ?? new Set<string>()).add(c.column));
   const drift = computeSchemaDrift(model, catalog.drift);
@@ -118,10 +179,11 @@ export function runWarehouseChecks({ model, catalog, index, renameSuggestion }: 
   const addTable = (code: DoctorFindingCode, severity: DoctorSeverity, key: string, evidence: DoctorEvidence, affects?: Affects) => {
     const table = tables.get(key);
     if (!table) return;
+    const subject = doctorSubject.table(table.source, table.datasets[0]);
     add(
       code,
       severity,
-      doctorSubject.table(table.source, table.datasets[0]),
+      part?.sharedNames.has(table.source.trim().toLowerCase()) ? { ...subject, key: `${part.scope}:${table.source}` } : subject,
       { ...evidence, datasets: sortedNames(table.datasets) },
       affects ?? mergeAffects(table.datasets.map((d) => index.impactOfDataset(d))),
       sortedNames(table.datasets.flatMap((d) => index.conceptsOf(doctorSubject.dataset(d)))),
@@ -150,7 +212,7 @@ export function runWarehouseChecks({ model, catalog, index, renameSuggestion }: 
 
   const storedTypes = new Map<string, string | null>();
   let untyped = 0;
-  for (const t of modelTables(model)) {
+  for (const t of modelTables(model, notRead)) {
     const live = catalog.tables.get(t.table);
     if (!live) continue;
     const names = new Set(live.map((c) => c.name.toLowerCase()));
@@ -216,15 +278,18 @@ export function runWarehouseChecks({ model, catalog, index, renameSuggestion }: 
   }
 
   // New tables per schema and new columns per dataset: one finding each, with a count
+  // The longest first: a schema name may hold a dot
+  const schemas = [...catalog.drift.schemas.keys()].sort((a, b) => b.length - a.length);
   const newTables = new Map<string, string[]>();
   for (const t of drift.newTables) {
-    const schema = t.table.split('.')[0];
+    const schema = schemas.find((name) => t.table.startsWith(`${name}.`)) ?? '';
     const names = newTables.get(schema);
     if (names) names.push(t.table);
     else newTables.set(schema, [t.table]);
   }
   for (const [schema, names] of newTables) {
-    add('new_table', 'info', doctorSubject.table(`${schema}.*`), { count: names.length, tables: firstNames(names) }, emptyAffects(), []);
+    const inSchema = doctorSubject.table(`${schema}.*`);
+    add('new_table', 'info', part ? { ...inSchema, key: `${part.scope}:${inSchema.key}` } : inSchema, { count: names.length, tables: firstNames(names) }, emptyAffects(), []);
   }
   const newColumns = new Map<string, string[]>();
   for (const c of drift.newColumns) {

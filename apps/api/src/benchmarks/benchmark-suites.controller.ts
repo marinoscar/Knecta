@@ -198,7 +198,7 @@ export class BenchmarkSuitesController {
   @ApiParam({ name: 'key', type: String, example: 'knecta-fixture' })
   @ApiResponse({ status: 200, description: '{ key, uninstalled: true }' })
   @ApiResponse({ status: 404, description: 'Unknown or not installed suite' })
-  @ApiResponse({ status: 409, description: 'A benchmark on the suite is live, or the suite is busy' })
+  @ApiResponse({ status: 409, description: 'A benchmark on the suite is live, the suite is busy, or another semantic model uses its connection (CONNECTION_IN_USE; nothing is removed)' })
   async uninstall(@Param() params: SuiteKeyParamDto, @CurrentUser() user: RequestUser) {
     return this.service.uninstall(params.key, user);
   }

@@ -23,11 +23,13 @@ export function executedSqlOf(message: DataChatMessage): string | null {
 /**
  * The SQL "Save as verified query" may offer for an answer, or null. An answer
  * whose verification failed is never offered: its SQL is known to be suspect,
- * and a verified query guides later answers (#555).
+ * and a verified query guides later answers (#555). Neither is one that joined
+ * several connections: no single statement gives its result (#649).
  */
 export function savableSqlOf(message: DataChatMessage): string | null {
   if (message.role !== 'assistant' || message.status !== 'complete') return null;
   if (verificationStatusOf(message.metadata?.verificationReport) === 'failed') return null;
+  if (message.metadata?.crossSource) return null;
   return executedSqlOf(message);
 }
 

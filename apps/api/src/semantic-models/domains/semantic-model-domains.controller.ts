@@ -70,7 +70,7 @@ export class SemanticModelDomainsController {
   @ApiOperation({
     summary: 'Suggest domains for the stored model (writes nothing)',
     description:
-      'Runs the domain suggestion of a generation run on the stored model: database schemas first, then one model call (phase `domains`). ' +
+      'Runs the domain suggestion of a generation run on the stored model: database schemas first, then one model call (phase `domains`), which reads the generation context of the model. ' +
       'Returns the suggestion in the shape of `GET /domains`, with a reason and `currentDomain` per dataset, `assignments`, the `report` ' +
       '(answer, counts, `fallback` when the call failed and the schema domains were used) and token `usage`. Nothing is saved: apply what you keep with ' +
       '`PUT /domains`. Spends tokens: 10 per user per minute (429). `report.answer` is `skipped` when `semanticModel.domains.enabled` is off ' +
@@ -80,6 +80,7 @@ export class SemanticModelDomainsController {
   @ApiResponse({ status: 200, description: 'The suggestion' })
   @ApiResponse({ status: 404, description: 'Model not found' })
   @ApiResponse({ status: 409, description: 'LLM_NOT_CONFIGURED or MODEL_EMPTY' })
+  @ApiResponse({ status: 422, description: 'CONTEXT_EXCEEDS_MODEL_WINDOW: the context does not fit the configured model (details.contextTokens, promptTokens, modelWindowTokens, phase, model)' })
   @ApiResponse({ status: 429, description: 'Too many suggestions (details.retryAfterSeconds)' })
   @ApiBody({ type: SuggestDomainsDto, required: false })
   @ApiResponse({ status: 400, description: 'Invalid request body' })

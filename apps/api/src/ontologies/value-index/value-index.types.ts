@@ -43,7 +43,11 @@ export type ValueSkipReason =
   | 'no_values'
   | 'too_many_values'
   | 'field_cap'
-  | 'values_failed';
+  | 'values_failed'
+  /** The connection of its source could not be opened (a model with several sources, #648). */
+  | 'source_unavailable'
+  /** The model does not tell which of its sources the dataset is in. */
+  | 'source_unresolved';
 
 /** A field the build will count and maybe index. */
 export interface ValueFieldCandidate {

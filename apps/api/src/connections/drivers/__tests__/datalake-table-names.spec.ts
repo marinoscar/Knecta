@@ -2,7 +2,7 @@
  * DA4.3 (#336) — DuckDB table names come from the SQL analysis, with the
  * regular expression as the fallback when the statement cannot be parsed.
  */
-import { extractTableNamesFromSql, tableNamesForDuckDb, viewsToRegister } from '../datalake-base.driver';
+import { extractTableNamesFromSql, tableNamesForDuckDb, tableRefsForDuckDb, viewsToRegister } from '../datalake-base.driver';
 
 const entry = (name: string) => ({ uri: `s3://bucket/${name}.parquet`, partitioned: false });
 
@@ -25,6 +25,27 @@ describe('tableNamesForDuckDb', () => {
     const sql = 'SELECT id FROM orders QUALIFY ROW_NUMBER() OVER (PARTITION BY customer_id ORDER BY id) = 1';
     expect(tableNamesForDuckDb(sql)).toEqual(extractTableNamesFromSql(sql));
     expect(tableNamesForDuckDb(sql)).toEqual(['orders']);
+  });
+});
+
+describe('tableRefsForDuckDb (#650)', () => {
+  const ref = (database: string | null, schema: string | null, name: string) => ({ database, schema, name });
+
+  it.each([
+    ['parsed', ''],
+    ['not parsed', ' QUALIFY ROW_NUMBER() OVER (ORDER BY a.id) = 1'],
+  ])('keeps the schema and database that the statement writes (%s)', (state, tail) => {
+    const sql =
+      'WITH recent AS (SELECT * FROM "my-lake"."sales"."orders") ' +
+      `SELECT a.id FROM recent a JOIN sales.customers b ON b.id = a.id JOIN regions c ON c.id = a.id JOIN "my.lake"."s"."d-1" d ON d.id = a.id${tail}`;
+    expect(tableRefsForDuckDb(sql)).toEqual({
+      exact: state === 'parsed',
+      refs: [ref('my-lake', 'sales', 'orders'), ref(null, 'sales', 'customers'), ref(null, null, 'regions'), ref('my.lake', 's', 'd-1')],
+    });
+  });
+
+  it('tells the tables of two databases apart', () => {
+    expect(tableRefsForDuckDb('SELECT 1 FROM a.s.t UNION ALL SELECT 1 FROM b.s.t').refs).toEqual([ref('a', 's', 't'), ref('b', 's', 't')]);
   });
 });
 

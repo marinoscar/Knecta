@@ -1,0 +1,107 @@
+/**
+ * SMC.7 (#642): a run whose generation context does not fit the model of a
+ * phase fails before its first model call, with the numbers.
+ *
+ * Two looks: `checkContextAlone` before anything is read from the warehouse,
+ * and `checkRunPrompts` once the tables are profiled, with the size of each
+ * phase's prompt. The describe prompts are exact. The later ones are built
+ * from names and types, so they are a lower bound; `runWithContext` checks
+ * each of them again when it is sent. Models with an unknown window are not
+ * checked.
+ */
+import type { SemanticModelPhaseKey } from '../../llm/llm.service';
+import { PhaseWindow, assertContextFits } from '../context/context-window';
+import type { AgentStateType } from './state';
+import type { TableProfile } from './profile/table-profile';
+import { batchColumns, buildDescribeDatasetPrompt } from './prompts/describe-dataset-prompt';
+import { buildGenerateRelationshipsPrompt } from './prompts/generate-relationships-prompt';
+import { buildProposeMetricsPrompt } from './prompts/propose-metrics-prompt';
+import { buildSuggestDomainsPrompt } from '../domains/suggest-domains-prompt';
+import { databaseOfProfile, databasesLabel, fallbackModelName, promptConnection } from '../sources/run-sources';
+import { METRICS_PROMPT_TOKEN_BUDGET } from './nodes/propose-metrics';
+
+export type PhaseWindows = Partial<Record<SemanticModelPhaseKey, PhaseWindow>>;
+
+/** The settings that switch a phase on or off. */
+export interface PhaseSwitches {
+  metricsMaxPerModel: number;
+  verifierEnabled: boolean;
+  domainsEnabled: boolean;
+}
+
+export interface ContextCheckSettings extends PhaseSwitches {
+  windows: PhaseWindows;
+  columnsPerCall: number;
+  verifierTokenBudget: number;
+}
+
+export type RunShape = { tables: number; includeMetrics: boolean; isRegeneration: boolean };
+
+/** The phases that will call their model. A regeneration may skip domains, so its call is checked when it is made. */
+export function phasesOn(s: PhaseSwitches, run: RunShape): SemanticModelPhaseKey[] {
+  const phases: SemanticModelPhaseKey[] = ['describe', 'relationships'];
+  if (s.domainsEnabled && run.tables > 1 && !run.isRegeneration) phases.push('domains');
+  if (s.metricsMaxPerModel > 0 && run.includeMetrics) phases.push('metrics');
+  if (s.verifierEnabled) phases.push('verifier', 'repair');
+  return phases;
+}
+
+export function checkContextAlone(context: string | null | undefined, s: ContextCheckSettings, run: RunShape): void {
+  for (const phase of phasesOn(s, run)) assertContextFits({ phase, ...s.windows[phase] }, context, 0);
+}
+
+function describeCharacters(profile: TableProfile, state: AgentStateType, columnsPerCall: number): number {
+  const modelName = state.modelName || fallbackModelName(state.sources);
+  return Math.max(
+    ...batchColumns(profile.columns, columnsPerCall).map(
+      (batch) =>
+        buildDescribeDatasetPrompt({
+          profile,
+          databaseName: databaseOfProfile(profile, state.sources),
+          connection: promptConnection(profile.sourceKey, state.sources),
+          modelName,
+          batch,
+        }).length,
+    ),
+  );
+}
+
+export function checkRunPrompts(state: AgentStateType, s: ContextCheckSettings): void {
+  const profiles = state.tableProfiles ?? [];
+  if (!state.instructions || profiles.length === 0 || !Object.values(s.windows).some((w) => w?.windowTokens)) return;
+  const modelName = state.modelName || fallbackModelName(state.sources);
+
+  const relationships = buildGenerateRelationshipsPrompt({
+    modelName,
+    databaseName: databasesLabel(state.sources),
+    datasetSummaries: profiles.map((p) => ({ name: p.name, source: p.table, primaryKey: [], columns: p.columns.map((c) => c.name) })),
+    candidates: [],
+    osiSpecText: state.osiSpecText || undefined,
+  }).length;
+  const metrics = buildProposeMetricsPrompt({
+    modelName,
+    datasets: profiles.map((p) => ({ name: p.name, fields: p.columns.map((c) => ({ name: c.name, dataType: c.dataType, flags: [] })) })),
+    relationships: [],
+    maxMetrics: s.metricsMaxPerModel,
+  }).length;
+  const domains = buildSuggestDomainsPrompt({
+    modelName,
+    datasets: profiles.map((p) => ({ name: p.name })),
+    relationships: [],
+    max: 2,
+  }).length;
+  const characters: Partial<Record<SemanticModelPhaseKey, number>> = {
+    describe: Math.max(...profiles.map((p) => describeCharacters(p, state, s.columnsPerCall))),
+    relationships,
+    domains,
+    // Above their budgets these two are sent in groups
+    metrics: Math.min(metrics, METRICS_PROMPT_TOKEN_BUDGET * 4),
+    verifier: Math.min(metrics, s.verifierTokenBudget * 4),
+  };
+  const run = {
+    tables: profiles.length,
+    includeMetrics: !state.regeneration || state.regeneration.includeMetrics,
+    isRegeneration: !!state.regeneration,
+  };
+  for (const phase of phasesOn(s, run)) assertContextFits({ phase, ...s.windows[phase] }, state.instructions, characters[phase] ?? 0);
+}

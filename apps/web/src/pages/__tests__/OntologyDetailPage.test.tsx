@@ -23,6 +23,7 @@ vi.mock('react-router-dom', async () => {
 
 // Mock API functions
 vi.mock('../../services/api', () => ({
+  ApiError: class ApiError extends Error {},
   getOntology: vi.fn(),
   getOntologyGraph: vi.fn(),
   getOntologyGraphOverview: vi.fn(),

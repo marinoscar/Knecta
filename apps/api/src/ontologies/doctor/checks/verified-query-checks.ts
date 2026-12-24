@@ -10,9 +10,12 @@
  * note and an `inconclusive` layer; the full examination dry-runs it.
  */
 import { definitionOf } from '../../../semantic-models/elements/element-document';
+import { databaseOfSource } from '../../../semantic-models/sources/dataset-source';
 import type { DependencyIndex, VerifiedQueryReferences, VerifiedQueryTable } from '../dependency-index';
+import type { QuerySourceDecision } from '../../verified-queries/verified-query-source';
+import type { DoctorCatalog, ReadPart } from '../catalog-parts';
 import { DoctorCheckResult, DoctorEvidence, DoctorFindingCode, FINDING_CATALOGUE, RawFinding, doctorSubject, emptyAffects } from '../doctor.types';
-import { checkResult, sortedNames } from './check-helpers';
+import { checkResult, mergeCheckResults, sortedNames } from './check-helpers';
 
 /**
  * The part of the catalog read (`CatalogResult`, OD.4) these checks use.
@@ -38,6 +41,8 @@ export interface VerifiedQueryRow {
   status: string;
   /** Whether `last_validation_error` is set; its text stays out of the Doctor. */
   hasValidationError: boolean;
+  /** Where it runs, for a model with several sources; absent with one. */
+  decision?: Pick<QuerySourceDecision, 'status'>;
 }
 
 export interface VerifiedQueryCheckInput {
@@ -88,8 +93,8 @@ class CatalogComparison {
     const datasets: unknown = definitionOf(model)?.datasets;
     for (const ds of Array.isArray(datasets) ? datasets : []) {
       if (typeof ds?.name !== 'string' || typeof ds.source !== 'string') continue;
-      const parts = ds.source.trim().toLowerCase().replace(/["`[\]]/g, '').split('.');
-      if (parts.length > 2) this.databaseOf.set(ds.name, parts[parts.length - 3]);
+      const database = databaseOfSource(ds.source)?.toLowerCase();
+      if (database) this.databaseOf.set(ds.name, database);
     }
   }
 
@@ -133,6 +138,35 @@ class CatalogComparison {
   }
 }
 
+/** A catalog that knows no table: a query compared with it is "not compared". */
+const NOTHING_READ: VerifiedQueryCatalog = {
+  engineSupported: true,
+  connectionAvailable: true,
+  tables: new Map(),
+  missingTables: [],
+  missingIsCertain: false,
+  hiddenColumns: new Map(),
+};
+
+/** Every query against the part of the catalog that its tables are in. With one part this is `runVerifiedQueryChecks` over it. */
+export function runSourceQueryChecks({ catalog, ...input }: Omit<VerifiedQueryCheckInput, 'catalog' | 'databaseName'> & { catalog: DoctorCatalog }): DoctorCheckResult {
+  const { parts } = catalog;
+  if (parts.length === 1 && parts[0].scope === null) {
+    return runVerifiedQueryChecks({ ...input, databaseName: parts[0].databaseName, catalog: parts[0].catalog });
+  }
+  const byPart = new Map<ReadPart | null, VerifiedQueryRow[]>();
+  for (const q of input.queries) {
+    const datasets = new Set((input.index.referencesOfVerifiedQuery(q.id)?.tables ?? []).flatMap((t) => t.datasets));
+    const found = parts.filter((p) => p.datasets.some((d) => datasets.has(d)));
+    const part = found.length === 1 ? found[0] : null;
+    byPart.set(part, [...(byPart.get(part) ?? []), q]);
+  }
+  const results = [...byPart].map(([part, queries]) =>
+    runVerifiedQueryChecks({ ...input, queries, databaseName: part?.databaseName ?? '', catalog: part?.catalog ?? NOTHING_READ }),
+  );
+  return results.length > 0 ? results.reduce(mergeCheckResults) : runVerifiedQueryChecks({ ...input, databaseName: '', catalog: NOTHING_READ });
+}
+
 export function runVerifiedQueryChecks({ model, databaseName, catalog, index, queries }: VerifiedQueryCheckInput): DoctorCheckResult {
   const findings: RawFinding[] = [];
   const add = (code: DoctorFindingCode, id: string, evidence: DoctorEvidence) => {
@@ -166,7 +200,9 @@ export function runVerifiedQueryChecks({ model, databaseName, catalog, index, qu
   for (const q of active) {
     const refs = index.referencesOfVerifiedQuery(q.id);
     if (!refs) {
-      unreadSql += 1;
+      // It runs on no one source of the model, or on one that cannot be told: its SQL is not at fault
+      if (q.decision && q.decision.status !== 'source') notCompared += 1;
+      else unreadSql += 1;
       continue;
     }
     const { missingTables, missingColumns, complete } = comparison.compare(refs);

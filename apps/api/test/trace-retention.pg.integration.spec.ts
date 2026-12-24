@@ -67,7 +67,7 @@ describeAuthPg('Trace retention on PostgreSQL (DIAG.5, #519)', () => {
       data: { id: connectionId, name: 'it', dbType: 'postgresql', host: 'localhost', port: 5432 },
     });
     await prisma.semanticModel.create({
-      data: { id: ids.semanticModel, name: 'it', connectionId, databaseName: 'db' },
+      data: { id: ids.semanticModel, name: 'it', connectionId, databaseName: 'db', sources: { create: { key: 'main', connectionId, databaseName: 'db', position: 0 } } },
     });
     await prisma.ontology.create({ data: { id: ids.ontology, name: 'it', semanticModelId: ids.semanticModel } });
     await prisma.semanticModelRun.create({ data: { id: ids.run, connectionId, databaseName: 'db' } });

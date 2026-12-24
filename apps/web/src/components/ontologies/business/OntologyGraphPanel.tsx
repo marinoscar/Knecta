@@ -64,6 +64,7 @@ import type {
   ConceptWriteResult,
   Neighbourhood,
 } from '../../../services/businessOntology';
+import type { OntologyGraphOverview } from '../../../types';
 import { EmptyState, ErrorBanner, useBreakpoint, useConfirm } from '../../../ui';
 import type { GraphEntry, GraphViewMode } from './GraphToolbar';
 import { BusinessSearchField } from './BusinessSearchField';
@@ -124,6 +125,8 @@ export interface OntologyGraphPanelProps {
   semanticModelId?: string | null;
   /** Shown first in the full-screen toolbar. */
   ontologyName?: string;
+  /** Told the overview of the dataset graph when a view has loaded it. */
+  onDatasetOverview?: (overview: OntologyGraphOverview) => void;
   /** Told when full screen starts or ends (the page hides its header and tabs). */
   onFullscreenChange?: (active: boolean) => void;
   /**
@@ -153,6 +156,7 @@ function GraphPanelBody({
   canWrite,
   semanticModelName,
   semanticModelId,
+  onDatasetOverview,
   onNoticeHeightChange,
 }: Omit<OntologyGraphPanelProps, 'ontologyName' | 'onFullscreenChange'>) {
   const [params, setParams] = useSearchParams();
@@ -254,6 +258,10 @@ function GraphPanelBody({
   const exploring = businessView && hasConcepts && entry === 'explore';
   // The dataset graph: its overview gives the concept cards their KPIs, the rest waits for the Physical view.
   const physical = usePhysicalGraph({ ontologyId, needsOverview: exploring, physical: !businessView });
+  const datasetOverview = physical.overview;
+  useEffect(() => {
+    if (datasetOverview) onDatasetOverview?.(datasetOverview);
+  }, [datasetOverview, onDatasetOverview]);
   const [kpiErrorClosed, setKpiErrorClosed] = useState(false);
 
   // The default centre: the most connected concept (of the domain, when filtered).
@@ -544,6 +552,7 @@ function GraphPanelBody({
       <Suspense fallback={spinner}>
         <PhysicalGraphView
           ontologyId={ontologyId}
+          semanticModelId={semanticModelId}
           physical={physical}
           showFields={showFields}
           onShowFieldsChange={setShowFields}

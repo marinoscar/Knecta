@@ -94,6 +94,7 @@ export function SuiteLayerCards(props: SuiteLayerCardsProps) {
   const modelId = suite.layers.semanticModel.id;
   const categoryCount = Object.keys(suite.categories ?? {}).length || counts.categories;
   const vi = suite.valueIndex;
+  const sources = suite.sources ?? [];
   /** A build that runs, failed or lost a part: its progress or outcome takes the place of the chip. */
   const build = ontology?.build;
   const showBuild = Boolean(build && listLine(build));
@@ -121,10 +122,26 @@ export function SuiteLayerCards(props: SuiteLayerCardsProps) {
         <Line>
           {fmt(counts.tables)} tables · {fmt(counts.rows)} rows
         </Line>
-        <Line>
-          Database {suite.layers.data.databaseName ?? suite.install?.databaseName ?? 'not recorded'} on the Knecta PostgreSQL server, read through
-          a read-only role.
-        </Line>
+        {sources.length > 0 ? (
+          <>
+            <Line>{sources.length} connections on the Knecta PostgreSQL server, each read through a read-only role:</Line>
+            <Box component="ul" aria-label="Connections" sx={{ m: 0, pl: 2.5 }}>
+              {sources.map((s) => (
+                <Typography key={s.key} component="li" variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>
+                  <Box component="span" sx={{ color: 'text.primary', fontWeight: 600 }}>
+                    {s.title}
+                  </Box>
+                  {`: ${fmt(s.tables)} ${s.tables === 1 ? 'table' : 'tables'}, database ${s.databaseName ?? 'not recorded'}`}
+                </Typography>
+              ))}
+            </Box>
+          </>
+        ) : (
+          <Line>
+            Database {suite.layers.data.databaseName ?? suite.install?.databaseName ?? 'not recorded'} on the Knecta PostgreSQL server, read through
+            a read-only role.
+          </Line>
+        )}
         <Line>Fixed: the data is the ground truth of the reference answers.</Line>
       </LayerCard>
 

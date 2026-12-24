@@ -255,3 +255,33 @@ describe('the row action of the Datasets tab', () => {
     expect(screen.queryByRole('button', { name: /Change source column/ })).not.toBeInTheDocument();
   });
 });
+
+/** #647: the columns are those of the connection the dataset is on. */
+describe('RemapFieldDialog, several connections', () => {
+  const SOURCES = [
+    { key: 'sales', connectionId: 'c-1', connectionName: 'Sales Postgres', dbType: 'postgresql', databaseName: 'shop' },
+    { key: 'crm', connectionId: 'c-2', connectionName: 'CRM Postgres', dbType: 'postgresql', databaseName: 'retail' },
+  ];
+  const serveModel = (sources: object[]) =>
+    server.use(
+      http.get('*/api/semantic-models/m-1', () => HttpResponse.json({ data: { id: 'm-1', connectionId: 'c-1', databaseName: 'shop', model: DOCUMENT, modelVersion: version, sources } })),
+      http.get('*/api/connections/c-2/databases/retail/schemas/public/tables/customers/columns', () => HttpResponse.json({ data: columns })),
+    );
+
+  it('reads the columns of the second connection and names it', async () => {
+    serveModel(SOURCES);
+    open({ suggestedColumn: 'sales_region' });
+    expect(await screen.findByText('The columns are read from the connection CRM Postgres.')).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'New column' })).toHaveTextContent('sales_region');
+  });
+
+  it('says that the connection is not known instead of reading the first one', async () => {
+    serveModel(SOURCES.map((s) => ({ ...s, databaseName: 'elsewhere' })));
+    open();
+    expect(await screen.findByText(/The columns cannot be listed/)).toBeInTheDocument();
+  });
+
+  it('has words for a refusal because the connection is not known', () => {
+    expect(remapErrorMessage(new ApiError('x', 503, 'CATALOG_UNAVAILABLE', { reason: 'source_unknown' }), 'a')).toContain('does not say which of its connections');
+  });
+});

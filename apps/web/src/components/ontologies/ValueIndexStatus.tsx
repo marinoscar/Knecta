@@ -3,10 +3,11 @@
 // last refresh time, with a refresh button for `ontologies:write`. Shows
 // counts only, never the values.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Chip, CircularProgress, IconButton, Stack, Tooltip } from '@mui/material';
+import { Chip, CircularProgress, IconButton, Stack, Tooltip, Typography } from '@mui/material';
 import { Refresh as RefreshIcon } from '@mui/icons-material';
 import { getOntologyValueIndex, refreshOntologyValueIndex } from '../../services/api';
 import type { OntologyValueIndexStatus } from '../../types';
+import { joinNames } from './doctor/findingText';
 import { formatRelativeTime } from '../../utils/formatRelativeTime';
 
 /** How often the status is read while a build runs. */
@@ -19,6 +20,38 @@ export interface ValueIndexStatusProps {
   /** Changes when the graph is rebuilt, so the status is read again. */
   reloadKey?: string;
   onError?: (message: string) => void;
+  /** The name of the connection a dataset is on; null when it is not known (#648). */
+  connectionOf?: (dataset: string) => string | null;
+  /** A connection could not be opened: `connectionOf` is about to be asked for its name. */
+  onConnectionsNeeded?: () => void;
+}
+
+const fieldCount = (n: number) => `${n} ${n === 1 ? 'field' : 'fields'}`;
+
+/**
+ * What a connection that could not be read left out, a sentence per
+ * connection. Only an ontology over several connections has these reasons.
+ */
+export function connectionProblems(status: OntologyValueIndexStatus, connectionOf?: (dataset: string) => string | null): string[] {
+  if (!status.enabled || status.state === 'running') return [];
+  const skipped = (reason: string) => (status.fields ?? []).filter((f) => f.reasonSkipped === reason);
+  const unavailable = new Map<string | null, number>();
+  for (const f of skipped('source_unavailable')) {
+    const name = connectionOf?.(f.dataset) ?? null;
+    unavailable.set(name, (unavailable.get(name) ?? 0) + 1);
+  }
+  const unresolved = skipped('source_unresolved');
+  const datasets = [...new Set(unresolved.map((f) => f.dataset))].sort();
+  return [
+    ...[...unavailable].map(
+      ([name, n]) => `${name ? `The connection ${name}` : 'A connection of the semantic model'} could not be opened, so the values of ${fieldCount(n)} are not indexed.`,
+    ),
+    ...(unresolved.length > 0
+      ? [
+          `The semantic model does not say which connection the ${datasets.length === 1 ? 'dataset' : 'datasets'} ${joinNames(datasets)} ${datasets.length === 1 ? 'is' : 'are'} on, so the values of ${fieldCount(unresolved.length)} are not indexed.`,
+        ]
+      : []),
+  ];
 }
 
 function label(status: OntologyValueIndexStatus): string {
@@ -40,7 +73,7 @@ function tooltip(status: OntologyValueIndexStatus): string {
   );
 }
 
-export function ValueIndexStatus({ ontologyId, canRefresh, reloadKey, onError }: ValueIndexStatusProps) {
+export function ValueIndexStatus({ ontologyId, canRefresh, reloadKey, onError, connectionOf, onConnectionsNeeded }: ValueIndexStatusProps) {
   const [status, setStatus] = useState<OntologyValueIndexStatus | null>(null);
   const [starting, setStarting] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -66,6 +99,11 @@ export function ValueIndexStatus({ ontologyId, canRefresh, reloadKey, onError }:
     };
   }, [status, load]);
 
+  const unavailable = !!status?.enabled && status.state !== 'running' && (status.fields ?? []).some((f) => f.reasonSkipped === 'source_unavailable');
+  useEffect(() => {
+    if (unavailable) onConnectionsNeeded?.();
+  }, [status, unavailable, onConnectionsNeeded]);
+
   if (!status) return null;
 
   const handleRefresh = async () => {
@@ -80,7 +118,8 @@ export function ValueIndexStatus({ ontologyId, canRefresh, reloadKey, onError }:
   };
 
   const running = status.state === 'running';
-  return (
+  const problems = connectionProblems(status, connectionOf);
+  const chip = (
     <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center', maxWidth: '100%' }}>
       <Tooltip title={tooltip(status)}>
         <Chip
@@ -100,5 +139,19 @@ export function ValueIndexStatus({ ontologyId, canRefresh, reloadKey, onError }:
         </Tooltip>
       )}
     </Stack>
+  );
+  if (problems.length === 0) return chip;
+  return (
+    <>
+      {chip}
+      {/* A line of its own in the row of chips: a tooltip would hide it on a phone. */}
+      <Stack component="ul" sx={{ order: 1, width: '100%', m: 0, p: 0, listStyle: 'none' }} aria-label="Values that are not indexed">
+        {problems.map((text) => (
+          <Typography key={text} component="li" variant="body2" color="warning.main" sx={{ overflowWrap: 'anywhere' }}>
+            {text}
+          </Typography>
+        ))}
+      </Stack>
+    </>
   );
 }

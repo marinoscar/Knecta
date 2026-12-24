@@ -1,0 +1,1052 @@
+version: 0.1.1
+semantic_model:
+  - name: knecta_benchmark_retail
+    description: >-
+      Invented retail business used to benchmark the Data Agent: stores, customers, orders, products, promotions and
+      stock.
+    ai_context:
+      instructions: >-
+        Revenue questions use order_items.line_total. "Net" revenue excludes cancelled orders; "gross" revenue includes
+        them.
+      synonyms:
+        - retail
+        - sales
+        - shop
+    datasets:
+      - name: regions
+        source: knecta_bench.regions
+        description: Sales regions that group states.
+        primary_key:
+          - region_id
+        fields:
+          - name: region_id
+            label: region id
+            description: Region identifier.
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: region_id
+            ai_context:
+              synonyms: []
+          - name: region_name
+            label: region name
+            description: "Region name: West, East, Central or South."
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: region_name
+            ai_context:
+              synonyms:
+                - area
+        ai_context:
+          synonyms: []
+        custom_extensions:
+          - vendor_name: COMMON
+            data: "{\"knecta\":{\"label\":\"regions\"}}"
+      - name: states
+        source: knecta_bench.states
+        description: US states with their region. state_code is the two-letter code used by customers and stores.
+        primary_key:
+          - state_code
+        fields:
+          - name: state_code
+            label: state code
+            description: Two-letter state code, for example CA.
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: state_code
+            ai_context:
+              synonyms:
+                - state abbreviation
+          - name: state_name
+            label: state name
+            description: Full state name, for example California.
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: state_name
+            ai_context:
+              synonyms:
+                - state
+          - name: region_id
+            label: region id
+            description: Region the state belongs to.
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: region_id
+            ai_context:
+              synonyms: []
+        ai_context:
+          synonyms: []
+        custom_extensions:
+          - vendor_name: COMMON
+            data: "{\"knecta\":{\"label\":\"states\"}}"
+      - name: categories
+        source: knecta_bench.categories
+        description: Product categories.
+        primary_key:
+          - category_id
+        fields:
+          - name: category_id
+            label: category id
+            description: Category identifier.
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: category_id
+            ai_context:
+              synonyms: []
+          - name: category_name
+            label: category name
+            description: Category name, for example Home & Kitchen.
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: category_name
+            ai_context:
+              synonyms:
+                - department
+                - product group
+        ai_context:
+          synonyms: []
+        custom_extensions:
+          - vendor_name: COMMON
+            data: "{\"knecta\":{\"label\":\"categories\"}}"
+      - name: products
+        source: knecta_bench.products
+        description: Products sold by the stores.
+        primary_key:
+          - product_id
+        fields:
+          - name: product_id
+            label: product id
+            description: Product identifier.
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: product_id
+            ai_context:
+              synonyms: []
+          - name: product_name
+            label: product name
+            description: Product name.
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: product_name
+            ai_context:
+              synonyms:
+                - item
+                - sku name
+          - name: category_id
+            label: category id
+            description: Category of the product.
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: category_id
+            ai_context:
+              synonyms: []
+          - name: unit_price
+            label: unit price
+            description: Current list price of one unit.
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: unit_price
+            ai_context:
+              synonyms:
+                - list price
+                - price
+          - name: unit_cost
+            label: unit cost
+            description: Cost to the company of one unit.
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: unit_cost
+            ai_context:
+              synonyms:
+                - cost
+          - name: is_active
+            label: is active
+            description: True while the product is sold; false when discontinued.
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: is_active
+            ai_context:
+              synonyms:
+                - discontinued
+                - active
+        ai_context:
+          synonyms:
+            - items
+            - merchandise
+        custom_extensions:
+          - vendor_name: COMMON
+            data: "{\"knecta\":{\"label\":\"products\"}}"
+      - name: promotions
+        source: knecta_bench.promotions
+        description: Marketing promotions with a discount and a date window.
+        primary_key:
+          - promotion_id
+        unique_keys:
+          - - promo_code
+        fields:
+          - name: promotion_id
+            label: promotion id
+            description: Promotion identifier.
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: promotion_id
+            ai_context:
+              synonyms: []
+          - name: promotion_name
+            label: promotion name
+            description: Promotion name, for example Summer Sale.
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: promotion_name
+            ai_context:
+              synonyms:
+                - campaign
+                - sale
+          - name: promo_code
+            label: promo code
+            description: Code customers enter at checkout to get the promotion.
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: promo_code
+            ai_context:
+              synonyms:
+                - promotion code
+                - coupon code
+          - name: discount_pct
+            label: discount pct
+            description: Advertised discount in percent.
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: discount_pct
+            ai_context:
+              synonyms: []
+          - name: start_date
+            label: start date
+            description: First day of the promotion.
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: start_date
+            dimension:
+              is_time: true
+            ai_context:
+              synonyms: []
+          - name: end_date
+            label: end date
+            description: Last day of the promotion.
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: end_date
+            dimension:
+              is_time: true
+            ai_context:
+              synonyms: []
+        ai_context:
+          synonyms:
+            - campaigns
+        custom_extensions:
+          - vendor_name: COMMON
+            data: "{\"knecta\":{\"label\":\"promotions\"}}"
+      - name: product_promotions
+        source: knecta_bench.product_promotions
+        description: "Bridge table: which products are part of which promotion (many to many)."
+        primary_key:
+          - product_id
+          - promotion_id
+        fields:
+          - name: product_id
+            label: product id
+            description: Product in the promotion.
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: product_id
+            ai_context:
+              synonyms: []
+          - name: promotion_id
+            label: promotion id
+            description: Promotion the product is part of.
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: promotion_id
+            ai_context:
+              synonyms: []
+        ai_context:
+          synonyms: []
+        custom_extensions:
+          - vendor_name: COMMON
+            data: "{\"knecta\":{\"label\":\"product promotions\"}}"
+      - name: dim_date
+        source: knecta_bench.dim_date
+        description: "Calendar dimension, one row per day. Orders reference it twice: by order date and by ship date."
+        primary_key:
+          - date_key
+        fields:
+          - name: date_key
+            label: date key
+            description: The calendar day.
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: date_key
+            dimension:
+              is_time: true
+            ai_context:
+              synonyms:
+                - date
+          - name: calendar_year
+            label: calendar year
+            description: Four-digit year.
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: calendar_year
+            ai_context:
+              synonyms:
+                - year
+          - name: calendar_quarter
+            label: calendar quarter
+            description: Quarter of the year, 1 to 4.
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: calendar_quarter
+            ai_context:
+              synonyms:
+                - quarter
+          - name: month_number
+            label: month number
+            description: Month of the year, 1 to 12.
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: month_number
+            ai_context:
+              synonyms:
+                - month
+          - name: month_name
+            label: month name
+            description: Month name, for example March.
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: month_name
+            ai_context:
+              synonyms: []
+          - name: day_name
+            label: day name
+            description: Day of week name, for example Monday.
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: day_name
+            ai_context:
+              synonyms:
+                - weekday
+          - name: is_weekend
+            label: is weekend
+            description: True for Saturday and Sunday.
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: is_weekend
+            ai_context:
+              synonyms:
+                - weekend
+        ai_context:
+          synonyms:
+            - calendar
+            - dates
+        custom_extensions:
+          - vendor_name: COMMON
+            data: "{\"knecta\":{\"label\":\"dim date\"}}"
+      - name: stores
+        source: knecta_bench.stores
+        description: Retail stores. manager_id is the employee who manages the store.
+        primary_key:
+          - store_id
+        fields:
+          - name: store_id
+            label: store id
+            description: Store identifier.
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: store_id
+            ai_context:
+              synonyms: []
+          - name: store_name
+            label: store name
+            description: Store name.
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: store_name
+            ai_context:
+              synonyms:
+                - shop
+                - location
+          - name: state_code
+            label: state code
+            description: State where the store is located.
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: state_code
+            ai_context:
+              synonyms: []
+          - name: opened_date
+            label: opened date
+            description: Date the store opened.
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: opened_date
+            dimension:
+              is_time: true
+            ai_context:
+              synonyms: []
+          - name: manager_id
+            label: manager id
+            description: Employee who manages this store (employees.employee_id).
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: manager_id
+            ai_context:
+              synonyms:
+                - store manager
+        ai_context:
+          synonyms:
+            - shops
+            - locations
+        custom_extensions:
+          - vendor_name: COMMON
+            data: "{\"knecta\":{\"label\":\"stores\"}}"
+      - name: employees
+        source: knecta_bench.employees
+        description: Store employees. store_id is the store where the employee works.
+        primary_key:
+          - employee_id
+        fields:
+          - name: employee_id
+            label: employee id
+            description: Employee identifier.
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: employee_id
+            ai_context:
+              synonyms: []
+          - name: employee_name
+            label: employee name
+            description: Full name of the employee.
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: employee_name
+            ai_context:
+              synonyms:
+                - staff member
+                - associate
+          - name: store_id
+            label: store id
+            description: Store where the employee works.
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: store_id
+            ai_context:
+              synonyms:
+                - works at
+          - name: job_title
+            label: job title
+            description: "Job title: Store Manager, Sales Associate or Cashier."
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: job_title
+            ai_context:
+              synonyms:
+                - role
+                - position
+          - name: hire_date
+            label: hire date
+            description: Date the employee was hired.
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: hire_date
+            dimension:
+              is_time: true
+            ai_context:
+              synonyms: []
+        ai_context:
+          synonyms:
+            - staff
+        custom_extensions:
+          - vendor_name: COMMON
+            data: "{\"knecta\":{\"label\":\"employees\"}}"
+      - name: customers
+        source: knecta_bench.customers
+        description: Customers who place orders.
+        primary_key:
+          - customer_id
+        fields:
+          - name: customer_id
+            label: customer id
+            description: Customer identifier.
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: customer_id
+            ai_context:
+              synonyms: []
+          - name: customer_name
+            label: customer name
+            description: Full name of the customer.
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: customer_name
+            ai_context:
+              synonyms:
+                - client
+                - buyer
+          - name: email
+            label: email
+            description: Email address.
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: email
+            ai_context:
+              synonyms: []
+          - name: state_code
+            label: state code
+            description: Two-letter code of the customer's state (for example CA, NY). Join states for the full name.
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: state_code
+            ai_context:
+              synonyms:
+                - state
+          - name: city
+            label: city
+            description: City of the customer.
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: city
+            ai_context:
+              synonyms: []
+          - name: postal_code
+            label: postal code
+            description: Postal (ZIP) code of the customer.
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: postal_code
+            ai_context:
+              synonyms:
+                - zip code
+                - zip
+          - name: segment
+            label: segment
+            description: "Customer segment: Consumer, Corporate or Home Office."
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: segment
+            ai_context:
+              synonyms:
+                - customer type
+          - name: signup_date
+            label: signup date
+            description: Date the customer registered.
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: signup_date
+            dimension:
+              is_time: true
+            ai_context:
+              synonyms:
+                - joined
+        ai_context:
+          synonyms:
+            - clients
+            - buyers
+        custom_extensions:
+          - vendor_name: COMMON
+            data: "{\"knecta\":{\"label\":\"customers\"}}"
+      - name: orders
+        source: knecta_bench.orders
+        description: >-
+          One row per customer order (header). Has two date relationships to dim_date: order_date and ship_date.
+          Cancelled orders have no ship date.
+        primary_key:
+          - order_id
+        fields:
+          - name: order_id
+            label: order id
+            description: Order identifier.
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: order_id
+            ai_context:
+              synonyms: []
+          - name: customer_id
+            label: customer id
+            description: Customer who placed the order.
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: customer_id
+            ai_context:
+              synonyms: []
+          - name: store_id
+            label: store id
+            description: Store that sold the order.
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: store_id
+            ai_context:
+              synonyms: []
+          - name: employee_id
+            label: employee id
+            description: Employee who handled the order.
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: employee_id
+            ai_context:
+              synonyms:
+                - sold by
+          - name: order_date
+            label: order date
+            description: Date the order was placed.
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: order_date
+            dimension:
+              is_time: true
+            ai_context:
+              synonyms:
+                - purchase date
+                - ordered on
+          - name: ship_date
+            label: ship date
+            description: Date the order was shipped; null for cancelled orders.
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: ship_date
+            dimension:
+              is_time: true
+            ai_context:
+              synonyms:
+                - shipped on
+                - delivery date
+          - name: status
+            label: status
+            description: "Order status: Completed, Shipped or Cancelled."
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: status
+            ai_context:
+              synonyms:
+                - state of order
+          - name: shipping_cost
+            label: shipping cost
+            description: Shipping charge for the whole order (one value per order, not per line).
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: shipping_cost
+            ai_context:
+              synonyms:
+                - freight
+                - delivery fee
+              instructions: Order-level amount. Do not sum it after joining to order_items without de-duplicating orders.
+        ai_context:
+          synonyms:
+            - sales orders
+            - purchases
+        custom_extensions:
+          - vendor_name: COMMON
+            data: "{\"knecta\":{\"label\":\"orders\"}}"
+      - name: order_items
+        source: knecta_bench.order_items
+        description: "Fact table: one row per product line in an order. line_total is quantity x unit_price after discount."
+        primary_key:
+          - order_item_id
+        fields:
+          - name: order_item_id
+            label: order item id
+            description: Order line identifier.
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: order_item_id
+            ai_context:
+              synonyms: []
+          - name: order_id
+            label: order id
+            description: Order the line belongs to.
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: order_id
+            ai_context:
+              synonyms: []
+          - name: product_id
+            label: product id
+            description: Product sold on the line.
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: product_id
+            ai_context:
+              synonyms: []
+          - name: quantity
+            label: quantity
+            description: Units sold on the line.
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: quantity
+            ai_context:
+              synonyms:
+                - units
+                - qty
+          - name: unit_price
+            label: unit price
+            description: Price per unit at the time of sale.
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: unit_price
+            ai_context:
+              synonyms: []
+          - name: discount_pct
+            label: discount pct
+            description: Discount applied to the line, in percent.
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: discount_pct
+            ai_context:
+              synonyms: []
+          - name: line_total
+            label: line total
+            description: Line amount after discount.
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: line_total
+            ai_context:
+              synonyms:
+                - sales amount
+                - line amount
+        ai_context:
+          synonyms:
+            - order lines
+            - sales
+            - line items
+        custom_extensions:
+          - vendor_name: COMMON
+            data: "{\"knecta\":{\"label\":\"order items\"}}"
+      - name: inventory
+        source: knecta_bench.inventory
+        description: "Fact table: stock on hand per product and store at two snapshot dates."
+        primary_key:
+          - inventory_id
+        fields:
+          - name: inventory_id
+            label: inventory id
+            description: Inventory row identifier.
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: inventory_id
+            ai_context:
+              synonyms: []
+          - name: product_id
+            label: product id
+            description: Product in stock.
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: product_id
+            ai_context:
+              synonyms: []
+          - name: store_id
+            label: store id
+            description: Store holding the stock.
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: store_id
+            ai_context:
+              synonyms: []
+          - name: snapshot_date
+            label: snapshot date
+            description: Date of the stock count (2024-06-30 or 2024-12-31).
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: snapshot_date
+            dimension:
+              is_time: true
+            ai_context:
+              synonyms:
+                - as of
+          - name: units_on_hand
+            label: units on hand
+            description: Units in stock at the snapshot date.
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: units_on_hand
+            ai_context:
+              synonyms:
+                - stock
+                - on hand
+        ai_context:
+          synonyms:
+            - stock
+            - stock levels
+        custom_extensions:
+          - vendor_name: COMMON
+            data: "{\"knecta\":{\"label\":\"inventory\"}}"
+    relationships:
+      - name: states_to_regions
+        from: states
+        to: regions
+        from_columns:
+          - region_id
+        to_columns:
+          - region_id
+      - name: products_to_categories
+        from: products
+        to: categories
+        from_columns:
+          - category_id
+        to_columns:
+          - category_id
+      - name: product_promotions_to_products
+        from: product_promotions
+        to: products
+        from_columns:
+          - product_id
+        to_columns:
+          - product_id
+      - name: product_promotions_to_promotions
+        from: product_promotions
+        to: promotions
+        from_columns:
+          - promotion_id
+        to_columns:
+          - promotion_id
+      - name: stores_to_states
+        from: stores
+        to: states
+        from_columns:
+          - state_code
+        to_columns:
+          - state_code
+      - name: stores_to_manager
+        from: stores
+        to: employees
+        from_columns:
+          - manager_id
+        to_columns:
+          - employee_id
+        ai_context: The employee who manages the store.
+      - name: employees_to_stores
+        from: employees
+        to: stores
+        from_columns:
+          - store_id
+        to_columns:
+          - store_id
+        ai_context: The store where the employee works.
+      - name: customers_to_states
+        from: customers
+        to: states
+        from_columns:
+          - state_code
+        to_columns:
+          - state_code
+      - name: orders_to_customers
+        from: orders
+        to: customers
+        from_columns:
+          - customer_id
+        to_columns:
+          - customer_id
+      - name: orders_to_stores
+        from: orders
+        to: stores
+        from_columns:
+          - store_id
+        to_columns:
+          - store_id
+      - name: orders_to_employees
+        from: orders
+        to: employees
+        from_columns:
+          - employee_id
+        to_columns:
+          - employee_id
+      - name: orders_to_order_date
+        from: orders
+        to: dim_date
+        from_columns:
+          - order_date
+        to_columns:
+          - date_key
+        ai_context: Joins the order date to the calendar.
+      - name: orders_to_ship_date
+        from: orders
+        to: dim_date
+        from_columns:
+          - ship_date
+        to_columns:
+          - date_key
+        ai_context: Joins the ship date to the calendar. Null for cancelled orders.
+      - name: order_items_to_orders
+        from: order_items
+        to: orders
+        from_columns:
+          - order_id
+        to_columns:
+          - order_id
+      - name: order_items_to_products
+        from: order_items
+        to: products
+        from_columns:
+          - product_id
+        to_columns:
+          - product_id
+      - name: inventory_to_products
+        from: inventory
+        to: products
+        from_columns:
+          - product_id
+        to_columns:
+          - product_id
+      - name: inventory_to_stores
+        from: inventory
+        to: stores
+        from_columns:
+          - store_id
+        to_columns:
+          - store_id
+      - name: inventory_to_snapshot_date
+        from: inventory
+        to: dim_date
+        from_columns:
+          - snapshot_date
+        to_columns:
+          - date_key
+    metrics:
+      - name: gross_revenue
+        expression:
+          dialects:
+            - dialect: ANSI_SQL
+              expression: SUM(order_items.line_total)
+        description: "Gross revenue: sum of all order line totals, including cancelled orders."
+        ai_context:
+          synonyms:
+            - total sales
+            - gross sales
+            - revenue
+      - name: net_revenue
+        expression:
+          dialects:
+            - dialect: ANSI_SQL
+              expression: SUM(CASE WHEN orders.status <> 'Cancelled' THEN order_items.line_total ELSE 0 END)
+        description: "Net revenue: sum of order line totals for orders that are not cancelled."
+        ai_context:
+          synonyms:
+            - net sales
+      - name: order_count
+        expression:
+          dialects:
+            - dialect: ANSI_SQL
+              expression: COUNT(DISTINCT orders.order_id)
+        description: Number of orders, all statuses.
+        ai_context:
+          synonyms:
+            - number of orders
+            - orders placed
+      - name: units_sold
+        expression:
+          dialects:
+            - dialect: ANSI_SQL
+              expression: SUM(order_items.quantity)
+        description: "Units sold: sum of line quantities, all orders."
+        ai_context:
+          synonyms:
+            - quantity sold
+            - items sold
+      - name: average_order_value
+        expression:
+          dialects:
+            - dialect: ANSI_SQL
+              expression: >-
+                SUM(CASE WHEN orders.status <> 'Cancelled' THEN order_items.line_total ELSE 0 END) / COUNT(DISTINCT CASE
+                WHEN orders.status <> 'Cancelled' THEN orders.order_id END)
+        description: "Average order value: net revenue divided by the number of non-cancelled orders."
+        ai_context:
+          synonyms:
+            - AOV
+            - average basket
+            - average order size
+      - name: gross_margin
+        expression:
+          dialects:
+            - dialect: ANSI_SQL
+              expression: >-
+                SUM(CASE WHEN orders.status <> 'Cancelled' THEN order_items.line_total - order_items.quantity *
+                products.unit_cost ELSE 0 END)
+        description: "Gross margin: net revenue minus product cost (quantity x unit_cost) for non-cancelled orders."
+        ai_context:
+          synonyms:
+            - profit
+            - margin
+      - name: units_on_hand
+        expression:
+          dialects:
+            - dialect: ANSI_SQL
+              expression: SUM(inventory.units_on_hand)
+        description: Stock units on hand. Always filter to one snapshot_date; summing across snapshots double counts.
+        ai_context:
+          synonyms:
+            - stock level
+            - inventory units

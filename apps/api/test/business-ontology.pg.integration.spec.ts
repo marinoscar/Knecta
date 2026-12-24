@@ -44,13 +44,18 @@ describeIfDb('Business ontology service on PostgreSQL (integration)', () => {
     ontologyId = randomUUID();
     await prisma.dataConnection.create({ data: { id: connectionId, name: 'bo4-it', dbType: 'postgresql', host: 'localhost', port: 5432 } as any });
     await prisma.semanticModel.create({
-      data: { id: semanticModelId, name: 'Flights semantic model', connectionId, databaseName: 'db', model: load(text('flights.semantic_model.yaml')) as any },
+      data: { id: semanticModelId, name: 'Flights semantic model', connectionId, databaseName: 'db', sources: { create: { key: 'main', connectionId, databaseName: 'db', position: 0 } }, model: load(text('flights.semantic_model.yaml')) as any },
     });
     await prisma.ontology.create({ data: { id: ontologyId, name: 'bo4-it', semanticModelId } });
   });
 
   afterAll(async () => {
-    if (connectionId) await prisma.dataConnection.delete({ where: { id: connectionId } }).catch(() => undefined);
+    if (connectionId) {
+      // The connection FKs are ON DELETE RESTRICT: models and runs go first
+      await prisma.semanticModelRun.deleteMany({ where: { connectionId } }).catch(() => undefined);
+      await prisma.semanticModel.deleteMany({ where: { connectionId } }).catch(() => undefined);
+      await prisma.dataConnection.delete({ where: { id: connectionId } }).catch(() => undefined);
+    }
     await prisma?.$disconnect();
   });
 

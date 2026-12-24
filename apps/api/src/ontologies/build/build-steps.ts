@@ -44,8 +44,12 @@ export interface BuildStep {
  * question, SQL or an error message. A part that did not run is absent.
  */
 export interface BuildReport {
-  /** Active verified queries run again, and the ids of those that no longer ran and were disabled. */
-  verifiedQueries?: { checked: number; disabled: string[] };
+  /**
+   * Active verified queries run again, the ids of those that no longer ran and
+   * were disabled, and of those not checked, which stay active: their SQL does
+   * not tell which of several connections they use (absent when none).
+   */
+  verifiedQueries?: { checked: number; disabled: string[]; notChecked?: string[] };
   /** Business concepts checked, and the names of those mapped to a table or field the semantic model lacks. */
   concepts?: { checked: number; gaps: string[] };
 }

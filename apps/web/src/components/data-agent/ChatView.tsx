@@ -98,6 +98,8 @@ export function ChatView({
   const canVerify = hasPermission('ontologies:write');
   // A research report links to the ontology's business view only for a user who can open it (#508)
   const canOpenOntology = hasPermission('ontologies:read');
+  // An unconfirmed relationship is checked in the semantic model by someone who may write there (#649)
+  const checkModelId = hasPermission('semantic_models:read') && hasPermission('semantic_models:write') ? chat?.ontology?.semanticModelId : undefined;
   // The owner rates answers of their own chats (DA4.18); a benchmark trial chat takes no feedback.
   // `benchmarkId` comes with the chat from the API (all its columns) but is not on the web type.
   const isBenchmarkChat = Boolean((chat as (DataChat & { benchmarkId?: string | null }) | null)?.benchmarkId);
@@ -288,6 +290,7 @@ export function ChatView({
                       message={message}
                       isStreaming={isStreaming}
                       ontologyId={canOpenOntology ? chat?.ontologyId : undefined}
+                      checkModelId={checkModelId}
                       onViewFindingQueries={
                         onViewFindingQueries && message.role === 'assistant'
                           ? (findingId) => onViewFindingQueries(message.id, findingId)
@@ -426,12 +429,14 @@ export function ChatView({
           submitLabel="Save as verified"
           initial={verifyTarget?.initial ?? { question: '', sql: '', notes: '' }}
           onClose={() => setVerifyTarget(null)}
+          semanticModelId={chat.ontology?.semanticModelId}
           onSubmit={async (values) => {
             await createVerifiedQuery(chat.ontologyId, {
               question: values.question,
               sql: values.sql,
               notes: values.notes || null,
               sourceMessageId: verifyTarget?.messageId ?? null,
+              ...(values.sourceKey ? { sourceKey: values.sourceKey } : {}),
             });
             setVerifyTarget(null);
             setVerifiedNotice(true);

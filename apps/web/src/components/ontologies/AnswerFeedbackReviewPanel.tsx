@@ -30,6 +30,8 @@ import { VerifiedQueryDialog, type VerifiedQueryFormValues } from './VerifiedQue
 
 export interface AnswerFeedbackReviewPanelProps {
   ontologyId: string;
+  /** The model of the ontology: gives the connections their names. */
+  semanticModelId?: string | null;
   /** A short message for the page's snackbar. */
   onNotify?: (message: string, severity: 'success' | 'error') => void;
   /** Called after a verified query is saved from the queue, so the Verified queries tab reloads. */
@@ -97,7 +99,7 @@ function evidenceText(summary: AnswerEvidenceSummary | null): string | null {
  * A reviewer can also record the correct answer and the cause (DIAG2.3), which
  * changes neither the review status nor a verified query.
  */
-export function AnswerFeedbackReviewPanel({ ontologyId, onNotify, onVerifiedQuerySaved }: AnswerFeedbackReviewPanelProps) {
+export function AnswerFeedbackReviewPanel({ ontologyId, semanticModelId, onNotify, onVerifiedQuerySaved }: AnswerFeedbackReviewPanelProps) {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('open');
   const [ratingFilter, setRatingFilter] = useState<RatingFilter>('all');
   const [page, setPage] = useState(1);
@@ -183,7 +185,7 @@ export function AnswerFeedbackReviewPanel({ ontologyId, onNotify, onVerifiedQuer
   };
 
   const handleSaveVerified = async (values: VerifiedQueryFormValues) => {
-    await createVerifiedQuery(ontologyId, { question: values.question, sql: values.sql, notes: values.notes || null });
+    await createVerifiedQuery(ontologyId, { question: values.question, sql: values.sql, notes: values.notes || null, ...(values.sourceKey ? { sourceKey: values.sourceKey } : {}) });
     setVerifyFrom(null);
     onNotify?.('Verified query saved', 'success');
     onVerifiedQuerySaved?.();
@@ -375,6 +377,7 @@ export function AnswerFeedbackReviewPanel({ ontologyId, onNotify, onVerifiedQuer
         initial={{ question: verifyFrom?.question ?? '', sql: verifyFrom?.sql ?? '', notes: '' }}
         onSubmit={handleSaveVerified}
         onClose={() => setVerifyFrom(null)}
+        semanticModelId={semanticModelId}
       />
       {recordFor && (
         <AnswerReviewDialog

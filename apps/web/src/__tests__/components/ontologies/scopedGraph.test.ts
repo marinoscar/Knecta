@@ -8,6 +8,7 @@ import {
   mostConnectedDataset,
   overviewToGraph,
 } from '../../../components/ontologies/graph/scopedGraph';
+import { datasetSources, relatedDatasets } from '../../../components/ontologies/graph/graphModel';
 import { datasetOf, largeShape, overviewOf, type Shape } from '../../fixtures/physicalGraph';
 
 const names = (n: number) => Array.from({ length: n }, (_, i) => `t${i}`);
@@ -45,6 +46,18 @@ describe('overviewToGraph', () => {
     expect(graph.nodes.map((n) => `${n.label}:${n.name}`)).toEqual(['Dataset:orders', 'Dataset:customers', 'Dataset:regions', 'Metric:revenue', 'Metric:orphan']);
     expect(graph.edges.map((e) => `${e.source}-${e.type}-${e.target}`)).toEqual(['d:orders-RELATES_TO-d:customers', 'm:revenue-USES-d:orders']);
     expect(graph.nodes.find((n) => n.name === 'orphan')?.properties.unresolved).toBe(true);
+  });
+
+  it('carries the connection of a dataset and marks a join between two, before and after a dataset is loaded (#648)', () => {
+    const two: Shape = { ...shape, joins: [['orders', 'customers'], ['customers', 'regions']], sources: { orders: 'crm', customers: 'lake', regions: 'lake' } };
+    for (const loaded of [[], [datasetOf(two, 'customers')]]) {
+      const graph = overviewToGraph(overviewOf(two), loaded);
+      expect([...datasetSources(graph)]).toEqual([['orders', 'crm'], ['customers', 'lake'], ['regions', 'lake']]);
+      expect(relatedDatasets(graph, 'd:customers').map((r) => [r.node.name, r.crossSource])).toEqual([['orders', true], ['regions', false]]);
+    }
+    const plain = overviewToGraph(overviewOf(shape));
+    expect(datasetSources(plain).size).toBe(0);
+    expect(plain.edges[0].properties).toEqual({ name: 'orders_to_customers' });
   });
 
   it('adds fields and join columns of a loaded dataset once, keeping the node ids', () => {

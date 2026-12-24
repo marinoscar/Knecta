@@ -12,10 +12,12 @@ import { server } from '../../../../__tests__/mocks/server';
 import { render, mockUser } from '../../../../__tests__/utils/test-utils';
 import { mockViewportWidth } from '../../../../__tests__/utils/viewport';
 import { RunReportTab } from '../RunReportTab';
+import { RunReportView } from '../RunReportView';
+import type { RunSourceInfo } from '../../../../types';
 import { RunProgressView, RUN_POLL_MS } from '../RunProgressView';
 import { runSteps, runCost, formatDuration } from '../runReport';
 import type { RunWithReport } from '../../../../services/semanticModelRuns';
-import { CLEAN_REPORT, FAILED_REPORT, WARNINGS_REPORT, run } from './fixtures';
+import { ACROSS_REPORT, CLEAN_REPORT, FAILED_REPORT, WARNINGS_REPORT, run } from './fixtures';
 
 const reader = { ...mockUser, permissions: [...mockUser.permissions, 'semantic_models:read'] };
 const writer = { ...reader, permissions: [...reader.permissions, 'semantic_models:write', 'semantic_models:generate'] };
@@ -434,5 +436,56 @@ describe('RunReportTab domains section (SMQ.21)', () => {
     renderTab();
     await screen.findByRole('heading', { level: 2, name: /^Run of/ });
     expect(screen.queryByRole('heading', { name: 'Domains' })).not.toBeInTheDocument();
+  });
+});
+
+/** #646: the report of a run over several connections. */
+describe('a run over several connections', () => {
+  const RUN_SOURCES: RunSourceInfo[] = [
+    { key: 'sales', connectionId: 'c-1', connectionName: 'Ventas', dbType: 'postgresql', databaseName: 'retail' },
+    { key: 'ops', connectionId: 'c-2', connectionName: 'Operaciones', dbType: 'snowflake', databaseName: 'OPS' },
+  ];
+  const show = (over: Partial<RunWithReport> = {}) =>
+    render(<RunReportView run={run({ report: ACROSS_REPORT, sources: RUN_SOURCES, ...over })} modelId={null} isLatest={false} canWrite={false} />, { wrapperOptions: { user: reader } });
+
+  it('counts per connection, by the names the run gives', () => {
+    show();
+    const rows = within(screen.getByRole('region', { name: 'Connections of the run' })).getAllByRole('listitem');
+    expect(rows.map((r) => r.textContent)).toEqual(['Ventas4 tables, 1 min 12 s reading it', 'Operaciones2 tables, 1 failed, 41 s reading it']);
+    expect(screen.getByRole('region', { name: 'Review these first' })).toHaveTextContent('public.returns of Operaciones was not generated');
+  });
+
+  it('shows what was found between them, and why some pairs are not in the model', () => {
+    show();
+    const across = screen.getByRole('region', { name: 'Relationships across connections' });
+    expect(across).toHaveTextContent('Pairs of keys compared4');
+    expect(across).toHaveTextContent('Over the limit of a run, not compared3');
+    const left = within(within(across).getByRole('list', { name: 'Pairs that are not in the model' })).getAllByRole('listitem');
+    expect(left.map((l) => l.textContent)).toEqual([
+      'invoices.customer_id → customers.idNot added: only 20 of 5,000 sampled keys (0.4%) match',
+      'suppliers.id → customers.idNot compared: the generation context says these keys differ',
+    ]);
+    // The tile counts the checks inside each connection and between them
+    expect(screen.getByRole('list', { name: 'Run summary' })).toHaveTextContent('7 kept6 proven, 1 not proven, 1 rejected');
+  });
+
+  it('says which metrics nothing could check, and lists the step', () => {
+    show();
+    expect(screen.getByRole('list', { name: 'Run summary' })).toHaveTextContent('0 rejected by checks, 2 not checked');
+    expect(screen.getByText('2 metrics could not be checked')).toBeInTheDocument();
+    expect(runSteps(ACROSS_REPORT).map((s) => s.label).slice(2, 4)).toEqual(['Relationships inside each connection', 'Relationships across connections']);
+  });
+
+  it('says when the AI did not answer, and names a source by its key when nothing names it', () => {
+    show({ sources: null, report: { ...ACROSS_REPORT, relationships: { ...ACROSS_REPORT.relationships, crossSource: { ...ACROSS_REPORT.relationships.crossSource!, selectionFailed: true } } } });
+    expect(screen.getByText(/The AI did not answer for this step/)).toBeInTheDocument();
+    expect(within(screen.getByRole('region', { name: 'Connections of the run' })).getByText('ops')).toBeInTheDocument();
+  });
+
+  it('adds nothing to the report of one connection, or of an older run', () => {
+    show({ report: WARNINGS_REPORT });
+    expect(screen.queryByRole('region', { name: 'Connections of the run' })).not.toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/across|not checked|inside each/i);
+    expect(runSteps(WARNINGS_REPORT)[2].label).toBe('Find and prove relationships');
   });
 });

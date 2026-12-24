@@ -26,6 +26,7 @@ import { OntologyQueryDto } from './dto/ontology-query.dto';
 import { UpdateOntologyDto } from './dto/update-ontology.dto';
 import { exportGraphToTurtle } from './utils/rdf-exporter.util';
 import { hashSemanticModel } from '../semantic-models/utils/semantic-model-hash';
+import { MODEL_SOURCES_INCLUDE, toModelSources, type ModelSource } from '../semantic-models/sources/source-rows';
 import { BusinessProjectionService } from './business/business-projection.service';
 import { buildErrorCode, errorClass, type BuildErrorCode } from './build/build-error-code';
 import { toBuildView, type BuildReport, type BuildStepKey } from './build/build-steps';
@@ -73,10 +74,15 @@ export function benchmarkSuiteKeyOf(ontology: {
 /** What `load_graph` gave: the counts, or the error that ends the build. */
 type GraphLoad = { nodeCount: number; relationshipCount: number } | { error: unknown };
 
-/** A claimed rebuild or retry, ready to run. */
-interface BuildJob extends BuildClaim {
-  ontology: { id: string; name: string; semanticModelId: string };
+/** What a graph is built from: the document of the semantic model and its connections. */
+interface ModelToBuild {
   model: unknown;
+  sources: readonly ModelSource[];
+}
+
+/** A claimed rebuild or retry, ready to run. */
+interface BuildJob extends BuildClaim, ModelToBuild {
+  ontology: { id: string; name: string; semanticModelId: string };
   userId: string;
 }
 
@@ -226,8 +232,8 @@ export class OntologiesService implements OnApplicationBootstrap {
    * `createInBackground`.
    */
   async create(dto: CreateOntologyDto, userId: string) {
-    const { ontology, model } = await this.createRecord(dto, userId);
-    return this.build(ontology, model, userId, await this.startBuild(ontology.id, userId));
+    const { ontology, model, sources } = await this.createRecord(dto, userId);
+    return this.build(ontology, model, sources, userId, await this.startBuild(ontology.id, userId));
   }
 
   /**
@@ -239,11 +245,11 @@ export class OntologiesService implements OnApplicationBootstrap {
    * build that throws does not leave the row in `creating`.
    */
   async createInBackground(dto: CreateOntologyDto, userId: string) {
-    const { ontology, model } = await this.createRecord(dto, userId);
+    const { ontology, model, sources } = await this.createRecord(dto, userId);
     const id: string = ontology.id;
     this.runningBuilds.add(id);
     const recorder = await this.startBuild(id, userId);
-    return this.inBackground(ontology, recorder, () => this.build(ontology, model, userId, recorder));
+    return this.inBackground(ontology, recorder, () => this.build(ontology, model, sources, userId, recorder));
   }
 
   /**
@@ -280,7 +286,7 @@ export class OntologiesService implements OnApplicationBootstrap {
 
   /** Check the semantic model and create the PG record with status 'creating'. */
   private async createRecord(dto: CreateOntologyDto, userId: string) {
-    const model = await this.modelToBuild(dto.semanticModelId, () =>
+    const { model, sources } = await this.modelToBuild(dto.semanticModelId, () =>
       new NotFoundException(`Semantic model with ID ${dto.semanticModelId} not found`),
     );
 
@@ -302,16 +308,19 @@ export class OntologiesService implements OnApplicationBootstrap {
       },
     });
 
-    return { ontology, model };
+    return { ontology, model, sources };
   }
 
-  /** The document of a semantic model a graph can be built from: 400 unless it is `ready` and has one. */
-  private async modelToBuild(semanticModelId: string, missing: () => Error): Promise<unknown> {
-    const semanticModel = await this.prisma.semanticModel.findUnique({ where: { id: semanticModelId } });
+  /** The document of a semantic model a graph can be built from, and its connections: 400 unless it is `ready` and has one. */
+  private async modelToBuild(semanticModelId: string, missing: () => Error): Promise<ModelToBuild> {
+    const semanticModel = await this.prisma.semanticModel.findUnique({
+      where: { id: semanticModelId },
+      include: { sources: MODEL_SOURCES_INCLUDE },
+    });
     if (!semanticModel) throw missing();
     if (semanticModel.status !== 'ready') throw new BadRequestException('Semantic model must be in ready status');
     if (!semanticModel.model) throw new BadRequestException('Semantic model has no data');
-    return semanticModel.model;
+    return { model: semanticModel.model, sources: toModelSources(semanticModel.sources) };
   }
 
   /**
@@ -319,10 +328,16 @@ export class OntologiesService implements OnApplicationBootstrap {
    * the model hash) or `failed` together with the end of the recorded build,
    * the audit event and the value index schedule.
    */
-  private async build(created: any, model: any, userId: string, recorder: OntologyBuildRecorder) {
+  private async build(
+    created: any,
+    model: any,
+    sources: readonly ModelSource[],
+    userId: string,
+    recorder: OntologyBuildRecorder,
+  ) {
     const id: string = created.id;
     let businessSeed: CreationSeedResult | undefined;
-    const load = await this.loadGraph(recorder, id, model);
+    const load = await this.loadGraph(recorder, id, model, { sources });
     if (!('error' in load)) {
       await this.runLaterSteps(recorder, id, model, {
         seedConcepts: async (seeder) => {
@@ -380,12 +395,13 @@ export class OntologiesService implements OnApplicationBootstrap {
     recorder: OntologyBuildRecorder,
     id: string,
     model: any,
-    options: { replaceGraph?: boolean } = {},
+    options: { sources: readonly ModelSource[]; replaceGraph?: boolean },
   ): Promise<GraphLoad> {
     await recorder.stepStarted('load_graph', 0);
     try {
       if (options.replaceGraph) await this.neoOntologyService.deleteGraph(id);
       const load = await this.neoOntologyService.loadGraph(id, model, {
+        sources: options.sources,
         onProgress: (done, total) => recorder.advance('load_graph', done, total),
       });
       await recorder.stepEnded('load_graph', 'done');
@@ -676,11 +692,11 @@ export class OntologiesService implements OnApplicationBootstrap {
   private async claimBuild(id: string, userId: string, kind: 'rebuild' | 'retry'): Promise<BuildJob> {
     const ontology = await this.prisma.ontology.findUnique({ where: { id }, include: ONTOLOGY_VIEW_INCLUDE });
     if (!ontology) throw new NotFoundException(`Ontology with ID ${id} not found`);
-    const model = await this.modelToBuild(ontology.semanticModelId, () =>
+    const { model, sources } = await this.modelToBuild(ontology.semanticModelId, () =>
       new BadRequestException('The linked semantic model no longer exists'),
     );
     const claim = await this.claim(id, userId, kind);
-    return { ...claim, ontology, model, userId };
+    return { ...claim, ontology, model, sources, userId };
   }
 
   private async claim(id: string, userId: string, kind: 'rebuild' | 'retry'): Promise<BuildClaim> {
@@ -695,10 +711,10 @@ export class OntologiesService implements OnApplicationBootstrap {
   }
 
   /** All five steps of a rebuild or a retry, and everything that follows a new graph. */
-  private async runFullBuild({ recorder, ontology: existing, model, userId }: BuildJob): Promise<any> {
+  private async runFullBuild({ recorder, ontology: existing, model, sources, userId }: BuildJob): Promise<any> {
     const { id } = existing;
     const report: BuildReport = {};
-    const load = await this.loadGraph(recorder, id, model, { replaceGraph: true });
+    const load = await this.loadGraph(recorder, id, model, { sources, replaceGraph: true });
     if (!('error' in load)) {
       await this.runLaterSteps(recorder, id, model, { seedConcepts: this.checkConcepts(id, userId, report) });
 
@@ -706,7 +722,13 @@ export class OntologiesService implements OnApplicationBootstrap {
       // re-validate the active ones by dry run and disable the broken ones
       // (DA2.15). Before `ready`, so the end of the build carries the result.
       const checked = await this.verifiedQueriesService?.revalidateForOntology(id, userId);
-      if (checked) report.verifiedQueries = { checked: checked.checked, disabled: checked.disabled.map((d) => d.id) };
+      if (checked) {
+        report.verifiedQueries = {
+          checked: checked.checked,
+          disabled: checked.disabled.map((d) => d.id),
+          ...(checked.notChecked ? { notChecked: checked.notChecked.map((q) => q.id) } : {}),
+        };
+      }
     }
     const ontology = await this.endBuild(recorder, id, model, load, 'error' in load ? undefined : report);
     if (ontology.status === 'ready') this.logger.log(`Ontology ${id} rebuilt by user ${userId}`);
@@ -728,6 +750,7 @@ export class OntologiesService implements OnApplicationBootstrap {
         ? {
             verifiedQueriesChecked: report.verifiedQueries.checked,
             verifiedQueriesDisabled: report.verifiedQueries.disabled,
+            ...(report.verifiedQueries.notChecked ? { verifiedQueriesNotChecked: report.verifiedQueries.notChecked } : {}),
           }
         : {}),
       ...(report.concepts

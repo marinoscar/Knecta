@@ -4,6 +4,7 @@ import type { Steps } from '../../common/utils/yield-to-event-loop';
 import type { OSISemanticModel } from '../../semantic-models/agent/osi/types';
 import { withKnectaInline } from '../../semantic-models/agent/osi/knecta-extensions';
 import { sourceColumnsOf } from '../../semantic-models/elements/source-columns';
+import { sourceOfDataset, statedSourceKey, type SourceRef } from '../../semantic-models/sources/dataset-source';
 import {
   ONTOLOGY_GRAPH_VERSION,
   expressionsByDialect,
@@ -29,6 +30,8 @@ export interface GraphDatasetRow {
   name: string;
   label: string;
   source: string;
+  /** The source of the model the dataset belongs to (#648); null, and then no property, when that cannot be told. */
+  sourceKey: string | null;
   description: string;
   yaml: string;
   primaryKey: string[];
@@ -59,6 +62,8 @@ export interface GraphRelationshipRow {
   from: string;
   to: string;
   aiContext: string;
+  /** Its datasets are in two sources (#648); null, and then no property, when the source of one cannot be told. */
+  crossSource: boolean | null;
 }
 
 export interface GraphMetricRow {
@@ -115,7 +120,7 @@ function definitionOf(model: unknown): OSISemanticModel['semantic_model'][number
  * The rows of a semantic model's physical graph. Pure: the model is not
  * changed. Throws `BadRequestException` for a model without datasets.
  */
-export function graphRows(model: unknown): GraphRows {
+export function graphRows(model: unknown, sources: readonly SourceRef[] = []): GraphRows {
   const definition = definitionOf(model);
   const datasets = definition.datasets;
   const metrics = (Array.isArray(definition.metrics) ? definition.metrics : []).filter((m) => m && m.name);
@@ -124,6 +129,10 @@ export function graphRows(model: unknown): GraphRows {
   // each element in the pre-SMQ.4 shape (values back in ai_context, dataset
   // label at the top) so every graph reader and prompt sees what it saw
   // before; models stored earlier are already in that shape.
+  /** Of the stored dataset: the values that go inline have no source key. */
+  const sourceKeyOf = (raw: unknown): string | null =>
+    sources.length > 0 ? (sourceOfDataset(raw, sources)?.key ?? null) : statedSourceKey(raw);
+
   function* datasetRows(): Generator<GraphDatasetRow> {
     for (const raw of datasets) {
       const dataset = withKnectaInline(raw, 'dataset');
@@ -131,6 +140,7 @@ export function graphRows(model: unknown): GraphRows {
         name: dataset.name || '',
         label: dataset.label || '',
         source: dataset.source || '',
+        sourceKey: sourceKeyOf(raw),
         description: dataset.description || '',
         yaml: yaml.dump(dataset, YAML_OPTIONS),
         primaryKey: asStringArray(dataset.primary_key),
@@ -167,6 +177,14 @@ export function graphRows(model: unknown): GraphRows {
   function* relationshipRows(): Generator<GraphRelationshipRow> {
     const byName = new Map<string, (typeof datasets)[number]>();
     for (const d of datasets) if (!byName.has(d.name)) byName.set(d.name, d);
+    const keyOf = (name: string) => {
+      const dataset = byName.get(name);
+      return dataset ? sourceKeyOf(dataset) : null;
+    };
+    const isCrossSource = (from: string, to: string): boolean | null => {
+      const [a, b] = [keyOf(from), keyOf(to)];
+      return a === null || b === null ? null : a !== b;
+    };
     const joinColumns = (dataset: string, columns: unknown) =>
       JSON.stringify(sourceColumnsOf(byName.get(dataset), asStringArray(columns)));
 
@@ -182,6 +200,7 @@ export function graphRows(model: unknown): GraphRows {
         from: rel.from || '',
         to: rel.to || '',
         aiContext: flattenAiContext(rel.ai_context),
+        crossSource: isCrossSource(rel.from, rel.to),
       };
     }
   }
@@ -223,9 +242,12 @@ export function graphRows(model: unknown): GraphRows {
 /**
  * The physical graph of a semantic model as plain rows, all at once. Pure: the
  * model is not changed. Throws `BadRequestException` for a model without datasets.
+ *
+ * `sources` are those of the model; without them a dataset has the source its
+ * document states.
  */
-export function buildGraphPayload(model: unknown): GraphPayload {
-  const rows = graphRows(model);
+export function buildGraphPayload(model: unknown, sources: readonly SourceRef[] = []): GraphPayload {
+  const rows = graphRows(model, sources);
   return {
     datasetNodes: [...rows.datasets()],
     fieldNodes: [...rows.fields()],

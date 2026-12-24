@@ -8,6 +8,8 @@
  * the stored model with `mergeRegeneration` instead of creating a new model.
  */
 
+import { SourceRef, TableKeys } from '../sources/dataset-source';
+
 export const REGENERATION_SCOPES = ['datasets', 'failed_tables', 'new_tables'] as const;
 export type RegenerationScope = (typeof REGENERATION_SCOPES)[number];
 
@@ -17,7 +19,7 @@ export interface RegenerationPlan {
   scope: RegenerationScope;
   /** Existing dataset names regenerated (scope `datasets`); empty for new or failed tables. */
   datasets: string[];
-  /** `schema.table` of every table in scope (the run's `selectedTables`). */
+  /** `schema.table` of every table in scope (the run's `selectedTables`; its `selection` says where each is). */
   tables: string[];
   /** Propose metrics again (default false). */
   includeMetrics: boolean;
@@ -58,24 +60,16 @@ export function isRegenerationPlan(plan: unknown): plan is RegenerationPlan {
   );
 }
 
-/** `db.schema.table`, `schema.table` or quoted forms → `schema.table` in lower case. */
-export function schemaTableOf(source: unknown): string {
-  if (typeof source !== 'string') return '';
-  const parts = source.trim().toLowerCase().replace(/["`[\]]/g, '').split('.');
-  return parts.slice(-2).join('.');
-}
-
-/** `db.schema.table` → `{ schema, table }` in the stored letter case, or null. */
-export function splitSource(source: unknown): { schema: string; table: string } | null {
-  if (typeof source !== 'string') return null;
-  const parts = source.trim().replace(/["`[\]]/g, '').split('.');
-  if (parts.length < 2 || !parts[parts.length - 1] || !parts[parts.length - 2]) return null;
-  return { schema: parts[parts.length - 2], table: parts[parts.length - 1] };
-}
+/** Key of a `schema.table` name of a run (a plain name, not a dataset source). */
+export const tableNameKey = (table: string): string => table.trim().toLowerCase();
 
 /** A failed table as the run report holds it. */
 export interface OutstandingFailedTable {
   table: string;
+  /** Its source, when the model has several (#644). */
+  sourceKey?: string;
+  /** Its database, when the source covers every database of its connection. */
+  database?: string;
   reasonCode: string;
   message: string;
   runId: string;
@@ -84,25 +78,39 @@ export interface OutstandingFailedTable {
 /**
  * Tables that failed in a completed run of the model and are still not in it
  * (SMQ.16): the newest run's reason wins. A table retried with success is in
- * the model and so drops off the list. Pure; `runs` newest first.
+ * the model and so drops off the list. A failed table without a source is in
+ * the first one: its run knew no other. Pure; `runs` newest first.
  */
 export function outstandingFailedTables(
   doc: unknown,
   runs: { id: string; report: unknown }[],
+  sources: readonly SourceRef[] = [],
 ): OutstandingFailedTable[] {
   const def = doc && typeof doc === 'object' && Array.isArray((doc as any).semantic_model) ? (doc as any).semantic_model[0] : null;
-  const present = new Set<string>(
-    (Array.isArray(def?.datasets) ? def.datasets : []).map((d: any) => schemaTableOf(d?.source)).filter(Boolean),
-  );
+  const datasets: unknown[] = Array.isArray(def?.datasets) ? def.datasets : [];
+  const keys = new TableKeys(datasets, sources);
+  const present = new Set(datasets.map((d) => keys.ofDataset(d)).filter(Boolean));
   const out = new Map<string, OutstandingFailedTable>();
   for (const run of Array.isArray(runs) ? runs : []) {
     const failed = (run.report as any)?.datasets?.failed;
     if (!Array.isArray(failed)) continue;
     for (const f of failed) {
       if (!f || typeof f.table !== 'string') continue;
-      const key = schemaTableOf(f.table);
-      if (!key || present.has(key) || out.has(key)) continue;
-      out.set(key, { table: f.table, reasonCode: String(f.reasonCode ?? 'unknown_error'), message: String(f.message ?? ''), runId: run.id });
+      // The model no longer reads that connection
+      if (typeof f.sourceKey === 'string' && !sources.some((s) => s.key === f.sourceKey)) continue;
+      const sourceKey: string | undefined = typeof f.sourceKey === 'string' ? f.sourceKey : sources[0]?.key;
+      const database: string | undefined = typeof f.database === 'string' ? f.database : undefined;
+      const inModel = keys.ofName(f.table, { sourceKey, database: database ?? sources.find((s) => s.key === sourceKey)?.databaseName });
+      const key = JSON.stringify([sourceKey, database, tableNameKey(f.table)]);
+      if (!tableNameKey(f.table) || (inModel && present.has(inModel)) || out.has(key)) continue;
+      out.set(key, {
+        table: f.table,
+        ...(sources.length > 1 && sourceKey ? { sourceKey } : {}),
+        ...(database ? { database } : {}),
+        reasonCode: String(f.reasonCode ?? 'unknown_error'),
+        message: String(f.message ?? ''),
+        runId: run.id,
+      });
     }
   }
   return [...out.values()];

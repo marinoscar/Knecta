@@ -11,28 +11,37 @@ export interface Shape {
   joins?: Array<[string, string]>;
   /** Metrics and the datasets they use. */
   metrics?: Array<[string, string[]]>;
+  /** The connection (source key) of a dataset, by name (#648). */
+  sources?: Record<string, string>;
 }
 
-export function overviewOf({ datasets, joins = [], metrics = [] }: Shape, ontologyId = 'o1'): OntologyGraphOverview {
+const between = (sources: Shape['sources'], from: string, to: string) => !!sources?.[from] && !!sources[to] && sources[from] !== sources[to];
+
+export function overviewOf({ datasets, joins = [], metrics = [], sources }: Shape, ontologyId = 'o1'): OntologyGraphOverview {
   const at = (name: string) => datasets.indexOf(name);
   return {
     ontologyId,
-    datasets: datasets.map((name) => ({ name, label: null, fieldCount: 2 })),
-    relationships: joins.map(([from, to]) => ({ name: `${from}_to_${to}`, from: at(from), to: at(to) })),
+    datasets: datasets.map((name) => ({ name, label: null, fieldCount: 2, ...(sources?.[name] ? { sourceKey: sources[name] } : {}) })),
+    relationships: joins.map(([from, to]) => ({ name: `${from}_to_${to}`, from: at(from), to: at(to), ...(between(sources, from, to) ? { crossSource: true as const } : {}) })),
     metrics: metrics.map(([name, uses]) => ({ name, label: null, datasets: uses.map(at) })),
     totals: { datasets: datasets.length, fields: datasets.length * 2, relationships: joins.length, metrics: metrics.length },
     truncated: false,
   };
 }
 
-const node = (name: string) => ({ id: `neo-d-${name}`, label: 'Dataset' as const, name, properties: { source: `db.sales.${name}` } });
+const node = (name: string, sources?: Shape['sources']) => ({
+  id: `neo-d-${name}`,
+  label: 'Dataset' as const,
+  name,
+  properties: { source: `db.sales.${name}`, ...(sources?.[name] ? { sourceKey: sources[name] } : {}) },
+});
 const metricNode = (name: string) => ({ id: `neo-m-${name}`, label: 'Metric' as const, name, properties: {} });
 
-export function datasetOf({ joins = [], metrics = [] }: Shape, name: string, truncated = false): OntologyGraphDataset {
+export function datasetOf({ joins = [], metrics = [], sources }: Shape, name: string, truncated = false): OntologyGraphDataset {
   const mine = joins.filter((pair) => pair.includes(name));
   const uses = metrics.filter(([, ds]) => ds.includes(name));
   return {
-    dataset: node(name),
+    dataset: node(name, sources),
     fields: [`${name}_id`, 'amount'].map((field) => ({
       id: `neo-f-${name}-${field}`,
       label: 'Field' as const,
@@ -44,9 +53,9 @@ export function datasetOf({ joins = [], metrics = [] }: Shape, name: string, tru
       source: `neo-d-${from}`,
       target: `neo-d-${to}`,
       type: 'RELATES_TO',
-      properties: { name: `${from}_to_${to}`, fromColumns: `["${to}_id"]`, toColumns: '["id"]' },
+      properties: { name: `${from}_to_${to}`, fromColumns: `["${to}_id"]`, toColumns: '["id"]', ...(sources ? { crossSource: between(sources, from, to) } : {}) },
     })),
-    related: [...new Set(mine.flat().filter((other) => other !== name))].map(node),
+    related: [...new Set(mine.flat().filter((other) => other !== name))].map((other) => node(other, sources)),
     metrics: uses.map(([metric]) => metricNode(metric)),
     metricEdges: uses.map(([metric]) => ({ id: `neo-u-${metric}`, source: `neo-m-${metric}`, target: `neo-d-${name}`, type: 'USES', properties: {} })),
     truncated,

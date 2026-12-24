@@ -1,7 +1,8 @@
 /**
  * `check_metrics` (SMQ.8, #316): the deterministic checks and the dry run of
  * every proposed metric (`metrics/metric-checks.ts`). Kept metrics become the
- * model's metrics (`needs_review`, check `passed` or `inconclusive`);
+ * model's metrics (`needs_review`, check `passed` or `inconclusive`,
+ * or `not_checked` for one over several sources, #644);
  * rejected ones stay out of the document and are stored as rejected proposal
  * elements by `persist_model`. A plain aggregate records the field's default
  * aggregation in its Knecta extension instead.
@@ -17,29 +18,30 @@ import { Logger } from '@nestjs/common';
 import { AgentStateType } from '../state';
 import { SemanticModelsService } from '../../semantic-models.service';
 import type { DiscoveryService } from '../../../discovery/discovery.service';
-import { applyDefaultAggregations, checkMetrics, createValidatedMetricDryRunner, type CheckMetricsOptions } from '../metrics/metric-checks';
+import { applyDefaultAggregations, checkMetrics, createValidatedMetricDryRunner, type CheckMetricsOptions, type MetricDryRunner, type MetricOutcome } from '../metrics/metric-checks';
+import { SourceReads } from '../utils/source-reads';
+import { connectionOfDataset, severalSources, sourceAt } from '../../sources/run-sources';
 import { repairFailedMetrics } from '../metrics/repair-metrics';
 import { warehouseEngineName } from '../metrics/warehouse-engine';
 import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
+import type { PhaseWindow } from '../../context/context-window';
 
 const logger = new Logger('CheckMetrics');
 
 export interface CheckMetricsSettings {
   dryRunEnabled: boolean;
-  /** #563: `dbType` of the connection, so the repair prompt names the engine. */
-  databaseType?: string | null;
 }
 
 /** #563: the model of the one repair call; without it nothing is repaired. */
 export interface CheckMetricsRepair {
   llm: BaseChatModel;
   emitProgress: (event: object) => void;
+  /** The model of the `metrics` phase and its context window. */
+  window?: PhaseWindow;
 }
 
 export function createCheckMetricsNode(
   discoveryService: Pick<DiscoveryService, 'validateQuery' | 'executeQuery'> | null,
-  connectionId: string,
-  databaseName: string,
   semanticModelsService: SemanticModelsService,
   runId: string,
   settings: CheckMetricsSettings,
@@ -59,25 +61,41 @@ export function createCheckMetricsNode(
       profiles: state.tableProfiles ?? [],
       foreignKeys: state.foreignKeys ?? [],
     };
+    const reads = new SourceReads();
+    /** A metric is run in the source of its datasets (the checks let none of two sources through). */
+    const connectionOf = (datasets: string[]) =>
+      connectionOfDataset(state.datasets.find((d) => datasets.includes(d.name)), state.sources);
+    const dryRunInOwnSource: MetricDryRunner = async (sql, datasets) => {
+      const at = connectionOf(datasets);
+      if (!at) throw new Error('The source of the metric is not known');
+      return reads.run({ key: at.sourceKey, connectionId: at.connectionId }, () =>
+        createValidatedMetricDryRunner(discoveryService!, at.connectionId, at.database)(sql),
+      );
+    };
     // Warehouse errors stay in this map, for the repair prompt only
     const errors = new Map<string, string>();
     const opts: CheckMetricsOptions = {
       dryRunEnabled: settings.dryRunEnabled,
-      dryRun: canDryRun ? createValidatedMetricDryRunner(discoveryService!, connectionId, databaseName) : undefined,
+      dryRun: canDryRun ? dryRunInOwnSource : undefined,
       onQueryFailed: (name, error) => errors.set(name, error),
     };
+    const engineOf = (o: MetricOutcome) =>
+      warehouseEngineName(sourceAt({ sourceKey: connectionOf(o.evidence.datasetsUsed)?.sourceKey }, state.sources)?.dbType);
     let outcomes = await checkMetrics(proposals, ctx, opts);
     let tokensUsed = state.tokensUsed;
     let repairCounts: { repairAttempted: number; repaired: number } | null = null;
     if (repair && errors.size > 0) {
       const result = await repairFailedMetrics({
         llm: repair.llm,
-        engine: warehouseEngineName(settings.databaseType),
+        engine: warehouseEngineName(state.sources[0]?.dbType),
+        ...(severalSources(state.sources) ? { engineOf } : {}),
         proposals,
         outcomes,
         errors,
         ctx,
         opts,
+        instructions: state.instructions,
+        window: repair.window,
       });
       outcomes = result.outcomes;
       if (result.attempted > 0) {
@@ -114,13 +132,16 @@ export function createCheckMetricsNode(
       })
       .catch(() => {});
 
+    const keptAs = (status: MetricOutcome['checkStatus']) => kept.filter((o) => o.checkStatus === status).length;
     logger.log(
-      `Run ${runId}: ${kept.length} of ${stored.length} metrics kept (${kept.filter((o) => o.checkStatus === 'inconclusive').length} inconclusive); rejected ${JSON.stringify(reasons)}; ${recorded.length} default aggregations recorded`,
+      `Run ${runId}: ${kept.length} of ${stored.length} metrics kept (${keptAs('inconclusive')} inconclusive, ` +
+        `${keptAs('not_checked')} across sources); rejected ${JSON.stringify(reasons)}; ${recorded.length} default aggregations recorded`,
     );
     return {
       metricOutcomes: stored,
       modelMetrics: kept.map((o) => o.metric),
       ...(recorded.length > 0 ? { datasets } : {}),
+      sourceDurations: reads.durations(),
       metricsProposal: proposal && repairCounts ? { ...proposal, ...repairCounts } : proposal,
       ...(repairCounts ? { tokensUsed } : {}),
     };

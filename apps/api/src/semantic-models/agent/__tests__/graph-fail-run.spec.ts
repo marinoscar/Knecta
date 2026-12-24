@@ -10,6 +10,7 @@
  * the profile summary and describe counters; a deny-pattern column's values
  * reach no prompt and no value reaches the logs.
  */
+import { oneSource } from './helpers/generation-stubs';
 import { ConsoleLogger, Logger, LoggerService } from '@nestjs/common';
 import { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import { AIMessage, BaseMessage } from '@langchain/core/messages';
@@ -151,6 +152,7 @@ function fakePrisma() {
         return { count: data.length };
       }),
     },
+    dataConnection: { findMany: async ({ where }: any) => where.id.in.map((id: string) => ({ id, name: 'Shop' })) },
     semanticModel: {
       create: jest.fn(async ({ data }: any) => {
         const row = { id: `model-${models.length + 1}`, ...data };
@@ -233,12 +235,11 @@ async function runGraph(opts: { badModel?: boolean; failOrders?: boolean; proveR
   const tables = ['public.customers', 'public.orders'];
   const graph = buildAgentGraph(
     llm as any, discovery as any, prisma as any, semanticModelsService as any,
-    'conn-1', 'user-1', 'mydb', ['public'], tables, 'run-1', () => undefined,
+    'run-1', () => undefined,
     opts.proveRelationships === undefined ? {} : { proveRelationships: opts.proveRelationships },
   );
   const final: any = await graph.invoke({
-    connectionId: 'conn-1', userId: 'user-1', databaseName: 'mydb', selectedSchemas: ['public'],
-    selectedTables: tables, runId: 'run-1', modelName: 'Shop', instructions: null, osiSpecText: '',
+    ...oneSource(tables, { database: 'mydb' }), userId: 'user-1', runId: 'run-1', modelName: 'Shop', instructions: null, osiSpecText: '',
   } as any);
   return { final, prisma, llm, discovery, semanticModelsService, run: prisma.runs.get('run-1'), report: prisma.runs.get('run-1').report as SemanticModelRunReport & Record<string, unknown> };
 }

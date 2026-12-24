@@ -279,6 +279,13 @@ export class GeneratedSemanticsService implements OnApplicationBootstrap {
    */
   async generate(key: string, user: RequestUser, options: { regenerate?: boolean } = {}) {
     const suite = this.registry.load(key);
+    if (suite.manifest.sources) {
+      // #649: the variant is generated from one connection and one schema
+      throw new ConflictException({
+        code: 'GENERATED_SEMANTICS_NOT_SUPPORTED',
+        message: `Suite "${key}" reads several connections: it is measured with its gold semantics only`,
+      });
+    }
     if (!user.permissions?.includes(PERMISSIONS.ONTOLOGIES_WRITE)) {
       throw new ForbiddenException('Generating the suite semantic model builds an ontology as you: it also needs ontologies:write');
     }
@@ -381,6 +388,9 @@ export class GeneratedSemanticsService implements OnApplicationBootstrap {
           name: title,
         },
         userId,
+        // The suite install made this connection; nobody tests it by hand. The variant
+        // being replaced has the same name until the new one is ready.
+        { trustedConnections: true, allowTakenName: true },
       );
       await this.prisma.benchmarkSuiteInstall.update({ where: { id: row.id }, data: { generatedRunId: run.id } });
       if (!(await this.semanticModels.claimRun(run.id))) throw new Error(`Semantic model run ${run.id} was already claimed`);
@@ -388,11 +398,8 @@ export class GeneratedSemanticsService implements OnApplicationBootstrap {
       let agentWarning: string | null = null;
       try {
         const { graph, initialState } = await this.agent.createAgentGraph(
-          connectionId,
+          run.selection,
           userId,
-          databaseName,
-          [manifest.schemaName],
-          manifest.tableOrder.map((t) => `${manifest.schemaName}.${t}`),
           run.id,
           this.semanticModels,
           () => undefined,

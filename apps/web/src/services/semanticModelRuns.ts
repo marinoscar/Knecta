@@ -5,8 +5,10 @@
  * shapes as the web reads them.
  */
 import { api } from './api';
-import type { LlmTraceRecord, SemanticModelRun } from '../types';
+import type { LlmTraceRecord, SemanticModelRun, TableReference } from '../types';
+import type { CheckedRelationship } from './semanticModelRunProgress';
 import type { DomainsReport } from './semanticModelDomains';
+import type { ContextPartInput } from './semanticModelSuggestions';
 
 export type RunReportOutcome = 'completed' | 'completed_with_warnings' | 'failed';
 export type RunPhaseStatus = 'done' | 'partial' | 'skipped' | 'failed';
@@ -51,17 +53,39 @@ export interface RegenerationReport {
   outOfDateOntologies: { id: string; name: string }[];
 }
 
+/** `report.relationships.crossSource`: names, codes, counts and ratios. */
+export interface CrossSourceReport {
+  /** Pairs whose keys were compared. */
+  candidates: number;
+  fromCode: number;
+  fromContext: number;
+  modelProposed: number;
+  /** Pairs of the AI's answer that name nothing usable. */
+  dropped: number;
+  /** Candidates over the limit of a run: not compared. */
+  overLimit: number;
+  /** Candidates the generation context says are not the same key. */
+  excluded: (Pick<CheckedRelationship, 'fromDataset' | 'fromColumns' | 'toDataset' | 'toColumns'> & { reasonCode: string })[];
+  rejected: CheckedRelationship[];
+  /** The AI call failed: the context was not read for links. */
+  selectionFailed: boolean;
+  checks: { passed: number; inconclusive: number; failed: number; notChecked: number };
+  reasons: Record<string, number>;
+}
+
 /** `semantic_model_runs.report`, version 1 (docs/research/semantic-model-quality.md §5.4). Counts, names and reason codes; never a value. */
 export interface SemanticModelRunReport {
   version: 1;
   outcome: RunReportOutcome;
-  datasets: { selected: number; generated: number; failed: { table: string; reasonCode: string; message: string }[] };
+  datasets: { selected: number; generated: number; failed: { table: string; sourceKey?: string; database?: string; reasonCode: string; message: string }[] };
   relationships: {
     kept: number;
     rejected: number;
     proofEnabled?: boolean;
     checks?: { passed: number; inconclusive: number; failed: number; notChecked: number };
     reasons?: Record<string, number>;
+    /** #645: the step for relationships between connections. `checks` above leaves it out; `kept` and `rejected` count it. */
+    crossSource?: CrossSourceReport;
   };
   metrics: {
     kept: number;
@@ -70,12 +94,16 @@ export interface SemanticModelRunReport {
     answer?: 'proposed' | 'empty' | 'failed' | 'skipped';
     answerReason?: string;
     inconclusive?: number;
+    /** #644: kept metrics over several sources, which nothing can check. */
+    notChecked?: number;
     rejectedByReason?: Record<string, number>;
     items?: { name: string; status: 'kept' | 'rejected'; checkStatus: string; reasonCode?: string }[];
   };
   validation: { fatal: string[]; warnings: string[]; autoFixes: string[] };
   review: { ran: boolean; skippedReason?: string; findings: { elementKey?: string; message: string }[] };
   phases: RunPhaseReport[];
+  /** #644: the sources the run read; only on a model with several. */
+  sources?: { sourceKey: string; tables: number; failedTables: number; durationMs: number }[];
   /** Only on a regeneration run (SMQ.16). */
   regeneration?: RegenerationReport;
   /** SMQ.19: how the domain suggestion of the run went; absent on runs before it. */
@@ -129,26 +157,45 @@ export async function getRunTraces(runId: string): Promise<LlmTraceRecord[]> {
   return res.data;
 }
 
-/** What the wizard needs to start a run again: the same source, tables, name and instructions. */
+/** What the wizard needs to start a run again: the same tables, name, description and context. */
 export interface RetryRun {
+  /** Null on a run from before #638: its tables are then `selectedTables` of the one connection and database. */
+  selection?: TableReference[] | null;
   connectionId: string;
   databaseName: string;
   selectedSchemas: string[];
   selectedTables: string[];
   name: string | null;
+  description?: string | null;
+  /** The context as one text. */
   instructions: string | null;
+  /** The context as it was given, when the run answers it. */
+  contextParts?: ContextPartInput[] | null;
 }
 
 /** Router state for `/semantic-models/new` that retries a run (read by NewSemanticModelPage). */
-export function retryRunState(run: Pick<SemanticModelRun, 'connectionId' | 'databaseName' | 'selectedSchemas' | 'selectedTables' | 'name' | 'instructions'>): { retryRun: RetryRun } {
+export function retryRunState(run: Pick<SemanticModelRun, 'selection' | 'connectionId' | 'databaseName' | 'selectedSchemas' | 'selectedTables' | 'name' | 'description' | 'instructions' | 'contextParts'>): { retryRun: RetryRun } {
   return {
     retryRun: {
+      selection: run.selection ?? null,
       connectionId: run.connectionId,
       databaseName: run.databaseName,
       selectedSchemas: run.selectedSchemas,
       selectedTables: run.selectedTables,
       name: run.name ?? null,
+      description: run.description ?? null,
       instructions: run.instructions ?? null,
+      ...(run.contextParts?.length ? { contextParts: run.contextParts } : {}),
     },
   };
+}
+
+/** The tables of a retried run. An old one names them `schema.table`: the first dot ends the schema, a table name may hold more. */
+export function selectionOfRetry(run: RetryRun): TableReference[] {
+  if (run.selection?.length) return run.selection;
+  if (!run.connectionId) return [];
+  return (run.selectedTables ?? []).map((name) => {
+    const dot = name.indexOf('.');
+    return { connectionId: run.connectionId, database: run.databaseName, schema: name.slice(0, Math.max(dot, 0)), table: name.slice(dot + 1) };
+  });
 }

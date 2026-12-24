@@ -3,8 +3,9 @@ import type { ColumnInfo, TableAccess } from '../../../connections/drivers/drive
 import type { ConnectionProbe } from '../../../discovery/discovery.service';
 import { knectaValue } from '../../../semantic-models/agent/osi/knecta-extensions';
 import { fieldColumn } from '../../../semantic-models/regeneration/merge-regeneration';
-import { schemaTableOf } from '../../../semantic-models/regeneration/regeneration-types';
-import { CatalogModel, CatalogReader } from '../catalog-reader.service';
+import { parseDatasetSource, tableKey } from '../../../semantic-models/sources/dataset-source';
+import { catalogPartsOf, type DoctorCatalog } from '../catalog-parts';
+import { CatalogModel, CatalogReader, type CatalogResult } from '../catalog-reader.service';
 import { buildDependencyIndex, DependencyInput } from '../dependency-index';
 
 export function column(name: string, dataType = 'text', over: Partial<ColumnInfo> = {}): ColumnInfo {
@@ -43,7 +44,8 @@ export function warehouseOf(input: DependencyInput, vary?: (w: Warehouse) => voi
       const name = fieldColumn(f as unknown as Record<string, unknown>);
       if (name) columns.push(column(name, String(knectaValue(f, 'data_type') ?? 'text')));
     }
-    w.tables.set(schemaTableOf(ds.source), columns);
+    const ref = parseDatasetSource(ds);
+    if (ref) w.tables.set(tableKey(ref), columns);
   }
   vary?.(w);
   return w;
@@ -97,6 +99,15 @@ export function catalogReader(w: Warehouse) {
 
 export async function readCatalog(input: DependencyInput, w: Warehouse) {
   return catalogReader(w).reader.read(catalogModel(input));
+}
+
+/** The source of `catalogModel`, as the model lists it. */
+export const ONE_SOURCE = [{ key: 'main', connectionId: 'connection-1', connectionName: 'Main', databaseName: 'warehouse', dbType: 'postgresql' }];
+
+/** A catalog read of a model with one source, as the checks over every source take it. */
+export function oneSourceCatalog(input: DependencyInput, catalog: CatalogResult): DoctorCatalog {
+  const { parts, unresolved } = catalogPartsOf(input.model, ONE_SOURCE);
+  return { parts: parts.map((part) => ({ ...part, catalog })), unresolved };
 }
 
 export const indexOf = (input: DependencyInput) => buildDependencyIndex(input);

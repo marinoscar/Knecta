@@ -257,6 +257,11 @@ export function resolvePasswordSettings(systemSettings: unknown): PasswordSettin
  * - `domains` (SMQ.19, #482): `suggest_domains` suggests a business domain
  *   per dataset (schemas first, then one model call). Off, a run suggests
  *   none. `max`: the most domains a suggestion may hold.
+ * - `crossSource` (SMC.10, #645): relationships between tables of different
+ *   connections, for a model with several. Off, a run looks for none; a
+ *   recheck of an existing one still proves it. `sampleKeys`: the most
+ *   distinct key values read per proof. `maxCandidates`: the most pairs
+ *   proven per run (0: none is looked for).
  */
 export const semanticModelProfilingSettingsSchema = z.object({
   sampleRows: z.number().int().min(10).max(100000).default(1000),
@@ -289,6 +294,13 @@ export const semanticModelDomainsSettingsSchema = z.object({
   max: z.number().int().min(2).max(30).default(12),
 });
 
+/** SMC.10 (#645): relationships between tables of different connections. */
+export const semanticModelCrossSourceSettingsSchema = z.object({
+  enabled: z.boolean().default(true),
+  sampleKeys: z.number().int().min(100).max(100000).default(5000),
+  maxCandidates: z.number().int().min(0).max(200).default(40),
+});
+
 export const semanticModelSettingsSchema = z.object({
   profiling: semanticModelProfilingSettingsSchema.default({}),
   describe: semanticModelDescribeSettingsSchema.default({}),
@@ -296,6 +308,7 @@ export const semanticModelSettingsSchema = z.object({
   metrics: semanticModelMetricsSettingsSchema.default({}),
   verifier: semanticModelVerifierSettingsSchema.default({}),
   domains: semanticModelDomainsSettingsSchema.default({}),
+  crossSource: semanticModelCrossSourceSettingsSchema.default({}),
 });
 
 export type SemanticModelSettings = z.infer<typeof semanticModelSettingsSchema>;
@@ -321,6 +334,13 @@ export const semanticModelSettingsPatchSchema = z.object({
     .object({
       enabled: z.boolean().optional(),
       max: semanticModelDomainsSettingsSchema.shape.max.removeDefault().optional(),
+    })
+    .optional(),
+  crossSource: z
+    .object({
+      enabled: z.boolean().optional(),
+      sampleKeys: semanticModelCrossSourceSettingsSchema.shape.sampleKeys.removeDefault().optional(),
+      maxCandidates: semanticModelCrossSourceSettingsSchema.shape.maxCandidates.removeDefault().optional(),
     })
     .optional(),
 });

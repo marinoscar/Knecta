@@ -173,7 +173,7 @@ describeDoctorPg('Ontology Doctor export on PostgreSQL (OD.12, #580)', () => {
     for (const metric of model.semantic_model[0].metrics ?? []) metric.description = `${SECRET}-metric-description`;
 
     const semantic = await prisma.semanticModel.create({
-      data: { name: 'retail', connectionId, databaseName: DB, status: 'ready', model, createdByUserId: adminId },
+      data: { name: 'retail', connectionId, databaseName: DB, sources: { create: { key: 'main', connectionId, databaseName: DB, position: 0 } }, status: 'ready', model, createdByUserId: adminId },
     });
     const { hashSemanticModel } = require('../src/semantic-models/utils/semantic-model-hash');
     ontologyId = (

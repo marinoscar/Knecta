@@ -383,7 +383,7 @@ The picture is made in the browser: nothing is sent to the server except the req
 
 The card shows real counts and the time elapsed, never a time remaining. A blocked Delete on the list stays focusable and its tooltip says "You can delete it when the build ends".
 
-A rebuild shows only the card until it ends. A retry of steps 2 to 5 keeps the tabs usable below the card. When a rebuild disabled verified queries or found concepts without their table or field, an alert says so for 24 hours or until closed, with links to **Verified queries** and the **Glossary**. Closing lasts until the page is loaded again. An ontology that failed before builds were recorded offers **Try again** in the Graph tab. Retry and try again need `ontologies:write`; Delete needs `ontologies:delete`.
+A rebuild shows only the card until it ends. A retry of steps 2 to 5 keeps the tabs usable below the card. When a rebuild disabled verified queries, could not check some, or found concepts without their table or field, an alert says so for 24 hours or until closed, with links to **Verified queries** and the **Glossary**. Closing lasts until the page is loaded again. An ontology that failed before builds were recorded offers **Try again** in the Graph tab. Retry and try again need `ontologies:write`; Delete needs `ontologies:delete`.
 
 <table>
 <tr><td align="center"><b>Ontologies list, dark</b><br><img src="ux/screenshots/web-ontologies-building-desktop-dark.png" width="420" alt="Ontologies list, dark"></td><td align="center"><b>Building, dark</b><br><img src="ux/screenshots/web-ontology-build-running-desktop-dark.png" width="420" alt="Building, dark"></td></tr>

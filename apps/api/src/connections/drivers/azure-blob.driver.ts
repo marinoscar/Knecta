@@ -54,9 +54,7 @@ export class AzureBlobDriver extends DataLakeBaseDriver {
     schema: string,
     table: string,
   ): string {
-    const pathPrefix = (params.options?.pathPrefix as string | undefined) ?? '';
-    const prefix = pathPrefix ? `${pathPrefix}/${schema}` : schema;
-    return `az://${database}/${prefix}/${table}.parquet`;
+    return `az://${database}/${this.folderOf(params, schema)}${table}.parquet`;
   }
 
   /**
@@ -70,9 +68,13 @@ export class AzureBlobDriver extends DataLakeBaseDriver {
     schema: string,
     table: string,
   ): string {
+    return `az://${database}/${this.folderOf(params, schema)}${table}/**/*.parquet`;
+  }
+
+  /** The path of a schema with its trailing slash; `_root` is the container (or `pathPrefix`) itself. */
+  private folderOf(params: ConnectionParams, schema: string): string {
     const pathPrefix = (params.options?.pathPrefix as string | undefined) ?? '';
-    const prefix = pathPrefix ? `${pathPrefix}/${schema}` : schema;
-    return `az://${database}/${prefix}/${table}/**/*.parquet`;
+    return [pathPrefix, schema === '_root' ? '' : schema].filter(Boolean).map((part) => `${part}/`).join('');
   }
 
   /**
@@ -125,10 +127,7 @@ export class AzureBlobDriver extends DataLakeBaseDriver {
     table: string,
   ): Promise<boolean> {
     const containerClient = this.getContainerClient(params, database);
-    const pathPrefix = (params.options?.pathPrefix as string | undefined) ?? '';
-    const folderPrefix = pathPrefix
-      ? `${pathPrefix}/${schema}/${table}/`
-      : `${schema}/${table}/`;
+    const folderPrefix = `${this.folderOf(params, schema)}${table}/`;
 
     try {
       for await (const blob of containerClient.listBlobsFlat({ prefix: folderPrefix })) {

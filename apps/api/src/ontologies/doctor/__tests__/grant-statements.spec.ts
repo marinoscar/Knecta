@@ -38,13 +38,16 @@ describe('PostgreSQL', () => {
   it.each([
     'sales.ord"ers',
     'sales.orders"; DROP TABLE users; --',
-    'sales."orders"; DROP TABLE users; --',
-    '"sales"; DROP SCHEMA x CASCADE; --.orders',
     'sales.ord\ners; DROP TABLE users',
     "sales.o'rders",
   ])('cannot break out of the identifier: %j', (source) => {
     const statement = postgres(source);
     expect(skeleton(statement)).toBe('GRANT USAGE ON SCHEMA X TO <role>;\nGRANT SELECT ON X.X TO <role>;');
+  });
+
+  // Text after a closed quote: the source names no table, so there is no statement
+  it.each(['sales."orders"; DROP TABLE users; --', '"sales"; DROP SCHEMA x CASCADE; --.orders'])('writes no statement for %j', (source) => {
+    expect(postgres(source)).toBe(`Give the connection's user read access to ${source}.`);
   });
 
   it('doubles a quote in a name', () => {

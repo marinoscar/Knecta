@@ -7,6 +7,7 @@
  */
 import type { JoinPlanArtifact, QuerySpec } from '../../data-agent/agent/types';
 import { checkAllQueryJoins } from '../../data-agent/agent/utils/join-check';
+import { combineSpecsOf } from '../grading/across-sources';
 import type { TimedEvent } from '../grading/types';
 
 /** One recorded answer-time guard (the scorecard reads `fired`). */
@@ -134,12 +135,14 @@ export function finalQueries(
 
 /**
  * `declared_joins` input: the `checkAllQueryJoins` violations of the final
- * queries, or null when the queries or their join plan were not recorded.
+ * queries, or null when the queries or their join plan were not recorded. The
+ * combine of an answer over several connections is one of them (#649): its
+ * relationships must be declared ones between those connections.
  */
 export function joinViolationsOf(events: readonly TimedEvent[], metadata: unknown): string[] | null {
   const { querySpecs, joinPlan } = finalQueries(events, metadata);
   if (!querySpecs || querySpecs.length === 0 || !joinPlan?.steps?.length) return null;
-  return checkAllQueryJoins(querySpecs, joinPlan);
+  return checkAllQueryJoins([...querySpecs, ...combineSpecsOf(events, joinPlan)], joinPlan);
 }
 
 // ─── Deep research (DA4.17, #350) ───────────────────────────────────────────

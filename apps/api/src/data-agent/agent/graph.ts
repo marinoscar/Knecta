@@ -11,9 +11,12 @@ import {
   createValidateNode,
 } from './nodes';
 import { DataAgentTracer } from './utils/data-agent-tracer';
+import type { ExecutorCombineConfig } from './nodes/executor.node';
 import { PhaseModelMap, resolveGraphModels } from './phase-models';
 import { DEFAULT_GUARD_SETTINGS, DEFAULT_VALUE_INDEX_DENY_PATTERNS, GuardSettings } from '../../common/schemas/settings.schema';
 
+import type { AnswerSources } from '../../ontologies/sources/answer-sources';
+import { isSourceRefusal } from './utils/source-routing';
 import { neededByStatements, SOURCE_CHANGED, type SourceChangeGuard } from './utils/source-changes';
 import type { SqlErrorLog } from '../diagnostics/sql-error-log';
 
@@ -35,6 +38,18 @@ export interface DataAgentGraphDeps {
   connectionId: string;
   databaseName: string;
   databaseType: string;
+  /**
+   * The connections of the model, when it has several (#649). The Standard
+   * run takes them from its state; a research run gives them to its sub-runs,
+   * corroboration and combine. Then `connectionId` and `databaseName` are empty.
+   */
+  sources?: AnswerSources;
+  /**
+   * Rows a result that is combined with others may have
+   * (`dataAgent.research.intermediateRowCap`, both modes); set when the model
+   * has several connections (#649).
+   */
+  combineInputRowCap?: number;
   emit: EmitFn;
   tracer: DataAgentTracer;
   webSearchTool: Record<string, unknown> | null; // null = disabled
@@ -168,8 +183,9 @@ function routeAfterSqlBuilder(state: DataAgentStateType): 'executor' | 'explaine
 
 // ─── Conditional routing after the executor ───
 function routeAfterExecutor(state: DataAgentStateType): 'verifier' | 'explainer' {
-  // Source changes guard (OD.17): a failed query needs a broken element; there is nothing to verify or revise
-  if (state.cannotAnswer?.reason === SOURCE_CHANGED) return 'explainer';
+  // Source changes guard (OD.17): a failed query needs a broken element; there is nothing to verify or revise.
+  // #649: neither when a query was not sent because it reads another connection than its step
+  if (state.cannotAnswer?.reason === SOURCE_CHANGED || isSourceRefusal(state.cannotAnswer)) return 'explainer';
   return 'verifier';
 }
 
@@ -238,6 +254,11 @@ export function createDataPathNodes(deps: DataAgentGraphDeps, options: DataPathN
   // Answer-time guards (epic #166), resolved here for the node factories of
   // the guard issues.
   const guards = resolveGraphGuards(deps);
+  // #649: the last argument of the Executor; none while the model has one connection
+  const combineArg: [ExecutorCombineConfig?] =
+    deps.combineInputRowCap === undefined ? [] : [{ inputRowCap: deps.combineInputRowCap, llm: m.executorCode, suggestResearch: !deps.research }];
+  const lastArgs = (): [(SourceChangeGuard | null)?, ExecutorCombineConfig?] =>
+    combineArg.length > 0 ? [deps.sourceChanges ?? null, ...combineArg] : guardArg;
   const executorNode = () => {
     const probe = {
       // Empty-result probe (DA3.2, #169)
@@ -247,8 +268,8 @@ export function createDataPathNodes(deps: DataAgentGraphDeps, options: DataPathN
     // Metric conformance repair (DA4.4): only with the guard on and its repair switch on
     const conformanceRepair = guards.metricConformance?.enabled === true && guards.metricConformance?.repair === true;
     return options.executorRowCap === undefined
-      ? createExecutorNode(m.executorCode, m.chart, discoveryService, sandboxService, connectionId, databaseName, emit, tracer, webSearchTool, m.repair, probe, conformanceRepair, undefined, undefined, deps.sqlErrors ?? null, ...guardArg)
-      : createExecutorNode(m.executorCode, m.chart, discoveryService, sandboxService, connectionId, databaseName, emit, tracer, webSearchTool, m.repair, probe, conformanceRepair, options.executorRowCap, deps.research?.queryIds ?? null, deps.sqlErrors ?? null, ...guardArg);
+      ? createExecutorNode(m.executorCode, m.chart, discoveryService, sandboxService, connectionId, databaseName, emit, tracer, webSearchTool, m.repair, probe, conformanceRepair, undefined, undefined, deps.sqlErrors ?? null, ...lastArgs())
+      : createExecutorNode(m.executorCode, m.chart, discoveryService, sandboxService, connectionId, databaseName, emit, tracer, webSearchTool, m.repair, probe, conformanceRepair, options.executorRowCap, deps.research?.queryIds ?? null, deps.sqlErrors ?? null, ...lastArgs());
   };
   /** Last argument of the nodes that check a statement themselves; none when the guard is off. */
   const guardArg: [SourceChangeGuard?] = deps.sourceChanges ? [deps.sourceChanges] : [];
@@ -263,8 +284,17 @@ export function createDataPathNodes(deps: DataAgentGraphDeps, options: DataPathN
       : createPlannerNode(m.planner, emit, tracer, webSearchTool, guards.conceptCoverage.enabled, guards.requirementsCheck.enabled, guards.information.enabled),
     // Source changes guard (OD.17): the grounded plan, then every generated statement before it is sent
     grounding: guarded(groundingNode, deps.sourceChanges, async (guard, state) => (state.joinPlan ? guard.checkPlan(state, state.joinPlan) : null)),
-    sql_builder: guarded(sqlBuilder, deps.sourceChanges, async (guard, state) =>
-      state.querySpecs?.length ? guard.check(neededByStatements(state, state.querySpecs.map((q) => ({ ...q, sql: q.fullSql })))) : null),
+    sql_builder: guarded(sqlBuilder, deps.sourceChanges, async (guard, state) => {
+      if (state.sources && !state.databaseType) {
+        // #649: each statement in the dialect of its own connection
+        for (const q of state.querySpecs ?? []) {
+          const refusal = await guard.check(neededByStatements(state, [{ ...q, sql: q.fullSql }]));
+          if (refusal) return refusal;
+        }
+        return null;
+      }
+      return state.querySpecs?.length ? guard.check(neededByStatements(state, state.querySpecs.map((q) => ({ ...q, sql: q.fullSql })))) : null;
+    }),
     executor: executorNode(),
     verifier: createVerifierNode(m.verifier, sandboxService, emit, tracer, webSearchTool, guards.metricConformance?.enabled ?? true),
     explainer: createExplainerNode(m.explainer, sandboxService, emit, tracer, webSearchTool, {

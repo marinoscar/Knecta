@@ -1,8 +1,10 @@
 import { Logger } from '@nestjs/common';
 import { AgentStateType } from '../state';
 import { SemanticModelsService } from '../../semantic-models.service';
-import { createConcurrencyLimiter } from '../utils/concurrency';
+import { SourceReads } from '../utils/source-reads';
+import { connectionOfDataset, namedSource, severalSources } from '../../sources/run-sources';
 import { ProofRunner, ProveContext, proveRelationship, RelationshipProof } from '../relationships/prove-relationship';
+import { RELATIONSHIP_CHECKED, checkedRelationship } from '../relationships/relationship-progress';
 import { countChecks, markJunctionDatasets, outcomeOf, RelationshipOutcome } from '../relationships/relationship-outcome';
 
 const logger = new Logger('ProveRelationships');
@@ -12,7 +14,7 @@ export interface ProveRelationshipsOptions {
   enabled: boolean;
   /** Time limit of one proof statement. */
   timeoutMs?: number;
-  /** Relationships proven at once (default `SEMANTIC_MODEL_CONCURRENCY`, else 5). */
+  /** Relationships proven at once on one connection (default `SEMANTIC_MODEL_CONCURRENCY`, else 5). */
   concurrency?: number;
 }
 
@@ -26,8 +28,6 @@ export interface ProveRelationshipsOptions {
 export function createProveRelationshipsNode(
   runner: ProofRunner,
   semanticModelsService: SemanticModelsService,
-  connectionId: string,
-  databaseName: string,
   runId: string,
   emitProgress: (event: object) => void,
   options: ProveRelationshipsOptions,
@@ -36,6 +36,7 @@ export function createProveRelationshipsNode(
     const proposals = state.relationshipProposals ?? [];
     emitProgress({ type: 'step_start', step: 'prove_relationships', label: 'Proving Relationships' });
 
+    const reads = new SourceReads(options.concurrency);
     let proofs: Array<RelationshipProof | null>;
     if (!options.enabled || proposals.length === 0) {
       proofs = proposals.map(() => null);
@@ -43,28 +44,31 @@ export function createProveRelationshipsNode(
         emitProgress({ type: 'text', content: `Relationship proof is switched off: ${proposals.length} relationships kept unchecked` });
       }
     } else {
-      const ctx: ProveContext = {
-        connectionId,
-        database: databaseName,
+      const ctx: Omit<ProveContext, 'connectionId' | 'database'> = {
         datasets: state.datasets,
         profiles: state.tableProfiles ?? [],
         timeoutMs: options.timeoutMs,
       };
-      const concurrency =
-        options.concurrency ?? Math.min(Math.max(parseInt(process.env.SEMANTIC_MODEL_CONCURRENCY || '5', 10) || 5, 1), 20);
-      const limit = createConcurrencyLimiter(concurrency);
       proofs = await Promise.all(
-        proposals.map((r) =>
-          limit(async () => {
-            const proof = await proveRelationship(r, ctx, runner);
+        proposals.map(async (r) => {
+          // Both ends are in one source: candidates and proposals are made inside each
+          const at = connectionOfDataset(state.datasets.find((d) => d.name === r.from), state.sources);
+          if (!at) return null;
+          return reads.run({ key: at.sourceKey, connectionId: at.connectionId }, async () => {
+            const proof = await proveRelationship(r, { ...ctx, connectionId: at.connectionId, database: at.database }, runner);
             logger.log(`Relationship ${r.name} (${r.origin}): ${proof.checkStatus}${proof.reasonCode ? ` ${proof.reasonCode}` : ''}`);
             emitProgress({
               type: 'text',
               content: `Relationship ${r.name}: ${proof.checkStatus}${proof.reasonCode ? ` (${proof.reasonCode})` : ''}`,
+              ...namedSource(at.sourceKey, state.sources),
             });
+            // A run over several connections lists what it checked in each and between them (#645)
+            if (severalSources(state.sources)) {
+              emitProgress({ type: RELATIONSHIP_CHECKED, relationship: checkedRelationship(outcomeOf(r, proof)) });
+            }
             return proof;
-          }),
-        ),
+          });
+        }),
       );
     }
 
@@ -99,6 +103,7 @@ export function createProveRelationshipsNode(
       relationships,
       relationshipOutcomes: outcomes,
       datasets,
+      sourceDurations: reads.durations(),
       ...(options.enabled ? { rejectedRelationshipCandidates: checks.failed } : {}),
       relationshipDetail: { proofEnabled: options.enabled, checks, reasons, junctionDatasets: marked.length },
     };

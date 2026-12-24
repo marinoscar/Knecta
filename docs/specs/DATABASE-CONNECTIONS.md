@@ -9,10 +9,11 @@
 5. [Security](#security)
 6. [RBAC Permissions](#rbac-permissions)
 7. [Database Drivers](#database-drivers)
-8. [Frontend Components](#frontend-components)
-9. [Key Patterns for Reuse](#key-patterns-for-reuse)
-10. [File Inventory](#file-inventory)
-11. [Testing](#testing)
+8. [Catalog](#catalog)
+9. [Frontend Components](#frontend-components)
+10. [Key Patterns for Reuse](#key-patterns-for-reuse)
+11. [File Inventory](#file-inventory)
+12. [Testing](#testing)
 12. [Configuration](#configuration)
 
 ---
@@ -179,7 +180,7 @@ model DataConnection {
 | `dbType` | Enum | Yes | Database type (postgresql, mysql, sqlserver, databricks, snowflake) |
 | `host` | String | Yes | Hostname or IP address (max 255 chars) |
 | `port` | Integer | Yes | Port number (1-65535) |
-| `databaseName` | String | No | Database/catalog name (max 255 chars) |
+| `databaseName` | String | No | Database/catalog name (max 255 chars). Optional: empty means no database is fixed (see "Schema discovery without a database") |
 | `username` | String | No | Authentication username (max 255 chars) |
 | `encryptedCredential` | String | No | AES-256-GCM encrypted password/token |
 | `useSsl` | Boolean | Yes | Enable SSL/TLS (default: false) |
@@ -290,6 +291,14 @@ GET /api/connections
 
 **Note:** Passwords are never returned. The `hasCredential` boolean indicates if a password is stored.
 
+**Capabilities.** Every connection returned by the list and get endpoints also carries `capabilities`, taken from the driver registry:
+
+```json
+"capabilities": { "discovery": true }
+```
+
+`discovery` says whether the driver can list databases, schemas, tables and columns: `true` for `postgresql`, `snowflake`, `s3` and `azure_blob`; `false` for `mysql`, `sqlserver` and `databricks`, whose discovery routes answer 400. The New semantic model wizard lists every connection and opens only those that can be discovered.
+
 ---
 
 ### 2. Get Connection by ID
@@ -372,6 +381,12 @@ PATCH /api/connections/:id
 }
 ```
 
+**Clearing a field:** send `null` (or a blank string) for `databaseName`, `description` or `username` to remove the stored value. An omitted field is left unchanged. On create, a blank string is stored as no value. The edit dialog sends `null` for a field the user empties.
+
+```json
+{ "databaseName": null }
+```
+
 **Password Handling:**
 - `password` not provided: Existing credential preserved
 - `password: ""` (empty string): Credential removed
@@ -396,6 +411,18 @@ DELETE /api/connections/:id
 **Response (204):** No content (success)
 
 **Response (404):** Connection not found
+
+**Response (409) `CONNECTION_IN_USE`:** a semantic model uses the connection (one of its sources is on it, or it has a run on it, or a live run of it names the connection in its `selection`), or a generation run without a model is still live (`pending`, `planning` or `executing`) and names it anywhere in its `selection`. Nothing is deleted; `details` names the models and counts those live runs:
+
+```json
+{
+  "code": "CONNECTION_IN_USE",
+  "message": "...",
+  "details": { "semanticModels": [{ "id": "uuid", "name": "Sales" }], "activeRuns": 0 }
+}
+```
+
+Delete those semantic models first, or wait for the live run to end (or cancel it). The web app lists the models in a "Connection not deleted" dialog. Ended runs left over without a model (deleting a model keeps its runs) are deleted with the connection, in the same transaction. The database enforces the same rule: the foreign keys from `semantic_models` and `semantic_model_runs` to `data_connections` are `ON DELETE RESTRICT`.
 
 **Audit Event:** `connections:delete` logged
 
@@ -431,6 +458,8 @@ POST /api/connections/test
   }
 }
 ```
+
+A successful PostgreSQL test (this route and `POST /api/connections/:id/test`) also returns `database`, the database it opened, and names it in `message` when the connection has none set.
 
 **Note:** This endpoint does NOT save the connection. Use it to validate credentials before creating.
 
@@ -814,16 +843,23 @@ All drivers follow the same pattern:
 
 **Known limit.** Snowflake returns at most 10,000 rows per `SHOW` statement. A schema with more than 10,000 tables, or more than 10,000 views, is listed in part.
 
+### Schema discovery without a database
+
+`databaseName` is optional. When it is empty, the database list holds the databases the login can read (PostgreSQL: those it has the `CONNECT` privilege on), and the caller picks one.
+
+- **PostgreSQL** must open a session on some database. Without `databaseName`, the connection test and the database list connect to the login's default database; if that one does not exist or the login may not connect to it, they try `postgres` before failing. The test reports the database it used. Agent SQL never uses this fallback.
+- **Listing tables (PostgreSQL)** is one query for the names, types and row estimates of a schema, whatever the number of tables. A partitioned table's estimate is the sum of its leaf partitions. A view, or a table that has never been analysed, has no estimate: `rowCountEstimate` is left out, never negative.
+
 ### Troubleshooting: the table step is empty for a Snowflake database
 
-The table step of the new semantic model wizard waits for every schema to answer. It then shows one of two messages, each with **Try again**.
+The connection tree of the new semantic model wizard and its table list say what is missing:
 
-| Message | Cause |
+| Message (start) | Cause |
 |---|---|
-| No schemas visible in `<database>` | The connection's role lacks `USAGE` on the schemas |
-| No tables or views in `<database>` | The role lacks `SELECT` on the tables and views, or the schemas hold none |
+| No schema is visible | The connection's role lacks `USAGE` on the schemas |
+| No tables here / The connection's role can read no table here | The role lacks `SELECT` on the tables and views, or there are none |
 
-If a request fails, the wizard shows the error instead.
+A level that fails to load shows the error with **Try again**.
 
 Grant the connection's role read access. Replace the names in angle brackets. Run only the lines for the object types you use.
 
@@ -848,6 +884,53 @@ GRANT SELECT ON FUTURE EXTERNAL TABLES IN DATABASE <database> TO ROLE <read_only
 
 - The connection must use this role: set `role` in the connection's options, or make it the user's default role.
 - If a schema has its own future grants for an object type, Snowflake ignores the database-level ones for that type in that schema. Repeat those grants with `IN SCHEMA <database>.<schema>`.
+
+---
+
+## Catalog
+
+`/api/catalog` (`apps/api/src/catalog/`) lists and searches the tables of all connections. Routes, shapes and codes: [API.md](../API.md#catalog). It reads through the discovery drivers and the listing functions of `semantic-models/catalog/catalog-listing.ts`. It reads catalog metadata only, never a data value.
+
+**What a table listing gives**
+
+| Type | Row estimate | Column count | Comment |
+|---|---|---|---|
+| PostgreSQL | Yes, where known | Yes: columns the login has a privilege on | Yes |
+| Snowflake | Tables only | No | Yes |
+| S3, Azure Blob | No | No | No |
+
+A catalog listing holds one table per name. In a data lake, `orders.parquet` next to a folder `orders` is one `orders`. MySQL, SQL Server and Databricks cannot list tables (422 `SOURCE_NOT_DISCOVERABLE`).
+
+**Time limits**
+
+| Request | Limit |
+|---|---|
+| Search and resolve | 8 s per connection |
+| Tree, table counts of the schemas | 8 s for all schemas together |
+| Tree, databases and schemas | 30 s |
+| Columns | 30 s |
+
+A read that does not finish in time has the reason `timeout`. A read that fails has `permission_denied` when the driver's message says so, else `discovery_failed`. The driver's text is not returned. In a search, a connection with a reason is listed in `partial` and the tables read of it are kept. In a tree, a schema that could not be counted has `tableCount: null` and the reason.
+
+**Cache** (`CatalogListingCache`, `apps/api/src/connections/catalog-cache/`)
+
+- Database, schema and table listings are kept in memory for 5 minutes, per API process. Columns and failures are not kept.
+- A listing is keyed by the connection, its `updatedAt` and the database and schema. Updating or deleting a connection drops its listings. A connection test changes `updatedAt`, so older listings are no longer served.
+- Bound: 200,000, counting each name held plus 10 per listing. The least recently used listings go first. A listing larger than the bound is not kept.
+- Callers asking for the same listing share one read.
+- A connection has at most 4 reads running, over all requests. Others wait in a queue.
+- A running driver call cannot be cancelled. When a caller's time runs out, the read goes on and fills the cache for the next request. A queued read that nobody waits for is dropped.
+- A read that has not ended after 60 s gives its slot back, and its result is ignored.
+- `refresh=true` (tree and search) does not use a listing in memory.
+- Only `/api/catalog` reads through the cache.
+
+**Known limits**
+
+- Snowflake, S3 and Azure Blob table listings have no time limit of their own. Snowflake limits only the connect (15 s). After 60 s the slot is free, but the driver call may still be running.
+- Tables added after a connection was listed (for example by a data import or a benchmark data load) show after up to 5 minutes, or at once with `refresh=true`.
+- A PostgreSQL host that does not answer may show as `timeout` or `discovery_failed`: the connect limit (10 s) is longer than the 8 s of a search.
+- The nginx access log leaves out query strings. The nginx error log, whose format is fixed, prints the full URL (search text included) when the API cannot be reached.
+- The Snowflake limit of 10,000 rows per `SHOW` statement applies ([above](#snowflake-schema-discovery)).
 
 ---
 

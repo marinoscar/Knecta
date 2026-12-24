@@ -2,6 +2,7 @@
 // Unit Tests for discover_relationships Node
 // ==========================================
 
+import { oneSource } from '../../src/semantic-models/agent/__tests__/helpers/generation-stubs';
 import { createDiscoverRelationshipsNode } from '../../src/semantic-models/agent/nodes/discover-relationships';
 import { AgentStateType } from '../../src/semantic-models/agent/state';
 import { OSIDataset, OSIField } from '../../src/semantic-models/agent/osi/types';
@@ -44,11 +45,9 @@ describe('discover_relationships node', () => {
 
     // Base state template
     state = {
-      connectionId: 'conn-1',
+      ...oneSource(['public.customers', 'public.orders'], { database: 'testdb' }),
+      sourceDurations: {},
       userId: 'user-1',
-      databaseName: 'testdb',
-      selectedSchemas: ['public'],
-      selectedTables: ['public.customers', 'public.orders'],
       runId: 'run-1',
       modelName: 'Test Model',
       instructions: null,
@@ -164,8 +163,6 @@ describe('discover_relationships node', () => {
 
       const node = createDiscoverRelationshipsNode(
         mockDiscoveryService,
-        'conn-1',
-        'testdb',
         mockSemanticModelsService,
         'run-1',
         emitProgress,
@@ -206,8 +203,6 @@ describe('discover_relationships node', () => {
 
       const node = createDiscoverRelationshipsNode(
         mockDiscoveryService,
-        'conn-1',
-        'testdb',
         mockSemanticModelsService,
         'run-1',
         emitProgress,
@@ -249,8 +244,6 @@ describe('discover_relationships node', () => {
 
       const node = createDiscoverRelationshipsNode(
         mockDiscoveryService,
-        'conn-1',
-        'testdb',
         mockSemanticModelsService,
         'run-1',
         emitProgress,
@@ -278,8 +271,6 @@ describe('discover_relationships node', () => {
 
       const node = createDiscoverRelationshipsNode(
         mockDiscoveryService,
-        'conn-1',
-        'testdb',
         mockSemanticModelsService,
         'run-1',
         emitProgress,
@@ -317,8 +308,6 @@ describe('discover_relationships node', () => {
 
       const node = createDiscoverRelationshipsNode(
         mockDiscoveryService,
-        'conn-1',
-        'testdb',
         mockSemanticModelsService,
         'run-1',
         emitProgress,
@@ -352,8 +341,6 @@ describe('discover_relationships node', () => {
 
       const node = createDiscoverRelationshipsNode(
         mockDiscoveryService,
-        'conn-1',
-        'testdb',
         mockSemanticModelsService,
         'run-1',
         emitProgress,
@@ -383,8 +370,6 @@ describe('discover_relationships node', () => {
 
       const node = createDiscoverRelationshipsNode(
         mockDiscoveryService,
-        'conn-1',
-        'testdb',
         mockSemanticModelsService,
         'run-1',
         emitProgress,
@@ -414,8 +399,6 @@ describe('discover_relationships node', () => {
 
       const node = createDiscoverRelationshipsNode(
         mockDiscoveryService,
-        'conn-1',
-        'testdb',
         mockSemanticModelsService,
         'run-1',
         emitProgress,
@@ -448,8 +431,6 @@ describe('discover_relationships node', () => {
 
       const node = createDiscoverRelationshipsNode(
         mockDiscoveryService,
-        'conn-1',
-        'testdb',
         mockSemanticModelsService,
         'run-1',
         emitProgress,
@@ -484,8 +465,6 @@ describe('discover_relationships node', () => {
 
       const node = createDiscoverRelationshipsNode(
         mockDiscoveryService,
-        'conn-1',
-        'testdb',
         mockSemanticModelsService,
         'run-1',
         emitProgress,
@@ -525,8 +504,6 @@ describe('discover_relationships node', () => {
 
       const node = createDiscoverRelationshipsNode(
         mockDiscoveryService,
-        'conn-1',
-        'testdb',
         mockSemanticModelsService,
         'run-1',
         emitProgress,
@@ -559,8 +536,6 @@ describe('discover_relationships node', () => {
 
       const node = createDiscoverRelationshipsNode(
         mockDiscoveryService,
-        'conn-1',
-        'testdb',
         mockSemanticModelsService,
         'run-1',
         emitProgress,
@@ -604,8 +579,6 @@ describe('discover_relationships node', () => {
 
       const node = createDiscoverRelationshipsNode(
         mockDiscoveryService,
-        'conn-1',
-        'testdb',
         mockSemanticModelsService,
         'run-1',
         emitProgress,
@@ -651,8 +624,6 @@ describe('discover_relationships node', () => {
 
       const node = createDiscoverRelationshipsNode(
         mockDiscoveryService,
-        'conn-1',
-        'testdb',
         mockSemanticModelsService,
         'run-1',
         emitProgress,
@@ -698,8 +669,6 @@ describe('discover_relationships node', () => {
 
       const node = createDiscoverRelationshipsNode(
         mockDiscoveryService,
-        'conn-1',
-        'testdb',
         mockSemanticModelsService,
         'run-1',
         emitProgress,
@@ -727,8 +696,6 @@ describe('discover_relationships node', () => {
 
       const node = createDiscoverRelationshipsNode(
         mockDiscoveryService,
-        'conn-1',
-        'testdb',
         mockSemanticModelsService,
         'run-1',
         emitProgress,
@@ -773,8 +740,6 @@ describe('discover_relationships node', () => {
 
       const node = createDiscoverRelationshipsNode(
         mockDiscoveryService,
-        'conn-1',
-        'testdb',
         mockSemanticModelsService,
         'run-1',
         emitProgress,
@@ -800,8 +765,6 @@ describe('discover_relationships node', () => {
 
       const node = createDiscoverRelationshipsNode(
         mockDiscoveryService,
-        'conn-1',
-        'testdb',
         mockSemanticModelsService,
         'run-1',
         emitProgress,
@@ -830,8 +793,6 @@ describe('discover_relationships node', () => {
 
       const node = createDiscoverRelationshipsNode(
         mockDiscoveryService,
-        'conn-1',
-        'testdb',
         mockSemanticModelsService,
         'run-1',
         emitProgress,
@@ -854,8 +815,6 @@ describe('discover_relationships node', () => {
 
       const node = createDiscoverRelationshipsNode(
         mockDiscoveryService,
-        'conn-1',
-        'testdb',
         mockSemanticModelsService,
         'run-1',
         emitProgress,
@@ -899,8 +858,6 @@ describe('discover_relationships node', () => {
 
       const node = createDiscoverRelationshipsNode(
         mockDiscoveryService,
-        'conn-1',
-        'testdb',
         mockSemanticModelsService,
         'run-1',
         emitProgress,
@@ -936,7 +893,7 @@ describe('discover_relationships node', () => {
       ];
       state.foreignKeys = [createFK('public', 'orders', 'customer_id', 'public', 'customers', 'id')];
       const node = createDiscoverRelationshipsNode(
-        mockDiscoveryService, 'conn-1', 'testdb', mockSemanticModelsService, 'run-1', emitProgress, { proveRelationships: true },
+        mockDiscoveryService, mockSemanticModelsService, 'run-1', emitProgress, { proveRelationships: true },
       );
       const result: any = await node(state);
       expect(mockDiscoveryService.getColumnValueOverlap).not.toHaveBeenCalled();
@@ -957,7 +914,7 @@ describe('discover_relationships node', () => {
         createDataset('teams', 'public', 'teams', [{ name: 'id', dataType: 'integer', isPK: true }]),
       ];
       const node = createDiscoverRelationshipsNode(
-        mockDiscoveryService, 'conn-1', 'testdb', mockSemanticModelsService, 'run-1', emitProgress, { proveRelationships: true },
+        mockDiscoveryService, mockSemanticModelsService, 'run-1', emitProgress, { proveRelationships: true },
       );
       const result: any = await node(state);
       // zzz_id → teams.id is type-only but teams.id is a declared primary key: kept

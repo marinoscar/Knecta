@@ -22,7 +22,7 @@ import { SuiteChangesTable } from '../../components/benchmarks/suite/SuiteChange
 import { SuiteLayerCards } from '../../components/benchmarks/suite/SuiteLayerCards';
 import { SuiteQuestionsDialog } from '../../components/benchmarks/suite/SuiteQuestionsDialog';
 import { SuiteFailurePanel, SuiteInstallPanel, SuiteOperationProgress } from '../../components/benchmarks/suite/SuiteStatusPanels';
-import { buildDoneText, buildStartError, cardTitle, disabledQueriesText, rebuildReport } from '../../components/ontologies/build/buildText';
+import { buildDoneText, buildStartError, cardTitle, disabledQueriesText, rebuildReport, uncheckedQueriesText } from '../../components/ontologies/build/buildText';
 import { suiteStateChip } from '../../components/benchmarks/format';
 import { useSaveFeedback } from '../../components/settings/useSaveFeedback';
 import { useBenchmarkSuite } from '../../hooks/useBenchmarkSuite';
@@ -171,9 +171,10 @@ export default function BenchmarkSuitePage() {
       fail(new Error(build ? `${cardTitle(build)}. Open the ontology to see why and try again.` : (ontology.errorMessage ?? '')), 'Failed to rebuild the ontology');
       return;
     }
-    const disabled = rebuildReport(build)?.disabledQueries ?? 0;
-    if (disabled > 0) fail(new Error(`${buildDoneText(build)}. ${disabledQueriesText(disabled)}`), '');
-    else succeed(buildDoneText(build));
+    const { disabledQueries = 0, uncheckedQueries = 0 } = rebuildReport(build) ?? {};
+    const unchecked = uncheckedQueries > 0 ? ` ${uncheckedQueriesText(uncheckedQueries)}` : '';
+    if (disabledQueries > 0) fail(new Error(`${buildDoneText(build)}. ${disabledQueriesText(disabledQueries)}${unchecked}`), '');
+    else succeed(unchecked ? `${buildDoneText(build)}.${unchecked}` : buildDoneText(build));
   }, [ontology, ontologyBuilding, busy, succeed, fail]);
 
   const setAvailability = async (enabled: boolean) => {
@@ -285,7 +286,8 @@ export default function BenchmarkSuitePage() {
               canRun={canRun}
               canWriteOntology={canWriteOntology}
               canOpenOntology={hasPermission('ontologies:read')}
-              blocked={operationBlocked}
+              // The API generates a model from one connection only (409 `GENERATED_SEMANTICS_NOT_SUPPORTED`, #649)
+              blocked={detail.sources?.length ? 'this suite reads several connections and is measured with its gold semantics only.' : operationBlocked}
             />
           )}
 

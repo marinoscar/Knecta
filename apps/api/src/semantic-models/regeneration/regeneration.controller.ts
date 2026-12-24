@@ -1,10 +1,13 @@
 import { Body, Controller, Get, Headers, Param, ParseUUIDPipe, Post } from '@nestjs/common';
 import { ApiHeader, ApiOperation, ApiParam, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { Auth } from '../../auth/decorators/auth.decorator';
+import { AcceptsLargeBody, LARGE_BODY_413, LARGE_BODY_DESCRIPTION } from '../../common/body-limit/large-body';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
+import type { RequestUser } from '../../auth/interfaces/authenticated-user.interface';
 import { CreateRegenerationRunDto } from '../dto/create-regeneration-run.dto';
 import { parseModelVersion } from '../elements/semantic-model-elements.service';
+import { assertMayNameConnection } from '../sources/source-choice';
 import { SemanticModelRegenerationService } from './regeneration.service';
 
 /** SMQ.16 (#324): regenerate part of a semantic model, and its schema drift. */
@@ -14,24 +17,37 @@ export class SemanticModelRegenerationController {
   constructor(private readonly service: SemanticModelRegenerationService) {}
 
   @Post(':id/runs')
+  @AcceptsLargeBody()
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_GENERATE] })
   @ApiOperation({
     summary: 'Regenerate part of a semantic model (semantic_models:generate)',
     description:
       'Creates a pending run bound to the model; `POST /semantic-models/runs/:runId/stream` executes it. ' +
       'Body `{ scope: datasets | failed_tables | new_tables, datasets?, tables?, instructions?, includeMetrics?, contextMode?, context?, saveContext? }`. ' +
-      'contextMode `model` (default) runs with the model generation context; `override` runs with `context` (at most 8,000 characters, ' +
-      'required) for this run only, and `saveContext: true` also saves it to the model (audited semantic_model.context_updated, raises the ' +
+      'A table is `schema.table` (in the first source of the model), `{ sourceKey, schema, table }`, or `{ connectionId, database, schema, table }`, ' +
+      'which also needs connections:read. A table of a connection or database the model does not have adds that source when the run is merged; ' +
+      'the connection must have been tested successfully and be able to list its tables. ' +
+      'contextMode `model` (default) runs with the model generation context; `override` runs with `context` (required, ' +
+      'may be empty) for this run only, and `saveContext: true` also saves it to the model (audited semantic_model.context_updated, raises the ' +
       'model version). The run stores the context and the one-off instructions together in `instructions` (context first). ' +
       'The run regenerates only the tables in scope and merges the result into the model: accepted or edited elements ' +
       'are kept (the new version becomes a proposal), rejected elements stay rejected, elements of other datasets are ' +
-      'not touched. Audited `semantic_models:run:create` (ids and counts).',
+      'not touched. Audited `semantic_models:run:create` (ids and counts). ' +
+      LARGE_BODY_DESCRIPTION,
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiHeader({ name: 'If-Match', required: false, description: 'Optional model version; 409 MODEL_VERSION_STALE when it is no longer current' })
   @ApiResponse({ status: 201, description: 'The pending run (with `plan`: the scope)' })
-  @ApiResponse({ status: 400, description: 'Invalid body, UNKNOWN_DATASETS, DATASET_WITHOUT_TABLE or NOT_FAILED_TABLES (details.keys)' })
-  @ApiResponse({ status: 404, description: 'Model not found' })
+  @ApiResponse({ status: 400, description: 'Invalid body, UNKNOWN_DATASETS, DATASET_WITHOUT_TABLE, UNKNOWN_SOURCE or NOT_FAILED_TABLES (details.keys)' })
+  @ApiResponse({ status: 403, description: 'Missing semantic_models:generate, or connections:read when a table names a connection' })
+  @ApiResponse({ status: 413, description: LARGE_BODY_413 })
+  @ApiResponse({ status: 404, description: 'Model not found, or a new connection that does not exist' })
+  @ApiResponse({
+    status: 422,
+    description:
+      'SOURCE_NOT_DISCOVERABLE (details: { connectionId, reason: not_tested|no_discovery }) for a new source, or ' +
+      'SELECTION_TOO_LARGE (details: { limit: tables|connections, max })',
+  })
   @ApiResponse({
     status: 409,
     description: 'MODEL_VERSION_STALE, MODEL_EMPTY, RUN_IN_PROGRESS (details.runId), NO_FAILED_TABLES or TABLES_IN_MODEL (details.keys)',
@@ -39,10 +55,12 @@ export class SemanticModelRegenerationController {
   async createRun(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() body: CreateRegenerationRunDto,
-    @CurrentUser('id') userId: string,
+    @CurrentUser() user: RequestUser,
     @Headers('if-match') ifMatch?: string,
   ) {
-    return this.service.createRun(id, body as any, userId, parseModelVersion(ifMatch));
+    const namesConnection = (body.tables ?? []).some((t) => typeof t !== 'string' && 'connectionId' in t);
+    assertMayNameConnection(user, namesConnection);
+    return this.service.createRun(id, body as any, user.id, parseModelVersion(ifMatch));
   }
 
   @Get(':id/drift')
@@ -51,12 +69,14 @@ export class SemanticModelRegenerationController {
     summary: 'Compare a semantic model with the live catalog (semantic_models:read)',
     description:
       'New tables in the model schemas, removed tables, new columns, removed columns and changed column types. ' +
-      'Read-only catalog listings, no model call. A listing that fails is reported inconclusive with a reason code.',
+      'Read-only catalog listings, no model call. A listing that fails is reported inconclusive with a reason code. ' +
+      'Each source of the model is read on its own connection. With several, every entry has its `sourceKey`, and `sources` says per source ' +
+      '`checked`, `partial` or `unavailable`; the datasets of an unavailable source are in `inconclusiveTables`.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiResponse({ status: 200, description: 'The drift report' })
   @ApiResponse({ status: 404, description: 'Model not found' })
-  @ApiResponse({ status: 409, description: 'MODEL_EMPTY' })
+  @ApiResponse({ status: 409, description: 'MODEL_EMPTY or MODEL_SOURCE_MISSING' })
   async drift(@Param('id', ParseUUIDPipe) id: string) {
     return this.service.drift(id);
   }

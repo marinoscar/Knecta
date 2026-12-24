@@ -28,6 +28,7 @@ import {
 
 import { SemanticModelsService } from './semantic-models.service';
 import { Auth } from '../auth/decorators/auth.decorator';
+import { AcceptsLargeBody, LARGE_BODY_413, LARGE_BODY_DESCRIPTION } from '../common/body-limit/large-body';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { PERMISSIONS } from '../common/constants/roles.constants';
 import { ModelQueryDto } from './dto/model-query.dto';
@@ -38,6 +39,37 @@ import { parseModelVersion } from './elements/semantic-model-elements.service';
 import { ExportModelQueryDto } from './dto/export-model-query.dto';
 import { ImportModelDto, ValidateStoredModelDto, validateStoredModelSchema } from './dto/import-model.dto';
 import { SemanticModelInterchangeService } from './interchange/semantic-model-interchange.service';
+
+/** The part of a model that says where it reads from; the pair is the first source. */
+const MODEL_SOURCES_SCHEMA = {
+  type: 'object',
+  properties: {
+    id: { type: 'string', format: 'uuid' },
+    name: { type: 'string' },
+    sources: {
+      type: 'array',
+      description: 'The connections and databases the model reads, first source first',
+      items: {
+        type: 'object',
+        properties: {
+          key: { type: 'string', description: 'Stable slug, unique in the model' },
+          connectionId: { type: 'string', format: 'uuid' },
+          connectionName: { type: 'string' },
+          dbType: { type: 'string' },
+          databaseName: { type: 'string', nullable: true },
+        },
+      },
+    },
+    connectionId: { type: 'string', format: 'uuid', nullable: true, deprecated: true, description: 'Deprecated: the first of `sources`' },
+    databaseName: { type: 'string', nullable: true, deprecated: true, description: 'Deprecated: the first of `sources`' },
+  },
+};
+
+/** What the reads of runs add to the stored run. */
+const RUN_SUMMARY_DESCRIPTION =
+  'Each run carries `sources` ([{ key, connectionId, connectionName, dbType, databaseName }], in the order of its tables; `key` is that of ' +
+  'the source of its model, null without one; `connectionName` and `dbType` are null when the connection was deleted) and `contextSummary` ' +
+  '({ parts, files, characters }: counts, never the text; `parts` and `files` are null when the run recorded its context as one text only).';
 
 @ApiTags('Semantic Models')
 @Controller('semantic-models')
@@ -57,7 +89,20 @@ export class SemanticModelsController {
   @ApiQuery({ name: 'connectionId', required: false, type: String })
   @ApiQuery({ name: 'sortBy', required: false, enum: ['name', 'status', 'createdAt', 'updatedAt'] })
   @ApiQuery({ name: 'sortOrder', required: false, enum: ['asc', 'desc'] })
-  @ApiResponse({ status: 200, description: 'Paginated list of semantic models' })
+  @ApiResponse({
+    status: 200,
+    description: 'Paginated list of semantic models; `connectionId` keeps the models with any source on that connection',
+    schema: {
+      type: 'object',
+      properties: {
+        items: { type: 'array', items: MODEL_SOURCES_SCHEMA },
+        total: { type: 'integer' },
+        page: { type: 'integer' },
+        pageSize: { type: 'integer' },
+        totalPages: { type: 'integer' },
+      },
+    },
+  })
   async list(
     @Query() query: ModelQueryDto,
   ) {
@@ -65,10 +110,32 @@ export class SemanticModelsController {
   }
 
   @Post('runs')
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_GENERATE] })
-  @ApiOperation({ summary: 'Create a new semantic model run' })
-  @ApiResponse({ status: 201, description: 'Run created' })
-  @ApiResponse({ status: 400, description: 'Invalid request data' })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_GENERATE, PERMISSIONS.CONNECTIONS_READ] })
+  @AcceptsLargeBody()
+  @ApiOperation({
+    summary: 'Create a new semantic model run (semantic_models:generate and connections:read)',
+    description:
+      'Name the tables in `selection`: 1 to 2,000 references from at most 20 connections. The older fields connectionId, ' +
+      'databaseName, selectedSchemas and selectedTables (`schema.table`) are deprecated and converted; send one form only. ' +
+      'Every connection must have been tested successfully (one made by a data import need not) and be able to list its tables. ' +
+      'Each table is read on its own connection and all of them become one model. A connection that cannot be read fails its own tables only. ' +
+      'The generation context is given as `contextParts` ([{ kind: text|file, title, text }], read in order), or as one text in `context` or ' +
+      '`instructions` (the older name): at most one of the three. Every AI step reads all of it, first in its prompt, and it becomes the ' +
+      `generation context of the model. ${LARGE_BODY_DESCRIPTION} ` +
+      'The name must be one no semantic model has, compared trimmed and without case.',
+  })
+  @ApiResponse({ status: 201, description: 'Run created, with its `selection`; `contextParts` is answered by GET /runs/{runId} only' })
+  @ApiResponse({ status: 400, description: 'Invalid request data, both `selection` and the older fields, or more than one of contextParts, context and instructions' })
+  @ApiResponse({ status: 403, description: 'Missing semantic_models:generate or connections:read' })
+  @ApiResponse({ status: 404, description: 'A connection or the data import does not exist' })
+  @ApiResponse({ status: 409, description: 'SEMANTIC_MODEL_NAME_TAKEN: a semantic model already has the name; no run is created' })
+  @ApiResponse({ status: 413, description: LARGE_BODY_413 })
+  @ApiResponse({
+    status: 422,
+    description:
+      'SOURCE_NOT_DISCOVERABLE (details: { connectionId, reason: not_tested|no_discovery }) or ' +
+      'SELECTION_TOO_LARGE (details: { limit: tables|connections, max })',
+  })
   async createRun(
     @Body() dto: CreateRunDto,
     @CurrentUser('id') userId: string,
@@ -78,14 +145,20 @@ export class SemanticModelsController {
 
   @Get('runs/:runId')
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
-  @ApiOperation({ summary: 'Get semantic model run by ID' })
+  @ApiOperation({
+    summary: 'Get semantic model run by ID',
+    description:
+      'The run with its generation context, as one text in `instructions` and as `contextParts` ([{ kind: text|file, title, text }], ' +
+      'null when the run stored none). The lists of runs leave `contextParts` out. ' +
+      RUN_SUMMARY_DESCRIPTION,
+  })
   @ApiParam({ name: 'runId', type: String, format: 'uuid' })
   @ApiResponse({ status: 200, description: 'Run found' })
   @ApiResponse({ status: 404, description: 'Run not found' })
   async getRun(
     @Param('runId', ParseUUIDPipe) runId: string,
   ) {
-    return this.service.getRun(runId);
+    return this.service.getRunWithContext(runId);
   }
 
   @Get('runs/:runId/traces')
@@ -123,7 +196,7 @@ export class SemanticModelsController {
 
   @Get('runs')
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
-  @ApiOperation({ summary: 'List all runs' })
+  @ApiOperation({ summary: 'List all runs', description: RUN_SUMMARY_DESCRIPTION })
   @ApiQuery({ name: 'page', required: false, type: Number })
   @ApiQuery({ name: 'pageSize', required: false, type: Number })
   @ApiQuery({ name: 'status', required: false, type: String })
@@ -181,7 +254,8 @@ export class SemanticModelsController {
   @ApiResponse({
     status: 200,
     description:
-      'Model found, with specVersion, specValid, specProblems and specValidatedAt (the Ossie schema result of the last validation; null before the first)',
+      'Model found, with its sources, and specVersion, specValid, specProblems and specValidatedAt (the Ossie schema result of the last validation; null before the first)',
+    schema: MODEL_SOURCES_SCHEMA,
   })
   @ApiResponse({ status: 404, description: 'Model not found' })
   async getById(
@@ -287,12 +361,14 @@ export class SemanticModelsController {
   @ApiOperation({
     summary: 'Import an Ossie 0.1.1 document into a semantic model (semantic_models:write)',
     description:
-      'Body { document (YAML or JSON text, or an object), format?: yaml|json, mode: replace|merge, dryRun? }. ' +
+      'Body { document (YAML or JSON text, or an object), format?: yaml|json, mode: replace|merge, dryRun?, sourceMap? }. ' +
       'replace makes the document the model; merge adds and updates datasets, fields, relationships and metrics by name and never removes one. ' +
       'The document is checked by the structural validator and the pinned Ossie 0.1.1 schema. dryRun returns the diff per kind ' +
       '({ added, changed, removed } element keys), problems and warnings and saves nothing. Applying needs If-Match (the model version): ' +
       '428 IF_MATCH_REQUIRED when absent, 409 MODEL_VERSION_STALE when stale, 422 IMPORT_INVALID with details.problems. Added and changed ' +
-      'elements get origin imported, needs_review, not_checked. Every dataset source is looked up on the connection; a missing one is a ' +
+      'elements get origin imported, needs_review, not_checked. Each dataset goes to the source of the model its source_key, else its database, ' +
+      'names; sourceMap ({ database or source_key of the document: source key of the model }) says so where they differ, and a dataset no ' +
+      'source covers is 422 IMPORT_SOURCE_UNMAPPED with details.unmapped, also on a dry run. Every dataset source is looked up on the connection; a missing one is a ' +
       'warning (SOURCE_NOT_FOUND). An import that changes nothing keeps the model version. Audited as semantic_model.imported (ids and counts).',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
@@ -301,7 +377,8 @@ export class SemanticModelsController {
     status: 200,
     description:
       '{ dryRun, mode, valid, problems, warnings, fixedIssues, diff: { dataset|field|relationship|metric: { added, changed, removed } }, ' +
-      'counts, modelChanged, documentChanged, sources, normalization, specVersion, modelVersion, elements? }',
+      'counts, modelChanged, documentChanged, sources, sourceMapping? (dry run: [{ dataset, sourceKey }]), normalization, specVersion, ' +
+      'modelVersion, elements? }',
   })
   @ApiResponse({ status: 400, description: 'Invalid request body, or an If-Match that is not a version' })
   @ApiResponse({ status: 404, description: 'Model not found' })
@@ -311,7 +388,8 @@ export class SemanticModelsController {
     status: 422,
     description:
       'IMPORT_UNREADABLE (not YAML or JSON, or not an object), IMPORT_TOO_LARGE, OSSIE_VERSION_UNSUPPORTED (0.3 import is not supported), ' +
-      'IMPORT_INVALID; details.problems = [{ source, severity, pointer, message, element?, document?, line?, column? }]',
+      'IMPORT_INVALID; details.problems = [{ source, severity, pointer, message, element?, document?, line?, column? }]; ' +
+      'IMPORT_SOURCE_UNMAPPED; details.unmapped = [{ dataset, source }]',
   })
   @ApiResponse({ status: 428, description: 'IF_MATCH_REQUIRED' })
   async importDocument(
@@ -357,7 +435,7 @@ export class SemanticModelsController {
 
   @Get(':id/runs')
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
-  @ApiOperation({ summary: 'List runs for a semantic model' })
+  @ApiOperation({ summary: 'List runs for a semantic model', description: RUN_SUMMARY_DESCRIPTION })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiResponse({ status: 200, description: 'List of runs' })
   @ApiResponse({ status: 404, description: 'Model not found' })
