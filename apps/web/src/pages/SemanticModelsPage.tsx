@@ -31,6 +31,8 @@ import {
 import { useSemanticModels } from '../hooks/useSemanticModels';
 import { usePermissions } from '../hooks/usePermissions';
 import { listAllRuns, deleteSemanticModelRun, getSemanticModelRun } from '../services/api';
+import { ModelConnectionNames, ModelDatabaseNames } from '../components/semantic-models/ModelSourcesLine';
+import { severalSources } from '../components/semantic-models/modelSources';
 import { needsNames, runSourcesText, sourcesOfRun, tablesOfRun } from '../components/semantic-models/runs/runSources';
 import { useConnectionNames } from '../components/semantic-models/runs/useConnectionNames';
 import { isRunLive, retryRunState } from '../services/semanticModelRuns';
@@ -307,10 +309,14 @@ export default function SemanticModelsPage() {
     </Box>
   );
 
+  /** Several names wrap within a readable width; one name keeps its line. */
+  const namesCell = (model: SemanticModel, minWidth: number, names: React.ReactNode) =>
+    severalSources(model.sources) ? <Box sx={{ whiteSpace: 'normal', minWidth }}>{names}</Box> : names;
+
   const modelColumns: Column<SemanticModel>[] = [
     { key: 'name', header: 'Name', render: modelName },
-    { key: 'connection', header: 'Connection', render: (m) => (m.connection ? m.connection.name : '-') },
-    { key: 'database', header: 'Database', render: (m) => m.databaseName || '-' },
+    { key: 'connection', header: 'Connection', render: (m) => namesCell(m, 180, <ModelConnectionNames model={m} />) },
+    { key: 'database', header: 'Database', render: (m) => namesCell(m, 120, <ModelDatabaseNames model={m} />) },
     { key: 'status', header: 'Status', render: (m) => <StatusChip status={m.status} /> },
     { key: 'tables', header: 'Tables', align: 'right', render: (m) => m.tableCount },
     { key: 'fields', header: 'Fields', align: 'right', render: (m) => m.fieldCount },
@@ -326,7 +332,11 @@ export default function SemanticModelsPage() {
           <StatusChip status={model.status} />
         </Stack>
         <Typography variant="body2" color="text.secondary" sx={{ mt: 1, overflowWrap: 'anywhere' }}>
-          {[model.connection?.name, model.databaseName].filter(Boolean).join(' · ') || '-'}
+          {severalSources(model.sources) ? (
+            <ModelConnectionNames model={model} />
+          ) : (
+            [model.connection?.name, model.databaseName].filter(Boolean).join(' · ') || '-'
+          )}
         </Typography>
         <Stack direction="row" spacing={1} sx={{ mt: 1, alignItems: 'center' }}>
           <Typography variant="caption" color="text.secondary" sx={{ flexGrow: 1 }}>
