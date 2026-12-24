@@ -46,7 +46,7 @@ export interface ExecutedQuery {
    * query itself is in the semantic model and is not copied here.
    */
   queryDatasets?: string[];
-  /** False for a DuckDB combine over finding tables. */
+  /** False for a DuckDB combine over finding tables, and for a statement over a query dataset (`queryDatasets`): the copied text does not run on its own. */
   runnableOnSource: boolean;
   /** One statement the user can run on the warehouse, for a combine query (see `standalone-sql.ts`). */
   standaloneSql?: string;
@@ -67,4 +67,6 @@ export interface SharedExecutedQuery {
   rowCount: number | null;
   runnableOnSource?: boolean;
   standaloneSql?: string;
+  /** The query datasets the statement names (#674): names only. */
+  queryDatasets?: string[];
 }
