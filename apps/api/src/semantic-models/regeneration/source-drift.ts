@@ -194,7 +194,16 @@ export async function readModelDrift(
       (merged[list] as object[]).push(...q[list].map((entry) => ({ ...at, ...entry })));
     }
     // Not compared: said with its reason, so that it never reads as "no drift"
-    if (!q.checked) merged.inconclusiveTables.push({ ...at, dataset: q.dataset, table: '', reasonCode: q.reasonCode ?? QUERY_NOT_READ });
+    // (#676: with the table of a query over several sources that the reason is about, and its source)
+    if (!q.checked) {
+      merged.inconclusiveTables.push({
+        ...at,
+        ...(q.input ? { sourceKey: q.input.sourceKey } : {}),
+        dataset: q.dataset,
+        table: q.input?.table ?? '',
+        reasonCode: q.reasonCode ?? QUERY_NOT_READ,
+      });
+    }
   }
 
   const status = statusOf(drifts, queries);

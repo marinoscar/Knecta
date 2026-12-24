@@ -20,6 +20,7 @@ import {
   type RelationSource,
   prepareDatasetRelation,
   relationFailureCode,
+  relationFailureInput,
   withDatasetRelation,
 } from '../sources/dataset-relation-session';
 import { tableKey } from '../sources/dataset-source';
@@ -62,7 +63,10 @@ export interface QueryDatasetDrift {
   sourceKeys?: string[];
   checked: boolean;
   reasonCode?: string;
-  removedTables: SchemaDrift['removedTables'];
+  /** #676: of a query over several sources, each with the source the table was on. */
+  removedTables: Array<SchemaDrift['removedTables'][number] & { sourceKey?: string }>;
+  /** #676: the table of a query over several sources that `reasonCode` is about, with its source. */
+  input?: { sourceKey: string; table: string };
   newColumns: SchemaDrift['newColumns'];
   removedColumns: SchemaDrift['removedColumns'];
   changedTypes: SchemaDrift['changedTypes'];
@@ -112,7 +116,8 @@ export async function readQueryDatasetDrift(dataset: unknown, options: QueryDrif
     }
     const table = tableKey(read);
     const live = listing.items.some((t) => t.name.toLowerCase() === read.table.toLowerCase());
-    if (!live && !out.removedTables.some((t) => t.table === table)) out.removedTables.push({ dataset: name, table });
+    const on = cross && read.sourceKey ? { sourceKey: read.sourceKey } : {};
+    if (!live && !out.removedTables.some((t) => t.table === table && t.sourceKey === on.sourceKey)) out.removedTables.push({ dataset: name, table, ...on });
   }
   // Without one of its tables the query cannot run: the removed table is the finding
   if (out.removedTables.length > 0) return notChecked('query_table_missing');
@@ -123,7 +128,8 @@ export async function readQueryDatasetDrift(dataset: unknown, options: QueryDrif
   } catch (error) {
     const reasonCode = relationFailureCode(error);
     options.onReadFailed?.((error as { name?: string } | null)?.name ?? 'Error', reasonCode);
-    return notChecked(reasonCode);
+    const input = cross ? relationFailureInput(error) : undefined;
+    return { ...notChecked(reasonCode), ...(input ? { input } : {}) };
   }
 
   const liveByName = new Map(columns.map((c) => [c.name.toLowerCase(), c]));

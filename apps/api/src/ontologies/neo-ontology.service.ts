@@ -179,6 +179,7 @@ export class NeoOntologyService {
             sourceKey: d.sourceKey,
             sourceKind: d.sourceKind,
             sourceTables: d.sourceTables,
+            sourceKeys: d.sourceKeys,
             description: d.description,
             yaml: d.yaml,
             primaryKey: d.primaryKey,

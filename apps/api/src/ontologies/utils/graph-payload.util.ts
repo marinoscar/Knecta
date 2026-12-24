@@ -3,7 +3,7 @@ import * as yaml from 'js-yaml';
 import type { OSISemanticModel } from '../../semantic-models/agent/osi/types';
 import { withKnectaInline } from '../../semantic-models/agent/osi/knecta-extensions';
 import { sourceColumnsOf } from '../../semantic-models/elements/source-columns';
-import { isQueryDataset, sourceOfDataset, statedSourceKey, type SourceRef } from '../../semantic-models/sources/dataset-source';
+import { isQueryDataset, sourceOfDataset, statedSourceKey, statedSourceKeys, type SourceRef } from '../../semantic-models/sources/dataset-source';
 import { queryDatasetView, withoutDatasetQuery } from '../../semantic-models/sources/dataset-statement';
 import {
   ONTOLOGY_GRAPH_VERSION,
@@ -37,6 +37,8 @@ export interface GraphDatasetRow {
   sourceKind: 'query' | null;
   /** The tables the query of a query dataset reads (`schema.table`); null, and then no property, for a table dataset. */
   sourceTables: string[] | null;
+  /** #676: the source keys of a dataset whose query reads several sources, in the order it states them; null otherwise (`sourceKey` says the one). */
+  sourceKeys: string[] | null;
   description: string;
   yaml: string;
   primaryKey: string[];
@@ -124,6 +126,7 @@ export function buildGraphPayload(model: unknown, sources: readonly SourceRef[] 
   const sourceKeys = definition.datasets.map((d) =>
     sources.length > 0 ? (sourceOfDataset(d, sources)?.key ?? null) : statedSourceKey(d),
   );
+  const statedKeys = definition.datasets.map((d) => statedSourceKeys(d));
   // A query dataset (#674): the graph says that it is one and which tables it reads, never the query
   const queryViews = definition.datasets.map((d) => queryDatasetView(d, sources));
   const isCrossSource = (from: string, to: string): boolean | null => {
@@ -146,6 +149,7 @@ export function buildGraphPayload(model: unknown, sources: readonly SourceRef[] 
       sourceKey: sourceKeys[i],
       sourceKind: query ? query.sourceKind : null,
       sourceTables: query ? query.sourceTables : null,
+      sourceKeys: query && statedKeys[i].length > 1 ? statedKeys[i] : null,
       description: dataset.description || '',
       yaml: yaml.dump(query ? withoutDatasetQuery(dataset) : dataset, YAML_OPTIONS),
       primaryKey: asStringArray(dataset.primary_key),

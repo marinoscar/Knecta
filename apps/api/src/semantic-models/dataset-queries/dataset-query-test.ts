@@ -90,6 +90,8 @@ export interface DatasetQueryTestResponse {
    */
   inputs?: DatasetQueryTestInput[];
   joinMs?: number;
+  /** #676, only for a query over several sources: the most rows one table may have (`dataAgent.research.intermediateRowCap`); over it nothing runs. */
+  inputRowCap?: number;
 }
 
 /** One table a query over several sources read. */

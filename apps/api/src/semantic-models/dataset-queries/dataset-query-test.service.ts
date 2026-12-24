@@ -183,7 +183,9 @@ export class DatasetQueryTestService {
     // 1. The rules, before any connection
     const reads = this.rules(draft, prepared, body.sql);
     const sourceKeys = (prepared.cross ?? [source]).map((s) => s.key);
-    if (!reads) return this.finish(draft, { modelId, userId, sourceKeys, started });
+    // #676: the row cap in force, with every answer about a query over several sources
+    const cap = prepared.cross ? { inputRowCap: prepared.inputRowCap } : {};
+    if (!reads) return this.finish(draft, { modelId, userId, sourceKeys, started, ...cap });
 
     // 2. The tables, against the live catalog
     const tables = await this.tablesExist(draft, prepared, reads);
@@ -193,7 +195,7 @@ export class DatasetQueryTestService {
       else await this.run(draft, { sql: body.sql, dialect: prepared.dialect, source, tables, limits: prepared.limits, denyPatterns: prepared.denyPatterns });
       if (draft.readOnlySession !== 'not_checked') draft.readOnlyLogin = await this.readOnlyLogin(tables);
     }
-    return this.finish(draft, { modelId, userId, sourceKeys, started });
+    return this.finish(draft, { modelId, userId, sourceKeys, started, ...cap });
   }
 
   /**
@@ -814,7 +816,7 @@ export class DatasetQueryTestService {
 
   private async finish(
     draft: Draft,
-    context: { modelId: string; userId: string; sourceKeys: string[]; started: number },
+    context: { modelId: string; userId: string; sourceKeys: string[]; started: number; inputRowCap?: number },
   ): Promise<DatasetQueryTestResponse> {
     const checks = [draft.checks.read_only, draft.checks.tables_exist, draft.checks.runs, draft.checks.column_names];
     const status = statusOf(checks);
@@ -834,6 +836,7 @@ export class DatasetQueryTestService {
       readOnlyLogin: draft.readOnlyLogin,
       readOnlySession: draft.readOnlySession,
       ...(draft.inputs ? { inputs: draft.inputs, joinMs: draft.joinMs ?? 0 } : {}),
+      ...(context.inputRowCap !== undefined ? { inputRowCap: context.inputRowCap } : {}),
     };
     const codes = checks.filter((c) => c.code).map((c) => `${c.name}:${c.code}`);
     this.logger.log(
