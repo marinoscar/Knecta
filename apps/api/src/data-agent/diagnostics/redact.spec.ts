@@ -336,3 +336,17 @@ describe('redactBundle (#516)', () => {
     assertNoneOf(b, [PLANTED.resultName, PLANTED.resultNumber]);
   });
 });
+
+describe('redactBundle: a run over connections of two engines (#649)', () => {
+  it('reads an executed query in its own dialect and removes SQL that states none', () => {
+    const full = buildBundle(inputFor(standardMetadata()));
+    const step = full.steps.find((s) => s.sql.executed !== null)!;
+    const [first] = full.queries;
+    full.queries = [first, { ...first, dialect: 'snowflake', sql: `SELECT region FROM t // ${PLANTED.reviewLiteral}` }];
+    const b = redactBundle(full, { sensitiveValues: [] });
+    expect(b.queries[1].sql).toBe('SELECT region FROM t');
+    expect(b.steps.find((s) => s.stepId === step.stepId)!.sql.executed).toEqual({ redacted: true, reason: 'unparseable' });
+    full.queries = [first];
+    expect(typeof redactBundle(full, { sensitiveValues: [] }).steps.find((s) => s.stepId === step.stepId)!.sql.executed).toBe('string');
+  });
+});

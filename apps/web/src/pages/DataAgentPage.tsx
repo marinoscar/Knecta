@@ -2,6 +2,9 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { Box, useTheme, Drawer, useMediaQuery, Snackbar } from '@mui/material';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import { ChatSidebar } from '../components/data-agent/ChatSidebar';
+import { namesConnections } from '../components/data-agent/answerSources';
+import { ConnectionNames } from '../components/data-agent/ConnectionNames';
+import { useModelSources } from '../hooks/useModelSources';
 import { ChatView } from '../components/data-agent/ChatView';
 import { ChatInput } from '../components/data-agent/ChatInput';
 import { AgentInsightsPanel } from '../components/data-agent/AgentInsightsPanel';
@@ -363,6 +366,9 @@ export default function DataAgentPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isStreaming, isLargeScreen]);
 
+  // The connections of the chat's model by name, read only when an answer names one (#649)
+  const { nameOf: connectionNameOf } = useModelSources(chat?.ontology?.semanticModelId, namesConnections(messages));
+
   const noChatOpen = !chatId;
   // The chat list beside a chat can be hidden (from `md` up). With no chat open there is
   // no header to bring it back from, so it stays.
@@ -443,7 +449,7 @@ export default function DataAgentPage() {
             </Box>
           ) : null
         ) : (
-          <>
+          <ConnectionNames nameOf={connectionNameOf}>
             <ChatView
               chat={chat}
               messages={messages}
@@ -498,7 +504,7 @@ export default function DataAgentPage() {
                 onProviderChange={changeProvider}
               />
             </Box>
-          </>
+          </ConnectionNames>
         )}
       </Box>
 
@@ -515,15 +521,17 @@ export default function DataAgentPage() {
             overflow: 'hidden',
           }}
         >
-          <AgentInsightsPanel
-            messages={messages}
-            streamEvents={streamEvents}
-            isStreaming={isStreaming}
-            selectedMessageId={selectedMessageId ?? undefined}
-            chatId={chatId}
-            diagnosticsEnabled={diagnosticsEnabled}
-            onClose={() => setInsightsOpenByUser(false)}
-          />
+          <ConnectionNames nameOf={connectionNameOf}>
+            <AgentInsightsPanel
+              messages={messages}
+              streamEvents={streamEvents}
+              isStreaming={isStreaming}
+              selectedMessageId={selectedMessageId ?? undefined}
+              chatId={chatId}
+              diagnosticsEnabled={diagnosticsEnabled}
+              onClose={() => setInsightsOpenByUser(false)}
+            />
+          </ConnectionNames>
         </Box>
       )}
       {!noChatOpen && !isLargeScreen && (
@@ -541,15 +549,17 @@ export default function DataAgentPage() {
             ...({ 'data-insights-panel': true } as object),
           }}
         >
-          <AgentInsightsPanel
-            messages={messages}
-            streamEvents={streamEvents}
-            isStreaming={isStreaming}
-            selectedMessageId={selectedMessageId ?? undefined}
-            chatId={chatId}
-            diagnosticsEnabled={diagnosticsEnabled}
-            onClose={() => setInsightsOpenByUser(false)}
-          />
+          <ConnectionNames nameOf={connectionNameOf}>
+            <AgentInsightsPanel
+              messages={messages}
+              streamEvents={streamEvents}
+              isStreaming={isStreaming}
+              selectedMessageId={selectedMessageId ?? undefined}
+              chatId={chatId}
+              diagnosticsEnabled={diagnosticsEnabled}
+              onClose={() => setInsightsOpenByUser(false)}
+            />
+          </ConnectionNames>
         </Drawer>
       )}
 

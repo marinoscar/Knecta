@@ -55,7 +55,6 @@ describeDoctorPg('Ontology Doctor tables on PostgreSQL (OD.2, #570)', () => {
 
   let prisma: PrismaClient;
   let before: Array<{ table: string; line: string }>;
-  /** The schema right after this migration, without the ones added since. */
   let after: Array<{ table: string; line: string }>;
   const existing = { connection: randomUUID(), semanticModel: randomUUID(), ontology: randomUUID() };
 
@@ -81,8 +80,10 @@ describeDoctorPg('Ontology Doctor tables on PostgreSQL (OD.2, #570)', () => {
     });
 
     before = await describeSchema();
-    migrateDatabase(DB, { exclude: later.filter((name) => name !== MIGRATION) });
+    // This migration alone, so a later one that changes a table does not count against it
+    migrateDatabase(DB, { exclude: later.filter((name) => name > MIGRATION) });
     after = await describeSchema();
+    // The rest: the generated client needs the current schema
     migrateDatabase(DB);
   });
 

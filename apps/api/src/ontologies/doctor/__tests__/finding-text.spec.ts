@@ -62,14 +62,14 @@ describe('server finding text', () => {
     expect(findingText(f).sentence).not.toContain('did not finish');
   });
 
-  it.each(['timeout', 'permission_denied', 'query_failed', 'connection_failed', 'constructor'])('a proof that ended with %s did not finish, and can be run again', (reason) => {
+  it.each(['timeout', 'permission_denied', 'query_failed', 'connection_failed', 'duckdb_failed', 'constructor'])('a proof that ended with %s did not finish, and can be run again', (reason) => {
     const f = { ...bare('relationship_proof_inconclusive'), evidence: { reason } };
     expect(findingText(f).sentence).toMatch(/^The proof did not finish, so/);
     expect(treatmentText({ action: 'rerun_checkup', params: {} }, f)).toBe('Run the full examination again.');
   });
 
   it('a proof that ran to its end could not decide', () => {
-    for (const reason of ['no_decoy_columns', 'dense_integer_keys', 'no_rows']) {
+    for (const reason of ['no_decoy_columns', 'dense_integer_keys', 'no_rows', 'sample_too_small', 'unsupported_type']) {
       expect(findingText({ ...bare('relationship_proof_inconclusive'), evidence: { reason } }).sentence).toMatch(/^The proof could not decide, so/);
     }
   });
@@ -148,6 +148,17 @@ describe('the web says the same', () => {
     { ...evidenceWith(['one', 'two', 'three', 'four'], 1234), partial: true, existenceConfirmed: false },
     { orphanRows: 1 },
     ...REASON_CODES.map((reason) => ({ reason })),
+    // Between two sources
+    ...REASON_CODES.map((reason) => ({ reason, sourceKeys: ['ventas', 'ops'] })),
+    { sourceKeys: ['ventas', 'ops'], sampledKeys: 5000, matchedKeys: 4800, matchRate: 0.96, sourceKey: 'ops' },
+    { reason: 'join_empty', sourceKeys: ['ventas', 'ops'], sampledKeys: 1000, matchedKeys: 0, matchRate: 0, zeroPaddingMatchRate: 0.985 },
+    { reason: 'low_containment', sourceKeys: ['ventas', 'ops'], sampledKeys: 1000, matchedKeys: 300, matchRate: 0.3, zeroPaddingMatchRate: 0.3 },
+    // On one of several connections
+    { ...evidenceWith(['one', 'two'], 2), sourceKey: 'ops' },
+    { sourceKey: 'ops', datasets: ['ops_customers', 'staff'], count: 2, reason: 'unreachable' },
+    { sourceKey: 'ops', datasets: ['one', 'two', 'three', 'four'], count: 12 },
+    { sourceKey: 'ops', partial: true, hiddenColumns: ['one'], count: 1, reason: 'permission_denied' },
+    { sourceKey: 'ops', existenceConfirmed: false },
     { reason: 'parse_error: near something' },
     { reason: 'a_code_without_a_sentence' },
     { reason: 'timeout', partial: true, count: 2 },
@@ -164,8 +175,9 @@ describe('the web says the same', () => {
     );
 
   it('has the same reasons that another examination would only repeat', () => {
-    const { SAME_RESULT } = loadWeb(join(dirname(WEB_FILE), 'doctorFeatures.ts'));
+    const { SAME_RESULT, SAME_RESULT_BETWEEN } = loadWeb(join(dirname(WEB_FILE), 'doctorFeatures.ts'));
     expect(SAME_RESULT).toEqual(server.SAME_RESULT);
+    expect(SAME_RESULT_BETWEEN).toEqual(server.SAME_RESULT_BETWEEN);
     // Each is a reason the parity cases below cover
     for (const texts of Object.values(server.SAME_RESULT)) expect(REASON_CODES).toEqual(expect.arrayContaining(Object.keys(texts!)));
   });

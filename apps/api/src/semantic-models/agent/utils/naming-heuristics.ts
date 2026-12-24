@@ -5,6 +5,7 @@
 import { OSIDataset, OSIField } from '../osi/types';
 import { ForeignKeyInfo } from '../../../connections/drivers/driver.interface';
 import { RelationshipCandidate } from '../types/relationship-candidate';
+import { SourceScope, TableKeys, parseDatasetSource } from '../../sources/dataset-source';
 import { knectaValue } from '../osi/knecta-extensions';
 
 // ==========================================
@@ -12,6 +13,8 @@ import { knectaValue } from '../osi/knecta-extensions';
 // ==========================================
 
 interface TableLookupInfo {
+  /** Where the table is, when its name alone does not tell */
+  source?: SourceScope;
   schema: string;
   table: string;
   pkColumns: Array<{ name: string; dataType: string }>;
@@ -246,21 +249,6 @@ export function areTypesCompatible(type1: string, type2: string): boolean {
 }
 
 /**
- * Parse source field to extract schema and table name
- */
-function parseSource(source: string): { schema: string; table: string } {
-  const parts = source.split('.');
-  if (parts.length >= 2) {
-    // Take last two parts: schema.table or database.schema.table
-    const schema = parts[parts.length - 2];
-    const table = parts[parts.length - 1];
-    return { schema, table };
-  }
-  // Fallback: assume public schema
-  return { schema: 'public', table: source };
-}
-
-/**
  * Get data type from field
  */
 function getFieldDataType(field: OSIField): string | null {
@@ -278,11 +266,13 @@ function isFieldPrimaryKey(field: OSIField): boolean {
 /**
  * Build lookup indices for datasets
  */
-function buildLookupIndices(datasets: OSIDataset[]): Map<string, TableLookupInfo> {
+function buildLookupIndices(datasets: OSIDataset[], keys: TableKeys): Map<string, TableLookupInfo> {
   const lookup = new Map<string, TableLookupInfo>();
 
   for (const dataset of datasets) {
-    const { schema, table } = parseSource(dataset.source);
+    const ref = parseDatasetSource(dataset);
+    if (!ref) continue;
+    const { schema, table } = ref;
     const lowerTableName = table.toLowerCase();
 
     const pkColumns: Array<{ name: string; dataType: string }> = [];
@@ -302,6 +292,7 @@ function buildLookupIndices(datasets: OSIDataset[]): Map<string, TableLookupInfo
     }
 
     lookup.set(lowerTableName, {
+      source: keys.labelOf(dataset),
       schema,
       table,
       pkColumns,
@@ -431,22 +422,39 @@ function determineMatchType(
 // ==========================================
 
 /**
- * Generate FK candidates by analyzing column naming patterns and type compatibility
+ * Generate FK candidates by analyzing column naming patterns and type
+ * compatibility, among the datasets of one source at a time: a name says
+ * nothing about a table in another source. A dataset whose table or source
+ * cannot be told has none.
  */
 export function generateFKCandidates(
   datasets: OSIDataset[],
-  explicitFKs: ForeignKeyInfo[],
+  explicitFKs: (ForeignKeyInfo & SourceScope)[],
 ): RelationshipCandidate[] {
+  const keys = new TableKeys(datasets);
+  const bySource = new Map<string, OSIDataset[]>();
+  for (const dataset of datasets) {
+    const ref = parseDatasetSource(dataset);
+    const scope = ref && keys.scopeOf(ref);
+    if (scope !== null) bySource.set(scope, [...(bySource.get(scope) ?? []), dataset]);
+  }
+  return [...bySource].flatMap(([scope, own]) =>
+    candidatesWithin(own, explicitFKs.filter((fk) => keys.scopeOf(fk) === scope), keys),
+  );
+}
+
+function candidatesWithin(datasets: OSIDataset[], explicitFKs: ForeignKeyInfo[], keys: TableKeys): RelationshipCandidate[] {
   const candidates: RelationshipCandidate[] = [];
 
   // Step 1: Build lookup indices
-  const tableLookup = buildLookupIndices(datasets);
+  const tableLookup = buildLookupIndices(datasets, keys);
   const explicitFKSet = buildExplicitFKSet(explicitFKs);
   const tableNames = Array.from(tableLookup.keys());
 
   // Step 2: For each column in each dataset
   for (const dataset of datasets) {
-    const { schema: fromSchema, table: fromTable } = parseSource(dataset.source);
+    const { schema: fromSchema, table: fromTable } = parseDatasetSource(dataset)!;
+    const fromSource = keys.labelOf(dataset);
     const lowerFromTable = fromTable.toLowerCase();
     const fromTableInfo = tableLookup.get(lowerFromTable);
 
@@ -518,6 +526,8 @@ export function generateFKCandidates(
 
         // Step 7: Create candidate
         candidates.push({
+          ...(fromSource ? { fromSource } : {}),
+          ...(toTableInfo.source ? { toSource: toTableInfo.source } : {}),
           fromSchema,
           fromTable,
           fromColumns: [columnName],
@@ -553,6 +563,8 @@ export function generateFKCandidates(
             const pkColumn = targetInfo.pkColumns[0];
             if (areTypesCompatible(dataType, pkColumn.dataType)) {
               candidates.push({
+                ...(fromSource ? { fromSource } : {}),
+                ...(targetInfo.source ? { toSource: targetInfo.source } : {}),
                 fromSchema,
                 fromTable,
                 fromColumns: [columnName],

@@ -1,3 +1,5 @@
+import type { CombineLinkCounts, StepSourceFields } from '../../types';
+import { JOINED_IN_KNECTA } from './answerSources';
 import type {
   DataAgentStreamEvent,
   OntologyGraph as OntologyGraphType,
@@ -121,7 +123,8 @@ export interface PlanData {
     id: number;
     description: string;
     strategy: string;
-  }>;
+    datasets?: string[];
+  } & StepSourceFields>;
 }
 
 export interface StepStatus {
@@ -226,6 +229,7 @@ export function extractStepStatuses(
           resultSummary = stepResult.error;
         } else if (stepResult.sqlResult?.rowCount !== undefined) {
           resultSummary = `${stepResult.sqlResult.rowCount} rows`;
+          if (stepResult.combine) resultSummary += ` · ${JOINED_IN_KNECTA} from ${stepResult.combine.inputs.length} connections`;
         } else if (stepResult.pythonResult) {
           resultSummary = 'Python complete';
         }
@@ -384,7 +388,7 @@ export interface GroundedTreeData {
 }
 
 /** One plan step's grounding (join plan version 2, DA2.7). */
-export interface GroundedStepData {
+export interface GroundedStepData extends StepSourceFields {
   stepId: number;
   strategy: string;
   datasets: string[];
@@ -396,6 +400,10 @@ export interface GroundedStepData {
   droppedDatasets: string[];
   warnings: string[];
   relationshipsUsed?: string[];
+  /** The step joins results of several connections in memory (#649). */
+  combine?: { inputs: Array<{ stepId: number; sourceKey: string; datasets: string[] }>; links: Array<Pick<CombineLinkCounts, 'relationship'>> };
+  /** Relationships between connections that may not be used (#649). */
+  blocked?: Array<JoinEdgeData & { blockedBy?: string }>;
 }
 
 export interface JoinPlanData {

@@ -319,6 +319,7 @@ export function buildBundle(input: BuildBundleInput): DiagnosticBundle {
             detailErrorInfo: classifyIfRecognised(warehouse, text(cannot.detail), names),
             missingDatasets: strings(cannot.missingDatasets),
             missingJoins: strings(cannot.missingJoins),
+            ...(Array.isArray(cannot.sourceKeys) ? { sourceKeys: strings(cannot.sourceKeys) } : {}),
             missingConcepts: strings(cannot.missingConcepts),
             concepts: recs(cannot.concepts).map((c) => str(c.name)).filter((n): n is string => !!n),
             ...(Array.isArray(cannot.changedElements)
@@ -340,6 +341,9 @@ export function buildBundle(input: BuildBundleInput): DiagnosticBundle {
             .map((o) => ({ label: o.label as string, interpretation: o.interpretation as string })),
         })),
       datasetsUsed: strings(meta.datasetsUsed),
+      ...(Array.isArray(meta.sourcesUsed)
+        ? { sourceKeys: recs(meta.sourcesUsed).map((s) => str(s.sourceKey)).filter((k): k is string => !!k), crossSource: meta.crossSource === true }
+        : {}),
       followUpKinds: recs(meta.followUps).map((f) => str(f.kind)).filter((k): k is string => !!k),
     },
     timeline: buildTimeline(meta, traces),
@@ -356,6 +360,7 @@ export function buildBundle(input: BuildBundleInput): DiagnosticBundle {
       origin: str(q.origin),
       engine: str(q.engine),
       dialect: str(q.dialect),
+      ...sourceKeyOf(q),
       sql: text(q.sql),
       standaloneSql: text(q.standaloneSql),
       runnableOnSource: bool(q.runnableOnSource),
@@ -699,6 +704,29 @@ function firstErrorOf(errors: ErrorReader, r: Rec): DiagnosticErrorInfo | null {
   return last && before?.attempt === 'first' && before.queryId === last.queryId && text(r.error) !== null ? copyErrorInfo(before) : null;
 }
 
+const sourceKeyOf = (value: Rec): { sourceKey?: string } => (typeof value.sourceKey === 'string' ? { sourceKey: value.sourceKey } : {});
+
+/** The join in memory of a cross-connection step (#649), copied field by field. */
+function buildCombine(value: Rec): NonNullable<DiagnosticBundle['steps'][number]['combine']> {
+  return {
+    inputs: recs(value.inputs).map((i) => ({
+      stepId: num(i.stepId),
+      sourceKey: str(i.sourceKey),
+      datasets: strings(i.datasets),
+      rowCount: num(i.rowCount),
+    })),
+    links: recs(value.links).map((l) => ({
+      relationship: str(l.relationship),
+      from: str(l.from),
+      to: str(l.to),
+      fromKeys: num(l.fromKeys),
+      toKeys: num(l.toKeys),
+      matchedKeys: num(l.matchedKeys),
+      unmatchedRows: num(l.unmatchedRows),
+    })),
+  };
+}
+
 function buildSteps(meta: Rec, executed: Rec[], tracked: Rec[], errors: ErrorReader): DiagnosticBundle['steps'] {
   const planSteps = new Map<number, Rec>();
   for (const s of recs(rec(meta.plan)?.steps)) if (typeof s.id === 'number') planSteps.set(s.id, s);
@@ -772,6 +800,9 @@ function buildSteps(meta: Rec, executed: Rec[], tracked: Rec[], errors: ErrorRea
           }
         : null,
       metricRepair: metricRepair ? { metrics: strings(metricRepair.metrics), outcome: str(metricRepair.outcome) } : null,
+      ...sourceKeyOf(r),
+      ...(typeof r.partOf === 'number' ? { partOf: r.partOf } : {}),
+      ...(rec(r.combine) ? { combine: buildCombine(r.combine) } : {}),
     };
   });
 }
@@ -803,6 +834,7 @@ function buildEvidence(value: unknown): NonNullable<DiagnosticBundle['checks']['
     queries: recs(e.queries).map((q) => ({
       queryId: str(q.queryId),
       engine: str(q.engine),
+      ...sourceKeyOf(q),
       rowCount: num(q.rowCount),
       truncated: bool(q.truncated),
       executedAt: str(q.executedAt),

@@ -11,6 +11,7 @@
  */
 import { api, ApiError } from './api';
 import { isStaleVersion, STALE_VERSION_MESSAGE } from './semanticModelElements';
+import { contextSizeMessage } from './semanticModelSuggestions';
 
 export type DomainOrigin = 'schema' | 'ai' | 'user';
 export type DomainStatus = 'suggested' | 'accepted' | 'edited';
@@ -153,5 +154,5 @@ export function suggestErrorMessage(err: unknown): string {
       ? `You asked for suggestions too many times. Try again in ${Math.ceil(seconds)} seconds.`
       : 'You asked for suggestions too many times. Try again in a minute.';
   }
-  return err instanceof Error ? err.message : 'The suggestion failed';
+  return contextSizeMessage(err) ?? (err instanceof Error ? err.message : 'The suggestion failed');
 }

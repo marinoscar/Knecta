@@ -9,6 +9,7 @@
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Box, Button, CircularProgress, FormControlLabel, Switch, Typography } from '@mui/material';
+import { useModelSources } from '../../hooks/useModelSources';
 import type { PhysicalGraphState } from '../../hooks/usePhysicalGraph';
 import type { GraphNode, OntologyGraphDataset, OntologyGraphSearchItem } from '../../types';
 import { ErrorBanner } from '../../ui';
@@ -16,11 +17,14 @@ import { GraphSearchField } from './GraphSearchField';
 import { NodeInspector } from './NodeInspector';
 import { OntologyGraph } from './OntologyGraph';
 import type { GraphScope, MetricGroupSelection } from './OntologyGraph';
+import { datasetSources, hasSeveralSources } from './graph/graphModel';
 import { datasetNodeId, drawnAround, drawnPartText, metricNodeId, mostConnectedDataset, overviewToGraph } from './graph/scopedGraph';
 import type { GraphToolbarProps } from './business/GraphToolbar';
 
 export interface PhysicalGraphViewProps {
   ontologyId: string;
+  /** Names the connections of an ontology over several (#648). */
+  semanticModelId?: string | null;
   physical: PhysicalGraphState;
   showFields: boolean;
   onShowFieldsChange: (value: boolean) => void;
@@ -31,7 +35,7 @@ export interface PhysicalGraphViewProps {
 
 type Inspected = { node: GraphNode; field?: string } | { group: MetricGroupSelection };
 
-export function PhysicalGraphView({ ontologyId, physical, showFields, onShowFieldsChange, showMetrics, onShowMetricsChange, toolbarProps }: PhysicalGraphViewProps) {
+export function PhysicalGraphView({ ontologyId, semanticModelId, physical, showFields, onShowFieldsChange, showMetrics, onShowMetricsChange, toolbarProps }: PhysicalGraphViewProps) {
   const { overview, large, details, loadDataset, centreId, setCentreId, depth, setDepth, selectedId, setSelectedId } = physical;
   const [inspected, setInspected] = useState<Inspected | null>(null);
 
@@ -43,6 +47,9 @@ export function PhysicalGraphView({ ontologyId, physical, showFields, onShowFiel
   }, [overview, large, details]);
   const part = useMemo(() => (partial && centreId ? drawnAround(partial, centreId, depth) : null), [partial, centreId, depth]);
   const graph = large ? partial : physical.graph;
+  // The model is read only when the datasets are on several connections.
+  const severalSources = useMemo(() => hasSeveralSources(datasetSources(graph)), [graph]);
+  const { nameOf: connectionName } = useModelSources(semanticModelId, severalSources);
 
   /** The dataset whose details describe a node: itself, or the first one a metric uses. */
   const detailNameOf = useCallback(
@@ -183,6 +190,7 @@ export function PhysicalGraphView({ ontologyId, physical, showFields, onShowFiel
         open={!!inspected}
         onClose={() => setInspected(null)}
         onSelectNode={selectAndInspect}
+        connectionName={connectionName}
         fieldName={inspected && 'field' in inspected ? inspected.field : null}
         detail={
           described && describedBy !== null

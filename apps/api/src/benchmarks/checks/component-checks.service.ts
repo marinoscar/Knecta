@@ -40,6 +40,9 @@ import type { OSISemanticModel } from '../../semantic-models/agent/osi/types';
 import { hashSemanticModel, hashVerifiedExamples } from '../../semantic-models/utils/semantic-model-hash';
 import { benchmarkCheckRunResultsSchema, type BenchmarkCheckRunResults } from '../benchmarks.schemas';
 import { extractReferenceTables, tableKey } from '../grading/retrieval';
+import type { AnswerSources } from '../../ontologies/sources/answer-sources';
+import { loadAnswerSources } from '../../ontologies/sources/load-answer-sources';
+import { readModelSources } from '../../semantic-models/sources/source-rows';
 import { SuiteRegistry } from '../suites/suite-registry';
 import { computeSemanticsFingerprint } from '../suites/semantics-fingerprint';
 import type { LoadedSuite } from '../suites/suite.types';
@@ -309,6 +312,8 @@ export class ComponentChecksService implements OnApplicationBootstrap {
     for (const [dataset, table] of datasetTables) if (!tableDataset.has(table)) tableDataset.set(table, dataset);
     const toTable = (dataset: string) => datasetTables.get(dataset) ?? tableKey(dataset);
 
+    // #649: with several connections, the paths the agent may use across them
+    const sources = suite.manifest.sources ? await this.answerSources(ontologyId) : null;
     const perQuestion: CheckQuestionResult[] = [];
     for (const [questionId, sql] of referenceQuestions(suite)) {
       const expected = deriveExpectedJoins(sql, gold);
@@ -321,7 +326,7 @@ export class ComponentChecksService implements OnApplicationBootstrap {
       );
       const t0 = Date.now();
       try {
-        const res = await this.joinPaths.resolve(ontologyId, required);
+        const res = await this.joinPaths.resolve(ontologyId, required, ...(sources ? [{ sources }] : []));
         const resolution: JoinQuestionInput['resolution'] = {
           status: res.status,
           ...(res.tree ? { edges: treeToTableKeys(res.tree, toTable) } : {}),
@@ -336,6 +341,13 @@ export class ComponentChecksService implements OnApplicationBootstrap {
       }
     }
     return summarizeJoinPaths(perQuestion, Date.now() - started);
+  }
+
+  private async answerSources(ontologyId: string): Promise<AnswerSources | null> {
+    const { semanticModelId } = await this.prisma.ontology.findUniqueOrThrow({ where: { id: ontologyId }, select: { semanticModelId: true } });
+    if (!semanticModelId) return null;
+    const sources = await readModelSources(this.prisma, semanticModelId);
+    return loadAnswerSources(this.prisma, this.joinPaths, { ontologyId, semanticModelId, sources });
   }
 
   /** Dataset name → table key, from the installed semantic model (gold model as fallback). */

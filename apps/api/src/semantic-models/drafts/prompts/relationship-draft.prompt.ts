@@ -5,6 +5,7 @@
  * types of the datasets, and profile counts where they are stored; never a
  * sample value. Pure.
  */
+import { contextBlock } from '../../context/context-block';
 import type { DraftMode } from '../draft-types';
 
 export interface RelationshipPromptField {
@@ -19,6 +20,8 @@ export interface RelationshipPromptField {
 
 export interface RelationshipPromptDataset {
   name: string;
+  /** Its connection and engine, when the model has several. */
+  connection?: string;
   label?: string;
   description?: string;
   primaryKey: string[];
@@ -52,6 +55,7 @@ export interface RelationshipDraftPromptParams {
 export function formatRelationshipDataset(d: RelationshipPromptDataset): string {
   const head = [
     `### ${d.name}${d.label && d.label !== d.name ? ` (${d.label})` : ''}`,
+    d.connection ? `Connection: ${d.connection}` : '',
     d.description ? d.description.slice(0, 400) : '',
     `Primary key: ${d.primaryKey.length > 0 ? d.primaryKey.join(', ') : 'none declared'}`,
     d.uniqueKeys.length > 0 ? `Unique keys: ${d.uniqueKeys.map((k) => k.join(' + ')).join('; ')}` : '',
@@ -84,7 +88,7 @@ export function buildRelationshipDraftPrompt(p: RelationshipDraftPromptParams): 
     p.form.join && `- join: ${formatJoin(p.form.join)}`,
     p.form.description && `- description: ${p.form.description}`,
   ].filter(Boolean);
-  return `You propose relationships (joins) between the datasets of the semantic model "${p.modelName}". A person reviews each one, and a check on the data follows.
+  return `${contextBlock(p.context)}You propose relationships (joins) between the datasets of the semantic model "${p.modelName}". A person reviews each one, and a check on the data follows.
 
 ${ask} An empty list is a valid answer when no fields support a join.
 
@@ -93,7 +97,7 @@ ${p.datasets.map(formatRelationshipDataset).join('\n\n')}
 
 ## Relationships that exist already (never propose them again)
 ${p.known.length > 0 ? p.known.map((j) => `- ${formatJoin(j)}`).join('\n') : 'None.'}
-${form.length > 0 ? `\n## The relationship in the editor now\n${form.join('\n')}\n` : ''}${p.context ? `\n## Business context from the user\n${p.context}\n` : ''}${p.request ? `\n## What the person asks\n${p.request}\n` : ''}
+${form.length > 0 ? `\n## The relationship in the editor now\n${form.join('\n')}\n` : ''}${p.request ? `\n## What the person asks\n${p.request}\n` : ''}
 ## Rules
 1. Use dataset and field names exactly as listed. Never invent one.
 2. "from" is the side with many rows (it holds the foreign key); "to" is the side where the columns identify one row.

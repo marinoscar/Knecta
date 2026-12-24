@@ -44,6 +44,17 @@ const DEFAULT_PORTS: Record<DatabaseType, number> = {
   azure_blob: 443,
 };
 
+/** What an empty database means, per type that shows the field. */
+const ALL_DATABASES_HINT = 'Optional. When empty, Knecta lists every database the login can read.';
+const DATABASE_HINTS: Partial<Record<DatabaseType, string>> = {
+  postgresql: ALL_DATABASES_HINT,
+  snowflake: ALL_DATABASES_HINT,
+  // No table listing for these types yet, so the hint says what the connection itself does.
+  mysql: 'Optional. When empty, the connection opens without a default database.',
+  sqlserver: "Optional. When empty, the login's default database is used.",
+  databricks: 'Optional. Knecta connects through the HTTP path, not this name.',
+};
+
 /** Types that use cloud storage semantics (no port/DB/SSL fields) */
 const CLOUD_STORAGE_TYPES: DatabaseType[] = ['s3', 'azure_blob'];
 
@@ -268,15 +279,17 @@ export function ConnectionDialog({ open, onClose, onSave, onTestNew, connection 
     }
 
     setIsSubmitting(true);
+    // An emptied field clears the stored value on edit (null); on create it is left out.
+    const empty = connection ? null : undefined;
     try {
       const data: any = {
         name: name.trim(),
-        description: description.trim() || undefined,
+        description: description.trim() || empty,
         dbType,
         host: effectiveHost.trim(),
         port,
-        databaseName: databaseName.trim() || undefined,
-        username: username.trim() || undefined,
+        databaseName: databaseName.trim() || empty,
+        username: username.trim() || empty,
         useSsl,
         options: buildOptions(),
       };
@@ -469,6 +482,7 @@ export function ConnectionDialog({ open, onClose, onSave, onTestNew, connection 
               fullWidth
               value={databaseName}
               onChange={(e) => setDatabaseName(e.target.value)}
+              helperText={DATABASE_HINTS[dbType]}
               disabled={isSubmitting}
             />
           )}
@@ -568,6 +582,7 @@ export function ConnectionDialog({ open, onClose, onSave, onTestNew, connection 
                 fullWidth
                 value={databaseName}
                 onChange={(e) => setDatabaseName(e.target.value)}
+                helperText={DATABASE_HINTS[dbType]}
                 disabled={isSubmitting}
               />
               <Box display="flex" gap={2}>

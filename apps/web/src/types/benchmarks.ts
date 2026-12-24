@@ -232,11 +232,23 @@ export interface BenchmarkSuitePublicPack {
   sampleSize: number | null;
 }
 
+/** One connection of a suite with several (#649). */
+export interface BenchmarkSuiteSource {
+  key: string;
+  title: string;
+  /** How many tables it holds. */
+  tables: number;
+  /** Null until the suite is installed. */
+  databaseName: string | null;
+}
+
 export interface BenchmarkSuiteDetail extends BenchmarkSuite {
   /** Question count by category. */
   categories: Record<string, number>;
   /** Set for a downloaded public pack; null (or absent on older APIs) for a built-in suite. */
   publicPack?: BenchmarkSuitePublicPack | null;
+  /** The connections of a suite whose data is in several databases (#649); null (or absent on older APIs) for the others. */
+  sources?: BenchmarkSuiteSource[] | null;
   /** The installed version differs from the pack's. */
   versionMismatch: boolean;
   /** Null until the semantic model exists. */

@@ -12,6 +12,7 @@ import { DiscoveryService } from '../../discovery/discovery.service';
 import { BusinessOntologyReadService } from '../../ontologies/business/business-ontology-read.service';
 import { isReadOnlyViolation, validateReadOnly } from '../../connections/drivers/read-only-sql';
 import { sqlDialectForDatabaseType } from '../../ontologies/verified-queries/verified-query-match';
+import { decideQuerySource, sourceRefusal } from '../../ontologies/verified-queries/verified-query-source';
 import { PutAnswerReviewDto } from './answer-review.dto';
 import {
   AnswerReviewProblem,
@@ -20,6 +21,7 @@ import {
   REVIEW_INVALID,
   datasetNamesOf,
 } from './answer-review.types';
+import { MODEL_SOURCES_INCLUDE, toModelSources, type ModelSource } from '../../semantic-models/sources/source-rows';
 
 /** Longest check message returned to the reviewer. */
 const MAX_MESSAGE_LENGTH = 1000;
@@ -36,9 +38,7 @@ type ReviewRow = Prisma.DataAgentAnswerReviewGetPayload<{ include: typeof VIEW_I
 
 /** The part of the ontology the checks need. */
 interface ReviewOntology {
-  connectionId: string;
-  databaseName: string;
-  dbType: string;
+  sources: ModelSource[];
   model: unknown;
 }
 
@@ -233,19 +233,31 @@ export class AnswerReviewService {
   /**
    * The read-only validator, then the warehouse dry run (`EXPLAIN` or the
    * engine's equivalent): the same two calls a verified query passes on save.
-   * `dryRun` is false when the engine cannot dry-run the statement.
+   * `dryRun` is false when the engine cannot dry-run the statement, or when it
+   * does not tell which connection of the model it reads. SQL across
+   * connections is refused: no one warehouse runs it.
    */
   private async checkSql(ontology: ReviewOntology, sql: string): Promise<{ dryRun: boolean } | { problem: AnswerReviewProblem }> {
-    const problem = (code: 'SQL_NOT_READ_ONLY' | 'SQL_CHECK_FAILED', error: unknown) => ({
+    const problem = (code: Extract<AnswerReviewProblem, { field: 'correctedSql' }>['code'], error: unknown) => ({
       problem: { field: 'correctedSql' as const, code, message: clip(error instanceof Error ? error.message : String(error)) },
     });
+    const decision = decideQuerySource(ontology.model, ontology.sources, sql);
+    const readers = decision.status === 'source' ? [decision.source] : ontology.sources;
+    let violation: unknown;
+    const readOnly = readers.some(({ dbType }) => {
+      try {
+        validateReadOnly(sql, { dialect: sqlDialectForDatabaseType(dbType) });
+        return true;
+      } catch (error) {
+        violation ??= error;
+        return false;
+      }
+    });
+    if (!readOnly) return problem('SQL_NOT_READ_ONLY', violation);
+    if (decision.status === 'cross_source') return problem('SQL_CROSS_SOURCE', sourceRefusal(decision).message);
+    if (decision.status !== 'source') return { dryRun: false };
     try {
-      validateReadOnly(sql, { dialect: sqlDialectForDatabaseType(ontology.dbType) });
-    } catch (error) {
-      return problem('SQL_NOT_READ_ONLY', error);
-    }
-    try {
-      const { data } = await this.discoveryService.validateQuery(ontology.connectionId, sql, ontology.databaseName);
+      const { data } = await this.discoveryService.validateQuery(decision.source.connectionId, sql, decision.database);
       return data.ok ? { dryRun: data.skipped !== true } : problem('SQL_CHECK_FAILED', data.error);
     } catch (error) {
       return problem(isReadOnlyViolation(error) ? 'SQL_NOT_READ_ONLY' : 'SQL_CHECK_FAILED', error);
@@ -259,19 +271,15 @@ export class AnswerReviewService {
       where: { id: ontologyId },
       select: {
         id: true,
-        semanticModel: {
-          select: { model: true, connectionId: true, databaseName: true, connection: { select: { dbType: true } } },
-        },
+        semanticModel: { select: { model: true, sources: MODEL_SOURCES_INCLUDE } },
       },
     });
     if (!ontology) throw new NotFoundException(`Ontology with ID ${ontologyId} not found`);
-    const sm = ontology.semanticModel;
-    return {
-      connectionId: sm?.connectionId ?? '',
-      databaseName: sm?.databaseName ?? '',
-      dbType: String(sm?.connection?.dbType ?? ''),
-      model: sm?.model ?? null,
-    };
+    const sources = toModelSources(ontology.semanticModel.sources);
+    if (sources.length === 0) {
+      throw new ConflictException({ code: 'MODEL_SOURCE_MISSING', message: 'The semantic model has no connection to read from' });
+    }
+    return { sources, model: ontology.semanticModel.model };
   }
 
   /** The finished answer of a non-benchmark chat on this ontology that is in the review queue (or already reviewed). */

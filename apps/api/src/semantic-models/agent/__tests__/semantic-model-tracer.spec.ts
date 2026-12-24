@@ -90,6 +90,24 @@ describe('SemanticModelTracer (SMQ.3)', () => {
     expect(resolveGenerationModels({ default: a, repair: b }).repair).toBe(b);
   });
 
+  it('SMC.7: a prompt sent in cache blocks is stored as the one prompt', async () => {
+    const rows: any[] = [];
+    const tracer = new SemanticModelTracer('run-1', 'anthropic', phaseInfo, async (row) => rows.push(row));
+    await new StubChatModel('a').invoke(
+      [
+        new HumanMessage({
+          content: [
+            { type: 'text', text: 'context\n\n', cache_control: { type: 'ephemeral' } } as any,
+            { type: 'text', text: '## Task\nDo it.' },
+          ],
+        }),
+      ],
+      { callbacks: [tracer] },
+    );
+    await tracer.flush();
+    expect(rows[0].promptMessages).toEqual([{ role: 'human', content: 'context\n\n## Task\nDo it.' }]);
+  });
+
   it('writes one trace row per LLM call of a stubbed run, in call order, with the phase settings', async () => {
     const rows: any[] = [];
     const tracer = new SemanticModelTracer('run-1', 'openai', phaseInfo, async (row) => rows.push(row));

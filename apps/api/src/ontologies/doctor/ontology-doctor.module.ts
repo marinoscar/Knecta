@@ -18,6 +18,7 @@ import { DoctorScheduleService } from './doctor-schedule.service';
 import { DoctorScheduleTask } from './doctor-schedule.task';
 import { DoctorTriggerService } from './doctor-trigger.service';
 import { GraphCountReader } from './graph-count-reader.service';
+import { CrossSourceProver } from './checks/full/cross-source-prover';
 
 /**
  * The Ontology Doctor (epic #565). It reads an ontology, its semantic model,
@@ -43,6 +44,7 @@ import { GraphCountReader } from './graph-count-reader.service';
     DoctorExportService,
     DoctorAcknowledgementService,
     DoctorAlertService,
+    CrossSourceProver,
     doctorClockProvider,
   ],
   exports: [DoctorReadService],

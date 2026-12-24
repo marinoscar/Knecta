@@ -4,6 +4,7 @@ import { HumanMessage, SystemMessage } from '@langchain/core/messages';
 import { DataAgentStateType } from '../state';
 import { PlanArtifact } from '../types';
 import { EmitFn } from '../graph';
+import { promptDatabaseType } from '../prompts/connections.prompt';
 import { buildPlannerPrompt } from '../prompts/planner.prompt';
 import { buildPlannerFollowUpSection } from '../prompts/follow-up.prompt';
 import { z } from 'zod';
@@ -164,7 +165,7 @@ export function createPlannerNode(
         state.clarificationRound,
         !!webSearchTool,
         state.semanticContext,
-        state.databaseType,
+        promptDatabaseType(state),
         state.contextPack?.relationships ?? [],
         otherDatasetNames(state),
       ) + buildPlannerFollowUpSection(state.previousTurn) + buildVerifiedExamplesSection(state.contextPack?.verifiedExamples)

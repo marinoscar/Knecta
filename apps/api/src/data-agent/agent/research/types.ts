@@ -8,6 +8,7 @@
  * types here (`Finding`, `ResearchReport`, ...).
  */
 
+import type { SourceRefusalReason } from '../utils/source-routing';
 import type { ContextPack, GroundingDecisions } from '../../../ontologies/grounding/grounding.types';
 import type { Evidence, EvidenceCheckOutcome } from '../evidence/types';
 import type { ExecutedQuery } from '../executed-queries/types';
@@ -93,7 +94,12 @@ export interface ResearchBrief {
 }
 
 /** Why Locate marks a sub-question `not_answerable` (it is then not run). */
-export type NotAnswerableReason = 'no_data_yet' | 'no_join_path' | 'input_truncated';
+export type NotAnswerableReason =
+  | 'no_data_yet'
+  | 'no_join_path'
+  | 'input_truncated'
+  /** The concepts are in several connections (`utils/source-routing.ts`, #649). */
+  | SourceRefusalReason;
 
 /** Fields a concept's mapping reads in one dataset: what a finding's evidence cites. */
 export interface LocatedMapping {

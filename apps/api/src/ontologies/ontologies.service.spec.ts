@@ -294,7 +294,7 @@ describe('OntologiesService.createInBackground (#535)', () => {
     expect(result).toMatchObject({ id: t.ontologyId, status: 'creating', name: t.dto.name });
     expect(result).not.toHaveProperty('businessSeed');
     await new Promise((resolve) => setImmediate(resolve));
-    expect(t.neo.loadGraph).toHaveBeenCalledWith(t.ontologyId, t.model, expect.anything());
+    expect(t.neo.loadGraph).toHaveBeenCalledWith(t.ontologyId, t.model, expect.objectContaining({ sources: [] }));
     expect(t.prisma.ontology.update).not.toHaveBeenCalled();
     expect(t.seed).not.toHaveBeenCalled();
     expect(t.prisma.auditEvent.create).not.toHaveBeenCalled();
@@ -405,6 +405,61 @@ describe('OntologiesService.create (#535)', () => {
     expect(result).toMatchObject({ status: 'ready', nodeCount: 7, businessSeed: { status: 'seeded', conceptCount: 4 } });
     expect(t.prisma.auditEvent.create).toHaveBeenCalledTimes(1);
     expect(t.valueIndex.scheduleRefresh).toHaveBeenCalledWith(t.ontologyId);
+  });
+});
+
+describe('OntologiesService passes the sources of the model to the graph load (#648)', () => {
+  const sourceRow = (key: string, dbType: string) => ({
+    key,
+    connectionId: `connection-${key}`,
+    databaseName: key,
+    connection: { name: `Conexión ${key}`, dbType },
+  });
+  const rows = [sourceRow('shop', 'postgresql'), sourceRow('ops', 'snowflake')];
+  const sources = rows.map(({ key, connectionId, databaseName, connection }) => ({
+    key,
+    connectionId,
+    databaseName,
+    connectionName: connection.name,
+    dbType: connection.dbType,
+  }));
+
+  function setup() {
+    const t = creationSetup();
+    t.prisma.semanticModel.findUnique.mockResolvedValue({ id: 'sm-1', status: 'ready', model: t.model, sources: rows });
+    t.prisma.ontology.findUnique = jest.fn().mockImplementation(async () => ({ ...t.row, semanticModelId: 'sm-1' }));
+    return t;
+  }
+
+  const expectSources = (t: ReturnType<typeof setup>, times: number) => {
+    expect(t.neo.loadGraph).toHaveBeenCalledTimes(times);
+    for (const [id, model, options] of t.neo.loadGraph.mock.calls) {
+      expect([id, model]).toEqual([t.ontologyId, t.model]);
+      expect(options.sources).toEqual(sources);
+    }
+    for (const [query] of t.prisma.semanticModel.findUnique.mock.calls) expect(query.include.sources).toBeDefined();
+  };
+
+  it('create', async () => {
+    const t = setup();
+    await t.service.create(t.dto, 'user-1');
+    expectSources(t, 1);
+  });
+
+  it('createInBackground', async () => {
+    const t = setup();
+    await t.service.createInBackground(t.dto, 'user-1');
+    await t.settled();
+    expectSources(t, 1);
+  });
+
+  it('rebuild', async () => {
+    const t = setup();
+    Object.assign(t.row, { id: t.ontologyId, status: 'ready' });
+    // The claim of a rebuild filters on `status: { not: 'creating' }`
+    t.prisma.ontology.updateMany.mockResolvedValue({ count: 1 });
+    await t.service.rebuild(t.ontologyId, 'user-1');
+    expectSources(t, 1);
   });
 });
 

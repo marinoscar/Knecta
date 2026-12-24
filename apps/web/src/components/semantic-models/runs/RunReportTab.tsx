@@ -17,13 +17,13 @@ import { RunReportView } from './RunReportView';
 import { RunProgressView } from './RunProgressView';
 
 export interface RunReportTabProps {
-  model: Pick<SemanticModel, 'id' | 'specVersion' | 'specValid'>;
+  model: Pick<SemanticModel, 'id' | 'specVersion' | 'specValid' | 'sources'>;
   /** Metric counts of the review summary, for "metrics wait for your decision". */
   metricCounts?: ElementCounts | null;
   canWrite: boolean;
   /** Retry one failed table through the page's regeneration flow (SMQ.16); needs `semantic_models:generate`. */
-  onRetryTable?: (table: string) => void;
-  /** Tables still on the model's failed list. */
+  onRetryTable?: (table: string, scope?: { sourceKey?: string; database?: string }) => void;
+  /** Tables still on the model's failed list, by `tableId`. */
   retryableTables?: readonly string[];
 }
 
@@ -103,6 +103,7 @@ export function RunReportTab({ model, metricCounts, canWrite, onRetryTable, retr
           canWrite={canWrite}
           onRetryTable={onRetryTable}
           retryableTables={retryableTables}
+          sources={model.sources}
         />
       )}
     </Box>

@@ -420,9 +420,20 @@ A column key is the column name in lower case with other characters as `_` (a du
 
 **`responsePreview` is not answer text.** The tracer's `llm_call_end` event carries `responsePreview` (the first 200 characters of the raw response), which for `research_report` holds slot ids. #348 leaves the event as it is; a client shows the `message_chunk`, `text` and `report` events as the answer, never `responsePreview`.
 
+### Several connections (#649)
+
+A model with several connections is answered in Deep research too. The rules of [DATA_AGENT.md](DATA_AGENT.md#18-answers-across-connections) apply inside each sub-run: split by code, one validated read-only query per connection, a combine step only on the keys of a declared usable relationship, and `intermediateRowCap` for each input. There is **no split into one sub-question per connection**: a sub-question that needs two connections reads both and joins them inside its own sub-run.
+
+- **Locate** also refuses with the connection reasons (`connections_not_related`, `connection_link_not_checked`, `several_connections`) where no single connection holds all the concepts.
+- **Dependencies on several connections.** No SQL, value or result of an earlier step is passed on. The sub-run gets the earlier steps in words and reads again from the datasets, with the same filters, in one step. A cut dependency does not block it. Dependencies on one connection push down as before; the DuckDB combine of #345 runs only when its inputs and reads are on one connection.
+- **Values are not passed between connections.** A sub-question added by reflection that names a text value read from another connection is not run (`several_connections`). The check looks for string cells of three characters or more, case-insensitive, that the brief did not already name. **It recognises text values only, not numbers.**
+- **A refused sub-question is a gap.** Its finding is `not_answerable` with the reason code, no result and a caveat. It appears under "What we could not answer". When every finding is refused for a connection reason, the run's `cannotAnswer` uses that reason's words.
+- **Corroboration** runs each finding's checks on its own connection. For a joined result, `total_check` and `second_route` are `not_applicable`: no database holds a second total of it. A finding whose connection cannot be told is `inconclusive`. A metric defined over several connections is never a second route.
+- **Part results are not findings.** Their rows are dropped when the sub-run assembles its results.
+
 ### Research graph as built (#348)
 
-Code: `apps/api/src/data-agent/agent/research/graph.ts` (`buildResearchGraph`), `research/run-registry.ts` (`ResearchRunRegistry`, "Answer now"), `research/turn-summary.ts` (`buildResearchTurnSummary`); the entry is `DataAgentAgentService.executeAgent(..., webSearchEnabled, { mode: 'deep_research' })` (`agent.service.ts`, private `executeResearch`). Types `AgentMode`, `AGENT_MODES`, `RESEARCH_DISABLED` and `MessageResearchMetadata` in `research/types.ts`.
+Code: `apps/api/src/data-agent/agent/research/graph.ts` (`buildResearchGraph`), `research/run-registry.ts` (`ResearchRunRegistry`, "Answer now"), `research/turn-summary.ts` (`buildResearchTurnSummary`); the entry is `DataAgentAgentService.executeAgent(..., webSearchEnabled, { mode: 'deep_research' })` (`agent.service.ts`, private `executeResearch`). Types `AgentMode`, `AGENT_MODES` and `MessageResearchMetadata` in `research/types.ts`.
 
 **Entry.** `executeAgent` runs as in Standard mode up to the context pack (chat, ontology, preferences, conversation context, `discovery_start`, the starting pack, `discovery_complete`, phase models, web search tool). It then reads the settings (the caps). For a `deep_research` message `executeResearch` builds the run's tracer with `tagSubQuestionEvents(emit)` and the research graph. Without the business read services (a module that does not provide them) the message fails with `research_unavailable`. Standard mode below that branch is unchanged: no research code is loaded and the stored Standard metadata has no `mode`.
 
@@ -593,7 +604,7 @@ interface LocatedSubQuestion {                 // built in code by Locate (#343)
   metrics: string[];                            // pack metric names; empty when not run
   joinStatus: 'resolved' | 'none_needed' | 'no_path' | 'not_checked';     // not_checked: refused before grounding (#343)
   warnings: string[];
-  notAnswerable?: { reason: 'no_data_yet' | 'no_join_path' | 'input_truncated'; detail: string };
+  notAnswerable?: { reason: 'no_data_yet' | 'no_join_path' | 'input_truncated' | SourceRefusalReason; detail: string }; // SourceRefusalReason: see "Several connections (#649)"
 }
 
 interface Evidence {                            // built in code, never by a model
@@ -801,7 +812,7 @@ Administrators set the `research` block without editing JSON on the **Deep resea
 | `dataAgent.research.maxDurationSeconds` | integer | 300 | 30 to 1800 | Wall time. Reaching it ends the run with a partial report |
 | `dataAgent.research.maxParallel` | integer | 3 | 1 to 8 | Independent sub-questions run at once |
 | `dataAgent.research.budgetUsd` | number | 2 | 0.05 to 100 | Spend cap per run, priced with `apps/api/src/llm/pricing.ts`. A model with no known price makes `costKnown` false and the cap cannot trip on it (stated in the report totals) |
-| `dataAgent.research.intermediateRowCap` | integer | 10000 | 100 to 50000 | Rows of a result that feeds another step. Over it the step is refused (`input_truncated`) |
+| `dataAgent.research.intermediateRowCap` | integer | 10000 | 100 to 50000 | Rows of a result that feeds another step. Over it the step is refused (`input_truncated`). With several connections it also bounds each input of a combine, in Standard mode too ("Several connections (#649)") |
 | `dataAgent.guards.metricConformance.enabled` | boolean | `true` | | Detection only: no model call, no change to the SQL. An `adapted` metric adds the caveat "<metric> was not applied as defined" and the outcome is recorded at `metadata.guards.metricConformance` (`{ checked, verbatim, adapted }`). An unparsed statement is `checked: false`, never a pass |
 | `dataAgent.guards.metricConformance.repair` | boolean | `false` | | On an `adapted` metric, sends the query back once through the existing single-repair path. Off because it changes answers and is unmeasured |
 | `dataAgent.evidence.inPrompt` | boolean | `false` | | Adds a "Definitions used" block (metric names and expressions from `evidence.metrics`) to the Standard Explainer prompt. Off keeps the prompt byte-identical; a snapshot test proves it |
@@ -855,7 +866,7 @@ A report written after a cap, "Answer now" or a partly failed run is complete in
 1. **A stopped-by line first**, in plain words: which cap, its limit and the value reached, or "stopped at your request". Also in `ResearchReport.stoppedBy`.
 2. **The direct answer to the extent the evidence supports it**, or a statement that the evidence so far does not answer the question. Never an answer that fills a gap with a guess.
 3. **Every finding that exists**, each with its status. A finding with no result is `not_answerable`; one whose checks did not all run is `inconclusive` with the check named.
-4. **"What we could not answer"**: each sub-question that was not run, abandoned or `not_answerable`, with its reason (`budget`, `user`, `no_data_yet`, `no_join_path`, `input_truncated`, `source_changed`, or the cap's name); each `noData` concept; the part of the question those leave open.
+4. **"What we could not answer"**: each sub-question that was not run, abandoned or `not_answerable`, with its reason (`budget`, `user`, `no_data_yet`, `no_join_path`, `input_truncated`, `source_changed`, the connection reasons of "Several connections (#649)", or the cap's name); each `noData` concept; the part of the question those leave open.
 5. **Assumptions** from the brief and from the sub-runs.
 6. **Caveats** of every finding, as the Standard caveat list.
 7. **Totals**: sub-questions run of planned, queries, model calls, duration and cost (`costKnown` false says the cost is partial).

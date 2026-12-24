@@ -24,6 +24,9 @@ import type {
   ValueMatch,
   ValueMatchType,
 } from './value-index.types';
+import { definitionOf } from '../../semantic-models/elements/element-document';
+import { connectionOfDataset } from '../../semantic-models/sources/run-sources';
+import { MODEL_SOURCES_INCLUDE, toModelSources, type ModelSource } from '../../semantic-models/sources/source-rows';
 
 /** Fields with at most this many values are listed whole in the context pack. */
 export const SMALL_FIELD_MAX_VALUES = 30;
@@ -44,6 +47,12 @@ interface JobProgress {
   startedAt: Date;
 }
 
+/** A field to read, and the connection it is read on. */
+interface LocatedCandidate {
+  candidate: ValueFieldCandidate;
+  connectionId: string;
+}
+
 interface MatchRow {
   phrase: string;
   dataset_name: string;
@@ -59,7 +68,9 @@ interface MatchRow {
  *
  * Build: a background job after ontology create and rebuild, or on demand. It
  * reads the warehouse only through `DiscoveryService` (read-only path); a
- * field that fails is recorded and the rest go on. Matching at question time
+ * field that fails is recorded and the rest go on. A model with several
+ * sources is read source by source: one that cannot be opened marks its fields
+ * and the others are indexed (#648). Matching at question time
  * (`matchQuestion`, `fieldValueLists`) is plain SQL, no LLM.
  *
  * Values are warehouse data: they are never logged (counts only) and never
@@ -143,20 +154,26 @@ export class ValueIndexService {
 
     const ontology = await this.prisma.ontology.findUnique({
       where: { id: ontologyId },
-      include: { semanticModel: { select: { model: true, connectionId: true, databaseName: true } } },
+      include: { semanticModel: { select: { model: true, sources: MODEL_SOURCES_INCLUDE } } },
     });
     if (!ontology?.semanticModel) throw new NotFoundException(`Ontology with ID ${ontologyId} not found`);
 
     const settings = await this.getSettings();
     if (!settings.enabled) return { fieldsIndexed: 0, fieldsSkipped: 0, valuesStored: 0 };
 
-    const { connectionId, databaseName, model } = ontology.semanticModel;
-    const { candidates, skipped } = selectFieldCandidates(model, databaseName, settings);
+    const { model } = ontology.semanticModel;
+    const sources = toModelSources(ontology.semanticModel.sources);
+    if (sources.length === 0) {
+      throw new ConflictException({ code: 'MODEL_SOURCE_MISSING', message: 'The semantic model has no connection to read from' });
+    }
+    const { candidates: found, skipped } = selectFieldCandidates(model, sources[0].databaseName ?? '', settings);
+    const candidates = await this.locate(found, model, sources, skipped);
     progress.fieldsTotal = candidates.length * 2;
 
     // ── Count the candidates' distinct values ──
+    const connections = new Map(candidates.map((c) => [c.candidate, c.connectionId]));
     const counted: Array<{ candidate: ValueFieldCandidate; distinctCount: number }> = [];
-    for (const candidate of candidates) {
+    for (const { candidate, connectionId } of candidates) {
       try {
         const stats = await this.discoveryService.getColumnStats(
           connectionId, candidate.database, candidate.schema, candidate.table, candidate.column,
@@ -164,7 +181,7 @@ export class ValueIndexService {
         counted.push({ candidate, distinctCount: Number(stats.data.distinctCount) });
       } catch (error) {
         skipped.push({ dataset: candidate.dataset, field: candidate.field, reason: 'stats_failed' });
-        this.logger.warn(`Value index: could not count ${candidate.dataset}.${candidate.field} of ontology ${ontologyId}: ${errorText(error)}`);
+        this.logger.warn(`Value index: could not count ${candidate.dataset}.${candidate.field} of ontology ${ontologyId} (${errorName(error)})`);
       }
       progress.fieldsDone++;
     }
@@ -183,7 +200,7 @@ export class ValueIndexService {
       }
       try {
         const raw = await this.discoveryService.getDistinctColumnValues(
-          connectionId, candidate.database, candidate.schema, candidate.table, candidate.column,
+          connections.get(candidate)!, candidate.database, candidate.schema, candidate.table, candidate.column,
           undefined, settings.maxValuesPerField + 1, null,
         );
         const values = [...new Set(raw.filter((v) => typeof v === 'string' && v.length > 0 && v.length <= MAX_VALUE_LENGTH))];
@@ -204,7 +221,7 @@ export class ValueIndexService {
       } catch (error) {
         skipped.push({ dataset: candidate.dataset, field: candidate.field, distinctCount, reason: 'values_failed' });
         await this.writeStat(ontologyId, { dataset: candidate.dataset, field: candidate.field, distinctCount, reason: 'values_failed' }, runStart);
-        this.logger.warn(`Value index: could not read values of ${candidate.dataset}.${candidate.field} of ontology ${ontologyId}: ${errorText(error)}`);
+        this.logger.warn(`Value index: could not read values of ${candidate.dataset}.${candidate.field} of ontology ${ontologyId} (${errorName(error)})`);
       }
       progress.fieldsDone++;
     }
@@ -223,6 +240,45 @@ export class ValueIndexService {
       `Value index of ontology ${ontologyId}: ${fieldsIndexed} fields indexed, ${skipped.length} skipped, ${valuesStored} values stored in ${Date.now() - runStart.getTime()} ms`,
     );
     return { fieldsIndexed, fieldsSkipped: skipped.length, valuesStored };
+  }
+
+  /**
+   * Where each field is read. With one source that is its connection, and
+   * nothing is tried first. With several, each connection is opened once: the
+   * fields of one that does not answer are skipped instead of failing one by
+   * one, and so are those of a dataset whose source the model does not tell.
+   */
+  private async locate(
+    candidates: readonly ValueFieldCandidate[],
+    model: unknown,
+    sources: readonly ModelSource[],
+    skipped: SkippedField[],
+  ): Promise<LocatedCandidate[]> {
+    if (sources.length === 1) return candidates.map((candidate) => ({ candidate, connectionId: sources[0].connectionId }));
+    const datasets = new Map((definitionOf(model)?.datasets ?? []).map((d: { name: string }) => [d.name, d] as const));
+    const opened = new Map<string, boolean>();
+    const out: LocatedCandidate[] = [];
+    for (const candidate of candidates) {
+      const at = connectionOfDataset(datasets.get(candidate.dataset), sources);
+      if (!at) {
+        skipped.push({ dataset: candidate.dataset, field: candidate.field, reason: 'source_unresolved' });
+        continue;
+      }
+      const key = JSON.stringify([at.connectionId, at.database]);
+      if (!opened.has(key)) opened.set(key, await this.canOpen(at.connectionId, at.database));
+      if (opened.get(key)) out.push({ candidate: { ...candidate, database: at.database }, connectionId: at.connectionId });
+      else skipped.push({ dataset: candidate.dataset, field: candidate.field, reason: 'source_unavailable' });
+    }
+    return out;
+  }
+
+  private async canOpen(connectionId: string, database: string): Promise<boolean> {
+    try {
+      return (await this.discoveryService.probeConnection(connectionId, database)).available;
+    } catch (error) {
+      this.logger.warn(`Value index: connection ${connectionId} could not be opened (${errorName(error)})`);
+      return false;
+    }
   }
 
   /** Replace one field's values and record its statistics. */
@@ -418,6 +474,11 @@ export class ValueIndexService {
     }
     return this.trigramAvailable;
   }
+}
+
+/** The error's class: a driver's text can quote a value, a query or a host. */
+function errorName(error: unknown): string {
+  return error instanceof Error ? error.name : 'unknown error';
 }
 
 function errorText(error: unknown): string {

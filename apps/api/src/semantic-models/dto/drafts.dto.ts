@@ -1,6 +1,6 @@
 import { createZodDto } from 'nestjs-zod';
 import { z } from 'zod';
-import { GENERATION_CONTEXT_MAX_LENGTH } from '../context/generation-context';
+import { contextTextSchema } from '../context/context-parts';
 import { DRAFT_KINDS, DRAFT_MODES, MAX_DRAFT_REQUEST_LENGTH, MAX_EXCLUDED_RELATIONSHIPS } from '../drafts/draft-types';
 
 const name = z.string().trim().min(1).max(500).nullish();
@@ -32,7 +32,7 @@ export const draftRequestSchema = z
     datasetFragment: datasetFragment.nullish(),
     exclude: z.array(fragment).max(MAX_EXCLUDED_RELATIONSHIPS).nullish(),
     mode: z.enum(DRAFT_MODES).default('grounded'),
-    context: z.string().max(GENERATION_CONTEXT_MAX_LENGTH).nullish(),
+    context: contextTextSchema.nullish(),
   })
   .strict()
   .superRefine((body, ctx) => {

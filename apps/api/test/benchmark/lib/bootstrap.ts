@@ -9,6 +9,7 @@ import { ConnectionsService } from '../../../src/connections/connections.service
 import { OntologiesService } from '../../../src/ontologies/ontologies.service';
 import { ValueIndexService } from '../../../src/ontologies/value-index/value-index.service';
 import { buildOsiModel, osiModelFingerprint } from '../../../src/benchmarks/packs/knecta-fixture/osi-model';
+import { newModelSources } from '../../../src/semantic-models/sources/source-rows';
 import { WarehouseConfig } from './warehouse';
 
 export const BENCH_EMAIL = 'benchmark@knecta.local';
@@ -55,6 +56,10 @@ export async function ensureBenchmarkOntology(
   // Stale or failed benchmark data: remove it (Neo4j graph included) and rebuild.
   for (const o of existing) await ontologies.delete(o.id, user.id);
   await prisma.semanticModel.deleteMany({ where: { name: BENCH_MODEL_NAME } });
+  // The connection FKs are ON DELETE RESTRICT: whatever uses the connection goes first
+  const byConnection = { connection: { name: BENCH_CONNECTION_NAME } };
+  await prisma.semanticModelRun.deleteMany({ where: byConnection });
+  await prisma.semanticModel.deleteMany({ where: byConnection });
   await prisma.dataConnection.deleteMany({ where: { name: BENCH_CONNECTION_NAME } });
 
   const connection = await connections.create(
@@ -80,6 +85,7 @@ export async function ensureBenchmarkOntology(
       description: def.description,
       connectionId: (connection as any).id,
       databaseName: cfg.database,
+      sources: await newModelSources(prisma, [{ connectionId: (connection as any).id, databaseName: cfg.database }]),
       status: 'ready',
       model: model as any,
       tableCount: def.datasets.length,

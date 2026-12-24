@@ -21,9 +21,12 @@ import { StatusChip } from '../../ui';
 import { ChartPanel } from './ChartPanel';
 import { EvidenceReceipt } from './EvidenceReceipt';
 import { ResearchBriefCard } from './ResearchBriefCard';
+import { ConnectionsChip } from './ConnectionsChip';
+import { LinkNotCheckedHelp } from './SourceRefusalNote';
 import {
   FINDING_STATUS_CHIP,
   NO_DATA_YET_HELP,
+  hasUncheckedLinkRefusal,
   hasUnmappedRefusal,
   ontologyBusinessViewPath,
   researchFacts,
@@ -46,6 +49,10 @@ interface ResearchReportProps {
    * the note under unmapped concepts then links to its business view (#508).
    */
   ontologyId?: string;
+  /** The connections the research read, when more than one (#649). */
+  connections?: readonly string[];
+  /** The chat's semantic model, given only to someone who may check its relationships (needs a router; #649). */
+  checkModelId?: string;
 }
 
 function Section({ title, children, testId }: { title: string; children: ReactNode; testId?: string }) {
@@ -152,7 +159,7 @@ function FindingItem({
  * "What we could not answer"; "Assumptions"; "Outside context". Rendered the
  * same from the stream, after a reload and on the shared page.
  */
-export function ResearchReport({ view, renderMarkdown, durationMs, onViewFindingQueries, ontologyId }: ResearchReportProps) {
+export function ResearchReport({ view, renderMarkdown, durationMs, onViewFindingQueries, ontologyId, connections = [], checkModelId }: ResearchReportProps) {
   const facts = researchFacts(view, durationMs);
   const stopped = stoppedByText(view.stoppedBy);
   const confirmed = view.findings.filter((f) => f.status === 'confirmed').length;
@@ -175,6 +182,7 @@ export function ResearchReport({ view, renderMarkdown, durationMs, onViewFinding
             label={`${confirmed} of ${view.findings.length} ${view.findings.length === 1 ? 'finding' : 'findings'} confirmed`}
           />
         )}
+        <ConnectionsChip sourceKeys={connections} />
         {facts.length > 0 && (
           <Typography variant="caption" color="text.secondary" component="span">
             {facts.join(' · ')}
@@ -247,6 +255,11 @@ export function ResearchReport({ view, renderMarkdown, durationMs, onViewFinding
               </>
             )}
           </Typography>
+        )}
+        {hasUncheckedLinkRefusal(view.unanswered) && (
+          <Box data-testid="report-unchecked-link-help" sx={{ color: 'text.secondary' }}>
+            <LinkNotCheckedHelp metadata={undefined} checkModelId={checkModelId} />
+          </Box>
         )}
       </Section>
 

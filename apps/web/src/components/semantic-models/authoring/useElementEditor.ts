@@ -20,6 +20,7 @@ import { ApiError } from '../../../services/api';
 import type { BusinessProblem } from '../../../services/businessOntology';
 import { isStaleVersion, writeErrorMessage, type CheckStatus, type ElementKind, type ModelElement } from '../../../services/semanticModelElements';
 import { checkElement, checkErrorMessage, createElement, replaceElement, type CheckElementResult, type Fragment, type FragmentProblem } from '../../../services/semanticModelAuthoring';
+import type { SourceChoice } from '../../../types';
 import { useConfirm } from '../../../ui';
 import { problemsAt, refusedResult, yamlProblems } from './draftProblems';
 import { readStoredElement, renameInYaml, type StoredElement, type StoredRead } from './storedElement';
@@ -55,6 +56,8 @@ export interface ElementEditorOptions<R extends CheckElementResult = CheckElemen
   dataset?: string;
   /** With a relationship: a dataset that is not stored yet, used as one side. */
   datasetFragment?: Fragment;
+  /** Where the table of `datasetFragment` is, when the person chose a connection. */
+  datasetSource?: SourceChoice;
   /**
    * Replaces the default `POST elements/check` (a dataset with its
    * relationships). `run: false` asks for schema and rules only. Give
@@ -353,7 +356,7 @@ export function useElementEditor<R extends CheckElementResult = CheckElementResu
           run,
           ...(base.element ? { elementId: base.element.id } : {}),
           ...(o.dataset ? { dataset: o.dataset } : {}),
-          ...(o.datasetFragment ? { datasetFragment: o.datasetFragment } : {}),
+          ...(o.datasetFragment ? { datasetFragment: o.datasetFragment, ...(o.datasetSource ? { datasetSource: o.datasetSource } : {}) } : {}),
         },
         base.version,
       );

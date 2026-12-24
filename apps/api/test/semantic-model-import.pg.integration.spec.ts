@@ -85,12 +85,17 @@ describeIfDb('Semantic model import, validate and export on PostgreSQL (integrat
     validateAndFixModel(raw);
     const checked = checkOssieDocument(raw);
     expect(checked.schema.valid).toBe(true);
-    await prisma.semanticModel.create({ data: { id: modelId, name: 'smq15', connectionId, databaseName: 'db', model: checked.document as any } });
+    await prisma.semanticModel.create({ data: { id: modelId, name: 'smq15', connectionId, databaseName: 'db', sources: { create: { connectionId, databaseName: 'db', key: 'shop', position: 0 } }, model: checked.document as any } });
     await elements.summary(modelId); // element rows, as the review screen would create them
   });
 
   afterAll(async () => {
-    if (connectionId) await prisma.dataConnection.delete({ where: { id: connectionId } }).catch(() => undefined);
+    if (connectionId) {
+      // The connection FKs are ON DELETE RESTRICT: models and runs go first
+      await prisma.semanticModelRun.deleteMany({ where: { connectionId } }).catch(() => undefined);
+      await prisma.semanticModel.deleteMany({ where: { connectionId } }).catch(() => undefined);
+      await prisma.dataConnection.delete({ where: { id: connectionId } }).catch(() => undefined);
+    }
     if (userId) {
       await prisma.auditEvent.deleteMany({ where: { actorUserId: userId } }).catch(() => undefined);
       await prisma.user.delete({ where: { id: userId } }).catch(() => undefined);

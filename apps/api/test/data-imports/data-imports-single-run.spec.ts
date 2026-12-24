@@ -15,7 +15,7 @@ import {
   createTestApp,
   closeTestApp,
 } from '../helpers/test-app.helper';
-import { resetPrismaMock } from '../mocks/prisma.mock';
+import { resetPrismaMock, mockPrismaTransaction } from '../mocks/prisma.mock';
 import { setupBaseMocks } from '../fixtures/mock-setup.helper';
 import {
   createMockContributorUser,
@@ -94,6 +94,10 @@ describe('Data Imports — Single-Run Enforcement', () => {
   beforeEach(() => {
     resetPrismaMock();
     setupBaseMocks();
+    // Connection cleanup asks what uses the connection before deleting it (#637)
+    context.prismaMock.semanticModel.findMany.mockResolvedValue([]);
+    context.prismaMock.semanticModelRun.count.mockResolvedValue(0);
+    mockPrismaTransaction();
   });
 
   // ── Re-run allowed statuses ─────────────────────────────────────────────
@@ -123,6 +127,8 @@ describe('Data Imports — Single-Run Enforcement', () => {
       context.prismaMock.dataImport.findUnique.mockResolvedValue(mockImport);
       context.prismaMock.dataImportRun.deleteMany.mockResolvedValue({ count: 1 });
       context.prismaMock.semanticModel.count.mockResolvedValue(0);
+      context.prismaMock.semanticModel.findMany.mockResolvedValue([]);
+      context.prismaMock.semanticModelRun.count.mockResolvedValue(0);
       context.prismaMock.dataConnection.delete.mockResolvedValue({ id: connectionId });
       context.prismaMock.dataImport.update.mockResolvedValue({
         ...mockImport,
@@ -194,6 +200,8 @@ describe('Data Imports — Single-Run Enforcement', () => {
       context.prismaMock.dataImport.findUnique.mockResolvedValue(mockImport);
       context.prismaMock.dataImportRun.deleteMany.mockResolvedValue({ count: 2 });
       context.prismaMock.semanticModel.count.mockResolvedValue(0);
+      context.prismaMock.semanticModel.findMany.mockResolvedValue([]);
+      context.prismaMock.semanticModelRun.count.mockResolvedValue(0);
       context.prismaMock.dataConnection.delete.mockResolvedValue({ id: connectionId });
       context.prismaMock.dataImport.update.mockResolvedValue({
         ...mockImport,
@@ -333,6 +341,8 @@ describe('Data Imports — Single-Run Enforcement', () => {
 
       context.prismaMock.dataImport.findUnique.mockResolvedValue(mockImport);
       context.prismaMock.semanticModel.count.mockResolvedValue(0);
+      context.prismaMock.semanticModel.findMany.mockResolvedValue([]);
+      context.prismaMock.semanticModelRun.count.mockResolvedValue(0);
       context.prismaMock.dataConnection.delete.mockResolvedValue({ id: connectionId });
       context.prismaMock.dataImport.delete.mockResolvedValue(mockImport);
 

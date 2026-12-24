@@ -1,0 +1,181 @@
+{
+  "version": "0.3.0.dev0",
+  "name": "odd",
+  "datasets": [
+    {
+      "name": "two",
+      "source": "public.orders",
+      "fields": [
+        {
+          "name": "two_id",
+          "display_name": "two_id",
+          "expression": {
+            "sql": "two_id"
+          },
+          "datatype": "String",
+          "ai_context": {
+            "synonyms": []
+          },
+          "nonportable_extensions": [
+            {
+              "vendor_name": "KNECTA",
+              "data": {
+                "data_type": "text"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "one",
+      "source": "orders",
+      "fields": [
+        {
+          "name": "one_id",
+          "display_name": "one_id",
+          "expression": {
+            "sql": "one_id"
+          },
+          "datatype": "String",
+          "ai_context": {
+            "synonyms": []
+          },
+          "nonportable_extensions": [
+            {
+              "vendor_name": "KNECTA",
+              "data": {
+                "data_type": "text"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "quoted",
+      "source": "\"My DB\".\"Sales\".\"Order Lines\"",
+      "fields": [
+        {
+          "name": "quoted_id",
+          "display_name": "quoted_id",
+          "expression": {
+            "sql": "quoted_id"
+          },
+          "datatype": "String",
+          "ai_context": {
+            "synonyms": []
+          },
+          "nonportable_extensions": [
+            {
+              "vendor_name": "KNECTA",
+              "data": {
+                "data_type": "text"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "brackets",
+      "source": "[db].[dbo].[t]",
+      "fields": [
+        {
+          "name": "brackets_id",
+          "display_name": "brackets_id",
+          "expression": {
+            "sql": "brackets_id"
+          },
+          "datatype": "String",
+          "ai_context": {
+            "synonyms": []
+          },
+          "nonportable_extensions": [
+            {
+              "vendor_name": "KNECTA",
+              "data": {
+                "data_type": "text"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "query",
+      "source": "SELECT a.b FROM x.y.z",
+      "fields": [
+        {
+          "name": "query_id",
+          "display_name": "query_id",
+          "expression": {
+            "sql": "query_id"
+          },
+          "datatype": "String",
+          "ai_context": {
+            "synonyms": []
+          },
+          "nonportable_extensions": [
+            {
+              "vendor_name": "KNECTA",
+              "data": {
+                "data_type": "text"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "dotted",
+      "source": "db.public.order.items",
+      "fields": [
+        {
+          "name": "dotted_id",
+          "display_name": "dotted_id",
+          "expression": {
+            "sql": "dotted_id"
+          },
+          "datatype": "String",
+          "ai_context": {
+            "synonyms": []
+          },
+          "nonportable_extensions": [
+            {
+              "vendor_name": "KNECTA",
+              "data": {
+                "data_type": "text"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "spaces",
+      "source": "db.public.Order Lines",
+      "fields": [
+        {
+          "name": "spaces_id",
+          "display_name": "spaces_id",
+          "expression": {
+            "sql": "spaces_id"
+          },
+          "datatype": "String",
+          "ai_context": {
+            "synonyms": []
+          },
+          "nonportable_extensions": [
+            {
+              "vendor_name": "KNECTA",
+              "data": {
+                "data_type": "text"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

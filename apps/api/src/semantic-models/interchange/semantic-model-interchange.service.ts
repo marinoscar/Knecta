@@ -18,7 +18,7 @@ import { ossieSpecColumns, checkOssieDocument } from '../agent/osi/ossie-documen
 import { MAX_SCHEMA_PROBLEMS } from '../agent/osi/ossie-schema-validator';
 import { syncElements } from '../elements/element-sync';
 import { chunked, runBulkTransaction } from '../elements/element-batch';
-import { ELEMENT_KINDS } from '../elements/element-document';
+import { ELEMENT_KINDS, definitionOf } from '../elements/element-document';
 import {
   DocumentCheck,
   DocumentDiff,
@@ -29,10 +29,12 @@ import {
   checkDocument,
   datasetSources,
   diffDocuments,
+  mapImportSources,
   mergeDocuments,
   parseImportDocument,
-  parseSource,
 } from './import-document';
+import { parseDatasetSource, sourceOfDataset } from '../sources/dataset-source';
+import { MODEL_SOURCES_INCLUDE, ModelSource, ModelSourceRow, sourcesToRead, toModelSources } from '../sources/source-rows';
 
 /** Most distinct database and schema pairs listed by one source check. */
 export const MAX_SOURCE_CHECK_SCHEMAS = 20;
@@ -42,6 +44,8 @@ export interface ImportRequest {
   format?: ImportFormat;
   mode: ImportMode;
   dryRun?: boolean;
+  /** A database or source key of the document to a source key of the model. */
+  sourceMap?: Record<string, string>;
 }
 
 /** Whether every dataset `source` names a table or view on the model's connection. */
@@ -50,8 +54,15 @@ export interface SourceCheck {
   status: 'checked' | 'inconclusive' | 'skipped';
   checked: number;
   missing: { dataset: string; source: string; pointer: string }[];
-  unchecked: { dataset: string; source: string; pointer: string; reason: 'unparsed_source' | 'listing_failed' | 'limit' }[];
+  unchecked: { dataset: string; source: string; pointer: string; reason: 'unparsed_source' | 'source_unknown' | 'listing_failed' | 'limit' }[];
   reason?: 'discovery_unavailable' | 'no_datasets';
+}
+
+/** The datasets that one table listing answers for. */
+interface SchemaGroup {
+  database: string;
+  schema: string;
+  items: { entry: ReturnType<typeof datasetSources>[number]; table: string }[];
 }
 
 export interface ImportResult {
@@ -69,6 +80,8 @@ export interface ImportResult {
   modelChanged: boolean;
   documentChanged: boolean;
   sources: SourceCheck;
+  /** Dry run only: the source of the model each dataset of the document goes to. */
+  sourceMapping?: { dataset: string; sourceKey: string }[];
   normalization: unknown;
   specVersion: string;
   /** The model version before (dry run) or after (applied) the import. */
@@ -116,7 +129,7 @@ export class SemanticModelInterchangeService {
         HttpStatus.PRECONDITION_REQUIRED,
       );
     }
-    const existing = await this.prisma.semanticModel.findUnique({ where: { id } });
+    const existing = await this.prisma.semanticModel.findUnique({ where: { id }, include: { sources: MODEL_SOURCES_INCLUDE } });
     if (!existing) throw new NotFoundException(`Semantic model with ID ${id} not found`);
     if (expectedVersion !== undefined && expectedVersion !== existing.modelVersion) throw this.stale(existing.modelVersion);
 
@@ -133,6 +146,13 @@ export class SemanticModelInterchangeService {
     // The imported document on its own: the schema always, the structure in replace mode
     const own = checkDocument(imported);
     const ownBlocking = own.errors.filter((p) => request.mode === 'replace' || p.source === 'ossie');
+    // Which source of the model each dataset goes to; the keys of the document are replaced by the model's
+    const modelSources = toModelSources(existing.sources);
+    const mapped =
+      modelSources.length > 0 && ownBlocking.length === 0
+        ? mapImportSources(own.checked.document as Record<string, any>, { sources: modelSources, sourceMap: request.sourceMap, stored: existing.model })
+        : null;
+    if (mapped) own.checked.document = mapped.document;
     let final: DocumentCheck | null = null;
     let problems: LocatedProblem[];
     if (request.mode === 'merge') {
@@ -160,9 +180,18 @@ export class SemanticModelInterchangeService {
       });
     }
 
+    if (problems.length === 0 && mapped && mapped.unmapped.length > 0) {
+      this.logger.warn(`Semantic model ${id} import refused (${request.mode}): ${mapped.unmapped.length} dataset(s) in no source of the model`);
+      throw new UnprocessableEntityException({
+        code: 'IMPORT_SOURCE_UNMAPPED',
+        message: `${mapped.unmapped.length} dataset(s) of the document are in no source of the model; map their database or source key with sourceMap`,
+        details: { unmapped: mapped.unmapped },
+      });
+    }
+
     const next = final && problems.length === 0 ? final.checked.document : null;
     const delta = next ? diffDocuments(existing.model, next) : null;
-    const sources = next ? await this.checkSources(existing.connectionId, existing.databaseName, next) : this.skippedSources();
+    const sources = next ? await this.checkSources(existing, next) : this.skippedSources();
     const warnings = [...(final?.warnings ?? own.warnings), ...this.sourceWarnings(sources)];
 
     const result: ImportResult = {
@@ -177,6 +206,7 @@ export class SemanticModelInterchangeService {
       modelChanged: delta?.modelChanged ?? false,
       documentChanged: delta?.documentChanged ?? false,
       sources,
+      ...(dryRun && mapped && problems.length === 0 ? { sourceMapping: mapped.mapping } : {}),
       normalization: (final ?? own).checked.normalization,
       specVersion: own.checked.schema.specVersion,
       modelVersion: existing.modelVersion,
@@ -274,7 +304,7 @@ export class SemanticModelInterchangeService {
     id: string,
     body: { document?: string | Record<string, unknown>; format?: ImportFormat },
   ): Promise<ValidateResult> {
-    const existing = await this.prisma.semanticModel.findUnique({ where: { id } });
+    const existing = await this.prisma.semanticModel.findUnique({ where: { id }, include: { sources: MODEL_SOURCES_INCLUDE } });
     if (!existing) throw new NotFoundException(`Semantic model with ID ${id} not found`);
     const stored = body.document === undefined;
     let input: Record<string, any>;
@@ -295,7 +325,7 @@ export class SemanticModelInterchangeService {
     }
     const check = checkDocument(input);
     const sources = check.structuralValid
-      ? await this.checkSources(existing.connectionId, existing.databaseName, check.checked.document)
+      ? await this.checkSources(existing, check.checked.document)
       : this.skippedSources();
     const at = new Date();
     if (stored) {
@@ -323,48 +353,65 @@ export class SemanticModelInterchangeService {
   }
 
   /**
-   * Look up every dataset source on the connection: one table listing per
+   * Look up every dataset source on its own connection: one table listing per
    * database and schema (catalog metadata only, read-only), at most
-   * MAX_SOURCE_CHECK_SCHEMAS. A lookup that cannot run leaves its sources
-   * unchecked and the check `inconclusive`, never passed.
+   * MAX_SOURCE_CHECK_SCHEMAS for each source of the model, sources in
+   * parallel. A lookup that cannot run leaves its datasets unchecked and the
+   * check `inconclusive`, never passed.
    */
-  async checkSources(connectionId: string, defaultDatabase: string, doc: unknown): Promise<SourceCheck> {
+  async checkSources(model: { sources: ModelSourceRow[] }, doc: unknown): Promise<SourceCheck> {
     const all = datasetSources(doc);
     const out: SourceCheck = { status: 'checked', checked: 0, missing: [], unchecked: [] };
     if (all.length === 0) return { ...out, status: 'skipped', reason: 'no_datasets' };
     if (!this.discovery) return { ...out, status: 'skipped', reason: 'discovery_unavailable' };
+    const sources = sourcesToRead(model);
+    const datasets = new Map<unknown, unknown>((definitionOf(doc)?.datasets ?? []).map((d: { name?: unknown }) => [d?.name, d]));
 
-    const bySchema = new Map<string, { database: string; schema: string; items: { entry: (typeof all)[number]; table: string }[] }>();
+    const groups = new Map<ModelSource, Map<string, SchemaGroup>>(sources.map((s) => [s, new Map()]));
     for (const entry of all) {
-      const parsed = parseSource(entry.source, defaultDatabase);
-      if (!parsed) {
-        out.unchecked.push({ ...entry, reason: 'unparsed_source' });
+      const dataset = datasets.get(entry.dataset) ?? entry;
+      const source = sourceOfDataset(dataset, sources);
+      const parsed = parseDatasetSource(dataset, sources);
+      if (!parsed || !source) {
+        out.unchecked.push({ ...entry, reason: parsed ? 'source_unknown' : 'unparsed_source' });
         continue;
       }
-      const k = `${parsed.database.toLowerCase()}\u0000${parsed.schema.toLowerCase()}`;
-      if (!bySchema.has(k)) bySchema.set(k, { database: parsed.database, schema: parsed.schema, items: [] });
+      const database = parsed.database ?? '';
+      const bySchema = groups.get(source)!;
+      const k = `${database.toLowerCase()}\u0000${parsed.schema.toLowerCase()}`;
+      if (!bySchema.has(k)) bySchema.set(k, { database, schema: parsed.schema, items: [] });
       bySchema.get(k)!.items.push({ entry, table: parsed.table });
     }
-    let listed = 0;
-    for (const group of bySchema.values()) {
-      if (listed >= MAX_SOURCE_CHECK_SCHEMAS) {
-        for (const i of group.items) out.unchecked.push({ ...i.entry, reason: 'limit' });
+    const checks = await Promise.all([...groups].map(([source, bySchema]) => this.checkSource(source.connectionId, [...bySchema.values()])));
+    for (const check of checks) {
+      out.checked += check.checked;
+      out.missing.push(...check.missing);
+      out.unchecked.push(...check.unchecked);
+    }
+    if (out.unchecked.length > 0) out.status = 'inconclusive';
+    return out;
+  }
+
+  /** The tables of one source, one schema after the other. */
+  private async checkSource(connectionId: string, groups: readonly SchemaGroup[]): Promise<Pick<SourceCheck, 'checked' | 'missing' | 'unchecked'>> {
+    const out: Pick<SourceCheck, 'checked' | 'missing' | 'unchecked'> = { checked: 0, missing: [], unchecked: [] };
+    for (const [i, group] of groups.entries()) {
+      if (i >= MAX_SOURCE_CHECK_SCHEMAS) {
+        for (const item of group.items) out.unchecked.push({ ...item.entry, reason: 'limit' });
         continue;
       }
-      listed += 1;
       try {
-        const res = await this.discovery.listTables(connectionId, group.database, group.schema);
+        const res = await this.discovery!.listTables(connectionId, group.database, group.schema);
         const names = new Set((res.data ?? []).map((t) => t.name.toLowerCase()));
-        for (const i of group.items) {
+        for (const item of group.items) {
           out.checked += 1;
-          if (!names.has(i.table.toLowerCase())) out.missing.push(i.entry);
+          if (!names.has(item.table.toLowerCase())) out.missing.push(item.entry);
         }
       } catch (err) {
         this.logger.warn(`Source check: listing a schema of connection ${connectionId} failed (${(err as Error)?.name ?? 'error'})`);
-        for (const i of group.items) out.unchecked.push({ ...i.entry, reason: 'listing_failed' });
+        for (const item of group.items) out.unchecked.push({ ...item.entry, reason: 'listing_failed' });
       }
     }
-    if (out.unchecked.length > 0) out.status = 'inconclusive';
     return out;
   }
 

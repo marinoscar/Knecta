@@ -33,6 +33,8 @@ export interface ExecutedQuery {
   engine: ExecutedQueryEngine;
   /** Connection type of the warehouse (`postgresql`, `snowflake`, ...), or `duckdb`. */
   dialect: string;
+  /** The connection it ran on, by source key (#649). Absent while the model has one connection, and on a combine. */
+  sourceKey?: string;
   /** Exactly the text sent to the engine, after any repair. */
   sql: string;
   /** False for a DuckDB combine over finding tables. */

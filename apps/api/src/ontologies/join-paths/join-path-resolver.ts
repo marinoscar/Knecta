@@ -21,12 +21,25 @@ export interface TopologyEdge {
   fromColumns: string[];
   toColumns: string[];
   aiContext?: string;
+  /** The two datasets are in different connections (#649): never a join in SQL. */
+  crossSource?: true;
+  /** Of a `crossSource` relationship: whether it may join results of two connections. */
+  usable?: boolean;
+  /** Why it may not: neither checked nor accepted by a person, or the connection of an end is not known. */
+  blockedBy?: 'not_checked' | 'source_unknown';
 }
 
 /** Dataset names and declared relationships of one ontology. */
 export interface OntologyTopology {
   datasets: string[];
   edges: TopologyEdge[];
+  /** Source key per dataset, for the datasets whose graph node states it (several connections, #648). */
+  sourceKeys?: Record<string, string>;
+}
+
+/** Marks the relationships of a topology that cross from one connection to another (`AnswerSources`). */
+export interface TopologyMarker {
+  markTopology(topology: OntologyTopology): OntologyTopology;
 }
 
 export type JoinTreeEdge = TopologyEdge;
@@ -58,6 +71,8 @@ export interface JoinResolution {
   unknown?: string[];
   /** When `not_connected`: required pairs with no path within the depth limit. */
   disconnected?: Array<[string, string]>;
+  /** When `not_connected`: relationships between connections that would connect them but may not be used. */
+  blocked?: JoinTreeEdge[];
 }
 
 export interface ResolveOptions {
@@ -65,6 +80,8 @@ export interface ResolveOptions {
   maxDepth?: number;
   /** Maximum alternatives returned when ambiguous. Default 5. */
   maxAlternatives?: number;
+  /** The connections of the model, when it has several (read by `JoinPathResolverService.resolve`). */
+  sources?: TopologyMarker;
 }
 
 export type JoinDirection = 'many_to_one' | 'one_to_many';
@@ -297,6 +314,11 @@ function cloneEdge(e: TopologyEdge): JoinTreeEdge {
   if (e.aiContext !== undefined && e.aiContext !== null && e.aiContext !== '') {
     out.aiContext = e.aiContext;
   }
+  if (e.crossSource) {
+    out.crossSource = true;
+    out.usable = e.usable === true;
+    if (e.blockedBy) out.blockedBy = e.blockedBy;
+  }
   return out;
 }
 
@@ -327,13 +349,45 @@ const treeSortKey = (tree: JoinTree): string =>
 /**
  * Resolve the join tree connecting `requiredDatasets` in `topology`.
  *
- * A dataset listed twice is a self-join by alias: its self-relationships are
- * then included. Otherwise self-relationships are ignored.
+ * Relationships between connections (`crossSource`) come second: they are
+ * used only when the others do not connect the datasets, only when they are
+ * `usable`, and as few as possible. The edges of the tree keep the mark.
  */
 export function resolveJoinTree(
   topology: OntologyTopology,
   requiredDatasets: string[],
   options: ResolveOptions = {},
+): JoinResolution {
+  if (!topology.edges.some((e) => e.crossSource)) return resolveOver(topology, requiredDatasets, options);
+
+  const over = (keep: (e: TopologyEdge) => boolean) =>
+    resolveOver({ ...topology, edges: topology.edges.filter(keep) }, requiredDatasets, options);
+  const within = over((e) => !e.crossSource);
+  if (within.status !== 'not_connected') return within;
+  const across = over((e) => !e.crossSource || e.usable === true);
+  if (across.status !== 'not_connected') return across;
+  // Not connected: name the relationships that would do it, so the reason can be given
+  const any = over(() => true);
+  const blocked = [any.tree, ...(any.alternatives ?? [])]
+    .flatMap((t) => t?.edges ?? [])
+    .filter((e) => e.crossSource && !e.usable);
+  return blocked.length === 0
+    ? across
+    : { ...across, blocked: [...new Map(blocked.map((e) => [edgeSortKey(e), e])).values()].sort(compareEdges) };
+}
+
+const crossings = (tree: JoinTree): number => tree.edges.filter((e) => e.crossSource).length;
+
+/**
+ * The algorithm over every edge of `topology`.
+ *
+ * A dataset listed twice is a self-join by alias: its self-relationships are
+ * then included. Otherwise self-relationships are ignored.
+ */
+function resolveOver(
+  topology: OntologyTopology,
+  requiredDatasets: string[],
+  options: ResolveOptions,
 ): JoinResolution {
   const maxDepth = options.maxDepth ?? DEFAULT_MAX_DEPTH;
   const maxAlternatives = options.maxAlternatives ?? DEFAULT_MAX_ALTERNATIVES;
@@ -411,7 +465,7 @@ export function resolveJoinTree(
   }
 
   // Expand each node-level tree into concrete relationships (parallel edges multiply).
-  const candidates: JoinTree[] = [];
+  let candidates: JoinTree[] = [];
   let truncated = false;
   for (const nodeTree of nodeTrees) {
     const choices = [
@@ -430,6 +484,10 @@ export function resolveJoinTree(
     }
   }
 
+  if (candidates.some((t) => crossings(t) > 0)) {
+    const fewest = Math.min(...candidates.map(crossings));
+    candidates = candidates.filter((t) => crossings(t) === fewest);
+  }
   candidates.sort((x, y) => cmp(treeSortKey(x), treeSortKey(y)));
   if (candidates.length === 1) return { status: 'ok', tree: candidates[0] };
 

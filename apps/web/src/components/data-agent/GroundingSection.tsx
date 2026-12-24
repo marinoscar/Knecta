@@ -2,6 +2,8 @@ import { Box, Chip, Typography } from '@mui/material';
 import { Hub } from '@mui/icons-material';
 import type { DiscoveryData, GroundedStepData, GroundedTreeData, JoinPlanData } from './insightsUtils';
 import { formatDurationMs, formatRetrievalScore } from './insightsUtils';
+import { JOINED_IN_KNECTA, isPart, partLabel } from './answerSources';
+import { useConnectionName } from './ConnectionNames';
 
 /** Retrieval hits shown in the section. */
 const MAX_HITS = 10;
@@ -49,11 +51,12 @@ function TreeEdges({ tree, used }: { tree: GroundedTreeData; used?: string[] }) 
 }
 
 function StepGrounding({ step }: { step: GroundedStepData }) {
+  const connectionName = useConnectionName();
   return (
     <Box sx={{ mb: 1.5 }} data-testid={`grounding-step-${step.stepId}`}>
-      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 0.5 }}>
+      <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1, mb: 0.5 }}>
         <Typography variant="body2" fontWeight={500}>
-          Step {step.stepId}
+          {isPart(step) ? partLabel({ partOf: step.partOf!, datasets: [] }) : `Step ${step.stepId}`}
         </Typography>
         <Chip
           size="small"
@@ -61,6 +64,9 @@ function StepGrounding({ step }: { step: GroundedStepData }) {
           color={STATUS_COLORS[step.status] ?? 'default'}
           sx={{ fontSize: '0.7rem', height: 20 }}
         />
+        {(step.sourceKey || step.combine) && (
+          <Chip size="small" variant="outlined" label={step.sourceKey ? connectionName(step.sourceKey) : JOINED_IN_KNECTA} sx={{ fontSize: '0.7rem', height: 20 }} />
+        )}
       </Box>
       {step.datasets.length > 0 && (
         <Typography variant="caption" component="div">
@@ -85,6 +91,11 @@ function StepGrounding({ step }: { step: GroundedStepData }) {
       {step.disconnected && step.disconnected.length > 0 && (
         <Typography variant="caption" color="error" component="div">
           No declared path: {step.disconnected.map(([a, b]) => `${a} and ${b}`).join('; ')}
+        </Typography>
+      )}
+      {step.blocked && step.blocked.length > 0 && (
+        <Typography variant="caption" color="error" component="div">
+          Not confirmed between connections: {step.blocked.map((b) => `${b.relationshipName} (${b.fromDataset} and ${b.toDataset})`).join('; ')}
         </Typography>
       )}
       {step.warnings.map((w, i) => (

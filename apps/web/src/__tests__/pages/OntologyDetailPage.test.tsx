@@ -220,6 +220,98 @@ describe('OntologyDetailPage — Verified queries (DA2.15)', () => {
     await user.click(await screen.findByRole('button', { name: /^rebuild$/i }));
     await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: /^rebuild$/i }));
     expect(await screen.findByText(/1 verified query no longer runs and was disabled/i)).toBeInTheDocument();
+    expect(screen.queryByText(/not checked/i)).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['alone', [], /^Ontology graph rebuilt\. 2 verified queries were not checked, because their SQL does not tell/],
+    ['beside a disabled one', [{ id: 'vq-2', question: 'Orders by channel', error: 'column gone' }], /was disabled: see Verified queries\. 2 verified queries were not checked/],
+  ])('says that a rebuild did not check a verified query, %s (#648)', async (_name, disabled, text) => {
+    const user = userEvent.setup();
+    const notChecked = ['vq-3', 'vq-4'].map((id) => ({ id, question: 'Invoices', reason: 'source_ambiguous' }));
+    server.use(http.post('*/api/ontologies/:id/rebuild', () => HttpResponse.json({ data: { ...rebuilt, verifiedQueries: { checked: 1, disabled, notChecked } } })));
+    renderPage();
+    await user.click(await screen.findByRole('button', { name: /^rebuild$/i }));
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: /^rebuild$/i }));
+    expect(await screen.findByText(text)).toBeInTheDocument();
+  });
+
+  it.each([
+    ['one connection', 'crm', 0],
+    ['two connections', 'lake', 1],
+  ])('with datasets on %s reads the model to name them only when needed (#648)', async (_name, other, reads) => {
+    let modelReads = 0;
+    server.use(
+      http.get('*/api/ontologies/:id/graph', () =>
+        HttpResponse.json({
+          data: {
+            nodes: [
+              { id: '1', label: 'Dataset', name: 'orders', properties: { sourceKey: 'crm' } },
+              { id: '2', label: 'Dataset', name: 'invoices', properties: { sourceKey: other } },
+            ],
+            edges: [],
+          },
+        }),
+      ),
+      http.get('*/api/semantic-models/:id', () => {
+        modelReads += 1;
+        return HttpResponse.json({ data: { id: 'sm-1', sources: [] } });
+      }),
+    );
+    renderPage('/ontologies/onto-1?view=physical');
+    await waitFor(() => expect(cyInstances.length).toBeGreaterThan(0), { timeout: 10_000 });
+    await waitFor(() => expect(lastCy().nodeIds()).toContain('2'));
+    await waitFor(() => expect(modelReads).toBe(reads));
+  }, 20_000);
+});
+
+describe('OntologyDetailPage — a connection that could not be read (#648)', () => {
+  let requests: string[] = [];
+  const serve = (reasonSkipped: string) => {
+    requests = [];
+    server.use(
+      http.get('*/api/ontologies/:id/values', ({ params }) =>
+        HttpResponse.json({
+          data: {
+            ontologyId: params.id, enabled: true, state: 'idle', progress: null, lastRefreshedAt: '2026-02-10T00:00:00Z', fieldsIndexed: 4, fieldsSkipped: 1, valuesStored: 9,
+            fields: [{ dataset: 'invoices', field: 'status', indexed: false, distinctCount: null, reasonSkipped, refreshedAt: '2026-02-10T00:00:00Z' }],
+          },
+        }),
+      ),
+      http.get('*/api/ontologies/:id/graph/overview', ({ params }) => {
+        requests.push('overview');
+        return HttpResponse.json({
+          data: {
+            ontologyId: params.id,
+            datasets: [{ name: 'orders', label: null, fieldCount: 1, sourceKey: 'crm' }, { name: 'invoices', label: null, fieldCount: 1, sourceKey: 'lake' }],
+            relationships: [], metrics: [], totals: { datasets: 2, fields: 2, relationships: 0, metrics: 0 }, truncated: false,
+          },
+        });
+      }),
+      http.get('*/api/ontologies/:id/graph', () => {
+        requests.push('graph');
+        return HttpResponse.json({ data: { nodes: [], edges: [] } });
+      }),
+      http.get('*/api/semantic-models/:id', () => {
+        requests.push('model');
+        return HttpResponse.json({ data: { id: 'sm-1', sources: [{ key: 'lake', connectionId: 'c-2', connectionName: 'Billing lake', dbType: 's3', databaseName: null }] } });
+      }),
+    );
+  };
+
+  it('names it with the Graph tab closed, from the overview and without the whole graph', async () => {
+    serve('source_unavailable');
+    renderPage('/ontologies/onto-1?section=verified');
+    expect(await screen.findByText('The connection Billing lake could not be opened, so the values of 1 field are not indexed.')).toBeInTheDocument();
+    expect(requests).toEqual(['overview', 'model']);
+  });
+
+  it('asks for nothing when every connection was read', async () => {
+    serve('too_many_values');
+    renderPage('/ontologies/onto-1?section=verified');
+    await screen.findByText(/^Values: 4 fields/);
+    await act(async () => void (await new Promise((done) => setTimeout(done, 100))));
+    expect(requests).toEqual([]);
   });
 });
 

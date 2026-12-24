@@ -801,7 +801,7 @@ describe('Ontologies (Integration)', () => {
         data: { status: 'creating', errorMessage: null },
       });
       expect(neo().deleteGraph).toHaveBeenCalledWith(ontologyId);
-      expect(neo().loadGraph).toHaveBeenCalledWith(ontologyId, readyModel().model, expect.anything());
+      expect(neo().loadGraph).toHaveBeenCalledWith(ontologyId, readyModel().model, expect.objectContaining({ sources: [] }));
       expect(neo().deleteGraph.mock.invocationCallOrder[0]).toBeLessThan(
         neo().loadGraph.mock.invocationCallOrder[0],
       );

@@ -136,6 +136,30 @@ describe('Graph slice endpoints (Integration)', () => {
       expect(runs.map((r) => r.statement)).toEqual(['datasets', 'relationships', 'metrics']);
     });
 
+    it('gives the source of a dataset and marks a relationship between two sources, only where known and true (#648)', async () => {
+      rows.datasets = [
+        { ...datasetRow(9, 'customers'), sourceKey: 'ops' },
+        { ...datasetRow(10, 'orders'), sourceKey: 'shop' },
+        { ...datasetRow(11, 'unknown'), sourceKey: null },
+        { ...datasetRow(12, 'blank'), sourceKey: '' },
+      ];
+      rows.relationships = [
+        { name: 'crossing', from: id(10), to: id(9), crossSource: true },
+        { name: 'within', from: id(10), to: id(10), crossSource: false },
+        { name: 'untold', from: id(10), to: id(11), crossSource: null },
+      ];
+      const get = await viewerGet();
+      const { data } = (await get('overview')).body;
+
+      expect(data.datasets.map((d: any) => d.sourceKey)).toEqual(['ops', 'shop', undefined, undefined]);
+      expect(data.datasets.map((d: any) => 'sourceKey' in d)).toEqual([true, true, false, false]);
+      expect(data.relationships).toEqual([
+        { name: 'crossing', from: 1, to: 0, crossSource: true },
+        { name: 'within', from: 1, to: 1 },
+        { name: 'untold', from: 1, to: 2 },
+      ]);
+    });
+
     it('leaves out an edge and a metric dataset whose end is not in the answer', async () => {
       rows.relationships = [{ name: 'lost', from: id(10), to: id(99) }];
       rows.metrics = [{ name: 'm', label: 'M', datasets: [id(99), id(10)] }];

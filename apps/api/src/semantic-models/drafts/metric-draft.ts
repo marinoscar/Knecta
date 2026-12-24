@@ -47,13 +47,19 @@ export function metricFormState(fragment: Fragment | null, databaseType: string 
  */
 export function metricPromptScope(
   doc: unknown,
-  opts: { dataset: string | null; request: string; budget: number },
+  opts: {
+    dataset: string | null;
+    request: string;
+    budget: number;
+    /** The connection of a dataset and its engine, in a model with several sources. */
+    connectionOf?: (dataset: unknown) => string | undefined;
+  },
 ): { datasets: MetricPromptDataset[]; relationships: MetricPromptRelationship[]; omitted: string[] } {
   const ctx = metricCheckContext(doc);
   const near = opts.dataset
     ? new Set([opts.dataset, ...ctx.relationships.flatMap((r) => (r.from === opts.dataset ? [r.to] : r.to === opts.dataset ? [r.from] : []))])
     : null;
-  const all = metricPromptDatasets(ctx.datasets.filter((d) => !near || near.has(d.name)), ctx.relationships, []);
+  const all = metricPromptDatasets(ctx.datasets.filter((d) => !near || near.has(d.name)), ctx.relationships, [], opts.connectionOf);
   const words = new Set(opts.request.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? []);
   const wordsIn = (...texts: Array<string | undefined>) => {
     const parts = texts.join(' ').toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? [];

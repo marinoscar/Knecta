@@ -10,6 +10,7 @@
  */
 import type { AgentStateType } from '../state';
 import { summarizeTableProfile, TableProfileSummary } from '../profile/table-profile';
+import { severalSources } from '../../sources/run-sources';
 import type { RunRelationshipsDetail } from '../relationships/relationship-outcome';
 
 export type RunReportOutcome = 'completed' | 'completed_with_warnings' | 'failed';
@@ -27,8 +28,22 @@ export type FailedTableReasonCode =
 
 export interface FailedTable {
   table: string;
+  /** Its source, in a run with several (#644). */
+  sourceKey?: string | null;
+  /** Its database, when the source covers every database of its connection. */
+  database?: string | null;
   reasonCode: FailedTableReasonCode | string;
   message: string;
+}
+
+/** What the run read in one source (#644). Counts and a time only: never a connection name, host or value. */
+export interface RunSourceReport {
+  sourceKey: string;
+  /** Tables of the run in this source, and how many of them failed. */
+  tables: number;
+  failedTables: number;
+  /** Time spent reading the source: profile, relationship checks and metric dry runs. */
+  durationMs: number;
 }
 
 export interface RunPhaseReport {
@@ -57,6 +72,8 @@ export interface RunReviewFinding {
   source?: 'consistency' | 'reviewer';
   kind?: string;
   message: string;
+  /** The source of the element's dataset, in a run with several (#644). */
+  sourceKey?: string;
   status?: 'open' | 'repaired';
   pass?: number;
   informational?: boolean;
@@ -190,6 +207,8 @@ export interface RunMetricsReport {
   truncated?: number;
   /** Kept metrics whose dry run could not run. */
   inconclusive?: number;
+  /** Kept metrics over several sources, which nothing can check (#644). Absent when there are none. */
+  notChecked?: number;
   dryRunEnabled?: boolean;
   /** #563: metrics sent to the one repair call, and how many it repaired; absent without a call. */
   repairAttempted?: number;
@@ -211,6 +230,8 @@ export interface SemanticModelRunReport {
   validation: RunValidationReport;
   review: RunReviewReport;
   phases: RunPhaseReport[];
+  /** #644: only for a run on a model with several sources; the sources the run read. */
+  sources?: RunSourceReport[];
   /** SMQ.6 */
   profile?: RunProfileReport;
   /** SMQ.6 */
@@ -331,9 +352,25 @@ export function buildRunReport(state: AgentStateType, opts: { failed?: boolean }
     },
     review,
     phases: state.phases ?? [],
+    ...sourcesSection(state, failed),
     ...profileAndDescribe(state),
     ...(state.repairs ? { repairs: capRepairs(state.repairs) } : {}),
     ...(state.domainProposal ? { domains: { ...state.domainProposal.report } } : {}),
+  };
+}
+
+function sourcesSection(state: AgentStateType, failed: FailedTable[]): Pick<SemanticModelRunReport, 'sources'> {
+  if (!severalSources(state.sources ?? [])) return {};
+  const tablesOf = (key: string) => state.tables.filter((t) => t.sourceKey === key).length;
+  return {
+    sources: state.sources
+      .filter((s) => tablesOf(s.key) > 0)
+      .map((s) => ({
+        sourceKey: s.key,
+        tables: tablesOf(s.key),
+        failedTables: failed.filter((f) => f.sourceKey === s.key).length,
+        durationMs: state.sourceDurations?.[s.key] ?? 0,
+      })),
   };
 }
 
@@ -352,6 +389,7 @@ function metricsSection(state: AgentStateType): RunMetricsReport {
   if (!proposal) return section;
   const rejectedByReason: Record<string, number> = {};
   for (const o of outcomes) if (!o.kept && o.reasonCode) rejectedByReason[o.reasonCode] = (rejectedByReason[o.reasonCode] ?? 0) + 1;
+  const notChecked = outcomes.filter((o) => o.kept && o.checkStatus === 'not_checked').length;
   const defaults = outcomes
     .filter((o) => o.reasonCode === 'plain_aggregate' && o.evidence.defaultAggregation?.aggregation)
     .map((o) => o.evidence.defaultAggregation!.field);
@@ -363,6 +401,7 @@ function metricsSection(state: AgentStateType): RunMetricsReport {
     dropped: proposal.dropped,
     truncated: proposal.truncated,
     inconclusive: outcomes.filter((o) => o.kept && o.checkStatus === 'inconclusive').length,
+    ...(notChecked > 0 ? { notChecked } : {}),
     ...(proposal.dryRunEnabled !== undefined ? { dryRunEnabled: proposal.dryRunEnabled } : {}),
     ...(proposal.repairAttempted !== undefined ? { repairAttempted: proposal.repairAttempted, repaired: proposal.repaired ?? 0 } : {}),
     rejectedByReason,

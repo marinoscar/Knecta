@@ -1,3 +1,4 @@
+import { sourceParts } from '../../../semantic-models/sources/dataset-source';
 import { Parser } from 'node-sql-parser';
 import { metricUsage } from '../evidence/build-evidence';
 import { analyzeSql, datasetOfTable, SQL_PARSER_GRAMMARS } from '../sql/sql-analysis';
@@ -409,7 +410,8 @@ export function findSecondRoute(sql: string, metrics: RouteMetric[]): { used: Ro
 
 /** A table reference for a dataset `source` (`db.schema.table`): PostgreSQL and DuckDB name `schema.table` only. */
 export function tableRefOfSource(source: string, dialect: SqlDialect): string {
-  const parts = source.split('.').filter(Boolean);
+  const parts = (sourceParts(source) ?? []).map((part) => (part.quoted ? `"${part.name.replace(/"/g, '""')}"` : part.name));
+  if (parts.length === 0) return source;
   if ((dialect === 'postgresql' || dialect === 'duckdb' || dialect === 'mysql') && parts.length > 2) return parts.slice(-2).join('.');
   return parts.join('.');
 }

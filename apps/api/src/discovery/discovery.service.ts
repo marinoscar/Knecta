@@ -26,6 +26,7 @@ import {
   ParsedColumnStats,
   profileDialectFor,
   profileTableRef,
+  quoteIdent,
 } from './table-profile-sql';
 import {
   RelationshipProofRequest,
@@ -38,6 +39,7 @@ import {
   parseIntegerRangeRow,
   parseUniquenessRow,
 } from './relationship-proof-sql';
+import { KeyReadRequest, KeyReadResult, buildKeyReadSql, keyReadMaxRows, parseKeyRead } from './key-read-sql';
 
 /** The connection's engine has no dialect for SQL built in code (profiling, relationship proof). */
 export class ProofNotSupportedError extends Error {
@@ -431,7 +433,11 @@ export class DiscoveryService {
     // ------------------------------------------------------------------
     const sanitize = (id: string): string => id.replace(/[^a-zA-Z0-9_]/g, '');
 
+    const isDataLake = profileDialectFor(dbType) === 'duckdb';
+
     const quote = (id: string): string => {
+      // The names are those of folders and files (`my-bucket`): none of it may be dropped
+      if (isDataLake) return quoteIdent(id);
       const s = sanitize(id);
       switch (dbType) {
         case 'mysql':
@@ -439,9 +445,6 @@ export class DiscoveryService {
           return `\`${s}\``;
         case 'mssql':
           return `[${s}]`;
-        case 's3':
-        case 'azure_blob':
-          return `"${s}"`; // DuckDB uses double-quoted identifiers like PostgreSQL
         default:
           // postgresql, snowflake
           return `"${s}"`;
@@ -451,8 +454,8 @@ export class DiscoveryService {
     // Build a fully-qualified table reference (2-part, 3-part, or simple name)
     const tableRef = (dbType === 'snowflake' || dbType === 'databricks')
       ? `${quote(database)}.${quote(schema)}.${quote(table)}`
-      : (dbType === 's3' || dbType === 'azure_blob')
-      ? `${quote(table)}` // DuckDB views are registered with simple names
+      : isDataLake
+      ? profileTableRef('duckdb', database, schema, table)
       : `${quote(schema)}.${quote(table)}`;
 
     // Per-dialect column cast to text
@@ -680,6 +683,22 @@ LIMIT ${limit}`;
     return { data };
   }
 
+  /**
+   * One read of the proof across sources (#645): a sample of the distinct key
+   * values of a table, which of them a table holds, or how many. The values go
+   * to the caller only: nothing of them is logged here.
+   */
+  async readKeys(connectionId: string, database: string, request: KeyReadRequest): Promise<{ data: KeyReadResult }> {
+    const { params, dbType } = await this.getConnectionParams(connectionId);
+    const dialect = profileDialectFor(dbType);
+    if (!dialect) throw new ProofNotSupportedError(dbType);
+    const tableRef = profileTableRef(dialect, database, request.table.schema, request.table.table);
+    const sql = buildKeyReadSql(dialect, tableRef, request);
+    const result = await this.runProfileQuery(dbType, { ...params, databaseName: database }, sql, keyReadMaxRows(request));
+    this.logger.debug?.(`Key read ${request.kind} ran for connection ${connectionId}`);
+    return { data: parseKeyRead(request, result.rows) };
+  }
+
   /** Profiling SQL built in code: the read-only validator, then the driver's read-only path. */
   private async runProfileQuery(dbType: string, params: ConnectionParams, sql: string, maxRows: number): Promise<QueryResult> {
     validateReadOnly(sql, { dialect: sqlDialectFor(dbType) });
@@ -704,14 +723,17 @@ LIMIT ${limit}`;
 
   /** Decrypts the stored credential; throws when it cannot be read. */
   private toConnectionParams(connection: DataConnection): ConnectionParams {
+    const options = (connection.options as Record<string, unknown>) || undefined;
+    // The database of a data lake is the bucket or container its options name
+    const configured = profileDialectFor(connection.dbType) === 'duckdb' ? (options?.bucket ?? options?.containerName) : undefined;
     return {
       host: connection.host,
       port: connection.port,
-      databaseName: connection.databaseName || undefined,
+      databaseName: (configured as string | undefined) || connection.databaseName || undefined,
       username: connection.username || undefined,
       password: connection.encryptedCredential ? decrypt(connection.encryptedCredential, this.encryptionKey) : undefined,
       useSsl: connection.useSsl,
-      options: (connection.options as Record<string, unknown>) || undefined,
+      options,
     };
   }
 }

@@ -256,3 +256,132 @@ describe('ImportModelDialog (SMQ.15)', () => {
     }
   });
 });
+
+/** #647: a document that names sources the model does not have. */
+describe('ImportModelDialog, several connections', () => {
+  const SOURCES = [
+    { key: 'sales', connectionId: 'c-1', connectionName: 'Sales Postgres', dbType: 'postgresql', databaseName: 'retail' },
+    { key: 'ops', connectionId: 'c-2', connectionName: 'Operations Snowflake', dbType: 'snowflake', databaseName: 'OPS' },
+  ];
+  const extension = JSON.stringify({ knecta: { source_key: 'finance' } });
+  const OTHER_DOC = `semantic_model:
+  - name: retail_sales
+    datasets:
+      - name: orders
+        source: old_retail.public.orders
+      - name: products
+        source: OLD_RETAIL.public.products
+      - name: ledger
+        source: books.public.ledger
+        custom_extensions:
+          - vendor_name: COMMON
+            data: '${extension}'
+      - name: loose
+        source: public.loose
+`;
+  const unmapped = [
+    { dataset: 'orders', source: 'old_retail.public.orders' },
+    { dataset: 'products', source: 'OLD_RETAIL.public.products' },
+    { dataset: 'ledger', source: 'books.public.ledger' },
+  ];
+  const MAPPED: ImportResult = {
+    ...DRY,
+    sourceMapping: [
+      { dataset: 'orders', sourceKey: 'sales' },
+      { dataset: 'products', sourceKey: 'sales' },
+      { dataset: 'ledger', sourceKey: 'ops' },
+    ],
+    sources: {
+      status: 'partial',
+      checked: 1,
+      missing: [{ dataset: 'products', source: 'OLD_RETAIL.public.products', pointer: '/x' }],
+      unchecked: [
+        { dataset: 'ledger', source: 'books.public.ledger', reason: 'listing_failed' },
+        { dataset: 'loose', source: 'public.loose', reason: 'source_unknown' },
+      ],
+    } as ImportResult['sources'],
+  };
+  let bodies: any[];
+  function serveMapping(refused = unmapped) {
+    bodies = [];
+    server.use(
+      http.post('*/api/semantic-models/model-1/import', async ({ request }) => {
+        const body = (await request.json()) as any;
+        bodies.push(body);
+        return body.sourceMap
+          ? HttpResponse.json({ data: { ...MAPPED, dryRun: body.dryRun, mode: body.mode } })
+          : HttpResponse.json({ code: 'IMPORT_SOURCE_UNMAPPED', message: 'unmapped', details: { unmapped: refused } }, { status: 422 });
+      }),
+    );
+  }
+
+  it('asks once per source of the document, and keeps the answers for the apply', async () => {
+    const user = userEvent.setup();
+    serveMapping();
+    const { onImported } = setup({ sources: SOURCES });
+    await paste(user, OTHER_DOC);
+    await user.click(screen.getByRole('button', { name: 'Dry run' }));
+    const step = await screen.findByRole('region', { name: 'Which connection is each source?' });
+    expect(step).toHaveTextContent('2 datasets: orders, products');
+    expect(within(step).getAllByRole('combobox')).toHaveLength(2);
+    expect(screen.getByRole('button', { name: 'Dry run' })).toBeDisabled();
+
+    await user.click(within(step).getByRole('combobox', { name: /Connection for old_retail/ }));
+    await user.click(await screen.findByRole('option', { name: /Sales Postgres/ }));
+    // The key a dataset states goes before the database it names
+    await user.click(within(step).getByRole('combobox', { name: /Connection for finance/ }));
+    await user.click(await screen.findByRole('option', { name: /Operations Snowflake/ }));
+    await user.click(screen.getByRole('button', { name: 'Dry run' }));
+
+    const preview = await screen.findByTestId('import-preview');
+    const sourceMap = { old_retail: 'sales', finance: 'ops' };
+    expect(bodies[1]).toMatchObject({ dryRun: true, sourceMap });
+    const counts = within(preview).getByRole('region', { name: 'Datasets per connection' });
+    expect(counts).toHaveTextContent('Sales Postgres: 2 datasets');
+    expect(counts).toHaveTextContent('Operations Snowflake: 1 dataset');
+    const check = within(preview).getByTestId('import-source-check');
+    expect(check).toHaveTextContent('Sales PostgresNot found: products');
+    expect(check).toHaveTextContent('Operations SnowflakeNot looked up, the tables of the schema could not be listed: ledger');
+    expect(check).toHaveTextContent('Connection not knownNot looked up, the document does not say which connection it is on: loose');
+
+    await user.click(screen.getByRole('button', { name: 'Apply import' }));
+    await waitFor(() => expect(onImported).toHaveBeenCalled());
+    expect(bodies[2]).toMatchObject({ dryRun: false, sourceMap });
+  }, 20000);
+
+  it('forgets the answers when the document changes', async () => {
+    const user = userEvent.setup();
+    serveMapping();
+    setup({ sources: SOURCES });
+    await paste(user, OTHER_DOC);
+    await user.click(screen.getByRole('button', { name: 'Dry run' }));
+    await screen.findByRole('region', { name: 'Which connection is each source?' });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Ossie document text' }), { target: { value: DOC } });
+    expect(screen.queryByRole('region', { name: 'Which connection is each source?' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Dry run' }));
+    await waitFor(() => expect(bodies).toHaveLength(2));
+    expect(bodies[1]).not.toHaveProperty('sourceMap');
+  });
+
+  it('says what to do about a dataset that names no database', async () => {
+    const user = userEvent.setup();
+    serveMapping([{ dataset: 'loose', source: 'public.loose' }]);
+    setup({ sources: SOURCES });
+    await paste(user, OTHER_DOC);
+    await user.click(screen.getByRole('button', { name: 'Dry run' }));
+    const step = await screen.findByRole('region', { name: 'Which connection is each source?' });
+    expect(step).toHaveTextContent('Dataset loose. Its source names no database');
+    expect(within(step).queryByRole('combobox')).not.toBeInTheDocument();
+  });
+
+  it('shows no connections for a model with one source', async () => {
+    const user = userEvent.setup();
+    server.use(http.post('*/api/semantic-models/model-1/import', () => HttpResponse.json({ data: { ...DRY, sourceMapping: [{ dataset: 'orders', sourceKey: 'sales' }] } })));
+    setup({ sources: [SOURCES[0]] });
+    await paste(user);
+    await user.click(screen.getByRole('button', { name: 'Dry run' }));
+    const preview = await screen.findByTestId('import-preview');
+    expect(within(preview).queryByRole('region', { name: 'Datasets per connection' })).not.toBeInTheDocument();
+    expect(within(preview).getByTestId('import-source-check')).toHaveTextContent(/^1 dataset source not found on the connection\.$/);
+  });
+});

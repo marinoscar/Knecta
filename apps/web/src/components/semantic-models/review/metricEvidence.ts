@@ -277,8 +277,9 @@ export function recheckMessage(before: ModelElement, after: ModelElement): { tex
   return { text: `The check of ${name} could not run.${why ? ` ${why}` : ''}`, severity: 'info' };
 }
 
-/** The plain sentence of a metric's verdict, or null when it passed or was not checked. */
+/** The plain sentence of a metric's verdict, or null when it passed or was not checked. One over several connections says why it cannot be. */
 export function metricVerdictSentence(element: Pick<ModelElement, 'reasonCode' | 'evidence' | 'checkStatus'>): string | null {
+  if (element.checkStatus === 'not_checked' && element.reasonCode === 'cross_source_metric') return reasonSentence(element.reasonCode);
   if (element.checkStatus !== 'failed' && element.checkStatus !== 'inconclusive') return null;
   if (earlierDryRunFailed(element)) return 'An earlier dry run on the warehouse failed, and no dry run has passed since.';
   const sentence = reasonSentence(metricReasonCode(element), metricReasonParams(element));

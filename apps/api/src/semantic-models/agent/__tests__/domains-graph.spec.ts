@@ -92,17 +92,16 @@ describe('suggest_domains in the generation graph (SMQ.19)', () => {
 
   it('falls back to the schema domains of a multi-schema run when the call fails', async () => {
     // Same graph as runGeneration, with the two tables in two schemas
-    const { stubPrisma, stubDiscovery, stubLlm, service } = await import('./helpers/generation-stubs');
+    const { stubPrisma, stubDiscovery, stubLlm, service, oneSource } = await import('./helpers/generation-stubs');
     const prisma = stubPrisma();
     const discovery = stubDiscovery();
     discovery.listTables.mockImplementation((async () => ({
       data: Object.keys(COLUMNS).map((name) => ({ name, schema: name === 'orders' ? 'Sales' : 'HumanResources', database: 'shop', type: 'TABLE', rowCountEstimate: ROWS[name].length })),
     })) as any);
     const llm = stubLlm({}, undefined, undefined, new Error('down'));
-    const graph = buildAgentGraph(llm as any, discovery as any, prisma as any, service as any, 'conn-1', 'user-1', 'shop', ['Sales', 'HumanResources'], ['Sales.orders', 'HumanResources.customers'], 'run-1', jest.fn());
+    const graph = buildAgentGraph(llm as any, discovery as any, prisma as any, service as any, 'run-1', jest.fn());
     await graph.invoke({
-      connectionId: 'conn-1', userId: 'user-1', databaseName: 'shop', selectedSchemas: ['Sales', 'HumanResources'],
-      selectedTables: ['Sales.orders', 'HumanResources.customers'], runId: 'run-1', modelName: 'Shop',
+      ...oneSource(['Sales.orders', 'HumanResources.customers']), userId: 'user-1', runId: 'run-1', modelName: 'Shop',
     });
     const { report, model } = persisted(prisma);
     expect(report.domains).toMatchObject({ answer: 'schema_only', fallback: 'llm_error', suggested: 2, fromSchema: 2 });

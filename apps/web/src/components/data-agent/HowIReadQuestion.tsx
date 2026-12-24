@@ -1,10 +1,15 @@
 import { useState, type ReactNode } from 'react';
 import { Accordion, AccordionDetails, AccordionSummary, Box, Typography, useMediaQuery, useTheme } from '@mui/material';
 import { ExpandMore as ExpandMoreIcon, TravelExploreOutlined as ReadIcon } from '@mui/icons-material';
+import type { StepCombineOutcome } from '../../types';
 import { EvidenceReceipt, type ReceiptEvidence } from './EvidenceReceipt';
+import { evidenceSourceKeys } from './answerSources';
+import { useConnectionName } from './ConnectionNames';
 
 interface HowIReadQuestionProps {
   evidence?: ReceiptEvidence | null;
+  /** How the answer's steps joined several connections in memory (#649). */
+  combines?: readonly StepCombineOutcome[];
 }
 
 const FILTER_ORIGIN: Record<string, string> = {
@@ -53,8 +58,8 @@ interface Row {
   content: ReactNode;
 }
 
-/** The rows of "How I read your question", read from the evidence receipt; empty ones are left out. */
-export function readingRows(evidence: ReceiptEvidence): Row[] {
+/** The rows of "How I read your question", read from the evidence receipt; empty ones are left out. `connections`: the names of the ones read, when several (#649). */
+export function readingRows(evidence: ReceiptEvidence, connections: readonly string[] = []): Row[] {
   const rows: Row[] = [];
   const metrics = evidence.metrics ?? [];
   const concepts = (evidence.concepts ?? []).filter((c) => c.definition);
@@ -130,6 +135,11 @@ export function readingRows(evidence: ReceiptEvidence): Row[] {
   const others = (evidence.datasets ?? []).filter((d) => !mapped.has(d)).map(businessName);
   const data = [...conceptNames, ...others];
   if (data.length > 0) rows.push({ label: 'Data', content: data.join(', ') });
+  if (connections.length > 1) {
+    // Two steps may each read their own connection, with no join between them
+    const joined = (evidence.queries ?? []).some((q) => !q.sourceKey && q.engine === 'duckdb');
+    rows.push({ label: 'Connections', content: `${connections.join(', ')}${joined ? ', joined in Knecta' : ''}` });
+  }
   return rows;
 }
 
@@ -139,12 +149,13 @@ export function readingRows(evidence: ReceiptEvidence): Row[] {
  * never from the answer text. Open from `sm`, collapsed on a phone. The full
  * receipt stays behind "Details". Renders nothing without evidence.
  */
-export function HowIReadQuestion({ evidence }: HowIReadQuestionProps) {
+export function HowIReadQuestion({ evidence, combines }: HowIReadQuestionProps) {
   const theme = useTheme();
   const isPhone = useMediaQuery(theme.breakpoints.down('sm'), { noSsr: true });
   const [open, setOpen] = useState(!isPhone);
+  const connectionName = useConnectionName();
   if (!evidence) return null;
-  const rows = readingRows(evidence);
+  const rows = readingRows(evidence, evidenceSourceKeys(evidence).map(connectionName));
 
   return (
     <Accordion
@@ -194,7 +205,7 @@ export function HowIReadQuestion({ evidence }: HowIReadQuestionProps) {
             ))}
           </Box>
         )}
-        <EvidenceReceipt evidence={evidence} title="Details" />
+        <EvidenceReceipt evidence={evidence} title="Details" combines={combines} />
       </AccordionDetails>
     </Accordion>
   );

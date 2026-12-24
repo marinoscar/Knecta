@@ -90,7 +90,7 @@ describeDoctorPg('The Doctor schedule on PostgreSQL (OD.13, #581)', () => {
     const id = randomUUID();
     const prisma = clients[0];
     await prisma.semanticModel.create({
-      data: { id, name: `od581-${id}`, connectionId, databaseName: 'shop', status: 'ready', model: checkOssieDocument(raw).document as any },
+      data: { id, name: `od581-${id}`, connectionId, databaseName: 'shop', sources: { create: { key: 'main', connectionId, databaseName: 'shop', position: 0 } }, status: 'ready', model: checkOssieDocument(raw).document as any },
     });
     return id;
   }

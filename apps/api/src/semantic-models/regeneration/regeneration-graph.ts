@@ -20,11 +20,13 @@ import type { OSIDataset, OSIRelationship } from '../agent/osi/types';
 import type { MetricsProposalReport } from '../agent/report/run-report';
 import { definitionOf, elementId } from '../elements/element-document';
 import { alignGeneratedNames } from './merge-regeneration';
-import { schemaTableOf } from './regeneration-types';
+import { TableKeys } from '../sources/dataset-source';
+import { candidateEnds } from '../agent/types/relationship-candidate';
 
 type Obj = Record<string, any>;
 type NodeOut = Partial<AgentStateType> & Record<string, unknown>;
-type NodeFn = (state: AgentStateType) => Promise<NodeOut>;
+/** `config` holds the abort signal of the run. */
+type NodeFn = (state: AgentStateType, config?: { signal?: AbortSignal }) => Promise<NodeOut>;
 
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
 
@@ -32,17 +34,26 @@ const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !
 export const METRICS_NOT_IN_SCOPE = 'not_in_scope';
 
 /** Nodes that see the other datasets of the model as read-only context. */
-const CONTEXT_NODES = new Set(['discover_relationships', 'generate_relationships', 'prove_relationships', 'propose_metrics', 'check_metrics']);
+const CONTEXT_NODES = new Set([
+  'discover_relationships',
+  'generate_relationships',
+  'prove_relationships',
+  'cross_source_relationships',
+  'propose_metrics',
+  'check_metrics',
+]);
 
 /** Datasets of the stored model the run does not regenerate (context for joins and metrics). */
 export function contextDatasets(state: AgentStateType): OSIDataset[] {
   const ctx = state.regeneration;
   if (!ctx) return [];
   const own = new Set([...ctx.datasets, ...state.datasets.map((d) => d.name)]);
-  const ownSources = new Set(state.datasets.map((d) => schemaTableOf(d.source)));
-  return (Array.isArray(definitionOf(ctx.base)?.datasets) ? definitionOf(ctx.base)!.datasets : [])
+  const stored: unknown[] = Array.isArray(definitionOf(ctx.base)?.datasets) ? definitionOf(ctx.base)!.datasets : [];
+  const keys = new TableKeys([...stored, ...state.datasets]);
+  const ownTables = new Set(state.datasets.map((d) => keys.ofDataset(d)).filter(Boolean));
+  return stored
     .filter((d: unknown): d is OSIDataset => isObj(d) && typeof (d as Obj).name === 'string')
-    .filter((d: OSIDataset) => !own.has(d.name) && !ownSources.has(schemaTableOf(d.source)))
+    .filter((d: OSIDataset) => !own.has(d.name) && !ownTables.has(keys.ofDataset(d)))
     .map((d: OSIDataset) => JSON.parse(JSON.stringify(d)));
 }
 
@@ -61,13 +72,14 @@ export function contextRelationships(state: AgentStateType): OSIRelationship[] {
 /** Cut a node's output back to the datasets in scope. Pure. */
 export function limitOutputToScope(name: string, out: NodeOut, state: AgentStateType): NodeOut {
   const own = new Set(state.datasets.map((d) => d.name));
-  const ownTables = new Set(state.datasets.map((d) => schemaTableOf(d.source)));
+  const keys = new TableKeys([...state.datasets, ...contextDatasets(state)]);
+  const ownTables = new Set(state.datasets.map((d) => keys.ofDataset(d)).filter(Boolean));
   const touches = (r: { from: string; to: string }) => own.has(r.from) || own.has(r.to);
   const next: NodeOut = { ...out };
   if (Array.isArray(next.datasets)) next.datasets = (next.datasets as OSIDataset[]).filter((d) => own.has(d.name));
   if (name === 'discover_relationships' && Array.isArray(next.relationshipCandidates)) {
     next.relationshipCandidates = next.relationshipCandidates.filter(
-      (c) => ownTables.has(`${c.fromSchema}.${c.fromTable}`.toLowerCase()) || ownTables.has(`${c.toSchema}.${c.toTable}`.toLowerCase()),
+      (c) => candidateEnds(c).some((end) => ownTables.has(keys.of(end))),
     );
   }
   if (Array.isArray(next.relationshipProposals)) next.relationshipProposals = next.relationshipProposals.filter(touches);
@@ -82,9 +94,9 @@ export function limitOutputToScope(name: string, out: NodeOut, state: AgentState
  * back to the scope. Returns the node unchanged for a new model.
  */
 export function scopedNode(name: string, node: NodeFn): NodeFn {
-  return async (state) => {
+  return async (state, config) => {
     const ctx = state.regeneration;
-    if (!ctx) return node(state);
+    if (!ctx) return node(state, config);
     if (name === 'describe_datasets') {
       const out = await node(state);
       if (!Array.isArray(out.datasets)) return out;
@@ -113,7 +125,7 @@ export function scopedNode(name: string, node: NodeFn): NodeFn {
       datasets: [...state.datasets, ...contextDatasets(state)],
       ...(withMetrics ? { relationships: [...(state.relationships ?? []), ...contextRelationships(state)] } : {}),
     };
-    const out = await node(input);
+    const out = await node(input, config);
     return limitOutputToScope(name, out ?? {}, state);
   };
 }

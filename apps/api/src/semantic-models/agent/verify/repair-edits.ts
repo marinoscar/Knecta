@@ -25,7 +25,8 @@ import { checkOssieDocument } from '../osi/ossie-document';
 import { validateAndFixModel } from '../validation/structural-validator';
 import type { TableProfile } from '../profile/table-profile';
 import { TimeFlagEvidence, timeFlagEvidence, timeFlagSupported } from '../utils/time-flag';
-import { ElementIndex, VerifyFinding, isRepairable, schemaTable } from './verify-findings';
+import { byDataset } from '../../sources/dataset-source';
+import { ElementIndex, VerifyFinding, isRepairable } from './verify-findings';
 
 /** The properties a repair may set. */
 export const REPAIR_PROPERTIES = ['description', 'label', 'synonyms', 'instructions', 'is_time'] as const;
@@ -235,8 +236,7 @@ function fieldTimeEvidence(doc: Obj, key: string, profiles: TableProfile[]): Tim
     const name = key.slice(ds.name.length + 1);
     const field = (Array.isArray(ds.fields) ? ds.fields : []).find((x: unknown) => isObj(x) && x.name === name);
     if (!field) continue;
-    const table = schemaTable(ds.source || ds.name);
-    const profile = profiles.find((p) => String(p.table ?? '').trim().toLowerCase() === table);
+    const profile = byDataset(datasets, profiles)(ds);
     const column = profile?.columns.find((c) => c.name.trim().toLowerCase() === name.trim().toLowerCase());
     return timeFlagEvidence(column, knectaValue(field, 'data_type'));
   }

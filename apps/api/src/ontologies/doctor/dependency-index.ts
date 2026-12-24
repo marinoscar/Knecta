@@ -22,12 +22,13 @@
  * a literal.
  */
 import { Parser } from 'node-sql-parser';
-import { analyzeSql, SQL_PARSER_GRAMMARS, tableKey, type SqlDialect } from '../../data-agent/agent/sql/sql-analysis';
+import { analyzeSql, SQL_PARSER_GRAMMARS, sqlDialectOf, tableKey, type SqlDialect } from '../../data-agent/agent/sql/sql-analysis';
 import { childrenOf, columnsOf, tryParseMetricExpression, type MetricAst } from '../../semantic-models/agent/metrics/metric-expression';
 import type { OSISemanticModel } from '../../semantic-models/agent/osi/types';
 import { definitionOf, metricKey } from '../../semantic-models/elements/element-document';
 import { fieldColumn } from '../../semantic-models/regeneration/merge-regeneration';
-import { schemaTableOf, splitSource } from '../../semantic-models/regeneration/regeneration-types';
+import { parseDatasetSource, sameSourceText, sourceNames, sourceOfDataset, tableKey as catalogKeyOf } from '../../semantic-models/sources/dataset-source';
+import type { RunSource } from '../../semantic-models/sources/run-sources';
 import { emptyAffects, type Affects, type DoctorSubject, type Ref } from './doctor.types';
 
 export interface DependencyConceptMapping {
@@ -46,8 +47,15 @@ export interface DependencyInput {
    */
   dialect: SqlDialect | null;
   conceptMappings: DependencyConceptMapping[];
-  verifiedQueries: { id: string; sql: string; status: string }[];
+  /**
+   * `source`: where it runs, for a model with several sources: its tables are
+   * those of that source, read in its dialect. Null when it runs on no one
+   * source, or on one that cannot be told: the query is then `unresolved`.
+   */
+  verifiedQueries: { id: string; sql: string; status: string; source?: { key: string; dialect: SqlDialect | null } | null }[];
   valueIndexFields: { dataset: string; field: string }[];
+  /** The sources of a model that has several; absent, every dataset is on the connection of `dialect`. */
+  sources?: readonly RunSource[];
 }
 
 export interface UnresolvedDependency {
@@ -79,7 +87,7 @@ export interface ExpressionReferences {
 /**
  * A table a verified query names. `schema` and `table` are as written in the
  * SQL. `catalogKey` is the key of the catalog read and of `computeSchemaDrift`:
- * lower-case, unquoted `schema.table` (`schemaTableOf`), without the database.
+ * lower-case, unquoted `schema.table` (`tableKey`), without the database.
  * When the SQL names no schema, it comes from the `source` of the dataset the
  * table matches; it is null when none matches (or several do), and the table
  * then cannot be compared with the catalog: unknown, not missing.
@@ -574,8 +582,6 @@ function outputsWith(chain: Obj[], scopes: SelectScope[]): Outputs {
 
 // ─── Tables ──────────────────────────────────────────────────────────────────
 
-const sourceParts = (source: string) => source.trim().replace(/["`[\]]/g, '').split('.').map(lc);
-
 /** Datasets by the table their `source` names; `datasetOfTable` without its linear scan. */
 class TableMap {
   private readonly bySchemaTable = new Map<string, DatasetEntry[]>();
@@ -586,13 +592,15 @@ class TableMap {
     private readonly byName: NameMap<DatasetEntry>,
   ) {
     for (const ds of datasets) {
-      const split = splitSource(ds.source);
-      const table = split?.table ?? sourceParts(ds.source).pop();
+      const [table, schema] = [...(sourceNames(ds.source) ?? [])].reverse();
       if (!table) continue;
       pushTo(this.byTable, lc(table), ds);
-      if (split) pushTo(this.bySchemaTable, `${lc(split.schema)}\u0000${lc(split.table)}`, ds);
+      if (schema) pushTo(this.bySchemaTable, `${lc(schema)}\u0000${lc(table)}`, ds);
     }
   }
+
+  /** The dataset with the names of its source alone, however they are quoted. */
+  private readonly unquoted = (ds: DatasetEntry) => ({ ...ds.fragment, source: JSON.stringify(sourceNames(ds.source)) });
 
   /** The datasets on one table (several may share it), [] when there is none, null when several tables match. */
   find(table: string, schema: string | null): DatasetEntry[] | null {
@@ -601,7 +609,8 @@ class TableMap {
       const ds = schema ? undefined : this.byName.get(table);
       return ds ? [ds] : [];
     }
-    return new Set(matches.map((d) => sourceParts(d.source).join('.'))).size === 1 ? matches : null;
+    const [first, ...rest] = matches;
+    return rest.every((d) => sameSourceText(this.unquoted(d), this.unquoted(first))) ? matches : null;
   }
 }
 
@@ -649,6 +658,17 @@ export function buildDependencyIndex(input: DependencyInput): DependencyIndex {
     byName.add(ds.name, ds);
   }
   const tables = new TableMap(datasets, byName);
+  const severalSources = (input.sources?.length ?? 0) > 1 ? input.sources! : [];
+  const modelSourceOf = new Map(datasets.map((ds) => [ds, sourceOfDataset(ds.fragment, severalSources)]));
+  /** The tables of one source: `schema.table` may be in another too. */
+  const tablesOfSource = new Map(
+    severalSources.map((s) => {
+      const own = datasets.filter((ds) => modelSourceOf.get(ds)?.key === s.key);
+      const names = new NameMap<DatasetEntry>();
+      for (const ds of own) names.add(ds.name, ds);
+      return [s.key, new TableMap(own, names)] as const;
+    }),
+  );
   const knowsName = (ds: DatasetEntry, name: string) => ds.physical.has(lc(name)) || ds.fields.get(name) !== undefined;
 
   /** The datasets and the name a dotted reference means (several datasets may share a table); [] when no dataset, or more than one table, matches. */
@@ -659,7 +679,8 @@ export function buildDependencyIndex(input: DependencyInput): DependencyIndex {
     const schema = parts.length > 2 ? parts[parts.length - 3] : null;
     const byDataset = schema ? undefined : byName.get(qualifier);
     if (byDataset) return [{ dataset: byDataset, name }];
-    const onTable = tables.find(qualifier, schema) ?? [];
+    const ownSource = own && modelSourceOf.get(own);
+    const onTable = ((ownSource && tablesOfSource.get(ownSource.key)) || tables).find(qualifier, schema) ?? [];
     return (own && onTable.includes(own) ? [own] : onTable).map((dataset) => ({ dataset, name }));
   };
   /** The datasets to name as the reference: those that have the column, else all. */
@@ -668,12 +689,17 @@ export function buildDependencyIndex(input: DependencyInput): DependencyIndex {
     return having.length > 0 ? having : refs;
   };
 
+  const dialectOf = (ds: DatasetEntry): SqlDialect | null => {
+    const source = modelSourceOf.get(ds);
+    return source ? sqlDialectOf(source.dbType) : input.dialect;
+  };
+
   // Computed fields: a name is a source column, or another field when only a field has it
   const computedRefs = new Map<string, ExpressionReferences>();
   for (const ds of datasets) {
     for (const field of ds.fieldList) {
       if (field.column !== null) continue;
-      const parts = computedParts(firstExpression(field.fragment.expression), input.dialect);
+      const parts = computedParts(firstExpression(field.fragment.expression), dialectOf(ds));
       if (!parts) {
         unresolved.push({ kind: 'computed_field', key: field.key, reason: 'parse_error' });
         continue;
@@ -792,7 +818,13 @@ export function buildDependencyIndex(input: DependencyInput): DependencyIndex {
   const queryRefs = new Map<string, VerifiedQueryReferences>();
   for (const q of input.verifiedQueries) {
     const fail = (reason: string) => unresolved.push({ kind: 'verified_query', key: q.id, reason });
-    const read = readVerifiedQuery(q.sql, input.dialect, tables, knowsName);
+    if (q.source === null) {
+      fail('source_unresolved');
+      continue;
+    }
+    const read = q.source
+      ? readVerifiedQuery(q.sql, q.source.dialect, tablesOfSource.get(q.source.key) ?? tables, knowsName)
+      : readVerifiedQuery(q.sql, input.dialect, tables, knowsName);
     if ('error' in read) {
       fail(read.error);
       continue;
@@ -841,8 +873,8 @@ export function buildDependencyIndex(input: DependencyInput): DependencyIndex {
           return conceptsOfDataset(subject.key);
         case 'table': {
           if (subject.dataset) return conceptsOfDataset(subject.dataset);
-          const split = splitSource(subject.key);
-          const found = tables.find(split?.table ?? subject.key, split?.schema ?? null);
+          const [table, schema] = [...(sourceNames(subject.key) ?? [subject.key])].reverse();
+          const found = tables.find(table, schema ?? null);
           return sorted((found ?? []).flatMap((d) => conceptsOfDataset(d.name)));
         }
         case 'column':
@@ -1006,9 +1038,9 @@ function readVerifiedQuery(
   const all = [...byKey.entries()]
     .sort((a, b) => byText(a[0], b[0]))
     .map(([key, t]) => {
-      const source = t.schema ? `${t.schema}.${t.table}` : t.datasets[0]?.source;
+      const at = t.schema ? { schema: t.schema, table: t.table } : parseDatasetSource(t.datasets[0]?.fragment);
       const reference: VerifiedQueryTable = {
-        catalogKey: schemaTableOf(source) || null,
+        catalogKey: at && catalogKeyOf(at),
         schema: t.schema,
         table: t.table,
         ...(databases.has(key) ? { databases: sorted(databases.get(key)!) } : {}),

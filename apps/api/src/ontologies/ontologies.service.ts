@@ -27,6 +27,7 @@ import { OntologyQueryDto } from './dto/ontology-query.dto';
 import { UpdateOntologyDto } from './dto/update-ontology.dto';
 import { exportGraphToTurtle } from './utils/rdf-exporter.util';
 import { hashSemanticModel } from '../semantic-models/utils/semantic-model-hash';
+import { MODEL_SOURCES_INCLUDE, toModelSources, type ModelSource } from '../semantic-models/sources/source-rows';
 import { BusinessProjectionService } from './business/business-projection.service';
 import { buildErrorCode, errorClass, type BuildErrorCode } from './build/build-error-code';
 import { toBuildView, type BuildKind, type BuildStepKey } from './build/build-steps';
@@ -220,8 +221,8 @@ export class OntologiesService implements OnApplicationBootstrap {
    * `createInBackground`.
    */
   async create(dto: CreateOntologyDto, userId: string) {
-    const { ontology, model } = await this.createRecord(dto, userId);
-    return this.build(ontology, model, userId, await this.startBuild(ontology.id, 'create', userId));
+    const { ontology, model, sources } = await this.createRecord(dto, userId);
+    return this.build(ontology, model, sources, userId, await this.startBuild(ontology.id, 'create', userId));
   }
 
   /**
@@ -233,12 +234,12 @@ export class OntologiesService implements OnApplicationBootstrap {
    * build that throws does not leave the row in `creating`.
    */
   async createInBackground(dto: CreateOntologyDto, userId: string) {
-    const { ontology, model } = await this.createRecord(dto, userId);
+    const { ontology, model, sources } = await this.createRecord(dto, userId);
     const id: string = ontology.id;
     this.runningBuilds.add(id);
     const recorder = await this.startBuild(id, 'create', userId);
     const answer = this.mapOntology({ ...ontology, build: recorder.snapshot() });
-    void this.build(ontology, model, userId, recorder)
+    void this.build(ontology, model, sources, userId, recorder)
       .catch(async (error) => {
         const reason = error instanceof Error ? error.message : String(error);
         this.logger.error(`Background creation of ontology ${id} failed (${errorClass(error)})`);
@@ -264,6 +265,7 @@ export class OntologiesService implements OnApplicationBootstrap {
     // Find the semantic model by ID and verify it exists
     const semanticModel = await this.prisma.semanticModel.findUnique({
       where: { id: dto.semanticModelId },
+      include: { sources: MODEL_SOURCES_INCLUDE },
     });
 
     if (!semanticModel) {
@@ -300,7 +302,7 @@ export class OntologiesService implements OnApplicationBootstrap {
       },
     });
 
-    return { ontology, model: semanticModel.model };
+    return { ontology, model: semanticModel.model, sources: toModelSources(semanticModel.sources) };
   }
 
   /**
@@ -308,10 +310,17 @@ export class OntologiesService implements OnApplicationBootstrap {
    * the model hash) or `failed` together with the end of the recorded build,
    * the audit event and the value index schedule.
    */
-  private async build(created: any, model: any, userId: string, recorder: OntologyBuildRecorder) {
+  private async build(
+    created: any,
+    model: any,
+    sources: readonly ModelSource[],
+    userId: string,
+    recorder: OntologyBuildRecorder,
+  ) {
     const id: string = created.id;
     let businessSeed: CreationSeedResult | undefined;
     const load = await this.runSteps(recorder, id, model, {
+      sources,
       seedConcepts: async (seeder) => {
         businessSeed = await seeder.seedAtCreation(id, userId, { project: false });
         return {
@@ -365,7 +374,11 @@ export class OntologiesService implements OnApplicationBootstrap {
     recorder: OntologyBuildRecorder,
     id: string,
     model: any,
-    options: { replaceGraph?: boolean; seedConcepts: (seeder: BusinessSeedService) => Promise<ConceptStepResult> },
+    options: {
+      sources: readonly ModelSource[];
+      replaceGraph?: boolean;
+      seedConcepts: (seeder: BusinessSeedService) => Promise<ConceptStepResult>;
+    },
   ): Promise<GraphLoad> {
     const failed = async (key: BuildStepKey, error: unknown) => {
       const code = buildErrorCode(error, key);
@@ -379,6 +392,7 @@ export class OntologiesService implements OnApplicationBootstrap {
     try {
       if (options.replaceGraph) await this.neoOntologyService.deleteGraph(id);
       load = await this.neoOntologyService.loadGraph(id, model, {
+        sources: options.sources,
         onProgress: (done, total) => recorder.advance('load_graph', done, total),
       });
     } catch (error) {
@@ -609,6 +623,7 @@ export class OntologiesService implements OnApplicationBootstrap {
 
     const semanticModel = await this.prisma.semanticModel.findUnique({
       where: { id: existing.semanticModelId },
+      include: { sources: MODEL_SOURCES_INCLUDE },
     });
 
     if (!semanticModel) {
@@ -635,6 +650,7 @@ export class OntologiesService implements OnApplicationBootstrap {
     const recorder = await this.startBuild(id, 'rebuild', userId);
     let business: RebuildBusinessReport | undefined;
     const load = await this.runSteps(recorder, id, semanticModel.model, {
+      sources: toModelSources(semanticModel.sources),
       replaceGraph: true,
       seedConcepts: async (seeder) => {
         business = await seeder.afterRebuild(id, { project: false });
@@ -668,6 +684,7 @@ export class OntologiesService implements OnApplicationBootstrap {
         ? {
             verifiedQueriesChecked: verifiedQueries.checked,
             verifiedQueriesDisabled: verifiedQueries.disabled.map((d) => d.id),
+            ...(verifiedQueries.notChecked ? { verifiedQueriesNotChecked: verifiedQueries.notChecked.map((q) => q.id) } : {}),
           }
         : {}),
       ...(business?.checked

@@ -1,9 +1,9 @@
 import { Body, Controller, HttpCode, HttpStatus, Param, ParseUUIDPipe, Post } from '@nestjs/common';
 import { ApiOperation, ApiParam, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { Auth } from '../../auth/decorators/auth.decorator';
+import { AcceptsLargeBody, LARGE_BODY_413, LARGE_BODY_DESCRIPTION } from '../../common/body-limit/large-body';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
-import { GENERATION_CONTEXT_MAX_LENGTH } from '../context/generation-context';
 import { DraftRequestDto } from '../dto/drafts.dto';
 import { DRAFTS_RATE_LIMIT, MAX_DRAFT_REQUEST_LENGTH, MAX_RELATIONSHIP_CANDIDATES } from './draft-types';
 import { DraftsService } from './drafts.service';
@@ -19,6 +19,7 @@ export class DraftsController {
   constructor(private readonly service: DraftsService) {}
 
   @Post('elements/draft')
+  @AcceptsLargeBody()
   @HttpCode(HttpStatus.OK)
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
   @ApiOperation({
@@ -26,8 +27,8 @@ export class DraftsController {
     description:
       'Body { kind: dataset|relationship|metric, fragment? (the form state, may be partial), elementId? (a stored element), ' +
       `request? (the person's sentence, at most ${MAX_DRAFT_REQUEST_LENGTH} characters; required for a new metric), from?, to?, dataset?, ` +
-      'datasetFragment? (a dataset that is not stored yet), exclude? (relationship fragments already in the editor), ' +
-      `mode: grounded|creative (default grounded), context? (at most ${GENERATION_CONTEXT_MAX_LENGTH} characters; used instead of the saved ` +
+      'datasetFragment? (a dataset that is not stored yet; its `source_key` and `source` say where it is, also for a connection the model does not have), exclude? (relationship fragments already in the editor), ' +
+      'mode: grounded|creative (default grounded), context? (any length; used instead of the saved ' +
       'generation context for this request only, "" for none) }. Members that do not apply may be null. Dataset: descriptions, display names, ' +
       'synonyms and instructions of the dataset and its fields; its name, source, keys, expressions, data types and list of fields never change. ' +
       `Relationship: from and to give one draft; dataset or datasetFragment gives up to ${MAX_RELATIONSHIP_CANDIDATES} candidates that touch it. ` +
@@ -35,13 +36,15 @@ export class DraftsController {
       'or excluded relationship, is listed in `dropped`, and a taken name gets a suffix. Stores nothing and runs no warehouse statement: check a ' +
       'draft with elements/check. Runs on the describe, relationships or metrics phase of agentConfigs.semanticModel (creative adds 0.4 to the ' +
       `temperature). ${DRAFTS_RATE_LIMIT} per user per minute. Traced in llm_traces (traceId); audited semantic_model.draft_requested with ids, ` +
-      'kind and counts only.',
+      `kind and counts only. ${LARGE_BODY_DESCRIPTION}`,
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiResponse({ status: 200, description: '{ drafts: [{ fragment, reason }], dropped: [{ what, reason }], contextUsed: model|override|none, traceId }' })
   @ApiResponse({ status: 400, description: 'Invalid body, or ELEMENT_KIND_MISMATCH when elementId is an element of another kind' })
   @ApiResponse({ status: 404, description: 'Model or element not found, or DATASET_NOT_FOUND' })
   @ApiResponse({ status: 409, description: 'LLM_NOT_CONFIGURED, MODEL_EMPTY, or ELEMENT_NOT_IN_MODEL (a rejected element without a fragment)' })
+  @ApiResponse({ status: 413, description: LARGE_BODY_413 })
+  @ApiResponse({ status: 422, description: 'CONTEXT_EXCEEDS_MODEL_WINDOW: the context does not fit the configured model (details.contextTokens, promptTokens, modelWindowTokens, phase, model)' })
   @ApiResponse({ status: 429, description: `Over ${DRAFTS_RATE_LIMIT} requests per minute (details.retryAfterSeconds)` })
   @ApiResponse({ status: 502, description: 'DRAFT_FAILED (the model call failed) or DRAFT_INVALID_RESPONSE (the answer could not be read)' })
   async draft(@Param('id', ParseUUIDPipe) id: string, @Body() body: DraftRequestDto, @CurrentUser('id') userId: string) {

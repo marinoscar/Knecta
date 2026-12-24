@@ -86,6 +86,7 @@ interface JoinHover {
   name: string;
   fromColumns: string[];
   toColumns: string[];
+  crossSource: boolean;
 }
 
 function toggle(set: ReadonlySet<string>, id: string): Set<string> {
@@ -195,6 +196,7 @@ export function OntologyGraph({
         name: String(data.name ?? ''),
         fromColumns: (data.fromColumns as string[] | undefined) ?? [],
         toColumns: (data.toColumns as string[] | undefined) ?? [],
+        crossSource: data.crossSource === true,
       });
     };
     instance.on('mouseover select', 'edge.relates', show);
@@ -417,6 +419,11 @@ export function OntologyGraph({
               {(hover.fromColumns.length > 0 || hover.toColumns.length > 0) && (
                 <Typography variant="body2" sx={{ fontFamily: 'monospace', wordBreak: 'break-word' }}>
                   {hover.fromColumns.map((c, i) => `${c} = ${hover.toColumns[i] ?? '?'}`).join(', ') || hover.toColumns.join(', ')}
+                </Typography>
+              )}
+              {hover.crossSource && (
+                <Typography variant="body2" color="text.secondary">
+                  Links two connections
                 </Typography>
               )}
             </Paper>

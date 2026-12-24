@@ -11,6 +11,7 @@
  * the candidates' distinct values: at most `maxValuesPerField` values, at most
  * `maxFieldsPerOntology` fields, lowest distinct count first.
  */
+import { sourceNames } from '../../semantic-models/sources/dataset-source';
 import type { OSIAIContextValue, OSICustomExtension, OSIDataset, OSIField, OSISemanticModel } from '../../semantic-models/agent/osi/types';
 import { knectaValue } from '../../semantic-models/agent/osi/knecta-extensions';
 import type { SkippedField, ValueFieldCandidate } from './value-index.types';
@@ -55,20 +56,6 @@ export function compileDenyPatterns(patterns: string[]): RegExp[] {
     }
   }
   return out;
-}
-
-/**
- * Split a dataset source (`db.schema.table`, `schema.table` or `table`) into
- * its parts; quotes are removed. The connection's database fills a missing
- * database part.
- */
-export function parseSource(source: string, defaultDatabase: string): { database: string; schema: string; table: string } | null {
-  const parts = (source || '').replace(/["`[\]]/g, '').split('.').map((p) => p.trim()).filter(Boolean);
-  if (parts.length === 0) return null;
-  const table = parts[parts.length - 1];
-  const schema = parts.length >= 2 ? parts[parts.length - 2] : '';
-  const database = parts.length >= 3 ? parts[parts.length - 3] : defaultDatabase;
-  return { database, schema, table };
 }
 
 function aiContextObject(value: OSIAIContextValue | undefined): Record<string, unknown> {
@@ -186,7 +173,8 @@ export function selectFieldCandidates(
 
   for (const dataset of datasets) {
     if (!dataset?.name) continue;
-    const location = parseSource(dataset.source, defaultDatabase);
+    const [table, schema = '', database = defaultDatabase] = [...(sourceNames(dataset.source) ?? [])].reverse();
+    const location = table ? { database, schema, table } : null;
     const keys = keyColumnsOf(dataset);
     for (const field of dataset.fields ?? []) {
       if (!field?.name) continue;

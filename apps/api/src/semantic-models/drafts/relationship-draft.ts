@@ -10,6 +10,8 @@ import { relationshipName } from '../agent/relationships/relationship-proposals'
 import { definitionOf } from '../elements/element-document';
 import { sourceColumnOf } from '../elements/source-columns';
 import { buildDatasetFacts, datasetsOf, fieldsOf, profileFromEvidence } from '../suggestions/suggestion-input';
+import { sourceOfDataset, type SourceRef } from '../sources/dataset-source';
+import { promptConnection, type RunSource } from '../sources/run-sources';
 import { fieldType } from './dataset-draft';
 import { clone, fitDatasets, freeName, isObj, norm, resolveDataset, setRelationshipDescription, text } from './draft-document';
 import {
@@ -79,6 +81,7 @@ export function relationshipPromptDatasets(
   /** Datasets whose stored profile counts still hold. */
   hasEvidence: (name: string) => boolean,
   budget: number,
+  sources: readonly RunSource[] = [],
 ): { datasets: RelationshipPromptDataset[]; omitted: string[] } {
   const wanted = 'pair' in scope ? new Set(scope.pair) : null;
   const all = datasetsOf(doc)
@@ -89,6 +92,7 @@ export function relationshipPromptDatasets(
       const uniqueKeys: string[][] = Array.isArray(d.unique_keys) ? d.unique_keys.filter((k: unknown) => Array.isArray(k)) : [];
       return {
         name: d.name,
+        connection: promptConnection(sourceOfDataset(d, sources)?.key, sources),
         label: facts.label,
         description: facts.description,
         primaryKey: facts.primaryKey,
@@ -136,6 +140,8 @@ export interface RelationshipDraftContext {
   exclude: RelationshipPromptJoin[];
   /** Names other relationships have, in the document, the review list or the editor. */
   takenNames: string[];
+  /** The connections of the model; one for most. */
+  sources?: readonly SourceRef[];
 }
 
 /** The checked drafts of one answer; null when the answer cannot be read. */
@@ -225,6 +231,11 @@ export function finalizeRelationshipDrafts(candidate: unknown, ctx: Relationship
         overlap_ratio: undefined,
         check_status: undefined,
       });
+    }
+    const [fromSource, toSource] = [from, to].map((d) => sourceOfDataset(d, ctx.sources ?? []));
+    const isCrossSource = !!fromSource && !!toSource && fromSource.key !== toSource.key;
+    if (isCrossSource || knectaValue(fragment, 'cross_source') !== undefined) {
+      setKnectaValues(fragment, { cross_source: isCrossSource || undefined });
     }
     drafts.push({ fragment, reason: text(r.reason).slice(0, MAX_DRAFT_REASON_LENGTH) });
   }

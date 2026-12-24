@@ -154,6 +154,7 @@ describeIf('Benchmark suite install (PostgreSQL + Neo4j integration)', () => {
         name: 'unrelated model',
         connectionId: connection.id,
         databaseName: pg.database,
+        sources: { create: { key: 'main', connectionId: connection.id, databaseName: pg.database, position: 0 } },
         status: 'ready',
         model: {
           semantic_model: [
@@ -178,7 +179,11 @@ describeIf('Benchmark suite install (PostgreSQL + Neo4j integration)', () => {
     if (!app) return;
     await cleanSuite().catch(() => undefined);
     if (unrelated.ontologyId) await ontologies.delete(unrelated.ontologyId, user.id).catch(() => undefined);
-    if (unrelated.connectionId) await prisma.dataConnection.deleteMany({ where: { id: unrelated.connectionId } });
+    if (unrelated.connectionId) {
+      await prisma.semanticModelRun.deleteMany({ where: { connectionId: unrelated.connectionId } });
+      await prisma.semanticModel.deleteMany({ where: { connectionId: unrelated.connectionId } });
+      await prisma.dataConnection.deleteMany({ where: { id: unrelated.connectionId } });
+    }
     await prisma.benchmark.deleteMany({ where: { suiteKey: KEY, name: { startsWith: 'suite-it' } } });
     await prisma.auditEvent.deleteMany({ where: { actorUserId: user.id } });
     await prisma.user.deleteMany({ where: { id: user.id } });

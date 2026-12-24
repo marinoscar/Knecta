@@ -11,8 +11,15 @@ import { UpdateConnectionDto } from './dto/update-connection.dto';
 import { ConnectionQueryDto } from './dto/connection-query.dto';
 import { TestConnectionDto } from './dto/test-connection.dto';
 import { encrypt, decrypt, getEncryptionKey } from '../common/utils/encryption.util';
-import { getDriver, ConnectionParams } from './drivers';
+import { getDriver, supportsDiscovery, ConnectionParams } from './drivers';
+import { assertConnectionNotInUse, removeConnection } from './connection-removal';
 import { WarehouseConnectionPool } from './pool/warehouse-connection-pool.service';
+import { CatalogListingCache } from './catalog-cache/catalog-listing-cache.service';
+
+/** A blank text is no value (null); undefined leaves a stored value alone. */
+function blankToNull(value: string | null | undefined): string | null | undefined {
+  return typeof value === 'string' && value.trim() === '' ? null : value;
+}
 
 @Injectable()
 export class ConnectionsService {
@@ -23,6 +30,7 @@ export class ConnectionsService {
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
     @Optional() private readonly warehousePool?: WarehouseConnectionPool,
+    @Optional() private readonly catalogCache?: CatalogListingCache,
   ) {
     this.encryptionKey = getEncryptionKey();
   }
@@ -97,12 +105,12 @@ export class ConnectionsService {
     const connection = await this.prisma.dataConnection.create({
       data: {
         name: dto.name,
-        description: dto.description,
+        description: blankToNull(dto.description),
         dbType: dto.dbType,
         host: dto.host,
         port: dto.port,
-        databaseName: dto.databaseName,
-        username: dto.username,
+        databaseName: blankToNull(dto.databaseName),
+        username: blankToNull(dto.username),
         encryptedCredential,
         useSsl: dto.useSsl,
         options: dto.options as any,
@@ -153,12 +161,12 @@ export class ConnectionsService {
     // Update connection
     const updateData: any = {
       name: dto.name,
-      description: dto.description,
+      description: blankToNull(dto.description),
       dbType: dto.dbType,
       host: dto.host,
       port: dto.port,
-      databaseName: dto.databaseName,
-      username: dto.username,
+      databaseName: blankToNull(dto.databaseName),
+      username: blankToNull(dto.username),
       useSsl: dto.useSsl,
       options: dto.options as any,
     };
@@ -173,6 +181,7 @@ export class ConnectionsService {
       data: updateData,
     });
 
+    this.catalogCache?.evict(id);
     // Pooled sessions hold the old parameters and credential: close them.
     await this.warehousePool?.evict(id);
 
@@ -191,7 +200,15 @@ export class ConnectionsService {
   }
 
   /**
-   * Delete a connection
+   * 409 `CONNECTION_IN_USE` while a semantic model, or a live run without one,
+   * uses the connection. `ignoreModelIds`: models the caller deletes first.
+   */
+  async assertNotInUse(id: string, ignoreModelIds: string[] = []): Promise<void> {
+    await assertConnectionNotInUse(this.prisma, id, ignoreModelIds);
+  }
+
+  /**
+   * Delete a connection that nothing uses (else 409 `CONNECTION_IN_USE`)
    */
   async delete(id: string, userId: string) {
     // Find connection
@@ -203,10 +220,8 @@ export class ConnectionsService {
       throw new NotFoundException(`Connection with ID ${id} not found`);
     }
 
-    // Delete connection
-    await this.prisma.dataConnection.delete({
-      where: { id },
-    });
+    await removeConnection(this.prisma, id);
+    this.catalogCache?.evict(id);
     await this.warehousePool?.evict(id);
 
     // Create audit event
@@ -319,6 +334,7 @@ export class ConnectionsService {
       hasCredential: connection.encryptedCredential !== null,
       useSsl: connection.useSsl,
       options: connection.options,
+      capabilities: { discovery: supportsDiscovery(connection.dbType) },
       lastTestedAt: connection.lastTestedAt,
       lastTestResult: connection.lastTestResult,
       lastTestMessage: connection.lastTestMessage,

@@ -156,6 +156,14 @@ describe('OntologyGraph', () => {
       act(() => lastCy().pointer('mouseover', 'j'));
       expect(screen.getByRole('tooltip')).toHaveTextContent('orders_customers');
       expect(screen.getByRole('tooltip')).toHaveTextContent('customer_id = id');
+      expect(screen.getByRole('tooltip')).not.toHaveTextContent('Links two connections');
+    });
+
+    it('says on hover that a join links two connections (#648)', () => {
+      const cross = { ...joined, edges: joined.edges.map((e) => ({ ...e, properties: { ...e.properties, crossSource: true } })) };
+      render(<OntologyGraph graph={cross} />);
+      act(() => lastCy().pointer('mouseover', 'j'));
+      expect(screen.getByRole('tooltip')).toHaveTextContent('Links two connections');
     });
 
     it('finds a dataset by display label or technical name, centres it and opens it', () => {

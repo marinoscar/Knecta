@@ -99,7 +99,7 @@ function storedFieldGone(fragment: Fragment, stored: string[]): string | null {
 
 export function DatasetEditor({ modelId, modelVersion, document, source, opened, initialFragment: newFragment, fromTable, canWrite, onSaved, onClose, onReload }: DatasetEditorProps) {
   const confirm = useConfirm();
-  const [initialFragment] = useState<Fragment>(() => opened?.fragment ?? newFragment ?? emptyDataset());
+  const [initialFragment] = useState<Fragment>(() => opened?.fragment ?? newFragment ?? emptyDataset(source?.choice));
   const [rows, setRows] = useState<DraftRelationship[]>(() =>
     fromTable ? foreignKeyRows(fromTable.relationships.map((r) => r.fragment), nameOf(initialFragment)) : [],
   );
@@ -112,6 +112,8 @@ export function DatasetEditor({ modelId, modelVersion, document, source, opened,
   /** The row of a stored field is being asked for, or the field is being rejected. */
   const [fieldBusy, setFieldBusy] = useState(false);
   const ticked = rows.filter((r) => r.ticked);
+  /** #647: the connection chosen for a new dataset goes with every request about it. */
+  const datasetSource = opened ? undefined : source?.choice;
 
   const editor = useElementEditor<DatasetCheckResult>({
     modelId,
@@ -130,10 +132,10 @@ export function DatasetEditor({ modelId, modelVersion, document, source, opened,
           beforeSave: (f: Fragment, version: number, stored: StoredElement | null) => confirmRename(confirm, modelId, stored?.element ?? opened.element, f, version),
         }
       : {
-          runCheck: (f: Fragment, o: { run: boolean; modelVersion: number }) => checkDataset(modelId, f, rows, o),
+          runCheck: (f: Fragment, o: { run: boolean; modelVersion: number }) => checkDataset(modelId, f, rows, { ...o, ...(datasetSource ? { datasetSource } : {}) }),
           write: (f: Fragment, version: number) => {
             const relationships = tickedFragments(rows, nameOf(f));
-            return createElement(modelId, { kind: 'dataset', fragment: f, ...(relationships.length > 0 ? { relationships } : {}) }, version);
+            return createElement(modelId, { kind: 'dataset', fragment: f, ...(relationships.length > 0 ? { relationships } : {}), ...(datasetSource ? { datasetSource } : {}) }, version);
           },
         }),
     onSaved,
@@ -449,6 +451,7 @@ export function DatasetEditor({ modelId, modelVersion, document, source, opened,
             : {
                 ...(open.row ? { initialFragment: rowFragment(open.row, name) } : {}),
                 datasetFragment: fragment,
+                datasetSource,
                 otherDrafts,
                 onReload,
                 apply: {

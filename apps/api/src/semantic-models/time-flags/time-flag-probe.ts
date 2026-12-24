@@ -21,7 +21,8 @@ export interface TimeFlagProbeResult {
 
 export async function probeTimeFlag(
   discovery: Pick<ProfileDiscovery, 'getTopColumnValues'>,
-  connection: { connectionId: string; databaseName: string },
+  /** The connection of the field's dataset; null when it cannot be told, and nothing is read. */
+  connection: { connectionId: string; databaseName: string } | null,
   planned: Pick<PlannedTimeFlag, 'field' | 'target'>,
   settings: ProfileSettings,
 ): Promise<TimeFlagProbeResult> {
@@ -32,6 +33,7 @@ export async function probeTimeFlag(
     return { decision: 'left', reason: 'deny_pattern' };
   }
   if (!target) return { decision: 'left', reason: 'probe_failed', error: 'NotAPlainColumn' };
+  if (!connection) return { decision: 'left', reason: 'probe_failed', error: 'SourceUnknown' };
 
   let values: string[];
   try {

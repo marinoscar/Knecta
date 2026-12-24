@@ -28,7 +28,7 @@ import type {
 import { WHOLE_ONTOLOGY, type DoctorFindingsQuery } from './dto/doctor.dto';
 import type { GrantConnection } from './grant-statements';
 import { previousCompletedRunId } from './previous-run';
-import { withGrantRole } from './treatments';
+import { sourceKeyOf, withGrantRole } from './treatments';
 import { DOCTOR_SEVERITIES, emptyCounts, judgeRun, type DoctorJudgement, type DoctorCounts, type DoctorLayerResult, type DoctorVerdict } from './verdict';
 
 export interface DoctorRunSummary {
@@ -582,27 +582,39 @@ export class DoctorReadService {
     const isNew = (row: OntologyDoctorFinding) =>
       previousRunId !== null && !known.has(row.fingerprint) && row.carriedFromRunId === null && row.carriedFromCheckedAt === null;
     const foldedCount = new Map(folded.map((g) => [g.causedBy, g._count._all]));
-    const connection = await this.grantConnection(rows, reader);
+    const connectionOf = await this.grantConnections(rows, reader);
     const byId = new Map(rows.map((r) => [r.id, r]));
     return ids.flatMap((id) => {
       const row = byId.get(id);
-      return row ? [{ ...findingView(row, acknowledgements, connection), foldedCount: foldedCount.get(row.fingerprint) ?? 0, isNew: isNew(row) }] : [];
+      return row ? [{ ...findingView(row, acknowledgements, connectionOf(row)), foldedCount: foldedCount.get(row.fingerprint) ?? 0, isNew: isNew(row) }] : [];
     });
   }
 
-  /** The connection whose user or role a grant statement names; null without `connections:read`, or when no finding has such a statement. */
-  private async grantConnection(rows: OntologyDoctorFinding[], reader: FindingReader): Promise<GrantConnection | null> {
-    if (!reader.permissions.includes(PERMISSIONS.CONNECTIONS_READ)) return null;
+  /**
+   * The connection whose user or role the grant statement of a finding names:
+   * that of the source the finding is on. Null without `connections:read`, and
+   * for a finding whose source is not known (any more).
+   */
+  private async grantConnections(rows: OntologyDoctorFinding[], reader: FindingReader): Promise<(row: OntologyDoctorFinding) => GrantConnection | null> {
+    const none = () => null;
+    if (!reader.permissions.includes(PERMISSIONS.CONNECTIONS_READ)) return none;
     const row = rows.find((r) => (r.treatment as unknown as Treatment).action === 'grant_read_access');
-    if (!row) return null;
+    if (!row) return none;
     const ontology = await this.prisma.ontology.findUnique({
       where: { id: row.ontologyId },
-      select: { semanticModel: { select: { connection: { select: { dbType: true, username: true, options: true } } } } },
+      select: {
+        semanticModel: { select: { sources: { select: { key: true, connection: { select: { dbType: true, username: true, options: true } } } } } },
+      },
     });
-    if (!ontology) return null;
-    const { dbType, username, options } = ontology.semanticModel.connection;
-    const role = (options as { role?: unknown } | null)?.role;
-    return { dbType, userName: username, role: typeof role === 'string' ? role : null };
+    const sources = ontology?.semanticModel.sources ?? [];
+    return ({ evidence }) => {
+      const key = sourceKeyOf(evidence as Record<string, unknown>);
+      const source = key !== null ? sources.find((s) => s.key === key) : sources.length === 1 ? sources[0] : undefined;
+      if (!source) return null;
+      const { dbType, username, options } = source.connection;
+      const role = (options as { role?: unknown } | null)?.role;
+      return { dbType, userName: username, role: typeof role === 'string' ? role : null };
+    };
   }
 
   private async requireOntology(ontologyId: string): Promise<void> {

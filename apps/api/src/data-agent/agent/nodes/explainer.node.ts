@@ -9,9 +9,12 @@ import { extractTokenUsage } from '../utils/token-tracker';
 import { DataAgentTracer } from '../utils/data-agent-tracer';
 import { extractTextContent } from '../utils/content-extractor';
 import { buildResultCaveats, buildAnswerCheckCaveats, businessTermsCaveats, joinCheckCaveats, metricConformanceCaveats, sourceChangesCaveats, sqlAnalysisReasonText } from '../utils/result-caveats';
+import { answeringPlan, answeringSteps, databaseTypeOfStep } from '../utils/step-engine';
+import { isSourceRefusal } from '../utils/source-routing';
 import { SOURCE_CHANGED, sourceChangedText, type SourceChangeGuard } from '../utils/source-changes';
 import { buildDataLineage } from '../sql/sql-lineage';
-import { buildEvidence, conformanceEvidenceCheck, executedStatements, metricConformanceOutcome, metricUsage } from '../evidence/build-evidence';
+import { tableRef } from '../sql/sql-analysis';
+import { buildEvidence, conformanceEvidenceCheck, executedStatements, metricConformanceOutcome, metricsInReach, metricUsage } from '../evidence/build-evidence';
 import { METRIC_CONFORMANCE_CHECK } from '../verification/metric-conformance-check';
 import type { MetricConformanceOutcome } from '../evidence/types';
 import { detectVerifiedQueryUsed } from '../utils/verified-query-label';
@@ -88,7 +91,8 @@ export function createExplainerNode(
   const dataStepsOf = (state: DataAgentStateType) => {
     const resultData = state.resultData ?? {};
     return (state.stepResults ?? [])
-      .filter((r) => resultData[r.stepId])
+      // #649: a result that only feeds a combine is not the answer
+      .filter((r) => resultData[r.stepId] && r.partOf === undefined)
       .map((r) => ({ stepId: r.stepId, description: r.description, data: resultData[r.stepId] }));
   };
 
@@ -195,6 +199,26 @@ export function createExplainerNode(
           narrative,
           dataLineage: { datasets: [], joins: [], timeWindow: null, filters: [], grain: '', rowCount: null },
           caveats: sourceChangesCaveats(guardOptions.sourceChanges?.outcome()),
+          charts: [],
+        };
+        emit({ type: 'phase_artifact', phase: 'explainer', artifact: output });
+        emit({ type: 'text', content: narrative });
+        emit({ type: 'phase_complete', phase: 'explainer' });
+        return {
+          explainerOutput: output,
+          currentPhase: 'explainer',
+          tokensUsed: { prompt: 0, completion: 0, total: 0 },
+        };
+      }
+
+      // Several connections (#649): the reason is written in code, no LLM call
+      if (state.cannotAnswer && isSourceRefusal(state.cannotAnswer)) {
+        const why = state.cannotAnswer.detail ?? state.cannotAnswer.reason;
+        const narrative = `I cannot answer this question.\n\n${why}`;
+        const output: ExplainerOutput = {
+          narrative,
+          dataLineage: { datasets: [], joins: [], timeWindow: null, filters: [], grain: '', rowCount: null },
+          caveats: [why],
           charts: [],
         };
         emit({ type: 'phase_artifact', phase: 'explainer', artifact: output });
@@ -341,15 +365,15 @@ export function createExplainerNode(
       const definitionsUsed = guardOptions.evidenceInPrompt
         ? metricUsage(
             executedStatements(stepResults, state.querySpecs).map((s) => s.sql),
-            (state.contextPack?.metrics ?? []).map((m) => ({ name: m.name, expression: m.expression })),
+            metricsInReach(state.contextPack?.metrics, state.sources ? state.joinPlan : null).map((m) => ({ name: m.name, expression: m.expression })),
           )
         : [];
 
       const prompt = definitionsUsed.length > 0
         ? buildExplainerPrompt(
             state.userQuestion,
-            plan,
-            stepResults,
+            answeringPlan(plan),
+            answeringSteps(stepResults),
             verificationReport,
             state.conversationContext,
             state.userPreferences,
@@ -359,8 +383,8 @@ export function createExplainerNode(
           )
         : buildExplainerPrompt(
             state.userQuestion,
-            plan,
-            stepResults,
+            answeringPlan(plan),
+            answeringSteps(stepResults),
             verificationReport,
             state.conversationContext,
             state.userPreferences,
@@ -404,8 +428,9 @@ export function createExplainerNode(
         stepResults,
         querySpecs: state.querySpecs,
         joinPlan,
-        packDatasets: state.contextPack?.datasets?.map((d) => ({ name: d.name, source: d.source })),
+        packDatasets: state.contextPack?.datasets?.map(tableRef),
         databaseType: state.databaseType,
+        ...(state.sources ? { databaseTypeOf: (stepId: number) => databaseTypeOfStep(state, stepId) } : {}),
       });
 
       // Build caveats
@@ -449,6 +474,7 @@ export function createExplainerNode(
           : null,
         caveats: [],
         databaseType: state.databaseType,
+        ...(state.sources ? { databaseTypeOf: (stepId: number) => databaseTypeOfStep(state, stepId) } : {}),
         now: new Date().toISOString(),
       });
 

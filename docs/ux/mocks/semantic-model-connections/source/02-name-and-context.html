@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Mock 02: name and generation context</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@600;700&display=swap">
+<style>
+body{margin:0;background:#0b1220}
+a{color:#6cb4e8}a:hover{color:#9acff2}
+button{font:inherit;cursor:pointer}
+</style>
+</head>
+<body>
+<div class="frame" style="width: 1440px">
+<div style="box-sizing: border-box; background: #0b1220; color: #e8edf5; font-family: Inter, system-ui, sans-serif; font-size: 14px">
+<div style="display: flex; align-items: center; justify-content: space-between; padding: 14px 32px; border-bottom: 1px solid #253047; background: #141d2e">
+<div style="font-family: 'Space Grotesk', Inter, sans-serif; font-weight: 700; font-size: 22px"><span style="color: #6cb4e8">k</span>necta</div>
+<div style="display: flex; align-items: center; gap: 12px; color: #a0aabb"><span>María López</span><div style="width: 34px; height: 34px; border-radius: 50%; background: #253047; color: #e8edf5; display: flex; align-items: center; justify-content: center; font-weight: 600; font-size: 13px">ML</div></div>
+</div>
+<div style="max-width: 1376px; margin: 0 auto; padding: 28px 32px 32px; display: flex; flex-direction: column; gap: 20px">
+<div style="display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px">
+<div>
+<a href="#models" style="text-decoration: none; font-size: 13px">← Semantic models</a>
+<h1 style="margin: 6px 0 4px; font-family: 'Space Grotesk', Inter, sans-serif; font-size: 30px; font-weight: 700">New semantic model</h1>
+<div style="color: #a0aabb">Name the model and give the agent the context it needs. The context is the most important input.</div>
+</div>
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-weight: 500">
+<span style="width: 26px; height: 26px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 13px; background: #6cb4e8; color: #0b1220">✓</span><span>Choose tables</span>
+<span style="width: 40px; height: 1px; background: #253047"></span>
+<span style="width: 26px; height: 26px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 13px; background: #6cb4e8; color: #0b1220">2</span><span>Name and context</span>
+<span style="width: 40px; height: 1px; background: #253047"></span>
+<span style="width: 26px; height: 26px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 13px; background: #253047; color: #a0aabb">3</span><span style="color: #a0aabb">Generate</span>
+</div>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start">
+<div style="flex: 999 1 600px; min-width: 0; display: flex; flex-direction: column; gap: 16px">
+<div style="background: #141d2e; border: 1px solid #253047; border-radius: 10px; padding: 20px; display: flex; flex-direction: column; gap: 14px">
+<div style="font-family: 'Space Grotesk', Inter, sans-serif; font-weight: 600; font-size: 18px">Name</div>
+<label style="display: flex; flex-direction: column; gap: 6px"><span style="font-size: 12px; color: #a0aabb">Model name (required)</span><input type="text" value="Ventas y operaciones" readonly style="height: 48px; box-sizing: border-box; border: 1px solid #6cb4e8; border-radius: 8px; padding: 0 14px; background: transparent; color: #e8edf5; font: inherit; font-size: 16px; outline: 0"></label>
+<label style="display: flex; flex-direction: column; gap: 6px"><span style="font-size: 12px; color: #a0aabb">Short description (optional)</span><input type="text" value="Orders, returns and supplier purchases across the sales warehouse and the ERP" readonly style="height: 44px; box-sizing: border-box; border: 1px solid #253047; border-radius: 8px; padding: 0 14px; background: transparent; color: #e8edf5; font: inherit; outline: 0"></label>
+</div>
+<div style="background: #141d2e; border: 1px solid #253047; border-radius: 10px; padding: 20px; display: flex; flex-direction: column; gap: 14px">
+<div style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 10px"><span style="font-family: 'Space Grotesk', Inter, sans-serif; font-weight: 600; font-size: 18px">Generation context</span><span style="color: #4ade80; font-weight: 500">No length limit</span></div>
+<div style="color: #a0aabb; line-height: 1.55">Tell the agent what it cannot see in the data: what the business calls things, how the connections relate, what to ignore. Every AI step reads all of it, and it is saved with the model.</div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px">
+<button style="height: 44px; padding: 0 14px; border-radius: 22px; border: 1px solid #6cb4e8; background: #1c2a42; color: #e8edf5">Write</button>
+<button style="height: 44px; padding: 0 14px; border-radius: 22px; border: 1px solid #253047; background: transparent; color: #e8edf5">Preview</button>
+<span style="flex: 1"></span>
+<button style="height: 44px; padding: 0 14px; border-radius: 8px; border: 1px solid #253047; background: transparent; color: #6cb4e8; font-weight: 600">+ Add text file</button>
+<button style="height: 44px; padding: 0 14px; border-radius: 8px; border: 1px solid #253047; background: transparent; color: #6cb4e8; font-weight: 600">Insert outline</button>
+</div>
+<div style="border: 1px solid #253047; border-radius: 8px; background: #0b1220; padding: 16px 18px; font-family: ui-monospace, Menlo, monospace; font-size: 13px; line-height: 1.7; min-height: 330px">
+<div style="color: #6cb4e8"># Business</div>
+<div>We sell industrial parts to distributors in Costa Rica, Panamá and Colombia.</div>
+<div>An "order" is a customer order. A "purchase order" is what we send a supplier.</div>
+<div style="height: 12px"></div>
+<div style="color: #6cb4e8"># How the connections relate</div>
+<div>ORDER_LINES.PRODUCT_SKU in Ventas Warehouse is the same code as</div>
+<div>purchase_orders.item_code in Operaciones. Customer ids do not match: the</div>
+<div>warehouse uses CUSTOMER_KEY, the ERP uses the tax id (cedula_juridica).</div>
+<div style="height: 12px"></div>
+<div style="color: #6cb4e8"># Rules</div>
+<div>Net sales exclude returns and orders with STATUS = 'TEST'.</div>
+<div>Fiscal year starts on October 1. Amounts are in USD unless the column ends in _CRC.</div>
+<div style="height: 12px"></div>
+<div style="color: #6cb4e8"># Ignore</div>
+<div>Columns that start with ETL_ and every table in the audit schema.</div>
+<div style="color: #a0aabb">▍</div>
+</div>
+<div style="display: flex; flex-direction: column; gap: 8px">
+<div style="font-size: 12px; letter-spacing: 0.06em; color: #a0aabb; font-weight: 600">ADDED FILES</div>
+<div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; border: 1px solid #253047; border-radius: 8px; padding: 4px 4px 4px 14px"><span>Glosario de ventas.md <span style="color: #a0aabb">· 18,400 words · added by Javier Castillo</span></span><button aria-label="Remove file" style="width: 44px; height: 44px; background: transparent; border: 0; color: #a0aabb; font-size: 18px">×</button></div>
+<div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; border: 1px solid #253047; border-radius: 8px; padding: 4px 4px 4px 14px"><span>Diccionario ERP.txt <span style="color: #a0aabb">· 41,900 words</span></span><button aria-label="Remove file" style="width: 44px; height: 44px; background: transparent; border: 0; color: #a0aabb; font-size: 18px">×</button></div>
+</div>
+<div style="border-top: 1px solid #253047; padding-top: 14px; display: flex; flex-direction: column; gap: 8px">
+<div style="display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px"><span>About 82,000 tokens</span><span style="color: #a0aabb">8% of what the selected model can read at once</span></div>
+<div style="height: 8px; border-radius: 4px; background: #253047"><div style="width: 8%; height: 8px; border-radius: 4px; background: #6cb4e8"></div></div>
+<div style="color: #a0aabb; font-size: 13px">Knecta does not cut the text. It warns only if the context is larger than the model can read in one call.</div>
+</div>
+</div>
+</div>
+<div style="flex: 1 1 320px; display: flex; flex-direction: column; gap: 16px">
+<div style="background: #141d2e; border: 1px solid #253047; border-radius: 10px; padding: 20px; display: flex; flex-direction: column; gap: 10px; color: #a0aabb">
+<div style="font-family: 'Space Grotesk', Inter, sans-serif; font-weight: 600; font-size: 18px; color: #e8edf5">Your selection</div>
+<div style="display: flex; justify-content: space-between; gap: 12px"><span>Tables</span><span style="color: #e8edf5; text-align: right">11</span></div>
+<div style="display: flex; justify-content: space-between; gap: 12px"><span>Connections</span><span style="color: #e8edf5; text-align: right">Ventas Warehouse, Operaciones</span></div>
+<div style="display: flex; justify-content: space-between; gap: 12px"><span>Columns to profile</span><span style="color: #e8edf5; text-align: right">about 260</span></div>
+<a href="Main.dc.html" style="text-decoration: none; font-weight: 500">Change tables</a>
+</div>
+<div style="background: #141d2e; border: 1px solid #253047; border-radius: 10px; padding: 20px; display: flex; flex-direction: column; gap: 12px; line-height: 1.55">
+<div style="font-family: 'Space Grotesk', Inter, sans-serif; font-weight: 600; font-size: 18px">What to write</div>
+<div><strong>Business words.</strong> <span style="color: #a0aabb">Names people use that differ from column names.</span></div>
+<div><strong>Links between connections.</strong> <span style="color: #a0aabb">Which keys mean the same thing in two systems, and which do not.</span></div>
+<div><strong>Rules.</strong> <span style="color: #a0aabb">How a number is counted, fiscal calendar, currency.</span></div>
+<div><strong>What to leave out.</strong> <span style="color: #a0aabb">Technical columns and tables nobody asks about.</span></div>
+</div>
+<div style="background: #141d2e; border: 1px solid #253047; border-radius: 10px; padding: 20px; display: flex; flex-direction: column; gap: 10px; line-height: 1.55">
+<div style="font-family: 'Space Grotesk', Inter, sans-serif; font-weight: 600; font-size: 18px">Where it is used</div>
+<div style="color: #a0aabb">Describing tables and fields, finding relationships within and across connections, proposing metrics, and every later regeneration or suggestion. Edit it any time with the model's Context button.</div>
+</div>
+</div>
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center">
+<a href="Main.dc.html" style="text-decoration: none; font-weight: 600; padding: 12px 4px">← Back to tables</a>
+<a href="Generate.dc.html" style="text-decoration: none; height: 44px; padding: 0 22px; border-radius: 8px; background: #6cb4e8; color: #0b1220; font-weight: 600; display: inline-flex; align-items: center">Next: generate →</a>
+</div>
+</div>
+</div>
+</div>
+</body>
+</html>

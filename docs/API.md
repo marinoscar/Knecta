@@ -1612,6 +1612,8 @@ The database connections API allows users to store and manage connection configu
 
 **Note:** Password field is never returned; `hasCredential` indicates if a password is stored. Access control is enforced through RBAC permissions.
 
+Each connection, here and in `GET /connections/:id`, also has `capabilities: { "discovery": boolean }`: whether its databases, schemas, tables and columns can be listed. `true` for `postgresql`, `snowflake`, `s3` and `azure_blob`; `false` for `mysql`, `sqlserver` and `databricks`.
+
 ---
 
 #### GET /connections/:id
@@ -1640,7 +1642,8 @@ The database connections API allows users to store and manage connection configu
     "lastTestResult": true,
     "lastTestMessage": "Connection successful",
     "createdAt": "2024-01-01T00:00:00.000Z",
-    "updatedAt": "2024-01-01T12:00:00.000Z"
+    "updatedAt": "2024-01-01T12:00:00.000Z",
+    "capabilities": { "discovery": true }
   }
 }
 ```
@@ -1758,6 +1761,8 @@ The database connections API allows users to store and manage connection configu
 
 **Fields:** All fields are optional. Only provided fields will be updated.
 
+`databaseName`, `description` and `username` also accept `null` (or a blank string), which clears the stored value. An omitted field is left unchanged.
+
 **Note on Password Updates:**
 - Omitting `password` field preserves the existing credential
 - Setting `password` to an empty string (`""`) clears the stored credential
@@ -1805,6 +1810,17 @@ The database connections API allows users to store and manage connection configu
 
 **Error Cases:**
 - 404 Not Found - Connection not found or belongs to another user
+- 409 Conflict `CONNECTION_IN_USE` - A semantic model uses the connection (through any of its sources, or a run on it), or a generation run without a model is still live and names it in its `selection` (counted in `details.activeRuns`); nothing is deleted:
+
+```json
+{
+  "code": "CONNECTION_IN_USE",
+  "message": "...",
+  "details": { "semanticModels": [{ "id": "uuid", "name": "Sales" }], "activeRuns": 0 }
+}
+```
+
+Delete the listed semantic models first, or wait for the live run to end (or cancel it). Ended runs left over without a model are deleted with the connection.
 
 **Note:** Cannot delete connections owned by other users. Credentials are securely wiped from database.
 
@@ -1851,6 +1867,8 @@ The database connections API allows users to store and manage connection configu
   }
 }
 ```
+
+A successful PostgreSQL test also returns `database`, the database it opened. With no `databaseName`, that is the login's default database, or `postgres` when the default cannot be opened, and `message` names it. The same applies to `POST /connections/:id/test`.
 
 **Use Case:** Test connection parameters before creating or updating a connection.
 
@@ -1899,6 +1917,180 @@ The database connections API allows users to store and manage connection configu
 - 403 Forbidden - Insufficient permissions
 
 **Use Case:** Verify that stored connection still works or troubleshoot connection issues.
+
+---
+
+### Catalog
+
+Browse and search the tables of every connection. Read-only: names, types, row estimates, column counts and comments, never a data value.
+
+Common to all five routes:
+
+- **Requires** `connections:read` (403 without it). Not audited.
+- **Rate limit:** 120 requests per user per minute, over all catalog routes. Over it: 429 `TOO_MANY_REQUESTS` with `details.retryAfterSeconds`.
+- **Logs** hold ids, counts, reason codes and timings. The `q` of `/catalog/connections` and `/catalog/tables` is redacted from logged URLs.
+- Database, schema and table listings are kept in memory for 5 minutes ([cache](specs/DATABASE-CONNECTIONS.md#catalog)).
+- A query or body that does not pass validation is a 400.
+
+| Status and code | When |
+|---|---|
+| 404 | A named connection does not exist |
+| 422 `SOURCE_NOT_DISCOVERABLE` | A named connection's type cannot list tables (`details`: `connectionId`, `reason: "no_discovery"`) |
+| 503 `CATALOG_UNAVAILABLE` | Tree or columns: the source could not be read (`details.reason`: `permission_denied`, `discovery_failed` or `timeout`) |
+
+#### GET /catalog/connections
+
+The connections tables can be picked from, by name. Reads no data source.
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `q` | string (max 200) | - | Text in the connection name, ignoring case |
+| `kind` | enum | - | `warehouse` or `files` (`files`: `s3` and `azure_blob`) |
+
+**Response:** all matching connections, not paged.
+
+```json
+{
+  "data": [
+    {
+      "id": "uuid",
+      "name": "Sales warehouse",
+      "dbType": "postgresql",
+      "kind": "warehouse",
+      "databaseName": null,
+      "capabilities": { "discovery": true },
+      "lastTestedAt": "2026-01-01T12:00:00.000Z",
+      "tableCountEstimate": 1240
+    }
+  ]
+}
+```
+
+`tableCountEstimate` is present only when every listing of the connection (its databases when none is set, their schemas and tables) is in memory. It counts tables, views and file datasets.
+
+#### GET /catalog/connections/:id/tree
+
+One level of a connection.
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `database` | string | - | List the schemas of this database |
+| `refresh` | `true` \| `false` | `false` | Read again what is in memory |
+
+**Without `database`:** `{ "databases": [{ "name": "sales" }] }`. A connection with a database set answers only that one. Otherwise it is every database the login may read.
+
+**With `database`:** the name matches exactly, or else ignoring case. The response has the stored letter case.
+
+```json
+{
+  "data": {
+    "database": "sales",
+    "schemas": [
+      { "name": "public", "tableCount": 42 },
+      { "name": "archive", "tableCount": null, "reason": "timeout" }
+    ]
+  }
+}
+```
+
+`tableCount` is the number of tables and views. It is `null`, with `reason` (`timeout`, `permission_denied` or `discovery_failed`), for a schema that could not be listed. The counts have 8 seconds together. Listing the databases and schemas has 30 seconds.
+
+**Errors:** the common ones, and 404 `DATABASE_NOT_FOUND` (the connection has no such database, or its login may not read it).
+
+#### GET /catalog/tables
+
+One sorted, paged list of the tables of one or more connections.
+
+| Parameter | Type | Default | Max | Description |
+|-----------|------|---------|-----|-------------|
+| `connectionIds` | UUID, repeated | required | 20 | `?connectionIds=a&connectionIds=b`. Repeats of an id count once |
+| `database` | string | - | 500 chars | Only this database (exact, or else ignoring case) |
+| `schema` | string | - | 500 chars | Only this schema (same matching) |
+| `q` | string | - | 200 chars | Text in the table name, ignoring case |
+| `type` | enum | - | - | `table`, `view` or `files` |
+| `sort` | enum | `name` | - | `name` ascending; `rows` descending, unknown last, then by name |
+| `page` | number | 1 | - | 1-indexed |
+| `pageSize` | number | 50 | 100 | |
+| `refresh` | `true` \| `false` | `false` | - | Read again what is in memory |
+
+At least one of `q`, `database` and `schema` is required (400). There is no unbounded listing. A database or schema that a connection does not have gives no tables from it, and is no error.
+
+**Response:**
+
+```json
+{
+  "data": {
+    "items": [
+      {
+        "connectionId": "uuid",
+        "connectionName": "Sales warehouse",
+        "dbType": "postgresql",
+        "database": "sales",
+        "schema": "public",
+        "name": "orders",
+        "type": "table",
+        "rowCountEstimate": 120000,
+        "columnCount": 14,
+        "comment": "One row per order"
+      }
+    ],
+    "total": 1,
+    "page": 1,
+    "pageSize": 50,
+    "partial": [{ "connectionId": "uuid", "reason": "timeout" }]
+  }
+}
+```
+
+- `rowCountEstimate`, `columnCount` and `comment` are left out when the engine's table listing does not give them ([by engine](specs/DATABASE-CONNECTIONS.md#catalog)). A comment is cut at 300 characters.
+- `type` is `files` for every table of an `s3` or `azure_blob` connection.
+- Each connection has 8 seconds. One that fails or runs out of time is in `partial`, and `items` and `total` hold what was read of it. The request still answers 200. Each connection has one reason: `timeout` first, then `permission_denied`, then `discovery_failed`.
+
+#### POST /catalog/tables/resolve
+
+Every table a filter matches, for "Select all". Writes nothing and answers 200.
+
+**Request body:** the filter of `GET /catalog/tables`, with no other field.
+
+```json
+{ "filter": { "connectionIds": ["uuid"], "database": "sales", "schema": "public", "q": "order", "type": "table" } }
+```
+
+`connectionIds` is required (1-20), and at least one of `q`, `database` and `schema`.
+
+**Response:** the matches by name, at most 2,000. The time limit and `partial` are those of `GET /catalog/tables`, so check `partial` before treating the list as complete.
+
+```json
+{
+  "data": {
+    "items": [
+      {
+        "connectionId": "uuid",
+        "database": "sales",
+        "schema": "public",
+        "table": "orders",
+        "type": "table",
+        "rowCountEstimate": 120000,
+        "columnCount": 14
+      }
+    ],
+    "total": 1,
+    "partial": []
+  }
+}
+```
+
+**Errors:** the common ones, and 422 `SELECTION_TOO_LARGE` when more than 2,000 tables match (`details`: `total`, `max`).
+
+#### GET /catalog/tables/columns
+
+The columns of one table. All four parameters are required: `connectionId`, `database`, `schema`, `table`. Names are passed to the source as given, so use the letter case the listings return.
+
+**Response:** an array, as `GET /connections/:id/databases/:database/schemas/:schema/tables/:table/columns` gives it: `name`, `dataType`, `nativeType`, `isNullable`, `isPrimaryKey`, and where known `defaultValue`, `maxLength`, `numericPrecision`, `numericScale`, `comment`. Columns are not kept in memory. The request has 30 seconds.
+
+#### Schema discovery: table listing
+
+`GET /connections/:id/databases/:database/schemas/:schema/tables` returns, per table, `name`, `schema`, `database`, `type` (`TABLE` or `VIEW`) and optionally `rowCountEstimate`, `columnCount` (PostgreSQL) and `comment` (PostgreSQL and Snowflake, not cut).
 
 ---
 
@@ -2192,9 +2384,11 @@ Every stored model is validated against the vendored official Ossie 0.1.1 JSON S
 
 | Method | Path | Permission | Notes |
 |--------|------|------------|-------|
-| GET | `/semantic-models`, `/semantic-models/:id` | `semantic_models:read` | Each model carries `specVersion`, `specValid`, `specProblems` (`[{ pointer, message }]`) and `specValidatedAt`; all `null` before the first validation. `GET /semantic-models/:id` also returns `lastRun: { id, outcome, failedTables } \| null` and `failedTables: [{ table, reasonCode, message, runId }]` (outstanding failed tables of all completed runs, SMQ.16). Both carry `hasGenerationContext` (SMS.1), never the context text |
-| GET | `/semantic-models/:id/context` | `semantic_models:read` | SMS.1: 200 `{ semanticModelId, context (string or null), length, createdBy: { id, name } \| null, updatedBy: { id, name } \| null, updatedAt, modelVersion }`; 404 unknown model. The generation context every AI run on the model reads with the run instructions; a model created by `POST /semantic-models/runs` starts with the run's `instructions` |
-| PUT | `/semantic-models/:id/context` | `semantic_models:write` | SMS.1: body `{ context }` (at most 8,000 characters, trimmed; `""` clears it). `If-Match` model version required: 428 absent, 409 `MODEL_VERSION_STALE`, 400 unreadable or a body over the limit. 200 the GET shape plus `changed`; a change raises `modelVersion`, the same text changes nothing. Audited `semantic_model.context_updated` (`semanticModelId`, `source`, `length`, `previousLength`, `cleared`, `modelVersion`); the text is never logged or audited |
+| GET | `/semantic-models`, `/semantic-models/:id` | `semantic_models:read` | Each model carries `sources` (see "Sources and runs" below); list filter `?connectionId=` matches any source. Each model carries `specVersion`, `specValid`, `specProblems` (`[{ pointer, message }]`) and `specValidatedAt`; all `null` before the first validation. `GET /semantic-models/:id` also returns `lastRun: { id, outcome, failedTables } \| null` and `failedTables: [{ table, reasonCode, message, runId }]` (outstanding failed tables of all completed runs, SMQ.16). Both carry `hasGenerationContext` (SMS.1), never the context text |
+| GET | `/semantic-models/:id/context` | `semantic_models:read` | 200 `{ semanticModelId, context (joined text, or null), parts: [{ id, kind: text\|file, title, text, addedBy: { id, name } \| null, addedAt }], length, createdBy: { id, name } \| null, updatedBy: { id, name } \| null, updatedAt, modelVersion }`; 404 unknown model. `context` is what every AI step on the model reads: the parts separated by a blank line, a file preceded by `### File: <title>` |
+| PUT | `/semantic-models/:id/context` | `semantic_models:write` | Body `{ parts: [{ id?, kind: text\|file, title (≤ 500), text }] }` (the whole list, in order) or `{ context }` (one text part), not both; `[]` or `""` clears. No length limit (20 MB [transport limit](#generation-context-size)); text is stored as sent and a part with only white space is left out. A part sent with its `id` keeps `addedBy` and `addedAt`. `If-Match` model version required: 428 absent, 409 `MODEL_VERSION_STALE`; 400 invalid body or text that cannot be stored; 413 `PAYLOAD_TOO_LARGE`. 200 the GET shape plus `changed`; a change raises `modelVersion`, the same context changes nothing. Audited `semantic_model.context_updated` (`semanticModelId`, `source`, `parts`, `length`, `previousLength`, `cleared`, `modelVersion`); the text is never logged or audited |
+| POST | `/semantic-models/context/measure` | `semantic_models:read` | Size of a context. Body `{ parts }` or `{ text }`, `provider?`, `tables?`, `columns?`. 200 `{ characters, tokensEstimate, estimateMethod: "characters_per_4", modelWindowTokens, share, fitsOneCall, perRunCalls, perRunTokensEstimate }`; the window fields are null when unknown, the per-run fields without `tables` and `columns`. Stores nothing, calls no model, not audited. 400, 413. See [`SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md#measure) |
+| POST | `/semantic-models/runs` | `semantic_models:generate` and `connections:read` | Create a generation run (see "Sources and runs" below and [`SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md#api-endpoints)). The context is at most one of `contextParts: [{ kind: text\|file, title, text }]`, `context` and `instructions` (older name); no length limit (20 MB transport limit). 400 invalid body, more than one of the three, or text that cannot be stored; 409 `SEMANTIC_MODEL_NAME_TAKEN`; 413 `PAYLOAD_TOO_LARGE`. It becomes the context of the new model |
 | PATCH | `/semantic-models/:id` | `semantic_models:write` | A `model` body runs the structural checks first: 422 `{ message: "Semantic model validation failed", details: { fatalIssues, warnings } }`. Then it is normalized and validated: 422 `OSSIE_SCHEMA_INVALID` with `details: { specVersion, problems: [{ pointer, message }], truncated }`. Nothing is saved on either. With a `model`, 503 `BULK_TIMEOUT` when the write takes too long: nothing is changed. A success response adds `validation.normalization` |
 | POST | `/semantic-models/validate` | `semantic_models:write` | 200 `{ isValid, fatalIssues, fixedIssues, warnings, specVersion, specValid, problems, truncated, normalization }`; saves nothing |
 | GET | `/semantic-models/:id/yaml` | `semantic_models:read` | 200 `{ yaml, name, specVersion, specValid, problems }`; the YAML editor's read. Delegates to the export code (stored 0.1.1 shape) and is not refused when the document does not conform. Not audited |
@@ -2202,13 +2396,57 @@ Every stored model is validated against the vendored official Ossie 0.1.1 JSON S
 | POST | `/semantic-models/:id/import` | `semantic_models:write` | Import an Ossie 0.1.1 document, `replace` or `merge`, with `dryRun`; `If-Match` required to apply; audited `semantic_model.imported`; see below |
 | POST | `/semantic-models/:id/validate` | `semantic_models:write` | Validate against Ossie and Knecta's checks; no body checks and stores the stored model's result; see below |
 
-- `lastRun.outcome` is `completed`, `completed_with_warnings`, `failed` or `null` (no report); `failedTables` is `[{ table, reasonCode, message }]` with `reasonCode` one of `discovery_failed`, `llm_error`, `invalid_response`, `unknown_error`.
+- `lastRun.outcome` is `completed`, `completed_with_warnings`, `failed` or `null` (no report); `failedTables` is `[{ table, sourceKey?, database?, reasonCode, message }]` with `reasonCode` one of `discovery_failed`, `llm_error`, `invalid_response`, `unknown_error`.
 - Fatal structural checks: a relationship to a missing dataset, relationship or primary-key columns that name no field, duplicate dataset, field, relationship or metric names, a `primary_key` that is not an array. A column that differs from a field only in letter case is fixed automatically.
-- `GET /semantic-models/runs/:runId`, `POST /semantic-models/runs/:runId/cancel` and `GET /semantic-models/:id/runs` return `report` on each run (`null` on runs recorded before SMQ.2): `{ version: 1, outcome, datasets: { selected, generated, failed[] }, relationships, metrics, validation: { fatal, warnings, autoFixes }, review: { ran, skippedReason?, findings }, phases[] }`.
-- `POST /semantic-models/runs/:runId/stream` (SSE): a model with a fatal issue, structural or Ossie schema (`validation.fatal` entries `Ossie schema: <pointer> <message>`), ends the run as `failed`, **no `ready` model is saved**, and the stream sends `run_error` `{ message, report }`. Otherwise `run_complete` `{ semanticModelId, tokensUsed, failedTables, report, duration }`.
+- `GET /semantic-models/runs/:runId`, `POST /semantic-models/runs/:runId/cancel` and `GET /semantic-models/:id/runs` return `cachedTokens` (prompt tokens read from the provider's cache, or `null`) and `report` on each run (`null` on runs recorded before SMQ.2): `{ version: 1, outcome, datasets: { selected, generated, failed[] }, relationships, metrics, validation: { fatal, warnings, autoFixes }, review: { ran, skippedReason?, findings }, phases[] }`.
+- `POST /semantic-models/runs/:runId/stream` (SSE): a model with a fatal issue, structural or Ossie schema (`validation.fatal` entries `Ossie schema: <pointer> <message>`), ends the run as `failed`, **no `ready` model is saved**, and the stream sends `run_error` `{ message, report }`. A context that does not fit the model ends the run with `run_error` `{ message, code: "CONTEXT_EXCEEDS_MODEL_WINDOW", details }` ([context size](#generation-context-size)). Otherwise `run_complete` `{ semanticModelId, tokensUsed, failedTables, report, duration }`.
 - `POST /semantic-models/runs/:runId/cancel` (`semantic_models:generate`; 400 unless the run is `pending`, `planning` or `executing`) sets the run to `cancelled` and stops it (SMQ.14): the stream reads the status every 2 seconds, aborts the graph, sends `run_cancelled` `{ message }` and ends. No model is saved, the run stays `cancelled` (never turned into `completed` or `failed`) and has no report. A person can reopen a running run by polling `GET /semantic-models/runs/:runId` (its `progress` holds the current step, percent, tables done and tokens); the stream is not called again, since calling it starts the run.
 
 `pointer` is a JSON Pointer into the document; `message` never contains a value from it. Models stored before SMQ.4 are converted once with `node scripts/backfill-semantic-model-extensions.mjs [--dry-run]`.
+
+#### Sources and runs (#638)
+
+Spec: [`SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md#sources-of-a-model-638).
+
+Models carry `sources: [{ key, connectionId, connectionName, dbType, databaseName }]`, first source first (`databaseName` may be null). `connectionId` and `databaseName` on a model or a run are **deprecated**: they hold the first source and are kept for one release. `GET /semantic-models?connectionId=` matches a model with any source on that connection.
+
+**POST /semantic-models/runs** creates a generation run. **Permissions:** `semantic_models:generate` and `connections:read`.
+
+```json
+{
+  "name": "Sales",
+  "description": "Orders and customers",
+  "selection": [{ "connectionId": "uuid", "database": "shop", "schema": "public", "table": "orders" }],
+  "instructions": "optional, no length limit (or contextParts, or context)",
+  "dataImportId": "optional uuid"
+}
+```
+
+`name` is required (at most 255 characters); `description` is optional (at most 1,000). The older body is deprecated and still accepted: `{ name, connectionId, databaseName, selectedSchemas, selectedTables: ["schema.table"], ... }`. Send `selection` or these four fields, not both.
+
+201 returns the run with `selection` (`[{ connectionId, database, schema, table }]`) and `description` (null when none was given). The other run routes return both fields too.
+
+The name check is made here only, against existing models. There is no database constraint: renames and existing duplicates are not affected, and two runs at the same time can still end with one name.
+
+`GET /semantic-models/runs/:runId` also returns `contextParts` (`[{ kind: text|file, title, text }]`, or `null` when the run stored none). The creation answer and the run lists do not.
+
+`GET /semantic-models/runs/:runId`, `GET /semantic-models/runs` and `GET /semantic-models/:id/runs` (`semantic_models:read`) add to each run:
+
+- `sources: [{ key, connectionId, connectionName, dbType, databaseName }]`, one per connection and database, in the order of the run's tables; derived like `selection` for an older run. `key` is that of the source of the run's model that reads it, `null` when the run has no model or the model has no such source; two databases read through one source share its key. `connectionName` and `dbType` are `null` when the connection was deleted. Names only, as in the `sources` of a model.
+- `contextSummary: { parts, files, characters }`: counts, never the text. `files` are the parts that are files; `characters` is the length of the joined text the AI read. All are 0 for a run without a context. `parts` and `files` are `null` when the run recorded its context as one text only (a regeneration, or a run from before #642).
+
+| Status and code | When |
+|---|---|
+| 400 | Invalid body; `selection` together with the older fields; data import not `ready` or its connection not selected |
+| 403 | Missing `semantic_models:generate` or `connections:read` |
+| 404 | A connection or the data import does not exist |
+| 409 `SEMANTIC_MODEL_NAME_TAKEN` | A semantic model already has the name, compared trimmed and without case. No run is created |
+| 422 `SELECTION_TOO_LARGE` | Over 2,000 tables or 20 connections (`details: { limit: tables\|connections, max }`) |
+| 422 `SOURCE_NOT_DISCOVERABLE` | A connection cannot list tables, or was never tested successfully (`details: { connectionId, reason: no_discovery\|not_tested }`). A data import connection needs no test |
+
+A run over more than one source (connection and database) produces one model. Each table is read on its own connection; a source that cannot be read fails only its own tables (`discovery_failed`). With several sources, `report.sources` is `[{ sourceKey, tables, failedTables, durationMs }]`, failed tables and progress events carry `sourceKey`, and a metric over several sources is kept as `not_checked` with `cross_source_metric`. Relationships between connections are found and proven by their own step, with the stream event `relationship_checked`, `progress.relationships` and `report.relationships.crossSource` ([spec](specs/SEMANTIC-MODELS.md#relationships-between-connections-645)). Questions that need several sources are described in [`DATA_AGENT.md`](specs/DATA_AGENT.md), section 18.
+
+A route that needs the connection of a model (rechecks, remap, drafts, drift, regeneration, verified queries and the like) answers 409 `MODEL_SOURCE_MISSING` when the model has none.
 
 #### GET /semantic-models/:id/export
 
@@ -2219,6 +2457,8 @@ Export a semantic model as an Ossie document, sent as an attachment. **Permissio
 | `format` | `yaml`, `json` | `yaml` |
 | `spec` | `0.1.1` (the stored shape), `0.3` (Ossie `0.3.0.dev0`, produced by the export adapter) | `0.1.1` |
 
+In the 0.3 shape, a dataset's `source` is an object, `{ "kind": "table", "identifier": ["shop", "public", "orders"] }`, with the names unquoted; a `source` that names no table stays a string. The 0.1.1 export is unchanged: `source` is the string `database.schema.table`, with a part in double quotes only when it needs them.
+
 Response headers: `X-Ossie-Spec-Version`; `X-Ossie-Spec-Status` (`released` or `development`: 0.3 is an unreleased, mutable upstream version); `X-Ossie-Schema-Valid` (`true` or `false` against the pinned JSON Schema of that version; an invalid document is still sent); for `spec=0.3` also `X-Ossie-Lossy-Mappings` (how many mappings could not carry information portably). Storage stays 0.1.1. Errors: 400 no model data or invalid `format`/`spec`, 404 unknown model. Each download is audited `semantic_model.exported` with `{ semanticModelId, format, spec, specVersion, schemaValid, problems, datasets, fields, relationships, metrics, lossyMappings }` (counts only, never the document). See [`SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md#ossie-03-export-smq17).
 
 #### POST /semantic-models/:id/import
@@ -2226,14 +2466,15 @@ Response headers: `X-Ossie-Spec-Version`; `X-Ossie-Spec-Status` (`released` or `
 Import an Ossie 0.1.1 document into a semantic model (SMQ.15). **Permission:** `semantic_models:write`.
 
 ```json
-{ "document": "<YAML or JSON text> | { ...object }", "format": "yaml | json (optional)", "mode": "replace | merge", "dryRun": false }
+{ "document": "<YAML or JSON text> | { ...object }", "format": "yaml | json (optional)", "mode": "replace | merge", "dryRun": false, "sourceMap": { "<database or source_key>": "<source key of the model>" } }
 ```
 
 - `document`: text up to 1,000,000 characters, or an object; the request body limit is 1 MiB (413 above). Text is read as YAML (which also reads JSON) with the core schema, so a date-like value stays a string; `format: "json"` reads it as strict JSON. A parsed document may expand to at most 200,000 values (YAML aliases count each time).
 - `mode: replace` makes the document the model. `mode: merge` adds and updates by name and never removes: model-level properties and a dataset's own properties given by the import replace the stored ones (those left out are kept); fields, dataset metrics, relationships and model metrics are replaced whole by name, new names are appended.
 - The document is checked like a PATCH: the structural validator (fixes what it can), normalization (root `version`, Knecta values into `custom_extensions`), then the pinned Ossie 0.1.1 schema. In `merge` the imported document must pass the schema and the merged result both checks.
+- `sourceMap` (optional, at most 100 entries): which source of the model a database or `source_key` of the document is, where they differ. Each dataset is resolved by its `source_key`, else by the database in its `source`, through the map first; with one source, a database the stored document already names is that source's. A dataset in no source of the model (or in more than one) is 422 `IMPORT_SOURCE_UNMAPPED` with `details.unmapped: [{ dataset, source }]`, also on a dry run. `source_key` is rewritten to the model's key; the text of `source` does not change. See [Dataset source](specs/SEMANTIC-MODELS.md#dataset-source-639).
 - `dryRun: true` saves nothing and answers 200 even when the document has problems (`valid: false`, `problems`, `diff: null`). Applying needs `If-Match: <modelVersion>`: 428 `IF_MATCH_REQUIRED` absent, 400 `INVALID_IF_MATCH` unreadable, 409 `MODEL_VERSION_STALE` stale (also on a dry run that sends a stale one).
-- Every dataset `source` (`database.schema.table`, or `schema.table` in the model's database) is looked up on the model's connection with one catalog listing per schema (at most 20). A missing one is a warning `SOURCE_NOT_FOUND`; a lookup that cannot run leaves `sources.status: "inconclusive"` and a `SOURCE_CHECK_INCONCLUSIVE` warning, never a pass.
+- Every dataset `source` is looked up on the connection of its source, sources in parallel, with one catalog listing per database and schema (at most 20 for each source). `sources.unchecked[].reason` is `unparsed_source`, `source_unknown`, `listing_failed` or `limit`. A missing table is a warning `SOURCE_NOT_FOUND`; a lookup that cannot run leaves `sources.status: "inconclusive"` and a `SOURCE_CHECK_INCONCLUSIVE` warning, never a pass.
 - Applied: the document, stats and Ossie columns are stored and the model version goes up by one, with the element rows reconciled in the same transaction. Added and changed elements get `origin: imported`, `reviewStatus: needs_review`, `checkStatus: not_checked` (evidence and decision cleared); removed ones lose their rows (replace only). An import that changes nothing (`documentChanged: false`) writes nothing and keeps the version. Audited `semantic_model.imported` with `{ semanticModelId, mode, format, documentChanged, added, changed, removed, perKind, warnings, sourcesMissing, sourceCheck, modelVersion }`; a dry run is not audited.
 
 Response (200):
@@ -2247,17 +2488,18 @@ Response (200):
   "counts": { "dataset": { "added": 1, "changed": 0, "removed": 1 }, "field": { "...": 0 }, "relationship": { "...": 0 }, "metric": { "...": 0 }, "total": { "added": 4, "changed": 1, "removed": 3 } },
   "modelChanged": false, "documentChanged": true,
   "sources": { "status": "checked", "checked": 3, "missing": [], "unchecked": [] },
+  "sourceMapping": [{ "dataset": "products", "sourceKey": "shop-warehouse" }],
   "normalization": { "versionAdded": false, "knectaValuesMoved": { "elements": 0, "values": 0 } },
   "specVersion": "0.1.1", "modelVersion": 4,
   "elements": { "created": 3, "removed": 3, "renamed": 0, "reinstated": 0, "reset": 4 }
 }
 ```
 
-`modelVersion` is the current version on a dry run and the new one once applied; `elements` is present only when applied and the document changed. A rename reads as a removed key and an added key in `diff` (the element row keeps its id when the source or expression is the same).
+`modelVersion` is the current version on a dry run and the new one once applied; `elements` is present only when applied and the document changed; `sourceMapping` only on a dry run without problems, of a model with a source. A rename reads as a removed key and an added key in `diff` (the element row keeps its id when the source or expression is the same).
 
 **Problems** (`problems`, `warnings`, and `details.problems` of a 422): `{ source: "ossie" | "knecta" | "parse", severity: "error" | "warning", pointer, message, code?, element?: { kind, key } | null, document?: "imported" | "result", line?, column? }`. `pointer` is a JSON Pointer; `element` is the dataset, field, relationship or metric it falls in; `document` (merge only) says whether the pointer is into the imported document or the merged result; `line` and `column` (1-based) locate a parse error. Messages name elements and keys, never document text.
 
-Errors: 400 invalid body; 404 unknown model; 409 `MODEL_VERSION_STALE`; 422 `IMPORT_UNREADABLE` (not YAML or JSON, or not an object), `IMPORT_TOO_LARGE`, `OSSIE_VERSION_UNSUPPORTED` (a `version` other than `0.1.1`; importing the 0.3 shape is out of scope), `IMPORT_INVALID` (`details: { specVersion, problems, truncated }`, at most 200 problems); 428 `IF_MATCH_REQUIRED`; 503 `BULK_TIMEOUT` (applying took too long; nothing is changed).
+Errors: 400 invalid body; 404 unknown model; 409 `MODEL_VERSION_STALE`; 422 `IMPORT_UNREADABLE` (not YAML or JSON, or not an object), `IMPORT_TOO_LARGE`, `OSSIE_VERSION_UNSUPPORTED` (a `version` other than `0.1.1`; importing the 0.3 shape is out of scope), `IMPORT_INVALID` (`details: { specVersion, problems, truncated }`, at most 200 problems), `IMPORT_SOURCE_UNMAPPED` (`details: { unmapped }`); 428 `IF_MATCH_REQUIRED`; 503 `BULK_TIMEOUT` (applying took too long; nothing is changed).
 
 #### POST /semantic-models/:id/validate
 
@@ -2276,22 +2518,31 @@ Response (200):
 }
 ```
 
-`ossie` is the pinned 0.1.1 JSON Schema on the structurally fixed, normalized document; `knecta` is the structural and reference checks (names, references, relationship columns) plus the dataset sources on the connection (`SOURCE_NOT_FOUND` warnings; skipped when the structure is invalid). Problems have the shape above. Errors: 400 invalid body, 404 unknown model, 422 `MODEL_EMPTY` (no stored document) or a given document that does not parse (`IMPORT_UNREADABLE`, `IMPORT_TOO_LARGE`, `OSSIE_VERSION_UNSUPPORTED`).
+`ossie` is the pinned 0.1.1 JSON Schema on the structurally fixed, normalized document; `knecta` is the structural and reference checks (names, references, relationship columns) plus the dataset sources on their connections (`SOURCE_NOT_FOUND` warnings; skipped when the structure is invalid). Problems have the shape above. Errors: 400 invalid body, 404 unknown model, 422 `MODEL_EMPTY` (no stored document) or a given document that does not parse (`IMPORT_UNREADABLE`, `IMPORT_TOO_LARGE`, `OSSIE_VERSION_UNSUPPORTED`).
 
 #### Create, replace and check an element (SMA.2)
 
-Add one element, replace one (its name included) or check a fragment before it is saved. All need `semantic_models:write`. A `fragment` is the Ossie 0.1.1 object of the element. Create and replace never run a statement on the data source; check again after the save (`.../recheck`). Rules on rows, renames and rejected keys: [`SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md#create-replace-and-check-sma2).
+Add one element, replace one (its name included) or check a fragment before it is saved. All need `semantic_models:write`.
+
+**Source of an unsaved dataset.** `POST elements` and `elements/check` take `datasetSource`: `{ sourceKey }`, or `{ connectionId, database }`, which also needs `connections:read`. A connection or database the model does not have becomes a source of it in the same write as the dataset (`check` stores nothing). On `check` it applies to a new dataset (`fragment`) or to the `datasetFragment` of a relationship, and is 400 anywhere else. It overrides the fragment's `source_key`. Without it, the fragment's `source_key` or database says which source it is (with one source, that one); a `source_key` the model does not have, or a source that cannot be told, is 422 `SOURCE_REQUIRED`. A `fragment` is the Ossie 0.1.1 object of the element. Create and replace never run a statement on the data source; check again after the save (`.../recheck`). Rules on rows, renames and rejected keys: [`SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md#create-replace-and-check-sma2).
 
 | Method | Path | Notes |
 |--------|------|-------|
-| POST | `/semantic-models/:id/elements` | Body `{ kind: dataset\|field\|relationship\|metric, dataset?, fragment, relationships? }`. `dataset` is required for a field and refused for a metric. `relationships` (dataset only, at most 20; more is 400) each name the new dataset as `from` or `to`; dataset and relationships are stored together or not at all. `If-Match` required. 201 `{ modelVersion, element, fields?, relationships? }` (the lists only for a dataset; each element is its row with `fragment`). New rows: origin `user`, `needs_review`, `not_checked`. No rate limit. Audited `semantic_model.element_created` (ids, kind, key, field and relationship counts, model version) |
+| POST | `/semantic-models/:id/elements` | Body `{ kind: dataset\|field\|relationship\|metric, dataset?, fragment, relationships?, datasetSource? (dataset only) }`. `dataset` is required for a field and refused for a metric. `relationships` (dataset only, at most 20; more is 400) each name the new dataset as `from` or `to`; dataset and relationships are stored together or not at all. `If-Match` required. 201 `{ modelVersion, element, fields?, relationships? }` (the lists only for a dataset; each element is its row with `fragment`). New rows: origin `user`, `needs_review`, `not_checked`. No rate limit. Audited `semantic_model.element_created` (ids, kind, key, field and relationship counts, model version; `sourcesAdded: [{ connectionId, databaseName }]` when the write added a source) |
 | PUT | `/semantic-models/:id/elements/:elementId` | Body `{ fragment, dryRun? }`; the row, its id and review status stay. `If-Match` required, also on `dryRun`. 200 `{ modelVersion, element, dependents: [{ kind, key, change: rewritten\|check_reset\|none, needsEdit }] }`. `dryRun: true` returns the current `modelVersion`, the element as stored now and the same `dependents`, and writes nothing. No rate limit. Audited `semantic_model.element_replaced` (ids, kind, old and new key, dependent count, model version); not on `dryRun` |
-| POST | `/semantic-models/:id/elements/check` | Body `{ kind, fragment, dataset? (new field), elementId? (the stored element it replaces), datasetFragment? (relationship only: a dataset not saved yet, used as one side), run? (default true) }`. Nothing is stored; `If-Match` optional, a stale one is 409. 200 `{ valid, problems, documentProblems, warnings: [{ code: plain_aggregate\|rows_without_match, message, count? }], check: { status: passed\|failed\|inconclusive\|not_checked, reasonCode, evidence } \| null }`. An invalid fragment, a taken name included, is 200 with `valid: false` and runs nothing; `check` is null then and with `run: false`. 30 per user per minute (429 `TOO_MANY_REQUESTS`, `details.retryAfterSeconds`; counted per API process). Audited `semantic_model.candidate_checked` (ids, kind, `valid`, check status, reason code) |
+| POST | `/semantic-models/:id/elements/check` | Body `{ kind, fragment, dataset? (new field), elementId? (the stored element it replaces), datasetFragment? (relationship only: a dataset not saved yet, used as one side), datasetSource? (only for a new dataset, or for the datasetFragment of a relationship), run? (default true) }`. Nothing is stored; `If-Match` optional, a stale one is 409. 200 `{ valid, problems, documentProblems, warnings: [{ code: plain_aggregate\|rows_without_match, message, count? }], check: { status: passed\|failed\|inconclusive\|not_checked, reasonCode, evidence } \| null }`. An invalid fragment, a taken name included, is 200 with `valid: false` and runs nothing; `check` is null then and with `run: false`. 30 per user per minute (429 `TOO_MANY_REQUESTS`, `details.retryAfterSeconds`; counted per API process). Audited `semantic_model.candidate_checked` (ids, kind, `valid`, check status, reason code) A relationship between two connections is proven on sampled keys in DuckDB; `rows_without_match` then counts sampled keys ([spec](specs/SEMANTIC-MODELS.md#relationships-between-connections-645)). Each check runs on the connection of the dataset concerned; a stored dataset whose source cannot be told is `inconclusive` with `source_unknown`, an unsaved one is 422 `SOURCE_REQUIRED`. A metric is dry-run on the connection of the datasets its formula uses; over several sources it is not run and is `not_checked` with `cross_source_metric`. |
 
 | Status and code | When | `details` |
 |-----------------|------|-----------|
 | 400 | Invalid body; `INVALID_IF_MATCH` when the header is unreadable | |
 | 400 `METRIC_SCOPE_NOT_SUPPORTED` | Create with `kind: metric` and a `dataset` | |
+| 400 | Check: `datasetSource` without a new dataset or a relationship's `datasetFragment` | |
+| 400 `UNKNOWN_SOURCE` | Create, check: `datasetSource.sourceKey` is not a source of the model | `{ keys }` |
+| 403 | `datasetSource` names a `connectionId` without `connections:read` | |
+| 404 | Create, check: `datasetSource` names a connection that does not exist | |
+| 422 `SOURCE_NOT_DISCOVERABLE` | Create, check: a new connection that was never tested successfully or cannot list its tables | `{ connectionId, reason: no_discovery\|not_tested }` |
+| 422 `SOURCE_REQUIRED` | A dataset (check: also a `datasetFragment`) states a `source_key` the model does not have, or its source cannot be told, and there is no `datasetSource` (create, check, replace) | `{ dataset }` |
+| 409 `MODEL_SOURCE_MISSING` | Check: the model has no connection | |
 | 404 | Unknown model | |
 | 404 `DATASET_NOT_FOUND` | The dataset of a new field is not in the model (create, check) | |
 | 404 `ELEMENT_NOT_FOUND` | Replace, or check with `elementId`: no such element (check: of that kind) | |
@@ -2317,11 +2568,11 @@ Review state of datasets, fields, relationships and metrics; spec: [`SEMANTIC-MO
 | GET | `/semantic-models/:id/elements/summary` | `semantic_models:read` | 200 `{ modelVersion, total, needs_review, accepted, rejected, checks: { passed, failed, inconclusive, not_checked }, byKind: { dataset, field, relationship, metric } }`, each kind with the same counts |
 | PATCH | `/semantic-models/:id/elements/:elementId` | `semantic_models:write` | Body `{ reviewStatus: needs_review\|accepted\|rejected }`; 200 `{ changed, modelVersion, keys, element }`. Reject removes the element from the document and keeps it as a proposal; accept restores it at its old index. 409 `METRIC_DOES_NOT_RUN` (`details.keys`) when accepting, or restoring by accept or `needs_review`, a metric whose check is `dry_run_failed` (#563). 409 `RELATIONSHIP_NOT_PROVEN` (`details.keys`) when accepting a relationship whose check is `failed` (an `inconclusive` one can be accepted). 404 unknown element; 503 `BULK_TIMEOUT` |
 | POST | `/semantic-models/:id/elements/bulk` | `semantic_models:write` | Body `{ action: accept\|reject\|delete_rejected\|add_synonyms, kind?, ids? (1-1000), filter?: { kind, reviewStatus, status, check, origin, q, dataset }, includeFailedChecks?, dryRun? }`. `kind` (top level or in `filter`, not both) and `filter.reviewStatus` take one value or an array. `filter.dataset` matches the dataset, its fields and metrics and the relationships that touch it; narrow with `kind: [dataset, field]`. 200 `{ dryRun: false, changed, modelVersion, keys, counts, excluded }` (accept, reject) or `{ deleted, modelVersion, keys }` (delete_rejected). All or nothing. **Filtered accept** (no ids, #466): takes rows in `filter.reviewStatus` (default `needs_review`), never a rejected row nor a field or metric that left the model with a rejected dataset; by default only rows with no failed check (relationships and metrics: `passed`; datasets and fields, which have no check: `passed` or `not_checked`); `includeFailedChecks: true` (accept only) also takes `failed`, `inconclusive` and unchecked rows, but never a metric that does not run (`dry_run_failed`, #563) or a relationship whose check is `failed`, which stay in `excluded.failedChecks`; accepting one by `ids` is 409 `METRIC_DOES_NOT_RUN` or `RELATIONSHIP_NOT_PROVEN` (`details.keys`), also on `dryRun`. `counts { dataset, field, relationship, metric, total }` are the rows changed; `excluded { failedChecks, rejected }` the rows in scope left as they are. **`dryRun: true`** (accept, reject): 200 `{ dryRun: true, modelVersion, counts, excluded }`, nothing written or audited; `If-Match` optional, a stale one is 409 `MODEL_VERSION_STALE`; the counts equal those of the applied call on the same version (a dry run does not check references, so the applied call can still answer 409 `ELEMENT_REFERENCED`). Audit meta of a bulk change adds `counts`, `excluded`, `includeFailedChecks`. **`add_synonyms`** (SMS.4): body `{ action: "add_synonyms", items: [{ elementId, synonyms: string[] (1-10, 1-100 characters) }] (1-200) }` and nothing else; `If-Match` required (428, 409 `MODEL_VERSION_STALE`). Appends each synonym to the field in the model document unless it equals (case, spaces, underscores and hyphens ignored) the raw field name, an existing synonym or an earlier one (`duplicates`), keeping at most 10 per field (`overCap`); one transaction, structural and Ossie checks (422), model version raised once; each changed field is marked edited (`editedByUser`), its review status unchanged. 200 `{ action: "add_synonyms", changed, modelVersion, keys, counts, synonyms: { requested, added, duplicates, overCap }, fields: [{ elementId, key, added, synonyms }] }`; nothing new: `changed: 0`, no write. All or nothing: 404 `ELEMENT_NOT_FOUND`, 400 `NOT_A_FIELD`, 409 `ELEMENT_NOT_IN_MODEL` (rejected or not in the document). Audited `semantic_model.element_reviewed` with action `add_synonyms`, ids, keys and counts; never a synonym. 503 `BULK_TIMEOUT` when the write takes too long: nothing is changed (see the limits below) |
-| POST | `/semantic-models/:id/elements/:elementId/recheck` | `semantic_models:write` | SMQ.13: run the relationship proof (SMQ.7) again on the relationship as stored now (in the document, or a rejected proposal's fragment), read-only against the warehouse. 200 `{ element, modelVersion }`: new `checkStatus`, `reasonCode` and `evidence` (counts and ratios, plus `recheckedAt`); the proof's cardinality and check status go into the relationship's Knecta extension. Never moves the relationship in or out of the model and never changes a review decision. A statement that cannot run gives `inconclusive` with its reason (`timeout`, `permission_denied`, `query_failed`, ...). `If-Match` required; 400 `NOT_A_RELATIONSHIP` (a dataset or field); 404 unknown element; 409 `ELEMENT_NOT_FOUND_IN_MODEL`. Audited `semantic_model.relationship_rechecked` (ids, key, outcome, reason code, statement count, ms). **A metric** (#563) gets the portable form (`FILTER (WHERE ...)` to `CASE WHEN`), the checks of generation (for a metric of origin `user`, or one a person edited, a plain single-column aggregate is a warning in `evidence.warnings` and does not fail it) and a read-only dry run: 200 with the same shape, the portable formula stored when that is what passed; no move in or out of the model and no review decision changes; a recorded `dry_run_failed` is lifted only by a dry run that ran. Audited `semantic_model.metric_rechecked` (ids, key, check status, reason code, dry-run outcome, ms, `formulaChanged`, `documentChanged`, model version) |
-| POST | `/semantic-models/:id/elements/:elementId/remap` | `semantic_models:write` | OD.16: point a field at another column of its table. Body `{ toColumn, dryRun? }`; `If-Match` required (428, 409 `MODEL_VERSION_STALE`), optional on `dryRun` but 409 when stale. 200 `{ modelVersion, field: { elementId, key, dataset, name }, from, to, typeFrom: string\|null, typeTo, typeChange: compatible\|unknown, dependents }`, with `dependents { relationships[{ elementId, key }], metrics[{ elementId, key, rewritten, needsEdit }], fields[{ elementId, key, needsEdit }], concepts[{ id, ontologyId, name }], conceptCount, verifiedQueries[{ id, ontologyId, question, unread? }], verifiedQueryCount }`; `dryRun: true` answers the same and writes nothing. Metric formulas that name the old column are rewritten in the same write; one that cannot be rewritten with certainty is left and has `needsEdit: true`. The listed relationships and metrics go back to `not_checked`. Computed fields (`fields`) and verified queries are listed, never changed. Rejected elements and regenerated versions waiting for a decision keep the old column. `concepts` and `verifiedQueries` are empty without `ontologies:read`; the counts are always given. 400 `NOT_A_FIELD`, `COMPUTED_FIELD`, `COLUMN_UNCHANGED`; 404 `ELEMENT_NOT_FOUND`; 409 `ELEMENT_NOT_IN_MODEL` (rejected), `COLUMN_NOT_FOUND`, `COLUMN_IN_USE` (`details.fields`); 422 `TYPE_INCOMPATIBLE` (`details.typeFrom`, `typeTo`) or an invalid document; 503 `CATALOG_UNAVAILABLE` (`details.reason`), nothing changed. Audited `semantic_model.field_remapped` (ids, dataset, field and column names, model version). Spec: [`SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md#point-a-field-at-another-column-od16-584) |
-| POST | `/semantic-models/:id/elements/:elementId/suggestions` | `semantic_models:write` | SMS.2: AI suggestions for one dataset, field or metric (`synonyms` or `description`), or one relationship (`description` only, SMA.4); never writes the model or the element and never queries the warehouse. Body `{ target: synonyms\|description, mode? (grounded\|creative, default grounded), context? (≤ 8,000; used instead of the saved generation context for this request only, `""` for none), count? (1-8) }`. 200 `{ suggestions: [{ text, kind: grounded\|creative, reason, conflict?: { kind: dataset\|field\|metric, name, matchedOn: name\|label\|synonym } }], contextUsed: model\|override\|none, traceId }`. Synonyms at most 8 (default 8); descriptions 3 alternatives. Creative mode adds `creative` suggestions after the grounded ones, never instead of them. Code drops duplicates of the existing synonyms, the raw name and each other, and sets `conflict` when another field (for a dataset: another dataset; for a metric: another metric) already uses the synonym as its name, label or synonym (shown disabled). Input: names, labels, type, description, synonyms, stored profile counts, at most `semanticModel.profiling.maxSampleValues` stored sample values, neighbouring field names and the context; for a relationship or a metric its stored definition and the context, never a sample value. One call on the `suggest` phase of `agentConfigs.semanticModel` (creative: temperature +0.4, capped at 1, when the model takes one), traced in `llm_traces` with `semantic_model_id` (`traceId`). 400 bad body or `SUGGESTIONS_NOT_SUPPORTED` (synonyms of a relationship); 404 unknown model or element; 409 `ELEMENT_NOT_IN_MODEL`, `MODEL_EMPTY`; 429 over 30 per user per minute (`details.retryAfterSeconds`); 502 `SUGGESTIONS_FAILED`, `SUGGESTIONS_INVALID_RESPONSE`. Audited `semantic_model.suggestions_requested` (`semanticModelId`, `elementId`, `elementKind`, `target`, `mode`, `contextUsed`, `traceId`, `outcome`, `count`, `conflicts`); never the prompt, context, suggestions or sample values |
-| POST | `/semantic-models/:id/suggestions/synonyms` | `semantic_models:write` | SMS.4: synonym suggestions for many fields in one request; never writes the model or an element. Body `{ elementIds?: uuid[] (1-200 field elements, with or without synonyms), datasets?: string[] (only fields of these datasets), mode? (grounded\|creative, default grounded), context? (≤ 8,000, this request only), countPerField? (1-8, default 5) }`. Without `elementIds`: every field in the model, not rejected, with no synonym; at most 200 (`truncated: true` when more matched). Grouped by dataset, batches of at most min(40, `semanticModel.describe.columnsPerCall`) fields, two at a time, one call each on the `suggest` phase, traced (`traceIds`). Same dedupe and conflict rules as one element. 200 `{ items: [{ elementId, dataset, field, suggestions: [{ text, kind, reason, conflict? }] }], skipped: [{ elementId?, dataset, field?, reason: not_found\|not_a_field\|not_in_model\|dataset_not_found\|llm_error\|invalid_response }], contextUsed, traceIds, truncated, batches, fieldCount }`: a failed batch lists its fields in `skipped` and the rest go on. 400 bad body; 404 unknown model; 409 `MODEL_EMPTY`; 429 over 5 bulk requests per user per minute (separate from the 30 of one element); 502 `SUGGESTIONS_FAILED` when every batch failed. One audit entry `semantic_model.suggestions_requested` per request (`bulk: true`, `outcome` ok\|partial\|failed, `fieldCount`, `datasetCount`, `batches`, `failedBatches`, `skippedCount`, `truncated`, `count`, `conflicts`, `traceIds`); never text. Save the chosen ones with `elements/bulk` action `add_synonyms` |
-| POST | `/semantic-models/:id/elements/draft` | `semantic_models:write` | SMA.4: AI draft of a dataset's descriptive content, a relationship or a metric; writes nothing and runs no warehouse statement. Body `{ kind: dataset\|relationship\|metric, fragment?, elementId?, request? (≤ 1,000; required for a new metric), from?, to?, dataset?, datasetFragment?, exclude? (≤ 200), mode? (grounded\|creative, default grounded), context? (≤ 8,000, this request only) }`. 200 `{ drafts: [{ fragment, reason }], dropped: [{ what, reason }], contextUsed: model\|override\|none, traceId }`; `dropped` lists what was asked for or answered and is in no draft, and `drafts` can be empty. A dataset draft describes at most 400 fields, in batches of `semanticModel.describe.columnsPerCall`, two at a time; `from` and `to` give one relationship, else at most 5; prompts for relationships and metrics hold about 30,000 tokens of datasets, and those left out are in `dropped`. 400 bad body or `ELEMENT_KIND_MISMATCH`; 404 unknown model or element, `DATASET_NOT_FOUND`; 409 `ELEMENT_NOT_IN_MODEL`, `MODEL_EMPTY`, `LLM_NOT_CONFIGURED`; 429 `TOO_MANY_REQUESTS` over 20 per user per minute; 502 `DRAFT_FAILED`, `DRAFT_INVALID_RESPONSE`. Traced in `llm_traces`; audited `semantic_model.draft_requested` (ids, kind, mode, outcome and counts). Spec: [`SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md#ai-drafts-sma4) |
+| POST | `/semantic-models/:id/elements/:elementId/recheck` | `semantic_models:write` | SMQ.13: run the relationship proof (SMQ.7) again on the relationship as stored now (in the document, or a rejected proposal's fragment), read-only against the warehouse. 200 `{ element, modelVersion }`: new `checkStatus`, `reasonCode` and `evidence` (counts and ratios, plus `recheckedAt`); the proof's cardinality and check status go into the relationship's Knecta extension. Between two connections the proof compares sampled keys in DuckDB (`evidence.kind: "cross_source"`), also while `semanticModel.crossSource.enabled` is off; it does not read the generation context ([spec](specs/SEMANTIC-MODELS.md#relationships-between-connections-645)). It runs on the connections of the two datasets. Never moves the relationship in or out of the model and never changes a review decision. A statement that cannot run gives `inconclusive` with its reason (`timeout`, `permission_denied`, `query_failed`, ...). `If-Match` required; 400 `NOT_A_RELATIONSHIP` (a dataset or field); 404 unknown element; 409 `ELEMENT_NOT_FOUND_IN_MODEL`. Audited `semantic_model.relationship_rechecked` (ids, key, outcome, reason code, statement count, ms). **A metric** (#563), dry-run on the connection of the datasets its formula uses (over several sources it is not run: `not_checked`, `cross_source_metric`), gets the portable form (`FILTER (WHERE ...)` to `CASE WHEN`), the checks of generation (for a metric of origin `user`, or one a person edited, a plain single-column aggregate is a warning in `evidence.warnings` and does not fail it) and a read-only dry run: 200 with the same shape, the portable formula stored when that is what passed; no move in or out of the model and no review decision changes; a recorded `dry_run_failed` is lifted only by a dry run that ran. Audited `semantic_model.metric_rechecked` (ids, key, check status, reason code, dry-run outcome, ms, `formulaChanged`, `documentChanged`, model version) |
+| POST | `/semantic-models/:id/elements/:elementId/remap` | `semantic_models:write` | OD.16: point a field at another column of its table. Body `{ toColumn, dryRun? }`; `If-Match` required (428, 409 `MODEL_VERSION_STALE`), optional on `dryRun` but 409 when stale. The columns are read on the connection of the field's dataset. 200 `{ modelVersion, field: { elementId, key, dataset, name }, from, to, typeFrom: string\|null, typeTo, typeChange: compatible\|unknown, dependents }`, with `dependents { relationships[{ elementId, key }], metrics[{ elementId, key, rewritten, needsEdit }], fields[{ elementId, key, needsEdit }], concepts[{ id, ontologyId, name }], conceptCount, verifiedQueries[{ id, ontologyId, question, unread? }], verifiedQueryCount }`; `dryRun: true` answers the same and writes nothing. Metric formulas that name the old column are rewritten in the same write; one that cannot be rewritten with certainty is left and has `needsEdit: true`. The listed relationships and metrics go back to `not_checked`. Computed fields (`fields`) and verified queries are listed, never changed. Rejected elements and regenerated versions waiting for a decision keep the old column. `concepts` and `verifiedQueries` are empty without `ontologies:read`; the counts are always given. 400 `NOT_A_FIELD`, `COMPUTED_FIELD`, `COLUMN_UNCHANGED`; 404 `ELEMENT_NOT_FOUND`; 409 `ELEMENT_NOT_IN_MODEL` (rejected), `COLUMN_NOT_FOUND`, `COLUMN_IN_USE` (`details.fields`); 422 `TYPE_INCOMPATIBLE` (`details.typeFrom`, `typeTo`) or an invalid document; 503 `CATALOG_UNAVAILABLE` (`details.reason`; `source_unknown` when the dataset's source cannot be told), nothing changed. Audited `semantic_model.field_remapped` (ids, dataset, field and column names, model version). Spec: [`SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md#point-a-field-at-another-column-od16-584) |
+| POST | `/semantic-models/:id/elements/:elementId/suggestions` | `semantic_models:write` | SMS.2: AI suggestions for one dataset, field or metric (`synonyms` or `description`), or one relationship (`description` only, SMA.4); never writes the model or the element and never queries the warehouse. Body `{ target: synonyms\|description, mode? (grounded\|creative, default grounded), context? (any length; used instead of the saved generation context for this request only, `""` for none), count? (1-8) }`. 200 `{ suggestions: [{ text, kind: grounded\|creative, reason, conflict?: { kind: dataset\|field\|metric, name, matchedOn: name\|label\|synonym } }], contextUsed: model\|override\|none, traceId }`. Synonyms at most 8 (default 8); descriptions 3 alternatives. Creative mode adds `creative` suggestions after the grounded ones, never instead of them. Code drops duplicates of the existing synonyms, the raw name and each other, and sets `conflict` when another field (for a dataset: another dataset; for a metric: another metric) already uses the synonym as its name, label or synonym (shown disabled). Input: names, labels, type, description, synonyms, stored profile counts, at most `semanticModel.profiling.maxSampleValues` stored sample values, neighbouring field names and the context; for a relationship or a metric its stored definition and the context, never a sample value. One call on the `suggest` phase of `agentConfigs.semanticModel` (creative: temperature +0.4, capped at 1, when the model takes one), traced in `llm_traces` with `semantic_model_id` (`traceId`). 400 bad body or `SUGGESTIONS_NOT_SUPPORTED` (synonyms of a relationship); 404 unknown model or element; 409 `ELEMENT_NOT_IN_MODEL`, `MODEL_EMPTY`; 429 over 30 per user per minute (`details.retryAfterSeconds`); 413 `PAYLOAD_TOO_LARGE`; 422 `CONTEXT_EXCEEDS_MODEL_WINDOW`; 502 `SUGGESTIONS_FAILED`, `SUGGESTIONS_INVALID_RESPONSE`. Audited `semantic_model.suggestions_requested` (`semanticModelId`, `elementId`, `elementKind`, `target`, `mode`, `contextUsed`, `traceId`, `outcome`, `count`, `conflicts`); never the prompt, context, suggestions or sample values |
+| POST | `/semantic-models/:id/suggestions/synonyms` | `semantic_models:write` | SMS.4: synonym suggestions for many fields in one request; never writes the model or an element. Body `{ elementIds?: uuid[] (1-200 field elements, with or without synonyms), datasets?: string[] (only fields of these datasets), mode? (grounded\|creative, default grounded), context? (any length, this request only), countPerField? (1-8, default 5) }`. Without `elementIds`: every field in the model, not rejected, with no synonym; at most 200 (`truncated: true` when more matched). Grouped by dataset, batches of at most min(40, `semanticModel.describe.columnsPerCall`) fields, two at a time, one call each on the `suggest` phase, traced (`traceIds`). Same dedupe and conflict rules as one element. 200 `{ items: [{ elementId, dataset, field, suggestions: [{ text, kind, reason, conflict? }] }], skipped: [{ elementId?, dataset, field?, reason: not_found\|not_a_field\|not_in_model\|dataset_not_found\|llm_error\|invalid_response }], contextUsed, traceIds, truncated, batches, fieldCount }`: a failed batch lists its fields in `skipped` and the rest go on. 400 bad body; 404 unknown model; 409 `MODEL_EMPTY`; 429 over 5 bulk requests per user per minute (separate from the 30 of one element); 413 `PAYLOAD_TOO_LARGE`; 422 `CONTEXT_EXCEEDS_MODEL_WINDOW` (the whole request); 502 `SUGGESTIONS_FAILED` when every batch failed. One audit entry `semantic_model.suggestions_requested` per request (`bulk: true`, `outcome` ok\|partial\|failed, `fieldCount`, `datasetCount`, `batches`, `failedBatches`, `skippedCount`, `truncated`, `count`, `conflicts`, `traceIds`); never text. Save the chosen ones with `elements/bulk` action `add_synonyms` |
+| POST | `/semantic-models/:id/elements/draft` | `semantic_models:write` | SMA.4: AI draft of a dataset's descriptive content, a relationship or a metric; writes nothing and runs no warehouse statement. Takes no `datasetSource`: the `source_key` and `source` of an unsaved dataset say where it is, and a key the model does not have is treated as a separate connection of unknown engine. Body `{ kind: dataset\|relationship\|metric, fragment?, elementId?, request? (≤ 1,000; required for a new metric), from?, to?, dataset?, datasetFragment?, exclude? (≤ 200), mode? (grounded\|creative, default grounded), context? (any length, this request only) }`. 200 `{ drafts: [{ fragment, reason }], dropped: [{ what, reason }], contextUsed: model\|override\|none, traceId }`; `dropped` lists what was asked for or answered and is in no draft, and `drafts` can be empty. A dataset draft describes at most 400 fields, in batches of `semanticModel.describe.columnsPerCall`, two at a time; `from` and `to` give one relationship, else at most 5; prompts for relationships and metrics hold about 30,000 tokens of datasets, and those left out are in `dropped`. 400 bad body or `ELEMENT_KIND_MISMATCH`; 404 unknown model or element, `DATASET_NOT_FOUND`; 409 `ELEMENT_NOT_IN_MODEL`, `MODEL_EMPTY`, `LLM_NOT_CONFIGURED`; 429 `TOO_MANY_REQUESTS` over 20 per user per minute; 413 `PAYLOAD_TOO_LARGE`; 422 `CONTEXT_EXCEEDS_MODEL_WINDOW`; 502 `DRAFT_FAILED`, `DRAFT_INVALID_RESPONSE`. Traced in `llm_traces`; audited `semantic_model.draft_requested` (ids, kind, mode, outcome and counts). Spec: [`SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md#ai-drafts-sma4) |
 
 Errors on change: 409 `ELEMENT_REFERENCED` with `details.conflicts` (the referencing keys) when a rejection would leave a dangling reference; 409 `ELEMENT_CONFLICT` (parent missing) when a restore needs an element not in the model; 422 `MODEL_INVALID` or `OSSIE_SCHEMA_INVALID` when the resulting document is not valid; nothing is saved (`MODEL_INVALID` from an element write carries `details.problems`, `{ pointer, message, code: "structural" }` with pointers into the document, and `details.fatalIssues` with the same issues as text). Each change is audited `semantic_model.element_reviewed` (ids, at most 50 keys, counts). A `PATCH /semantic-models/:id` that changes a relationship's datasets, columns or cardinality sets its `checkStatus` to `not_checked` (evidence `{ joinEdited: true }`) until the proof runs again (SMQ.13). A changed metric formula likewise sets `not_checked` (evidence `{ formulaEdited: true }`, #563).
 
@@ -2331,10 +2582,12 @@ Limits of `elements/bulk`: `ids` takes at most 1,000. A `filter` with no `ids` h
 
 Catalog reads only: no model call, no row read, nothing written; spec: [`SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md#add-a-dataset-from-a-table-sma3). Neither route is audited; each takes 60 requests per user per minute (429 `TOO_MANY_REQUESTS`, `details.retryAfterSeconds`).
 
+Both read one source: `sourceKey` (a source of the model), or `connectionId` and `database` together (also needs `connections:read`; the model need not have them yet); with neither, the first source. Errors of this choice: 400 `UNKNOWN_SOURCE` (`details.keys`), 400 for `sourceKey` with `connectionId` or `database`, or one of those two alone; 403 without `connections:read`; 404 unknown connection; 422 `SOURCE_NOT_DISCOVERABLE` (`details: { connectionId, reason: no_discovery\|not_tested }`); 409 `MODEL_SOURCE_MISSING`.
+
 | Method | Path | Permission | Notes |
 |--------|------|------------|-------|
-| GET | `/semantic-models/:id/tables/available?schema=&q=&page=&pageSize=` | `semantic_models:write` | 200 `{ schemas: [{ name, inModel }], schema (string or null), items: [{ schema, table, type: TABLE\|VIEW, rowCountEstimate? }], total }`: the tables of `schema` that are no dataset's source. `schema` defaults to the first schema the model uses; `q` matches the table name; 50 per page, at most 100. 400, 404 (model, or `SCHEMA_NOT_FOUND`), 409 `MODEL_EMPTY`, 503 `CATALOG_UNAVAILABLE` |
-| POST | `/semantic-models/:id/elements/from-table` | `semantic_models:write` | Body `{ table: "schema.table" }`; 200 `{ fragment, warnings: [{ code, message }], relationships: [{ fragment, source: "foreign_key" }] }`. Warning codes `table_comment_unreadable`, `unique_keys_unreadable`, `foreign_keys_unreadable`. `relationships` can hold more than the 20 that `POST elements` takes with a dataset. 400, 404 (model, or `TABLE_NOT_FOUND`), 409 `TABLE_IN_MODEL` or `MODEL_EMPTY`, 503 `CATALOG_UNAVAILABLE` |
+| GET | `/semantic-models/:id/tables/available?sourceKey=&connectionId=&database=&schema=&q=&page=&pageSize=` | `semantic_models:write` | 200 `{ schemas: [{ name, inModel }], schema (string or null), items: [{ schema, table, type: TABLE\|VIEW, rowCountEstimate? }], total }`: the tables of `schema` that are no dataset's source in that source and database. `schema` defaults to the first schema the model uses there; `q` matches the table name; 50 per page, at most 100. 400, 404 (model, or `SCHEMA_NOT_FOUND`), 409 `MODEL_EMPTY`, 503 `CATALOG_UNAVAILABLE` |
+| POST | `/semantic-models/:id/elements/from-table` | `semantic_models:write` | Body `{ table: "schema.table", sourceKey? \| connectionId? + database? }`; 200 `{ fragment, warnings: [{ code, message }], relationships: [{ fragment, source: "foreign_key" }] }`. Warning codes `table_comment_unreadable`, `unique_keys_unreadable`, `foreign_keys_unreadable`. When the model has, or would get, several sources, the fragment names its `source_key`; send the same source as `datasetSource` when you save it. `relationships` can hold more than the 20 that `POST elements` takes with a dataset. 400, 404 (model, or `TABLE_NOT_FOUND`), 409 `TABLE_IN_MODEL` or `MODEL_EMPTY`, 503 `CATALOG_UNAVAILABLE` |
 
 #### Regenerating part of a model and schema drift (SMQ.16)
 
@@ -2342,12 +2595,12 @@ Regenerate datasets, retry failed tables or add new tables of an existing model 
 
 | Method | Path | Permission | Notes |
 |--------|------|------------|-------|
-| POST | `/semantic-models/:id/runs` | `semantic_models:generate` | Body `{ scope: datasets\|failed_tables\|new_tables, datasets? (1-200 names; required for datasets), tables? (1-200 schema.table; required for new_tables, optional for failed_tables), instructions? (≤ 2000), includeMetrics? (default false), contextMode? (model\|override, default model), context? (≤ 8000; required with override, refused otherwise), saveContext? (default false; only with override) }`; optional `If-Match`. `model` reads the saved generation context, `override` reads `context` for this run only, and `saveContext` also saves it to the model (audited `semantic_model.context_updated`, raises the model version). The run's `instructions` holds the context, a blank line, then the one-off instructions; without a context, the instructions unchanged. 201 the run (same shape as `GET /semantic-models/runs/:runId`, `status: pending`, `semanticModelId` set, `plan: { kind: "regeneration", scope, datasets, tables, includeMetrics, baseModelVersion }`). Execute it with `POST /semantic-models/runs/:runId/stream`. 409 `MODEL_EMPTY`, `MODEL_VERSION_STALE`, `RUN_IN_PROGRESS` (`details.runId`), `NO_FAILED_TABLES`, `TABLES_IN_MODEL` (`details.keys`); 400 `UNKNOWN_DATASETS`, `DATASET_WITHOUT_TABLE`, `NOT_FAILED_TABLES` (`details.keys`); 404 unknown model |
-| GET | `/semantic-models/:id/drift` | `semantic_models:read` | 200 `{ semanticModelId, modelVersion, checkedAt, status: checked\|partial\|inconclusive, schemas, newTables[{ table, type, previouslyFailed }], removedTables[{ dataset, table }], newColumns[{ dataset, table, column, dataType }], removedColumns[{ dataset, table, field, column }], changedTypes[{ dataset, table, field, column, modelType, liveType }], inconclusiveTables[{ dataset, table, reasonCode }], uncheckedFields, counts, failedTables }`. Read-only catalog reads, no model call, no values; 409 `MODEL_EMPTY` |
+| POST | `/semantic-models/:id/runs` | `semantic_models:generate` | Body `{ scope: datasets\|failed_tables\|new_tables, datasets? (1-200 names; required for datasets), tables? (1-200, each `schema.table` (first source), `{ sourceKey, schema, table }` or `{ connectionId, database, schema, table }`; required for new_tables, optional for failed_tables), instructions? (any length), includeMetrics? (default false), contextMode? (model\|override, default model), context? (any length; required with override, refused otherwise), saveContext? (default false; only with override) }`; optional `If-Match`. `model` reads the saved generation context, `override` reads `context` for this run only, and `saveContext` also saves it to the model (audited `semantic_model.context_updated`, raises the model version). The run's `instructions` holds the context, a blank line, then the one-off instructions; without a context, the instructions unchanged. 201 the run (same shape as `GET /semantic-models/runs/:runId`, `status: pending`, `semanticModelId` set, `plan: { kind: "regeneration", scope, datasets, tables, includeMetrics, baseModelVersion }`). Execute it with `POST /semantic-models/runs/:runId/stream`. 409 `MODEL_EMPTY`, `MODEL_VERSION_STALE`, `RUN_IN_PROGRESS` (`details.runId`), `NO_FAILED_TABLES`, `TABLES_IN_MODEL` (`details.keys`); 400 `UNKNOWN_DATASETS`, `DATASET_WITHOUT_TABLE`, `UNKNOWN_SOURCE`, `NOT_FAILED_TABLES` (`details.keys`); 403 a table names a `connectionId` without `connections:read`; 404 unknown model or new connection; 422 `SOURCE_NOT_DISCOVERABLE` (a new source; `details: { connectionId, reason }`), `SELECTION_TOO_LARGE`. A new source is stored when the run is merged; 400 text that cannot be stored; 413 `PAYLOAD_TOO_LARGE` (20 MB transport limit) |
+| GET | `/semantic-models/:id/drift` | `semantic_models:read` | 200 `{ semanticModelId, modelVersion, checkedAt, status: checked\|partial\|inconclusive, schemas, newTables[{ table, type, previouslyFailed }], removedTables[{ dataset, table }], newColumns[{ dataset, table, column, dataType }], removedColumns[{ dataset, table, field, column }], changedTypes[{ dataset, table, field, column, modelType, liveType }], inconclusiveTables[{ dataset, table, reasonCode }], uncheckedFields, counts, failedTables }`. Each source is read on its own connection, in parallel. With several sources the response adds `sources[{ key, status: checked\|partial\|unavailable, reasonCode? }]` (a source with nothing to read, that is no schema of it was to be read, is left out, not reported as `checked`) and every entry of `schemas`, `newTables`, `removedTables`, `newColumns`, `removedColumns`, `changedTypes` and `inconclusiveTables` has `sourceKey` (and `database` where the source has several); with one source neither appears. The datasets of an `unavailable` source are in `inconclusiveTables`, never reported as unchanged or removed. A dataset whose source cannot be told is there with `reasonCode: source_unknown`. Read-only catalog reads, no model call, no values; 409 `MODEL_EMPTY` or `MODEL_SOURCE_MISSING` |
 | GET | `/semantic-models/:id/elements/:elementId` | `semantic_models:read` | 200 the element row with `fragment` (as in the model, or a rejected element's stored fragment), `regeneratedProposal: { runId, fragment } \| null` and `modelVersion`. List items also carry `regeneratedProposal: { runId, summary } \| null` |
 | POST | `/semantic-models/:id/elements/:elementId/proposal` | `semantic_models:write` | `If-Match` required. Body `{ action: apply\|dismiss }`; 200 `{ action, modelVersion, element }`. `apply` puts the regenerated version in the model (row `accepted`, not edited); `dismiss` keeps the model. A regenerated relationship follows the proof rule: with the same join (datasets and columns) as a relationship whose check is `failed`, `apply` is 409 `RELATIONSHIP_NOT_PROVEN` (`details.keys`); with another join it is accepted and its check goes back to `not_checked`. 409 `NO_PROPOSAL`, `ELEMENT_CONFLICT`, `MODEL_VERSION_STALE`; 422 `MODEL_INVALID`, `OSSIE_SCHEMA_INVALID`; 503 `BULK_TIMEOUT`; audited `semantic_model.element_reviewed` (`apply_proposal` / `dismiss_proposal`) |
 
-Merge rules: an accepted or edited element is never overwritten (a different regenerated version becomes its `regeneratedProposal`); an unedited `needs_review` element is replaced; a rejected element stays rejected; new elements arrive `needs_review`; a field not produced again is flagged `no_longer_generated`; a field whose column disappeared is kept and flagged `column_missing`; elements and relationships of datasets outside the scope are never touched. The run report adds a `regeneration` block (scope, merge counts, element ids per outcome, `outOfDateOntologies: [{ id, name }]` whose `source_model_hash` no longer matches). Run creation is audited `semantic_models:run:create` (with `contextMode`, `contextLength`, `contextSaved`), the merge `semantic_models:run:merge` (ids and counts only).
+Merge rules: an accepted or edited element is never overwritten (a different regenerated version becomes its `regeneratedProposal`); an unedited `needs_review` element is replaced; a rejected element stays rejected; new elements arrive `needs_review`; a field not produced again is flagged `no_longer_generated`; a field whose column disappeared is kept and flagged `column_missing`; elements and relationships of datasets outside the scope are never touched. The run report adds a `regeneration` block (scope, merge counts, element ids per outcome, `outOfDateOntologies: [{ id, name }]` whose `source_model_hash` no longer matches). Run creation is audited `semantic_models:run:create` (with `contextMode`, `contextLength`, `contextSaved`), the merge `semantic_models:run:merge` (ids and counts only). Both carry `sourcesAdded: [{ connectionId, databaseName }]` when the run adds a source.
 
 #### Domains (SMQ.19)
 
@@ -2403,7 +2656,7 @@ Business domains of a model and the domain of each dataset; spec: [`SEMANTIC-MOD
 - An assignment may carry a `reason` (trimmed, at most 200 characters, longer is a 422 problem). When the assignment sets a domain, it is stored as the dataset's reason, also when the dataset stays in its domain. Without one, a dataset that moves keeps no reason and one that stays keeps the reason it had. A reason next to `"domain": null` is ignored.
 - A body that changes nothing writes nothing and returns the current version. A change bumps `modelVersion`; no element row changes.
 
-`POST /semantic-models/:id/domains/suggest` takes an optional body `{ "llmProvider": "openai" }` (the default provider when omitted). It runs the suggestion of a generation run on the stored model and saves nothing; apply what you keep with `PUT`:
+`POST /semantic-models/:id/domains/suggest` takes an optional body `{ "llmProvider": "openai" }` (the default provider when omitted). It runs the suggestion of a generation run on the stored model, with the model's generation context, and saves nothing; apply what you keep with `PUT`:
 
 ```json
 {
@@ -2424,7 +2677,17 @@ Business domains of a model and the domain of each dataset; spec: [`SEMANTIC-MOD
 
 `datasets` lists every dataset of the model, with its suggested `domain` and `reason` and the `currentDomain` it has now. `existing: true` marks a suggestion whose name the model already has (the stored entry is returned). `report.answer` is `suggested`, `schema_only` (the call failed twice and the schema domains were used; `report.fallback` is `llm_error` or `invalid_response`), `failed` or `skipped` (`report.skippedReason` is `domains_disabled` or `fewer_than_two_datasets`; nothing is called and no token is spent).
 
-Errors: 404 unknown model; 409 `MODEL_EMPTY` (no stored document; `PUT` and `suggest`), `LLM_NOT_CONFIGURED` (`suggest`); 400 invalid body; 422 `DOMAINS_INVALID` with `details.problems` (`[{ pointer, message }]`, for example `/domains/1/name` or `/assignments/employee`), or `OSSIE_SCHEMA_INVALID` when the document would no longer match the schema (`PUT`); 429 `RATE_LIMITED` with `details.retryAfterSeconds` (`suggest`). Audit entries hold ids and counts only.
+Errors: 404 unknown model; 409 `MODEL_EMPTY` (no stored document; `PUT` and `suggest`), `LLM_NOT_CONFIGURED` (`suggest`); 400 invalid body; 422 `DOMAINS_INVALID` with `details.problems` (`[{ pointer, message }]`, for example `/domains/1/name` or `/assignments/employee`), or `OSSIE_SCHEMA_INVALID` when the document would no longer match the schema (`PUT`); 429 `RATE_LIMITED` with `details.retryAfterSeconds` (`suggest`); 422 `CONTEXT_EXCEEDS_MODEL_WINDOW` (`suggest`). Audit entries hold ids and counts only.
+
+#### Generation context size
+
+The generation context of a semantic model has no length limit and is never cut.
+
+**Transport limit.** `POST /semantic-models/runs`, `PUT /semantic-models/:id/context`, `POST /semantic-models/context/measure`, `POST /semantic-models/:id/runs`, `POST .../:id/elements/draft`, `POST .../:id/elements/:elementId/suggestions` and `POST .../:id/suggestions/synonyms` accept a body of up to 20 MB; other JSON routes keep 1 MB. A larger body is 413 `PAYLOAD_TOO_LARGE`. This limits the request, not the context.
+
+**Text that cannot be stored.** A context, instructions or part with a NUL character or half of a surrogate pair is 400 (not checked on the `text` field of `measure`).
+
+**`CONTEXT_EXCEEDS_MODEL_WINDOW`** (422, or `run_error` on a run): the context does not fit the configured model. `details`: `{ phase, model, contextTokens, promptTokens, modelWindowTokens (null when only the provider knows it), refusedByProvider }`. See [`SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md#context-size-and-the-model-window).
 
 ### Ontologies
 
@@ -2505,7 +2768,7 @@ Datasets, relationships and metrics, ordered by name. No fields, YAML or descrip
 }
 ```
 
-`from`, `to` and `metrics[].datasets` are indices into `datasets`. A metric's datasets are in the order of the semantic model. At most 5,000 datasets, 20,000 relationships and 5,000 metrics are returned. `truncated: true` means something is left out (a relationship or metric end whose dataset was cut is left out too); `totals` always holds the real counts.
+`from`, `to` and `metrics[].datasets` are indices into `datasets`. A metric's datasets are in the order of the semantic model. At most 5,000 datasets, 20,000 relationships and 5,000 metrics are returned. `truncated: true` means something is left out (a relationship or metric end whose dataset was cut is left out too); `totals` always holds the real counts. A dataset also has `sourceKey`, the source of the model it is in, and a relationship between two sources has `crossSource: true`; both are absent when a source is unknown or until the ontology is rebuilt.
 
 ##### GET /ontologies/:id/graph/datasets/:name
 
@@ -2663,6 +2926,8 @@ After the ontology is `ready` again, every active verified query of the ontology
 "verifiedQueries": { "checked": 4, "disabled": [ { "id": "uuid", "question": "Net revenue by quarter", "error": "column \"net\" does not exist" } ] }
 ```
 
+With several connections, each query is checked on the connection of its tables. One that now reads several, or whose stored `sourceKey` is no longer valid, is disabled. One whose connection cannot be told stays active, is not counted in `checked`, and is listed in `verifiedQueries.notChecked`: `[ { "id", "question", "reason": "source_ambiguous" } ]` (absent when empty). The graph's dataset nodes then carry `sourceKey` and its `RELATES_TO` edges `crossSource` ([spec](specs/ONTOLOGY.md#relates_to)).
+
 The business layer (BO.5) is never deleted or changed by a rebuild. Its mappings are checked against the new semantic model; concepts whose mapping references a dataset or field the model no longer has are listed (and kept), and the projection is refreshed:
 
 ```json
@@ -2721,7 +2986,7 @@ Start a background build of the value index: distinct values of low-cardinality 
 
 #### Verified queries (DA2.15)
 
-A verified query is a question and the SQL that answers it, approved for one ontology. The Data Agent retrieves similar ones as examples (see [`docs/specs/DATA_AGENT.md`](specs/DATA_AGENT.md#verified-examples)). They are created and changed only through these endpoints, by a signed-in user; no agent, MCP tool or job writes them. Audit events (`verified_query.created`, `verified_query.updated`, `verified_query.deleted`) hold ids and field names only.
+A verified query is a question and the SQL that answers it, approved for one ontology. The Data Agent retrieves similar ones as examples (see [`docs/specs/DATA_AGENT.md`](specs/DATA_AGENT.md#verified-examples)). They are created and changed only through these endpoints, by a signed-in user; no agent, MCP tool or job writes them. Audit events (`verified_query.created`, `verified_query.updated`, `verified_query.deleted`) hold ids, field names and source keys only.
 
 | Method | Path | Permission | Notes |
 |---|---|---|---|
@@ -2729,7 +2994,7 @@ A verified query is a question and the SQL that answers it, approved for one ont
 | POST | `/ontologies/:id/verified-queries` | `ontologies:write` | 201, the stored query |
 | PATCH | `/ontologies/:id/verified-queries/:queryId` | `ontologies:write` | Any of the create fields; at least one |
 | DELETE | `/ontologies/:id/verified-queries/:queryId` | `ontologies:write` | 204 |
-| POST | `/ontologies/:id/verified-queries/:queryId/validate` | `ontologies:write` | 200, `{ data: { validation, item } }`; a failing active query is disabled |
+| POST | `/ontologies/:id/verified-queries/:queryId/validate` | `ontologies:write` | Optional body `{ sourceKey? }`. 200, `{ data: { validation, item } }`; a failing active query is disabled |
 
 **Create body:**
 ```json
@@ -2738,12 +3003,23 @@ A verified query is a question and the SQL that answers it, approved for one ont
   "sql": "SELECT ...",
   "notes": "Net = gross - discounts",
   "sourceMessageId": "uuid of an assistant message in a chat on this ontology (optional)",
-  "status": "active"
+  "status": "active",
+  "sourceKey": "erp (optional, for a model with several connections)"
 }
 ```
-`question` 3-2000 characters, `sql` 1-20000, `notes` up to 4000 or null, `status` `active` (default) or `disabled`.
+`question` 3-2000 characters, `sql` 1-20000, `notes` up to 4000 or null, `status` `active` (default) or `disabled`, `sourceKey` 1-200 or null.
 
-**Item:** `id`, `ontologyId`, `question`, `sql`, `notes`, `status`, `sourceMessageId`, `lastValidatedAt`, `lastValidationError`, `createdByUserId`, `createdByUser { id, email, displayName }`, `createdAt`, `updatedAt`. The embedding is never returned.
+**Item:** `id`, `ontologyId`, `question`, `sql`, `notes`, `sourceKey`, `status`, `sourceMessageId`, `lastValidatedAt`, `lastValidationError`, `createdByUserId`, `createdByUser { id, email, displayName }`, `createdAt`, `updatedAt`. The embedding is never returned.
+
+**Several connections.** A verified query runs on one connection, the one its tables are in. `sourceKey` says which when the SQL does not (a table name that two connections have). It is stored only when it was needed, else the item's `sourceKey` is null, and every later check uses the stored one. On `PATCH`, another `sourceKey` runs the validation again, `null` clears it, and changed SQL drops the stored one unless the request sends one that is needed. `POST`, a `PATCH` that validates (changed SQL or `sourceKey`, or enabling) and `validate` answer 422, with `details.sourceKeys`:
+
+| Code | When |
+|---|---|
+| `VERIFIED_QUERY_CROSS_SOURCE` | The SQL reads tables of more than one connection |
+| `VERIFIED_QUERY_SOURCE_AMBIGUOUS` | It does not tell which connection it reads; name the schema or database, or send `sourceKey` |
+| `VERIFIED_QUERY_SOURCE_INVALID` | `sourceKey` is not in the model, or does not hold the tables |
+
+`validate` stores the failure and disables an active query before answering 422 when the query itself is at fault: across connections, or a stored `sourceKey` that is no longer valid and none sent. Nothing is stored for any other 422. A successful `validate` keeps a sent `sourceKey` that was needed.
 
 **Validation:** the SQL must pass the read-only validator for the connection's dialect, then a dry run on the connection. `validation` is `{ ok: true, stage: "dry_run", method: "explain", skipped? }` (`skipped` when the driver cannot dry-run) or `{ ok: false, stage: "read_only" | "dry_run" | "connection", error }`.
 
@@ -2751,6 +3027,8 @@ A verified query is a question and the SQL that answers it, approved for one ont
 - 400 Bad Request - Invalid body; an active query that fails validation (`details: { stage, error }`); `sourceMessageId` not an assistant message of this ontology
 - 403 Forbidden - Missing `ontologies:write` (writes) or `ontologies:read` (list)
 - 404 Not Found - Ontology or verified query not found
+- 409 Conflict - `MODEL_SOURCE_MISSING`: the model has no connection (writes)
+- 422 - The three codes above
 - 502 Bad Gateway - The question could not be embedded
 
 #### Answer feedback review queue (DA4.18)
@@ -2843,7 +3121,8 @@ A reviewer records what the right answer was and why the agent missed it: one re
 **Checks.** Only what differs from the stored review is checked, so a dataset renamed later does not block saving another field.
 
 - Corrected SQL goes through the read-only validator and the warehouse dry run, the same two calls a verified query passes on save. It is never executed in full, no row is read or stored, and no model repairs it.
-- `correctedSqlCheckedAt` is when the dry run accepted the SQL. It is null without SQL, and when the engine cannot dry-run the statement.
+- `correctedSqlCheckedAt` is when the dry run accepted the SQL. It is null without SQL, when the engine cannot dry-run the statement, and when a model with several connections cannot tell from the SQL which one it reads (it is then saved after the read-only check only).
+- With several connections the dry run is on the connection of the SQL's tables. SQL across connections gives `SQL_CROSS_SOURCE` and is not saved.
 - An unreachable warehouse gives `SQL_CHECK_FAILED`: the SQL is not saved.
 
 **422 `REVIEW_INVALID`:** `details.problems` lists every problem; nothing is saved.
@@ -2852,7 +3131,7 @@ A reviewer records what the right answer was and why the agent missed it: one re
 |---|---|---|
 | `expectedDatasets` | `UNKNOWN_DATASET` | `value`: the name |
 | `expectedConcepts` | `UNKNOWN_CONCEPT` | `value`: the name |
-| `correctedSql` | `SQL_NOT_READ_ONLY`, `SQL_CHECK_FAILED` | `message` (at most 1,000 characters) for the reviewer only; it can quote the SQL and is never logged or audited |
+| `correctedSql` | `SQL_NOT_READ_ONLY`, `SQL_CHECK_FAILED`, `SQL_CROSS_SOURCE` | `message` (at most 1,000 characters) for the reviewer only; it can quote the SQL and is never logged or audited |
 
 **Error Cases:**
 - **400** invalid body, an id that is not a UUID, or a user message.
@@ -3604,6 +3883,8 @@ Run the agent for a pending assistant message and stream its progress as Server-
 | `message_complete` | `{ content, metadata, status? }` | Final content and metadata, as stored. A data answer's `metadata.evidence` is the evidence receipt (DA4.4): metrics with fingerprint and `verbatim`/`adapted` usage, datasets, columns, declared joins, filters, time window, grain, queries, the verified query used, checks, caveats, and `source` (`parsed_sql` or `declared`). It is built in code from the SQL that ran and is absent on conversational, clarification and cannot-answer messages. `metadata.guards.metricConformance` is `{ checked, verbatim, adapted }`. Each step of `metadata.stepResults` that ran a query also has (DA4.21) `columns: [{ name, label, type }]` (`label`: the field's label from the dataset YAML of the context pack, else the name; `type`: `number`, `date`, `boolean` or `string`, inferred from the rows) and `sqlResult.rows` (the first 100 rows, JSON-safe); a `chartSpec` has `alternatives`, the chart types the same spec can be drawn as in the browser. All three are absent on older messages. `metadata.executedQueries` (DA4.20) lists every statement that ran, in run order: `{ id, stepId, subQuestionId, findingId, kind (answer, reconcile, probe, corroboration, combine), origin (model, compiled, repaired, code), engine (warehouse, duckdb), dialect, sql, runnableOnSource, standaloneSql?, rowCount, truncated, durationMs, executedAt, error? }`, where `sql` is exactly the text sent to the engine after any repair; the evidence receipt's `queries[].queryId` names these ids. Absent on older messages. `metadata.followUps` (DA4.22) holds at most 3 `{ text, kind }` (`drill`, `compare`, `detail`) built in code from the evidence and the context pack; absent when none can be built or `dataAgent.suggestions.enabled` is off. See `docs/specs/DATA_AGENT.md`, sections 8 and 11, and "Frontend". |
 | `tool_end` (`name: "query_database"`) | `{ phase, stepId, name, result, warehouse, queryId?, executedQuery? }` | DA4.20: `queryId` and `executedQuery` (the `ExecutedQuery` above) of the statement that answered the step, so a client can list it before `message_complete`. A `tool_error` of a statement that reached the warehouse and failed carries them too. |
 
+**Answers across connections (#649).** A semantic model with several connections is answered in both modes. No new event type: the join step sends `tool_start`/`tool_end`/`tool_error` named `combine_findings`, then `tool_end` (`query_database`) and `step_result` for the joined result; the per-connection part steps send no `step_result`. `metadata` adds `sourcesUsed: [{ sourceKey, label }]` and `crossSource: true` (more than one), `sourceKey` on `stepResults[]` and `executedQueries[]` (a combine entry has `kind: "combine"`, engine `duckdb`, no `sourceKey`), and `partOf`/`combine` on steps. `metadata.cannotAnswer` is `{ reason, detail, sourceKeys? }` with `reason` one of `several_connections`, `connections_not_related`, `connection_link_not_checked`, `connection_unknown`, `cross_source_metric`, `input_truncated` or `combine_failed`. The absence of these fields means one connection. Details: `docs/specs/DATA_AGENT.md`, section 18.
+
 The full list of progress events (phases, steps, tools, LLM calls) is in `docs/specs/DATA_AGENT.md`, section 11 "Events and message metadata". The stored message, shared chats and a reload show the final content only; chunks and early results are not stored.
 
 ---
@@ -3722,7 +4003,7 @@ Returns sanitized chat data with messages. Internal IDs, tool calls, token usage
 
 **Sanitized metadata fields (included):** `plan`, `stepResults`, `verificationReport`, `dataLineage`, `joinPlan` (dataset names and descriptions and `joinPaths`, without YAML or notes), `cannotAnswer`, `caveats`, `durationMs`, `revisionsUsed`, `evidence` (without query ids, execution times and who verified a verified query)
 
-**Stripped metadata fields:** All UUIDs, `toolCalls`, `tokensUsed`, `discovery` internals, `claimed`, `llmProvider`
+**Stripped metadata fields:** All UUIDs, `toolCalls`, `tokensUsed`, `discovery` internals, `claimed`, `llmProvider`. For an answer across connections (#649), the `stepResults` of part steps are removed: only the joined result is shared (the SQL of the part queries stays in `executedQueries`).
 
 **Error Cases:**
 - 404 Not Found - Share token does not exist
@@ -3782,7 +4063,7 @@ Built-in suites with their install and state, then (BM.20) ontology suites. `kin
 **Ontology suites (BM.20).** Listed only for a caller who also has `ontologies:read`: one entry per `ready` ontology that is not a built-in suite's. `verifiedQueries` counts its active verified queries; the ontology is `available` from `minVerifiedQueries` (5) up. `state` is `available`, `too_few_verified_queries` or `ontology_out_of_date` (the build recorded a model hash that differs from the model now). `version` hashes the active queries (a benchmark of a subset records the hash of its selection). Counts and hashes only: never a question or SQL. A switched-off ontology (`dataAgentEnabled: false`) can be benchmarked. The `:key` routes below are for built-in suites only.
 
 ##### GET /benchmarks/suites/:key
-The suite's layers, counts, install and state. `install` (or `null`) holds the status, ids of the connection, semantic model and ontology, `databaseName`, `dataFingerprint`, the factory hashes, `errorMessage`, `adminSql` (set when a PostgreSQL privilege is missing: the exact SQL an administrator runs before Retry), `retryable`, `installedAt`, `restoredAt` and `generated` (`{ status, semanticModelId, ontologyId, generatedAt, errorMessage }`, the generated variant, spec §4.3). `semantics` gives the factory and current model and example hashes and `changeCount`; `ontology` gives `id`, `status`, `dataAgentEnabled` and `outOfDate` (`model_changed`, `build_not_recorded` or `null`); `valueIndex` gives counts only, never values. `versionMismatch` is true when the installed suite version differs from the pack.
+The suite's layers, counts, install and state. `install` (or `null`) holds the status, ids of the connection, semantic model and ontology, `databaseName`, `dataFingerprint`, the factory hashes, `errorMessage`, `adminSql` (set when a PostgreSQL privilege is missing: the exact SQL an administrator runs before Retry), `retryable`, `installedAt`, `restoredAt` and `generated` (`{ status, semanticModelId, ontologyId, generatedAt, errorMessage }`, the generated variant, spec §4.3). `semantics` gives the factory and current model and example hashes and `changeCount`; `ontology` gives `id`, `status`, `dataAgentEnabled` and `outOfDate` (`model_changed`, `build_not_recorded` or `null`); `valueIndex` gives counts only, never values. `versionMismatch` is true when the installed suite version differs from the pack. `sources` (#649) is `[{ key, title, tables, databaseName }]` for a suite whose model reads several connections, with `tables` a count, and `null` otherwise.
 
 **Error Cases:** 400 malformed key (lower-case letters, digits and hyphens); 404 unknown suite.
 
@@ -3813,7 +4094,7 @@ Differences from factory settings, one entry per differing element. Elements are
 Questions, categories and reference SQL of the pack: `{ key, version, categories, total, questions: [{ id, question, category, referenceSql, expect, followUpOf, orderMatters, tolerance }] }`.
 
 ##### POST /benchmarks/suites/:key/install
-Starts the install in the background and answers **202** with `{ key, status, install }`; poll `GET /benchmarks/suites/:key`. Steps (spec §4.2): create the database `BENCHMARK_DB_NAME`, run `schema.sql`, load the data and record its fingerprint; create a read-only login and a system connection that uses it; insert the gold semantic model (`ready`); create the ontology through the ontology service and switch it off in the Data Agent; wait for the value index; sync the verified examples; write the factory hashes. Audited as `benchmark.suite_installed` (ids and outcome).
+Starts the install in the background and answers **202** with `{ key, status, install }`; poll `GET /benchmarks/suites/:key`. A suite with several connections (`knecta-two-sources`) creates two databases, two logins and two connections, `<BENCHMARK_DB_NAME>_two_sources` and `_two_sources_support`, and proves its crossing relationships (spec §4.7). Steps (spec §4.2): create the database `BENCHMARK_DB_NAME`, run `schema.sql`, load the data and record its fingerprint; create a read-only login and a system connection that uses it; insert the gold semantic model (`ready`); create the ontology through the ontology service and switch it off in the Data Agent; wait for the value index; sync the verified examples; write the factory hashes. Audited as `benchmark.suite_installed` (ids and outcome).
 
 - Idempotent: on a `ready` suite it changes nothing; on a `failed` one it runs again (Retry).
 - If the Knecta database user may not create the database or the login, nothing is created and the install ends `failed` with `adminSql`. There is no fallback to a read-write login.
@@ -3837,7 +4118,7 @@ Optional body: `{ "removeGenerated": true }` also deletes the generated variant 
 ##### DELETE /benchmarks/suites/:key
 Uninstall (synchronous, **200** `{ key, uninstalled: true }`): deletes the ontology (Neo4j graph included), the semantic model, the generated variant's semantic model and ontology, and the connection, drops the suite database and its read-only login, and removes the install row. Benchmark rows are kept. Audited as `benchmark.suite_uninstalled`.
 
-**Error Cases:** 403 missing `benchmarks:run`; 404 not installed; 409 `BENCHMARK_RUNNING` or `SUITE_BUSY` (also while the semantic model is being generated).
+**Error Cases:** 403 missing `benchmarks:run`; 404 not installed; 409 `BENCHMARK_RUNNING` or `SUITE_BUSY` (also while the semantic model is being generated), or `CONNECTION_IN_USE` because a semantic model of your own uses the suite's connection (delete it first; nothing is removed).
 
 #### Public packs
 
@@ -3901,7 +4182,7 @@ Download, verify and install a pack in the background (`benchmarks:run`; **202**
 **Error Cases:** 400 `VALIDATION_ERROR` (no acknowledgement, bad `sampleSize`) or `INVALID_SAMPLE` (the pack has no sample option); 403; 404 unknown pack; 409 `CHECKSUM_UNKNOWN` (names the variable that sets it), `SUPPLIED_FILE_MISSING` (names the file and how to obtain it), `SUITE_BUSY`. Nothing is downloaded on any of these.
 
 ##### DELETE /benchmarks/public-packs/:key?deleteFiles=true
-Uninstall (`benchmarks:run`): drops the pack's database and login, deletes its connection and generated variant; benchmark rows are kept. The downloads stay unless `deleteFiles=true`. Audited as `benchmark.public_pack_uninstalled`. **Error Cases:** 404 not installed; 409 `SUITE_BUSY`, `BENCHMARK_RUNNING`.
+Uninstall (`benchmarks:run`): drops the pack's database and login, deletes its connection and generated variant; benchmark rows are kept. The downloads stay unless `deleteFiles=true`. Audited as `benchmark.public_pack_uninstalled`. **Error Cases:** 404 not installed; 409 `SUITE_BUSY`, `BENCHMARK_RUNNING`, or `CONNECTION_IN_USE` because a semantic model of your own uses the pack's connection (delete it first; nothing is removed).
 
 #### Generated semantics
 
@@ -3942,11 +4223,12 @@ Knecta's semantic-model agent can generate the suite's semantic model itself; th
 ##### POST /benchmarks/suites/:key/generated
 `benchmarks:run` and `ontologies:write`. **202** with the variant (as above) plus `reused`. Optional body `{ "regenerate": true }`.
 
+- A suite with several connections (`knecta-two-sources`) has no generated variant: 409 `GENERATED_SEMANTICS_NOT_SUPPORTED`.
 - When a `ready` variant was generated with the current settings, it is reused: `reused: true`, nothing runs and nothing is spent.
 - Otherwise the generation runs in the background (`status: "generating"`): a semantic-model run on the suite's read-only connection (its tokens recorded on the run), an ontology built from the model and switched off in the Data Agent, its value index, and the score against gold. Poll `GET .../generated`. The previous variant is replaced only when the new one is ready; a failed regeneration keeps it and shows `errorMessage`.
 - Audited as `benchmark.suite_generated` (ids, call and token counts, outcome; never a prompt or SQL). A generation interrupted by an API restart is marked `failed` at startup.
 
-**Error Cases:** 400 invalid body; 403 missing `benchmarks:run` or `ontologies:write`; 404 unknown or not installed suite; 409 `SUITE_NOT_READY`, `SUITE_VERSION_MISMATCH`, `SUITE_BUSY` or `BENCHMARK_RUNNING`.
+**Error Cases:** 400 invalid body; 403 missing `benchmarks:run` or `ontologies:write`; 404 unknown or not installed suite; 409 `SUITE_NOT_READY`, `SUITE_VERSION_MISMATCH`, `SUITE_BUSY`, `BENCHMARK_RUNNING` or `GENERATED_SEMANTICS_NOT_SUPPORTED`.
 
 ##### DELETE /benchmarks/suites/:key/generated
 `benchmarks:run`. **200** `{ key, removed }`: deletes the generated semantic model and its ontology (Neo4j graph included). The run row stays, with its tokens. Audited as `benchmark.suite_generated_removed`.
@@ -4099,7 +4381,7 @@ Start a benchmark (`benchmarks:run`; **201**, status `queued`). Body:
   "trialTimeoutSeconds": 180
 }
 ```
-`suiteKey` is accepted for `suite`. `suite` is a built-in pack key or **`ontology:<ontologyId>`** (BM.20, spec §4.5): the ontology's active verified queries are the questions (category `verified`, question id = verified query id), the suite version is `vq:` plus a hash of the selected queries, `semanticsState` is `own`. Starting one needs `ontologies:read` as well, at least 5 active verified queries and an ontology built from its current model; `schema_only` arms and `semantics: "generated"` arms are refused (400; there is no frozen schema dump and no generated variant). It works on an ontology switched off for the Data Agent. An arm names `provider` (type or name) or `providerId`; `label` defaults to `<provider> · <model>` (plus ` (control)` for `schema_only`); `ref` defaults to `arm-<n>`; `phases` overrides per phase. `semantics` (ontology arms on a built-in suite only): `gold` (the installed model, the default) or `generated` (the suite's generated variant, BM.19; default label gets ` (generated)`); a `schema_only` arm with `generated` is 400. `agentMode` (DA4.15, ontology arms only): `standard` (default) or `deep_research`, which answers each trial in Deep research mode and is graded on the report's primary finding (spec §8.2); a `schema_only` arm with `deep_research` is 400, and any `deep_research` arm while `dataAgent.research.enabled` is off is 409 `RESEARCH_DISABLED`. A research trial takes minutes: raise `trialTimeoutSeconds` for it. `hints` (public packs, spec §4.6): `true` gives every arm, control included, the pack's per-question hint after the question; `false` (default) gives none; recorded in the benchmark config with the pack's `gradingRule`. On a public pack, gold arms and `hints: true` on a pack without hints are 400 `INVALID_BENCHMARK`. Optional `questionIds`, `orderSeed`, `baselineId`. Omitted values take the `benchmarks` settings. The response is the benchmark (as `GET /benchmarks/:id`). Audited as `benchmark.started`.
+A suite with several connections (`knecta-two-sources`) takes only `mode: "ontology"` arms with gold semantics; a `schema_only` or `generated` arm is 400 `INVALID_BENCHMARK`. `suiteKey` is accepted for `suite`. `suite` is a built-in pack key or **`ontology:<ontologyId>`** (BM.20, spec §4.5): the ontology's active verified queries are the questions (category `verified`, question id = verified query id), the suite version is `vq:` plus a hash of the selected queries, `semanticsState` is `own`. Starting one needs `ontologies:read` as well, at least 5 active verified queries and an ontology built from its current model; `schema_only` arms and `semantics: "generated"` arms are refused (400; there is no frozen schema dump and no generated variant). It works on an ontology switched off for the Data Agent. An arm names `provider` (type or name) or `providerId`; `label` defaults to `<provider> · <model>` (plus ` (control)` for `schema_only`); `ref` defaults to `arm-<n>`; `phases` overrides per phase. `semantics` (ontology arms on a built-in suite only): `gold` (the installed model, the default) or `generated` (the suite's generated variant, BM.19; default label gets ` (generated)`); a `schema_only` arm with `generated` is 400. `agentMode` (DA4.15, ontology arms only): `standard` (default) or `deep_research`, which answers each trial in Deep research mode and is graded on the report's primary finding (spec §8.2); a `schema_only` arm with `deep_research` is 400. A research trial takes minutes: raise `trialTimeoutSeconds` for it. `hints` (public packs, spec §4.6): `true` gives every arm, control included, the pack's per-question hint after the question; `false` (default) gives none; recorded in the benchmark config with the pack's `gradingRule`. On a public pack, gold arms and `hints: true` on a pack without hints are 400 `INVALID_BENCHMARK`. Optional `questionIds`, `orderSeed`, `baselineId`. Omitted values take the `benchmarks` settings. The response is the benchmark (as `GET /benchmarks/:id`). Audited as `benchmark.started`.
 
 **Error Cases:** 400 `INVALID_BENCHMARK` (invalid body, unknown question or category, duplicate arm label, more than `benchmarks.maxArms` arms, a `schema_only` or `generated` arm on an ontology suite) or `PROVIDER_NOT_CONFIGURED`; 403 missing `benchmarks:run` (or `ontologies:read` for an ontology suite), or `BENCHMARKS_DISABLED`; 404 unknown suite or ontology; 409 `BENCHMARK_RUNNING` (one is queued or running), `SUITE_NOT_READY`, `SUITE_VERSION_MISMATCH`, `ONTOLOGY_OUT_OF_DATE` (gold arms), `GENERATED_SEMANTICS_NOT_READY` (a generated arm and no ready generated variant: generate it) or `GENERATED_SEMANTICS_STALE` (the variant was made with another suite version, data or settings: regenerate it).
 
@@ -4506,6 +4788,8 @@ Audit: `auth.password_sign_in_switched` (`enabled`, `previous`), when the value 
 | `USER_DISABLED` | 403 | User account is disabled |
 | `NOT_FOUND` | 404 | Requested resource not found |
 | `VALIDATION_ERROR` | 400 | Request validation failed |
+| `PAYLOAD_TOO_LARGE` | 413 | Request body over the route's transport limit |
+| `CONTEXT_EXCEEDS_MODEL_WINDOW` | 422 | A semantic model's generation context does not fit the model |
 | `CONFLICT` | 409 | Resource already exists or version mismatch |
 | `NOT_AUTHORIZED` | 403 | Email not in allowlist |
 | `VERSION_MISMATCH` | 409 | Optimistic concurrency conflict (If-Match header) |
@@ -4517,6 +4801,7 @@ Audit: `auth.password_sign_in_switched` (`enabled`, `previous`), when the value 
 | `SUITE_VERSION_MISMATCH` | 409 | The installed suite version differs from the pack: restore it (start) |
 | `ONTOLOGY_OUT_OF_DATE` | 409 | The suite's ontology was not built from its current semantic model: rebuild it (start) |
 | `GENERATED_SEMANTICS_NOT_READY` | 409 | An arm uses generated semantics and the suite has no ready generated variant (start) |
+| `GENERATED_SEMANTICS_NOT_SUPPORTED` | 409 | The suite reads several connections: it is measured with its gold semantics only (generate) |
 | `GENERATED_SEMANTICS_STALE` | 409 | The generated variant was made with another suite version, data or settings: regenerate it (start) |
 | `INVALID_BENCHMARK` | 400 | Invalid benchmark body, unknown question or category, duplicate arm label, too many arms |
 | `PROVIDER_NOT_CONFIGURED` | 400 | An arm's LLM provider is not configured or not enabled |

@@ -639,6 +639,8 @@ There are three levels, from free to paid:
 | Component checks | Context-pack recall, join paths, value index matches, generated semantic model against gold | No chat-model call (embeddings only) | Administration > Benchmarks, `app benchmarks checks`, `POST /api/benchmarks/checks` |
 | Answer benchmark | Accuracy (Wilson 95% interval), all-trials-pass, reliability, cost, latency, model calls per arm and category; ontology lift against a schema-only control arm | Spends LLM tokens under a budget | Administration > Benchmarks, `app benchmarks run`, `POST /api/benchmarks`; the developer runner |
 
+The suite `knecta-two-sources` (7 tables, 18 questions) keeps its data in two databases, `<BENCHMARK_DB_NAME>_two_sources` and `<BENCHMARK_DB_NAME>_two_sources_support`, and measures answers across connections ([specs/BENCHMARKS.md](specs/BENCHMARKS.md#47-the-two-source-suite-649)). It takes only `ontology` arms with gold semantics. Its offline spec, `src/benchmarks/packs/knecta-two-sources/__tests__/two-sources-pack.spec.ts`, loads each schema into its own in-memory DuckDB session, runs every reference statement across them and checks the figures against totals computed from the seed rows. No server or key is needed. The paid answer benchmark of the suite has not been run.
+
 A benchmark never runs in the default CI job and is never a merge gate. A change to prompts, routing, grounding or verification states the component-check result in its PR, and either the answer-benchmark result or that it was **not run** and why (`AGENTS.md`, "Data Agent rules").
 
 ### The product feature
@@ -685,6 +687,8 @@ BENCHMARK_E2E_IT=1 POSTGRES_HOST=127.0.0.1 POSTGRES_DB=appdb_e2e BENCHMARK_DB_NA
 ```
 
 CI runs it as the job "Benchmarks End to End (fake model)" (PostgreSQL 16 and Neo4j 5 service containers). Live run: not run, no provider key was provided by the owner.
+
+`apps/api/test/two-sources-benchmarks-e2e.pg.integration.spec.ts` (#649) does the same for the two-source suite, with the same gate and job: install (two databases), component checks, questions in Standard mode, Deep research and MCP `ask_question`, a benchmark with both arms, uninstall. Only the models are stubbed (a fake chat model that answers from SQL written in the spec, fake embeddings); databases, proofs, SQL, the DuckDB combine and grading are real. For a local run without Neo4j only, `E2E_MEMORY_GRAPH=1` holds the graph in memory. Run it with `two-sources-benchmarks-e2e.pg` in place of `benchmarks-e2e.pg` in the command above.
 
 `apps/api/test/research-e2e.pg.integration.spec.ts` (DRD.4, #450) proves a Deep research answer the same way, with the same gate and the same job: a streamed run on the fixture warehouse (report, findings, evidence, executed queries with rows, budget, caveats), `GET /chats/:id`, the `data_agent.answer_completed` audit with the mode, "Answer now" (202, report still written), MCP `ask_question` with `mode: deep_research`, and no question or SQL text in any log line. Run it with `research-e2e.pg` in place of `benchmarks-e2e.pg` in the command above.
 

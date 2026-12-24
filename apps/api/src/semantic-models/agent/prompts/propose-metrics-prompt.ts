@@ -5,6 +5,8 @@
  * of the model. Zero metrics is a valid answer.
  */
 
+import { contextBlock } from '../../context/context-block';
+
 export interface MetricPromptField {
   name: string;
   label?: string;
@@ -17,6 +19,8 @@ export interface MetricPromptDataset {
   name: string;
   label?: string;
   description?: string;
+  /** The connection and its engine, in a model with several sources. */
+  connection?: string;
   fields: MetricPromptField[];
 }
 
@@ -32,6 +36,9 @@ export interface ProposeMetricsPromptParams {
   datasets: MetricPromptDataset[];
   relationships: MetricPromptRelationship[];
   maxMetrics: number;
+  /** The generation context (and run instructions): first in the prompt, whole. */
+  context?: string | null;
+  /** What a draft request asks for. */
   instructions?: string;
   /** #563: the SQL engine of the source in plain words (`Snowflake`), or null when unknown. */
   engine?: string | null;
@@ -46,7 +53,8 @@ function formatDataset(d: MetricPromptDataset): string {
       return `- ${d.name}.${f.name}${f.label && f.label !== f.name ? ` "${f.label}"` : ''}: ${parts.join(', ')}`;
     })
     .join('\n');
-  return `${head}${desc}\n${fields}`;
+  const connection = d.connection ? `\nConnection: ${d.connection}` : '';
+  return `${head}${connection}${desc}\n${fields}`;
 }
 
 export function buildProposeMetricsPrompt(p: ProposeMetricsPromptParams): string {
@@ -56,7 +64,9 @@ export function buildProposeMetricsPrompt(p: ProposeMetricsPromptParams): string
         .join('\n')
     : 'None. Every metric must use a single dataset.';
   const engine = p.engine ?? null;
-  return `You propose business metrics for the semantic model "${p.modelName}".${engine ? ` Its data is in ${engine}.` : ''}
+  const several = p.datasets.some((d) => d.connection);
+  const runsOn = several ? 'the engine of its datasets (their connection)' : (engine ?? 'the source database');
+  return `${contextBlock(p.context)}You propose business metrics for the semantic model "${p.modelName}".${engine ? ` Its data is in ${engine}.` : ''}
 
 A metric is a business measure that someone would ask for by name: revenue, average order value, return rate, active customers. Propose at most ${p.maxMetrics}. Fewer is better than padding: **returning zero metrics is a valid and good answer** when the data holds no clear business measure.
 
@@ -67,14 +77,14 @@ ${p.datasets.map(formatDataset).join('\n\n')}
 ${rels}
 ${p.instructions ? `\n## Business context from the user\n${p.instructions}\n` : ''}
 ## Rules
-1. One SQL aggregate expression per metric that ${engine ?? 'the source database'} runs. Prefer plain standard SQL. Name every column fully qualified as \`dataset.field\`, with the dataset and field names exactly as listed above. No SELECT, FROM, WHERE, subquery, window function or GROUP BY.
+1. One SQL aggregate expression per metric that ${runsOn} runs. Prefer plain standard SQL. Name every column fully qualified as \`dataset.field\`, with the dataset and field names exactly as listed above. No SELECT, FROM, WHERE, subquery, window function or GROUP BY.
 2. A metric may use several datasets only when the relationships above connect them.
 3. Never SUM or AVG a key, an identifier, a foreign key or a code (postcode, phone number, year, *_id, *_code). Counting distinct keys (number of customers) is fine.
 4. No plain single-column aggregate such as \`SUM(orders.tax_amount)\` or \`AVG(products.price)\`: that is the column's default aggregation, not a metric. A metric combines columns, filters, or divides.
 5. A ratio states its numerator and denominator in the description and guards the denominator with NULLIF(..., 0).
 6. \`question\` is the business question the metric answers, in plain words. A metric without a real question is not a metric.
 7. Never propose two metrics with the same formula.
-8. Never use \`FILTER (WHERE ...)\`. Put a condition inside the aggregate: \`SUM(CASE WHEN <condition> THEN <value> END)\`.
+8. Never use \`FILTER (WHERE ...)\`. Put a condition inside the aggregate: \`SUM(CASE WHEN <condition> THEN <value> END)\`.${several ? '\n9. The datasets are in several connections. Prefer metrics over datasets of one connection. A metric over two connections cannot be tested: propose one only when it is a measure the business clearly asks for (rule 2 does not hold for it).' : ''}
 
 ## Examples
 Good:

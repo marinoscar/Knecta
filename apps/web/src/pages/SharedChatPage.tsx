@@ -26,6 +26,7 @@ import { ChatMessage } from '../components/data-agent/ChatMessage';
 import { getSharedChat } from '../services/api';
 import type { SharedChatData, DataChatMessage, ChartSpec, SharedLlmTrace, MessageResearchMetadata } from '../types';
 import { verificationMessageDisplay } from '../components/data-agent/verificationStatus';
+import { answeringSteps, sourceRefusalOf } from '../components/data-agent/answerSources';
 import { VerificationChecks } from '../components/data-agent/VerificationChecks';
 
 // Helper to format duration in ms
@@ -126,6 +127,9 @@ export default function SharedChatPage() {
                 : undefined,
               chartSpec: step.chartSpec as ChartSpec | undefined,
               error: step.error,
+              sourceKey: step.sourceKey,
+              partOf: step.partOf,
+              combine: step.combine,
             })),
             verificationReport: msg.metadata.verificationReport,
             dataLineage: msg.metadata.dataLineage,
@@ -371,7 +375,8 @@ function InsightsPanel({ message, traces, onClose }: InsightsPanelProps) {
   }
 
   const metadata = message.metadata;
-  const plan = metadata?.plan;
+  // What a step only read for another one is no step of the plan here (#649)
+  const plan = metadata?.plan && { ...metadata.plan, steps: answeringSteps(metadata.plan.steps) };
   const stepResults = metadata?.stepResults;
   const verificationReport = metadata?.verificationReport;
   const dataLineage = metadata?.dataLineage;
@@ -706,7 +711,7 @@ function InsightsPanel({ message, traces, onClose }: InsightsPanelProps) {
               {typeof metadata.cannotAnswer === 'object' &&
               metadata.cannotAnswer !== null &&
               'reason' in metadata.cannotAnswer
-                ? (metadata.cannotAnswer as { reason: string }).reason
+                ? sourceRefusalOf(metadata.cannotAnswer.reason)?.title ?? metadata.cannotAnswer.reason
                 : 'The agent was unable to fully answer this question.'}
             </Typography>
           </Box>

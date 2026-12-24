@@ -7,7 +7,7 @@
  * `NeoVectorService` does), then reads it back through `getGraph`.
  */
 import { Test, TestingModule } from '@nestjs/testing';
-import { NeoOntologyService } from './neo-ontology.service';
+import { NeoOntologyService, type LoadGraphOptions } from './neo-ontology.service';
 import { NeoGraphService } from '../neo-graph/neo-graph.service';
 import { NeoVectorService } from '../neo-graph/neo-vector.service';
 import { EmbeddingService } from '../embedding/embedding.service';
@@ -169,5 +169,61 @@ describe('NeoOntologyService.getGraph payload (fixture ontology)', () => {
         `before ${before} bytes, after ${after} bytes (${((1 - after / before) * 100).toFixed(1)}% smaller)`,
     );
     expect(after).toBeLessThan(before / 5);
+  });
+});
+
+describe('NeoOntologyService.createGraph and the sources of a model (#648)', () => {
+  /** The rows of datasets and relationships sent to Neo4j, which stores no null property. */
+  async function written(sources: LoadGraphOptions['sources']) {
+    const writes: Array<{ query: string; params: any }> = [];
+    const run = jest.fn(async (query: string, params?: any) => {
+      writes.push({ query, params });
+      return { records: [] };
+    });
+    const module = await Test.createTestingModule({
+      providers: [
+        NeoOntologyService,
+        {
+          provide: NeoGraphService,
+          useValue: {
+            writeTransaction: jest.fn(async (work: any) => work({ run })),
+            // The count check at the end of the load
+            readTransaction: jest.fn(async (work: any) => work({ run: async () => ({ records: countRecords(writes) }) })),
+          },
+        },
+        { provide: EmbeddingService, useValue: { getProvider: () => { throw new Error('none'); } } },
+        { provide: NeoVectorService, useValue: {} },
+      ],
+    }).compile();
+    const model = {
+      semantic_model: [
+        {
+          name: 'm',
+          datasets: [
+            { name: 'a', source: 'shop.public.a', fields: [] },
+            { name: 'b', source: 'ops.public.b', fields: [] },
+          ],
+          relationships: [{ name: 'a_to_b', from: 'a', from_columns: ['id'], to: 'b', to_columns: ['id'] }],
+        },
+      ],
+    };
+    await module.get(NeoOntologyService).createGraph('o', model, { sources });
+    const find = (fragment: string) => writes.find((w) => w.query.includes(fragment))!;
+    return { datasets: find('CREATE (ds:Dataset'), relationships: find(':RELATES_TO') };
+  }
+  const source = (key: string) => ({ key, connectionId: key, databaseName: key });
+
+  it('writes the source of each dataset and whether a relationship connects two', async () => {
+    const { datasets, relationships } = await written([source('shop'), source('ops')]);
+    expect(datasets.query).toContain('sourceKey: d.sourceKey');
+    expect(datasets.params.datasets.map((d: any) => d.sourceKey)).toEqual(['shop', 'ops']);
+    expect(relationships.query).toContain('crossSource: r.crossSource');
+    expect(relationships.params.relationships.map((r: any) => r.crossSource)).toEqual([true]);
+  });
+
+  it('writes null, so no property, when the sources are not known', async () => {
+    const { datasets, relationships } = await written([]);
+    expect(datasets.params.datasets.map((d: any) => d.sourceKey)).toEqual([null, null]);
+    expect(relationships.params.relationships.map((r: any) => r.crossSource)).toEqual([null]);
   });
 });

@@ -12,7 +12,7 @@ import { doctorSubject, emptyAffects, type DoctorFindingCode, type DoctorSeverit
 import { DoctorReadService } from '../doctor-read.service';
 import { prepareFindings, type PreparedFinding } from '../prepare-findings';
 import { doctorFixture } from './doctor-fixture';
-import { dropColumn, indexOf, readCatalog, Warehouse, warehouseOf } from './fake-warehouse';
+import { dropColumn, indexOf, readCatalog, Warehouse, warehouseOf, oneSourceCatalog } from './fake-warehouse';
 
 const CREATED = new Date('2026-12-20T08:00:00.000Z');
 const FINISHED = new Date('2026-12-20T08:01:00.000Z');
@@ -22,7 +22,7 @@ async function findings(vary: (w: Warehouse) => void, input: DependencyInput = d
   const index = indexOf(input);
   const raw = [
     ...runWarehouseChecks({ model: input.model, catalog, index, renameSuggestion: true }).findings,
-    ...runModelChecks({ model: input.model, catalog, index, elements: [] }).findings,
+    ...runModelChecks({ model: input.model, catalog: oneSourceCatalog(input, catalog), index, elements: [] }).findings,
   ];
   return prepareFindings({ findings: raw, firstSeen: new Map(), now: CREATED, treatment: null });
 }

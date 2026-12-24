@@ -249,6 +249,7 @@ describeIf('Semantic model authoring end to end (SMA.8, #626)', () => {
           name: 'shop',
           connectionId: connection.id,
           databaseName: WAREHOUSE_DB,
+          sources: { create: { connectionId: connection.id, databaseName: WAREHOUSE_DB, key: 'main', position: 0 } },
           status: 'ready',
           model: checked.document,
           createdByUserId: userId,

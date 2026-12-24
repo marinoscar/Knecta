@@ -1,3 +1,4 @@
+import { oneSource } from './helpers/generation-stubs';
 import { validateAndFixModel } from '../validation/structural-validator';
 import { extractJson, extractTokenUsage } from '../utils';
 import { buildGenerateRelationshipsPrompt } from '../prompts/generate-relationships-prompt';
@@ -366,11 +367,9 @@ describe('createAssembleModelNode', () => {
     const node = createAssembleModelNode(mockService, 'run-1', mockEmit);
 
     const state = {
-      connectionId: 'test-conn-id',
+      ...oneSource(['public.orders'], { database: 'mydb' }),
+      sourceDurations: {},
       userId: 'test-user-id',
-      databaseName: 'mydb',
-      selectedSchemas: ['public'],
-      selectedTables: ['public.orders'],
       runId: 'run-1',
       modelName: 'My Model',
       instructions: null,
@@ -425,11 +424,9 @@ describe('createAssembleModelNode', () => {
     const node = createAssembleModelNode(mockService, 'run-1', mockEmit);
 
     const state = {
-      connectionId: 'test-conn-id',
+      ...oneSource(['public.orders'], { database: 'mydb' }),
+      sourceDurations: {},
       userId: 'test-user-id',
-      databaseName: 'mydb',
-      selectedSchemas: ['public'],
-      selectedTables: ['public.orders'],
       runId: 'run-1',
       modelName: null,
       instructions: null,
@@ -484,11 +481,9 @@ describe('createAssembleModelNode', () => {
     const modelMetric = { ...createValidMetric(), name: 'model_metric' };
 
     const state = {
-      connectionId: 'test-conn-id',
+      ...oneSource(['public.orders'], { database: 'mydb' }),
+      sourceDurations: {},
       userId: 'test-user-id',
-      databaseName: 'mydb',
-      selectedSchemas: ['public'],
-      selectedTables: ['public.orders'],
       runId: 'run-1',
       modelName: 'My Model',
       instructions: null,
@@ -544,11 +539,9 @@ describe('createAssembleModelNode', () => {
     const node = createAssembleModelNode(mockService, 'run-123', mockEmit);
 
     const state = {
-      connectionId: 'test-conn-id',
+      ...oneSource(['public.orders', 'public.customers', 'public.products'], { database: 'mydb' }),
+      sourceDurations: {},
       userId: 'test-user-id',
-      databaseName: 'mydb',
-      selectedSchemas: ['public'],
-      selectedTables: ['public.orders', 'public.customers', 'public.products'],
       runId: 'run-123',
       modelName: 'My Model',
       instructions: null,
@@ -609,11 +602,9 @@ describe('createAssembleModelNode', () => {
     const node = createAssembleModelNode(mockService, 'run-1', mockEmit);
 
     const state = {
-      connectionId: 'test-conn-id',
+      ...oneSource(['public.orders'], { database: 'mydb' }),
+      sourceDurations: {},
       userId: 'test-user-id',
-      databaseName: 'mydb',
-      selectedSchemas: ['public'],
-      selectedTables: ['public.orders'],
       runId: 'run-1',
       modelName: 'My Model',
       instructions: null,

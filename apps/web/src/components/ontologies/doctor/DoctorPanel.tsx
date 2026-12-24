@@ -19,6 +19,7 @@ import { useSearchParams } from 'react-router-dom';
 import { refreshOntologyValueIndex } from '../../../services/api';
 import type { OntologyDoctorState } from '../../../hooks/useOntologyDoctor';
 import { useDoctorFindings } from '../../../hooks/useDoctorFindings';
+import { useModelSources } from '../../../hooks/useModelSources';
 import { DOCTOR_SEVERITIES, type DoctorCounts, type DoctorRunSummary, type DoctorTier } from '../../../services/ontologyDoctor';
 import { CardSkeleton, EmptyState, ErrorBanner, useConfirm } from '../../../ui';
 import { RemapFieldDialog } from '../../semantic-models/RemapFieldDialog';
@@ -199,8 +200,9 @@ export function DoctorPanel({ ontologyId, semanticModelId, doctor, hasPermission
   };
   // The dialog lives here, not on the finding, so that it stays open when the finding is read again.
   const remap = useRemapTreatment({ modelId: semanticModelId, onError: (message) => onNotify(message, 'error') });
+  const sources = useModelSources(semanticModelId);
   const handlers: DoctorTreatmentHandlers = {
-    context: { ontologyId, semanticModelId, hasPermission, severity: parseSeverity(params.get('severity')) },
+    context: { ontologyId, semanticModelId, sources, hasPermission, severity: parseSeverity(params.get('severity')) },
     onAction,
     onRemap: remap.start,
     remapPending: remap.pending,

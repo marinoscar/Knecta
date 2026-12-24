@@ -3,6 +3,7 @@ import { NeoGraphService } from '../neo-graph/neo-graph.service';
 import { NeoVectorService } from '../neo-graph/neo-vector.service';
 import { EmbeddingService } from '../embedding/embedding.service';
 import type { EmbeddingProvider } from '../embedding/providers/embedding-provider.interface';
+import type { SourceRef } from '../semantic-models/sources/dataset-source';
 import { batchesOf, deleteInBatches, toCount } from '../neo-graph/neo-batch.util';
 import {
   asStringArray,
@@ -29,6 +30,8 @@ export const EMBEDDING_BATCH_SIZE = 256;
 const MAX_BATCH_YAML_CHARS = 2_000_000;
 
 export interface LoadGraphOptions {
+  /** The sources of the model (#648); without them a dataset has the source its document states. */
+  sources?: readonly SourceRef[];
   /** Called after each batch with the nodes written so far and the nodes the whole graph has. */
   onProgress?: (done: number, total: number) => void;
 }
@@ -111,6 +114,7 @@ const CREATE_DATASETS = `
     name: d.name,
     label: d.label,
     source: d.source,
+    sourceKey: d.sourceKey,
     description: d.description,
     yaml: d.yaml,
     primaryKey: d.primaryKey,
@@ -147,7 +151,8 @@ const CREATE_RELATIONSHIPS = `
     fromColumns: r.fromColumns,
     toColumns: r.toColumns,
     yaml: r.yaml,
-    aiContext: r.aiContext
+    aiContext: r.aiContext,
+    crossSource: r.crossSource
   }]->(toDs)`;
 
 const CREATE_METRICS = `
@@ -263,7 +268,7 @@ export class NeoOntologyService {
     model: any,
     options: LoadGraphOptions = {},
   ): Promise<{ nodeCount: number; relationshipCount: number }> {
-    const rows = graphRows(model);
+    const rows = graphRows(model, options.sources);
 
     // Indexes are schema operations and run in their own transaction
     await this.ensureIndexes();
