@@ -236,6 +236,75 @@ jobs:
         env:
           BENCHMARK_SUITE_IT: '1'
 
+  # Datasets from a query (epic #666, #677) on a real PostgreSQL: authoring and
+  # checks, the query test, proofs, the readers of a model, queries over two
+  # connections (DuckDB) and the Data Agent's executor. Each spec is opt-in by
+  # its own variable, set here. The whole path through the HTTP API
+  # (dataset-query-e2e.pg) runs in "Benchmarks End to End (fake model)".
+  # No Neo4j, no provider key.
+  dataset-query-integration:
+    name: Dataset Query Integration
+    needs: changes
+    if: needs.changes.outputs.api == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      NODE_ENV: test
+      POSTGRES_HOST: 127.0.0.1
+      POSTGRES_PORT: '5432'
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      # The specs create and drop their own schemas, roles and databases.
+      DATASET_QUERY_IT_DATABASE: postgres
+      QUERY_PROOFS_IT_DATABASE: postgres
+      QUERY_READERS_IT_DATABASE: postgres
+      QUERY_CROSS_IT_DATABASE: postgres
+      QUERY_CROSS_ADV_PG_PORT: '5432'
+      QUERY_CROSS_ADV_PG_PASSWORD: postgres
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node and dependencies
+        uses: ./.github/actions/setup-node-deps
+
+      - name: Generate Prisma Client
+        run: npx prisma generate
+        working-directory: apps/api
+
+      - name: Run the dataset query specs
+        run: >-
+          npx jest --config ./test/jest.config.js -w 1
+          'dataset-query-authoring\.pg'
+          'dataset-query-test\.pg'
+          'dataset-query-proofs\.pg'
+          'dataset-query-readers\.pg'
+          'dataset-query-data-agent\.pg'
+          'dataset-query-cross-source\.pg'
+          'dataset-query-cross-source-fidelity\.adversarial\.pg'
+        working-directory: apps/api
+
+      # Skipped in a process in UTC, so it has its own step and time zone.
+      - name: Run the time zone spec (Asia/Tokyo)
+        run: npx jest --config ./test/jest.config.js -w 1 'dataset-query-cross-source-timezone\.pg'
+        working-directory: apps/api
+        env:
+          TZ: Asia/Tokyo
+
   # Ontology Doctor (epic #565) on a real PostgreSQL and Neo4j: tables,
   # catalog reads under a restricted login, check-ups and the end-to-end
   # scenario. Every spec named ontology-doctor*.pg or
@@ -488,7 +557,7 @@ jobs:
     # Always reports, so it can be the single required check: a job skipped by
     # the path filter passes, a failed or cancelled one fails.
     if: always()
-    needs: [changes, scripts, typecheck, api, benchmarks-e2e, ontology-doctor-e2e, password-e2e, web, docker-api, docker-web]
+    needs: [changes, scripts, typecheck, api, benchmarks-e2e, dataset-query-integration, ontology-doctor-e2e, password-e2e, web, docker-api, docker-web]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
