@@ -1,4 +1,4 @@
-import { useState, useEffect, Suspense, lazy } from 'react';
+import { useState, useEffect, useRef, Suspense, lazy } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Badge,
@@ -13,13 +13,15 @@ import {
   Typography,
   useTheme,
 } from '@mui/material';
-import { Delete as DeleteIcon, Download as DownloadIcon, Autorenew as RebuildIcon, UploadFileOutlined as ImportIcon } from '@mui/icons-material';
+import { AccountTree as AccountTreeIcon, Delete as DeleteIcon, Download as DownloadIcon, Autorenew as RebuildIcon, UploadFileOutlined as ImportIcon } from '@mui/icons-material';
 import { getOntology, exportOntologyRdf, deleteOntology, rebuildOntology } from '../services/api';
 import type { Ontology } from '../types';
 import { VerifiedQueriesPanel } from '../components/ontologies/VerifiedQueriesPanel';
 import { AnswerFeedbackReviewPanel } from '../components/ontologies/AnswerFeedbackReviewPanel';
 import { ValueIndexStatus } from '../components/ontologies/ValueIndexStatus';
 import { AVAILABILITY_LABEL, OntologyAvailabilitySwitch } from '../components/ontologies/OntologyAvailabilitySwitch';
+import { OntologyBuildCard } from '../components/ontologies/build/OntologyBuildCard';
+import { NO_GRAPH, deleteBlockedReason, isBuildRunning, isOntologyBuilding, ontologyDisplayStatus, skippedSearchText } from '../components/ontologies/build/buildText';
 import { usePermissions } from '../hooks/usePermissions';
 import { useOntologyBuildPolling } from '../hooks/useOntologyBuildPolling';
 import { OntologyGraphPanel } from '../components/ontologies/business/OntologyGraphPanel';
@@ -34,7 +36,7 @@ const GlossaryPanel = lazy(() => import('../components/ontologies/business/Gloss
 /** Page sections; the URL's `?section=` (the Graph tab when absent). */
 type Section = 'graph' | 'glossary' | 'verified' | 'review' | 'doctor';
 const SECTIONS: Section[] = ['graph', 'glossary', 'verified', 'review', 'doctor'];
-import { APP_BAR_HEIGHT, CardSkeleton, ErrorBanner, PageHeader, StatusChip, useConfirm, type PageAction } from '../ui';
+import { APP_BAR_HEIGHT, CardSkeleton, EmptyState, ErrorBanner, PageHeader, StatusChip, useConfirm, type PageAction } from '../ui';
 
 /** The smallest graph canvas worth drawing; below it the page scrolls instead of squashing the graph. */
 const GRAPH_MIN_HEIGHT = 360;
@@ -80,8 +82,10 @@ export default function OntologyDetailPage() {
   const [graphFullscreen, setGraphFullscreen] = useState(false);
   const [graphNoticeHeight, setGraphNoticeHeight] = useState(0);
   const [importOpen, setImportOpen] = useState(false);
-  /** Bumped after an import: the graph panel loads the business model again. */
+  /** Bumped after an import and when a build ends: the graph panel loads everything again. */
   const [businessKey, setBusinessKey] = useState(0);
+  /** Bumped after a rebuild that recorded no build: the panel stays and loads the data graph again. */
+  const [graphKey, setGraphKey] = useState(0);
   const [snackbar, setSnackbar] = useState<{
     open: boolean;
     message: string;
@@ -112,20 +116,39 @@ export default function OntologyDetailPage() {
     fetchOntology();
   }, [id]);
 
-  // The ontology is built in the background (#535): while it is `creating`,
-  // ask again silently. Once it is `ready` the graph panel loads its data;
-  // once `failed` the page shows its error message. A failed refresh is
-  // ignored and tried again.
-  useOntologyBuildPolling(Boolean(id) && ontology?.status === 'creating', async () => {
+  // The ontology is built in the background (#535): while it is `creating`, or
+  // a build of it runs (#695), ask again silently. Once it is `ready` the graph
+  // panel loads its data; a failed or partial build keeps its card. A failed
+  // refresh is ignored and tried again.
+  useOntologyBuildPolling(Boolean(id) && !!ontology && isOntologyBuilding(ontology), async () => {
     if (!id) return;
     try {
       const result = await getOntology(id);
       // Ignore an answer for an ontology the page has since left.
       setOntology((prev) => (prev && prev.id === result.id ? result : prev));
     } catch {
-      // Keep the creating state; the next tick asks again.
+      // Keep the last state; the next tick asks again.
     }
   });
+
+  // A build ended behind the open tabs (seen running, or found with a new end
+  // time): what they show is out of date. Not `updatedAt`: the Data Agent
+  // switch changes it too, and the graph would lose its centre and selection.
+  const shownId = ontology && ontology.status !== 'creating' ? ontology.id : null;
+  const buildingBehindTabs = isBuildRunning(ontology?.build);
+  const buildEndedAt = ontology?.build?.finishedAt ?? null;
+  /** The build the tabs show; `endedAt` is undefined while a newer one runs. */
+  const shownBuild = useRef<{ id: string; endedAt: string | null | undefined } | null>(null);
+  const reloadDoctor = doctor.reload;
+  useEffect(() => {
+    const before = shownBuild.current;
+    shownBuild.current = shownId ? { id: shownId, endedAt: buildingBehindTabs ? undefined : buildEndedAt } : null;
+    if (!shownId || buildingBehindTabs || before?.id !== shownId || before.endedAt === buildEndedAt) return;
+    // A new key mounts the graph panel again, which loads the data graph too.
+    setBusinessKey((k) => k + 1);
+    setVerifiedReloadKey((k) => k + 1);
+    void reloadDoctor();
+  }, [shownId, buildingBehindTabs, buildEndedAt, reloadDoctor]);
 
   const handleExportRdf = async () => {
     if (!ontology) return;
@@ -191,6 +214,8 @@ export default function OntologyDetailPage() {
     try {
       const { verifiedQueries, ...result } = await rebuildOntology(ontology.id);
       setOntology(result);
+      // A recorded build refreshes the tabs when it ends (above).
+      if (result.status === 'ready' && !result.build) setGraphKey((k) => k + 1);
       // A rebuild can start a check-up of its own.
       void doctor.reload();
       const disabled = verifiedQueries?.disabled.length ?? 0;
@@ -246,6 +271,13 @@ export default function OntologyDetailPage() {
     );
   }
 
+  const build = ontology.build ?? null;
+  const buildRunning = isBuildRunning(build);
+  /** Its first build is running: no graph to count or to offer yet. */
+  const firstBuild = buildRunning && build.kind === 'create';
+
+  const skippedSearch = ontology.status === 'ready' ? skippedSearchText(build) : null;
+
   const actions: PageAction[] = [
     {
       key: 'export',
@@ -264,10 +296,10 @@ export default function OntologyDetailPage() {
     },
     {
       key: 'rebuild',
-      label: rebuilding ? 'Rebuilding...' : 'Rebuild',
+      label: rebuilding || buildRunning ? 'Rebuilding...' : 'Rebuild',
       Icon: RebuildIcon,
       onClick: () => void handleRebuild(),
-      disabled: rebuilding,
+      disabled: rebuilding || buildRunning,
       hidden: !canWrite || ontology.status === 'creating',
     },
     {
@@ -276,7 +308,7 @@ export default function OntologyDetailPage() {
       Icon: DeleteIcon,
       color: 'error',
       onClick: () => void handleDelete(),
-      disabled: deleting,
+      disabled: deleting || deleteBlockedReason(ontology) !== null,
       hidden: !canDelete,
     },
   ];
@@ -287,9 +319,9 @@ export default function OntologyDetailPage() {
       <Box sx={{ display: graphFullscreen ? 'none' : 'contents' }} data-testid="ontology-page-chrome">
       <PageHeader back={BACK} title={ontology.name} subtitle={ontology.description ?? undefined} actions={actions}>
         <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap', alignItems: 'center' }}>
-          <StatusChip status={ontology.status} size="medium" />
-          <Chip label={`Nodes: ${ontology.nodeCount}`} variant="outlined" />
-          <Chip label={`Relationships: ${ontology.relationshipCount}`} variant="outlined" />
+          <StatusChip status={ontologyDisplayStatus(ontology)} size="medium" />
+          {ontology.status === 'ready' && <Chip label={`Nodes: ${ontology.nodeCount}`} variant="outlined" />}
+          {ontology.status === 'ready' && <Chip label={`Relationships: ${ontology.relationshipCount}`} variant="outlined" />}
           <Chip label={`Model: ${ontology.semanticModel?.name || 'Unknown'}`} variant="outlined" sx={{ maxWidth: '100%' }} />
           {ontology.status === 'ready' && (
             <ValueIndexStatus
@@ -299,23 +331,34 @@ export default function OntologyDetailPage() {
               onError={(message) => setSnackbar({ open: true, message, severity: 'error' })}
             />
           )}
-          <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 1 }}>
-            <Typography variant="body2" color="text.secondary">
-              {AVAILABILITY_LABEL}
-            </Typography>
-            <OntologyAvailabilitySwitch
-              ontology={ontology}
-              canWrite={canWrite}
-              onChanged={(updated) => setOntology((prev) => (prev ? { ...prev, ...updated } : updated))}
-              onError={(message) => setSnackbar({ open: true, message, severity: 'error' })}
-            />
-          </Box>
+          {!firstBuild && (
+            <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 1 }}>
+              <Typography variant="body2" color="text.secondary">
+                {AVAILABILITY_LABEL}
+              </Typography>
+              <OntologyAvailabilitySwitch
+                ontology={ontology}
+                canWrite={canWrite}
+                onChanged={(updated) => setOntology((prev) => (prev ? { ...prev, ...updated } : updated))}
+                onError={(message) => setSnackbar({ open: true, message, severity: 'error' })}
+              />
+            </Box>
+          )}
         </Stack>
       </PageHeader>
 
-      {ontology.status === 'failed' && ontology.errorMessage && <ErrorBanner error={ontology.errorMessage} />}
+      {/* The card says why a recorded build failed. */}
+      {ontology.status === 'failed' && ontology.errorMessage && build?.status !== 'failed' && <ErrorBanner error={ontology.errorMessage} />}
 
-      {ontology.status === 'creating' && (
+      {build && build.status !== 'completed' && <OntologyBuildCard build={build} opensWhenDone={ontology.status === 'creating'} />}
+
+      {skippedSearch && (
+        <Alert severity="info" sx={{ mb: 2 }}>
+          {skippedSearch}
+        </Alert>
+      )}
+
+      {ontology.status === 'creating' && !buildRunning && (
         <Alert severity="info" sx={{ mb: 2 }}>
           The ontology is being built. This can take a few minutes for a large model. This page updates when it is ready.
         </Alert>
@@ -402,6 +445,8 @@ export default function OntologyDetailPage() {
         />
       )}
 
+      {tab === 'graph' && ontology.status === 'failed' && <EmptyState Icon={AccountTreeIcon} {...NO_GRAPH} />}
+
       {tab === 'graph' && ontology.status === 'ready' && (
         <>
           {/* Takes the height the header leaves, never less than the floor. */}
@@ -416,7 +461,7 @@ export default function OntologyDetailPage() {
                   ontologyId={ontology.id}
                   semanticModelId={ontology.semanticModelId}
                   canWrite={canWrite}
-                  graphKey={ontology.updatedAt}
+                  graphKey={String(graphKey)}
                   semanticModelName={ontology.semanticModel?.name ?? null}
                   ontologyName={ontology.name}
                   onFullscreenChange={setGraphFullscreen}

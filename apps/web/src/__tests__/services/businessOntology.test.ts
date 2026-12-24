@@ -103,6 +103,21 @@ describe('businessOntology client', () => {
     expect(api.post).toHaveBeenCalledWith('/ontologies/o1/business/seed', {});
   });
 
+  it('reads the layer fields of the hierarchy from its headers (#699)', async () => {
+    const totals = { concepts: 142000, entityConcepts: 2000, relationships: 80000 };
+    const answer = (headers: Record<string, string>) =>
+      vi.mocked(api.get).mockImplementation(async (_path, options) => {
+        options?.onResponse?.(new Response(null, { headers }));
+        return [{ name: 'Well' }];
+      });
+    answer({ 'X-Total-Count': '9', 'X-Layer-Truncated': 'true', 'X-Layer-Totals': JSON.stringify(totals) });
+    await expect(getHierarchy('o1')).resolves.toEqual({ rows: [{ name: 'Well' }], total: 9, layerTruncated: true, layerTotals: totals });
+    answer({ 'X-Total-Count': '9', 'X-Layer-Truncated': 'true', 'X-Layer-Totals': 'not json' });
+    await expect(getHierarchy('o1')).resolves.toEqual({ rows: [{ name: 'Well' }], total: 9, layerTruncated: true });
+    answer({ 'X-Total-Count': '9' });
+    await expect(getHierarchy('o1')).resolves.toEqual({ rows: [{ name: 'Well' }], total: 9 });
+  });
+
   it('maps the unmapped concepts through the seed route (#508)', async () => {
     const result = { mode: 'map_unmapped', mapped: [], skipped: [], layerVersion: 3 };
     vi.mocked(api.post).mockResolvedValue(result);

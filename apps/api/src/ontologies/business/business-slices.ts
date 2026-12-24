@@ -28,6 +28,12 @@ export const HIERARCHY_DEFAULT_LIMIT = 1000;
 export const ATTRIBUTES_MAX_CONCEPTS = 100;
 /** Most attributes returned per concept by the `attributes` slice; `total` has the full count. */
 export const ATTRIBUTES_PER_CONCEPT = 8;
+/** Most bytes of one slice, below the 300 KB of epic #202 with room for the response envelope. */
+export const SLICE_MAX_BYTES = 290 * 1024;
+/** Bytes the links of the overview always get, however long the list of names is. */
+export const OVERVIEW_MIN_LINK_BYTES = 60 * 1024;
+/** Rows handled between two pauses while the index is built (`SliceIndex.build`). */
+export const INDEX_CHUNK_ROWS = 2000;
 
 /**
  * `overview.status` codes. -1 is "no status" (calculated concepts).
@@ -88,9 +94,37 @@ export interface SliceRelationshipRow {
   statusReason: MappingStatusReason | null;
 }
 
+/** True counts of the projection, counted by query: they do not depend on what was loaded. */
+export interface LayerCounts {
+  entities: number;
+  valueTypes: number;
+  attributes: number;
+  links: number;
+  flags: number;
+}
+
 // ---------------------------------------------------------------------------
 // Response shapes
 // ---------------------------------------------------------------------------
+
+/** True size of a layer above the safety limit of the slices (#699). */
+export interface LayerTotals {
+  /** Entity concepts and value types. */
+  concepts: number;
+  entityConcepts: number;
+  relationships: number;
+}
+
+/**
+ * On every slice when the layer is above the safety limit, so the slice was
+ * cut from part of it: entity concepts and links are loaded first. Both
+ * fields are absent otherwise. Not the `truncated` of a neighbourhood, which
+ * says that its own `limit` left concepts out.
+ */
+export interface LayerNotice {
+  layerTruncated?: true;
+  layerTotals?: LayerTotals;
+}
 
 export interface StatusCounts {
   mapped: number;
@@ -100,7 +134,7 @@ export interface StatusCounts {
 }
 
 /** `GET /business/summary` */
-export interface BusinessSummary {
+export interface BusinessSummary extends LayerNotice {
   /** Entity concepts. */
   concepts: number;
   valueTypes: number;
@@ -119,7 +153,7 @@ export interface BusinessSummary {
 }
 
 /** `GET /business/overview`: entity concepts only, in name order; parallel arrays. */
-export interface BusinessOverview {
+export interface BusinessOverview extends LayerNotice {
   names: string[];
   /** Index into `domains`. */
   domain: number[];
@@ -130,6 +164,10 @@ export interface BusinessOverview {
   domains: string[];
   /** Flat pairs of indices into `names`, one pair per linked pair of concepts. */
   links: number[];
+  /** Set when pairs were left out to keep the response within its size; every linked concept keeps some. */
+  linksTruncated?: true;
+  /** Linked pairs before the cut (with `linksTruncated`). */
+  linkTotal?: number;
 }
 
 /** One row of `GET /business/concepts`. */
@@ -149,7 +187,7 @@ export interface ConceptListRow {
   calculated: boolean;
 }
 
-export interface ConceptListPage {
+export interface ConceptListPage extends LayerNotice {
   items: ConceptListRow[];
   total: number;
   page: number;
@@ -244,7 +282,7 @@ export interface NeighbourhoodGroup {
 }
 
 /** `GET /business/concepts/:name/neighbourhood` */
-export interface BusinessNeighbourhood {
+export interface BusinessNeighbourhood extends LayerNotice {
   center: string;
   concepts: NeighbourhoodConcept[];
   relationships: NeighbourhoodRelationship[];
@@ -253,6 +291,15 @@ export interface BusinessNeighbourhood {
   truncated: boolean;
   /** Distinct concepts within `depth` of the centre, groups expanded and nothing cut (centre included). */
   total: number;
+  /**
+   * Set when attributes were left out to keep the response within its size:
+   * each concept has its first ones by name, `attributeCount` is the full count.
+   */
+  attributesTruncated?: true;
+  /** Set when links were left out as well, once no attribute was left to drop; every concept keeps some. */
+  relationshipsTruncated?: true;
+  /** Links among the concepts of the slice before the cut (with `relationshipsTruncated`). */
+  relationshipTotal?: number;
 }
 
 export interface NeighbourhoodQuery {
@@ -301,56 +348,119 @@ function byName(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
+/** Shared by every concept without supertypes, sources or synonyms: most value types. */
+export const NO_STRINGS: string[] = Object.freeze([]) as unknown as string[];
+
+function push<V>(map: Map<string, V[]>, key: string, value: V): void {
+  const list = map.get(key);
+  if (list) list.push(value);
+  else map.set(key, [value]);
+}
+
 /** An in-memory index of one ontology's projection, built once per version and cached. */
 export class SliceIndex {
-  readonly concepts: SliceConceptRow[];
-  readonly relationships: SliceRelationshipRow[];
+  /** Name order. */
+  concepts: SliceConceptRow[] = [];
+  /** Entity concepts, name order. */
+  readonly entities: SliceConceptRow[] = [];
+  /** In the order given: only the lists per concept are sorted. */
+  readonly relationships: readonly SliceRelationshipRow[];
   readonly byName = new Map<string, SliceConceptRow>();
-  /** Declared supertypes that are concepts of this ontology (deduplicated, self excluded). */
+  /** Declared supertypes that are concepts of this ontology (deduplicated, self excluded); no entry without one. */
   readonly parents = new Map<string, string[]>();
   readonly children = new Map<string, string[]>();
-  /** Link relationships each concept plays a role in. */
+  /** Link relationships each concept plays a role in, in key order. */
   readonly linksOf = new Map<string, SliceRelationshipRow[]>();
-  /** Attributes and flags each concept owns. */
+  /** Attributes and flags each concept owns, in key order. */
   readonly ownedOf = new Map<string, SliceRelationshipRow[]>();
+  /** Spread into every slice; empty unless the layer is above the safety limit. */
+  readonly notice: LayerNotice;
   private readonly kindOfMemo = new Map<string, string[]>();
   private readonly descendantsMemo = new Map<string, number>();
 
-  constructor(concepts: SliceConceptRow[], relationships: SliceRelationshipRow[]) {
-    this.concepts = [...concepts].sort((a, b) => byName(a.name, b.name));
-    this.relationships = [...relationships].sort((a, b) => byName(a.key, b.key));
-    for (const c of this.concepts) this.byName.set(c.name, c);
-    for (const c of this.concepts) {
-      const parents = [...new Set(c.extends)].filter((p) => p !== c.name && this.byName.has(p));
-      this.parents.set(c.name, parents);
-      for (const p of parents) {
-        const list = this.children.get(p) ?? [];
-        list.push(c.name);
-        this.children.set(p, list);
-      }
-    }
-    for (const r of this.relationships) {
-      if (r.kind === 'link') {
-        for (const c of new Set(r.roles.map((x) => x.concept))) {
-          if (!this.byName.has(c)) continue;
-          const list = this.linksOf.get(c) ?? [];
-          list.push(r);
-          this.linksOf.set(c, list);
+  /**
+   * Builds the whole index at once. `cutFrom` is given when the rows are only
+   * part of the layer: its true counts. `deferred` is for `build`, which runs
+   * the steps itself.
+   */
+  constructor(
+    concepts: SliceConceptRow[],
+    relationships: SliceRelationshipRow[],
+    readonly cutFrom?: LayerCounts,
+    deferred = false,
+  ) {
+    this.relationships = relationships;
+    this.notice = cutFrom
+      ? {
+          layerTruncated: true,
+          layerTotals: {
+            concepts: cutFrom.entities + cutFrom.valueTypes,
+            entityConcepts: cutFrom.entities,
+            relationships: cutFrom.attributes + cutFrom.links + cutFrom.flags,
+          },
         }
-      } else {
-        const list = this.ownedOf.get(r.owner) ?? [];
-        list.push(r);
-        this.ownedOf.set(r.owner, list);
-      }
-    }
+      : {};
+    if (!deferred) for (const _ of this.steps(concepts)) void _;
   }
 
-  get entities(): SliceConceptRow[] {
-    return this.concepts.filter((c) => c.type === 'entity');
+  /** The same index, built in steps with `pause` awaited between them, so a large layer does not block the process. */
+  static async build(
+    concepts: SliceConceptRow[],
+    relationships: SliceRelationshipRow[],
+    cutFrom: LayerCounts | undefined,
+    pause: () => Promise<unknown>,
+  ): Promise<SliceIndex> {
+    const index = new SliceIndex(concepts, relationships, cutFrom, true);
+    for (const _ of index.steps(concepts)) {
+      void _;
+      await pause();
+    }
+    return index;
+  }
+
+  /** The work of building the index; yields after every INDEX_CHUNK_ROWS rows. */
+  private *steps(concepts: SliceConceptRow[]): Generator<void> {
+    let done = 0;
+    const due = () => (done += 1) % INDEX_CHUNK_ROWS === 0;
+
+    // Lower-cased once per name, not once per comparison.
+    this.concepts = concepts
+      .map((c) => ({ c, lower: c.name.toLowerCase() }))
+      .sort((a, b) => (a.lower !== b.lower ? (a.lower < b.lower ? -1 : 1) : a.c.name < b.c.name ? -1 : a.c.name > b.c.name ? 1 : 0))
+      .map((x) => x.c);
+    yield;
+    for (const c of this.concepts) {
+      this.byName.set(c.name, c);
+      if (c.type === 'entity') this.entities.push(c);
+      if (due()) yield;
+    }
+    for (const c of this.concepts) {
+      if (due()) yield;
+      if (c.extends.length === 0) continue;
+      const parents = [...new Set(c.extends)].filter((p) => p !== c.name && this.byName.has(p));
+      if (parents.length === 0) continue;
+      this.parents.set(c.name, parents);
+      for (const p of parents) push(this.children, p, c.name);
+    }
+    for (const r of this.relationships) {
+      if (due()) yield;
+      if (r.kind === 'link') {
+        for (const c of new Set(r.roles.map((x) => x.concept))) if (this.byName.has(c)) push(this.linksOf, c, r);
+      } else {
+        push(this.ownedOf, r.owner, r);
+      }
+    }
+    for (const lists of [this.linksOf, this.ownedOf]) {
+      for (const list of lists.values()) {
+        list.sort((a, b) => byName(a.key, b.key));
+        if (due()) yield;
+      }
+    }
   }
 
   /** Supertypes, nearest first, cycle-safe (same order as the concept detail's `kindOf`). */
   kindOf(name: string): string[] {
+    if (!this.parents.has(name)) return NO_STRINGS;
     const memo = this.kindOfMemo.get(name);
     if (memo) return memo;
     const out: string[] = [];
@@ -484,16 +594,19 @@ export function buildSummary(index: SliceIndex): BusinessSummary {
     }
   }
 
+  const whole = index.cutFrom;
   return {
-    concepts: entities.length,
-    valueTypes: index.concepts.length - entities.length,
-    attributes,
-    links,
+    // Of a layer above the safety limit: the true counts, not those of the loaded part.
+    concepts: whole?.entities ?? entities.length,
+    valueTypes: whole?.valueTypes ?? index.concepts.length - entities.length,
+    attributes: whole?.attributes ?? attributes,
+    links: whole?.links ?? links,
     domains: sortDomains([...domains.values()]),
     domainLinks: [...pairs.values()].sort((a, b) => b.count - a.count || byName(a.from, b.from) || byName(a.to, b.to)),
     status,
     notConnected: entities.filter((c) => c.degree === 0).length,
     calculated: index.concepts.filter((c) => c.calculated).length,
+    ...index.notice,
   };
 }
 
@@ -509,30 +622,69 @@ export function buildOverview(index: SliceIndex): BusinessOverview {
   const domainIndex = new Map(domains.map((d, i) => [d, i]));
   const position = new Map(entities.map((c, i) => [c.name, i]));
 
-  const seen = new Set<string>();
-  const pairs: Array<[number, number]> = [];
+  // A pair as one number (from * count + to): cheap to deduplicate and sort.
+  const seen = new Set<number>();
   for (const r of index.relationships) {
     if (r.kind !== 'link') continue;
     const ids = index.participants(r).map((c) => position.get(c)!).sort((a, b) => a - b);
     for (let i = 0; i < ids.length; i++) {
-      for (let j = i + 1; j < ids.length; j++) {
-        const key = `${ids[i]}:${ids[j]}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        pairs.push([ids[i], ids[j]]);
-      }
+      for (let j = i + 1; j < ids.length; j++) seen.add(ids[i] * entities.length + ids[j]);
     }
   }
-  pairs.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  let pairs = [...Float64Array.from(seen).sort()].map((k): [number, number] => [Math.floor(k / entities.length), k % entities.length]);
 
-  return {
+  const base = {
     names: entities.map((c) => c.name),
     domain: entities.map((c) => domainIndex.get(domainOf(c))!),
     degree: entities.map((c) => c.degree),
     status: entities.map((c) => (c.status ? OVERVIEW_STATUS_CODES[c.status] : OVERVIEW_NO_STATUS)),
     domains,
-    links: pairs.flat(),
   };
+  const linkTotal = pairs.length;
+  // Two indices and their commas.
+  const pairBytes = ([a, b]: [number, number]) => String(a).length + String(b).length + 2;
+  pairs = fitLinks(pairs, (p) => p, pairBytes, Math.max(OVERVIEW_MIN_LINK_BYTES, SLICE_MAX_BYTES - jsonBytes(base)));
+  return {
+    ...base,
+    links: pairs.flat(),
+    ...(pairs.length < linkTotal ? { linksTruncated: true as const, linkTotal } : {}),
+    ...index.notice,
+  };
+}
+
+function jsonBytes(value: unknown): number {
+  return Buffer.byteLength(JSON.stringify(value));
+}
+
+/**
+ * The links that fit in `maxBytes`, in the order given (the same array when
+ * all do). When some must go, the first link of every concept is kept before
+ * the second of any, and so on: the most connected concepts lose links, and
+ * none looks unconnected because of the cut.
+ */
+export function fitLinks<T>(links: T[], endsOf: (link: T) => ReadonlyArray<string | number>, bytesOf: (link: T) => number, maxBytes: number): T[] {
+  const sizes = links.map(bytesOf);
+  if (sizes.reduce((sum, n) => sum + n, 0) <= maxBytes) return links;
+  const count = new Map<string | number, number>();
+  const ranked = links
+    .map((link, at) => {
+      let rank = Infinity;
+      for (const end of new Set(endsOf(link))) {
+        const nth = (count.get(end) ?? 0) + 1;
+        count.set(end, nth);
+        rank = Math.min(rank, nth);
+      }
+      return { at, rank };
+    })
+    .sort((a, b) => a.rank - b.rank || a.at - b.at);
+  let left = maxBytes;
+  const kept: number[] = [];
+  for (const { at } of ranked) {
+    left -= sizes[at];
+    if (left < 0) break;
+    kept.push(at);
+  }
+  return kept.sort((a, b) => a - b).map((at) => links[at]);
 }
 
 // ---------------------------------------------------------------------------
@@ -586,6 +738,7 @@ export function listConcepts(index: SliceIndex, query: ConceptListQuery): Concep
     return true;
   });
 
+  // index.concepts is in name order and the sort is stable: ties stay by name.
   const sort = query.sort ?? 'name';
   rows.sort((a, b) => {
     if (sort === 'degree' && a.degree !== b.degree) return b.degree - a.degree;
@@ -594,7 +747,7 @@ export function listConcepts(index: SliceIndex, query: ConceptListQuery): Concep
       const d = (ranks.get(a.name) ?? 1) - (ranks.get(b.name) ?? 1);
       if (d !== 0) return d;
     }
-    return byName(a.name, b.name);
+    return 0;
   });
 
   const total = rows.length;
@@ -604,6 +757,7 @@ export function listConcepts(index: SliceIndex, query: ConceptListQuery): Concep
     page,
     pageSize,
     totalPages: Math.ceil(total / pageSize),
+    ...index.notice,
   };
 }
 
@@ -833,11 +987,48 @@ export function neighbourhood(index: SliceIndex, center: string, query: Neighbou
   }
   relationships.sort((a, b) => byName(a.key, b.key));
 
-  const concepts = [...selected.entries()]
-    .sort((a, b) => a[1] - b[1] || (a[1] === 0 ? 0 : rank(a[0], b[0])))
-    .map(([name, d]) => neighbourhoodConcept(index, index.byName.get(name)!, d));
+  const slice: BusinessNeighbourhood = {
+    center,
+    concepts: [...selected.entries()]
+      .sort((a, b) => a[1] - b[1] || (a[1] === 0 ? 0 : rank(a[0], b[0])))
+      .map(([name, d]) => neighbourhoodConcept(index, index.byName.get(name)!, d)),
+    relationships,
+    groups,
+    truncated,
+    total: reachable(index, center, depth),
+    ...index.notice,
+  };
+  return fitNeighbourhood(slice, SLICE_MAX_BYTES);
+}
 
-  return { center, concepts, relationships, groups, truncated, total: reachable(index, center, depth) };
+/**
+ * Keep a neighbourhood within `maxBytes`: every concept keeps the same number
+ * of its first attributes, the largest that fits, and links go only when that
+ * is not enough. A seeded concept has one attribute per column, so 150
+ * concepts can hold thousands (#699).
+ */
+export function fitNeighbourhood(slice: BusinessNeighbourhood, maxBytes: number): BusinessNeighbourhood {
+  let excess = jsonBytes(slice) - maxBytes;
+  if (excess <= 0) return slice;
+  const sizes = slice.concepts.map((c) => c.attributes.map((a) => jsonBytes(a) + 1));
+  let cap = Math.max(0, ...sizes.map((s) => s.length));
+  while (excess > 0 && cap > 0) {
+    cap -= 1;
+    for (const s of sizes) excess -= s[cap] ?? 0;
+  }
+  const fitted: BusinessNeighbourhood = { ...slice };
+  if (sizes.some((s) => s.length > cap)) {
+    fitted.concepts = slice.concepts.map((c) => (c.attributes.length > cap ? { ...c, attributes: c.attributes.slice(0, cap) } : c));
+    fitted.attributesTruncated = true;
+  }
+  if (excess > 0) {
+    const bytesOf = (r: NeighbourhoodRelationship) => jsonBytes(r) + 1;
+    const all = slice.relationships.reduce((sum, r) => sum + bytesOf(r), 0);
+    fitted.relationships = fitLinks(slice.relationships, (r) => r.roles.map((x) => x.concept), bytesOf, all - excess);
+    fitted.relationshipsTruncated = true;
+    fitted.relationshipTotal = slice.relationships.length;
+  }
+  return fitted;
 }
 
 /** Distinct concepts within `depth` hops, nothing collapsed or cut (centre included). */

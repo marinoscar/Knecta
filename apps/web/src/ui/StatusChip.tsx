@@ -30,6 +30,7 @@ export type KnownStatus =
   | 'generating'
   | 'executing'
   | 'creating'
+  | 'rebuilding'
   | 'importing'
   | 'parsing'
   | 'converting'
@@ -66,6 +67,7 @@ const TONE: Record<KnownStatus, Tone> = {
   generating: 'live',
   executing: 'live',
   creating: 'live',
+  rebuilding: 'live',
   importing: 'live',
   parsing: 'live',
   converting: 'live',

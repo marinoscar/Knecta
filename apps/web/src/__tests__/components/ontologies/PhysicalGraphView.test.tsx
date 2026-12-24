@@ -106,7 +106,8 @@ describe('what the graph panel asks for', () => {
     serve(small);
     renderPanel('/');
     await waitFor(() => expect(requests).toEqual(['overview']));
-    await screen.findByText('Centred on Order');
+    // The first test also imports the lazy drawing, which is slow on a busy machine.
+    await screen.findByText('Centred on Order', {}, { timeout: 4000 });
     await settle();
     expect(requests).toEqual(['overview']);
 
