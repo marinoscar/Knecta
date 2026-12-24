@@ -26,9 +26,12 @@ import {
   buildColumnStatsSql,
   buildTopValuesOfColumnsSql,
   buildTopValuesSql,
+  buildUniqueColumnsSql,
   parseColumnStatsRow,
   parseTopValuesOfColumns,
+  parseUniqueColumnsRow,
   ParsedColumnStats,
+  UniqueColumnCounts,
   profileDialectFor,
   maxIdentifierBytes,
   profileTableRef,
@@ -767,6 +770,28 @@ LIMIT ${limit}`;
       `Retrieved ${values.reduce((n, v) => n + v.length, 0)} top values for ${columns.length} columns of table ${table} for connection ${connectionId}`,
     );
     return { data: values };
+  }
+
+  /**
+   * Row, distinct and non-null counts of some columns over the whole table, not
+   * a sample (#775): one statement, at most `PROFILE_COLUMNS_PER_STATEMENT`
+   * columns. Counts only, never a value.
+   */
+  async countUniqueColumns(
+    connectionId: string,
+    database: string,
+    schema: string,
+    table: string,
+    columns: string[],
+  ): Promise<{ data: UniqueColumnCounts }> {
+    const result = await this.runTableProfile(connectionId, database, 1, (dialect) =>
+      buildUniqueColumnsSql(profileTableRef(dialect, database, schema, table), columns),
+    );
+    const counts = parseUniqueColumnsRow(result.rows[0] ?? [], columns.length);
+    this.logger.log(
+      `Counted ${columns.length} possible unique keys over table ${table} for connection ${connectionId} (${counts.rowCount ?? '-'} rows)`,
+    );
+    return { data: counts };
   }
 
   /** One profiling statement built in code, on a session of the profiling lane. Throws when the engine has no profiling dialect. */

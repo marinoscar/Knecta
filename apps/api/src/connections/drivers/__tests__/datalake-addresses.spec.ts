@@ -15,6 +15,7 @@ jest.mock('@azure/storage-blob', () => jest.requireActual('./fake-lake').fakeAzu
 import { DiscoveryService } from '../../../discovery/discovery.service';
 import { WarehouseConnectionPool } from '../../pool/warehouse-connection-pool.service';
 import { runValidatedQuery } from '../../../data-agent/agent/utils/validated-query';
+import { profileTable } from '../../../semantic-models/agent/profile/table-profile';
 import { tableRefOfSource } from '../../../data-agent/agent/research/corroboration-sql';
 import { dryRunVerifiedQuery } from '../../../ontologies/verified-queries/verified-query-dry-run';
 import { buildMetricSql } from '../../../benchmarks/generated/semantic-model-score';
@@ -71,6 +72,8 @@ const LAKE = {
     `SELECT i AS id, ['A', 'b', 'C', '  '][1 + i % 4] AS status, 'v' || (i % 7) AS "odd ""na.me", ` +
     `['open', 'late'][1 + i % 2]::ENUM('open', 'late') AS state, md5((i % 5)::VARCHAR)::UUID AS ref, ` +
     `CASE WHEN i >= 995 THEN 'note ' || (i % 2) END AS sparse FROM range(1000) t(i)`,
+  // For the unique keys of a profile (#775): `ticket` repeats only in the last rows
+  'my-lake/sales/tickets.parquet': "SELECT i AS id, 'T' || (i % 1990) AS ticket, 'D' || i AS doc, CASE WHEN i < 1990 THEN 'S' || i END AS serial FROM range(2000) t(i)",
   'main/sales/typed.parquet': "SELECT 1 AS id, {'city': 'Heredia'} AS place, DATE '2024-05-01' AS day",
 };
 
@@ -149,6 +152,32 @@ describeIfDuckDB.each([
       expect(together).toEqual(alone);
       // One sample for all columns: a column that is empty in it has no values
       expect((await service.getTopValuesOfColumns(...at, ['sparse', 'status'], 100, 6)).data).toEqual([[], ['A', 'C', 'b']]);
+    });
+
+    it('counts possible unique keys over the whole file, not a sample (#775)', async () => {
+      const { data } = await serviceFor(connection).countUniqueColumns('c1', 'my-lake', 'sales', 'tickets', ['ticket', 'doc', 'serial']);
+      expect(data).toEqual({
+        rowCount: 2000,
+        columns: [
+          { distinctCount: 1990, nonNullCount: 2000 },
+          { distinctCount: 2000, nonNullCount: 2000 },
+          { distinctCount: 1990, nonNullCount: 1990 },
+        ],
+      });
+    });
+
+    it('a profile takes no unique key that repeats after its sample (#775)', async () => {
+      const profile = (sampleRows: number) =>
+        profileTable(serviceFor(connection), {
+          connectionId: 'c1', databaseName: 'my-lake', tableFQN: 'sales.tickets', foreignKeys: [], rowCountEstimate: null,
+          settings: { sampleRows, maxSampleValues: 0, denyPatterns: [] },
+        });
+      expect(await profile(500)).toMatchObject({
+        uniqueKeyBasis: 'full',
+        uniqueKeyCandidates: ['id', 'doc'],
+        uniqueKeysLeftOut: [{ column: 'ticket', reason: 'not_unique' }, { column: 'serial', reason: 'has_nulls' }],
+      });
+      expect(await profile(5000)).toMatchObject({ uniqueKeyBasis: 'sample', uniqueKeyCandidates: ['id', 'doc'] });
     });
 
     it('keeps one profiling session across tables, and every read is of its own table (#756)', async () => {

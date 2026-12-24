@@ -5,7 +5,7 @@ import { DocElement, ElementKind, ElementProposal, definitionOf, elementId, extr
 import { ElementDb, ElementOrigin } from './element-sync';
 import { CREATE_CHUNK_SIZE, chunked, groupByData } from './element-batch';
 import type { RelationshipOutcome } from '../agent/relationships/relationship-outcome';
-import type { TableProfile } from '../agent/profile/table-profile';
+import { type TableProfile, uniqueKeysOfProfile } from '../agent/profile/table-profile';
 
 /**
  * SMQ.5: the element rows a generation run writes for the document it
@@ -25,7 +25,8 @@ import type { TableProfile } from '../agent/profile/table-profile';
  * SMQ.12: datasets and fields carry the profile's counts as evidence, so the
  * field editor can show "Evidence from the data": distinct and empty counts,
  * uniqueness on the sample, a detected date format, and a dataset's unique
- * keys with their basis (declared constraint or the sample). Never a value:
+ * keys with their basis (declared constraint, a check over the whole table, or
+ * a sample that held it whole). Never a value:
  * no minimum, maximum or sample value is copied.
  */
 
@@ -86,10 +87,8 @@ export function datasetEvidence(p: TableProfile): Record<string, unknown> {
     profileStatus: p.status,
     rowCountEstimate: p.rowCountEstimate,
     sampledRows: p.sampledRows,
-    uniqueKeys: [
-      ...(p.declaredUniqueKeys ?? []).map((columns) => ({ columns, basis: 'declared' })),
-      ...(p.uniqueKeyCandidates ?? []).map((c) => ({ columns: [c], basis: 'sample' })),
-    ],
+    uniqueKeys: uniqueKeysOfProfile(p),
+    ...(p.uniqueKeysLeftOut?.length ? { uniqueKeysLeftOut: p.uniqueKeysLeftOut } : {}),
   };
 }
 

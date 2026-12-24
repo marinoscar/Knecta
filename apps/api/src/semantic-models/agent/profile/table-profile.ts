@@ -12,6 +12,10 @@
  * After a statement that ran out of time no further one is sent for the
  * table: on a slow view each would take as long (#756).
  *
+ * A column becomes a unique key only when it is unique over the whole table
+ * (#775): shown by the sample when that held every row, else by one more
+ * statement. A check that cannot run leaves the column out, with a reason.
+ *
  * Sample values and min/max are warehouse values: they go to the describe
  * prompt only (and sample values to `ai_context.sample_data`, as before), and
  * never to logs, audit, the run report or element evidence
@@ -19,7 +23,7 @@
  */
 import type { ColumnInfo, ForeignKeyInfo } from '../../../connections/drivers/driver.interface';
 import { isWarehouseTimeout } from '../../../connections/drivers/warehouse-error';
-import { columnKind, PROFILE_COLUMNS_PER_STATEMENT, ProfileColumnKind, ProfileColumnSpec } from '../../../discovery/table-profile-sql';
+import { columnKind, PROFILE_COLUMNS_PER_STATEMENT, ProfileColumnKind, ProfileColumnSpec, UniqueColumnCounts } from '../../../discovery/table-profile-sql';
 import { compileDenyPatterns } from '../../../ontologies/value-index/deny-patterns';
 import { isCrossSourceError } from '../../sources/cross-source-relation';
 import type { SourceScope } from '../../sources/dataset-source';
@@ -54,6 +58,27 @@ export type ColumnProfileReason =
   /** A statement on the table ran out of time; nothing more was read of it. */
   | 'timeout';
 
+/** What a unique key rests on: a declared constraint, a check over the whole table, or a sample that held the whole table (#775). */
+export type UniqueKeyBasis = 'declared' | 'full' | 'sample';
+
+/** Why a column that was unique in the sample is no unique key (#775). */
+export type UniqueKeyLeftOutReason =
+  /** It repeats in the table. */
+  | 'not_unique'
+  /** It has rows without a value in the table. */
+  | 'has_nulls'
+  /** Not checked: a statement on the table ran out of time, this one or an earlier one. */
+  | 'timeout'
+  /** Not checked: the statement failed. */
+  | 'check_failed'
+  /** Not checked: more columns than one statement takes. */
+  | 'too_many_candidates';
+
+export interface UniqueKeyLeftOut {
+  column: string;
+  reason: UniqueKeyLeftOutReason;
+}
+
 export interface ColumnProfile {
   name: string;
   dataType: string;
@@ -66,6 +91,7 @@ export interface ColumnProfile {
   distinctCount: number | null;
   emptyCount: number | null;
   emptyShare: number | null;
+  /** At least `UNIQUE_RATIO` distinct in the sample; false when a check over the whole table found a repeat (#775). */
   isUnique: boolean | null;
   allEmpty: boolean | null;
   /** Numeric and date columns only. Warehouse values: prompt only. */
@@ -93,8 +119,12 @@ export interface TableProfile extends SourceScope {
   foreignKeys: ForeignKeyInfo[];
   /** Declared unique constraints (catalog), one column list each. */
   declaredUniqueKeys: string[][];
-  /** Columns found unique on the sample that are not the primary key (filled into `unique_keys`). */
+  /** Columns found unique over the whole table that are not the primary key (filled into `unique_keys`). */
   uniqueKeyCandidates: string[];
+  /** How `uniqueKeyCandidates` were found; `sample` when absent. */
+  uniqueKeyBasis?: Exclude<UniqueKeyBasis, 'declared'>;
+  /** Columns unique in the sample only, or not checked. Absent when there are none. */
+  uniqueKeysLeftOut?: UniqueKeyLeftOut[];
   warehouseQueries: number;
   /**
    * Set when this is the profile of a query dataset (#673): the name of the
@@ -141,6 +171,14 @@ export interface ProfileDiscovery {
     sampleRows: number,
     limit: number,
   ): Promise<{ data: string[][] }>;
+  /** Counts of several columns over the whole table, at most `PROFILE_COLUMNS_PER_STATEMENT`, in one statement (#775). */
+  countUniqueColumns(
+    connectionId: string,
+    database: string,
+    schema: string,
+    table: string,
+    columns: string[],
+  ): Promise<{ data: UniqueColumnCounts }>;
   /** The same for one column: when the statement for several fails, and for the time flag probe. */
   getTopColumnValues(
     connectionId: string,
@@ -240,13 +278,38 @@ function isSampleable(col: ColumnInfo): boolean {
   return isEligibleForSampleData(col);
 }
 
+/** Words that say, at the end of a name, that a column identifies something. */
+const KEY_WORDS = new Set(['id', 'ids', 'key', 'code', 'uuid', 'guid', 'sk', 'pk', 'fk', 'seq', 'sequence', 'ref', 'identifier', 'number', 'no', 'num', 'nr', 'nbr']);
+/** Those that also say it in front (`id_customer`). Not the others: `num_orders` is a count and `ref_price` a price. */
+const LEADING_KEY_WORDS = new Set(['id', 'uuid', 'guid', 'sk', 'pk']);
+/** Written without a separator: `custkey`, `BARCODE`, `invoicenumber`. Not `id`: `paid` and `ORDERID` cannot be told apart. */
+const KEY_ENDING = /(?:key|code|number|uuid|guid)$/;
+
 /**
- * True when a column found unique on the sample is a safe unique key: exactly
+ * Whether the name of a column reads like a key or an identifier (#775), by
+ * its words (separators and camelCase; case and a number at the end do not
+ * count): `order_id`, `orderId`, `CUSTOMER_NO`, not `paid` or `notes`. Pure.
+ */
+export function isKeyLikeName(name: string): boolean {
+  const words = name
+    .replace(/(\p{Ll}|\p{N})(\p{Lu})/gu, '$1 $2')
+    .replace(/(\p{Lu})(\p{Lu}\p{Ll})/gu, '$1 $2')
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .map((w) => w.replace(/\p{N}+$/u, ''))
+    .filter((w) => w !== '');
+  const last = words[words.length - 1];
+  return last !== undefined && (KEY_WORDS.has(last) || KEY_ENDING.test(last) || LEADING_KEY_WORDS.has(words[0]));
+}
+
+/**
+ * True when a column found unique on the sample may be a unique key: exactly
  * unique (no repeated value) and never empty over at least
  * `MIN_ROWS_FOR_UNIQUE_KEY` sampled rows (on a small table every column looks
  * unique), a key-like type (text or integer; decimals, floats, booleans and
- * dates are not keys), not the primary key on its own and not the source of
- * a foreign key. Pure.
+ * dates are not keys), for a number a name that reads like a key (an amount can
+ * be unique by accident, #775), not the primary key on its own and not the
+ * source of a foreign key. Pure.
  */
 export function isUniqueKeyCandidate(
   col: ColumnProfile,
@@ -261,7 +324,7 @@ export function isUniqueKeyCandidate(
   if (col.kind === 'temporal' || col.kind === 'boolean' || col.kind === 'other') return false;
   // Integer types are keys; decimals and floats are measures more often than keys
   // (Snowflake reports integers as NUMBER, so NUMBER passes too)
-  if (col.kind === 'numeric' && !/int|serial|^number$/i.test(col.dataType.trim())) return false;
+  if (col.kind === 'numeric' && (!/int|serial|^number$/i.test(col.dataType.trim()) || !isKeyLikeName(col.name))) return false;
   if (primaryKey.length === 1 && primaryKey[0].toLowerCase() === col.name.toLowerCase()) return false;
   return true;
 }
@@ -500,9 +563,46 @@ export async function profileTable(discovery: ProfileDiscovery, input: ProfileTa
   const primaryKey = profiles.filter((p) => p.isPrimaryKey).map((p) => p.name);
   const fkColumns = input.foreignKeys.filter((fk) => fk.fromTable === name).flatMap((fk) => fk.fromColumns);
   const declaredSingle = new Set(declaredUniqueKeys.filter((k) => k.length === 1).map((k) => k[0].toLowerCase()));
-  const uniqueKeyCandidates = profiles
+  const unproven = profiles
     .filter((p) => !declaredSingle.has(p.name.toLowerCase()) && isUniqueKeyCandidate(p, sampledRows, primaryKey, fkColumns))
     .map((p) => p.name);
+
+  // Unique in the sample is unique in the table only when the sample held every row (#775)
+  const isWholeTable = sampledRows !== null && sampledRows < settings.sampleRows;
+  let uniqueKeyCandidates = unproven;
+  const uniqueKeysLeftOut: UniqueKeyLeftOut[] = [];
+  if (unproven.length > 0 && !isWholeTable) {
+    uniqueKeyCandidates = [];
+    const leaveOut = (names: string[], reason: UniqueKeyLeftOutReason) => uniqueKeysLeftOut.push(...names.map((column) => ({ column, reason })));
+    const checked = unproven.slice(0, PROFILE_COLUMNS_PER_STATEMENT);
+    if (timedOut) {
+      leaveOut(unproven, 'timeout');
+    } else {
+      try {
+        queries++;
+        const { data } = await discovery.countUniqueColumns(connectionId, databaseName, schema, name, checked);
+        checked.forEach((column, i) => {
+          const { rowCount } = data;
+          const { distinctCount = null, nonNullCount = null } = data.columns[i] ?? {};
+          if (rowCount === null || distinctCount === null || nonNullCount === null) {
+            leaveOut([column], 'check_failed');
+          } else if (distinctCount < nonNullCount) {
+            leaveOut([column], 'not_unique');
+            // Prompts and checks read this flag as "unique": the sample no longer speaks for the column
+            profiles.find((p) => p.name === column)!.isUnique = false;
+          } else if (nonNullCount < rowCount) {
+            leaveOut([column], 'has_nulls');
+          } else {
+            uniqueKeyCandidates.push(column);
+          }
+        });
+      } catch (error) {
+        // One statement at most: no retry per column
+        leaveOut(checked, ranOutOfTime(error) ? 'timeout' : 'check_failed');
+      }
+      leaveOut(unproven.slice(checked.length), 'too_many_candidates');
+    }
+  }
   const inconclusive = profiles.filter((p) => p.status === 'inconclusive').length;
 
   return {
@@ -518,6 +618,8 @@ export async function profileTable(discovery: ProfileDiscovery, input: ProfileTa
     foreignKeys: input.foreignKeys,
     declaredUniqueKeys,
     uniqueKeyCandidates,
+    uniqueKeyBasis: isWholeTable ? 'sample' : 'full',
+    ...(uniqueKeysLeftOut.length > 0 ? { uniqueKeysLeftOut } : {}),
     warehouseQueries: queries,
   };
 }
@@ -538,8 +640,23 @@ export interface TableProfileSummary {
   uniqueColumns: string[];
   allEmptyColumns: string[];
   dateFormatColumns: string[];
-  /** Unique keys filled into the dataset and their basis: a declared constraint or the sample */
-  uniqueKeys: { columns: string[]; basis: 'declared' | 'sample' }[];
+  /** Unique keys filled into the dataset and what each rests on */
+  uniqueKeys: ProfiledUniqueKey[];
+  /** Columns that were unique in the sample and are no key, with a reason code (#775). Absent when there are none. */
+  uniqueKeysLeftOut?: UniqueKeyLeftOut[];
+}
+
+export interface ProfiledUniqueKey {
+  columns: string[];
+  basis: UniqueKeyBasis;
+}
+
+/** The unique keys of a profile with their basis, declared ones first. Pure. */
+export function uniqueKeysOfProfile(p: Pick<TableProfile, 'declaredUniqueKeys' | 'uniqueKeyCandidates' | 'uniqueKeyBasis'>): ProfiledUniqueKey[] {
+  return [
+    ...(p.declaredUniqueKeys ?? []).map((columns) => ({ columns, basis: 'declared' as const })),
+    ...(p.uniqueKeyCandidates ?? []).map((c) => ({ columns: [c], basis: p.uniqueKeyBasis ?? ('sample' as const) })),
+  ];
 }
 
 export function summarizeTableProfile(p: TableProfile): TableProfileSummary {
@@ -557,9 +674,7 @@ export function summarizeTableProfile(p: TableProfile): TableProfileSummary {
     uniqueColumns: p.columns.filter((c) => c.isUnique).map((c) => c.name),
     allEmptyColumns: p.columns.filter((c) => c.allEmpty).map((c) => c.name),
     dateFormatColumns: p.columns.filter((c) => !!c.dateFormat).map((c) => c.name),
-    uniqueKeys: [
-      ...p.declaredUniqueKeys.map((columns) => ({ columns, basis: 'declared' as const })),
-      ...p.uniqueKeyCandidates.map((c) => ({ columns: [c], basis: 'sample' as const })),
-    ],
+    uniqueKeys: uniqueKeysOfProfile(p),
+    ...(p.uniqueKeysLeftOut?.length ? { uniqueKeysLeftOut: p.uniqueKeysLeftOut } : {}),
   };
 }

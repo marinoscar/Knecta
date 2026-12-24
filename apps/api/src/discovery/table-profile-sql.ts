@@ -1,9 +1,11 @@
 /**
  * SQL built in code for table profiling (SMQ.6, #314). Pure; no I/O.
  *
- * Every statement reads a sample of the first `sampleRows` rows of one table
- * (`SELECT ... LIMIT n` in a subquery) and only aggregates over it, so the
- * cost is bounded whatever the table size. Identifiers are double-quoted with
+ * Every statement but one reads a sample of the first `sampleRows` rows of one
+ * table (`SELECT ... LIMIT n` in a subquery) and only aggregates over it, so the
+ * cost is bounded whatever the table size. The exception is
+ * `buildUniqueColumnsSql` (#775), which counts over the whole table: only the
+ * time limit bounds it. Identifiers are double-quoted with
  * embedded quotes doubled, which PostgreSQL, Snowflake and DuckDB (the
  * discovery engines) all accept. The statements still go through the shared
  * read-only validator before they reach the warehouse.
@@ -155,7 +157,7 @@ function toText(value: unknown): string | null {
   return String(value);
 }
 
-/** Most columns one statistics or top-values statement reads; a wider table takes several statements. */
+/** Most columns one profiling statement reads; statistics and top values of a wider table take several statements. */
 export const PROFILE_COLUMNS_PER_STATEMENT = 50;
 
 /**
@@ -203,6 +205,40 @@ export function parseTopValuesOfColumns(rows: readonly unknown[][], columnCount:
     if (text) values[toCount(position) ?? -1]?.push(text);
   }
   return values;
+}
+
+/**
+ * Whether columns are unique over a whole table (#775): one row with the row
+ * count `n`, then per column `i` its distinct count `d<i>` and its non-null
+ * count `k<i>`. A column is unique and never empty when both equal `n`.
+ *
+ * No sample: a column can repeat after the rows the statistics read. The
+ * relation is named once, so a view is computed once. No CTE, so that a caller
+ * can put a `WITH` clause in front.
+ */
+export function buildUniqueColumnsSql(tableRef: string, columns: readonly string[]): string {
+  if (columns.length === 0 || columns.length > PROFILE_COLUMNS_PER_STATEMENT) {
+    throw new Error(`A uniqueness statement takes 1 to ${PROFILE_COLUMNS_PER_STATEMENT} columns, not ${columns.length}`);
+  }
+  const counts = columns.map(quoteIdent).map((q, i) => `COUNT(DISTINCT ${q}) AS "d${i}", COUNT(${q}) AS "k${i}"`);
+  return `SELECT COUNT(*) AS "n", ${counts.join(', ')} FROM ${tableRef}`;
+}
+
+export interface UniqueColumnCounts {
+  rowCount: number | null;
+  /** In the order the columns were given. */
+  columns: { distinctCount: number | null; nonNullCount: number | null }[];
+}
+
+/** Read the positional result of `buildUniqueColumnsSql`. */
+export function parseUniqueColumnsRow(row: readonly unknown[], columnCount: number): UniqueColumnCounts {
+  return {
+    rowCount: toCount(row[0]),
+    columns: Array.from({ length: columnCount }, (_, i) => ({
+      distinctCount: toCount(row[1 + i * 2]),
+      nonNullCount: toCount(row[2 + i * 2]),
+    })),
+  };
 }
 
 /** Read the positional result of `buildColumnStatsSql`. */
