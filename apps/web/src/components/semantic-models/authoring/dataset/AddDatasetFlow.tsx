@@ -67,7 +67,9 @@ export function AddDatasetFlow({ modelId, modelVersion, document, modelName, sou
         query={{
           origin: originOf(step.tested.columns, step.tested.reads),
           onEditQuery: (fragment) => {
-            setQuery((c) => ({ ...c, carry: fragment }));
+            // The query as the draft has it now: it may have been changed in the YAML tab since its test
+            const sql = typeof fragment.source === 'string' ? fragment.source : null;
+            setQuery((c) => ({ ...c, carry: fragment, state: c.state && sql !== null ? { ...c.state, sql } : c.state }));
             setStep({ at: 'query' });
           },
         }}

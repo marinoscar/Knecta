@@ -65,7 +65,9 @@ export async function saveNewQueryDataset(modelId: string, draft: Fragment, star
   if (created.check.status === 'failed') notes.push(`Its check failed: ${queryReasonSentence(created.check.reasonCode) ?? 'see the dataset in the review list.'}`);
   else if (created.check.status === 'inconclusive') notes.push('Its check could not be finished: check it again from the dataset.');
 
-  let written: WrittenElements = { modelVersion: created.modelVersion, element: created.element, ...(created.fields ? { fields: created.fields } : {}) };
+  // "Save and accept" accepts only what the check the API ran on the stored dataset passed
+  const notAccepted = created.check.status === 'failed' ? 'its check failed when it was stored' : created.check.status === 'inconclusive' ? 'its check could not be finished when it was stored' : null;
+  let written: WrittenElements = { modelVersion: created.modelVersion, element: created.element, ...(created.fields ? { fields: created.fields } : {}), ...(notAccepted ? { notAccepted } : {}) };
   if (editedBeyondNameAndKey(draft, start)) {
     try {
       const replaced = await replaceElement(modelId, created.element.id, { fragment: replacement(draft, created.fragment) }, created.modelVersion);

@@ -54,7 +54,7 @@ import { FieldEditor } from './FieldEditor';
 import type { ModelSource } from './modelSource';
 import { EditQueryDialog } from './query/EditQueryDialog';
 import { QuerySourceBlock } from './query/QuerySourceBlock';
-import { isQueryDataset, listOf, originOf, shortTable, tablesNamedIn, withQuery, type QueryOrigin } from './query/queryDataset';
+import { isQueryDataset, listOf, originOf, shortTable, tablesNamedIn, uncheckedSince, withQuery, type QueryOrigin } from './query/queryDataset';
 import type { TestedQuery } from './query/QueryStep';
 import { inWords, saveNewQueryDataset } from './query/saveNewQueryDataset';
 import { confirmRename } from './RenameDependents';
@@ -154,6 +154,8 @@ export function DatasetEditor({ modelId, modelVersion, document, source, opened,
     initialFragment,
     canWrite,
     fallbackName: 'the new dataset',
+    // A new dataset from a query: the query was written and tested before this editor opened
+    unsavedWork: query !== undefined,
     missing: (f, stored) =>
       datasetMissing(f, isQuery) ??
       storedFieldGone(f, stored ? fieldNames(stored.fragment) : []) ??
@@ -161,7 +163,11 @@ export function DatasetEditor({ modelId, modelVersion, document, source, opened,
       (ticked.length > MAX_DATASET_RELATIONSHIPS ? `One save takes at most ${MAX_DATASET_RELATIONSHIPS} relationships. Untick some to save.` : null),
     ...(opened
       ? {
-          beforeSave: (f: Fragment, version: number, stored: StoredElement | null) => confirmRename(confirm, modelId, stored?.element ?? opened.element, f, version),
+          // The dry run of a rename also describes a changed query, so it can be refused for the query's reasons
+          beforeSave: (f: Fragment, version: number, stored: StoredElement | null) =>
+            confirmRename(confirm, modelId, stored?.element ?? opened.element, f, version).catch((err: unknown) => {
+              throw isQueryDataset(initialFragment) ? inWords(err) : err;
+            }),
           // A query dataset: the API describes a changed query before it stores it, and its refusals are about the query
           ...(isQueryDataset(initialFragment)
             ? {
@@ -196,6 +202,8 @@ export function DatasetEditor({ modelId, modelVersion, document, source, opened,
   const storedFields = useMemo(() => (stored ? fieldNames(stored.fragment) : []), [stored]);
   const name = nameOf(fragment);
   const result = editor.result as DatasetCheckResult | null;
+  /** The stored check lost its result when the query or the key changed: said until a check runs or the draft changes. */
+  const unchecked = isQuery && !editor.dirty && editor.busy !== 'check' ? uncheckedSince(element) : null;
 
   /** Every change of the relationships makes the last check an old one. */
   const changeRows = (next: (rows: DraftRelationship[]) => DraftRelationship[]) => {
@@ -479,7 +487,25 @@ export function DatasetEditor({ modelId, modelVersion, document, source, opened,
         title={element ? (canWrite ? `Edit ${element.name}` : element.name) : 'New dataset'}
         subtitle={from}
         form={form}
-        checkView={result ? <DatasetCheckView result={result.dataset ?? result} checkedAt={editor.checkedAt} query={isQuery} /> : null}
+        checkView={
+          result ? (
+            <DatasetCheckView result={result.dataset ?? result} checkedAt={editor.checkedAt} query={isQuery} />
+          ) : unchecked ? (
+            <Box component="section" aria-label="Check result" data-check="not_checked" sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1.5, border: 1, borderColor: 'divider', borderRadius: 1, p: 2, minWidth: 0 }}>
+              <Box sx={{ flex: '1 1 240px', minWidth: 0 }}>
+                <Typography component="h3" variant="subtitle1" sx={{ fontWeight: 600 }}>
+                  {unchecked}
+                </Typography>
+                <Typography variant="body2" color="text.secondary">
+                  Check runs the query read-only and proves the primary key again. Nothing is stored.
+                </Typography>
+              </Box>
+              <Button variant="outlined" onClick={() => void editor.check()} disabled={!editor.canCheck} sx={{ minHeight: 44 }}>
+                Check
+              </Button>
+            </Box>
+          ) : null
+        }
         ai={
           aiAvailable
             ? { label: 'Draft descriptions with AI', onClick: () => void askDescriptions(), active: false, loading: describe.loading, disabled: unnamed !== null || editor.yamlInvalid }

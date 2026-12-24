@@ -97,8 +97,10 @@ export function QueryStep({ modelId, source, mode = 'new', datasetName, initial,
   const hintId = useId();
   const editorRef = useRef<SqlCodeEditorHandle | null>(null);
 
-  const [start] = useState(() => initial?.sql ?? '');
-  const [sql, setSql] = useState(start);
+  // What closing would lose. The query of a stored dataset is stored, so only a change of it is work; a new
+  // dataset has nothing stored, so a query the person comes back to from the dataset step is work too.
+  const [start] = useState(() => (mode === 'edit' ? (initial?.sql ?? '') : ''));
+  const [sql, setSql] = useState(() => initial?.sql ?? '');
   const sqlRef = useRef(sql);
   sqlRef.current = sql;
 
@@ -139,6 +141,8 @@ export function QueryStep({ modelId, source, mode = 'new', datasetName, initial,
       if (mine !== testSeq.current) return;
       setResult(null);
       setTestedSql(null);
+      // The last test of this text decides: one that got no answer takes back an earlier pass
+      setCarried((c) => (c && c.sql === asked ? null : c));
       setTestError(queryTestErrorMessage(err));
       if (isQueryDatasetsOff(err)) setOff(true);
     } finally {
@@ -217,7 +221,7 @@ export function QueryStep({ modelId, source, mode = 'new', datasetName, initial,
   };
 
   // ---------------------------------------------------------------- the draft
-  const dirty = sql !== start || turns.length > (initial?.turns?.length ?? 0);
+  const dirty = sql !== start || turns.length > (mode === 'edit' ? (initial?.turns?.length ?? 0) : 0);
   useEffect(() => {
     if (!dirty) return undefined;
     const onUnload = (e: BeforeUnloadEvent) => e.preventDefault();

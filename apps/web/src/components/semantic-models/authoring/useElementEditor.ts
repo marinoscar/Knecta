@@ -41,6 +41,12 @@ export interface ElementEditorOptions<R extends CheckElementResult = CheckElemen
   /** What the draft starts from: the stored fragment, or a prefilled new one. Read when the editor opens. */
   initialFragment: Fragment;
   canWrite: boolean;
+  /**
+   * The draft holds work from a step before the editor (a query that was
+   * written and tested), so closing asks first even while nothing was
+   * changed here.
+   */
+  unsavedWork?: boolean;
   /** Names the draft in messages while it has no name ("the new relationship"). */
   fallbackName: string;
   /** What is still missing before the draft can be saved, in a sentence; null when nothing. `stored`: see `editor.stored`. */
@@ -335,11 +341,11 @@ export function useElementEditor<R extends CheckElementResult = CheckElementResu
 
   // Reloading or leaving the site would lose the draft too
   useEffect(() => {
-    if (!dirty || !canWrite) return undefined;
+    if (!(dirty || options.unsavedWork) || !canWrite) return undefined;
     const onUnload = (e: BeforeUnloadEvent) => e.preventDefault();
     window.addEventListener('beforeunload', onUnload);
     return () => window.removeEventListener('beforeunload', onUnload);
-  }, [dirty, canWrite]);
+  }, [dirty, options.unsavedWork, canWrite]);
 
   const runCheck = useCallback(
     (draft: Fragment, run: boolean): Promise<R | CheckElementResult> => {
@@ -492,7 +498,7 @@ export function useElementEditor<R extends CheckElementResult = CheckElementResu
   const requestClose = async () => {
     // A save under way is not interrupted: its outcome has to be reported
     if (busy === 'save' || busy === 'accept') return;
-    if (canWrite && dirty) {
+    if (canWrite && (dirty || opts.current.unsavedWork)) {
       const ok = await confirm({
         title: 'Discard your changes?',
         body: `Your unsaved changes to ${name} are lost when you close the editor.`,

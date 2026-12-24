@@ -163,6 +163,8 @@ function Bubble({ own, children }: { own: boolean; children: ReactNode }) {
   return (
     <Box
       sx={{
+        // Holds the hidden "You:" / "AI:" label: without it the label is placed against the dialog and makes it scroll
+        position: 'relative',
         alignSelf: own ? 'flex-end' : 'flex-start',
         maxWidth: '92%',
         minWidth: 0,
@@ -175,7 +177,7 @@ function Bubble({ own, children }: { own: boolean; children: ReactNode }) {
           : { borderColor: 'secondary.main', bgcolor: (t: Theme) => alpha(t.palette.secondary.main, 0.08) }),
       }}
     >
-      <Typography component="span" sx={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)' }}>
+      <Typography component="span" sx={{ position: 'absolute', width: '1px', height: '1px', overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap' }}>
         {own ? 'You: ' : 'AI: '}
       </Typography>
       {children}

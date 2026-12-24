@@ -59,6 +59,8 @@ export function QuerySourceBlock({ modelId, sql, reads, source, readOnly, editBl
     const mine = ++seq.current;
     setTesting(true);
     setError(null);
+    // The rows of the test before are not shown under an answer that is not theirs
+    setResult(null);
     try {
       const answer = await testDatasetQuery(modelId, sql);
       if (mine !== seq.current) return;

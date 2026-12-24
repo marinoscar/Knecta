@@ -34,6 +34,11 @@ export type PanelTab = 'result' | 'checks' | 'columns';
 const n = (v: number) => v.toLocaleString('en-US');
 const seconds = (ms: number) => `${(ms / 1000).toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} s`;
 
+/** Widest a value of the result table is drawn; a longer one ends in an ellipsis. */
+const CELL_MAX_WIDTH = 320;
+/** From this length a value may not fit its cell, so it carries its whole text as a title. */
+const LONG_VALUE = 28;
+
 function cellText(value: unknown): string {
   if (value === null || value === undefined) return 'null';
   if (typeof value === 'object') return JSON.stringify(value);
@@ -234,12 +239,23 @@ function Rows({ result }: { result: QueryTestResult }) {
   const { isPhone } = useBreakpoint();
   const { columns, rows } = result;
   const more = result.truncated && result.rowCount !== null ? result.rowCount - rows.length : 0;
-  const value = (row: unknown[], i: number) => {
+  const text = (row: unknown[], i: number) => (columns[i].hidden === true ? '[hidden]' : cellText(row[i]));
+  /** One value. In the table (`oneLine`) it stays on its line and a long one ends in an ellipsis, with the whole text as its title. */
+  const value = (row: unknown[], i: number, oneLine = false) => {
     const hidden = columns[i].hidden === true;
     const empty = row[i] === null || row[i] === undefined;
+    const shown = text(row, i);
     return (
-      <Box component="span" sx={{ color: hidden || empty ? 'text.secondary' : undefined, fontStyle: hidden || empty ? 'italic' : undefined, overflowWrap: 'anywhere' }}>
-        {hidden ? '[hidden]' : cellText(row[i])}
+      <Box
+        component="span"
+        title={oneLine && shown.length > LONG_VALUE ? shown : undefined}
+        sx={{
+          color: hidden || empty ? 'text.secondary' : undefined,
+          fontStyle: hidden || empty ? 'italic' : undefined,
+          ...(oneLine ? { display: 'block', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } : { overflowWrap: 'anywhere' }),
+        }}
+      >
+        {shown}
       </Box>
     );
   };
@@ -265,8 +281,9 @@ function Rows({ result }: { result: QueryTestResult }) {
           ))}
         </Box>
       ) : (
-        <TableContainer tabIndex={0} sx={{ border: 1, borderColor: 'divider', borderRadius: 1, maxHeight: 280 }}>
-          <Table size="small" stickyHeader aria-label="First rows of the result">
+        <TableContainer tabIndex={0} sx={{ border: 1, borderColor: 'divider', borderRadius: 1, maxHeight: 280, maxWidth: '100%', overflowX: 'auto' }}>
+          {/* As wide as its columns need: the container scrolls sideways, no cell breaks a word */}
+          <Table size="small" stickyHeader aria-label="First rows of the result" sx={{ width: 'max-content', minWidth: '100%' }}>
             <TableHead>
               <TableRow>
                 {columns.map((c, i) => (
@@ -285,8 +302,8 @@ function Rows({ result }: { result: QueryTestResult }) {
               {rows.map((row, r) => (
                 <TableRow key={r}>
                   {columns.map((_, i) => (
-                    <TableCell key={i} sx={{ maxWidth: 280 }}>
-                      {value(row, i)}
+                    <TableCell key={i} sx={{ whiteSpace: 'nowrap', maxWidth: CELL_MAX_WIDTH }}>
+                      {value(row, i, true)}
                     </TableCell>
                   ))}
                 </TableRow>

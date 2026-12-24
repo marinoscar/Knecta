@@ -187,6 +187,8 @@ export const SqlCodeEditor = forwardRef<SqlCodeEditorHandle, SqlCodeEditorProps>
         editable={!readOnly}
         placeholder={placeholder}
         onChange={onChange}
+        // Tab moves on to the next control, as in every other field: a keyboard user is never held in the editor
+        indentWithTab={false}
         onCreateEditor={(view) => {
           viewRef.current = view;
           apply();
