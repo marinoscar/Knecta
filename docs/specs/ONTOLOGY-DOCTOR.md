@@ -117,7 +117,7 @@ The treatment is `{ action, params, alternatives }`. `treatments.ts` (`buildTrea
 
 `params` name what the action is about: `dataset`, `field`, `relationship`, `metric`, `concept`, `queryId`, `toColumn`, `datasets`, `tables`. When there are several datasets, fields or concepts, `datasets`, `fields` or `concepts` lists them all beside the first one. `dependents` is how many other elements depend on a removed column, as text; it is absent when there are none.
 
-**Grant statement.** `grant_read_access` has `{ source, statement, hiddenColumns? }`. `statement` is text for a person to run; Knecta never runs it.
+**Grant statement.** `grant_read_access` has `{ source, statement, hiddenColumns? }`. `statement` is text for a person to run; Knecta never runs it. For the tables a dataset query reads, it has `{ dataset?, tables, statement }`.
 
 | Engine | Statement |
 |--------|-----------|
@@ -126,6 +126,14 @@ The treatment is `{ action, params, alternatives }`. `treatments.ts` (`buildTrea
 | S3, Azure Blob, or a source that is not a table name | A sentence, no SQL |
 
 The engine is that of the source of the finding. The stored statement always has the placeholder `<role>`, never a user or role name. The findings routes replace it only for a caller with `connections:read`, from that source's connection as it is now: its user name on PostgreSQL, `options.role` on Snowflake, where a user is not a role. The placeholder stays when that name is not set. The result is not stored or logged.
+
+**Query input.** `change_query_input` is for a table of a dataset query that kept a check from running. It has `{ reason, dataset?, table?, sourceKey?, column? }`: names and a code only. Knecta changes nothing.
+
+| `reason` | Remedy |
+|----------|--------|
+| `input_type_not_supported` | Leave the column out of the query, or create a view in that database that casts it. Another examination gives the same result until then. |
+| `input_too_large` | Narrow the table with a view in that database, or raise `dataAgent.research.intermediateRowCap` in Administration. Then run a check-up. |
+| `permission_denied` | Give the connection's login read access to the table. Then run a check-up. |
 
 ### Warehouse
 
@@ -192,11 +200,11 @@ With several sources a query is compared with the catalog of the source its tabl
 |------|-------|----------|---------|----------|-----------|
 | `relationship_proof_failed` | semantic_model | breaking for `join_empty`; else degraded | relationship | `reason` (`join_empty`, `target_not_unique`, `low_containment`, `no_better_than_chance`), proof counts | `review_relationship` |
 | `relationship_orphan_rows` | semantic_model | degraded | relationship | `orphanRows`, `fromRows`, `orphanPercent`, other proof counts | `review_relationship` |
-| `relationship_proof_inconclusive` | semantic_model | inconclusive | relationship | `reason` (`timeout`, `permission_denied`, `unsupported_engine`, `query_failed`, `connection_failed`, `no_rows`, `column_missing`, `no_decoy_columns`, `dense_integer_keys`, `sample_too_small`, `unsupported_type`, `duckdb_failed`, `source_unresolved`, `query_dataset_not_supported_yet`, `query_not_read_only`), proof counts, `sourceKey?`, `sourceKeys?` | `rerun_checkup` |
+| `relationship_proof_inconclusive` | semantic_model | inconclusive | relationship | `reason` (`timeout`, `permission_denied`, `unsupported_engine`, `query_failed`, `connection_failed`, `no_rows`, `column_missing`, `no_decoy_columns`, `dense_integer_keys`, `sample_too_small`, `unsupported_type`, `duckdb_failed`, `source_unresolved`, `query_dataset_not_supported_yet`, `query_not_read_only`), proof counts, `sourceKey?`, `sourceKeys?` | `change_query_input` for `input_type_not_supported` and `input_too_large`; `grant_read_access` (with `tables`) for `permission_denied` when the evidence names the table; `rerun_checkup` otherwise |
 | `metric_dry_run_failed` | semantic_model | breaking; degraded when it runs but gives no value, or only the portable form runs | metric | `reason` (`column_missing`, `no_join_path`, `dry_run_failed`, `returns_null`), `engineCode?`, `missing?`, `datasets?`, `portableFormRuns?` | `edit_metric` |
-| `metric_dry_run_inconclusive` | semantic_model | inconclusive | metric | `reason` (such as `no_expression`, `parse_error`, `dry_run_not_built`, `timeout`, `permission_denied`, `connection_failed`, `unsupported_engine`, `query_dataset_not_supported_yet`, `query_not_read_only`, `cross_source_metric`, `source_unresolved`), `engineCode?`, `sourceKey?`, `sourceKeys?` | `rerun_checkup` |
+| `metric_dry_run_inconclusive` | semantic_model | inconclusive | metric | `reason` (such as `no_expression`, `parse_error`, `dry_run_not_built`, `timeout`, `permission_denied`, `connection_failed`, `unsupported_engine`, `query_dataset_not_supported_yet`, `query_not_read_only`, `cross_source_metric`, `source_unresolved`), `engineCode?`, `sourceKey?`, `sourceKeys?` | `change_query_input` for `input_type_not_supported` and `input_too_large`; `grant_read_access` (with `tables`) for `permission_denied` when the evidence names the table; `rerun_checkup` otherwise |
 | `verified_query_dry_run_failed` | verified_queries | breaking | verified query | `reason` (such as `query_failed`, `read_only_violation`; over a query dataset also `query_dataset_fails`, `table_not_a_dataset`, `statement_not_read`, `dataset_reference_not_supported`, `dataset_name_redefined`), `engineCode?`, `datasets?` (the query datasets the reason is about) | `edit_verified_query`; `edit_query` of the dataset for `query_dataset_fails`, with `edit_verified_query` as the alternative |
-| `verified_query_dry_run_inconclusive` | verified_queries | inconclusive | verified query | `reason` (such as `dry_run_skipped`, `connection_failed`, `verified_query_cross_source`, `verified_query_source_invalid`, `source_ambiguous`, `query_dataset_not_supported_yet`, `query_not_read_only`, `unsupported_engine`), `engineCode?`, `datasets?`, `sourceKey?`, `sourceKeys?` | `rerun_checkup` |
+| `verified_query_dry_run_inconclusive` | verified_queries | inconclusive | verified query | `reason` (such as `dry_run_skipped`, `connection_failed`, `verified_query_cross_source`, `verified_query_source_invalid`, `source_ambiguous`, `query_dataset_not_supported_yet`, `query_not_read_only`, `unsupported_engine`), `engineCode?`, `datasets?`, `sourceKey?`, `sourceKeys?` | `change_query_input` for `input_type_not_supported` and `input_too_large`; `grant_read_access` (with `tables`) for `permission_denied` when the evidence names the table; `rerun_checkup` otherwise |
 | `examination_incomplete` | of the elements | inconclusive | one per layer and reason | `notChecked`, `reason` (`time_limit`, `over_limit`, `connection_lost`) | `rerun_checkup` |
 
 ### Query datasets
@@ -225,15 +233,15 @@ Reading rows also finds a function that writes. The read-only session stops it, 
 | Code | Layer | Severity | Tier | Subject | Meaning | Evidence | Treatment |
 |------|-------|----------|------|---------|---------|----------|-----------|
 | `query_table_removed` | warehouse | breaking | quick | dataset and cause | A table the query reads is not in the catalog. One finding per dataset lists all missing tables | `tables`, `count`, `existenceConfirmed` | `edit_query` |
-| `query_dry_run_failed` | warehouse; semantic_model for `fails_on_rows` | breaking | quick (`fails_on_rows`: full) | dataset and cause | The warehouse refuses the zero-row run, or the query fails when rows are read | `reason` (`query_fails`, `query_column_missing`, `query_table_missing`, `fails_on_rows`), `engineCode?`, `tables` (not for `fails_on_rows`), `sampleRows?` (`fails_on_rows`) | `edit_query` |
-| `query_dry_run_inconclusive` | warehouse | inconclusive | quick | dataset | The query could not be run | `reason` (`input_too_large`, `query_dataset_not_supported_yet`, `source_unresolved`, `unsupported_engine`, `not_supported`, `connection_unavailable`, also for a session that could not open, `timeout`, `time_limit`, `permission_denied`, `input_type_not_supported`), `engineCode?`, `tables?` | `test_connection` for a connection reason; `edit_query` for `source_unresolved`; `grant_read_access` for `permission_denied` (names the tables); else `rerun_checkup` |
+| `query_dry_run_failed` | warehouse; semantic_model for `fails_on_rows` | breaking | quick (`fails_on_rows`: full) | dataset and cause | The warehouse refuses the zero-row run, or the query fails when rows are read | `reason` (`query_fails`, `query_column_missing`, `query_table_missing`, `fails_on_rows`), `engineCode?`, `tables` (not for `fails_on_rows`), `sampleRows?` (`fails_on_rows`). For a query over several connections, `tables`, `tableSources` and `sourceKey` name the table the outcome is about, and `columns` the column when it is about one (`input_type_not_supported`); the quick check-up records it too | `edit_query` |
+| `query_dry_run_inconclusive` | warehouse | inconclusive | quick | dataset | The query could not be run | `reason` (`input_too_large`, `query_dataset_not_supported_yet`, `source_unresolved`, `unsupported_engine`, `not_supported`, `connection_unavailable`, also for a session that could not open, `timeout`, `time_limit`, `permission_denied`, `input_type_not_supported`), `engineCode?`, `tables?`. For a query over several connections, `tables`, `tableSources` and `sourceKey` name the table the outcome is about, and `columns` the column when it is about one (`input_type_not_supported`); the quick check-up records it too | `test_connection` for a connection reason; `edit_query` for `source_unresolved`; `change_query_input` for `input_type_not_supported` and `input_too_large`; `grant_read_access` (with `tables`) for `permission_denied` when the evidence names a table, `change_query_input` when it names none; `rerun_checkup` otherwise |
 | `query_not_read_only` | semantic_model | breaking | quick (`write_refused`: full) | dataset and cause | The stored query fails the read-only rules, or writes when it runs | `reason` (a rule code such as `writes_data`, `query_table_not_in_model`, `query_not_read_only`, `write_refused`), `rules?` | `edit_query` |
 | `query_unreadable` | semantic_model | inconclusive | quick | dataset | The query cannot be parsed, so its tables are unknown | `reason` (`not_parsed`) | `edit_query` |
 | `query_column_missing` | semantic_model | breaking | quick | column | The result lacks a column that a field or the primary key uses | `fields`, `storedType?`, `renameCandidates?` | `remap_field` for exactly one rename candidate (alternative `edit_query`); else `edit_query` |
 | `query_column_type_changed` | semantic_model | degraded; `breaking` or `info` by the type change | quick | column | A result type no longer matches the stored type | `fields`, `storedType`, `liveType`, `change` (`breaking`, `unknown`, `compatible`) | `edit_model` (alternative `edit_query`) |
 | `query_new_column` | semantic_model | info | quick | dataset | The result has columns that no field uses | `count`, `columns` | `edit_model` |
 | `query_key_not_unique` | semantic_model | degraded | full | dataset and cause | The primary key repeats or holds an empty value | `columns`, `reason` (`key_not_unique`, `key_has_nulls`), `hasNulls?` | `choose_key` (alternative `edit_query`) |
-| `query_key_inconclusive` | semantic_model | inconclusive | full | dataset | The key could not be proved | `reason` (`no_primary_key`, `source_unresolved`, `query_fails`, `connection_failed`, `connection_unavailable`, `timeout`, `permission_denied`, `not_supported`, `input_too_large`, `input_type_not_supported`) | `rerun_checkup` |
+| `query_key_inconclusive` | semantic_model | inconclusive | full | dataset | The key could not be proved | `reason` (`no_primary_key`, `source_unresolved`, `query_fails`, `connection_failed`, `connection_unavailable`, `timeout`, `permission_denied`, `not_supported`, `input_too_large`, `input_type_not_supported`); `tables`, `tableSources`, `columns` (the table and column the reason is about, reasons `input_too_large` and `input_type_not_supported`) | `change_query_input` for `input_type_not_supported` and `input_too_large`; `grant_read_access` (with `tables`) for `permission_denied` when the evidence names the table, `change_query_input` when it names none; `rerun_checkup` otherwise |
 
 Every evidence may also hold `sourceKey` in a model with several connections, and a finding of the full examination the source it was tested on. A finding about a query over several connections holds `sourceKeys`, and `tableSources` in the order of `tables`; `sourceKey` when all its tables are on one. Relationship, metric and verified query findings can also be `inconclusive` with `input_too_large` or `input_type_not_supported`. Both reasons, and `permission_denied`, are always `inconclusive`, never healthy and never breaking. A finding about one input of a query over several connections holds its `sourceKey`, and `columns` with the column when one is named (a type that is not supported, a column that is missing or that the login may not read). `edit_query` and `choose_key` name the dataset, never the query.
 
@@ -249,16 +257,18 @@ For a dataset over several connections, a table is tied with its connection, and
 - a lost permission is `inconclusive`, so the Data Agent's source changes guard does not refuse because of it, exactly as for a table dataset;
 - a finding that only the full examination makes is not kept after the model changes (section 8).
 
-**When another examination cannot help.** For the reasons below, the same model, data and settings give the same result every time. The stored treatment stays `rerun_checkup`, but its text says what to do instead, the web offers no button, and the sentence does not say that the check did not finish. The finding is still `inconclusive`. The list is `SAME_RESULT` in `finding-text.ts`; the web has a copy in `doctorFeatures.ts` and the CLI has the codes, and tests compare them.
+**When another examination cannot help.** For the reasons below, the same model, data and settings give the same result every time. The stored treatment stays `rerun_checkup` (except for `input_type_not_supported`, below), but its text says what to do instead, the web offers no button, and the sentence does not say that the check did not finish. The finding is still `inconclusive`. The list is `SAME_RESULT` in `finding-text.ts`; the web has a copy in `doctorFeatures.ts` and the CLI has the codes, and tests compare them.
 
 | Code | Reasons |
 |------|---------|
 | `relationship_proof_inconclusive` | `no_decoy_columns`, `dense_integer_keys`, `unsupported_engine`, `no_rows`, `column_missing`, `sample_too_small`, `unsupported_type`, `source_unresolved` |
-| `metric_dry_run_inconclusive` | `no_expression`, `parse_error`, `cross_source_metric`, `source_unresolved`, `dry_run_not_built`, `unsupported_engine` |
-| `verified_query_dry_run_inconclusive` | `verified_query_cross_source`, `verified_query_source_invalid`, `source_ambiguous`, `dry_run_skipped`, `unsupported_engine`, `query_dataset_not_supported_yet` |
-| `query_dry_run_inconclusive` | `query_dataset_not_supported_yet`, `unsupported_engine`, `not_supported` |
-| `query_key_inconclusive` | `no_primary_key` |
+| `metric_dry_run_inconclusive` | `no_expression`, `parse_error`, `cross_source_metric`, `source_unresolved`, `dry_run_not_built`, `unsupported_engine`, `input_type_not_supported` |
+| `verified_query_dry_run_inconclusive` | `verified_query_cross_source`, `verified_query_source_invalid`, `source_ambiguous`, `dry_run_skipped`, `unsupported_engine`, `query_dataset_not_supported_yet`, `input_type_not_supported` |
+| `query_dry_run_inconclusive` | `query_dataset_not_supported_yet`, `unsupported_engine`, `not_supported`, `input_type_not_supported` |
+| `query_key_inconclusive` | `no_primary_key`, `input_type_not_supported` |
 | `examination_incomplete` | `over_limit` |
+
+A finding with `input_type_not_supported` stores `change_query_input`, not `rerun_checkup`. This holds for `relationship_proof_inconclusive` too.
 
 Proof counts are `fromRows`, `fromDistinct`, `matchedDistinct`, `orphanRows`, `orphanPercent`, `toKeyRows`, `toKeyDistinct`, `otherColumnMatchPercent` and `comparedAsText`, as far as the proof got. A proof between two sources has, instead of the row counts and `comparedAsText`, `sampledKeys` (distinct keys read), `matchedKeys` (those found on the other side), `matchRate`, `zeroPaddingMatchRate` (on a failed proof, the rate without leading zeros) and `denseLeftOut` (comparison columns left out because they are runs of whole numbers); both rates are shares of 1. `sourceKeys` names the two sources, and `sourceKey`, when set on an inconclusive proof, the one whose query failed.
 
@@ -687,6 +697,7 @@ While a run is live the state is read every 2 seconds, each read after the one b
 | `refresh_value_index` | Refresh stored values | starts the value index refresh | `ontologies:write` |
 | `rerun_checkup` | Run check-up; Run full examination for a finding only that tier tests; no button for a reason another examination would only repeat (section 4) | starts a quick check-up, or a full examination after its confirmation | `ontologies:write` |
 | `grant_read_access` | Copy the grant statement (or: Copy the request) | the clipboard; the text is shown if the clipboard is unavailable | none |
+| `change_query_input` | no button; done in the warehouse or the query editor. The sentence is shown under "What to do", followed by the confirm step | | |
 | `test_connection` | Open connections | `/connections` | `connections:test` |
 | `none` | no button | | |
 
