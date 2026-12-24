@@ -1498,7 +1498,7 @@ These rules hold for every statement `read-only-sql.ts` checks, not only dataset
   - SQL given as text or other connections (`query_to_xml*`, `table_to_xml*`, `cursor_to_xml*`, `database_to_xml*`, `schema_to_xml*`, `ts_stat`, `ts_rewrite`, `dblink*`, `http`, `http_*`).
 - **Data lake relations.** A table written with its folder must be in the folder's listing. Otherwise the statement is refused before anything is registered or sent, so a name such as `data.csv` is never read as a file. A bare name that is not found and may be a CTE is left to DuckDB, whose local file system is disabled.
 
-**Known limit.** The S3 credentials of a data-lake connection are still session settings of its DuckDB session. The functions that read settings are refused. Moving the credentials to a DuckDB secret was not verified and is not done.
+**Known limit.** The S3 credentials of a data-lake connection are still session settings of its DuckDB session. The functions that read settings are refused. Moving the credentials to a DuckDB secret was not verified and is not done ([#741](https://github.com/marinoscar/knecta/issues/741)).
 
 ### Validation before execution (Data Agent v2)
 
@@ -1511,27 +1511,98 @@ The row cap (500 rows) is applied at the warehouse by each driver (cursor or str
 
 **Pooled sessions.** `WarehouseConnectionPool` keeps sessions open between agent queries. A pooled session holds decrypted credentials in memory only, as any live connection does. Credentials and SQL are never logged. Updating or deleting a connection evicts its sessions. Details: `docs/specs/DATABASE-CONNECTIONS.md`, "Agent queries: dry run, row cap and connection pool".
 
-### Dataset query test (#669)
+### Datasets from a query
 
-A dataset query is SQL a person wrote, or an AI drafted, that Knecta runs on a customer warehouse. `POST /api/semantic-models/:id/dataset-queries/test` (`semantic_models:write`, 20 per user per minute) is the only route that runs one so far. Its layers:
+A dataset's `source` can be a query (epic #666): SQL that a person wrote, or an AI drafted and a person accepted, and that Knecta runs on a customer warehouse. Spec: [SEMANTIC-MODELS.md](specs/SEMANTIC-MODELS.md#query-as-a-dataset-source-668).
 
-1. **Rules before any connection.** `checkDatasetQuery` (`apps/api/src/semantic-models/sources/dataset-query.ts`): one `SELECT` or `WITH … SELECT` that parses, no write or lock, only schema-qualified tables of the model's sources, no file, no system catalog and no function in `FROM` other than `generate_series` and `unnest`. The tables are read twice, by the SQL parser and by a token scan, and the two must agree. A refused query opens no connection. Each statement also passes `validateReadOnly`.
-2. **Read-only session where the engine offers one.** PostgreSQL only. Snowflake and file connections (DuckDB) offer none, and the response says so (`readOnlySession: not_offered`), never "in place". `write_refused` reports a write that the session or the validator stopped after the rules passed it.
-3. **The login.** On PostgreSQL Knecta checks whether the login may insert, update, delete or truncate the tables the query reads (`readOnlyLogin`). It is reported, not enforced, and speaks only of table-level privileges on those tables. Elsewhere `unknown`. Use a read-only role: it is the layer that stops every side effect.
+#### Who can test a query, and what they see
 
-Each of the three statements of a test has a time limit and returns at most `testRowLimit` rows. **On a file connection the limit does not stop the statement** (measured on `duckdb` 1.4.4): the call fails and the session takes no further statement, but the statement runs to its natural end, holding its threads and memory (`DUCKDB_THREADS`, `DUCKDB_MEMORY_LIMIT`) ([#686](https://github.com/marinoscar/knecta/issues/686)). A column is hidden when its name, or any column it derives from, matches `dataAgent.valueIndex.denyPatterns`, whatever its alias. When derivation cannot be proven and a deny-pattern name appears in the query, every result column is hidden. A hidden value is hidden at any depth of a nested value. The value index and the profile samples use the same function. The route shows rows that the connection's login can read to any holder of `semantic_models:write`. Deny patterns are a safeguard on screen, not access control. **Known limit, awaiting the owner's decision (asked 2026-12-23):** where a default pattern joins words it allows no space or hyphen, so names such as `E-Mail` or `Full Name` are not matched, here or in the value index, which shares the patterns ([#738](https://github.com/marinoscar/knecta/issues/738)).
+**Any holder of `semantic_models:write` can run a query they write against a source of a model, and sees the first rows.** The rules limit the query to reading, and to the database of a source of the model. They do not limit it to the tables, schemas or columns of the model. So the person sees whatever the connection's login can read in that database. Admin and Contributor hold this permission by default, and Contributor is the default role of a new user.
+
+Treat this when you grant the permission and when you choose the warehouse login:
+
+- Give each connection a login that can only read, and only what these people may see.
+- Do not rely on column hiding (below) to keep data from them.
+
+#### Read-only layers
+
+1. **Rules before any connection.** `checkDatasetQuery` (`apps/api/src/semantic-models/sources/dataset-query.ts`): one `SELECT` or `WITH ... SELECT` that parses, no write or lock, only schema-qualified tables of the model's sources, no file, no system catalog (`pg_catalog`, `information_schema` and the like) and no function in `FROM` other than `generate_series` and `unnest`. The tables are read twice, by the SQL parser and by a token scan, and the two must agree (`not_read_for_certain`). A refused query opens no connection. Each statement also passes `validateReadOnly`, including [what the validator also refuses](#what-the-validator-also-refuses-676).
+2. **Read-only session where the engine offers one.** PostgreSQL only. `write_refused` reports a write that the session or the validator stopped after the rules passed it.
+3. **The login's privileges.** The only layer that stops every side effect.
+
+| Engine | Dataset queries | Read-only session | What protects besides the rules and the login |
+|---|---|---|---|
+| PostgreSQL | Yes | Yes (`READ ONLY` transaction) | Single-statement protocol, server statement timeout |
+| Snowflake | Yes | No | `MULTI_STATEMENT_COUNT = 1`, session statement timeout |
+| S3, Azure Blob (DuckDB) | Yes | No | Local file system disabled, configuration locked. The time limit does not stop a running statement (below) |
+| MySQL, SQL Server, Databricks | No (`sources/dataset-relation.ts`) | - | No dataset query runs on them |
+
+The response of a test says what is true (`readOnlySession: in_place | not_offered | not_checked`), never "in place" where there is none. On PostgreSQL Knecta also reports whether the login may insert, update, delete or truncate the tables read (`readOnlyLogin`). It is reported, not enforced, and speaks only of table privileges on those tables. Elsewhere it is `unknown`.
+
+Each statement of a test has a time limit (not enforced inside DuckDB, see [Known limits](#known-limits)) and returns at most `testRowLimit` rows.
+
+**Checked again on every read.** A stored query is not trusted because it was checked once: imports and hand edits of the model also put text there. `PATCH /api/semantic-models/:id` with a `model` body applies the import's checks of a new or changed query and the feature switch. Proofs, metric dry runs, drift, the value index, profiles, the Ontology Doctor and the Data Agent check the stored query against the rules again before anything connects, and run the read-only validator on the final statement.
 
 A database's error message is read for an unknown column's name only when its error code means undefined column (PostgreSQL `42703`, Snowflake `000904`), or, on an engine without codes, when the message starts in the engine's own form; only a name the query itself holds is returned. Any other failure is `query_failed` with the engine's code.
 
-**Never logged or audited:** the query text, a row or value, and the database's error message. The response holds no database message either. Logs and the audit event `semantic_model.dataset_query_tested` hold ids, codes, counts and duration. Nothing is stored.
+#### A query over several connections
 
-**AI draft of a query (#671).** `POST /api/semantic-models/:id/dataset-queries/draft` (`semantic_models:write`, 20 per user per minute; off with `semanticModel.queryDatasets.ai.enabled`) sends a model provider and returns a proposed query. It never runs a query and creates no element.
+No connection runs it. Code builds one read-only `SELECT` per table, checks it, and runs it on that table's own connection, up to `dataAgent.research.intermediateRowCap` rows (over it: nothing runs). The connections are closed. The rows are loaded into an in-memory DuckDB session, which is then locked down: no file system, no extension loading, configuration locked. The person's query runs there, after the read-only validator. That session holds no credentials and nothing is attached, so no connection sees another's tables. Nothing is cached.
+
+- **Faithful or refused.** A value is never changed to make it load. A PostgreSQL column whose type or value cannot be carried exactly refuses the table (`input_type_not_supported`), naming source, table and column. The remedy is to leave the column out of the query, or to create a view in that database that casts it. These exact-value rules apply to PostgreSQL inputs; other engines are read as before.
+- **A lost permission is not a missing table.** A login that lost the right to read a table is reported as `permission_denied`, and the check is `inconclusive` (could not be checked). The Ontology Doctor gives a remedy for each reason.
+
+#### What happens to rows and values
+
+- Test rows go into the response only: never stored, logged, audited, traced or sent to a model.
+- A column is hidden when its name, or any column it derives from, matches `dataAgent.valueIndex.denyPatterns`, whatever its alias (`email AS contact` is hidden). Derivation is proven only for one `SELECT` over tables (also `WITH x AS (...) SELECT * FROM x`). Otherwise, when a deny-pattern name appears in the query, every result column is hidden. A hidden value is hidden at any depth of a nested value. The value index and the profile samples use the same function (`sensitiveColumnsOfQuery`). Deny patterns are a safeguard on screen, not access control. **Known limit, awaiting the owner's decision (asked 2026-12-23)** ([#738](https://github.com/marinoscar/knecta/issues/738)): where a default pattern joins words it allows no space or hyphen, so names such as `E-Mail` or `Full Name` are not matched, here or in the value index, which shares the patterns.
+- Stored query datasets are data like any table: the value index stores distinct values of their low-cardinality text columns, a regeneration sends a profile (with sample values, as `semanticModel.profiling` allows) to the model, and answers use their result rows.
+
+#### What is never logged, audited or sent to a model
+
+- **Never logged or audited:** the query text, a row or value, a database's error message. Logs and audit rows (`semantic_model.dataset_query_tested`, `dataset_query_drafted`, `element_created`) hold ids, codes, counts and durations.
+- **Never sent to a model:** the query text, by any generation, description, suggestion or Data Agent prompt. The one exception is the AI draft of a query, which sends the query in the editor. Test rows are never sent.
+- **The Data Agent** names the dataset only. No prompt, SSE event, message metadata, diagnostics bundle or MCP result holds the query. Database errors of such a model are reduced to a kind, code and place.
+- **The query is stored** in the semantic model document, so whoever can read or export the model reads it. Do not put a secret or a real value in it.
+
+#### AI draft of a query
+
+`POST /api/semantic-models/:id/dataset-queries/draft` (`semantic_models:write`, 20 per user per minute; off with `semanticModel.queryDatasets.ai.enabled`) sends a model provider and returns a proposed query. It never runs a query and creates no element.
 
 - **Names only.** From the warehouse catalog the prompt takes schema, table and column names, data types, keys and comments. Never a value, sample, row, statistic, column default or test result. The request, the current query, the history, the generation context and catalog comments are free text and are sent as written: a value typed into one of them reaches the provider.
 - **Output checked in code.** The answer must pass the read-only rules above and read only tables the catalog holds; a refused one is retried once, then not returned. Column names are not checked. The person still decides: a draft runs only if they test it, under the layers above.
 - **Traces.** Each call is stored in `llm_traces` with the prompt and answer, so the request, history and query are in it. The retention job does not delete semantic model traces.
 - **Never logged or audited:** the request, the history, a query or the prompt. The audit event `semantic_model.dataset_query_drafted` holds ids, source keys, the outcome, codes and counts. Schema names are logged by the catalog reads.
 - No MCP tool and no Data Agent code reaches the draft (`apps/api/test/architecture/dataset-query-draft.spec.ts`).
+
+#### Rate limits and switches
+
+Limits are per user per minute, held in the API process, and answer 429 `RATE_LIMITED`.
+
+| Action | Limit |
+|---|---|
+| Query test; `from-query`; a replace that changes the query; a column read that runs the query (shared) | 20 |
+| AI draft | 20 |
+| Element check | 30 |
+| Schema changes (`GET .../drift`), which runs stored queries; 429 `TOO_MANY_REQUESTS` | 20 |
+
+| Setting (system settings) | Off means |
+|---|---|
+| `semanticModel.queryDatasets.enabled` (on by default) | No route creates, changes, checks, tests or drafts a query dataset (403 `QUERY_DATASETS_DISABLED`). Stored datasets keep working and are still read by the other readers |
+| `semanticModel.queryDatasets.ai.enabled` (on by default) | No AI draft (403 `QUERY_DRAFT_DISABLED`) |
+
+#### Known limits
+
+- **File connections: the statement time limit is not enforced inside DuckDB** (measured on `duckdb` 1.4.4). The call fails and the session takes no further statement, but the statement runs to its natural end, holding its threads and memory (`DUCKDB_THREADS`, `DUCKDB_MEMORY_LIMIT`) ([#686](https://github.com/marinoscar/knecta/issues/686)).
+- **AI draft traces** (`llm_traces`, with the request, history and query) have no route that reads them and no retention: the retention job deletes Data Agent traces only ([#741](https://github.com/marinoscar/knecta/issues/741)).
+- **S3 credentials** are session settings of a DuckDB session, not a DuckDB secret ([#741](https://github.com/marinoscar/knecta/issues/741)).
+- **Deny patterns** miss names with spaces or hyphens ([#738](https://github.com/marinoscar/knecta/issues/738)).
+- **The PostgreSQL driver** strips characters from a table name and can read another table ([#740](https://github.com/marinoscar/knecta/issues/740)).
+- **A model without a query dataset** has no datasets-only check on agent SQL, and a bracketed join escapes the join check ([#736](https://github.com/marinoscar/knecta/issues/736)).
+- **Exact-value rules** across connections apply to PostgreSQL inputs; other engines are read as before.
+- **Error positions** on a PostgreSQL database with `SQL_ASCII` encoding can be off after non-ASCII text.
+- **CI coverage.** Of the opt-in PostgreSQL specs named `test/dataset-query*.pg*`, CI runs `dataset-query-e2e.pg` only. Run the others by hand ([TESTING.md](TESTING.md)).
+- Snowflake and real file connections have not been exercised.
 
 ### Verified queries
 

@@ -167,6 +167,8 @@ The feature uses a dual-database architecture with PostgreSQL for metadata and N
 
 **Query datasets (#674).** A dataset whose `source` is a query is a Dataset node like any other, with its fields and relationships. Its `source` is empty, `sourceKind` is `query`, `sourceTables` lists the tables read (`database.schema.table` or `schema.table`; empty when they cannot be told) and its `yaml` has no `source`. The query is in no node property. A graph built earlier may still hold the query as `source`: every reader removes it on the way out (`datasetNodeSource` and `datasetNodeYaml` in `utils/graph-payload.util.ts`) and returns `sourceKind: "query"` with no tables. A rebuild fills `sourceTables` and removes the stored text. A query that reads [several connections](SEMANTIC-MODELS.md#several-connections-676) has `sourceKeys` and no `sourceKey`. Its relationships are marked as between connections.
 
+Neither the batched build ([Writing and deleting the graph](#writing-and-deleting-the-graph)) nor the [graph slice routes](#5a-graph-slices-ob8) (`graph/overview`, `graph/datasets/:name`, `graph/search`) carry a query dataset's query: overview and search return no source, and the dataset route cleans a graph built before #674 on read (`withoutQueryText`).
+
 #### Field Node
 
 A `Field` has no `type`, `primaryKey`, `nullable` or `dataType` property. The epic's design planned a `dataType`; it was not built. Primary keys are on the `Dataset` node (`primaryKey`), and a field's other details are in its `yaml`.

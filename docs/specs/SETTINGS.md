@@ -392,7 +392,7 @@ phases?: Partial<Record<
 - The provider is the one of the run; when none is passed the default provider is used (`azure` and `azure_openai` are the same key).
 - Graph nodes map to phases: `describe_datasets` to `describe`, `generate_relationships` to `relationships`, `verify_model` to `verifier`, `repair_model` to `repair` (SMQ.9, #317). `metrics` is used by `propose_metrics`, and `domains` by `suggest_domains` (SMQ.19, #482).
 - On Anthropic, extended thinking is off for `relationships`, `domains`, `suggest` and `queryDraft` (structured output).
-- `queryDraft` (QDS.5, #671) is not a graph node: it is the model of `POST /api/semantic-models/:id/dataset-queries/draft`, on the default provider. No default effort. The admin page does not list it yet (#672); set it through the system settings API. See `docs/specs/SEMANTIC-MODELS.md`, "Drafting a dataset query with AI".
+- `queryDraft` (QDS.5, #671) is not a graph node: it is the model of `POST /api/semantic-models/:id/dataset-queries/draft`, on the default provider. No default effort. The agent configuration page lists it with the other phases as **Query draft**. See `docs/specs/SEMANTIC-MODELS.md`, "Drafting a dataset query with AI".
 - `POST /api/semantic-models/:id/elements/draft` (SMA.4, #622) uses `describe`, `relationships` or `metrics` by the kind drafted; its creative mode raises the temperature by 0.4, capped at 1 (see `docs/specs/SEMANTIC-MODELS.md`, "AI drafts (SMA.4)").
 - `suggest` (SMS.2, #461) is not a graph node: it is the model of `POST /api/semantic-models/:id/elements/:elementId/suggestions` (synonym and description suggestions, on the default provider) and of the bulk synonym suggestions of SMS.4. Same rules as the other phases (no default effort; the provider-level values when the entry is absent). **Creative** suggestions raise its temperature by 0.4 (the phase or provider temperature, else 0, plus 0.4, capped at 1; `SUGGEST_CREATIVE_TEMPERATURE_BOOST` in `apps/api/src/llm/phase-defaults.ts`); grounded ones use it unchanged. A model that accepts no temperature (OpenAI reasoning models above effort `none`, Anthropic with thinking) is sent none in either mode. See `docs/specs/SEMANTIC-MODELS.md`, "Suggestions (SMS.2)".
 - PATCH replaces `phases` as a whole for the provider it is sent for, as for the Data Agent.
@@ -438,7 +438,7 @@ The optional `semanticModel` block of system settings (`semanticModelSettingsSch
 | `semanticModel.queryDatasets.maxQueryLength` | Integer 1000-100000 | `20000` | Most characters of a dataset query; longer is the problem `query_too_long` |
 | `semanticModel.queryDatasets.testRowLimit` | Integer 1-200 | `50` | Rows a test of a query returns (test route: #669) |
 | `semanticModel.queryDatasets.testTimeoutSeconds` | Integer 5-300 | `30` | Time limit of each statement of a test or check of a query (#669) |
-| `semanticModel.queryDatasets.ai.enabled` | Boolean | `true` | Read by the draft route (#671). Off: no AI draft of a query (403 `QUERY_DRAFT_DISABLED`); the test route is not affected. The web will hide Ask AI (#672) |
+| `semanticModel.queryDatasets.ai.enabled` | Boolean | `true` | Read by the draft route (#671). Off: no AI draft of a query (403 `QUERY_DRAFT_DISABLED`); the test route is not affected. The web hides **Ask AI** for a user who may read system settings; for others the route's answer turns it off |
 
 ```json
 { "semanticModel": { "profiling": { "sampleRows": 2000, "maxSampleValues": 5 }, "describe": { "columnsPerCall": 40 } } }

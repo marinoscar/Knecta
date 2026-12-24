@@ -1123,6 +1123,8 @@ docker rm -f pg-doctor neo4j-doctor
 
 The variables are those of the CI job **Ontology Doctor End to End** (`.github/workflows/ci.yml`). The PostgreSQL user needs to create databases and roles; each spec makes, migrates and drops a database of its own. Replace the two containers with your own servers if you have them.
 
+A rebuild answers while the ontology is still building, so a spec that rebuilds waits for the `ontology.rebuilt` audit event and then reads `build.report.verifiedQueries` from the ontology.
+
 The other real-database specs of the Doctor are `test/ontology-doctor-*.pg.integration.spec.ts` and run the same way, with `'ontology-doctor.*\.pg'` as the pattern.
 
 `test/ontology-doctor-query-datasets.pg.integration.spec.ts` covers datasets from a query (#675): a dropped table, a dropped column, a repeated key and a function that writes, through the HTTP API, with one PostgreSQL as application database and warehouse. It needs only PostgreSQL (the graph check is replaced by a stand-in) and no LLM key:
@@ -1200,7 +1202,22 @@ ONTOLOGY_DOCTOR_IT=1 npx jest --config ./test/jest.config.js -w 1 test/ontology-
 
 Test titles that start with `DEFECT:` record the fault that was found. The fix commit (`c79fd5ce`) reports two failures that remain: one asserts a 40-digit numeric that DuckDB cannot hold, and one is [#740](https://github.com/marinoscar/knecta/issues/740).
 
-With issue #677, CI runs these opt-in PostgreSQL specs in the job "Dataset Query Integration" (`.github/workflows/ci.yml`), with the time-zone spec as its own step under `TZ=Asia/Tokyo`; `dataset-query-e2e.pg` runs in "Benchmarks End to End (fake model)". The job is added by the pull request of that issue.
+## Datasets From a Query, End to End (#677)
+
+`apps/api/test/dataset-query-e2e.pg.integration.spec.ts` follows a dataset from a query through the HTTP API: test, create and check, a relationship and a metric, the ontology build, a Data Agent answer, both Ontology Doctor check-ups, a dropped column and the source changes guard. It does this over one connection and over two. The warehouses, logins, checks, Neo4j graph and DuckDB are real. The Data Agent's chat model and the embeddings are stand-ins, so no key is used and no model's accuracy is measured. The semantic model starts as one table dataset that the spec writes.
+
+It runs only with `BENCHMARK_E2E_IT=1`. CI runs it in the job **Benchmarks End to End (fake model)**. To run it locally you need PostgreSQL and Neo4j. `POSTGRES_DB` is a migrated, throwaway Knecta database whose user can create databases and roles:
+
+```bash
+cd apps/api
+BENCHMARK_E2E_IT=1 POSTGRES_HOST=127.0.0.1 POSTGRES_DB=appdb_677 \
+  NEO4J_HOST=127.0.0.1 NEO4J_PASSWORD=knecta-neo4j \
+  npx jest --config ./test/jest.config.js 'dataset-query-e2e\.pg' -w 1
+```
+
+Without Neo4j, a local run can add `E2E_MEMORY_GRAPH=1`, which holds the graph in memory. It is refused when `CI` is set. The spec switches `dataAgent.guards.sourceChanges` on and lowers `dataAgent.research.intermediateRowCap` for one step, and puts both back.
+
+CI runs the other opt-in PostgreSQL specs of query datasets in the job **Dataset Query Integration** (`dataset-query-integration` in `.github/workflows/ci.yml`): `dataset-query-authoring.pg`, `dataset-query-test.pg`, `dataset-query-proofs.pg`, `dataset-query-readers.pg`, `dataset-query-data-agent.pg`, `dataset-query-cross-source.pg` and `dataset-query-cross-source-fidelity.adversarial.pg`, with `dataset-query-cross-source-timezone.pg` as its own step under `TZ=Asia/Tokyo`.
 
 ## Test Configuration
 

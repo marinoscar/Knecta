@@ -1896,7 +1896,7 @@ These hold for a model with at least one query dataset.
 - Snowflake errors have no position.
 - None of this is measured by an answer benchmark yet. It was not run: no model key was provided.
 
-A model without a query dataset has no such check. Agent SQL there can read any table the warehouse login can read. This existed before #674 and is to be tracked in its own issue.
+A model without a query dataset has no such check. Agent SQL there can read any table the warehouse login can read. This existed before #674 and is tracked in [#736](https://github.com/marinoscar/knecta/issues/736).
 
 ### Not verified
 

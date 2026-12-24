@@ -257,7 +257,10 @@ describe('BusinessProjectionService', () => {
       }),
     );
     const pending = service.refresh(ONTOLOGY_ID, ['Department']);
-    await new Promise((r) => setTimeout(r, 10));
+    // The service yields between statements, so wait for the last one asserted here (bounded), not a fixed time.
+    for (let i = 0; i < 400 && !order.includes(PROJECTION_CYPHER.createMapsTo); i++) {
+      await new Promise((r) => setTimeout(r, 5));
+    }
     // Every statement is out before any result came back, in the order they run.
     expect(order).toEqual(
       expect.arrayContaining([PROJECTION_CYPHER.removePlays, PROJECTION_CYPHER.upsertConcepts, PROJECTION_CYPHER.createPlays, PROJECTION_CYPHER.createMapsTo]),

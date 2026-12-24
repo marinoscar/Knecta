@@ -191,7 +191,7 @@ describe('the second write', () => {
     expect(spies.onSaved.mock.calls[0][0]).toMatchObject({ complete: false, message: expect.stringMatching(/Two rows of the result have the same primary key/) });
   });
 
-  it('DEFECT: "Save and accept" accepts a dataset whose check failed when it was stored', async () => {
+  it('"Save and accept" does not accept a dataset whose check failed when it was stored', async () => {
     const user = setup();
     const api = run({
       'POST elements/from-query': created({ element: row('dataset', 'customers_360', { checkStatus: 'failed' }), check: { status: 'failed', reasonCode: 'KEY_NOT_UNIQUE', evidence: {} } }),
@@ -211,7 +211,7 @@ describe('the second write', () => {
 describe('closing with work that is not stored', () => {
   const asked = () => waitFor(() => expect(screen.getByText('Discard your changes?')).toBeInTheDocument(), { timeout: 1000 });
 
-  it('DEFECT: Cancel on the dataset step closes without asking, and the written query is lost', async () => {
+  it('Cancel on the dataset step asks before the written query is lost', async () => {
     const user = setup();
     run({});
     open();
@@ -220,7 +220,7 @@ describe('closing with work that is not stored', () => {
     await asked();
   });
 
-  it('DEFECT: after "Edit query", Close discards the query and the dataset draft without asking', async () => {
+  it('after "Edit query", Close asks before it discards the query and the dataset draft', async () => {
     const user = setup();
     run({});
     open();
@@ -232,7 +232,7 @@ describe('closing with work that is not stored', () => {
     await asked();
   });
 
-  it('DEFECT: a query changed in the YAML tab is silently reverted by "Edit query"', async () => {
+  it('a query changed in the YAML tab is kept by "Edit query"', async () => {
     const user = setup();
     run({});
     open();

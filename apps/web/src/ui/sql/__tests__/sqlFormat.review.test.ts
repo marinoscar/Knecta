@@ -42,23 +42,23 @@ describe('formatSql keeps every token', () => {
 
 /** Forms the API's read-only tokenizer accepts for some engine (`connections/drivers/read-only-sql.ts`). */
 describe('formatSql on engine-specific text', () => {
-  it('DEFECT: changes the value of a string with a backslash-escaped quote (PostgreSQL E-string, Snowflake)', () => {
+  it('keeps the value of a string with a backslash-escaped quote (PostgreSQL E-string, Snowflake)', () => {
     const literal = "E'it\\'s   from here'";
     expect(formatSql(`SELECT ${literal} AS v FROM public.t`)).toContain(literal);
   });
 
-  it('DEFECT: changes the value of a tagged dollar-quoted string ($tag$ ... $tag$)', () => {
+  it('keeps the value of a tagged dollar-quoted string ($tag$ ... $tag$)', () => {
     const literal = '$q$a   from\nwhere  b$q$';
     expect(formatSql(`SELECT ${literal} AS v FROM public.t`)).toContain(literal);
   });
 
-  it('DEFECT: draws code up into a "//" line comment (Snowflake, Databricks)', () => {
+  it('does not draw code up into a "//" line comment (Snowflake, Databricks)', () => {
     const out = formatSql('SELECT a FROM public.t WHERE a IN (1, // one\n 2)');
     const commented = out.split('\n').find((line) => line.includes('//')) as string;
     expect(commented).not.toContain('2)');
   });
 
-  it('DEFECT: joins adjacent string literals that are one value only across a line break', () => {
+  it('keeps the line break between adjacent string literals that are one value only across it', () => {
     const out = formatSql("SELECT 'ab'\n'cd' AS v FROM public.t");
     expect(out).toMatch(/'ab'[ \t]*\n\s*'cd'/);
   });

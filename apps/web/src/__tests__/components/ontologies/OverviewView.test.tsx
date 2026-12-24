@@ -112,6 +112,9 @@ describe('OverviewView controls', () => {
     renderView({ show: 'names' });
     await drawn();
     const cy = lastCy();
+    // The elements are drawn before the view has the instance in its state and
+    // follows drags: wait for that listener, or a move made now goes unnoticed.
+    await waitFor(() => expect(cy.handlers.some((h) => h.event === 'position' && h.selector === 'node.concept')).toBe(true));
     const layout = computeOverviewLayout(ownerOverview, 16 / 9, { arrange: 'domain', show: 'names' });
     const home = (i: number) => ({ x: layout.x[i], y: layout.y[i] });
     expect(cy.node('o:2')!.position).toEqual(home(2));
