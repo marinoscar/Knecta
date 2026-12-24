@@ -404,12 +404,13 @@ describe('DatasetQueryTestService (#669)', () => {
       await expect(h.service.test(MODEL, { sql: GOOD_SQL }, USER)).rejects.toMatchObject({ status: 404 });
     });
 
-    it('answers 422 MULTI_SOURCE_NOT_SUPPORTED for more than one source key', async () => {
+    it('a query written for one source does not pass the rules of a query over several (#676), and nothing is sent', async () => {
       const h = harness({ sources: [source, { ...source, key: 'crm' }] });
-      await expect(h.service.test(MODEL, { sql: GOOD_SQL, sourceKeys: ['shop-warehouse', 'crm'] }, USER)).rejects.toMatchObject({
-        status: 422,
-        response: { code: 'MULTI_SOURCE_NOT_SUPPORTED' },
-      });
+      const res = await h.service.test(MODEL, { sql: GOOD_SQL, sourceKeys: ['shop-warehouse', 'crm'] }, USER);
+      // Each table of such a query is written with its source in front; the run is in dataset-query-test.cross-source.spec.ts
+      expect(res.status).toBe('failed');
+      expect(res.problems[0]).toMatchObject({ code: 'unknown_table', reason: 'source_missing' });
+      expect(h.driverCalls()).toBe(0);
     });
 
     it('answers 422 SOURCE_REQUIRED when the model has several sources and none is named', async () => {

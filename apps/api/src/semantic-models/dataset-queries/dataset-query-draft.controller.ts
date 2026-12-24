@@ -48,7 +48,7 @@ export class DatasetQueryDraftController {
   @ApiResponse({
     status: 422,
     description:
-      'SOURCE_REQUIRED (several sources and no sourceKeys), MULTI_SOURCE_NOT_SUPPORTED (more than one source key), SOURCE_NOT_FOUND (no such ' +
+      'SOURCE_REQUIRED (several sources and no sourceKeys), SOURCE_NOT_FOUND (no such ' +
       'source key), QUERY_TOO_LONG (currentSql over semanticModel.queryDatasets.maxQueryLength), or CONTEXT_EXCEEDS_MODEL_WINDOW',
   })
   @ApiResponse({ status: 429, description: `RATE_LIMITED: over ${QUERY_DRAFT_RATE_LIMIT} requests per minute (details.retryAfterSeconds)` })

@@ -92,7 +92,7 @@ describe('fields and key against the result of a query', () => {
 describe('datasetFromQuery', () => {
   it('builds one field per result column, the query as the source and the extension values', () => {
     const sql = 'SELECT customer_id, "Email", spent FROM public.customers';
-    const built: any = datasetFromQuery({ name: 'spenders', sql, columns: COLUMNS, primaryKey: ['CUSTOMER_ID'], sourceKey: 'shop' });
+    const built: any = datasetFromQuery({ name: 'spenders', sql, columns: COLUMNS, primaryKey: ['CUSTOMER_ID'], sourceKeys: ['shop'] });
     expect(built).toMatchObject({ name: 'spenders', source: sql, primary_key: ['customer_id'] });
     expect(built.fields.map((f: any) => [f.name, f.expression.dialects[0].expression, knectaValue(f, 'data_type')])).toEqual([
       ['customer_id', 'customer_id', 'integer'],
@@ -112,7 +112,7 @@ describe('the same query', () => {
   });
 
   it('holds between two query datasets only: a query and a table over the same table are different sources', () => {
-    const query = (sql: string) => datasetFromQuery({ name: 'q', sql, columns: COLUMNS, primaryKey: ['customer_id'], sourceKey: 'shop' });
+    const query = (sql: string) => datasetFromQuery({ name: 'q', sql, columns: COLUMNS, primaryKey: ['customer_id'], sourceKeys: ['shop'] });
     expect(sameDatasetQuery(query('SELECT 1 AS customer_id'), query('select 1 as customer_id'))).toBe(false);
     expect(sameDatasetQuery(query('SELECT 1 AS customer_id'), query('SELECT 1   AS customer_id -- x'))).toBe(true);
     expect(sameDatasetQuery(query('SELECT * FROM db.public.customers'), { name: 't', source: 'db.public.customers' })).toBe(false);

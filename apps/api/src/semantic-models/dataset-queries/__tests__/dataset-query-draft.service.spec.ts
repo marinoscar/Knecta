@@ -1,6 +1,7 @@
 import { Logger } from '@nestjs/common';
 import { createFakePrisma } from '../../elements/__tests__/fake-prisma';
 import { analyzeDatasetQuery } from '../../sources/dataset-query';
+import { setDatasetQuery } from '../../sources/dataset-source';
 import { fakeSuggestLlm, type FakeSuggestLlm } from '../../suggestions/__tests__/fake-suggest-llm';
 import { DatasetQueryDraftService } from '../dataset-query-draft.service';
 import { QUERY_DRAFT_RATE_LIMIT } from '../dataset-query-draft.types';
@@ -458,17 +459,70 @@ describe('DatasetQueryDraftService (QDS.5)', () => {
       expect(discovery.listSchemas).not.toHaveBeenCalled();
     });
 
-    it('needs the source of a model that has several, and takes one only', async () => {
+    it('needs the source of a model that has several', async () => {
       sources.sourcesOf.mockResolvedValue([SOURCE, OTHER_SOURCE]);
       expect(await rejection(draft())).toMatchObject({ status: 422, code: 'SOURCE_REQUIRED', details: { sourceKeys: ['shop-warehouse', 'crm'] } });
-      expect(await rejection(draft({ sourceKeys: ['shop-warehouse', 'crm'] }))).toMatchObject({ status: 422, code: 'MULTI_SOURCE_NOT_SUPPORTED' });
       expect(await rejection(draft({ sourceKeys: ['other'] }))).toMatchObject({ status: 422, code: 'SOURCE_NOT_FOUND' });
+      expect(await rejection(draft({ sourceKeys: ['shop-warehouse', 'other'] }))).toMatchObject({ status: 422, code: 'SOURCE_NOT_FOUND' });
       expect(fake.prompts).toHaveLength(0);
 
       const res = await draft({ sourceKeys: ['shop-warehouse'] });
       expect(res.sql).toBe(GOOD_SQL);
       expect(res.reads.map((r) => r.sourceKey)).toEqual(['shop-warehouse', 'shop-warehouse']);
       expect(discovery.listSchemas).toHaveBeenCalledWith('c-1', 'shop');
+    });
+
+    describe('over several sources (#676)', () => {
+      const ACROSS = 'SELECT c.id, c.name, a.label\nFROM shop_warehouse.public.customers c\nJOIN crm.public.audit_log a ON a.id = c.id';
+
+      beforeEach(() => sources.sourcesOf.mockResolvedValue([SOURCE, OTHER_SOURCE]));
+
+      it('sends the catalog of each chosen source with its tables named source.schema.table, and asks for DuckDB', async () => {
+        answers(answer(ACROSS));
+        const res = await draft({ sourceKeys: ['shop-warehouse', 'crm'] });
+        expect(res.sql).toBe(ACROSS);
+        expect(res.problems).toEqual([]);
+        expect(res.reads).toEqual([
+          { sourceKey: 'shop-warehouse', database: 'shop', schema: 'public', table: 'customers' },
+          { sourceKey: 'crm', database: 'crm', schema: 'public', table: 'audit_log' },
+        ]);
+        expect(discovery.listSchemas).toHaveBeenCalledWith('c-1', 'shop');
+        expect(discovery.listSchemas).toHaveBeenCalledWith('c-2', 'crm');
+
+        const prompt = fake.prompts[0];
+        expect(prompt).toContain('Dialect: DuckDB');
+        expect(prompt).toContain('source.schema.table');
+        expect(prompt).toMatch(/^shop_warehouse\.public\.customers \(table\)/m);
+        expect(prompt).toMatch(/^crm\.public\.customers \(table\)/m);
+        // No table without its source, and a foreign key written the same way
+        expect(prompt).not.toMatch(/^public\.\w+ \(table\)/m);
+        expect(prompt).toContain('-> shop_warehouse.public.customers');
+        // Names only: no value of a row, and nothing was run
+        expect(prompt).not.toContain(VALUES[0]);
+        expect(discovery.executeQuery).not.toHaveBeenCalled();
+        expect(discovery.getSampleData).not.toHaveBeenCalled();
+      });
+
+      it('refuses an answer that leaves the source out, then one that reads a table its source lacks', async () => {
+        answers(answer(GOOD_SQL), answer('SELECT c.id FROM shop_warehouse.public.customers c JOIN crm.public.invoices i ON i.id = c.id'));
+        const res = await draft({ sourceKeys: ['shop-warehouse', 'crm'] });
+        expect(fake.prompts).toHaveLength(2);
+        // A query that does not pass is never returned
+        expect(res.sql).toBeNull();
+        expect(res.problems).toEqual([expect.objectContaining({ code: 'unknown_table', table: 'crm.public.invoices' })]);
+      });
+
+      it('holds the query text of no other dataset', async () => {
+        const marker = 'other_dataset_query_676';
+        const stored = doc();
+        const other: any = { name: 'big_orders', source: 'x', primary_key: ['id'], fields: [] };
+        setDatasetQuery(other, `SELECT id FROM public.orders WHERE note <> '${marker}'`, ['shop-warehouse']);
+        stored.semantic_model[0].datasets.push(other);
+        await store.semanticModel.update({ where: { id: MODEL_ID }, data: { model: stored } });
+        answers(answer(ACROSS));
+        await draft({ sourceKeys: ['shop-warehouse', 'crm'] });
+        expect(fake.prompts[0]).not.toContain(marker);
+      });
     });
 
     it('answers 503 when the catalog cannot be read', async () => {

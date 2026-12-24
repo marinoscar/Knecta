@@ -47,6 +47,8 @@ export const TEST_PROBLEM_CODES = {
   queryFailed: 'query_failed',
   /** The database's own read-only session refused the statement: it tried to write past the rules. */
   writeRefused: 'write_refused',
+  /** #676: a table of a query over several sources has more rows than the cap; nothing ran. */
+  inputTooLarge: 'input_too_large',
 } as const;
 
 export interface DatasetQueryTestColumn {
@@ -81,6 +83,22 @@ export interface DatasetQueryTestResponse {
   readOnlyLogin: true | false | 'unknown';
   /** The state of the engine's read-only session, as it is: never "in place" where the database offers none. */
   readOnlySession: ReadOnlySessionState;
+  /**
+   * #676, only for a query over several sources: what was read of each table
+   * on its own connection (counts and timings, never a value), and the time
+   * spent joining in DuckDB.
+   */
+  inputs?: DatasetQueryTestInput[];
+  joinMs?: number;
+}
+
+/** One table a query over several sources read. */
+export interface DatasetQueryTestInput {
+  sourceKey: string;
+  /** `schema.table`, with the database in front where the source covers several. */
+  table: string;
+  rows: number;
+  durationMs: number;
 }
 
 export const HIDDEN_VALUE = '[hidden]';
