@@ -59,6 +59,8 @@ describe('Business seed (Integration)', () => {
       return o;
     });
     p.ontology.updateMany.mockResolvedValue({ count: 1 });
+    // Every build holds its claim (#772)
+    p.ontologyBuild.updateMany.mockResolvedValue({ count: 1 });
     // The fake answers findUnique from the store; keep the model current.
     const find = p.ontology.findUnique.getMockImplementation();
     p.ontology.findUnique.mockImplementation(async (args: any) => {
@@ -153,10 +155,16 @@ describe('Business seed (Integration)', () => {
     const contributor = await createMockContributorUser(context);
     const p = context.prismaMock;
     const builds = new Map<string, any>();
-    p.$transaction.mockImplementation(async (arg: any) => (typeof arg === 'function' ? arg(p) : Promise.all(arg)));
-    p.ontologyBuild.upsert.mockImplementation(((args: any) => {
-      builds.set(args.where.ontologyId, { ...args.update, report: null });
-      return Promise.resolve(args.update);
+    // The row is written with its ontology, then updated while the build holds it (#772)
+    const create = p.ontology.create.getMockImplementation() as any;
+    p.ontology.create.mockImplementation((async (args: any) => {
+      const o = await create(args);
+      builds.set(o.id, { ...args.data.build.create, report: null });
+      return o;
+    }) as any);
+    p.ontologyBuild.updateMany.mockImplementation((async ({ where, data }: any) => {
+      builds.set(where.ontologyId, { ...builds.get(where.ontologyId), ...data, report: null });
+      return { count: 1 };
     }) as any);
     refreshSpy.mockImplementation(async (_id: string, _names: undefined, hooks: any) => {
       hooks.onProjected();

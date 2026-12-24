@@ -489,7 +489,7 @@ jobs:
       - name: Run the ontology deletion specs
         run: |
           npx prisma migrate deploy
-          npx jest --config ./test/jest.config.js -w 1 'ontology-deletion\.pg' 'ontology-deletion-preview\.pg' 'semantic-model-in-use\.pg'
+          npx jest --config ./test/jest.config.js -w 1 'ontology-deletion\.pg' 'ontology-deletion-preview\.pg' 'semantic-model-in-use\.pg' 'ontology-build-claims\.pg'
         working-directory: apps/api
         env:
           DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/ontology_deletion
