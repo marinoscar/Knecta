@@ -77,6 +77,11 @@ export const QD_TESTS = {
     ...NOTHING, status: 'inconclusive', checks: checks(['passed', 'passed', { outcome: 'inconclusive', code: 'input_too_large' }, 'not_run']), reads: CROSS_READS,
     problems: [{ code: 'input_too_large', table: 'operations.dbo.support_tickets' }], durationMs: 2260, readOnlyLogin: true, readOnlySession: 'in_place', inputRowCap: 10000,
   },
+  // A column of a table has a type that cannot be carried into the join: the table and the column are named, nothing is joined
+  typeNotCarried: {
+    ...NOTHING, status: 'inconclusive', checks: checks(['passed', 'passed', { outcome: 'inconclusive', code: 'input_type_not_supported' }, 'not_run']), reads: CROSS_READS,
+    problems: [{ code: 'input_type_not_supported', table: 'operations.dbo.support_tickets', columnName: 'location' }], durationMs: 1480, readOnlyLogin: true, readOnlySession: 'in_place', inputRowCap: 10000,
+  },
 };
 
 const DRAFT = { sql: QD_SQL, explanation: 'Each customer with the details kept in customer_details, joined on customer_id. One row per customer.', reads: READS, changed: [], problems: [], traceId: 'tr-q1' };
@@ -194,7 +199,8 @@ export function queryDatasetFixtures({ ago, baseModel, smField, smExt, smRow, da
   const finding = (id, f) => ({
     id, fingerprint: `fp-${id}`, concepts: [], evidence: {}, causedBy: null, carriedFromRunId: null, carriedFromCheckedAt: null,
     firstSeenAt: ago(180), acknowledged: null, isNew: true, foldedCount: 0, ...f, affects: affects(f.affects),
-    subject: { kind: 'dataset', key: f.dataset, dataset: f.dataset }, treatment: { ...option(f.treatment[0], { dataset: f.dataset }), alternatives: f.treatment.slice(1).map((a) => option(a, { dataset: f.dataset })) },
+    subject: { kind: 'dataset', key: f.dataset, dataset: f.dataset },
+    treatment: { ...option(f.treatment[0], { ...f.treatmentParams, dataset: f.dataset }), alternatives: f.treatment.slice(1).map((a) => option(a, { dataset: f.dataset })) },
   });
   const QUESTIONS = { 'vq-1': 'Customers with the most open tickets', 'vq-2': 'Customers by loyalty tier' };
   const DOMAINS = { Customer: 'Sales', Store: 'Sales' };
@@ -219,7 +225,16 @@ export function queryDatasetFixtures({ ago, baseModel, smField, smExt, smRow, da
       treatment: ['choose_key', 'edit_query'],
     }),
   ];
+  // The query could not be checked: a column of a table of Operations has a type that cannot be carried into the join.
+  // Its treatment (`change_query_input`) names the column, the table and the connection.
+  const INPUT_FINDING = finding('q-4', {
+    code: 'query_dry_run_inconclusive', severity: 'inconclusive', layer: 'warehouse', dataset: 'customer_support', concepts: ['Customer'],
+    evidence: { reason: 'input_type_not_supported', tables: ['dbo.support_tickets'], tableSources: ['operations'], columns: ['location'], sourceKey: 'operations' },
+    affects: { fields: CUSTOMER_SUPPORT.fields.map((f) => `customer_support.${f.name}`), metrics: ['Open tickets per customer'], concepts: ['Customer'], verifiedQueries: ['vq-1'] },
+    treatment: ['change_query_input'], treatmentParams: { reason: 'input_type_not_supported', table: 'dbo.support_tickets', sourceKey: 'operations', column: 'location' },
+  });
   const countsOf = (list) => Object.fromEntries(SEVERITIES.map((s) => [s, list.filter((f) => f.severity === s).length]));
+  const doctorOf = (findings) => {
   const run = {
     id: 'dr-q', tier: 'full', trigger: 'manual', status: 'completed', verdict: 'needs_treatment', counts: countsOf(findings),
     layers: [['warehouse', 19], ['semantic_model', 236], ['business_ontology', 38], ['verified_queries', 24]].map(([layer, checked]) => {
@@ -254,6 +269,8 @@ export function queryDatasetFixtures({ ago, baseModel, smField, smExt, smRow, da
     const items = findings.filter((f) => severity.length === 0 || severity.includes(f.severity));
     const concepts = [...new Set(items.map((f) => f.concepts[0] ?? null))];
     return { items, total: items.length, page: 1, pageSize: 50, counts: countsOf(findings), groups: concepts.map((c) => ({ concept: c, domain: DOMAINS[c] ?? null, count: items.filter((f) => (f.concepts[0] ?? null) === c).length })) };
+  };
+  return doctor;
   };
 
   // ---------------------------------------------------------------- the Data Agent
@@ -319,7 +336,9 @@ export function queryDatasetFixtures({ ago, baseModel, smField, smExt, smRow, da
     cross: (test = QD_TESTS.cross) => semantic(false, { test, draft: CROSS_DRAFT }),
     /** The stored model: two query datasets, their rows, columns and schema changes. */
     stored: semantic(true, { test: QD_TESTS.passed }),
-    doctor,
+    doctor: doctorOf(findings),
+    /** The same check-up when the query of `customer_support` could not be checked for a column's type. */
+    doctorInput: doctorOf([findings[1], findings[2], INPUT_FINDING]),
     agent,
   };
 }

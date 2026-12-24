@@ -2716,6 +2716,11 @@ const SHOTS = [
       name: 'connections-too-large', tall: true, respond: QDF.cross(QD_TESTS.tooLarge),
       action: async (p) => { await qdsCrossStep(p); await qdsWrite(p, QD_CROSS_SQL); await qdsTest(p, 'Could not be tested'); await p.waitForTimeout(500); },
     },
+    // A column of a table has a type that cannot be carried between connections: named, with what to do; nothing is joined
+    {
+      name: 'connections-type-not-supported', tall: true, respond: QDF.cross(QD_TESTS.typeNotCarried),
+      action: async (p) => { await qdsCrossStep(p); await qdsWrite(p, QD_CROSS_SQL); await qdsTest(p, 'Could not be tested'); await p.waitForTimeout(500); },
+    },
     { name: 'connections-dataset', tall: true, action: async (p) => { await qdsCrossStep(p); await qdsWrite(p, QD_CROSS_SQL); await qdsTest(p, 'Test passed'); await qdsToDataset(p, 'customer_support'); } },
   ].map(({ name, ...shot }) => ({
     name: `semantic-model-query-dataset-${name}`, path: '/semantic-models/m-1/datasets?dataset=orders&addDataset=1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, respond: QDF.cross(), ...shot,
@@ -3052,6 +3057,8 @@ const SHOTS = [
   ...[['table-removed', 'q-1'], ['dry-run-failed', 'q-2'], ['key-not-unique', 'q-3']].map(([name, id]) => ({
     name: `ontology-doctor-query-dataset-${name}`, path: `/ontologies/o-1?section=doctor&finding=${id}`, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: QDF.doctor,
   })),
+  // #676, #677: a query over two connections that could not be checked for the type of a column, with what to do about the column
+  { name: 'ontology-doctor-query-dataset-input-type', path: '/ontologies/o-1?section=doctor&finding=q-4', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: QDF.doctorInput },
   { name: 'ontology-doctor-healthy', path: '/ontologies/o-1?section=doctor', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: DOCTOR.healthy },
   { name: 'ontology-doctor-partial', path: '/ontologies/o-1?section=doctor', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true, settle: 1200, respond: DOCTOR.partial },
   { name: 'ontology-doctor-first-run', path: '/ontologies/o-1?section=doctor', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: DOCTOR.respondNever },
