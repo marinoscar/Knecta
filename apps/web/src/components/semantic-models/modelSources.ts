@@ -8,6 +8,7 @@
  */
 import type { SemanticModelSource, SourceChoice, TableRequest } from '../../types';
 import { knectaValue, sourceTable } from './review/datasetDocument';
+import { queryDatasetOf, runTableName, type QueryNamed } from './queryEntries';
 import { sourceNames } from './sourceNames';
 
 /** What the API says about where an entry is; only with several sources or databases. */
@@ -57,11 +58,22 @@ export function tableRequest(entry: TableScope, sources: readonly SemanticModelS
   return severalSources(sources) && entry.sourceKey ? { sourceKey: entry.sourceKey, ...split(entry.table) } : entry.table;
 }
 
+/**
+ * How a retry names what failed (#673). A query dataset has no table and no
+ * place in a catalog: it is retried by the name its run gave it,
+ * `(query).<dataset>`, which the API matches against the failed list.
+ */
+export function failedTableRequest(entry: TableScope & QueryNamed, sources: readonly SemanticModelSource[] | undefined): TableRequest {
+  const dataset = queryDatasetOf(entry);
+  return dataset === null ? tableRequest(entry, sources) : entry.table;
+}
+
 export const requestId = (request: TableRequest): string => (typeof request === 'string' ? request : JSON.stringify(request));
 
 /** "public.returns", or "public.returns (Operations Postgres)" for a table that names its source. */
 export function requestLabel(request: TableRequest, sources: readonly SemanticModelSource[] | undefined): string {
-  if (typeof request === 'string') return request;
+  // A query dataset is named by its dataset, never by the name a run gives it
+  if (typeof request === 'string') return runTableName(request);
   const own = 'sourceKey' in request ? sources?.find((s) => s.key === request.sourceKey) : sources?.find((s) => s.connectionId === request.connectionId && !s.databaseName);
   const label = own && sources ? sourceLabel(own, sources) : 'sourceKey' in request ? request.sourceKey : null;
   const where = 'database' in request ? [label, request.database].filter(Boolean).join(' · ') : label;

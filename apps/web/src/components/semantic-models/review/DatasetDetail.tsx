@@ -13,7 +13,7 @@ import { Box, Button, Chip, Paper, Typography } from '@mui/material';
 import { DoneAll as AcceptAllIcon, Edit as EditIcon, Refresh as RegenerateIcon, Replay as RetryIcon, VerifiedOutlined as ProvenIcon } from '@mui/icons-material';
 import type { ModelElement } from '../../../services/semanticModelElements';
 import { CodeText, PanelField, ReopenButton, ReviewStatusChip } from './ReviewParts';
-import { reasonSentence } from './reasonSentences';
+import { queryReasonSentence, reasonSentence } from './reasonSentences';
 import { datasetView, domainsTabPath, findDataset, uniqueKeyBasis } from './datasetDocument';
 
 export interface FailedTable {
@@ -203,7 +203,9 @@ export function DatasetDetail({
 
       {failed && (
         <Typography variant="body2" color="error.main" sx={{ mb: 1.5 }}>
-          The last generation run could not rebuild this table. {reasonSentence(failed.reasonCode)}
+          {failed.table.startsWith('(query).')
+            ? `The last generation run could not describe this dataset again from its query. ${queryReasonSentence(failed.reasonCode) ?? ''}`
+            : `The last generation run could not rebuild this table. ${reasonSentence(failed.reasonCode) ?? ''}`}
         </Typography>
       )}
 

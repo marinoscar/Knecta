@@ -33,8 +33,9 @@ import {
   type RegenerationScope,
 } from '../../../services/semanticModelRegeneration';
 import type { SemanticModelSource, TableRequest } from '../../../types';
-import { requestId, requestLabel, scopeLabel, tableRequest } from '../modelSources';
-import { reasonSentence } from '../review/reasonSentences';
+import { failedTableRequest, requestId, requestLabel, scopeLabel } from '../modelSources';
+import { EntryName, queryDatasetOf } from '../queryEntries';
+import { queryReasonSentence, reasonSentence } from '../review/reasonSentences';
 import { contextSummary, getGenerationContext, type GenerationContext } from '../../../services/semanticModelSuggestions';
 import { ContextButton } from '../context/ContextButton';
 import { GenerationContextDialog } from '../context/GenerationContextDialog';
@@ -93,7 +94,7 @@ export function RegenerateDialog({ modelId, target, failedTables = [], sources, 
   const [selected, setSelected] = useState<TableRequest[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const failedRequests = failedTables.map((t) => tableRequest(t, sources));
+  const failedRequests = failedTables.map((t) => failedTableRequest(t, sources));
   const failedRef = useRef(failedRequests);
   failedRef.current = failedRequests;
 
@@ -153,7 +154,7 @@ export function RegenerateDialog({ modelId, target, failedTables = [], sources, 
       ? `Only ${list(target.datasets ?? [])} ${target.datasets?.length === 1 ? 'is' : 'are'} generated again, with the relationships that touch ${target.datasets?.length === 1 ? 'it' : 'them'}. Other datasets are not changed.`
       : target.scope === 'new_tables'
         ? `${list((target.tables ?? []).map((t) => requestLabel(t, sources)))} ${target.tables?.length === 1 ? 'is' : 'are'} profiled, described and added to the model as new datasets waiting for review, with the relationships that connect ${target.tables?.length === 1 ? 'it' : 'them'} to the model.`
-        : 'Each table that failed is generated again. A table that succeeds becomes a dataset waiting for review and leaves the failed list.';
+        : 'Each table that failed is generated again. A table that succeeds becomes a dataset waiting for review and leaves the failed list. A dataset from a query is described again from the result of its query; the query itself is kept.';
 
   return (
     <Dialog open onClose={busy ? undefined : onClose} fullWidth maxWidth="sm" fullScreen={isPhone} aria-labelledby="regenerate-dialog-title">
@@ -202,12 +203,12 @@ export function RegenerateDialog({ modelId, target, failedTables = [], sources, 
                       }
                       label={
                         <Box sx={{ pt: 1.25, minWidth: 0 }}>
-                          <Typography variant="body2" sx={{ fontFamily: 'monospace', overflowWrap: 'anywhere' }}>
-                            {t.table}
+                          <Typography variant="body2" component="div">
+                            <EntryName entry={t} />
                           </Typography>
                           <Typography variant="caption" color="text.secondary">
                             {where && `${where} · `}
-                            {reasonSentence(t.reasonCode)}
+                            {queryDatasetOf(t) === null ? reasonSentence(t.reasonCode) : queryReasonSentence(t.reasonCode)}
                           </Typography>
                         </Box>
                       }

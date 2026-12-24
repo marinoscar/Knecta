@@ -64,8 +64,8 @@ import { ModelContextButton } from '../components/semantic-models/context/ModelC
 import { ModelContextInfoProvider, type ModelContextInfo } from '../components/semantic-models/context/modelContextInfo';
 import type { GenerationContext } from '../services/semanticModelSuggestions';
 import { AddDatasetFlow, type ModelSource } from '../components/semantic-models/authoring/dataset';
-import { severalSources, tableId, tableRequest } from '../components/semantic-models/modelSources';
-import { useRegenerationLink } from '../components/semantic-models/regeneration/regenerationLinks';
+import { failedTableRequest, severalSources, tableId } from '../components/semantic-models/modelSources';
+import { editDatasetLink, useRegenerationLink } from '../components/semantic-models/regeneration/regenerationLinks';
 import { SchemaDriftDialog } from '../components/semantic-models/regeneration/SchemaDriftDialog';
 import { KeepUpToDateCard } from '../components/semantic-models/regeneration/KeepUpToDateCard';
 import type { EntryScope, OutstandingFailedTable } from '../services/semanticModelRegeneration';
@@ -583,7 +583,7 @@ export default function SemanticModelDetailPage() {
             model={model}
             metricCounts={summary?.byKind.metric ?? null}
             canWrite={canWrite}
-            onRetryTable={canGenerate ? (table, scope) => regeneration.start({ scope: 'failed_tables', tables: [tableRequest({ table, ...scope }, model.sources)] }) : undefined}
+            onRetryTable={canGenerate ? (table, scope) => regeneration.start({ scope: 'failed_tables', tables: [failedTableRequest({ table, ...scope }, model.sources)] }) : undefined}
             retryableTables={failedTables.map(tableId)}
           />
         )}
@@ -629,6 +629,7 @@ export default function SemanticModelDetailPage() {
         onClose={() => setDriftOpen(false)}
         onRegenerate={regeneration.start}
         onAddDataset={canWrite ? openAddDataset : undefined}
+        onEditDataset={canWrite ? (dataset) => navigate(editDatasetLink(model.id, dataset)) : undefined}
       />
       {addDataset && canWrite && (
         <AddDatasetFlow

@@ -9,7 +9,8 @@ import { Replay as RetryIcon, Sync as DriftIcon } from '@mui/icons-material';
 import type { OutstandingFailedTable } from '../../../services/semanticModelRegeneration';
 import type { SemanticModelSource } from '../../../types';
 import { scopeLabel, tableId } from '../modelSources';
-import { reasonSentence } from '../review/reasonSentences';
+import { EntryName, queryDatasetOf } from '../queryEntries';
+import { queryReasonSentence, reasonSentence } from '../review/reasonSentences';
 import type { RegenerationTarget } from './RegenerateDialog';
 
 export interface KeepUpToDateCardProps {
@@ -19,6 +20,17 @@ export interface KeepUpToDateCardProps {
   canGenerate: boolean;
   onRegenerate: (target: RegenerationTarget) => void;
   onCheckDrift: () => void;
+}
+
+/** "2 tables could not be generated", "1 dataset from a query could not be generated", or both. */
+export function failedHeading(failed: OutstandingFailedTable[]): string {
+  const queries = failed.filter((t) => queryDatasetOf(t) !== null).length;
+  const tables = failed.length - queries;
+  const said = [
+    tables > 0 ? `${tables.toLocaleString('en-US')} ${tables === 1 ? 'table' : 'tables'}` : null,
+    queries > 0 ? `${queries.toLocaleString('en-US')} ${queries === 1 ? 'dataset' : 'datasets'} from a query` : null,
+  ].filter(Boolean);
+  return `${said.join(' and ')} could not be generated`;
 }
 
 export function KeepUpToDateCard({ failedTables, sources, canGenerate, onRegenerate, onCheckDrift }: KeepUpToDateCardProps) {
@@ -34,20 +46,18 @@ export function KeepUpToDateCard({ failedTables, sources, canGenerate, onRegener
         {failedTables.length > 0 ? (
           <Box>
             <Typography variant="subtitle2" component="h3" sx={{ mb: 0.5 }}>
-              {failedTables.length === 1 ? '1 table could not be generated' : `${failedTables.length.toLocaleString('en-US')} tables could not be generated`}
+              {failedHeading(failedTables)}
             </Typography>
             <Box component="ul" sx={{ m: 0, pl: 2.5, display: 'flex', flexDirection: 'column', gap: 0.5 }}>
               {failedTables.map((t) => {
                 const where = scopeLabel(t, sources);
                 return (
                   <Typography component="li" variant="body2" key={tableId(t)}>
-                    <Box component="span" sx={{ fontFamily: 'monospace', overflowWrap: 'anywhere' }}>
-                      {t.table}
-                    </Box>
+                    <EntryName entry={t} />
                     <Box component="span" sx={{ color: 'text.secondary' }}>
                       {where && ` · ${where}`}
                       {' · '}
-                      {reasonSentence(t.reasonCode)}
+                      {queryDatasetOf(t) === null ? reasonSentence(t.reasonCode) : queryReasonSentence(t.reasonCode)}
                     </Box>
                   </Typography>
                 );
@@ -60,7 +70,7 @@ export function KeepUpToDateCard({ failedTables, sources, canGenerate, onRegener
         <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
           {canGenerate && failedTables.length > 0 && (
             <Button variant="contained" startIcon={<RetryIcon aria-hidden />} onClick={() => onRegenerate({ scope: 'failed_tables' })} sx={{ minHeight: 44 }}>
-              Retry failed tables
+              {failedTables.every((t) => queryDatasetOf(t) !== null) ? 'Retry failed datasets' : 'Retry failed tables'}
             </Button>
           )}
           <Button variant="outlined" startIcon={<DriftIcon aria-hidden />} onClick={onCheckDrift} sx={{ minHeight: 44 }}>

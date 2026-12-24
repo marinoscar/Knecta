@@ -18,7 +18,8 @@ import { usePermissions } from '../../../hooks/usePermissions';
 import { EmptyState, StatusChip } from '../../../ui';
 import type { SemanticModelSource } from '../../../types';
 import { keyLabel, scopeLabel, tableId, type TableScope } from '../modelSources';
-import { reasonSentence } from '../review/reasonSentences';
+import { EntryName, queryDatasetOf } from '../queryEntries';
+import { queryReasonSentence, reasonSentence } from '../review/reasonSentences';
 import { CodeText } from '../review/ReviewParts';
 import { AcrossConnectionsReport } from './AcrossConnectionsReport';
 import { RejectedByChecks } from './RejectedByChecks';
@@ -248,15 +249,19 @@ export function RunReportView({ run, modelId, isLatest, spec, metricsWaiting, on
         key={`table:${tableId(t)}`}
         title={
           <>
-            <CodeText>{t.table}</CodeText>
+            {queryDatasetOf(t) === null ? <CodeText>{t.table}</CodeText> : <EntryName entry={t} />}
             {scopeLabel(t, sources) && ` of ${scopeLabel(t, sources)}`} was not generated
           </>
         }
-        body={`${reasonSentence(t.reasonCode) ?? ''}${report.outcome === 'failed' ? '' : ' The model is saved without this table.'}`.trim()}
+        body={
+          queryDatasetOf(t) === null
+            ? `${reasonSentence(t.reasonCode) ?? ''}${report.outcome === 'failed' ? '' : ' The model is saved without this table.'}`.trim()
+            : `${queryReasonSentence(t.reasonCode) ?? ''} The dataset stays in the model as it was.`.trim()
+        }
         action={
           retryable(t) ? (
             <Button variant="outlined" startIcon={<RetryIcon aria-hidden />} onClick={() => (t.sourceKey || t.database ? onRetryTable?.(t.table, { sourceKey: t.sourceKey, database: t.database }) : onRetryTable?.(t.table))}>
-              Retry this table
+              {queryDatasetOf(t) === null ? 'Retry this table' : 'Retry this dataset'}
             </Button>
           ) : undefined
         }

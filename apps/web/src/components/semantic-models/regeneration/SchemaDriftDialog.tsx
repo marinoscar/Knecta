@@ -10,6 +10,10 @@
  * - A model with several sources (#647) shows one group per source, each with
  *   its own result; the two actions stand above the groups, because one run
  *   can take tables and datasets of all of them.
+ * - A dataset whose source is a query (#673) is compared with the result of
+ *   its query. It has no table: it is named by its dataset with the "Query"
+ *   chip. One that could not be compared is listed under "Not checked" with
+ *   why, and "Edit query" where changing the query settles it.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -32,7 +36,8 @@ import type { SemanticModelSource } from '../../../types';
 import { driftChangeCount, getSchemaDrift, type EntryScope, type SchemaDrift, type SourceDrift } from '../../../services/semanticModelRegeneration';
 import { ErrorBanner, ListSkeleton, useBreakpoint } from '../../../ui';
 import { keyLabel, severalSources, sourceLabel, tableId, tableRequest } from '../modelSources';
-import { reasonSentence } from '../review/reasonSentences';
+import { queryNotCheckedSentence, queryReasonNeedsEdit, reasonSentence } from '../review/reasonSentences';
+import { QueryChip } from '../queryEntries';
 import type { RegenerationTarget } from './RegenerateDialog';
 
 export interface SchemaDriftDialogProps {
@@ -47,6 +52,8 @@ export interface SchemaDriftDialogProps {
   onRegenerate: (target: RegenerationTarget) => void;
   /** #623: make the dataset of one new table from the catalog, without AI (the dialog closes first). Left out without `semantic_models:write`. */
   onAddDataset?: (table: string, scope?: EntryScope) => void;
+  /** #673: open the editor of a query dataset, to change its query (the dialog closes first). Left out without `semantic_models:write`. */
+  onEditDataset?: (dataset: string) => void;
 }
 
 const n = (x: number) => x.toLocaleString('en-US');
@@ -71,6 +78,13 @@ const Mono = ({ children }: { children: React.ReactNode }) => (
   </Box>
 );
 
+/** An entry of a dataset whose source is a query: it has no table. */
+const isQueryEntry = (entry: { sourceKind?: 'query' }): boolean => entry.sourceKind === 'query';
+
+/** What the check could not read: schemas, tables and query datasets. */
+const notCheckedCount = (d: Pick<SchemaDrift, 'schemas' | 'inconclusiveTables'>): number =>
+  d.inconclusiveTables.length + d.schemas.filter((s) => s.status === 'inconclusive').length;
+
 /** The headline of a drift result: never "no changes" when a read failed. */
 export function driftHeadline(d: SchemaDrift, several = false): { severity: 'success' | 'info' | 'warning'; title: string; body: string } {
   const changes = driftChangeCount(d);
@@ -84,12 +98,20 @@ export function driftHeadline(d: SchemaDrift, several = false): { severity: 'suc
     };
   }
   const scope = several ? 'the model' : 'the database';
-  const unread = d.inconclusiveTables.length + d.schemas.filter((s) => s.status === 'inconclusive').length;
-  if (d.status === 'partial') {
+  const unread = notCheckedCount(d);
+  const queries = d.inconclusiveTables.filter(isQueryEntry).length;
+  // Whatever the status says, something that was not compared never reads as "no changes"
+  if (d.status === 'partial' || unread > 0) {
+    const what =
+      queries === 0
+        ? `${n(unread)} ${unread === 1 ? 'listing' : 'listings'} could not be read.`
+        : queries === unread
+          ? `${n(queries)} ${queries === 1 ? 'dataset from a query was' : 'datasets from a query were'} not checked.`
+          : `${n(unread)} parts could not be checked, ${n(queries)} of them ${queries === 1 ? 'a dataset' : 'datasets'} from a query.`;
     return {
       severity: 'warning',
       title: changes > 0 ? `${n(changes)} ${changes === 1 ? 'change' : 'changes'} found; part of ${scope} was not checked` : `Part of ${scope} was not checked`,
-      body: `${several ? 'Each connection below says what was read.' : `${n(unread)} ${unread === 1 ? 'listing' : 'listings'} could not be read.`} ${changes > 0 ? 'The changes below cover only what was read.' : 'No change was found in what was read, but the rest is unknown.'}`,
+      body: `${several ? 'Each connection below says what was read.' : what} ${changes > 0 ? 'The changes below cover only what was read.' : 'No change was found in what was read, but the rest is unknown.'}`,
     };
   }
   if (changes === 0) return { severity: 'success', title: 'No changes found', body: `Every table and column of the model matches ${several ? 'its connection' : 'the database'}.` };
@@ -118,15 +140,27 @@ interface DriftListsProps {
   /** Inside the group of one connection, named `where`. */
   inGroup?: boolean;
   where?: string;
+  onEditDataset?: (dataset: string) => void;
+}
+
+/** The dataset of an entry, with the chip that says its source is a query. */
+function DatasetName({ entry, children }: { entry: { dataset: string; sourceKind?: 'query' }; children?: React.ReactNode }) {
+  if (!isQueryEntry(entry)) return <Mono>{children ?? entry.dataset}</Mono>;
+  return (
+    <Box component="span" sx={{ display: 'inline-flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 0.75, rowGap: 0.25, minWidth: 0, verticalAlign: 'middle' }}>
+      <Mono>{children ?? entry.dataset}</Mono>
+      <QueryChip />
+    </Box>
+  );
 }
 
 /** What was not checked, the new and removed tables and the changed columns. */
-function DriftLists({ drift, picked, onPick, canGenerate, onAddDataset, addAction, regenerateAction, inGroup, where }: DriftListsProps) {
+function DriftLists({ drift, picked, onPick, canGenerate, onAddDataset, addAction, regenerateAction, inGroup, where, onEditDataset }: DriftListsProps) {
   return (
     <>
       {(drift.schemas.some((s) => s.status === 'inconclusive') || drift.inconclusiveTables.length > 0) && (
-        <Section inGroup={inGroup} title="Not checked" count={drift.schemas.filter((s) => s.status === 'inconclusive').length + drift.inconclusiveTables.length}>
-          <Box component="ul" sx={{ m: 0, pl: 2.5 }}>
+        <Section inGroup={inGroup} title="Not checked" count={notCheckedCount(drift)}>
+          <Box component="ul" sx={{ m: 0, pl: 2.5, display: 'flex', flexDirection: 'column', gap: 0.5 }}>
             {drift.schemas
               .filter((s) => s.status === 'inconclusive')
               .map((s) => (
@@ -134,11 +168,26 @@ function DriftLists({ drift, picked, onPick, canGenerate, onAddDataset, addActio
                   Schema <Mono>{inDatabase(s, s.schema)}</Mono>: {reasonSentence(s.reasonCode ?? 'discovery_failed')}
                 </Typography>
               ))}
-            {drift.inconclusiveTables.map((t) => (
-              <Typography component="li" variant="body2" key={`table:${t.dataset}:${tableId(t)}`}>
-                <Mono>{inDatabase(t, t.table)}</Mono> ({t.dataset}): {reasonSentence(t.reasonCode)}
-              </Typography>
-            ))}
+            {drift.inconclusiveTables.map((t) =>
+              isQueryEntry(t) ? (
+                <Typography component="li" variant="body2" key={`query:${t.dataset}`}>
+                  <Box component="span" sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 1.5, rowGap: 0.5 }}>
+                    <Box component="span" sx={{ flex: '1 1 260px', minWidth: 0 }}>
+                      <DatasetName entry={t} /> {queryNotCheckedSentence(t.reasonCode)}
+                    </Box>
+                    {onEditDataset && queryReasonNeedsEdit(t.reasonCode) && (
+                      <Button size="small" variant="outlined" onClick={() => onEditDataset(t.dataset)} aria-label={`Edit query of ${t.dataset}`} sx={{ minHeight: 44, flexShrink: 0 }}>
+                        Edit query
+                      </Button>
+                    )}
+                  </Box>
+                </Typography>
+              ) : (
+                <Typography component="li" variant="body2" key={`table:${t.dataset}:${tableId(t)}`}>
+                  <Mono>{inDatabase(t, t.table)}</Mono> ({t.dataset}): {reasonSentence(t.reasonCode)}
+                </Typography>
+              ),
+            )}
           </Box>
         </Section>
       )}
@@ -197,7 +246,15 @@ function DriftLists({ drift, picked, onPick, canGenerate, onAddDataset, addActio
           <Box component="ul" sx={{ m: 0, pl: 2.5 }}>
             {drift.removedTables.map((t) => (
               <Typography component="li" variant="body2" key={`${t.dataset}:${tableId(t)}`}>
-                <Mono>{t.dataset}</Mono> (<Mono>{inDatabase(t, t.table)}</Mono>)
+                {isQueryEntry(t) ? (
+                  <>
+                    <DatasetName entry={t} /> reads <Mono>{inDatabase(t, t.table)}</Mono>, which is gone. Its query fails until it is edited.
+                  </>
+                ) : (
+                  <>
+                    <Mono>{t.dataset}</Mono> (<Mono>{inDatabase(t, t.table)}</Mono>)
+                  </>
+                )}
               </Typography>
             ))}
           </Box>
@@ -214,17 +271,17 @@ function DriftLists({ drift, picked, onPick, canGenerate, onAddDataset, addActio
           <Box component="ul" sx={{ m: 0, pl: 2.5, display: 'flex', flexDirection: 'column', gap: 0.5 }}>
             {drift.newColumns.map((c) => (
               <Typography component="li" variant="body2" key={`new:${c.dataset}.${c.column}`}>
-                New column <Mono>{`${c.dataset}.${c.column}`}</Mono> ({c.dataType})
+                {isQueryEntry(c) ? 'New column of the query result' : 'New column'} <DatasetName entry={c}>{`${c.dataset}.${c.column}`}</DatasetName> ({c.dataType})
               </Typography>
             ))}
             {drift.removedColumns.map((c) => (
               <Typography component="li" variant="body2" key={`gone:${c.field}`}>
-                Column removed: <Mono>{c.field}</Mono>. The field is kept and flagged when the dataset is regenerated.
+                {isQueryEntry(c) ? 'Column no longer in the query result' : 'Column removed'}: <DatasetName entry={c}>{c.field}</DatasetName>. The field is kept and flagged when the dataset is regenerated.
               </Typography>
             ))}
             {drift.changedTypes.map((c) => (
               <Typography component="li" variant="body2" key={`type:${c.field}`}>
-                Type changed: <Mono>{c.field}</Mono> from <Mono>{c.modelType}</Mono> to <Mono>{c.liveType}</Mono>
+                Type changed: <DatasetName entry={c}>{c.field}</DatasetName> from <Mono>{c.modelType}</Mono> to <Mono>{c.liveType}</Mono>
               </Typography>
             ))}
           </Box>
@@ -257,11 +314,11 @@ function driftOf(d: SchemaDrift, key: string | null): SchemaDrift {
 }
 
 /** What was read of one connection, in words. Only a full read can say that nothing changed. */
-export function sourceDriftSentence(source: SourceDrift, changes: number): { severity: 'success' | 'info' | 'warning'; text: string } {
+export function sourceDriftSentence(source: SourceDrift, changes: number, notChecked = 0): { severity: 'success' | 'info' | 'warning'; text: string } {
   // The reasons of a partial read are with what was not checked, in the list below
   const why = !source.reasonCode ? '' : source.reasonCode === 'permission_denied' ? ' Knecta may not read its tables.' : ` ${reasonSentence(source.reasonCode)}`;
   if (source.status === 'unavailable') return { severity: 'warning', text: `This connection could not be checked, so its changes are not known.${why}` };
-  if (source.status === 'partial') {
+  if (source.status === 'partial' || notChecked > 0) {
     return { severity: 'warning', text: `Only part of this connection was checked. ${changes > 0 ? 'There may be more changes than those below.' : 'No change was found in what was read, but the rest is not known.'}` };
   }
   if (changes === 0) return { severity: 'success', text: 'No changes found.' };
@@ -270,7 +327,7 @@ export function sourceDriftSentence(source: SourceDrift, changes: number): { sev
 
 const GROUP_SX = { border: 1, borderColor: 'divider', borderRadius: 1, p: { xs: 1.5, sm: 2 }, display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 } as const;
 
-export function SchemaDriftDialog({ open, modelId, sources, canGenerate, onClose, onRegenerate, onAddDataset }: SchemaDriftDialogProps) {
+export function SchemaDriftDialog({ open, modelId, sources, canGenerate, onClose, onRegenerate, onAddDataset, onEditDataset }: SchemaDriftDialogProps) {
   const { isPhone } = useBreakpoint();
   const [drift, setDrift] = useState<SchemaDrift | null>(null);
   const [loading, setLoading] = useState(false);
@@ -305,6 +362,7 @@ export function SchemaDriftDialog({ open, modelId, sources, canGenerate, onClose
   // A drift without `sources` is one of a model with one source
   const several = severalSources(sources) && !!drift?.sources;
   const head = drift ? driftHeadline(drift, several) : null;
+  const hasQuery = !!drift && [drift.inconclusiveTables, drift.removedTables, drift.newColumns, drift.removedColumns, drift.changedTypes].some((list) => list.some(isQueryEntry));
   const statuses = drift?.sources ?? [];
   const unplaced = drift ? driftOf(drift, null) : null;
   const pickedTables = drift ? drift.newTables.filter((t) => picked.includes(tableId(t))) : [];
@@ -337,6 +395,14 @@ export function SchemaDriftDialog({ open, modelId, sources, canGenerate, onClose
           },
         }
       : {}),
+    ...(onEditDataset
+      ? {
+          onEditDataset: (dataset: string) => {
+            onClose();
+            onEditDataset(dataset);
+          },
+        }
+      : {}),
   };
 
   return (
@@ -344,7 +410,7 @@ export function SchemaDriftDialog({ open, modelId, sources, canGenerate, onClose
       <DialogTitle id="schema-drift-title">Schema changes</DialogTitle>
       <DialogContent sx={{ display: 'flex', flexDirection: 'column', gap: 2.5 }}>
         <Typography variant="body2" color="text.secondary">
-          {several ? 'Compares the model with the tables on each of its connections now.' : 'Compares the model with the tables in the database now.'} It reads the catalog only: no data and no language model.
+          {several ? 'Compares the model with the tables on each of its connections now.' : 'Compares the model with the tables in the database now.'} It reads the catalog only: no data and no language model.{hasQuery ? ' A dataset from a query is compared with the columns its query returns, read without a row.' : ''}
         </Typography>
         {error ? (
           <ErrorBanner error={error} onRetry={() => void load()} />
@@ -367,7 +433,7 @@ export function SchemaDriftDialog({ open, modelId, sources, canGenerate, onClose
                 )}
                 {statuses.map((status) => {
                   const own = driftOf(drift, status.key);
-                  const said = sourceDriftSentence(status, driftChangeCount(own));
+                  const said = sourceDriftSentence(status, driftChangeCount(own), notCheckedCount(own));
                   const source = sources.find((x) => x.key === status.key);
                   const label = keyLabel(status.key, sources);
                   return (
