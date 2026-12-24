@@ -1,0 +1,116 @@
+/** OB.3 (#693): the data graph is written and deleted in batches, and a load that fails leaves nothing. */
+import { Logger } from '@nestjs/common';
+import { NeoOntologyService } from './neo-ontology.service';
+import { fakeGraphStore } from '../../test/helpers/neo-graph-load.fake';
+
+const ONTOLOGY_ID = 'ont-batches';
+
+/** `tables` datasets of `fields` fields, each table but the first linked to the first. */
+function model(tables: number, fields: number, description = '') {
+  const expression = (sql: string) => ({ dialects: [{ dialect: 'ANSI_SQL', expression: sql }] });
+  return {
+    semantic_model: [
+      {
+        name: 'm',
+        datasets: Array.from({ length: tables }, (_, t) => ({
+          name: `t${t}`,
+          source: `db.public.t${t}`,
+          description,
+          fields: Array.from({ length: fields }, (_x, f) => ({ name: `f${f}`, expression: expression(`f${f}`) })),
+        })),
+        relationships: Array.from({ length: tables - 1 }, (_, i) => ({
+          name: `r${i}`,
+          from: `t${i + 1}`,
+          to: 't0',
+          from_columns: ['f0'],
+          to_columns: ['f0'],
+        })),
+        metrics: [{ name: 'rows', expression: expression('COUNT(t0.f0)') }],
+      },
+    ],
+  };
+}
+
+function setup(options: Parameters<typeof fakeGraphStore>[0] = {}) {
+  const store = fakeGraphStore(options);
+  const embeddings = { getProvider: jest.fn(() => { throw new Error('none'); }) };
+  const service = new NeoOntologyService(store.neoGraph as any, embeddings as any, {} as any);
+  return { service, store, embeddings };
+}
+
+const rowsPerTransaction = (store: ReturnType<typeof fakeGraphStore>, param: string) =>
+  store.transactions.flatMap((t) => t.filter((s) => s.params?.[param]).map((s) => s.params[param].length));
+
+describe('NeoOntologyService batches', () => {
+  beforeEach(() => {
+    for (const level of ['log', 'warn', 'error'] as const) jest.spyOn(Logger.prototype, level).mockImplementation();
+  });
+  afterEach(() => jest.restoreAllMocks());
+
+  it('writes at most 1,000 rows per transaction, in dependency order, and reports the nodes written', async () => {
+    const { service, store, embeddings } = setup();
+    const progress: Array<[number, number]> = [];
+
+    const counts = await service.loadGraph(ONTOLOGY_ID, model(1200, 2), { onProgress: (d, t) => progress.push([d, t]) });
+
+    expect(counts).toEqual({ nodeCount: 1200 + 2400 + 1 + 1, relationshipCount: 2400 + 1199 + 1 });
+    expect(rowsPerTransaction(store, 'datasets')).toEqual([1000, 200]);
+    expect(rowsPerTransaction(store, 'fields')).toEqual([1000, 1000, 400]);
+    expect(rowsPerTransaction(store, 'relationships')).toEqual([1000, 199]);
+    expect(rowsPerTransaction(store, 'metrics')).toEqual([1]);
+    const data = store.transactions.slice(1); // the first holds the indexes
+    expect(data.every((t) => t.length === 1)).toBe(true);
+    expect(data.map((t) => Object.keys(t[0].params)[0])).toEqual([
+      'datasets', 'datasets', 'fields', 'fields', 'fields', 'relationships', 'relationships', 'metrics', 'meta',
+    ]);
+    expect(progress.map(([done]) => done)).toEqual([1000, 1200, 2200, 3200, 3600, 3600, 3600, 3601, 3602]);
+    expect(progress.every(([, total]) => total === 3602)).toBe(true);
+    expect(embeddings.getProvider).not.toHaveBeenCalled();
+  });
+
+  it('starts a new batch when the YAML of the rows gets large', async () => {
+    const { service, store } = setup();
+    await service.loadGraph(ONTOLOGY_ID, model(5, 1, 'x'.repeat(900_000)));
+    expect(rowsPerTransaction(store, 'datasets')).toEqual([2, 2, 1]);
+  });
+
+  it('a failed third batch: the original error is thrown and no node is left', async () => {
+    const error = new Error('memory pool');
+    const { service, store } = setup({ failWrite: (query, nth) => (query.includes('CREATE (fld:Field') && nth === 3 ? error : undefined) });
+
+    await expect(service.createGraph(ONTOLOGY_ID, model(1200, 2))).rejects.toBe(error);
+
+    expect(rowsPerTransaction(store, 'fields')).toEqual([1000, 1000]);
+    expect(store.nodes).toEqual({ Dataset: 0, Field: 0, Metric: 0, OntologyMeta: 0 });
+  });
+
+  it('a cleanup that fails is logged and does not hide the original error', async () => {
+    const error = new Error('memory pool');
+    const { service } = setup({ failWrite: (query) => (query.includes('CREATE (fld:Field') ? error : undefined) });
+    jest.spyOn(service, 'deleteGraph').mockRejectedValue(new Error('still down'));
+    const logged = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+
+    await expect(service.loadGraph(ONTOLOGY_ID, model(2, 1))).rejects.toBe(error);
+
+    expect(logged).toHaveBeenCalledWith(expect.stringContaining('still down'));
+  });
+
+  it.each([
+    ['nodes', { Field: 5 }, 'Field 5 instead of 4'],
+    ['edges', { RELATES_TO: 2 }, 'RELATES_TO 2 instead of 1'],
+  ])('fails and cleans up when Neo4j holds other %s than the model gives (a batch written twice)', async (_label, counts, text) => {
+    const { service, store } = setup({ counts });
+    await expect(service.loadGraph(ONTOLOGY_ID, model(2, 2))).rejects.toThrow(text);
+    expect(Object.values(store.nodes).every((n) => n === 0)).toBe(true);
+  });
+
+  it('deletes label by label until nothing is left, and never a concept', async () => {
+    const { service, store } = setup();
+    await service.loadGraph(ONTOLOGY_ID, model(1200, 2));
+
+    await service.deleteGraph(ONTOLOGY_ID);
+
+    expect(store.deletions).toEqual(['Field', 'Field', 'Field', 'Metric', 'Dataset', 'Dataset', 'OntologyMeta']);
+    expect(Object.values(store.nodes).every((n) => n === 0)).toBe(true);
+  });
+});

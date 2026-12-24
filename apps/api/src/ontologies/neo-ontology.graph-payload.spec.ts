@@ -11,6 +11,7 @@ import { NeoOntologyService } from './neo-ontology.service';
 import { NeoGraphService } from '../neo-graph/neo-graph.service';
 import { NeoVectorService } from '../neo-graph/neo-vector.service';
 import { EmbeddingService } from '../embedding/embedding.service';
+import { countRecords } from '../../test/helpers/neo-graph-load.fake';
 import { buildOsiModel } from '../benchmarks/packs/knecta-fixture/osi-model';
 
 const EMBEDDING_DIMENSIONS = 1536;
@@ -70,6 +71,8 @@ describe('NeoOntologyService.getGraph payload (fixture ontology)', () => {
         }),
       ),
       readTransaction: jest.fn(async (work: any) => {
+        // The count check at the end of the load
+        if (!nodes) return work({ run: async () => ({ records: countRecords(writes) }) });
         const run = jest
           .fn()
           .mockResolvedValueOnce({ records: nodes.map(mockRecord) })
