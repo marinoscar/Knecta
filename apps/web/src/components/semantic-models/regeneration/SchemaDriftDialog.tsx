@@ -33,7 +33,7 @@ import {
 } from '@mui/material';
 import { Refresh as RefreshIcon } from '@mui/icons-material';
 import type { SemanticModelSource } from '../../../types';
-import { driftChangeCount, getSchemaDrift, type EntryScope, type SchemaDrift, type SourceDrift } from '../../../services/semanticModelRegeneration';
+import { driftChangeCount, driftErrorMessage, getSchemaDrift, type EntryScope, type SchemaDrift, type SourceDrift } from '../../../services/semanticModelRegeneration';
 import { ErrorBanner, ListSkeleton, useBreakpoint } from '../../../ui';
 import { keyLabel, severalSources, sourceLabel, tableId, tableRequest } from '../modelSources';
 import { queryNotCheckedSentence, queryReasonNeedsEdit, reasonSentence } from '../review/reasonSentences';
@@ -378,7 +378,7 @@ export function SchemaDriftDialog({ open, modelId, sources, canGenerate, onClose
       setDrift(d);
       setPicked(d.newTables.map(tableId));
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'The schema check failed');
+      setError(driftErrorMessage(err));
     } finally {
       setLoading(false);
     }

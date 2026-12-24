@@ -776,7 +776,7 @@ export interface OntologyValueIndexStatus {
     field: string;
     indexed: boolean;
     distinctCount: number | null;
-    /** A code; `source_unavailable` and `source_unresolved` only for a model with several connections (#648), `input_too_large` only for a dataset whose query reads several (#676). */
+    /** A code; `source_unavailable` and `source_unresolved` only for a model with several connections (#648), `input_too_large` and `input_type_not_supported` only for a dataset whose query reads several (#676). */
     reasonSkipped: string | null;
     refreshedAt: string;
   }>;

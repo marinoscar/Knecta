@@ -318,7 +318,12 @@ export function QueryStep({ modelId, source, sources = [], onSource, mode = 'new
     : [];
   const reads = fresh && result.reads.length > 0 ? result.reads.map(nameOfRead) : byAi && drafted.reads.length > 0 ? drafted.reads : tested ? tested.reads.map(nameOfRead) : tablesNamedIn(sql);
   const engine = several ? 'DuckDB' : engineLabel(source.dbType);
-  const tooLarge = fresh && result.status === 'inconclusive' && result.checks.some((c) => c.code === 'input_too_large');
+  /** The reason a fresh test could not be finished; testing again alone settles none of these three (#676). */
+  const stoppedAt = (code: string) => fresh && result.status === 'inconclusive' && result.checks.some((c) => c.outcome === 'inconclusive' && c.code === code);
+  const tooLarge = stoppedAt('input_too_large');
+  const typeNotCarried = stoppedAt('input_type_not_supported');
+  // Only a query over several connections names the table: the login of one connection alone may be asked again
+  const notAllowed = stoppedAt('permission_denied') && fresh && result.problems.some((p) => p.code === 'permission_denied');
 
   const hint = testing
     ? 'Running the query read-only...'
@@ -338,6 +343,10 @@ export function QueryStep({ modelId, source, sources = [], onSource, mode = 'new
             ? 'Fix the problem, then test again.'
             : tooLarge
               ? 'A table is too large to read. Read fewer or smaller tables, then test again.'
+              : typeNotCarried
+                ? 'A column has a type Knecta cannot carry between connections. Leave it out or read a view that casts it, then test again.'
+              : notAllowed
+                ? 'The login of a connection may not read a table of the query. Ask for read access, then test again.'
               : fresh && result.status === 'inconclusive'
                 ? 'Could not be tested. Test again.'
               : 'Not tested yet. Test runs the query read-only and shows the first rows.';

@@ -105,6 +105,16 @@ describe('ValueIndexStatus over several connections (#648)', () => {
     ]);
   });
 
+  it('says when a column of such a table cannot be carried into the join, and what to do (#676)', () => {
+    const one = (dataset: string, f: string) => skipped(dataset, f, 'input_type_not_supported');
+    expect(connectionProblems(status({ fields: [one('customers_360', 'stage'), one('customers_360', 'owner')] }) as never)).toEqual([
+      'The dataset customers_360 has a query over several connections, and a column of a table its query reads has a type or a value that Knecta cannot carry exactly into the join, so the values of 2 fields are not indexed. Leave the column out of the query, or create a view in that database that casts it.',
+    ]);
+    expect(connectionProblems(status({ fields: [one('b_set', 'stage'), one('a_set', 'stage')] }) as never)[0]).toMatch(
+      /^The datasets a_set and b_set have queries over several connections, and a column of a table their queries read has a type/,
+    );
+  });
+
   it('shows only the chip for the other reasons', async () => {
     server.use(http.get(API, () => HttpResponse.json({ data: status({ fields: [fields[3]] }) })));
     render(<ValueIndexStatus ontologyId="onto-1" canRefresh />);

@@ -396,6 +396,48 @@ describe('a model with several connections (#648)', () => {
     );
   });
 
+  it('says which column cannot be carried into the join, and what to do (#676)', () => {
+    const subject: DoctorSubject = { kind: 'dataset', key: 'customers_360', dataset: 'customers_360' };
+    const evidence = { reason: 'input_type_not_supported', sourceKeys: ['sales', 'ops'], tables: ['crm.accounts'], tableSources: ['ops'], columns: ['billing_period'], sourceKey: 'ops' };
+    expect(findingText(finding({ code: 'query_dry_run_inconclusive', subject, evidence })).sentence).toBe(
+      'A column of a table it reads has a type or a value that Knecta cannot carry exactly into the join of a query over several connections. Nothing was joined, so it was not checked. Leave the column out of the query, or create a view in that database that casts it. The column is billing_period of table crm.accounts, on connection ops. The dataset and what depends on it are not reported as healthy.',
+    );
+    const { columns: _, ...noColumn } = evidence;
+    expect(findingText(finding({ code: 'query_key_inconclusive', subject, evidence: noColumn })).sentence).toContain(' The table is crm.accounts, on connection ops. The key is not reported as unique.');
+    for (const [code, s] of [
+      ['metric_dry_run_inconclusive', metric],
+      ['verified_query_dry_run_inconclusive', vq],
+    ] as const) {
+      const f = finding({ code, subject: s, evidence });
+      const sentence = findingText(f).sentence;
+      expect(sentence).toMatch(/^It has no dry run that could judge it, so it is not reported as healthy\. It reads a dataset whose query reads tables of several connections, and a column of one of those tables has a type or a value/);
+      expect(sentence).toContain('Leave the column out of the query of that dataset, or create a view in that database that casts it.');
+      expect(sentence).toMatch(/ The column is billing_period of table crm\.accounts, on connection ops\.$/);
+      expectClean(sentence);
+      // Running it again changes nothing
+      expect(treatmentText({ action: 'rerun_checkup', params: {} }, f)).toBe('Another examination gives the same result while the column has this type or value.');
+    }
+  });
+
+  it('says that a login can no longer read a table of a dataset query: not checked, never broken (#676)', () => {
+    const subject: DoctorSubject = { kind: 'dataset', key: 'customers_360', dataset: 'customers_360' };
+    const evidence = { reason: 'permission_denied', sourceKeys: ['sales', 'ops'], tables: ['crm.accounts'], tableSources: ['ops'], sourceKey: 'ops' };
+    expect(findingText(finding({ code: 'query_key_inconclusive', subject, evidence })).sentence).toBe(
+      'The login of a connection can no longer read a table it reads, or cannot tell whether the table exists. Nothing was run, so it was not checked. The table is crm.accounts, on connection ops. The key is not reported as unique.',
+    );
+    expect(findingText(finding({ code: 'query_dry_run_inconclusive', subject, evidence })).sentence).toContain('or cannot tell whether the table exists. Nothing was run, so it was not checked. The table is crm.accounts, on connection ops.');
+    // A table of the model keeps its own sentence
+    expect(findingText(finding({ code: 'table_unreadable', subject: table, evidence: { reason: 'permission_denied' } })).sentence).toContain('Permission was denied for the Knecta warehouse role.');
+  });
+
+  it('names the connection a removed column was on (#676)', () => {
+    expect(findingText(finding({ code: 'column_removed', subject: column })).sentence).toBe('The model uses it and the warehouse no longer has it.');
+    expect(findingText(finding({ code: 'column_removed', subject: column, evidence: { sourceKey: 'billing' } }))).toEqual({
+      title: 'Column orders.amount (billing) no longer exists',
+      sentence: 'The model uses it and the connection billing no longer has it.',
+    });
+  });
+
   it('says to state the connection of a dataset', () => {
     const f = finding({ code: 'table_unreadable', evidence: { reason: 'source_unresolved', datasets: ['invoices'] } });
     expect(findingText(f).sentence).toContain('does not say which one it is on');

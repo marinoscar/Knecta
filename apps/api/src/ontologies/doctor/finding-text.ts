@@ -134,6 +134,8 @@ const REASONS: Record<string, string> = {
   query_dataset_not_supported_yet: 'It reads a dataset whose query reads tables of several connections, and this check could not open them, so it was not checked.',
   input_too_large:
     'It reads a dataset whose query reads tables of several connections, and one of those tables has more rows than Knecta reads for such a query. Nothing is computed over a part of the rows, so it was not checked.',
+  input_type_not_supported:
+    'It reads a dataset whose query reads tables of several connections, and a column of one of those tables has a type or a value that Knecta cannot carry exactly into the join. Nothing was joined, so it was not checked. Leave the column out of the query of that dataset, or create a view in that database that casts it.',
   query_dataset_fails: 'The query of a dataset it reads fails on the warehouse. Its own SQL is not at fault.',
   table_not_a_dataset: 'Its SQL reads a table that is not a dataset of the model. The model has a dataset from a query, and a statement over such a model reads datasets only, so it can no longer be validated as written.',
   statement_not_read: 'Its SQL cannot be read for certain. The model has a dataset from a query, and a statement over such a model is sent only when every table it reads is recognised, so it can no longer be validated as written.',
@@ -222,6 +224,9 @@ const QUERY_REASONS: Record<string, string> = {
   write_refused: 'It calls something that writes: the read-only session stopped it, and nothing was written.',
   query_dataset_not_supported_yet: 'It reads tables of several connections, and this check could not open them, so it was not checked.',
   input_too_large: 'A table it reads has more rows than Knecta reads for a query over several connections. Nothing is run over a part of the rows, so it was not checked.',
+  input_type_not_supported:
+    'A column of a table it reads has a type or a value that Knecta cannot carry exactly into the join of a query over several connections. Nothing was joined, so it was not checked. Leave the column out of the query, or create a view in that database that casts it.',
+  permission_denied: 'The login of a connection can no longer read a table it reads, or cannot tell whether the table exists. Nothing was run, so it was not checked.',
   query_fails: 'The warehouse returned an error for it.',
   fails_on_rows: 'It runs with no rows, and the warehouse returns an error once it reads rows, as a division by zero or a value that no longer converts does.',
   time_limit: 'The check-up had no time left to run it.',
@@ -257,6 +262,7 @@ export const SAME_RESULT: Partial<Record<DoctorFindingCode, Readonly<Record<stri
     source_unresolved: 'Another examination gives the same result until the semantic model says which connection each dataset is on.',
     dry_run_not_built: 'Another examination gives the same result while no test query can be built. Check the formula of the metric and the relationships it needs.',
     unsupported_engine: 'Another examination gives the same result on this type of database. Check by hand that the formula gives the right result.',
+    input_type_not_supported: 'Another examination gives the same result while the column has this type or value.',
   },
   verified_query_dry_run_inconclusive: {
     verified_query_cross_source: 'Another examination gives the same result until the SQL reads tables of one connection only.',
@@ -265,14 +271,17 @@ export const SAME_RESULT: Partial<Record<DoctorFindingCode, Readonly<Record<stri
     dry_run_skipped: 'Another examination skips it again: this kind of statement has no dry run. Check by hand that the query runs.',
     unsupported_engine: 'Another examination gives the same result on this type of database. Check by hand that the query runs.',
     query_dataset_not_supported_yet: 'Another examination gives the same result while the SQL reads a dataset whose query reads tables of several connections. Check by hand that the query runs.',
+    input_type_not_supported: 'Another examination gives the same result while the column has this type or value.',
   },
   query_dry_run_inconclusive: {
     query_dataset_not_supported_yet: 'Another examination gives the same result while the query reads tables of several connections. Check by hand that it runs.',
     unsupported_engine: 'Another examination gives the same result on this type of database. Check by hand that the query runs.',
     not_supported: 'Another examination gives the same result on this type of database. Check by hand that the query runs.',
+    input_type_not_supported: 'Another examination gives the same result while the column has this type or value.',
   },
   query_key_inconclusive: {
     no_primary_key: 'Another examination gives the same result until the dataset names a primary key. Choose one in the semantic model.',
+    input_type_not_supported: 'Another examination gives the same result while the column has this type or value.',
   },
   examination_incomplete: {
     over_limit: 'Another examination stops at the same limit. An administrator can raise it in the Ontology Doctor settings.',
@@ -304,7 +313,10 @@ function withSources(tables: string[], e: DoctorEvidence): string[] {
 function tableAt(e: DoctorEvidence): string {
   const tables = evidenceNames(e, 'tables');
   const at = evidenceNames(e, 'tableSources');
-  return tables.length === 1 && at.length === 1 ? ` The table is ${tables[0]}, on connection ${at[0]}.` : '';
+  if (tables.length !== 1 || at.length !== 1) return '';
+  // A type that cannot be carried over is the type of one column: it is named with its table
+  const columns = e.reason === 'input_type_not_supported' ? evidenceNames(e, 'columns') : [];
+  return columns.length === 1 ? ` The column is ${columns[0]} of table ${tables[0]}, on connection ${at[0]}.` : ` The table is ${tables[0]}, on connection ${at[0]}.`;
 }
 
 // ---------------------------------------------------------------- one function per code
@@ -370,7 +382,12 @@ export const FINDING_TEXT: Readonly<Record<DoctorFindingCode, (f: FindingTextInp
         : candidates.length > 1
           ? ` The same table has columns of a matching type that the model does not use: ${joinNames(candidates)}. One of them may be the new name.`
           : '';
-    return { title: `Column ${f.subject.key} no longer exists`, sentence: `The model uses it and the warehouse no longer has it.${rename}` };
+    // On one of several connections: which one, as for a table that is gone
+    const source = evidenceText(f.evidence, 'sourceKey');
+    return {
+      title: `Column ${f.subject.key}${source ? ` (${source})` : ''} no longer exists`,
+      sentence: `The model uses it and ${source ? `the connection ${source}` : 'the warehouse'} no longer has it.${rename}`,
+    };
   },
   column_type_changed: (f) => {
     const from = evidenceText(f.evidence, 'storedType');
