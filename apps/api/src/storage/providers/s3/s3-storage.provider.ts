@@ -476,6 +476,49 @@ export class S3StorageProvider implements StorageProvider {
   }
 
   /**
+   * Size of a stored file (HeadObject), or null when it does not exist
+   */
+  async getSize(key: string): Promise<number | null> {
+    try {
+      const result = await this.s3Client.send(
+        new HeadObjectCommand({ Bucket: this.bucket, Key: key }),
+      );
+      return typeof result.ContentLength === 'number' ? result.ContentLength : null;
+    } catch (error) {
+      if (error instanceof NotFound || (error && typeof error === 'object' && 'name' in error && error.name === 'NotFound')) {
+        return null;
+      }
+      const message = error instanceof Error ? error.message : String(error);
+      this.logger.error(`Failed to get size for key ${key}: ${message}`);
+      throw error;
+    }
+  }
+
+  /**
+   * Leading bytes of a stored file (GetObject with a Range header)
+   */
+  async readHead(key: string, length: number): Promise<Buffer> {
+    if (length <= 0) return Buffer.alloc(0);
+    try {
+      const result = await this.s3Client.send(
+        new GetObjectCommand({
+          Bucket: this.bucket,
+          Key: key,
+          Range: `bytes=0-${length - 1}`,
+        }),
+      );
+      if (!result.Body) {
+        throw new Error('No body returned from S3');
+      }
+      return Buffer.from(await result.Body.transformToByteArray());
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.logger.error(`Failed to read the head of key ${key}: ${message}`);
+      throw error;
+    }
+  }
+
+  /**
    * Set file metadata
    * Uses CopyObject with REPLACE metadata directive
    */

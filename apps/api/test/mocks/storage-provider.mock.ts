@@ -54,6 +54,10 @@ export const createMockStorageProvider = (): jest.Mocked<StorageProvider> => ({
 
   exists: jest.fn().mockResolvedValue(true),
 
+  getSize: jest.fn().mockResolvedValue(null),
+
+  readHead: jest.fn().mockResolvedValue(Buffer.alloc(0)),
+
   getBucket: jest.fn().mockReturnValue('test-bucket'),
 
   deleteByPrefix: jest.fn().mockResolvedValue(0),

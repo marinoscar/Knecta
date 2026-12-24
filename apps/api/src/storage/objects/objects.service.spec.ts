@@ -68,6 +68,14 @@ describe('ObjectsService', () => {
     jest.clearAllMocks();
   });
 
+  /** Only the part size is configured; the upload limits fall back to their defaults. */
+  const usePartSize = (partSize: number, extra: Record<string, unknown> = {}) => {
+    mockConfig.get.mockImplementation(((key: string, fallback?: unknown) => {
+      if (key === 'storage.partSize') return partSize;
+      return key in extra ? extra[key] : fallback;
+    }) as any);
+  };
+
   describe('initUpload', () => {
     it('should create object record and return presigned URLs', async () => {
       const dto = {
@@ -76,7 +84,7 @@ describe('ObjectsService', () => {
         mimeType: 'application/pdf',
       };
 
-      mockConfig.get.mockReturnValue(10485760); // 10MB part size
+      usePartSize(10485760); // 10MB part size
       mockStorageProvider.initMultipartUpload.mockResolvedValue({
         uploadId: 'upload-123',
         key: 'uploads/123/uuid.pdf',
@@ -115,12 +123,12 @@ describe('ObjectsService', () => {
 
     it('should calculate correct part count for large files', async () => {
       const dto = {
-        name: 'large.zip',
+        name: 'large.pdf',
         size: 104857600, // 100MB
-        mimeType: 'application/zip',
+        mimeType: 'application/pdf',
       };
 
-      mockConfig.get.mockReturnValue(10485760); // 10MB part size
+      usePartSize(10485760); // 10MB part size
       mockStorageProvider.initMultipartUpload.mockResolvedValue({
         uploadId: 'upload-456',
         key: 'uploads/456/uuid.zip',
@@ -144,7 +152,7 @@ describe('ObjectsService', () => {
         mimeType: 'application/pdf',
       };
 
-      mockConfig.get.mockReturnValue(10485760);
+      usePartSize(10485760);
       mockStorageProvider.initMultipartUpload.mockResolvedValue({
         uploadId: 'upload-789',
         key: 'test-key',
@@ -167,12 +175,13 @@ describe('ObjectsService', () => {
 
     it('should throw BadRequestException for files exceeding 10,000 parts', async () => {
       const dto = {
-        name: 'huge.dat',
+        name: 'huge.pdf',
         size: 524288000000, // 500GB
-        mimeType: 'application/octet-stream',
+        mimeType: 'application/pdf',
       };
 
-      mockConfig.get.mockReturnValue(10485760); // 10MB part size
+      // The size limit (MAX_FILE_SIZE) is checked first; raise it so the part count is what refuses.
+      usePartSize(10485760, { 'storage.maxFileSize': 1024 ** 4 }); // 10MB part size
       // 500GB / 10MB = 50,000 parts > 10,000 limit
 
       await expect(service.initUpload(dto, testUserId)).rejects.toThrow(
@@ -190,7 +199,7 @@ describe('ObjectsService', () => {
         mimeType: 'application/pdf',
       };
 
-      mockConfig.get.mockReturnValue(10485760);
+      usePartSize(10485760);
       mockStorageProvider.initMultipartUpload.mockResolvedValue({
         uploadId: 'upload-123',
         key: 'test-key',
@@ -225,7 +234,7 @@ describe('ObjectsService', () => {
         size: BigInt(26214400), // ~25MB - matches totalBytes expectation
         chunks,
       } as any);
-      mockConfig.get.mockReturnValue(10485760); // 10MB part size
+      usePartSize(10485760); // 10MB part size
 
       const result = await service.getUploadStatus(mockStorageObject.id, testUserId);
 
@@ -265,6 +274,12 @@ describe('ObjectsService', () => {
   });
 
   describe('completeUpload', () => {
+    beforeEach(() => {
+      // The stored file has the declared size and is a PDF, as declared.
+      mockStorageProvider.getSize.mockResolvedValue(Number(mockStorageObject.size));
+      mockStorageProvider.readHead.mockResolvedValue(Buffer.from('%PDF-1.7\n'));
+    });
+
     it('should complete multipart upload and update status', async () => {
       const dto = {
         parts: [
@@ -306,7 +321,11 @@ describe('ObjectsService', () => {
       );
       expect(mockPrisma.storageObject.update).toHaveBeenCalledWith({
         where: { id: mockStorageObject.id },
-        data: { status: 'processing' },
+        data: {
+          status: 'processing',
+          size: mockStorageObject.size,
+          mimeType: 'application/pdf',
+        },
       });
     });
 
@@ -513,15 +532,15 @@ describe('ObjectsService', () => {
   describe('simpleUpload', () => {
     it('should upload file and create record', async () => {
       const file = {
-        filename: 'test.txt',
-        mimetype: 'text/plain',
+        filename: 'test.csv',
+        mimetype: 'text/csv',
         file: Readable.from(['test content']),
       };
 
       mockStorageProvider.upload.mockResolvedValue({
-        key: 'uploads/123/uuid.txt',
+        key: 'uploads/123/uuid.csv',
         bucket: 'test-bucket',
-        location: 's3://test-bucket/uploads/123/uuid.txt',
+        location: 's3://test-bucket/uploads/123/uuid.csv',
         eTag: 'etag123',
       });
       mockPrisma.storageObject.create.mockResolvedValue({
@@ -542,8 +561,8 @@ describe('ObjectsService', () => {
 
     it('should emit ObjectUploadedEvent', async () => {
       const file = {
-        filename: 'test.txt',
-        mimetype: 'text/plain',
+        filename: 'test.csv',
+        mimetype: 'text/csv',
         file: Readable.from(['test content']),
       };
 
@@ -572,8 +591,8 @@ describe('ObjectsService', () => {
 
     it('should create audit event', async () => {
       const file = {
-        filename: 'test.txt',
-        mimetype: 'text/plain',
+        filename: 'test.csv',
+        mimetype: 'text/csv',
         file: Readable.from(['test content']),
       };
 

@@ -145,6 +145,23 @@ export interface StorageProvider {
   exists(key: string): Promise<boolean>;
 
   /**
+   * Size of a stored file in bytes, without reading its content
+   *
+   * @param key - Unique identifier for the file in storage
+   * @returns Size in bytes, or null if the file doesn't exist
+   */
+  getSize(key: string): Promise<number | null>;
+
+  /**
+   * Read the leading bytes of a stored file (a ranged read, not a download)
+   *
+   * @param key - Unique identifier for the file in storage
+   * @param length - Most bytes to read; a shorter file returns all of it
+   * @returns The first bytes of the file
+   */
+  readHead(key: string, length: number): Promise<Buffer>;
+
+  /**
    * Get the bucket name being used by this provider
    *
    * @returns Bucket name

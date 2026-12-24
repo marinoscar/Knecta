@@ -199,6 +199,9 @@ describe('Storage Integration', () => {
         chunks: [],
       });
       context.prismaMock.storageObjectChunk.upsert.mockResolvedValue({});
+      // The stored file has the declared size and is a PDF, as declared.
+      mockStorageProvider.getSize.mockResolvedValue(Number(mockStorageObject.size));
+      mockStorageProvider.readHead.mockResolvedValue(Buffer.from('%PDF-1.7\n'));
       mockStorageProvider.completeMultipartUpload.mockResolvedValue({
         key: 'key',
         bucket: 'bucket',

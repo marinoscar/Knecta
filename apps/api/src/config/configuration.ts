@@ -1,3 +1,7 @@
+import {
+  parseAllowedMimeTypes,
+  parseMaxFileSize,
+} from '../storage/objects/upload-policy';
 
 export default () => {
   // Construct DATABASE_URL from individual PostgreSQL variables
@@ -99,10 +103,9 @@ export default () => {
       accessKeyId: process.env.AWS_ACCESS_KEY_ID || '',
       secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY || '',
     },
-    maxFileSize: parseInt(process.env.MAX_FILE_SIZE || '10737418240', 10), // 10GB default
-    allowedMimeTypes: (
-      process.env.ALLOWED_MIME_TYPES || 'image/*,application/pdf,video/*'
-    ).split(','),
+    // Both are enforced by the storage uploads (storage/objects/upload-policy.ts).
+    maxFileSize: parseMaxFileSize(process.env.MAX_FILE_SIZE), // 10GB default
+    allowedMimeTypes: parseAllowedMimeTypes(process.env.ALLOWED_MIME_TYPES),
     signedUrlExpiry: parseInt(process.env.SIGNED_URL_EXPIRY || '3600', 10), // 1 hour default
     partSize: parseInt(process.env.STORAGE_PART_SIZE || '10485760', 10), // 10MB default
   },
