@@ -508,10 +508,12 @@ export abstract class DataLakeBaseDriver implements DiscoveryDriver {
         throw new Error(`No bucket or container is known for table "${ref.name}": write it as database.schema.table`);
       }
       const schema = ref.schema ?? (options?.['defaultSchema'] as string | undefined);
-      const at = schema ? { schema, name: ref.name } : await folders.find(database, ref.name);
+      // S9: a name written with its folder is a table only when the folder lists it. In DuckDB
+      // `data.csv` is also a file name: nothing is registered or sent for a name the catalog lacks
+      const at = schema ? await folders.findIn(database, schema, ref.name) : await folders.find(database, ref.name);
       if (!at) {
-        // The regular expression also finds names that are no tables (a CTE): DuckDB judges those
-        if (!exact) continue;
+        // The regular expression also finds bare names that are no tables (a CTE): DuckDB judges those
+        if (!exact && !schema) continue;
         // In DuckDB's words, which the error classes and name suggestions read
         throw new Error(`Catalog Error: Table with name ${ref.name} does not exist!`);
       }
@@ -537,6 +539,8 @@ const FOLDERS_AT_ONCE = 8;
 /** The tables of each database, listed when a statement first names a table without its folder. */
 export class LakeFolders {
   private readonly listed = new Map<string, { at: number; tables: TableInfo[] }>();
+  /** The tables of one folder, by database and folder. */
+  private readonly folders = new Map<string, { at: number; tables: TableInfo[] }>();
 
   constructor(
     private readonly listSchemas: (database: string) => Promise<SchemaInfo[]>,
@@ -558,6 +562,24 @@ export class LakeFolders {
       throw new Error(`Ambiguous table name "${name}": it can be ${places}. Write it as schema.table`);
     }
     return found[0] ? { schema: found[0].schema, name: found[0].name } : null;
+  }
+
+  /**
+   * The table of this name in one folder, as the listing of the folder names
+   * it: as written, else with letter case aside when that is one table. Null
+   * when the folder has none.
+   */
+  async findIn(database: string, schema: string, name: string): Promise<{ schema: string; name: string } | null> {
+    const key = JSON.stringify([database, schema]);
+    let known = this.folders.get(key);
+    if (!known || Date.now() - known.at >= FOLDERS_TTL_MS) {
+      known = { at: Date.now(), tables: await this.listTables(database, schema) };
+      this.folders.set(key, known);
+    }
+    const names = [...new Set(known.tables.map((t) => t.name))];
+    if (names.includes(name)) return { schema, name };
+    const alike = names.filter((n) => n.toLowerCase() === name.toLowerCase());
+    return alike.length === 1 ? { schema, name: alike[0] } : null;
   }
 
   private async tablesOf(database: string): Promise<TableInfo[]> {
