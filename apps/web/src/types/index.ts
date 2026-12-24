@@ -698,7 +698,7 @@ export interface UpdateLlmProviderRequest {
 // Ontologies
 // ==========================================
 
-export type OntologyStatus = 'creating' | 'ready' | 'failed';
+export type OntologyStatus = 'creating' | 'ready' | 'failed' | 'deleting';
 
 /** The five steps of a build, in order (#690, D2). */
 export type OntologyBuildStepKey = 'load_graph' | 'embed_graph' | 'seed_concepts' | 'project_concepts' | 'embed_concepts';
@@ -740,6 +740,53 @@ export interface OntologyBuildReport {
   concepts?: { checked?: number; gaps?: string[] };
 }
 
+/** The five steps of a deletion, in order (#744). */
+export type OntologyDeletionStepKey = 'take_out_of_use' | 'delete_graph' | 'delete_glossary' | 'delete_chats' | 'delete_rest';
+/** Why a deletion stopped; its sentence is in `deletionText.ts`. */
+export type OntologyDeletionErrorCode = 'graph_unavailable' | 'database_error' | 'internal';
+
+export interface OntologyDeletionStep {
+  key: OntologyDeletionStepKey;
+  state: 'waiting' | 'running' | 'done' | 'failed';
+  done: number;
+  /** Null until the step has been counted. */
+  total: number | null;
+  errorCode: OntologyDeletionErrorCode | null;
+}
+
+/** The progress of an ontology's deletion (#747). There is no "completed": the ontology is gone then. */
+export interface OntologyDeletion {
+  status: 'running' | 'stopped';
+  /** A whole number, 0 to 99. */
+  percent: number;
+  /** The step that runs or stopped, counted from 1. */
+  stepIndex: number;
+  stepCount: number;
+  steps: OntologyDeletionStep[];
+  errorCode: OntologyDeletionErrorCode | null;
+  startedAt: string;
+  startedBy: { id: string; displayName: string | null } | null;
+  stoppedAt: string | null;
+}
+
+/** What a deletion would take away (#749): counts only. */
+export interface OntologyDeletionPreview {
+  chats: { count: number; people: number; yours: number; activeShares: number };
+  concepts: { count: number; byPeople: number };
+  verifiedQueries: number;
+  /** Null when the graph could not be counted; that is not zero. */
+  graph: { datasets: number; fields: number; metrics: number; relationships: number } | null;
+  checkups: number;
+  semanticModel: { id: string; name: string };
+  /** Why the deletion would be refused now. */
+  blockedBy: 'ONTOLOGY_BUILDING' | 'ONTOLOGY_DELETING' | null;
+}
+
+/** `details` of the 409 `SEMANTIC_MODEL_IN_USE` that refuses to delete a semantic model (#746). */
+export interface SemanticModelInUseDetails {
+  ontologies: { id: string; name: string }[];
+}
+
 export interface Ontology {
   id: string;
   name: string;
@@ -759,6 +806,8 @@ export interface Ontology {
   benchmarkSuiteKey?: string | null;
   /** The latest build; null for an ontology built before builds were recorded, absent on older APIs. */
   build?: OntologyBuild | null;
+  /** The deletion that runs or stopped, while `status` is `deleting`; else null. Absent on older APIs. */
+  deletion?: OntologyDeletion | null;
   createdByUserId: string | null;
   createdAt: string;
   updatedAt: string;
