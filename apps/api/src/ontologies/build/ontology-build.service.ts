@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { errorClass } from './build-error-code';
 import { initialSteps, interruptedBuild, parseSteps, retrySteps, type BuildKind, type BuildStep } from './build-steps';
-import { OntologyBuildRecorder, type BuildSnapshot } from './ontology-build-recorder';
+import { OntologyBuildRecorder, type AlongsideWrite, type BuildSnapshot } from './ontology-build-recorder';
 
 const asJson = (value: unknown): Prisma.InputJsonValue => value as Prisma.InputJsonValue;
 
@@ -83,16 +83,22 @@ export class OntologyBuildService {
     const { ontologyId } = snapshot;
     this.active.add(ontologyId);
     return new OntologyBuildRecorder(snapshot, {
-      write: (next) => this.write(next),
+      write: (next, alongside) => this.write(next, alongside),
       onWriteError: (error) =>
         this.logger.warn(`Could not record the build progress of ontology ${ontologyId} (${errorClass(error)})`),
       onFinished: () => this.active.delete(ontologyId),
     });
   }
 
-  private async write({ ontologyId, steps, report, ...columns }: BuildSnapshot): Promise<void> {
+  private async write<T>(
+    { ontologyId, steps, report, ...columns }: BuildSnapshot,
+    alongside?: AlongsideWrite<T>,
+  ): Promise<T | undefined> {
     const data = { ...columns, steps: asJson(steps), report: report === null ? Prisma.DbNull : asJson(report) };
-    await this.prisma.ontologyBuild.upsert({ where: { ontologyId }, create: { ontologyId, ...data }, update: data });
+    const row = this.prisma.ontologyBuild.upsert({ where: { ontologyId }, create: { ontologyId, ...data }, update: data });
+    if (alongside) return (await this.prisma.$transaction([alongside(), row]))[0];
+    await row;
+    return undefined;
   }
 
   private async stepsToRetry(ontologyId: string): Promise<BuildStep[]> {

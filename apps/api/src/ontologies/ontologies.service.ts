@@ -28,7 +28,10 @@ import { UpdateOntologyDto } from './dto/update-ontology.dto';
 import { exportGraphToTurtle } from './utils/rdf-exporter.util';
 import { hashSemanticModel } from '../semantic-models/utils/semantic-model-hash';
 import { BusinessProjectionService } from './business/business-projection.service';
-import { toBuildView } from './build/build-steps';
+import { buildErrorCode, errorClass, type BuildErrorCode } from './build/build-error-code';
+import { toBuildView, type BuildKind, type BuildStepKey } from './build/build-steps';
+import type { EmbeddingOutcome } from './build/embedding-outcome';
+import { OntologyBuildRecorder, type BuildSnapshot } from './build/ontology-build-recorder';
 import { OntologyBuildService } from './build/ontology-build.service';
 
 /** Error message of an ontology whose creation was cut short by an API restart (#535). */
@@ -66,6 +69,23 @@ export function benchmarkSuiteKeyOf(ontology: {
 }): string | null | undefined {
   if (!ontology.benchmarkSuiteInstalls && !ontology.benchmarkGeneratedInstalls) return undefined;
   return ontology.benchmarkSuiteInstalls?.[0]?.suiteKey ?? ontology.benchmarkGeneratedInstalls?.[0]?.suiteKey ?? null;
+}
+
+/** What `load_graph` gave: the counts, or the error that ends the build. */
+type GraphLoad = { nodeCount: number; relationshipCount: number } | { error: unknown };
+
+/** What the `seed_concepts` step found or wrote. */
+interface ConceptStepResult {
+  concepts: number;
+  failed?: BuildErrorCode;
+  /** The semantic model has no datasets, so there are no concepts to build. */
+  skipped?: boolean;
+}
+
+/** The outcome of a build in audit meta: keys and codes only. */
+function buildAuditFields({ status, steps }: Pick<BuildSnapshot, 'status' | 'steps'>) {
+  const step = steps.find((s) => s.state === 'failed');
+  return { buildStatus: status, failedStep: step?.key ?? null, failedStepCode: step?.errorCode ?? null };
 }
 
 @Injectable()
@@ -201,7 +221,7 @@ export class OntologiesService implements OnApplicationBootstrap {
    */
   async create(dto: CreateOntologyDto, userId: string) {
     const { ontology, model } = await this.createRecord(dto, userId);
-    return this.build(ontology, model, userId);
+    return this.build(ontology, model, userId, await this.startBuild(ontology.id, 'create', userId));
   }
 
   /**
@@ -216,10 +236,12 @@ export class OntologiesService implements OnApplicationBootstrap {
     const { ontology, model } = await this.createRecord(dto, userId);
     const id: string = ontology.id;
     this.runningBuilds.add(id);
-    void this.build(ontology, model, userId)
+    const recorder = await this.startBuild(id, 'create', userId);
+    const answer = this.mapOntology({ ...ontology, build: recorder.snapshot() });
+    void this.build(ontology, model, userId, recorder)
       .catch(async (error) => {
         const reason = error instanceof Error ? error.message : String(error);
-        this.logger.error(`Background creation of ontology ${id} failed: ${reason}`);
+        this.logger.error(`Background creation of ontology ${id} failed (${errorClass(error)})`);
         try {
           // Only a row still `creating`: a build that failed after the graph
           // was built (the audit write, say) keeps its `ready` graph.
@@ -229,14 +251,12 @@ export class OntologiesService implements OnApplicationBootstrap {
           });
         } catch (markError) {
           this.logger.error(
-            `Could not mark ontology ${id} failed: ${
-              markError instanceof Error ? markError.message : String(markError)
-            }`,
+            `Could not mark ontology ${id} failed (${errorClass(markError)})`,
           );
         }
       })
       .finally(() => this.runningBuilds.delete(id));
-    return this.mapOntology(ontology);
+    return answer;
   }
 
   /** Check the semantic model and create the PG record with status 'creating'. */
@@ -284,89 +304,37 @@ export class OntologiesService implements OnApplicationBootstrap {
   }
 
   /**
-   * Build a `creating` ontology: the Neo4j graph, then `ready` (with counts
-   * and the model hash) or `failed`, the business seed, the audit event and
-   * the value index schedule.
+   * Build a `creating` ontology: the five steps, then `ready` (with counts and
+   * the model hash) or `failed` together with the end of the recorded build,
+   * the audit event and the value index schedule.
    */
-  private async build(created: any, model: any, userId: string) {
-    let ontology = created;
-
-    try {
-      // Create graph in Neo4j
-      const { nodeCount, relationshipCount } =
-        await this.neoOntologyService.createGraph(
-          ontology.id,
-          model,
-        );
-
-      // Update PG record with success. The model hash marks what the graph
-      // was built from ("ontology out of date" when the model changes, BM.6).
-      ontology = await this.prisma.ontology.update({
-        where: { id: ontology.id },
-        data: {
-          status: 'ready',
-          nodeCount,
-          relationshipCount,
-          sourceModelHash: hashSemanticModel(model),
-        },
-        include: {
-          semanticModel: {
-            select: {
-              name: true,
-              status: true,
-            },
-          },
-        },
-      });
-
-      this.logger.log(
-        `Ontology ${ontology.name} created successfully by user ${userId}`,
-      );
-    } catch (error) {
-      // Update PG record with failure
-      const errorMessage =
-        error instanceof Error ? error.message : 'Unknown error';
-
-      ontology = await this.prisma.ontology.update({
-        where: { id: ontology.id },
-        data: {
-          status: 'failed',
-          errorMessage,
-        },
-        include: {
-          semanticModel: {
-            select: {
-              name: true,
-              status: true,
-            },
-          },
-        },
-      });
-
-      this.logger.error(
-        `Failed to create ontology graph for ${ontology.name}`,
-        error,
-      );
-    }
-
-    // Business layer (BO.5): a draft seeded from the semantic model once the
-    // physical graph exists. A failed seed is logged and recorded, never
-    // fails the ontology.
+  private async build(created: any, model: any, userId: string, recorder: OntologyBuildRecorder) {
+    const id: string = created.id;
     let businessSeed: CreationSeedResult | undefined;
-    if (ontology.status === 'ready' && this.businessSeedService) {
-      businessSeed = await this.businessSeedService.seedAtCreation(ontology.id, userId);
-    }
+    const load = await this.runSteps(recorder, id, model, {
+      seedConcepts: async (seeder) => {
+        businessSeed = await seeder.seedAtCreation(id, userId, { project: false });
+        return {
+          concepts: businessSeed.conceptCount,
+          failed: businessSeed.status === 'failed' ? (businessSeed.errorCode ?? 'internal') : undefined,
+          skipped: businessSeed.reason === 'no_datasets',
+        };
+      },
+    });
+    const ontology = await this.endBuild(recorder, id, model, load);
+    if (ontology.status === 'ready') this.logger.log(`Ontology ${ontology.name} created by user ${userId}`);
 
     // Create audit event
     await this.createAuditEvent(
       userId,
       'ontology.created',
       'ontology',
-      ontology.id,
+      id,
       {
         name: ontology.name,
         semanticModelId: ontology.semanticModelId,
         status: ontology.status,
+        ...buildAuditFields(ontology.build),
         ...(businessSeed
           ? { businessSeed: businessSeed.status, businessSeedConcepts: businessSeed.conceptCount }
           : {}),
@@ -374,11 +342,146 @@ export class OntologiesService implements OnApplicationBootstrap {
     );
 
     // Value index (DA2.14): built in the background, never fails the ontology
-    if (ontology.status === 'ready') void this.valueIndexService?.scheduleRefresh(ontology.id);
+    if (ontology.status === 'ready') void this.valueIndexService?.scheduleRefresh(id);
 
     return businessSeed
       ? { ...this.mapOntology(ontology), businessSeed }
       : this.mapOntology(ontology);
+  }
+
+  /** Starts the record of a build. Never throws. */
+  private async startBuild(id: string, kind: BuildKind, userId: string): Promise<OntologyBuildRecorder> {
+    return this.builds ? this.builds.start(id, kind, userId) : OntologyBuildRecorder.unrecorded(id, kind);
+  }
+
+  /**
+   * The five steps of a build (epic #690, D2), each recorded with its real
+   * counts and how it ended. Never throws. A failed `load_graph` ends the
+   * build; a failed `embed_graph` does not stop the next steps; after a failed
+   * `seed_concepts` or `project_concepts` the later ones stay `waiting`.
+   * Returns the counts of the graph, or the error that stopped its load.
+   */
+  private async runSteps(
+    recorder: OntologyBuildRecorder,
+    id: string,
+    model: any,
+    options: { replaceGraph?: boolean; seedConcepts: (seeder: BusinessSeedService) => Promise<ConceptStepResult> },
+  ): Promise<GraphLoad> {
+    const failed = async (key: BuildStepKey, error: unknown) => {
+      const code = buildErrorCode(error, key);
+      // The kind of error only: its message can hold content of the model.
+      this.logger.error(`Build of ontology ${id}: step ${key} failed (${code}, ${errorClass(error)})`);
+      await recorder.stepEnded(key, 'failed', code);
+    };
+
+    let load: GraphLoad;
+    await recorder.stepStarted('load_graph', 0);
+    try {
+      if (options.replaceGraph) await this.neoOntologyService.deleteGraph(id);
+      load = await this.neoOntologyService.loadGraph(id, model, {
+        onProgress: (done, total) => recorder.advance('load_graph', done, total),
+      });
+    } catch (error) {
+      await failed('load_graph', error);
+      return { error };
+    }
+    await recorder.stepEnded('load_graph', 'done');
+
+    await recorder.stepStarted('embed_graph', 0);
+    try {
+      const outcome = await this.neoOntologyService.embedGraph(id, model, {
+        onProgress: (done, total) => recorder.advance('embed_graph', done, total),
+      });
+      await this.endEmbedding(recorder, 'embed_graph', outcome);
+    } catch (error) {
+      await failed('embed_graph', error);
+    }
+
+    const seeder = this.businessSeedService;
+    const projection = this.businessProjection;
+    if (!seeder || !projection) return load;
+
+    await recorder.stepStarted('seed_concepts', 0);
+    try {
+      const { concepts, failed: code, skipped } = await options.seedConcepts(seeder);
+      if (skipped) {
+        for (const key of ['seed_concepts', 'project_concepts', 'embed_concepts'] as const) {
+          await recorder.skip(key, 'no_datasets');
+        }
+        return load;
+      }
+      if (code) {
+        await recorder.stepEnded('seed_concepts', 'failed', code);
+        return load;
+      }
+      recorder.advance('seed_concepts', concepts, concepts);
+      await recorder.stepEnded('seed_concepts', 'done');
+      await recorder.stepStarted('project_concepts', concepts);
+    } catch (error) {
+      await failed('seed_concepts', error);
+      return load;
+    }
+
+    let projected = false;
+    try {
+      const result = await projection.refresh(id, undefined, {
+        onProjectProgress: (done) => recorder.advance('project_concepts', done),
+        onProjected: () => {
+          projected = true;
+          void recorder.stepEnded('project_concepts', 'done');
+          void recorder.stepStarted('embed_concepts', 0);
+        },
+        onEmbedProgress: (done, total) => recorder.advance('embed_concepts', done, total),
+      });
+      // Null: the ontology is gone, which its `creating` status prevents.
+      if (!result) throw new Error('the ontology does not exist');
+      await this.endEmbedding(recorder, 'embed_concepts', result.embedding);
+    } catch (error) {
+      await failed(projected ? 'embed_concepts' : 'project_concepts', error);
+    }
+    return load;
+  }
+
+  /** A text without a vector is a failed step: search by meaning would miss it silently. */
+  private async endEmbedding(
+    recorder: OntologyBuildRecorder,
+    key: 'embed_graph' | 'embed_concepts',
+    outcome: EmbeddingOutcome,
+  ): Promise<void> {
+    if (outcome.noProvider) await recorder.skip(key, 'no_embedding_provider');
+    else if (outcome.failed > 0) await recorder.stepEnded(key, 'failed', outcome.errorCode ?? 'embedding_failed');
+    else await recorder.stepEnded(key, 'done');
+  }
+
+  /**
+   * Ends the build: the ontology becomes `ready` or `failed` in the same
+   * transaction as the build row. The API reads the ontology, then its build:
+   * it can answer `creating` with an ended build for one moment, but never
+   * `ready` with this build still running. When only the build row cannot be
+   * written, the status is written alone. The
+   * model hash marks what the graph was built from ("ontology out of date"
+   * when the model changes, BM.6). Returns the ontology with its build.
+   */
+  private async endBuild(recorder: OntologyBuildRecorder, id: string, model: any, load: GraphLoad): Promise<any> {
+    const data =
+      'error' in load
+        ? { status: 'failed' as const, errorMessage: load.error instanceof Error ? load.error.message : 'Unknown error' }
+        : {
+            status: 'ready' as const,
+            nodeCount: load.nodeCount,
+            relationshipCount: load.relationshipCount,
+            errorMessage: null,
+            sourceModelHash: hashSemanticModel(model),
+          };
+    const update = () =>
+      this.prisma.ontology.update({
+        where: { id },
+        data,
+        include: { semanticModel: { select: { name: true, status: true } } },
+      });
+    // `finish` makes it `partial` when a step failed or never ran.
+    const ontology = (await recorder.finish(data.status === 'ready' ? 'completed' : 'failed', undefined, update)) ?? (await update());
+    return { ...ontology, build: recorder.snapshot() };
   }
 
   /**
@@ -482,9 +585,11 @@ export class OntologiesService implements OnApplicationBootstrap {
   /**
    * Rebuild an ontology's graph from its linked semantic model.
    *
-   * Sets status `creating`, deletes the Neo4j graph, reloads it (version 2:
-   * metrics, model context, keys, synonyms) and regenerates embeddings, then
-   * sets `ready` with fresh counts or `failed` with the error. The ontology id
+   * Sets status `creating` and runs the five steps of a build: replaces the
+   * Neo4j graph (version 2: metrics, model context, keys, synonyms), embeds it,
+   * checks the business concepts, projects and embeds them. Then sets `ready`
+   * with fresh counts, or `failed` with the error when the graph could not be
+   * loaded. The ontology id
    * is kept, so its chats and preferences are kept. Audited as
    * `ontology.rebuilt`.
    *
@@ -527,49 +632,17 @@ export class OntologiesService implements OnApplicationBootstrap {
       throw new ConflictException('Ontology graph is already being built');
     }
 
-    const include = {
-      semanticModel: {
-        select: {
-          name: true,
-          status: true,
-        },
+    const recorder = await this.startBuild(id, 'rebuild', userId);
+    let business: RebuildBusinessReport | undefined;
+    const load = await this.runSteps(recorder, id, semanticModel.model, {
+      replaceGraph: true,
+      seedConcepts: async (seeder) => {
+        business = await seeder.afterRebuild(id, { project: false });
+        return { concepts: business.concepts, failed: business.checked ? undefined : (business.errorCode ?? 'internal') };
       },
-    };
-
-    let ontology: any;
-    try {
-      await this.neoOntologyService.deleteGraph(id);
-      const { nodeCount, relationshipCount } =
-        await this.neoOntologyService.createGraph(id, semanticModel.model);
-
-      ontology = await this.prisma.ontology.update({
-        where: { id },
-        data: {
-          status: 'ready',
-          nodeCount,
-          relationshipCount,
-          errorMessage: null,
-          sourceModelHash: hashSemanticModel(semanticModel.model),
-        },
-        include,
-      });
-
-      this.logger.log(`Ontology ${existing.name} rebuilt by user ${userId}`);
-    } catch (error) {
-      const errorMessage =
-        error instanceof Error ? error.message : 'Unknown error';
-
-      ontology = await this.prisma.ontology.update({
-        where: { id },
-        data: {
-          status: 'failed',
-          errorMessage,
-        },
-        include,
-      });
-
-      this.logger.error(`Failed to rebuild ontology graph for ${existing.name}`, error);
-    }
+    });
+    const ontology = await this.endBuild(recorder, id, semanticModel.model, load);
+    if (ontology.status === 'ready') this.logger.log(`Ontology ${existing.name} rebuilt by user ${userId}`);
 
     // The cached join topology is stale whether the rebuild worked or not
     this.joinPathResolver.invalidate(id);
@@ -582,15 +655,11 @@ export class OntologiesService implements OnApplicationBootstrap {
       verifiedQueries = await this.verifiedQueriesService.revalidateForOntology(id, userId);
     }
 
-    let business: RebuildBusinessReport | undefined;
-    if (ontology.status === 'ready' && this.businessSeedService) {
-      business = await this.businessSeedService.afterRebuild(id);
-    }
-
     await this.createAuditEvent(userId, 'ontology.rebuilt', 'ontology', id, {
       name: existing.name,
       semanticModelId: existing.semanticModelId,
       status: ontology.status,
+      ...buildAuditFields(ontology.build),
       dataAgentEnabled: ontology.dataAgentEnabled,
       ...this.benchmarkSuiteField(ontology),
       nodeCount: ontology.nodeCount,

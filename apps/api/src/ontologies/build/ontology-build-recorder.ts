@@ -1,5 +1,7 @@
+import type { Prisma } from '@prisma/client';
 import type { BuildErrorCode, BuildSkipCode } from './build-error-code';
 import {
+  initialSteps,
   isFinished,
   toCount,
   type BuildKind,
@@ -28,8 +30,12 @@ export interface BuildSnapshot {
   finishedAt: Date | null;
 }
 
+/** A statement written in one transaction with the end of the build. Called once per attempt. */
+export type AlongsideWrite<T> = () => Prisma.PrismaPromise<T>;
+
 export interface BuildRecorderHooks {
-  write: (snapshot: BuildSnapshot) => Promise<void>;
+  /** Writes the row; with `alongside`, both or neither, and returns what that statement returned. */
+  write: <T>(snapshot: BuildSnapshot, alongside?: AlongsideWrite<T>) => Promise<T | undefined>;
   /** A write failed. The build goes on. */
   onWriteError: (error: unknown) => void;
   /** The build ended and its last write was made or given up. */
@@ -43,7 +49,7 @@ export interface BuildRecorderHooks {
  * one, and a step's counts and state never go back.
  */
 export class OntologyBuildRecorder {
-  private chain: Promise<void> = Promise.resolve();
+  private chain: Promise<unknown> = Promise.resolve();
   private pending = 0;
   private lastWriteAt = 0;
   private timer: NodeJS.Timeout | null = null;
@@ -53,14 +59,31 @@ export class OntologyBuildRecorder {
     private readonly hooks: BuildRecorderHooks,
   ) {}
 
+  /** A recorder that stores nothing, for a service built without the build table. */
+  static unrecorded(ontologyId: string, kind: BuildKind): OntologyBuildRecorder {
+    return new OntologyBuildRecorder(
+      {
+        ontologyId,
+        kind,
+        status: 'running',
+        steps: initialSteps(),
+        report: null,
+        startedByUserId: null,
+        startedAt: new Date(),
+        finishedAt: null,
+      },
+      { write: async (_snapshot, alongside) => alongside?.(), onWriteError: () => undefined },
+    );
+  }
+
   /** A copy of what has been recorded so far. */
   snapshot(): BuildSnapshot {
     return { ...this.state, steps: this.state.steps.map((step) => ({ ...step })) };
   }
 
   /** Writes the row as it stands. */
-  save(): Promise<void> {
-    return this.enqueue();
+  async save(): Promise<void> {
+    await this.enqueue();
   }
 
   async stepStarted(key: BuildStepKey, total: number): Promise<void> {
@@ -71,12 +94,18 @@ export class OntologyBuildRecorder {
     await this.enqueue();
   }
 
-  /** `done` is the count so far, not an increment. Returns at once. */
-  advance(key: BuildStepKey, done: number): void {
+  /**
+   * `done` is the count so far, not an increment. `total` counts only for a
+   * step that started before its total was known (0): a total that changed
+   * later could lower the percentage. Returns at once.
+   */
+  advance(key: BuildStepKey, done: number, total = 0): void {
     const step = this.openStep(key);
     if (!step || step.state !== 'running') return;
+    const known = step.total > 0 || toCount(total) === 0;
+    if (!known) step.total = toCount(total);
     const next = Math.min(toCount(done), step.total);
-    if (next <= step.done) return;
+    if (known && next <= step.done) return;
     step.done = next;
     this.scheduleProgress();
   }
@@ -101,17 +130,23 @@ export class OntologyBuildRecorder {
   /**
    * Ends the build. A step still running failed (`internal`), and a build with
    * a step that neither finished nor was skipped is never `completed`.
+   *
+   * `alongside` is the write of the ontology's new status: in one transaction,
+   * so nobody reads a ready ontology with a running build. Returns its result,
+   * or undefined when the transaction failed each time; the caller then writes
+   * the status alone.
    */
-  async finish(status: BuildOutcome, report?: BuildReport): Promise<void> {
-    if (this.state.status !== 'running') return;
+  async finish<T = void>(status: BuildOutcome, report?: BuildReport, alongside?: AlongsideWrite<T>): Promise<T | undefined> {
+    if (this.state.status !== 'running') return undefined;
     for (const step of this.state.steps) {
       if (step.state === 'running') Object.assign(step, { state: 'failed', errorCode: 'internal' });
     }
     this.state.status = status === 'completed' && !this.state.steps.every(isFinished) ? 'partial' : status;
     this.state.finishedAt = new Date();
     if (report) this.state.report = report;
-    await this.enqueue(FINAL_WRITE_ATTEMPTS);
+    const written = await this.enqueue(FINAL_WRITE_ATTEMPTS, alongside);
     this.hooks.onFinished?.();
+    return written;
   }
 
   /** The step while it can still change. */
@@ -136,29 +171,31 @@ export class OntologyBuildRecorder {
     this.timer.unref?.();
   }
 
-  private enqueue(attempts = 1): Promise<void> {
+  private enqueue<T>(attempts = 1, alongside?: AlongsideWrite<T>): Promise<T | undefined> {
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
     const snapshot = this.snapshot();
     this.pending++;
     this.lastWriteAt = Date.now();
-    this.chain = this.chain.then(async () => {
+    const written = this.chain.then(async () => {
       this.lastWriteAt = Date.now();
-      await this.write(snapshot, attempts);
+      const result = await this.write(snapshot, attempts, alongside);
       this.pending--;
+      return result;
     });
-    return this.chain;
+    this.chain = written;
+    return written;
   }
 
-  private async write(snapshot: BuildSnapshot, attempts: number): Promise<void> {
+  private async write<T>(snapshot: BuildSnapshot, attempts: number, alongside?: AlongsideWrite<T>): Promise<T | undefined> {
     for (let attempt = 1; attempt <= attempts; attempt++) {
       try {
-        await this.hooks.write(snapshot);
-        return;
+        return await this.hooks.write(snapshot, alongside);
       } catch (error) {
         this.hooks.onWriteError(error);
         if (attempt < attempts) await new Promise((resolve) => setTimeout(resolve, FINAL_WRITE_RETRY_MS));
       }
     }
+    return undefined;
   }
 }

@@ -376,6 +376,8 @@ export class BusinessOntologyService {
     documents: { ontology: Pick<OntologyDocument, 'concepts'> & Partial<OntologyDocument>; mapping?: MappingDocument },
     mode: 'replace' | 'add_missing' | 'map_unmapped',
     userId: string | null,
+    /** False when the caller projects the concepts itself. */
+    project = true,
   ): Promise<WriteResult> {
     const result = await this.write(ontologyId, { userId, origin: 'seeded', reviewStatus: 'draft' }, (layer) =>
       mode === 'map_unmapped'
@@ -389,7 +391,7 @@ export class BusinessOntologyService {
       changed: result.diff.changed.length,
       removed: result.diff.removed.length,
     });
-    await this.refresh(ontologyId, result.diff);
+    if (project) await this.refresh(ontologyId, result.diff);
     return result;
   }
 

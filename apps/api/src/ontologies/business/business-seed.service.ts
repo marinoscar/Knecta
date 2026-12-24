@@ -1,5 +1,6 @@
 import { BadRequestException, ConflictException, Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
+import { buildErrorCode, errorClass, type BuildErrorCode } from '../build/build-error-code';
 import type { BusinessProblem } from './business-edit';
 import { BusinessOntologyService } from './business-ontology.service';
 import { BusinessOntologyReadService } from './business-ontology-read.service';
@@ -70,6 +71,8 @@ export interface SeedOutcome {
 export interface CreationSeedResult {
   status: 'seeded' | 'skipped' | 'failed';
   conceptCount: number;
+  /** Only when it failed. */
+  errorCode?: BuildErrorCode;
   /** Why it was skipped or failed (no values, expressions or documents). */
   reason?: string;
 }
@@ -83,6 +86,17 @@ export interface RebuildBusinessReport {
   /** Concepts whose mapping references a dataset or field the new semantic model lacks. */
   gaps: MappingGap[];
   reason?: string;
+  /** Only when the re-validation could not run. */
+  errorCode?: BuildErrorCode;
+}
+
+export interface ProjectOption {
+  /**
+   * False when the caller refreshes the projection itself, to follow it: an
+   * ontology build reports the concepts and their projection as separate steps
+   * (OB.4). Default true.
+   */
+  project?: boolean;
 }
 
 export interface BackfillResult {
@@ -132,7 +146,12 @@ export class BusinessSeedService {
    * with the stored concept, for `map_unmapped` to repair. 400 when the
    * semantic model has no data.
    */
-  async seedOntology(ontologyId: string, mode: SeedMode, userId: string | null): Promise<SeedOutcome> {
+  async seedOntology(
+    ontologyId: string,
+    mode: SeedMode,
+    userId: string | null,
+    { project = true }: ProjectOption = {},
+  ): Promise<SeedOutcome> {
     const layer = await this.reader.loadLayer(ontologyId, { withSemanticModel: true });
     const semanticModel = layer.ontology.semanticModel;
     if (!semanticModel) throw new BadRequestException('The linked semantic model has no data');
@@ -160,6 +179,7 @@ export class BusinessSeedService {
       { ontology: seed.ontology, mapping: seed.mapping },
       addMissing ? 'add_missing' : 'replace',
       userId,
+      project,
     );
     this.logger.log(
       `Business seed (${mode}) of ontology ${ontologyId}: ${result.diff.added.length} concepts added, layer version ${result.layerVersion}`,
@@ -306,7 +326,7 @@ export class BusinessSeedService {
    * At ontology creation, after the physical graph is built. Never throws:
    * a failure is logged and returned so the caller records it.
    */
-  async seedAtCreation(ontologyId: string, userId: string): Promise<CreationSeedResult> {
+  async seedAtCreation(ontologyId: string, userId: string, options: ProjectOption = {}): Promise<CreationSeedResult> {
     try {
       const layer = await this.reader.loadLayer(ontologyId, { withSemanticModel: true });
       if (!this.hasDatasets(layer.ontology.semanticModel)) {
@@ -315,11 +335,11 @@ export class BusinessSeedService {
       if (layer.model !== null || layer.concepts.length > 0) {
         return { status: 'skipped', conceptCount: layer.concepts.length, reason: 'exists' };
       }
-      const outcome = await this.seedOntology(ontologyId, 'initial', userId);
+      const outcome = await this.seedOntology(ontologyId, 'initial', userId, options);
       return { status: 'seeded', conceptCount: outcome.added.length };
     } catch (error) {
-      this.logger.error(`Business seed of new ontology ${ontologyId} failed; the ontology is kept: ${message(error)}`);
-      return { status: 'failed', conceptCount: 0, reason: message(error).slice(0, 500) };
+      this.logger.error(`Business seed of new ontology ${ontologyId} failed; the ontology is kept (${errorClass(error)})`);
+      return { status: 'failed', conceptCount: 0, errorCode: buildErrorCode(error, 'seed_concepts'), reason: message(error).slice(0, 500) };
     }
   }
 
@@ -328,7 +348,7 @@ export class BusinessSeedService {
    * semantic model, report concepts whose mapped dataset (or field) is gone,
    * and refresh the projection. Writes no concept. Never throws.
    */
-  async afterRebuild(ontologyId: string): Promise<RebuildBusinessReport> {
+  async afterRebuild(ontologyId: string, { project = true }: ProjectOption = {}): Promise<RebuildBusinessReport> {
     let report: RebuildBusinessReport;
     try {
       const layer = await this.reader.loadLayer(ontologyId, { withSemanticModel: true });
@@ -339,12 +359,19 @@ export class BusinessSeedService {
         gaps: findMappingGaps(layer.mappings, layer.ontology.semanticModel),
       };
     } catch (error) {
-      this.logger.error(`Business re-validation after rebuild of ontology ${ontologyId} failed: ${message(error)}`);
-      return { checked: false, concepts: 0, mappings: 0, gaps: [], reason: message(error).slice(0, 500) };
+      this.logger.error(`Business re-validation after rebuild of ontology ${ontologyId} failed (${errorClass(error)})`);
+      return {
+        checked: false,
+        concepts: 0,
+        mappings: 0,
+        gaps: [],
+        reason: message(error).slice(0, 500),
+        errorCode: buildErrorCode(error, 'seed_concepts'),
+      };
     }
     // Also without concepts: a full refresh then removes the nodes a lost deletion left behind (#586)
     try {
-      await this.projection.refresh(ontologyId);
+      if (project) await this.projection.refresh(ontologyId);
     } catch (error) {
       this.logger.error(`Business projection refresh after rebuild of ontology ${ontologyId} failed: ${message(error)}`);
     }
