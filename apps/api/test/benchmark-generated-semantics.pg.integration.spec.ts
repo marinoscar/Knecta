@@ -5,14 +5,24 @@
  * ontology, score it against gold, reuse the cache, and check that restore
  * keeps the generated variant unless asked and that uninstall removes it.
  *
- * The fake model answers from the gold model with known mistakes: one
- * relationship missed and one wrong one proposed (rejected by the SMQ.7
- * relationship proof, so it never reaches the model), one primary key dropped, and
- * metrics that match gold by result but not by text, plus a wrong one. No
- * LLM or embedding key is used; no token is spent.
+ * The fake model answers each structured call of the agent (describe,
+ * relationships, domains, metrics, verifier) from the gold model, with known
+ * mistakes:
+ * - relationships: the one join with no declared foreign key
+ *   (`stores.manager_id`) is not picked, so it is missed, and one wrong join
+ *   is proposed, which the SMQ.7 proof rejects;
+ * - metrics: two that match gold by result but not by text (one also under
+ *   another name), one wrong one, and one plain single-column sum, which the
+ *   SMQ.8 check rejects.
+ * The model cannot drop a primary key any more: keys come from the catalog
+ * (SMQ.6, `describe/describe-output.ts`), so every gold primary key is found.
  *
- * Opt-in: runs only when BENCHMARK_SUITE_IT=1 (same requirements as
- * benchmark-suites.pg.integration.spec.ts).
+ * No LLM or embedding key is used; no token is spent.
+ *
+ * Opt-in: runs only when BENCHMARK_SUITE_IT=1; the CI job "Benchmarks End to
+ * End (fake model)" runs it. A Neo4j that is not there fails it. For a local
+ * run without Neo4j only, E2E_MEMORY_GRAPH=1 holds the graph in memory
+ * (`helpers/memory-graph.ts`; refused when CI is set).
  *
  *   BENCHMARK_SUITE_IT=1 POSTGRES_HOST=127.0.0.1 POSTGRES_DB=appdb_256 \
  *   BENCHMARK_DB_NAME=knecta_benchmark_256 NEO4J_HOST=127.0.0.1 NEO4J_PASSWORD=... \
@@ -25,6 +35,7 @@ import { FastifyAdapter, NestFastifyApplication } from '@nestjs/platform-fastify
 import { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import { AIMessage, type BaseMessage } from '@langchain/core/messages';
 import type { ChatResult } from '@langchain/core/outputs';
+import { RunnableLambda } from '@langchain/core/runnables';
 import { AppModule } from '../src/app.module';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { EmbeddingService } from '../src/embedding/embedding.service';
@@ -35,7 +46,9 @@ import { SuiteRegistry } from '../src/benchmarks/suites/suite-registry';
 import { GeneratedSemanticsService } from '../src/benchmarks/generated/generated-semantics.service';
 import { ComponentChecksService } from '../src/benchmarks/checks/component-checks.service';
 import { scoreSemanticModel } from '../src/benchmarks/generated/semantic-model-score';
+import { suiteSchemaTypes } from '../src/benchmarks/generated/suite-column-types';
 import type { RequestUser } from '../src/auth/interfaces/authenticated-user.interface';
+import { useMemoryGraph } from './helpers/memory-graph';
 
 const enabled = process.env.BENCHMARK_SUITE_IT === '1';
 const describeIf = enabled ? describe : describe.skip;
@@ -65,21 +78,35 @@ function vector(text: string): number[] {
   return Array.from({ length: 1536 }, (_, i) => (seed[i % 32] - 128) / 128 + (i % 7) / 100);
 }
 
-/** A chat model that answers the agent's three kinds of prompt from the gold model, with known mistakes. */
+/**
+ * A chat model that answers the agent's structured calls by their name. Each
+ * call goes through `invoke`, so the run counts its tokens as a provider's.
+ */
 class FakeSemanticLlm extends BaseChatModel {
-  calls = 0;
-  constructor(private readonly answer: (prompt: string) => string) {
+  /** The name of every call, in order. */
+  readonly names: string[] = [];
+  constructor(private readonly answer: (name: string, prompt: string) => unknown) {
     super({});
+  }
+  get calls(): number {
+    return this.names.length;
   }
   _llmType(): string {
     return 'fake-semantic';
   }
-  async _generate(messages: BaseMessage[]): Promise<ChatResult> {
-    this.calls += 1;
+  async _generate(messages: BaseMessage[], options: this['ParsedCallOptions']): Promise<ChatResult> {
+    const name = (options as { fakeCall?: string }).fakeCall ?? 'unstructured';
+    this.names.push(name);
     const prompt = messages.map((m) => (typeof m.content === 'string' ? m.content : JSON.stringify(m.content))).join('\n');
-    const text = this.answer(prompt);
+    const text = JSON.stringify(this.answer(name, prompt));
     const message = new AIMessage({ content: text, usage_metadata: { input_tokens: IN, output_tokens: OUT, total_tokens: IN + OUT } });
     return { generations: [{ text, message }], llmOutput: {} };
+  }
+  withStructuredOutput(_schema: unknown, options?: { name?: string }): any {
+    return RunnableLambda.from(async (messages: BaseMessage[], config) => {
+      const raw = await this.invoke(messages, { ...config, fakeCall: options?.name } as any);
+      return { raw, parsed: JSON.parse(raw.content as string) };
+    });
   }
 }
 
@@ -106,36 +133,60 @@ describeIf('Generated semantics (PostgreSQL + Neo4j integration, fake chat model
 
   const gold = () => app.get(SuiteRegistry).load(KEY).manifest.buildSemanticModel();
 
-  function answer(prompt: string): string {
+  /** A metric as `propose_metrics` returns it: columns named `dataset.field`, as its prompt asks. */
+  const metric = (name: string, expression: string, dataset: string) => ({
+    name,
+    expression,
+    datasets: [dataset],
+    description: name.replace(/_/g, ' '),
+    question: `What is the ${name.replace(/_/g, ' ')}?`,
+    synonyms: [],
+  });
+
+  function answer(call: string, prompt: string): unknown {
     const def = gold().semantic_model[0];
-    const schema = app.get(SuiteRegistry).load(KEY).manifest.schemaName;
-    const table = /## Table: ([\w.]+)/.exec(prompt)?.[1];
-    if (table) {
-      const name = table.split('.').pop()!;
-      const dataset: any = JSON.parse(JSON.stringify(def.datasets.find((d) => d.name === name)));
-      dataset.source = `${BENCH_DB}.${schema}.${name}`;
-      if (name === 'promotions') delete dataset.primary_key; // a missed primary key
-      const metrics: any[] = [];
-      const m = (n: string, e: string) => metrics.push({ name: n, expression: { dialects: [{ dialect: 'ANSI_SQL', expression: e } ] } });
-      // schema.table.column, as the agent's prompt asks
-      if (name === 'order_items') {
-        m('gross_revenue', `SUM(${schema}.order_items.line_total)`); // same as gold
-        m('units', `SUM(${schema}.order_items.quantity)`); // gold units_sold under another name
-      }
-      if (name === 'inventory') m('average_stock', `AVG(${schema}.inventory.units_on_hand)`); // wrong: extra
-      return JSON.stringify({ dataset, metrics });
+    if (call === 'describe_dataset') {
+      const name = /^Table: (?:\w+\.)?(\w+)$/m.exec(prompt)![1];
+      const dataset = def.datasets.find((d) => d.name === name)!;
+      return {
+        dataset: { name, label: name, description: dataset.description, synonyms: [], instructions: null },
+        fields: (dataset.fields ?? []).map((f) => ({
+          name: f.name,
+          label: f.name,
+          description: f.description,
+          is_time: f.dimension?.is_time === true,
+          synonyms: [],
+        })),
+      };
+    }
+    // SMQ.7: declared foreign keys are always kept and proven; the fake picks
+    // no other candidate (so the undeclared manager join is missed) and
+    // proposes one wrong join, which the proof rejects.
+    if (call === 'generate_relationships') {
+      return {
+        selected_candidate_ids: [],
+        proposed_relationships: [{ from: 'orders', from_columns: ['store_id'], to: 'employees', to_columns: ['employee_id'] }],
+        model_metrics: [],
+        model_ai_context: null,
+      };
+    }
+    if (call === 'suggest_domains') return { domains: [], unassigned: def.datasets.map((d) => d.name) };
+    if (call === 'propose_metrics') {
+      return {
+        metrics: [
+          // Gold's gross_revenue and units_sold by result: every quantity is positive
+          metric('gross_revenue', 'SUM(CASE WHEN order_items.quantity > 0 THEN order_items.line_total ELSE 0 END)', 'order_items'),
+          metric('units', 'SUM(CASE WHEN order_items.quantity > 0 THEN order_items.quantity ELSE 0 END)', 'order_items'),
+          // Wrong: no gold metric has this value
+          metric('average_stock', 'AVG(CASE WHEN inventory.units_on_hand > 0 THEN inventory.units_on_hand END)', 'inventory'),
+          // A default aggregation, not a metric (SMQ.8)
+          metric('line_quantity', 'SUM(order_items.quantity)', 'order_items'),
+        ],
+      };
     }
     // SMQ.9: the verify_model reviewer finds nothing (no repair pass)
-    if (prompt.startsWith('You review a semantic model')) return JSON.stringify({ findings: [] });
-    // Relationships (SMQ.7): declared foreign keys are always kept and proven;
-    // the fake picks no other candidate (so the undeclared manager join is
-    // missed) and proposes one wrong join, which the proof rejects.
-    return JSON.stringify({
-      selected_candidate_ids: [],
-      proposed_relationships: [{ from: 'orders', from_columns: ['store_id'], to: 'employees', to_columns: ['employee_id'] }],
-      model_metrics: [],
-      model_ai_context: null,
-    });
+    if (call === 'verify_model') return { findings: [] };
+    throw new Error(`Unexpected model call: ${call}`);
   }
 
   async function cleanSuite() {
@@ -152,6 +203,7 @@ describeIf('Generated semantics (PostgreSQL + Neo4j integration, fake chat model
 
   beforeAll(async () => {
     process.env.BENCHMARK_DB_NAME = BENCH_DB;
+    if (process.env.E2E_MEMORY_GRAPH === '1') useMemoryGraph(() => prisma);
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(EmbeddingService)
       .useValue({
@@ -216,7 +268,14 @@ describeIf('Generated semantics (PostgreSQL + Neo4j integration, fake chat model
     expect(status.settings).toMatchObject({ provider: PROVIDER, model: MODEL, suiteVersion: version });
 
     // Tokens on the run row: every call of the agent, priced call by call
-    expect(fake.calls).toBeGreaterThan(10);
+    // one describe call per table (13, none wide enough to batch), then one call each
+    expect(fake.names).toEqual([
+      ...Array(13).fill('describe_dataset'),
+      'generate_relationships',
+      'suggest_domains',
+      'propose_metrics',
+      'verify_model',
+    ]);
     expect(status.run).toMatchObject({
       status: 'completed',
       llmCalls: fake.calls,
@@ -240,8 +299,8 @@ describeIf('Generated semantics (PostgreSQL + Neo4j integration, fake chat model
     // The wrong join is a rejected proposal row, not part of the document (SMQ.7)
     const rejected = await prisma.semanticModelElement.findMany({ where: { semanticModelId: first.semanticModelId, kind: 'relationship', inModel: false } });
     expect(rejected.map((r) => [r.checkStatus, r.reasonCode, r.reviewStatus])).toEqual([['failed', 'no_better_than_chance', 'rejected']]);
-    expect(score.primaryKeys.missed).toEqual(['promotions(promotion_id)']);
-    expect(score.primaryKeys.extra).toEqual([]);
+    // Keys come from the catalog: all 13 gold keys, the composite one of the bridge table too
+    expect(score.primaryKeys).toMatchObject({ gold: 13, generated: 13, matched: 13, missed: [], extra: [] });
     expect(score.metrics.status).toBe('scored');
     expect(score.metrics.pairs).toEqual(
       expect.arrayContaining([
@@ -252,11 +311,23 @@ describeIf('Generated semantics (PostgreSQL + Neo4j integration, fake chat model
     expect(score.metrics).toMatchObject({ gold: 7, generated: 3, matched: 2, precision: 0.6667, recall: 0.2857 });
     expect(score.metrics.extra).toEqual(['average_stock']);
     expect(score.metrics.unevaluated).toEqual([]);
+    // The plain sum is a rejected proposal row, not part of the document (SMQ.8)
+    const rejectedMetrics = await prisma.semanticModelElement.findMany({ where: { semanticModelId: first.semanticModelId, kind: 'metric', inModel: false } });
+    expect(rejectedMetrics.map((r) => [r.key, r.checkStatus, r.reasonCode])).toEqual([['line_quantity', 'failed', 'plain_aggregate']]);
 
     // The stored score is what scoring the stored model gives
     const model = await prisma.semanticModel.findUniqueOrThrow({ where: { id: first.semanticModelId } });
     const install = await prisma.benchmarkSuiteInstall.findUniqueOrThrow({ where: { suiteKey: KEY } });
-    const again = await scoreSemanticModel(gold(), model.model, generated.metricRunner(install.connectionId!, install.databaseName!));
+    // SMQ.10: the datatype reference is the suite schema (all 66 columns); the two rejected rows are counted
+    expect(score.datatypes).toMatchObject({ status: 'scored', reference: 'schema', compared: 66, correct: 66 });
+    expect(score.rejected).toEqual({ total: 2, byKind: { metric: { plain_aggregate: 1 }, relationship: { no_better_than_chance: 1 } } });
+    const again = await scoreSemanticModel(gold(), model.model, generated.metricRunner(install.connectionId!, install.databaseName!), {
+      schemaTypes: suiteSchemaTypes(app.get(SuiteRegistry).load(KEY).manifest),
+      elements: await prisma.semanticModelElement.findMany({
+        where: { semanticModelId: first.semanticModelId },
+        select: { kind: true, inModel: true, reasonCode: true },
+      }),
+    });
     expect(again).toEqual(score);
 
     const audit = await prisma.auditEvent.findFirst({ where: { action: 'benchmark.suite_generated', targetId: install.id } });
@@ -287,14 +358,23 @@ describeIf('Generated semantics (PostgreSQL + Neo4j integration, fake chat model
     const install = await prisma.benchmarkSuiteInstall.findUniqueOrThrow({ where: { suiteKey: KEY } });
     const check = await app.get(ComponentChecksService).semanticModelCheck({ suite, install });
     expect(check).toMatchObject({ name: 'semantic_model_vs_gold', outcome: 'failed' });
-    expect(check.metrics).toMatchObject({ relationshipsF1: 0.9714, primaryKeysF1: expect.any(Number), metricsRecall: 0.2857 });
+    expect(check.metrics).toMatchObject({ relationshipsF1: 0.9714, primaryKeysF1: 1, metricsRecall: 0.2857 });
     // SMQ.10 (#318) appends unique keys, time dimensions, datatypes (graded) and rejected proposals (skipped)
     expect(check.perQuestion.slice(0, 3).map((q) => [q.questionId, q.outcome])).toEqual([
       ['relationships', 'failed'],
       ['metrics', 'failed'],
-      ['primary_keys', 'failed'],
+      ['primary_keys', 'passed'],
     ]);
-    expect(check.perQuestion.slice(3).map((q) => q.questionId)).toEqual(['unique_keys', 'time_dimensions', 'datatypes', 'rejected_proposals']);
+    expect(check.perQuestion.slice(3).map((q) => [q.questionId, q.outcome])).toEqual([
+      // The declared promo_code key, and customers.email too: unique on the 120 profiled rows
+      ['unique_keys', 'failed'],
+      ['time_dimensions', 'passed'],
+      ['datatypes', 'passed'],
+      // Reported, never graded
+      ['rejected_proposals', 'skipped'],
+    ]);
+    expect(check.perQuestion[3].data).toMatchObject({ gold: 1, generated: 2, matched: 1, missed: [], extra: ['customers(email)'] });
+    expect(check.perQuestion[4].data).toMatchObject({ gold: 9, generated: 9, matched: 9 });
     expect(check.total).toBe(6);
   });
 

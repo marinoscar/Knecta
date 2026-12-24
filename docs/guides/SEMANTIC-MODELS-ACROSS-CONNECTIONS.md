@@ -141,7 +141,6 @@ The agent never answers from one connection only when the question needs two.
 - Keys written differently on the two sides do not match. An empty join carries a caveat.
 - A verified query runs on one connection. One that reads two is refused (`VERIFIED_QUERY_CROSS_SOURCE`). If a table name exists in several places (`VERIFIED_QUERY_SOURCE_AMBIGUOUS`), write the schema or database, or choose the **Connection** in the dialog.
 - Accuracy, cost and speed of answers across connections have not been benchmarked. Check important answers against their SQL.
-- On data lakes, a bucket or container named `temp`, `system` or `main` cannot be profiled: its tables fail with an error.
 
 ## After upgrading
 
@@ -152,4 +151,3 @@ If your deployment comes from a version where a model had one connection:
 3. **Rebuild existing ontologies** so their graphs record the source of each dataset.
 4. **S3 and Azure models:** an earlier version could profile the wrong table when a `default/` folder held a table of the same name, and could fail on others. Regenerate models built on these connections and review the proposals.
 5. **Verified queries on data lakes:** a table name without its folder is now an error when several folders hold that name. Rebuild or press **Validate**, and add the folder to queries that fail.
-6. **Names:** a bucket or container named `temp`, `system` or `main`, or a folder named `temp`, `system` or `memory` in a two-part name, is a known limit ([#706](https://github.com/marinoscar/knecta/issues/706)).

@@ -18,6 +18,7 @@ import {
 } from './driver.interface';
 import { errorMessage, isDryRunnable, stripTrailingSemicolons } from './query-helpers';
 import { DuckDBSession, DuckDBSessionOptions, ViewLocation, validateReadOnly, mapDuckDBType } from './duckdb.util';
+import { catalogOf, hasReservedName, mayNameOwnTables, withoutReservedNames, withRealNames } from './reserved-lake-names';
 import { analyzeSql } from '../../data-agent/agent/sql/sql-analysis';
 
 // ==========================================
@@ -500,7 +501,9 @@ export abstract class DataLakeBaseDriver implements DiscoveryDriver {
     const { refs, exact } = tableRefsForDuckDb(sql);
     const views: LakeView[] = [];
     for (const ref of refs) {
-      const database = ref.database ?? this.resolveDefaultDatabase(params);
+      const known = this.resolveDefaultDatabase(params);
+      // DuckDB reads names with letter case aside: `MAIN.sales.orders` is the known `main`
+      const database = ref.database && ref.database.toLowerCase() !== known?.toLowerCase() ? ref.database : known;
       if (!database) {
         throw new Error(`No bucket or container is known for table "${ref.name}": write it as database.schema.table`);
       }
@@ -599,25 +602,32 @@ export class DataLakeSession implements WarehouseSession {
     validateReadOnly(sql);
     this.assertOpen();
     const cap = Math.max(0, Math.floor(maxRows));
-    await this.registerViews(sql);
-    // Reads at most cap + 1 rows from the result stream, then stops.
-    const { columns, rows } = await this.withinTimeLimit(this.session.queryCapped(sql, cap + 1));
-    const truncated = rows.length > cap;
-    const kept = rows.slice(0, cap);
-    return { columns, rows: kept, rowCount: kept.length, truncated };
+    let statement = sql;
+    try {
+      statement = await this.prepare(sql);
+      // Reads at most cap + 1 rows from the result stream, then stops.
+      const { columns, rows } = await this.withinTimeLimit(this.session.queryCapped(statement, cap + 1));
+      const truncated = rows.length > cap;
+      const kept = rows.slice(0, cap);
+      // DuckDB names a column without an alias after its expression, table name included
+      return { columns: statement === sql ? columns : columns.map(withRealNames), rows: kept, rowCount: kept.length, truncated };
+    } catch (error) {
+      throw statement === sql ? error : named(error);
+    }
   }
 
   async validate(sql: string): Promise<QueryValidationResult> {
     validateReadOnly(sql);
     if (!isDryRunnable(sql, ['FROM'])) return { ok: true, skipped: true };
+    let statement = sql;
     try {
-      await this.registerViews(sql);
+      statement = await this.prepare(sql);
       // EXPLAIN binds and plans the statement without running it.
-      await this.session.query(`EXPLAIN\n${stripTrailingSemicolons(sql)}\n`);
+      await this.session.query(`EXPLAIN\n${stripTrailingSemicolons(statement)}\n`);
       return { ok: true };
     } catch (error) {
       if (this.closed) throw error;
-      return { ok: false, error: errorMessage(error) };
+      return { ok: false, error: statement === sql ? errorMessage(error) : withRealNames(errorMessage(error)) };
     }
   }
 
@@ -629,12 +639,21 @@ export class DataLakeSession implements WarehouseSession {
   async describe(sql: string): Promise<QueryColumn[]> {
     validateReadOnly(sql);
     this.assertOpen();
-    await this.registerViews(sql);
-    const { columns, rows } = await this.withinTimeLimit(this.session.query(`DESCRIBE\n${stripTrailingSemicolons(sql)}\n`));
-    const name = columns.indexOf('column_name');
-    const type = columns.indexOf('column_type');
-    if (rows.length > 0 && (name < 0 || type < 0)) throw new Error('DESCRIBE is not supported for this statement');
-    return rows.map((row) => ({ name: String(row[name]), dataType: String(row[type]).toLowerCase() }));
+    let statement = sql;
+    try {
+      statement = await this.prepare(sql);
+      const { columns, rows } = await this.withinTimeLimit(
+        this.session.query(`DESCRIBE\n${stripTrailingSemicolons(statement)}\n`),
+      );
+      const name = columns.indexOf('column_name');
+      const type = columns.indexOf('column_type');
+      if (rows.length > 0 && (name < 0 || type < 0)) throw new Error('DESCRIBE is not supported for this statement');
+      // DuckDB names a column without an alias after its expression, table name included
+      const real = (column: string) => (statement === sql ? column : withRealNames(column));
+      return rows.map((row) => ({ name: real(String(row[name])), dataType: String(row[type]).toLowerCase() }));
+    } catch (error) {
+      throw statement === sql ? error : named(error);
+    }
   }
 
   /**
@@ -689,13 +708,31 @@ export class DataLakeSession implements WarehouseSession {
   }
 
   /**
-   * A view per table, under the name the statement uses, so the statement is
-   * never rewritten: `table` and `schema.table` in the session's own catalog,
-   * `database.schema.table` in a catalog of that name.
+   * Registers the views a statement needs and returns the statement for DuckDB:
+   * the same one, unless a bucket or folder has a name DuckDB reserves (#706).
    */
-  private async registerViews(sql: string): Promise<void> {
+  private async prepare(sql: string): Promise<string> {
+    const views = await this.viewsFor(sql);
+    const reserved = views.some((v) => hasReservedName(v.ref));
+    try {
+      await this.registerViews(views);
+    } catch (error) {
+      throw reserved ? named(error) : error;
+    }
+    if (!reserved && !mayNameOwnTables(sql)) return sql;
+    const statement = await withoutReservedNames(sql, (text) => this.session.parseTree(text));
+    if (statement !== sql) validateReadOnly(statement);
+    return statement;
+  }
+
+  /**
+   * A view per table, under the name the statement uses: `table` and
+   * `schema.table` in the session's own catalog, `database.schema.table` in a
+   * catalog of that name (or its alias, `catalogOf`).
+   */
+  private async registerViews(views: LakeView[]): Promise<void> {
     const wanted = new Map<string, { view: LakeView; at: ViewLocation | undefined; key: string }>();
-    for (const view of await this.viewsFor(sql)) {
+    for (const view of views) {
       const at = locationOf(view.ref);
       const name = JSON.stringify([at?.catalog ?? null, at?.schema ?? null, view.ref.name]).toLowerCase();
       const key = `${view.partitioned ? 'p' : 's'}:${view.uri}`;
@@ -735,12 +772,19 @@ export class DataLakeSession implements WarehouseSession {
   }
 }
 
+/** The error with the names the statement wrote in its message. */
+function named(error: unknown): unknown {
+  const e = error as { message?: unknown } | null;
+  if (typeof e?.message === 'string') e.message = withRealNames(e.message);
+  return error;
+}
+
 /**
  * Where the view of a table goes; undefined for the session's temporary views.
  * `main` is the schema of those: DuckDB reads `main.orders` from them first.
  */
 function locationOf(ref: LakeTableRef): ViewLocation | undefined {
-  if (ref.database) return { catalog: ref.database, schema: ref.schema ?? 'main' };
+  if (ref.database) return { catalog: catalogOf(ref.database), schema: ref.schema ?? 'main' };
   if (!ref.schema || ref.schema.toLowerCase() === 'main') return undefined;
   return { schema: ref.schema };
 }
@@ -823,6 +867,7 @@ export function extractTableRefsFromSql(sql: string): LakeTableRef[] {
   for (const [, path] of stripped.matchAll(tablePattern)) {
     const parts = path.match(new RegExp(IDENTIFIER, 'g')) ?? [];
     if (parts.length === 1 && NOT_A_TABLE.has(parts[0].toLowerCase())) continue;
+    if (parts.length > 3) continue; // a column with its full table name, as in EXTRACT(year FROM a.b.c.d)
     const names = parts.map((p) => (p[0] === '"' ? p.slice(1, -1).replace(/""/g, '"') : p[0] === '`' ? p.slice(1, -1) : p));
     refs.push({ database: names.at(-3) ?? null, schema: names.at(-2) ?? null, name: names.at(-1)! });
   }

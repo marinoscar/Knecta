@@ -1,4 +1,5 @@
 import { validateReadOnly as validateReadOnlySql } from './read-only-sql';
+import { OWN_CATALOG, type ParseTree } from './reserved-lake-names';
 
 // duckdb is intentionally NOT imported at the top level.
 // The native module may not be present in all environments (e.g. the Docker
@@ -126,9 +127,6 @@ export interface ViewLocation {
   catalog?: string;
   schema: string;
 }
-
-/** The catalog of an in-memory database. */
-const OWN_CATALOG = 'memory';
 
 /**
  * Lazily loads the duckdb native module.
@@ -380,6 +378,16 @@ export class DuckDBSession {
     if (rawRows.length === 0) return { columns: [], rows: [] };
     const columns = Object.keys(rawRows[0]);
     return { columns, rows: rawRows.map((row) => columns.map((col) => row[col])) };
+  }
+
+  /**
+   * DuckDB's own parse tree of a statement, which is neither bound nor run
+   * (#706). A statement it cannot parse or serialize gives `{ error: true, ... }`.
+   * `json` is built in, so this works after `lockDown`.
+   */
+  async parseTree(sql: string): Promise<ParseTree> {
+    const { rows } = await this.query(`SELECT json_serialize_sql(${sqlString(sql)}) AS tree`);
+    return JSON.parse(String(rows[0][0])) as ParseTree;
   }
 
   // ----------------------------------------
