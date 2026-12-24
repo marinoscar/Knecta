@@ -18,7 +18,7 @@ Real screenshots of the pages, dark theme, desktop, regenerated with `scripts/ux
 | Compare with baseline | [web-benchmarks-compare-desktop-dark.png](../ux/screenshots/web-benchmarks-compare-desktop-dark.png) | §11.4 |
 | Trial drill-down | [web-benchmarks-trial-desktop-dark.png](../ux/screenshots/web-benchmarks-trial-desktop-dark.png) | §11.5 |
 | Suite and factory settings | [web-benchmarks-suite-desktop-dark.png](../ux/screenshots/web-benchmarks-suite-desktop-dark.png) | §5 |
-| Ontology availability | Mock only: [07-ontology-availability.png](../benchmarks/screens/07-ontology-availability.png) ([HTML](../benchmarks/mocks/07-ontology-availability.html)). The built switch is on the Ontologies page and the ontology page; it was not captured | §6 |
+| Ontology availability | [web-ontologies-deleting-desktop-dark.png](../ux/screenshots/web-ontologies-deleting-desktop-dark.png) (the list with the switch column, captured for ontology deletion); design mock [07-ontology-availability.png](../benchmarks/screens/07-ontology-availability.png) ([HTML](../benchmarks/mocks/07-ontology-availability.html)) | §6 |
 
 The design mocks (PNG and self-contained HTML, sample numbers) stay in `docs/benchmarks/screens/` and `docs/benchmarks/mocks/` as the record of the design.
 
@@ -30,7 +30,7 @@ The design mocks (PNG and self-contained HTML, sample numbers) stay in `docs/ben
 
 ## 1. Purpose
 
-Knecta turns a database into a semantic model, an ontology and a Data Agent that answers questions with SQL. Today the only way to measure it is a command-line script (`apps/api/test/benchmark/`, run with `npm run benchmark:data-agent`) that writes JSON and Markdown reports, runs one model, has no cost figure and no error bars, and needs a developer.
+Knecta turns a database into a semantic model, an ontology and a Data Agent that answers questions with SQL. Before this feature, the only way to measure it was a command-line script (`apps/api/test/benchmark/`, run with `npm run benchmark:data-agent`) that writes JSON and Markdown reports, runs one model and needs a developer (it is still there, §8.2).
 
 Benchmarks makes measurement a product feature, in Administration:
 
@@ -65,7 +65,7 @@ Benchmarks makes measurement a product feature, in Administration:
 
 | Term | Meaning |
 |---|---|
-| **Suite** | A versioned set of questions with reference answers, plus where its data, semantic model and ontology come from. Key and version, for example `knecta-fixture` v3. |
+| **Suite** | A versioned set of questions with reference answers, plus where its data, semantic model and ontology come from. Key and version, for example `knecta-fixture` v4. |
 | **Pack** | The files a built-in suite ships: schema, seeded data generator, gold semantic model, questions, verified examples. |
 | **Install** | The act that creates a suite's database, connection, semantic model, ontology and value index in this deployment. |
 | **Factory state** | The suite's semantic model, verified examples and data exactly as shipped. The alternative is **modified**. |
@@ -318,12 +318,14 @@ Uninstall (`DELETE /api/benchmarks/suites/:key`) removes the database, connectio
 
 ## 6. Ontology availability in the Data Agent
 
-![Ontologies list with the availability switch (design mock)](../benchmarks/screens/07-ontology-availability.png)
+![Ontologies list with the "Available in the Data Agent" switch column; one ontology is being deleted and shows "No longer available"](../ux/screenshots/web-ontologies-deleting-desktop-dark.png)
+
+*The switch on the Ontologies list (sample data). An ontology that is being deleted has none.*
 
 A new switch on every ontology, **Available in the Data Agent**. It is a general feature, not only for benchmarks: it lets an owner keep a draft, a retired or a benchmark ontology out of people's way without deleting it.
 
 - Column `ontologies.data_agent_enabled boolean not null default true`. Ontologies are system-level today (no owner check), so the switch applies to every user.
-- `PATCH /api/ontologies/:id` is a new route: `OntologiesController` has only list, get, create, delete, rebuild, values, graph and rdf today. It takes `{ "dataAgentEnabled": boolean }` (permission `ontologies:write`) and writes the audit event `ontology.data_agent_availability_changed` with the id and the new value (house style: `ontology.rebuilt`, `verified_query.created`).
+- `PATCH /api/ontologies/:id` (added for this switch) takes `{ "dataAgentEnabled": boolean }` (permission `ontologies:write`) and writes the audit event `ontology.data_agent_availability_changed` with the id and the new value (house style: `ontology.rebuilt`, `verified_query.created`).
 - `GET /api/ontologies` and `GET /api/ontologies/:id` return the field; the list accepts `?dataAgentEnabled=true|false`.
 
 When the switch is off:
@@ -424,7 +426,7 @@ An ontology suite (§4.5) adds the `reference` check and the error reason `refer
 
 `durationMs`, `timeToFirstTextMs`, `llmCalls`, `promptTokens`, `completionTokens`, `costUsd` and `costKnown`, `phaseDurationsMs`, `revisionsUsed`, `retrievalRecall`, `guards` (the recorded outcome of every answer-time guard), `caveatCount`, `fallbackOccurred`, `models` (the models that served the trial). A Deep research answer (DA4.17) adds `resultSummary.research`: `subQuestions` and `queries` (the report's `totals`), `stoppedBy`, `findings`, `answeredFindings` and `unanswered` (counts only; no finding text). The trial page reads it from `GET /api/benchmarks/:id/trials/:trialId`.
 
-**Cost.** A price table in code (`apps/api/src/llm/pricing.ts`, a new file (no price table exists today): provider, model, USD per million input, cached input and output tokens, effective date), overridable in the `benchmarks.prices` setting. A call with no price makes the trial's cost "at least"; the scorecard carries that flag through every sum.
+**Cost.** A price table in code (`apps/api/src/llm/pricing.ts`, provider, model, USD per million input, cached input and output tokens, effective date), overridable in the `benchmarks.prices` setting. A call with no price makes the trial's cost "at least"; the scorecard carries that flag through every sum.
 
 ### 8.4 Order, budget, health
 
