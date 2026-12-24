@@ -50,6 +50,8 @@ const CANNOT_ANSWER_CODES: ReadonlySet<string> = new Set([
   'connection_link_not_checked',
   'connection_unknown',
   'cross_source_metric',
+  'input_truncated',
+  'combine_failed',
 ]);
 
 /** `research.report.stoppedBy` values that are caps of `dataAgent.research` (not `user`, `enough_evidence` or `refused`). */

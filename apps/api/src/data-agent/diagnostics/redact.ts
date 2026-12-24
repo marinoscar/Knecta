@@ -407,6 +407,7 @@ export const KNOWN_CODES: ReadonlySet<string> = new Set<string>([
   'connection_link_not_checked',
   'connection_unknown',
   'cross_source_metric',
+  'combine_failed',
   // Source changes guard (OD.17): why the check did not run
   'no_diagnosis',
   'diagnosis_too_old',
@@ -1223,11 +1224,14 @@ export function redactBundle(input: DiagnosticBundle, options: RedactBundleOptio
         : null,
     },
     steps: bundle.steps.map((s) => {
+      // Read in the dialect of the step's own statement: the steps of one answer can run on two engines, or in memory (#649)
+      const own = new Set(bundle.queries.filter((q) => q.stepId === s.stepId && q.subQuestionId === null && q.dialect).map((q) => q.dialect));
+      const readIn = own.size === 1 ? [...own][0] : null;
       const sql = {
-        executed: r.sql(s.sql.executed),
-        original: r.sql(s.sql.original),
-        repaired: r.sql(s.sql.repaired),
-        reconcile: r.sql(s.sql.reconcile),
+        executed: r.sql(s.sql.executed, readIn),
+        original: r.sql(s.sql.original, readIn),
+        repaired: r.sql(s.sql.repaired, readIn),
+        reconcile: r.sql(s.sql.reconcile, readIn),
       };
       return {
       ...s,
