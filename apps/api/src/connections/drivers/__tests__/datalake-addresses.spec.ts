@@ -387,6 +387,46 @@ describeIfDuckDB.each([
       expect(await errorOf('SELECT FROM main.sales.orders WHERE')).toContain('Parser Error');
     });
 
+    it.each([
+      ['* EXCLUDE (main.sales.orders.id)', 'Write the column alone: EXCLUDE (id)'],
+      ['* RENAME (MAIN.sales.orders.id AS "the key")', 'Write the column alone: RENAME (id AS "the key")'],
+      ['COLUMNS(* EXCLUDE (main.sales.orders.id))', 'Write the column alone: EXCLUDE (id)'],
+      ['orders.* RENAME (main.sales.orders.id AS k)', 'Write the column alone: RENAME (id AS k)'],
+    ])('refuses %s, which has no position, and says what to write', async (list, message) => {
+      const { run } = watch();
+      const service = serviceFor(connection);
+      const sql = `SELECT ${list} FROM main.sales.orders`;
+      expect((await service.validateQuery('c1', sql, 'my-lake')).data).toEqual({ ok: false, error: expect.stringContaining(message) });
+      await expect(service.executeQuery('c1', sql, 1, 'my-lake')).rejects.toThrow(message);
+      expect(run).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['* EXCLUDE (id) FROM main.sales.orders', ['origin']],
+      ['* RENAME (id AS k) FROM main.sales.orders', ['k', 'origin']],
+      ['* REPLACE (main.sales.orders.id + 1 AS id) FROM main.sales.orders', ['id', 'origin']],
+      ['o.* EXCLUDE (o.id) FROM main.sales.orders o', ['origin']],
+      ['o.* RENAME (o.id AS k) FROM main.sales.orders o', ['k', 'origin']],
+      // A folder keeps its name, so the name with the folder is known
+      ['* EXCLUDE (temp.orders.id) FROM temp.orders', ['origin']],
+      ['* RENAME (temp.orders.id AS k) FROM temp.orders', ['k', 'origin']],
+    ])('reads SELECT %s', async (rest, columns) => {
+      const service = serviceFor(connection);
+      expect((await service.validateQuery('c1', `SELECT ${rest}`, 'my-lake')).data).toEqual({ ok: true });
+      expect((await service.executeQuery('c1', `SELECT ${rest}`, 1, 'my-lake')).data.columns).toEqual(columns);
+    });
+
+    it.each(["query_table('temp.main.orders')", "query('SELECT * FROM memory.sales.orders')"])(
+      'refuses %s, which would read a table of the session',
+      async (source) => {
+        pool.configure({ maxPerKey: 1 });
+        const service = serviceFor(connection);
+        await originsOf(service, originSql('main.orders'), 'my-lake');
+        await originsOf(service, originSql('sales.orders'), 'my-lake');
+        await expect(service.executeQuery('c1', originSql(source), 1, 'my-lake')).rejects.toThrow('hides the table it reads');
+      },
+    );
+
     it('refuses a statement whose names DuckDB cannot report, and does not run it', async () => {
       const { run } = watch();
       const sql = 'SELECT * FROM (PIVOT main.sales.orders ON origin USING count(id)) p JOIN main.sales.orders o ON true';

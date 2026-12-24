@@ -76,6 +76,8 @@ export async function withoutReservedNames(sql: string, parse: (sql: string) => 
   // The tree is changed along with the text: it is what the new text has to parse to
   const tables = new Set<string>();
   for (const node of nodesOf(tree)) {
+    // They read the table whose name is in a string or an expression, which no position leads to
+    if (/^query(?:_table)?$/i.test(String(node.function_name ?? ''))) throw unreadable(`${String(node.function_name)}() hides the table it reads`);
     if (node.type !== 'BASE_TABLE') continue;
     const [catalog, schema, table] = [node.catalog_name, node.schema_name, node.table_name].map((n) => String(n ?? ''));
     if (!hasReservedName({ database: catalog || null, schema: schema || null })) continue;
@@ -91,6 +93,7 @@ export async function withoutReservedNames(sql: string, parse: (sql: string) => 
   if (tables.size > 0) {
     // `main.sales.orders.id`: a column with the full name of its table
     for (const node of nodesOf(tree)) {
+      refuseInStarLists(node, tables);
       const names = node.column_names;
       if (!Array.isArray(names) || names.length < 4 || !tables.has(keyOf(names.slice(0, 3)))) continue;
       const catalog = String(names[0]);
@@ -130,6 +133,38 @@ function realNamesIn(text: string): string {
 }
 
 // ─── Helpers ───
+
+interface QualifiedColumn {
+  catalog?: string;
+  schema?: string;
+  table?: string;
+  column?: string;
+}
+
+/**
+ * `* EXCLUDE (main.sales.orders.id)` and `* RENAME (main.sales.orders.id AS k)`:
+ * the tree has these names without a position, so they cannot be replaced, and
+ * DuckDB ignores a RENAME of a name it does not know.
+ */
+function refuseInStarLists(node: ParseTree, tables: Set<string>): void {
+  const ofTable = (c: QualifiedColumn) => tables.has(keyOf([c.catalog ?? '', c.schema ?? '', c.table ?? '']));
+  const refuse = (list: string, c: QualifiedColumn, as = '') => {
+    const full = [c.catalog, c.schema, c.table, c.column].join('.');
+    throw new Error(
+      `${list} (${full}${as}) cannot name the column with its full table name, because DuckDB reserves the name "${c.catalog}". ` +
+        `Write the column alone: ${list} (${shown(c.column)}${as})`,
+    );
+  };
+  for (const column of (node.qualified_exclude_list ?? []) as QualifiedColumn[]) {
+    if (ofTable(column)) refuse('EXCLUDE', column);
+  }
+  for (const { key, value } of (node.rename_list ?? []) as Array<{ key: QualifiedColumn; value: string }>) {
+    if (ofTable(key)) refuse('RENAME', key, ` AS ${shown(value)}`);
+  }
+}
+
+/** A name as a statement can write it. */
+const shown = (name = ''): string => (/^[a-z_][a-z0-9_]*$/i.test(name) ? name : `"${name.replace(/"/g, '""')}"`);
 
 function unreadable(reason: string): Error {
   return new Error(
