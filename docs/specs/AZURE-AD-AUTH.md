@@ -22,7 +22,7 @@ The Azure AD Authentication feature adds Microsoft Entra ID (formerly Azure Acti
 
 ### Core Capabilities
 
-- **Conditional activation** — the Microsoft provider is only enabled when the required environment variables are present. No configuration = no Microsoft login button.
+- **Conditional activation** — the Microsoft provider is on only when both `MICROSOFT_CLIENT_ID` and `MICROSOFT_CLIENT_SECRET` are set. Otherwise there is no Microsoft button and both Microsoft routes answer 404. Google is optional in the same way, and email and password sign-in is a third method (see [SECURITY-ARCHITECTURE.md](../SECURITY-ARCHITECTURE.md#1a-password-sign-in-epic-381)).
 - **OIDC Authorization Code flow** — uses `passport-azure-ad` with `OIDCStrategy`, which performs full OpenID Connect discovery and token validation.
 - **Multi-tenant support** — a single configuration flag (`MICROSOFT_TENANT_ID`) controls which Microsoft accounts are permitted: single tenant, any organization, or any Microsoft account including personal.
 - **Identity linking** — a user with the same email address who has previously authenticated via Google is automatically linked. No duplicate accounts are created.
@@ -46,7 +46,7 @@ The Azure AD Authentication feature adds Microsoft Entra ID (formerly Azure Acti
 │                       Frontend Layer                        │
 │  React + Material UI + TypeScript                           │
 │                                                             │
-│  LoginPage → "Sign in with Microsoft" button                │
+│  LoginPage → "Continue with Microsoft" button               │
 │  (rendered only when 'microsoft' appears in providers list) │
 └────────────────────────────┬────────────────────────────────┘
                              │ HTTPS (Nginx)
@@ -61,9 +61,9 @@ The Azure AD Authentication feature adds Microsoft Entra ID (formerly Azure Acti
 │         ↓                                                   │
 │  MicrosoftStrategy (passport-azure-ad OIDCStrategy)         │
 │         ↓                                                   │
-│  AuthService.handleOAuthLogin()   (shared with Google)      │
+│  AuthService.handleMicrosoftLogin() → handleOAuthLogin()    │
 │         ↓                                                   │
-│  JWT generation → redirect to frontend with tokens          │
+│  JWT generation → refresh cookie + redirect to frontend     │
 └────────────────────────────┬────────────────────────────────┘
                              │ Prisma ORM
                              ▼
@@ -85,7 +85,7 @@ sequenceDiagram
     participant BE as Backend (NestJS)
     participant MS as Microsoft Entra ID
 
-    U->>FE: Click "Sign in with Microsoft"
+    U->>FE: Click "Continue with Microsoft"
     FE->>BE: GET /api/auth/microsoft
     BE->>MS: 302 redirect to authorize endpoint<br/>(with client_id, scope, state, nonce)
     MS->>U: Display Microsoft login page
@@ -96,7 +96,7 @@ sequenceDiagram
     BE->>BE: Validate token (nonce, iss, aud)<br/>Extract profile (OID, email, displayName)
     BE->>BE: AuthService.handleOAuthLogin()<br/>(find or create user, link identity)
     BE->>BE: Generate JWT access + refresh tokens
-    BE->>FE: 302 redirect to /?token=...&refreshToken=...
+    BE->>FE: 302 redirect to /auth/callback?token=...&expiresIn=...<br/>(refresh token in an HttpOnly cookie)
     FE->>U: Store tokens, navigate to home
 ```
 
@@ -116,25 +116,31 @@ Both providers follow the same logical flow and reuse the same `handleOAuthLogin
 
 ### handleOAuthLogin Shared Method
 
-Both strategies converge at `AuthService.handleOAuthLogin()`, which accepts a normalized `OAuthProfile`:
+The callback handlers call `AuthService.handleGoogleLogin()` or `handleMicrosoftLogin()`, and both converge at the private `AuthService.handleOAuthLogin()`, which accepts a normalized `OAuthProfile`:
 
 ```typescript
 interface OAuthProfile {
   provider: string;            // 'google' | 'microsoft'
-  providerSubject: string;     // unique ID from the provider
+  id: string;                  // unique ID from the provider
   email: string;
-  providerDisplayName?: string;
-  providerProfileImageUrl?: string;
+  displayName: string;
+  picture?: string;
 }
 ```
 
 The method:
-1. Checks the email against the allowlist (rejects if not present)
+1. Checks the email against the allowlist (rejects if not present; `INITIAL_ADMIN_EMAIL` always passes)
 2. Looks up an existing `UserIdentity` by `(provider, providerSubject)`
 3. If not found, looks up an existing `User` by email to support identity linking
-4. Creates `User` + `UserIdentity` records if the user is entirely new
+4. Creates `User` + `UserIdentity` records if the user is entirely new, with the invited role of the allowlist entry or else the default role
 5. Adds a new `UserIdentity` record if the email matches an existing user (cross-provider link)
-6. Returns the user record for JWT generation
+6. Rejects a disabled user, then returns the access and refresh tokens
+
+### On the sign-in page
+
+![Sign-in page in the dark theme with the email and password form and the Continue with Google and Continue with Microsoft buttons](../ux/screenshots/web-login-password-desktop-dark.png)
+
+*The sign-in page of an installation with Google, Microsoft and password sign-in all on. Only the methods that are on are shown.*
 
 ---
 
@@ -222,7 +228,7 @@ Initiates the Microsoft OIDC Authorization Code flow. The backend responds with 
 
 **Query parameters**: None
 
-**Response**: `302 Found` — redirect to `https://login.microsoftonline.com/<tenant>/oauth2/v2.0/authorize?...`
+**Response**: `302 Found` — redirect to `https://login.microsoftonline.com/<tenant>/oauth2/v2.0/authorize?...` (404 when Microsoft sign-in is off)
 
 **Example (browser navigation)**:
 
@@ -248,15 +254,15 @@ Handles the callback from Microsoft after the user authenticates. Microsoft post
 | `state` | Opaque state value (CSRF protection, set by passport-azure-ad) |
 | `session_state` | Microsoft session state |
 
-**Success response**: `302 Found` — redirect to `/?token=<access_jwt>&refreshToken=<refresh_jwt>`
+**Success response**: `302 Found` — redirect to `<APP_URL>/auth/callback?token=<access_jwt>&expiresIn=<seconds>`. The refresh token is set as the HttpOnly `refresh_token` cookie and is never in the URL.
 
 **Failure responses**:
 
-| Scenario | Redirect |
+| Scenario | Response |
 |---|---|
-| Email not in allowlist | `/login?error=not_allowed` |
-| User account disabled | `/login?error=account_disabled` |
-| OAuth error from Microsoft | `/login?error=oauth_error` |
+| Email not in allowlist | Redirect to `/auth/callback?error=<message>`; the message says the email is not authorized |
+| User account disabled | Redirect to `/auth/callback?error=User account is disabled` (URL-encoded) |
+| Failure inside the strategy (error from Microsoft, token validation, no email) | No redirect: the guard rejects the request and the API answers with a JSON error |
 
 ---
 
@@ -270,11 +276,17 @@ Returns the list of currently enabled authentication providers. This endpoint is
 
 ```json
 {
-  "providers": ["google", "microsoft"]
+  "data": {
+    "providers": [
+      { "name": "google", "enabled": true },
+      { "name": "microsoft", "enabled": true }
+    ],
+    "password": { "enabled": false }
+  }
 }
 ```
 
-When `MICROSOFT_CLIENT_ID` or `MICROSOFT_CLIENT_SECRET` is absent, `microsoft` will not appear in the list and the login button will not be rendered.
+The array lists only configured providers. When `MICROSOFT_CLIENT_ID` or `MICROSOFT_CLIENT_SECRET` is absent, `microsoft` does not appear and the login button is not rendered. `password.enabled` says whether email and password sign-in is on.
 
 ---
 
@@ -327,12 +339,12 @@ The `passport-azure-ad` OIDCStrategy returns a profile object. The Microsoft str
 
 | Azure AD / OIDC field | Internal field | Notes |
 |---|---|---|
-| `profile.oid` | `providerSubject` | The Azure AD Object ID — globally unique per user per tenant. Used as the stable identity key. |
+| `profile.oid` | `id` | The Azure AD Object ID — globally unique per user per tenant. Used as the stable identity key. |
 | `_json.email` | `email` | Primary source. Present when the `email` scope is granted and the user has an email attribute. |
 | `_json.preferred_username` | `email` | First fallback. Often a UPN (e.g., `user@company.com`) for organizational accounts. |
 | `profile.upn` | `email` | Second fallback. User Principal Name from the OIDC token. |
-| `profile.displayName` | `providerDisplayName` | User's display name from the directory. Falls back to the resolved email if absent. |
-| N/A | `providerProfileImageUrl` | Always `undefined`. Azure AD OIDC does not return a profile picture URL in the ID token. |
+| `profile.displayName` | `displayName` | User's display name from the directory. Falls back to the resolved email if absent. |
+| N/A | `picture` | Always `undefined`. Azure AD OIDC does not return a profile picture URL in the ID token. |
 
 ### Email Resolution Logic
 
@@ -343,7 +355,7 @@ const email =
   profile.upn;
 ```
 
-If none of these fields yield a value, the strategy rejects the login and the user is redirected to `/login?error=oauth_error`. This can occur for guest accounts or accounts without email attributes configured in Azure AD.
+If none of these fields yield a value, the strategy rejects the login and the callback answers with an error ("No email found in Microsoft profile"). This can occur for guest accounts or accounts without email attributes configured in Azure AD.
 
 ---
 
@@ -403,7 +415,7 @@ This allows local development on `http://localhost:8319` while enforcing HTTPS i
 
 ### Allowlist Enforcement
 
-The email allowlist check is applied inside `handleOAuthLogin` after successful OIDC token validation, before any user record is created or a JWT is issued. This is identical to the Google OAuth flow. An email that is not on the allowlist receives a redirect to `/login?error=not_allowed` regardless of whether the Microsoft authentication itself succeeded.
+The email allowlist check is applied inside `handleOAuthLogin` after successful OIDC token validation, before any user record is created or a JWT is issued. This is identical to the Google OAuth flow. An email that is not on the allowlist is redirected to `/auth/callback?error=<message>` regardless of whether the Microsoft authentication itself succeeded.
 
 ### Secrets Management
 
@@ -453,7 +465,7 @@ MICROSOFT_TENANT_ID=ffffeee0-5555-6666-7777-888899990000
 **Disabled (no variables set)**:
 
 ```bash
-# Microsoft auth is disabled — login page shows Google only
+# Microsoft auth is disabled — no Microsoft button
 # MICROSOFT_CLIENT_ID=
 # MICROSOFT_CLIENT_SECRET=
 # MICROSOFT_CALLBACK_URL=
@@ -492,7 +504,7 @@ MICROSOFT_TENANT_ID=ffffeee0-5555-6666-7777-888899990000
 
 ### No Email in Profile
 
-**Symptom**: Login fails with `oauth_error`. Backend logs show `email is undefined` or similar.
+**Symptom**: Login fails at the callback with "No email found in Microsoft profile".
 
 **Cause**: The authenticated Microsoft account does not have the `email` attribute populated in Azure AD, or the user is a guest account without an email claim.
 
@@ -518,14 +530,14 @@ MICROSOFT_TENANT_ID=ffffeee0-5555-6666-7777-888899990000
 
 ### Login Button Not Visible
 
-**Symptom**: The "Sign in with Microsoft" button does not appear on the login page.
+**Symptom**: The "Continue with Microsoft" button does not appear on the login page.
 
 **Cause**: One or both of `MICROSOFT_CLIENT_ID` and `MICROSOFT_CLIENT_SECRET` are not set in the environment.
 
 **Resolution**:
 1. Verify both variables are present in `infra/compose/.env`.
 2. Restart the API container so the new environment variables are loaded.
-3. Confirm `GET /api/auth/providers` returns `"microsoft"` in the providers array.
+3. Confirm `GET /api/auth/providers` returns an entry named `microsoft` in the providers array.
 
 ---
 
@@ -548,7 +560,7 @@ MICROSOFT_TENANT_ID=ffffeee0-5555-6666-7777-888899990000
 
 | File | Description |
 |---|---|
-| `apps/api/src/auth/strategies/microsoft.strategy.ts` | Passport `OIDCStrategy` implementation. Reads env vars, builds strategy options, normalizes the Azure AD profile into `OAuthProfile`, delegates to `AuthService.handleOAuthLogin`. Conditionally instantiated only when env vars are present. |
+| `apps/api/src/auth/strategies/microsoft.strategy.ts` | Passport `OIDCStrategy` implementation. Reads the configuration, builds strategy options and normalizes the Azure AD profile; the controller then calls `AuthService.handleMicrosoftLogin`. Instantiated only when the client id and secret are set. |
 | `docs/specs/AZURE-AD-AUTH.md` | This specification document. |
 
 ### Modified Files
@@ -558,7 +570,7 @@ MICROSOFT_TENANT_ID=ffffeee0-5555-6666-7777-888899990000
 | `apps/api/src/auth/auth.controller.ts` | Added `GET /auth/microsoft` and `GET /auth/microsoft/callback` route handlers with `@UseGuards(MicrosoftAuthGuard)`. |
 | `apps/api/src/auth/auth.module.ts` | Registered `MicrosoftStrategy` in the `providers` array (conditionally, based on env var presence). |
 | `apps/api/src/auth/auth.service.ts` | The existing `handleOAuthLogin` method required no changes — it accepts any provider string and profile. |
-| `apps/api/src/auth/guards/microsoft-auth.guard.ts` | New guard wrapping `passport-azure-ad` authenticate call for the Microsoft OIDC strategy. |
-| `apps/web/src/pages/LoginPage.tsx` | Renders the "Sign in with Microsoft" button when `microsoft` appears in the providers list from `GET /api/auth/providers`. |
+| `apps/api/src/auth/guards/microsoft-oauth.guard.ts` | Guard for the Microsoft OIDC strategy on Fastify; answers 404 when Microsoft sign-in is off. |
+| `apps/web/src/pages/LoginPage.tsx` | Renders the "Continue with Microsoft" button when `microsoft` appears in the providers list from `GET /api/auth/providers`. |
 | `apps/api/package.json` | Added `passport-azure-ad` dependency. |
 | `infra/compose/.env.example` | Added `MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET`, `MICROSOFT_CALLBACK_URL`, and `MICROSOFT_TENANT_ID` entries (commented out). |

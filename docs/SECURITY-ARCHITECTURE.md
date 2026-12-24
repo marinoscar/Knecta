@@ -21,7 +21,7 @@ This document provides a comprehensive overview of the security architecture for
 
 ### OAuth 2.0 Flow with Google and Microsoft Azure AD
 
-The application uses OAuth 2.0 with OpenID Connect for authentication. Users may authenticate via Google or Microsoft Azure AD, eliminating the need to store or manage passwords.
+The application uses OAuth 2.0 with OpenID Connect for authentication. Users may authenticate via Google or Microsoft Azure AD (each on only when its client id and secret are set). Email and password is a third, optional method ([Password sign-in](#1a-password-sign-in-epic-381)).
 
 ```mermaid
 sequenceDiagram
@@ -62,12 +62,12 @@ sequenceDiagram
 3. Check if user identity exists (provider + subject)
 4. If not, check if user exists by email (identity linking)
 5. If neither, create new user with:
-   - Default role: `contributor`
+   - Default role: `contributor`, or the role of the invitation (`allowed_emails.invited_role`)
    - Default user settings (theme, locale)
    - Linked OAuth identity
    - Mark allowlist entry as claimed (`claimedById`, `claimedAt`)
 6. Check if user email matches `INITIAL_ADMIN_EMAIL`
-7. If match and no other admins exist, grant admin role
+7. If match and no other active admin exists, grant the admin role (steps 6 and 7 apply when the account is created)
 8. Update provider profile information (display name, profile image)
 9. Generate JWT tokens
 
@@ -93,6 +93,8 @@ Password sign-in is a third method next to Google and Microsoft, off by default 
   "exp": 1706124356
 }
 ```
+
+A session can also carry `auth_time` and `pcr` (see [Session freshness](#session-freshness) and [Forced change and `pcr`](#forced-change-and-pcr)).
 
 **Token Signing:**
 - Algorithm: HS256 (HMAC with SHA-256)
@@ -139,9 +141,13 @@ Email and password is one more way into the same Knecta account, next to Google 
 - **Same session.** A password sign-in issues the same 15-minute access token and the same `refresh_token` HttpOnly cookie as single sign-on. MCP tokens, `McpAuthGuard` and the consent API do not change. The allowlist and `is_active` apply to every method.
 - **The email is the user name.** One person has one account however they sign in. A password is one more `user_identities` row (`provider = 'local'`, `provider_subject` = the user id).
 - **No email, ever.** Knecta sends no password, link, token or notice. There is no sign-up and no reset link. An administrator sets passwords and hands them over.
-- **No second factor yet.** A deployment that can use single sign-on should prefer it for administrators. Multi-factor authentication is a follow-up epic.
+- **No second factor.** A deployment that can use single sign-on should prefer it for administrators. Multi-factor authentication does not exist in Knecta (epic #434 was closed as not planned).
 
 ### The password switch
+
+![Authentication administration page with the sign-in methods, password rules and how passwords are protected](ux/screenshots/web-admin-authentication-desktop-dark.png)
+
+*Administration → Authentication (sample data).*
 
 - **Who.** The super administrator: the active user with the Admin role whose email equals `INITIAL_ADMIN_EMAIL`, case-insensitive (`apps/api/src/auth/super-admin.ts`; `GET /api/auth/me` returns `isSuperAdmin`). With the variable unset, nobody can switch it.
 - **How.** `PUT /api/admin/auth/password-sign-in` `{ enabled }`: `system_settings:write` and a web session (a personal access token is refused), else 403 `SUPER_ADMIN_REQUIRED`. `PUT`/`PATCH /api/system-settings` refuse a differing value with 400 `USE_SIGN_IN_METHOD_ROUTE`. The one other writer is the first-administrator bootstrap.
@@ -224,6 +230,10 @@ When the credential is marked "must change at next sign-in", the sign-in respons
 
 ### Changing a password
 
+![Sign-in and security settings page with the password, linked Google account and active sessions](ux/screenshots/web-settings-security-desktop-dark.png)
+
+*Settings → Sign-in and security (sample data).*
+
 `POST /api/auth/password/change` (`PasswordChangeService`):
 
 - **Web session only.** A personal access token is refused with 403 `WEB_SESSION_REQUIRED` (`WebSessionOnlyGuard`), as the OAuth consent decision does. A PAT can never set, change or reset a password.
@@ -237,6 +247,10 @@ When the credential is marked "must change at next sign-in", the sign-in respons
 `currentPassword` may be left out only when the user has no password yet or the password must change, and only when the session signed in less than 10 minutes ago; otherwise 401 `REAUTH_REQUIRED`. The sign-in time is the access token's `auth_time` claim (seconds). It is set when a session starts (single sign-on, password, device code) and stored as the session's refresh-token `created_at`; a refresh copies that time to the rotated row and into the new token, so refreshing never makes a session fresh again. A token without `auth_time` (issued before the epic) is never fresh.
 
 ### Administrator actions
+
+![Users administration page listing each user's role, sign-in methods and status](ux/screenshots/web-admin-users-desktop-dark.png)
+
+*Administration → Users (sample data).*
 
 There is no email and no reset link; see [API.md](API.md), Users, "Administrator account and password actions".
 
@@ -289,7 +303,7 @@ The password is read from the environment only and never logged. The audit row `
 | The first password stays in the env file | It must be changed at first sign-in, after which the variable is ignored and never overwrites; the guide says to remove it | `initial-admin-bootstrap.service.ts` (`already_has_password`); [guides/PASSWORD-SIGN-IN.md](guides/PASSWORD-SIGN-IN.md) |
 | A stolen session changes the password or guesses it | Changing needs the current password (counted toward lockout), or a session younger than 10 minutes when none is needed; web session only | `password-change.service.ts`; `auth_time` freshness (`password-change.integration.spec.ts`) |
 | An upgrade breaks a running deployment | Migrations only add; a single sign-on deployment is unchanged and a password-only one is forced on. A deployment that used both has passwords off until the super administrator turns them on (stated in the guide) | `password-enabled.guard.ts`; the upgrade test of AUTH.11; [guides/PASSWORD-SIGN-IN.md](guides/PASSWORD-SIGN-IN.md) |
-| No second factor on password sign-in | Stated here and in the guide; prefer single sign-on for administrators where possible | Follow-up epic for multi-factor authentication |
+| No second factor on password sign-in | Stated here and in the guide; prefer single sign-on for administrators where possible | No second factor is planned (epic #434 closed) |
 
 ---
 
@@ -415,7 +429,7 @@ const COOKIE_OPTIONS = {
   secure: process.env.NODE_ENV === 'production', // HTTPS only in production
   sameSite: 'lax' as const,               // CSRF protection
   path: '/api/auth',                      // Limit scope to auth endpoints
-  maxAge: 14 * 24 * 60 * 60 * 1000,      // 14 days in milliseconds
+  maxAge: 14 * 24 * 60 * 60,             // 14 days in seconds
 };
 ```
 
@@ -510,11 +524,21 @@ erDiagram
 | `allowlist:write` | Add/remove emails from allowlist | ✅ | ❌ | ❌ |
 | `user_settings:read` | View own user settings | ✅ | ✅ | ✅ |
 | `user_settings:write` | Modify own user settings | ✅ | ✅ | ✅ |
+| `storage:read` | Read own objects, get download URLs | ✅ | ✅ | ✅ |
+| `storage:write` | Upload, update metadata | ✅ | ✅ | ❌ |
+| `storage:delete_any` | Delete any object | ✅ | ❌ | ❌ |
+| `connections:read`, `semantic_models:read`, `ontologies:read`, `data_agent:read`, `data_imports:read`, `llm_providers:read` | View these resources | ✅ | ✅ | ✅ |
+| `connections:write/delete/test`, `semantic_models:write/delete/generate`, `ontologies:write/delete`, `data_agent:write/delete`, `data_imports:write/delete` | Change these resources | ✅ | ✅ | ❌ |
+| `llm_providers:write/delete` | Manage LLM providers | ✅ | ❌ | ❌ |
+| `oauth_clients:read/write` | OAuth clients for AI apps (MCP) | ✅ | ❌ | ❌ |
+| `benchmarks:read/run` | View and run benchmarks | ✅ | ❌ | ❌ |
+
+The source of truth is `apps/api/prisma/seed.ts` (names in `apps/api/src/common/constants/roles.constants.ts`).
 
 **Role Descriptions:**
 - **Admin**: Full system access - manage users, roles, and all settings
-- **Contributor**: Standard user capabilities - manage own settings (default role for new users)
-- **Viewer**: Read-only access - minimal privileges, manage own settings
+- **Contributor**: Standard user capabilities - own settings and the data features (connections, semantic models, ontologies, Data Agent, imports); default role for new users
+- **Viewer**: Read-only access to the data features - manage own settings
 
 **Default Role Assignment:**
 - New users are assigned the `contributor` role automatically
@@ -658,7 +682,7 @@ flowchart TD
     B -->|Yes| J[Bypass Allowlist Check]
     B -->|No| C{Email in allowed_emails?}
     C -->|No| D[Reject Login]
-    D --> E[Redirect to /auth/error?error=not_authorized]
+    D --> E[Redirect to /auth/callback?error=message]
     C -->|Yes| F{User Already Exists?}
     F -->|Yes| K[Load Existing User]
     F -->|No| G[Create New User]
@@ -681,6 +705,7 @@ model AllowedEmail {
   claimedById String?   @unique              // User who claimed it
   claimedAt   DateTime?                      // When user first logged in
   notes       String?                        // Optional admin notes
+  invitedRole String?                        // Role an invited user gets at first sign-in
 }
 ```
 
@@ -767,24 +792,14 @@ model AllowedEmail {
 
 The `INITIAL_ADMIN_EMAIL` environment variable provides a special bypass to enable the first admin to login without being pre-added to the allowlist.
 
-**Bootstrap Logic:**
+**Bootstrap Logic** (simplified from `AuthService.handleOAuthLogin`, `apps/api/src/auth/auth.service.ts`):
 ```typescript
-async validateOAuthUser(profile: OAuthProfile) {
-  const email = profile.email;
+const email = profile.email.toLowerCase();
+const isAllowed = await this.allowlistService.isEmailAllowed(email);
+const isInitialAdmin = this.isInitialAdminEmail(email);
 
-  // Special case: initial admin bypasses allowlist
-  if (email === process.env.INITIAL_ADMIN_EMAIL) {
-    // Allow login without allowlist check
-    return this.provisionUser(profile);
-  }
-
-  // Check allowlist for all other users
-  const allowlistEntry = await this.allowlistService.findByEmail(email);
-  if (!allowlistEntry) {
-    throw new UnauthorizedException('Email not authorized');
-  }
-
-  return this.provisionUser(profile);
+if (!isAllowed && !isInitialAdmin) {
+  throw new ForbiddenException('Your email is not authorized to access this application. Please contact an administrator.');
 }
 ```
 
@@ -811,9 +826,10 @@ All allowlist operations are logged to the `audit_events` table:
 
 | Action | Actor | Target | Description |
 |--------|-------|--------|-------------|
-| `allowlist.added` | Admin User ID | Allowlist Entry ID | Admin added email to allowlist |
-| `allowlist.removed` | Admin User ID | Allowlist Entry ID | Admin removed pending entry |
-| `allowlist.claimed` | User ID | Allowlist Entry ID | User claimed allowlist entry on first login |
+| `allowlist:add` | Admin User ID | Allowlist Entry ID | Admin added email to allowlist |
+| `allowlist:remove` | Admin User ID | Allowlist Entry ID | Admin removed pending entry |
+
+Claiming an entry at first sign-in sets `claimedById` and `claimedAt`; it writes no audit row of its own.
 
 ### Security Considerations
 
@@ -1131,30 +1147,12 @@ The storage system implements multiple layers of security to protect uploaded fi
 
 ### Upload Validation
 
-All file uploads are validated before acceptance:
+The storage object endpoints do **not** restrict what a signed-in user with `storage:write` uploads:
 
-**MIME Type Validation:**
-- Configurable allowlist of permitted file types
-- Default: Common document and image formats
-- Server-side validation (client-declared MIME type verified)
-- Prevents upload of executable files and scripts
+- **No MIME type check.** `ALLOWED_MIME_TYPES` (default `image/*,application/pdf,video/*`) is read into the configuration, but no upload path checks it. The declared type is stored as sent, and file content is not inspected.
+- **No configured size limit.** `MAX_FILE_SIZE` is likewise read but not enforced. The limits that do apply are 100 MB for the simple upload (the multipart plugin in `main.ts`), 10,000 parts for a resumable upload, and the request size limit of the proxy in front.
 
-**File Size Limits:**
-- Configurable maximum file size (default: 10GB)
-- Enforced at both simple upload and multipart initialization
-- Prevents storage abuse and DoS attacks
-- Size validation before S3 upload begins
-
-**Content Type Verification:**
-- Validates that file content matches declared MIME type
-- Uses magic number detection for common file types
-- Prevents MIME type spoofing attacks
-
-**Example Configuration:**
-```typescript
-STORAGE_MAX_FILE_SIZE=10737418240      // 10GB in bytes
-STORAGE_ALLOWED_MIME_TYPES=application/pdf,image/jpeg,image/png,application/zip
-```
+Treat uploaded objects as untrusted.
 
 ### Access Control
 
@@ -1162,37 +1160,23 @@ The storage system enforces strict ownership and permission-based access:
 
 **Owner-Only Access (Default):**
 - Users can only access their own uploaded files
-- Object queries filtered by `owner_id = current_user.id`
+- Object queries filtered by `uploaded_by_id = current_user.id`
 - Download URLs only generated for owned objects
 - Delete operations restricted to owner
 
-**Admin Override:**
-- Users with `storage:delete_any` permission can access all objects
-- Useful for moderation and content management
-- All admin operations logged to audit trail
+**No read or write override:** an administrator cannot read or change another user's object through these routes. Every object route checks `uploadedById` against the caller.
 
 **Permission Model:**
 | Permission | Description | Granted To |
 |------------|-------------|------------|
-| `storage:read` | View own storage objects | All authenticated users |
-| `storage:write` | Upload and update own objects | All authenticated users |
-| `storage:delete` | Delete own storage objects | All authenticated users |
-| `storage:read_any` | View all storage objects | Admin |
-| `storage:write_any` | Update any storage object | Admin |
-| `storage:delete_any` | Delete any storage object | Admin |
+| `storage:read` | Read own objects, get download URLs | Admin, Contributor, Viewer |
+| `storage:write` | Upload and update own objects | Admin, Contributor |
+| `storage:delete_any` | Delete any object | Admin (seeded; the delete route still checks ownership) |
 
-**Ownership Validation Example:**
+**Ownership Validation** (`ObjectsService.getObjectWithAuthCheck`):
 ```typescript
-// Controller method enforces ownership
-async getObject(objectId: string, userId: string) {
-  const object = await this.objectsService.findById(objectId);
-
-  // Check ownership (or admin permission)
-  if (object.ownerId !== userId && !user.hasPermission('storage:read_any')) {
-    throw new ForbiddenException('Access denied');
-  }
-
-  return object;
+if (object.uploadedById !== userId) {
+  throw new ForbiddenException('You do not have access to this object');
 }
 ```
 
@@ -1209,8 +1193,7 @@ The storage system uses time-limited presigned URLs for secure file access:
 
 **Upload URLs (Multipart):**
 - Generated via S3 presigned PUT URLs for each part
-- Short expiration: 15 minutes per part
-- One-time use: URL invalidated after part upload
+- Expiration: 1 hour per part URL (the provider default); a URL stays usable until it expires
 - Direct-to-S3 upload (bypasses application server for performance)
 
 **Security Properties:**
@@ -1240,7 +1223,7 @@ async generateDownloadUrl(objectId: string, expiresIn = 3600): Promise<string> {
 - Principle of least privilege: grant only required S3 permissions
 - Rotate credentials if using access keys
 
-**Server-Side Encryption:**
+**Server-Side Encryption** (Knecta sets no encryption header; turn on default encryption on the bucket):
 ```typescript
 // Enable SSE-S3 (AWS-managed keys)
 ServerSideEncryption: 'AES256'
@@ -1303,16 +1286,14 @@ KMSKeyId: 'arn:aws:kms:region:account:key/key-id'
 
 ### Audit Logging
 
-All storage operations are logged to the `audit_events` table for security monitoring and compliance:
+Storage changes are logged to the `audit_events` table (starting an upload and generating a download URL are not):
 
 **Logged Events:**
 
 | Event | Action | Description |
 |-------|--------|-------------|
-| Upload Started | `storage:upload:init` | Multipart upload initialized |
 | Upload Completed | `storage:upload:complete` | File upload finalized successfully |
 | Upload Aborted | `storage:upload:abort` | Upload cancelled by user or system |
-| Object Downloaded | `storage:object:download` | Download URL generated |
 | Object Deleted | `storage:object:delete` | Object and file removed |
 | Metadata Updated | `storage:object:metadata:update` | Custom metadata modified |
 
@@ -1327,9 +1308,7 @@ All storage operations are logged to the `audit_events` table for security monit
     objectName: 'document.pdf',
     size: 1048576,
     mimeType: 'application/pdf',
-    storageProvider: 's3',
-    ipAddress: '192.168.1.1',
-    userAgent: 'Mozilla/5.0...'
+    partsCount: 3
   },
   createdAt: '2024-01-01T12:00:00Z'
 }
@@ -1407,28 +1386,16 @@ add_header Permissions-Policy "geolocation=(), microphone=(), camera=()" always;
 
 ### CORS Configuration
 
-The application uses same-origin architecture (frontend and API served from same host via Nginx), so CORS is disabled by default:
+The application is served same-origin through Nginx:
 
 - Frontend: `http://localhost:8319/`
 - API: `http://localhost:8319/api`
 - Swagger: `http://localhost:8319/api/docs`
 
-**Benefits of Same-Origin:**
-- No CORS configuration needed
-- Cookies work without `withCredentials`
-- Simplified security model
-- No preflight requests
+CORS is still enabled in the API (`apps/api/src/oauth/oauth-cors.ts`):
 
-**If CORS is Needed (e.g., mobile app, separate domains):**
-```typescript
-// In main.ts
-app.enableCors({
-  origin: process.env.ALLOWED_ORIGINS?.split(',') || 'http://localhost:3000',
-  credentials: true,  // Allow cookies
-  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Authorization', 'Content-Type'],
-});
-```
+- OAuth discovery, token, revocation and registration routes and the MCP endpoint accept any origin, without credentials.
+- Every other route uses `CORS_ORIGIN`, with credentials. **When `CORS_ORIGIN` is unset the request's origin is reflected**, and neither the Compose files nor `.env.example` sets it. Set it to the public address of the deployment to restrict it.
 
 ### Environment Secrets
 
@@ -1437,9 +1404,10 @@ app.enableCors({
 | Variable | Purpose | Security Requirement |
 |----------|---------|---------------------|
 | `JWT_SECRET` | Signs JWT tokens | Min 32 chars, random, never commit |
-| `COOKIE_SECRET` | Signs session cookies | Min 32 chars, random, never commit |
+| `COOKIE_SECRET` | Cookie signing secret (falls back to `JWT_SECRET`) | Min 32 chars, random, never commit |
 | `GOOGLE_CLIENT_SECRET` | OAuth with Google | From Google Console, never commit |
-| `DATABASE_URL` | Database connection | Contains credentials, never commit |
+| `MICROSOFT_CLIENT_SECRET` | OAuth with Microsoft | From the Azure portal, never commit |
+| `ENCRYPTION_KEY` | Encrypts stored connection and provider credentials | 32 bytes, random, never commit |
 | `POSTGRES_PASSWORD` | Database password | Strong password, never commit |
 
 **Generate Secrets:**
@@ -1697,7 +1665,7 @@ The value index (DA2.14, `apps/api/src/ontologies/value-index/`) copies the dist
 | **XSS (Cross-Site Scripting)** | Output encoding, CSP headers | React automatic escaping, `X-XSS-Protection` header |
 | **CSRF (Cross-Site Request Forgery)** | SameSite cookies, same-origin | `SameSite=lax` on refresh token cookie |
 | **Token Theft (XSS)** | HttpOnly cookies for refresh tokens | Access token in memory only, refresh in HttpOnly cookie |
-| **Token Theft (MITM)** | HTTPS only, Secure cookies | `secure: true` in production, HSTS header |
+| **Token Theft (MITM)** | HTTPS only, Secure cookies | `secure: true` in production; HSTS is set by the host Nginx of `infra/deploy/knecta.conf`, not by the Compose Nginx |
 | **Brute Force (Password)** | Lockout per email, rate limit per address, slow hash, common-password list | 5 failures lock password sign-in for 15 minutes (unknown emails too); 10 attempts per address per minute (429); Argon2id 64 MiB; see "Password sign-in" |
 | **Session Hijacking** | Short-lived tokens, rotation | 15-min access tokens, refresh rotation on use |
 | **Token Reuse Attack** | Reuse detection, revoke all | Revoke all user tokens when revoked token used |
@@ -1706,13 +1674,12 @@ The value index (DA2.14, `apps/api/src/ontologies/value-index/`) copies the dist
 | **Clickjacking** | Frame-busting headers | `X-Frame-Options: SAMEORIGIN` |
 | **MIME Sniffing** | Content-Type enforcement | `X-Content-Type-Options: nosniff` |
 | **Insecure Direct Object Reference** | Authorization checks | Guards verify user permissions before data access |
-| **Mass Assignment** | DTO validation | Class-validator on all DTOs, whitelist only |
+| **Mass Assignment** | DTO validation | Zod schemas (`nestjs-zod`); unknown keys are stripped |
 | **Information Disclosure** | Generic errors, no stack traces | Production error handler, sanitized responses |
-| **Denial of Service** | Rate limiting (recommended) | Can add rate limiter to Nginx or NestJS |
+| **Denial of Service** | Per-route rate limits | Password sign-in, OAuth client registration and expensive per-user actions are limited; there is no global limiter |
 
 **Not Yet Implemented (Consider for Production):**
-- **Rate Limiting**: Add `@nestjs/throttler` or Nginx rate limiting
-- **Input Validation**: Add class-validator decorators to all DTOs
+- **Global Rate Limiting**: Add `@nestjs/throttler` or Nginx rate limiting
 - **API Key Rotation**: Rotate Google OAuth credentials periodically
 - **Anomaly Detection**: Monitor audit logs for suspicious patterns
 - **IP Allowlisting**: Restrict admin endpoints to known IPs
@@ -1744,6 +1711,7 @@ GOOGLE_CLIENT_SECRET=your-google-client-secret
 GOOGLE_CALLBACK_URL=http://localhost:8319/api/auth/google/callback
 
 # Microsoft OAuth (Optional)
+# MICROSOFT_TENANT_ID=common
 MICROSOFT_CLIENT_ID=your-microsoft-client-id
 MICROSOFT_CLIENT_SECRET=your-microsoft-client-secret
 MICROSOFT_CALLBACK_URL=http://localhost:8319/api/auth/microsoft/callback
@@ -1751,7 +1719,9 @@ MICROSOFT_CALLBACK_URL=http://localhost:8319/api/auth/microsoft/callback
 
 **Database:**
 ```bash
-DATABASE_URL=postgresql://postgres:postgres@db:5432/appdb
+# External PostgreSQL server; DATABASE_URL is built from these variables
+POSTGRES_HOST=your-postgres-host
+POSTGRES_PORT=5432
 POSTGRES_USER=postgres
 POSTGRES_PASSWORD=your-strong-password-here
 POSTGRES_DB=appdb
@@ -1825,6 +1795,7 @@ The `GoogleOAuthGuard` uses NestJS's execution context to provide Passport with 
 **Implementation (`apps/api/src/auth/guards/google-oauth.guard.ts`):**
 
 ```typescript
+// Excerpt: the real guard also answers 404 when Google sign-in is not configured.
 import { ExecutionContext, Injectable } from '@nestjs/common';
 import { AuthGuard } from '@nestjs/passport';
 
@@ -1885,7 +1856,7 @@ async googleAuthCallback(
   const profile = req.user;
 
   // Process authentication...
-  const tokens = await this.authService.handleGoogleLogin(profile);
+  const tokens = await this.authService.handleGoogleLogin(profile); // handleMicrosoftLogin for Microsoft
 
   // Use Fastify methods for response
   return res.redirect(302, redirectUrl.toString());
@@ -1909,7 +1880,7 @@ try {
 
   // Sanitize: remove newlines, URL encode, limit length
   const errorMessage = error instanceof Error
-    ? encodeURIComponent(error.message.replace(/[\r\n]/g, ' ').substring(0, 100))
+    ? encodeURIComponent(error.message.replace(/[\r\n]/g, ' ').substring(0, 200))
     : 'authentication_failed';
 
   return res.redirect(`${appUrl}/auth/callback?error=${errorMessage}`);
@@ -1919,7 +1890,7 @@ try {
 **Sanitization Steps:**
 1. Extract error message safely (check `instanceof Error`)
 2. Replace newlines with spaces: `replace(/[\r\n]/g, ' ')`
-3. Limit length: `substring(0, 100)`
+3. Limit length: `substring(0, 200)`
 4. URL encode: `encodeURIComponent()`
 5. Provide fallback: default to generic error code if not an Error object
 
@@ -2002,12 +1973,16 @@ apps/api/src/auth/
 ├── auth.module.ts                  # Auth module configuration
 ├── strategies/
 │   ├── google.strategy.ts          # Google OAuth strategy
+│   ├── microsoft.strategy.ts       # Microsoft Azure AD strategy
 │   └── jwt.strategy.ts             # JWT validation strategy
 ├── guards/
 │   ├── jwt-auth.guard.ts           # Global JWT authentication guard
 │   ├── roles.guard.ts              # RBAC roles guard (OR logic)
 │   ├── permissions.guard.ts        # RBAC permissions guard (AND logic)
-│   └── google-oauth.guard.ts       # Google OAuth flow guard
+│   ├── google-oauth.guard.ts       # Google OAuth flow guard
+│   ├── microsoft-oauth.guard.ts    # Microsoft OAuth flow guard
+│   └── web-session-only.guard.ts   # Refuses personal access tokens
+├── password/                       # Password sign-in (credentials, lockout, policy)
 ├── decorators/
 │   ├── auth.decorator.ts           # Combined @Auth() decorator
 │   ├── public.decorator.ts         # @Public() to skip auth
@@ -2042,7 +2017,7 @@ apps/api/prisma/
 **Configuration:**
 ```
 apps/api/src/
-├── main.ts                         # Application bootstrap (global guards)
+├── main.ts                         # Application bootstrap (cookie, multipart, CORS)
 └── common/
     ├── constants/
     │   └── roles.constants.ts      # Role and permission constants
@@ -2057,7 +2032,7 @@ infra/
 │   └── nginx.conf                  # Reverse proxy, security headers
 └── compose/
     ├── .env.example                # Environment variable template
-    ├── base.compose.yml            # Core services (db, api, web, nginx)
+    ├── base.compose.yml            # Core services (api, web, nginx, neo4j, sandbox)
     └── prod.compose.yml            # Production overrides
 ```
 
@@ -2068,8 +2043,8 @@ apps/web/src/
 │   └── AuthContext.tsx             # Auth state management
 ├── services/
 │   └── api.ts                      # API client (token interceptors)
-└── utils/
-    └── auth.ts                     # Token storage utilities
+└── pages/
+    └── LoginPage.tsx               # Sign-in page
 ```
 
 ---
@@ -2080,7 +2055,7 @@ apps/web/src/
 
 **Do's:**
 - ✅ Always use `@Auth()` decorator on protected endpoints
-- ✅ Validate all input with DTOs and class-validator
+- ✅ Validate all input with Zod DTOs
 - ✅ Use Prisma for database queries (prevents SQL injection)
 - ✅ Store access tokens in memory only (never localStorage)
 - ✅ Test RBAC logic with integration tests
@@ -2129,7 +2104,7 @@ apps/web/src/
 ## Conclusion
 
 This security architecture provides defense-in-depth through multiple layers:
-1. **Authentication**: OAuth 2.0 eliminates password risks
+1. **Authentication**: Single sign-on, and optional passwords with Argon2id, lockout and rate limits
 2. **Session Management**: Short-lived access tokens + rotated refresh tokens
 3. **Authorization**: Fine-grained RBAC with roles and permissions
 4. **Infrastructure**: Security headers and same-origin architecture

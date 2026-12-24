@@ -42,7 +42,7 @@ Command-line tools that need user authentication without opening a local web bro
 **Example:** A deployment CLI that needs access to your organization's API:
 ```bash
 $ deploy-cli login
-Please visit: http://localhost:8319/device
+Please visit: http://localhost:8319/activate
 Enter code: ABCD-1234
 Waiting for authorization...
 ✓ Authorized successfully!
@@ -81,14 +81,14 @@ External services that need to access your API on behalf of users.
        │                                        │        │
        │  deviceCode: "abc123..."               │        │
        │  userCode: "ABCD-1234"                │        │
-       │  verificationUri: "/device"            │        │
+       │  verificationUri: "/activate"          │        │
        │◄──────────────────────────────────────         │
        │                                                 │
        │  2. Display code to user                       │
-       │  "Visit /device and enter: ABCD-1234"          │
+       │  "Visit /activate and enter: ABCD-1234"        │
        │                                                 │
        │                                          3. Navigate to
-       │                                             /device page
+       │                                             /activate page
        │                                                 │
        │                                          4. Enter code
        │                                             "ABCD-1234"
@@ -125,9 +125,8 @@ Content-Type: application/json
 
 {
   "clientInfo": {
-    "name": "My CLI Tool",
-    "version": "1.0.0",
-    "platform": "linux"
+    "deviceName": "My CLI Tool",
+    "userAgent": "My CLI Tool/1.0.0 (linux)"
   }
 }
 ```
@@ -140,8 +139,8 @@ The API responds with device and user codes:
   "data": {
     "deviceCode": "a4f3b8c9d2e1f5a6b7c8d9e0f1a2b3c4",
     "userCode": "ABCD-1234",
-    "verificationUri": "http://localhost:8319/device",
-    "verificationUriComplete": "http://localhost:8319/device?code=ABCD-1234",
+    "verificationUri": "http://localhost:8319/activate",
+    "verificationUriComplete": "http://localhost:8319/activate?code=ABCD-1234",
     "expiresIn": 900,
     "interval": 5
   }
@@ -217,9 +216,8 @@ Generate a new device code pair to initiate the device authorization flow.
 ```json
 {
   "clientInfo": {
-    "name": "My Application",
-    "version": "1.0.0",
-    "platform": "linux"
+    "deviceName": "My Application",
+    "userAgent": "My Application/1.0.0 (linux)"
   }
 }
 ```
@@ -228,9 +226,10 @@ Generate a new device code pair to initiate the device authorization flow.
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
 | `clientInfo` | object | No | Optional metadata about the client device |
-| `clientInfo.name` | string | No | Application name |
-| `clientInfo.version` | string | No | Application version |
-| `clientInfo.platform` | string | No | Platform (linux, windows, macos, etc.) |
+| `clientInfo.deviceName` | string | No | Name of the device or application, shown on the activation page |
+| `clientInfo.userAgent` | string | No | Client software string, shown on the activation page |
+
+Other keys in `clientInfo` are dropped.
 
 **Response (200 OK):**
 ```json
@@ -238,8 +237,8 @@ Generate a new device code pair to initiate the device authorization flow.
   "data": {
     "deviceCode": "a4f3b8c9d2e1f5a6b7c8d9e0f1a2b3c4",
     "userCode": "ABCD-1234",
-    "verificationUri": "http://localhost:8319/device",
-    "verificationUriComplete": "http://localhost:8319/device?code=ABCD-1234",
+    "verificationUri": "http://localhost:8319/activate",
+    "verificationUriComplete": "http://localhost:8319/activate?code=ABCD-1234",
     "expiresIn": 900,
     "interval": 5
   }
@@ -324,7 +323,7 @@ Authorization: Bearer <token>
 ```json
 {
   "data": {
-    "verificationUri": "http://localhost:8319/device"
+    "verificationUri": "http://localhost:8319/activate"
   }
 }
 ```
@@ -339,12 +338,11 @@ Authorization: Bearer <token>
 ```json
 {
   "data": {
-    "verificationUri": "http://localhost:8319/device",
+    "verificationUri": "http://localhost:8319/activate",
     "userCode": "ABCD-1234",
     "clientInfo": {
-      "name": "My CLI Tool",
-      "version": "1.0.0",
-      "platform": "linux"
+      "deviceName": "My CLI Tool",
+      "userAgent": "My CLI Tool/1.0.0 (linux)"
     },
     "expiresAt": "2024-01-01T12:15:00.000Z"
   }
@@ -391,7 +389,7 @@ Approve or deny a device authorization request.
 ---
 
 #### GET /api/auth/device/sessions
-List the current user's approved device sessions.
+List the current user's device codes in status `approved` (see [Device Session Management](#device-session-management)).
 
 **Query Parameters:**
 | Parameter | Type | Required | Default | Description |
@@ -415,9 +413,8 @@ Authorization: Bearer <token>
         "userCode": "ABCD-1234",
         "status": "approved",
         "clientInfo": {
-          "name": "My CLI Tool",
-          "version": "1.0.0",
-          "platform": "linux"
+          "deviceName": "My CLI Tool",
+          "userAgent": "My CLI Tool/1.0.0 (linux)"
         },
         "createdAt": "2024-01-01T12:00:00.000Z",
         "expiresAt": "2024-01-01T12:15:00.000Z"
@@ -433,7 +430,7 @@ Authorization: Bearer <token>
 ---
 
 #### DELETE /api/auth/device/sessions/:id
-Revoke a specific device session.
+Revoke an approved device code that has not been exchanged yet (see [Revoking a Session](#revoking-a-session)).
 
 **Parameters:**
 - `id` (path) - Session ID to revoke
@@ -472,9 +469,8 @@ async function loginWithDeviceFlow() {
   // Step 1: Request device code
   const codeResponse = await axios.post(`${API_BASE}/auth/device/code`, {
     clientInfo: {
-      name: 'My CLI Tool',
-      version: '1.0.0',
-      platform: process.platform,
+      deviceName: 'My CLI Tool',
+      userAgent: `my-cli/1.0.0 (${process.platform})`,
     },
   });
 
@@ -488,7 +484,7 @@ async function loginWithDeviceFlow() {
   console.log('\nWaiting for authorization...\n');
 
   // Step 3: Poll for token
-  const pollInterval = interval * 1000; // Convert to milliseconds
+  let pollInterval = interval * 1000; // Convert to milliseconds
   let authorized = false;
 
   while (!authorized) {
@@ -556,9 +552,8 @@ def login_with_device_flow():
     # Step 1: Request device code
     response = requests.post(f'{API_BASE}/auth/device/code', json={
         'clientInfo': {
-            'name': 'My Python CLI',
-            'version': '1.0.0',
-            'platform': sys.platform,
+            'deviceName': 'My Python CLI',
+            'userAgent': f'my-python-cli/1.0.0 ({sys.platform})',
         }
     })
 
@@ -586,6 +581,7 @@ def login_with_device_flow():
                 f'{API_BASE}/auth/device/token',
                 json={'deviceCode': device_code}
             )
+            token_response.raise_for_status()
 
             # Success!
             tokens = token_response.json()['data']
@@ -663,9 +659,8 @@ function DeviceAuthScreen() {
   async function initiateDeviceAuth() {
     const response = await axios.post('http://localhost:8319/api/auth/device/code', {
       clientInfo: {
-        name: 'My Mobile App',
-        version: '1.0.0',
-        platform: Platform.OS,
+        deviceName: 'My Mobile App',
+        userAgent: `my-app/1.0.0 (${Platform.OS})`,
       },
     });
 
@@ -735,7 +730,7 @@ function DeviceAuthScreen() {
 
 ### Environment Variables
 
-Configure the device authorization flow in `infra/compose/.env`:
+The API reads these variables. `infra/deploy/compose.yml` passes its whole `.env` file to the API. `infra/compose/base.compose.yml` does not pass these two, so with that stack add them to the `api` service environment; setting them only in `infra/compose/.env` has no effect:
 
 ```bash
 # Device Authorization Flow (RFC 8628)
@@ -777,7 +772,7 @@ deviceAuth: {
 
 ## Device Session Management
 
-Users can view and manage their authorized device sessions through the API.
+The sessions API lists device codes in status `approved`, that is, approved by the user and not yet exchanged for tokens. It does not list the devices that already hold tokens.
 
 ### Viewing Active Sessions
 
@@ -788,13 +783,13 @@ Authorization: Bearer <token>
 
 **Response shows:**
 - User code for identification
-- Client information (app name, version, platform)
+- Client information (device name, user agent)
 - Authorization timestamp
 - Expiration time
 
 ### Revoking a Session
 
-If a device is lost or compromised, users can revoke access:
+A user can revoke an approved code before the device exchanges it:
 
 ```http
 DELETE /api/auth/device/sessions/{session_id}
@@ -802,9 +797,8 @@ Authorization: Bearer <token>
 ```
 
 **Effect:**
-- Session marked as denied
-- Future token refresh attempts will fail
-- User must re-authorize the device
+- The code is marked as denied, so the device cannot exchange it for tokens
+- Refresh tokens that were already issued are **not** revoked. To cut off a device that already signed in, use **Sign out everywhere else** in Settings > Sign-in and security (`POST /api/auth/logout-others`), or `POST /api/auth/logout-all`. An administrator can use **Sign out of all devices** on the Users page. An access token already issued stays valid until it expires
 
 ### Session Lifecycle
 
@@ -813,7 +807,7 @@ Authorization: Bearer <token>
 3. **Denied**: User denied or session revoked
 4. **Expired**: Code expired before use or marked as used
 
-**Note:** After a device obtains tokens using an approved code, the code is marked as expired (used). The device then uses refresh tokens for subsequent authentications.
+**Note:** After a device obtains tokens using an approved code, the code is marked as expired (used). The device then uses refresh tokens for subsequent authentications. Such a code no longer appears in the sessions list, and a daily job (02:00) deletes records past their expiry.
 
 ---
 
@@ -842,8 +836,8 @@ Authorization: Bearer <token>
 ### User Control
 - **Explicit approval required**: Users must actively approve each device
 - **Deny option**: Users can explicitly deny authorization
-- **Session management**: Users can view and revoke device access
-- **Audit trail**: All authorizations logged with user and device info
+- **Session management**: Signing out other devices revokes a device's refresh token
+- **Logging**: Approvals, denials and revocations are written to the API log. No `audit_events` row is written
 
 ### Input Validation
 - User codes normalized (uppercase, whitespace removed)
@@ -859,7 +853,9 @@ Authorization: Bearer <token>
 
 ## Error Handling
 
-Device authorization uses standard OAuth 2.0 error codes as defined in RFC 8628.
+Device authorization is meant to use the OAuth 2.0 error codes of RFC 8628, described below.
+
+> **Current behaviour.** The token endpoint raises these errors, but the API's global exception filter (`apps/api/src/common/filters/http-exception.filter.ts`) replaces the body with the standard envelope: `{ "statusCode": 400, "code": "BAD_REQUEST", "message": "An unexpected error occurred", "timestamp": "...", "path": "..." }` (401 and `UNAUTHORIZED` for an invalid device code). The `error` and `error_description` fields are not sent, so a client cannot tell pending, denied and expired apart. A client should keep polling at `interval` on a 400 and stop when `expiresIn` has passed.
 
 ### Error Response Format
 
