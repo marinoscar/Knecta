@@ -45,6 +45,7 @@
  * must still pass the rules of a dataset query; otherwise nothing is sent and
  * the outcome is `inconclusive`, `QUERY_NOT_READ_ONLY`.
  */
+import { isWarehouseTimeout } from '../../../connections/drivers/warehouse-error';
 import { withSourceColumns } from '../../elements/source-columns';
 import type { OSIDataset } from '../osi/types';
 import { QUERY_DATASET_NOT_SUPPORTED_YET, byDataset, isQueryDataset, parseDatasetSource } from '../../sources/dataset-source';
@@ -267,7 +268,7 @@ export function proofErrorReason(error: unknown): ProofReasonCode {
   const message = String((error as { message?: string })?.message ?? '');
   // 25006: PostgreSQL refused a write in the read-only transaction, which only the query of a dataset can ask for
   if (code === '25006') return QUERY_NOT_READ_ONLY;
-  if (name === 'ProofTimeoutError' || code === '57014' || /time(d)?\s?out|canceling statement/i.test(message)) return 'timeout';
+  if (name === 'ProofTimeoutError' || isWarehouseTimeout(error)) return 'timeout';
   if (code === '42501' || /permission denied|insufficient privilege|not authori[sz]ed|access denied/i.test(message)) return 'permission_denied';
   if (name === 'ProofNotSupportedError' || /not supported for/i.test(message)) return 'unsupported_engine';
   return 'query_failed';

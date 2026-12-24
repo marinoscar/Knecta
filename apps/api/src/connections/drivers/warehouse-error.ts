@@ -89,6 +89,18 @@ export function classifyWarehouseError(error: unknown): WarehouseFailure {
   return { class: classOfMessage(message), ...(ENGINE_NUMBER.test(code) ? { engineCode: code } : {}) };
 }
 
+/**
+ * Whether a call ended because of a time limit: the engine's statement limit,
+ * the client's, that of a connection being opened, or the wait for a session of
+ * the pool. Asked by a caller that must not send more statements after one ran
+ * out of time (relationship proof, table profile). Broader than the `timeout`
+ * class, which leaves out a connection that did not open in time.
+ */
+export function isWarehouseTimeout(error: unknown): boolean {
+  const { code, message } = (error ?? {}) as { code?: unknown; message?: unknown };
+  return String(code ?? '') === '57014' || /time(d)?\s?out|canceling statement/i.test(withoutQuoted(String(message ?? '')));
+}
+
 function classOfMessage(message: string): WarehouseErrorClass {
   if (STATEMENT_ERROR.test(message)) return 'sql';
   if (PERMISSION.test(message)) return 'permission';
