@@ -22,6 +22,7 @@ import {
   type OnModuleDestroy,
 } from '@nestjs/common';
 import { HttpAdapterHost } from '@nestjs/core';
+import { OnEvent } from '@nestjs/event-emitter';
 import { randomUUID } from 'crypto';
 import { Prisma } from '@prisma/client';
 import { SpanKind, SpanStatusCode, trace, type Attributes, type Span } from '@opentelemetry/api';
@@ -29,6 +30,8 @@ import type { OntologyDoctorSettings } from '../../common/schemas/settings.schem
 import { PrismaService } from '../../prisma/prisma.service';
 import { orAborted } from '../../semantic-models/catalog/catalog-listing';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
+import { assertNotDeleting } from '../deletion/deletion-guard';
+import { ONTOLOGY_DELETION_STARTED_EVENT, type OntologyDeletionStartedEvent } from '../ontology-events';
 import { servesRequests } from './automatic-start';
 import { DoctorAlertService } from './doctor-alert.service';
 import { DoctorPipeline, type DoctorRunContext } from './doctor-pipeline.service';
@@ -129,6 +132,7 @@ export class DoctorRunService implements OnApplicationBootstrap, OnModuleDestroy
     }
     const ontology = await this.prisma.ontology.findUnique({ where: { id: ontologyId }, select: { status: true } });
     if (!ontology) throw new NotFoundException(`Ontology with ID ${ontologyId} not found`);
+    assertNotDeleting(ontology);
     if (ontology.status === 'creating') {
       throw new ConflictException({
         code: 'ONTOLOGY_BUILDING',
@@ -195,6 +199,23 @@ export class DoctorRunService implements OnApplicationBootstrap, OnModuleDestroy
     this.active.get(runId)?.controller.abort(new DoctorRunStop('cancelled'));
     this.logger.log(`Doctor run ${runId} of ontology ${ontologyId}: cancel requested`);
     return { runId, status: 'cancelling' };
+  }
+
+  /** Ends the check-ups of an ontology that is being deleted, and waits for those of this process. */
+  @OnEvent(ONTOLOGY_DELETION_STARTED_EVENT)
+  async onDeletionStarted({ ontologyId }: OntologyDeletionStartedEvent): Promise<void> {
+    try {
+      const runs = await this.prisma.ontologyDoctorRun.findMany({ where: { ontologyId, status: live }, select: { id: true } });
+      for (const { id } of runs) {
+        await this.cancelRun(ontologyId, id).catch((error) => {
+          // It ended by itself in between
+          if (!(error instanceof ConflictException) && !(error instanceof NotFoundException)) throw error;
+        });
+        await this.waitForIdle(id);
+      }
+    } catch (error) {
+      this.logger.warn(`Could not cancel the check-up of ontology ${ontologyId}, which is being deleted (${errorLabel(error)})`);
+    }
   }
 
   // ─── Execution ────────────────────────────────────────────────────────────

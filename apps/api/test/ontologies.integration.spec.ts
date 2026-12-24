@@ -1,4 +1,5 @@
 import request from 'supertest';
+import { Prisma } from '@prisma/client';
 import {
   TestContext,
   createTestApp,
@@ -31,6 +32,8 @@ async function waitForBuild(context: TestContext): Promise<void> {
   for (let i = 0; i < 200 && running.size > 0; i++) await new Promise((resolve) => setTimeout(resolve, 10));
   expect(running.size).toBe(0);
 }
+
+import { OntologyDeletionService } from '../src/ontologies/deletion/ontology-deletion.service';
 
 describe('Ontologies (Integration)', () => {
   let context: TestContext;
@@ -389,6 +392,22 @@ describe('Ontologies (Integration)', () => {
       expect(context.prismaMock.ontology.create).not.toHaveBeenCalled();
     });
 
+    it('answers 404 when the semantic model is deleted while the ontology is created (#746)', async () => {
+      const contributor = await createMockContributorUser(context);
+      const model = createMockSemanticModel({ status: 'ready', model: { semantic_model: [{ name: 'm', datasets: [] }] } });
+      context.prismaMock.semanticModel.findUnique.mockResolvedValueOnce({ ...model, sources: [] }).mockResolvedValue(null);
+      context.prismaMock.ontology.create.mockRejectedValue(
+        new Prisma.PrismaClientKnownRequestError('fk', { code: 'P2003', clientVersion: 'x' }),
+      );
+
+      const response = await request(context.app.getHttpServer())
+        .post('/api/ontologies')
+        .set(authHeader(contributor.accessToken))
+        .send({ name: 'Operaciones', semanticModelId: model.id });
+
+      expect(response.status).toBe(404);
+    });
+
     it('should create ontology successfully', async () => {
       const contributor = await createMockContributorUser(context);
 
@@ -491,7 +510,7 @@ describe('Ontologies (Integration)', () => {
       await waitForBuild(context);
       expect(context.prismaMock.ontology.update).toHaveBeenCalledWith(
         expect.objectContaining({
-          where: { id: mockOntology.id },
+          where: { id: mockOntology.id, status: { not: 'deleting' } },
           data: expect.objectContaining({ status: 'ready', nodeCount: 25, relationshipCount: 30 }),
         }),
       );
@@ -629,7 +648,7 @@ describe('Ontologies (Integration)', () => {
       await waitForBuild(context);
       expect(context.prismaMock.ontology.update).toHaveBeenCalledWith(
         expect.objectContaining({
-          where: { id: mockOntology.id },
+          where: { id: mockOntology.id, status: { not: 'deleting' } },
           data: { status: 'failed', errorMessage: 'Neo4j connection failed' },
         }),
       );
@@ -667,35 +686,42 @@ describe('Ontologies (Integration)', () => {
         .expect(404);
     });
 
-    it('should delete ontology successfully', async () => {
+    // The five steps, the resume and the races: ontology-deletion.service.spec.ts and the real-database specs
+    it('answers 202 with the ontology in "deleting" and its deletion', async () => {
       const contributor = await createMockContributorUser(context);
-
-      const mockOntology = createMockOntology({
-        id: '123e4567-e89b-12d3-a456-426614174001',
-        name: 'To Delete',
-        semanticModelId: '11111111-1111-1111-1111-111111111111',
-        createdByUserId: contributor.id,
+      const start = jest
+        .spyOn(context.module.get(OntologyDeletionService), 'start')
+        .mockImplementation(async (_id, _userId, answer) => answer());
+      const steps = [{ key: 'take_out_of_use', state: 'running', done: 0, total: null, errorCode: null }];
+      context.prismaMock.ontology.findUnique.mockResolvedValue({
+        ...createMockOntology({ id: '123e4567-e89b-12d3-a456-426614174001', status: 'deleting' as any }),
+        deletion: { status: 'running', steps, errorCode: null, startedAt: new Date(), stoppedAt: null, startedByUser: null },
       });
 
-      context.prismaMock.ontology.findUnique.mockResolvedValue(mockOntology);
-      context.prismaMock.ontology.delete.mockResolvedValue(mockOntology);
-      context.prismaMock.auditEvent.create.mockResolvedValue({} as any);
-
-      // Mock NeoOntologyService.deleteGraph
-      const mockNeoOntologyService =
-        context.module.get(NeoOntologyService) as any;
-      if (mockNeoOntologyService && mockNeoOntologyService.deleteGraph) {
-        mockNeoOntologyService.deleteGraph.mockResolvedValue(undefined);
+      for (const send of [
+        () => request(context.app.getHttpServer()).delete('/api/ontologies/123e4567-e89b-12d3-a456-426614174001'),
+        () => request(context.app.getHttpServer()).post('/api/ontologies/123e4567-e89b-12d3-a456-426614174001/deletion/continue'),
+      ]) {
+        jest.spyOn(context.module.get(OntologyDeletionService), 'continue').mockImplementation(async (_id, _userId, answer) => answer());
+        const response = await send().set(authHeader(contributor.accessToken)).expect(202);
+        expect(response.body.data).toMatchObject({
+          status: 'deleting',
+          deletion: { status: 'running', percent: 0, stepIndex: 1, stepCount: 5, errorCode: null, startedBy: null, stoppedAt: null },
+        });
+        expect(response.body.data.deletion.steps).toHaveLength(5);
       }
+      expect(start).toHaveBeenCalledWith('123e4567-e89b-12d3-a456-426614174001', contributor.id, expect.any(Function));
+      jest.restoreAllMocks();
+    });
 
-      await request(context.app.getHttpServer())
-        .delete('/api/ontologies/123e4567-e89b-12d3-a456-426614174001')
-        .set(authHeader(contributor.accessToken))
-        .expect(204);
-
-      expect(context.prismaMock.ontology.delete).toHaveBeenCalledWith({
-        where: { id: '123e4567-e89b-12d3-a456-426614174001' },
-      });
+    it('continue: 401, 403 without ontologies:delete, 404 without a deletion', async () => {
+      const url = '/api/ontologies/123e4567-e89b-12d3-a456-426614174001/deletion/continue';
+      await request(context.app.getHttpServer()).post(url).expect(401);
+      const viewer = await createMockViewerUser(context);
+      await request(context.app.getHttpServer()).post(url).set(authHeader(viewer.accessToken)).expect(403);
+      const contributor = await createMockContributorUser(context);
+      context.prismaMock.ontologyDeletion.findUnique.mockResolvedValue(null);
+      await request(context.app.getHttpServer()).post(url).set(authHeader(contributor.accessToken)).expect(404);
     });
   });
 

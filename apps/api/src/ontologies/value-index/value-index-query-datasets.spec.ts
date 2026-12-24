@@ -43,7 +43,10 @@ function setup(options: { model?: unknown; valueIndex?: Record<string, unknown>;
     },
     ontologyFieldValue: { deleteMany: jest.fn(), createMany: jest.fn(), findMany: jest.fn().mockResolvedValue([]), count: jest.fn().mockResolvedValue(0) },
     ontologyFieldValueStat: { deleteMany: jest.fn(), upsert: jest.fn(), findMany: jest.fn().mockResolvedValue([]) },
-    $transaction: jest.fn().mockResolvedValue([]),
+    $transaction: jest.fn(async (work: any) =>
+      // The row lock of a write reads the status of the ontology
+      typeof work === 'function' ? work({ ...prisma, $queryRaw: jest.fn(async () => [{ status: 'ready' }]) }) : [],
+    ),
     $queryRaw: jest.fn().mockResolvedValue([]),
   };
   const statements: string[] = [];

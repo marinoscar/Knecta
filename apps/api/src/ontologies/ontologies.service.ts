@@ -26,15 +26,18 @@ import { OntologyQueryDto } from './dto/ontology-query.dto';
 import { UpdateOntologyDto } from './dto/update-ontology.dto';
 import { exportGraphToTurtle } from './utils/rdf-exporter.util';
 import { hashSemanticModel } from '../semantic-models/utils/semantic-model-hash';
+import { isForeignKeyViolation } from '../common/utils/foreign-key-violation';
 import { MODEL_SOURCES_INCLUDE, toModelSources, type ModelSource } from '../semantic-models/sources/source-rows';
 import { BusinessProjectionService } from './business/business-projection.service';
 import { buildErrorCode, errorClass, type BuildErrorCode } from './build/build-error-code';
 import { toBuildView, type BuildReport, type BuildStepKey } from './build/build-steps';
 import type { EmbeddingOutcome } from './build/embedding-outcome';
+import { assertNotDeleting } from './deletion/deletion-guard';
+import { toDeletionView } from './deletion/deletion-steps';
+import { OntologyDeletionService } from './deletion/ontology-deletion.service';
 import { OntologyBuildRecorder, type BuildSnapshot } from './build/ontology-build-recorder';
 import {
   ONTOLOGY_BUILDING,
-  ONTOLOGY_BUILDING_MESSAGE,
   OntologyBuildService,
   type BuildClaim,
 } from './build/ontology-build.service';
@@ -42,20 +45,27 @@ import {
 /** Error message of an ontology whose build was cut short by an API restart (#535, #696). */
 export const CREATION_INTERRUPTED_MESSAGE = 'The build was interrupted by an API restart. Try the build again.';
 
-/** Error message of an ontology whose deletion failed after its graph was removed. */
-const DELETION_FAILED_MESSAGE = 'The deletion did not finish. Delete this ontology again.';
-
 /**
  * What the list, get and availability routes load with an ontology: its
  * semantic model's name and status, the benchmark suite install that owns
- * it (BM.29, #300), as its gold ontology or its generated variant, and its
- * latest build (OB.4, #694).
+ * it (BM.29, #300), as its gold ontology or its generated variant, its
+ * latest build (OB.4, #694), and its deletion while it is being deleted (#747).
  */
 const ONTOLOGY_VIEW_INCLUDE = {
   semanticModel: { select: { name: true, status: true } },
   benchmarkSuiteInstalls: { select: { suiteKey: true }, take: 1 },
   benchmarkGeneratedInstalls: { select: { suiteKey: true }, take: 1 },
   build: { select: { kind: true, status: true, steps: true, report: true, startedAt: true, finishedAt: true } },
+  deletion: {
+    select: {
+      status: true,
+      steps: true,
+      errorCode: true,
+      startedAt: true,
+      stoppedAt: true,
+      startedByUser: { select: { id: true, displayName: true, providerDisplayName: true } },
+    },
+  },
 } as const;
 
 /**
@@ -118,6 +128,7 @@ export class OntologiesService implements OnApplicationBootstrap {
     @Optional() private readonly events?: EventEmitter2,
     @Optional() private readonly builds?: OntologyBuildService,
     @Optional() private readonly host?: HttpAdapterHost,
+    @Optional() private readonly deletions?: OntologyDeletionService,
   ) {}
 
   /**
@@ -286,9 +297,11 @@ export class OntologiesService implements OnApplicationBootstrap {
 
   /** Check the semantic model and create the PG record with status 'creating'. */
   private async createRecord(dto: CreateOntologyDto, userId: string) {
-    const { model, sources } = await this.modelToBuild(dto.semanticModelId, () =>
-      new NotFoundException(`Semantic model with ID ${dto.semanticModelId} not found`),
-    );
+    const readModel = () =>
+      this.modelToBuild(dto.semanticModelId, () =>
+        new NotFoundException(`Semantic model with ID ${dto.semanticModelId} not found`),
+      );
+    const { model, sources } = await readModel();
 
     const ontology = await this.prisma.ontology.create({
       data: {
@@ -306,6 +319,10 @@ export class OntologiesService implements OnApplicationBootstrap {
           },
         },
       },
+    }).catch(async (error: unknown) => {
+      // The model was deleted since it was read (#746): 404, not the database's error
+      if (isForeignKeyViolation(error)) await readModel();
+      throw error;
     });
 
     return { ontology, model, sources };
@@ -527,7 +544,8 @@ export class OntologiesService implements OnApplicationBootstrap {
           };
     const update = () =>
       this.prisma.ontology.update({
-        where: { id },
+        // A restart of another process can end a build that still runs here, and the ontology be deleted since
+        where: { id, status: { not: 'deleting' } },
         data,
         include: { semanticModel: { select: { name: true, status: true } } },
       });
@@ -546,12 +564,13 @@ export class OntologiesService implements OnApplicationBootstrap {
   async update(id: string, dto: UpdateOntologyDto, userId: string) {
     const existing = await this.prisma.ontology.findUnique({
       where: { id },
-      select: { id: true },
+      select: { id: true, status: true },
     });
 
     if (!existing) {
       throw new NotFoundException(`Ontology with ID ${id} not found`);
     }
+    assertNotDeleting(existing);
 
     const ontology = await this.prisma.ontology.update({
       where: { id },
@@ -575,72 +594,29 @@ export class OntologiesService implements OnApplicationBootstrap {
   }
 
   /**
-   * Delete ontology (from both PostgreSQL and Neo4j).
-   *
-   * Refused with 409 `ONTOLOGY_BUILDING` while a create, a rebuild or a retry
-   * runs: the build keeps writing nodes after `deleteGraph`, which would leave
-   * them behind with no ontology (#535). The deletion claims the ontology as
-   * `creating` (#696), so no build starts under it; one that a restart leaves
-   * in `creating` is marked `failed` at start-up and can be deleted again.
+   * Delete an ontology with its graph, business concepts, chats and everything
+   * else that hangs from it, in the background (#747). Answers with the
+   * ontology in `deleting` and its `deletion`; it is gone (404) when that ends.
+   * 409 `ONTOLOGY_BUILDING` while a build runs, `ONTOLOGY_DELETING` when it is
+   * being deleted already. It cannot be stopped or undone.
    */
   async delete(id: string, userId: string) {
-    // Verify ontology exists
-    const ontology = await this.prisma.ontology.findUnique({
-      where: { id },
-    });
+    return this.requireDeletions().start(id, userId, () => this.getById(id));
+  }
 
-    if (!ontology) {
-      throw new NotFoundException(`Ontology with ID ${id} not found`);
-    }
+  /** Go on with a deletion that stopped (#748). 404 without one, 409 `DELETION_RUNNING` while it runs. */
+  async continueDeletion(id: string, userId: string) {
+    return this.requireDeletions().continue(id, userId, () => this.getById(id));
+  }
 
-    if (this.builds) await this.builds.claimDeletion(id);
-    else if (ontology.status === 'creating') {
-      throw new ConflictException({
-        code: ONTOLOGY_BUILDING,
-        message: ONTOLOGY_BUILDING_MESSAGE,
-      });
-    }
+  /** `delete`, awaited to its end (benchmark suites, maintenance scripts). Throws when the deletion stops. */
+  async deleteAndWait(id: string, userId: string): Promise<void> {
+    await this.requireDeletions().deleteAndWait(id, userId);
+  }
 
-    // Try to delete from Neo4j (log warning if it fails, but still delete PG record)
-    try {
-      await this.neoOntologyService.deleteGraph(id);
-    } catch (error) {
-      this.logger.warn(
-        `Failed to delete Neo4j graph for ontology ${id}, continuing with PG deletion`,
-        error,
-      );
-    }
-
-    // The business projection is kept by deleteGraph; drop it too (BO.6).
-    try {
-      await this.businessProjection?.removeAll(id);
-    } catch (error) {
-      this.logger.warn(`Failed to delete the business projection of ontology ${id}, continuing with PG deletion`, error);
-    }
-
-    // The graph is gone: drop the cached join topology
-    this.joinPathResolver.invalidate(id);
-    this.groundingService?.invalidate(id);
-
-    // Delete PG record
-    try {
-      await this.prisma.ontology.delete({
-        where: { id },
-      });
-    } catch (error) {
-      await this.prisma.ontology.updateMany({
-        where: { id, status: 'creating' },
-        data: { status: 'failed', errorMessage: DELETION_FAILED_MESSAGE },
-      });
-      throw error;
-    }
-
-    // Create audit event
-    await this.createAuditEvent(userId, 'ontology.deleted', 'ontology', id, {
-      name: ontology.name,
-    });
-
-    this.logger.log(`Ontology ${ontology.name} deleted by user ${userId}`);
+  private requireDeletions(): OntologyDeletionService {
+    if (!this.deletions) throw new Error('OntologiesService was built without OntologyDeletionService');
+    return this.deletions;
   }
 
   /**
@@ -692,6 +668,7 @@ export class OntologiesService implements OnApplicationBootstrap {
   private async claimBuild(id: string, userId: string, kind: 'rebuild' | 'retry'): Promise<BuildJob> {
     const ontology = await this.prisma.ontology.findUnique({ where: { id }, include: ONTOLOGY_VIEW_INCLUDE });
     if (!ontology) throw new NotFoundException(`Ontology with ID ${id} not found`);
+    assertNotDeleting(ontology);
     const { model, sources } = await this.modelToBuild(ontology.semanticModelId, () =>
       new BadRequestException('The linked semantic model no longer exists'),
     );
@@ -703,7 +680,7 @@ export class OntologiesService implements OnApplicationBootstrap {
     if (this.builds) return kind === 'rebuild' ? this.builds.claimRebuild(id, userId) : this.builds.claimRetry(id, userId);
     // Without the build table the status of the ontology alone decides.
     const { count } = await this.prisma.ontology.updateMany({
-      where: { id, status: { not: 'creating' } },
+      where: { id, status: { notIn: ['creating', 'deleting'] } },
       data: { status: 'creating', errorMessage: null },
     });
     if (count === 0) throw new ConflictException({ code: ONTOLOGY_BUILDING, message: 'Ontology graph is already being built' });
@@ -861,6 +838,7 @@ export class OntologiesService implements OnApplicationBootstrap {
       relationshipCount: ontology.relationshipCount,
       errorMessage: ontology.errorMessage,
       build: toBuildView(ontology.build),
+      deletion: toDeletionView(ontology.deletion),
       createdByUserId: ontology.createdByUserId,
       createdAt: ontology.createdAt,
       updatedAt: ontology.updatedAt,

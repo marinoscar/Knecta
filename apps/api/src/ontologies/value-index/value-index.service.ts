@@ -35,6 +35,7 @@ import type {
   ValueMatch,
   ValueMatchType,
 } from './value-index.types';
+import { assertNotDeleting, isOntologyDeleting, lockUnlessDeleting, ontologyDeleting } from '../deletion/deletion-guard';
 import { definitionOf } from '../../semantic-models/elements/element-document';
 import { connectionOfDataset } from '../../semantic-models/sources/run-sources';
 import { MODEL_SOURCES_INCLUDE, toModelSources, type ModelSource } from '../../semantic-models/sources/source-rows';
@@ -50,12 +51,16 @@ export const MIN_FUZZY_PHRASE_LENGTH = 4;
 /** Lowest pg_trgm similarity accepted. */
 export const TRIGRAM_THRESHOLD = 0.5;
 const INSERT_CHUNK = 1000;
+/** One field's values: a few inserts of `INSERT_CHUNK` rows. */
+const WRITE_TX_OPTIONS = { maxWait: 10_000, timeout: 60_000 };
 const MATCH_TYPE_ORDER: Record<ValueMatchType, number> = { exact: 0, prefix: 1, trigram: 2 };
 
 interface JobProgress {
   fieldsDone: number;
   fieldsTotal: number;
   startedAt: Date;
+  /** The ontology is being deleted. */
+  stopped?: boolean;
 }
 
 /** A field to read, and the connection it is read on. */
@@ -136,6 +141,7 @@ export class ValueIndexService {
   async refresh(ontologyId: string): Promise<ValueIndexStatus> {
     const ontology = await this.prisma.ontology.findUnique({ where: { id: ontologyId } });
     if (!ontology) throw new NotFoundException(`Ontology with ID ${ontologyId} not found`);
+    assertNotDeleting(ontology);
     if (ontology.status !== 'ready') throw new BadRequestException('Ontology must be in ready status');
     const settings = await this.getSettings();
     if (!settings.enabled) throw new BadRequestException('The value index is switched off (dataAgent.valueIndex.enabled)');
@@ -158,10 +164,19 @@ export class ValueIndexService {
     }
   }
 
+  /** Ends the build of an ontology that is being deleted, at its next field: until then its writes are refused (`lockUnlessDeleting`). */
+  stop(ontologyId: string): void {
+    const job = this.jobs.get(ontologyId);
+    if (job) job.stopped = true;
+  }
+
   private start(ontologyId: string): void {
     this.jobs.set(ontologyId, { fieldsDone: 0, fieldsTotal: 0, startedAt: new Date() });
     void this.build(ontologyId)
-      .catch((error) => this.logger.error(`Value index build failed for ontology ${ontologyId}: ${errorText(error)}`))
+      .catch((error) => {
+        if (isOntologyDeleting(error)) this.logger.log(`Value index build of ontology ${ontologyId} ended: the ontology is being deleted`);
+        else this.logger.error(`Value index build failed for ontology ${ontologyId}: ${errorText(error)}`);
+      })
       .finally(() => this.jobs.delete(ontologyId));
   }
 
@@ -179,6 +194,7 @@ export class ValueIndexService {
       include: { semanticModel: { select: { model: true, sources: MODEL_SOURCES_INCLUDE } } },
     });
     if (!ontology?.semanticModel) throw new NotFoundException(`Ontology with ID ${ontologyId} not found`);
+    assertNotDeleting(ontology);
 
     const settings = await this.getSettings();
     if (!settings.enabled) return { fieldsIndexed: 0, fieldsSkipped: 0, valuesStored: 0 };
@@ -200,6 +216,7 @@ export class ValueIndexService {
     const connections = new Map(candidates.map((c) => [c.candidate, c.connectionId]));
     const counted: Array<{ candidate: ValueFieldCandidate; distinctCount: number }> = [];
     for (const { candidate, connectionId } of candidates) {
+      if (progress.stopped) throw ontologyDeleting();
       try {
         const stats = await this.discoveryService.getColumnStats(
           connectionId, candidate.database, candidate.schema, candidate.table, candidate.column,
@@ -212,6 +229,7 @@ export class ValueIndexService {
       progress.fieldsDone++;
     }
     for (const { dataset, relation, candidates: fields } of queryFields) {
+      if (progress.stopped) throw ontologyDeleting();
       const done = new Set<ValueFieldCandidate>();
       try {
         await withDatasetRelation(this.discoveryService, relation, { statementTimeoutMs: queryTimeoutMs }, async (session) => {
@@ -249,6 +267,7 @@ export class ValueIndexService {
     let fieldsIndexed = 0;
     let valuesStored = 0;
     for (const { candidate, distinctCount } of selected) {
+      if (progress.stopped) throw ontologyDeleting();
       if (!(await this.getSettings()).enabled) {
         this.logger.log(`Value index switched off during the build of ontology ${ontologyId}: stopped`);
         return { fieldsIndexed, fieldsSkipped: skipped.length, valuesStored };
@@ -279,6 +298,7 @@ export class ValueIndexService {
           valuesStored += values.length;
         }
       } catch (error) {
+        if (isOntologyDeleting(error)) throw error;
         skipped.push({ dataset: candidate.dataset, field: candidate.field, distinctCount, reason: 'values_failed' });
         await this.writeStat(ontologyId, { dataset: candidate.dataset, field: candidate.field, distinctCount, reason: 'values_failed' }, runStart);
         this.logger.warn(`Value index: could not read values of ${candidate.dataset}.${candidate.field} of ontology ${ontologyId} (${errorName(error)})`);
@@ -399,24 +419,28 @@ export class ValueIndexService {
     const where = { ontologyId, datasetName: candidate.dataset, fieldName: candidate.field };
     const now = new Date(Math.max(Date.now(), runStart.getTime()));
     const rows = values.map((value) => ({ ...where, value, valueNormalized: normalizeValue(value), createdAt: now }));
-    const writes: Prisma.PrismaPromise<unknown>[] = [this.prisma.ontologyFieldValue.deleteMany({ where })];
-    for (let i = 0; i < rows.length; i += INSERT_CHUNK) {
-      writes.push(this.prisma.ontologyFieldValue.createMany({ data: rows.slice(i, i + INSERT_CHUNK), skipDuplicates: true }));
-    }
-    writes.push(this.statUpsert(ontologyId, { dataset: candidate.dataset, field: candidate.field, distinctCount }, true, null, now));
-    await this.prisma.$transaction(writes);
+    await this.prisma.$transaction(async (tx) => {
+      await lockUnlessDeleting(tx, ontologyId);
+      await tx.ontologyFieldValue.deleteMany({ where });
+      for (let i = 0; i < rows.length; i += INSERT_CHUNK) {
+        await tx.ontologyFieldValue.createMany({ data: rows.slice(i, i + INSERT_CHUNK), skipDuplicates: true });
+      }
+      await this.statUpsert(tx, ontologyId, { dataset: candidate.dataset, field: candidate.field, distinctCount }, true, null, now);
+    }, WRITE_TX_OPTIONS);
   }
 
   /** Record a field that is not indexed (and remove any values it had). */
   private async writeStat(ontologyId: string, skipped: SkippedField, runStart: Date): Promise<void> {
     const now = new Date(Math.max(Date.now(), runStart.getTime()));
-    await this.prisma.$transaction([
-      this.prisma.ontologyFieldValue.deleteMany({ where: { ontologyId, datasetName: skipped.dataset, fieldName: skipped.field } }),
-      this.statUpsert(ontologyId, skipped, false, skipped.reason, now),
-    ]);
+    await this.prisma.$transaction(async (tx) => {
+      await lockUnlessDeleting(tx, ontologyId);
+      await tx.ontologyFieldValue.deleteMany({ where: { ontologyId, datasetName: skipped.dataset, fieldName: skipped.field } });
+      await this.statUpsert(tx, ontologyId, skipped, false, skipped.reason, now);
+    }, WRITE_TX_OPTIONS);
   }
 
   private statUpsert(
+    tx: Prisma.TransactionClient,
     ontologyId: string,
     f: { dataset: string; field: string; distinctCount?: number | null },
     indexed: boolean,
@@ -429,7 +453,7 @@ export class ValueIndexService {
       reasonSkipped,
       refreshedAt,
     };
-    return this.prisma.ontologyFieldValueStat.upsert({
+    return tx.ontologyFieldValueStat.upsert({
       where: { ontologyId_datasetName_fieldName: { ontologyId, datasetName: f.dataset, fieldName: f.field } },
       create: { ontologyId, datasetName: f.dataset, fieldName: f.field, ...data },
       update: data,

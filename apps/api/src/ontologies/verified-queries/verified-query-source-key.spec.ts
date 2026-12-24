@@ -29,6 +29,10 @@ describe('VerifiedQueriesService: the stored source key', () => {
     rows = new Map();
     sources = [source('shop', 1), source('ops', 2)];
     prisma = {
+      $transaction: jest.fn(async (work: any) =>
+      // The row lock of a write reads the status of the ontology
+      typeof work === 'function' ? work({ ...prisma, $queryRaw: jest.fn(async () => [{ status: 'ready' }]) }) : [],
+    ),
       ontology: { findUnique: jest.fn(async () => ({ id: ONTOLOGY, semanticModelId: 'sm-1', semanticModel: { model: MODEL, sources } })) },
       auditEvent: { create: jest.fn(async () => ({})) },
       dataAgentVerifiedQuery: {

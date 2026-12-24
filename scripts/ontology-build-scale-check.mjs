@@ -417,7 +417,7 @@ async function measured(job) {
     if (job.extraChecks && ontology?.status === 'ready') {
       await openPage({ result, timed, get, ontologyId: ontology.id });
       await build('rebuild', () => ontologies.rebuild(ontology.id, job.userId));
-      const { entry } = await timed('delete', () => ontologies.delete(ontology.id, job.userId));
+      const { entry } = await timed('delete', () => ontologies.deleteAndWait(ontology.id, job.userId));
       const rows = await Promise.all([
         prisma.ontology.count({ where: { id: ontology.id } }),
         prisma.ontologyBuild.count({ where: { ontologyId: ontology.id } }),

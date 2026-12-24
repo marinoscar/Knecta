@@ -38,6 +38,7 @@ import { EmbeddingService } from '../../embedding/embedding.service';
 import { VerifiedQueriesController } from '../../ontologies/verified-queries/verified-queries.controller';
 import { BusinessOntologyController } from '../../ontologies/business/business-ontology.controller';
 import { addModelSources, clearModelSources, modelSourcesOf, newModelSources, setFirstSource } from '../../semantic-models/sources/source-rows';
+import { assertSemanticModelNotInUse, removeSemanticModel } from '../../semantic-models/semantic-model-removal';
 import { syncElements } from '../../semantic-models/elements/element-sync';
 import { computeModelStats } from '../../semantic-models/utils/compute-model-stats';
 import { hashSemanticModel, hashVerifiedExamples } from '../../semantic-models/utils/semantic-model-hash';
@@ -317,8 +318,9 @@ export class SuiteInstallService implements OnApplicationBootstrap {
     }
     await this.assertNoLiveBenchmark(key);
     this.assertNotGenerating(row);
-    const claimed = await this.claim(row, 'restoring', ['ready', 'failed']);
     const removeGenerated = options.removeGenerated === true;
+    if (removeGenerated) await this.assertOnlyOwnOntology(row.generatedSemanticModelId, row.generatedOntologyId);
+    const claimed = await this.claim(row, 'restoring', ['ready', 'failed']);
     this.launch(key, 'restore', user.id, () => this.runRestore(suite, claimed, user.id, removeGenerated));
     return this.statusView(claimed);
   }
@@ -352,13 +354,15 @@ export class SuiteInstallService implements OnApplicationBootstrap {
       otherConnections.push(id);
     }
 
+    await this.assertOnlyOwnOntology(row.semanticModelId, row.ontologyId);
+
     const generated = await this.removeGeneratedVariant(row, user.id);
 
     if (row.ontologyId && (await this.prisma.ontology.findUnique({ where: { id: row.ontologyId }, select: { id: true } }))) {
-      await this.ontologies.delete(row.ontologyId, user.id);
+      await this.ontologies.deleteAndWait(row.ontologyId, user.id);
     }
     if (row.semanticModelId) {
-      await this.prisma.semanticModel.deleteMany({ where: { id: row.semanticModelId } });
+      await removeSemanticModel(this.prisma, row.semanticModelId);
     }
     if (row.connectionId && (await this.prisma.dataConnection.findUnique({ where: { id: row.connectionId }, select: { id: true } }))) {
       await this.connections.delete(row.connectionId, user.id);
@@ -870,12 +874,18 @@ export class SuiteInstallService implements OnApplicationBootstrap {
 
   /** Delete a generated ontology (graph included) and semantic model, when they exist. */
   async deleteGeneratedArtifacts(ontologyId: string | null, semanticModelId: string | null, userId: string): Promise<void> {
+    await this.assertOnlyOwnOntology(semanticModelId, ontologyId);
     if (ontologyId && (await this.prisma.ontology.findUnique({ where: { id: ontologyId }, select: { id: true } }))) {
-      await this.ontologies.delete(ontologyId, userId);
+      await this.ontologies.deleteAndWait(ontologyId, userId);
     }
     if (semanticModelId) {
-      await this.prisma.semanticModel.deleteMany({ where: { id: semanticModelId } });
+      await removeSemanticModel(this.prisma, semanticModelId);
     }
+  }
+
+  /** 409 `SEMANTIC_MODEL_IN_USE` when someone built another ontology on a model of the suite (#746): checked before anything is removed. */
+  private async assertOnlyOwnOntology(semanticModelId: string | null, ontologyId: string | null): Promise<void> {
+    if (semanticModelId) await assertSemanticModelNotInUse(this.prisma, semanticModelId, ontologyId ? [ontologyId] : []);
   }
 
   /** 409 while the generated variant is being generated: the data and connection must stay. */

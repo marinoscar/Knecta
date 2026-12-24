@@ -84,6 +84,7 @@ function setup(opts: { layer: BusinessLayer; neo?: ReturnType<typeof fakeNeo>; p
   const neo = opts.neo ?? fakeNeo();
   const prisma = {
     $executeRaw: jest.fn().mockResolvedValue(1),
+    ontology: { findUnique: jest.fn().mockResolvedValue({ status: 'ready' }) },
     ontologyBusinessModel: { findUnique: jest.fn().mockResolvedValue({ projectionStale: opts.layer.model?.projectionStale ?? false }) },
   };
   const generateEmbeddings = jest.fn(async (texts: string[]) => texts.map(() => [0.1, 0.2, 0.3]));

@@ -1,12 +1,9 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { NotFoundException } from '@nestjs/common';
 import { JoinPathResolverService, TOPOLOGY_CACHE_SIZE } from './join-path-resolver.service';
 import { NeoGraphService } from '../../neo-graph/neo-graph.service';
 import { NeoVectorService } from '../../neo-graph/neo-vector.service';
 import { EmbeddingService } from '../../embedding/embedding.service';
 import { NeoOntologyService } from '../neo-ontology.service';
-import { OntologiesService } from '../ontologies.service';
-import { PrismaService } from '../../prisma/prisma.service';
 
 const mockRecord = (data: Record<string, any>) => ({ get: (key: string) => data[key] });
 
@@ -257,69 +254,5 @@ describe('JoinPathResolverService cross-check with findJoinPaths', () => {
         for (const tree of trees) expect(tree.edges).toHaveLength(paths[0].edges.length);
       }
     }
-  });
-});
-
-describe('OntologiesService.delete invalidates the join topology cache', () => {
-  it('calls JoinPathResolverService.invalidate with the ontology id', async () => {
-    const prisma = {
-      ontology: {
-        findUnique: jest.fn().mockResolvedValue({ id: 'ont-1', name: 'Sales' }),
-        delete: jest.fn().mockResolvedValue({}),
-      },
-      auditEvent: { create: jest.fn().mockResolvedValue({}) },
-    };
-    const neoOntology = { deleteGraph: jest.fn().mockResolvedValue(undefined) };
-    const resolver = { invalidate: jest.fn() };
-
-    const module = await Test.createTestingModule({
-      providers: [
-        OntologiesService,
-        { provide: PrismaService, useValue: prisma },
-        { provide: NeoOntologyService, useValue: neoOntology },
-        { provide: JoinPathResolverService, useValue: resolver },
-      ],
-    }).compile();
-
-    await module.get(OntologiesService).delete('ont-1', 'user-1');
-    expect(neoOntology.deleteGraph).toHaveBeenCalledWith('ont-1');
-    expect(resolver.invalidate).toHaveBeenCalledWith('ont-1');
-  });
-
-  it('still invalidates when the Neo4j delete fails', async () => {
-    const prisma = {
-      ontology: {
-        findUnique: jest.fn().mockResolvedValue({ id: 'ont-1', name: 'Sales' }),
-        delete: jest.fn().mockResolvedValue({}),
-      },
-      auditEvent: { create: jest.fn().mockResolvedValue({}) },
-    };
-    const resolver = { invalidate: jest.fn() };
-    const module = await Test.createTestingModule({
-      providers: [
-        OntologiesService,
-        { provide: PrismaService, useValue: prisma },
-        { provide: NeoOntologyService, useValue: { deleteGraph: jest.fn().mockRejectedValue(new Error('down')) } },
-        { provide: JoinPathResolverService, useValue: resolver },
-      ],
-    }).compile();
-
-    await module.get(OntologiesService).delete('ont-1', 'user-1');
-    expect(resolver.invalidate).toHaveBeenCalledWith('ont-1');
-  });
-
-  it('does not invalidate for an unknown ontology', async () => {
-    const resolver = { invalidate: jest.fn() };
-    const module = await Test.createTestingModule({
-      providers: [
-        OntologiesService,
-        { provide: PrismaService, useValue: { ontology: { findUnique: jest.fn().mockResolvedValue(null) } } },
-        { provide: NeoOntologyService, useValue: {} },
-        { provide: JoinPathResolverService, useValue: resolver },
-      ],
-    }).compile();
-
-    await expect(module.get(OntologiesService).delete('nope', 'user-1')).rejects.toThrow(NotFoundException);
-    expect(resolver.invalidate).not.toHaveBeenCalled();
   });
 });

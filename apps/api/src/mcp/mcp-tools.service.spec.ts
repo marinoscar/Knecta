@@ -204,10 +204,10 @@ describe('McpToolsService', () => {
       });
       expect(result.content[0].text).toContain('Sales');
 
-      // Switched-off ontologies stay out, includeAll or not
+      // Switched-off ontologies and those being deleted stay out, includeAll or not
       await register().list_ontologies.cb({ includeAll: true }, {});
       expect(prisma.ontology.findMany).toHaveBeenLastCalledWith(
-        expect.objectContaining({ where: { dataAgentEnabled: true } }),
+        expect.objectContaining({ where: { status: { not: 'deleting' }, dataAgentEnabled: true } }),
       );
     });
 
@@ -332,6 +332,18 @@ describe('McpToolsService', () => {
       prisma.ontology.findUnique.mockResolvedValueOnce({ id: ONTOLOGY_ID, status: 'creating' });
       result = await register().get_ontology.cb({ ontologyId: ONTOLOGY_ID }, {});
       expect(result.content[0].text).toMatch(/^ontology_not_ready:/);
+    });
+
+    it('treats an ontology that is being deleted as unknown, also for a question (#747)', async () => {
+      prisma.ontology.findUnique.mockResolvedValue({ id: ONTOLOGY_ID, status: 'deleting', dataAgentEnabled: true });
+      const tools = register();
+      for (const result of [
+        await tools.get_ontology.cb({ ontologyId: ONTOLOGY_ID }, {}),
+        await tools.ask_question.cb({ ontologyId: ONTOLOGY_ID, question: '¿Cuántos pozos hay?' }, {}),
+      ]) {
+        expect(result.isError).toBe(true);
+        expect(result.content[0].text).toMatch(/^not_found:/);
+      }
     });
 
     it('never leaks an exception message or stack', async () => {

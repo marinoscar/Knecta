@@ -567,7 +567,7 @@ export class McpToolsService {
     const rows = await this.prisma.ontology.findMany({
       // Switched-off ontologies are never listed, includeAll or not (BM.2)
       where: args.includeAll
-        ? { dataAgentEnabled: true }
+        ? { status: { not: 'deleting' }, dataAgentEnabled: true }
         : { status: 'ready', dataAgentEnabled: true },
       orderBy: { name: 'asc' },
       take: 500,

@@ -371,7 +371,8 @@ describe('Home summary (Integration)', () => {
       const p = context.prismaMock;
       const offeredCalls = [
         ...p.ontology.findMany.mock.calls.filter(([a]: any) => a?.select?.description),
-        ...p.ontology.count.mock.calls.filter(([a]: any) => a?.where),
+        // Not the count of the setup section, which takes every ontology that is not being deleted
+        ...p.ontology.count.mock.calls.filter(([a]: any) => a?.where?.status === 'ready'),
       ];
       expect(offeredCalls.length).toBeGreaterThanOrEqual(2);
       for (const [args] of offeredCalls) {

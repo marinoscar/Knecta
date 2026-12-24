@@ -330,7 +330,7 @@ describe('MCP Integration', () => {
         const wheres = prismaMock.ontology.findMany.mock.calls.map((c: any[]) => c[0].where);
         expect(wheres).toEqual([
           { status: 'ready', dataAgentEnabled: true },
-          { dataAgentEnabled: true },
+          { status: { not: 'deleting' }, dataAgentEnabled: true },
         ]);
       });
 

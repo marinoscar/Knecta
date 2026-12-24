@@ -4,7 +4,7 @@ import { yieldToEventLoop } from '../../common/utils/yield-to-event-loop';
 import { PrismaService } from '../../prisma/prisma.service';
 import { NeoGraphService } from '../../neo-graph/neo-graph.service';
 import { NeoVectorService } from '../../neo-graph/neo-vector.service';
-import { NEO_BATCH_ROWS, batchesOf, breather, deleteInBatches } from '../../neo-graph/neo-batch.util';
+import { NEO_BATCH_ROWS, batchesOf, breather, deleteInBatches, toCount, type BatchHooks } from '../../neo-graph/neo-batch.util';
 import { embedInBatches } from '../../embedding/embed-in-batches';
 import { EmbeddingService } from '../../embedding/embedding.service';
 import type { EmbeddingProvider } from '../../embedding/providers/embedding-provider.interface';
@@ -210,6 +210,10 @@ export const PROJECTION_CYPHER = {
     WITH c LIMIT $limit
     DETACH DELETE c
     RETURN count(*) AS deleted`,
+  countNodes: `
+    MATCH (n:Concept {ontologyId: $ontologyId}) RETURN count(n) AS nodes
+    UNION ALL
+    MATCH (n:ConceptRelationship {ontologyId: $ontologyId}) RETURN count(n) AS nodes`,
 } as const;
 
 function int(n: number) {
@@ -307,7 +311,7 @@ export class BusinessProjectionService {
    * that no longer exist (deleted, the old name of a rename): their nodes are
    * removed. The whole ontology without names, when the names cover every
    * concept, or while the projection is stale. Throws, leaving the projection
-   * marked stale, when it fails.
+   * marked stale, when it fails. Null when the ontology is gone or is being deleted.
    */
   async refresh(
     ontologyId: string,
@@ -318,12 +322,27 @@ export class BusinessProjectionService {
   }
 
   /** Remove the whole business projection of an ontology (its Concept and ConceptRelationship nodes). */
-  async removeAll(ontologyId: string): Promise<void> {
+  async removeAll(ontologyId: string, hooks?: BatchHooks): Promise<void> {
     await this.serialize(ontologyId, async () => {
-      await deleteInBatches(this.neoGraph, PROJECTION_CYPHER.removeSomeRelationships, ontologyId);
-      await deleteInBatches(this.neoGraph, PROJECTION_CYPHER.removeSomeConcepts, ontologyId);
+      await deleteInBatches(this.neoGraph, PROJECTION_CYPHER.removeSomeRelationships, ontologyId, hooks);
+      await deleteInBatches(this.neoGraph, PROJECTION_CYPHER.removeSomeConcepts, ontologyId, hooks);
     });
     this.logger.log(`Removed the business projection of ontology ${ontologyId}`);
+  }
+
+  /** Nodes of the business projection, read now: what `removeAll` would remove. */
+  async countNodes(ontologyId: string): Promise<number> {
+    const result = await this.neoGraph.readTransaction((tx) => tx.run(PROJECTION_CYPHER.countNodes, { ontologyId }));
+    return result.records.reduce((sum, record) => sum + toCount(record.get('nodes')), 0);
+  }
+
+  /** Resolves when no refresh or removal of this process is queued or running for the ontology. Never rejects. */
+  async whenIdle(ontologyId: string): Promise<void> {
+    for (let work = this.queues.get(ontologyId); work; work = this.queues.get(ontologyId)) {
+      await work.catch(() => undefined);
+      // `serialize` drops the finished work from the queue in the turns that follow
+      await yieldToEventLoop();
+    }
   }
 
   /**
@@ -345,8 +364,8 @@ export class BusinessProjectionService {
         isStale = row?.projectionStale === true;
       }
       if (!isStale) return false;
-      await this.refresh(ontologyId);
-      return true;
+      // Null: the ontology is gone or is being deleted
+      return (await this.refresh(ontologyId)) !== null;
     } catch (error) {
       this.logger.warn(`Retry of the stale business projection of ontology ${ontologyId} failed: ${message(error)}`);
       return false;
@@ -370,6 +389,20 @@ export class BusinessProjectionService {
 
   // -------------------------------------------------------------------------
 
+  /**
+   * True when the ontology is being deleted or is gone (#747). Asked before
+   * every transaction that creates nodes: a refresh that waited behind the
+   * removal, or one of another process, must not put them back.
+   */
+  private async isGoing(ontologyId: string): Promise<boolean> {
+    const ontology = await this.prisma.ontology.findUnique({ where: { id: ontologyId }, select: { status: true } });
+    return !ontology || ontology.status === 'deleting';
+  }
+
+  private async stopIfGoing(ontologyId: string): Promise<void> {
+    if (await this.isGoing(ontologyId)) throw new Error('the ontology is being deleted');
+  }
+
   private async serialize<T>(ontologyId: string, work: () => Promise<T>): Promise<T> {
     const previous = this.queues.get(ontologyId) ?? Promise.resolve();
     const next = previous.catch(() => undefined).then(work);
@@ -387,6 +420,7 @@ export class BusinessProjectionService {
     conceptNames: string[] | undefined,
     hooks: ProjectionHooks,
   ): Promise<ProjectionRefreshResult | null> {
+    if (await this.isGoing(ontologyId)) return null;
     let layer;
     try {
       layer = await this.reader.loadLayer(ontologyId, { withSemanticModel: true });
@@ -475,6 +509,7 @@ export class BusinessProjectionService {
       if (project.length + gone.length > SINGLE_TRANSACTION_CONCEPTS) {
         await this.writeInBatches(ontologyId, { project, gone, existing, plan, counts, clear }, hooks);
       } else {
+        await this.stopIfGoing(ontologyId);
         await this.neoGraph.writeTransaction(async (tx) => {
           await this.write(tx, ontologyId, { full, project, removed, keep: allNames, plan, counts, clear });
         });
@@ -610,10 +645,12 @@ export class BusinessProjectionService {
     hooks: ProjectionHooks,
   ): Promise<void> {
     const { project, gone, existing, plan, counts, clear } = args;
-    const commit = (statements: Array<[cypher: string, params: Record<string, unknown>]>) =>
-      this.neoGraph.writeTransaction((tx) =>
+    const commit = async (statements: Array<[cypher: string, params: Record<string, unknown>]>) => {
+      await this.stopIfGoing(ontologyId);
+      await this.neoGraph.writeTransaction((tx) =>
         Promise.all(statements.map(([cypher, params]) => tx.run(cypher, { ontologyId, ...params }))),
       );
+    };
 
     const planned = new Set(plan.relationships.map((r) => r.key));
     const staleKeys = [...existing.keys()].filter((id) => id.startsWith('r:') && !planned.has(id.slice(2))).map((id) => id.slice(2));

@@ -14,6 +14,7 @@ import { UpdateChatDto } from './dto/update-chat.dto';
 import { ChatQueryDto } from './dto/chat-query.dto';
 import { deriveLastAnswer } from './utils/derive-last-answer';
 import { MESSAGES_OLDEST_FIRST } from './message-order';
+import { ChatDeletedError, whenChatGone } from './chat-deleted';
 import { CreatePreferenceDto } from './dto/create-preference.dto';
 import { UpdatePreferenceDto } from './dto/update-preference.dto';
 import {
@@ -375,8 +376,11 @@ export class DataAgentService {
     await this.assertOntologyAvailableForAgent(chat.ontologyId, availability);
     const deepResearch = mode === 'deep_research';
 
-    // Create both messages in a transaction
-    const [userMessage, assistantMessage] = await this.prisma.$transaction([
+    // Create both messages in a transaction. The chat can go in between: its ontology is being deleted (#747)
+    const gone = (): never => {
+      throw new NotFoundException(`Chat with ID ${chatId} not found`);
+    };
+    const [userMessage, assistantMessage] = await whenChatGone(() => this.prisma.$transaction([
       this.prisma.dataChatMessage.create({
         data: {
           chatId,
@@ -395,13 +399,10 @@ export class DataAgentService {
           metadata: deepResearch ? { mode: 'deep_research' } : {},
         },
       }),
-    ]);
+    ]), gone);
 
     // Touch chat updatedAt
-    await this.prisma.dataChat.update({
-      where: { id: chatId },
-      data: { updatedAt: new Date() },
-    });
+    await whenChatGone(() => this.prisma.dataChat.update({ where: { id: chatId }, data: { updatedAt: new Date() } }), gone);
 
     this.logger.log(`Message pair created in chat ${chatId}`);
     return { userMessage, assistantMessage };
@@ -411,7 +412,8 @@ export class DataAgentService {
    * Update assistant message content and status. Every call ends the message,
    * so it also writes the `data_agent.answer_completed` audit event (DA4.18)
    * for chats that are not benchmark trial chats: this one place covers the
-   * web stream and the MCP ask_question tool.
+   * web stream and the MCP ask_question tool. `ChatDeletedError` when the chat
+   * was deleted while the answer ran: nothing is written.
    */
   async updateAssistantMessage(
     messageId: string,
@@ -419,15 +421,17 @@ export class DataAgentService {
     metadata: any,
     status: 'complete' | 'failed' | 'clarification_needed',
   ): Promise<DataChatMessage> {
-    const updated = await this.prisma.dataChatMessage.update({
-      where: { id: messageId },
-      data: {
-        content,
-        metadata,
-        status,
+    const updated = await whenChatGone(
+      () =>
+        this.prisma.dataChatMessage.update({
+          where: { id: messageId },
+          data: { content, metadata, status },
+          include: { chat: { select: { ownerId: true, ontologyId: true, benchmarkId: true } } },
+        }),
+      () => {
+        throw new ChatDeletedError();
       },
-      include: { chat: { select: { ownerId: true, ontologyId: true, benchmarkId: true } } },
-    });
+    );
     const { chat, ...message } = (updated ?? {}) as DataChatMessage & {
       chat?: { ownerId: string; ontologyId: string; benchmarkId: string | null } | null;
     };
@@ -579,34 +583,36 @@ export class DataAgentService {
   async persistTraces(messageId: string, traces: CollectedTrace[]): Promise<void> {
     if (traces.length === 0) return;
 
-    await this.prisma.llmTrace.createMany({
-      data: traces.map((trace) => ({
-        messageId,
-        phase: trace.phase,
-        callIndex: trace.callIndex,
-        stepId: trace.stepId ?? null,
-        // DA5.1: a streaming fallback is recorded on the row, never silent
-        purpose: tracePurposeForRow(trace),
-        provider: trace.provider,
-        model: trace.model,
-        temperature: trace.temperature ?? null,
-        reasoningEffort: trace.reasoningEffort ?? null,
-        structuredOutput: trace.structuredOutput,
-        promptMessages: trace.promptMessages,
-        responseContent: trace.responseContent,
-        toolCalls: Array.isArray(trace.toolCalls) ? (trace.toolCalls as unknown as Prisma.InputJsonValue) : undefined,
-        promptTokens: trace.promptTokens,
-        completionTokens: trace.completionTokens,
-        totalTokens: trace.totalTokens,
-        startedAt: new Date(trace.startedAt),
-        completedAt: new Date(trace.completedAt),
-        durationMs: trace.durationMs,
-        timeToFirstTokenMs: trace.timeToFirstTokenMs ?? null,
-        error: trace.error ?? null,
-        // DA5.1: the provider's reasoning summary (only with dataAgent.activity.reasoningSummary.enabled)
-        reasoningSummary: trace.reasoningSummary ?? null,
-      })),
-    });
+    const data = traces.map((trace) => ({
+      messageId,
+      phase: trace.phase,
+      callIndex: trace.callIndex,
+      stepId: trace.stepId ?? null,
+      // DA5.1: a streaming fallback is recorded on the row, never silent
+      purpose: tracePurposeForRow(trace),
+      provider: trace.provider,
+      model: trace.model,
+      temperature: trace.temperature ?? null,
+      reasoningEffort: trace.reasoningEffort ?? null,
+      structuredOutput: trace.structuredOutput,
+      promptMessages: trace.promptMessages,
+      responseContent: trace.responseContent,
+      toolCalls: Array.isArray(trace.toolCalls) ? (trace.toolCalls as unknown as Prisma.InputJsonValue) : undefined,
+      promptTokens: trace.promptTokens,
+      completionTokens: trace.completionTokens,
+      totalTokens: trace.totalTokens,
+      startedAt: new Date(trace.startedAt),
+      completedAt: new Date(trace.completedAt),
+      durationMs: trace.durationMs,
+      timeToFirstTokenMs: trace.timeToFirstTokenMs ?? null,
+      error: trace.error ?? null,
+      // DA5.1: the provider's reasoning summary (only with dataAgent.activity.reasoningSummary.enabled)
+      reasoningSummary: trace.reasoningSummary ?? null,
+    }));
+    await whenChatGone<unknown>(
+      () => this.prisma.llmTrace.createMany({ data }),
+      () => this.logger.log(`LLM traces of message ${messageId} not kept: its chat was deleted`),
+    );
   }
 
   /**

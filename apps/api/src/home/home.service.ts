@@ -280,6 +280,7 @@ export class HomeService {
         : Promise.resolve(null),
       canOntologies || canDoctor
         ? this.prisma.ontology.findMany({
+            where: { status: { not: 'deleting' } },
             select: { id: true, name: true, status: true, sourceModelHash: true, semanticModelId: true, updatedAt: true },
           })
         : Promise.resolve(null),
@@ -384,7 +385,7 @@ export class HomeService {
     const [connections, semanticModels, ontologies] = await Promise.all([
       can(PERMISSIONS.CONNECTIONS_READ) ? this.prisma.dataConnection.count() : Promise.resolve(null),
       can(PERMISSIONS.SEMANTIC_MODELS_READ) ? this.prisma.semanticModel.count() : Promise.resolve(null),
-      can(PERMISSIONS.ONTOLOGIES_READ) ? this.prisma.ontology.count() : Promise.resolve(null),
+      can(PERMISSIONS.ONTOLOGIES_READ) ? this.prisma.ontology.count({ where: { status: { not: 'deleting' } } }) : Promise.resolve(null),
     ]);
     span?.setAttributes({
       'home.counts.connections': connections ?? -1,

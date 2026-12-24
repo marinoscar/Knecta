@@ -137,7 +137,7 @@ export class BenchmarkSuitesController {
   @ApiResponse({ status: 202, description: '{ key, status, install }' })
   @ApiResponse({ status: 403, description: 'Missing benchmarks:run or ontologies:write' })
   @ApiResponse({ status: 404, description: 'Unknown or not installed suite' })
-  @ApiResponse({ status: 409, description: 'A benchmark on the suite is queued or running (BENCHMARK_RUNNING), or the suite is busy' })
+  @ApiResponse({ status: 409, description: 'A benchmark on the suite is queued or running (BENCHMARK_RUNNING), the suite is busy, or, with removeGenerated, someone built another ontology on the generated model (SEMANTIC_MODEL_IN_USE; nothing is changed)' })
   async restore(@Param() params: SuiteKeyParamDto, @CurrentUser() user: RequestUser, @Body() body: unknown) {
     return this.service.restore(params.key, user, optionalBody(restoreSuiteSchema, body));
   }
@@ -183,7 +183,7 @@ export class BenchmarkSuitesController {
   @ApiParam({ name: 'key', type: String, example: 'knecta-fixture' })
   @ApiResponse({ status: 200, description: '{ key, removed }' })
   @ApiResponse({ status: 404, description: 'Unknown or not installed suite' })
-  @ApiResponse({ status: 409, description: 'Generating (SUITE_BUSY) or a benchmark is live (BENCHMARK_RUNNING)' })
+  @ApiResponse({ status: 409, description: 'Generating (SUITE_BUSY), a benchmark is live (BENCHMARK_RUNNING), or someone built another ontology on the generated model (SEMANTIC_MODEL_IN_USE; nothing is removed)' })
   async removeGenerated(@Param() params: SuiteKeyParamDto, @CurrentUser() user: RequestUser) {
     return this.generated.remove(params.key, user);
   }
@@ -198,7 +198,7 @@ export class BenchmarkSuitesController {
   @ApiParam({ name: 'key', type: String, example: 'knecta-fixture' })
   @ApiResponse({ status: 200, description: '{ key, uninstalled: true }' })
   @ApiResponse({ status: 404, description: 'Unknown or not installed suite' })
-  @ApiResponse({ status: 409, description: 'A benchmark on the suite is live, the suite is busy, or another semantic model uses its connection (CONNECTION_IN_USE; nothing is removed)' })
+  @ApiResponse({ status: 409, description: 'A benchmark on the suite is live, the suite is busy, another semantic model uses its connection (CONNECTION_IN_USE), or someone built another ontology on its model (SEMANTIC_MODEL_IN_USE); nothing is removed' })
   async uninstall(@Param() params: SuiteKeyParamDto, @CurrentUser() user: RequestUser) {
     return this.service.uninstall(params.key, user);
   }

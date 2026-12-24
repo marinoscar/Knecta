@@ -82,11 +82,11 @@ describe('SuiteInstallService', () => {
       benchmarkSuiteInstall: { findUnique: jest.fn().mockResolvedValue(row), update: jest.fn(), delete: jest.fn() },
       benchmark: { count: jest.fn().mockResolvedValue(0) },
       ontology: { findUnique: jest.fn() },
-      semanticModel: { deleteMany: jest.fn() },
+      semanticModel: { delete: jest.fn() },
     };
     const refusal = new ConflictException({ code: 'CONNECTION_IN_USE', message: 'in use' });
     const connections = { assertNotInUse: jest.fn().mockRejectedValue(refusal), delete: jest.fn() };
-    const ontologies = { delete: jest.fn() };
+    const ontologies = { deleteAndWait: jest.fn() };
     const service = new SuiteInstallService(prisma as any, { get: jest.fn() } as any, new SuiteRegistry(), {} as any, {} as any, {} as any, {} as any, {} as any, {} as any);
     Object.assign(service, { connections, ontologies });
     const removeGenerated = jest.spyOn(service, 'removeGeneratedVariant');
@@ -96,10 +96,60 @@ describe('SuiteInstallService', () => {
     // The suite's own models do not count against it
     expect(connections.assertNotInUse).toHaveBeenCalledWith('c', ['s', 'g']);
     expect(removeGenerated).not.toHaveBeenCalled();
-    expect(ontologies.delete).not.toHaveBeenCalled();
-    expect(prisma.semanticModel.deleteMany).not.toHaveBeenCalled();
+    expect(ontologies.deleteAndWait).not.toHaveBeenCalled();
+    expect(prisma.semanticModel.delete).not.toHaveBeenCalled();
     expect(connections.delete).not.toHaveBeenCalled();
     expect(prisma.benchmarkSuiteInstall.delete).not.toHaveBeenCalled();
+  });
+
+  describe('someone built another ontology on a model of the suite (#746)', () => {
+    const other = { id: 'x', name: 'Operaciones' };
+    function world(modelInUse: string) {
+      const row = { id: 'r', suiteKey: 'knecta-fixture', status: 'ready', ontologyId: 'o', semanticModelId: 's', generatedOntologyId: 'go', generatedSemanticModelId: 'g', connectionId: 'c' };
+      const prisma = {
+        benchmarkSuiteInstall: { findUnique: jest.fn().mockResolvedValue(row), update: jest.fn(), updateMany: jest.fn(), delete: jest.fn() },
+        benchmark: { count: jest.fn().mockResolvedValue(0) },
+        ontology: {
+          findUnique: jest.fn().mockResolvedValue({ id: 'o' }),
+          findMany: jest.fn(async ({ where }: any) => (where.semanticModelId === modelInUse ? [other] : [])),
+        },
+        semanticModel: { delete: jest.fn() },
+        $transaction: jest.fn(),
+      };
+      const connections = { assertNotInUse: jest.fn(), delete: jest.fn() };
+      const ontologies = { deleteAndWait: jest.fn() };
+      const service = makeService(prisma);
+      Object.assign(service, { connections, ontologies });
+      const unchanged = () => {
+        expect(ontologies.deleteAndWait).not.toHaveBeenCalled();
+        expect(connections.delete).not.toHaveBeenCalled();
+        for (const write of [prisma.$transaction, prisma.semanticModel.delete, prisma.benchmarkSuiteInstall.update, prisma.benchmarkSuiteInstall.updateMany, prisma.benchmarkSuiteInstall.delete]) {
+          expect(write).not.toHaveBeenCalled();
+        }
+      };
+      return { service, row, prisma, unchanged };
+    }
+    const refusal = { response: expect.objectContaining({ code: 'SEMANTIC_MODEL_IN_USE', details: { ontologies: [other] } }) };
+
+    it.each(['s', 'g'])('uninstall is refused before anything is removed (model %s)', async (modelInUse) => {
+      const w = world(modelInUse);
+      await expect(w.service.uninstall('knecta-fixture', admin)).rejects.toMatchObject(refusal);
+      // The suite's own ontology does not count against it
+      expect(w.prisma.ontology.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { semanticModelId: 's', id: { notIn: ['o'] } } }));
+      w.unchanged();
+    });
+
+    it('a restore that removes the generated variant is refused before it starts', async () => {
+      const w = world('g');
+      await expect(w.service.restore('knecta-fixture', admin, { removeGenerated: true })).rejects.toMatchObject(refusal);
+      w.unchanged();
+    });
+
+    it('removing the generated variant is refused', async () => {
+      const w = world('g');
+      await expect(w.service.removeGeneratedVariant(w.row as any, 'u')).rejects.toMatchObject(refusal);
+      w.unchanged();
+    });
   });
 
   it('imports the pack business layer through the business import controller, and skips a pack without one (DA4.17)', async () => {
@@ -210,11 +260,12 @@ describe('SuiteInstallService', () => {
           create: jest.fn(async ({ data }: any) => (sources.push(...data.sources.create), { id: 'model' })),
           findUnique: jest.fn(async () => ({ id: 'model', model: {}, modelVersion: version })),
           update: jest.fn(),
-          deleteMany: jest.fn(async () => void calls.push('delete model')),
+          delete: jest.fn(async () => void calls.push('delete model')),
         },
         semanticModelSource,
         semanticModelElement: { findFirst: jest.fn(async ({ where }: any) => ({ id: `el-${where.key}`, checkStatus: elements[where.key], reasonCode: 'low_containment' })) },
-        ontology: { findUnique: jest.fn(async () => ({ id: 'onto', name: 'o' })) },
+        ontology: { findUnique: jest.fn(async () => ({ id: 'onto', name: 'o' })), findMany: jest.fn(async () => []) },
+        $executeRaw: jest.fn(),
         $transaction: jest.fn(async (fn: any) => fn(prisma)),
       };
       const recheck = {
@@ -239,7 +290,7 @@ describe('SuiteInstallService', () => {
           connections.splice(connections.findIndex((c) => c.id === id), 1);
         }),
       };
-      const ontologies = { rebuild: jest.fn(async () => ({ status: 'ready' })), delete: jest.fn() };
+      const ontologies = { rebuild: jest.fn(async () => ({ status: 'ready' })), deleteAndWait: jest.fn() };
       const service = new SuiteInstallService(prisma, { get: jest.fn() } as any, new SuiteRegistry(), connectionsService as any, ontologies as any, {} as any, {} as any, { getProvider: () => ({}) } as any, {
         get: () => recheck,
       } as any);

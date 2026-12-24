@@ -65,8 +65,8 @@ export function runOntologyChecks(input: OntologyCheckInput): DoctorCheckResult 
     });
 
   if (ontology.status === 'failed') add('ontology_not_ready', doctorSubject.ontology());
-  if (ontology.status === 'creating') {
-    // The build under way replaces the recorded hash
+  if (ontology.status === 'creating' || ontology.status === 'deleting') {
+    // The build under way replaces the recorded hash; a deletion that began during the check-up ends it
     notes.push('ontology_building');
   } else if (isOutOfDate(ontology.sourceModelHash, model)) {
     add('ontology_out_of_date', doctorSubject.ontology());
