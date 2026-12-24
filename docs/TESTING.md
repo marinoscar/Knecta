@@ -14,10 +14,11 @@ This document describes the testing strategy, frameworks, and conventions used i
 8. [Benchmarks](#benchmarks)
 9. [Password Sign-In Tests](#password-sign-in-tests-epic-381)
 10. [Business Ontology Tests](#business-ontology-tests-epic-202)
-11. [Ontology Doctor Tests](#ontology-doctor-tests-epic-565)
-12. [Semantic Model Authoring Tests](#semantic-model-authoring-tests-epic-618)
-13. [Test Configuration](#test-configuration)
-14. [Best Practices](#best-practices)
+11. [Ontology Build Scale Check](#ontology-build-scale-check-epic-690)
+12. [Ontology Doctor Tests](#ontology-doctor-tests-epic-565)
+13. [Semantic Model Authoring Tests](#semantic-model-authoring-tests-epic-618)
+14. [Test Configuration](#test-configuration)
+15. [Best Practices](#best-practices)
 
 ## Testing Framework Overview
 
@@ -1036,6 +1037,49 @@ The largest response was 290.2 KB. These figures cover the slice endpoints only,
 ### Screenshots of the business screens
 
 `scripts/ux-screens/web.mjs` renders every screen of the epic (Business, Mapping, Physical, Domains, overview (with its Show and Arrange states), Explore with results, Browse, Glossary, details, YAML, edit with a problem, the unconnected case) in a headful Chromium under `xvfb-run -a`, desktop and phone, light and dark, into `docs/ux/screenshots/web-ontology-<shot>-<desktop|phone>-<light|dark>.png`.
+
+## Ontology Build Scale Check (epic #690)
+
+`scripts/ontology-build-scale-check.mjs` builds an ontology of a given size and says whether the build stays inside the production limits. Run it after a change to the graph load, the business seed, the projection, the embeddings or the build progress.
+
+It runs the API's own services from `apps/api/dist` in one process, through `OntologiesService`, against a real PostgreSQL and Neo4j. Embeddings are a stub, so it spends nothing. The value index and verified queries are not part of the run: both need a warehouse.
+
+It needs:
+
+- `apps/api` built (`cd apps/api && npm run build`).
+- A **throwaway** PostgreSQL database with the migrations applied (`POSTGRES_HOST` and `POSTGRES_DB` must be set; there is no default).
+- A Neo4j with a 512 MB heap, as in production (`NEO4J_HOST`, `NEO4J_PORT`, `NEO4J_USER`, `NEO4J_PASSWORD`). Use a throwaway one too.
+
+```bash
+export POSTGRES_HOST=127.0.0.1 POSTGRES_USER=postgres POSTGRES_PASSWORD=postgres POSTGRES_DB=knecta_scale
+export NEO4J_HOST=localhost NEO4J_PORT=7687 NEO4J_USER=neo4j NEO4J_PASSWORD=...
+node scripts/ontology-build-scale-check.mjs --tables 65 --yes-throwaway-database
+node scripts/ontology-build-scale-check.mjs --tables 2000 --extra-checks --yes-throwaway-database
+```
+
+| Option | Meaning |
+|---|---|
+| `--tables N` | Tables of the generated semantic model (required) |
+| `--fields N` | Fields per table (default 20) |
+| `--embedding-delay-ms N` | Wait of the stub embedding provider per call (default 0) |
+| `--extra-checks` | Also read what the ontology page reads, rebuild and delete |
+| `--yes-throwaway-database` | Required. Without it the script does nothing |
+
+The report has one line per build step: state, seconds, longest block of the main thread, peak heap and process memory, counts and error code. It also shows the stored build, the ontology status, `projection_stale` and the time of the seed transaction.
+
+| Target | Limit |
+|---|---|
+| Every step | `done`, the stored build `completed`, the ontology `ready`, `projection_stale` false |
+| Longest block of the main thread | under 1,000 ms |
+| Peak process memory, with `NODE_OPTIONS=--max-old-space-size=1024` (set by the script) | under 1,300 MB (10^6 bytes) |
+| Seed transaction | under 30 s, half of its 60 s limit |
+| With `--extra-checks` | the same block and memory limits for the page reads, rebuild and delete; no business slice response of 300 KB or more; delete leaves no row or graph node |
+
+Exit codes: 0 every target met, 1 a target missed (also a crash of the build, such as out of memory), 2 not run or not cleaned up, 130 interrupted.
+
+The script removes the rows and graph nodes it created, also after a failure or Ctrl-C (the Neo4j indexes stay). The build runs in a second process, so a crash of it does not stop the cleanup.
+
+It is **not run in CI**: a large size takes many minutes and needs memory and a Neo4j that the CI jobs do not set up. The pure parts (options, generated model, targets, report) are in `scripts/lib/ontology-build-scale.mjs`, tested by `npm run test:scripts`, which CI runs.
 
 ## Ontology Doctor Tests (epic #565)
 
