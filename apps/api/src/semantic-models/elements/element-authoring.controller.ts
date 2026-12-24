@@ -92,7 +92,7 @@ export class ElementAuthoringController {
     status: 422,
     description:
       'PRIMARY_KEY_REQUIRED (none given, or a name that is no result column); QUERY_NOT_READ_ONLY, QUERY_TABLE_NOT_FOUND or QUERY_FAILS with `details.problems` (the test was blocked or failed); ' +
-      'QUERY_TOO_LONG, SOURCE_REQUIRED, SOURCE_NOT_FOUND, MULTI_SOURCE_NOT_SUPPORTED, SOURCE_NOT_DISCOVERABLE; MODEL_INVALID or OSSIE_SCHEMA_INVALID',
+      'QUERY_TOO_LONG, SOURCE_REQUIRED, SOURCE_NOT_FOUND, SOURCE_NOT_DISCOVERABLE; MODEL_INVALID or OSSIE_SCHEMA_INVALID',
   })
   @ApiResponse({ status: 428, description: 'If-Match missing' })
   @ApiResponse({ status: 429, description: 'RATE_LIMITED (details.retryAfterSeconds)' })

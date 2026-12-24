@@ -1,3 +1,5 @@
+import { definitionOf } from './elements/element-document';
+import { parseDatasetSource } from './sources/dataset-source';
 import {
   Injectable,
   Logger,
@@ -79,7 +81,18 @@ export interface SemanticModelExport {
   problems: OssieSchemaProblem[];
   /** 0.3 only: mappings that could not carry information portably (reason codes, never values). */
   findings: Ossie03ExportFinding[];
+  /**
+   * What the document cannot carry portably: the lossy mappings of the 0.3
+   * adapter, plus, in both versions, each dataset whose query reads several
+   * sources (#676).
+   */
   lossyMappings: number;
+  /**
+   * #676: the datasets whose `source` is a query over several sources of the
+   * model. The query is kept as it is, but it names Knecta's sources and runs
+   * in DuckDB: no other reader of the document can run it.
+   */
+  crossSourceQueryDatasets: string[];
 }
 
 /** A safe file name stem: letters, digits, dot, dash and underscore. */
@@ -431,6 +444,16 @@ export class SemanticModelsService {
       this.logger.warn(`Semantic model ${id} exported with ${problems.length} Ossie ${specVersion} schema problem(s)`);
     }
 
+    // #676: a query over several sources stays in `source` as written; it is listed as lossy in both versions
+    const exportedDatasets: unknown[] = definitionOf(model.model)?.datasets ?? [];
+    const crossSourceQueryDatasets = exportedDatasets
+      .filter((d) => {
+        const parsed = parseDatasetSource(d, []);
+        return parsed.kind === 'query' && parsed.sourceKeys.length > 1;
+      })
+      .map((d) => String((d as { name?: unknown }).name ?? ''));
+    const lossyMappings = findings.filter((f) => f.lossy).length + crossSourceQueryDatasets.length;
+
     const json = query.format === 'json';
     const body = json ? `${JSON.stringify(document, null, 2)}\n` : toYaml(document as any);
     const suffix = query.spec === '0.3' ? '.ossie-0.3' : '';
@@ -446,7 +469,8 @@ export class SemanticModelsService {
         fields: model.fieldCount ?? null,
         relationships: model.relationshipCount ?? null,
         metrics: model.metricCount ?? null,
-        lossyMappings: findings.filter((f) => f.lossy).length,
+        lossyMappings,
+        ...(crossSourceQueryDatasets.length > 0 ? { crossSourceQueryDatasets: crossSourceQueryDatasets.length } : {}),
       });
     }
     return {
@@ -459,7 +483,8 @@ export class SemanticModelsService {
       schemaValid,
       problems,
       findings,
-      lossyMappings: findings.filter((f) => f.lossy).length,
+      lossyMappings,
+      crossSourceQueryDatasets,
     };
   }
 

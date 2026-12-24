@@ -153,8 +153,11 @@ export class ElementAuthoringService {
       sql: body.sql,
       columns: tested.columns,
       primaryKey: keyColumns as string[],
-      // One source until #676: the one the test ran on
-      sourceKey: tested.reads[0]?.sourceKey ?? (await queryChecks.rules(semanticModelId, draft)).sourceKeys[0],
+      // The source the test ran on, or every source a query over several names (#676)
+      sourceKeys:
+        new Set(body.sourceKeys ?? []).size > 1
+          ? [...new Set(body.sourceKeys)]
+          : [tested.reads[0]?.sourceKey ?? (await queryChecks.rules(semanticModelId, draft)).sourceKeys[0]],
     }) as unknown as Obj;
     // A key that is not unique, or could not be proven in time, does not stop the create: the row says so
     const check = await queryChecks.check(semanticModelId, fragment);

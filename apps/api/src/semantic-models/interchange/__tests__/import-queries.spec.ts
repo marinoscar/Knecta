@@ -180,10 +180,22 @@ describe('checkImportQueries', () => {
     expect(out.queries).toEqual([expect.objectContaining({ dataset: 'order_totals', reads: [expect.objectContaining({ schema: 'public', table: 'orders' })] })]);
   });
 
-  it('refuses a query over several sources and one over an engine with no dataset queries', () => {
+  it('takes a query over several sources by its own rules, in code (#676), and refuses one over an engine with no dataset queries', () => {
     const two = [...SOURCES, { key: 'ops', connectionId: 'conn-2', databaseName: 'ops', dbType: 'postgresql' }];
     const extension = (keys: string[]) => [{ vendor_name: 'COMMON', data: JSON.stringify({ knecta: { source_kind: 'query', source_keys: keys } }) }];
-    expect(checkImportQueries(doc(query(READ, { custom_extensions: extension(['shop', 'ops']) })), { ...options, sources: two }).problems.map((p) => p.code)).toEqual(['MULTI_SOURCE_NOT_SUPPORTED']);
+    const check = (sql: string, keys = ['shop', 'ops']) => checkImportQueries(doc(query(sql, { custom_extensions: extension(keys) })), { ...options, sources: two });
+    // Each table with its source in front: the reads name the source of each
+    const across = check('SELECT o.id, n.note FROM shop.public.orders o JOIN ops.public.notes n ON n.order_id = o.id');
+    expect(across.problems).toEqual([]);
+    expect(across.queries[0].reads).toEqual([
+      expect.objectContaining({ sourceKey: 'shop', schema: 'public', table: 'orders' }),
+      expect.objectContaining({ sourceKey: 'ops', schema: 'public', table: 'notes' }),
+    ]);
+    // Written for one source: its tables are of no source the query names
+    expect(check(READ).problems.map((p) => p.code)).toEqual(['QUERY_TABLE_NOT_FOUND']);
+    expect(check("SELECT * FROM read_csv('/etc/passwd') f JOIN shop.public.orders o ON true").problems.map((p) => p.code)).toEqual(['QUERY_TABLE_NOT_FOUND']);
+    expect(check('DELETE FROM shop.public.orders').problems.map((p) => p.code)).toEqual(['QUERY_NOT_READ_ONLY']);
+    expect(check('SELECT o.id FROM shop.public.orders o', ['shop', 'elsewhere']).problems.map((p) => p.code)).toEqual(['SOURCE_REQUIRED']);
     const mysql = [{ ...SOURCES[0], dbType: 'mysql' }];
     expect(checkImportQueries(doc(query(READ, { custom_extensions: extension(['shop']) })), { ...options, sources: mysql }).problems.map((p) => p.code)).toEqual(['SOURCE_NOT_DISCOVERABLE']);
   });

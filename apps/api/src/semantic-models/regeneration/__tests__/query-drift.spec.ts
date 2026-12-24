@@ -122,11 +122,62 @@ describe('drift of a query dataset (#673)', () => {
     expect(w.listTables).not.toHaveBeenCalled();
   });
 
-  it('a query over several sources is not checked: no one connection reads it', async () => {
+  it('a query over several sources that is not written for them is not checked, and nothing is sent', async () => {
     const w = warehouse();
     const out = await drift(w, doc(queryDataset(SQL, ['ventas', 'ops'])), TWO);
-    expect(out.inconclusiveTables).toEqual([expect.objectContaining({ dataset: 'order_names', reasonCode: 'multi_source_not_supported', sourceKind: 'query' })]);
+    expect(out.inconclusiveTables).toEqual([expect.objectContaining({ dataset: 'order_names', reasonCode: 'query_table_not_in_model', sourceKind: 'query' })]);
     expect(w.openReadOnlySession).not.toHaveBeenCalled();
+  });
+
+  describe('a query over several sources (#676)', () => {
+    const ACROSS = `SELECT o.id, o.amount, c.name FROM ventas.public.orders o JOIN ops.public.customers c ON c.id = o.customer_id WHERE c.name <> '${QUERY_MARKER}'`;
+    /** Each table is read with zero rows on its own connection; the result columns come from DuckDB. */
+    function across(options: { tables?: Record<string, string[]>; nameType?: string } = {}) {
+      const sent: { connectionId: string; sql: string }[] = [];
+      const tables = options.tables ?? { 'conn-ventas': ['orders'], 'conn-ops': ['customers'] };
+      const openReadOnlySession = jest.fn(async (connectionId: string) => ({
+        readOnlySession: true,
+        query: async (sql: string) => {
+          sent.push({ connectionId, sql });
+          return { columns: [...sql.matchAll(/t\."(\w+)"/g)].map((m) => m[1]), rows: [], rowCount: 0, truncated: false };
+        },
+        close: async () => undefined,
+      }));
+      const listTables = jest.fn(async (connectionId: string, database: string, schema: string) => ({
+        data: (tables[connectionId] ?? []).map((name) => ({ name, schema, database, type: 'TABLE' as const })),
+      }));
+      const listColumns = jest.fn(async (_c: string, _d: string, _s: string, table: string) => ({
+        data: (table === 'orders' ? [column('id'), column('customer_id'), column('amount', 'numeric')] : [column('id'), column('name', options.nameType ?? 'text')]) as never[],
+      }));
+      return { openReadOnlySession, listTables, listColumns, sent } as any;
+    }
+
+    it('nothing changed: checked, each table read with zero rows on its own connection', async () => {
+      const w = across();
+      const out = await drift(w, doc(queryDataset(ACROSS, ['ventas', 'ops'])), TWO);
+      expect(out.inconclusiveTables).toEqual([]);
+      expect(out).toMatchObject({ removedColumns: [], changedTypes: [], newColumns: [] });
+      expect(w.sent.map((s: any) => s.connectionId).sort()).toEqual(['conn-ops', 'conn-ventas']);
+      for (const s of w.sent) {
+        expect(s.sql).toMatch(/LIMIT 0$/);
+        expect(() => validateReadOnly(s.sql, { dialect: 'postgresql' })).not.toThrow();
+        expect(s.sql).not.toContain(QUERY_MARKER);
+      }
+    });
+
+    it('a field whose column the query no longer returns is a removed column', async () => {
+      const w = across();
+      const fields = [field('id'), field('amount', 'numeric'), field('name', 'text'), field('region', 'text')];
+      const out = await drift(w, doc(queryDataset(ACROSS, ['ventas', 'ops'], fields)), TWO);
+      expect(out.removedColumns).toEqual([expect.objectContaining({ dataset: 'order_names', column: 'region', sourceKind: 'query' })]);
+    });
+
+    it('a table one source no longer has: not checked with a reason, and no row statement is sent', async () => {
+      const w = across({ tables: { 'conn-ventas': ['orders'], 'conn-ops': [] } });
+      const out = await drift(w, doc(queryDataset(ACROSS, ['ventas', 'ops'])), TWO);
+      expect(out.inconclusiveTables).toEqual([expect.objectContaining({ dataset: 'order_names', reasonCode: 'query_table_missing', sourceKind: 'query' })]);
+      expect(w.sent).toEqual([]);
+    });
   });
 
   it('with several sources its entries name the source, and that source is not "checked" when its query was not read', async () => {

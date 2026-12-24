@@ -40,6 +40,7 @@ export interface ImportQueryOptions {
 export interface ImportedQuery {
   dataset: string;
   pointer: string;
+  /** The source the query reads; the first of them for a query over several (each read names its own). */
   source: ImportQuerySource;
   reads: DatasetQueryRead[];
 }
@@ -50,7 +51,6 @@ export const IMPORT_QUERY_CODES = {
   tableNotFound: 'QUERY_TABLE_NOT_FOUND',
   tooLong: 'QUERY_TOO_LONG',
   primaryKey: 'PRIMARY_KEY_REQUIRED',
-  severalSources: 'MULTI_SOURCE_NOT_SUPPORTED',
   sourceRequired: 'SOURCE_REQUIRED',
   engine: 'SOURCE_NOT_DISCOVERABLE',
 } as const;
@@ -124,30 +124,38 @@ export function checkImportQueries(doc: unknown, options: ImportQueryOptions): {
 
     const parsed = parseDatasetSource(dataset, options.sources);
     if (parsed.kind !== 'query') return;
-    if (parsed.sourceKeys.length > 1) {
-      problem(IMPORT_QUERY_CODES.severalSources, 'a query over several sources of the model is not supported');
+    // #676: a query over several sources is DuckDB SQL with the source in front of each table. Checked in code, never run
+    const cross = parsed.sourceKeys.length > 1;
+    const named = parsed.sourceKeys.map((key) => options.sources.find((s) => s.key === key));
+    const source = named[0];
+    if (!source || named.some((s) => !s)) {
+      problem(IMPORT_QUERY_CODES.sourceRequired, cross ? 'its query names a source the model does not have' : 'its query does not say which source of the model it reads');
       return;
     }
-    const source = options.sources.find((s) => s.key === parsed.sourceKeys[0]);
-    if (!source) {
-      problem(IMPORT_QUERY_CODES.sourceRequired, 'its query does not say which source of the model it reads');
-      return;
-    }
-    const dialect = datasetQueryDialect(source.dbType);
-    if (!dialect) {
+    const dialect = cross ? 'duckdb' : datasetQueryDialect(source.dbType);
+    if (!dialect || named.some((s) => !datasetQueryDialect(s!.dbType))) {
       problem(IMPORT_QUERY_CODES.engine, 'no dataset query runs on the connection of its source');
       return;
     }
     const analysis = analyzeDatasetQuery(parsed.sql, dialect, {
       maxQueryLength: options.maxQueryLength,
       sources: options.sources,
-      sourceKeys: [source.key],
+      sourceKeys: parsed.sourceKeys,
       datasets: all,
+      ...(cross ? { crossSource: true } : {}),
     });
     if (!analysis.ok) {
       for (const rule of new Set(analysis.problems.map((p) => p.code))) {
         if (rule.endsWith('_too_long')) problem(IMPORT_QUERY_CODES.tooLong, `its query is longer than ${options.maxQueryLength} characters`, undefined, rule);
-        else if (rule === 'unknown_table') problem(IMPORT_QUERY_CODES.tableNotFound, 'its query reads a table that is in no source of the model', undefined, rule);
+        else if (rule === 'unknown_table')
+          problem(
+            IMPORT_QUERY_CODES.tableNotFound,
+            cross
+              ? 'its query reads a table that is not written as a table of a source it names (source.schema.table)'
+              : 'its query reads a table that is in no source of the model',
+            undefined,
+            rule,
+          );
         else problem(IMPORT_QUERY_CODES.notReadOnly, `its query does not pass the read-only rules (${rule})`, undefined, rule);
       }
       return;
