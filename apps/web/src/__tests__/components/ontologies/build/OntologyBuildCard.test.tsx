@@ -136,6 +136,13 @@ describe('OntologyBuildCard', () => {
     expect(screen.getByText(/open when all five steps are done/)).toBeInTheDocument();
   });
 
+  it('does not say that a retry creates concepts: it may only check them', () => {
+    render(<OntologyBuildCard build={ontologyBuild({ kind: 'retry', stepIndex: 3, steps: { embed_graph: { state: 'done' }, seed_concepts: { state: 'done', done: 41 } } })} />);
+    expect(steps()[2]).toHaveTextContent('Check business concepts');
+    expect(steps()[2]).toHaveTextContent('Your concepts are kept; drafts are created if there are none');
+    expect(screen.queryByText('Create business concepts')).not.toBeInTheDocument();
+  });
+
   it('gives the step a retry starts from: the first that failed', () => {
     const failed = { state: 'failed', errorCode: 'embedding_failed' } as const;
     expect(retryStepNumber(partialBuild())).toBe(4);

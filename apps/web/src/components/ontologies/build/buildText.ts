@@ -55,15 +55,19 @@ export function errorText(code: string | null | undefined): string {
   return code && Object.prototype.hasOwnProperty.call(ERROR_SENTENCE, code) ? ERROR_SENTENCE[code] : GENERAL_ERROR;
 }
 
-/** A rebuild checks the concepts the ontology already has; it does not create them again. */
-const checksConcepts = (key: OntologyBuildStepKey, build: Pick<OntologyBuild, 'kind'>) => key === 'seed_concepts' && build.kind === 'rebuild';
+/**
+ * Only the first build surely creates the concepts. A rebuild checks those the ontology has; a retry checks them
+ * too, or creates them when the first build did not get that far, and the API does not say which.
+ */
+const checksConcepts = (key: OntologyBuildStepKey, build: Pick<OntologyBuild, 'kind'>) => key === 'seed_concepts' && build.kind !== 'create';
 
 export function stepTitle(key: OntologyBuildStepKey, build: Pick<OntologyBuild, 'kind'>): string {
   return checksConcepts(key, build) ? 'Check business concepts' : STEP_TITLE[key];
 }
 
 export function stepDescription(key: OntologyBuildStepKey, build: Pick<OntologyBuild, 'kind'>): string {
-  return checksConcepts(key, build) ? 'Your concepts are kept' : STEP_DESCRIPTION[key];
+  if (!checksConcepts(key, build)) return STEP_DESCRIPTION[key];
+  return build.kind === 'retry' ? 'Your concepts are kept; drafts are created if there are none' : 'Your concepts are kept';
 }
 
 export const formatCount = (n: number): string => n.toLocaleString('en-US');
