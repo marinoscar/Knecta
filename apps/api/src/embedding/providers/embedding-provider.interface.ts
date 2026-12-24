@@ -5,9 +5,17 @@ export interface EmbeddingProviderInfo {
   isDefault: boolean;
 }
 
+export interface GenerateEmbeddingsOptions {
+  /**
+   * False: one attempt, an error is thrown at once. For a caller that retries
+   * itself (`embedInBatches`). Default true: the provider's client retries.
+   */
+  retry?: boolean;
+}
+
 export interface EmbeddingProvider {
   generateEmbedding(text: string): Promise<number[]>;
-  generateEmbeddings(texts: string[]): Promise<number[][]>;
+  generateEmbeddings(texts: string[], options?: GenerateEmbeddingsOptions): Promise<number[][]>;
   getDimensions(): number;
   getProviderName(): string;
 }

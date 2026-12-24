@@ -205,7 +205,7 @@ describe('BusinessProjectionService', () => {
     (again.service as any).rangeIndexesEnsured = true;
     const third = await again.service.refresh(ONTOLOGY_ID, ['Department']);
     expect(third!.embedded).toBe(1);
-    expect(again.generateEmbeddings).toHaveBeenCalledWith([expect.stringContaining('A unit of the company.')]);
+    expect(again.generateEmbeddings).toHaveBeenCalledWith([expect.stringContaining('A unit of the company.')], { retry: false });
   });
 
   it('projects without vectors when no embedding provider is configured', async () => {
@@ -550,10 +550,10 @@ describe('BusinessProjectionService embedding batches (#535)', () => {
     expect(good.embedding).toEqual({ total: 300, stored: 300, failed: 0, noProvider: false, errorCode: null });
 
     const failing = setup({ layer: largeLayer() });
-    failing.generateEmbeddings.mockRejectedValueOnce(Object.assign(new Error('x'), { status: 408 }));
+    failing.generateEmbeddings.mockRejectedValueOnce(new Error('x'));
     const bad = await run(failing);
     expect(bad.steps.slice(-3)).toEqual(['embed 0/300', 'embed 100/300', 'embed 200/300']);
-    expect(bad.embedding).toEqual({ total: 300, stored: 200, failed: 100, noProvider: false, errorCode: 'timeout' });
+    expect(bad.embedding).toEqual({ total: 300, stored: 200, failed: 100, noProvider: false, errorCode: 'embedding_failed' });
 
     const none = await run(setup({ layer: largeLayer(), provider: false }));
     expect(none.steps.at(-1)).toBe('projected');
@@ -573,8 +573,7 @@ describe('BusinessProjectionService embedding batches (#535)', () => {
 
     expect(result!.embedded).toBe(100);
     const output = logged.join('\n');
-    expect(output).toContain('context_length_exceeded');
-    expect(output).toContain('2 embedding batches failed, 200 of 300');
+    expect(output).toContain('2 embedding batches failed (unknown), 200 of 300');
     expect(output).not.toMatch(/SECRET-|Lucía|José|is labelled|bad input/);
   });
 });

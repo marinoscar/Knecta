@@ -1,5 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import * as yaml from 'js-yaml';
+import type { Steps } from '../../common/utils/yield-to-event-loop';
 import type { OSISemanticModel } from '../../semantic-models/agent/osi/types';
 import { withKnectaInline } from '../../semantic-models/agent/osi/knecta-extensions';
 import { sourceColumnsOf } from '../../semantic-models/elements/source-columns';
@@ -247,8 +248,11 @@ export interface GraphEmbeddingInput {
   metrics: Array<{ name: string; description: string; synonyms: string[] }>;
 }
 
-/** The embedding input of a semantic model: the values of `graphRows`, without building any YAML. */
-export function graphEmbeddingInput(model: unknown): GraphEmbeddingInput {
+/**
+ * The embedding input of a semantic model: the values of `graphRows`, without
+ * building any YAML. It may pause after each dataset (`runYielding`).
+ */
+export function* graphEmbeddingInput(model: unknown): Steps<GraphEmbeddingInput> {
   const definition = definitionOf(model);
   const input: GraphEmbeddingInput = { datasets: [], fields: [], metrics: [] };
   for (const raw of definition.datasets) {
@@ -268,6 +272,7 @@ export function graphEmbeddingInput(model: unknown): GraphEmbeddingInput {
         synonyms: extractSynonyms(field.ai_context),
       });
     }
+    yield;
   }
   for (const metric of Array.isArray(definition.metrics) ? definition.metrics : []) {
     if (!metric || !metric.name) continue;

@@ -5,10 +5,10 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { NeoGraphService } from '../../neo-graph/neo-graph.service';
 import { NeoVectorService } from '../../neo-graph/neo-vector.service';
 import { NEO_BATCH_ROWS, batchesOf, breather, deleteInBatches } from '../../neo-graph/neo-batch.util';
+import { embedInBatches } from '../../embedding/embed-in-batches';
 import { EmbeddingService } from '../../embedding/embedding.service';
 import type { EmbeddingProvider } from '../../embedding/providers/embedding-provider.interface';
-import { buildErrorCode, type BuildErrorCode } from '../build/build-error-code';
-import type { EmbeddingOutcome, EmbeddingProgress } from '../build/embedding-outcome';
+import { embeddingOutcome, type EmbeddingOutcome, type EmbeddingProgress } from '../build/embedding-outcome';
 import { BusinessOntologyReadService } from './business-ontology-read.service';
 import {
   affectedConcepts,
@@ -53,7 +53,7 @@ export interface ProjectionHooks {
 /** What the main write does to a node's vector: leave it, or remove it (and its hash). */
 type EmbeddingAction = 'keep' | 'clear';
 
-/** A node whose text is new or changed: embedded after the main write, one batch at a time. */
+/** A node whose text is new or changed: embedded after the main write, in batches. */
 interface PendingEmbedding {
   kind: 'concept' | 'relationship';
   /** Concept name or relationship key. */
@@ -273,8 +273,8 @@ function upsertRow<K extends Record<string, string>>(
  * edited in place. A refresh is one main Neo4j write transaction (nodes,
  * properties and edges, no vector), or several batches when it covers more
  * than SINGLE_TRANSACTION_CONCEPTS concepts (OB.3), then one small write
- * transaction per embedding batch: the memory a refresh needs for vectors is one batch, not
- * the whole layer (#535). A refresh that writes sets `projection_stale` on
+ * transaction per embedding batch: the memory a refresh needs for vectors is
+ * that of the running batches, not the whole layer (#535). A refresh that writes sets `projection_stale` on
  * the business model before its slow work and clears it once the main write
  * has committed and the embedding batches are done: a refresh that fails, or
  * whose process is killed, leaves the flag set, so the next refresh or read
@@ -724,12 +724,11 @@ export class BusinessProjectionService {
   }
 
   /**
-   * Embed the pending texts one batch at a time and store each batch's
-   * vectors and hashes in a write transaction of its own, before the next
-   * batch is embedded: the vectors held in memory are those of one batch
-   * (#535). A batch whose embedding call or write fails is skipped: its nodes
-   * have no vector and no hash (the main write removed them), so the next
-   * refresh embeds them again. Never throws.
+   * Embed the pending texts with `embedInBatches` and store each batch's
+   * vectors and hashes in a write transaction of its own: the vectors held in
+   * memory are those of the running batches (#535, #697). The nodes of a batch
+   * that fails have no vector and no hash (the main write removed them), so
+   * the next refresh embeds them again. Never throws.
    */
   private async storeEmbeddings(
     ontologyId: string,
@@ -737,18 +736,14 @@ export class BusinessProjectionService {
     pending: PendingEmbedding[],
     onProgress?: EmbeddingProgress,
   ): Promise<EmbeddingOutcome> {
-    const total = pending.length;
-    let stored = 0;
-    let failedBatches = 0;
-    let errorCode: BuildErrorCode | null = null;
-    onProgress?.(stored, total);
-    for (let i = 0; i < pending.length; i += EMBEDDING_BATCH_SIZE) {
-      const chunk = pending.slice(i, i + EMBEDDING_BATCH_SIZE);
-      try {
-        const vectors = await provider.generateEmbeddings(chunk.map((x) => x.text));
-        if (vectors.length !== chunk.length) {
-          throw new Error(`the provider returned ${vectors.length} vectors for ${chunk.length} texts`);
-        }
+    onProgress?.(0, pending.length);
+    const result = await embedInBatches({
+      provider,
+      items: pending,
+      textOf: (x) => x.text,
+      batchSize: EMBEDDING_BATCH_SIZE,
+      onProgress,
+      storeBatch: async (chunk, vectors) => {
         const concepts: Array<{ name: string; embedding: number[]; embeddingHash: string }> = [];
         const relationships: Array<{ key: string; embedding: number[]; embeddingHash: string }> = [];
         chunk.forEach((x, j) => {
@@ -765,23 +760,15 @@ export class BusinessProjectionService {
           }
           await Promise.all(sent);
         });
-        stored += chunk.length;
-        onProgress?.(stored, total);
-      } catch (error) {
-        failedBatches += 1;
-        errorCode ??= buildErrorCode(error, 'embed_concepts');
-        // Counts and the kind of error only: a provider may echo its input in the message.
-        this.logger.warn(
-          `Embedding batch of ${chunk.length} business texts of ontology ${ontologyId} failed (${errorKind(error)}); the next refresh retries them`,
-        );
-      }
-    }
-    if (failedBatches > 0) {
+      },
+    });
+    if (result.failed > 0) {
+      // Counts and the kind of error only: a provider may echo its input in the message.
       this.logger.warn(
-        `Business projection of ontology ${ontologyId}: ${failedBatches} embedding batches failed, ${total - stored} of ${total} nodes left without a vector`,
+        `Business projection of ontology ${ontologyId}: ${result.failedBatches} embedding batches failed (${result.errorKind}${result.stopped ? ', stopped early' : ''}), ${result.failed} of ${result.total} nodes left without a vector; the next refresh retries them`,
       );
     }
-    return { total, stored, failed: total - stored, noProvider: false, errorCode };
+    return embeddingOutcome(result);
   }
 
   private provider(): EmbeddingProvider | null {
@@ -849,11 +836,4 @@ function groupBy<T>(rows: readonly T[], keyOf: (row: T) => string): Map<string, 
 
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
-}
-
-/** The class and code of an error, never its message (which may repeat an embedding text). */
-function errorKind(error: unknown): string {
-  if (!(error instanceof Error)) return typeof error;
-  const code = (error as { code?: unknown }).code;
-  return typeof code === 'string' ? `${error.name} ${code}` : error.name;
 }
