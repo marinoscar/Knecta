@@ -1534,12 +1534,12 @@ Treat this when you grant the permission and when you choose the warehouse login
 |---|---|---|---|
 | PostgreSQL | Yes | Yes (`READ ONLY` transaction) | Single-statement protocol, server statement timeout |
 | Snowflake | Yes | No | `MULTI_STATEMENT_COUNT = 1`, session statement timeout |
-| S3, Azure Blob (DuckDB) | Yes | No | Local file system disabled, configuration locked. The time limit does not stop a running statement (below) |
+| S3, Azure Blob (DuckDB) | Yes | No | Local file system disabled, configuration locked. At the time limit the DuckDB process of the session is killed |
 | MySQL, SQL Server, Databricks | No (`sources/dataset-relation.ts`) | - | No dataset query runs on them |
 
 The response of a test says what is true (`readOnlySession: in_place | not_offered | not_checked`), never "in place" where there is none. On PostgreSQL Knecta also reports whether the login may insert, update, delete or truncate the tables read (`readOnlyLogin`). It is reported, not enforced, and speaks only of table privileges on those tables. Elsewhere it is `unknown`.
 
-Each statement of a test has a time limit (not enforced inside DuckDB, see [Known limits](#known-limits)) and returns at most `testRowLimit` rows.
+Each statement of a test has a time limit and returns at most `testRowLimit` rows.
 
 **Checked again on every read.** A stored query is not trusted because it was checked once: imports and hand edits of the model also put text there. `PATCH /api/semantic-models/:id` with a `model` body applies the import's checks of a new or changed query and the feature switch. Proofs, metric dry runs, drift, the value index, profiles, the Ontology Doctor and the Data Agent check the stored query against the rules again before anything connects, and run the read-only validator on the final statement.
 
@@ -1547,7 +1547,7 @@ A database's error message is read for an unknown column's name only when its er
 
 #### A query over several connections
 
-No connection runs it. Code builds one read-only `SELECT` per table, checks it, and runs it on that table's own connection, up to `dataAgent.research.intermediateRowCap` rows (over it: nothing runs). The connections are closed. The rows are loaded into an in-memory DuckDB session, which is then locked down: no file system, no extension loading, configuration locked. The person's query runs there, after the read-only validator. That session holds no credentials and nothing is attached, so no connection sees another's tables. Nothing is cached.
+No connection runs it. Code builds one read-only `SELECT` per table, checks it, and runs it on that table's own connection, up to `dataAgent.research.intermediateRowCap` rows (over it: nothing runs). The connections are closed. The rows are loaded into an in-memory DuckDB session, which is then locked down: no file system, no extension loading, configuration locked. The person's query runs there, after the read-only validator. It runs in a process of its own, which gets none of the API's secrets and is killed at the time limit ([#686](https://github.com/marinoscar/knecta/issues/686)). That session holds no credentials and nothing is attached, so no connection sees another's tables. Nothing is cached.
 
 - **Faithful or refused.** A value is never changed to make it load. A PostgreSQL column whose type or value cannot be carried exactly refuses the table (`input_type_not_supported`), naming source, table and column. The remedy is to leave the column out of the query, or to create a view in that database that casts it. These exact-value rules apply to PostgreSQL inputs; other engines are read as before.
 - **A lost permission is not a missing table.** A login that lost the right to read a table is reported as `permission_denied`, and the check is `inconclusive` (could not be checked). The Ontology Doctor gives a remedy for each reason.
@@ -1593,7 +1593,6 @@ Limits are per user per minute, held in the API process, and answer 429 `RATE_LI
 
 #### Known limits
 
-- **File connections: the statement time limit is not enforced inside DuckDB** (measured on `duckdb` 1.4.4). The call fails and the session takes no further statement, but the statement runs to its natural end, holding its threads and memory (`DUCKDB_THREADS`, `DUCKDB_MEMORY_LIMIT`) ([#686](https://github.com/marinoscar/knecta/issues/686)).
 - **A model without a query dataset** has no datasets-only check on agent SQL, and a bracketed join escapes the join check ([#736](https://github.com/marinoscar/knecta/issues/736)).
 - **Exact-value rules** across connections apply to PostgreSQL inputs; other engines are read as before.
 - **Error positions** on a PostgreSQL database with `SQL_ASCII` encoding can be off after non-ASCII text.

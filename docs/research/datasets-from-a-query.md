@@ -386,7 +386,7 @@ The error messages never echo the SQL.
 
 - **Snowflake:** accepted by the owner on 2026-12-23. Layer 2 is one statement and a time limit; layer 1 and the login's own privileges are the protection that stops a write. The editor shows the layer's real state, "Not offered by this database", never "In place". A Snowflake test is not `inconclusive` for this reason.
 - **DuckDB:** `lockDown` still allows cloud reads, so a table function or a quoted file name could read outside the model. The table rules of section 10 are what stop it. A cross-source session loads no cloud extension and reads only the tables code loaded into it.
-- **Time limit (built, #669):** `openSession` takes `statementTimeoutMs`, so `testTimeoutSeconds` can exceed 30 s. DuckDB has no statement timeout: Knecta stops waiting after the limit and closes the session, which does **not** stop the statement (section 12.1 and section 21, point 52).
+- **Time limit (built, #669):** `openSession` takes `statementTimeoutMs`, so `testTimeoutSeconds` can exceed 30 s. DuckDB has no statement timeout: at the limit Knecta kills the process the session runs in, since #686 (section 12.1).
 - **Layer 3, `readOnlyLogin` (built, #669):** answered on PostgreSQL only (`has_table_privilege` for insert, update, delete and truncate on the tables read: any one true gives `false`). `unknown` elsewhere, when the lookup fails, when the query reads no table and when no session was opened. It speaks only of table-level privileges on the tables read.
 - **`readOnlySession` (built, #669):** the real state of layer 2 in the response: `in_place` (PostgreSQL), `not_offered` (Snowflake, file connections) or `not_checked` (no session was opened).
 
@@ -460,7 +460,7 @@ Data Agent answers keep `runValidatedQuery`. The test, the checks and the Doctor
 
 The test (#669, built) opens a session of its own with `DiscoveryService.openReadOnlySession`, outside the pool, so that each statement has `testTimeoutSeconds`. Pooled sessions keep their fixed limit. The catalog lookups and the login check are separate calls and do not take that limit. Whether the later checks and the Doctor use this session or `validateQuery` and `executeQuery` is settled in #670 and #675.
 
-On a file connection the limit does not stop the statement. Measured on `duckdb` 1.4.4 (an 8-second statement with a 1-second limit): `Database.interrupt()` and `Database.close()` are queued behind the running statement, and `Connection.interrupt` does not exist. At the limit the call rejects, the session closes itself and takes no further statement, and the instance is released when the abandoned statement ends; until then it keeps its threads and memory (`DUCKDB_THREADS`, `DUCKDB_MEMORY_LIMIT`). Follow-up: ([#686](https://github.com/marinoscar/knecta/issues/686)).
+On a file connection the first version of the limit did not stop the statement. Measured on `duckdb` 1.4.4 (an 8-second statement with a 1-second limit): `Database.interrupt()` and `Database.close()` are queued behind the running statement, and `Connection.interrupt` does not exist. Since #686 a session with a time limit runs in a process of its own, which is killed at the limit ([DATABASE-CONNECTIONS.md](../specs/DATABASE-CONNECTIONS.md#optional-driver-capabilities-for-a-dataset-query-669)).
 
 ### 12.2 Column names and types
 
@@ -695,7 +695,7 @@ Where this section and an earlier point differ, this section says what was built
 49. **The test session is outside the warehouse pool.** One session runs the zero-row run, the rows and the count, each with `testTimeoutSeconds`. On file connections the limit is a client timer that does not stop the statement (point 52).
 50. **PostgreSQL sessions, pooled ones included, gain a client-side query timeout** of the statement timeout plus 5 seconds.
 51. **Not verified on a real engine:** Snowflake's column types, time limit and error positions; DuckDB's zero-row run.
-52. **The DuckDB time limit does not stop the statement** (measured on `duckdb` 1.4.4, section 12.1). The call fails at the limit and the session is closed; the statement runs to its end on its threads and memory. Follow-up: ([#686](https://github.com/marinoscar/knecta/issues/686)).
+52. **The DuckDB time limit does not stop the statement** (measured on `duckdb` 1.4.4, section 12.1). The call failed at the limit and the session was closed, but the statement ran to its end. Fixed by #686: such a session runs in a process of its own, which is killed.
 53. **Nested result values are converted at every depth;** a cycle or more than 32 levels is `[nested]` (section 12.3).
 54. **The database's message is trusted for an unknown column only** under an undefined-column code (PostgreSQL `42703`, Snowflake `000904`) or, without codes, when it starts in the engine's own form; otherwise `query_failed` with `engineCode`.
 55. **PostgreSQL error positions are converted from code points to UTF-16 units.** Accepted limit: on a `SQL_ASCII` database the column after a non-ASCII character can still be off. Snowflake's unit is not verified.
@@ -890,7 +890,7 @@ Follow-ups, not done:
 
 174. [#738](https://github.com/marinoscar/knecta/issues/738): deny patterns miss names with spaces or hyphens.
 175. [#740](https://github.com/marinoscar/knecta/issues/740): the PostgreSQL driver strips characters from a table name and can read another table.
-176. [#686](https://github.com/marinoscar/knecta/issues/686): a DuckDB statement is not stopped by its time limit.
+176. [#686](https://github.com/marinoscar/knecta/issues/686): a DuckDB statement was not stopped by its time limit. Done.
 177. **S3 credentials as a DuckDB secret:** not verified, not done.
 178. **Retention of draft traces:** not done.
 
@@ -916,7 +916,6 @@ No paid answer benchmark and no live model call were run: no model key was provi
 
 Known limits and follow-up issues:
 
-- [#686](https://github.com/marinoscar/knecta/issues/686): a DuckDB statement is not stopped when its time limit fires.
 - [#736](https://github.com/marinoscar/knecta/issues/736): a model without a query dataset has no datasets-only check on agent SQL, and a bracketed join escapes the join check.
 - [#738](https://github.com/marinoscar/knecta/issues/738): the sensitive-column patterns miss names with spaces or hyphens.
 - [#740](https://github.com/marinoscar/knecta/issues/740): the PostgreSQL driver strips characters from a table name and can read another table.

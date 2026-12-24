@@ -669,14 +669,36 @@ Added for the test of a dataset query ([SEMANTIC-MODELS.md](SEMANTIC-MODELS.md#t
 
 | Capability | What it does | PostgreSQL | Snowflake | S3 / Azure Blob |
 |---|---|---|---|---|
-| `openSession(params, { statementTimeoutMs })` | Time limit of each statement of the session. Absent: the default above | Server and client limit | Session parameter | Client timer; the statement is not stopped |
+| `openSession(params, { statementTimeoutMs })` | Time limit of each statement of the session. Absent: the default above | Server and client limit | Session parameter | The session has a process of its own, which is killed |
 | `WarehouseSession.describe(sql)` | `[{ name, dataType, fromTable? }]` from the result metadata. The caller passes a statement that returns no row. Validated read-only first | `format_type` names without modifiers; `fromTable` for a plain column of one table | Statement metadata, `unknown` if none | `DESCRIBE` |
 | `WarehouseSession.readOnlySession` | True when the engine itself refuses a write in the session | True | Absent | Absent |
 | `DiscoveryDriver.canWriteTables(params, database, tables)` | Whether the login may insert, update, delete or truncate any of the tables (catalog query, table-level privileges) | Yes | Absent | Absent |
 
 `DiscoveryService.openReadOnlySession(connectionId, database, options)` opens a session of its own, outside the pool; the caller closes it. `DiscoveryService.canWriteTables` returns null when the driver cannot answer.
 
-**DuckDB time limit**, measured on `duckdb` 1.4.4 (an 8-second statement with a 1-second limit): `Database.interrupt()` and `Database.close()` do not stop a running statement, because the binding queues both behind it, and `Connection.interrupt` does not exist. When the limit fires, the call rejects at the limit, the session closes itself and takes no further statement, and the DuckDB instance is released when the abandoned statement ends. Until its natural end the statement keeps running and keeps its threads and memory (`DUCKDB_THREADS`, `DUCKDB_MEMORY_LIMIT`). Follow-up: ([#686](https://github.com/marinoscar/knecta/issues/686)).
+**DuckDB time limit** ([#686](https://github.com/marinoscar/knecta/issues/686)). DuckDB has no statement timeout, and inside the API process nothing stops a running statement. So a session opened with `statementTimeoutMs` runs DuckDB in a process of its own (`duckdb-process.ts`, `duckdb-child.js`), and so does the session that joins a query over several connections. When the limit fires, the call rejects with `statement timeout`, the process is killed (SIGKILL) and its threads and memory are free within milliseconds. The session takes no further statement and `isAlive()` is false.
+
+Measured on `duckdb` 1.4.4 and Node 22, 4 cores, with a statement that runs for about 13 seconds, stopped after 1 second:
+
+| Way to stop it | Processor use after the stop |
+|---|---|
+| `Database.interrupt()`, `Database.close()` | About 12 s: until the statement's natural end. `Connection.interrupt` does not exist |
+| Worker thread, `worker.terminate()` | About 12 s: the statement runs on native threads that the worker does not own |
+| Child process, SIGKILL | Gone in 7 ms (median of 10, at most 9 ms) |
+
+| Cost | In the API process | In its own process |
+|---|---|---|
+| Open an in-memory session | 9 ms | 67 ms |
+| `SELECT 1` | 0.4 ms | 1.5 ms |
+| Load 50,000 rows of 10 columns | 2.4 s | 2.6 s |
+| Read 50,000 rows of 10 columns | 155 ms | 235 ms |
+| Memory of an idle session | - | 80 MB resident, 14 MB of it written by the process |
+
+- **Same behaviour.** Setup, lock-down and statements have one home, `DuckDBSession`; the process only runs what it is sent. Values arrive with their types, and an error with DuckDB's message and code. At most cap + 1 rows leave the process.
+- **What it can read.** Statements and credentials travel over the IPC channel, never in an argument or a variable. The process gets a fixed list of variables (`CHILD_ENVIRONMENT`: home folder, locale, time zone, TLS roots, proxy, DuckDB's own S3 defaults), so no secret of the API. It has no output stream.
+- **Life.** It ends when the session is closed, and by itself when the API process ends, however that ends. Rows DuckDB moved to disk are in a folder of the session and are removed with it. If it dies (a crash, or the system is out of memory), waiting calls fail as a lost connection (`connection closed`), and the API keeps running.
+- **What has no limit.** Sessions opened without `statementTimeoutMs` stay in the API process and have no time limit, as before: pooled sessions of file connections, catalog and profile reads, and the combine step of the Data Agent. The limit covers `query` and `describe`; opening a session, creating a view and the dry run (`validate`) are not timed.
+- **How many.** No limit of its own bounds the number of processes. The callers do: request rate limits and the parallelism of the Doctor and of generation. Each may use `DUCKDB_MEMORY_LIMIT`, inside the memory limit of the API container.
 
 Not verified on a real engine: Snowflake's column types, time limit and error positions; DuckDB's `describe`.
 

@@ -348,10 +348,14 @@ DuckDB is an in-process analytical SQL engine. It requires no external server an
 
 Each `DuckDBSession` instance is single-use and closed in a `finally` block regardless of success or error.
 
+### Time limit ([#686](https://github.com/marinoscar/knecta/issues/686))
+
+A session opened with a time limit (`openSession(params, { statementTimeoutMs })`) runs DuckDB in a process of its own instead of in the API process. The steps above are the same; the statements are sent to that process. When the limit fires, the call fails with `statement timeout` and the process is killed, so the statement stops and its threads and memory are free within milliseconds. A session without a time limit stays in the API process, where nothing can stop a running statement. Measurements, what the process may read and how it ends: [DATABASE-CONNECTIONS.md](DATABASE-CONNECTIONS.md#optional-driver-capabilities-for-a-dataset-query-669).
+
 ### Limits and quoting (epic #333, #345)
 
 - **Memory and threads (finding D1).** Every DuckDB session, data lake and research combine, sets `memory_limit` and `threads` right after it opens, before any credential, view or statement, and so before `lock_configuration` freezes them. The values come from the API environment: `DUCKDB_MEMORY_LIMIT` (default `1GB`; a size such as `512MB` or `2GiB`) and `DUCKDB_THREADS` (default `2`; a whole number from 1 to 64). A value that is not a size or a thread count falls back to the default (`duckdbLimits()` in `duckdb.util.ts`), so a typo cannot lift the limit. `base.compose.yml` passes both to the API container. A statement cannot raise them: after `lockDown()` a `SET` fails with "the configuration has been locked".
-  The VPS deployment (`infra/deploy/compose.yml`) sets `DUCKDB_MEMORY_LIMIT=512MB` and a 1536M container limit with a 1024 MB Node heap, so the heap and a DuckDB session fit under the limit; raise the container limit when you raise the DuckDB limit.
+  The VPS deployment (`infra/deploy/compose.yml`) sets `DUCKDB_MEMORY_LIMIT=512MB` and a 1536M container limit with a 1024 MB Node heap, so the heap and a DuckDB session fit under the limit; raise the container limit when you raise the DuckDB limit. The process of a session with a time limit counts toward the same container limit, with about 80 MB on top.
 - **Credential quoting (finding D2).** Every value interpolated into a DuckDB statement goes through one helper, `sqlString()`, which wraps it in single quotes and doubles each single quote inside: the S3 region, access key id, secret key and endpoint host; the Azure account name, SAS token and connection string; the Parquet URI of a view. A credential that contains a single quote configures the session as typed and cannot end the literal early.
 
 ### Research combine sessions (#345)
@@ -360,7 +364,7 @@ The Data Agent's Deep research mode (`docs/specs/DATA_AGENT_RESEARCH.md`, stage 
 
 ### DuckDBSession Utility
 
-File: `apps/api/src/connections/drivers/duckdb.util.ts` (simplified below; the file also has `lockDown`, `queryCapped`, `createInMemory` and the limits)
+File: `apps/api/src/connections/drivers/duckdb.util.ts` (simplified below; the file also has `lockDown`, `queryCapped`, `createInMemory`, the limits, and the `killable` sessions of `duckdb-process.ts`)
 
 ```typescript
 import * as duckdb from 'duckdb';

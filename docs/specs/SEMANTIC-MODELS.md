@@ -633,11 +633,11 @@ They run in one session of their own, outside the warehouse pool, each with a ti
 |--------|-------------------|-----------------|---------|------------|
 | PostgreSQL | `in_place` | `true` or `false` (table-level `INSERT`, `UPDATE`, `DELETE` or `TRUNCATE` on a table read gives `false`) | Types without modifiers; `fromTable` for a plain column of a table the query reads | Server statement timeout, plus a client limit 5 seconds later |
 | Snowflake | `not_offered` | `unknown` | Types from statement metadata, `unknown` if none; no `fromTable` | Session statement timeout, in whole seconds |
-| S3, Azure Blob (DuckDB) | `not_offered` | `unknown` | `DESCRIBE`; no `fromTable` | Client timer; the statement is not stopped |
+| S3, Azure Blob (DuckDB) | `not_offered` | `unknown` | `DESCRIBE`; no `fromTable` | Client timer; the DuckDB process of the session is killed |
 
 `not_offered` does not make a test `inconclusive`. `readOnlySession` is `not_checked` and `readOnlyLogin` `unknown` when no session was opened. `readOnlyLogin` is also `unknown` when its lookup fails or the query reads no table.
 
-**Time limit on file connections.** Measured on `duckdb` 1.4.4 (an 8-second statement with a 1-second limit): neither `Database.interrupt()` nor `Database.close()` stops a running statement, and `Connection.interrupt` does not exist. At the limit the call fails, the session closes itself and takes no further statement, and the instance is released when the abandoned statement ends. Until then the statement runs on, holding its threads and memory (`DUCKDB_THREADS`, `DUCKDB_MEMORY_LIMIT`). Follow-up: ([#686](https://github.com/marinoscar/knecta/issues/686)). Details: [DATABASE-CONNECTIONS.md](DATABASE-CONNECTIONS.md#optional-driver-capabilities-for-a-dataset-query-669).
+**Time limit on file connections.** DuckDB has no statement timeout, so a session with a time limit runs in a process of its own. At the limit the call fails, the process is killed and the session takes no further statement: the statement stops and frees its threads and memory ([#686](https://github.com/marinoscar/knecta/issues/686)). The same holds for the DuckDB session of a query over several connections. Details and measurements: [DATABASE-CONNECTIONS.md](DATABASE-CONNECTIONS.md#optional-driver-capabilities-for-a-dataset-query-669).
 
 Not verified on a real engine: Snowflake's column types, time limit and error positions; DuckDB's zero-row run. PostgreSQL has an integration spec, `apps/api/test/dataset-query-test.pg.integration.spec.ts`.
 
@@ -861,7 +861,7 @@ A key in `sourceKeys` that the model does not have is 422 `SOURCE_NOT_FOUND`. Ev
 
 Arrays must be one-dimensional with lower bound 1. A value that does not match the expected form (an `infinity` date, for example) is refused. A refusal is `input_type_not_supported`, naming source, table and column. It is `inconclusive` everywhere, like `input_too_large`: test, checks, proofs, metric dry runs, value index, Doctor. The Data Agent refuses the answer (`dataset_query_refused`). A date or a timestamp does not depend on the time zone of the API process.
 
-**Permissions and cancel.** A login that lost the right to read a table or column is `inconclusive` with `permission_denied`, naming source and table. It is never reported as a missing table. A cancel returns promptly, without waiting for a slow read. A DuckDB statement that is already running can go on ([#686](https://github.com/marinoscar/knecta/issues/686)).
+**Permissions and cancel.** A login that lost the right to read a table or column is `inconclusive` with `permission_denied`, naming source and table. It is never reported as a missing table. A cancel returns promptly, without waiting for a slow read. A DuckDB statement that is already running is stopped ([#686](https://github.com/marinoscar/knecta/issues/686)).
 
 Nothing is attached. No connection sees the tables of another. The rows are read again for each run; nothing is cached.
 
