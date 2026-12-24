@@ -10,7 +10,10 @@ import {
   type BusinessProjection,
   type ProjectionInput,
 } from './business-projection-plan';
-import type { MappingDocument, OntologyDocument } from './business.types';
+import { conceptReferences } from './business-edit';
+import type { ConceptDocument, ConceptMapping, MappingDocument, OntologyDocument } from './business.types';
+import { buildLargeBusinessOntology } from '../../../test/fixtures/large-business-ontology';
+import { SMALL_BUSINESS_MAPPINGS, SMALL_BUSINESS_ONTOLOGY } from '../../../test/fixtures/small-business-ontology';
 
 const FIXTURES = join(__dirname, '../../../test/fixtures/ossie');
 const yaml = <T>(file: string) => load(readFileSync(join(FIXTURES, file), 'utf8')) as T;
@@ -126,6 +129,143 @@ describe('affectedConcepts', () => {
     expect(affectedConcepts(input, ['Department'])).toEqual({ project: ['Department', 'Employee'], removed: [] });
     expect(affectedConcepts(input, ['Gone', 'ExitEvent'])).toEqual({ project: ['ExitEvent'], removed: ['Gone'] });
     expect(affectedConcepts(input, ['EmployeeNumber']).project).toEqual(['EmployeeNumber', 'Employee']);
+  });
+});
+
+/** The definition of `affectedConcepts`: one `conceptReferences` scan per name (its code before #692). */
+function affectedByScan(input: Pick<ProjectionInput, 'document' | 'mappings'>, names: string[]) {
+  const declared = new Set(input.document.concepts.map((c) => c.name));
+  const project = new Set<string>();
+  const removed: string[] = [];
+  for (const name of new Set(names)) {
+    if (declared.has(name)) project.add(name);
+    else removed.push(name);
+    for (const ref of conceptReferences(input.document as OntologyDocument, input.mappings, name)) {
+      if (ref.concept && declared.has(ref.concept)) project.add(ref.concept);
+    }
+  }
+  return { project: input.document.concepts.map((c) => c.name).filter((n) => project.has(n)), removed };
+}
+
+describe('affectedConcepts finds what one conceptReferences scan per name finds (#692)', () => {
+  type Layer = Pick<ProjectionInput, 'document' | 'mappings'>;
+  const large = buildLargeBusinessOntology();
+  const small: Layer = { document: SMALL_BUSINESS_ONTOLOGY, mappings: SMALL_BUSINESS_MAPPINGS };
+  const without = (layer: Layer, gone: string[]): Layer => ({
+    ...layer,
+    document: { ...layer.document, concepts: layer.document.concepts.filter((c) => !gone.includes(c.name)) },
+  });
+  const expectSame = (layer: Layer, names: string[]) => expect(affectedConcepts(layer, names)).toEqual(affectedByScan(layer, names));
+
+  it.each<[string, Layer]>([
+    ['small fixture', small],
+    ['flights', example('flights')],
+    ['people', example('people')],
+    ['sap_business_partner', example('sap_business_partner')],
+  ])('%s: every single name, every pair of neighbours, removed names and all names', (_name, layer) => {
+    const names = layer.document.concepts.map((c) => c.name);
+    names.forEach((name, i) => {
+      expectSame(layer, [name]);
+      expectSame(layer, [name, names[(i + 1) % names.length]]);
+      expectSame(without(layer, [name]), [name]);
+    });
+    expectSame(layer, ['Gone', names[0], 'Gone', names[0]]);
+    expectSame(layer, []);
+    expectSame(layer, names);
+  });
+
+  it('large fixture: single names, several names, removed names and all names', () => {
+    const layer: Layer = { document: large.document, mappings: large.mappings };
+    const names = large.document.concepts.map((c) => c.name);
+    const { hub, root, twoParents, deepest, ternaryOwner, unconnected } = large.names;
+    const singles = [hub, root, twoParents, deepest, ternaryOwner, unconnected[0], ...names.filter((_n, i) => i % 150 === 0)];
+    for (const name of singles) expectSame(layer, [name]);
+    expect(affectedConcepts(layer, [hub]).project.length).toBeGreaterThan(1);
+    expectSame(layer, singles);
+    expectSame(without(layer, [hub, root]), [root, 'Gone', deepest, hub]);
+    expectSame(layer, [...names, 'Gone']);
+  });
+
+  // One referrer per place a name can appear in, for names that are hard to match.
+  const NAMES = ['Well', 'Well Site', 'Well (US)', 'Well.Log', 'Cost+', '$Rate', 'a|b', '[x]*', 'Línea', '(Unit)'];
+  const places: Array<[string, (n: string) => { doc?: Partial<ConceptDocument>; mapping?: Partial<ConceptMapping> }]> = [
+    ['extends', (n) => ({ doc: { extends: [n] } })],
+    ['role', (n) => ({ doc: { relationships: [{ name: 'r', roles: [{ concept: n }], verbalizes: [] }] } })],
+    ['verbalizes', (n) => ({ doc: { relationships: [{ name: 'r', verbalizes: [`a {${n}} b`] }] } })],
+    ['verbalizes role', (n) => ({ doc: { relationships: [{ name: 'r', verbalizes: [`{{${n}:owner}`] }] } })],
+    ['derived_by', (n) => ({ doc: { derived_by: [`${n}.x > 1`] } })],
+    ['requires', (n) => ({ doc: { requires: [`COUNT(${n}) > 0`] } })],
+    ['relationship derived_by', (n) => ({ doc: { relationships: [{ name: 'r', derived_by: [`'it''s' = ${n}`], verbalizes: [] }] } })],
+    ['relationship requires', (n) => ({ doc: { relationships: [{ name: 'r', requires: [n], verbalizes: [] }] } })],
+    ['mapping concept', (n) => ({ mapping: { link_mappings: [{ object_mapping: { concept: n, expression: 't.id' } }] } })],
+    ['mapping relationship', (n) => ({ mapping: { link_mappings: [{ children: [{ relationship: `${n}.has`, object_mapping: { expression: 't.id' } }] }] } as Partial<ConceptMapping> })],
+    ['mapping referent', (n) => ({ mapping: { object_mappings: [{ referent_mappings: [{ relationship: `${n}.has`, expression: 't.id' }] }] } as Partial<ConceptMapping> })],
+    // Not a reference: a literal, a longer identifier, a member, a name without its dot.
+    ['literal', (n) => ({ doc: { requires: [`x = '${n}'`] } })],
+    ['longer', (n) => ({ doc: { requires: [`${n}s = 1`, `My${n} = 1`, `x_${n} = 1`] } })],
+    ['member', (n) => ({ doc: { requires: [`X.${n} = 1`] } })],
+    ['plain verbalizes', (n) => ({ doc: { relationships: [{ name: 'r', verbalizes: [`${n} is {${n}`, `{ ${n}}`] }] } })],
+    ['bare mapping relationship', (n) => ({ mapping: { link_mappings: [{ relationship: n, object_mapping: { expression: 't.id' } }] } as Partial<ConceptMapping> })],
+  ];
+
+  it('names with spaces, dots and regex characters, and names that are prefixes of others', () => {
+    const concepts: ConceptDocument[] = NAMES.map((name) => ({ name, type: 'EntityType' }));
+    const mappings: ConceptMapping[] = [];
+    for (const n of NAMES) {
+      for (const [place, make] of places) {
+        const { doc, mapping } = make(n);
+        const name = `Ref ${place} of ${NAMES.indexOf(n)}`;
+        concepts.push({ name, type: 'EntityType', ...doc });
+        if (mapping) mappings.push({ concept: name, ...mapping });
+      }
+    }
+    const layer: Layer = { document: { name: 'Hard names', concepts }, mappings };
+    for (const n of NAMES) {
+      expectSame(layer, [n]);
+      expectSame(without(layer, [n]), [n]);
+      // Every place that is a reference is found.
+      const found = affectedConcepts(layer, [n]).project;
+      for (const [place] of places.slice(0, 5)) expect(found).toContain(`Ref ${place} of ${NAMES.indexOf(n)}`);
+    }
+    expectSame(layer, NAMES);
+    expectSame(layer, NAMES.slice(1));
+    // The longer name does not refer to its prefix in a role, a supertype or a placeholder, nor the reverse.
+    expect(affectedConcepts(layer, ['Well']).project).not.toContain('Ref verbalizes of 1');
+    expect(affectedConcepts(layer, ['Well']).project).not.toContain('Ref role of 1');
+    expect(affectedConcepts(layer, ['Well Site']).project).not.toContain('Ref derived_by of 0');
+    expect(affectedConcepts(layer, ['Well']).project).not.toContain('Ref literal of 0');
+  });
+
+  it('takes under 1 s for all 10,500 names of a seeded layer', () => {
+    const concepts: ConceptDocument[] = [];
+    const mappings: ConceptMapping[] = [];
+    for (let t = 0; t < 500; t++) {
+      const owner = `Table${t}`;
+      const values = Array.from({ length: 20 }, (_, f) => `Table${t}Attr${f}`);
+      for (const name of values) concepts.push({ name, type: 'ValueType' });
+      concepts.push({
+        name: owner,
+        type: 'EntityType',
+        requires: [`${owner}.attr_1 > 0`],
+        relationships: [...values, `Table${Math.floor(t / 4)}`].map((v) => ({ name: `has_${v}`, roles: [{ concept: v }], verbalizes: [`{${owner}} has {${v}}`] })),
+      });
+      mappings.push({
+        concept: owner,
+        object_mappings: [{ expression: `table_${t}.id` }],
+        link_mappings: values.map((v) => ({ relationship: `${owner}.has_${v}`, object_mapping: { concept: v, expression: `table_${t}.a` } })),
+      });
+    }
+    const names = concepts.map((c) => c.name);
+    expect(names).toHaveLength(10_500);
+    const layer: Layer = { document: { name: 'Seeded', concepts }, mappings };
+    const started = performance.now();
+    const all = affectedConcepts(layer, names);
+    // All but the owners: here every owner's document and mapping has to be read.
+    const values = affectedConcepts(layer, names.filter((n) => n.includes('Attr')));
+    const elapsed = performance.now() - started;
+    expect(all).toEqual({ project: names, removed: [] });
+    expect(values).toEqual({ project: names, removed: [] });
+    expect(elapsed).toBeLessThan(1000);
   });
 });
 
