@@ -86,7 +86,9 @@ Benchmarks makes measurement a product feature, in Administration:
 | **Your ontology** | The owner's warehouse, through the existing read-only connection; nothing is copied | The semantic model the ontology already has | The ontology itself | Its active verified queries; each tested query is held out of the prompt examples | Not applicable |
 | **Public packs** (`bird-minidev`, `livesqlbench-base-lite`, BM.21, §4.6) | Downloaded from the publisher by an administrator's explicit action, checked against a pinned SHA-256, loaded into its own PostgreSQL database; **not shipped**, because their licences are share-alike | None ships: Knecta's semantic-model agent generates one (§4.3); the pack's column descriptions are column comments it reads | Built from the generated model | The pack's questions and gold SQL (BIRD: 500, or a stratified sample of 150; LiveSQLBench: the 180 read-only tasks), graded by the pack's own rule | No: optional download |
 
-P3 is met by the two built-in suites. A deployment with no internet access can install and run them.
+A third built-in suite, **Knecta two sources** (`knecta-two-sources`, §4.7), spreads its data over two databases.
+
+P3 is met by the built-in suites. A deployment with no internet access can install and run them.
 
 ### 4.1 The built-in pack moves into the product
 
@@ -267,6 +269,21 @@ Checked by downloading each file through the session's network proxy and hashing
 **Measured** (dev container, local PostgreSQL 16, the real `minidev.zip` downloaded from the official URL on 2026-12-21, `test/benchmark-public-packs.pg.integration.spec.ts`): checksum check, load and gold check in 65 s for the 150 sample and 72 s for every question; 75 tables, 3,898,114 rows, 686 column comments (1 description matched no column). Every gold SQL runs on the loaded data; with every question, 495 of 500 are usable: the 2 repeats, and 3 questions (340, 346, 397) whose gold SQL returns more than 10,000 rows. LiveSQLBench was not installed end to end: its gold SQL is not public (above); its dumps and task file were downloaded and hashed. No answer benchmark was run on either pack (no LLM key).
 
 **Tests.** `public-packs/__tests__/`: the adapters against a small stand-in archive built under the OS temp directory (questions, descriptions, dump parsing with COPY, quoted mixed-case names, `OWNER TO` dropped, sample shares, gold SQL renaming); the checksum-mismatch abort (file deleted, pack not opened, audit `failed`), the blocked host, the 409 refusals; the grading rules. `test/benchmark-public-packs.pg.integration.spec.ts` (opt-in, `BENCHMARK_PUBLIC_PACKS_IT=1`): the install and uninstall through the service on a real PostgreSQL, with the stand-in, or with the real archive when `BIRD_MINIDEV_ZIP` points at a downloaded copy. Web: `PublicPacksSection.test.tsx` shows that source, licence and size appear before the download is confirmed.
+
+### 4.7 The two-source suite (#649)
+
+`knecta-two-sources` (pack version 1, `apps/api/src/benchmarks/packs/knecta-two-sources/`) measures answers over several connections ([DATA_AGENT.md](DATA_AGENT.md#18-answers-across-connections)). It is a separate pack: the fixture suite and its version do not change.
+
+- **Story.** An invented software reseller. Sales are in one database (schema `bench_erp`), support tickets in another (schema `bench_support`). One hand-written gold model covers both.
+- **Size.** 7 tables, 915 rows, 7 datasets, 6 relationships (2 cross the databases: `tickets_to_customers`, `tickets_to_products`), 3 metrics, 2 verified queries (each on one database), 5 value phrases.
+- **Questions.** 18 in 8 categories: 12 need both databases, 4 need one, 2 expect `cannot_answer` (`web_sessions` has no declared relationship).
+- **Databases.** `<BENCHMARK_DB_NAME>_two_sources` and `<BENCHMARK_DB_NAME>_two_sources_support`, each with its own read-only login and its own connection (`Benchmark: Knecta two sources (ERP)` and `(Support)`).
+- **Install, reload, restore, uninstall** work on all its databases and connections. Install and restore also prove both crossing relationships with the product's recheck, as the signed-in user; a relationship that does not pass fails the operation. `GET /api/benchmarks/suites/:key` adds `sources: [{ key, title, tables, databaseName }]` (`null` for a suite of one database).
+- **Arms.** Only `mode: "ontology"` with gold semantics. A `schema_only` or `generated` arm is 400 `INVALID_BENCHMARK`; `POST .../suites/:key/generated` is 409 `GENERATED_SEMANTICS_NOT_SUPPORTED`.
+- **Grading.** A reference statement joins both schemas, which no warehouse can run. Each table is read whole, as text, into an in-memory DuckDB (at most 50,000 rows) and typed from the pack's DDL; the reference runs there. An answer's final statement is run again on its connection. A combined answer re-runs its last successful part queries and its stored combine statement through the agent's own combine, with no model call. At most 10,000 result rows are compared. `declared_joins` also checks the joins of the combine.
+- **Component checks** resolve join paths across the connections.
+
+The paid benchmark of this suite has not been run (no LLM key).
 
 ## 5. Editing the suite and restoring factory settings
 
@@ -552,7 +569,7 @@ Permissions: `benchmarks:read` and `benchmarks:run`, Admin only by default. They
 | `POST /api/benchmarks/suites/:key/restore` | run (+ `ontologies:write`) | 202; 409 `BENCHMARK_RUNNING` while a benchmark is live; `{ "removeGenerated": true }` also deletes the generated variant |
 | `DELETE /api/benchmarks/suites/:key` | run | Uninstall (200 `{ key, uninstalled: true }`), generated variant included; 409 `BENCHMARK_RUNNING` while a benchmark is live, `SUITE_BUSY` while busy |
 | `GET /api/benchmarks/suites/:key/generated` | read | Generated variant: status, run tokens, cost, stale, score (§4.3) |
-| `POST /api/benchmarks/suites/:key/generated` | run (+ `ontologies:write`) | 202; reuses a current variant (`reused: true`) unless `{ "regenerate": true }`; spends tokens; 409 `SUITE_NOT_READY`, `SUITE_BUSY`, `BENCHMARK_RUNNING` |
+| `POST /api/benchmarks/suites/:key/generated` | run (+ `ontologies:write`) | 202; reuses a current variant (`reused: true`) unless `{ "regenerate": true }`; spends tokens; 409 `SUITE_NOT_READY`, `SUITE_BUSY`, `BENCHMARK_RUNNING`, `GENERATED_SEMANTICS_NOT_SUPPORTED` (a suite with several connections, §4.7) |
 | `DELETE /api/benchmarks/suites/:key/generated` | run | Remove the generated model and ontology |
 | `GET /api/benchmarks/public-packs`, `GET /api/benchmarks/public-packs/:key` | read | Public packs (§4.6): source, licence, files with host, size and checksum status, supplied files, blockers, grading rule, hints, sample option, install state |
 | `POST /api/benchmarks/public-packs/:key/install` | run | 202; body `{ "acknowledgeSourceAndLicence": true, "sampleSize"?: n \| null }` (400 `VALIDATION_ERROR` without the acknowledgement); 409 `CHECKSUM_UNKNOWN`, `SUPPLIED_FILE_MISSING`, `SUITE_BUSY` |
@@ -575,7 +592,7 @@ No MCP tool starts, reads or changes a benchmark: it spends money and is an admi
 
 System settings, block `benchmarks` (defaults in `apps/api/src/common/schemas/settings.schema.ts`): `enabled` (true), `defaultTrials` (3), `defaultBudgetUsd` (20), `trialTimeoutSeconds` (180), `healthMaxErrorRate` (0.05), `maxArms` (6), `prices` (overrides).
 
-Environment: `BENCHMARK_DB_NAME` (default `knecta_benchmark`): the fixture's database, and the base of the other suites' databases (`knecta_benchmark_scale`, `knecta_benchmark_bird`, `knecta_benchmark_livesql`, §4.2). `BENCHMARK_PACKS_DIR` (default `data/benchmark-packs` under the API's working directory): where public packs are downloaded. `BENCHMARK_PACK_SHA256_<PACK>_<ARTIFACT>`: overrides a public pack file's pinned checksum (§4.6).
+Environment: `BENCHMARK_DB_NAME` (default `knecta_benchmark`): the fixture's database, and the base of the other suites' databases (`knecta_benchmark_scale`, `knecta_benchmark_two_sources`, `knecta_benchmark_two_sources_support`, `knecta_benchmark_bird`, `knecta_benchmark_livesql`, §4.2, §4.7). `BENCHMARK_PACKS_DIR` (default `data/benchmark-packs` under the API's working directory): where public packs are downloaded. `BENCHMARK_PACK_SHA256_<PACK>_<ARTIFACT>`: overrides a public pack file's pinned checksum (§4.6).
 
 Audit events, named in the house style of `ontology.rebuilt` and `verified_query.created` (singular noun, dot, past tense): `benchmark.started`, `benchmark.cancelled`, `benchmark.deleted`, `benchmark.exported`, `benchmark.trace_viewed`, `benchmark.baseline_set`, `benchmark.suite_installed`, `benchmark.suite_restored`, `benchmark.suite_uninstalled`, `benchmark.suite_generated`, `benchmark.suite_generated_removed`, `benchmark.checks_run`, `benchmark.public_pack_installed` (with `outcome` and, on failure, the error class), `benchmark.public_pack_uninstalled`. Audit meta holds ids, names, counts and outcomes: never a question's text for a customer suite, a value, a prompt or SQL.
 
@@ -620,6 +637,7 @@ The implementation is proven with unit and integration tests against a fake prov
 - The built-in fixture is small (13 tables). It finds reasoning and guard regressions, not scale problems; the scale pack (§4.4) addresses that. The scale pack's questions are templated, so their wording is plainer than a person's, and its data is uniform random: it measures retrieval and joins at width, not realistic distributions.
 - Reference SQL is written by people and can be wrong. A question whose reference fails to run is an `error` for every arm and is listed.
 - Public packs are contaminated to an unknown degree (models have seen them) and have known annotation errors; use them for comparison with the field, not as the headline.
+- The two-source suite (§4.7) is small and has one invented story. It checks that answers across connections are right, not how they behave at scale.
 - Three trials give wide intervals. The UI says "tied" and "provisional" where that applies.
 - Provider drift: compare benchmarks run close together.
 
