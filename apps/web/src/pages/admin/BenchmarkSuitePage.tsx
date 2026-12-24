@@ -22,7 +22,7 @@ import { SuiteChangesTable } from '../../components/benchmarks/suite/SuiteChange
 import { SuiteLayerCards } from '../../components/benchmarks/suite/SuiteLayerCards';
 import { SuiteQuestionsDialog } from '../../components/benchmarks/suite/SuiteQuestionsDialog';
 import { SuiteFailurePanel, SuiteInstallPanel, SuiteOperationProgress } from '../../components/benchmarks/suite/SuiteStatusPanels';
-import { buildStartError, cardTitle, disabledQueriesText, rebuildReport } from '../../components/ontologies/build/buildText';
+import { buildDoneText, buildStartError, cardTitle, disabledQueriesText, rebuildReport } from '../../components/ontologies/build/buildText';
 import { suiteStateChip } from '../../components/benchmarks/format';
 import { useSaveFeedback } from '../../components/settings/useSaveFeedback';
 import { useBenchmarkSuite } from '../../hooks/useBenchmarkSuite';
@@ -172,8 +172,8 @@ export default function BenchmarkSuitePage() {
       return;
     }
     const disabled = rebuildReport(build)?.disabledQueries ?? 0;
-    if (disabled > 0) fail(new Error(`Ontology rebuilt. ${disabledQueriesText(disabled)}`), '');
-    else succeed('Ontology rebuilt');
+    if (disabled > 0) fail(new Error(`${buildDoneText(build)}. ${disabledQueriesText(disabled)}`), '');
+    else succeed(buildDoneText(build));
   }, [ontology, ontologyBuilding, busy, succeed, fail]);
 
   const setAvailability = async (enabled: boolean) => {

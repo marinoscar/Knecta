@@ -23,7 +23,7 @@ import { ValueIndexStatus } from '../components/ontologies/ValueIndexStatus';
 import { AVAILABILITY_LABEL, OntologyAvailabilitySwitch } from '../components/ontologies/OntologyAvailabilitySwitch';
 import { OntologyBuildCard } from '../components/ontologies/build/OntologyBuildCard';
 import { BuildReportAlert } from '../components/ontologies/build/BuildReportAlert';
-import { NO_GRAPH, buildStartError, deleteBlockedReason, isBuildRunning, isOntologyBuilding, ontologyDisplayStatus, retryStepNumber, skippedSearchText } from '../components/ontologies/build/buildText';
+import { NO_GRAPH, buildStartError, deleteBlockedReason, isBuildRunning, isOntologyBuilding, ontologyDisplayStatus, rebuildLabel, retryStepNumber, skippedSearchText } from '../components/ontologies/build/buildText';
 import { usePermissions } from '../hooks/usePermissions';
 import { useOntologyBuildPolling } from '../hooks/useOntologyBuildPolling';
 import { OntologyGraphPanel } from '../components/ontologies/business/OntologyGraphPanel';
@@ -72,7 +72,8 @@ export default function OntologyDetailPage() {
   const [ontology, setOntology] = useState<Ontology | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [rebuilding, setRebuilding] = useState(false);
+  const [startingBuild, setStartingBuild] = useState<'rebuild' | 'retry' | null>(null);
+  const rebuilding = startingBuild !== null;
   const [exporting, setExporting] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [searchParams, setSearchParams] = useSearchParams();
@@ -193,13 +194,13 @@ export default function OntologyDetailPage() {
 
   /** Starts a rebuild or a retry; it runs in the background and the page follows it. */
   const starting = useRef(false);
-  const startBuild = async (start: (ontologyId: string) => Promise<Ontology>) => {
+  const startBuild = async (kind: 'rebuild' | 'retry') => {
     // A second click before the button is disabled.
     if (!ontology || starting.current) return;
     starting.current = true;
-    setRebuilding(true);
+    setStartingBuild(kind);
     try {
-      const result = await start(ontology.id);
+      const result = await (kind === 'retry' ? retryOntologyBuild : rebuildOntology)(ontology.id);
       setOntology((prev) => (prev && prev.id === result.id ? result : prev));
       setBuildsStarted((n) => n + 1);
     } catch (err) {
@@ -209,7 +210,7 @@ export default function OntologyDetailPage() {
       if (conflict) await refresh();
     } finally {
       starting.current = false;
-      setRebuilding(false);
+      setStartingBuild(null);
     }
   };
 
@@ -275,7 +276,7 @@ export default function OntologyDetailPage() {
       confirmLabel: 'Rebuild',
     });
     if (!ok) return;
-    await startBuild(rebuildOntology);
+    await startBuild('rebuild');
   };
 
   /** "Open the graph": the Graph tab when another is open, and the panel in view. */
@@ -325,7 +326,7 @@ export default function OntologyDetailPage() {
   const buildActions = stopped ? (
     <>
       {canWrite && (
-        <Button variant="contained" startIcon={<RebuildIcon />} disabled={rebuilding} onClick={() => void startBuild(retryOntologyBuild)}>
+        <Button variant="contained" startIcon={<RebuildIcon />} disabled={rebuilding} onClick={() => void startBuild('retry')}>
           Try again
         </Button>
       )}
@@ -338,7 +339,7 @@ export default function OntologyDetailPage() {
   ) : ontology.status === 'ready' && build?.status === 'partial' ? (
     <>
       {canWrite && retryStep !== null && (
-        <Button variant="contained" startIcon={<RebuildIcon />} disabled={rebuilding} onClick={() => void startBuild(retryOntologyBuild)}>
+        <Button variant="contained" startIcon={<RebuildIcon />} disabled={rebuilding} onClick={() => void startBuild('retry')}>
           {`Retry from step ${retryStep}`}
         </Button>
       )}
@@ -369,7 +370,7 @@ export default function OntologyDetailPage() {
     },
     {
       key: 'rebuild',
-      label: rebuilding || buildRunning ? 'Rebuilding...' : 'Rebuild',
+      label: rebuildLabel(build, startingBuild),
       Icon: RebuildIcon,
       onClick: () => void handleRebuild(),
       disabled: rebuilding || buildRunning,
@@ -530,7 +531,7 @@ export default function OntologyDetailPage() {
           Icon={AccountTreeIcon}
           {...NO_GRAPH}
           // No card to try again from: it failed before builds were recorded. There is no graph to lose, so no question.
-          action={{ key: 'try-again', label: 'Try again', Icon: RebuildIcon, onClick: () => void startBuild(rebuildOntology), disabled: rebuilding, hidden: !canWrite || stopped || buildRunning }}
+          action={{ key: 'try-again', label: 'Try again', Icon: RebuildIcon, onClick: () => void startBuild('rebuild'), disabled: rebuilding, hidden: !canWrite || stopped || buildRunning }}
         />
       )}
 

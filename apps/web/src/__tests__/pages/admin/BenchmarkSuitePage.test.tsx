@@ -490,6 +490,19 @@ describe('BenchmarkSuitePage', () => {
       expect(await screen.findByText('Ontology rebuilt. 2 verified queries no longer run and were disabled.')).toBeInTheDocument();
     });
 
+    it('words a retry someone else started as a retry', async () => {
+      await open();
+      vi.mocked(rebuildOntology).mockRejectedValue(new ApiError('Conflict', 409, 'ONTOLOGY_BUILDING'));
+      vi.mocked(getOntology).mockResolvedValue(at(ontologyBuild({ kind: 'retry' })));
+      fireEvent.click(within(layer()).getByRole('button', { name: 'Rebuild' }));
+      expect(await within(layer()).findByText('Retrying')).toBeInTheDocument();
+      expect(within(layer()).getByRole('button', { name: 'Retrying…' })).toBeDisabled();
+      vi.mocked(getOntology).mockResolvedValue(at({ ...completed.build!, kind: 'retry' }));
+      await poll();
+      expect(await screen.findByText('The build is complete')).toBeInTheDocument();
+      expect(screen.queryByText('Ontology rebuilt')).not.toBeInTheDocument();
+    });
+
     it('stops asking when the page is left', async () => {
       const { unmount } = await open();
       await rebuild();

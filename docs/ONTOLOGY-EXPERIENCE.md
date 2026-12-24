@@ -376,7 +376,7 @@ The picture is made in the browser: nothing is sent to the server except the req
 |---|---|---|
 | **Creating** | Percentage, bar, "Step 2 of 5 · Make data searchable"; no counts; "When ready" instead of the Data Agent switch; Delete is blocked | The progress card only: no tabs yet, no node or relationship chips. Delete is disabled. The graph opens by itself when the build ends |
 | **Rebuilding** | The same, with a Rebuilding chip and the switch kept; "–" for the counts; Delete is blocked | The progress card only: no tabs until it ends. It warns that questions asked meanwhile may fail. Delete is disabled |
-| **Retrying steps 2 to 5** | A Rebuilding chip, percentage, bar and step; the counts and the switch kept; Delete is blocked | The card above the tabs, which stay usable. Delete is disabled |
+| **Retrying steps 2 to 5** | A Retrying chip, percentage, bar and step; the counts and the switch kept; Delete is blocked | The card above the tabs, which stay usable. Delete is disabled |
 | **Partial** | A Partial chip and what is missing | "Ready, but business concepts are not connected" (or what else is missing) above the tabs, what that means for answers, the failed step, **Retry from step N** and **Open the graph** |
 | **Failed** | "Stopped at step 1 of 5"; "–" for the counts | "The build stopped at step 1", the reason with a next action, and that the semantic model is unchanged, with **Try again** and **Delete**. The tabs stay; the Graph tab says "No graph was built". No node or relationship chips |
 | **Ready, search skipped** (no embedding provider) | A Ready chip, nothing added | No card. One info line: ready without search by meaning, words match only, and what to ask the administrator |

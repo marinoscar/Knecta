@@ -16,7 +16,7 @@ import type { Ontology, SemanticModel } from '../../../types';
 import type { BenchmarkSuiteDetail } from '../../../types/benchmarks';
 import { StatusChip } from '../../../ui';
 import { OntologyBuildStatus } from '../../ontologies/build/OntologyBuildStatus';
-import { isBuildRunning, listLine } from '../../ontologies/build/buildText';
+import { isBuildRunning, listLine, rebuildLabel } from '../../ontologies/build/buildText';
 import { formatDay } from '../format';
 
 const BUTTON_SX = { minHeight: { xs: 44, sm: 'auto' } } as const;
@@ -161,7 +161,7 @@ export function SuiteLayerCards(props: SuiteLayerCardsProps) {
             <>
               {canRebuild && props.canWriteOntology && (
                 <Button variant="contained" startIcon={<SyncIcon />} onClick={props.onRebuild} disabled={props.rebuilding || operationBlocked !== null} sx={BUTTON_SX}>
-                  {props.rebuilding ? 'Rebuilding…' : 'Rebuild'}
+                  {rebuildLabel(build, props.rebuilding ? 'rebuild' : null)}
                 </Button>
               )}
               {props.canOpenOntology && (

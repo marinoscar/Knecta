@@ -1813,7 +1813,7 @@ Contract:
 |---|---|---|---|
 | Draft | `draft` | default | `EditNote` |
 | Waiting | `pending`, `queued` | default | `HourglassEmpty` |
-| Live (in progress) | `planning`, `running`, `in_progress`, `generating`, `executing`, `creating`, `rebuilding`, `importing`, `parsing`, `converting`, `uploading`, `connecting` | **info** | `Autorenew` |
+| Live (in progress) | `planning`, `running`, `in_progress`, `generating`, `executing`, `creating`, `rebuilding`, `retrying`, `importing`, `parsing`, `converting`, `uploading`, `connecting` | **info** | `Autorenew` |
 | Done | `completed`, `complete`, `succeeded`, `ready`, `active`, `healthy` | **success** | `CheckCircleOutlined` |
 | Partial | `partial`, `degraded`, `needs_attention` | **warning** | `WarningAmber` |
 | Failed | `failed`, `error`, `revoked`, `breaking`, `needs_treatment` | **error** | `ErrorOutlined` |
@@ -1828,7 +1828,7 @@ Domain mapping, as seen in the app:
 |---|---|
 | Semantic model | `draft`, `generating`, `ready`, `failed` |
 | Model or import run | `pending`, `running`/`in_progress`, `completed`, `failed`, `cancelled`, `partial` |
-| Ontology | `creating`, `ready`, `failed`; shown from its latest build also as `rebuilding` (a build of a built ontology runs) and `partial` (ready, but a step failed). The Status filter keeps the first three |
+| Ontology | `creating`, `ready`, `failed`; shown from its latest build also as `rebuilding` (a rebuild runs), `retrying` (a retry of the last build runs) and `partial` (ready, but a step failed). The Status filter keeps the first three |
 | Data import | `pending`, `parsing`, `importing`, `completed`, `failed` |
 | Connection test | rendered as "Connected" / "Failed" chips (success / error) |
 | Access token | `active`, `expired`, `revoked` |

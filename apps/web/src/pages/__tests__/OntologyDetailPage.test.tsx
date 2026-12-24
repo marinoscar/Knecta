@@ -942,6 +942,9 @@ describe('OntologyDetailPage - RDF Export', () => {
       // The button that started it is gone: the focus is on the card.
       expect(card().parentElement).toHaveFocus();
       expect(screen.getByRole('tab', { name: 'Verified queries' })).toHaveAttribute('aria-selected', 'true');
+      expect(screen.getByText('Retrying')).toBeInTheDocument();
+      expect(button('Retrying…')).toBeDisabled();
+      expect(screen.queryByText(/Rebuilding/)).not.toBeInTheDocument();
       expect(button('Export to RDF')).toBeEnabled();
       expect(button('Delete')).toBeDisabled();
       expect(button('Retry from step 4')).not.toBeInTheDocument();
@@ -1051,6 +1054,7 @@ describe('OntologyDetailPage - RDF Export', () => {
         retry.click();
       });
       expect(retry).toBeDisabled();
+      expect(button('Retrying…')).toBeDisabled();
       expect(retryOntologyBuild).toHaveBeenCalledTimes(1);
       await act(async () => answer(retrying));
       expect(await screen.findByRole('heading', { name: 'Trying the build again' })).toBeInTheDocument();
@@ -1108,7 +1112,14 @@ describe('OntologyDetailPage - RDF Export', () => {
       fireEvent.click(within(report).getByRole('link', { name: 'Open verified queries' }));
       expect(screen.getByRole('tab', { name: 'Verified queries' })).toHaveAttribute('aria-selected', 'true');
       fireEvent.click(within(report).getByRole('button', { name: 'Close' }));
-      expect(screen.queryByText(/The ontology was rebuilt/)).not.toBeInTheDocument();
+      expect(screen.queryByText(/The build is done, but check this/)).not.toBeInTheDocument();
+    });
+
+    it('a retry that keeps the report of the rebuild does not say that it rebuilt', async () => {
+      await open(ended('retry', { verifiedQueries: { checked: 1, disabled: ['vq-1'] } }));
+      const report = (await screen.findByText(/1 verified query no longer runs and was disabled\./)).closest('[role="alert"]');
+      expect(report).toHaveTextContent('The build is done, but check this.');
+      expect(report).not.toHaveTextContent(/rebuil/i);
     });
 
     it.each([null, {}, { verifiedQueries: { checked: 3 } }])('rebuild with report %j: only says it is done', async (report) => {
@@ -1117,7 +1128,7 @@ describe('OntologyDetailPage - RDF Export', () => {
       vi.mocked(getOntology).mockResolvedValue(ended('rebuild', report));
       await poll();
       expect(await screen.findByText('Ontology graph rebuilt')).toBeInTheDocument();
-      expect(screen.queryByText(/The ontology was rebuilt\./)).not.toBeInTheDocument();
+      expect(screen.queryByText(/The build is done, but check this/)).not.toBeInTheDocument();
     });
 
     it('shows a recent report to a person who left meanwhile, and not an old one', async () => {

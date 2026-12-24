@@ -96,10 +96,23 @@ export function isOntologyBuilding(ontology: Pick<Ontology, 'status' | 'build'>)
   return ontology.status === 'creating' || isBuildRunning(ontology.build);
 }
 
-/** The status to show: the ontology's own, or what its build adds to it ("Rebuilding", "Partial"). */
+const RUNNING_STATUS: Record<OntologyBuild['kind'], string> = { create: 'creating', rebuild: 'rebuilding', retry: 'retrying' };
+
+/** The Rebuild button: what runs, or what was just asked for (`starting`) while the API has not answered. */
+export function rebuildLabel(build: OntologyBuild | null | undefined, starting: 'rebuild' | 'retry' | null): string {
+  const kind = isBuildRunning(build) ? build.kind : starting;
+  if (kind === null) return 'Rebuild';
+  return kind === 'retry' ? 'Retrying…' : 'Rebuilding…';
+}
+
+/** A rebuild or a retry ended well. */
+export const buildDoneText = (build: Pick<OntologyBuild, 'kind'> | null | undefined): string =>
+  build?.kind === 'retry' ? 'The build is complete' : 'Ontology rebuilt';
+
+/** The status to show: the ontology's own, or what its build adds to it ("Rebuilding", "Retrying", "Partial"). */
 export function ontologyDisplayStatus(ontology: Pick<Ontology, 'status' | 'build'>): string {
   const { status, build } = ontology;
-  if (isBuildRunning(build)) return build.kind === 'create' ? 'creating' : 'rebuilding';
+  if (isBuildRunning(build)) return RUNNING_STATUS[build.kind];
   return status === 'ready' && build?.status === 'partial' ? 'partial' : status;
 }
 
