@@ -19,6 +19,7 @@ import { authoringDocument, typed } from './authoring-fixtures';
 import { createFakePrisma } from './fake-prisma';
 import { expr } from './fixtures';
 import { SourceChoiceService } from '../../sources/source-choice';
+import { setQuerySources, statedSourceKey, statedSourceKeys } from '../../sources/dataset-source';
 
 const USER = '00000000-0000-4000-8000-000000000001';
 /** A literal of the query: it may never reach a log line or an audit row. */
@@ -97,9 +98,11 @@ async function setup(options: Options = {}) {
     validateQuery: jest.fn(async () => ({ data: { ok: true }, timings: { elapsedMs: 1, connectMs: 0, reused: true } })),
     executeQuery: jest.fn(async () => ({ data: { columns: [], rows: [[3]], rowCount: 1 }, timings: { elapsedMs: 1, connectMs: 0, reused: true } })),
   };
+  /** `semanticModel.queryDatasets.enabled`; a test turns it off while the model has a query dataset. */
+  const switches = { enabled: options.enabled ?? true };
   const sources = { sourcesOf: async () => [{ key: 'shop', connectionId: 'conn-1', connectionName: 'Shop', dbType: 'postgresql', databaseName: 'db' }] };
   const settings: any = {
-    getSettings: async () => ({ semanticModel: { queryDatasets: { enabled: options.enabled ?? true } }, dataAgent: {} }),
+    getSettings: async () => ({ semanticModel: { queryDatasets: { enabled: switches.enabled } }, dataAgent: {} }),
   };
   const tester = new DatasetQueryTestService(prisma, discovery as any, sources as any, settings);
   const queryChecks = new DatasetQueryCheckService(tester);
@@ -130,7 +133,7 @@ async function setup(options: Options = {}) {
   const remap = (key: string, toColumn: string, dryRun = false) =>
     remaps.remap(id, row('field', key).id, remapFieldSchema.parse({ toColumn, dryRun }), version(), { id: USER, canReadOntologies: true });
   const snapshot = () => JSON.stringify([prisma.models, prisma.elements]);
-  return { columns, queryChecks, proofs, metricChecks, authoring, prisma, warehouse, session, discovery, events, id, version, def, row, dataset, driverCalls, fromQuery, create, put, check, remap, snapshot };
+  return { switches, columns, queryChecks, proofs, metricChecks, authoring, prisma, warehouse, session, discovery, events, id, version, def, row, dataset, driverCalls, fromQuery, create, put, check, remap, snapshot };
 }
 
 async function refusal(p: Promise<unknown>): Promise<any> {
@@ -823,12 +826,131 @@ describe('datasets from a query, adversarially (#670)', () => {
     });
   });
 
-  describe('a query dataset takes no datasetSource (#673)', () => {
+  describe('the switch holds on remembered columns: authoring is refused, the other readers go on (#673)', () => {
+    const columnsOf = (t: Setup) => t.columns.ofElement(t.id, t.row('dataset', CO).id, () => t.queryChecks.checkRateLimit(USER));
+    const DISABLED = { status: 403, code: 'QUERY_DATASETS_DISABLED' };
+
+    /** A query dataset whose columns are remembered, a relationship and a metric over it; then the switch is turned off. */
+    async function switchedOffWithMemory(): Promise<Setup> {
+      const t = await withQueryDataset();
+      t.warehouse.columns = [...RESULT, { name: 'full_name', dataType: 'text' }];
+      await t.authoring.create(t.id, createElementSchema.parse({ kind: 'relationship', fragment: { name: 'co_to_customers', from: CO, to: 'customers', from_columns: ['customer_id'], to_columns: ['customer_id'] } }), t.version(), USER);
+      expect((await columnsOf(t)).cached).toBe(false);
+      expect((await columnsOf(t)).cached).toBe(true);
+      t.warehouse.statements.length = 0;
+      for (const fn of Object.values(t.discovery)) fn.mockClear();
+      t.switches.enabled = false;
+      return t;
+    }
+
+    it('"Add from columns", the remap of a field and the check of a field answer 403 from memory, with no driver call and nothing changed', async () => {
+      const t = await switchedOffWithMemory();
+      const before = t.snapshot();
+      expect(await refusal(columnsOf(t))).toMatchObject(DISABLED);
+      expect(await refusal(t.remap(`${CO}.name`, 'full_name', true))).toMatchObject(DISABLED);
+      expect(await refusal(t.remap(`${CO}.name`, 'full_name'))).toMatchObject(DISABLED);
+      expect(await refusal(t.check({ kind: 'field', dataset: CO, fragment: typed('full_name', 'text') }))).toMatchObject(DISABLED);
+      // A column the memory lacks is not looked for either
+      expect(await refusal(t.remap(`${CO}.name`, 'not_remembered', true))).toMatchObject(DISABLED);
+      expect(t.driverCalls()).toBe(0);
+      expect(t.snapshot()).toBe(before);
+      expect(JSON.stringify(logs)).not.toContain(MARKER);
+    });
+
+    it('the remembered columns are kept: they answer again when the switch is turned back on, without a run', async () => {
+      const t = await switchedOffWithMemory();
+      await refusal(columnsOf(t));
+      expect(t.columns.cache.size).toBe(1);
+      t.switches.enabled = true;
+      expect((await columnsOf(t)).cached).toBe(true);
+      await t.remap(`${CO}.name`, 'full_name', true);
+      expect(t.warehouse.statements).toEqual([]);
+    });
+
+    it('a table dataset is not behind the switch: its columns, the check of its field and a remap', async () => {
+      const t = await switchedOffWithMemory();
+      const live = [
+        { name: 'customer_id', dataType: 'text', nativeType: 'text', isNullable: false, isPrimaryKey: true },
+        { name: 'nickname', dataType: 'text', nativeType: 'text', isNullable: true, isPrimaryKey: false },
+      ];
+      t.discovery.listColumns.mockResolvedValue({ data: live } as never);
+      expect(await t.columns.ofElement(t.id, t.row('dataset', 'customers').id)).toMatchObject({ sourceKind: 'table', columns: [{ name: 'customer_id' }, { name: 'nickname' }] });
+      const field = await t.check({ kind: 'field', dataset: 'customers', fragment: typed('nickname', 'text') });
+      expect(field.check?.status).toBe('passed');
+    });
+
+    it('the proof of a relationship over the stored query still runs with the switch off', async () => {
+      const t = await switchedOffWithMemory();
+      const r = await t.proofs.recheck(t.id, t.row('relationship', 'co_to_customers').id, t.version(), USER);
+      expect(r.element.checkStatus).not.toBe('inconclusive');
+      expect(t.discovery.runRelationshipProof).toHaveBeenCalled();
+      const sent = t.discovery.runRelationshipProof.mock.calls.flatMap((c: any[]) => c.flatMap((a) => (a && typeof a === 'object' ? [a.relation, a.from?.relation, a.to?.relation] : []))).filter(Boolean);
+      expect(sent.some((relation: any) => relation.dataset?.source === SQL)).toBe(true);
+    });
+  });
+
+  describe('the datasetSource of a query dataset is the key of a source the model has, never a connection (#673)', () => {
     const ELSEWHERE = { connectionId: '00000000-0000-4000-8000-0000000000c2', database: 'other' };
+    /** The connection and database the model already reads, named as a connection. */
+    const SAME_AS_CONNECTION = { connectionId: '00000000-0000-4000-8000-0000000000c1', database: 'db' };
+
+    it('POST elements with `{ sourceKey }` of a source of the model: created as with `source_keys: [key]` in the fragment', async () => {
+      const t = await setup();
+      const body = createElementSchema.parse({ kind: 'dataset', fragment: queryFragment(), datasetSource: { sourceKey: 'shop' } });
+      await t.authoring.create(t.id, body, t.version(), USER);
+      const withChoice = t.dataset(CO);
+      expect(statedSourceKeys(withChoice)).toEqual(['shop']);
+      expect(statedSourceKey(withChoice)).toBeNull();
+
+      const u = await setup();
+      const stated = queryFragment();
+      setQuerySources(stated, ['shop']);
+      await u.create(stated);
+      expect(withChoice).toEqual(u.dataset(CO));
+      // No connection is opened for a create, and no source is added
+      expect(t.driverCalls()).toBe(0);
+      expect(JSON.stringify(t.prisma.audits)).not.toContain('sourcesAdded');
+    });
+
+    it('the same key in the fragment and in datasetSource is taken; another key in the fragment is 422, nothing read or written', async () => {
+      const t = await setup();
+      const same = queryFragment();
+      setQuerySources(same, ['shop']);
+      await t.authoring.create(t.id, createElementSchema.parse({ kind: 'dataset', fragment: same, datasetSource: { sourceKey: 'shop' } }), t.version(), USER);
+      expect(t.row('dataset', CO)).toBeTruthy();
+
+      const u = await setup();
+      const before = u.snapshot();
+      const other = queryFragment();
+      setQuerySources(other, ['ops']);
+      const error = await refusal(u.authoring.create(u.id, createElementSchema.parse({ kind: 'dataset', fragment: other, datasetSource: { sourceKey: 'shop' } }), u.version(), USER));
+      expect(error).toMatchObject({ status: 422, code: 'QUERY_DATASET_SOURCE_NOT_ALLOWED', details: { pointer: '/datasetSource' } });
+      expect(JSON.stringify(error)).not.toContain(MARKER);
+      expect(u.snapshot()).toBe(before);
+      expect(u.driverCalls()).toBe(0);
+    });
+
+    it('a key the model does not have is 400 UNKNOWN_SOURCE, nothing read or written', async () => {
+      const t = await setup();
+      const before = t.snapshot();
+      const error = await refusal(t.authoring.create(t.id, createElementSchema.parse({ kind: 'dataset', fragment: queryFragment(), datasetSource: { sourceKey: 'ops' } }), t.version(), USER));
+      expect(error).toMatchObject({ status: 400, code: 'UNKNOWN_SOURCE' });
+      expect(t.snapshot()).toBe(before);
+      expect(t.driverCalls()).toBe(0);
+    });
+
+    it('the check of an unsaved query dataset with the key of a source runs on that source', async () => {
+      const t = await setup();
+      const r = await t.check({ kind: 'dataset', fragment: queryFragment(), datasetSource: { sourceKey: 'shop' } });
+      expect(r).toMatchObject({ valid: true, check: { status: 'passed' } });
+      const relationship = { kind: 'relationship', fragment: { name: 'orders_to_co', from: 'orders', to: CO, from_columns: ['customer_id'], to_columns: ['customer_id'] }, datasetFragment: queryFragment(), datasetSource: { sourceKey: 'shop' } };
+      expect((await t.check({ ...relationship, run: false })).valid).toBe(true);
+      expect(await refusal(t.check({ kind: 'dataset', fragment: queryFragment(), datasetSource: { sourceKey: 'ops' } }))).toMatchObject({ status: 400, code: 'UNKNOWN_SOURCE' });
+    });
 
     it.each([
       ['a new connection', ELSEWHERE],
-      ['a source of the model', { sourceKey: 'shop' }],
+      ['the connection the model already reads, named as a connection', SAME_AS_CONNECTION],
     ])('POST elements with a query dataset and %s: 422 QUERY_DATASET_SOURCE_NOT_ALLOWED, nothing read or written', async (_name, datasetSource) => {
       const t = await setup();
       const before = t.snapshot();
@@ -848,9 +970,12 @@ describe('datasets from a query, adversarially (#670)', () => {
       const error = await refusal(t.authoring.create(t.id, createElementSchema.parse({ kind: 'dataset', fragment, datasetSource: ELSEWHERE }), t.version(), USER));
       expect(error).toMatchObject({ status: 422, code: 'QUERY_DATASET_SOURCE_NOT_ALLOWED' });
       expect(t.driverCalls()).toBe(0);
+      // ...and with the key of a source it is taken as a query dataset over that source
+      await t.authoring.create(t.id, createElementSchema.parse({ kind: 'dataset', fragment, datasetSource: { sourceKey: 'shop' } }), t.version(), USER);
+      expect(statedSourceKeys(t.dataset(CO))).toEqual(['shop']);
     });
 
-    it('the check of an unsaved query dataset with a datasetSource is refused before any statement', async () => {
+    it('the check of an unsaved query dataset with a connection as datasetSource is refused before any statement', async () => {
       const t = await setup();
       expect(await refusal(t.check({ kind: 'dataset', fragment: queryFragment(), datasetSource: ELSEWHERE }))).toMatchObject({ status: 422, code: 'QUERY_DATASET_SOURCE_NOT_ALLOWED' });
       const relationship = { kind: 'relationship', fragment: { name: 'orders_to_co', from: 'orders', to: CO, from_columns: ['customer_id'], to_columns: ['customer_id'] }, datasetFragment: queryFragment(), datasetSource: ELSEWHERE };

@@ -1,7 +1,9 @@
 /**
  * Prompt of the one metric repair call (#563, `metrics/repair-metrics.ts`):
  * the formulas the warehouse refused, with its error. The errors can quote a
- * warehouse value, so the prompt is stored on the LLM trace only.
+ * warehouse value, so the prompt is stored on the LLM trace only. For a metric
+ * over a query dataset `error` is the kind and the code of the error, never
+ * the message (#673).
  */
 import { contextBlock } from '../../context/context-block';
 

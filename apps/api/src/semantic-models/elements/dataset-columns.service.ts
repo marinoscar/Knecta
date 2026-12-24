@@ -35,7 +35,9 @@ export interface DatasetColumns {
  * catalog, or, for a query dataset, of the result of its query, by a run of
  * zero rows in the read-only session (`DatasetQueryCheckService.columns`),
  * remembered per model version. "Add from columns", the remap of a field and
- * the check of a field read them here.
+ * the check of a field read them here: all three are authoring, refused with
+ * 403 `QUERY_DATASETS_DISABLED` while datasets from a query are switched off,
+ * a remembered answer included.
  *
  * Only an answer with columns is remembered: a query that fails, or cannot be
  * run now, is asked again the next time. Logs hold ids, codes and counts:
@@ -61,12 +63,19 @@ export class DatasetColumnsService {
    * answer that lacks it is not trusted: the tables under the query may have
    * gained the column since, so the query is run again. "The query returns no
    * such column" is therefore always the answer of a run made now.
+   *
+   * Every caller is authoring ("Add from columns", the remap of a field, the
+   * check of a field), so the switch is looked at first, before a remembered
+   * answer: 403 `QUERY_DATASETS_DISABLED` from the moment it is turned off.
+   * The readers that are not authoring (drift, regeneration, the value index,
+   * the proofs) do not come through here and keep working.
    */
   async queryColumns(model: ColumnsModel, dataset: Obj, beforeRun?: () => void, mustHave?: string): Promise<QueryColumns & { cached: boolean }> {
+    if (!this.queryChecks) throw new Error('DatasetQueryCheckService is not provided');
+    await this.queryChecks.assertEnabled();
     const known = this.cache.get(model.id, model.modelVersion, dataset);
     const lacks = mustHave !== undefined && !known?.some((c) => c.name.toLowerCase() === mustHave.toLowerCase());
     if (known && !lacks) return { status: 'found', columns: known, sourceKeys: [], cached: true };
-    if (!this.queryChecks) throw new Error('DatasetQueryCheckService is not provided');
     beforeRun?.();
     const result = await this.queryChecks.columns(model.id, dataset);
     if (result.status === 'found') this.cache.set(model.id, model.modelVersion, dataset, result.columns);

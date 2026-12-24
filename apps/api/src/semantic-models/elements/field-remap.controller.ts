@@ -28,6 +28,7 @@ export class FieldRemapController {
       'For "Add from columns" and the remap of a field. A table dataset answers the live columns of its table, read from the catalog. ' +
       'A dataset whose `source` is a query (`sourceKind: "query"`) answers the columns and types of the result of its query, by a run of zero rows in the read-only session: no row is read. ' +
       'That answer is remembered per model version (`cached: true` on a later read; at most 10 minutes), so only a read that runs the query counts toward the 20 query tests per user per minute (429 RATE_LIMITED). ' +
+      'While datasets from a query are switched off a query dataset is refused with 403 QUERY_DATASETS_DISABLED, a remembered answer included; a table dataset is still read. ' +
       'Names and types only, never a value. Requires `semantic_models:write`; not audited.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })

@@ -15,7 +15,7 @@ import { DatasetQueryCheckService } from '../dataset-queries/dataset-query-check
 import type { CheckElementBody } from '../dto/elements.dto';
 import { datasetTable, isQueryDataset, setQuerySources } from '../sources/dataset-source';
 import { RunSource, connectionOfDataset, engineOfDataset } from '../sources/run-sources';
-import { assertNoSourceChoiceForQuery, SourceChoiceService, assertKnownSource, placeDataset } from '../sources/source-choice';
+import { takeSourceChoiceOfQuery, SourceChoiceService, assertKnownSource, placeDataset } from '../sources/source-choice';
 import { MODEL_SOURCES_INCLUDE, sourcesToRead } from '../sources/source-rows';
 import { Candidate, ElementProblem, candidateKey, checkCandidate, normalizeFragment, sameDatasetQuery } from './candidate-fragment';
 import { assertDatasetExists } from './element-authoring.service';
@@ -110,8 +110,8 @@ export class ElementCheckService {
     if (stored && candidate.kind === 'dataset') assertKnownSource(candidate.fragment, sources, stored.element.fragment);
     const started = Date.now();
     const isQuery = candidate.kind === 'dataset' && isQueryDataset(candidate.fragment, modelSources);
-    // #673: as on a create, a query dataset takes no `datasetSource`: its query names the source it reads
-    assertNoSourceChoiceForQuery(candidate.kind === 'dataset' ? candidate.fragment : candidate.datasetFragment, body.datasetSource, modelSources);
+    // #673: as on a create, the `datasetSource` of a query dataset is the key of a source the model has (its `source_keys`), never a connection
+    const queryChoice = takeSourceChoiceOfQuery(candidate.kind === 'dataset' ? candidate.fragment : candidate.datasetFragment, body.datasetSource, modelSources);
     // #670: the rules of a query come first, and a query they refuse opens no connection. They
     // also say which source the query reads, so they come before the dataset is placed in one
     const refused = isQuery ? await this.queryRules(semanticModelId, candidate, stored?.element.fragment) : null;
@@ -119,7 +119,7 @@ export class ElementCheckService {
     const unsaved = candidate.kind === 'dataset' ? (stored ? undefined : candidate.fragment) : candidate.datasetFragment;
     // A refused query is answered with its problems and runs nothing: it needs no place
     if (unsaved && !refused) {
-      const choice = body.datasetSource ? await this.sourceChoice.choose(modelSources, body.datasetSource) : null;
+      const choice = body.datasetSource && !queryChoice ? await this.sourceChoice.choose(modelSources, body.datasetSource) : null;
       const placed = placeDataset(base, unsaved, modelSources, choice);
       ({ document: base, sources } = placed);
       candidate[candidate.kind === 'dataset' ? 'fragment' : 'datasetFragment'] = placed.fragment;

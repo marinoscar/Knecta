@@ -165,6 +165,14 @@ describe('value index of a query dataset (#673)', () => {
     expect(t.openReadOnlySession).toHaveBeenCalledWith('conn-1', 'shop', { statementTimeoutMs: 9_000 });
   });
 
+  it('a stored query dataset is still read while datasets from a query are switched off: the switch refuses authoring only', async () => {
+    const t = setup({ semanticModel: { queryDatasets: { enabled: false } } });
+    const result = await t.service.build(ONTOLOGY);
+    expect(t.openReadOnlySession).toHaveBeenCalled();
+    expect(result.fieldsIndexed).toBeGreaterThan(0);
+    expect(t.stat('customer_view', 'segment')).toMatchObject({ indexed: true });
+  });
+
   it('no log line holds the query, a value or a database message', async () => {
     for (const options of [{}, { countFault: 'city' }, { openFault: new Error(`boom ${VALUE_MARKER}`) }, { model: model(`DELETE FROM public.customers WHERE segment = '${QUERY_MARKER}'`) }]) {
       const t = setup(options);

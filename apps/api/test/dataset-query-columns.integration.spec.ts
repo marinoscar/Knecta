@@ -183,6 +183,21 @@ describe('GET elements/:elementId/columns (HTTP, #673)', () => {
     noLeak(r.body);
   });
 
+  it('403 QUERY_DATASETS_DISABLED for remembered columns too, from the moment the switch is off; they answer again once it is on', async () => {
+    expect((await columns(view()).expect(200)).body.data.cached).toBe(false);
+    expect((await columns(view()).expect(200)).body.data.cached).toBe(true);
+    const runs = session.describe.mock.calls.length;
+    queryDatasets = { enabled: false };
+    const r = await columns(view()).expect(403);
+    expect(r.body).toMatchObject({ code: 'QUERY_DATASETS_DISABLED' });
+    expect(r.body.data).toBeUndefined();
+    noLeak(r.body);
+    await columns(elementId('dataset', 'customers')).expect(200);
+    queryDatasets = { enabled: true };
+    expect((await columns(view()).expect(200)).body.data.cached).toBe(true);
+    expect(session.describe.mock.calls.length).toBe(runs);
+  });
+
   it('503 CATALOG_UNAVAILABLE with a reason code when the database fails, without its message or the query; not remembered', async () => {
     session.describe.mockRejectedValueOnce(Object.assign(new Error(`${DB_TEXT} ${QUERY_MARKER}`), { code: '42501' }));
     const r = await columns(view()).expect(503);

@@ -74,6 +74,7 @@ import {
   tryParseMetricExpression,
 } from './metric-expression';
 import { portableMetricExpression } from './portable-expression';
+import { dryRunErrorKind } from './dry-run-error-kind';
 
 export const METRIC_CHECKS = [
   'parses',
@@ -214,10 +215,14 @@ export interface MetricCheckContext {
   sources?: readonly RunSource[];
 }
 
-/** Result of one dry run, without any value. `error` is for the repair prompt only: never store or log it. */
+/**
+ * Result of one dry run, without any value. `error` is for the repair prompt
+ * only: never store or log it. `errorCode` is the code the driver set on the
+ * error (SQLSTATE or a number), never text.
+ */
 export type MetricDryRunResult =
   | { ok: true; rows: number; firstValueNull: boolean; ms: number }
-  | { ok: false; stage: 'validate' | 'execute'; transient: boolean; ms: number; error?: string };
+  | { ok: false; stage: 'validate' | 'execute'; transient: boolean; ms: number; error?: string; errorCode?: string | number };
 
 /** `datasets` are the names of those the SQL reads, all of one source. */
 export type MetricDryRunner = (sql: string, datasets: string[]) => Promise<MetricDryRunResult>;
@@ -230,6 +235,10 @@ export interface CheckMetricsOptions {
    * Gets the warehouse error of a metric whose formula the warehouse refused
    * (`query_failed`, not transient). In memory only: the text can quote a
    * value, so it never enters an outcome, a log or the run report.
+   *
+   * #673: for a metric whose statement read a query dataset, `error` is not
+   * the message of the database, which can quote the person's query: it is
+   * the kind and the code of the error alone (`dryRunErrorKind`).
    */
   onQueryFailed?: (metricName: string, error: string) => void;
   /** Default `fail`. */
@@ -654,8 +663,11 @@ export async function dryRunMetric(
   type Obstacle = NonNullable<ReturnType<typeof queryDatasetObstacle>>;
   const obstacles: Obstacle[] = [];
   const sources = ctx.sources;
+  /** Whether the statement holds the query of a dataset: its error text then goes nowhere. */
+  let readsQuery = false;
   const relationOf = (dataset: OSIDataset): string | null => {
     if (!isQueryDataset(dataset, sources ?? [])) return null;
+    readsQuery = true;
     const found = queryDatasetObstacle(dataset, sources);
     const dialect = found ? null : datasetQueryDialect(engineOfDataset(dataset, sources!));
     if (found || !dialect) {
@@ -680,7 +692,7 @@ export async function dryRunMetric(
     return { outcome: 'inconclusive', reason: 'dry_run_error' };
   }
   if (!res.ok) {
-    if (!res.transient && res.error) opts.onQueryFailed?.(metric.name, res.error);
+    if (!res.transient && res.error) opts.onQueryFailed?.(metric.name, readsQuery ? dryRunErrorKind(res.error, res.errorCode) : res.error);
     return res.transient
       ? { outcome: 'inconclusive', reason: 'dry_run_error', stage: res.stage, ms: res.ms }
       : { outcome: 'failed', reason: 'query_failed', stage: res.stage, ms: res.ms };
@@ -707,6 +719,7 @@ export function createValidatedMetricDryRunner(
 ): (sql: string) => Promise<MetricDryRunResult> {
   return async (sql: string) => {
     const started = Date.now();
+    let errorCode: string | number | undefined;
     const outcome = await runValidatedQuery({
       discoveryService,
       connectionId,
@@ -714,9 +727,14 @@ export function createValidatedMetricDryRunner(
       sql,
       maxRows: 1,
       repair: async () => null,
+      onFailure: (failure) => {
+        if (failure.attempt === 'final') errorCode = failure.code;
+      },
     });
     const ms = Date.now() - started;
-    if (!outcome.ok) return { ok: false, stage: outcome.stage, transient: TRANSIENT_ERROR.test(outcome.error), ms, error: outcome.error };
+    if (!outcome.ok) {
+      return { ok: false, stage: outcome.stage, transient: TRANSIENT_ERROR.test(outcome.error), ms, error: outcome.error, ...(errorCode !== undefined ? { errorCode } : {}) };
+    }
     const rows = outcome.result.rows ?? [];
     const first = rows[0] as unknown;
     const value = Array.isArray(first) ? first[0] : first && typeof first === 'object' ? Object.values(first as object)[0] : undefined;
