@@ -7,19 +7,34 @@
  * writes Neo4j. What is stubbed: every Cypher read and write. Vector search
  * finds nothing (grounding then matches by words), the business projection is
  * not written, and the business catalog is read from PostgreSQL.
+ *
+ * The graph endpoint answers from the same rows (a null property is absent, as
+ * in Neo4j; dataset nodes and the relationships between them only). The counts
+ * the Ontology Doctor reads are those of the rows, and its business counts are
+ * those of PostgreSQL, so a local run proves nothing about either: both are
+ * first proven on Neo4j.
  */
 import { NeoGraphService } from '../../src/neo-graph/neo-graph.service';
 import { NeoOntologyService } from '../../src/ontologies/neo-ontology.service';
 import { JoinPathResolverService } from '../../src/ontologies/join-paths/join-path-resolver.service';
 import { BusinessTermsReader, mappingExpressions, mappingFieldsByDataset } from '../../src/ontologies/grounding/business-terms.reader';
-import { buildGraphPayload, type GraphPayload } from '../../src/ontologies/utils/graph-payload.util';
+import { GraphCountReader } from '../../src/ontologies/doctor/graph-count-reader.service';
+import { buildGraphPayload, graphPayloadCounts, type GraphPayload } from '../../src/ontologies/utils/graph-payload.util';
 import type { PrismaService } from '../../src/prisma/prisma.service';
 
-export function useMemoryGraph(): void {
+export function useMemoryGraph(prisma?: () => PrismaService): void {
   if (process.env.CI) throw new Error('E2E_MEMORY_GRAPH is for local runs; CI runs on Neo4j');
   const graphs = new Map<string, GraphPayload>();
   const of = (id: string): GraphPayload =>
     graphs.get(id) ?? { datasetNodes: [], fieldNodes: [], relationshipEdges: [], metricNodes: [], meta: { name: '', description: '', aiContext: '', graphVersion: 2 } };
+
+  const businessCounts = async (ontologyId: string) => {
+    if (!prisma) throw new Error('useMemoryGraph needs the application database to count business concepts');
+    return {
+      Concept: await prisma().ontologyConcept.count({ where: { ontologyId } }),
+      ConceptRelationship: await prisma().ontologyConceptRelationship.count({ where: { ontologyId } }),
+    };
+  };
 
   const emptyTx = { run: async () => ({ records: [], summary: { counters: { updates: () => ({}) } } }) };
   jest.spyOn(NeoGraphService.prototype, 'onModuleInit').mockResolvedValue(undefined);
@@ -34,6 +49,25 @@ export function useMemoryGraph(): void {
     return { nodeCount: payload.datasetNodes.length + payload.fieldNodes.length, relationshipCount: payload.relationshipEdges.length };
   });
   jest.spyOn(neo, 'deleteGraph').mockImplementation(async (id) => void graphs.delete(id));
+  const properties = (row: object) =>
+    Object.fromEntries(Object.entries(row).filter(([, value]) => value !== null)) as Record<string, any>;
+  jest.spyOn(neo, 'getGraph').mockImplementation(async (id) => {
+    const g = of(id);
+    return {
+      nodes: g.datasetNodes.map((d) => ({ id: d.name, label: 'Dataset' as const, name: d.name, properties: properties(d) })),
+      edges: g.relationshipEdges.map(({ fromDataset, toDataset, ...edge }) => ({
+        id: edge.name,
+        source: fromDataset,
+        target: toDataset,
+        type: 'RELATES_TO',
+        properties: properties(edge),
+      })),
+    };
+  });
+  jest.spyOn(GraphCountReader.prototype, 'read').mockImplementation(async (id: string) => {
+    const business = await businessCounts(id);
+    return { reachable: true, physical: graphs.has(id) ? graphPayloadCounts(of(id)) : {}, business };
+  });
   jest.spyOn(neo, 'getGroundingCatalog').mockImplementation(async (id) => {
     const g = of(id);
     const datasets = g.datasetNodes.map((d) => ({
