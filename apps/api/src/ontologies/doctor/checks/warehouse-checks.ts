@@ -37,8 +37,13 @@ export interface WarehouseCheckInput {
   renameSuggestion: boolean;
   /** Names of the datasets whose source is a query (#675): they have no table to look up, and their query is checked instead. */
   queryDatasets?: ReadonlySet<string>;
-  /** Those of them whose query the warehouse refuses now: a removed column of a table they read names them. */
-  failingQueryDatasets?: ReadonlySet<string>;
+  /**
+   * Those of them whose query the warehouse refuses now because a column it names does not exist.
+   * A removed column names such a dataset only when its query is known to name that column of
+   * that table (`queryDatasetsOfColumn`): a query that fails for another reason, or names another
+   * column, is not explained by the removed one and stays a finding of its own.
+   */
+  queryDatasetsMissingColumn?: ReadonlySet<string>;
   /** Set when the catalog is one of several: its findings name the source. */
   part?: Pick<ReadPart, 'scope' | 'sourceKey' | 'datasets'> & {
     /** Sources in lower case that datasets of another part write the same way. */
@@ -138,7 +143,7 @@ function unresolvedDatasets(
   });
 }
 
-export function runWarehouseChecks({ model, catalog, index, renameSuggestion, part, queryDatasets, failingQueryDatasets }: WarehouseCheckInput): DoctorCheckResult {
+export function runWarehouseChecks({ model, catalog, index, renameSuggestion, part, queryDatasets, queryDatasetsMissingColumn }: WarehouseCheckInput): DoctorCheckResult {
   const findings: RawFinding[] = [];
   const add = (
     code: DoctorFindingCode,
@@ -255,8 +260,8 @@ export function runWarehouseChecks({ model, catalog, index, renameSuggestion, pa
       candidates.forEach((c) => names.add(c));
       candidatesOfTable.set(r.table, names);
     }
-    // #675: a query that reads this table and no longer runs is taken to break with the column
-    const readBy = index.queryDatasetsOfTable(r.table, part?.sourceKey).filter((d) => failingQueryDatasets?.has(d));
+    // #675: a query that names this column of this table, and that the warehouse refuses for a column that is gone
+    const readBy = index.queryDatasetsOfColumn(r.table, r.column, part?.sourceKey).filter((d) => queryDatasetsMissingColumn?.has(d));
     if (readBy.length > 0) evidence.queryDatasets = firstNames(readBy);
     add(
       'column_removed',

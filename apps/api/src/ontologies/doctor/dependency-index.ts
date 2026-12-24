@@ -140,6 +140,12 @@ export interface DependencyIndex {
   tablesOfQueryDataset(dataset: string): QueryDatasetTable[];
   /** The query datasets whose query reads `schema.table`, sorted; `sourceKey` narrows it in a model with several sources. */
   queryDatasetsOfTable(table: string, sourceKey?: string | null): string[];
+  /**
+   * The query datasets whose query is known to name this column of `schema.table` (#675), sorted.
+   * Only what the parsed query ties to that table: a column under a star, or one of a join that
+   * the query does not qualify, is not known and so not listed.
+   */
+  queryDatasetsOfColumn(table: string, column: string, sourceKey?: string | null): string[];
   /** Fields that read the column, directly or through another computed field. */
   fieldsOfColumn(dataset: string, column: string): Ref[];
   impactOfColumn(dataset: string, column: string): Affects;
@@ -692,6 +698,7 @@ export function buildDependencyIndex(input: DependencyInput): DependencyIndex {
   // every build, by the one decider of dataset queries; a query the rules refuse reads nothing here
   const queryReads = new Map<string, QueryDatasetTable[]>();
   const queryDatasetsByTable = new Map<string, { dataset: string; sourceKey: string | null }[]>();
+  const queryDatasetsByColumn = new Map<string, { dataset: string; sourceKey: string | null }[]>();
   for (const ds of input.sources?.length ? datasets : []) {
     const prepared = prepareDatasetRelation(ds.fragment, input.sources!);
     if (!prepared.ok) continue;
@@ -702,6 +709,18 @@ export function buildDependencyIndex(input: DependencyInput): DependencyIndex {
       // What stands on the query dataset depends on the datasets of the tables it reads
       const onTable = ((read.sourceKey && tablesOfSource.get(read.sourceKey)) || tables).find(read.table, read.schema) ?? [];
       for (const other of onTable) if (other !== ds) other.node.out.add(ds.node);
+    }
+    // The columns the query names, where the parser ties one to a table the query reads
+    const sql: unknown = (ds.fragment as { source?: unknown } | null)?.source;
+    const analysis = typeof sql === 'string' ? analyzeSql(sql, prepared.dialect) : null;
+    if (!analysis?.parsed) continue;
+    const sourceOfTable = new Map(reads.map((read) => [`${lc(read.schema)}.${lc(read.table)}`, read.sourceKey]));
+    const seen = new Set<string>();
+    for (const { table, column } of analysis.columns) {
+      const key = table ? `${lc(table)}\u0000${lc(column)}` : null;
+      if (!key || seen.has(key) || !sourceOfTable.has(lc(table!))) continue;
+      seen.add(key);
+      pushTo(queryDatasetsByColumn, key, { dataset: ds.name, sourceKey: sourceOfTable.get(lc(table!)) ?? null });
     }
   }
 
@@ -893,6 +912,12 @@ export function buildDependencyIndex(input: DependencyInput): DependencyIndex {
 
   return {
     tablesOfQueryDataset: (dataset) => queryReads.get(byName.get(dataset)?.name ?? dataset) ?? [],
+    queryDatasetsOfColumn: (table, column, sourceKey) =>
+      sorted(
+        (queryDatasetsByColumn.get(`${lc(table)}\u0000${lc(column)}`) ?? [])
+          .filter((q) => !sourceKey || q.sourceKey === null || q.sourceKey === sourceKey)
+          .map((q) => q.dataset),
+      ),
     queryDatasetsOfTable: (table, sourceKey) =>
       sorted(
         (queryDatasetsByTable.get(lc(table)) ?? [])
