@@ -11,6 +11,8 @@ export default function SemanticModelSettingsPage() {
           // Only the domains block: the API merges it over the stored semantic model settings.
           onSave={(domains) => save('semanticModel', { domains })}
           disabled={disabled}
+          queryDatasets={settings.semanticModel?.queryDatasets}
+          onSaveQueryDatasets={(queryDatasets) => save('semanticModel', { queryDatasets })}
         />
       )}
     </SystemSettingsFrame>

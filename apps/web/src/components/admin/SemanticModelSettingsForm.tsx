@@ -4,7 +4,7 @@
 // in apps/api/src/common/schemas/settings.schema.ts, which checks them on save.
 import { Box, Button, FormControlLabel, FormHelperText, Switch, TextField, Typography } from '@mui/material';
 import { useEffect, useState } from 'react';
-import type { SemanticModelDomainsSettings } from '../../types';
+import type { SemanticModelDomainsSettings, SemanticModelQueryDatasetsSettings, SemanticModelSystemSettings } from '../../types';
 
 export const DOMAINS_DEFAULTS: SemanticModelDomainsSettings = { enabled: true, max: 12 };
 export const DOMAINS_MAX_RANGE = { min: 2, max: 30 } as const;
@@ -22,9 +22,12 @@ export interface SemanticModelSettingsFormProps {
   onSave: (domains: SemanticModelDomainsSettings) => Promise<void>;
   /** Without `system_settings:write`, or while a save is in flight. */
   disabled?: boolean;
+  /** `semanticModel.queryDatasets` (#672); the card shows only with `onSaveQueryDatasets`. */
+  queryDatasets?: SemanticModelSystemSettings['queryDatasets'];
+  onSaveQueryDatasets?: (queryDatasets: SemanticModelQueryDatasetsSettings) => Promise<void>;
 }
 
-export function SemanticModelSettingsForm({ domains, onSave, disabled }: SemanticModelSettingsFormProps) {
+export function SemanticModelSettingsForm({ domains, onSave, disabled, queryDatasets, onSaveQueryDatasets }: SemanticModelSettingsFormProps) {
   const current = { ...DOMAINS_DEFAULTS, ...domains };
   const [enabled, setEnabled] = useState(current.enabled);
   const [max, setMax] = useState(String(current.max));
@@ -49,6 +52,7 @@ export function SemanticModelSettingsForm({ domains, onSave, disabled }: Semanti
   };
 
   return (
+    <>
     <Box component="section" aria-labelledby="semantic-model-domains-heading">
       <Typography variant="h6" component="h2" id="semantic-model-domains-heading" gutterBottom>
         Domains
@@ -81,6 +85,112 @@ export function SemanticModelSettingsForm({ domains, onSave, disabled }: Semanti
       <Box sx={{ mt: 3 }}>
         <Button variant="contained" onClick={() => void handleSave()} disabled={disabled || !hasChanges || maxError !== null || saving} sx={{ minHeight: 44 }}>
           {saving ? 'Saving...' : 'Save Changes'}
+        </Button>
+      </Box>
+    </Box>
+    {onSaveQueryDatasets && <QueryDatasetsSection value={queryDatasets} onSave={onSaveQueryDatasets} disabled={disabled} />}
+    </>
+  );
+}
+
+export const QUERY_DATASETS_DEFAULTS: SemanticModelQueryDatasetsSettings = { enabled: true, maxQueryLength: 20000, testRowLimit: 50, testTimeoutSeconds: 30, ai: { enabled: true } };
+export const QUERY_DATASETS_RANGES = {
+  maxQueryLength: { min: 1000, max: 100000 },
+  testRowLimit: { min: 1, max: 200 },
+  testTimeoutSeconds: { min: 5, max: 300 },
+} as const;
+type QueryNumber = keyof typeof QUERY_DATASETS_RANGES;
+
+/** The error for one number of the card, or null when it is a whole number in range. */
+export function queryDatasetsError(key: QueryNumber, text: string): string | null {
+  const { min, max } = QUERY_DATASETS_RANGES[key];
+  const n = Number(text);
+  return text.trim() !== '' && Number.isInteger(n) && n >= min && n <= max ? null : `A whole number from ${min.toLocaleString('en-US')} to ${max.toLocaleString('en-US')}`;
+}
+
+const QUERY_NUMBERS: { key: QueryNumber; label: string; help: string }[] = [
+  { key: 'maxQueryLength', label: 'Longest query, in characters', help: 'A longer query is refused before it is read' },
+  { key: 'testRowLimit', label: 'Rows a test shows', help: 'The first rows of the result, shown to the person who tests' },
+  { key: 'testTimeoutSeconds', label: 'Seconds a test may take', help: 'A test that takes longer is stopped and reported as not finished' },
+];
+
+/** The "Datasets from a query" card: `semanticModel.queryDatasets` (QDS.2, #668). */
+function QueryDatasetsSection({ value, onSave, disabled }: { value: SemanticModelSystemSettings['queryDatasets']; onSave: (v: SemanticModelQueryDatasetsSettings) => Promise<void>; disabled?: boolean }) {
+  const current: SemanticModelQueryDatasetsSettings = { ...QUERY_DATASETS_DEFAULTS, ...value, ai: { enabled: value?.ai?.enabled ?? QUERY_DATASETS_DEFAULTS.ai.enabled } };
+  const [enabled, setEnabled] = useState(current.enabled);
+  const [ai, setAi] = useState(current.ai.enabled);
+  const [numbers, setNumbers] = useState<Record<QueryNumber, string>>({ maxQueryLength: String(current.maxQueryLength), testRowLimit: String(current.testRowLimit), testTimeoutSeconds: String(current.testTimeoutSeconds) });
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    setEnabled(current.enabled);
+    setAi(current.ai.enabled);
+    setNumbers({ maxQueryLength: String(current.maxQueryLength), testRowLimit: String(current.testRowLimit), testTimeoutSeconds: String(current.testTimeoutSeconds) });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [value]);
+
+  const invalid = QUERY_NUMBERS.some(({ key }) => queryDatasetsError(key, numbers[key]) !== null);
+  const hasChanges = enabled !== current.enabled || ai !== current.ai.enabled || QUERY_NUMBERS.some(({ key }) => Number(numbers[key]) !== current[key]);
+
+  const handleSave = async () => {
+    setSaving(true);
+    try {
+      await onSave({ enabled, maxQueryLength: Number(numbers.maxQueryLength), testRowLimit: Number(numbers.testRowLimit), testTimeoutSeconds: Number(numbers.testTimeoutSeconds), ai: { enabled: ai } });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Box component="section" aria-labelledby="semantic-model-query-datasets-heading" sx={{ mt: 5 }}>
+      <Typography variant="h6" component="h2" id="semantic-model-query-datasets-heading" gutterBottom>
+        Datasets from a query
+      </Typography>
+      <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+        A dataset can read one read-only SELECT in place of a table. Knecta refuses anything that is not one SELECT, and runs it in a read-only session.
+      </Typography>
+
+      <FormControlLabel
+        control={<Switch checked={enabled} onChange={(e) => setEnabled(e.target.checked)} disabled={disabled} inputProps={{ 'aria-describedby': 'semantic-model-query-datasets-help' }} />}
+        label="Allow datasets from a query"
+        sx={{ minHeight: 44 }}
+      />
+      <FormHelperText id="semantic-model-query-datasets-help" sx={{ mt: 0, ml: 0 }}>
+        Off: nobody can add or test one. Datasets that already read a query stay in their models.
+      </FormHelperText>
+
+      <FormControlLabel
+        control={<Switch checked={ai} onChange={(e) => setAi(e.target.checked)} disabled={disabled || !enabled} inputProps={{ 'aria-describedby': 'semantic-model-query-ai-help' }} />}
+        label="Ask AI to draft the query"
+        sx={{ minHeight: 44, mt: 2 }}
+      />
+      <FormHelperText id="semantic-model-query-ai-help" sx={{ mt: 0, ml: 0 }}>
+        The AI sees table and column names, never the data. Costs one model call per request.
+      </FormHelperText>
+
+      <Box sx={{ mt: 3, display: 'flex', flexDirection: 'column', gap: 3 }}>
+        {QUERY_NUMBERS.map(({ key, label, help }) => {
+          const error = queryDatasetsError(key, numbers[key]);
+          return (
+            <TextField
+              key={key}
+              label={label}
+              type="number"
+              value={numbers[key]}
+              onChange={(e) => setNumbers((c) => ({ ...c, [key]: e.target.value }))}
+              disabled={disabled}
+              error={error !== null}
+              helperText={error ?? help}
+              inputProps={{ ...QUERY_DATASETS_RANGES[key], step: 1 }}
+              sx={{ width: { xs: '100%', sm: 280 } }}
+            />
+          );
+        })}
+      </Box>
+
+      <Box sx={{ mt: 3 }}>
+        <Button variant="contained" onClick={() => void handleSave()} disabled={disabled || !hasChanges || invalid || saving} sx={{ minHeight: 44 }}>
+          {saving ? 'Saving...' : 'Save query settings'}
         </Button>
       </Box>
     </Box>
