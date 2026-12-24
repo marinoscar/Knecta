@@ -48,7 +48,7 @@ interface StepHistoryEntry {
 /**
  * Callback handler that tracks LLM invocations during agent execution.
  * Tracks node transitions, cumulative token usage, and step history.
- * Progress events (per-table progress, table_complete, table_error) are
+ * Progress events (per-table progress, table_profiled, table_complete, table_error) are
  * emitted directly by the agent nodes via the emitProgress callback.
  */
 class SSEStreamHandler extends BaseCallbackHandler {
@@ -188,6 +188,7 @@ class SSEStreamHandler extends BaseCallbackHandler {
  * - step_start: Node execution started (with step name and label)
  * - step_end: Node execution completed
  * - progress: Per-table progress (currentTable, totalTables, tableName, phase, percentComplete)
+ * - table_profiled: A table was profiled or failed to be (tableName, profiledTables, totalTables, percentComplete)
  * - table_complete: A table was processed successfully
  * - table_error: A table failed to process
  * - relationship_checked: A relationship was checked (`relationship`), in a run over several connections
