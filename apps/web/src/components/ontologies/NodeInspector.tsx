@@ -19,6 +19,7 @@ import type { GraphNode, OntologyGraph } from '../../types';
 import { datasetSources, fieldsByDataset, hasSeveralSources, relatedDatasets } from './graph/graphModel';
 import type { RelatedDataset } from './graph/graphModel';
 import type { MetricGroupSelection } from './OntologyGraph';
+import { DatasetSource } from './DatasetSource';
 
 interface NodeInspectorProps {
   node: GraphNode | null;
@@ -193,16 +194,7 @@ function NodeDetails({
                   </Typography>
                 </Box>
               ) : null}
-              {node.properties.source ? (
-                <Box>
-                  <Typography variant="caption" color="text.secondary">
-                    Source
-                  </Typography>
-                  <Typography variant="body2" sx={{ fontFamily: 'monospace', fontSize: '0.875rem' }}>
-                    {asString(node.properties.source)}
-                  </Typography>
-                </Box>
-              ) : null}
+              <DatasetSource properties={node.properties} />
               {node.properties.description ? (
                 <Box>
                   <Typography variant="caption" color="text.secondary">

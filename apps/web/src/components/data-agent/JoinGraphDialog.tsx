@@ -19,6 +19,7 @@ import { yaml } from '@codemirror/lang-yaml';
 import { joinPlanToGraph } from './insightsUtils';
 import type { JoinPlanData, JoinEdgeData } from './insightsUtils';
 import type { GraphNode } from '../../types';
+import { DatasetSource, datasetSourceOf } from '../ontologies/DatasetSource';
 
 // The graph library is a separate chunk, loaded when the dialog first draws a graph.
 const OntologyGraphComponent = lazy(() =>
@@ -164,19 +165,11 @@ export function JoinGraphDialog({ joinPlan, open, onClose }: JoinGraphDialogProp
 
                 {/* Dataset properties */}
                 <Box sx={{ p: 2 }}>
-                  {selectedNode.properties.source ? (
+                  {datasetSourceOf(selectedNode.properties) && (
                     <Box sx={{ mb: 2 }}>
-                      <Typography variant="caption" color="text.secondary">
-                        Source
-                      </Typography>
-                      <Typography
-                        variant="body2"
-                        sx={{ fontFamily: 'monospace', fontSize: '0.875rem' }}
-                      >
-                        {asString(selectedNode.properties.source)}
-                      </Typography>
+                      <DatasetSource properties={selectedNode.properties} />
                     </Box>
-                  ) : null}
+                  )}
 
                   {selectedNode.properties.description ? (
                     <Box sx={{ mb: 2 }}>
