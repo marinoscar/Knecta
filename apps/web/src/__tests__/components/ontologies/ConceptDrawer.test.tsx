@@ -90,6 +90,13 @@ describe('ConceptDrawer header', () => {
     expect(within(drawer).getAllByRole('button', { name: /Download/ }).length).toBeGreaterThan(0);
   });
 
+  it('the Download menu says which semantic model file the mapping names (#766)', async () => {
+    const { user, drawer } = await renderDrawer({ onDownload: vi.fn() });
+    await user.click(within(drawer).getAllByRole('button', { name: /Download/ })[0]);
+    const mapping = await screen.findByRole('menuitem', { name: /^Mapping/ });
+    expect(mapping).toHaveAccessibleDescription(/names the Ossie 0\.3 export of the semantic model/);
+  });
+
   it('Escape closes the drawer and focus returns to what opened it', async () => {
     const user = userEvent.setup();
     render(<Harness initialConcept={null} />);

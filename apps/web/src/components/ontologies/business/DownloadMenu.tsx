@@ -1,9 +1,10 @@
 /**
  * The Download menu of the concept drawer (BO.11): "This concept" as YAML or
  * JSON, and the whole model (ontology, mapping, semantic model) in the format
- * chosen in the menu. Each item names the file it saves.
+ * chosen in the menu. Each item names the file it saves. The mapping refers to
+ * the 0.3 export of the semantic model by file name (#766): a note says so.
  */
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { Box, Divider, ListItemText, ListSubheader, Menu, MenuItem, ToggleButton, ToggleButtonGroup, Typography } from '@mui/material';
 import type { ExportFormat } from '../../../services/businessOntology';
 import { fileStem } from './conceptDetailModel';
@@ -31,6 +32,7 @@ function FileName({ children }: { children: string }) {
 
 export function DownloadMenu({ anchorEl, onClose, onChoose, conceptName, modelName, semanticModelName, hasSemanticModel = true }: DownloadMenuProps) {
   const [format, setFormat] = useState<ExportFormat>('yaml');
+  const noteId = useId();
   const concept = fileStem(conceptName);
   const model = fileStem(modelName ?? 'ontology');
   const semantic = fileStem(semanticModelName ?? 'semantic_model');
@@ -79,7 +81,7 @@ export function DownloadMenu({ anchorEl, onClose, onChoose, conceptName, modelNa
         <ListItemText>Ontology</ListItemText>
         <FileName>{`${model}.ontology.${format}`}</FileName>
       </MenuItem>
-      <MenuItem onClick={() => choose({ scope: 'mapping', format })}>
+      <MenuItem onClick={() => choose({ scope: 'mapping', format })} aria-describedby={noteId}>
         <ListItemText>Mapping</ListItemText>
         <FileName>{`${model}.mapping.${format}`}</FileName>
       </MenuItem>
@@ -87,6 +89,9 @@ export function DownloadMenu({ anchorEl, onClose, onChoose, conceptName, modelNa
         <ListItemText>Semantic model</ListItemText>
         <FileName>{`${semantic}.semantic_model.${format}`}</FileName>
       </MenuItem>
+      <Typography id={noteId} component="li" role="presentation" variant="caption" color="text.secondary" sx={{ px: 2, pt: 0.5, pb: 1, maxWidth: 420 }}>
+        The mapping names the Ossie 0.3 export of the semantic model, from Export on the semantic model page. Keep the files together in one folder.
+      </Typography>
     </Menu>
   );
 }

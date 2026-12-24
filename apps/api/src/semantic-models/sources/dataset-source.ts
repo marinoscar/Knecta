@@ -217,6 +217,24 @@ export function formatDatasetSource(ref: { database?: string | null; schema: str
     .join('.');
 }
 
+/**
+ * The `source` of a table given by its names, outermost first (the
+ * `identifier` of Ossie 0.3); null when they are not one to three. Each is
+ * known to be one name, so one that would read as SQL is quoted as well.
+ */
+export function sourceFromNames(names: readonly string[]): string | null {
+  if (names.length < 1 || names.length > 3) return null;
+  return names
+    .map((name, i) => (needsQuotes(name, i === 0) || /\s/.test(name) || SQL_CHARACTERS.test(name) ? `"${name.replace(/"/g, '""')}"` : name))
+    .join('.');
+}
+
+/** Both are a table and the same one, letter case included: source key, database, schema and table. */
+export function sameTableSource(a: unknown, b: unknown, sources: readonly SourceRef[] = []): boolean {
+  const table = datasetTable(a, sources);
+  return table !== null && JSON.stringify(table) === JSON.stringify(datasetTable(b, sources));
+}
+
 // ─── The source of a dataset ─────────────────────────────────────────────────
 
 /** The `source_key` a dataset states, or null. */

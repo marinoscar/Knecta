@@ -27,6 +27,7 @@ jobs:
       scripts: ${{ steps.filter.outputs.scripts }}
       api: ${{ steps.filter.outputs.api }}
       web: ${{ steps.filter.outputs.web }}
+      ossie: ${{ steps.filter.outputs.ossie }}
       docker-api: ${{ steps.filter.outputs.docker-api }}
       docker-web: ${{ steps.filter.outputs.docker-web }}
     steps:
@@ -62,6 +63,15 @@ jobs:
               - *ci
               - *deps
               - 'apps/web/**'
+            ossie:
+              - *ci
+              - *deps
+              - 'apps/api/src/semantic-models/**'
+              - 'apps/api/src/ontologies/business/**'
+              - 'apps/api/src/benchmarks/packs/**'
+              - 'apps/api/test/conformance/**'
+              - 'scripts/ossie-conformance.mjs'
+              - 'scripts/lib/ossie-conformance.mjs'
             docker-api:
               - *ci
               - 'apps/api/**'
@@ -156,6 +166,31 @@ jobs:
         run: npm test --workspace=api -- --shard=${{ matrix.shard }}/2
         env:
           NODE_ENV: test
+
+  # OS3.1 (#764): the official Apache Ossie validator, at the commit pinned with
+  # the vendored schemas, on every 0.3 document Knecta writes.
+  ossie-conformance:
+    name: Official Ossie Validator
+    needs: changes
+    if: needs.changes.outputs.ossie == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node and dependencies
+        uses: ./.github/actions/setup-node-deps
+
+      - name: Generate Prisma Client
+        run: npx prisma generate
+        working-directory: apps/api
+
+      - name: Install uv
+        run: pipx install uv
+
+      - name: Validate the 0.3 documents
+        run: node scripts/ossie-conformance.mjs
 
   # The whole benchmark feature on real PostgreSQL and Neo4j, through the HTTP
   # API, with a fake chat model: no provider key, no network, no token spent.
@@ -611,7 +646,7 @@ jobs:
     # Always reports, so it can be the single required check: a job skipped by
     # the path filter passes, a failed or cancelled one fails.
     if: always()
-    needs: [changes, scripts, typecheck, api, benchmarks-e2e, dataset-query-integration, ontology-doctor-e2e, password-e2e, web, docker-api, docker-web]
+    needs: [changes, scripts, typecheck, api, ossie-conformance, benchmarks-e2e, dataset-query-integration, ontology-doctor-e2e, password-e2e, web, docker-api, docker-web]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

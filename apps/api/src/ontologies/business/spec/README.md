@@ -2,13 +2,17 @@
 
 These files are copied unchanged from [Apache Ossie](https://github.com/apache/ossie)
 (incubating) at commit
-[`ed7f5afd32420e8f23e8bc9f7bab92fa6a9e0af8`](https://github.com/apache/ossie/tree/ed7f5afd32420e8f23e8bc9f7bab92fa6a9e0af8),
+[`5c13e62a31513dc7dd44e9b5e241878016a282b3`](https://github.com/apache/ossie/tree/5c13e62a31513dc7dd44e9b5e241878016a282b3),
 specification version `0.3.0.dev0` (a draft).
 
 | File | Upstream path |
 |---|---|
 | `ontology.json` | `ontology/ontology.json` |
 | `mapping.json` | `ontology/mapping.json` |
+
+The commit is the pin of the core schema (`src/semantic-models/agent/osi/schema/README.md`)
+and of the official validator that `scripts/ossie-conformance.mjs` runs: move the three
+together.
 
 Licence: Apache License, Version 2.0 (<https://www.apache.org/licenses/LICENSE-2.0>).
 

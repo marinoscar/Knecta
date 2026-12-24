@@ -16,6 +16,7 @@ import { shopModel } from '../src/semantic-models/elements/__tests__/fixtures';
 import { validateAndFixModel } from '../src/semantic-models/agent/validation/structural-validator';
 import { checkOssieDocument } from '../src/semantic-models/agent/osi/ossie-document';
 import { toYaml } from '../src/semantic-models/agent/osi/yaml-serializer';
+import { exportToOssie03 } from '../src/semantic-models/agent/osi/ossie-03';
 import { BULK_TRANSACTION_OPTIONS } from '../src/semantic-models/elements/element-batch';
 
 const id = '123e4567-e89b-12d3-a456-426614174323';
@@ -219,6 +220,102 @@ describe('Semantic model import, validate and export (Integration)', () => {
       expect(res.body.data.ossie.valid).toBe(false);
       expect(res.body.data.ossie.problems[0]).toMatchObject({ pointer: '/semantic_model/0/metrics/0/bogus', element: { kind: 'metric', key: 'total_revenue' } });
       expect(context.prismaMock.semanticModel.update).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('Ossie 0.3 documents (#768)', () => {
+    /** The stored shop model as Knecta exports it. */
+    const shop03 = (): any => exportToOssie03(storedShop()).document;
+    const writable = () => {
+      context.prismaMock.semanticModel.updateMany.mockResolvedValue({ count: 1 });
+      context.prismaMock.semanticModelElement.count.mockResolvedValue(16);
+      context.prismaMock.semanticModelElement.findMany.mockResolvedValue([]);
+      context.prismaMock.semanticModelElement.createMany.mockResolvedValue({ count: 0 });
+      context.prismaMock.semanticModelElement.updateMany.mockResolvedValue({ count: 0 });
+    };
+    const post = async (path: 'import' | 'validate', body: object, status = 200) => {
+      const user = await createMockContributorUser(context);
+      const req = request(server()).post(`/api/semantic-models/${id}/${path}`).set(authHeader(user.accessToken));
+      return (await req.set('If-Match', '3').send(body).expect(status)).body;
+    };
+    const audits = () =>
+      context.prismaMock.auditEvent.create.mock.calls.map((c: any[]) => c[0].data).filter((d: any) => d.action === 'semantic_model.imported');
+
+    /** A described field, an added description, and a metric Knecta cannot carry. */
+    const edited = () => {
+      const doc = shop03();
+      doc.datasets[0].fields[0].description = 'ZZ secret description';
+      doc.metrics.push({ name: 'zz_of_another', expression: { sql: 'AGG(orders.total_revenue)' } });
+      return doc;
+    };
+    const LOSSY = [expect.objectContaining({ code: 'metric_agg_dropped', element: { kind: 'metric', key: 'zz_of_another' } })];
+
+    describe.each(['replace', 'merge'] as const)('mode %s', (mode) => {
+      it('a dry run answers the version, the diff and the lossy mappings, and writes nothing', async () => {
+        const res = await post('import', { document: toYaml(edited()), mode, dryRun: true });
+        expect(res.data).toMatchObject({ valid: true, specVersion: '0.3.0.dev0', lossy: LOSSY, documentChanged: true });
+        expect(res.data.diff.field.changed).toEqual(['customers.customer_id']);
+        expect(res.data.diff.metric).toEqual({ added: [], changed: [], removed: [] });
+        expect(context.prismaMock.semanticModel.updateMany).not.toHaveBeenCalled();
+        expect(audits()).toEqual([]);
+      });
+
+      it('applied, stores the 0.1.1 shape and audits the version and a count, no document text', async () => {
+        writable();
+        const res = await post('import', { document: edited(), mode });
+        expect(res.data).toMatchObject({ dryRun: false, specVersion: '0.3.0.dev0', lossy: LOSSY, modelVersion: 4 });
+        const { data } = context.prismaMock.semanticModel.updateMany.mock.calls[0][0] as any;
+        expect(data.model.version).toBe('0.1.1');
+        expect(data.model.semantic_model[0].datasets[0].fields[0].description).toBe('ZZ secret description');
+        expect(data.specVersion).toBe('0.1.1');
+        expect(JSON.stringify(data.model)).not.toMatch(/nonportable|zz_of_another/);
+        expect(audits()[0].meta).toMatchObject({ mode, specVersion: '0.3.0.dev0', lossyMappings: 1, changed: 1, removed: 0 });
+        expect(JSON.stringify(audits()[0].meta)).not.toMatch(/ZZ secret|AGG\(|zz_of_another|db\.public|Revenue/);
+      });
+    });
+
+    const invalid = () => {
+      const doc = shop03();
+      doc.datasets[1].fields[0].datatype = 'Money';
+      return doc;
+    };
+    const SCHEMA_PROBLEM = expect.objectContaining({
+      source: 'ossie',
+      pointer: '/datasets/1/fields/0/datatype',
+      element: { kind: 'field', key: 'orders.order_id' },
+    });
+
+    it.each(['replace', 'merge'])('a schema-invalid document is 422 applied and 200 as a dry run (%s)', async (mode) => {
+      const refused = await post('import', { document: invalid(), mode }, 422);
+      expect(refused.code).toBe('IMPORT_INVALID');
+      expect(refused.details.specVersion).toBe('0.3.0.dev0');
+      expect(refused.details.problems).toEqual([SCHEMA_PROBLEM]);
+      const dry = await post('import', { document: invalid(), mode, dryRun: true });
+      expect(dry.data).toMatchObject({ valid: false, specVersion: '0.3.0.dev0', diff: null, lossy: [], documentChanged: false });
+      expect(dry.data.problems).toEqual([SCHEMA_PROBLEM]);
+      expect(context.prismaMock.semanticModel.updateMany).not.toHaveBeenCalled();
+      expect(audits()).toEqual([]);
+    });
+
+    it('validate answers the 0.3 schema and the lossy mappings, and stores nothing', async () => {
+      const ok = await post('validate', { document: toYaml(edited()) });
+      expect(ok.data).toMatchObject({ stored: false, ossie: { specVersion: '0.3.0.dev0', valid: true }, lossy: LOSSY, knecta: { valid: true } });
+      const bad = await post('validate', { document: invalid() });
+      expect(bad.data).toMatchObject({ ossie: { specVersion: '0.3.0.dev0', valid: false }, lossy: [] });
+      expect(bad.data.ossie.problems).toEqual([SCHEMA_PROBLEM]);
+      expect(context.prismaMock.semanticModel.update).not.toHaveBeenCalled();
+    });
+
+    it('a 0.1.1 document has its version and no lossy mapping', async () => {
+      const imported = await post('import', { document: storedShop(), mode: 'replace', dryRun: true });
+      expect(imported.data).toMatchObject({ specVersion: '0.1.1', lossy: [], documentChanged: false });
+      const validated = await post('validate', { document: storedShop() });
+      expect(validated.data).toMatchObject({ lossy: [], ossie: { specVersion: '0.1.1' } });
+    });
+
+    it('another version is still OSSIE_VERSION_UNSUPPORTED', async () => {
+      const res = await post('import', { document: { ...shop03(), version: '0.2.0' }, mode: 'replace', dryRun: true }, 422);
+      expect(res.code).toBe('OSSIE_VERSION_UNSUPPORTED');
     });
   });
 

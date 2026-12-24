@@ -757,8 +757,8 @@ const SM_IMPORT_DIFF = {
   relationship: smKind(['orders_promotions'], [], []),
   metric: smKind(['promotion_uplift'], ['total_revenue'], ['count_distinct_order_id']),
 };
-const smImportCounts = () => {
-  const per = Object.fromEntries(Object.entries(SM_IMPORT_DIFF).map(([k, d]) => [k, smKindCount(d)]));
+const smImportCounts = (diff = SM_IMPORT_DIFF) => {
+  const per = Object.fromEntries(Object.entries(diff).map(([k, d]) => [k, smKindCount(d)]));
   const total = Object.values(per).reduce((t, c) => ({ added: t.added + c.added, changed: t.changed + c.changed, removed: t.removed + c.removed }), { added: 0, changed: 0, removed: 0 });
   return { ...per, total };
 };
@@ -772,6 +772,35 @@ const SM_IMPORT_DRY_RUN = {
   diff: SM_IMPORT_DIFF, counts: smImportCounts(), modelChanged: false, documentChanged: true,
   sources: { status: 'checked', checked: 2, missing: [{ dataset: 'promotions', source: 'ANALYTICS.SALES.PROMOTIONS', pointer: '/semantic_model/0/datasets/1/source' }], unchecked: [] },
   specVersion: '0.1.1', modelVersion: 7,
+};
+// #768: the dry run of an Ossie 0.3 document from another tool, with details the stored 0.1.1 shape cannot hold.
+const SM768_TEXT = [
+  'version: 0.3.0.dev0',
+  'name: Ventas',
+  'datasets:',
+  '  - name: tiendas',
+  '    source: { kind: table, identifier: [ANALYTICS, VENTAS, TIENDAS] }',
+  '  - name: vendedores',
+  '    source: { kind: table, identifier: [ANALYTICS, VENTAS, VENDEDORES] }',
+  '',
+].join('\n');
+const SM768_DIFF = {
+  dataset: smKind(['tiendas', 'vendedores']),
+  field: smKind(['tiendas.tienda_id', 'tiendas.fecha_apertura', 'tiendas.provincia', 'vendedores.vendedor_id', 'vendedores.tienda_id']),
+  relationship: smKind(['vendedores_tiendas']),
+  metric: smKind(['ventas_por_tienda', 'tiendas_abiertas']),
+};
+const sm768Lossy = (code, kind, key, pointer, detail) => ({ pointer, code, element: { kind, key }, ...(detail ? { detail } : {}) });
+const SM768_DRY_RUN = {
+  ...SM_IMPORT_DRY_RUN, mode: 'merge', warnings: [], fixedIssues: [], specVersion: '0.3.0.dev0', diff: SM768_DIFF, counts: smImportCounts(SM768_DIFF),
+  sources: { status: 'checked', checked: 2, missing: [], unchecked: [] },
+  lossy: [
+    sm768Lossy('dialect_dropped', 'field', 'tiendas.fecha_apertura', '/datasets/0/fields/1/expression/nonportable_dialects/0', 'BIGQUERY'),
+    sm768Lossy('dataset_metric_dropped', 'metric', 'tiendas::ventas_promedio', '/datasets/0/metrics/0'),
+    sm768Lossy('hidden_dropped', 'field', 'vendedores.vendedor_id', '/datasets/1/fields/0/extended_metadata/hidden'),
+    sm768Lossy('dialect_dropped', 'metric', 'ventas_por_tienda', '/metrics/0/expression/nonportable_dialects/0', 'BIGQUERY'),
+    sm768Lossy('desired_direction_dropped', 'metric', 'ventas_por_tienda', '/metrics/0/extended_metadata/desired_direction'),
+  ],
 };
 const SM_VALIDATION = {
   stored: true, modelVersion: 7, validatedAt: ago(0),
@@ -2486,6 +2515,20 @@ const SHOTS = [
       await p.getByRole('button', { name: 'Dry run' }).click();
       await p.getByTestId('import-preview').waitFor();
       // The shot shows the dry run: the dialog scrolls to the summary and the diff.
+      await p.getByTestId('import-preview').evaluate((el) => el.scrollIntoView({ block: 'start' }));
+      await p.waitForTimeout(400);
+    },
+  },
+  // #768: the same dialog after the dry run of an Ossie 0.3 document: the version read and what will be left out
+  {
+    name: 'semantic-model-import-ossie-03', path: '/semantic-models/m-1', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200,
+    respond: (method, path) => (method === 'POST' && /\/semantic-models\/m-1\/import$/.test(path) ? SM768_DRY_RUN : undefined),
+    action: async (p, vp) => {
+      await headerAction(p, vp, 'Import');
+      await p.getByRole('button', { name: 'Paste text' }).click();
+      await p.getByRole('textbox', { name: 'Ossie document text' }).fill(SM768_TEXT);
+      await p.getByRole('button', { name: 'Dry run' }).click();
+      await p.getByTestId('ossie-03-left-out').waitFor();
       await p.getByTestId('import-preview').evaluate((el) => el.scrollIntoView({ block: 'start' }));
       await p.waitForTimeout(400);
     },

@@ -21,9 +21,9 @@ export const OSSIE_03_IS_DEVELOPMENT_VERSION = true;
 export const OSSIE_03_SCHEMA_SOURCE = {
   repository: 'https://github.com/apache/ossie',
   branch: 'main',
-  commit: 'ac32edbe3ba1a3c888a22d1eb8a8268a85307860',
+  commit: '5c13e62a31513dc7dd44e9b5e241878016a282b3',
   path: 'core-spec/ossie-schema.json',
-  url: 'https://raw.githubusercontent.com/apache/ossie/ac32edbe3ba1a3c888a22d1eb8a8268a85307860/core-spec/ossie-schema.json',
+  url: 'https://raw.githubusercontent.com/apache/ossie/5c13e62a31513dc7dd44e9b5e241878016a282b3/core-spec/ossie-schema.json',
   sha256: 'b19c09a4f917130f0027e97904497cf72fd643e6c88d4d7631c7f36f0862e244',
   file: 'ossie-schema-0.3.0.dev0.json',
 } as const;

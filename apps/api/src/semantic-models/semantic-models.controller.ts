@@ -365,11 +365,13 @@ export class SemanticModelsController {
   @HttpCode(HttpStatus.OK)
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
   @ApiOperation({
-    summary: 'Import an Ossie 0.1.1 document into a semantic model (semantic_models:write)',
+    summary: 'Import an Ossie document (0.1.1 or 0.3.0.dev0) into a semantic model (semantic_models:write)',
     description:
       'Body { document (YAML or JSON text, or an object), format?: yaml|json, mode: replace|merge, dryRun?, sourceMap? }. ' +
       'replace makes the document the model; merge adds and updates datasets, fields, relationships and metrics by name and never removes one. ' +
-      'The document is checked by the structural validator and the pinned Ossie 0.1.1 schema. dryRun returns the diff per kind ' +
+      'The document is checked by the structural validator and the pinned Ossie schema of its version. A 0.3.0.dev0 document (a development version) ' +
+      'is read in the 0.1.1 shape Knecta stores; lossy lists what 0.1.1 has no place for, which is left out ({ pointer, code, element, detail? }). ' +
+      'Pointers go into the document as given, except those with document: result in a merge. dryRun returns the diff per kind ' +
       '({ added, changed, removed } element keys), problems and warnings and saves nothing. Applying needs If-Match (the model version): ' +
       '428 IF_MATCH_REQUIRED when absent, 409 MODEL_VERSION_STALE when stale, 422 IMPORT_INVALID with details.problems. Added and changed ' +
       'elements get origin imported, needs_review, not_checked. Each dataset goes to the source of the model its source_key, else its database, ' +
@@ -383,7 +385,8 @@ export class SemanticModelsController {
     status: 200,
     description:
       '{ dryRun, mode, valid, problems, warnings, fixedIssues, diff: { dataset|field|relationship|metric: { added, changed, removed } }, ' +
-      'counts, modelChanged, documentChanged, sources, sourceMapping? (dry run: [{ dataset, sourceKey }]), normalization, specVersion, ' +
+      'counts, modelChanged, documentChanged, sources, sourceMapping? (dry run: [{ dataset, sourceKey }]), normalization, ' +
+      'specVersion (0.1.1 or 0.3.0.dev0, of the document), lossy: [{ pointer, code, element: { kind, key } or null, detail? }] (empty for 0.1.1), ' +
       'modelVersion, elements? }',
   })
   @ApiResponse({ status: 400, description: 'Invalid request body, or an If-Match that is not a version' })
@@ -393,7 +396,7 @@ export class SemanticModelsController {
   @ApiResponse({
     status: 422,
     description:
-      'IMPORT_UNREADABLE (not YAML or JSON, or not an object), IMPORT_TOO_LARGE, OSSIE_VERSION_UNSUPPORTED (0.3 import is not supported), ' +
+      'IMPORT_UNREADABLE (not YAML or JSON, or not an object), IMPORT_TOO_LARGE, OSSIE_VERSION_UNSUPPORTED (neither 0.1.1 nor 0.3.0.dev0), ' +
       'IMPORT_INVALID; details.problems = [{ source, severity, pointer, message, element?, document?, line?, column? }]; ' +
       'IMPORT_SOURCE_UNMAPPED; details.unmapped = [{ dataset, source }]',
   })
@@ -415,13 +418,14 @@ export class SemanticModelsController {
     description:
       'Without a document, checks the stored model and stores the Ossie result (specVersion, specValid, specProblems, specValidatedAt; ' +
       'the model version is unchanged). With { document, format? } (YAML or JSON text, or an object) checks that document and stores nothing. ' +
-      'Returns ossie (the pinned 0.1.1 schema) and knecta (structural and reference checks, and dataset sources on the connection).',
+      'Returns ossie (the pinned schema of the document version, 0.1.1 or 0.3.0.dev0) and knecta (structural and reference checks, and dataset sources ' +
+      'on the connection; of a 0.3 document in the 0.1.1 shape it is read as), and lossy, what an import of a 0.3 document would leave out.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiResponse({
     status: 200,
     description:
-      '{ stored, modelVersion, validatedAt, ossie: { specVersion, valid, problems, truncated }, knecta: { valid, problems, warnings, fixedIssues, sources } }',
+      '{ stored, modelVersion, validatedAt, ossie: { specVersion, valid, problems, truncated }, lossy: [{ pointer, code, element, detail? }], knecta: { valid, problems, warnings, fixedIssues, sources } }',
   })
   @ApiBody({ type: ValidateStoredModelDto, required: false })
   @ApiResponse({ status: 400, description: 'Invalid request body' })

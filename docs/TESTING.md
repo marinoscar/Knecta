@@ -11,14 +11,15 @@ This document describes the testing strategy, frameworks, and conventions used i
 5. [Mocking Strategies](#mocking-strategies)
 6. [Writing New Tests](#writing-new-tests)
 7. [Continuous Integration](#continuous-integration)
-8. [Benchmarks](#benchmarks)
-9. [Password Sign-In Tests](#password-sign-in-tests-epic-381)
-10. [Business Ontology Tests](#business-ontology-tests-epic-202)
-11. [Ontology Build Scale Check](#ontology-build-scale-check-epic-690)
-12. [Ontology Doctor Tests](#ontology-doctor-tests-epic-565)
-13. [Semantic Model Authoring Tests](#semantic-model-authoring-tests-epic-618)
-14. [Test Configuration](#test-configuration)
-15. [Best Practices](#best-practices)
+8. [Official Ossie Validator](#official-ossie-validator)
+9. [Benchmarks](#benchmarks)
+10. [Password Sign-In Tests](#password-sign-in-tests-epic-381)
+11. [Business Ontology Tests](#business-ontology-tests-epic-202)
+12. [Ontology Build Scale Check](#ontology-build-scale-check-epic-690)
+13. [Ontology Doctor Tests](#ontology-doctor-tests-epic-565)
+14. [Semantic Model Authoring Tests](#semantic-model-authoring-tests-epic-618)
+15. [Test Configuration](#test-configuration)
+16. [Best Practices](#best-practices)
 
 ## Testing Framework Overview
 
@@ -600,6 +601,7 @@ render(
 | Agent Instructions Sync and Script Tests | `AGENTS.md`, `CLAUDE.md`, `scripts/**` | `node scripts/check-agent-sync.mjs`, `npm run test:scripts` |
 | Typecheck | `apps/api/**`, `apps/web/**`, `package.json`, `package-lock.json`, `tsconfig.base.json` | Prisma generate and the API typecheck when the API paths changed; the web typecheck when the web paths changed. No test shard runs a typecheck |
 | API Tests (1/2 and 2/2) | `apps/api/**` and the same root files | Prisma generate, API Jest tests in 2 shards |
+| Official Ossie Validator | `apps/api/src/semantic-models/**`, `apps/api/src/ontologies/business/**`, `apps/api/src/benchmarks/packs/**`, `apps/api/test/conformance/**`, the script and the same root files | `node scripts/ossie-conformance.mjs` (see "Official Ossie Validator") |
 | Benchmarks End to End (fake model) | `apps/api/**` and the same root files | The benchmarks end-to-end test on PostgreSQL 16 and Neo4j 5 service containers (see "End-to-end test (fake model)") |
 | Password Sign-in End to End | `apps/api/**`, `apps/web/**` and the same root files | The password API lifecycle tests on PostgreSQL, then the browser end-to-end test, headful under a virtual display |
 | Web Tests (1/6 to 6/6) | `apps/web/**` and the same root files | Vitest in 6 shards |
@@ -627,6 +629,18 @@ To add a job:
 1. Add a filter for its paths in "Detect Changes" and an output for it.
 2. Add the job with `needs: changes` and `if: needs.changes.outputs.<name> == 'true'`.
 3. Add the job to the `needs` list of "CI Result".
+
+## Official Ossie Validator
+
+```bash
+node scripts/ossie-conformance.mjs [--keep]
+```
+
+Runs the upstream `validation/validate.py`, at the pinned commit, on every 0.3 document Knecta writes: the semantic model export of `knecta-fixture`, `knecta-scale` and the replayed generated model, and the ontology and mapping seeded from each. The spec `apps/api/test/conformance/ossie-documents.spec.ts` writes them as the downloads do (on its own, in `npm test`, it checks the schema, the seed's validity and that each mapping `iri` names a written file). A document fails when the validator refuses it, when its cross-document checks are skipped, or, for the two gold models, when a field or metric has no portable SQL.
+
+It needs the installed dependencies, a generated Prisma client, `git` and [`uv`](https://docs.astral.sh/uv/); no model, database or warehouse. It fetches the pinned commit into a temporary folder, or uses the checkout in `OSSIE_REPO_DIR`, which must be at that commit. The validator's Python dependencies are resolved as of the commit's date. `--keep` leaves the documents and prints their folder. Exit code 0: all pass; 1: a document failed; 2: the check did not run (the spec that writes the documents failing included). The script's deciding parts are tested in `scripts/lib/ossie-conformance.test.mjs` (`npm run test:scripts`).
+
+**Moving the pin** (one PR): one upstream commit covers the core schema, the ontology and mapping schemas, the examples and the validator. Copy the files; update `OSSIE_03_SCHEMA_SOURCE` (`ossie-03/schema-validator.ts`, where the script reads the commit), both schema READMEs, `apps/api/test/fixtures/ossie/README.md`, the commit in `business.types.ts` and the example checksums in the conformance spec; then fix the adapters until the specs and the script pass.
 
 ## Benchmarks
 

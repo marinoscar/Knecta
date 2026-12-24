@@ -65,10 +65,21 @@ type Obj = Record<string, any>;
 
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
 
-/** Stable JSON: keys sorted, so key order never reads as an edit. */
+/**
+ * Stable JSON: keys sorted, so key order never reads as an edit. The `data` of
+ * an Ossie extension is JSON in a string: it is compared by content too.
+ */
 export function stableJson(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(stableJson).join(',')}]`;
   if (isObj(value)) {
+    if (typeof value.vendor_name === 'string' && typeof value.data === 'string') {
+      try {
+        const { data, ...entry } = value;
+        return stableJson({ ...entry, json: JSON.parse(data) });
+      } catch {
+        /* not JSON: compared as text below */
+      }
+    }
     return `{${Object.keys(value)
       .sort()
       .filter((k) => value[k] !== undefined)

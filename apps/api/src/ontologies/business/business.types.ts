@@ -3,7 +3,7 @@
  *
  * The document types mirror the Apache Ossie ontology and mapping drafts,
  * `ontology/ontology.json` and `ontology/mapping.json` at commit
- * ed7f5afd32420e8f23e8bc9f7bab92fa6a9e0af8 (specification version 0.3.0.dev0),
+ * 5c13e62a31513dc7dd44e9b5e241878016a282b3 (specification version 0.3.0.dev0),
  * vendored unchanged in `./spec/`. Field names keep the Ossie snake_case so a
  * parsed YAML or JSON document is assignable as is.
  *
@@ -206,6 +206,12 @@ export interface SemanticModelLike {
 export interface BusinessValidationInput {
   /** The whole ontology document (after the change being validated). */
   ontology: unknown;
+  /**
+   * Set for a whole document given by a person (import, validate): the
+   * `version` it had, which must be the spec version. Left out for a document
+   * put together in code, whose version is checked only when present.
+   */
+  givenVersion?: { version: unknown };
   /** The mapping document, if any. */
   mapping?: unknown;
   /** The stored semantic model JSON, for `dataset.field` checks in mapping expressions. */
