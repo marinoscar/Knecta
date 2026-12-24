@@ -2,8 +2,8 @@
  * #675 adversarial review, on a real PostgreSQL: each way the warehouse under a
  * query dataset can break, what a check-up says of it, and what it never does
  * (write, or repeat the query or a value). Harness as in
- * ontology-doctor-query-datasets.pg.integration.spec.ts. A test named
- * "DEFECT: ..." states the wanted behaviour and fails today.
+ * ontology-doctor-query-datasets.pg.integration.spec.ts. Every test states
+ * the behaviour as built: the defects the review found are fixed.
  *
  * Opt-in: runs only with ONTOLOGY_DOCTOR_IT=1 (see ./helpers/doctor-pg.helper).
  */
@@ -435,20 +435,24 @@ describeDoctorPg('The Ontology Doctor and query datasets, adversarial (#675)', (
       expect(full.find('verified_query_dry_run_failed')).toEqual([]);
     });
 
-    it('a broken verified query over a sound query dataset never reads as healthy', async () => {
-      // Not run at all until #674: it names a dataset where the warehouse has no table
-      await prisma.dataAgentVerifiedQuery.create({
+    it('a broken verified query over a sound query dataset is found by the full examination, never read as healthy', async () => {
+      // Dry-run with the query of the dataset in front (#674): the warehouse refuses the column the verified query names
+      const { id } = await prisma.dataAgentVerifiedQuery.create({
         data: { ontologyId, question: 'how much', sql: 'SELECT sum(nope) FROM customer_totals', status: 'active', createdByUserId: adminId },
       });
-      expect((await examine('quick')).run.verdict).toBe('needs_attention');
+      expect((await examine('quick')).run.verdict).not.toBe('healthy');
       const full = await examine('full');
-      expect(full.run.verdict).toBe('needs_attention');
-      expect(full.find('verified_query_dry_run_inconclusive')[0].evidence.reason).toBe('query_dataset_not_supported_yet');
+      expect(full.run.verdict).toBe('needs_treatment');
+      expect(full.find('verified_query_dry_run_inconclusive')).toEqual([]);
+      const [failed] = full.find('verified_query_dry_run_failed');
+      expect(failed).toMatchObject({ severity: 'breaking', causedBy: null, subject: { kind: 'verified_query', key: id } });
+      // The author's own mistake, not the dataset's: the engine's code and nothing of its message
+      expect(failed.evidence).toEqual({ reason: 'query_failed', engineCode: '42703' });
     });
   });
 
   describe('an acknowledged finding', () => {
-    it('DEFECT: acknowledging a removed table does not hide a second table of the query that goes later', async () => {
+    it('acknowledging a removed table does not hide a second table of the query that goes later', async () => {
       await warehouse('CREATE TABLE shop675.rates (id integer PRIMARY KEY)', 'INSERT INTO shop675.rates SELECT generate_series(1, 60)');
       await save(`SELECT c.id, c.name, 1::numeric AS total FROM shop675.customers c JOIN shop675.order_lines l ON l.id = c.id JOIN shop675.rates r ON r.id = c.id WHERE c.name <> '${MARKER}'`);
       expect((await examine('quick')).run.verdict).toBe('healthy');
@@ -487,7 +491,7 @@ describeDoctorPg('The Ontology Doctor and query datasets, adversarial (#675)', (
       expect(run.run.verdict).toBe('needs_attention');
     });
 
-    it('DEFECT: with the shortest allowed run limit (30 s), one hanging query does not fail the whole check-up', async () => {
+    it('with the shortest allowed run limit (30 s), one hanging query does not fail the whole check-up', async () => {
       const settings = (timeoutSeconds: number) =>
         http().patch('/api/system-settings').set('Authorization', `Bearer ${admin}`).send({ ontologyDoctor: { quick: { timeoutSeconds } } }).expect(200);
       await settings(30);

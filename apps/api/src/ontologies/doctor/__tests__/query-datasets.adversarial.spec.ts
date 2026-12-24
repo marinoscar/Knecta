@@ -1048,12 +1048,23 @@ describe('Ontology Doctor, query datasets: adversarial (#675)', () => {
     });
 
     describe('a verified query over a query dataset (item 7)', () => {
-      it('is inconclusive in the full examination, and its sentence says it was not checked', async () => {
+      it('is dry-run through the query of the dataset in the full examination: no "not checked" finding', async () => {
         const { prepared, judged } = await setup().check('full');
+        expect(of(prepared, 'verified_query_dry_run_inconclusive')).toEqual([]);
+        expect(of(prepared, 'verified_query_dry_run_failed')).toEqual([]);
+        expect(exported(prepared, judged, 'full').text).not.toContain('This check does not run such a query yet');
+      });
+
+      it('over a dataset whose query reads several connections it stays inconclusive, and its sentence says why', async () => {
+        const several = fixture(SQL, (i) => {
+          const dataset: any = i.model.semantic_model[0].datasets.find((d) => d.name === 'top_customers');
+          setDatasetQuery(dataset, SQL, ['main', 'other']);
+        });
+        const { prepared, judged } = await setup({ input: several }).check('full');
         const [query] = of(prepared, 'verified_query_dry_run_inconclusive');
         expect(query).toMatchObject({ severity: 'inconclusive', evidence: { reason: 'query_dataset_not_supported_yet' } });
         expect(judged.verdict).toBe('needs_attention');
-        expect(exported(prepared, judged, 'full').text).toContain('This check does not run such a query yet, so it was not checked.');
+        expect(exported(prepared, judged, 'full').text).toContain('It reads a dataset whose query reads tables of several connections. This check does not run such a query yet, so it was not checked.');
       });
     });
   });

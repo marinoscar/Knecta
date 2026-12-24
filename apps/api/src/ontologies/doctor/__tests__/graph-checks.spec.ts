@@ -1,7 +1,10 @@
 import { FINDING_CATALOGUE } from '../doctor.types';
 import { GRAPH_CHECK_SKIPPED, GraphCheckInput, expectedPhysicalCounts, runGraphChecks } from '../checks/graph-checks';
 import type { GraphCountResult } from '../graph-count-reader.service';
-import { doctorFixture } from './doctor-fixture';
+import { setDatasetQuery } from '../../../semantic-models/sources/dataset-source';
+import { buildGraphPayload, graphPayloadCounts } from '../../utils/graph-payload.util';
+import { dataset, doctorFixture, plainField } from './doctor-fixture';
+import { ONE_SOURCE } from './fake-warehouse';
 
 const PHYSICAL = expectedPhysicalCounts(doctorFixture().model)!;
 const BUSINESS = { Concept: 3, ConceptRelationship: 2 };
@@ -196,5 +199,22 @@ describe('runGraphChecks', () => {
     for (const f of findings) {
       expect(FINDING_CATALOGUE[f.code]).toMatchObject({ layer: f.layer, defaultSeverity: f.severity, tier: 'quick' });
     }
+  });
+});
+
+describe('a dataset from a query in the graph (#675)', () => {
+  it('counts as the graph writer counts it: the source kind of a dataset changes no count, so nothing is reported twice', () => {
+    const { model } = doctorFixture((i) => {
+      const view: any = dataset('top_customers', 'placeholder', [plainField('customer_id', 'customer_id', 'integer'), plainField('total', 'total', 'numeric')], { primary_key: ['customer_id'] });
+      setDatasetQuery(view, 'SELECT customer_id, SUM(amount) AS total FROM sales.orders GROUP BY customer_id', ['main']);
+      i.model.semantic_model[0].datasets.push(view);
+    });
+    // The writer builds the payload with the sources of the model (`sourceKind`, `sourceTables` on the node); the check counts labels only
+    const written = buildGraphPayload(model, ONE_SOURCE);
+    expect(written.datasetNodes.find((d) => d.name === 'top_customers')).toMatchObject({ sourceKind: 'query' });
+    const expected = expectedPhysicalCounts(model)!;
+    expect(expected).toEqual(graphPayloadCounts(written));
+    expect(expected.Dataset).toBe(PHYSICAL.Dataset + 1);
+    expect(runGraphChecks(input({ expected: { physical: expected, business: BUSINESS }, actual: { reachable: true, physical: graphPayloadCounts(written), business: BUSINESS } }))).toEqual({ findings: [] });
   });
 });

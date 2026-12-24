@@ -373,7 +373,7 @@ describe('Ontology Doctor: datasets from a query (#675)', () => {
   });
 
   describe('the full examination', () => {
-    it('proves the key, the relationship and the metric of a query dataset for real; its verified query is inconclusive', async () => {
+    it('proves the key, the relationship and the metric of a query dataset for real, and dry-runs its verified query through the query', async () => {
       const s = setup();
       const { prepared, judged } = await s.check('full');
 
@@ -389,11 +389,17 @@ describe('Ontology Doctor: datasets from a query (#675)', () => {
       expect(reasons).not.toContain('query_dataset_not_supported_yet');
       expect(s.discovery.runRelationshipProof.mock.calls.some(([, , request]: any[]) => JSON.stringify(request).includes('relation'))).toBe(true);
       expect(prepared.filter((f) => f.subject.key === 'Top total').map((f) => f.evidence.reason)).not.toContain('query_dataset_not_supported_yet');
-      // No wrapping of a verified query here (#674): not run, so not healthy
-      const [query] = of(prepared, 'verified_query_dry_run_inconclusive').filter((f) => f.subject.key === QUERY_ID);
-      expect(query).toMatchObject({ severity: 'inconclusive', evidence: { reason: 'query_dataset_not_supported_yet' } });
-      expect(s.discovery.validateQuery.mock.calls.every(([, sql]: any[]) => !/top_customers ORDER BY/.test(String(sql)))).toBe(true);
-      expect(judged.verdict).toBe('needs_attention');
+      // Its verified query is dry-run with the checked query of the dataset in front (#674), and passes
+      expect(prepared.filter((f) => f.subject.key === QUERY_ID)).toEqual([]);
+      const wrapped = s.discovery.validateQuery.mock.calls.map(([, sql]: any[]) => String(sql)).filter((sql: string) => /top_customers ORDER BY total DESC$/.test(sql));
+      expect(wrapped).toHaveLength(1);
+      expect(wrapped[0]).toMatch(/^WITH top_customers AS \(/);
+      expect(() => validateReadOnly(wrapped[0], { dialect: 'postgresql' })).not.toThrow();
+      expect(prepared.map((f) => f.evidence.reason)).not.toContain('query_dataset_not_supported_yet');
+      // The catalog comparison could not compare it (no table of that name); its dry run judged it, so no gap is left
+      const queries = judged.layers.find((l) => l.layer === 'verified_queries')!;
+      expect([queries.status, queries.notes ?? []]).toEqual(['ok', []]);
+      expect((await s.check('quick')).judged.layers.find((l) => l.layer === 'verified_queries')).toMatchObject({ status: 'inconclusive', notes: ['queries_not_compared:1'] });
     });
 
     it.each([
