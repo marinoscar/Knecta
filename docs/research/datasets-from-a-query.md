@@ -572,7 +572,7 @@ Add to `FINDING_CATALOGUE` (`doctor.types.ts`), `finding-text.ts`, the web's `fi
 
 ### 15.3 As built (#675, 2026-12-24)
 
-Sections 15.1 and 15.2 are the plan. The behaviour as built is in [ONTOLOGY-DOCTOR.md](../specs/ONTOLOGY-DOCTOR.md#query-datasets). The ten codes and the two treatment actions are as planned. The quick check-up runs each query once with zero rows, within the check-up's own time; the full examination reads at most 1000 rows of each, proves the key, and proves and dry-runs the relationships and metrics over a query dataset. A finding about a dataset as a whole is one per dataset (not one per table), with a cause in its subject that is part of its identity. Where it differs, see points 108 and later in section 21.
+Sections 15.1 and 15.2 are the plan. The behaviour as built is in [ONTOLOGY-DOCTOR.md](../specs/ONTOLOGY-DOCTOR.md#query-datasets). The ten codes and the two treatment actions are as planned. The quick check-up runs each query once with zero rows, within the check-up's own time; the full examination reads at most 1000 rows of each, proves the key, and proves and dry-runs the relationships and metrics over a query dataset. A finding about a dataset as a whole is one per dataset (not one per table), with a cause in its subject that is part of its identity. Where it differs, see points 130 and later in section 21.
 
 ## 16. Several sources (#676)
 
@@ -735,7 +735,7 @@ Where this section and an earlier point differ, this section says what was built
 85. **The key statements quote with `"`** (PostgreSQL, Snowflake and DuckDB), over the result's own column names, and each ends with `LIMIT 1`.
 86. **Not exercised:** Snowflake and DuckDB. Relationship proofs and the other readers over a query dataset are built by #673 (point 95).
 87. **A `PUT` that runs the zero-row run counts as a query test** (20 per user per minute, 429 `RATE_LIMITED`), dry run included. A replace that keeps the query is not counted.
-88. **A proof or metric dry run over a query dataset sent nothing to the warehouse** until #673, with `QUERY_DATASET_NOT_SUPPORTED_YET`. Since #673 both read the query (point 95). The reason remains for the Doctor's full examination (until #675) and a query over several sources (until #676).
+88. **A proof or metric dry run over a query dataset sent nothing to the warehouse** until #673, with `QUERY_DATASET_NOT_SUPPORTED_YET`. Since #673 both read the query (point 95). The reason remains for a query over several sources (until #676).
 89. **The Doctor export leaves that reason out for now** (the allow-list in `doctor-export.ts`), and the finding sentences have no entry for it.
 90. **Fixed by #673: a doubled quote inside a quoted name** (`AS "a""b"`) is now parsed correctly (point 105).
 91. **The guards read the model's sources since #673.** A caller that passes none (the Doctor) is still answered `QUERY_DATASET_NOT_SUPPORTED_YET`.
@@ -813,8 +813,8 @@ Where this section and an earlier point differ, this section says what was built
 
 130. **The time limit of a statement over a dataset query is a 30 second constant** in the Doctor (`QUERY_DRY_RUN_TIMEOUT_MS`), not `testTimeoutSeconds` or a new setting. It also limits the key proof.
 131. **`ontologies/field-dependents.ts` has no table to query dataset link**, unlike section 15.2. Only `dependency-index.ts` has it.
-132. **A verified query that names a query dataset is `inconclusive`** in a full examination (`query_dataset_not_supported_yet`) and is never sent, until it is dry-run with the wrapping of #674.
-133. **A finding stores its reason in lower case** (`query_dataset_not_supported_yet`, `query_not_read_only`), and the export now holds both.
+132. **A verified query that names a query dataset is dry-run with the wrapping of #674** in a full examination. It is `verified_query_dry_run_failed` (breaking) when the database refuses it, when the dataset's query fails (`query_dataset_fails`, naming the dataset, folded under the dataset's own finding when there is one) and when it can no longer be validated as written (`table_not_a_dataset`, `statement_not_read`, `dataset_reference_not_supported`, `dataset_name_redefined`; nothing sent). It stays `inconclusive` and unsent over a dataset whose query reads several connections (`query_dataset_not_supported_yet`), is on another connection, or no longer passes the read-only rules. A quick check-up cannot compare such a query with the catalog (`queries_not_compared`).
+133. **A finding stores its reason in lower case** (`query_dataset_not_supported_yet`, `query_not_read_only`, `query_dataset_fails`, `table_not_a_dataset`), and the export holds them.
 134. **`dataset_without_table` is no longer raised for a query dataset.**
 135. **A function that writes is found only by the full examination** (`query_not_read_only`, `write_refused`). Quick check-ups keep that finding while the model is the same.
 136. **A zero-row run does not find a failure that needs rows.**
