@@ -107,6 +107,12 @@ describe('runRelationshipProofs', () => {
     expect(result.findings[0].severity).toBe('degraded');
   });
 
+  it('raises nothing when the columns that match as well repeat the key (#758)', async () => {
+    const client = fakeClient({ runRelationshipProof: async (_c, _d, request) => ({ data: proofAnswer(request, { sameRows: 99 }) }) });
+    expect((await proofs(client)).findings).toEqual([]);
+    expect(client.runRelationshipProof.mock.calls.map((c) => c[2].kind)).toContain('key_copy');
+  });
+
   it.each([
     ['timeout', engineError(`canceling statement ${SECRET}`, '57014')],
     ['permission_denied', engineError(`permission denied for table ${SECRET}`, '42501')],

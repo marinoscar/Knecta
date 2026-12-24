@@ -18,11 +18,13 @@ export interface ProofCounts {
   fromDistinct?: number;
   matchedDistinct?: number;
   orphanRows?: number;
+  /** Rows in which another target column equals the key; none unless given. */
+  sameRows?: number;
 }
 
 /** Proof answers of a clean join unless overridden; a decoy column (another target column) matches nothing. */
 export function proofAnswer(request: RelationshipProofRequest, counts: ProofCounts = {}, target?: string) {
-  const c = { keyRows: 100, keyDistinct: 100, hit: true, fromRows: 1000, fromDistinct: 100, matchedDistinct: 100, orphanRows: 0, ...counts };
+  const c = { keyRows: 100, keyDistinct: 100, hit: true, fromRows: 1000, fromDistinct: 100, matchedDistinct: 100, orphanRows: 0, sameRows: 0, ...counts };
   switch (request.kind) {
     case 'uniqueness':
       return { rows: c.keyRows, distinct: c.keyDistinct };
@@ -31,6 +33,8 @@ export function proofAnswer(request: RelationshipProofRequest, counts: ProofCoun
     case 'containment':
       if (target && request.to.columns[0] !== target) return { fromRows: c.fromRows, fromDistinct: c.fromDistinct, matchedDistinct: 0, orphanRows: c.fromRows };
       return { fromRows: c.fromRows, fromDistinct: c.fromDistinct, matchedDistinct: c.matchedDistinct, orphanRows: c.orphanRows };
+    case 'key_copy':
+      return { rows: c.keyRows, same: c.sameRows };
     default:
       return { distinct: 5, span: 1000 };
   }

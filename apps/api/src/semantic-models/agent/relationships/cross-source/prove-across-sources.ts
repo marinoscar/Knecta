@@ -23,7 +23,7 @@ import { createHash } from 'crypto';
 import { TableSession, withLockedTables } from '../../../../connections/drivers/duckdb-tables';
 import type { ColumnInfo } from '../../../../connections/drivers/driver.interface';
 import { KeyColumn, KeyReadRequest, KeyReadResult, KeyTable, MAX_HASHES_PER_READ } from '../../../../discovery/key-read-sql';
-import type { IntegerRangeCounts, RelationshipProofRequest, UniquenessCounts } from '../../../../discovery/relationship-proof-sql';
+import type { IntegerRangeCounts, KeyCopyCounts, RelationshipProofRequest, UniquenessCounts } from '../../../../discovery/relationship-proof-sql';
 import { withSourceColumns } from '../../../elements/source-columns';
 import { isCrossSourceError } from '../../../sources/cross-source-relation';
 import { byDataset } from '../../../sources/dataset-source';
@@ -40,10 +40,11 @@ import {
   RelationshipProof,
   RelationshipProofEvidence,
   columnTypeOf,
+  compareWithDecoys,
   containmentFailure,
   declaredUnique,
-  decoyResult,
   integerDensity,
+  keyCopyRequest,
   pickDecoys,
   proofErrorReason,
   queryDatasetObstacle,
@@ -352,28 +353,14 @@ export async function proveAcrossSources(
       evidence.decoys = { ...evidence.decoys, status: 'skipped', reason: 'composite_key' };
     } else {
       const family = typeFamily(columnTypeOf(to.profile, to.dataset, to.columns[0]));
-      const decoys = pickDecoys(to.dataset, to.profile, to.columns[0], family);
-      if (decoys.length === 0) {
-        evidence.decoys = { ...evidence.decoys, status: 'skipped', reason: 'no_decoy_columns' };
-      } else {
-        let rivals: { column: KeyColumn; share: number }[] = [];
-        for (const name of decoys) {
-          const column = { name, kind: keyColumnKind(columnTypeOf(to.profile, to.dataset, name))! };
-          rivals.push({ column, share: (await countKeys(to, { ...toKey, columns: [column] }, hashes)) / sampled.length });
-        }
-        // A surrogate id holds any number in its range, so its match says nothing about the key.
-        // Its range is read only while it would decide the outcome.
-        for (const rival of [...rivals]) {
-          if (decoyResult(rate, [rival.share]).status !== 'failed') continue;
-          if (!(await holdsIntegers(to, rival.column)) || (await chanceOf(to, rival.column.name, rival.share)).status !== 'dense') break;
-          rivals = rivals.filter((d) => d !== rival);
-        }
-        evidence.decoys = {
-          ...(rivals.length > 0 ? decoyResult(rate, rivals.map((d) => d.share)) : { ...evidence.decoys, status: 'skipped' as const, reason: 'no_decoy_columns' as const }),
-          ...(rivals.length < decoys.length ? { denseLeftOut: decoys.length - rivals.length } : {}),
-        };
-        if (evidence.decoys.status === 'failed') return await failed('no_better_than_chance');
-      }
+      const decoyColumn = (name: string): KeyColumn => ({ name, kind: keyColumnKind(columnTypeOf(to.profile, to.dataset, name))! });
+      evidence.decoys = await compareWithDecoys(rate, pickDecoys(to.dataset, to.profile, to.columns[0], family), {
+        share: async (name) => (await countKeys(to, { ...toKey, columns: [decoyColumn(name)] }, hashes)) / sampled.length,
+        // A surrogate id holds any number in its range, so its match says nothing about the key
+        isDense: async (name, share) => (await holdsIntegers(to, decoyColumn(name))) && (await chanceOf(to, name, share)).status === 'dense',
+        keyCopy: (name) => count<KeyCopyCounts>(to, keyCopyRequest({ schema: to.schema, table: to.table, ...readOf(to) }, to.columns[0], name, family)),
+      });
+      if (evidence.decoys.status === 'failed') return await failed('no_better_than_chance');
     }
 
     // 3. The counts that each source gives for itself

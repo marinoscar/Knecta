@@ -36,9 +36,11 @@ import {
   buildContainmentSql,
   buildIntegerRangeSql,
   buildJoinProbeSql,
+  buildKeyCopySql,
   buildUniquenessSql,
   parseContainmentRow,
   parseIntegerRangeRow,
+  parseKeyCopyRow,
   parseUniquenessRow,
 } from './relationship-proof-sql';
 import { KeyReadRequest, KeyReadResult, buildKeyReadSql, keyReadMaxRows, parseKeyRead } from './key-read-sql';
@@ -751,6 +753,14 @@ LIMIT ${limit}`;
         return { data: result };
       }
     }
+    if (request.kind === 'key_copy') {
+      const cross = crossSourceOfRelation(request.relation);
+      if (cross) {
+        const { rows } = await this.runOverCrossSource(cross, request, (tableRef) => buildKeyCopySql({ ...request, tableRef }), 1);
+        this.logger.debug?.(`Relationship proof statement ${request.kind} ran over a query dataset of ${cross.sourceKeys.length} sources`);
+        return { data: parseKeyCopyRow(rows[0]) };
+      }
+    }
     const { params, dbType } = await this.getConnectionParams(connectionId);
     const dialect = profileDialectFor(dbType);
     if (!dialect) throw new ProofNotSupportedError(dbType);
@@ -790,6 +800,11 @@ LIMIT ${limit}`;
         const { tableRef, withClause } = one(request);
         const r = await run(withClause + buildIntegerRangeSql({ tableRef, columns: [request.column] }), 1);
         data = parseIntegerRangeRow(r.rows[0]);
+        break;
+      }
+      case 'key_copy': {
+        const { tableRef, withClause } = one(request);
+        data = parseKeyCopyRow((await run(withClause + buildKeyCopySql({ ...request, tableRef }), 1)).rows[0]);
         break;
       }
     }
