@@ -86,6 +86,8 @@ export async function createMcpTestApp(
   };
   const neoOntologyMock = {
     createGraph: jest.fn(),
+    loadGraph: jest.fn(),
+    embedGraph: jest.fn(),
     getGraph: jest.fn().mockResolvedValue({ nodes: [], edges: [] }),
     deleteGraph: jest.fn(),
     listDatasets: jest.fn().mockResolvedValue([]),

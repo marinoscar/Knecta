@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { prepareOssieDocument } from '../semantic-models/agent/osi/ossie-document';
 import {
@@ -9,6 +10,7 @@ import {
 import { NeoGraphService } from '../neo-graph/neo-graph.service';
 import { NeoVectorService } from '../neo-graph/neo-vector.service';
 import { EmbeddingService } from '../embedding/embedding.service';
+import { countRecords, type SentStatement } from '../../test/helpers/neo-graph-load.fake';
 
 // Helper to create mock Neo4j record
 const mockRecord = (data: Record<string, any>) => ({
@@ -744,6 +746,10 @@ describe('NeoOntologyService', () => {
         };
         return work(tx);
       });
+      mockNeoGraphService.readTransaction.mockImplementation(async (work: any) => {
+        const last = runs.map((r) => r.query.includes('CREATE (ds:Dataset')).lastIndexOf(true);
+        return work({ run: async () => ({ records: countRecords(runs.slice(last)) }) });
+      });
     });
 
     const findRun = (fragment: string) => runs.find((r) => r.query.includes(fragment));
@@ -838,14 +844,21 @@ describe('NeoOntologyService', () => {
         ]),
       );
       expect(indexRuns.every((r) => r.query.includes('IF NOT EXISTS'))).toBe(true);
-      // 1 index transaction + 2 graph transactions
-      expect(mockNeoGraphService.writeTransaction).toHaveBeenCalledTimes(3);
+      // 1 index transaction + 5 batches (datasets, fields, relationships, metrics, meta) per graph
+      expect(mockNeoGraphService.writeTransaction).toHaveBeenCalledTimes(11);
     });
 
     it('still creates the graph when index creation fails', async () => {
       mockNeoGraphService.writeTransaction
         .mockRejectedValueOnce(new Error('no schema rights'))
-        .mockImplementation(async (work: any) => work({ run: jest.fn().mockResolvedValue({ records: [] }) }));
+        .mockImplementation(async (work: any) =>
+          work({
+            run: jest.fn(async (query: string, params?: any) => {
+              runs.push({ query, params });
+              return { records: [] };
+            }),
+          }),
+        );
 
       await expect(service.createGraph('ont-1', v2Model)).resolves.toEqual({
         nodeCount: 12,
@@ -897,8 +910,17 @@ describe('NeoOntologyService', () => {
     let embedded: NeoOntologyService;
 
     beforeEach(() => {
+      const sent: SentStatement[] = [];
       mockNeoGraphService.writeTransaction.mockImplementation(async (work: any) =>
-        work({ run: jest.fn().mockResolvedValue({ records: [] }) }),
+        work({
+          run: jest.fn(async (query: string, params?: any) => {
+            sent.push({ query, params });
+            return { records: [] };
+          }),
+        }),
+      );
+      mockNeoGraphService.readTransaction.mockImplementation(async (work: any) =>
+        work({ run: async () => ({ records: countRecords(sent) }) }),
       );
       provider = {
         generateEmbeddings: jest.fn(async (texts: string[]) => texts.map((_, i) => [i, 0.5])),
@@ -968,6 +990,43 @@ describe('NeoOntologyService', () => {
       provider.generateEmbeddings.mockRejectedValue(new Error('rate limited'));
       await expect(embedded.createGraph('ont-1', v2Model)).resolves.toEqual({ nodeCount: 12, relationshipCount: 10 });
       expect(vector.updateFieldEmbeddings).not.toHaveBeenCalled();
+    });
+
+    describe('embedGraph returns its outcome (OB.4)', () => {
+      const secret = 'Salario de Valentina Ortiz';
+
+      it('counts the texts stored, from 0 to all', async () => {
+        const onProgress = jest.fn();
+        const outcome = await embedded.embedGraph('ont-1', v2Model, { onProgress });
+        const texts = allTexts().length;
+        expect(outcome).toEqual({ total: texts, stored: texts, failed: 0, noProvider: false, errorCode: null });
+        const done = onProgress.mock.calls.map((c) => c[0]);
+        expect([done[0], done.at(-1)]).toEqual([0, texts]);
+        expect(done).toEqual([...done].sort((a, b) => a - b));
+        // Without a listener the count is the same.
+        await expect(embedded.embedGraph('ont-1', v2Model)).resolves.toMatchObject({ stored: texts, failed: 0 });
+      });
+
+      it('a batch that fails is counted and coded, and its message is not logged', async () => {
+        const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+        provider.generateEmbeddings
+          .mockResolvedValueOnce([[1], [2]])
+          .mockRejectedValueOnce(Object.assign(new Error(secret), { status: 429 }));
+        const outcome = await embedded.embedGraph('ont-1', v2Model);
+        expect(outcome).toMatchObject({ stored: 2, failed: outcome.total - 2, noProvider: false, errorCode: 'embedding_failed' });
+        expect(JSON.stringify(warn.mock.calls)).not.toContain(secret);
+        warn.mockRestore();
+      });
+
+      it('fewer vectors than texts is a failure, not a node without a vector', async () => {
+        provider.generateEmbeddings.mockResolvedValue([[1]]);
+        await expect(embedded.embedGraph('ont-1', v2Model)).resolves.toMatchObject({ stored: 0, errorCode: 'embedding_failed' });
+      });
+
+      it('says that no provider is configured', async () => {
+        const none = new NeoOntologyService(mockNeoGraphService, { getProvider: () => { throw new Error('no key'); } } as any, vector as any);
+        await expect(none.embedGraph('ont-1', v2Model)).resolves.toMatchObject({ stored: 0, failed: 0, noProvider: true, errorCode: null });
+      });
     });
 
     it('backfills all three node types from the stored graph', async () => {

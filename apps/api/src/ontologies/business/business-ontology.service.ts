@@ -11,6 +11,7 @@ import {
 import { Prisma } from '@prisma/client';
 import { randomUUID } from 'crypto';
 import { load } from 'js-yaml';
+import { yieldToEventLoop } from '../../common/utils/yield-to-event-loop';
 import { PrismaService } from '../../prisma/prisma.service';
 import type {
   ConceptDocument,
@@ -18,13 +19,16 @@ import type {
   MappingDocument,
   OntologyDocument,
   Problem,
+  RelationshipRowData,
+  ConceptMappingRowData,
+  ConceptRowData,
 } from './business.types';
 import { conceptMappingToRow, conceptToRow, ontologyToBusinessModelRow } from './business-rows';
 import { isValid, validateBusinessModel } from './business-validator';
 import {
   annotateProblems,
   conceptReferences,
-  diffLayers,
+  diffLayersYielding,
   mergeMappings,
   mergeOntology,
   renameConcept,
@@ -73,7 +77,12 @@ interface WriteOptions {
   dryRun?: boolean;
   /** Expected layer version (If-Match on import). */
   expectedLayerVersion?: number;
+  /** The semantic model the documents were built from; read with the layer when absent. */
+  semanticModel?: unknown;
 }
+
+/** A layer as a write left it, for the answer to that write. */
+type WrittenLayer = Pick<BusinessLayer, 'ontology' | 'model' | 'document' | 'mappings'>;
 
 export interface WriteResult {
   dryRun: boolean;
@@ -123,7 +132,13 @@ export interface DomainWriteResult {
 /** Thrown inside a transaction when another write changed the layer first. */
 class LayerConflict extends Error {}
 
+/** SQLSTATE of a unique violation in a raw statement (Prisma reports P2010 for every one of those). */
+const UNIQUE_VIOLATION = '23505';
+
 const TX_OPTIONS = { maxWait: 10_000, timeout: 60_000 };
+
+/** Rows (concepts and relationships) written per batch, so neither the heap nor the database engine holds a whole layer of rows (#712). */
+const WRITE_BATCH_ROWS = 1000;
 
 function clone<T>(v: T): T {
   return v === undefined ? v : (JSON.parse(JSON.stringify(v)) as T);
@@ -135,6 +150,68 @@ function isObject(v: unknown): v is Record<string, unknown> {
 
 function json(v: unknown): Prisma.InputJsonValue | typeof Prisma.DbNull {
   return v === null || v === undefined ? Prisma.DbNull : (v as Prisma.InputJsonValue);
+}
+
+// ---------------------------------------------------------------------------
+// Bulk inserts (#712). One JSON parameter per batch instead of a bound
+// parameter per value: `createMany` of a 42,000-concept layer spent most of
+// the seed's transaction binding values in the database engine. The columns
+// must match the four models in schema.prisma; the names in the JSON are the
+// Prisma field names. A new column with a default needs no change here.
+// ---------------------------------------------------------------------------
+
+function insertConceptsSql(
+  ontologyId: string,
+  by: Pick<WriteOptions, 'userId' | 'origin' | 'reviewStatus'>,
+  rows: Array<ConceptRowData & { id: string; position: number }>,
+): Prisma.Sql {
+  return Prisma.sql`
+    INSERT INTO ontology_concepts (
+      id, ontology_id, name, type, description, extends, identify_by, derived_by, requires, iri, annotations, domain, display_name,
+      synonyms, position, origin, review_status, version, created_by_user_id, updated_by_user_id, updated_at)
+    SELECT
+      r.id, ${ontologyId}::uuid, r.name, r.type, r.description, r.extends, r."identifyBy", r."derivedBy", r.requires, r.iri, r.annotations,
+      r.domain, r."displayName", r.synonyms, r.position, ${by.origin}::"BusinessConceptOrigin", ${by.reviewStatus}::"BusinessReviewStatus", 1,
+      ${by.userId}::uuid, ${by.userId}::uuid, now()
+    FROM jsonb_to_recordset(${JSON.stringify(rows)}::text::jsonb) AS r(
+      id uuid, name text, type "BusinessConceptType", description text, extends text[], "identifyBy" text[], "derivedBy" text[],
+      requires text[], iri text, annotations jsonb, domain text, "displayName" text, synonyms text[], position int)`;
+}
+
+function insertRelationshipsSql(
+  ontologyId: string,
+  userId: string | null,
+  rows: Array<RelationshipRowData & { id: string; conceptId: string }>,
+): Prisma.Sql {
+  return Prisma.sql`
+    INSERT INTO ontology_concept_relationships (
+      id, concept_id, ontology_id, name, description, roles, multiplicity, verbalizes, derived_by, requires, iri, annotations, position,
+      created_by_user_id, updated_by_user_id, updated_at)
+    SELECT
+      r.id, r."conceptId", ${ontologyId}::uuid, r.name, r.description, r.roles, r.multiplicity, r.verbalizes, r."derivedBy", r.requires,
+      r.iri, r.annotations, r.position, ${userId}::uuid, ${userId}::uuid, now()
+    FROM jsonb_to_recordset(${JSON.stringify(rows)}::text::jsonb) AS r(
+      id uuid, "conceptId" uuid, name text, description text, roles jsonb, multiplicity "BusinessMultiplicity", verbalizes text[],
+      "derivedBy" text[], requires text[], iri text, annotations jsonb, position int)`;
+}
+
+function insertMappingsSql(
+  ontologyId: string,
+  userId: string | null,
+  rows: Array<ConceptMappingRowData & { id: string; conceptId: string }>,
+): Prisma.Sql {
+  return Prisma.sql`
+    INSERT INTO ontology_concept_mappings (
+      id, concept_id, ontology_id, object_mappings, link_mappings, created_by_user_id, updated_by_user_id, updated_at)
+    SELECT r.id, r."conceptId", ${ontologyId}::uuid, r."objectMappings", r."linkMappings", ${userId}::uuid, ${userId}::uuid, now()
+    FROM jsonb_to_recordset(${JSON.stringify(rows)}::text::jsonb) AS r(
+      id uuid, "conceptId" uuid, "objectMappings" jsonb, "linkMappings" jsonb)`;
+}
+
+/** The layer a mutation leaves, without the semantic model: the answer to a write does not check against it. */
+function writtenLayer(layer: BusinessLayer, m: Mutation): WrittenLayer {
+  const { semanticModel: _model, ...ontology } = layer.ontology;
+  return { ontology, model: layer.model, document: m.ontology, mappings: m.mappings };
 }
 
 /** `If-Match` value: `3`, `"3"` or `W/"3"`. Undefined when absent; 400 when unreadable. */
@@ -178,23 +255,25 @@ export class BusinessOntologyService {
   /** `POST /concepts`. 409 when the name exists; 422 with problems. */
   async createConcept(ontologyId: string, body: unknown, userId: string): Promise<ConceptWriteResult> {
     const name = isObject(body) && typeof body.name === 'string' ? body.name : undefined;
+    const written: { layer?: WrittenLayer } = {};
     const result = await this.write(ontologyId, { userId, origin: 'user', reviewStatus: 'reviewed' }, (layer) => {
       if (name !== undefined && layer.concepts.some((c) => c.name === name)) {
         throw new ConflictException({ message: `A concept named "${name}" already exists`, details: { reason: 'exists', concept: name } });
       }
-      return {
+      const m: Mutation = {
         ontology: { ...layer.document, concepts: [...layer.document.concepts, body as ConceptDocument] },
         mappings: layer.mappings,
         focus: name,
       };
+      written.layer = writtenLayer(layer, m);
+      return m;
     });
     await this.audit(userId, 'ontology.concept_created', ontologyId, {
       ontologyId,
       concept: name,
       relationshipCount: isObject(body) && Array.isArray(body.relationships) ? body.relationships.length : 0,
     });
-    await this.refresh(ontologyId, result.diff);
-    return this.conceptResult(ontologyId, name as string, result);
+    return this.answerThenRefresh(ontologyId, name as string, result, written);
   }
 
   /**
@@ -217,6 +296,7 @@ export class BusinessOntologyService {
     }
     const newName = isObject(body) && typeof body.name === 'string' ? body.name : name;
     let rewritten: string[] = [];
+    const written: { layer?: WrittenLayer } = {};
     const result = await this.write(ontologyId, { userId, origin: 'user', reviewStatus: 'reviewed' }, (layer) => {
       const stored = findConcept(layer, name);
       this.checkVersion(stored.name, stored.version, expectedVersion);
@@ -236,7 +316,9 @@ export class BusinessOntologyService {
         rewritten = renamed.rewritten.filter((n) => n !== newName);
         renames[name] = newName;
       }
-      return { ontology, mappings, renames, focus: newName };
+      const m: Mutation = { ontology, mappings, renames, focus: newName };
+      written.layer = writtenLayer(layer, m);
+      return m;
     });
     await this.audit(userId, 'ontology.concept_updated', ontologyId, {
       ontologyId,
@@ -244,8 +326,13 @@ export class BusinessOntologyService {
       ...(newName !== name ? { renamedFrom: name, referencesRewritten: rewritten.length } : {}),
       relationshipCount: isObject(body) && Array.isArray(body.relationships) ? body.relationships.length : 0,
     });
-    await this.refresh(ontologyId, result.diff, newName !== name ? [name] : []);
-    const out = await this.conceptResult(ontologyId, newName, result);
+    const out = await this.answerThenRefresh(
+      ontologyId,
+      newName,
+      result,
+      written,
+      newName !== name ? [name] : [],
+    );
     return { ...out, ...(newName !== name ? { renamedFrom: name } : {}), rewritten };
   }
 
@@ -341,7 +428,11 @@ export class BusinessOntologyService {
     const result = await this.write(
       ontologyId,
       { userId, origin: 'import', reviewStatus: 'reviewed', dryRun: request.dryRun === true, expectedLayerVersion },
-      (layer) => this.importMutation(layer, ontology, mapping, request.mode, false),
+      (layer) => {
+        // Copies: `importMutation` edits them, and a retry starts from the request again.
+        const copy = isObject(ontology) && Array.isArray(ontology.concepts) ? clone(ontology) : ontology;
+        return this.importMutation(layer, copy, isObject(mapping) ? clone(mapping) : mapping, request.mode, false);
+      },
     );
     if (!result.dryRun) {
       await this.audit(userId, 'ontology.business_imported', ontologyId, {
@@ -369,17 +460,34 @@ export class BusinessOntologyService {
    * of the given concept of the same name only while the stored one has none.
    * Nothing else of a stored concept changes (it keeps its origin and review
    * status), and a concept that has a mapping is never touched.
+   *
+   * The caller refreshes the projection (`refreshProjection`) with the names
+   * of the diff once it has let go of the documents: a refresh reads the
+   * layer again, and the two together need twice the memory (#712).
    */
   async seed(
     ontologyId: string,
-    documents: { ontology: Pick<OntologyDocument, 'concepts'> & Partial<OntologyDocument>; mapping?: MappingDocument },
+    documents: {
+      ontology: Pick<OntologyDocument, 'concepts'> & Partial<OntologyDocument>;
+      mapping?: MappingDocument;
+      /** The stored semantic model the documents were built from, when the caller has it. */
+      semanticModel?: unknown;
+    },
     mode: 'replace' | 'add_missing' | 'map_unmapped',
     userId: string | null,
   ): Promise<WriteResult> {
-    const result = await this.write(ontologyId, { userId, origin: 'seeded', reviewStatus: 'draft' }, (layer) =>
+    const options: WriteOptions = { userId, origin: 'seeded', reviewStatus: 'draft', semanticModel: documents.semanticModel };
+    const result = await this.write(ontologyId, options, (layer) =>
       mode === 'map_unmapped'
         ? this.mapUnmappedMutation(layer, documents.ontology.concepts, documents.mapping?.concept_mappings ?? [])
-        : this.importMutation(layer, documents.ontology, documents.mapping, mode === 'replace' ? 'replace' : 'merge', mode === 'add_missing'),
+        : this.importMutation(
+            layer,
+            // The seed's own documents: only the root is copied, because `importMutation` removes keys from it.
+            { ...documents.ontology } as OntologyDocument,
+            documents.mapping,
+            mode === 'replace' ? 'replace' : 'merge',
+            mode === 'add_missing',
+          ),
     );
     await this.audit(userId, 'ontology.business_seeded', ontologyId, {
       ontologyId,
@@ -388,7 +496,6 @@ export class BusinessOntologyService {
       changed: result.diff.changed.length,
       removed: result.diff.removed.length,
     });
-    await this.refresh(ontologyId, result.diff);
     return result;
   }
 
@@ -403,7 +510,7 @@ export class BusinessOntologyService {
       const ontology = this.parseDocument(request.ontology, 'ontology');
       const mapping = request.mapping === undefined ? undefined : this.parseDocument(request.mapping, 'mapping');
       const layer = await this.reader.loadLayer(ontologyId, { withSemanticModel: true });
-      const { problems } = validateBusinessModel({ ontology, mapping, semanticModel: layer.ontology.semanticModel ?? undefined });
+      const { problems } = await validateBusinessModel({ ontology, mapping, semanticModel: layer.ontology.semanticModel ?? undefined }, 'yielding');
       const mappingList = isObject(mapping) && Array.isArray(mapping.concept_mappings) ? (mapping.concept_mappings as ConceptMapping[]) : undefined;
       return { valid: isValid({ problems }), problems: annotateProblems(problems, ontology as OntologyDocument, mappingList) };
     }
@@ -431,7 +538,7 @@ export class BusinessOntologyService {
     if (request.mapping !== undefined) mappingDocument = this.parseDocument(request.mapping, 'mapping');
     const ontology = { ...layer.document, concepts };
     const mapping = mappingDocument ?? mappingDocumentOf(layer, mappings);
-    const { problems } = validateBusinessModel({ ontology, mapping, semanticModel: layer.ontology.semanticModel ?? undefined });
+    const { problems } = await validateBusinessModel({ ontology, mapping, semanticModel: layer.ontology.semanticModel ?? undefined }, 'yielding');
     const mappingList = isObject(mapping) && Array.isArray(mapping.concept_mappings) ? (mapping.concept_mappings as ConceptMapping[]) : mappings;
     return { valid: isValid({ problems }), problems: annotateProblems(problems, ontology, mappingList) };
   }
@@ -640,6 +747,7 @@ export class BusinessOntologyService {
     return { ontology: { ...layer.document, concepts }, mappings };
   }
 
+  /** The documents given are changed and stored as they are: pass copies of anything the caller keeps. */
   private importMutation(
     layer: BusinessLayer,
     ontologyInput: unknown,
@@ -647,8 +755,8 @@ export class BusinessOntologyService {
     mode: 'replace' | 'merge',
     addOnly: boolean,
   ): Mutation {
-    const imported = isObject(ontologyInput) && Array.isArray(ontologyInput.concepts) ? (clone(ontologyInput) as unknown as OntologyDocument) : null;
-    const rawMapping = isObject(mappingInput) ? clone(mappingInput) : mappingInput;
+    const imported = isObject(ontologyInput) && Array.isArray(ontologyInput.concepts) ? (ontologyInput as unknown as OntologyDocument) : null;
+    const rawMapping = mappingInput;
     const importedMappings =
       isObject(rawMapping) && Array.isArray(rawMapping.concept_mappings) ? (rawMapping.concept_mappings as ConceptMapping[]) : undefined;
     if (!imported) {
@@ -684,7 +792,8 @@ export class BusinessOntologyService {
     for (let attempt = 0; ; attempt++) {
       try {
         return await this.prisma.$transaction(async (tx) => {
-          const layer = await this.reader.loadLayer(ontologyId, { withSemanticModel: true, client: tx });
+          const layer = await this.reader.loadLayer(ontologyId, { withSemanticModel: options.semanticModel === undefined, client: tx });
+          const semanticModel = options.semanticModel ?? layer.ontology.semanticModel ?? undefined;
           const layerVersion = layer.model?.version ?? 0;
           if (options.expectedLayerVersion !== undefined && options.expectedLayerVersion !== layerVersion) {
             throw new ConflictException({
@@ -692,34 +801,34 @@ export class BusinessOntologyService {
               details: { reason: 'stale', currentVersion: layerVersion },
             });
           }
+          // The steps below are slow on a large layer: requests are answered between them and, in the long ones, within.
+          await yieldToEventLoop();
           const m = mutate(layer);
           const mappingDocument = m.mappingDocument ?? mappingDocumentOf({ ...layer, document: m.ontology }, m.mappings);
-          const { problems } = validateBusinessModel({
-            ontology: m.ontology,
-            mapping: mappingDocument,
-            semanticModel: layer.ontology.semanticModel ?? undefined,
-          });
+          const { problems } = await validateBusinessModel({ ontology: m.ontology, mapping: mappingDocument, semanticModel }, 'yielding');
           const mappingList = isObject(mappingDocument) && Array.isArray(mappingDocument.concept_mappings)
             ? (mappingDocument.concept_mappings as ConceptMapping[])
             : m.mappings;
+          await yieldToEventLoop();
           const annotated = annotateProblems(problems, m.ontology, mappingList);
           const valid = isValid({ problems });
           if (options.dryRun) {
-            return { dryRun: true, diff: this.safeDiff(layer, m), problems: annotated, valid, layerVersion };
+            return { dryRun: true, diff: await this.safeDiff(layer, m), problems: annotated, valid, layerVersion };
           }
           if (!valid) throw this.unprocessable(annotated);
-          const diff = diffLayers(
+          const diff = await diffLayersYielding(
             { concepts: layer.document.concepts, mappings: layer.mappings },
             { concepts: m.ontology.concepts, mappings: m.mappings },
             m.renames,
           );
+          await yieldToEventLoop();
           const nextVersion = await this.apply(tx, ontologyId, layer, m, diff, options);
           return { dryRun: false, diff, problems: annotated, valid, layerVersion: nextVersion };
         }, TX_OPTIONS);
       } catch (error) {
         const conflict =
           error instanceof LayerConflict ||
-          (error instanceof Prisma.PrismaClientKnownRequestError && (error.code === 'P2002' || error.code === 'P2034'));
+          (error instanceof Prisma.PrismaClientKnownRequestError && (error.code === 'P2002' || error.code === 'P2034' || error.meta?.code === UNIQUE_VIOLATION));
         if (!conflict) throw error;
         if (attempt >= 1) {
           throw new ConflictException({
@@ -731,9 +840,9 @@ export class BusinessOntologyService {
     }
   }
 
-  private safeDiff(layer: BusinessLayer, m: Mutation): LayerDiff {
+  private async safeDiff(layer: BusinessLayer, m: Mutation): Promise<LayerDiff> {
     try {
-      return diffLayers(
+      return await diffLayersYielding(
         { concepts: layer.document.concepts, mappings: layer.mappings },
         { concepts: m.ontology.concepts, mappings: m.mappings },
         m.renames,
@@ -795,7 +904,9 @@ export class BusinessOntologyService {
 
     // Removed concepts (relationships and mappings cascade).
     const removedIds = diff.removed.map((n) => storedByName.get(n)?.id).filter((id): id is string => !!id);
-    if (removedIds.length > 0) await tx.ontologyConcept.deleteMany({ where: { id: { in: removedIds } } });
+    for (let i = 0; i < removedIds.length; i += WRITE_BATCH_ROWS) {
+      await tx.ontologyConcept.deleteMany({ where: { id: { in: removedIds.slice(i, i + WRITE_BATCH_ROWS) } } });
+    }
 
     // Positions: keep stored ones and append new concepts when that keeps the
     // document order; otherwise number every concept by its index.
@@ -808,97 +919,62 @@ export class BusinessOntologyService {
     const ordered = candidate.every((p, i) => i === 0 || candidate[i - 1] < p);
     const positionOf = (i: number) => (ordered ? candidate[i] : i);
 
-    const conceptRows: Prisma.OntologyConceptCreateManyInput[] = [];
-    const relationshipRows: Prisma.OntologyConceptRelationshipCreateManyInput[] = [];
-    const mappingRows: Prisma.OntologyConceptMappingCreateManyInput[] = [];
-    const rewriteIds: string[] = [];
+    let conceptRows: Array<ConceptRowData & { id: string; position: number }> = [];
+    let relationshipRows: Array<RelationshipRowData & { id: string; conceptId: string }> = [];
+    let mappingRows: Array<ConceptMappingRowData & { id: string; conceptId: string }> = [];
+    /** Changed concepts whose stored relationships and mapping make way for the rows above. */
+    let rewriteIds: string[] = [];
 
-    const addChildren = (conceptId: string, doc: ConceptDocument) => {
-      const { relationships } = conceptToRow(doc);
-      for (const r of relationships) {
-        relationshipRows.push({
-          conceptId,
-          ontologyId,
-          name: r.name,
-          description: r.description,
-          roles: r.roles as unknown as Prisma.InputJsonValue,
-          multiplicity: r.multiplicity,
-          verbalizes: r.verbalizes,
-          derivedBy: r.derivedBy,
-          requires: r.requires,
-          iri: r.iri,
-          annotations: json(r.annotations),
-          position: r.position,
-          createdByUserId: userId,
-          updatedByUserId: userId,
-        });
+    const flush = async () => {
+      if (rewriteIds.length > 0) {
+        await tx.ontologyConceptRelationship.deleteMany({ where: { conceptId: { in: rewriteIds } } });
+        await tx.ontologyConceptMapping.deleteMany({ where: { conceptId: { in: rewriteIds } } });
       }
+      if (conceptRows.length > 0) await tx.$executeRaw(insertConceptsSql(ontologyId, options, conceptRows));
+      if (relationshipRows.length > 0) await tx.$executeRaw(insertRelationshipsSql(ontologyId, userId, relationshipRows));
+      if (mappingRows.length > 0) await tx.$executeRaw(insertMappingsSql(ontologyId, userId, mappingRows));
+      conceptRows = [];
+      relationshipRows = [];
+      mappingRows = [];
+      rewriteIds = [];
+    };
+
+    const addChildren = (conceptId: string, doc: ConceptDocument, relationships: RelationshipRowData[]) => {
+      for (const r of relationships) relationshipRows.push({ id: randomUUID(), conceptId, ...r });
       const cm = mappingByConcept.get(doc.name);
       if (cm && (cm.object_mappings !== undefined || cm.link_mappings !== undefined)) {
-        const row = conceptMappingToRow(cm);
-        mappingRows.push({
-          conceptId,
-          ontologyId,
-          objectMappings: row.objectMappings as unknown as Prisma.InputJsonValue,
-          linkMappings: row.linkMappings as unknown as Prisma.InputJsonValue,
-          createdByUserId: userId,
-          updatedByUserId: userId,
-        });
+        mappingRows.push({ id: randomUUID(), conceptId, ...conceptMappingToRow(cm) });
       }
     };
 
     for (let i = 0; i < m.ontology.concepts.length; i++) {
+      if (conceptRows.length + relationshipRows.length + rewriteIds.length >= WRITE_BATCH_ROWS) await flush();
       const doc = m.ontology.concepts[i];
       const position = positionOf(i);
-      const { concept } = conceptToRow(doc);
-      const data = {
-        name: concept.name,
-        type: concept.type,
-        description: concept.description,
-        extends: concept.extends,
-        identifyBy: concept.identifyBy,
-        derivedBy: concept.derivedBy,
-        requires: concept.requires,
-        iri: concept.iri,
-        annotations: json(concept.annotations),
-        domain: concept.domain,
-        displayName: concept.displayName,
-        synonyms: concept.synonyms,
-        position,
-        updatedByUserId: userId,
-      };
+      if (!added.has(doc.name) && !changed.has(doc.name)) {
+        const unchanged = storedByName.get(oldNameOf.get(doc.name) ?? doc.name);
+        if (unchanged && unchanged.position !== position) {
+          await tx.ontologyConcept.update({ where: { id: unchanged.id }, data: { position } });
+        }
+        continue;
+      }
+      const { concept, relationships } = conceptToRow(doc);
       if (added.has(doc.name)) {
         const id = randomUUID();
-        conceptRows.push({
-          id,
-          ontologyId,
-          ...data,
-          origin: options.origin,
-          reviewStatus: options.reviewStatus,
-          version: 1,
-          createdByUserId: userId,
-        });
-        addChildren(id, doc);
+        conceptRows.push({ id, position, ...concept });
+        addChildren(id, doc, relationships);
         continue;
       }
       const stored = storedByName.get(oldNameOf.get(doc.name) ?? doc.name);
       if (!stored) continue;
-      if (changed.has(doc.name)) {
-        await tx.ontologyConcept.update({ where: { id: stored.id }, data: { ...data, version: { increment: 1 } } });
-        rewriteIds.push(stored.id);
-        addChildren(stored.id, doc);
-      } else if (stored.position !== position) {
-        await tx.ontologyConcept.update({ where: { id: stored.id }, data: { position } });
-      }
+      await tx.ontologyConcept.update({
+        where: { id: stored.id },
+        data: { ...concept, annotations: json(concept.annotations), position, updatedByUserId: userId, version: { increment: 1 } },
+      });
+      rewriteIds.push(stored.id);
+      addChildren(stored.id, doc, relationships);
     }
-
-    if (rewriteIds.length > 0) {
-      await tx.ontologyConceptRelationship.deleteMany({ where: { conceptId: { in: rewriteIds } } });
-      await tx.ontologyConceptMapping.deleteMany({ where: { conceptId: { in: rewriteIds } } });
-    }
-    if (conceptRows.length > 0) await tx.ontologyConcept.createMany({ data: conceptRows });
-    if (relationshipRows.length > 0) await tx.ontologyConceptRelationship.createMany({ data: relationshipRows });
-    if (mappingRows.length > 0) await tx.ontologyConceptMapping.createMany({ data: mappingRows });
+    await flush();
     return version;
   }
 
@@ -934,11 +1010,34 @@ export class BusinessOntologyService {
     }
   }
 
-  private async conceptResult(ontologyId: string, name: string, result: WriteResult): Promise<ConceptWriteResult> {
-    const layer = await this.reader.loadLayer(ontologyId);
-    const stored = layer.concepts.find((c) => c.name === name);
+  /**
+   * The answer to a write of one concept, then the projection refresh. The
+   * written layer is still in memory, so only the concept itself is read back
+   * (as stored: normalised, with its version). It is let go before the
+   * refresh, which reads the layer itself (#712).
+   */
+  private async answerThenRefresh(
+    ontologyId: string,
+    name: string,
+    result: WriteResult,
+    written: { layer?: WrittenLayer },
+    extra: string[] = [],
+  ): Promise<ConceptWriteResult> {
+    try {
+      return await this.conceptResult(ontologyId, name, result, written.layer as WrittenLayer);
+    } finally {
+      written.layer = undefined;
+      await this.refresh(ontologyId, result.diff, extra);
+    }
+  }
+
+  private async conceptResult(ontologyId: string, name: string, result: WriteResult, layer: WrittenLayer): Promise<ConceptWriteResult> {
+    const stored = await this.reader.loadStoredConcept(ontologyId, name);
     if (!stored) throw new NotFoundException(`Concept "${name}" not found in this ontology`);
-    return { concept: describeConcept(layer, stored), warnings: result.problems, layerVersion: result.layerVersion };
+    const concepts = layer.document.concepts.map((c) => (c.name === name ? stored.document : c));
+    const mappings = layer.mappings.map((cm) => (cm.concept === name && stored.mapping ? stored.mapping : cm));
+    const written: BusinessLayer = { ...layer, document: { ...layer.document, concepts }, mappings, concepts: [] };
+    return { concept: describeConcept(written, stored), warnings: result.problems, layerVersion: result.layerVersion };
   }
 
   /** Audit meta holds ids, names and counts only: never descriptions, expressions or documents. */
@@ -954,7 +1053,12 @@ export class BusinessOntologyService {
 
   /** After commit: re-project what changed. A failure is logged, never undoes the write. */
   private async refresh(ontologyId: string, diff: LayerDiff, extra: string[] = []): Promise<void> {
-    const names = [...new Set([...diff.added, ...diff.changed, ...diff.removed, ...extra])];
+    await this.refreshProjection(ontologyId, [...diff.added, ...diff.changed, ...diff.removed, ...extra]);
+  }
+
+  /** Re-project these concepts. Never throws: a failure is logged, and the layer stays as it was written. */
+  async refreshProjection(ontologyId: string, touched: string[]): Promise<void> {
+    const names = [...new Set(touched)];
     if (names.length === 0) return;
     try {
       await this.projection.refresh(ontologyId, names);

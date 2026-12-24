@@ -2428,9 +2428,69 @@ Errors: 404 unknown model; 409 `MODEL_EMPTY` (no stored document; `PUT` and `sug
 
 ### Ontologies
 
-Full reference: [`docs/specs/ONTOLOGY.md`](specs/ONTOLOGY.md) (list, get, create, delete, graph, RDF export). This section covers creation, deletion, the availability switch, the rebuild action, the value index and verified queries.
+Full reference: [`docs/specs/ONTOLOGY.md`](specs/ONTOLOGY.md) (list, get, create, delete, graph, RDF export). This section covers the graph slices, creation, deletion, the availability switch, the rebuild action, the value index and verified queries.
 
 Every ontology object carries `dataAgentEnabled` ("Available in the Data Agent", default `true`). `GET /ontologies`, `GET /ontologies/:id` and `PATCH /ontologies/:id` also return `benchmarkSuiteKey` (BM.29): the key of the benchmark suite whose gold ontology or generated variant this is, else `null` (read-only). `GET /ontologies` accepts `?dataAgentEnabled=true|false` (any other value is 400).
+
+#### Graph slices (OB.8)
+
+Small reads of the physical graph, so that a screen does not load all of it. All three need `ontologies:read`, only read, and use the usual `{ data }` envelope. `GET /ontologies/:id/graph` is unchanged: it still returns the whole graph, with every node's `yaml`. Errors of all three: 404 unknown ontology; 400 when the ontology is not `ready`; 403 without the permission.
+
+##### GET /ontologies/:id/graph/overview
+
+Datasets, relationships and metrics, ordered by name. No fields, YAML or descriptions.
+
+```json
+{
+  "data": {
+    "ontologyId": "uuid",
+    "datasets": [
+      { "name": "customers", "label": "Customers", "fieldCount": 5 },
+      { "name": "orders", "label": "Orders", "fieldCount": 8 }
+    ],
+    "relationships": [{ "name": "fk_orders_customer_id", "from": 1, "to": 0 }],
+    "metrics": [{ "name": "total_revenue", "label": "Total revenue", "datasets": [1] }],
+    "totals": { "datasets": 2, "fields": 13, "relationships": 1, "metrics": 1 },
+    "truncated": false
+  }
+}
+```
+
+`from`, `to` and `metrics[].datasets` are indices into `datasets`. A metric's datasets are in the order of the semantic model. At most 5,000 datasets, 20,000 relationships and 5,000 metrics are returned. `truncated: true` means something is left out (a relationship or metric end whose dataset was cut is left out too); `totals` always holds the real counts.
+
+##### GET /ontologies/:id/graph/datasets/:name
+
+One dataset (`:name` URL-encoded) with its neighbours.
+
+| Key | Content |
+|---|---|
+| `dataset` | The dataset node, with `yaml` |
+| `fields` | Its field nodes, with `yaml`, in model order |
+| `relationships` | Its `RELATES_TO` edges, in both directions |
+| `related` | The datasets at the other end of `relationships`, **without `yaml`** |
+| `metrics`, `metricEdges` | The metrics that use the dataset, and their `USES` edges |
+| `truncated` | `true` when something is left out |
+
+Nodes and edges have the shape, ids and properties of `GET /ontologies/:id/graph`, without embeddings. At most 2,000 fields, 500 relationships and 500 metrics. 404 `DATASET_NOT_FOUND`.
+
+##### GET /ontologies/:id/graph/search?q=&limit=
+
+Datasets, metrics and fields whose name or label contains `q`, ignoring case. Datasets come first, then metrics, then fields; within each, exact matches, then prefixes, then the rest. `q` is trimmed, 1 to 200 characters. `limit` is 1 to 50, default 20. An invalid value is 400. `q` is never logged or audited (request URLs carry `q=[redacted]`).
+
+```json
+{
+  "data": {
+    "items": [
+      { "type": "dataset", "name": "customers", "label": "Customers", "dataset": "customers" },
+      { "type": "metric", "name": "customer_count", "label": "Customer count", "dataset": null, "datasets": ["customers"] },
+      { "type": "field", "name": "customer_id", "label": "Customer ID", "dataset": "orders" }
+    ],
+    "truncated": false
+  }
+}
+```
+
+`dataset` is the dataset itself, or the dataset of a field; it is `null` for a metric, which has `datasets`. `truncated: true` means there are more matches than `limit`.
 
 #### POST /ontologies
 Create an ontology from a semantic model. The API checks the request, creates the ontology and answers at once; the build continues in the background, because on a large semantic model it takes longer than a proxy waits for a request.
@@ -2980,6 +3040,16 @@ Errors: 409 `LLM_NOT_CONFIGURED` (a model call is needed and no provider is set 
 
 Read slices for screens that must never load the whole layer, served from the Neo4j projection (see [`docs/specs/ONTOLOGY.md`, Slices](specs/ONTOLOGY.md#slices-bo7)). All `GET`, under `/ontologies/:id/business`, `ontologies:read` (a Viewer can read). No response carries an embedding or a full description: concepts carry `summary`, the first 160 characters of the description. `summary`, `overview` and the index `attributes` is cut from are cached per layer version. `status` is `mapped`, `partial`, `conflicting`, `none` or `null` (no status: value types and calculated items); `statusReason` is the reason code or `null`.
 
+**Large layers.** Above the safety limit (100,000 concepts or 250,000 relationships) the slices are cut from part of the layer, entity concepts and links first, and every response also carries `layerTruncated: true` and `layerTotals: { concepts, entityConcepts, relationships }` (both absent otherwise). `/hierarchy` returns a list, so it sends the headers `X-Layer-Truncated: true` and `X-Layer-Totals` (the same object as JSON). The layer counts of `/summary` stay the true ones; other counts, filters and lists cover the loaded part.
+
+**Response size.** Optional fields that say what was left out to stay within 290 KB:
+
+| Field | Response | Meaning |
+|---|---|---|
+| `linksTruncated`, `linkTotal` | `/overview` | Link pairs were left out (every linked concept keeps some); `linkTotal` is the count before the cut. Names are never cut |
+| `attributesTruncated` | neighbourhood | Each concept has only its first attributes; `attributeCount` is the full count |
+| `relationshipsTruncated`, `relationshipTotal` | neighbourhood | Links were left out as well, after the attributes; `relationshipTotal` is the count before the cut |
+
 | Path | Query | Response (`data`) |
 |---|---|---|
 | `/summary` | | `{ concepts, valueTypes, attributes, links, domains: [{ name, concepts, attention: { none, partial, conflicting } }], domainLinks: [{ from, to, count }], status: { mapped, partial, conflicting, none }, notConnected, calculated }`. `concepts`, `domains`, `status` and `notConnected` count entity concepts; `calculated` counts entity and value types. Domains largest first, concepts without one under `"Unassigned"`. `domainLinks`: link relationships between two different domains (`from` < `to`), most first |
@@ -3026,7 +3096,7 @@ Read slices for screens that must never load the whole layer, served from the Ne
 - 400 Bad Request - Invalid query (`pageSize` over 100, `depth` over 3, `limit` over 150, unknown `sort`, `status` or `type`, `calculated`/`connected` not `true` or `false`, `attributes` with no `concept`, more than 100 or a name over 200 characters)
 - 401 Unauthorized - No token
 - 403 Forbidden - Missing `ontologies:read`
-- 404 Not Found - Ontology, concept (neighbourhood) or `parent` (hierarchy) not found
+- 404 Not Found - Ontology, concept (neighbourhood) or `parent` (hierarchy) not found; above the safety limit, a concept that was not loaded (the message says so)
 - 503 Service Unavailable - The graph could not be read
 
 ---

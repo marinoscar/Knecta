@@ -1003,7 +1003,7 @@ BUSINESS_NEO4J_URL=bolt://localhost:7688 BUSINESS_NEO4J_PASSWORD=changeme123 \
 docker rm -f neo4j-bo
 ```
 
-`BUSINESS_NEO4J_USER` defaults to `neo4j`. The opt-in PostgreSQL specs (`test/business-layer-cascade.pg.integration.spec.ts`, `business-ontology.pg.integration.spec.ts`, `business-seed.pg.integration.spec.ts`) need `BUSINESS_IT_DATABASE` and `POSTGRES_PORT`.
+`BUSINESS_NEO4J_USER` defaults to `neo4j`. The opt-in PostgreSQL specs (`test/business-layer-cascade.pg.integration.spec.ts`, `business-ontology.pg.integration.spec.ts`, `business-seed.pg.integration.spec.ts`, `business-reads.pg.integration.spec.ts`) need `BUSINESS_IT_DATABASE` and `POSTGRES_PORT`.
 
 ### The scale script
 
@@ -1017,6 +1017,21 @@ KNECTA_API_URL=http://localhost:8319/api KNECTA_PAT=pat_... KNECTA_ONTOLOGY_ID=<
 ```
 
 `--seed` replaces that ontology's business layer with the large fixture, in process through `BusinessOntologyService.seed` (it needs `apps/api` built and the API's `POSTGRES_*` and `NEO4J_*` variables in the environment: `POST /import` cannot carry a 2 MB document, the body limit is 1 MiB). Use a throwaway ontology. Without `--seed` it measures whatever the ontology holds. Search needs an embedding provider for its meaning leg: without one the API answers `mode: "lexical"` and the script says the meaning leg was not measured. The pure parts (targets, verdicts, report, arguments) are unit-tested in `scripts/lib/ontology-scale.test.mjs`, run by `npm run test:scripts`.
+
+### Large layers (#699)
+
+`business-slices.service.spec.ts` (in CI) reaches the safety limit with the small fixture by lowering `BusinessSlicesService.limits`, and checks paging, the cache bounds and the response cuts.
+
+The sizes were checked once, by hand, with a script that is not in the repository: generated layers (tables of 20 fields, one value concept per field) on a real Neo4j, a 1 GB Node heap, on a busy machine. Cold load is the first `summary` call; the longest block is the longest time the event loop did not run.
+
+| Concepts / relationships | Cold load | Longest block | Index | Peak heap in load |
+|---|---|---|---|---|
+| 10,500 / 20,000 | 1.2-1.5 s | 97 ms | 22 MB | 62-72 MB |
+| 21,000 / 40,000 | 2.4-2.6 s | 94 ms | 43 MB | 124-127 MB |
+| 42,000 / 80,000 | 4.6-5.8 s | 110 ms | 86 MB | 234-240 MB |
+| 105,000 / 250,000 (over the limit) | 11.7 s | 230 ms | 241 MB | 652 MB |
+
+The largest response was 290.2 KB. These figures cover the slice endpoints only, not the code that reads the whole layer from PostgreSQL.
 
 ### Screenshots of the business screens
 

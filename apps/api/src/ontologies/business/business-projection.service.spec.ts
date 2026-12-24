@@ -9,8 +9,15 @@ import {
   CONCEPT_RELATIONSHIP_EMBEDDING_INDEX,
   PROJECTION_CYPHER,
 } from './business-projection.service';
+import { affectedConcepts } from './business-projection-plan';
 import type { BusinessLayer } from './business-ontology-read.service';
 import type { MappingDocument, OntologyDocument } from './business.types';
+
+// The real plan; `affectedConcepts` is wrapped to see whether a refresh looks for referrers.
+jest.mock('./business-projection-plan', () => {
+  const actual = jest.requireActual('./business-projection-plan');
+  return { ...actual, affectedConcepts: jest.fn((...args: unknown[]) => actual.affectedConcepts(...args)) };
+});
 
 const FIXTURES = join(__dirname, '../../../test/fixtures/ossie');
 const yaml = <T>(file: string) => load(readFileSync(join(FIXTURES, file), 'utf8')) as T;
@@ -149,6 +156,26 @@ describe('BusinessProjectionService', () => {
     expect(written).toBeLessThan(7 + 10 + 18 + 3);
   });
 
+  it('a refresh that names every concept is a full one, without looking for referrers; one name less stays partial (#692)', async () => {
+    const affected = jest.mocked(affectedConcepts).mockClear();
+    const layer = layerOf('people');
+    const names = layer.document.concepts.map((c) => c.name);
+
+    const { service, neo } = setup({ layer });
+    const all = await service.refresh(ONTOLOGY_ID, [...names].reverse().concat('OldName'));
+    expect(all).toMatchObject({ full: true, projected: names, removed: [] });
+    expect(affected).not.toHaveBeenCalled();
+    // A name that is gone is removed too: a full refresh removes whatever is not in Postgres.
+    expect(dataRuns(neo.writes).find((r) => r.cypher === PROJECTION_CYPHER.removeConcepts)!.params).toMatchObject({ full: true, keep: names });
+
+    // Employee is left out and is a referrer: everything is written, by the partial path.
+    const partial = setup({ layer });
+    const most = await partial.service.refresh(ONTOLOGY_ID, names.filter((n) => n !== 'Employee'));
+    expect(most).toMatchObject({ full: false, removed: [] });
+    expect(affected).toHaveBeenCalledTimes(1);
+    expect(dataRuns(partial.neo.writes).some((r) => r.cypher === PROJECTION_CYPHER.removeConcepts)).toBe(false);
+  });
+
   it('a deleted (or renamed-away) concept is removed', async () => {
     const neo = fakeNeo();
     const { service } = setup({ layer: layerOf('people'), neo });
@@ -268,10 +295,31 @@ describe('BusinessProjectionService', () => {
     expect(await failing.service.retryIfStale(ONTOLOGY_ID, true)).toBe(false);
   });
 
-  it('removeAll deletes the Concept and ConceptRelationship nodes of the ontology', async () => {
+  it('removeAll deletes the relationship nodes, then the concepts, in batches until none is left', async () => {
     const { service, neo } = setup({ layer: layerOf('people') });
+    const left: Record<string, number> = {
+      [PROJECTION_CYPHER.removeSomeRelationships]: 2500,
+      [PROJECTION_CYPHER.removeSomeConcepts]: 7,
+    };
+    const deleted: Array<[string, number]> = [];
+    neo.neoGraph.writeTransaction.mockImplementation(async (work: (t: any) => Promise<unknown>) =>
+      work({
+        run: async (cypher: string, params: any) => {
+          expect(params.ontologyId).toBe(ONTOLOGY_ID);
+          const n = Math.min(left[cypher], params.limit.toNumber());
+          left[cypher] -= n;
+          deleted.push([cypher, n]);
+          return { records: [{ get: () => n }] };
+        },
+      }),
+    );
     await service.removeAll(ONTOLOGY_ID);
-    expect(neo.writes[0]).toEqual([{ cypher: PROJECTION_CYPHER.removeAll, params: { ontologyId: ONTOLOGY_ID } }]);
+    expect(deleted).toEqual([
+      [PROJECTION_CYPHER.removeSomeRelationships, 1000],
+      [PROJECTION_CYPHER.removeSomeRelationships, 1000],
+      [PROJECTION_CYPHER.removeSomeRelationships, 500],
+      [PROJECTION_CYPHER.removeSomeConcepts, 7],
+    ]);
   });
 
   it('refreshes of one ontology run one at a time', async () => {
@@ -485,6 +533,33 @@ describe('BusinessProjectionService embedding batches (#535)', () => {
     expect(staleFlags(again.prisma)).toEqual([false]);
   });
 
+  it('reports the main write, then the texts embedded, and returns the outcome (OB.4)', async () => {
+    const run = async (t: ReturnType<typeof setup>) => {
+      const steps: string[] = [];
+      const result = await t.service.refresh(ONTOLOGY_ID, undefined, {
+        onProjectProgress: (done, total) => steps.push(`project ${done}/${total}`),
+        onProjected: () => steps.push('projected'),
+        onEmbedProgress: (done, total) => steps.push(`embed ${done}/${total}`),
+      });
+      return { steps, embedding: result!.embedding };
+    };
+
+    const good = await run(setup({ layer: largeLayer() }));
+    expect(good.steps.slice(-5)).toEqual(['projected', 'embed 0/300', 'embed 100/300', 'embed 200/300', 'embed 300/300']);
+    expect(good.steps[0]).toMatch(/^project /);
+    expect(good.embedding).toEqual({ total: 300, stored: 300, failed: 0, noProvider: false, errorCode: null });
+
+    const failing = setup({ layer: largeLayer() });
+    failing.generateEmbeddings.mockRejectedValueOnce(Object.assign(new Error('x'), { status: 408 }));
+    const bad = await run(failing);
+    expect(bad.steps.slice(-3)).toEqual(['embed 0/300', 'embed 100/300', 'embed 200/300']);
+    expect(bad.embedding).toEqual({ total: 300, stored: 200, failed: 100, noProvider: false, errorCode: 'timeout' });
+
+    const none = await run(setup({ layer: largeLayer(), provider: false }));
+    expect(none.steps.at(-1)).toBe('projected');
+    expect(none.embedding).toMatchObject({ noProvider: true, failed: 0 });
+  });
+
   it('logs no embedding text or description when a batch fails', async () => {
     const t = setup({ layer: largeLayer() });
     // Both kinds of failure repeat the text in the message, as a provider or the database may.
@@ -501,6 +576,99 @@ describe('BusinessProjectionService embedding batches (#535)', () => {
     expect(output).toContain('context_length_exceeded');
     expect(output).toContain('2 embedding batches failed, 200 of 300');
     expect(output).not.toMatch(/SECRET-|Lucía|José|is labelled|bad input/);
+  });
+});
+
+describe('BusinessProjectionService batches of a large refresh (OB.3)', () => {
+  const statements = (writes: Run[][]) => writes.filter((w) => !isEmbeddingWrite(w) && w[0].cypher !== BUSINESS_GRAPH_INDEXES[0]);
+  const all = (writes: Run[][], cypher: string, param: string) =>
+    writes.flat().filter((r) => r.cypher === cypher).flatMap((r) => r.params[param] as any[]);
+
+  it.each([
+    [1000, 'one transaction', 1],
+    // Concept nodes, then relationships with their edges: two batches of each
+    [1001, 'several', 4],
+  ])('%i concepts are written in %s', async (count, _label, transactions) => {
+    // Per concept: one node, one relationship, one PLAYS edge (String has no node)
+    const { service, neo } = setup({ layer: largeLayer(count), provider: false });
+    await service.refresh(ONTOLOGY_ID);
+    const writes = statements(neo.writes);
+    expect(writes).toHaveLength(transactions);
+    expect(all(writes, PROJECTION_CYPHER.upsertConcepts, 'rows')).toHaveLength(count);
+    expect(all(writes, PROJECTION_CYPHER.upsertRelationships, 'rows')).toHaveLength(count);
+    expect(all(writes, PROJECTION_CYPHER.createPlays, 'rows')).toHaveLength(count);
+  });
+
+  it('writes every concept node before any relationship, at most 1,000 rows at a time, and reports real progress', async () => {
+    const { service, neo, prisma } = setup({ layer: largeLayer(2500), provider: false });
+    const progress: Array<[number, number]> = [];
+    await service.refresh(ONTOLOGY_ID, undefined, { onProjectProgress: (done, total) => progress.push([done, total]) });
+
+    const writes = statements(neo.writes);
+    const has = (w: Run[], cypher: string) => w.some((r) => r.cypher === cypher);
+    const lastConcepts = writes.map((w) => has(w, PROJECTION_CYPHER.createConcepts)).lastIndexOf(true);
+    const firstRelationships = writes.findIndex((w) => has(w, PROJECTION_CYPHER.createRelationships));
+    expect(lastConcepts).toBeLessThan(firstRelationships);
+    for (const run of writes.flat()) for (const v of Object.values(run.params)) if (Array.isArray(v)) expect(v.length).toBeLessThanOrEqual(1000);
+    // A repeated batch writes no edge twice: old edges go in the same transaction, before the new ones
+    for (const w of writes.filter((x) => has(x, PROJECTION_CYPHER.createPlays))) {
+      const order = w.map((r) => r.cypher);
+      expect(order.indexOf(PROJECTION_CYPHER.removePlays)).toBeLessThan(order.indexOf(PROJECTION_CYPHER.createPlays));
+      expect(order.indexOf(PROJECTION_CYPHER.removeOutgoingEdges)).toBeLessThan(order.indexOf(PROJECTION_CYPHER.createExtends));
+    }
+    expect(progress).toEqual([[0, 2500], [1000, 2500], [2000, 2500], [2500, 2500]]);
+    expect(staleFlags(prisma)).toEqual([true, false]);
+  });
+
+  it('writes the same rows as one transaction would', async () => {
+    const concepts = largeLayer(1200);
+    const parts: Array<[string, string]> = [
+      [PROJECTION_CYPHER.upsertConcepts, 'rows'],
+      [PROJECTION_CYPHER.upsertRelationships, 'rows'],
+      [PROJECTION_CYPHER.createPlays, 'rows'],
+    ];
+    const large = setup({ layer: concepts });
+    await large.service.refresh(ONTOLOGY_ID);
+    const single = setup({ layer: concepts });
+    const service = single.service as any;
+    service.writeInBatches = (id: string, a: any) =>
+      single.neo.neoGraph.writeTransaction((tx: any) => service.write(tx, id, { ...a, full: true, removed: [], keep: a.project }));
+    await single.service.refresh(ONTOLOGY_ID);
+    for (const [cypher, param] of parts) {
+      expect(all(large.neo.writes, cypher, param)).toEqual(all(single.neo.writes, cypher, param));
+    }
+  });
+
+  it('removes by key and name what the layer no longer has, also when only the removals are many', async () => {
+    const neo = fakeNeo();
+    for (let i = 0; i < 1500; i++) {
+      neo.hashes.set(`c:Old${i}`, 'x');
+      neo.hashes.set(`r:Old${i}.label`, 'x');
+    }
+    neo.hashes.set('c:Concept0', 'x');
+    const { service } = setup({ layer: largeLayer(2), neo, provider: false });
+    await service.refresh(ONTOLOGY_ID);
+    const writes = statements(neo.writes);
+    expect(all(writes, PROJECTION_CYPHER.removeRelationshipsByKey, 'keys')).toHaveLength(1500);
+    const names = all(writes, PROJECTION_CYPHER.removeConceptsByName, 'names');
+    expect(names).toHaveLength(1500);
+    expect(names).not.toContain('Concept0');
+    expect(writes.flat().some((r) => r.cypher === PROJECTION_CYPHER.removeConcepts)).toBe(false);
+  });
+
+  it('a batch that fails leaves the projection stale and stops the refresh', async () => {
+    const { service, neo, prisma, generateEmbeddings } = setup({ layer: largeLayer(2500) });
+    const commit = neo.neoGraph.writeTransaction.getMockImplementation()!;
+    let seen = 0;
+    neo.neoGraph.writeTransaction.mockImplementation(async (work: any) => {
+      seen += 1;
+      if (seen === 5) throw new Error('neo4j down');
+      return commit(work);
+    });
+    await expect(service.refresh(ONTOLOGY_ID)).rejects.toThrow('neo4j down');
+    expect(seen).toBe(5);
+    expect(staleFlags(prisma)).toEqual([true]);
+    expect(generateEmbeddings).not.toHaveBeenCalled();
   });
 });
 

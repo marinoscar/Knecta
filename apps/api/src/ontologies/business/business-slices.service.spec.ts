@@ -1,11 +1,14 @@
 import { NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { buildBusinessProjection } from './business-projection-plan';
-import { BusinessSlicesService, SLICE_CYPHER } from './business-slices.service';
+import { BusinessSlicesService, SLICE_COUNTS_CYPHER, SLICE_CYPHER } from './business-slices.service';
 import {
   ATTRIBUTES_PER_CONCEPT,
   GROUP_THRESHOLD,
+  SLICE_MAX_BYTES,
   SliceIndex,
+  buildOverview,
   conceptAttributes,
+  fitLinks,
   groupId,
   neighbourhood,
   pickAttributes,
@@ -107,6 +110,78 @@ describe('conceptAttributes (#512)', () => {
   });
 });
 
+describe('response sizes (#699)', () => {
+  const link = (from: string, to: string, i: number): SliceRelationshipRow => attribute(from, `to_${to}_${i}`, to, 'link');
+  const bytes = (v: unknown) => Buffer.byteLength(JSON.stringify(v));
+
+  it('fitLinks keeps the first link of every concept before the second of any, in the order given', () => {
+    const pairs: Array<[number, number]> = [[0, 1], [0, 2], [1, 2], [2, 3]];
+    const fit = (max: number) => fitLinks(pairs, (p) => p, () => 4, max);
+    expect(fit(16)).toBe(pairs);
+    // [1, 2] is the second link of both its concepts; the others are the first of one.
+    expect(fit(12)).toEqual([[0, 1], [0, 2], [2, 3]]);
+    expect(fit(0)).toEqual([]);
+  });
+
+  it('cuts the links of a dense overview to fit, says so, and leaves no linked concept unconnected', () => {
+    const names = Array.from({ length: 600 }, (_, i) => `Concept${i}`);
+    const rels = names.flatMap((n, i) => Array.from({ length: 80 }, (_, k) => link(n, names[(i + k + 1) % names.length], k)));
+    const o = buildOverview(new SliceIndex(names.map((n) => concept(n, 0)), rels));
+    expect(bytes(o)).toBeLessThan(300 * 1024);
+    expect(o).toMatchObject({ linksTruncated: true, linkTotal: 48000 });
+    expect(o.links.length / 2).toBeLessThan(48000);
+    expect(new Set(o.links).size).toBe(600);
+    const small = buildOverview(new SliceIndex(names.map((n) => concept(n, 0)), rels.slice(0, 50)));
+    expect(small).not.toHaveProperty('linksTruncated');
+  });
+
+  it('cuts the attributes of a wide neighbourhood to the same number per concept', () => {
+    const names = Array.from({ length: 150 }, (_, i) => `Concept${i}`);
+    const rels = names.flatMap((n, i) => [
+      ...(i === 0 ? [] : [{ ...link(n, names[0], 0), name: `rel_${i}`, key: `${n}.rel_${i}` }]),
+      ...Array.from({ length: 30 }, (_, k) => attribute(n, `column_with_a_long_name_${String(k).padStart(2, '0')}`)),
+    ]);
+    const n = neighbourhood(new SliceIndex(names.map((x) => concept(x, 30)), rels), names[0], { limit: 150 })!;
+    expect(n.concepts).toHaveLength(150);
+    expect(n.attributesTruncated).toBe(true);
+    expect(n.truncated).toBe(false);
+    expect(bytes(n)).toBeLessThanOrEqual(SLICE_MAX_BYTES + 100);
+    const kept = new Set(n.concepts.map((c) => c.attributes.length));
+    expect(kept.size).toBe(1);
+    expect([...kept][0]).toBeGreaterThan(0);
+    expect(n.concepts[7]).toMatchObject({ attributeCount: 30, attributes: expect.arrayContaining([expect.objectContaining({ name: 'column_with_a_long_name_00' })]) });
+  });
+
+  it('cuts links only when no attribute is left to drop, and says how many there were', () => {
+    const names = Array.from({ length: 150 }, (_, i) => `Concept${i}`);
+    const rels = names.flatMap((n, i) => [
+      { ...link(n, names[0], 0), name: `rel_${i}`, key: `${n}.rel_${i}` },
+      attribute(n, 'code'),
+      ...Array.from({ length: 12 }, (_, k) => link(n, names[(i + k + 1) % 150], k)),
+    ]);
+    const n = neighbourhood(new SliceIndex(names.map((x) => concept(x, 1)), rels), names[0], { limit: 150 })!;
+    expect(bytes(n)).toBeLessThan(300 * 1024);
+    expect(n).toMatchObject({ attributesTruncated: true, relationshipsTruncated: true, relationshipTotal: 150 * 13 });
+    expect(n.concepts).toHaveLength(150);
+    expect(new Set(n.relationships.flatMap((r) => r.roles.map((x) => x.concept))).size).toBe(150);
+  });
+
+  it('builds the same index in steps, pausing between them', async () => {
+    const names = Array.from({ length: 3000 }, (_, i) => `${i % 2 ? 'b' : 'A'}${i}`);
+    const rows = names.map((n, i) => ({ ...concept(n, 0), extends: i > 0 && i < 5 ? [names[0]] : [] }));
+    const rels = names.map((n, i) => (i % 3 ? attribute(n, 'x') : link(n, names[(i + 1) % 3000], 0)));
+    const pause = jest.fn(async () => undefined);
+    const stepped = await SliceIndex.build([...rows].reverse(), rels, undefined, pause);
+    const once = new SliceIndex(rows, rels);
+    expect(pause.mock.calls.length).toBeGreaterThan(3);
+    expect(stepped.concepts).toEqual(once.concepts);
+    expect(stepped.concepts[0].name).toBe('A0');
+    expect(buildOverview(stepped)).toEqual(buildOverview(once));
+    expect(stepped.kindOf(names[2])).toEqual([names[0]]);
+    expect([...stepped.ownedOf.keys()]).toEqual([...once.ownedOf.keys()]);
+  });
+});
+
 describe('BusinessSlicesService (BO.7) on a small fixture', () => {
   let graph: FakeBusinessGraph;
   let prisma: any;
@@ -137,9 +212,112 @@ describe('BusinessSlicesService (BO.7) on a small fixture', () => {
       for (const cypher of Object.values(SLICE_CYPHER)) {
         expect(cypher).toMatch(/\{ontologyId: \$ontologyId\}/);
         expect(cypher).toMatch(/\bLIMIT \$limit\s*$/);
+        expect(cypher).toMatch(/> \$after\b/);
         expect(cypher).not.toMatch(/embedding/i);
         expect(cypher).not.toMatch(/\.description(?!,\s*\$summaryChars)/);
       }
+      expect(SLICE_COUNTS_CYPHER.match(/\{ontologyId: \$ontologyId\}/g)).toHaveLength(2);
+    });
+  });
+
+  describe('pages and the safety limit (#699)', () => {
+    const everySlice = async () => ({
+      summary: await service.summary(ONTOLOGY),
+      overview: await service.overview(ONTOLOGY),
+      list: await service.list(ONTOLOGY, { pageSize: 100 }),
+      neighbourhood: await service.neighbourhood(ONTOLOGY, 'Well', { depth: 2 }),
+      hierarchy: await service.hierarchy(ONTOLOGY),
+      attributes: await service.attributes(ONTOLOGY, ['Well', 'Lonely']),
+    });
+
+    it('answers the same whatever the page size, and reads no page past the last', async () => {
+      const whole = await everySlice();
+      expect(JSON.stringify(whole)).not.toContain('layerTruncated');
+      for (const pageRows of [1, 3, 30]) {
+        service.invalidate();
+        service.limits.pageRows = pageRows;
+        graph.runs.length = 0;
+        expect(await everySlice()).toEqual(whole);
+        const pages = graph.runs.filter((r) => r.cypher === SLICE_CYPHER.concepts);
+        // 30 entity concepts and 1 value type; a full page is followed by one more read.
+        const reads = (rows: number) => Math.floor(rows / pageRows) + 1;
+        expect(pages).toHaveLength(reads(30) + reads(1));
+      }
+    });
+
+    it('keeps entity concepts first and puts the true totals on every slice', async () => {
+      const warn = jest.spyOn((service as any).logger, 'warn').mockImplementation(() => undefined);
+      const whole = await service.summary(ONTOLOGY);
+      service.invalidate();
+      service.limits = { ...service.limits, concepts: 30, pageRows: 7 };
+      const slices = await everySlice();
+      const relationships = SMALL_BUSINESS_ONTOLOGY.concepts.flatMap((c) => c.relationships ?? []).length;
+      for (const slice of Object.values(slices)) {
+        expect(slice).toMatchObject({ layerTruncated: true, layerTotals: { concepts: 31, entityConcepts: 30, relationships } });
+      }
+      // Every entity concept stays, "Depth" (a value type, in the middle by name) goes.
+      expect(slices.overview.names).toHaveLength(30);
+      expect(slices.list.items.map((c) => c.name)).not.toContain('Depth');
+      expect(slices.summary).toMatchObject({ concepts: 30, valueTypes: whole.valueTypes, attributes: whole.attributes, links: whole.links });
+      expect(slices.neighbourhood.truncated).toBe(false);
+      await expect(service.neighbourhood(ONTOLOGY, 'Depth', {})).rejects.toThrow(/above the size limit/);
+      expect(warn).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps links before attributes and flags', async () => {
+      jest.spyOn((service as any).logger, 'warn').mockImplementation(() => undefined);
+      service.limits = { ...service.limits, relationships: 24 };
+      const s = await service.summary(ONTOLOGY);
+      expect(s).toMatchObject({ layerTruncated: true, links: 24, attributes: 3 });
+      const n = await service.neighbourhood(ONTOLOGY, 'Well', {});
+      expect(n.relationships.map((r) => r.key)).toContain('Well.belongs_to');
+      expect(n.concepts[0].attributes).toEqual([]);
+    });
+
+    it('is not truncated at exactly the limit', async () => {
+      service.limits = { ...service.limits, concepts: 31 };
+      expect(await service.summary(ONTOLOGY)).not.toHaveProperty('layerTruncated');
+    });
+
+    it('reads once for requests that arrive together, and shares a failure without keeping it', async () => {
+      await everySlice();
+      service.invalidate();
+      graph.readTransaction.mockClear();
+      await Promise.all([service.summary(ONTOLOGY), service.overview(ONTOLOGY), service.list(ONTOLOGY, {})]);
+      expect(graph.readTransaction).toHaveBeenCalledTimes(1);
+      service.invalidate();
+      graph.failing = true;
+      const both = await Promise.allSettled([service.summary(ONTOLOGY), service.overview(ONTOLOGY)]);
+      expect(both.map((r) => r.status)).toEqual(['rejected', 'rejected']);
+      graph.failing = false;
+      await expect(service.summary(ONTOLOGY)).resolves.toMatchObject({ concepts: 30 });
+    });
+
+    it('does not keep an index invalidated while it loaded', async () => {
+      const read = graph.readTransaction.getMockImplementation()!;
+      graph.readTransaction.mockImplementationOnce(async (work) => {
+        const result = await read(work);
+        service.invalidate(ONTOLOGY);
+        return result;
+      });
+      await service.summary(ONTOLOGY);
+      await service.summary(ONTOLOGY);
+      expect(graph.readTransaction).toHaveBeenCalledTimes(2);
+    });
+
+    it('drops the least recently used index when the kept ones hold too many rows', async () => {
+      const OTHER = '44444444-4444-4444-8444-444444444444';
+      graph.projections.set(OTHER, graph.projections.get(ONTOLOGY)!);
+      prisma.ontology.findUnique.mockImplementation(async ({ where }: any) => ({ id: where.id }));
+      service.limits = { ...service.limits, cacheRows: 100 }; // one fixture is about 60 rows
+      await service.summary(ONTOLOGY);
+      await service.summary(ONTOLOGY);
+      expect(graph.readTransaction).toHaveBeenCalledTimes(1);
+      await service.summary(OTHER);
+      await service.summary(OTHER); // the newest always stays
+      expect(graph.readTransaction).toHaveBeenCalledTimes(2);
+      await service.summary(ONTOLOGY);
+      expect(graph.readTransaction).toHaveBeenCalledTimes(3);
     });
   });
 

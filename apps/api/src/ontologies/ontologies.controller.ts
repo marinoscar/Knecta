@@ -27,6 +27,7 @@ import { PERMISSIONS } from '../common/constants/roles.constants';
 import { CreateOntologyDto } from './dto/create-ontology.dto';
 import { OntologyQueryDto } from './dto/ontology-query.dto';
 import { UpdateOntologyDto } from './dto/update-ontology.dto';
+import { OntologyListResponseDto, OntologyResponseDto } from './dto/ontology-response.dto';
 import { ValueIndexService } from './value-index/value-index.service';
 
 @ApiTags('Ontologies')
@@ -52,7 +53,7 @@ export class OntologiesController {
   })
   @ApiQuery({ name: 'sortBy', required: false, enum: ['name', 'status', 'createdAt', 'updatedAt'] })
   @ApiQuery({ name: 'sortOrder', required: false, enum: ['asc', 'desc'] })
-  @ApiResponse({ status: 200, description: 'Paginated list of ontologies' })
+  @ApiResponse({ status: 200, description: 'Paginated list of ontologies, each with its latest build', type: OntologyListResponseDto })
   async list(@Query() query: OntologyQueryDto) {
     return this.service.list(query);
   }
@@ -61,7 +62,7 @@ export class OntologiesController {
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
   @ApiOperation({ summary: 'Get ontology by ID' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiResponse({ status: 200, description: 'Ontology found' })
+  @ApiResponse({ status: 200, description: 'Ontology found, with its latest build', type: OntologyResponseDto })
   @ApiResponse({ status: 404, description: 'Ontology not found' })
   async getById(@Param('id', ParseUUIDPipe) id: string) {
     return this.service.getById(id);
@@ -72,9 +73,9 @@ export class OntologiesController {
   @ApiOperation({
     summary: 'Create a new ontology from semantic model',
     description:
-      'Checks the semantic model, creates the ontology and answers at once with status "creating". The graph, the business layer seed and the value index are built in the background: poll GET /api/ontologies/{id} until the status is "ready" or "failed" (errorMessage says why). An ontology still "creating" when the API restarts is marked "failed".',
+      'Checks the semantic model, creates the ontology and answers at once with status "creating". The graph, its embeddings and the business concepts are built in the background, in five steps: poll GET /api/ontologies/{id} until the status is "ready" or "failed" (errorMessage says why). `build` holds the progress and the outcome: a "ready" ontology whose build is "partial" lacks what the failed step would have made. The value index follows in its own background job. An ontology still "creating" when the API restarts is marked "failed".',
   })
-  @ApiResponse({ status: 201, description: 'Ontology created in status "creating"; the build continues in the background' })
+  @ApiResponse({ status: 201, description: 'Ontology created in status "creating"; the build continues in the background', type: OntologyResponseDto })
   @ApiResponse({ status: 400, description: 'Invalid request data, or the semantic model is not ready or has no data' })
   @ApiResponse({ status: 404, description: 'Semantic model not found' })
   async create(
@@ -141,10 +142,10 @@ export class OntologiesController {
   @ApiOperation({
     summary: 'Rebuild the ontology graph from its semantic model',
     description:
-      'Deletes the Neo4j graph and reloads it from the linked semantic model (datasets, fields, relationships, metrics and model context), then regenerates embeddings. Chats and preferences are kept. Requires ontologies:write. Audited as ontology.rebuilt.',
+      'Deletes the Neo4j graph and reloads it from the linked semantic model (datasets, fields, relationships, metrics and model context), regenerates embeddings, then checks the business concepts and projects them again; no concept is changed. The status is "creating" until all five steps have ended; `build` holds their progress and outcome. Chats and preferences are kept. Requires ontologies:write. Audited as ontology.rebuilt.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiResponse({ status: 200, description: 'Rebuild finished; status is ready or failed' })
+  @ApiResponse({ status: 200, description: 'Rebuild finished; status is ready or failed, and build says whether a step failed', type: OntologyResponseDto })
   @ApiResponse({ status: 400, description: 'Linked semantic model missing, not ready or empty' })
   @ApiResponse({ status: 403, description: 'Missing ontologies:write' })
   @ApiResponse({ status: 404, description: 'Ontology not found' })

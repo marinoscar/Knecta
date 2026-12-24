@@ -18,7 +18,7 @@ import type {
   NeighbourhoodRelationship,
   NeighbourhoodRole,
 } from '../../../services/businessOntology';
-import type { OntologyGraph } from '../../../types';
+import type { OntologyGraphOverview } from '../../../types';
 
 export type BusinessView = 'business' | 'mapping';
 export type BusinessNodeKind = 'concept' | 'relationshipNode' | 'group' | 'kpi';
@@ -321,37 +321,32 @@ export function buildBusinessElements(hood: Neighbourhood, opts: BusinessGraphOp
   return [...nodes, ...relNodes, ...groupNodes, ...kpiNodes, ...edges];
 }
 
+/** What the KPIs are read from: `GET /graph/overview`. */
+export type KpiSource = Pick<OntologyGraphOverview, 'datasets' | 'metrics'>;
+
 /**
- * KPIs per concept, through the mapping: metric → dataset (USES edges of the
- * physical graph) → concept (its mapped `sources`). A dataset mapped by
+ * KPIs per concept, through the mapping: metric → dataset (the overview of the
+ * dataset graph, #698) → concept (its mapped `sources`). A dataset mapped by
  * several concepts gives the KPI to the first of them that names the dataset
  * first among its sources, else to the first in order. A metric that uses
  * several datasets goes to the owner of the first one that has an owner, so
  * every KPI is drawn once.
  */
-export function attachKpis(concepts: NeighbourhoodConcept[], graph: OntologyGraph | null | undefined): Record<string, string[]> {
+export function attachKpis(concepts: NeighbourhoodConcept[], overview: KpiSource | null | undefined): Record<string, string[]> {
   const result: Record<string, string[]> = {};
-  if (!graph) return result;
-  const datasetName = new Map<string, string>();
-  const metricName = new Map<string, string>();
-  for (const node of graph.nodes ?? []) {
-    if (node.label === 'Dataset') datasetName.set(node.id, node.name);
-    if (node.label === 'Metric') metricName.set(node.id, String(node.properties?.label ?? '') || node.name);
-  }
+  if (!overview) return result;
   const ownerOf = (dataset: string): string | undefined => {
     const primary = concepts.find((c) => c.sources?.[0] === dataset);
     return (primary ?? concepts.find((c) => c.sources?.includes(dataset)))?.name;
   };
-  const added = new Set<string>();
-  for (const edge of graph.edges ?? []) {
-    if (edge.type !== 'USES') continue;
-    const metric = metricName.get(edge.source);
-    const dataset = datasetName.get(edge.target);
-    if (!metric || !dataset) continue;
-    const owner = ownerOf(dataset);
-    if (!owner || added.has(edge.source)) continue;
-    added.add(edge.source);
-    (result[owner] ??= []).push(metric);
+  for (const metric of overview.metrics) {
+    for (const index of metric.datasets) {
+      const dataset = overview.datasets[index]?.name;
+      const owner = dataset === undefined ? undefined : ownerOf(dataset);
+      if (!owner) continue;
+      (result[owner] ??= []).push(metric.label || metric.name);
+      break;
+    }
   }
   return result;
 }

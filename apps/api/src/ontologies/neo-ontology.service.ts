@@ -2,7 +2,19 @@ import { Injectable, Logger } from '@nestjs/common';
 import { NeoGraphService } from '../neo-graph/neo-graph.service';
 import { NeoVectorService } from '../neo-graph/neo-vector.service';
 import { EmbeddingService } from '../embedding/embedding.service';
-import { asStringArray, buildGraphPayload } from './utils/graph-payload.util';
+import type { EmbeddingProvider } from '../embedding/providers/embedding-provider.interface';
+import { batchesOf, deleteInBatches, toCount } from '../neo-graph/neo-batch.util';
+import {
+  asStringArray,
+  graphEmbeddingInput,
+  graphPayloadCounts,
+  graphRows,
+  type GraphCountInput,
+  type GraphCounts,
+  type GraphEmbeddingInput,
+} from './utils/graph-payload.util';
+import { buildErrorCode, errorClass } from './build/build-error-code';
+import type { EmbeddingOutcome, EmbeddingProgress } from './build/embedding-outcome';
 import { ONTOLOGY_GRAPH_VERSION } from './utils/graph-v2.util';
 import {
   datasetEmbeddingText,
@@ -13,17 +25,12 @@ import {
 /** Texts per embedding request. */
 export const EMBEDDING_BATCH_SIZE = 256;
 
-/** What `generateAndStoreEmbeddings` needs from each node. */
-interface EmbeddingInput {
-  datasets: Array<{ name: string; label: string; description: string; synonyms: string[] }>;
-  fields: Array<{
-    datasetName: string;
-    name: string;
-    label: string;
-    description: string;
-    synonyms: string[];
-  }>;
-  metrics: Array<{ name: string; description: string; synonyms: string[] }>;
+/** Characters of YAML in one write transaction, about: a wide or well described table weighs more than a row count shows. */
+const MAX_BATCH_YAML_CHARS = 2_000_000;
+
+export interface LoadGraphOptions {
+  /** Called after each batch with the nodes written so far and the nodes the whole graph has. */
+  onProgress?: (done: number, total: number) => void;
 }
 
 /**
@@ -94,6 +101,97 @@ const GRAPH_INDEXES = [
   'CREATE INDEX ontology_meta_ontology_id IF NOT EXISTS FOR (n:OntologyMeta) ON (n.ontologyId)',
 ];
 
+/** Labels of the physical graph, in the order they are deleted: a dataset goes after the fields that hang from it. */
+const PHYSICAL_LABELS = ['Field', 'Metric', 'Dataset', 'OntologyMeta'] as const;
+
+const CREATE_DATASETS = `
+  UNWIND $datasets AS d
+  CREATE (ds:Dataset {
+    ontologyId: $ontologyId,
+    name: d.name,
+    label: d.label,
+    source: d.source,
+    description: d.description,
+    yaml: d.yaml,
+    primaryKey: d.primaryKey,
+    uniqueKeys: d.uniqueKeys,
+    synonyms: d.synonyms,
+    aiContext: d.aiContext
+  })`;
+
+const CREATE_FIELDS = `
+  UNWIND $fields AS f
+  MATCH (ds:Dataset {ontologyId: $ontologyId, name: f.datasetName})
+  CREATE (fld:Field {
+    ontologyId: $ontologyId,
+    datasetName: f.datasetName,
+    name: f.name,
+    expression: f.expression,
+    label: f.label,
+    description: f.description,
+    yaml: f.yaml,
+    synonyms: f.synonyms,
+    isTime: f.isTime,
+    aiContext: f.aiContext
+  })
+  CREATE (ds)-[:HAS_FIELD]->(fld)`;
+
+const CREATE_RELATIONSHIPS = `
+  UNWIND $relationships AS r
+  MATCH (fromDs:Dataset {ontologyId: $ontologyId, name: r.fromDataset})
+  MATCH (toDs:Dataset {ontologyId: $ontologyId, name: r.toDataset})
+  CREATE (fromDs)-[:RELATES_TO {
+    name: r.name,
+    from: r.from,
+    to: r.to,
+    fromColumns: r.fromColumns,
+    toColumns: r.toColumns,
+    yaml: r.yaml,
+    aiContext: r.aiContext
+  }]->(toDs)`;
+
+const CREATE_METRICS = `
+  UNWIND $metrics AS m
+  CREATE (mt:Metric {
+    ontologyId: $ontologyId,
+    name: m.name,
+    description: m.description,
+    expressions: m.expressions,
+    synonyms: m.synonyms,
+    aiContext: m.aiContext,
+    yaml: m.yaml,
+    unresolved: m.unresolved
+  })
+  WITH mt, m
+  UNWIND m.datasets AS dsName
+  MATCH (ds:Dataset {ontologyId: $ontologyId, name: dsName})
+  CREATE (mt)-[:USES]->(ds)`;
+
+/** Model-level context and graph version. */
+const CREATE_META = `
+  CREATE (:OntologyMeta {
+    ontologyId: $ontologyId,
+    name: $meta.name,
+    description: $meta.description,
+    aiContext: $meta.aiContext,
+    graphVersion: $meta.graphVersion
+  })`;
+
+/** Nodes per label and edges per type that an ontology's physical graph holds. */
+export const PHYSICAL_COUNTS = [
+  ...['Dataset', 'Field', 'Metric', 'OntologyMeta'].map(
+    (label) => `MATCH (n:${label} {ontologyId: $ontologyId}) RETURN '${label}' AS kind, count(n) AS total`,
+  ),
+  ...[
+    ['Dataset', 'HAS_FIELD'],
+    ['Dataset', 'RELATES_TO'],
+    ['Metric', 'USES'],
+  ].map(
+    ([label, type]) =>
+      `MATCH (:${label} {ontologyId: $ontologyId})-[r:${type}]->() RETURN '${type}' AS kind, count(r) AS total`,
+  ),
+].join('\nUNION ALL\n');
+
 function parseJson<T>(value: unknown, fallback: T): T {
   if (typeof value !== 'string' || !value) return fallback;
   try {
@@ -124,6 +222,8 @@ export interface GraphEdge {
   properties: Record<string, unknown>;
 }
 
+type Mutable<T> = { [K in keyof T]: T[K] extends ReadonlyArray<infer Row> ? Row[] : T[K] };
+
 @Injectable()
 export class NeoOntologyService {
   private readonly logger = new Logger(NeoOntologyService.name);
@@ -136,143 +236,130 @@ export class NeoOntologyService {
   ) {}
 
   /**
-   * Create graph representation in Neo4j from semantic model
+   * Create graph representation in Neo4j from semantic model, embeddings included
    */
   async createGraph(
     ontologyId: string,
     model: any,
+    options: LoadGraphOptions = {},
   ): Promise<{ nodeCount: number; relationshipCount: number }> {
-    const { datasetNodes, fieldNodes, relationshipEdges, metricNodes, meta } = buildGraphPayload(model);
+    const counts = await this.loadGraph(ontologyId, model, options);
+    await this.embedGraph(ontologyId, model);
+    return counts;
+  }
+
+  /**
+   * Write the nodes and edges of a semantic model to Neo4j, without
+   * embeddings. The ontology must have no physical graph yet.
+   *
+   * Written in batches of at most 1,000 rows, each in its own transaction, so
+   * the size of the model does not decide the memory Neo4j needs (epic #690,
+   * OB.3). It still ends whole or not at all: when a batch fails, or Neo4j
+   * holds other counts than the model gives, what was written is deleted and
+   * the original error is thrown.
+   */
+  async loadGraph(
+    ontologyId: string,
+    model: any,
+    options: LoadGraphOptions = {},
+  ): Promise<{ nodeCount: number; relationshipCount: number }> {
+    const rows = graphRows(model);
 
     // Indexes are schema operations and run in their own transaction
     await this.ensureIndexes();
 
-    // Execute in a write transaction with batched Cypher
-    await this.neoGraphService.writeTransaction(async (tx) => {
-      // Step 1: Create Dataset nodes
-      if (datasetNodes.length > 0) {
-        await tx.run(
-          `
-          UNWIND $datasets AS d
-          CREATE (ds:Dataset {
-            ontologyId: $ontologyId,
-            name: d.name,
-            label: d.label,
-            source: d.source,
-            description: d.description,
-            yaml: d.yaml,
-            primaryKey: d.primaryKey,
-            uniqueKeys: d.uniqueKeys,
-            synonyms: d.synonyms,
-            aiContext: d.aiContext
-          })
-          `,
-          { datasets: datasetNodes, ontologyId },
-        );
+    // The names the rows refer to, which is all their expected counts need
+    const written: Mutable<GraphCountInput> = { datasetNodes: [], fieldNodes: [], relationshipEdges: [], metricNodes: [] };
+    let done = 0;
+    const writeAll = async <T extends { yaml: string }>(
+      cypher: string,
+      param: string,
+      source: Iterable<T>,
+      wrote: (batch: T[]) => void,
+      areNodes = true,
+    ) => {
+      for await (const batch of batchesOf(source, { weigh: (r) => r.yaml.length, maxWeight: MAX_BATCH_YAML_CHARS })) {
+        await this.neoGraphService.writeTransaction((tx) => tx.run(cypher, { [param]: batch, ontologyId }));
+        wrote(batch);
+        if (areNodes) done += batch.length;
+        options.onProgress?.(done, rows.nodeCount);
       }
+    };
 
-      // Step 2: Create Field nodes + HAS_FIELD relationships
-      if (fieldNodes.length > 0) {
-        await tx.run(
-          `
-          UNWIND $fields AS f
-          MATCH (ds:Dataset {ontologyId: $ontologyId, name: f.datasetName})
-          CREATE (fld:Field {
-            ontologyId: $ontologyId,
-            datasetName: f.datasetName,
-            name: f.name,
-            expression: f.expression,
-            label: f.label,
-            description: f.description,
-            yaml: f.yaml,
-            synonyms: f.synonyms,
-            isTime: f.isTime,
-            aiContext: f.aiContext
-          })
-          CREATE (ds)-[:HAS_FIELD]->(fld)
-          `,
-          { fields: fieldNodes, ontologyId },
-        );
-      }
-
-      // Step 3: Create RELATES_TO relationships between datasets
-      if (relationshipEdges.length > 0) {
-        await tx.run(
-          `
-          UNWIND $relationships AS r
-          MATCH (fromDs:Dataset {ontologyId: $ontologyId, name: r.fromDataset})
-          MATCH (toDs:Dataset {ontologyId: $ontologyId, name: r.toDataset})
-          CREATE (fromDs)-[:RELATES_TO {
-            name: r.name,
-            from: r.from,
-            to: r.to,
-            fromColumns: r.fromColumns,
-            toColumns: r.toColumns,
-            yaml: r.yaml,
-            aiContext: r.aiContext
-          }]->(toDs)
-          `,
-          { relationships: relationshipEdges, ontologyId },
-        );
-      }
-
-      // Step 4: Create Metric nodes + USES edges to the datasets they reference
-      if (metricNodes.length > 0) {
-        await tx.run(
-          `
-          UNWIND $metrics AS m
-          CREATE (mt:Metric {
-            ontologyId: $ontologyId,
-            name: m.name,
-            description: m.description,
-            expressions: m.expressions,
-            synonyms: m.synonyms,
-            aiContext: m.aiContext,
-            yaml: m.yaml,
-            unresolved: m.unresolved
-          })
-          WITH mt, m
-          UNWIND m.datasets AS dsName
-          MATCH (ds:Dataset {ontologyId: $ontologyId, name: dsName})
-          CREATE (mt)-[:USES]->(ds)
-          `,
-          { metrics: metricNodes, ontologyId },
-        );
-      }
-
-      // Step 5: Model-level context and graph version
-      await tx.run(
-        `
-        CREATE (:OntologyMeta {
-          ontologyId: $ontologyId,
-          name: $meta.name,
-          description: $meta.description,
-          aiContext: $meta.aiContext,
-          graphVersion: $meta.graphVersion
-        })
-        `,
-        { meta, ontologyId },
+    try {
+      await writeAll(CREATE_DATASETS, 'datasets', rows.datasets(), (batch) =>
+        written.datasetNodes.push(...batch.map(({ name }) => ({ name }))),
       );
-    });
+      await writeAll(CREATE_FIELDS, 'fields', rows.fields(), (batch) =>
+        written.fieldNodes.push(...batch.map(({ datasetName }) => ({ datasetName }))),
+      );
+      await writeAll(
+        CREATE_RELATIONSHIPS,
+        'relationships',
+        rows.relationships(),
+        (batch) =>
+          written.relationshipEdges.push(...batch.map(({ fromDataset, toDataset }) => ({ fromDataset, toDataset }))),
+        false,
+      );
+      await writeAll(CREATE_METRICS, 'metrics', rows.metrics(), (batch) =>
+        written.metricNodes.push(...batch.map(({ datasets }) => ({ datasets }))),
+      );
+      await this.neoGraphService.writeTransaction((tx) => tx.run(CREATE_META, { meta: rows.meta, ontologyId }));
+      await this.checkCounts(ontologyId, graphPayloadCounts(written));
+      options.onProgress?.(rows.nodeCount, rows.nodeCount);
+    } catch (error) {
+      try {
+        await this.deleteGraph(ontologyId);
+      } catch (cleanupError) {
+        this.logger.error(
+          `Could not remove the unfinished graph of ontology ${ontologyId}: ${
+            cleanupError instanceof Error ? cleanupError.message : String(cleanupError)
+          }`,
+        );
+      }
+      throw error;
+    }
 
-    const usesEdgeCount = metricNodes.reduce((sum, m) => sum + m.datasets.length, 0);
     // Dataset + Field + Metric nodes, plus the one OntologyMeta node
-    const nodeCount = datasetNodes.length + fieldNodes.length + metricNodes.length + 1;
+    const nodeCount = rows.nodeCount;
     // HAS_FIELD + RELATES_TO + USES edges
-    const relationshipCount = fieldNodes.length + relationshipEdges.length + usesEdgeCount;
+    const relationshipCount =
+      written.fieldNodes.length +
+      written.relationshipEdges.length +
+      written.metricNodes.reduce((sum, m) => sum + m.datasets.length, 0);
 
     this.logger.log(
-      `Created graph v${ONTOLOGY_GRAPH_VERSION} for ontology ${ontologyId}: ${nodeCount} nodes, ${relationshipCount} relationships, ${metricNodes.length} metrics`,
+      `Created graph v${ONTOLOGY_GRAPH_VERSION} for ontology ${ontologyId}: ${nodeCount} nodes, ${relationshipCount} relationships, ${written.metricNodes.length} metrics`,
     );
 
-    // Step 6: Generate and store embeddings for Dataset, Field and Metric nodes
-    await this.generateAndStoreEmbeddings(ontologyId, {
-      datasets: datasetNodes,
-      fields: fieldNodes,
-      metrics: metricNodes,
-    });
-
     return { nodeCount, relationshipCount };
+  }
+
+  /**
+   * Generate and store the embeddings of a graph `loadGraph` has written. The
+   * input is built from the model again, so the rows of the load are not kept.
+   * A provider or a write that fails is in the outcome, not thrown.
+   */
+  async embedGraph(
+    ontologyId: string,
+    model: any,
+    options: { onProgress?: EmbeddingProgress } = {},
+  ): Promise<EmbeddingOutcome> {
+    return this.generateAndStoreEmbeddings(ontologyId, graphEmbeddingInput(model), options.onProgress);
+  }
+
+  /**
+   * Compare what Neo4j holds with what the batches should have left. The
+   * driver repeats a transaction whose commit it could not confirm, and a
+   * batch that was in fact committed is then written twice.
+   */
+  private async checkCounts(ontologyId: string, expected: GraphCounts): Promise<void> {
+    const result = await this.neoGraphService.readTransaction((tx) => tx.run(PHYSICAL_COUNTS, { ontologyId }));
+    const actual = new Map(result.records.map((r) => [r.get('kind') as string, toCount(r.get('total'))]));
+    const wrong = Object.entries(expected).filter(([kind, total]) => (actual.get(kind) ?? 0) !== total);
+    if (wrong.length === 0) return;
+    const parts = wrong.map(([kind, total]) => `${kind} ${actual.get(kind) ?? 0} instead of ${total}`);
+    throw new Error(`The graph in Neo4j does not match the semantic model: ${parts.join(', ')}`);
   }
 
   /**
@@ -298,21 +385,41 @@ export class NeoOntologyService {
    * Generate embeddings for Dataset, Field and Metric nodes (DA2.6) and store
    * them in Neo4j, in batches. Each node gets a short text naming it the way
    * a question would (see `utils/embedding-text.util.ts`); datasets no longer
-   * embed their full YAML. A failure is logged and does not fail the graph:
-   * retrieval then falls back to lexical matching.
+   * embed their full YAML. A failure is logged and returned, and does not fail
+   * the graph: retrieval then falls back to lexical matching.
    */
   private async generateAndStoreEmbeddings(
     ontologyId: string,
-    input: EmbeddingInput,
-  ): Promise<void> {
+    input: GraphEmbeddingInput,
+    onProgress?: EmbeddingProgress,
+  ): Promise<EmbeddingOutcome> {
+    const total = input.datasets.length + input.fields.length + input.metrics.length;
+    let provider: EmbeddingProvider;
     try {
-      const provider = this.embeddingService.getProvider();
+      provider = this.embeddingService.getProvider();
+    } catch {
+      this.logger.warn(`No embedding provider is configured: ontology ${ontologyId} has no embeddings`);
+      return { total, stored: 0, failed: 0, noProvider: true, errorCode: null };
+    }
+
+    let stored = 0;
+    const storedMore = (count: number) => {
+      stored += count;
+      onProgress?.(stored, total);
+    };
+    storedMore(0);
+    try {
       const labels = new Map(input.datasets.map((d) => [d.name, d.label]));
 
+      const embed = async (texts: string[]): Promise<number[][]> => {
+        const vectors = await provider.generateEmbeddings(texts);
+        if (vectors.length !== texts.length) throw new Error('the provider returned another number of vectors than texts');
+        return vectors;
+      };
       const embedAll = async (texts: string[]): Promise<number[][]> => {
         const out: number[][] = [];
         for (let i = 0; i < texts.length; i += EMBEDDING_BATCH_SIZE) {
-          out.push(...(await provider.generateEmbeddings(texts.slice(i, i + EMBEDDING_BATCH_SIZE))));
+          out.push(...(await embed(texts.slice(i, i + EMBEDDING_BATCH_SIZE))));
         }
         return out;
       };
@@ -328,17 +435,19 @@ export class NeoOntologyService {
           'Dataset',
           input.datasets.map((d, i) => ({ name: d.name, embedding: vectors[i] })),
         );
+        storedMore(input.datasets.length);
       }
 
       for (let i = 0; i < input.fields.length; i += EMBEDDING_BATCH_SIZE) {
         const chunk = input.fields.slice(i, i + EMBEDDING_BATCH_SIZE);
-        const vectors = await provider.generateEmbeddings(
+        const vectors = await embed(
           chunk.map((f) => fieldEmbeddingText({ ...f, datasetLabel: labels.get(f.datasetName) })),
         );
         await this.neoVectorService.updateFieldEmbeddings(
           ontologyId,
           chunk.map((f, j) => ({ datasetName: f.datasetName, name: f.name, embedding: vectors[j] })),
         );
+        storedMore(chunk.length);
       }
 
       if (input.metrics.length > 0) {
@@ -348,8 +457,17 @@ export class NeoOntologyService {
           'Metric',
           input.metrics.map((m, i) => ({ name: m.name, embedding: vectors[i] })),
         );
+        storedMore(input.metrics.length);
       }
+    } catch (error) {
+      // The kind of error only: a provider may repeat its input in the message.
+      this.logger.warn(
+        `Embeddings of ontology ${ontologyId} are incomplete: ${stored} of ${total} stored (${errorClass(error)})`,
+      );
+      return { total, stored, failed: total - stored, noProvider: false, errorCode: buildErrorCode(error, 'embed_graph') };
+    }
 
+    try {
       // Kept for the deprecated NeoVectorService.searchSimilar; scoped search needs no index.
       await this.neoVectorService.ensureVectorIndex(
         'dataset_embedding',
@@ -358,15 +476,11 @@ export class NeoOntologyService {
         provider.getDimensions(),
         'cosine',
       );
-
-      this.logger.log(`Embeddings stored for ontology ${ontologyId}`);
     } catch (error) {
-      // Log but don't fail graph creation if embedding generation fails
-      const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-      this.logger.warn(
-        `Failed to generate embeddings for ontology ${ontologyId}: ${errorMessage}`,
-      );
+      this.logger.warn(`Could not ensure the dataset vector index (${errorClass(error)})`);
     }
+    this.logger.log(`Embeddings stored for ontology ${ontologyId}`);
+    return { total, stored, failed: 0, noProvider: false, errorCode: null };
   }
 
   /**
@@ -377,7 +491,7 @@ export class NeoOntologyService {
     const graph = await this.getGraph(ontologyId);
     const str = (v: unknown) => (typeof v === 'string' ? v : '');
 
-    const input: EmbeddingInput = { datasets: [], fields: [], metrics: [] };
+    const input: GraphEmbeddingInput = { datasets: [], fields: [], metrics: [] };
     for (const n of graph.nodes) {
       const p = n.properties;
       if (n.label === 'Dataset') {
@@ -805,18 +919,20 @@ export class NeoOntologyService {
    * ConceptRelationship) is kept: a rebuild never deletes a concept (epic
    * #202, 4.1); its MAPS_TO edges go with the old Dataset nodes until the
    * next projection refresh. BusinessProjectionService.removeAll drops it.
+   * Deletes label by label, in batches, so the ontologyId indexes are used and
+   * no transaction grows with the ontology.
    */
   async deleteGraph(ontologyId: string): Promise<void> {
-    await this.neoGraphService.writeTransaction(async (tx) => {
-      await tx.run(
-        `
-        MATCH (n {ontologyId: $ontologyId})
-        WHERE NOT n:Concept AND NOT n:ConceptRelationship
-        DETACH DELETE n
-        `,
-        { ontologyId },
+    for (const label of PHYSICAL_LABELS) {
+      await deleteInBatches(
+        this.neoGraphService,
+        `MATCH (n:${label} {ontologyId: $ontologyId})
+         WITH n LIMIT $limit
+         DETACH DELETE n
+         RETURN count(*) AS deleted`,
+        ontologyId,
       );
-    });
+    }
 
     this.logger.log(`Deleted graph for ontology ${ontologyId}`);
   }

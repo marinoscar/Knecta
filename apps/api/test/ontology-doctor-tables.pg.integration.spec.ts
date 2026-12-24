@@ -55,6 +55,8 @@ describeDoctorPg('Ontology Doctor tables on PostgreSQL (OD.2, #570)', () => {
 
   let prisma: PrismaClient;
   let before: Array<{ table: string; line: string }>;
+  /** The schema right after this migration, without the ones added since. */
+  let after: Array<{ table: string; line: string }>;
   const existing = { connection: randomUUID(), semanticModel: randomUUID(), ontology: randomUUID() };
 
   beforeAll(async () => {
@@ -79,6 +81,8 @@ describeDoctorPg('Ontology Doctor tables on PostgreSQL (OD.2, #570)', () => {
     });
 
     before = await describeSchema();
+    migrateDatabase(DB, { exclude: later.filter((name) => name !== MIGRATION) });
+    after = await describeSchema();
     migrateDatabase(DB);
   });
 
@@ -148,8 +152,7 @@ describeDoctorPg('Ontology Doctor tables on PostgreSQL (OD.2, #570)', () => {
     });
 
   describe('migration on an existing database', () => {
-    it('only adds: the four tables, nothing about an existing table changes', async () => {
-      const after = await describeSchema();
+    it('only adds: the four tables, nothing about an existing table changes', () => {
       const beforeTables = new Set(before.map((row) => row.table));
       const kept = after.filter((row) => beforeTables.has(row.table));
 

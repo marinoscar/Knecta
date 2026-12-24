@@ -596,6 +596,35 @@ export interface UpdateLlmProviderRequest {
 
 export type OntologyStatus = 'creating' | 'ready' | 'failed';
 
+/** The five steps of a build, in order (#690, D2). */
+export type OntologyBuildStepKey = 'load_graph' | 'embed_graph' | 'seed_concepts' | 'project_concepts' | 'embed_concepts';
+export type OntologyBuildStepState = 'waiting' | 'running' | 'done' | 'failed' | 'skipped';
+
+export interface OntologyBuildStep {
+  key: OntologyBuildStepKey;
+  state: OntologyBuildStepState;
+  done: number;
+  total: number;
+  /** Why the step failed or was skipped; its sentence is in `buildText.ts`. */
+  errorCode: string | null;
+}
+
+/** The progress or outcome of an ontology's latest build (#694). */
+export interface OntologyBuild {
+  kind: 'create' | 'rebuild' | 'retry';
+  status: 'running' | 'completed' | 'partial' | 'failed';
+  /** A whole number, 0 to 100; 100 only when `completed`. */
+  percent: number;
+  /** The current step, counted from 1. */
+  stepIndex: number;
+  stepCount: number;
+  startedAt: string;
+  finishedAt: string | null;
+  steps: OntologyBuildStep[];
+  /** Result of a rebuild (#696). */
+  report?: Record<string, unknown> | null;
+}
+
 export interface Ontology {
   id: string;
   name: string;
@@ -613,6 +642,8 @@ export interface Ontology {
    * generated variant; BM.29, #300); null when none does. Absent on older APIs.
    */
   benchmarkSuiteKey?: string | null;
+  /** The latest build; null for an ontology built before builds were recorded, absent on older APIs. */
+  build?: OntologyBuild | null;
   createdByUserId: string | null;
   createdAt: string;
   updatedAt: string;
@@ -714,6 +745,47 @@ export interface GraphEdge {
 export interface OntologyGraph {
   nodes: GraphNode[];
   edges: GraphEdge[];
+}
+
+/**
+ * The dataset graph without fields or YAML (`GET /ontologies/:id/graph/overview`).
+ * `from`, `to` and a metric's `datasets` are indices into `datasets`.
+ */
+export interface OntologyGraphOverview {
+  ontologyId: string;
+  datasets: Array<{ name: string; label: string | null; fieldCount: number }>;
+  relationships: Array<{ name: string; from: number; to: number }>;
+  metrics: Array<{ name: string; label: string | null; datasets: number[] }>;
+  totals: { datasets: number; fields: number; relationships: number; metrics: number };
+  /** A limit was reached: the lists are shorter than `totals`. */
+  truncated: boolean;
+}
+
+/** One dataset with its fields, YAML, relationships and metrics (`GET /ontologies/:id/graph/datasets/:name`). */
+export interface OntologyGraphDataset {
+  dataset: GraphNode;
+  fields: GraphNode[];
+  relationships: GraphEdge[];
+  /** The datasets at the other end of `relationships`. */
+  related: GraphNode[];
+  metrics: GraphNode[];
+  metricEdges: GraphEdge[];
+  truncated: boolean;
+}
+
+export interface OntologyGraphSearchItem {
+  type: 'dataset' | 'field' | 'metric';
+  name: string;
+  label: string | null;
+  /** The dataset of a field; the dataset itself for a dataset. */
+  dataset: string | null;
+  /** The datasets a metric uses. */
+  datasets?: string[];
+}
+
+export interface OntologyGraphSearchResponse {
+  items: OntologyGraphSearchItem[];
+  truncated: boolean;
 }
 
 // ==========================================

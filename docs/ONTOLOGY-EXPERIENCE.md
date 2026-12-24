@@ -97,6 +97,7 @@ And three ways in, because a large ontology cannot be shown at once:
 - **KPIs** are attached to the concept they measure.
 - A concept with **no data** is still drawn, with a dashed border.
 - When concepts have no mapping, a user with `ontologies:write` sees the notice "N concepts are not mapped to data" above the view, with the action **Map from the semantic model**. It maps what it can and reports how many it mapped and how many it could not. It is not shown in full screen.
+- When the business model is above the API's safety limit, the notice "Part of this business model is not shown" gives the true totals (`business/LayerNotice.tsx`, #699). It sits above the Business and Mapping views and in the Glossary; when links are left out, the graph views also say "Showing X of Y links". It is not shown in full screen (screens `ontology-over-limit` and `ontology-over-limit-glossary` in `scripts/ux-screens/web.mjs`).
 - There is no table name anywhere. A bridge table such as `order_items` is not a box; it is simply how "Order contains Product" is stored.
 
 Light and dark are both shown above; the design mock in light is [02-business-view-light.png](ux/mocks/ontology/02-business-view-light.png). A phone opens on Browse (the list) with a **Show graph** action; the phone picture is the graph itself.
@@ -125,7 +126,7 @@ The graph does not move. Each card is tinted by its status and names the tables 
 
 ### 4.4 Physical view
 
-**Built.** Datasets and joins as before; Show Fields opens the cards (below). The Data Agent still uses this graph. Design intent: [05-physical-view.png](ux/mocks/ontology/05-physical-view.png).
+**Built.** Datasets and joins; Show Fields opens the cards (below). The Data Agent still uses this graph. Design intent: [05-physical-view.png](ux/mocks/ontology/05-physical-view.png).
 
 <table>
 <tr><td align="center"><b>Desktop, light</b><br><img src="ux/screenshots/web-ontology-physical-desktop-light.png" width="420" alt="Physical view, desktop, light"></td><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-physical-desktop-dark.png" width="420" alt="Physical view, desktop, dark"></td></tr>
@@ -135,6 +136,23 @@ The graph does not move. Each card is tinted by its status and names the tables 
 <img src="ux/screenshots/web-ontology-physical-fields-desktop-light.png" width="420" alt="Physical view with fields shown, desktop, light">
 
 The tables and joins, for engineers. This is also what the Data Agent uses to write SQL, and it does not change.
+
+**Loading (#698).** The data graph is loaded only when this view opens, not with the page. The business Explore view reads only the small overview, to put KPIs on concepts. If that fails, the concepts are drawn without KPIs and a message offers a retry.
+
+- **Up to 150 datasets.** The whole graph is drawn, as before.
+- **More than 150 datasets.** The view draws a part, around one dataset or metric. It starts from the dataset with the most relationships, with one hop around it (two on request), and at most 150 datasets.
+- **It says what is not drawn.** A note above the canvas reads "Showing N of M datasets, around X". It adds how many datasets or metrics within reach are left out by a limit. The toolbar count covers only what is drawn ("27 datasets · 32 joins · 4 metrics"); the total ("of 2,000") is only in the note.
+- **Layout.** When a dataset with many neighbours would give one very wide line, the part is laid out in rows around the centre. Graphs of up to 150 datasets keep their layout.
+- **Moving.** Search for a dataset, field or metric (at least 2 characters) to draw what is around it; a field also opens in the inspector. When there are more matches, the list ends with "Only the first matches are listed. Type more to narrow them." "Centre on the selection" in the toolbar, or a related dataset that is not drawn, moves the centre. These take the place of dataset search and focus.
+- **Details on demand.** A dataset's fields and YAML are loaded when it is opened. With Show Fields, fields are listed for the datasets you have opened. Joins of datasets not opened yet show the relationship name, not the columns. A very large dataset is marked as only partly loaded.
+- **Download PNG** saves the part that is drawn.
+
+<table>
+<tr><td align="center"><b>More than 150 datasets, light</b><br><img src="ux/screenshots/web-ontology-physical-large-desktop-light.png" width="420" alt="Physical view of a large ontology, desktop, light"></td><td align="center"><b>More than 150 datasets, dark</b><br><img src="ux/screenshots/web-ontology-physical-large-desktop-dark.png" width="420" alt="Physical view of a large ontology, desktop, dark"></td></tr>
+<tr><td align="center"><b>Search, light</b><br><img src="ux/screenshots/web-ontology-physical-large-search-desktop-light.png" width="420" alt="Search in the Physical view, desktop, light"></td><td align="center"><b>Search, dark</b><br><img src="ux/screenshots/web-ontology-physical-large-search-desktop-dark.png" width="420" alt="Search in the Physical view, desktop, dark"></td></tr>
+<tr><td align="center"><b>One dataset, light</b><br><img src="ux/screenshots/web-ontology-physical-large-dataset-desktop-light.png" width="420" alt="Dataset inspector on a large ontology, desktop, light"></td><td align="center"><b>One dataset, dark</b><br><img src="ux/screenshots/web-ontology-physical-large-dataset-desktop-dark.png" width="420" alt="Dataset inspector on a large ontology, desktop, dark"></td></tr>
+<tr><td align="center"><b>Phone, light</b><br><img src="ux/screenshots/web-ontology-physical-large-phone-light.png" width="200" alt="Physical view of a large ontology, phone, light"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-physical-large-phone-dark.png" width="200" alt="Physical view of a large ontology, phone, dark"></td></tr>
+</table>
 
 ### 4.5 Scale: start at the domains
 
@@ -303,7 +321,7 @@ The document is checked as it is typed. A mistake is marked on its line with a p
 
 **Built (#467).** The last button of the graph toolbar, "Full screen (F)", shows only the canvas and its tools: no top bar, navigation, page header or tabs. F toggles it on the Graph tab when focus is not in a text field. Design intent: [ontology-fullscreen mocks](ux/mocks/ontology-fullscreen/README.md); screenshots `web-ontology-fullscreen-*` in `docs/ux/screenshots/`.
 
-- **Layout.** One floating toolbar on top: ontology name, Domains / Explore / Browse, search, Business / Mapping / Physical, the view's own tools ("Show every concept", "Centre here"; in the overview, Show, Arrange and "Auto arrange"; Physical keeps dataset search, focus and join labels), a "More" menu and "Exit full screen (Esc)". Zoom, fit and re-arrange sit at the bottom right; the legend at the bottom left folds to one line. The depth switch, the domain chip and "Show more" stay just under the toolbar.
+- **Layout.** One floating toolbar on top: ontology name, Domains / Explore / Browse, search, Business / Mapping / Physical, the view's own tools ("Show every concept", "Centre here"; in the overview, Show, Arrange and "Auto arrange"; Physical keeps dataset search, focus and join labels; above 150 datasets, its search and "Centre on the selection" replace the first two), a "More" menu and "Exit full screen (Esc)". Zoom, fit and re-arrange sit at the bottom right; the legend at the bottom left folds to one line. The depth switch, the domain chip and "Show more" stay just under the toolbar.
 - **Drawer and search.** The concept drawer covers the right edge from top to bottom and the floating tools move clear of it. Search results open as a popover under the toolbar instead of a side panel.
 - **State.** Full screen is not in the URL and the panel never remounts: switching view, entry or concept keeps it, and leaving returns to the same view, concept and query.
 - **Esc.** Where the browser supports Keyboard Lock, Escape is locked: a tap closes a popup and holding it (600 ms) leaves. Elsewhere the browser's Esc leaves and the page follows `fullscreenchange`. Where there is no Fullscreen API (iPhone Safari), the mode hides the app shell only and Esc leaves.
@@ -348,6 +366,27 @@ The picture is made in the browser: nothing is sent to the server except the req
 
 <table>
 <tr><td align="center"><b>Diagnosis, dark</b><br><img src="ux/screenshots/web-ontology-doctor-desktop-dark.png" width="420" alt="Ontology Doctor diagnosis, dark"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-doctor-phone-dark.png" width="200" alt="Ontology Doctor diagnosis on a phone, dark"></td></tr>
+</table>
+
+### 4.18 While it is built
+
+**Built (#695).** A build has five steps: Load tables and fields, Make data searchable, Create business concepts, Connect concepts to data, Make concepts searchable. A rebuild calls the third "Check business concepts": your concepts are kept. Both screens refresh every few seconds while a build runs.
+
+| State | The list | The ontology page |
+|---|---|---|
+| **Creating** | Percentage, bar, "Step 2 of 5 · Make data searchable"; no counts; "When ready" instead of the Data Agent switch; Delete is blocked | The progress card only: no tabs yet, no node or relationship chips. Delete is disabled. The graph opens by itself when the build ends |
+| **Rebuilding** | The same, with the counts and the switch kept; Delete is blocked | The card above the tabs. It warns that questions asked meanwhile may fail. Delete is disabled |
+| **Partial** | A Partial chip and what is missing | "Ready, but business concepts are not connected" (or what else is missing) above the tabs, what that means for answers, and the failed step |
+| **Failed** | "Stopped at step 1 of 5"; "–" for the counts | "The build stopped at step 1", the reason with a next action, and that the semantic model is unchanged. The tabs stay; the Graph tab says "No graph was built". No node or relationship chips |
+| **Ready, search skipped** (no embedding provider) | A Ready chip, nothing added | No card. One info line: ready without search by meaning, words match only, and what to ask the administrator |
+
+The card shows real counts and the time elapsed, never a time remaining. A blocked Delete on the list stays focusable and its tooltip says "You can delete it when the build ends".
+
+<table>
+<tr><td align="center"><b>Ontologies list, dark</b><br><img src="ux/screenshots/web-ontologies-building-desktop-dark.png" width="420" alt="Ontologies list, dark"></td><td align="center"><b>Building, dark</b><br><img src="ux/screenshots/web-ontology-build-running-desktop-dark.png" width="420" alt="Building, dark"></td></tr>
+<tr><td align="center"><b>Building, phone, dark</b><br><img src="ux/screenshots/web-ontology-build-running-phone-dark.png" width="200" alt="Building, phone, dark"></td><td align="center"><b>Failed, phone, dark</b><br><img src="ux/screenshots/web-ontology-build-failed-phone-dark.png" width="200" alt="Failed, phone, dark"></td></tr>
+<tr><td align="center"><b>Partial, dark</b><br><img src="ux/screenshots/web-ontology-build-partial-desktop-dark.png" width="420" alt="Partial, dark"></td><td align="center"><b>Partial, light</b><br><img src="ux/screenshots/web-ontology-build-partial-desktop-light.png" width="420" alt="Partial, light"></td></tr>
+<tr><td align="center"><b>Search skipped, dark</b><br><img src="ux/screenshots/web-ontology-build-no-search-desktop-dark.png" width="420" alt="Ready without search by meaning, dark"></td><td align="center"><b>Search skipped, phone, dark</b><br><img src="ux/screenshots/web-ontology-build-no-search-phone-dark.png" width="200" alt="Ready without search by meaning on a phone, dark"></td></tr>
 </table>
 
 ## 5. Vocabulary

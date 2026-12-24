@@ -28,6 +28,8 @@ vi.mock('../../../services/businessOntology', async (importOriginal) => ({
 
 import { render } from '../../utils/test-utils';
 import { mockViewportWidth } from '../../utils/viewport';
+import { HttpResponse, http } from 'msw';
+import { server } from '../../mocks/server';
 import { OntologyGraph } from '../../../components/ontologies/OntologyGraph';
 import { BusinessGraph } from '../../../components/ontologies/business/BusinessGraph';
 import { DomainsView } from '../../../components/ontologies/business/DomainsView';
@@ -251,8 +253,10 @@ describe('Overview attributes in the file', () => {
 });
 
 describe('Download PNG in the graph panel', () => {
-  const panel = (route: string) =>
-    render(<OntologyGraphPanel ontologyId="o1" canWrite={false} graph={graph} semanticModelName="sales" ontologyName="Asset maintenance" />, { wrapperOptions: { route } });
+  const panel = (route: string) => {
+    server.use(http.get('*/api/ontologies/:id/graph', () => HttpResponse.json({ data: graph })));
+    return render(<OntologyGraphPanel ontologyId="o1" canWrite={false} semanticModelName="sales" ontologyName="Asset maintenance" />, { wrapperOptions: { route } });
+  };
 
   const views: Array<[string, string]> = [
     ['physical', '/?view=physical'],
