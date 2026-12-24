@@ -22,6 +22,7 @@
     "business:seed-backfill": "ts-node --transpile-only --project tsconfig.json src/cli/backfill-business-seed.ts",
     "semantic-models:extensions-backfill": "ts-node --transpile-only --project tsconfig.json src/cli/backfill-semantic-model-extensions.ts",
     "semantic-models:fix-time-flags": "ts-node --transpile-only --project tsconfig.json src/cli/fix-time-flags.ts",
+    "ontologies:clean-orphan-graphs": "ts-node --transpile-only --project tsconfig.json src/cli/clean-orphan-graphs.ts",
     "test:ci": "jest --config ./test/jest.config.js --coverage --ci --reporters=default --reporters=jest-junit --testPathIgnorePatterns='e2e'",
     "prisma": "node scripts/prisma-env.js",
     "prisma:generate": "node scripts/prisma-env.js generate",
