@@ -410,8 +410,9 @@ function columnSetKey(columns: string[]): string {
  * else the `to_columns` that most relationships into the dataset name (ties:
  * first in document order); else none, and the concept is mapped by row
  * identity. Every key field is a field of the dataset, in its spelling.
+ * `into` holds the relationships whose `to` is the dataset, in document order.
  */
-function chooseKey(ds: Dataset, relationships: Relationship[]): { key: string[]; keySource: SeedKeySource } {
+function chooseKey(ds: Dataset, into: Relationship[]): { key: string[]; keySource: SeedKeySource } {
   const fieldNames = ds.fields.map((f) => f.name);
   if (fieldNames.length === 0) return { key: [], keySource: 'none' };
 
@@ -420,8 +421,7 @@ function chooseKey(ds: Dataset, relationships: Relationship[]): { key: string[];
 
   // Column sets that relationships into this dataset name, in document order.
   const targeted: Array<{ key: string[]; setKey: string; count: number }> = [];
-  for (const r of relationships) {
-    if (r.to.toLowerCase() !== ds.name.toLowerCase()) continue;
+  for (const r of into) {
     const key = fieldsFor(r.toColumns, fieldNames);
     if (!key) continue;
     const setKey = columnSetKey(key);
@@ -441,6 +441,18 @@ function chooseKey(ds: Dataset, relationships: Relationship[]): { key: string[];
   return { key: [], keySource: 'row' };
 }
 
+/** The relationships per dataset (lower-cased) they start from or lead to, each list in document order. */
+function relationshipsBy(end: 'from' | 'to', relationships: Relationship[]): Map<string, Relationship[]> {
+  const out = new Map<string, Relationship[]>();
+  for (const r of relationships) {
+    const key = r[end].toLowerCase();
+    const list = out.get(key);
+    if (list) list.push(r);
+    else out.set(key, [r]);
+  }
+  return out;
+}
+
 /**
  * Build the draft ontology and mapping documents for a semantic model. With
  * `existing` (add_missing), only datasets no stored mapping references are
@@ -452,6 +464,8 @@ function chooseKey(ds: Dataset, relationships: Relationship[]): { key: string[];
  */
 export function seedBusinessModel(input: SeedInput): SeedResult {
   const { datasets, relationships, description } = readModel(input.semanticModel);
+  const relationshipsFrom = relationshipsBy('from', relationships);
+  const relationshipsInto = relationshipsBy('to', relationships);
   const existingConcepts = input.existing?.concepts ?? [];
   const existingMappings = input.existing?.mappings ?? [];
   const taken = new Set<string>([...BUILT_IN_CONCEPTS, ...existingConcepts.map((c) => c.name)]);
@@ -496,7 +510,7 @@ export function seedBusinessModel(input: SeedInput): SeedResult {
     }
     const singular = conceptNameFor(ds.name);
     const concept = claim(taken, [singular, pascalCase(ds.name)]);
-    planned.push({ dataset: ds, concept, valueTypes: new Map(), ...chooseKey(ds, relationships) });
+    planned.push({ dataset: ds, concept, valueTypes: new Map(), ...chooseKey(ds, relationshipsInto.get(ds.name.toLowerCase()) ?? []) });
   }
   for (const p of planned) {
     for (const f of p.dataset.fields) {
@@ -544,8 +558,7 @@ export function seedBusinessModel(input: SeedInput): SeedResult {
     }
 
     // Links (relationships whose many side is this dataset).
-    for (const r of relationships) {
-      if (r.from.toLowerCase() !== ds.name.toLowerCase()) continue;
+    for (const r of relationshipsFrom.get(ds.name.toLowerCase()) ?? []) {
       if (!datasetByName.has(r.to.toLowerCase())) continue;
       const to = target(r.to);
       if (!to) continue;
