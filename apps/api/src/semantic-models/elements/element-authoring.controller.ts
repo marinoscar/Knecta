@@ -63,7 +63,8 @@ export class ElementAuthoringController {
       'When it passes, one dataset is stored: a field per result column (name, data type, the column as its expression), the query as its `source`, the Knecta extension values `source_kind: "query"` and `source_keys`, ' +
       'origin `user` and `needs_review`. A query declares no key, so `primaryKey` (result columns) is required. ' +
       'The new dataset is then checked (every column, the key unique and not null, one row read each, read-only) and the row is stored with that outcome: ' +
-      'a key that is not unique does not stop the create (`check.reasonCode` KEY_NOT_UNIQUE or KEY_HAS_NULLS, also in `warnings`), but the dataset cannot be accepted until a check passes. ' +
+      'a key that is not unique does not stop the create (`check.reasonCode` KEY_NOT_UNIQUE or KEY_HAS_NULLS, also in `warnings`), and the row keeps and shows that result. Nothing here stops a person from accepting the dataset on its own; ' +
+      'a filtered bulk accept leaves out a dataset whose check failed unless `includeFailedChecks` is set. ' +
       'Requires `semantic_models:write`; counts toward the 20 query tests per user per minute; audited `semantic_model.dataset_query_tested` and `semantic_model.element_created` with `sourceKind: "query"`, never the query.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
@@ -105,6 +106,7 @@ export class ElementAuthoringController {
       'A dataset whose `source` is a query is checked against the query instead of the catalog: the read-only rules (a refused query is `valid: false` with `check.reasonCode` QUERY_NOT_READ_ONLY, and no connection is opened), ' +
       'the tables (QUERY_TABLE_NOT_FOUND), a zero-row run (QUERY_FAILS), every field\'s column in the result (QUERY_COLUMN_MISSING) with a type that fits (QUERY_TYPE_MISMATCH), ' +
       'and the primary key without a duplicate (KEY_NOT_UNIQUE) and without a null (KEY_HAS_NULLS). ' +
+      'A relationship with a query dataset at either end, and a metric whose dry run would read one, are not checked on the warehouse yet: `inconclusive` with QUERY_DATASET_NOT_SUPPORTED_YET, and no statement is sent. ' +
       'Requires `semantic_models:write`; 30 per user per minute; audited `semantic_model.candidate_checked` (ids, kind and outcome).',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
@@ -135,6 +137,8 @@ export class ElementAuthoringController {
       '`dryRun: true` returns the same with the current version and writes nothing. ' +
       'A dataset whose `source` is a query follows the rules of a create. When its query changes, the columns of the new result are read first (a zero-row run, read-only): a field whose column is gone is 409 QUERY_DROPS_FIELDS ' +
       '(`details.fields`, `details.dependents`), unless the fragment leaves that field out; a query that fails is 422 QUERY_FAILS or QUERY_TABLE_NOT_FOUND, and one that cannot be run 503 CONNECTION_UNAVAILABLE. Also on a dry run. ' +
+      'A replace that runs this counts toward the 20 query tests per user per minute (429 RATE_LIMITED); one that keeps the query runs nothing and is not counted. ' +
+      'A changed query or primary key sets the stored check of the dataset back to `not_checked` (the key is not proven again here: check the dataset); a replace that changes neither keeps it. ' +
       'Requires `semantic_models:write`; audited `semantic_model.element_replaced` (ids, kind, old and new key; `sourceKind: "query"` for a query dataset).',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
