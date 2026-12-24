@@ -13,9 +13,12 @@ import {
   trimDescription,
 } from './mcp-concept-tools';
 import {
+  BusinessOntologyReadService,
   describeConcept,
   findConcept,
 } from '../ontologies/business/business-ontology-read.service';
+import { fillStore } from '../../test/helpers/business-concept-reads.fake';
+import { installBusinessStore } from '../../test/helpers/business-store.fake';
 import { makeMcpAuth } from '../../test/helpers/mcp-test-utils';
 import {
   makeBusinessLayer,
@@ -29,7 +32,7 @@ const ONTOLOGY_ID = '0b5a7a2e-6f43-4a4c-9a39-6f4c7d6e8a11';
 describe('MCP concept tools (BO.14)', () => {
   let prisma: any;
   let metrics: { toolCalled: jest.Mock };
-  let businessRead: { loadLayer: jest.Mock; getConcept: jest.Mock };
+  let businessRead: { loadLayer: jest.Mock; listConcepts: jest.Mock; getConcept: jest.Mock };
   let service: McpToolsService;
   let layer = makeBusinessLayer(ONTOLOGY_ID);
 
@@ -48,8 +51,13 @@ describe('MCP concept tools (BO.14)', () => {
     prisma.auditEvent.create.mockResolvedValue({});
     prisma.ontology.findUnique.mockResolvedValue({ id: ONTOLOGY_ID, name: 'Sales', description: 'Sales data', status: 'ready' });
     metrics = { toolCalled: jest.fn() };
+    // Pages come from the real read service over the layer's rows.
+    const stored = mockDeep<PrismaClient>() as any;
+    fillStore(installBusinessStore(stored), layer);
+    const reader = new BusinessOntologyReadService(stored);
     businessRead = {
       loadLayer: jest.fn(async () => layer),
+      listConcepts: jest.fn((id: string, q: any) => reader.listConcepts(id, q)),
       getConcept: jest.fn(async (_id: string, name: string) => describeConcept(layer, findConcept(layer, name))),
     };
     service = new McpToolsService(
@@ -104,7 +112,7 @@ describe('MCP concept tools (BO.14)', () => {
       expect(result.isError).toBe(true);
       expect(result.content[0].text).toBe('forbidden: your Knecta role does not allow ontologies:read');
       expect(result._meta).toBeUndefined();
-      expect(businessRead.loadLayer).not.toHaveBeenCalled();
+      expect(businessRead.listConcepts).not.toHaveBeenCalled();
       expect(businessRead.getConcept).not.toHaveBeenCalled();
       expect(prisma.auditEvent.create).toHaveBeenCalledTimes(1);
       expect(prisma.auditEvent.create.mock.calls[0][0].data.meta).toEqual({ tool, clientId: 'client-abc', outcome: 'forbidden' });
@@ -139,7 +147,8 @@ describe('MCP concept tools (BO.14)', () => {
   describe('list_concepts', () => {
     it('lists every concept with summary, status and counts', async () => {
       const result = await register().list_concepts.cb({ ontologyId: ONTOLOGY_ID }, {});
-      expect(businessRead.loadLayer).toHaveBeenCalledWith(ONTOLOGY_ID, { withSemanticModel: true });
+      expect(businessRead.listConcepts).toHaveBeenCalledWith(ONTOLOGY_ID, { offset: 0, limit: 50 });
+      expect(businessRead.loadLayer).not.toHaveBeenCalled();
       expect(result.structuredContent.total).toBe(5);
       expect(result.structuredContent.nextCursor).toBeNull();
       expect(result.structuredContent.concepts[0]).toEqual({
@@ -212,7 +221,7 @@ describe('MCP concept tools (BO.14)', () => {
       prisma.ontology.findUnique.mockResolvedValueOnce({ id: ONTOLOGY_ID, status: 'creating' });
       result = await register().list_concepts.cb({ ontologyId: ONTOLOGY_ID }, {});
       expect(result.content[0].text).toMatch(/^ontology_not_ready:/);
-      expect(businessRead.loadLayer).not.toHaveBeenCalled();
+      expect(businessRead.listConcepts).not.toHaveBeenCalled();
     });
   });
 

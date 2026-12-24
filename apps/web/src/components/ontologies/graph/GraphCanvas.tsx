@@ -98,6 +98,8 @@ export interface GraphCanvasProps {
  * fit that would zoom in further stops there, centred.
  */
 export function fitView(cy: Core, maxZoom?: number, minZoom?: number): void {
+  // A camera move still under way (centring on a node) would end at the old place.
+  cy.stop();
   cy.fit(undefined, GRAPH_FIT_PADDING);
   if (maxZoom !== undefined && cy.zoom() > maxZoom) {
     cy.zoom(maxZoom);

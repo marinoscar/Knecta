@@ -254,7 +254,7 @@ docker inspect knecta-api --format '{{.HostConfig.Memory}}'
 # expect 1610612736 (1536M); 536870912 is the old 512M limit
 ```
 
-**Symptom of the old limit:** building a large ontology fails, the API log shows `JavaScript heap out of memory`, and the container restarts. The ontology is then marked `failed`; delete it and create it again after the fix.
+**Symptom of the old limit:** building a large ontology fails, the API log shows `JavaScript heap out of memory`, and the container restarts. The ontology is then marked `failed`; after the fix, open it and choose **Try again**.
 
 **Cause:** if `/opt/infra/apps/knecta` is tracked by git (an infrastructure repository), `update.sh` does not copy `compose.yml`. It only warns that the file differs.
 

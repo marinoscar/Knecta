@@ -16,7 +16,7 @@
 // the API's scale tests); Node 22.18+ loads it directly. Search without an
 // embedding provider answers in lexical mode: it is reported as such.
 
-import { TARGETS, formatReport, parseArgs } from './lib/ontology-scale.mjs';
+import { TARGETS, formatReport, parseArgs, seedLayer } from './lib/ontology-scale.mjs';
 
 const opts = parseArgs(process.argv.slice(2), process.env);
 if (opts.help) {
@@ -57,26 +57,41 @@ async function measure(label, path, inspect = () => ({})) {
 let hub;
 if (opts.seed) {
   const { buildLargeBusinessOntology } = await import('../apps/api/test/fixtures/large-business-ontology.ts');
-  const large = buildLargeBusinessOntology();
-  hub = large.names.hub;
-  // The test fixture is written straight to rows in the API's tests; the validator the write path runs
-  // wants every value type to extend a built-in one, so give the bare ones Decimal.
-  for (const c of large.document.concepts) if (c.type === 'ValueType' && !(c.extends?.length)) c.extends = ['Decimal'];
-  console.log(`Seeding ${large.document.concepts.length} concepts (mode replace)...`);
-  const started = Date.now();
+  const buildDocument = () => {
+    const large = buildLargeBusinessOntology();
+    hub = large.names.hub;
+    // The test fixture is written straight to rows in the API's tests; the validator the write path runs
+    // wants every value type to extend a built-in one, so give the bare ones Decimal.
+    for (const c of large.document.concepts) if (c.type === 'ValueType' && !(c.extends?.length)) c.extends = ['Decimal'];
+    return large.document;
+  };
   // POST /import cannot carry it (the API's body limit is 1 MiB, the fixture is about 2 MB, and the
-  // merge mode validates the whole layer after each chunk), so the seed runs in process, through the
-  // same BusinessOntologyService.seed write path (validation, transaction, projection refresh).
+  // merge mode validates the whole layer after each chunk), so the seed runs in process, as the build of
+  // an ontology does it: BusinessOntologyService.seed (validation, one transaction) over the layer version
+  // read first, then BusinessOntologyService.refreshProjection, which writes the concepts to Neo4j.
   // It needs the built API (cd apps/api && npm run build) and the API's database and Neo4j env.
   const { createRequire } = await import('node:module');
   const require = createRequire(new URL('../apps/api/package.json', import.meta.url));
   const { NestFactory } = require('@nestjs/core');
   const { AppModule } = require('./dist/app.module.js');
+  const { PrismaService } = require('./dist/prisma/prisma.service.js');
   const { BusinessOntologyService } = require('./dist/ontologies/business/business-ontology.service.js');
   const app = await NestFactory.createApplicationContext(AppModule, { logger: ['error'] });
   try {
-    const result = await app.get(BusinessOntologyService, { strict: false }).seed(opts.ontologyId, { ontology: large.document }, 'replace', null);
-    console.log(`Seeded in ${Date.now() - started} ms (layer version ${result.layerVersion ?? 'n/a'}); the projection refresh ran with the write.`);
+    console.log('Seeding the generated business layer (mode replace)...');
+    const started = Date.now();
+    const prisma = app.get(PrismaService, { strict: false });
+    const seeded = await seedLayer({
+      ontologyId: opts.ontologyId,
+      readModel: () =>
+        prisma.ontologyBusinessModel.findUnique({ where: { ontologyId: opts.ontologyId }, select: { version: true, projectionStale: true } }),
+      buildDocument,
+      writer: app.get(BusinessOntologyService, { strict: false }),
+    });
+    console.log(
+      `Stored ${seeded.concepts} concepts (${seeded.added} added, ${seeded.changed} changed, ${seeded.removed} removed; ` +
+        `layer version ${seeded.replacedVersion} -> ${seeded.layerVersion}) and refreshed the projection in ${Date.now() - started} ms.`,
+    );
   } finally {
     await app.close();
   }

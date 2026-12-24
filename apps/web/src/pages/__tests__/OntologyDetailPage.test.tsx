@@ -1,11 +1,12 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { act, render, screen, waitFor, fireEvent, within } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, fireEvent, within } from '@testing-library/react';
 import { BrowserRouter, MemoryRouter } from 'react-router-dom';
 import OntologyDetailPage from '../OntologyDetailPage';
 import { ONTOLOGY_BUILD_POLL_MS } from '../../hooks/useOntologyBuildPolling';
 import { ConfirmProvider } from '../../ui';
-import { getOntology, getOntologyGraph, exportOntologyRdf, deleteOntology } from '../../services/api';
-import type { Ontology, OntologyGraph } from '../../types';
+import { completedWithoutSearch, failedBuild, ontologyBuild, partialBuild } from '../../__tests__/helpers/ontologyBuild';
+import { getOntology, getOntologyGraph, getOntologyGraphOverview, exportOntologyRdf, deleteOntology, rebuildOntology, retryOntologyBuild, updateOntology } from '../../services/api';
+import type { Ontology, OntologyBuildReport, OntologyGraph } from '../../types';
 import { getBusinessModel, getMostConnectedConcept, getNeighbourhood, listConcepts } from '../../services/businessOntology';
 
 const mockNavigate = vi.fn();
@@ -22,16 +23,22 @@ vi.mock('react-router-dom', async () => {
 
 // Mock API functions
 vi.mock('../../services/api', () => ({
+  ApiError: class ApiError extends Error {},
   getOntology: vi.fn(),
   getOntologyGraph: vi.fn(),
+  getOntologyGraphOverview: vi.fn(),
   exportOntologyRdf: vi.fn(),
   deleteOntology: vi.fn(),
+  rebuildOntology: vi.fn(),
+  retryOntologyBuild: vi.fn(),
+  updateOntology: vi.fn(),
 }));
 
-// Mock usePermissions (the page gates Delete on ontologies:delete)
+// Mock usePermissions (a test adds ontologies:write or takes ontologies:delete away)
+const permissions = vi.hoisted(() => ({ write: false, delete: true }));
 vi.mock('../../hooks/usePermissions', () => ({
   usePermissions: () => ({
-    hasPermission: (perm: string) => ['ontologies:read', 'ontologies:delete'].includes(perm),
+    hasPermission: (perm: string) => ['ontologies:read', ...(permissions.delete ? ['ontologies:delete'] : []), ...(permissions.write ? ['ontologies:write'] : [])].includes(perm),
   }),
 }));
 
@@ -43,6 +50,7 @@ vi.mock('../../components/ontologies/OntologyGraph', () => ({
 // Business graph data and drawing (the panel's default view)
 vi.mock('../../services/businessOntology', () => ({
   getBusinessModel: vi.fn(),
+  getBusinessSummary: vi.fn(() => new Promise(() => {})),
   getMostConnectedConcept: vi.fn(),
   getNeighbourhood: vi.fn(),
   listConcepts: vi.fn(),
@@ -123,6 +131,14 @@ const mockBusinessModel = {
 };
 
 function mockBusinessLayer(exists = true) {
+  vi.mocked(getOntologyGraphOverview).mockResolvedValue({
+    ontologyId: 'test-ontology-id',
+    datasets: [{ name: 'customers', label: null, fieldCount: 1 }],
+    relationships: [],
+    metrics: [],
+    totals: { datasets: 1, fields: 1, relationships: 0, metrics: 0 },
+    truncated: false,
+  });
   vi.mocked(getBusinessModel).mockResolvedValue(
     exists ? mockBusinessModel : { ...mockBusinessModel, exists: false, version: 0, counts: { concepts: 0, entityTypes: 0, valueTypes: 0, relationships: 0, mappings: 0 } },
   );
@@ -617,9 +633,9 @@ describe('OntologyDetailPage - RDF Export', () => {
         await vi.advanceTimersByTimeAsync(ms);
       });
 
-    const renderPage = () =>
+    const renderPage = (url = '/') =>
       render(
-        <MemoryRouter initialEntries={['/']}>
+        <MemoryRouter initialEntries={[url]}>
           <ConfirmProvider>
             <OntologyDetailPage />
           </ConfirmProvider>
@@ -646,7 +662,9 @@ describe('OntologyDetailPage - RDF Export', () => {
       expect(screen.getByRole('tab', { name: 'Graph' })).toBeInTheDocument();
       expect(screen.getByRole('button', { name: /export to rdf/i })).toBeInTheDocument();
       expect(screen.queryByRole('status', { name: 'Loading' })).not.toBeInTheDocument();
-      expect(getOntologyGraph).toHaveBeenCalledWith('test-ontology-id');
+      // The whole graph waits for the Physical view (#698): the business view reads the small overview.
+      expect(getOntologyGraphOverview).toHaveBeenCalledWith('test-ontology-id');
+      expect(getOntologyGraph).not.toHaveBeenCalled();
 
       await advance(ONTOLOGY_BUILD_POLL_MS * 3);
       expect(getOntology).toHaveBeenCalledTimes(2);
@@ -687,6 +705,452 @@ describe('OntologyDetailPage - RDF Export', () => {
 
       await advance(ONTOLOGY_BUILD_POLL_MS);
       expect(await screen.findByTestId('mock-business-graph')).toBeInTheDocument();
+    });
+
+    // Progress of the build (#695)
+    const card = () => screen.queryByRole('region', { name: 'Ontology build' });
+
+    it('shows the progress card instead of the message, with Delete disabled, then the graph', async () => {
+      vi.mocked(getOntology)
+        .mockResolvedValueOnce({ ...mockCreatingOntology, build: ontologyBuild() })
+        .mockResolvedValue({ ...mockReadyOntology, build: ontologyBuild({ status: 'completed', percent: 100 }) });
+      vi.mocked(getOntologyGraph).mockResolvedValue(mockGraph);
+      renderPage();
+
+      expect(await screen.findByRole('heading', { name: 'Building the ontology' })).toBeInTheDocument();
+      expect(screen.getByText('27%')).toBeInTheDocument();
+      expect(screen.queryByText(building)).not.toBeInTheDocument();
+      expect(screen.queryByRole('tab')).not.toBeInTheDocument();
+      expect(screen.queryByText(/^Nodes:/)).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Delete' })).toBeDisabled();
+
+      await advance(ONTOLOGY_BUILD_POLL_MS);
+      expect(await screen.findByTestId('mock-business-graph')).toBeInTheDocument();
+      expect(card()).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Delete' })).toBeEnabled();
+    });
+
+    it.each([
+      ['partial', { ...mockReadyOntology, build: partialBuild() }, 'Partial', 'Ready, but business concepts are not connected'],
+      ['failed', { ...mockFailedOntology, build: failedBuild() }, 'Failed', 'The build stopped at step 1'],
+    ])('keeps the card above the tabs after a %s build, and does not poll', async (_name, ontology, chip, title) => {
+      vi.mocked(getOntology).mockResolvedValue(ontology);
+      vi.mocked(getOntologyGraph).mockResolvedValue(mockGraph);
+      renderPage();
+
+      const heading = await screen.findByRole('heading', { name: title });
+      expect(screen.getByText(chip, { selector: '.MuiChip-label' })).toBeInTheDocument();
+      expect(heading.compareDocumentPosition(screen.getByRole('tab', { name: 'Graph' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'Delete' })).toBeEnabled();
+      // The stored message can hold the database's words; the card has its own.
+      expect(screen.queryByText('Graph creation failed')).not.toBeInTheDocument();
+
+      await advance(ONTOLOGY_BUILD_POLL_MS * 2);
+      expect(getOntology).toHaveBeenCalledTimes(1);
+    });
+
+    it('says in the Graph tab of a failed build that there is no graph, and counts nothing', async () => {
+      vi.mocked(getOntology).mockResolvedValue({ ...mockFailedOntology, build: failedBuild() });
+      renderPage();
+      expect(await screen.findByText('No graph was built')).toBeInTheDocument();
+      expect(screen.getByRole('tab', { name: 'Glossary' })).toBeInTheDocument();
+      expect(screen.queryByText(/^(Nodes|Relationships):/)).not.toBeInTheDocument();
+    });
+
+    it('says in one line that a ready ontology has no search by meaning, without the card', async () => {
+      vi.mocked(getOntology).mockResolvedValue({ ...mockReadyOntology, build: completedWithoutSearch() });
+      vi.mocked(getOntologyGraph).mockResolvedValue(mockGraph);
+      renderPage();
+      expect(await screen.findByText(/^Ready without search by meaning: no embedding provider is set up/)).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Close' })).not.toBeInTheDocument();
+      expect(card()).not.toBeInTheDocument();
+      expect(screen.getByText('Ready', { selector: '.MuiChip-label' })).toBeInTheDocument();
+    });
+
+    it('follows a rebuild of a ready ontology without loading the graph on every poll', async () => {
+      const at = (done: number) => ({ ...mockReadyOntology, build: ontologyBuild({ kind: 'rebuild', steps: { embed_graph: { done } } }) });
+      vi.mocked(getOntology)
+        .mockResolvedValueOnce(at(6_400))
+        .mockResolvedValueOnce(at(7_000))
+        .mockRejectedValueOnce(new Error('Network error'))
+        .mockResolvedValue({ ...mockReadyOntology, updatedAt: '2026-12-23T10:05:00Z', build: ontologyBuild({ kind: 'rebuild', status: 'completed', percent: 100, finishedAt: '2026-12-23T10:05:00Z' }) });
+      vi.mocked(getOntologyGraph).mockResolvedValue(mockGraph);
+      renderPage('/?view=physical');
+
+      expect(await screen.findByRole('heading', { name: 'Rebuilding from the semantic model' })).toBeInTheDocument();
+      expect(screen.getByText('Rebuilding')).toBeInTheDocument();
+      expect(screen.getByRole('tab', { name: 'Graph' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Delete' })).toBeDisabled();
+      expect(await screen.findByTestId('mock-graph')).toBeInTheDocument();
+
+      await advance(ONTOLOGY_BUILD_POLL_MS);
+      expect(await screen.findByText('7,000 of 10,500')).toBeInTheDocument();
+      await advance(ONTOLOGY_BUILD_POLL_MS); // fails
+      expect(screen.getByText('7,000 of 10,500')).toBeInTheDocument();
+      expect(screen.queryByText('Network error')).not.toBeInTheDocument();
+      expect(getOntologyGraphOverview).toHaveBeenCalledTimes(1);
+      expect(getOntologyGraph).toHaveBeenCalledTimes(1);
+
+      await advance(ONTOLOGY_BUILD_POLL_MS);
+      await waitFor(() => expect(card()).not.toBeInTheDocument());
+      expect(await screen.findByTestId('mock-graph')).toBeInTheDocument();
+      await advance(ONTOLOGY_BUILD_POLL_MS * 2);
+      expect(getOntology).toHaveBeenCalledTimes(4);
+      // Once more, after the end; never on a poll.
+      expect(getOntologyGraphOverview).toHaveBeenCalledTimes(2);
+      expect(getOntologyGraph).toHaveBeenCalledTimes(2);
+    });
+
+    it('opens the Physical view without a reload once the first build ends, and loads its graph once', async () => {
+      vi.mocked(getOntology)
+        .mockResolvedValueOnce({ ...mockCreatingOntology, build: ontologyBuild() })
+        .mockResolvedValue({ ...mockReadyOntology, build: ontologyBuild({ status: 'completed', percent: 100, finishedAt: '2026-12-23T10:05:00Z' }) });
+      vi.mocked(getOntologyGraph).mockResolvedValue(mockGraph);
+      renderPage('/?view=physical');
+      await screen.findByRole('heading', { name: 'Building the ontology' });
+      expect(getOntologyGraphOverview).not.toHaveBeenCalled();
+
+      await advance(ONTOLOGY_BUILD_POLL_MS);
+      expect(await screen.findByTestId('mock-graph')).toBeInTheDocument();
+      expect(getOntologyGraphOverview).toHaveBeenCalledTimes(1);
+      expect(getOntologyGraph).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('When the data graph is loaded again (#698)', () => {
+    beforeEach(() => {
+      permissions.write = true;
+      vi.mocked(getOntologyGraph).mockResolvedValue(mockGraph);
+    });
+    afterEach(() => {
+      permissions.write = false;
+    });
+
+    const openPhysical = async (ontology: Ontology) => {
+      vi.mocked(getOntology).mockResolvedValue(ontology);
+      render(
+        <MemoryRouter initialEntries={['/?view=physical']}>
+          <ConfirmProvider>
+            <OntologyDetailPage />
+          </ConfirmProvider>
+        </MemoryRouter>,
+      );
+      await screen.findByTestId('mock-graph');
+      expect(getOntologyGraph).toHaveBeenCalledTimes(1);
+    };
+    const later = '2026-12-23T10:05:00Z';
+
+    it('not after switching "Available in the Data Agent", which changes updatedAt', async () => {
+      vi.mocked(updateOntology).mockResolvedValue({ ...mockReadyOntology, dataAgentEnabled: true, updatedAt: later });
+      await openPhysical({ ...mockReadyOntology, dataAgentEnabled: false });
+
+      const toggle = screen.getByRole('switch', { name: /Test Ontology/ });
+      fireEvent.click(toggle);
+      await waitFor(() => expect(updateOntology).toHaveBeenCalledWith('test-ontology-id', { dataAgentEnabled: true }));
+      await waitFor(() => expect(toggle).toBeEnabled());
+
+      expect(toggle).toBeChecked();
+      expect(screen.getByTestId('mock-graph')).toBeInTheDocument();
+      expect(getOntologyGraphOverview).toHaveBeenCalledTimes(1);
+      expect(getOntologyGraph).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ['with no recorded build', null],
+      ['with a recorded build', ontologyBuild({ status: 'completed', percent: 100, finishedAt: '2026-12-20T08:00:00Z' })],
+    ])('once after a finished rebuild of an ontology %s', async (_name, before) => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        await openPhysical({ ...mockReadyOntology, build: before });
+        vi.mocked(rebuildOntology).mockResolvedValue({ ...mockCreatingOntology, build: ontologyBuild({ kind: 'rebuild' }) });
+        vi.mocked(getOntology).mockResolvedValue({ ...mockReadyOntology, build: ontologyBuild({ kind: 'rebuild', status: 'completed', percent: 100, finishedAt: later }) });
+
+        fireEvent.click(screen.getByRole('button', { name: 'Rebuild' }));
+        fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Rebuild' }));
+        await screen.findByRole('heading', { name: 'Rebuilding from the semantic model' });
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(ONTOLOGY_BUILD_POLL_MS);
+        });
+
+        expect(await screen.findByText('Ontology graph rebuilt')).toBeInTheDocument();
+        expect(await screen.findByTestId('mock-graph')).toBeInTheDocument();
+        await waitFor(() => expect(getOntologyGraph).toHaveBeenCalledTimes(2));
+        expect(getOntologyGraphOverview).toHaveBeenCalledTimes(2);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
+  describe('Rebuild and retry (#696)', () => {
+    beforeEach(() => {
+      permissions.write = true;
+      permissions.delete = true;
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      vi.mocked(getOntologyGraph).mockResolvedValue(mockGraph);
+    });
+    afterEach(() => {
+      permissions.write = false;
+      permissions.delete = true;
+      vi.useRealTimers();
+    });
+
+    const poll = () =>
+      act(async () => {
+        await vi.advanceTimersByTimeAsync(ONTOLOGY_BUILD_POLL_MS);
+      });
+    const open = async (ontology: Ontology, url = '/') => {
+      vi.mocked(getOntology).mockResolvedValue(ontology);
+      render(
+        <MemoryRouter initialEntries={[url]}>
+          <ConfirmProvider>
+            <OntologyDetailPage />
+          </ConfirmProvider>
+        </MemoryRouter>,
+      );
+      await screen.findByRole('heading', { level: 1, name: 'Test Ontology' });
+    };
+    const card = () => screen.getByRole('region', { name: 'Ontology build' });
+    const button = (name: string) => screen.queryByRole('button', { name });
+    const refusal = (code: string | undefined, status = 409) => Object.assign(new Error('Conflict'), { code, status });
+
+    const partial: Ontology = { ...mockReadyOntology, build: partialBuild() };
+    const failed: Ontology = { ...mockFailedOntology, build: failedBuild() };
+    const retrying: Ontology = { ...mockReadyOntology, build: ontologyBuild({ kind: 'retry', percent: 50, stepIndex: 4, steps: { embed_graph: { state: 'done' }, seed_concepts: { state: 'done' }, project_concepts: { state: 'running', done: 1, total: 10 } } }) };
+    const ended = (kind: 'rebuild' | 'retry', report: OntologyBuildReport | null = null): Ontology => ({
+      ...mockReadyOntology,
+      build: ontologyBuild({ kind, status: 'completed', percent: 100, stepIndex: 5, finishedAt: new Date().toISOString(), report }),
+    });
+
+    const startRebuild = async () => {
+      vi.mocked(rebuildOntology).mockResolvedValue({ ...mockCreatingOntology, build: ontologyBuild({ kind: 'rebuild', percent: 3, stepIndex: 1 }) });
+      fireEvent.click(screen.getByRole('button', { name: 'Rebuild' }));
+      fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Rebuild' }));
+      await screen.findByRole('heading', { name: 'Rebuilding from the semantic model' });
+    };
+
+    it('partial: retries from the failed step while the page stays usable, then says it is complete', async () => {
+      await open(partial, '/?section=verified');
+      vi.mocked(retryOntologyBuild).mockResolvedValue(retrying);
+      vi.mocked(getOntology).mockResolvedValue(retrying);
+
+      fireEvent.click(within(card()).getByRole('button', { name: 'Retry from step 4' }));
+
+      expect(await screen.findByRole('heading', { name: 'Trying the build again' })).toBeInTheDocument();
+      expect(retryOntologyBuild).toHaveBeenCalledWith('test-ontology-id');
+      expect(rebuildOntology).not.toHaveBeenCalled();
+      expect(card()).toHaveTextContent('You can use the ontology and ask questions meanwhile.');
+      // The button that started it is gone: the focus is on the card.
+      expect(card().parentElement).toHaveFocus();
+      expect(screen.getByRole('tab', { name: 'Verified queries' })).toHaveAttribute('aria-selected', 'true');
+      expect(screen.getByText('Retrying')).toBeInTheDocument();
+      expect(button('Retrying…')).toBeDisabled();
+      expect(screen.queryByText(/Rebuilding/)).not.toBeInTheDocument();
+      expect(button('Export to RDF')).toBeEnabled();
+      expect(button('Delete')).toBeDisabled();
+      expect(button('Retry from step 4')).not.toBeInTheDocument();
+
+      vi.mocked(getOntology).mockResolvedValue(ended('retry'));
+      await poll();
+      expect(await screen.findByText('The build is complete')).toBeInTheDocument();
+      expect(screen.queryByRole('region', { name: 'Ontology build' })).not.toBeInTheDocument();
+      const calls = vi.mocked(getOntology).mock.calls.length;
+      await poll();
+      expect(getOntology).toHaveBeenCalledTimes(calls);
+    });
+
+    it('partial again: the card names the step that failed now, with no message of success', async () => {
+      await open(partial);
+      vi.mocked(retryOntologyBuild).mockResolvedValue(retrying);
+      fireEvent.click(screen.getByRole('button', { name: 'Retry from step 4' }));
+      await screen.findByRole('heading', { name: 'Trying the build again' });
+
+      vi.mocked(getOntology).mockResolvedValue({
+        ...mockReadyOntology,
+        build: ontologyBuild({ kind: 'retry', status: 'partial', stepIndex: 5, finishedAt: new Date().toISOString(), steps: { embed_graph: { state: 'done' }, seed_concepts: { state: 'done' }, project_concepts: { state: 'done' }, embed_concepts: { state: 'failed', errorCode: 'embedding_failed' } } }),
+      });
+      await poll();
+      expect(await screen.findByRole('button', { name: 'Retry from step 5' })).toBeEnabled();
+      expect(screen.queryByText('The build is complete')).not.toBeInTheDocument();
+    });
+
+    it('partial: "Open the graph" opens the Graph tab, also without ontologies:write', async () => {
+      permissions.write = false;
+      await open(partial, '/?section=verified');
+      expect(button('Retry from step 4')).not.toBeInTheDocument();
+      fireEvent.click(within(card()).getByRole('button', { name: 'Open the graph' }));
+      expect(await screen.findByTestId('mock-business-graph')).toBeInTheDocument();
+      expect(screen.getByRole('region', { name: 'Ontology graph' })).toHaveFocus();
+    });
+
+    it('partial: "Open the graph" keeps the view and the place when the tab is open already', async () => {
+      await open(partial, '/?view=physical');
+      await screen.findByTestId('mock-graph');
+      fireEvent.click(within(card()).getByRole('button', { name: 'Open the graph' }));
+      expect(screen.getByRole('region', { name: 'Ontology graph' })).toHaveFocus();
+      expect(screen.getByTestId('mock-graph')).toBeInTheDocument();
+    });
+
+    it('failed: "Try again" starts all over, and the page shows only the card', async () => {
+      await open(failed);
+      vi.mocked(retryOntologyBuild).mockResolvedValue({ ...mockCreatingOntology, build: ontologyBuild({ kind: 'retry', percent: 0, stepIndex: 1 }) });
+      // The card has both actions, so the header does not repeat them.
+      expect(screen.getAllByRole('button', { name: 'Delete' })).toHaveLength(1);
+      expect(button('Rebuild')).not.toBeInTheDocument();
+      fireEvent.click(within(card()).getByRole('button', { name: 'Try again' }));
+      expect(await screen.findByRole('heading', { name: 'Trying the build again' })).toBeInTheDocument();
+      expect(retryOntologyBuild).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole('tab')).not.toBeInTheDocument();
+      expect(button('Delete')).toBeDisabled();
+    });
+
+    it('failed: "Delete" asks first', async () => {
+      await open(failed);
+      vi.mocked(deleteOntology).mockResolvedValue(undefined);
+      fireEvent.click(within(card()).getByRole('button', { name: 'Delete' }));
+      const dialog = await screen.findByRole('dialog', { name: /delete ontology/i });
+      expect(deleteOntology).not.toHaveBeenCalled();
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
+      await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('/ontologies'));
+    });
+
+    it.each([
+      ['without ontologies:write', false, true],
+      ['without ontologies:delete', true, false],
+      ['without either', false, false],
+    ])('failed: offers only what the person may do, %s', async (_name, write, del) => {
+      permissions.write = write;
+      permissions.delete = del;
+      await open(failed);
+      expect(within(card()).queryAllByRole('button').map((b) => b.textContent)).toEqual([...(write ? ['Try again'] : []), ...(del ? ['Delete'] : [])]);
+      expect(button('Rebuild')).not.toBeInTheDocument();
+    });
+
+    it('failed with no recorded build: "Try again" rebuilds; header and message stay', async () => {
+      await open({ ...mockFailedOntology, build: null });
+      expect(screen.getByText('Graph creation failed')).toBeInTheDocument();
+      expect(button('Rebuild')).toBeEnabled();
+      vi.mocked(rebuildOntology).mockResolvedValue({ ...mockCreatingOntology, build: ontologyBuild({ kind: 'rebuild', stepIndex: 1 }) });
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+      expect(await screen.findByRole('heading', { name: 'Rebuilding from the semantic model' })).toBeInTheDocument();
+      expect(rebuildOntology).toHaveBeenCalledTimes(1);
+      expect(retryOntologyBuild).not.toHaveBeenCalled();
+    });
+
+    it('failed with no recorded build: no "Try again" without ontologies:write', async () => {
+      permissions.write = false;
+      await open({ ...mockFailedOntology, build: null });
+      expect(await screen.findByText('No graph was built')).toBeInTheDocument();
+      expect(button('Try again')).not.toBeInTheDocument();
+    });
+
+    it('sends one request for a double click', async () => {
+      await open(partial);
+      let answer: (o: Ontology) => void = () => undefined;
+      vi.mocked(retryOntologyBuild).mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+      const retry = screen.getByRole('button', { name: 'Retry from step 4' });
+      // Both clicks before React disables the button.
+      act(() => {
+        retry.click();
+        retry.click();
+      });
+      expect(retry).toBeDisabled();
+      expect(button('Retrying…')).toBeDisabled();
+      expect(retryOntologyBuild).toHaveBeenCalledTimes(1);
+      await act(async () => answer(retrying));
+      expect(await screen.findByRole('heading', { name: 'Trying the build again' })).toBeInTheDocument();
+    });
+
+    it('409 ONTOLOGY_BUILDING: says one is running, shows it and follows it', async () => {
+      await open(partial);
+      vi.mocked(retryOntologyBuild).mockRejectedValue(refusal('ONTOLOGY_BUILDING'));
+      vi.mocked(getOntology).mockResolvedValue(retrying);
+      fireEvent.click(screen.getByRole('button', { name: 'Retry from step 4' }));
+      expect(await screen.findByText('A build of this ontology is already running.')).toBeInTheDocument();
+      expect(await screen.findByRole('heading', { name: 'Trying the build again' })).toBeInTheDocument();
+      vi.mocked(getOntology).mockResolvedValue(ended('retry'));
+      await poll();
+      expect(await screen.findByText('The build is complete')).toBeInTheDocument();
+    });
+
+    it('409 NOTHING_TO_RETRY: says so and shows the ontology as it is now', async () => {
+      await open(partial);
+      vi.mocked(retryOntologyBuild).mockRejectedValue(refusal('NOTHING_TO_RETRY'));
+      vi.mocked(getOntology).mockResolvedValue(ended('retry'));
+      fireEvent.click(screen.getByRole('button', { name: 'Retry from step 4' }));
+      expect(await screen.findByText(/^Nothing is left to retry/)).toBeInTheDocument();
+      await waitFor(() => expect(screen.queryByRole('region', { name: 'Ontology build' })).not.toBeInTheDocument());
+    });
+
+    it('another failure to start keeps the card and its button', async () => {
+      await open(partial);
+      vi.mocked(retryOntologyBuild).mockRejectedValue(refusal(undefined, 503));
+      fireEvent.click(screen.getByRole('button', { name: 'Retry from step 4' }));
+      expect(await screen.findByText('Conflict')).toBeInTheDocument();
+      expect(getOntology).toHaveBeenCalledTimes(1);
+      expect(screen.getByRole('button', { name: 'Retry from step 4' })).toBeEnabled();
+    });
+
+    it('409 on Rebuild shows the build that runs', async () => {
+      await open(mockReadyOntology);
+      vi.mocked(rebuildOntology).mockRejectedValue(refusal(undefined));
+      vi.mocked(getOntology).mockResolvedValue({ ...mockCreatingOntology, build: ontologyBuild({ kind: 'rebuild' }) });
+      fireEvent.click(screen.getByRole('button', { name: 'Rebuild' }));
+      fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Rebuild' }));
+      expect(await screen.findByText('A build of this ontology is already running.')).toBeInTheDocument();
+      expect(await screen.findByRole('heading', { name: 'Rebuilding from the semantic model' })).toBeInTheDocument();
+    });
+
+    it('rebuild: says at the end what was disabled and what lost its data, with links, until closed', async () => {
+      await open(mockReadyOntology);
+      await startRebuild();
+      vi.mocked(getOntology).mockResolvedValue(ended('rebuild', { verifiedQueries: { checked: 8, disabled: ['vq-1', 'vq-2'] }, concepts: { checked: 40, gaps: ['Order'] } }));
+      await poll();
+
+      const report = (await screen.findByText(/2 verified queries no longer run and were disabled\./)).closest('[role="alert"]') as HTMLElement;
+      expect(report).toHaveTextContent('A business concept points to a table or field that the semantic model no longer has: Order.');
+      expect(within(report).getByRole('link', { name: 'Open the glossary' })).toHaveAttribute('href', '/?section=glossary');
+      fireEvent.click(within(report).getByRole('link', { name: 'Open verified queries' }));
+      expect(screen.getByRole('tab', { name: 'Verified queries' })).toHaveAttribute('aria-selected', 'true');
+      fireEvent.click(within(report).getByRole('button', { name: 'Close' }));
+      expect(screen.queryByText(/The build is done, but check this/)).not.toBeInTheDocument();
+    });
+
+    it('a retry that keeps the report of the rebuild does not say that it rebuilt', async () => {
+      await open(ended('retry', { verifiedQueries: { checked: 1, disabled: ['vq-1'] } }));
+      const report = (await screen.findByText(/1 verified query no longer runs and was disabled\./)).closest('[role="alert"]');
+      expect(report).toHaveTextContent('The build is done, but check this.');
+      expect(report).not.toHaveTextContent(/rebuil/i);
+    });
+
+    it.each([null, {}, { verifiedQueries: { checked: 3 } }])('rebuild with report %j: only says it is done', async (report) => {
+      await open(mockReadyOntology);
+      await startRebuild();
+      vi.mocked(getOntology).mockResolvedValue(ended('rebuild', report));
+      await poll();
+      expect(await screen.findByText('Ontology graph rebuilt')).toBeInTheDocument();
+      expect(screen.queryByText(/The build is done, but check this/)).not.toBeInTheDocument();
+    });
+
+    it('shows a recent report to a person who left meanwhile, and not an old one', async () => {
+      const report = { verifiedQueries: { checked: 1, disabled: ['vq-1'] } };
+      await open(ended('rebuild', report));
+      expect(await screen.findByText(/1 verified query no longer runs and was disabled\./)).toBeInTheDocument();
+      expect(screen.queryByText('Ontology graph rebuilt')).not.toBeInTheDocument();
+      cleanup();
+      const old = ended('rebuild', report);
+      await open({ ...old, build: { ...old.build!, finishedAt: '2026-01-05T08:00:00Z' } });
+      expect(screen.queryByText(/no longer runs/)).not.toBeInTheDocument();
+    });
+
+    it('rebuild that fails: the card says where it stopped', async () => {
+      await open(mockReadyOntology);
+      await startRebuild();
+      vi.mocked(getOntology).mockResolvedValue({ ...failed, build: { ...failed.build!, kind: 'rebuild' } });
+      await poll();
+      expect(await screen.findByRole('heading', { name: 'The build stopped at step 1' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Try again' })).toBeEnabled();
+      expect(screen.queryByText('Ontology graph rebuilt')).not.toBeInTheDocument();
     });
   });
 });

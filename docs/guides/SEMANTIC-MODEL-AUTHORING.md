@@ -156,7 +156,7 @@ Knecta reads each table on its own connection, read-only, then joins the rows it
 
 <img src="../ux/screenshots/web-semantic-model-query-dataset-connections-too-large-desktop-dark.png" alt="Test stopped because one table has more rows than the limit" width="100%">
 
-Rules: [Several connections](../specs/SEMANTIC-MODELS.md#several-connections-676).
+Design picture: [a query over two connections](../ux/mocks/semantic-model-query-datasets/05-two-connections.png). Rules: [Several connections](../specs/SEMANTIC-MODELS.md#several-connections-676).
 
 ### Change the query later
 

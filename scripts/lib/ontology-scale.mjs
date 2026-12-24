@@ -1,5 +1,6 @@
 // Pure parts of scripts/ontology-scale-check.mjs: the targets of epic #202
-// (4.9) and the checks against them. No I/O here, so node:test can cover it.
+// (4.9), the checks against them and the steps of --seed. No I/O of its own,
+// so node:test can cover it.
 
 export const TARGETS = Object.freeze({
   maxMs: 500, // summary, neighbourhood and search answer in under 500 ms
@@ -54,6 +55,39 @@ export function formatReport(calls, targets = TARGETS) {
   );
   lines.push(misses === 0 ? 'RESULT: all measured targets met' : `RESULT: ${misses} target(s) missed`);
   return { text: lines.join('\n'), misses };
+}
+
+/**
+ * Replace the business layer of an ontology with a document and project it (--seed).
+ * readModel: () => the stored `{ version, projectionStale }`, or null without a business layer.
+ * buildDocument: () => the Ossie document; it is let go before the projection reads the layer again.
+ * writer: BusinessOntologyService. Throws when the projection was not refreshed.
+ * Returns { replacedVersion, layerVersion, concepts, added, changed, removed }.
+ */
+export async function seedLayer({ ontologyId, readModel, buildDocument, writer }) {
+  const replacedVersion = (await readModel())?.version ?? 0;
+  const { result, names } = await writeLayer(writer, ontologyId, buildDocument, replacedVersion);
+  const { added, changed, removed } = result.diff;
+  // Every stored name, also the unchanged ones, so that a second --seed repairs a projection that an
+  // interrupted one left behind; and the removed names, whose nodes have to go.
+  await writer.refreshProjection(ontologyId, [...names, ...removed]);
+  // refreshProjection never throws: a refresh that failed leaves the layer marked stale.
+  if ((await readModel())?.projectionStale !== false) throw new Error('The concepts were stored, but the refresh of the projection failed (see the error above).');
+  return {
+    replacedVersion,
+    layerVersion: result.layerVersion,
+    concepts: names.length,
+    added: added.length,
+    changed: changed.length,
+    removed: removed.length,
+  };
+}
+
+/** The write of seedLayer: the document lives only here. */
+async function writeLayer(writer, ontologyId, buildDocument, expectedLayerVersion) {
+  const ontology = buildDocument();
+  const result = await writer.seed(ontologyId, { ontology }, 'replace', null, { expectedLayerVersion });
+  return { result, names: ontology.concepts.map((c) => c.name) };
 }
 
 /** Parse argv (without node and script) into options. */

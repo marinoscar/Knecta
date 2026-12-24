@@ -404,3 +404,20 @@ export function scaleRespond(p, q) {
   }
   return undefined;
 }
+
+// #699: the same layer as if it were above the API's safety limit (invented totals): only value types
+// and links are missing, so the 412 concepts of the overview stay whole.
+const OVER_LIMIT = { layerTruncated: true, layerTotals: { concepts: 131412, entityConcepts: ENTITY.length, relationships: 268300 } };
+
+/** A shot's `respond`: the slices of o-2 with the layer fields; undefined leaves the answer to the other fixtures. */
+export function overLimitRespond(method, path) {
+  const url = new URL(path.replace(/^\/api/, ''), 'http://localhost');
+  if (method !== 'GET' || !url.pathname.startsWith('/ontologies/o-2/business/')) return undefined;
+  const body = scaleRespond(url.pathname, url.searchParams);
+  if (!body || Array.isArray(body)) return body;
+  if (url.pathname.endsWith('/overview')) return { ...body, ...OVER_LIMIT, linksTruncated: true, linkTotal: body.links.length + 118 };
+  // The list counts the part that is loaded.
+  if (url.pathname.endsWith('/concepts')) return { ...body, ...OVER_LIMIT, total: 100000 };
+  if (url.pathname.endsWith('/summary')) return { ...body, ...OVER_LIMIT, valueTypes: 131000 };
+  return body;
+}

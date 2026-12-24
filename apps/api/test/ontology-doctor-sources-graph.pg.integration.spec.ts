@@ -344,8 +344,14 @@ describeDoctorPg('The graph of an ontology over two connections on PostgreSQL an
     expect(relationsOf(old)[0]).not.toHaveProperty('crossSource');
 
     const res = await auth(http().post(`/api/ontologies/${ontologyId}/rebuild`));
-    expect(res.status).toBeLessThan(300);
-    expect(res.body.data.status).toBe('ready');
+    expect(res.status).toBe(202);
+    // The rebuild runs in the background (#696); its audit row is written last
+    for (let i = 0; i < 600; i++) {
+      if (await prisma.auditEvent.findFirst({ where: { action: 'ontology.rebuilt', targetId: ontologyId } })) break;
+      await new Promise((done) => setTimeout(done, 200));
+    }
+    const built = await auth(http().get(`/api/ontologies/${ontologyId}`));
+    expect(built.body.data).toMatchObject({ status: 'ready', errorMessage: null });
 
     const rebuilt = await graphOf(ontologyId);
     expectTwoSources(rebuilt);

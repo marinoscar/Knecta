@@ -394,6 +394,22 @@ jobs:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
 
+      # The raw SQL that finds what refers to a concept, and the paged search,
+      # against the whole business layer (#713); and who may build an ontology,
+      # with simultaneous requests and a restart (#696). `migrate deploy` creates the database.
+      - name: Run the business reads and ontology build specs
+        run: |
+          npx prisma migrate deploy
+          npx jest --config ./test/jest.config.js -w 1 'test/(business-reads|ontology-build)\.pg'
+        working-directory: apps/api
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/business_reads
+          BUSINESS_IT_DATABASE: business_reads
+          POSTGRES_HOST: 127.0.0.1
+          POSTGRES_PORT: '5432'
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+
   # Password sign-in, proved end to end (epic #381, AUTH.11): the lifecycle,
   # the security properties, the first administrator both ways, mixed mode and
   # the upgrade from a database before the epic, through the real HTTP API on a

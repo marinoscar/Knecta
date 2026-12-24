@@ -1,10 +1,10 @@
 import neo4j from 'neo4j-driver';
 import type { BusinessProjection } from '../../src/ontologies/business/business-projection-plan';
-import { SLICE_CYPHER } from '../../src/ontologies/business/business-slices.service';
+import { SLICE_COUNTS_CYPHER, SLICE_CYPHER } from '../../src/ontologies/business/business-slices.service';
 
 /**
  * In-memory stand-in for the Neo4j reads of BusinessSlicesService (BO.7).
- * Answers the two SLICE_CYPHER statements from projection plans
+ * Answers the paged SLICE_CYPHER statements and the counts from projection plans
  * (`buildBusinessProjection`), one per ontology id, the way the real
  * projection stores them (integers as neo4j ints, null properties absent).
  * `test/integration/business-slices-neo4j.spec.ts` checks that a real
@@ -41,13 +41,22 @@ export function fakeBusinessGraph(projections: Record<string, BusinessProjection
     if (!p) return { records: [] };
     const group = <T, K>(items: T[], key: (x: T) => K) => {
       const m = new Map<K, T[]>();
-      for (const x of items) m.set(key(x), [...(m.get(key(x)) ?? []), x]);
+      for (const x of items) {
+        const list = m.get(key(x));
+        if (list) list.push(x);
+        else m.set(key(x), [x]);
+      }
       return m;
     };
+    if (cypher === SLICE_COUNTS_CYPHER) {
+      const kinds = [...p.concepts.map((c) => c.type), ...p.relationships.map((r) => r.kind)];
+      return { records: [...group(kinds, (k) => k)].map(([kind, all]) => record({ kind, count: int(all.length) })) };
+    }
     if (cypher === SLICE_CYPHER.concepts) {
       const chars = neo4j.isInt(params.summaryChars) ? params.summaryChars.toNumber() : Number(params.summaryChars);
       const maps = group(p.mapsTo, (m) => m.concept);
-      const rows = [...p.concepts]
+      const rows = p.concepts
+        .filter((c) => c.name > params.after && (c.type === 'value') === params.values)
         .sort((a, b) => (a.name < b.name ? -1 : 1))
         .slice(0, limit)
         .map((c) =>
@@ -72,7 +81,8 @@ export function fakeBusinessGraph(projections: Record<string, BusinessProjection
     }
     if (cypher === SLICE_CYPHER.relationships) {
       const plays = group(p.plays, (x) => x.key);
-      const rows = [...p.relationships]
+      const rows = p.relationships
+        .filter((r) => r.key > params.after && (r.kind === 'link') === params.links)
         .sort((a, b) => (a.key < b.key ? -1 : 1))
         .slice(0, limit)
         .map((r) =>

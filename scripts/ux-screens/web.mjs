@@ -20,12 +20,13 @@ import { mkdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
-import { scaleRespond, scaleWrite } from './scaleFixture.mjs';
+import { overLimitRespond, scaleRespond, scaleWrite } from './scaleFixture.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
 import { benchmarkFixtures } from './benchmark-fixtures.mjs';
 import { doctorFixtures } from './doctor-fixtures.mjs';
+import { largeGraphRespond } from './large-graph-fixture.mjs';
 import { crossSourceFixtures } from './cross-source-fixtures.mjs';
 import { queryDatasetFixtures, QD_CROSS_SQL, QD_FAILING_SQL, QD_TESTS } from './query-dataset-fixtures.mjs';
 
@@ -1091,6 +1092,44 @@ const ontologies = [
   { id: 'o-2', name: 'Asset maintenance graph', description: 'Wells, equipment, work orders and crews', semanticModelId: 'm-2', semanticModel: { name: 'Asset maintenance', status: 'ready' }, status: 'ready', nodeCount: 152, relationshipCount: 171, errorMessage: null, createdByUserId: 'u-1', createdAt: ago(60 * 6), updatedAt: ago(60 * 6) },
   { id: 'o-3', name: 'Ledger graph', description: 'Accounts and journal entries', semanticModelId: 'm-3', semanticModel: { name: 'General ledger', status: 'generating' }, status: 'creating', nodeCount: 0, relationshipCount: 0, errorMessage: null, createdByUserId: 'u-1', createdAt: ago(3), updatedAt: ago(3) },
 ];
+// Ontology builds (#695): the content of docs/ux/mocks/ontology-build.
+const BUILD_STEPS = ['load_graph', 'embed_graph', 'seed_concepts', 'project_concepts', 'embed_concepts'];
+/** `states`: per step, "done", "running", "failed" or "waiting", with its counts and error code. */
+const ontologyBuild = (over, states) => ({
+  kind: 'create', status: 'running', stepCount: 5, startedAt: ago(4 / 3), finishedAt: over.status && over.status !== 'running' ? ago(1) : null, report: null, ...over,
+  steps: BUILD_STEPS.map((key, i) => { const [state = 'waiting', done = 0, total = 0, errorCode = null] = states[i] ?? []; return { key, state, done, total, errorCode }; }),
+});
+const BUILDS = {
+  building: ontologyBuild({ percent: 27, stepIndex: 2 }, [['done', 10501, 10501], ['running', 6400, 10500]]),
+  rebuilding: ontologyBuild({ kind: 'rebuild', percent: 84, stepIndex: 5 }, [['done', 152, 152], ['done', 151, 151], ['done', 160, 160], ['done', 160, 160], ['running', 192, 320]]),
+  partial: ontologyBuild({ status: 'partial', percent: 45, stepIndex: 4 }, [['done', 2140, 2140], ['done', 2139, 2139], ['done', 2139, 2139], ['failed', 900, 2139, 'graph_out_of_memory']]),
+  failed: ontologyBuild({ status: 'failed', percent: 5, stepIndex: 1 }, [['failed', 16000, 42001, 'graph_out_of_memory']]),
+  // Retry from step 4 (#696): the ontology stays ready.
+  retrying: ontologyBuild({ kind: 'retry', percent: 52, stepIndex: 4 }, [['done', 2140, 2140], ['done', 2139, 2139], ['done', 2139, 2139], ['running', 1000, 2139]]),
+  // A rebuild (#696) that disabled verified queries and found concepts without their table or field.
+  rebuilt: ontologyBuild({ kind: 'rebuild', status: 'completed', percent: 100, stepIndex: 5, report: { verifiedQueries: { checked: 14, disabled: ['vq-1', 'vq-2'], notChecked: ['vq-3'] }, concepts: { checked: 160, gaps: ['Sales territory'] } } }, BUILD_STEPS.map(() => ['done', 152, 152])),
+  // Ended well, with no embedding provider: steps 2 and 5 skipped.
+  noSearch: ontologyBuild({ status: 'completed', percent: 100, stepIndex: 5 }, [['done', 152, 152], ['skipped', 0, 0, 'no_embedding_provider'], ['done', 160, 160], ['done', 160, 160], ['skipped', 0, 0, 'no_embedding_provider']]),
+};
+const buildOntology = (over) => ({ ...ontologies[0], createdAt: ago(80), ...over });
+// The two whose pages show a graph are about sales, as the mocked graph is. A rebuild makes the ontology `creating` (#696).
+const BUILD_ONTOLOGIES = [
+  buildOntology({ id: 'o-b1', name: 'Upstream operations', description: 'Wells, facilities, production and maintenance', semanticModel: { name: 'Upstream operations', status: 'ready' }, status: 'creating', nodeCount: 0, relationshipCount: 0, build: BUILDS.building }),
+  buildOntology({ id: 'o-b2', name: 'Sales', description: 'Customers, orders and products', status: 'creating', nodeCount: 152, relationshipCount: 171, build: BUILDS.rebuilding }),
+  buildOntology({ id: 'o-b3', name: 'Retail sales', description: 'Stores, products and returns', semanticModel: { name: 'Retail sales', status: 'ready' }, nodeCount: 2140, relationshipCount: 2391, build: BUILDS.partial }),
+  buildOntology({ id: 'o-b4', name: 'Asset maintenance', description: 'Equipment, work orders and crews', semanticModel: { name: 'Asset maintenance', status: 'ready' }, build: null }),
+  buildOntology({ id: 'o-b5', name: 'General ledger', description: 'Accounts and journal entries', semanticModel: { name: 'General ledger', status: 'ready' }, status: 'failed', nodeCount: 0, relationshipCount: 0, errorMessage: 'Graph creation failed', dataAgentEnabled: false, build: BUILDS.failed }),
+];
+/** The list, or one of its ontologies (`over` changes it), for a shot of a build. */
+const buildRespond = (id, over) => (method, path) => {
+  const p = path.split('?')[0];
+  if (method !== 'GET') return undefined;
+  if (/\/api\/ontologies$/.test(p)) return page(BUILD_ONTOLOGIES);
+  return id && p.endsWith(`/ontologies/${id}`) ? { ...BUILD_ONTOLOGIES.find((o) => o.id === id), ...over } : undefined;
+};
+/** The benchmark suite's own ontology with a build. */
+const suiteBuildRespond = (over) => (method, path) =>
+  method === 'GET' && /\/ontologies\/o-bench$/.test(path) ? buildOntology({ id: 'o-bench', name: 'Knecta fixture', nodeCount: 213, relationshipCount: 402, ...over }) : undefined;
 const DATASETS = ['customers', 'orders', 'order_items', 'products', 'territories', 'sales_reps', 'returns'];
 const DATASET_LABELS = { customers: 'Customers', orders: 'Sales orders', order_items: 'Order line items', products: 'Product catalogue', territories: 'Sales territories', sales_reps: 'Sales representatives', returns: 'Product returns' };
 // Joins as the API returns them: a relationship name and JSON-encoded column lists.
@@ -1120,6 +1159,19 @@ const graph = {
     ...Array.from({ length: 10 }, (_, i) => ({ id: `h${i}`, source: `d${i % DATASETS.length}`, target: `f${i}`, type: 'HAS_FIELD', properties: {} })),
     ...METRICS.flatMap(([id, , , uses]) => uses.map((target) => ({ id: `u-${id}-${target}`, source: id, target, type: 'USES', properties: {} }))),
   ],
+};
+// GET /graph/overview (#698) of a graph above: names, counts and links only; ends are indices into `datasets`.
+const graphOverview = (g) => {
+  const of = (label) => g.nodes.filter((n) => n.label === label);
+  const datasets = of('Dataset');
+  const at = new Map(datasets.map((d, i) => [d.id, i]));
+  const edges = (type) => g.edges.filter((e) => e.type === type);
+  const relationships = edges('RELATES_TO').map((e) => ({ name: e.properties.name, from: at.get(e.source), to: at.get(e.target), ...(e.properties.crossSource ? { crossSource: true } : {}) }));
+  const metrics = of('Metric').map((m) => ({ name: m.name, label: m.properties.label ?? '', datasets: edges('USES').filter((e) => e.source === m.id).map((e) => at.get(e.target)) }));
+  return {
+    datasets: datasets.map((d) => ({ name: d.name, label: d.properties.label ?? '', fieldCount: edges('HAS_FIELD').filter((e) => e.source === d.id).length, ...(d.properties.sourceKey ? { sourceKey: d.properties.sourceKey } : {}) })),
+    relationships, metrics, totals: { datasets: datasets.length, fields: of('Field').length, relationships: relationships.length, metrics: metrics.length }, truncated: false,
+  };
 };
 const imports = [
   { id: 'i-1', name: 'Q3 production volumes', sourceFileName: 'q3-production.xlsx', sourceFileType: 'xlsx', sourceFileSizeBytes: 2_480_000, sourceStoragePath: 'x', status: 'completed', config: null, parseResult: null, outputTables: [{ tableName: 'q3_production', schemaName: 'imports', rowCount: 48_210, columnCount: 14, sizeBytes: 6_100_000 }], totalRowCount: 48_210, totalSizeBytes: 6_100_000, errorMessage: null, connectionId: 'c-2', connection: { id: 'c-2', name: 'Operations Postgres', dbType: 'postgresql' }, createdByUserId: 'u-1', createdAt: ago(60 * 20), updatedAt: ago(60 * 19) },
@@ -1401,7 +1453,7 @@ const reviewRespond = (stored) => (method, path) => {
   const p = path.replace(/^\/api/, '').split('?')[0];
   if (/\/answer-feedback$/.test(p)) return page(answerFeedback.map((f) => ({ ...f, review: f.id === 'fb-1' ? answerReview : null, tracesPurged: f.id === 'fb-3' })));
   if (/\/answer-reviews\//.test(p)) return stored;
-  if (/\/ontologies\/o-2\/graph$/.test(p)) return { nodes: [reviewDataset('work_orders', 'Work orders'), reviewDataset('assets', 'Assets'), reviewDataset('crews', 'Crews'), reviewDataset('permits', 'Permits')], edges: [] };
+  if (/\/ontologies\/o-2\/graph\/overview$/.test(p)) return graphOverview({ nodes: [reviewDataset('work_orders', 'Work orders'), reviewDataset('assets', 'Assets'), reviewDataset('crews', 'Crews'), reviewDataset('permits', 'Permits')], edges: [] });
   if (/\/business\/attributes$/.test(p)) return { items: answerReview.expectedConcepts.map((concept) => ({ concept, total: 0, attributes: [] })), layerVersion: 7 };
   return undefined;
 };
@@ -2319,6 +2371,7 @@ function respond(method, path) {
     // The Data Agent welcome screen asks for ready ontologies only (status=ready).
     [/^\/ontologies$/, () => page(q.get('dataAgentEnabled') && q.get('status') ? ontologies.filter((o) => o.status === q.get('status')) : ontologies)],
     [/^\/ontologies\/([^/]+)\/graph$/, () => graph],
+    [/^\/ontologies\/([^/]+)\/graph\/overview$/, (m) => ({ ontologyId: m[1], ...graphOverview(graph) })],
     [/^\/ontologies\/([^/]+)\/business$/, () => BUSINESS_MODEL],
     [/^\/ontologies\/([^/]+)\/business\/summary$/, () => BUSINESS_SUMMARY],
     // SMQ.21: the domains the drawer's picker and "Assign domain…" offer, with the layer version the writes send.
@@ -2775,6 +2828,17 @@ const SHOTS = [
   },
   { name: 'semantic-model-datasets-field', path: '/semantic-models/m-1/datasets?dataset=orders&field=orders.order_date', viewports: ['phone'], modes: ['light', 'dark'], tall: true, maxHeight: { phone: 844 }, settle: 1200 },
   { name: 'ontologies', path: '/ontologies', viewports: ['desktop', 'phone'], modes: ['light'] },
+  // The progress and outcome of an ontology build (#695; mocks in docs/ux/mocks/ontology-build).
+  { name: 'ontologies-building', path: '/ontologies', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, respond: buildRespond() },
+  { name: 'ontology-build-running', path: '/ontologies/o-b1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, respond: buildRespond('o-b1') },
+  { name: 'ontology-build-rebuilding', path: '/ontologies/o-b2', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 2000, respond: buildRespond('o-b2') },
+  { name: 'ontology-build-partial', path: '/ontologies/o-b3', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 2000, respond: buildRespond('o-b3') },
+  { name: 'ontology-build-retrying', path: '/ontologies/o-b3', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 2000, respond: buildRespond('o-b3', { build: BUILDS.retrying }) },
+  { name: 'ontology-build-report', path: '/ontologies/o-b2', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2000, respond: buildRespond('o-b2', { status: 'ready', build: BUILDS.rebuilt }) },
+  // Failed before builds were recorded: no card, so the Graph tab offers "Try again".
+  { name: 'ontology-build-failed-old', path: '/ontologies/o-b5', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], respond: buildRespond('o-b5', { build: null, errorMessage: 'Creation was interrupted by an API restart. Try the build again.' }) },
+  { name: 'ontology-build-no-search', path: '/ontologies/o-b2', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2000, respond: buildRespond('o-b2', { status: 'ready', build: BUILDS.noSearch }) },
+  { name: 'ontology-build-failed', path: '/ontologies/o-b5', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, respond: buildRespond('o-b5') },
   // The Graph tab: Business (Explore) on a desktop; a phone opens on Browse (BO.15), so its Business shot asks for Explore.
   { name: 'ontology-detail', phoneScroll: true, path: '/ontologies/o-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500 },
   { name: 'ontology-business', phoneScroll: true, path: '/ontologies/o-1?entry=explore', viewports: ['phone'], modes: ['light', 'dark'], settle: 2500 },
@@ -2793,6 +2857,9 @@ const SHOTS = [
   { name: 'ontology-overview-scale-flow', path: '/ontologies/o-2?entry=overview&arrange=flow', viewports: ['desktop'], modes: ['light', 'dark'], settle: 3500 },
   // After "Zoom in" of the notice: 60 or fewer cards in view, each with its attributes.
   { name: 'ontology-overview-scale-cards', path: '/ontologies/o-2?entry=overview&show=attributes', viewports: ['desktop'], modes: ['light', 'dark'], settle: 3500, action: async (p) => { await p.getByRole('status').getByRole('button', { name: 'Zoom in' }).click(); await p.waitForTimeout(1500); } },
+  // #699: a business model above the API's safety limit (invented totals): the notice above the view and the glossary.
+  { name: 'ontology-over-limit', phoneScroll: true, path: '/ontologies/o-2?entry=overview', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 3000, respond: overLimitRespond },
+  { name: 'ontology-over-limit-glossary', phoneScroll: true, path: '/ontologies/o-2?section=glossary', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500, respond: overLimitRespond },
   { name: 'ontology-explore-search', phoneScroll: true, path: '/ontologies/o-2?entry=explore&centre=Well&q=what+do+we+produce+from+a+well', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 3000 },
   { name: 'ontology-browse', phoneScroll: true, path: '/ontologies/o-2?entry=browse', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2000, action: async (p) => { const open = p.getByRole('button', { name: 'Open Asset' }); if (await open.isVisible()) { await open.click(); await p.waitForTimeout(400); const well = p.getByRole('button', { name: 'Open Well' }); if (await well.isVisible()) { await well.click(); await p.waitForTimeout(600); } } } },
   // SMQ.21: editing domains in the ontology. A domain's menu (from "Edit domains" beside the bubbles, from the row
@@ -2832,6 +2899,24 @@ const SHOTS = [
   // BO.17: a selected concept (from the URL) lit with its neighbours, the rest faded.
   { name: 'ontology-highlight', path: '/ontologies/o-1?concept=Customer', viewports: ['desktop'], modes: ['light', 'dark'], settle: 2500 },
   { name: 'ontology-physical', phoneScroll: true, path: '/ontologies/o-1?view=physical', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500 },
+  // #698: 2,000 tables. Drawn around the most connected one, with what is not drawn said above the canvas; the search
+  // asks the API; a dataset's fields and YAML are loaded when it is opened.
+  { name: 'ontology-physical-large', phoneScroll: true, path: '/ontologies/o-9?view=physical', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 3000, respond: largeGraphRespond },
+  // #733: with fields the cards grow, and the view is fitted again.
+  { name: 'ontology-physical-large-fields', phoneScroll: true, path: '/ontologies/o-9?view=physical', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 2500, respond: largeGraphRespond, action: async (p) => { await p.getByLabel('Show Fields').check(); await p.waitForTimeout(1500); } },
+  {
+    name: 'ontology-physical-large-search', phoneScroll: true, path: '/ontologies/o-9?view=physical', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500, respond: largeGraphRespond,
+    action: async (p) => { await p.getByRole('combobox', { name: 'Find a dataset, field or metric' }).fill('cost'); await p.getByRole('option').first().waitFor(); await p.waitForTimeout(500); },
+  },
+  {
+    name: 'ontology-physical-large-dataset', phoneScroll: true, path: '/ontologies/o-9?view=physical', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500, respond: largeGraphRespond,
+    action: async (p) => {
+      await p.getByRole('combobox', { name: 'Find a dataset, field or metric' }).fill('equipment');
+      await p.getByRole('option').first().click();
+      await p.getByRole('list', { name: 'Fields' }).waitFor();
+      await p.waitForTimeout(1200);
+    },
+  },
   { name: 'ontology-concept', path: '/ontologies/o-1?concept=Customer', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500 },
   { name: 'ontology-concept-data', path: '/ontologies/o-1?concept=Customer&tab=data', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500 },
   { name: 'ontology-concept-unconnected', path: '/ontologies/o-1?concept=WeatherReading', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500, action: async (p) => { await p.getByRole('button', { name: 'Show full description' }).click(); await p.waitForTimeout(400); } },
@@ -3057,6 +3142,9 @@ const SHOTS = [
   { name: 'benchmarks-compare', path: `/admin/settings/benchmarks/${BENCH.ids.release}/compare/${BENCH.ids.baseline}`, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1500 },
   { name: 'benchmarks-trial', path: BENCH_TRIAL, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1500 },
   { name: 'benchmarks-suite', path: '/admin/settings/benchmarks/suites/knecta-fixture', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1500 },
+  // Its ontology is being rebuilt, and a rebuild that lost a part (#696).
+  { name: 'benchmarks-suite-rebuilding', path: '/admin/settings/benchmarks/suites/knecta-fixture', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, maxHeight: { desktop: 900, phone: 1500 }, settle: 1500, respond: suiteBuildRespond({ status: 'creating', build: BUILDS.rebuilding }) },
+  { name: 'benchmarks-suite-partial', path: '/admin/settings/benchmarks/suites/knecta-fixture', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, maxHeight: { desktop: 900, phone: 1500 }, settle: 1500, respond: suiteBuildRespond({ build: BUILDS.partial }) },
   { name: 'login', path: '/login', viewports: ['desktop', 'phone'], modes: ['light'], signedOut: true },
   // Email and password sign-in (epic #381, issue #390, mocks 01-04 and 11). `mock` answers a request first.
   { name: 'login-password', path: '/login', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], signedOut: true, mock: PASSWORD_ON },

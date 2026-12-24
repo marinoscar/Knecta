@@ -41,6 +41,11 @@ export interface GraphViewOptions {
    * group id focuses on its dataset. An unknown id behaves as no focus.
    */
   focus?: GraphFocus | null;
+  /**
+   * A large ontology (#698): only these node ids are drawn, and a dataset card
+   * says how many fields it has (`properties.fieldCount`), as they may not be loaded.
+   */
+  visible?: ReadonlySet<string>;
 }
 
 export interface GraphFocus {
@@ -233,6 +238,8 @@ export function focusNodeIds(graph: OntologyGraph, nodeId: string, depth: number
   return reached;
 }
 
+const fieldCountText = (n: number) => (n === 0 ? 'No fields' : `${n.toLocaleString('en')} ${n === 1 ? 'field' : 'fields'}`);
+
 /** Build the elements drawn for an ontology graph under the given view options. */
 export function buildElements(graph: OntologyGraph, opts: GraphViewOptions): GraphElement[] {
   const nodes: GraphElement[] = [];
@@ -241,7 +248,7 @@ export function buildElements(graph: OntologyGraph, opts: GraphViewOptions): Gra
   const maxFields = opts.maxFieldsPerCard ?? DEFAULT_MAX_FIELDS_PER_CARD;
   const threshold = opts.metricGroupThreshold ?? DEFAULT_METRIC_GROUP_THRESHOLD;
   const fields = fieldsByDataset(graph);
-  const focused = opts.focus ? focusNodeIds(graph, opts.focus.nodeId, opts.focus.depth) : null;
+  const focused = opts.visible ?? (opts.focus ? focusNodeIds(graph, opts.focus.nodeId, opts.focus.depth) : null);
 
   // Metrics that use exactly one dataset, per dataset: grouped above the threshold.
   const nodeById = new Map((graph.nodes ?? []).map((n) => [n.id, n]));
@@ -278,7 +285,11 @@ export function buildElements(graph: OntologyGraph, opts: GraphViewOptions): Gra
     const open = kind === 'dataset' && (opts.showFields || !!opts.expanded?.has(node.id));
     const own = kind === 'dataset' ? (fields.get(node.id) ?? []) : [];
     const listed = open ? fieldLines(own, maxFields) : [];
-    const cardLines = open ? [...head, '\u2500'.repeat(12), ...(listed.length > 0 ? listed : ['No fields'])] : head;
+    const fieldTotal = opts.visible && kind === 'dataset' ? Number(node.properties?.fieldCount ?? 0) : 0;
+    const note = opts.visible && kind === 'dataset' ? fieldCountText(fieldTotal) : undefined;
+    const cardLines = open
+      ? [...head, '\u2500'.repeat(12), ...(listed.length > 0 ? listed : [note ?? 'No fields'])]
+      : [...head, ...(note ? [note] : [])];
     nodes.push({
       group: 'nodes',
       data: {
@@ -288,6 +299,7 @@ export function buildElements(graph: OntologyGraph, opts: GraphViewOptions): Gra
         displayLabel,
         label: cardLines.join('\n'),
         cardLines,
+        ...(note ? { note } : {}),
         open,
         fieldCount: open ? own.length : 0,
         fields: kind === 'dataset' ? own : undefined,
@@ -370,7 +382,7 @@ function plural(n: number, word: string): string {
   return `${n} ${word}${n === 1 ? '' : 's'}`;
 }
 
-/** Toolbar count text: `7 datasets · 7 joins`, plus metrics and fields when shown. */
+/** Toolbar count text: `7 datasets · 7 joins`, plus metrics and fields when shown. It counts what is drawn. */
 export function countText(counts: ReturnType<typeof countElements>, opts: Pick<GraphViewOptions, 'showMetrics'>): string {
   const parts = [plural(counts.datasets, 'dataset'), plural(counts.joins, 'join')];
   if (opts.showMetrics && counts.metrics > 0) parts.push(plural(counts.metrics, 'metric'));
