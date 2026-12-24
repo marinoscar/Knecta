@@ -8,6 +8,9 @@
 const mockExecCalls: string[] = [];
 /** Set by a test: the error DuckDB answers a `CREATE SECRET` with. */
 let mockSecretError: ((sql: string) => Error) | null = null;
+/** Set by a test: the `RESET` statement that DuckDB refuses. */
+let mockFailingReset: string | null = null;
+const mockClose = jest.fn();
 function mockDuckdbInstalled(): boolean {
   try {
     require.resolve('duckdb');
@@ -24,11 +27,12 @@ jest.mock(
       connect: () => ({
         exec: jest.fn((sql: string, cb: (err: Error | null) => void) => {
           mockExecCalls.push(sql);
+          if (sql === mockFailingReset) return cb(new Error('Catalog Error: unrecognized configuration parameter'));
           cb(mockSecretError && sql.startsWith('CREATE SECRET') ? mockSecretError(sql) : null);
         }),
         all: jest.fn(),
       }),
-      close: jest.fn(),
+      close: mockClose,
     })),
   }),
   // Virtual only where the native module is not installed: a virtual mock of an
@@ -109,6 +113,28 @@ describe('DuckDB credentials with a single quote (D2)', () => {
     const at = (start: string) => mockExecCalls.findIndex((s) => s.startsWith(start));
     expect(at('LOAD httpfs')).toBeLessThan(at('CREATE SECRET'));
     expect(at('CREATE SECRET')).toBeLessThan(at('SET lock_configuration'));
+  });
+
+  describe('the keys that httpfs copies from the environment of the API (#741)', () => {
+    const s3 = { storageType: 's3' as const, credentials: { region: 'us-east-1', accessKeyId: 'a', secretAccessKey: 'b' } };
+    const resets = ['RESET s3_access_key_id;', 'RESET s3_secret_access_key;', 'RESET s3_session_token;'];
+
+    afterEach(() => {
+      mockFailingReset = null;
+    });
+
+    it('are reset right after httpfs is loaded, before the secret is created', async () => {
+      await (await DuckDBSession.create(s3)).close();
+      expect(mockExecCalls.slice(mockExecCalls.indexOf('INSTALL httpfs;'))).toEqual(['INSTALL httpfs;', 'LOAD httpfs;', ...resets, s3SecretSql(s3.credentials)]);
+    });
+
+    it.each(resets)('%s fails: so does the session, which is closed without a secret', async (reset) => {
+      mockFailingReset = reset;
+      mockClose.mockClear();
+      await expect(DuckDBSession.create(s3)).rejects.toThrow('Catalog Error');
+      expect(mockExecCalls.at(-1)).toBe(reset);
+      expect(mockClose).toHaveBeenCalledTimes(1);
+    });
   });
 
   describe('the options of the S3 secret (#741)', () => {

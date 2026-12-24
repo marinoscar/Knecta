@@ -409,6 +409,7 @@ export class DuckDBSession {
     if (options.storageType === 's3') {
       const creds = options.credentials as S3Credentials;
       await this.exec(`INSTALL httpfs; LOAD httpfs;`);
+      // RESET s3_access_key_id, s3_secret_access_key, s3_session_token: see "S3 credentials"
       // sqlString(v) = `'${v.replace(/'/g, "''")}'` (finding D2)
       // CREATE SECRET s3_secret (TYPE S3, PROVIDER CONFIG, KEY_ID, SECRET, REGION
       //   [, ENDPOINT, URL_STYLE 'path', USE_SSL true|false]): see "S3 credentials"
@@ -466,7 +467,7 @@ export class DuckDBSession {
 
 ### S3 credentials
 
-An S3 session gets its credentials in one `CREATE SECRET` (`s3SecretSql`, [#741](https://github.com/marinoscar/knecta/issues/741)), never with `SET s3_*`: DuckDB shows settings in clear, and shows a secret with its key as `redacted`. The secret is temporary: it lives in the memory of the session and is not written to disk.
+An S3 session gets its credentials in one `CREATE SECRET` (`s3SecretSql`, [#741](https://github.com/marinoscar/knecta/issues/741)), never with `SET s3_*`: DuckDB shows settings in clear, and shows a secret with its key as `redacted`. The secret is temporary: it lives in the memory of the session and is not written to disk. Before the secret is created, `s3_access_key_id`, `s3_secret_access_key` and `s3_session_token` are reset, because loading `httpfs` fills them from the `AWS_*` variables of the API process; a failed reset fails the session.
 
 | Option | Value |
 |---|---|

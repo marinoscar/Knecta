@@ -84,6 +84,13 @@ export function duckdbLimits(env: NodeJS.ProcessEnv = process.env): { memoryLimi
 // S3 secret
 // ==========================================
 
+/**
+ * The settings that `httpfs` fills, when it is loaded, from `AWS_ACCESS_KEY_ID`,
+ * `AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN` of the process: in the API,
+ * the keys of Knecta's own storage. DuckDB shows settings in clear.
+ */
+const S3_KEY_SETTINGS = ['s3_access_key_id', 's3_secret_access_key', 's3_session_token'] as const;
+
 /** The kinds of error a failed `CREATE SECRET` may be reported with: DuckDB's own words, never text of the statement. */
 const SECRET_ERROR_KIND = /^(?:Parser|Syntax|Binder|Catalog|Invalid Input|Invalid Configuration|Not implemented|Missing Extension|Permission|IO|HTTP|INTERNAL) Error(?=:)/;
 
@@ -290,6 +297,8 @@ export class DuckDBSession {
 
       await this.exec('INSTALL httpfs;');
       await this.exec('LOAD httpfs;');
+      // A failure fails the session: it must not go on with the API's keys in its settings
+      for (const name of S3_KEY_SETTINGS) await this.exec(`RESET ${name};`);
       await this.createSecret(s3SecretSql(creds));
     } else {
       // azure_blob

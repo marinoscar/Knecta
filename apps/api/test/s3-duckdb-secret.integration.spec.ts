@@ -14,6 +14,7 @@
  *   S3_IT_SECRET_ACCESS_KEY=knecta-it-planted-key S3_IT_BUCKET=knecta-it \
  *     npx jest --config ./test/jest.config.js s3-duckdb-secret -w 1
  */
+import { execFileSync } from 'child_process';
 import { randomUUID } from 'crypto';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
@@ -50,6 +51,32 @@ async function goneAfter(pid: number, from = Date.now()): Promise<number> {
   }
   return Date.now() - from;
 }
+
+/**
+ * An in-process session of an API whose own environment holds cloud keys. It
+ * runs in a node process started with them: DuckDB reads the environment of the
+ * process, and Jest's `process.env` is a copy that never reaches it.
+ * `raw` is the control: the same settings after a bare `LOAD httpfs`.
+ */
+const SESSION_IN_AN_API_WITH_KEYS = `
+  const { DuckDBSession } = require('./src/connections/drivers/duckdb.util.ts');
+  const { options, table } = JSON.parse(require('fs').readFileSync(0, 'utf8'));
+  const SETTINGS = 'SELECT name, value FROM duckdb_settings()';
+  (async () => {
+    const bare = await DuckDBSession.createInMemory();
+    await bare.exec('INSTALL httpfs;');
+    await bare.exec('LOAD httpfs;');
+    const raw = (await bare.query(SETTINGS)).rows;
+    await bare.close();
+    const session = await DuckDBSession.create(options);
+    await session.registerView('orders', table);
+    await session.lockDown();
+    const rows = (await session.query('SELECT id, region FROM orders ORDER BY id')).rows;
+    const settings = (await session.query(SETTINGS)).rows;
+    await session.close();
+    process.stdout.write(JSON.stringify({ raw, settings, rows }));
+  })().catch((error) => { console.error(error); process.exit(1); });
+`;
 
 describeS3('S3 credentials as a DuckDB secret (#741)', () => {
   const credentials: S3Credentials = {
@@ -123,6 +150,29 @@ describeS3('S3 credentials as a DuckDB secret (#741)', () => {
     } finally {
       await session.close();
     }
+  });
+
+  it("holds none of the API's own cloud keys, which httpfs copies from the environment into settings", () => {
+    const planted = {
+      AWS_ACCESS_KEY_ID: 'PLANTED-API-ID',
+      AWS_SECRET_ACCESS_KEY: 'PLANTED-API-KEY',
+      AWS_SESSION_TOKEN: 'PLANTED-API-TOKEN',
+    };
+    const out = execFileSync(process.execPath, ['-r', 'ts-node/register/transpile-only', '-e', SESSION_IN_AN_API_WITH_KEYS], {
+      cwd: join(__dirname, '..'),
+      env: { ...process.env, ...planted },
+      input: JSON.stringify({ options: { storageType: 's3', credentials }, table: `s3://${bucket}/${key}` }),
+      encoding: 'utf8',
+    });
+    const { raw, settings, rows } = JSON.parse(out) as Record<'raw' | 'settings' | 'rows', unknown[][]>;
+
+    // The keys do reach DuckDB, so their absence below is the work of the session
+    for (const value of Object.values(planted)) expect(raw.map((r) => r[1])).toContain(value);
+
+    expect(settings.length).toBeGreaterThan(50);
+    expect(settings.filter((r) => String(r[1]).includes('PLANTED-API'))).toEqual([]);
+    // The connection's own credentials still read the table
+    expect(rows).toEqual([[1, 'north'], [2, 'south'], [3, 'north']]);
   });
 
   it('refuses a statement that reads settings or secrets before it reaches the session', async () => {
