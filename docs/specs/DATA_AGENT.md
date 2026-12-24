@@ -789,7 +789,7 @@ Deleting an ontology deletes its preferences (cascade). The endpoints are listed
 | `preference_suggested` | `suggestions[]` (`key`, `value`, `source`, `question`) | kept |
 | `preference_auto_saved` | `preferences[]` (`key`, `value`, `source`) | changed |
 | `message_complete` | `content`, `metadata` (with `evidence` and `guards` on a data answer, DA4.4), optional `status` (`clarification_needed`) | kept |
-| `message_error` | `message`, optional `code` (`planning_failed`, `llm_timeout`) and, with `llm_timeout`, `phase` | changed (DA5.1) |
+| `message_error` | `message`, optional `code` (`planning_failed`, `llm_timeout`, `chat_deleted`) and, with `llm_timeout`, `phase`. `chat_deleted` (#744): the chat was deleted while the answer ran, nothing is written | changed (DA5.1) |
 | `activity` | `phase`, `kind`, `detail`, `atMs`, `subQuestionId` (research sub-runs): what the agent is doing (below) | new (DA5.1) |
 
 ### Activity events (DA5.1, #471)

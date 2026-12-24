@@ -1082,6 +1082,7 @@ interface ResponsiveListProps<T> {
   items: readonly T[]; columns: Column<T>[];
   renderCard: (item: T) => ReactNode;   // one item below md
   getKey: (item: T) => string;
+  isHighlighted?: (item: T) => boolean; // a table row that stands out: something is happening to it
   onRowClick?: (item: T) => void;       // row click or Enter on a focused row
   selection?: ListSelection;            // { selected: Set<string>, onToggle, onToggleAll, disabledReason? }
   footer?: ReactNode;                   // pagination, "load more", a count
@@ -1097,7 +1098,7 @@ interface ResponsiveListProps<T> {
 
 ### 8.4 `StatusChip`
 
-`{ status: string; size?: 'small' | 'medium' }` (default `small`). One table maps every backend status to a tone, a colour and an icon; the label is the humanised status ("in_progress" → "In progress"). An unknown status renders a default chip with its raw text and no icon. Full mapping in §10.1. Helpers: `statusLabel`, `isLive` (live or waiting), `isTerminal` (done, partial, failed, stopped), `STATUS_COLOR`, `STATUS_ICON`.
+`{ status: string; size?: 'small' | 'medium' }` (default `small`). One table maps every backend status to a tone, a colour and an icon; the label is the humanised status ("in_progress" → "In progress"). An ontology being deleted shows `deleting` (live tone) or `deletion_stopped` (failed tone, label "Deletion stopped"). An unknown status renders a default chip with its raw text and no icon. Full mapping in §10.1. Helpers: `statusLabel`, `isLive` (live or waiting), `isTerminal` (done, partial, failed, stopped), `STATUS_COLOR`, `STATUS_ICON`.
 
 ```tsx
 <StatusChip status={model.status} />
@@ -1141,7 +1142,9 @@ interface ConfirmOptions {
   confirmLabel?: string;    // default "Confirm"; repeat the verb: "Delete"
   cancelLabel?: string;     // default "Cancel"
   destructive?: boolean;    // error-coloured confirm button; initial focus on Cancel
-  requireText?: string;     // the user must type this word first (irreversible bulk actions)
+  requireText?: string;     // the user must type this word or name first; case counts, outer spaces do not
+  size?: 'xs' | 'sm';       // default 'xs'; 'sm' for a body that is a list
+  alternative?: { text: ReactNode; label: string; onSelect: () => void }; // a gentler way out under the body
 }
 type Confirm = (options: ConfirmOptions) => Promise<boolean>; // true on confirm; false on Cancel, Escape, backdrop; never rejects
 
@@ -1152,7 +1155,8 @@ if (await confirm({ title: 'Delete this connection?', body: 'A connection that a
 
 - `ConfirmProvider` is mounted **once** around the protected routes (`App.tsx`: `<ConfirmProvider><ProtectedRoute /></ConfirmProvider>`). `useConfirm()` throws without it, so tests wrap the page in one.
 - One question at a time: asking again while a dialog is open answers the earlier one `false`. Unmounting answers a pending question `false`.
-- Dialog: `maxWidth="xs"`, `fullWidth`. On a phone the buttons stack full width (Cancel under the confirm button, 44 px high) and the dialog goes full-screen **only** if its body does not fit the viewport.
+- Choosing `alternative` closes the dialog (the answer is `false`) and runs `onSelect` ("Switch off instead" of deleting an ontology).
+- Dialog: `maxWidth` from `size` (default `xs`), `fullWidth`. On a phone the buttons stack full width (Cancel under the confirm button, 44 px high) and the dialog goes full-screen **only** if its body does not fit the viewport.
 - Never use `window.confirm` or a hand-built delete dialog.
 
 ### 8.9 `useBreakpoint`
@@ -1258,6 +1262,15 @@ Row actions (test, edit, delete) are icon buttons with `aria-label="Delete conne
 - A partial build offers **Retry from step N** and **Open the graph**. A failed one offers **Try again** and **Delete**, and the header then hides **Rebuild** and **Delete**. Retry, try again and delete need their permission (`ontologies:write`, `ontologies:delete`). A build started on the page moves the focus to the card.
 - In a list, the status cell shows the chip and, for a running build, the percentage, a thin bar and the step; for a partial or failed one, one line. Delete is blocked while a build runs: the button stays focusable (`aria-disabled`) and its tooltip says "You can delete it when the build ends". An ontology that is not ready shows "–" for its counts.
 - A failed ontology keeps its tabs; the Graph tab is an `EmptyState`, "No graph was built". Node and relationship chips show only when `ready`.
+
+**Step progress card** (`components/ontologies/StepProgressCard.tsx`, #751). The card of the build card above, shared with an ontology's deletion (`deletion/OntologyDeletionCard.tsx`): the caller gives the words, the steps, the percentage, an optional tone (error or warning border and bar), a foot and buttons. A deletion replaces the tabs: the header keeps the chip and who started it; a stopped one offers **Continue deleting** and **Back to Ontologies**. On the list, a row being deleted is highlighted, with chip, percentage, bar and step (`deletion/OntologyDeletionStatus.tsx`); words are in `deletion/deletionText.ts`. The confirmation (`deletion/DeleteOntologyBody.tsx`) opens at once with skeletons, then the counts, and works without them.
+
+Screenshots (`web-<name>-<desktop|phone>-<light|dark>.png`): `ontology-delete-confirm`, `ontology-delete-confirm-no-counts`, `ontologies-deleting`, `ontology-delete-running`, `ontology-delete-stopped`, `ontologies-deleted`, `semantic-model-in-use`.
+
+<table>
+<tr><td align="center"><b>Deletion confirmation, dark</b><br><img src="ux/screenshots/web-ontology-delete-confirm-desktop-dark.png" width="420" alt="Confirm dialog with what is deleted and what stays, dark"></td><td align="center"><b>Deletion progress, phone, dark</b><br><img src="ux/screenshots/web-ontology-delete-running-phone-dark.png" width="200" alt="Deletion progress on a phone, dark"></td></tr>
+<tr><td align="center"><b>Semantic model in use, dark</b><br><img src="ux/screenshots/web-semantic-model-in-use-desktop-dark.png" width="420" alt="A semantic model that ontologies use is not deleted, dark"></td><td align="center"><b>Stopped deletion, dark</b><br><img src="ux/screenshots/web-ontology-delete-stopped-desktop-dark.png" width="420" alt="A stopped deletion, dark"></td></tr>
+</table>
 
 **Doctor tab** (ontology detail, OD.8; `components/ontologies/doctor/`; see `docs/specs/ONTOLOGY-DOCTOR.md`, "Web"). A fifth tab after Graph, Glossary, Verified queries and Review, for `ontologies:read`; its badge counts the breaking findings of the last check-up and is absent at 0. Top to bottom: a pill bar (Diagnosis, History, Schedule, Export), the verdict card with the run buttons (`ontologies:write`), four cards "What was examined", severity filters, and the findings grouped by business concept ("Whole ontology" last). A finding card puts the recommended treatment, with one button, beside the finding from `md` and under it below. A severity is a `StatusChip`, so it always has its word.
 

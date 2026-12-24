@@ -24,7 +24,7 @@ Web Application Foundation with React UI + Node API + PostgreSQL. Production-gra
   AGENTS.md                 # Shared agent rules (this file)
   CLAUDE.md                 # Imports AGENTS.md; Claude Code specifics only
   .claude/                  # Claude Code subagents and commands
-  scripts/                  # Repo scripts (validate.mjs, run-migrations.mjs, check-agent-sync.mjs, ontology-scale-check.mjs, ontology-build-scale-check.mjs, fix-time-flags.mjs, lib/, ux-screens/, brand/)
+  scripts/                  # Repo scripts (validate.mjs, run-migrations.mjs, check-agent-sync.mjs, ontology-scale-check.mjs, ontology-build-scale-check.mjs, fix-time-flags.mjs, clean-orphan-graphs.mjs, lib/, ux-screens/, brand/)
   apps/
     api/                    # Backend API
       src/
@@ -273,6 +273,10 @@ node scripts/run-migrations.mjs      # npm run db:migrate
 # One-off: clear wrong time flags on stored semantic models (#561); --dry-run first, it writes nothing
 node scripts/fix-time-flags.mjs --dry-run
 
+# Find graphs in Neo4j that belong to no ontology (left by deletions before #744); --yes deletes them for good.
+# WARNING: with a Neo4j shared with another deployment's PostgreSQL, its graphs are listed as orphans
+node scripts/clean-orphan-graphs.mjs --dry-run
+
 # Unit tests of the repo scripts (also run in CI)
 npm run test:scripts
 
@@ -464,7 +468,7 @@ Rows carry `signInMethods`, `passwordStatus` (`none|set|must_change|locked`), `s
 - `GET /api/semantic-models` - List semantic models (paginated; each with `sources`; `?connectionId=` matches any source)
 - `GET /api/semantic-models/:id` - Get semantic model by ID
 - `PATCH /api/semantic-models/:id` - Update semantic model (a `model` body is checked against the Ossie 0.1.1 schema: 422 `OSSIE_SCHEMA_INVALID` with `details.problems`; a new or changed query dataset is checked as in an import (422 `QUERY_NOT_READ_ONLY`, `QUERY_TABLE_NOT_FOUND`, `QUERY_TOO_LONG`, `PRIMARY_KEY_REQUIRED`, `QUERY_DATASETS_DISABLED`))
-- `DELETE /api/semantic-models/:id` - Delete semantic model
+- `DELETE /api/semantic-models/:id` - Delete semantic model (409 `SEMANTIC_MODEL_IN_USE` with `details.ontologies` while an ontology of any status uses it; nothing is deleted)
 - `GET /api/semantic-models/:id/yaml` - Export as YAML (same code as export, not audited)
 - `GET /api/semantic-models/:id/export?format=yaml|json&spec=0.1.1|0.3` - Export as an Ossie document (`semantic_models:read`; attachment; `spec=0.3` is Ossie `0.3.0.dev0`, development, export only: storage stays 0.1.1; headers `X-Ossie-Spec-Version`, `X-Ossie-Spec-Status`, `X-Ossie-Schema-Valid`, `X-Ossie-Lossy-Mappings`; in 0.3 a dataset `source` is `{ kind: table, identifier: [database, schema, table] }`, in 0.1.1 the string `database.schema.table`; audited `semantic_model.exported`; a query dataset's `source` stays the query string in both) A dataset query over several connections is lossy in both versions (`X-Ossie-Lossy-Mappings`, also for 0.1.1 then, and `X-Ossie-Lossy-Datasets`)
 - `POST /api/semantic-models/:id/import` - Import an Ossie 0.1.1 document (YAML or JSON), `mode` replace|merge (merge never removes), `dryRun` returns problems, diff and counts per kind and a source check (`semantic_models:write`; `If-Match` model version to apply, a stale one is 409 `MODEL_VERSION_STALE` also on a dry run, absent is 428; 422 `IMPORT_UNREADABLE`, `IMPORT_TOO_LARGE`, `OSSIE_VERSION_UNSUPPORTED`, `IMPORT_INVALID`; a dry run's `sources` is the table lookup of each dataset on its own connection; each dataset goes to a source of the model by `source_key` or database, through `sourceMap` `{ "<database or source_key>": "<source key>" }`, else 422 `IMPORT_SOURCE_UNMAPPED` with `details.unmapped`, dry runs included; a dry run returns `sourceMapping`; audited `semantic_model.imported`, applied imports only; a query dataset is checked in code, never run: read-only rules, `primary_key`, tables read by listing, `QUERY_NOT_READ_ONLY`, `QUERY_TABLE_NOT_FOUND`, `QUERY_TOO_LONG`, `PRIMARY_KEY_REQUIRED`, `QUERY_DATASETS_DISABLED` and source codes inside `IMPORT_INVALID`, dry runs included)
@@ -506,11 +510,13 @@ Rows carry `signInMethods`, `passwordStatus` (`none|set|must_change|locked`), `s
 **Sources of a model** (`docs/specs/SEMANTIC-MODELS.md`, "Sources of a model"): new code reads them through `SemanticModelSourcesService`, never the deprecated `connectionId` and `databaseName` of a model or run (`apps/api/test/architecture/semantic-model-sources.spec.ts`).
 
 ### Ontologies
-- `GET /api/ontologies` - List ontologies (paginated; `?dataAgentEnabled=true|false`; each with `build`, the progress of its latest build, or null)
-- `GET /api/ontologies/:id` - Get ontology by ID (with `build`)
+- `GET /api/ontologies` - List ontologies (paginated; `?dataAgentEnabled=true|false`; each with `build`, the progress of its latest build, or null, and `deletion`, set only in status `deleting`)
+- `GET /api/ontologies/:id` - Get ontology by ID (with `build` and `deletion`; 404 once deleted)
 - `PATCH /api/ontologies/:id` - Switch "Available in the Data Agent" (`{ dataAgentEnabled }`, `ontologies:write`; audited `ontology.data_agent_availability_changed`). Off: new chats, messages and the stream answer 409 `ONTOLOGY_NOT_AVAILABLE`, MCP treats it as unknown; existing chats stay readable and share links work. Only `apps/api/src/benchmarks/` may pass `allowDisabled` (`apps/api/test/architecture/ontology-availability.spec.ts`)
 - `POST /api/ontologies` - Create ontology from semantic model (201 in `creating`, built in the background: five recorded steps in `build`; poll `GET` until `ready` or `failed`; `ready` with `build.status` `partial` when a later step failed; no `businessSeed` in the response; a build cut short by an API restart is marked `failed` at start-up and can be retried)
-- `DELETE /api/ontologies/:id` - Delete ontology (both PG and Neo4j; 409 `ONTOLOGY_BUILDING` while a create, rebuild or retry runs, nothing is deleted)
+- `DELETE /api/ontologies/:id` - Delete in the background (202, status `deleting`; graphs, concepts, every user's chats, verified queries; the semantic model stays; cannot be stopped or undone; 409 `ONTOLOGY_BUILDING`, `ONTOLOGY_DELETING`; `ontologies:delete`). Every other write of a `deleting` ontology is 409 `ONTOLOGY_DELETING`
+- `POST /api/ontologies/:id/deletion/continue` - Go on with a stopped deletion (`ontologies:delete`; 202; 404 without one, 409 `DELETION_RUNNING`)
+- `GET /api/ontologies/:id/deletion/preview` - Counts of what a deletion would remove, `graph` null when Neo4j does not answer, `blockedBy` (`ontologies:delete`; not audited)
 - `GET /api/ontologies/:id/graph` - Get graph data for visualization (dataset nodes `sourceKey`, `RELATES_TO` `crossSource`; absent when a source is unknown or until a rebuild; a query dataset's node has `sourceKind: "query"`, `sourceTables` and an empty `source`, never its query)
 - `GET /api/ontologies/:id/graph/overview` - Datasets with field counts and `sourceKey`, relationships (`crossSource`) and metrics of the data graph, no fields, YAML or descriptions; at most 5,000 datasets, 20,000 relationships and 5,000 metrics, `truncated` and `totals` (`ontologies:read`)
 - `GET /api/ontologies/:id/graph/datasets/:name` - One dataset with its fields, relationships in both directions, the datasets at the other end (`related`, without `yaml`) and metrics; at most 2,000 fields, 500 relationships and 500 metrics, `truncated` (`ontologies:read`; 404 `DATASET_NOT_FOUND`)
@@ -668,8 +674,8 @@ Specs: `docs/specs/MCP.md` (technical), `docs/MCP-CLIENTS.md` (owner setup guide
 - `GET /api/benchmarks/suites/:key/questions` - Questions, categories and reference SQL (`benchmarks:read`)
 - `POST /api/benchmarks/suites/:key/install` - Install in the background (202; `benchmarks:run` and `ontologies:write`; idempotent; missing PostgreSQL privilege → `failed` with the admin SQL)
 - `POST /api/benchmarks/suites/:key/reload-data` - Re-create the data from the pack (202; `benchmarks:run` and `ontologies:write`; 409 while a benchmark is live)
-- `POST /api/benchmarks/suites/:key/restore` - Restore factory settings (202; same ontology id, availability switch kept; keeps the generated variant unless `{ removeGenerated: true }`; 409 `BENCHMARK_RUNNING` while a benchmark is queued or running)
-- `DELETE /api/benchmarks/suites/:key` - Uninstall: database, login, connection, model and ontology, and the generated variant; benchmark rows kept
+- `POST /api/benchmarks/suites/:key/restore` - Restore factory settings (202; same ontology id, availability switch kept; keeps the generated variant unless `{ removeGenerated: true }`; 409 `BENCHMARK_RUNNING` while a benchmark is queued or running; with `removeGenerated`, 409 `SEMANTIC_MODEL_IN_USE`)
+- `DELETE /api/benchmarks/suites/:key` - Uninstall: database, login, connection, model and ontology, and the generated variant; benchmark rows kept; 409 `SEMANTIC_MODEL_IN_USE` when someone built another ontology on one of its models, nothing removed (also the two routes below)
 - `GET /api/benchmarks/suites/:key/generated` - Generated semantics variant: status, run tokens, cost, stale, score against gold (`benchmarks:read`)
 - `POST /api/benchmarks/suites/:key/generated` - Generate the suite semantic model with Knecta's agent, build its ontology (switched off) and score it (202; `benchmarks:run` and `ontologies:write`; spends tokens; cached per suite version, data and settings, `reused: true`, unless `{ regenerate: true }`); 409 `GENERATED_SEMANTICS_NOT_SUPPORTED` for a suite with several connections (`knecta-two-sources`)
 - `DELETE /api/benchmarks/suites/:key/generated` - Remove the generated model and ontology (`benchmarks:run`)
@@ -755,10 +761,11 @@ Spec: `docs/specs/BENCHMARKS.md`; API: `docs/API.md`, "Benchmarks".
 - `semantic_model_runs` - Agent execution tracking (status, plan, progress; `selection` JSONB: the tables of the run with their connection and database; prompt and completion tokens, LLM calls, provider and model of the run; `cached_tokens`; `context_parts` of a run whose model does not exist yet; `report` JSONB: outcome, failed tables with reason codes, validation, review, phases)
 - `semantic_model_context_parts` - Generation context of a semantic model as ordered parts (kind `text|file`, title, text with no limit, who added it and when; cascade with the model; `semantic_models.generation_context` keeps the joined text; never logged or audited)
 - `semantic_model_elements` - Review state per dataset, field, relationship and metric of a semantic model (kind, key, origin, review and check status, reason code, evidence counts only, `in_model`, `proposal` of a rejected element, edited flag, decision; unique per model, kind and key; cascade with the model)
-- `ontologies` - Graph ontology metadata (status, counts, link to semantic model, `data_agent_enabled`, `source_model_hash` of the model the graph was last built from)
+- `ontologies` - Graph ontology metadata (status `creating|ready|failed|deleting`, counts, link to semantic model, `data_agent_enabled`, `source_model_hash` of the model the graph was last built from; the semantic model key is Restrict)
 - `ontology_field_values` - Value index: distinct values of low-cardinality text columns per ontology (warehouse data: never logged; cascade with the ontology; all deleted when `dataAgent.valueIndex.enabled` is turned off)
 - `ontology_field_value_stats` - Value index: per field, distinct count, indexed or reason skipped, refresh time
 - `ontology_builds` - Latest build per ontology (kind `create|rebuild|retry`, status, five steps with counts and reason codes, `report` of a rebuild: counts, query ids and concept names only, who started it; never a message or value; cascade with the ontology)
+- `ontology_deletions` - The deletion of an ontology in progress (status `running|stopped`, five steps with counts and codes, attempt, error code, heartbeat, claim token, who started it; cascade with the ontology)
 - `ontology_business_models` - Business layer root per ontology (Ossie 0.3.0.dev0: name, description, ai_context, prefixes, rules, annotations, layer version; cascade with the ontology)
 - `ontology_concepts` - Business concepts (entity or value type, extends, identifiers, rules, iri, annotations; read copies of `knecta:domain`/`display_name`/`synonyms`; origin, review status; unique name per ontology)
 - `ontology_concept_relationships` - Relationships grouped under the concept that plays the first role (roles, multiplicity, verbalizations; cascade with the concept)
@@ -854,6 +861,17 @@ Read `docs/specs/ONTOLOGY.md` ("Business layer") before changing anything under 
 - **No screen reads the whole layer.** The web app uses the slice endpoints (`summary`, `overview`, `concepts`, `neighbourhood`, `hierarchy`, `attributes`, `search`), capped at 150 concepts and 300 KB. Run `node scripts/ontology-scale-check.mjs` (see `docs/TESTING.md`) after a change to the projection or a slice.
 - **Never log or audit a description, an expression or search text.** Audit meta holds ids, names and counts.
 - A web screen for the layer works on a phone (below `sm`), keeps touch targets at 44 px, and is added to `scripts/ux-screens/web.mjs`.
+
+## Ontology deletion rules
+
+Read `docs/specs/ONTOLOGY.md` ("Delete Ontology") before changing `apps/api/src/ontologies/deletion/`. Epic #744 rests on these rules.
+
+- **Deletion runs in the background only**, in five steps in order: `take_out_of_use`, `delete_graph`, `delete_glossary`, `delete_chats`, `delete_rest`. It cannot be stopped. A failed step is retried (3 tries), then the deletion is `stopped` until a person continues it; one that was running when its process ended is resumed by the API.
+- **The ontology row goes last, and only after both graphs are confirmed empty.** Never skip a failure.
+- **Every other writer checks `deleting`** (`assertNotDeleting`, or `lockUnlessDeleting` inside its transaction).
+- **No MCP tool and no Data Agent code reaches a deletion.**
+- **Ids, codes, counts and times only** in rows, logs and audit (the `ontology.deleted` audit also holds the ontology's name): never a chat title, question, description, person's name or value.
+- **The semantic model key is Restrict**: delete a model only through `removeSemanticModel`.
 
 ## Ontology Doctor rules
 

@@ -1022,8 +1022,10 @@ DELETE /api/semantic-models/:id
 
 **Response (404):** Model not found
 
+**Response (409):** code `SEMANTIC_MODEL_IN_USE` while an ontology of any status uses the model, with `details.ontologies: [{ id, name }]`. Nothing is deleted. The check and the delete hold the lock of the model's row, and `ontologies.semantic_model_id` is `ON DELETE RESTRICT` (#746). Delete the ontologies first (the web lists them as links).
+
 **Side Effects:**
-- Deletes associated semantic_model_runs (onDelete: SetNull sets semanticModelId to null)
+- Its runs stay, without a model (`SetNull`); its review state and generation context go with it
 - Creates audit event
 
 ---
