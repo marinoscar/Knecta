@@ -13,6 +13,7 @@ import type { ConnectionFailureReason } from '../../discovery/discovery.service'
 import type { DryRunInconclusiveReason, MetricReasonCode } from '../../semantic-models/agent/metrics/metric-checks';
 import type { ProofReasonCode } from '../../semantic-models/agent/relationships/prove-relationship';
 import type { CatalogReadReason } from '../../semantic-models/catalog/catalog-listing';
+import type { QUERY_DATASET_NOT_SUPPORTED_YET } from '../../semantic-models/sources/dataset-source';
 import type { VerifiedQueryDryRunErrorCode } from '../verified-queries/verified-query-dry-run';
 import type { NotCheckedReason } from './checks/full/examination';
 import type { DoctorTrigger } from './doctor-run.types';
@@ -158,12 +159,15 @@ const pointers: Rule = (v) => (Array.isArray(v) ? v.filter((p): p is string => t
 /** SQLSTATE or the engine's number. */
 const engineCode = matching(/^(?:[0-9A-Z]{5}|\d{1,6})$/);
 
+// #670: `QUERY_DATASET_NOT_SUPPORTED_YET` (a proof or dry run that does not read a query dataset
+// yet) is not in the report: the allow-list and the schema gain it, or the checks read query
+// datasets, with #673
 type ReasonCode =
   | ConnectionFailureReason
   | CatalogReadReason
-  | ProofReasonCode
+  | Exclude<ProofReasonCode, typeof QUERY_DATASET_NOT_SUPPORTED_YET>
   | MetricReasonCode
-  | DryRunInconclusiveReason
+  | Exclude<DryRunInconclusiveReason, typeof QUERY_DATASET_NOT_SUPPORTED_YET>
   | VerifiedQueryDryRunErrorCode
   | NotCheckedReason
   // Checks that did not finish or could not start

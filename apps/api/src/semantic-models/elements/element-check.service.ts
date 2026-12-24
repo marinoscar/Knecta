@@ -12,7 +12,7 @@ import { isTableMissing, readSchemaTables, readTableColumns } from '../catalog/c
 import { QUERY_REASON, resultColumn } from '../dataset-queries/dataset-query-check';
 import { DatasetQueryCheckService } from '../dataset-queries/dataset-query-check.service';
 import type { CheckElementBody } from '../dto/elements.dto';
-import { inFirstSource, datasetTable, isQueryDataset, setQuerySources } from '../sources/dataset-source';
+import { QUERY_DATASET_NOT_SUPPORTED_YET, inFirstSource, datasetTable, isQueryDataset, setQuerySources } from '../sources/dataset-source';
 import { MODEL_SOURCES_INCLUDE, ModelSource, toModelSources } from '../sources/source-rows';
 import { Candidate, ElementProblem, candidateKey, checkCandidate, normalizeFragment, sameDatasetQuery } from './candidate-fragment';
 import { assertDatasetExists } from './element-authoring.service';
@@ -310,11 +310,17 @@ export class ElementCheckService {
     origin: string,
     warnings: CandidateWarning[],
   ): Promise<CandidateCheck> {
+    const datasets = documentDatasets(document);
+    // #670: the proof names tables. With a query dataset at either end nothing is sent to the
+    // warehouse and the outcome is open, until #673 reads a query dataset as a relation
+    const ofQuery = [relationship.fragment.from, relationship.fragment.to]
+      .map((name) => datasets.find((d) => d.name === name))
+      .find((d) => isQueryDataset(d, target.sources));
+    if (ofQuery) return { status: 'inconclusive', reasonCode: QUERY_DATASET_NOT_SUPPORTED_YET, evidence: { dataset: ofQuery.name } };
     if (candidate.datasetFragment) {
       const table = await this.catalogTable(target, candidate.datasetFragment);
       if (table.status !== 'found') return { status: 'inconclusive', reasonCode: table.reasonCode, evidence: { dataset: candidate.datasetFragment.name } };
     }
-    const datasets = documentDatasets(document);
     const proof = await proveRelationship(
       proposalFromFragment(relationship.key, origin, relationship.fragment, datasets),
       { connectionId: target.connectionId, database: target.databaseName, datasets, profiles: [] },

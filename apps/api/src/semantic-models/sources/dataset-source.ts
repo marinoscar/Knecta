@@ -217,6 +217,13 @@ export function isQueryDataset(dataset: unknown, sources: readonly SourceRef[] =
   return startsAsQuery(text) && !(leadingDatabase(text, databasesOf(sources)) && sourceParts(text, databasesOf(sources)));
 }
 
+/**
+ * Reason code of a check that does not read a query dataset yet (#673 teaches
+ * the relationship proof and the metric dry run to): the check is
+ * `inconclusive` and sends nothing to the warehouse.
+ */
+export const QUERY_DATASET_NOT_SUPPORTED_YET = 'QUERY_DATASET_NOT_SUPPORTED_YET';
+
 /** The sources a query dataset reads: those it states, else the one source of the model. */
 function querySourceKeys(dataset: unknown, sources: readonly SourceRef[]): string[] {
   const stated = statedSourceKeys(dataset);
