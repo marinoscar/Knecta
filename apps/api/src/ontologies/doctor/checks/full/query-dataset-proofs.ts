@@ -23,6 +23,7 @@ import { classifyWarehouseError } from '../../../../connections/drivers/warehous
 import { keyStatements, primaryKeyColumns } from '../../../../semantic-models/dataset-queries/dataset-query-check';
 import {
   INPUT_TOO_LARGE,
+  INPUT_TYPE_NOT_SUPPORTED,
   isQueryFault,
   prepareDatasetRelation,
   relationFailureCode,
@@ -152,6 +153,8 @@ export async function runQueryDatasetProofs(ctx: FullCheckContext, input: QueryD
         const about = aboutInput(across ? relationFailureInput(error) : undefined);
         // #676: a table over the row cap; nothing was read in part, and neither the rows nor the key were judged
         if (reason === INPUT_TOO_LARGE) return { finding: keyNotProven(INPUT_TOO_LARGE, about) };
+        // #676: a column that cannot be loaded exactly, or a table the login may no longer read: not judged, and said so
+        if (reason === INPUT_TYPE_NOT_SUPPORTED || (across && reason === 'permission_denied')) return { finding: keyNotProven(reason, about) };
         if (reason === 'query_not_read_only') return { finding: finding('query_not_read_only', 'breaking', { reason: WRITE_REFUSED }, findingCause([WRITE_REFUSED])) };
         if (isQueryFault(reason) && !rowsRead) {
           // The same relation ran with zero rows a moment ago: it is reading rows that fails

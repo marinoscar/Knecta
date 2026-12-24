@@ -236,7 +236,8 @@ describeDoctorPg('#676 adversarial: the Ontology Doctor over two connections', (
   it('a column the query needs is removed from one connection: breaking, on the dataset', async () => {
     await crm.query(`ALTER TABLE ${S}.customers RENAME COLUMN segment TO tier`);
     const run = await examine('quick');
-    expect(about(run.rows)).toContainEqual(['query_dry_run_failed', 'breaking', 'query_column_missing', undefined]);
+    // The finding names the connection whose table lost the column (it was `undefined` before the fix of #676)
+    expect(about(run.rows)).toContainEqual(['query_dry_run_failed', 'breaking', 'query_column_missing', 'crm']);
     await expectNoLeak();
   });
 

@@ -14,6 +14,7 @@
  * A field of a query dataset (#673) is a candidate under the same rules: its
  * column is one of the query result, and the build reads it through the query.
  */
+import { sensitiveFieldsOfQueryDataset } from '../../semantic-models/sources/dataset-query';
 import { isQueryDataset, sourceNames } from '../../semantic-models/sources/dataset-source';
 import type { OSIAIContextValue, OSICustomExtension, OSIDataset, OSIField, OSISemanticModel } from '../../semantic-models/agent/osi/types';
 import { knectaValue } from '../../semantic-models/agent/osi/knecta-extensions';
@@ -111,12 +112,16 @@ export function staticSkipReason(
   field: OSIField,
   keyColumns: Set<string>,
   deny: RegExp[],
+  /** S4: for a dataset from a query, whether a result column is derived from a sensitive column (`ssn AS a`). */
+  derivedSensitive?: (column: string) => boolean,
 ): SkippedField['reason'] | null {
   // Knecta values: the extension (SMQ.4) or ai_context (models stored before)
   const rawType = knectaValue(field, 'data_type');
   const dataType = typeof rawType === 'string' ? rawType : '';
   if (isMarkedSensitive(dataset) || isMarkedSensitive(field)) return 'sensitive';
   if (deny.some((re) => re.test(field.name) || (field.label ? re.test(field.label.replace(/\s+/g, '_')) : false))) return 'deny_pattern';
+  // The name of the field says nothing about a column the query renamed
+  if (derivedSensitive?.(field.expression?.dialects?.[0]?.expression?.trim() || field.name)) return 'deny_pattern';
   const column = columnOf(field);
   if (!column) return 'calculated';
   if (
@@ -181,9 +186,12 @@ export function selectFieldCandidates(
     // A query dataset has no table: its fields are read through its query
     const location = query ? { database: '', schema: '', table: '' } : table ? { database, schema, table } : null;
     const keys = keyColumnsOf(dataset);
+    // A query that is not read at all is refused by the reader of the dataset, with its reason; nothing is sent
+    const sensitive = query ? sensitiveFieldsOfQueryDataset(dataset, deny) : undefined;
+    const derivedSensitive = sensitive && !sensitive.queryNotRead ? sensitive : undefined;
     for (const field of dataset.fields ?? []) {
       if (!field?.name) continue;
-      const reason = location ? staticSkipReason(dataset, field, keys, deny) : 'no_source';
+      const reason = location ? staticSkipReason(dataset, field, keys, deny, derivedSensitive) : 'no_source';
       if (reason) {
         skipped.push({ dataset: dataset.name, field: field.name, reason });
         continue;

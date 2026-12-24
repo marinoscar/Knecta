@@ -13,6 +13,7 @@ import {
   datasetRelationName,
   QUERY_DATASET_FAILS,
   QUERY_DATASET_INPUT_TOO_LARGE,
+  QUERY_DATASET_INPUT_TYPE_NOT_SUPPORTED,
   type DatasetStatementRefusedError,
 } from '../../../semantic-models/sources/dataset-statement';
 import { sourceNames } from '../../../semantic-models/sources/dataset-source';
@@ -85,6 +86,16 @@ export function datasetQueryRefusal(error: Pick<DatasetStatementRefusedError, 'm
         INPUT_TRUNCATED,
         `${error.message} The question was not answered, because an answer from part of the rows would be incomplete. ` +
           'The dataset needs a narrower query in the semantic model (a filter, or fewer rows per table), or a higher row cap.',
+      ),
+      missingDatasets: [...error.datasets],
+    };
+  }
+  // #676: a column that cannot be read exactly outside its database. No answer that could differ from the database's
+  if (error.code === QUERY_DATASET_INPUT_TYPE_NOT_SUPPORTED) {
+    return {
+      ...refusal(
+        DATASET_QUERY_REFUSED,
+        `${error.message} The question was not answered. The dataset needs a query in the semantic model that does not read that column, or that casts it in a dataset on its own connection.`,
       ),
       missingDatasets: [...error.datasets],
     };

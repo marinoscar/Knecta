@@ -70,9 +70,9 @@ import {
   datasetQueryDialect,
   isCrossSourceQueryDataset,
 } from '../../sources/dataset-relation';
-import { INPUT_TOO_LARGE } from '../../sources/dataset-relation-session';
+import { INPUT_TOO_LARGE, INPUT_TYPE_NOT_SUPPORTED } from '../../sources/dataset-relation-session';
 import type { CrossSourceDiscovery } from '../../sources/cross-source-relation';
-import { QUERY_DATASET_INPUT_TOO_LARGE, QueryDatasets, datasetRelationName, isDatasetStatementRefused } from '../../sources/dataset-statement';
+import { QUERY_DATASET_INPUT_TOO_LARGE, QUERY_DATASET_INPUT_TYPE_NOT_SUPPORTED, QueryDatasets, datasetRelationName, isDatasetStatementRefused } from '../../sources/dataset-statement';
 import { rememberingFailure, withQueryDatasets, type CrossSourceStatementOptions } from '../../sources/dataset-statement-discovery';
 import { engineOfDataset, type RunSource } from '../../sources/run-sources';
 import { queryDatasetObstacle } from '../relationships/prove-relationship';
@@ -124,7 +124,9 @@ export type DryRunInconclusiveReason =
   /** The metric reads a query dataset that the dry run cannot read: a caller that gives no sources, or no runner for a query over several (#676). */
   | typeof QUERY_DATASET_NOT_SUPPORTED_YET
   /** #676: a table of a query over several sources holds more rows than the cap; nothing was computed over a part. */
-  | typeof INPUT_TOO_LARGE;
+  | typeof INPUT_TOO_LARGE
+  /** #676: a column of such a table cannot be loaded exactly; nothing was computed. */
+  | typeof INPUT_TYPE_NOT_SUPPORTED;
 
 /** Reason of a metric that no check can run: its datasets are in several sources (#644). */
 export const CROSS_SOURCE_METRIC = 'cross_source_metric';
@@ -828,7 +830,13 @@ export function createEngineMetricDryRunner(
     if (isDatasetStatementRefused(thrown)) {
       // The datasets are at fault, or too large: the formula was not judged
       const reason: DryRunInconclusiveReason =
-        thrown.code === QUERY_DATASET_INPUT_TOO_LARGE ? INPUT_TOO_LARGE : thrown.code === QUERY_NOT_READ_ONLY ? QUERY_NOT_READ_ONLY : 'dry_run_error';
+        thrown.code === QUERY_DATASET_INPUT_TOO_LARGE
+          ? INPUT_TOO_LARGE
+          : thrown.code === QUERY_DATASET_INPUT_TYPE_NOT_SUPPORTED
+            ? INPUT_TYPE_NOT_SUPPORTED
+            : thrown.code === QUERY_NOT_READ_ONLY
+              ? QUERY_NOT_READ_ONLY
+              : 'dry_run_error';
       return { ...rest, transient: true, reason, ...(thrown.input ? { input: thrown.input } : {}) };
     }
     // A connection, a time limit, a permission: the reduced error of the wrapped service

@@ -28,10 +28,10 @@
  */
 import type { ColumnInfo, QueryColumn, QueryResult, SessionOptions, WarehouseSession } from '../../connections/drivers/driver.interface';
 import { createTypedTable, type TableSession, type TypedTable } from '../../connections/drivers/duckdb-tables';
+import { InputTypeNotSupportedError, inputKindOf, loadedTable, selectExpression, type CatalogColumnType, type InputKind } from './cross-source-types';
 import { DuckDBSession, mapDuckDBType } from '../../connections/drivers/duckdb.util';
 import { validateReadOnly } from '../../connections/drivers/read-only-sql';
 import { classifyThrownDryRunError, classifyWarehouseError } from '../../connections/drivers/warehouse-error';
-import { inferColumnType } from '../../data-agent/agent/combine/locked-combine';
 import { dryRunErrorKind } from '../agent/metrics/dry-run-error-kind';
 import type { SqlDialect } from '../../data-agent/agent/sql/sql-analysis';
 import { analyzeDatasetQuery, datasetRelationSql, prefixedCrossSourcePlan, type CrossSourceInput, type CrossSourcePlan, type DatasetQueryRead } from './dataset-query';
@@ -74,7 +74,12 @@ export interface CrossSource extends SourceRef {
 /** The calls of the discovery service a cross-source relation needs. */
 export interface CrossSourceDiscovery {
   openReadOnlySession(connectionId: string, databaseName: string | undefined, options: SessionOptions): Promise<WarehouseSession>;
-  listColumns(connectionId: string, database: string, schema: string, table: string): Promise<{ data: Pick<ColumnInfo, 'name' | 'dataType'>[] }>;
+  listColumns(
+    connectionId: string,
+    database: string,
+    schema: string,
+    table: string,
+  ): Promise<{ data: Array<Pick<ColumnInfo, 'name' | 'dataType'> & Partial<Pick<ColumnInfo, 'nativeType' | 'numericPrecision' | 'numericScale'>>> }>;
   /** The setting `dataAgent.research.intermediateRowCap`; a caller that passes no `rowCap` gets this. */
   crossSourceRowCap?(): Promise<number>;
 }
@@ -192,6 +197,12 @@ export type CrossSourceFailureCode =
   | 'query_not_read_only'
   /** The rows of a table could not be loaded into DuckDB. */
   | 'input_not_loaded'
+  /**
+   * A column the query reads has a type, or a value, that DuckDB cannot hold
+   * so that it compares, sorts and adds up as on its own engine: nothing ran,
+   * and no result that could differ is given. Names the source, table and column.
+   */
+  | 'input_type_not_supported'
   | 'query_fails'
   | 'timeout'
   | 'permission_denied'
@@ -206,7 +217,7 @@ export class CrossSourceError extends Error {
   readonly kind?: string;
   constructor(
     readonly reasonCode: CrossSourceFailureCode,
-    readonly input?: { sourceKey: string; table: string },
+    readonly input?: { sourceKey: string; table: string; column?: string },
     more: { dataset?: string; kind?: string } = {},
   ) {
     super(`cross-source relation: ${reasonCode}`);
@@ -223,24 +234,7 @@ const statementTimeout = () => new Error('statement timeout');
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
-/**
- * The DuckDB type a column of a table is loaded with, from the type its
- * catalog declares; null when the values decide (`inferColumnType`). An exact
- * decimal has no scale in the catalog's type name, so its values decide and,
- * with no row, it is a wide DECIMAL: exact with or without rows.
- */
-export function duckdbTypeOfColumn(dataType: string | null | undefined, hasRows: boolean): string | null {
-  const t = String(dataType ?? '').trim().toLowerCase();
-  if (/^(bool|boolean)\b/.test(t)) return 'BOOLEAN';
-  if (/^(tinyint|smallint|int|integer|bigint|int2|int4|int8|serial|bigserial|smallserial)\b/.test(t)) return 'BIGINT';
-  if (/^(real|float|float4|float8|double|double precision)\b/.test(t)) return 'DOUBLE';
-  if (/^(numeric|decimal|number|money|hugeint)\b/.test(t)) return hasRows ? null : 'DECIMAL(38,9)';
-  if (/^date$/.test(t)) return 'DATE';
-  if (/^(timestamptz|timestamp with time zone|timestamp_tz|timestamp_ltz)\b/.test(t)) return 'TIMESTAMPTZ';
-  if (/^(timestamp|datetime|timestamp_ntz)\b/.test(t)) return 'TIMESTAMP';
-  if (/^(character varying|varchar|text|character|char|bpchar|string|uuid|citext|name)\b/.test(t)) return 'VARCHAR';
-  return hasRows ? null : 'VARCHAR';
-}
+export { duckdbTypeOfColumn } from './cross-source-types';
 
 // ─── The run ─────────────────────────────────────────────────────────────────
 
@@ -318,11 +312,67 @@ export function inputTableName(input: Pick<PreparedInput, 'database' | 'schema' 
  * columns the query can read, by name, from the table. Built in code from
  * names of the catalog; `LIMIT 0` for a dry run.
  */
-export function inputStatement(input: PreparedInput, columns: readonly string[], sources: readonly SourceRef[], rows: 'all' | 'none'): string {
+export function inputStatement(
+  input: PreparedInput,
+  columns: readonly string[],
+  sources: readonly SourceRef[],
+  rows: 'all' | 'none',
+  /** Per column, how it is read where the driver's value would not be exact (`cross-source-types.ts`); absent: the column itself. */
+  kinds: readonly InputKind[] = [],
+): string {
+  const select = columns.map((c, i) => {
+    const column = `t.${quote(c)}`;
+    const expression = kinds[i] ? selectExpression(input.dialect, kinds[i], column) : column;
+    return expression === column ? column : `${expression} AS ${quote(c)}`;
+  });
+  return `SELECT ${select.join(', ')} FROM ${inputRelation(input, sources)}${rows === 'none' ? ' LIMIT 0' : ''}`;
+}
+
+/** The table of an input as its own engine names it, with the alias `t`. */
+function inputRelation(input: PreparedInput, sources: readonly SourceRef[]): string {
   const table = { name: input.name, source: formatDatasetSource({ database: input.database, schema: input.schema, table: input.table }) };
   setSourceKey(table, input.sourceKey);
-  const relation = datasetRelationSql(table, input.dialect, 't', sources);
-  return `SELECT ${columns.map((c) => `t.${quote(c)}`).join(', ')} FROM ${relation}${rows === 'none' ? ' LIMIT 0' : ''}`;
+  return datasetRelationSql(table, input.dialect, 't', sources);
+}
+
+/**
+ * A statement that reads no row and no value, to ask the engine about a table
+ * or one column of it that the catalog does not show: the engine's answer
+ * tells a name that is gone from one the login may not read.
+ */
+function probeStatement(input: PreparedInput, sources: readonly SourceRef[], column?: string): string {
+  const name = column === undefined ? '1' : `t.${/^[A-Za-z_][A-Za-z0-9_]*$/.test(column) ? column : quote(column)}`;
+  return `SELECT ${name} FROM ${inputRelation(input, sources)} LIMIT 0`;
+}
+
+/**
+ * `pending`, or the abort of `signal` when that comes first: the caller does
+ * not wait for a statement it gave up. What `pending` still does is ignored;
+ * `abandoned` is told its result, to close what it opened.
+ */
+function orAborted<T>(pending: Promise<T>, signal: AbortSignal | undefined, abandoned?: (value: T) => void): Promise<T> {
+  if (!signal) return pending;
+  return new Promise<T>((resolve, reject) => {
+    let done = false;
+    const onAbort = () => {
+      if (done) return;
+      done = true;
+      pending.then((value) => abandoned?.(value), () => undefined);
+      reject(signal.reason instanceof Error ? signal.reason : new Error('aborted'));
+    };
+    if (signal.aborted) return onAbort();
+    signal.addEventListener('abort', onAbort, { once: true });
+    pending.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        if (!done) ((done = true), resolve(value));
+      },
+      (error) => {
+        signal.removeEventListener('abort', onAbort);
+        if (!done) ((done = true), reject(error));
+      },
+    );
+  });
 }
 
 /** The columns of a table that the query can read: those it names, or all. One at least, so that the rows are counted. */
@@ -421,54 +471,92 @@ export async function withCrossSourceTables<T>(
       const database = input.database ?? input.source.databaseName;
       if (!database) throw new CrossSourceError('database_unknown', at, more);
       const started = Date.now();
-      let catalog: Pick<ColumnInfo, 'name' | 'dataType'>[];
+      const { signal } = options;
+      let catalog: CatalogColumnType[];
       try {
-        catalog = (await discovery.listColumns(input.source.connectionId, database, input.schema, input.table)).data;
+        catalog = (await orAborted(discovery.listColumns(input.source.connectionId, database, input.schema, input.table), signal)).data;
       } catch (error) {
+        signal?.throwIfAborted();
         throw new CrossSourceError(connectionFailure(error, true), at, more);
       }
       // The connection answered: from here a failure can be the query's
       options.onOpened?.();
-      if (catalog.length === 0) throw new CrossSourceError('query_table_missing', at, more);
-      const names = columnsToRead(catalog.map((c) => c.name), plan);
 
-      let statement: string;
-      try {
-        statement = inputStatement(input, names, sources, rows);
-        // The shared validator, before the connection; the driver validates again
-        validateReadOnly(statement, { dialect: input.dialect });
-      } catch {
-        throw new CrossSourceError('query_not_read_only', at, more);
-      }
-      const sessionKey = JSON.stringify([input.source.connectionId, lc(database)]);
-      let session = sessions.get(sessionKey);
-      if (!session) {
+      /** The session of this table's connection, opened once. */
+      const sessionOf = async (): Promise<WarehouseSession> => {
+        const sessionKey = JSON.stringify([input.source.connectionId, lc(database)]);
+        const open = sessions.get(sessionKey);
+        if (open) return open;
+        let session: WarehouseSession;
         try {
-          session = await discovery.openReadOnlySession(input.source.connectionId, database, { statementTimeoutMs: limitMs() });
+          session = await orAborted(
+            discovery.openReadOnlySession(input.source.connectionId, database, { statementTimeoutMs: limitMs() }),
+            signal,
+            // It opened after the caller gave up: nothing uses it
+            (late) => void late.close().catch(() => undefined),
+          );
         } catch (error) {
+          signal?.throwIfAborted();
           if (isCrossSourceError(error)) throw new CrossSourceError(error.reasonCode, at, more);
           throw new CrossSourceError(connectionFailure(error, true), at, more);
         }
         sessions.set(sessionKey, session);
         if (!session.readOnlySession) inputsReadOnly = false;
+        return session;
+      };
+      /** One statement built here: the shared validator before the connection, which validates again. */
+      const send = async (build: () => string, maxRows: number, about = at): Promise<QueryResult> => {
+        let statement: string;
+        try {
+          statement = build();
+          validateReadOnly(statement, { dialect: input.dialect });
+        } catch {
+          throw new CrossSourceError('query_not_read_only', about, more);
+        }
+        const session = await sessionOf();
+        try {
+          return await orAborted(session.query(statement, maxRows), signal);
+        } catch (error) {
+          signal?.throwIfAborted();
+          throw new CrossSourceError(connectionFailure(error, false), about, more);
+        }
+      };
+
+      if (catalog.length === 0) {
+        // A catalog lists only what the login may read: the table is gone, or the login lost its grant.
+        // The engine is asked, with a statement that reads nothing: it says which (`permission_denied`
+        // where it can tell), exactly as it does for a query over one source
+        await send(() => probeStatement(input, sources), 0);
+        throw new CrossSourceError('query_table_missing', at, more);
       }
-      let result: QueryResult;
-      try {
-        result = await session.query(statement, rowCap);
-      } catch (error) {
-        throw new CrossSourceError(connectionFailure(error, false), at, more);
+      // A column the query reads of this table by name and the catalog does not show: gone, or not granted
+      const known = new Set(catalog.map((c) => lc(c.name)));
+      for (const column of plan.qualifiedColumns?.[input.name] ?? []) {
+        if (known.has(lc(column))) continue;
+        const about = { ...at, column };
+        await send(() => probeStatement(input, sources, column), 0, about);
+        throw new CrossSourceError('query_column_missing', about, more);
       }
-      if (result.truncated || result.rows.length > rowCap) throw new CrossSourceError('input_too_large', at, more);
-      const types = new Map(catalog.map((c) => [lc(c.name), c.dataType]));
-      tables.push({
-        name: input.name,
-        // The names the statement asked for, in its order: an engine may return them in another letter case
-        columns: names.map((name, i) => ({
-          name,
-          type: duckdbTypeOfColumn(types.get(lc(name)), result.rows.length > 0) ?? inferColumnType(result.rows.map((r) => r[i])),
-        })),
-        rows: result.rows,
+
+      const byName = new Map(catalog.map((c) => [c.name, c]));
+      const names = columnsToRead(catalog.map((c) => c.name), plan);
+      const columns = names.map((name) => {
+        const column = byName.get(name)!;
+        return { column, kind: inputKindOf(input.dialect, column) };
       });
+      // A type that cannot be loaded exactly: refused before a row is read
+      const unsupported = columns.find((c) => c.kind === 'unsupported');
+      if (unsupported) throw new CrossSourceError('input_type_not_supported', { ...at, column: unsupported.column.name }, more);
+
+      const result = await send(() => inputStatement(input, names, sources, rows, columns.map((c) => c.kind)), rowCap);
+      if (result.truncated || result.rows.length > rowCap) throw new CrossSourceError('input_too_large', at, more);
+      try {
+        // The names the statement asked for, in its order: an engine may return them in another letter case
+        tables.push(loadedTable(input.name, columns, result.rows));
+      } catch (error) {
+        if (error instanceof InputTypeNotSupportedError) throw new CrossSourceError('input_type_not_supported', { ...at, column: error.column }, more);
+        throw new CrossSourceError('input_not_loaded', at, more);
+      }
       inputs.push({ ...at, rows: result.rows.length, durationMs: Date.now() - started });
     }
   } catch (error) {
@@ -499,17 +587,25 @@ export async function withCrossSourceTables<T>(
     const started = Date.now();
     let timer: NodeJS.Timeout | undefined;
     const pending = run();
+    const { signal } = options;
+    let onAbort: (() => void) | undefined;
     const expired = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => {
+      const stop = (reason: Error) => {
         engine.interrupt?.();
         void close();
-        reject(statementTimeout());
-      }, limit);
+        reject(reason);
+      };
+      timer = setTimeout(() => stop(statementTimeout()), limit);
+      // The caller gave up: the statement is not waited for
+      onAbort = () => stop(signal!.reason instanceof Error ? signal!.reason : new Error('aborted'));
+      if (signal?.aborted) onAbort();
+      else signal?.addEventListener('abort', onAbort, { once: true });
     });
     try {
       return await Promise.race([pending, expired]);
     } finally {
       if (timer) clearTimeout(timer);
+      if (onAbort) signal?.removeEventListener('abort', onAbort);
       pending.catch(() => undefined);
       joinMs += Date.now() - started;
     }
@@ -520,6 +616,8 @@ export async function withCrossSourceTables<T>(
       return await timed(run);
     } catch (error) {
       if (isCrossSourceError(error)) throw error;
+      // Given up by the caller: its own reason, not a failure of the query
+      if (options.signal?.aborted) throw error;
       // DuckDB names no error code: a column the loaded tables lack is told from the kind of its message, which is not kept
       if (/binder error:[^\n]*(\bcolumn\b[^\n]*\bnot found\b|\bdoes not have a column\b)/i.test(String((error as { message?: unknown } | null)?.message ?? ''))) {
         throw new CrossSourceError('query_column_missing', undefined, { kind: 'undefined column' });
@@ -537,6 +635,7 @@ export async function withCrossSourceTables<T>(
       await engine.lockDown();
     } catch (error) {
       if (isCrossSourceError(error)) throw error;
+      options.signal?.throwIfAborted();
       const timeout = connectionFailure(error, false) === 'timeout';
       throw new CrossSourceError(timeout ? 'timeout' : 'input_not_loaded');
     }

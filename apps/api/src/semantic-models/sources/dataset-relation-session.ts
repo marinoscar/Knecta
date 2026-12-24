@@ -62,6 +62,12 @@ export type RelationRefusal =
 
 /** Reason code of a check over a query of several sources when a table has more rows than the cap: nothing ran (#676). */
 export const INPUT_TOO_LARGE = 'input_too_large';
+/**
+ * Reason code of a check over a query of several sources when a column of a
+ * table has a type, or a value, that cannot be loaded exactly: nothing ran,
+ * and nothing was judged (#676).
+ */
+export const INPUT_TYPE_NOT_SUPPORTED = 'input_type_not_supported';
 
 export interface PreparedRelation {
   ok: true;
@@ -271,7 +277,7 @@ export function relationFailureCode(error: unknown, opening = false): string {
 }
 
 /** The table a failed read of a query over several sources names (#676): its source key and name, never a value. */
-export function relationFailureInput(error: unknown): { sourceKey: string; table: string } | undefined {
+export function relationFailureInput(error: unknown): { sourceKey: string; table: string; column?: string } | undefined {
   return isCrossSourceError(error) ? error.input : undefined;
 }
 

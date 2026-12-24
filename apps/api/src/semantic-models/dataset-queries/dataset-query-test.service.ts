@@ -28,7 +28,7 @@ import {
   type CrossSourceError,
   type PreparedCrossSource,
 } from '../sources/cross-source-relation';
-import { analyzeDatasetQuery, crossSourceTableName, datasetQueryBody, sourceAlias, type DatasetQueryRead } from '../sources/dataset-query';
+import { analyzeDatasetQuery, crossSourceTableName, datasetQueryBody, sensitiveColumnsOfQuery, sourceAlias, type DatasetQueryRead } from '../sources/dataset-query';
 import { datasetQueryDialect } from '../sources/dataset-relation';
 import { formatDatasetSource } from '../sources/dataset-source';
 import { SemanticModelSourcesService } from '../sources/semantic-model-sources.service';
@@ -579,7 +579,9 @@ export class DatasetQueryTestService {
           return;
         }
       }
-      const masked = maskRows(columns, result.rows, compileDenyPatterns(input.denyPatterns));
+      const deny = compileDenyPatterns(input.denyPatterns);
+      // S4: also a column the query derives from a sensitive one (`ssn AS a`), not only one named like it
+      const masked = maskRows(columns, result.rows, deny, sensitiveColumnsOfQuery(sql, input.dialect, deny));
       draft.columns = this.columnsOf(columns, tables, masked.hidden);
       draft.rows = masked.rows;
       draft.truncated = result.truncated;
@@ -653,7 +655,8 @@ export class DatasetQueryTestService {
             // 4. The first rows
             const result = await session.firstRows(limits.testRowLimit);
             draft.checks.runs.outcome = 'passed';
-            const masked = maskRows(columns, result.rows, compileDenyPatterns(input.denyPatterns));
+            const deny = compileDenyPatterns(input.denyPatterns);
+            const masked = maskRows(columns, result.rows, deny, sensitiveColumnsOfQuery(input.sql, 'duckdb', deny));
             draft.columns = this.columnsOf(columns, input.tables, masked.hidden);
             draft.rows = masked.rows;
             draft.truncated = result.truncated;
@@ -709,6 +712,14 @@ export class DatasetQueryTestService {
         draft.problems.push({ code: TEST_PROBLEM_CODES.inputTooLarge, ...(table ? { table } : {}) });
         this.inconclusive(draft, 'runs', TEST_PROBLEM_CODES.inputTooLarge);
         return;
+      case 'input_type_not_supported':
+      case 'permission_denied': {
+        // Names the table, and the column where it is known: nothing ran, and nothing was judged
+        const code = error.reasonCode === 'permission_denied' ? TEST_PROBLEM_CODES.permissionDenied : TEST_PROBLEM_CODES.inputTypeNotSupported;
+        draft.problems.push({ code, ...(table ? { table } : {}), ...(error.input?.column ? { columnName: error.input.column } : {}) });
+        this.inconclusive(draft, 'runs', code);
+        return;
+      }
       default:
         this.inconclusive(draft, 'runs', error.reasonCode);
     }

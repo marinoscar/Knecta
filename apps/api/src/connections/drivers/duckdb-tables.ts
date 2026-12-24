@@ -23,16 +23,29 @@ function pad(n: number, width = 2): string {
   return String(n).padStart(width, '0');
 }
 
+/**
+ * A cell that is written into the INSERT as it stands: SQL that code built
+ * from a value it checked (`from_hex('00ff')`, a list). Never text of a person
+ * or a model.
+ */
+export class RawSqlCell {
+  constructor(readonly sql: string) {}
+}
+
 /** A SQL literal for one cell; DuckDB casts it to the column type on insert. */
 export function sqlLiteral(v: unknown): string {
   if (v === null || v === undefined) return 'NULL';
+  if (v instanceof RawSqlCell) return v.sql;
+  // Bytes as bytes, never as the JSON of a buffer
+  if (v instanceof Uint8Array) return `from_hex(${sqlString(Buffer.from(v).toString('hex'))})`;
   if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE';
   if (typeof v === 'bigint') return v.toString();
   if (typeof v === 'number') return Number.isFinite(v) ? String(v) : sqlString(String(v));
   if (v instanceof Date) {
     const d = v;
     return sqlString(
-      `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ` +
+      // Four digits: the year 1 is `0001`, which DuckDB reads; `1-01-01` it does not
+      `${pad(d.getUTCFullYear(), 4)}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ` +
         `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}.${pad(d.getUTCMilliseconds(), 3)}`,
     );
   }

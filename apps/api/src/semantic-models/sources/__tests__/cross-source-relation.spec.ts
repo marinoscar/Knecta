@@ -18,7 +18,7 @@ import {
 } from '../cross-source-relation';
 import { analyzeDatasetQuery, checkDatasetQuery, crossSourceTableName, datasetQueryReads, sourceAlias } from '../dataset-query';
 import { datasetReadiness } from '../dataset-relation';
-import { prepareDatasetRelation, relationFailureCode, relationFailureInput, withDatasetRelation } from '../dataset-relation-session';
+import { isQueryFault, prepareDatasetRelation, relationFailureCode, relationFailureInput, withDatasetRelation } from '../dataset-relation-session';
 import { parseDatasetSource, setDatasetQuery, statedSourceKey } from '../dataset-source';
 import { placeDataset } from '../source-choice';
 
@@ -292,7 +292,8 @@ describe('withCrossSourceRelation', () => {
       joinMs: s.joinMs(),
     }));
     expect(d.sent.map((s) => [s.connectionId, s.sql, s.maxRows])).toEqual([
-      ['c-shop', 'SELECT t."id", t."customer_id", t."amount" FROM "public"."orders" AS t', 10_000],
+      // A numeric is read as the text PostgreSQL writes, so no digit depends on the driver
+      ['c-shop', 'SELECT t."id", t."customer_id", t."amount"::text AS "amount" FROM "public"."orders" AS t', 10_000],
       ['c-crm', 'SELECT t."ID", t."NAME" FROM "CRM"."SALES"."CUSTOMERS" AS t', 10_000],
     ]);
     expect(d.openReadOnlySession).toHaveBeenCalledWith('c-shop', 'shop', { statementTimeoutMs: 10_000 });
@@ -367,7 +368,57 @@ describe('withCrossSourceRelation', () => {
     d.listColumns.mockResolvedValueOnce({ data: [] });
     const failure: any = await withCrossSourceRelation(d as any, prepared, { statementTimeoutMs: 10_000 }, jest.fn()).catch((e: any) => e);
     expect(relationFailureCode(failure)).toBe('query_table_missing');
-    expect(d.openReadOnlySession).not.toHaveBeenCalled();
+    // The engine was asked, with a statement that reads nothing: it did not say the login lacks a grant
+    expect(d.sent).toEqual([{ connectionId: 'c-shop', sql: 'SELECT 1 FROM "public"."orders" AS t LIMIT 0', maxRows: 0 }]);
+    expect(failure.input).toEqual({ sourceKey: 'shop', table: 'public.orders' });
+  });
+
+  it('is `permission_denied`, never a missing table, when the engine says the login may not read a table its catalog hides', async () => {
+    const d = discovery();
+    d.listColumns.mockResolvedValueOnce({ data: [] });
+    d.openReadOnlySession.mockResolvedValueOnce({
+      readOnlySession: true,
+      query: async () => {
+        throw Object.assign(new Error('permission denied for table orders'), { code: '42501' });
+      },
+      close: d.close,
+    } as any);
+    const failure: any = await withCrossSourceRelation(d as any, prepared, { statementTimeoutMs: 10_000 }, jest.fn()).catch((e: any) => e);
+    expect(relationFailureCode(failure)).toBe('permission_denied');
+    expect(isQueryFault(relationFailureCode(failure))).toBe(false);
+    expect(failure.input).toEqual({ sourceKey: 'shop', table: 'public.orders' });
+    expect(d.close).toHaveBeenCalled();
+  });
+
+  it('names the connection and the column of a column the query reads and the table no longer has', async () => {
+    const d = discovery();
+    d.listColumns.mockResolvedValueOnce({ data: CATALOG['c-shop:orders'].filter((c) => c.name !== 'amount') });
+    const failure: any = await withCrossSourceRelation(d as any, prepared, { statementTimeoutMs: 10_000 }, jest.fn()).catch((e: any) => e);
+    expect(relationFailureCode(failure)).toBe('query_column_missing');
+    expect(failure.input).toEqual({ sourceKey: 'shop', table: 'public.orders', column: 'amount' });
+  });
+
+  it('refuses a column whose type cannot be loaded exactly, before a row is read', async () => {
+    const d = discovery();
+    d.listColumns.mockResolvedValueOnce({ data: CATALOG['c-shop:orders'].map((c) => (c.name === 'amount' ? { ...c, dataType: 'interval' } : c)) });
+    const failure: any = await withCrossSourceRelation(d as any, prepared, { statementTimeoutMs: 10_000 }, jest.fn()).catch((e: any) => e);
+    expect(relationFailureCode(failure)).toBe('input_type_not_supported');
+    expect(isQueryFault(relationFailureCode(failure))).toBe(false);
+    expect(failure.input).toEqual({ sourceKey: 'shop', table: 'public.orders', column: 'amount' });
+    expect(d.sent).toEqual([]);
+  });
+
+  it('returns at once when cancelled during a slow read of a table, and closes the session', async () => {
+    const d = discovery();
+    const controller = new AbortController();
+    d.openReadOnlySession.mockResolvedValueOnce({ readOnlySession: true, query: () => new Promise(() => undefined), close: d.close } as any);
+    const started = Date.now();
+    const pending = withCrossSourceRelation(d as any, prepared, { statementTimeoutMs: 60_000, signal: controller.signal }, jest.fn()).catch((e: any) => e);
+    setTimeout(() => controller.abort(), 20);
+    const failure = await pending;
+    expect(Date.now() - started).toBeLessThan(2_000);
+    expect(isCrossSourceError(failure)).toBe(false);
+    expect(d.close).toHaveBeenCalled();
   });
 
   it('stops when cancelled, before any connection', async () => {

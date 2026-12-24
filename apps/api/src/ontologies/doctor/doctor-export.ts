@@ -241,6 +241,8 @@ const REASONS: Readonly<Record<ReasonCode, true>> = {
   query_failed: true,
   // #676: a table of a query over several sources holds more rows than the cap
   input_too_large: true,
+  // #676: a column of such a table has a type or a value that cannot be loaded exactly
+  input_type_not_supported: true,
   parse_error: true,
   no_join_path: true,
   aggregates_key: true,
@@ -352,12 +354,13 @@ const PROOF: Rules = {
   // #676: the table of a query over several sources that the reason (`input_too_large`) is about
   tables: names,
   tableSources: names,
+  columns: names,
 };
 const STORED_PROOF: Rules = { reason, sourceKeys: names };
 // #676: `tables` and `tableSources` name the table of a query over several sources that a reason (`input_too_large`) is about
-const METRIC_DRY_RUN: Rules = { ...TESTED, reason, engineCode, portableFormRuns: flag, missing: names, datasets: names, tables: names, tableSources: names };
+const METRIC_DRY_RUN: Rules = { ...TESTED, reason, engineCode, portableFormRuns: flag, missing: names, datasets: names, tables: names, tableSources: names, columns: names };
 /** `datasets`: the query datasets a refusal of the statement names (#675). */
-const QUERY_DRY_RUN: Rules = { ...TESTED, reason, engineCode, datasets: names, tables: names, tableSources: names };
+const QUERY_DRY_RUN: Rules = { ...TESTED, reason, engineCode, datasets: names, tables: names, tableSources: names, columns: names };
 const UNRESOLVED: Rules = { count, missing: names, reason };
 
 /** The evidence keys of each code that are exported. A `Record` over the codes: a new one fails typecheck. */
@@ -374,8 +377,8 @@ const EVIDENCE: Readonly<Record<DoctorFindingCode, Rules>> = {
   // Datasets from a query (#675): names, types, codes and counts; never the query
   // #676, a query over several sources: `sourceKeys` are those it reads, `tableSources` the source of each of `tables`
   query_table_removed: { ...QUERY_SOURCE, tables: names, tableSources: names, count, existenceConfirmed: flag },
-  query_dry_run_failed: { ...QUERY_SOURCE, reason, engineCode, tables: names, tableSources: names, sampleRows: count },
-  query_dry_run_inconclusive: { ...QUERY_SOURCE, reason, engineCode, tables: names, tableSources: names },
+  query_dry_run_failed: { ...QUERY_SOURCE, reason, engineCode, tables: names, tableSources: names, columns: names, sampleRows: count },
+  query_dry_run_inconclusive: { ...QUERY_SOURCE, reason, engineCode, tables: names, tableSources: names, columns: names },
   query_not_read_only: { ...QUERY_SOURCE, reason, rules: ruleCodes },
   query_unreadable: { ...QUERY_SOURCE, reason },
   query_column_missing: { ...QUERY_SOURCE, fields: names, storedType: typeName, renameCandidates: names },

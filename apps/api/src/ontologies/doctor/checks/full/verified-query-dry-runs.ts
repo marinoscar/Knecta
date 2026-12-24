@@ -16,6 +16,7 @@ import {
   QUERY_DATASET_ENGINE_NOT_SUPPORTED,
   QUERY_DATASET_FAILS,
   QUERY_DATASET_INPUT_TOO_LARGE,
+  QUERY_DATASET_INPUT_TYPE_NOT_SUPPORTED,
   QUERY_DATASET_OTHER_CONNECTION,
   QueryDatasets,
   STATEMENT_NOT_READ,
@@ -76,6 +77,8 @@ const REFUSALS: Partial<Record<StatementRefusalCode, { failed: boolean; reason: 
   [QUERY_DATASET_OTHER_CONNECTION]: { failed: false, reason: 'verified_query_cross_source' },
   // #676: a table of a dataset over several sources has more rows than the cap; nothing ran over a part
   [QUERY_DATASET_INPUT_TOO_LARGE]: { failed: false, reason: 'input_too_large' },
+  // #676: a column of such a table cannot be loaded exactly; nothing ran
+  [QUERY_DATASET_INPUT_TYPE_NOT_SUPPORTED]: { failed: false, reason: 'input_type_not_supported' },
   [QUERY_DATASET_ENGINE_NOT_SUPPORTED]: { failed: false, reason: 'unsupported_engine' },
 };
 

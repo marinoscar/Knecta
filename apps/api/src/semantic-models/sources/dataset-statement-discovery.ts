@@ -64,6 +64,7 @@ import {
   locateInStatement,
   QUERY_DATASET_FAILS,
   QUERY_DATASET_INPUT_TOO_LARGE,
+  QUERY_DATASET_INPUT_TYPE_NOT_SUPPORTED,
   type ExpandedStatement,
   type QueryDatasets,
 } from './dataset-statement';
@@ -236,6 +237,18 @@ function datasetFailure(error: CrossSourceError, dataset: string, rowCap: number
       message:
         `The dataset "${dataset}" is read through a query over several connections, and a table it reads${where} has more than ${rowCap} rows. ` +
         'Its rows are not read in part, so nothing was run.',
+    });
+  }
+  if (error.reasonCode === 'input_type_not_supported') {
+    const column = error.input?.column ? `the column "${error.input.column}" of a table it reads${where}` : `a column of a table it reads${where}`;
+    return new DatasetStatementRefusedError({
+      code: QUERY_DATASET_INPUT_TYPE_NOT_SUPPORTED,
+      datasets: [dataset],
+      problemCodes: [error.reasonCode],
+      ...(error.input ? { input: error.input } : {}),
+      message:
+        `The dataset "${dataset}" is read through a query over several connections, and ${column} has a type or a value that cannot be read exactly outside its database. ` +
+        'A result that could differ from the database\'s is not given, so nothing was run.',
     });
   }
   if (error.reasonCode === 'query_not_read_only') {

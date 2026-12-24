@@ -53,7 +53,9 @@ export type ValueSkipReason =
   /** A query dataset that cannot be read: an engine without dataset queries. */
   | 'query_not_supported'
   /** #676: a table of a query over several sources has more rows than the cap: no value was read from a part of them. */
-  | 'input_too_large';
+  | 'input_too_large'
+  /** #676: a column of such a table has a type or a value that cannot be loaded exactly: no value was read. */
+  | 'input_type_not_supported';
 
 /** A field the build will count and maybe index. */
 export interface ValueFieldCandidate {

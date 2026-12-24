@@ -9,7 +9,7 @@
  * code, a position and a name of the query's own; its text is never kept.
  */
 import type { WarehouseFailure } from '../../connections/drivers/warehouse-error';
-import type { DatasetQueryRead } from '../sources/dataset-query';
+import { isSensitiveResultColumn, type DatasetQueryRead, type SensitiveColumns } from '../sources/dataset-query';
 
 export type DatasetQueryTestStatus = 'passed' | 'failed' | 'blocked' | 'inconclusive';
 export type DatasetQueryCheckName = 'read_only' | 'tables_exist' | 'runs' | 'column_names';
@@ -49,6 +49,10 @@ export const TEST_PROBLEM_CODES = {
   writeRefused: 'write_refused',
   /** #676: a table of a query over several sources has more rows than the cap; nothing ran. */
   inputTooLarge: 'input_too_large',
+  /** #676: a column of a table of a query over several sources has a type or a value that cannot be loaded exactly; nothing ran. */
+  inputTypeNotSupported: 'input_type_not_supported',
+  /** #676: the login of a connection may not read a table (or a column) the query reads. */
+  permissionDenied: 'permission_denied',
 } as const;
 
 export interface DatasetQueryTestColumn {
@@ -214,16 +218,19 @@ function jsonValue(value: unknown, ancestors: object[] = []): unknown {
 }
 
 /**
- * The rows as the response carries them: every value of a column whose name
- * matches a deny pattern is replaced. A safeguard on screen, not access
- * control: a column renamed by the query is not hidden.
+ * The rows as the response carries them: every value of a sensitive column is
+ * replaced. A column is sensitive when its name matches a deny pattern, or
+ * (`sensitive`, from `sensitiveColumnsOfQuery`) when the query derives it from
+ * a column whose name does: `ssn AS a` and `ssn || ''` are hidden too. A
+ * safeguard on screen, not access control.
  */
 export function maskRows(
   columns: readonly { name: string }[],
   rows: readonly unknown[][],
   deny: readonly RegExp[],
+  sensitive: SensitiveColumns = { all: false, names: [], indexes: null },
 ): { hidden: boolean[]; rows: unknown[][] } {
-  const hidden = columns.map((c) => deny.some((re) => re.test(c.name)));
+  const hidden = columns.map((c, i) => isSensitiveResultColumn(sensitive, c.name, i, deny));
   return { hidden, rows: rows.map((row) => columns.map((_, i) => (hidden[i] ? HIDDEN_VALUE : jsonValue(row[i])))) };
 }
 
