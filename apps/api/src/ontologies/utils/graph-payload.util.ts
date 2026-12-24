@@ -3,6 +3,7 @@ import * as yaml from 'js-yaml';
 import type { OSISemanticModel } from '../../semantic-models/agent/osi/types';
 import { withKnectaInline } from '../../semantic-models/agent/osi/knecta-extensions';
 import { sourceColumnsOf } from '../../semantic-models/elements/source-columns';
+import { CROSS_SOURCE_ENGINE_KEY, isCrossSourceQueryDataset } from '../../semantic-models/sources/dataset-relation';
 import { isQueryDataset, sourceOfDataset, statedSourceKey, statedSourceKeys, type SourceRef } from '../../semantic-models/sources/dataset-source';
 import { queryDatasetView, withoutDatasetQuery } from '../../semantic-models/sources/dataset-statement';
 import {
@@ -129,8 +130,10 @@ export function buildGraphPayload(model: unknown, sources: readonly SourceRef[] 
   const statedKeys = definition.datasets.map((d) => statedSourceKeys(d));
   // A query dataset (#674): the graph says that it is one and which tables it reads, never the query
   const queryViews = definition.datasets.map((d) => queryDatasetView(d, sources));
+  // #676: a dataset whose query reads several sources is in none of them: it is read in DuckDB
+  const places = definition.datasets.map((d, i) => (isCrossSourceQueryDataset(d, sources) ? CROSS_SOURCE_ENGINE_KEY : sourceKeys[i]));
   const isCrossSource = (from: string, to: string): boolean | null => {
-    const [a, b] = [from, to].map((name) => sourceKeys[datasets.findIndex((d) => d.name === name)] ?? null);
+    const [a, b] = [from, to].map((name) => places[datasets.findIndex((d) => d.name === name)] ?? null);
     return a === null || b === null ? null : a !== b;
   };
 

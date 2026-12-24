@@ -76,6 +76,13 @@ describe('graph payload of a dataset whose query reads several sources (#676)', 
     expect(one.datasetNodes.map((d) => d.sourceKeys)).toEqual([null, null]);
   });
 
+  it('a relationship with it is between sources: no warehouse may be asked to join it', () => {
+    // `orders` names its database, which is that of `main`
+    expect(payload.relationshipEdges).toEqual([expect.objectContaining({ name: 'orders_customer', crossSource: true })]);
+    // With one source there is nothing to cross
+    expect(buildGraphPayload(MODEL, SOURCES).relationshipEdges[0].crossSource).toBe(false);
+  });
+
   it('adds no node and no edge: the counts the Ontology Doctor compares are those of the model', () => {
     const before = buildGraphPayload(MODEL, SOURCES);
     expect([payload.datasetNodes.length, payload.fieldNodes.length, payload.relationshipEdges.length]).toEqual([before.datasetNodes.length, before.fieldNodes.length, before.relationshipEdges.length]);
