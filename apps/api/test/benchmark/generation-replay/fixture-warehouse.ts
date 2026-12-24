@@ -28,8 +28,10 @@ import {
   buildColumnStatsSql,
   buildTopValuesOfColumnsSql,
   buildTopValuesSql,
+  buildUniqueColumnsSql,
   parseColumnStatsRow,
   parseTopValuesOfColumns,
+  parseUniqueColumnsRow,
   profileTableRef,
   type ProfileColumnSpec,
 } from '../../../src/discovery/table-profile-sql';
@@ -241,6 +243,11 @@ export function fixtureDiscovery(engine: Engine, catalog: FixtureCatalog = fixtu
       count('getTopValuesOfColumns');
       const r = await run(buildTopValuesOfColumnsSql(ref(schema, name), columns, sampleRows, limit));
       return { data: parseTopValuesOfColumns(r.rows, columns.length) };
+    },
+    async countUniqueColumns(_c: string, _d: string, schema: string, name: string, columns: string[]) {
+      count('countUniqueColumns');
+      const r = await run(buildUniqueColumnsSql(ref(schema, name), columns));
+      return { data: parseUniqueColumnsRow(r.rows[0] ?? [], columns.length) };
     },
     async runRelationshipProof(_c: string, _d: string, request: RelationshipProofRequest): Promise<{ data: RelationshipProofResult }> {
       count('runRelationshipProof');

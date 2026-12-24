@@ -531,9 +531,13 @@ describe('DiscoveryService', () => {
         session.query.mockResolvedValueOnce({ columns: ['c', 'v'], rows: [[0, 'open'], [0, 'late'], [1, 'web']], rowCount: 3, truncated: false });
         const { data } = await pooledService.getTopValuesOfColumns(...at, ['status', 'channel'], 100, 5);
         await pooledService.getTopColumnValues(...at, 'status', 100, 5);
+        session.query.mockResolvedValueOnce({ columns: [], rows: [['9', '9', '9', '8', '9']], rowCount: 1, truncated: false });
+        const counts = await pooledService.countUniqueColumns(...at, ['order_no', 'ticket_no']);
 
         expect(data).toEqual([['open', 'late'], ['web']]);
-        expect(session.query).toHaveBeenCalledTimes(3);
+        expect(counts.data).toEqual({ rowCount: 9, columns: [{ distinctCount: 9, nonNullCount: 9 }, { distinctCount: 8, nonNullCount: 9 }] });
+        expect(session.query).toHaveBeenCalledTimes(4);
+        expect(session.query.mock.calls[3]).toEqual([expect.not.stringContaining('LIMIT'), 1]);
         expect(session.query.mock.calls[1][1]).toBe(10);
         expect(mockDriver.executeReadOnlyQuery).not.toHaveBeenCalled();
         for (const [t] of pool.withSession.mock.calls) {

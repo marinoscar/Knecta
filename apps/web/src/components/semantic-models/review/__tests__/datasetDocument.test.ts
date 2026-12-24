@@ -67,9 +67,11 @@ describe('datasetDocument', () => {
   });
 
   it('tells how a unique key is known and words the field evidence without values', () => {
-    const ev = { uniqueKeys: [{ columns: ['code'], basis: 'declared' }, { columns: ['ref'], basis: 'sample' }] };
+    const ev = { uniqueKeys: [{ columns: ['code'], basis: 'declared' }, { columns: ['ref'], basis: 'sample' }, { columns: ['number'], basis: 'full' }, { columns: ['odd'], basis: 'guess' }] };
     expect(uniqueKeyBasis(ev, ['CODE'])).toBe('declared');
     expect(uniqueKeyBasis(ev, ['ref'])).toBe('sample');
+    expect(uniqueKeyBasis(ev, ['number'])).toBe('full');
+    expect(uniqueKeyBasis(ev, ['odd'])).toBeNull();
     expect(uniqueKeyBasis(ev, ['other'])).toBeNull();
     expect(uniqueKeyBasis(null, ['code'])).toBeNull();
     expect(fieldEvidenceLines({ distinctCount: 1096, emptyShare: 0.004, sampledRows: 1000, isUnique: true, dateFormat: 'YYYY-MM-DD' })).toEqual([

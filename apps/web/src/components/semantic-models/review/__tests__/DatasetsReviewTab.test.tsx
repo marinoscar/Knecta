@@ -35,7 +35,7 @@ function makeDocument() {
             name: 'orders',
             source: 'retail.public.orders',
             primary_key: ['order_id'],
-            unique_keys: [['order_number'], ['order_ref']],
+            unique_keys: [['order_number'], ['order_ref'], ['order_code']],
             description: 'One row per customer order, with its status, store and totals.',
             ai_context: { synonyms: ['purchases', 'sales orders'], instructions: 'Count orders, not lines.' },
             custom_extensions: knecta({ label: 'Orders' }),
@@ -89,7 +89,7 @@ const DATASETS: ModelElement[] = [
     key: 'orders',
     name: 'orders',
     dataset: 'orders',
-    evidence: { uniqueKeys: [{ columns: ['order_number'], basis: 'declared' }, { columns: ['order_ref'], basis: 'sample' }] },
+    evidence: { uniqueKeys: [{ columns: ['order_number'], basis: 'declared' }, { columns: ['order_ref'], basis: 'sample' }, { columns: ['order_code'], basis: 'full' }] },
     reviewCounts: { total: 4, needs_review: 2, accepted: 2, rejected: 0 },
   }),
   element({ id: 'd-2', key: 'customers', name: 'customers', dataset: 'customers', reviewStatus: 'accepted', reviewCounts: { total: 2, needs_review: 0, accepted: 2, rejected: 0 } }),
@@ -176,6 +176,7 @@ describe('DatasetsReviewTab', () => {
     // The unique keys come from the review row, which the tab sets in an effect after the detail first renders.
     await waitFor(() => expect(within(detail).getByText('order_number').parentElement).toHaveTextContent('Proven unique'));
     await waitFor(() => expect(within(detail).getByText('order_ref').parentElement).toHaveTextContent('Unique in sampled rows'));
+    await waitFor(() => expect(within(detail).getByText('order_code').parentElement).toHaveTextContent('Checked on all rows'));
     expect(within(detail).getByText('purchases')).toBeInTheDocument();
     expect(within(detail).getByText('sales orders')).toBeInTheDocument();
     expect(within(detail).getByText('Count orders, not lines.')).toBeInTheDocument();

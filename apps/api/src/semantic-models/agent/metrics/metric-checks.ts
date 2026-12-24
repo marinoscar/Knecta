@@ -383,6 +383,16 @@ class ModelIndex {
     return null;
   }
 
+  /**
+   * A field that looked like a key in the sample and is no unique key (#775):
+   * a ticket number that repeats in the table is still nothing to add up. Not
+   * in `keyBasis`, since a count of its rows does not count entities.
+   */
+  sampledKeyBasis(r: Resolved): string | null {
+    const leftOut = this.profileOf(r.dataset)?.uniqueKeysLeftOut ?? [];
+    return leftOut.some((k) => lc(k.column) === lc(r.field)) ? 'profiled_unique' : null;
+  }
+
   /** Why a field is code-like (by name or by profile), or null. */
   codeBasis(r: Resolved): string | null {
     if (CODE_NAME.test(r.field) || CAMEL_ID.test(r.field)) return 'name';
@@ -563,7 +573,7 @@ export function checkMetricStatic(
       const r = index.resolve(target.parts);
       if (!r) continue;
       const label = `${r.dataset.name}.${r.field}`;
-      const kb = index.keyBasis(r);
+      const kb = index.keyBasis(r) ?? index.sampledKeyBasis(r);
       if (kb && !keyFail) keyFail = { field: label, basis: kb };
       const cb = kb ? null : index.codeBasis(r);
       if (cb && !codeFail) codeFail = { field: label, basis: cb };

@@ -127,6 +127,11 @@ function fakeDiscovery() {
     getTopValuesOfColumns: jest.fn(async (_c: string, _d: string, _s: string, table: string, columns: string[]) => ({
       data: columns.map((column) => [...new Set((ROWS[table] ?? []).map((r) => r[column]).filter((v) => v !== null && v !== undefined).map(String))]),
     })),
+    countUniqueColumns: jest.fn(async (_c: string, _d: string, _s: string, table: string, columns: string[]) => {
+      const rows = ROWS[table] ?? [];
+      const counts = columns.map((column) => rows.map((r) => r[column]).filter((v) => v !== null && v !== undefined));
+      return { data: { rowCount: rows.length, columns: counts.map((v) => ({ distinctCount: new Set(v.map(String)).size, nonNullCount: v.length })) } };
+    }),
     // SMQ.7: the relationship proof over the same rows
     runRelationshipProof: jest.fn(inMemoryProofRunner(ROWS).runRelationshipProof),
     getColumnValueOverlap: jest.fn(async () => ({

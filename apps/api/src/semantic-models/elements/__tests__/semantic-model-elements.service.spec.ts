@@ -1,7 +1,7 @@
 import { HttpException } from '@nestjs/common';
 import { SemanticModelElementsService, parseModelVersion } from '../semantic-model-elements.service';
 import { SemanticModelsService } from '../../semantic-models.service';
-import { buildGenerationRows, writeGenerationRows } from '../generation-elements';
+import { buildGenerationRows, datasetEvidence, writeGenerationRows } from '../generation-elements';
 import { createFakePrisma } from './fake-prisma';
 import { expr, shopModel } from './fixtures';
 import { validateAndFixModel } from '../../agent/validation/structural-validator';
@@ -508,6 +508,19 @@ describe('generation evidence of datasets and fields (SMQ.12)', () => {
     expect(text).not.toContain('2023-01-02');
     expect(text).not.toContain('secret');
     expect(rows.find((r) => r.key === 'customers.name')!.evidence).toEqual({});
+  });
+});
+
+describe('the basis of unique keys in dataset evidence (#775)', () => {
+  const evidenceOf = (extra: object) => datasetEvidence({ status: 'profiled', rowCountEstimate: 9, sampledRows: 5, declaredUniqueKeys: [['a']], uniqueKeyCandidates: ['b'], ...extra } as any);
+
+  it('says full for a check over the whole table, and names the columns left out', () => {
+    const uniqueKeysLeftOut = [{ column: 'c', reason: 'not_unique' }];
+    expect(evidenceOf({ uniqueKeyBasis: 'full', uniqueKeysLeftOut })).toMatchObject({
+      uniqueKeys: [{ columns: ['a'], basis: 'declared' }, { columns: ['b'], basis: 'full' }],
+      uniqueKeysLeftOut,
+    });
+    expect(evidenceOf({ uniqueKeyBasis: 'sample' })).not.toHaveProperty('uniqueKeysLeftOut');
   });
 });
 
