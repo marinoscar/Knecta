@@ -343,7 +343,7 @@ describe('Dataset query test route (HTTP, #669)', () => {
   });
 
   describe('values that JSON cannot carry as they come (file connections give bigint)', () => {
-    it('DEFECT: answers 200 for a list or struct value that holds a bigint, not 500', async () => {
+    it('answers 200 for a list or struct value that holds a bigint, not 500', async () => {
       session.query.mockImplementation(async (sql: string) =>
         sql.startsWith('SELECT COUNT(*)')
           ? { columns: ['n'], rows: [[BigInt(1)]], rowCount: 1, truncated: false }

@@ -187,7 +187,7 @@ describe('privacy of the test rows', () => {
     await waitFor(() => expect(inPage()).toBe(false));
   });
 
-  it('DEFECT: rows of an earlier test stay on the dataset step when the next test there gets no answer', async () => {
+  it('rows of an earlier test leave the dataset step when the next test there gets no answer', async () => {
     const user = setup();
     let n = 0;
     serve({ 'POST dataset-queries/test': () => (n++ < 2 ? ok(passed()) : fail(500, 'INTERNAL_ERROR')) });
