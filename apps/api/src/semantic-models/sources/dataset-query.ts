@@ -720,6 +720,19 @@ export function relationAlias(alias: string, dialect: SqlDialect): string {
   return plain ? alias : quoteName(alias, dialect);
 }
 
+/** A token of a statement with its place in the text (`end` exclusive). */
+export type StatementToken = SqlTokenSpan;
+
+/**
+ * The tokens of a statement by the lexical rules of its dialect, without its
+ * comments: a string or a quoted name is one token, whatever it holds. For
+ * the reading of a statement that names a query dataset
+ * (`dataset-statement.ts`). Throws when the text cannot be tokenized.
+ */
+export function statementTokens(sql: string, dialect: SqlDialect): StatementToken[] {
+  return tokenizeSqlSpans(sql, defaultLexicalRules(dialect)).filter((t) => t.type !== 'comment');
+}
+
 /**
  * The query of a query dataset as it stands inside brackets: without its
  * trailing semicolon (removed by token, not by text), comments kept.
