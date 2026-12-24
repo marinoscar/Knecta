@@ -193,9 +193,11 @@ class Importer {
         this.add(`${at}/extended_metadata/default_aggregation`, 'extension_value_kept', element, 'default_aggregation');
       }
     }
-    if (IS_TIME_IMPLICIT in ext) {
-      values[IS_TIME_IMPLICIT] = undefined;
-      if (out.dimension?.is_time === false) delete out.dimension;
+    // The marker always goes; `is_time: false` beside it is the exporter's, anything else was edited since
+    const implicit = IS_TIME_IMPLICIT in ext;
+    if (implicit) values[IS_TIME_IMPLICIT] = undefined;
+    if (implicit && out.dimension?.is_time === false) {
+      delete out.dimension;
     } else if (out.dimension?.is_time === undefined && TEMPORAL_DATATYPES.has(datatype)) {
       out.dimension = { is_time: true };
       this.add(at, 'is_time_made_explicit', element, undefined, false);
