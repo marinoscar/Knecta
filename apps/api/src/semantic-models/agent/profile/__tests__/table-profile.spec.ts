@@ -1,5 +1,6 @@
 import type { ColumnInfo } from '../../../../connections/drivers/driver.interface';
 import { DEFAULT_VALUE_INDEX_DENY_PATTERNS } from '../../../../common/schemas/settings.schema';
+import { CrossSourceError } from '../../../sources/cross-source-relation';
 import {
   ProfileDiscovery,
   TableProfileError,
@@ -29,11 +30,25 @@ function fakeDiscovery(columns: ColumnInfo[], rows: Record<string, unknown>[], o
   failStatsFor?: string[];
   failGroups?: boolean;
   failValuesFor?: string[];
+  /** Fails a statistics statement over these columns with the error it returns. */
+  statsError?: (columns: string[]) => Error | undefined;
+  /** The same for a statement over the values of several columns, and for one over one column (`single`). */
+  valuesError?: (columns: string[], single: boolean) => Error | undefined;
   comment?: string | null;
   failColumns?: boolean;
   uniqueConstraints?: string[][];
 } = {}) {
-  const calls = { stats: [] as string[][], values: [] as string[] };
+  /** The columns of each statement: statistics, values of several columns, values of one column. */
+  const calls = { stats: [] as string[][], values: [] as string[][], singles: [] as string[] };
+  const topValues = (column: string, sample: Record<string, unknown>[], limit: number): string[] => {
+    const counts = new Map<string, number>();
+    for (const r of sample) {
+      const v = r[column];
+      if (v === null || v === undefined || String(v).trim() === '') continue;
+      counts.set(String(v), (counts.get(String(v)) ?? 0) + 1);
+    }
+    return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, limit).map(([v]) => v);
+  };
   const isEmpty = (v: unknown, kind: string) => v === null || v === undefined || (kind === 'text' && String(v).trim() === '');
   const discovery: ProfileDiscovery = {
     listColumns: jest.fn(async () => {
@@ -44,6 +59,8 @@ function fakeDiscovery(columns: ColumnInfo[], rows: Record<string, unknown>[], o
     listUniqueConstraints: jest.fn(async () => ({ data: opts.uniqueConstraints ?? [] })),
     profileColumnStats: jest.fn(async (_c, _d, _s, _t, specs, sampleRows) => {
       calls.stats.push(specs.map((s) => s.name));
+      const error = opts.statsError?.(specs.map((s) => s.name));
+      if (error) throw error;
       if (opts.failGroups && specs.length > 1) throw new Error('group failed');
       if (specs.some((s) => opts.failStatsFor?.includes(s.name))) throw new Error('column failed');
       const sample = rows.slice(0, sampleRows);
@@ -66,17 +83,20 @@ function fakeDiscovery(columns: ColumnInfo[], rows: Record<string, unknown>[], o
         },
       };
     }),
+    getTopValuesOfColumns: jest.fn(async (_c, _d, _s, _t, names, sampleRows, limit) => {
+      calls.values.push(names);
+      const error = opts.valuesError?.(names, false);
+      if (error) throw error;
+      if (names.some((n) => opts.failValuesFor?.includes(n))) throw new Error('values failed');
+      return { data: names.map((n) => topValues(n, rows.slice(0, sampleRows), limit)) };
+    }),
     getTopColumnValues: jest.fn(async (_c, _d, _s, _t, column, sampleRows, limit) => {
-      calls.values.push(column);
+      calls.singles.push(column);
+      const error = opts.valuesError?.([column], true);
+      if (error) throw error;
       if (opts.failValuesFor?.includes(column)) throw new Error('values failed');
-      const counts = new Map<string, number>();
-      for (const r of rows.slice(0, sampleRows)) {
-        const v = r[column];
-        if (v === null || v === undefined || String(v).trim() === '') continue;
-        counts.set(String(v), (counts.get(String(v)) ?? 0) + 1);
-      }
-      const data = [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, limit).map(([v]) => v);
-      return { data };
+      // Its sample leaves out the empty rows of the column
+      return { data: topValues(column, rows.filter((r) => r[column] !== null && r[column] !== undefined).slice(0, sampleRows), limit) };
     }),
   };
   return { discovery, calls };
@@ -188,7 +208,7 @@ describe('profileTable', () => {
     // `code` is the new name the query gave a sensitive column
     const p = await profileTable(discovery, input({ isSensitiveColumn: (name: string) => name === 'code' }));
     const code = p.columns.find((c) => c.name === 'code')!;
-    expect(calls.values).not.toContain('code');
+    expect(calls.values.flat()).not.toContain('code');
     expect(code.sampleValues).toEqual([]);
     expect(code.sampleValuesReason).toBe('deny_pattern');
   });
@@ -197,7 +217,7 @@ describe('profileTable', () => {
     const { discovery, calls } = fakeDiscovery(COLUMNS, rowsOf(30));
     const p = await profileTable(discovery, input());
     const email = p.columns.find((c) => c.name === 'email')!;
-    expect(calls.values).not.toContain('email');
+    expect([...calls.values.flat(), ...calls.singles]).not.toContain('email');
     expect(email.sampleValues).toEqual([]);
     expect(email.sampleValuesReason).toBe('deny_pattern');
     expect(JSON.stringify(p)).not.toContain(SENTINEL);
@@ -213,11 +233,129 @@ describe('profileTable', () => {
     expect(calls.stats.length).toBe(1 + COLUMNS.length);
   });
 
-  it('keeps the evidence when the values query fails', async () => {
-    const { discovery } = fakeDiscovery(COLUMNS, rowsOf(30), { failValuesFor: ['status'] });
+  it('reads the values one column at a time when their statement fails, and only the column at fault loses them', async () => {
+    const { discovery, calls } = fakeDiscovery(COLUMNS, rowsOf(30), { failValuesFor: ['status'] });
     const p = await profileTable(discovery, input());
+    expect(calls.values).toHaveLength(1);
+    expect(calls.singles).toEqual(['code', 'status', 'created_txt', 'long_status_name']);
+    expect(p.columns.find((c) => c.name === 'long_status_name')!.sampleValues).toHaveLength(2);
+    expect(p.columns.find((c) => c.name === 'created_txt')!.dateFormat).toBe('YYYY-MM-DD');
+    // Columns, comment, constraints, statistics, one statement for all values, four for one column
+    expect(p.warehouseQueries).toBe(9);
     const status = p.columns.find((c) => c.name === 'status')!;
     expect(status).toMatchObject({ status: 'profiled', sampleValues: [], sampleValuesReason: 'values_query_failed', distinctCount: 3 });
+  });
+
+  describe('statements (#756)', () => {
+    const wide = (n: number) => Array.from({ length: n }, (_, i) => col(`c${String(i).padStart(3, '0')}`, 'text'));
+    const wideRows = (n: number) => Array.from({ length: 12 }, (_, r) => Object.fromEntries(wide(n).map((c, i) => [c.name, `v${(r * (i + 1)) % 3}`])));
+
+    it('reads the values of all eligible text columns in one statement', async () => {
+      const { discovery, calls } = fakeDiscovery(COLUMNS, rowsOf(60));
+      const p = await profileTable(discovery, input());
+      // Not a key, not a number, not denied (email), not all empty (legacy_note)
+      expect(calls.values).toEqual([['code', 'status', 'created_txt', 'long_status_name']]);
+      expect(calls.singles).toEqual([]);
+      expect(p.warehouseQueries).toBe(5);
+    });
+
+    it('takes 50 columns per statement', async () => {
+      const { discovery, calls } = fakeDiscovery(wide(120), wideRows(120));
+      const p = await profileTable(discovery, input());
+      expect(calls.stats.map((s) => s.length)).toEqual([50, 50, 20]);
+      expect(calls.values.map((s) => s.length)).toEqual([50, 50, 20]);
+      expect(calls.values.flat()).toEqual(wide(120).map((c) => c.name));
+      expect(p.warehouseQueries).toBe(3 + 6);
+      expect(p.columns.every((c) => c.sampleValues.length > 0)).toBe(true);
+    });
+
+    it('sends no values statement when no column is eligible', async () => {
+      const { discovery, calls } = fakeDiscovery([COLUMNS[0], COLUMNS[3], COLUMNS[6]], rowsOf(60));
+      expect((await profileTable(discovery, input())).warehouseQueries).toBe(4);
+      expect(calls.values).toEqual([]);
+    });
+
+    it('a column that is empty in the sample gives no values and stays profiled', async () => {
+      const sparse = [...rowsOf(6).map((r) => ({ ...r, code: null })), ...rowsOf(3)];
+      const { discovery } = fakeDiscovery(COLUMNS, sparse);
+      const p = await profileTable(discovery, input({ settings: { ...settings, sampleRows: 6 } }));
+      expect(p.columns.find((c) => c.name === 'code')).toMatchObject({ status: 'profiled', allEmpty: true, sampleValues: [], dateFormat: null });
+    });
+  });
+
+  describe('after a time limit (#756)', () => {
+    const TIMEOUTS: [string, Error][] = [
+      ['PostgreSQL', Object.assign(new Error('canceling statement due to statement timeout'), { code: '57014' })],
+      ['Snowflake', Object.assign(new Error('Statement reached its statement or warehouse timeout of 60 second(s) and was canceled.'), { code: '000630' })],
+      ['DuckDB', new Error('statement timeout')],
+      ['a wait for a session', new Error('Timed out waiting for a warehouse session (limit 5 per connection)')],
+      ['a query over several sources', new CrossSourceError('timeout')],
+    ];
+    const wide = Array.from({ length: 120 }, (_, i) => col(`c${String(i).padStart(3, '0')}`, 'text'));
+    const wideRows = Array.from({ length: 12 }, (_, r) => Object.fromEntries(wide.map((c, i) => [c.name, `v${(r * (i + 1)) % 3}`])));
+
+    it.each(TIMEOUTS)('of the statistics (%s), nothing more is read of the table', async (_name, error) => {
+      const { discovery, calls } = fakeDiscovery(COLUMNS, rowsOf(30), { statsError: () => error });
+      const p = await profileTable(discovery, input());
+      expect(calls).toEqual({ stats: [COLUMNS.map((c) => c.name)], values: [], singles: [] });
+      expect(p.status).toBe('partial');
+      expect(p.sampledRows).toBeNull();
+      expect(p.columns.every((c) => c.status === 'inconclusive' && c.reasonCode === 'timeout' && c.isUnique === null)).toBe(true);
+      const reason = (name: string) => p.columns.find((c) => c.name === name)!.sampleValuesReason;
+      expect([reason('amount'), reason('email'), reason('status')]).toEqual(['not_text', 'deny_pattern', 'timeout']);
+      expect(p.warehouseQueries).toBe(4);
+    });
+
+    it('of a later group, the columns that were read keep their evidence and no values are read', async () => {
+      const { discovery, calls } = fakeDiscovery(wide, wideRows, { statsError: (names) => (names.includes('c050') ? TIMEOUTS[0][1] : undefined) });
+      const p = await profileTable(discovery, input());
+      expect(calls.stats).toHaveLength(2);
+      expect([...calls.values, ...calls.singles]).toEqual([]);
+      expect(p.columns.slice(0, 50).every((c) => c.status === 'profiled' && c.distinctCount !== null && c.reasonCode === undefined)).toBe(true);
+      expect(p.columns.slice(50).every((c) => c.status === 'inconclusive' && c.reasonCode === 'timeout')).toBe(true);
+      expect(p.columns.every((c) => c.sampleValuesReason === 'timeout' && c.sampleValues.length === 0)).toBe(true);
+    });
+
+    it('while columns are read one by one, the reads stop there', async () => {
+      const { discovery, calls } = fakeDiscovery(COLUMNS, rowsOf(30), {
+        failGroups: true,
+        failStatsFor: ['code'],
+        statsError: (names) => (names.length === 1 && names[0] === 'email' ? TIMEOUTS[0][1] : undefined),
+      });
+      const p = await profileTable(discovery, input());
+      expect(calls.stats).toHaveLength(1 + 4);
+      expect(p.columns.map((c) => c.reasonCode)).toEqual([undefined, 'query_failed', undefined, 'timeout', 'timeout', 'timeout', 'timeout', 'timeout']);
+      expect([...calls.values, ...calls.singles]).toEqual([]);
+    });
+
+    it('of the values, the statistics stay and no other values statement is sent', async () => {
+      const { discovery, calls } = fakeDiscovery(wide, wideRows, { valuesError: (names) => (names.includes('c050') ? TIMEOUTS[1][1] : undefined) });
+      const p = await profileTable(discovery, input());
+      expect(calls.values).toHaveLength(2);
+      expect(calls.singles).toEqual([]);
+      expect(p.status).toBe('profiled');
+      expect(p.columns.slice(0, 50).every((c) => c.sampleValues.length > 0)).toBe(true);
+      expect(p.columns.slice(50).every((c) => c.status === 'profiled' && c.sampleValuesReason === 'timeout')).toBe(true);
+    });
+
+    it('while values are read one by one, the reads stop there', async () => {
+      const { discovery, calls } = fakeDiscovery(COLUMNS, rowsOf(30), {
+        valuesError: (names, single) => (!single ? new Error('collation') : names[0] === 'status' ? TIMEOUTS[0][1] : undefined),
+      });
+      const p = await profileTable(discovery, input());
+      expect(calls.singles).toEqual(['code', 'status']);
+      const reasons = ['code', 'status', 'created_txt', 'long_status_name'].map((n) => p.columns.find((c) => c.name === n)!.sampleValuesReason);
+      expect(reasons).toEqual(['high_cardinality', 'timeout', 'timeout', 'timeout']);
+    });
+
+    it('an error that only quotes the word is no time limit', async () => {
+      const { discovery, calls } = fakeDiscovery(COLUMNS, rowsOf(30), {
+        statsError: (names) => (names.length > 1 ? new Error('operator does not exist for column "session timeout"') : undefined),
+      });
+      const p = await profileTable(discovery, input());
+      expect(calls.stats).toHaveLength(1 + COLUMNS.length);
+      expect(p.status).toBe('profiled');
+    });
   });
 
   it('marks every column inconclusive (no_rows) on an empty table, not all empty', async () => {

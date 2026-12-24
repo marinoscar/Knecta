@@ -93,7 +93,7 @@ function sessionSpy(fault?: string) {
     },
     query: async (sql: string) => {
       statements.push(sql);
-      if (/AS "v", COUNT\(\*\) AS "c"/.test(sql)) return { columns: ['v', 'c'], rows: [['retail', 7], [ROW_MARKER, 3]], rowCount: 2, truncated: false };
+      if (/^SELECT "c", "v" FROM/.test(sql)) return { columns: ['c', 'v'], rows: [[0, 'retail'], [0, ROW_MARKER]], rowCount: 2, truncated: false };
       return { columns: [], rows: [[10, 3, 0, '1', '3', 2, 0, 'a', 'b', 10, 0, '1', '9']], rowCount: 1, truncated: false };
     },
     close,

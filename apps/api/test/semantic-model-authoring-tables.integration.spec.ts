@@ -73,7 +73,7 @@ const fk = (from: string, fromColumn: string, to: string, toColumn: string) => {
 
 const CATALOG_METHODS = ['supportsCatalog', 'listSchemas', 'listTables', 'listColumns', 'getTableComment', 'listUniqueConstraints', 'getForeignKeys'] as const;
 /** Calls that would read rows or values of the warehouse. */
-const DATA_METHODS = ['getSampleData', 'getColumnStats', 'executeQuery', 'getDistinctColumnValues', 'profileColumnStats', 'getTopColumnValues', 'getColumnValueOverlap', 'runRelationshipProof'] as const;
+const DATA_METHODS = ['getSampleData', 'getColumnStats', 'executeQuery', 'getDistinctColumnValues', 'profileColumnStats', 'getTopColumnValues', 'getTopValuesOfColumns', 'getColumnValueOverlap', 'runRelationshipProof'] as const;
 
 describe('Tables of a semantic model (Integration, SMA.3)', () => {
   let context: TestContext;

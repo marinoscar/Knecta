@@ -9,6 +9,8 @@
  *
  * Everything here is deterministic. A query that cannot run leaves the
  * column's evidence `inconclusive` (never a guess) and the table continues.
+ * After a statement that ran out of time no further one is sent for the
+ * table: on a slow view each would take as long (#756).
  *
  * Sample values and min/max are warehouse values: they go to the describe
  * prompt only (and sample values to `ai_context.sample_data`, as before), and
@@ -16,8 +18,10 @@
  * (`columnEvidence` strips them).
  */
 import type { ColumnInfo, ForeignKeyInfo } from '../../../connections/drivers/driver.interface';
-import { columnKind, ProfileColumnKind, ProfileColumnSpec } from '../../../discovery/table-profile-sql';
+import { isWarehouseTimeout } from '../../../connections/drivers/warehouse-error';
+import { columnKind, PROFILE_COLUMNS_PER_STATEMENT, ProfileColumnKind, ProfileColumnSpec } from '../../../discovery/table-profile-sql';
 import { compileDenyPatterns } from '../../../ontologies/value-index/deny-patterns';
+import { isCrossSourceError } from '../../sources/cross-source-relation';
 import type { SourceScope } from '../../sources/dataset-source';
 import { isEligibleForSampleData } from '../utils/inject-field-data-types';
 
@@ -31,9 +35,6 @@ export const MAX_SAMPLE_VALUE_LENGTH = 25;
 export const DATE_FORMAT_PROBE_VALUES = 10;
 /** Fewest sampled rows for a column found unique on the sample to become a unique key. */
 export const MIN_ROWS_FOR_UNIQUE_KEY = 50;
-/** Columns per statistics query; wider tables use several queries. */
-export const STATS_COLUMNS_PER_QUERY = 50;
-
 export interface ProfileSettings {
   sampleRows: number;
   maxSampleValues: number;
@@ -49,7 +50,9 @@ export type ColumnProfileReason =
   | 'deny_pattern'
   | 'not_text'
   | 'high_cardinality'
-  | 'values_query_failed';
+  | 'values_query_failed'
+  /** A statement on the table ran out of time; nothing more was read of it. */
+  | 'timeout';
 
 export interface ColumnProfile {
   name: string;
@@ -128,6 +131,17 @@ export interface ProfileDiscovery {
     columns: ProfileColumnSpec[],
     sampleRows: number,
   ): Promise<{ data: { sampledRows: number | null; columns: { distinctCount: number | null; emptyCount: number | null; min: string | null; max: string | null }[] } }>;
+  /** The most frequent values of several columns, at most `PROFILE_COLUMNS_PER_STATEMENT`, in one statement; one list per column. */
+  getTopValuesOfColumns(
+    connectionId: string,
+    database: string,
+    schema: string,
+    table: string,
+    columns: string[],
+    sampleRows: number,
+    limit: number,
+  ): Promise<{ data: string[][] }>;
+  /** The same for one column: when the statement for several fails, and for the time flag probe. */
   getTopColumnValues(
     connectionId: string,
     database: string,
@@ -315,6 +329,9 @@ export class TableProfileError extends Error {
   }
 }
 
+/** A time limit ended the read; a query over several sources has a reason code of its own. */
+const ranOutOfTime = (error: unknown): boolean => (isCrossSourceError(error) ? error.reasonCode === 'timeout' : isWarehouseTimeout(error));
+
 /**
  * Profile one table. Throws `TableProfileError` only when its columns cannot
  * be listed; every other failure leaves the affected evidence inconclusive.
@@ -359,6 +376,9 @@ export async function profileTable(discovery: ProfileDiscovery, input: ProfileTa
   const specs: ProfileColumnSpec[] = profiles.map((p) => ({ name: p.name, kind: p.kind }));
   let sampledRows: number | null = null;
 
+  /** A statement ran out of time: nothing more is read of the table. */
+  let timedOut = false;
+
   // Statistics: a few columns per query; a failed group falls back to one query per column
   const applyStats = (index: number, s: { distinctCount: number | null; emptyCount: number | null; min: string | null; max: string | null }) => {
     const p = profiles[index];
@@ -369,23 +389,33 @@ export async function profileTable(discovery: ProfileDiscovery, input: ProfileTa
     p.status = 'profiled';
     delete p.reasonCode;
   };
-  for (let start = 0; start < specs.length; start += STATS_COLUMNS_PER_QUERY) {
-    const group = specs.slice(start, start + STATS_COLUMNS_PER_QUERY);
+  /** Stops the reads of the table after a time limit: this column and the ones after it have no statistics. */
+  const stopAfterTimeout = (from: number) => {
+    timedOut = true;
+    for (const p of profiles.slice(from)) p.reasonCode = 'timeout';
+  };
+  for (let start = 0; start < specs.length && !timedOut; start += PROFILE_COLUMNS_PER_STATEMENT) {
+    const group = specs.slice(start, start + PROFILE_COLUMNS_PER_STATEMENT);
     try {
       queries++;
       const res = await discovery.profileColumnStats(connectionId, databaseName, schema, name, group, settings.sampleRows);
       if (res.data.sampledRows !== null) sampledRows = res.data.sampledRows;
       res.data.columns.forEach((s, i) => applyStats(start + i, s));
-    } catch {
+    } catch (error) {
+      if (ranOutOfTime(error)) {
+        stopAfterTimeout(start);
+        break;
+      }
       if (group.length === 1) continue;
-      for (let i = 0; i < group.length; i++) {
+      for (let i = 0; i < group.length && !timedOut; i++) {
         try {
           queries++;
           const res = await discovery.profileColumnStats(connectionId, databaseName, schema, name, [group[i]], settings.sampleRows);
           if (res.data.sampledRows !== null) sampledRows = res.data.sampledRows;
           applyStats(start + i, res.data.columns[0]);
-        } catch {
-          // stays inconclusive (query_failed)
+        } catch (columnError) {
+          if (ranOutOfTime(columnError)) stopAfterTimeout(start + i);
+          // else it stays inconclusive (query_failed)
         }
       }
     }
@@ -408,6 +438,7 @@ export async function profileTable(discovery: ProfileDiscovery, input: ProfileTa
 
   // Sample values and date formats of text columns
   const deny = compileDenyPatterns(settings.denyPatterns);
+  const readable: ColumnProfile[] = [];
   for (let i = 0; i < profiles.length; i++) {
     const p = profiles[i];
     const col = columns[i];
@@ -424,21 +455,45 @@ export async function profileTable(discovery: ProfileDiscovery, input: ProfileTa
       p.sampleValuesReason = p.status !== 'profiled' ? (p.reasonCode ?? 'query_failed') : undefined;
       continue;
     }
+    readable.push(p);
+  }
+
+  const limit = Math.max(settings.maxSampleValues, DATE_FORMAT_PROBE_VALUES);
+  const applyValues = (p: ColumnProfile, values: string[]) => {
     const lowCardinality = p.distinctCount !== null && p.distinctCount <= LOW_CARDINALITY_MAX && p.isUnique === false;
-    const limit = Math.max(settings.maxSampleValues, DATE_FORMAT_PROBE_VALUES);
-    let values: string[];
-    try {
-      queries++;
-      values = (await discovery.getTopColumnValues(connectionId, databaseName, schema, name, p.name, settings.sampleRows, limit)).data;
-    } catch {
-      p.sampleValuesReason = 'values_query_failed';
-      continue;
-    }
     p.dateFormat = detectDateFormat(values);
     if (lowCardinality && settings.maxSampleValues > 0) {
       p.sampleValues = values.slice(0, settings.maxSampleValues).map((v) => v.substring(0, MAX_SAMPLE_VALUE_LENGTH));
     } else {
       p.sampleValuesReason = 'high_cardinality';
+    }
+  };
+  for (let start = 0; start < readable.length; start += PROFILE_COLUMNS_PER_STATEMENT) {
+    const group = readable.slice(start, start + PROFILE_COLUMNS_PER_STATEMENT);
+    if (!timedOut) {
+      try {
+        queries++;
+        const names = group.map((p) => p.name);
+        const { data } = await discovery.getTopValuesOfColumns(connectionId, databaseName, schema, name, names, settings.sampleRows, limit);
+        group.forEach((p, i) => applyValues(p, data[i] ?? []));
+        continue;
+      } catch (error) {
+        timedOut = ranOutOfTime(error);
+      }
+    }
+    // The statement failed: one per column, so that only the column at fault loses its values
+    for (const p of group) {
+      if (timedOut) {
+        p.sampleValuesReason = 'timeout';
+        continue;
+      }
+      try {
+        queries++;
+        applyValues(p, (await discovery.getTopColumnValues(connectionId, databaseName, schema, name, p.name, settings.sampleRows, limit)).data);
+      } catch (error) {
+        timedOut = ranOutOfTime(error);
+        p.sampleValuesReason = timedOut ? 'timeout' : 'values_query_failed';
+      }
     }
   }
 
