@@ -1,16 +1,74 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { errorClass } from './build-error-code';
-import { initialSteps, interruptedBuild, parseSteps, retrySteps, type BuildKind, type BuildStep } from './build-steps';
+import {
+  initialSteps,
+  interruptedBuild,
+  isFinished,
+  parseSteps,
+  retrySteps,
+  type BuildKind,
+  type BuildReport,
+  type BuildStepKey,
+} from './build-steps';
 import { OntologyBuildRecorder, type AlongsideWrite, type BuildSnapshot } from './ontology-build-recorder';
+
+/** Body code of the 409 that refuses to delete, rebuild or retry an ontology while a build of it runs. */
+export const ONTOLOGY_BUILDING = 'ONTOLOGY_BUILDING';
+
+/** Body code of the 409 of a retry when no step of the last build failed. */
+export const NOTHING_TO_RETRY = 'NOTHING_TO_RETRY';
+
+/** A build the caller may run: nobody else can start one, or delete the ontology, until it ends. */
+export interface BuildClaim {
+  recorder: OntologyBuildRecorder;
+  /** The step it starts from. `load_graph`: a full build, and the ontology is `creating`; otherwise it stays `ready`. */
+  from: BuildStepKey;
+}
+
+/** Message of the 409 that refuses a deletion. */
+export const ONTOLOGY_BUILDING_MESSAGE =
+  'The ontology is still being built. Wait until the build ends, then delete it.';
 
 const asJson = (value: unknown): Prisma.InputJsonValue => value as Prisma.InputJsonValue;
 
+/** Longer than the defaults: a build of another ontology can keep the database busy. */
+const CLAIM_TX_OPTIONS = { maxWait: 10_000, timeout: 15_000 };
+
+interface ClaimState {
+  status: string;
+  build: { kind: BuildKind; status: string; steps: unknown; report: unknown } | null;
+}
+
+/**
+ * Whether a build of the ontology runs. A creation, a rebuild and a full retry
+ * keep it `creating` until they end, together with their row; only a retry of
+ * the later steps runs on a `ready` one. So any other `running` row beside
+ * another status is a build whose last write was lost, and it blocks nothing.
+ */
+const isRunning = ({ status, build }: ClaimState): boolean =>
+  status === 'creating' || (build?.status === 'running' && build.kind === 'retry');
+
+const newBuild = (ontologyId: string, kind: BuildKind, userId: string | null | undefined): BuildSnapshot => ({
+  ontologyId,
+  kind,
+  status: 'running',
+  steps: initialSteps(),
+  report: null,
+  startedByUserId: userId ?? null,
+  startedAt: new Date(),
+  finishedAt: null,
+});
+
 /**
  * The progress of ontology builds, one row of `ontology_builds` per ontology
- * (OB.4, #694). Nothing here throws: a build never fails because its progress
- * could not be recorded. Logs hold ids and error classes only.
+ * (OB.4, #694). Recording never throws: a build never fails because its
+ * progress could not be written. Logs hold ids and error classes only.
+ *
+ * It also decides who may build (#696): a rebuild, a retry and a deletion each
+ * claim the ontology in a transaction that holds the lock of its row, so one of
+ * several requests wins, also when they reach different API processes.
  */
 @Injectable()
 export class OntologyBuildService {
@@ -20,31 +78,57 @@ export class OntologyBuildService {
 
   constructor(private readonly prisma: PrismaService) {}
 
-  /**
-   * Starts recording a build and replaces the row of the previous one. A
-   * `retry` keeps the steps that are done.
-   *
-   * The caller has claimed the ontology. A retry on a `ready` ontology has to
-   * claim the build row itself (#696): there, replace the first `save` with a
-   * conditional `updateMany` (`status` not `running`) of the same snapshot, and
-   * go on with `record` when it changed a row.
-   */
-  async start(ontologyId: string, kind: BuildKind, userId: string | null | undefined): Promise<OntologyBuildRecorder> {
-    // Before the first await, so the start-up sweep leaves this build alone.
-    this.active.add(ontologyId);
-    const steps = kind === 'retry' ? await this.stepsToRetry(ontologyId) : initialSteps();
-    const recorder = this.record({
-      ontologyId,
-      kind,
-      status: 'running',
-      steps,
-      report: null,
-      startedByUserId: userId ?? null,
-      startedAt: new Date(),
-      finishedAt: null,
-    });
+  /** Starts recording the first build of an ontology just created in `creating`: nobody else can claim it. */
+  async start(ontologyId: string, userId: string | null | undefined): Promise<OntologyBuildRecorder> {
+    const recorder = this.record(newBuild(ontologyId, 'create', userId));
     await recorder.save();
     return recorder;
+  }
+
+  /** Claims an ontology for a rebuild. 404 when it is gone, 409 `ONTOLOGY_BUILDING` while a build of it runs. */
+  async claimRebuild(ontologyId: string, userId: string): Promise<BuildClaim> {
+    const snapshot = newBuild(ontologyId, 'rebuild', userId);
+    await this.whileIdle(ontologyId, 'Ontology graph is already being built', (tx) => this.startFull(tx, snapshot));
+    return { recorder: this.record(snapshot), from: 'load_graph' };
+  }
+
+  /**
+   * Claims an ontology for a retry of its last build. 409 `ONTOLOGY_BUILDING`
+   * while a build runs, `NOTHING_TO_RETRY` when no step failed.
+   *
+   * A `ready` ontology continues from its first failed step and stays `ready`.
+   * One that is `failed` starts again from step 1, also when that step was done
+   * and a restart cut a later one short: its row never got the counts and the
+   * model hash of that graph, so nothing says which model it was built from.
+   */
+  async claimRetry(ontologyId: string, userId: string): Promise<BuildClaim> {
+    const snapshot = newBuild(ontologyId, 'retry', userId);
+    const from = await this.whileIdle(ontologyId, 'A build of this ontology is already running', async (tx, { status, build }) => {
+      // `running` here is a build whose last write was lost (see `isRunning`).
+      const stored = parseSteps(build?.steps);
+      const steps = build?.status === 'running' ? interruptedBuild(status, stored).steps : stored;
+      if (status !== 'ready' || (build && steps[0].state !== 'done')) {
+        await this.startFull(tx, snapshot);
+        return 'load_graph';
+      }
+      if (!build || steps.every(isFinished)) {
+        throw new ConflictException({ code: NOTHING_TO_RETRY, message: 'No step of the last build failed: there is nothing to retry' });
+      }
+      snapshot.steps = retrySteps(steps);
+      // What the rebuild reported still holds, and the person may not have seen it.
+      snapshot.report = (build.report as BuildReport | null) ?? null;
+      await this.save(tx, snapshot);
+      return snapshot.steps.find((step) => !isFinished(step))!.key;
+    });
+    return { recorder: this.record(snapshot), from };
+  }
+
+  /**
+   * Claims an ontology for its deletion, by the status `creating`: 409
+   * `ONTOLOGY_BUILDING` while a build runs, and no build can start afterwards.
+   */
+  async claimDeletion(ontologyId: string): Promise<void> {
+    await this.whileIdle(ontologyId, ONTOLOGY_BUILDING_MESSAGE, (tx) => this.setCreating(tx, ontologyId));
   }
 
   /**
@@ -90,24 +174,47 @@ export class OntologyBuildService {
     });
   }
 
-  private async write<T>(
-    { ontologyId, steps, report, ...columns }: BuildSnapshot,
-    alongside?: AlongsideWrite<T>,
-  ): Promise<T | undefined> {
-    const data = { ...columns, steps: asJson(steps), report: report === null ? Prisma.DbNull : asJson(report) };
-    const row = this.prisma.ontologyBuild.upsert({ where: { ontologyId }, create: { ontologyId, ...data }, update: data });
+  private async write<T>(snapshot: BuildSnapshot, alongside?: AlongsideWrite<T>): Promise<T | undefined> {
+    const row = this.save(this.prisma, snapshot);
     if (alongside) return (await this.prisma.$transaction([alongside(), row]))[0];
     await row;
     return undefined;
   }
 
-  private async stepsToRetry(ontologyId: string): Promise<BuildStep[]> {
-    try {
-      const row = await this.prisma.ontologyBuild.findUnique({ where: { ontologyId }, select: { steps: true } });
-      return row ? retrySteps(parseSteps(row.steps)) : initialSteps();
-    } catch (error) {
-      this.logger.warn(`Could not read the previous build of ontology ${ontologyId} (${errorClass(error)})`);
-      return initialSteps();
-    }
+  private save(client: Prisma.TransactionClient, { ontologyId, steps, report, ...columns }: BuildSnapshot) {
+    const data = { ...columns, steps: asJson(steps), report: report === null ? Prisma.DbNull : asJson(report) };
+    return client.ontologyBuild.upsert({ where: { ontologyId }, create: { ontologyId, ...data }, update: data });
+  }
+
+  /**
+   * Runs `claim` while it holds the lock of the ontology's row, and only when
+   * no build of it runs: a second claim waits for the first to commit, then
+   * reads what it wrote. Every claim locks the ontology first.
+   */
+  private async whileIdle<T>(
+    ontologyId: string,
+    busyMessage: string,
+    claim: (tx: Prisma.TransactionClient, current: ClaimState) => Promise<T>,
+  ): Promise<T> {
+    return this.prisma.$transaction(async (tx) => {
+      // NO KEY UPDATE, the lock of an ordinary update: a business write in progress, which holds KEY SHARE, does not block it.
+      await tx.$executeRaw`SELECT 1 FROM ontologies WHERE id = ${ontologyId}::uuid FOR NO KEY UPDATE`;
+      const current = await tx.ontology.findUnique({
+        where: { id: ontologyId },
+        select: { status: true, build: { select: { kind: true, status: true, steps: true, report: true } } },
+      });
+      if (!current) throw new NotFoundException(`Ontology with ID ${ontologyId} not found`);
+      if (isRunning(current)) throw new ConflictException({ code: ONTOLOGY_BUILDING, message: busyMessage });
+      return claim(tx, current);
+    }, CLAIM_TX_OPTIONS);
+  }
+
+  private async startFull(tx: Prisma.TransactionClient, snapshot: BuildSnapshot): Promise<void> {
+    await this.setCreating(tx, snapshot.ontologyId);
+    await this.save(tx, snapshot);
+  }
+
+  private async setCreating(tx: Prisma.TransactionClient, ontologyId: string): Promise<void> {
+    await tx.ontology.updateMany({ where: { id: ontologyId }, data: { status: 'creating', errorMessage: null } });
   }
 }

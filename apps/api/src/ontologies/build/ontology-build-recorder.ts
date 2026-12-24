@@ -149,6 +149,11 @@ export class OntologyBuildRecorder {
     return written;
   }
 
+  /** True when the step still has to run or is running. */
+  isOpen(key: BuildStepKey): boolean {
+    return this.openStep(key) !== null;
+  }
+
   /** The step while it can still change. */
   private openStep(key: BuildStepKey): BuildStep | null {
     if (this.state.status !== 'running') return null;

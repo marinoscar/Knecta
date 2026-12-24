@@ -39,8 +39,16 @@ export interface BuildStep {
   errorCode: BuildStepCode | null;
 }
 
-/** Result of a rebuild (#696): ids, names and counts only. */
-export type BuildReport = Record<string, unknown>;
+/**
+ * Result of a rebuild (#696): counts, ids and concept names only, never a
+ * question, SQL or an error message. A part that did not run is absent.
+ */
+export interface BuildReport {
+  /** Active verified queries run again, and the ids of those that no longer ran and were disabled. */
+  verifiedQueries?: { checked: number; disabled: string[] };
+  /** Business concepts checked, and the names of those mapped to a table or field the semantic model lacks. */
+  concepts?: { checked: number; gaps: string[] };
+}
 
 /** The columns of an `ontology_builds` row the view reads. */
 export interface BuildRow {

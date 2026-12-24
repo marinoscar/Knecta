@@ -192,6 +192,14 @@ export const PHYSICAL_COUNTS = [
   ),
 ].join('\nUNION ALL\n');
 
+/** The keys of an ontology's nodes that have no vector. */
+export const NODES_WITHOUT_EMBEDDING = ['Dataset', 'Field', 'Metric']
+  .map(
+    (label) => `MATCH (n:${label} {ontologyId: $ontologyId}) WHERE n.embedding IS NULL
+RETURN '${label}' AS kind, n.datasetName AS datasetName, n.name AS name`,
+  )
+  .join('\nUNION ALL\n');
+
 function parseJson<T>(value: unknown, fallback: T): T {
   if (typeof value !== 'string' || !value) return fallback;
   try {
@@ -339,13 +347,28 @@ export class NeoOntologyService {
    * Generate and store the embeddings of a graph `loadGraph` has written. The
    * input is built from the model again, so the rows of the load are not kept.
    * A provider or a write that fails is in the outcome, not thrown.
+   *
+   * With `onlyMissing` (#696) the outcome counts only the nodes that had no
+   * vector (`total` 0 when none is missing); it throws when they cannot be read.
    */
   async embedGraph(
     ontologyId: string,
     model: any,
-    options: { onProgress?: EmbeddingProgress } = {},
+    options: { onProgress?: EmbeddingProgress; onlyMissing?: boolean } = {},
   ): Promise<EmbeddingOutcome> {
-    return this.generateAndStoreEmbeddings(ontologyId, graphEmbeddingInput(model), options.onProgress);
+    const input = graphEmbeddingInput(model);
+    const labels = new Map(input.datasets.map((d) => [d.name, d.label]));
+    if (options.onlyMissing) {
+      const result = await this.neoGraphService.readTransaction((tx) => tx.run(NODES_WITHOUT_EMBEDDING, { ontologyId }));
+      const nodeKey = (kind: string, name: string, datasetName: string | null = null) => JSON.stringify([kind, datasetName, name]);
+      const missing = new Set(
+        result.records.map((r) => nodeKey(r.get('kind'), r.get('name'), r.get('kind') === 'Field' ? r.get('datasetName') : null)),
+      );
+      input.datasets = input.datasets.filter((d) => missing.has(nodeKey('Dataset', d.name)));
+      input.fields = input.fields.filter((f) => missing.has(nodeKey('Field', f.name, f.datasetName)));
+      input.metrics = input.metrics.filter((m) => missing.has(nodeKey('Metric', m.name)));
+    }
+    return this.generateAndStoreEmbeddings(ontologyId, input, options.onProgress, labels);
   }
 
   /**
@@ -392,6 +415,8 @@ export class NeoOntologyService {
     ontologyId: string,
     input: GraphEmbeddingInput,
     onProgress?: EmbeddingProgress,
+    /** Labels of all datasets of the graph, also those `input` leaves out. */
+    labels = new Map(input.datasets.map((d) => [d.name, d.label])),
   ): Promise<EmbeddingOutcome> {
     const total = input.datasets.length + input.fields.length + input.metrics.length;
     let provider: EmbeddingProvider;
@@ -409,8 +434,6 @@ export class NeoOntologyService {
     };
     storedMore(0);
     try {
-      const labels = new Map(input.datasets.map((d) => [d.name, d.label]));
-
       const embed = async (texts: string[]): Promise<number[][]> => {
         const vectors = await provider.generateEmbeddings(texts);
         if (vectors.length !== texts.length) throw new Error('the provider returned another number of vectors than texts');
