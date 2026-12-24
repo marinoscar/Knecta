@@ -27,6 +27,8 @@ export interface TestAppOptions {
    * Set to false only for true E2E tests that need a real database
    */
   useMockDatabase?: boolean;
+  /** Fastify router options, when a test needs those of main.ts */
+  routerOptions?: { maxParamLength?: number };
 }
 
 /**
@@ -75,6 +77,8 @@ export async function createTestApp(
 
   const neoOntologyMock = {
     createGraph: jest.fn().mockResolvedValue({ nodeCount: 0, relationshipCount: 0 }),
+    loadGraph: jest.fn().mockResolvedValue({ nodeCount: 0, relationshipCount: 0 }),
+    embedGraph: jest.fn().mockResolvedValue({ total: 0, stored: 0, failed: 0, noProvider: false, errorCode: null }),
     getGraph: jest.fn().mockResolvedValue({ nodes: [], edges: [] }),
     deleteGraph: jest.fn().mockResolvedValue(undefined),
     listDatasets: jest.fn().mockResolvedValue([]),
@@ -119,7 +123,7 @@ export async function createTestApp(
   }
 
   const app = moduleFixture.createNestApplication<NestFastifyApplication>(
-    new FastifyAdapter(),
+    new FastifyAdapter(options.routerOptions ? { routerOptions: options.routerOptions } : {}),
   );
 
   // Register cookie plugin for auth tests

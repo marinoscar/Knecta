@@ -153,7 +153,7 @@ describeDoctorPg('Ontology Doctor tables on PostgreSQL (OD.2, #570)', () => {
     });
 
   describe('migration on an existing database', () => {
-    it('only adds: the four tables, nothing about an existing table changes', async () => {
+    it('only adds: the four tables, nothing about an existing table changes', () => {
       const beforeTables = new Set(before.map((row) => row.table));
       const kept = after.filter((row) => beforeTables.has(row.table));
 

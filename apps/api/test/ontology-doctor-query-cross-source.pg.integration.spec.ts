@@ -20,6 +20,7 @@ import request from 'supertest';
 import type { Client } from 'pg';
 import { bootRealApp, seedDatabase, useEnvironment, type RealApp } from './helpers/auth-pg.helper';
 import { createFreshDatabase, describeDoctorPg, dropDatabase, migrateDatabase, openClient, pgSettings } from './helpers/doctor-pg.helper';
+import { fakeGraphStore } from './helpers/neo-graph-load.fake';
 
 const DB = `od_676_cross_${process.pid}`;
 const CRM = `${DB}_crm`;
@@ -544,8 +545,8 @@ describeDoctorPg('A dataset whose query reads two connections, through the real 
   describe('the ontology, its value index and the profile', () => {
     /**
      * Neo4j is not part of this run, and the application holds an empty stand-in for the service that
-     * writes the graph. For a rebuild the real service is put behind it, over a transaction that keeps
-     * what would be written.
+     * writes the graph. For a rebuild the real service is put behind it, over a store that keeps
+     * what is written and answers the counts it checks.
      */
     async function fakeGraph() {
       const { Test } = require('@nestjs/testing');
@@ -553,28 +554,27 @@ describeDoctorPg('A dataset whose query reads two connections, through the real 
       const { NeoVectorService } = require('../src/neo-graph/neo-vector.service');
       const { NeoOntologyService } = require('../src/ontologies/neo-ontology.service');
       const { EmbeddingService } = require('../src/embedding/embedding.service');
-      const writes: Array<{ query: string; params: any }> = [];
-      const tx = { run: async (query: string, params?: any) => (writes.push({ query, params }), { records: [] as any[] }) };
-      const transaction = async (work: any) => work(tx);
+      const { neoGraph, transactions } = fakeGraphStore();
       const built = await Test.createTestingModule({
         providers: [
           NeoOntologyService,
-          { provide: NeoGraphService, useValue: { writeTransaction: transaction, readTransaction: transaction } },
+          { provide: NeoGraphService, useValue: neoGraph },
           { provide: EmbeddingService, useValue: { getProvider: () => { throw new Error('none'); } } },
           { provide: NeoVectorService, useValue: {} },
         ],
       }).compile();
       const service = built.get(NeoOntologyService);
       const stub = provider('../src/ontologies/neo-ontology.service', 'NeoOntologyService') as any;
-      stub.deleteGraph = service.deleteGraph.bind(service);
-      stub.createGraph = service.createGraph.bind(service);
-      const find = (fragment: string) => writes.find((w) => w.query.includes(fragment));
+      const methods = ['deleteGraph', 'loadGraph', 'embedGraph'];
+      for (const method of methods) stub[method] = service[method].bind(service);
+      const writes = () => transactions.flat();
+      /** The rows of a parameter of every batch written. */
+      const rows = (param: string): any[] => writes().flatMap((w) => w.params?.[param] ?? []);
       return {
         writes,
-        find,
+        rows,
         restore: () => {
-          delete stub.deleteGraph;
-          delete stub.createGraph;
+          for (const method of methods) delete stub[method];
         },
       };
     }
@@ -601,13 +601,22 @@ describeDoctorPg('A dataset whose query reads two connections, through the real 
       const graph = await fakeGraph();
       try {
         const res = await send('post', `/ontologies/${ontologyId}/rebuild`, {});
-        expect(res.status).toBeLessThan(300);
-        expect(res.body.data.status).toBe('ready');
+        expect([res.status, res.body.data.status]).toEqual([202, 'creating']);
+        // The rebuild runs in the background (#696): its audit row, then the value index, come last
+        const audited = () => prisma.auditEvent.findFirst({ where: { action: 'ontology.rebuilt', targetId: ontologyId } });
+        for (let i = 0; i < 600 && !(refresh.mock.calls.length > 0 && (await audited())); i++) await new Promise((done) => setTimeout(done, 100));
+        const built = await get(`/ontologies/${ontologyId}`);
+        expect(built.body.data).toMatchObject({ status: 'ready', errorMessage: null });
         // The verified queries were run again through the wrapping: the one that names a column the dataset lacks is disabled
-        expect(res.body.data.verifiedQueries).toMatchObject({ checked: 2, disabled: [expect.objectContaining({ id: broken.id })] });
-        expect(res.body.data.verifiedQueries.notChecked ?? []).toEqual([]);
+        const report = built.body.data.build.report.verifiedQueries;
+        expect(report).toMatchObject({ checked: 2, disabled: [broken.id] });
+        expect(report.notChecked ?? []).toEqual([]);
         // The value index is rebuilt after it (its own test below reads the dataset)
         expect(refresh).toHaveBeenCalledWith(ontologyId);
+        // The check-up a rebuild starts must end before the tests below start theirs
+        for (const { id } of await prisma.ontologyDoctorRun.findMany({ where: { ontologyId, status: { in: ['queued', 'running'] } } })) {
+          await runs.waitForIdle(id);
+        }
       } finally {
         graph.restore();
         refresh.mockRestore();
@@ -616,16 +625,16 @@ describeDoctorPg('A dataset whose query reads two connections, through the real 
       expect((await prisma.dataAgentVerifiedQuery.findUniqueOrThrow({ where: { id: broken.id } })).status).toBe('disabled');
 
       // The graph: the dataset says what it reads and where, and its node holds no query
-      const datasets: any[] = graph.find('CREATE (ds:Dataset')!.params.datasets;
+      const datasets = graph.rows('datasets');
       const node = datasets.find((d) => d.name === 'order_customers');
       expect(node).toMatchObject({ source: '', sourceKind: 'query', sourceKeys: ['shop', 'crm'] });
       expect([...node.sourceTables].sort()).toEqual([`${CRM}.${S}.customers`, `${DB}.${S}.orders`].sort());
       expect(datasets.find((d) => d.name === 'orders')).toMatchObject({ sourceKey: 'shop' });
-      const relationships: any[] = graph.find(':RELATES_TO')!.params.relationships;
+      const relationships = graph.rows('relationships');
       // A relationship with it is between sources: no one warehouse statement joins it
       expect(relationships.map((r) => [r.name, r.crossSource])).toEqual([['joined_to_customers', true]]);
-      expect(JSON.stringify(graph.writes)).not.toContain(MARKER);
-      expect(JSON.stringify(graph.writes)).not.toMatch(/JOIN crm\./);
+      expect(JSON.stringify(graph.writes())).not.toContain(MARKER);
+      expect(JSON.stringify(graph.writes())).not.toMatch(/JOIN crm\./);
       await expectNoLeak();
     });
 

@@ -1,6 +1,6 @@
 /**
  * BO.4 against a real PostgreSQL: the business write path (Prisma calls,
- * JSON nulls, createMany, the optimistic layer version, cascades) and a
+ * JSON nulls, bulk inserts, the optimistic layer version, cascades) and a
  * lossless import/export of the Ossie examples.
  *
  * Opt-in: runs only when BUSINESS_IT_DATABASE names a database with all

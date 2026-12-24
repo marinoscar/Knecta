@@ -241,16 +241,16 @@ describe('VerifiedQueriesService (DA2.15)', () => {
 
       const neo: any = {
         deleteGraph: jest.fn().mockResolvedValue(undefined),
-        createGraph: jest.fn().mockResolvedValue({ nodeCount: 3, relationshipCount: 2 }),
+        loadGraph: jest.fn().mockResolvedValue({ nodeCount: 3, relationshipCount: 2 }),
+        embedGraph: jest.fn().mockResolvedValue({ total: 0, stored: 0, failed: 0, noProvider: false, errorCode: null }),
       };
       const ontologies = new OntologiesService(prisma, neo, { invalidate: jest.fn() } as any, undefined, undefined, service);
       const result: any = await ontologies.rebuild(ONTOLOGY, USER);
 
       expect(result.status).toBe('ready');
-      expect(result.verifiedQueries).toEqual({
-        checked: 2,
-        disabled: [{ id: 'vq-2', question: 'Breaks', error: 'column "gone" does not exist' }],
-      });
+      // Ids only: the question, the SQL and the error stay with the verified query (#696)
+      expect(result.build.report).toEqual({ verifiedQueries: { checked: 2, disabled: ['vq-2'] } });
+      expect(result).not.toHaveProperty('verifiedQueries');
       expect(prisma._rows.get('vq-1').status).toBe('active');
       expect(prisma._rows.get('vq-2')).toMatchObject({ status: 'disabled', lastValidationError: 'column "gone" does not exist' });
       expect(discovery.validateQuery).toHaveBeenCalledTimes(2);
@@ -258,7 +258,7 @@ describe('VerifiedQueriesService (DA2.15)', () => {
 
     it('a failing rebuild does not re-validate', async () => {
       const spy = jest.spyOn(service, 'revalidateForOntology');
-      const neo: any = { deleteGraph: jest.fn(), createGraph: jest.fn().mockRejectedValue(new Error('down')) };
+      const neo: any = { deleteGraph: jest.fn(), loadGraph: jest.fn().mockRejectedValue(new Error('down')) };
       const ontologies = new OntologiesService(prisma, neo, { invalidate: jest.fn() } as any, undefined, undefined, service);
       const result: any = await ontologies.rebuild(ONTOLOGY, USER);
       expect(result.status).toBe('failed');

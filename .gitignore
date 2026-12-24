@@ -4,6 +4,9 @@ node_modules/
 # Build outputs
 dist/
 build/
+# Source code, not build output (#694)
+!apps/api/src/ontologies/build/
+!apps/web/src/components/ontologies/build/
 .next/
 
 # Environment files

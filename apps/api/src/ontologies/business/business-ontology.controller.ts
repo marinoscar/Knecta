@@ -440,7 +440,7 @@ export class BusinessOntologyController {
   @ApiOperation({
     summary: 'Domains, counts and status of the business layer (ontologies:read)',
     description:
-      '{ concepts (entity), valueTypes, attributes, links, domains: [{ name, concepts, attention: { none, partial, conflicting } }] (largest first; no domain is "Unassigned"), domainLinks: [{ from, to, count }] (links between two domains), status: { mapped, partial, conflicting, none } (entity concepts), notConnected (entity concepts with no link to another concept), calculated }. Cached per layer version.',
+      '{ concepts (entity), valueTypes, attributes, links, domains: [{ name, concepts, attention: { none, partial, conflicting } }] (largest first; no domain is "Unassigned"), domainLinks: [{ from, to, count }] (links between two domains), status: { mapped, partial, conflicting, none } (entity concepts), notConnected (entity concepts with no link to another concept), calculated }. Cached per layer version. Above the safety limit (100,000 concepts or 250,000 relationships) also layerTruncated: true and layerTotals: { concepts, entityConcepts, relationships }.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiResponse({ status: 200, description: 'The summary' })
@@ -455,7 +455,7 @@ export class BusinessOntologyController {
   @ApiOperation({
     summary: 'Compact arrays for the zoomed-out view (ontologies:read)',
     description:
-      'Entity concepts only, in name order, as parallel arrays: { names, domain (index into domains), degree, status (0 none, 1 partial, 2 conflicting, 3 mapped, -1 no status), domains, links (flat pairs of indices into names) }. Cached per layer version.',
+      'Entity concepts only, in name order, as parallel arrays: { names, domain (index into domains), degree, status (0 none, 1 partial, 2 conflicting, 3 mapped, -1 no status), domains, links (flat pairs of indices into names) }. Cached per layer version. linksTruncated and linkTotal are set when pairs were left out to stay within 300 KB. Above the safety limit (100,000 concepts or 250,000 relationships) also layerTruncated: true and layerTotals: { concepts, entityConcepts, relationships }.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiResponse({ status: 200, description: 'The overview' })
@@ -470,7 +470,7 @@ export class BusinessOntologyController {
   @ApiOperation({
     summary: 'Paged, filtered list of concepts (ontologies:read)',
     description:
-      'page, pageSize (default 50, at most 100); filters q (prefix or contains on name, display name, synonyms; prefix matches first), domain ("Unassigned" for none), status (comma list), kindOf (transitive), calculated, connected (entity concepts with or without a link), type (entity | value); sort name (ascending) | degree | attributes (descending). { items: [{ name, type, displayName, domain, kindOf, summary (first 160 characters of the description), linkCount, attributeCount, degree, status, statusReason, calculated }], total, page, pageSize, totalPages }.',
+      'page, pageSize (default 50, at most 100); filters q (prefix or contains on name, display name, synonyms; prefix matches first), domain ("Unassigned" for none), status (comma list), kindOf (transitive), calculated, connected (entity concepts with or without a link), type (entity | value); sort name (ascending) | degree | attributes (descending). { items: [{ name, type, displayName, domain, kindOf, summary (first 160 characters of the description), linkCount, attributeCount, degree, status, statusReason, calculated }], total, page, pageSize, totalPages }. Above the safety limit (100,000 concepts or 250,000 relationships) also layerTruncated: true and layerTotals: { concepts, entityConcepts, relationships }.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiResponse({ status: 200, description: 'One page of concepts' })
@@ -485,7 +485,7 @@ export class BusinessOntologyController {
   @ApiOperation({
     summary: 'The first attributes of up to 100 concepts (ontologies:read)',
     description:
-      'concept repeated 1 to 100 times (duplicates collapse; names are never split on commas). { items: [{ concept, total (attributes the concept owns, the list\'s attributeCount), attributes: [{ name, valueType (value type or built-in, or null), identifier (the concept\'s identify_by names it) }] (at most 8: identifiers first, then the rest, each by name) }], layerVersion }. items follow the order asked; a name that is not a concept of the ontology is left out. Index cached per layer version.',
+      'concept repeated 1 to 100 times (duplicates collapse; names are never split on commas). { items: [{ concept, total (attributes the concept owns, the list\'s attributeCount), attributes: [{ name, valueType (value type or built-in, or null), identifier (the concept\'s identify_by names it) }] (at most 8: identifiers first, then the rest, each by name) }], layerVersion }. items follow the order asked; a name that is not a concept of the ontology is left out. Index cached per layer version. Above the safety limit (100,000 concepts or 250,000 relationships) also layerTruncated: true and layerTotals: { concepts, entityConcepts, relationships }.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiQuery({ name: 'concept', type: String, isArray: true, required: true, description: 'A concept name; repeat for several (at most 100)' })
@@ -502,7 +502,7 @@ export class BusinessOntologyController {
   @ApiOperation({
     summary: 'Concepts and links around one concept, capped (ontologies:read)',
     description:
-      'depth 1-3 (default 1), limit (default 60, at most 150 concepts, the centre included), expand (group ids, repeated or comma-separated). { center, concepts: [{ ..., summary, status, statusReason, sources, depth, attributes, flags }], relationships (links only: [{ key, owner, name, kind, verbalizes, multiplicity, roles: [{ concept, roleName, position, valueType }], calculated, status, statusReason, inheritedFrom? }]), groups: [{ id, around, relationshipKey, label, count }] (more than 12 concepts behind one relationship name collapse into a group), truncated, total }. Links the centre inherits from a supertype carry inheritedFrom.',
+      'depth 1-3 (default 1), limit (default 60, at most 150 concepts, the centre included), expand (group ids, repeated or comma-separated). { center, concepts: [{ ..., summary, status, statusReason, sources, depth, attributes, flags }], relationships (links only: [{ key, owner, name, kind, verbalizes, multiplicity, roles: [{ concept, roleName, position, valueType }], calculated, status, statusReason, inheritedFrom? }]), groups: [{ id, around, relationshipKey, label, count }] (more than 12 concepts behind one relationship name collapse into a group), truncated, total }. Links the centre inherits from a supertype carry inheritedFrom. attributesTruncated is set when attributes were left out to stay within 300 KB (attributeCount is the full count), and relationshipsTruncated with relationshipTotal when links were left out as well. Above the safety limit (100,000 concepts or 250,000 relationships) also layerTruncated: true and layerTotals: { concepts, entityConcepts, relationships }.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiParam({ name: 'name', type: String })
@@ -522,7 +522,7 @@ export class BusinessOntologyController {
   @ApiOperation({
     summary: 'One level of the "kind of" hierarchy (ontologies:read)',
     description:
-      'parent omitted: entity concepts without a declared supertype. [{ name, displayName, children, descendants, parents }] in name order; a concept with several parents appears under each. At most limit rows (default 1000); X-Total-Count gives the full count.',
+      'parent omitted: entity concepts without a declared supertype. [{ name, displayName, children, descendants, parents }] in name order; a concept with several parents appears under each. At most limit rows (default 1000); X-Total-Count gives the full count. The answer is a list, so for a layer above the safety limit the notice of the other slices is in headers: X-Layer-Truncated: true and X-Layer-Totals (JSON).',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiResponse({ status: 200, description: 'The rows' })
@@ -533,8 +533,12 @@ export class BusinessOntologyController {
     @Query() query: HierarchyQueryDto,
     @Res({ passthrough: true }) res: FastifyReply,
   ) {
-    const { rows, total } = await this.slices.hierarchy(id, query.parent, query.limit);
+    const { rows, total, layerTruncated, layerTotals } = await this.slices.hierarchy(id, query.parent, query.limit);
     res.header('X-Total-Count', String(total));
+    if (layerTruncated) {
+      res.header('X-Layer-Truncated', 'true');
+      res.header('X-Layer-Totals', JSON.stringify(layerTotals));
+    }
     return rows;
   }
 

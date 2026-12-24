@@ -7,7 +7,7 @@
  * never shows them.
  */
 import type { Neighbourhood, NeighbourhoodConcept } from '../../services/businessOntology';
-import type { OntologyGraph } from '../../types';
+import type { OntologyGraphOverview } from '../../types';
 
 const concept = (c: Partial<NeighbourhoodConcept> & { name: string }): NeighbourhoodConcept => ({
   displayName: null,
@@ -127,18 +127,15 @@ export const salesNeighbourhood: Neighbourhood = {
   groups: [{ id: 'Order.contains', around: 'Order', relationshipKey: 'Order.contains', label: '14 kinds of product line', count: 14 }],
 };
 
-/** The dataset graph behind it: metrics use datasets that concepts map. */
-export const salesPhysicalGraph: OntologyGraph = {
-  nodes: [
-    { id: 'd-orders', label: 'Dataset', name: 'sales.orders', properties: {} },
-    { id: 'd-reps', label: 'Dataset', name: 'hr.sales_reps', properties: {} },
-    { id: 'm-revenue', label: 'Metric', name: 'revenue', properties: { label: 'Revenue' } },
-    { id: 'm-aov', label: 'Metric', name: 'average_order_value', properties: { label: 'Average order value' } },
-    { id: 'm-quota', label: 'Metric', name: 'quota_attainment', properties: {} },
+/** The overview of the dataset graph behind it: metrics use datasets that concepts map. */
+export const salesOverview: Pick<OntologyGraphOverview, 'datasets' | 'metrics'> = {
+  datasets: [
+    { name: 'sales.orders', label: null, fieldCount: 8 },
+    { name: 'hr.sales_reps', label: null, fieldCount: 4 },
   ],
-  edges: [
-    { id: 'u1', source: 'm-revenue', target: 'd-orders', type: 'USES', properties: {} },
-    { id: 'u2', source: 'm-aov', target: 'd-orders', type: 'USES', properties: {} },
-    { id: 'u3', source: 'm-quota', target: 'd-reps', type: 'USES', properties: {} },
+  metrics: [
+    { name: 'revenue', label: 'Revenue', datasets: [0] },
+    { name: 'average_order_value', label: 'Average order value', datasets: [0] },
+    { name: 'quota_attainment', label: null, datasets: [1] },
   ],
 };

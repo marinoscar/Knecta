@@ -41,7 +41,7 @@ function Location() {
 function renderPanel(route: string, canWrite = true) {
   return render(
     <>
-      <OntologyGraphPanel ontologyId="onto-1" canWrite={canWrite} graph={null} semanticModelName="sales_model" />
+      <OntologyGraphPanel ontologyId="onto-1" canWrite={canWrite} semanticModelName="sales_model" />
       <Location />
     </>,
     { wrapperOptions: { route } },

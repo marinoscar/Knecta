@@ -14,10 +14,11 @@ This document describes the testing strategy, frameworks, and conventions used i
 8. [Benchmarks](#benchmarks)
 9. [Password Sign-In Tests](#password-sign-in-tests-epic-381)
 10. [Business Ontology Tests](#business-ontology-tests-epic-202)
-11. [Ontology Doctor Tests](#ontology-doctor-tests-epic-565)
-12. [Semantic Model Authoring Tests](#semantic-model-authoring-tests-epic-618)
-13. [Test Configuration](#test-configuration)
-14. [Best Practices](#best-practices)
+11. [Ontology Build Scale Check](#ontology-build-scale-check-epic-690)
+12. [Ontology Doctor Tests](#ontology-doctor-tests-epic-565)
+13. [Semantic Model Authoring Tests](#semantic-model-authoring-tests-epic-618)
+14. [Test Configuration](#test-configuration)
+15. [Best Practices](#best-practices)
 
 ## Testing Framework Overview
 
@@ -1009,7 +1010,7 @@ BUSINESS_NEO4J_URL=bolt://localhost:7688 BUSINESS_NEO4J_PASSWORD=changeme123 \
 docker rm -f neo4j-bo
 ```
 
-`BUSINESS_NEO4J_USER` defaults to `neo4j`. The opt-in PostgreSQL specs (`test/business-layer-cascade.pg.integration.spec.ts`, `business-ontology.pg.integration.spec.ts`, `business-seed.pg.integration.spec.ts`) need `BUSINESS_IT_DATABASE` and `POSTGRES_PORT`.
+`BUSINESS_NEO4J_USER` defaults to `neo4j`. The opt-in PostgreSQL specs (`test/business-layer-cascade.pg.integration.spec.ts`, `business-ontology.pg.integration.spec.ts`, `business-seed.pg.integration.spec.ts`, `business-reads.pg.integration.spec.ts`, `ontology-build.pg.integration.spec.ts`) need `BUSINESS_IT_DATABASE` and `POSTGRES_PORT`. CI runs `business-reads.pg` and `ontology-build.pg`.
 
 ### The scale script
 
@@ -1022,11 +1023,85 @@ KNECTA_API_URL=http://localhost:8319/api KNECTA_PAT=pat_... KNECTA_ONTOLOGY_ID=<
   node scripts/ontology-scale-check.mjs --seed
 ```
 
-`--seed` replaces that ontology's business layer with the large fixture, in process through `BusinessOntologyService.seed` (it needs `apps/api` built and the API's `POSTGRES_*` and `NEO4J_*` variables in the environment: `POST /import` cannot carry a 2 MB document, the body limit is 1 MiB). Use a throwaway ontology. Without `--seed` it measures whatever the ontology holds. Search needs an embedding provider for its meaning leg: without one the API answers `mode: "lexical"` and the script says the meaning leg was not measured. The pure parts (targets, verdicts, report, arguments) are unit-tested in `scripts/lib/ontology-scale.test.mjs`, run by `npm run test:scripts`.
+`--seed` replaces that ontology's business layer with the large fixture, in process: it reads the current layer version, stores the fixture over it with `BusinessOntologyService.seed`, then refreshes the Neo4j projection with `refreshProjection`, and ends with an error when that refresh fails (it needs `apps/api` built and the API's `POSTGRES_*` and `NEO4J_*` variables in the environment: `POST /import` cannot carry a 2 MB document, the body limit is 1 MiB). Use a throwaway ontology whose status is `ready`: while it is `creating`, its own seed can meet the replacement (409). You can run `--seed` again on the same ontology. Without `--seed` it measures whatever the ontology holds. Search needs an embedding provider for its meaning leg: without one the API answers `mode: "lexical"` and the script says the meaning leg was not measured. The pure parts (targets, verdicts, report, arguments, the steps of `--seed`) are unit-tested in `scripts/lib/ontology-scale.test.mjs`, run by `npm run test:scripts`.
+
+### Large layers (#699)
+
+`business-slices.service.spec.ts` (in CI) reaches the safety limit with the small fixture by lowering `BusinessSlicesService.limits`, and checks paging, the cache bounds and the response cuts.
+
+The sizes were checked once, by hand, with a script that is not in the repository: generated layers (tables of 20 fields, one value concept per field) on a real Neo4j, a 1 GB Node heap, on a busy machine. Cold load is the first `summary` call; the longest block is the longest time the event loop did not run.
+
+| Concepts / relationships | Cold load | Longest block | Index | Peak heap in load |
+|---|---|---|---|---|
+| 10,500 / 20,000 | 1.2-1.5 s | 97 ms | 22 MB | 62-72 MB |
+| 21,000 / 40,000 | 2.4-2.6 s | 94 ms | 43 MB | 124-127 MB |
+| 42,000 / 80,000 | 4.6-5.8 s | 110 ms | 86 MB | 234-240 MB |
+| 105,000 / 250,000 (over the limit) | 11.7 s | 230 ms | 241 MB | 652 MB |
+
+The largest response was 290.2 KB. These figures cover the slice endpoints only, not the code that reads the whole layer from PostgreSQL.
 
 ### Screenshots of the business screens
 
 `scripts/ux-screens/web.mjs` renders every screen of the epic (Business, Mapping, Physical, Domains, overview (with its Show and Arrange states), Explore with results, Browse, Glossary, details, YAML, edit with a problem, the unconnected case) in a headful Chromium under `xvfb-run -a`, desktop and phone, light and dark, into `docs/ux/screenshots/web-ontology-<shot>-<desktop|phone>-<light|dark>.png`.
+
+## Ontology Build Scale Check (epic #690)
+
+`scripts/ontology-build-scale-check.mjs` builds an ontology of a given size and says whether the build stays inside the production limits. Run it after a change to the graph load, the business seed, the projection, the embeddings or the build progress.
+
+It runs the API's own services from `apps/api/dist` in one process, through `OntologiesService`, against a real PostgreSQL and Neo4j. Embeddings are a stub, so it spends nothing. The value index and verified queries are not part of the run: both need a warehouse.
+
+It needs:
+
+- `apps/api` built (`cd apps/api && npm run build`).
+- A **throwaway** PostgreSQL database with the migrations applied (`POSTGRES_HOST` and `POSTGRES_DB` must be set; there is no default).
+- A Neo4j with a 512 MB heap, as in production (`NEO4J_HOST`, `NEO4J_PORT`, `NEO4J_USER`, `NEO4J_PASSWORD`). Use a throwaway one too.
+
+```bash
+export POSTGRES_HOST=127.0.0.1 POSTGRES_USER=postgres POSTGRES_PASSWORD=postgres POSTGRES_DB=knecta_scale
+export NEO4J_HOST=localhost NEO4J_PORT=7687 NEO4J_USER=neo4j NEO4J_PASSWORD=...
+node scripts/ontology-build-scale-check.mjs --tables 65 --yes-throwaway-database
+node scripts/ontology-build-scale-check.mjs --tables 2000 --extra-checks --yes-throwaway-database
+```
+
+| Option | Meaning |
+|---|---|
+| `--tables N` | Tables of the generated semantic model (required) |
+| `--fields N` | Fields per table (default 20) |
+| `--embedding-delay-ms N` | Wait of the stub embedding provider per call (default 0) |
+| `--extra-checks` | Also read what the ontology page reads, rebuild and delete |
+| `--yes-throwaway-database` | Required. Without it the script does nothing |
+
+The report has one line per build step: state, seconds, longest block of the main thread, peak heap and process memory, counts and error code. It also shows the stored build, the ontology status, `projection_stale` and the time of the seed transaction.
+
+| Target | Limit |
+|---|---|
+| Every step | `done`, the stored build `completed`, the ontology `ready`, `projection_stale` false |
+| Longest block of the main thread | under 1,000 ms |
+| Peak process memory, with `NODE_OPTIONS=--max-old-space-size=1024` (set by the script) | under 1,300 MB (10^6 bytes) |
+| Seed transaction | under 30 s, half of its 60 s limit |
+| With `--extra-checks` | the same block and memory limits for the page reads, rebuild and delete; no business slice response of 300 KB or more; delete leaves no row or graph node |
+
+Exit codes: 0 every target met, 1 a target missed (also a crash of the build, such as out of memory), 2 not run or not cleaned up, 130 interrupted.
+
+The script removes the rows and graph nodes it created, also after a failure or Ctrl-C (the Neo4j indexes stay). The build runs in a second process, so a crash of it does not stop the cleanup.
+
+It is **not run in CI**: a large size takes many minutes and needs memory and a Neo4j that the CI jobs do not set up. The pure parts (options, generated model, targets, report) are in `scripts/lib/ontology-build-scale.mjs`, tested by `npm run test:scripts`, which CI runs.
+
+### Last measured
+
+Measured on 2026-12-24 on a machine with 4 cores and 16 GB:
+
+- Options `--embedding-delay-ms 300 --extra-checks`, 20 fields per table.
+- Real PostgreSQL and Neo4j (512 MB heap), stub embeddings, Node heap 1024 MB.
+
+| Tables | Create | Rebuild | Delete | Longest block, whole run | Peak heap | Peak process memory | Seed transaction | Verdict |
+|---|---|---|---|---|---|---|---|---|
+| 65 | 7.6 s | 4.0 s | 0.8 s | 137 ms | 225 MB | 376 MB | 0.2 s | all targets met |
+| 500 | 39.2 s | 16.3 s | 6.5 s | 204 ms | 277 MB | 570 MB | 1.2 s | all targets met |
+| 1,000 | 84.8 s | 30.9 s | 13.9 s | 173 ms | 340 MB | 757 MB | 2.5 s | all targets met |
+| 2,000 | 176.7 s | 67.0 s | 27.5 s | 232 ms | 504 MB | 1,062 MB | 5.3 s | all targets met |
+
+These are one run per size. The speed of a real embedding provider changes the time of the embedding steps (`embed_graph`, `embed_concepts`), and so of create and rebuild.
 
 ## Ontology Doctor Tests (epic #565)
 
@@ -1059,7 +1134,7 @@ ONTOLOGY_DOCTOR_IT=1 npx jest --config ./test/jest.config.js -w 1 test/ontology-
 
 `test/ontology-doctor-query-datasets-adversarial.pg.integration.spec.ts` needs the same and runs the same way. It breaks the warehouse under a query dataset in many ways (tables, columns, failures that only rows show, access, a query that writes or hangs, an acknowledged finding) and checks that no check-up writes or repeats the query or a value.
 
-**Scale.** To record how the Doctor behaves on a large ontology, seed the 3,000-concept ontology with [the scale script](#the-scale-script) (`--seed`). Create the ontology first and wait for the API's log line `Business seed (initial) of ontology <id>` before you run `--seed`: the seed of a new ontology runs in the background and would otherwise meet the replacement. The targets and the last measured values are in [specs/ONTOLOGY-DOCTOR.md](specs/ONTOLOGY-DOCTOR.md#17-scale).
+**Scale.** To record how the Doctor behaves on a large ontology, seed the 3,000-concept ontology with [the scale script](#the-scale-script) (`--seed`). Create the ontology first and wait until its status is `ready` before you run `--seed`: the seed of a new ontology runs in the background and would otherwise meet the replacement. The targets and the last measured values are in [specs/ONTOLOGY-DOCTOR.md](specs/ONTOLOGY-DOCTOR.md#17-scale).
 
 ## Semantic Model Authoring Tests (epic #618)
 
@@ -1113,7 +1188,7 @@ ONTOLOGY_DOCTOR_IT=1 npx jest --config ./test/jest.config.js -w 1 test/ontology-
 
 Unit specs run with `npm test`: `src/connections/drivers/__tests__/read-only-sql.security.spec.ts` (validator), `datalake-catalog-only.spec.ts`, and under `src/semantic-models/`: `sources/__tests__/{cross-source-types,cross-source-relation,dataset-query-system-catalog,sensitive-columns,table-source-problem}.spec.ts`, `__tests__/patch-query-datasets.spec.ts`, `regeneration/__tests__/drift-rate-limit.spec.ts`.
 
-Two opt-in specs need a throwaway PostgreSQL server with trust authentication for `postgres` on 127.0.0.1, given as `QUERY_CROSS_ADV_PG_PORT`. They create their own databases.
+Two opt-in specs need a throwaway PostgreSQL server on 127.0.0.1, given as `QUERY_CROSS_ADV_PG_PORT` (`QUERY_CROSS_ADV_PG_PASSWORD` is the password of `postgres`, default `postgres`). They create their own databases.
 
 ```bash
 cd apps/api
@@ -1124,6 +1199,8 @@ ONTOLOGY_DOCTOR_IT=1 npx jest --config ./test/jest.config.js -w 1 test/ontology-
 ```
 
 Test titles that start with `DEFECT:` record the fault that was found. The fix commit (`c79fd5ce`) reports two failures that remain: one asserts a 40-digit numeric that DuckDB cannot hold, and one is [#740](https://github.com/marinoscar/knecta/issues/740).
+
+With issue #677, CI runs these opt-in PostgreSQL specs in the job "Dataset Query Integration" (`.github/workflows/ci.yml`), with the time-zone spec as its own step under `TZ=Asia/Tokyo`; `dataset-query-e2e.pg` runs in "Benchmarks End to End (fake model)". The job is added by the pull request of that issue.
 
 ## Test Configuration
 

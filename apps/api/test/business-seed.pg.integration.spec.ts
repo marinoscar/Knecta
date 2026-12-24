@@ -19,6 +19,7 @@ import { BusinessOntologyReadService, serializeDocument } from '../src/ontologie
 import { BusinessProjectionService } from '../src/ontologies/business/business-projection.service';
 import { BusinessSeedService } from '../src/ontologies/business/business-seed.service';
 import { validateBusinessModel } from '../src/ontologies/business/business-validator';
+import { OntologyBuildService } from '../src/ontologies/build/ontology-build.service';
 import { OntologiesService } from '../src/ontologies/ontologies.service';
 import type { PrismaService } from '../src/prisma/prisma.service';
 import { buildOsiModel } from '../src/benchmarks/packs/knecta-fixture/osi-model';
@@ -37,7 +38,11 @@ describeIfDb('Business seed on PostgreSQL (integration)', () => {
   let semanticModelId: string;
   let userId: string;
 
-  const neo = { createGraph: jest.fn(async () => ({ nodeCount: 1, relationshipCount: 1 })), deleteGraph: jest.fn(async () => undefined) };
+  const neo = {
+    loadGraph: jest.fn(async () => ({ nodeCount: 1, relationshipCount: 1 })),
+    embedGraph: jest.fn(async () => ({ total: 1, stored: 1, failed: 0, noProvider: false, errorCode: null })),
+    deleteGraph: jest.fn(async () => undefined),
+  };
 
   beforeAll(async () => {
     const user = encodeURIComponent(process.env.POSTGRES_USER || 'postgres');
@@ -45,11 +50,14 @@ describeIfDb('Business seed on PostgreSQL (integration)', () => {
     const url = `postgresql://${user}:${password}@${process.env.POSTGRES_HOST || '127.0.0.1'}:${process.env.POSTGRES_PORT || '5432'}/${database}`;
     prisma = new PrismaClient({ datasourceUrl: url });
     const db = prisma as unknown as PrismaService;
-    projection = new BusinessProjectionService();
+    // No Neo4j: the projection is a stub that stores every vector.
+    projection = {
+      refresh: jest.fn(async () => ({ embedding: { total: 0, stored: 0, failed: 0, noProvider: false, errorCode: null } })),
+    } as unknown as BusinessProjectionService;
     reader = new BusinessOntologyReadService(db);
     writer = new BusinessOntologyService(db, reader, projection);
     seeder = new BusinessSeedService(db, writer, reader, projection);
-    ontologies = new OntologiesService(db, neo as any, { invalidate: jest.fn() } as any, undefined, undefined, undefined, seeder);
+    ontologies = new OntologiesService(db, neo as any, { invalidate: jest.fn() } as any, undefined, undefined, undefined, seeder, projection, undefined, new OntologyBuildService(db));
     connectionId = randomUUID();
     semanticModelId = randomUUID();
     userId = randomUUID();
@@ -111,7 +119,7 @@ describeIfDb('Business seed on PostgreSQL (integration)', () => {
     await writer.replaceConcept(o.id, 'Customer', { ...customer.document, description: 'Edited by a person.' }, customer.version, userId);
 
     const rebuilt: any = await ontologies.rebuild(o.id, userId);
-    expect(rebuilt.business).toMatchObject({ checked: true, gaps: [] });
+    expect(rebuilt.build.report.concepts).toEqual({ checked: await prisma.ontologyConcept.count({ where: { ontologyId: o.id } }), gaps: [] });
     expect((await reader.getConcept(o.id, 'Customer')).document.description).toBe('Edited by a person.');
 
     // The semantic model loses the inventory dataset.
@@ -122,7 +130,7 @@ describeIfDb('Business seed on PostgreSQL (integration)', () => {
     try {
       const before = await prisma.ontologyConcept.findMany({ where: { ontologyId: o.id }, orderBy: { name: 'asc' } });
       const again: any = await ontologies.rebuild(o.id, userId);
-      expect(again.business.gaps).toEqual([{ concept: 'Inventory', missingDatasets: ['inventory'], missingFields: [] }]);
+      expect(again.build.report.concepts).toEqual({ checked: before.length, gaps: ['Inventory'] });
       const after = await prisma.ontologyConcept.findMany({ where: { ontologyId: o.id }, orderBy: { name: 'asc' } });
       expect(after.map((c) => [c.name, c.version, c.updatedAt.toISOString()])).toEqual(before.map((c) => [c.name, c.version, c.updatedAt.toISOString()]));
       expect((await reader.getConceptMapping(o.id, 'Inventory')).mapping).not.toBeNull();

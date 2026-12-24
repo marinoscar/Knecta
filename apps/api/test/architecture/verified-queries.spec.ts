@@ -65,8 +65,10 @@ describe('verified queries: only a user action writes them (architecture)', () =
     const text = files.find((f) => f.path === 'ontologies/ontologies.service.ts')!.text;
     const calls = [...new Set([...text.matchAll(/verifiedQueriesService\??\.(\w+)/g)].map((m) => m[1]))];
     expect(calls).toEqual(['revalidateForOntology']);
-    const rebuild = text.slice(text.indexOf('async rebuild('), text.indexOf('async getGraph('));
-    expect(rebuild).toContain('revalidateForOntology');
+    // One call, in the full build that a rebuild and a retry from step 1 share
+    const fullBuild = text.slice(text.indexOf('async runFullBuild('), text.indexOf('async runRetry('));
+    expect(fullBuild).toContain('revalidateForOntology');
+    expect(text.match(/\.revalidateForOntology\(/g)).toHaveLength(1);
   });
 
   it('the write methods are called only from the controller', () => {

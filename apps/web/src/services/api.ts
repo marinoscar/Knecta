@@ -244,7 +244,9 @@ import type {
   Ontology,
   CreateOntologyPayload,
   OntologyGraph,
-  OntologyRebuildResult,
+  OntologyGraphDataset,
+  OntologyGraphOverview,
+  OntologyGraphSearchResponse,
   VerifiedQuery,
   VerifiedQueriesResponse,
   VerifiedQueryPayload,
@@ -586,8 +588,14 @@ export async function deleteOntology(id: string): Promise<void> {
   await api.delete<void>(`/ontologies/${id}`);
 }
 
-export async function rebuildOntology(id: string): Promise<OntologyRebuildResult> {
-  return api.post<OntologyRebuildResult>(`/ontologies/${id}/rebuild`);
+/** Starts a rebuild in the background (202): the ontology comes back `creating`, with its running `build`. */
+export async function rebuildOntology(id: string): Promise<Ontology> {
+  return api.post<Ontology>(`/ontologies/${id}/rebuild`);
+}
+
+/** Continues the last build from its first failed step, in the background (202). */
+export async function retryOntologyBuild(id: string): Promise<Ontology> {
+  return api.post<Ontology>(`/ontologies/${id}/build/retry`);
 }
 
 // Verified queries (DA2.15): listing needs ontologies:read, changes ontologies:write
@@ -694,6 +702,18 @@ export async function refreshOntologyValueIndex(id: string): Promise<OntologyVal
 
 export async function getOntologyGraph(id: string): Promise<OntologyGraph> {
   return api.get<OntologyGraph>(`/ontologies/${id}/graph`);
+}
+
+export async function getOntologyGraphOverview(id: string): Promise<OntologyGraphOverview> {
+  return api.get<OntologyGraphOverview>(`/ontologies/${id}/graph/overview`);
+}
+
+export async function getOntologyGraphDataset(id: string, name: string): Promise<OntologyGraphDataset> {
+  return api.get<OntologyGraphDataset>(`/ontologies/${id}/graph/datasets/${encodeURIComponent(name)}`);
+}
+
+export async function searchOntologyGraph(id: string, q: string, limit = 25): Promise<OntologyGraphSearchResponse> {
+  return api.get<OntologyGraphSearchResponse>(`/ontologies/${id}/graph/search?${new URLSearchParams({ q, limit: String(limit) })}`);
 }
 
 export async function exportOntologyRdf(id: string): Promise<{ rdf: string; name: string }> {

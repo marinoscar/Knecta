@@ -22,6 +22,8 @@ export interface ValueIndexStatusProps {
   onError?: (message: string) => void;
   /** The name of the connection a dataset is on; null when it is not known (#648). */
   connectionOf?: (dataset: string) => string | null;
+  /** A connection could not be opened: `connectionOf` is about to be asked for its name. */
+  onConnectionsNeeded?: () => void;
 }
 
 const fieldCount = (n: number) => `${n} ${n === 1 ? 'field' : 'fields'}`;
@@ -89,7 +91,7 @@ function tooltip(status: OntologyValueIndexStatus): string {
   );
 }
 
-export function ValueIndexStatus({ ontologyId, canRefresh, reloadKey, onError, connectionOf }: ValueIndexStatusProps) {
+export function ValueIndexStatus({ ontologyId, canRefresh, reloadKey, onError, connectionOf, onConnectionsNeeded }: ValueIndexStatusProps) {
   const [status, setStatus] = useState<OntologyValueIndexStatus | null>(null);
   const [starting, setStarting] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -114,6 +116,11 @@ export function ValueIndexStatus({ ontologyId, canRefresh, reloadKey, onError, c
       if (timer.current) clearTimeout(timer.current);
     };
   }, [status, load]);
+
+  const unavailable = !!status?.enabled && status.state !== 'running' && (status.fields ?? []).some((f) => f.reasonSkipped === 'source_unavailable');
+  useEffect(() => {
+    if (unavailable) onConnectionsNeeded?.();
+  }, [status, unavailable, onConnectionsNeeded]);
 
   if (!status) return null;
 

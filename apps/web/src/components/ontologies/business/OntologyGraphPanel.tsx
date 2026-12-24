@@ -12,7 +12,8 @@
  * `bdomain`, `filter`, `bq`, `page`, `kind`; the Overview `arrange`
  * (domain, flow, grid) and `show` (dots, names, attributes), each left out
  * at its default (#512). Physical draws the dataset graph
- * of `GET /graph`. Data comes only through `services/businessOntology.ts`.
+ * (`PhysicalGraphView`), whose data is loaded when a view needs it (#698,
+ * `usePhysicalGraph`). The business data comes only through `services/businessOntology.ts`.
  *
  * Domains are edited in three places (SMQ.21, `ontologies:write`): the
  * drawer's Domain fact, Browse's "Assign domain…" and the Domains view. After
@@ -25,6 +26,9 @@
  * (`UnmappedConceptsNotice`). After it maps a concept the same slices are read
  * again. Not shown in full screen.
  *
+ * The same place says when the model is above the API's safety limit or links
+ * of the view were left out (`LayerNotice`, #699).
+ *
  * On a phone (below `sm`, BO.15) the tab opens on Browse, the list, with a
  * "Show graph" action; Domains is a list of domains; the drawer covers the
  * screen and its editors are read-only.
@@ -36,7 +40,7 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Box, Button, CircularProgress, FormControlLabel, Switch } from '@mui/material';
+import { Box, Button, CircularProgress } from '@mui/material';
 import {
   AutoAwesomeOutlined as SeedIcon,
   HubOutlined as ConceptIcon,
@@ -60,7 +64,7 @@ import type {
   ConceptWriteResult,
   Neighbourhood,
 } from '../../../services/businessOntology';
-import type { GraphNode, OntologyGraph as OntologyGraphData } from '../../../types';
+import type { OntologyGraphOverview } from '../../../types';
 import { EmptyState, ErrorBanner, useBreakpoint, useConfirm } from '../../../ui';
 import type { GraphEntry, GraphViewMode } from './GraphToolbar';
 import { BusinessSearchField } from './BusinessSearchField';
@@ -72,11 +76,12 @@ import { DEFAULT_ARRANGE, defaultShow, parseArrange, parseShow } from './overvie
 import type { OverviewArrange, OverviewShow } from './overviewLayout';
 import type { ExploreDepth } from './exploreModel';
 import type { UnconnectedShelf } from './BusinessGraph';
-import type { MetricGroupSelection } from '../OntologyGraph';
+import { usePhysicalGraph } from '../../../hooks/usePhysicalGraph';
 import { attachKpis } from './businessGraphModel';
 import { ConceptDrawer } from './ConceptDrawer';
 import { mappingDocumentName, parseConceptTab, type ConceptTab } from './conceptDetailModel';
 import { download, type DownloadChoice } from './downloads';
+import { LayerNotice, neighbourhoodLinksCut, overviewLinksCut } from './LayerNotice';
 import { GraphFullscreenFrame } from './GraphFullscreenFrame';
 import { useGraphFullscreenContext } from './graphFullscreen';
 import { UnmappedConceptsNotice } from './UnmappedConceptsNotice';
@@ -87,7 +92,7 @@ const ExploreView = lazy(() => import('./ExploreView'));
 const DomainsView = lazy(() => import('./DomainsView'));
 const OverviewView = lazy(() => import('./OverviewView'));
 const BrowseView = lazy(() => import('./BrowseView'));
-const OntologyGraph = lazy(() => import('../OntologyGraph').then((m) => ({ default: m.OntologyGraph })));
+const PhysicalGraphView = lazy(() => import('../PhysicalGraphView'));
 
 /** Concepts listed in the "Not connected" shelf before "Show all". */
 export const SHELF_SIZE = 5;
@@ -114,20 +119,14 @@ export function parseView(value: string | null): GraphViewMode {
 export interface OntologyGraphPanelProps {
   ontologyId: string;
   canWrite: boolean;
-  /** The dataset graph (Physical view, and KPIs in the business views). */
-  graph: OntologyGraphData | null;
-  graphLoading?: boolean;
   /** Name of the semantic model, for the concept drawer's Data tab. */
   semanticModelName?: string | null;
   /** The semantic model, for the drawer's "Semantic model" download (BO.11). */
   semanticModelId?: string | null;
-  onPhysicalNodeClick?: (node: GraphNode) => void;
-  onMetricGroupClick?: (group: MetricGroupSelection) => void;
-  /** Physical view: select (and centre) this dataset from outside (the inspector's "Related datasets"). */
-  physicalSelectedId?: string | null;
-  onPhysicalSelectionChange?: (id: string | null) => void;
   /** Shown first in the full-screen toolbar. */
   ontologyName?: string;
+  /** Told the overview of the dataset graph when a view has loaded it. */
+  onDatasetOverview?: (overview: OntologyGraphOverview) => void;
   /** Told when full screen starts or ends (the page hides its header and tabs). */
   onFullscreenChange?: (active: boolean) => void;
   /**
@@ -155,14 +154,9 @@ export function OntologyGraphPanel({ ontologyName, onFullscreenChange, ...props 
 function GraphPanelBody({
   ontologyId,
   canWrite,
-  graph,
-  graphLoading,
   semanticModelName,
   semanticModelId,
-  onPhysicalNodeClick,
-  onMetricGroupClick,
-  physicalSelectedId,
-  onPhysicalSelectionChange,
+  onDatasetOverview,
   onNoticeHeightChange,
 }: Omit<OntologyGraphPanelProps, 'ontologyName' | 'onFullscreenChange'>) {
   const [params, setParams] = useSearchParams();
@@ -262,6 +256,13 @@ function GraphPanelBody({
   const conceptCount = model?.counts.entityTypes ?? 0;
   const entry = parseEntry(params.get('entry'), conceptCount, isPhone);
   const exploring = businessView && hasConcepts && entry === 'explore';
+  // The dataset graph: its overview gives the concept cards their KPIs, the rest waits for the Physical view.
+  const physical = usePhysicalGraph({ ontologyId, needsOverview: exploring, physical: !businessView });
+  const datasetOverview = physical.overview;
+  useEffect(() => {
+    if (datasetOverview) onDatasetOverview?.(datasetOverview);
+  }, [datasetOverview, onDatasetOverview]);
+  const [kpiErrorClosed, setKpiErrorClosed] = useState(false);
 
   // The default centre: the most connected concept (of the domain, when filtered).
   useEffect(() => {
@@ -526,7 +527,7 @@ function GraphPanelBody({
   };
 
   // KPIs of the selected concept, attached through the mapping as on the cards.
-  const selectedKpis = useMemo(() => (hood && selected ? (attachKpis(hood.concepts, graph)[selected] ?? []) : []), [hood, graph, selected]);
+  const selectedKpis = useMemo(() => (hood && selected ? (attachKpis(hood.concepts, physical.overview)[selected] ?? []) : []), [hood, physical.overview, selected]);
 
   const handleSeed = async () => {
     setSeeding(true);
@@ -548,34 +549,18 @@ function GraphPanelBody({
 
   if (view === 'physical') {
     return (
-      <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
-        <Box sx={{ flex: 'none', px: 1.5, pt: 0.5 }}>
-          <FormControlLabel control={<Switch checked={showFields} onChange={(e) => setShowFields(e.target.checked)} />} label="Show Fields" />
-          <FormControlLabel control={<Switch checked={showMetrics} onChange={(e) => setShowMetrics(e.target.checked)} />} label="Show Metrics" />
-        </Box>
-        <Box sx={{ flex: '1 1 0', minHeight: 0, position: 'relative' }}>
-          {graphLoading ? (
-            spinner
-          ) : graph ? (
-            <Suspense fallback={spinner}>
-              <OntologyGraph
-                graph={graph}
-                onNodeClick={onPhysicalNodeClick}
-                onMetricGroupClick={onMetricGroupClick}
-                showFields={showFields}
-                showMetrics={showMetrics}
-                toolbarProps={{ view, onViewChange: handleViewChange, views: VIEWS }}
-                selectedNodeId={physicalSelectedId}
-                onSelectionChange={onPhysicalSelectionChange}
-              />
-            </Suspense>
-          ) : (
-            <Centered>
-              <EmptyState title="No graph data available" />
-            </Centered>
-          )}
-        </Box>
-      </Box>
+      <Suspense fallback={spinner}>
+        <PhysicalGraphView
+          ontologyId={ontologyId}
+          semanticModelId={semanticModelId}
+          physical={physical}
+          showFields={showFields}
+          onShowFieldsChange={setShowFields}
+          showMetrics={showMetrics}
+          onShowMetricsChange={setShowMetrics}
+          toolbarProps={{ view, onViewChange: handleViewChange, views: VIEWS }}
+        />
+      </Suspense>
     );
   }
 
@@ -636,13 +621,17 @@ function GraphPanelBody({
   // Concepts without a mapping (#508): the notice sits above the view, which keeps the rest of the height.
   // The frame is the same with and without a notice, so the view below never remounts.
   const unmapped = canWrite && !fullscreen ? (summary?.status.none ?? 0) : 0;
+  // Every slice says whether the layer was cut (#699): the one on screen, or another until it is here.
+  const slice = (entry === 'explore' ? hood : entry === 'overview' ? overview : null) ?? summary ?? hood ?? overview;
+  const linksCut = entry === 'explore' ? neighbourhoodLinksCut(hood) : entry === 'overview' ? overviewLinksCut(overview) : null;
   const frame = (content: ReactNode) => (
     <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
       <Box
         ref={setNoticeSlot}
         data-testid="graph-notice-slot"
-        sx={{ flex: 'none', display: fullscreen ? 'none' : 'block', '&:not(:empty)': { px: { xs: 1, sm: 1.5 }, pt: { xs: 1, sm: 1.5 } } }}
+        sx={{ flex: 'none', display: fullscreen ? 'none' : 'block', '&:not(:empty)': { px: { xs: 1, sm: 1.5 }, pt: { xs: 1, sm: 1.5 } }, '& > * + *': { mt: 1 } }}
       >
+        <LayerNotice slice={slice} linksCut={linksCut} />
         {canWrite && <UnmappedConceptsNotice ontologyId={ontologyId} unmapped={unmapped} onMapped={handleMapped} />}
       </Box>
       <Box sx={{ flex: '1 1 0', minHeight: 0, position: 'relative' }}>
@@ -677,6 +666,13 @@ function GraphPanelBody({
   const downloadBanner = downloadError && (
     <Box sx={{ position: 'absolute', left: 16, right: 16, bottom: 16, zIndex: 2 }}>
       <ErrorBanner error={downloadError} onClose={() => setDownloadError(null)} />
+    </Box>
+  );
+
+  // The graph works without its KPIs, but does not leave them out silently.
+  const kpiBanner = physical.error && !physical.overview && !kpiErrorClosed && (
+    <Box sx={{ position: 'absolute', left: 16, right: 16, bottom: 16, zIndex: 2 }}>
+      <ErrorBanner error="Couldn't load the KPIs of the concepts." onRetry={physical.retry} onClose={() => setKpiErrorClosed(true)} />
     </Box>
   );
 
@@ -802,7 +798,7 @@ function GraphPanelBody({
             availableEntries={toolbarProps.availableEntries}
             search={searchField}
             toolbarActions={toolbarProps.actions}
-            physicalGraph={graph}
+            kpiSource={physical.overview}
             selectedConcept={selected}
             onSelectConcept={handleSelect}
             onRecentre={handleRecentre}
@@ -812,7 +808,7 @@ function GraphPanelBody({
           />
         </Suspense>
         {drawer}
-        {downloadBanner}
+        {downloadBanner || kpiBanner}
       </>
     );
   };

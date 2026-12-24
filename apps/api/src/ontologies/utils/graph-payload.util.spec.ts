@@ -1,6 +1,6 @@
 import { setSourceKey } from '../../semantic-models/sources/dataset-source';
 import { datasetIn, doctorFixture, metric, plainField, relationship } from '../doctor/__tests__/doctor-fixture';
-import { buildGraphPayload, graphPayloadCounts } from './graph-payload.util';
+import { buildGraphPayload, graphPayloadCounts, graphRows } from './graph-payload.util';
 
 const countsOf = (model: unknown) => graphPayloadCounts(buildGraphPayload(model));
 
@@ -141,6 +141,42 @@ describe('buildGraphPayload and the sources of a model (#648)', () => {
   it('without sources has those the document states, and none when it states none', () => {
     expect(keysOf(buildGraphPayload(twoSources()))).toMatchObject({ customers: 'ops', orders: 'main' });
     expect(new Set(Object.values(keysOf(buildGraphPayload(doctorFixture().model))))).toEqual(new Set([null]));
+  });
+
+  it('gives the same sources from the generators of graphRows, on every pass', () => {
+    const rows = graphRows(twoSources(), [MAIN, OPS]);
+    const expected = buildGraphPayload(twoSources(), [MAIN, OPS]);
+
+    expect([...rows.datasets()]).toEqual(expected.datasetNodes);
+    expect([...rows.relationships()]).toEqual(expected.relationshipEdges);
+    // A second pass starts again
+    expect([...rows.datasets()]).toEqual(expected.datasetNodes);
+    expect([...rows.relationships()]).toEqual(expected.relationshipEdges);
+  });
+
+  it('takes a relationship end from the first of the datasets that share a name', () => {
+    const model = twoSources();
+    const datasets = model.semantic_model[0].datasets;
+    const copy = structuredClone(datasets.find((d) => d.name === 'customers')!);
+    setSourceKey(copy, 'main');
+    datasets.push(copy);
+
+    const payload = buildGraphPayload(model, [MAIN, OPS]);
+
+    // Each row keeps its own source, and the first one, in `ops`, is the end of the edge
+    expect(payload.datasetNodes.filter((d) => d.name === 'customers').map((d) => d.sourceKey)).toEqual(['ops', 'main']);
+    expect(crossOf(payload).orders_to_customers).toBe(true);
+  });
+
+  it('says nothing about a relationship to a dataset that does not exist', () => {
+    const model = twoSources();
+    model.semantic_model[0].relationships!.push(
+      relationship('to_nowhere', 'orders', ['order_id'], 'ghost', ['order_id']),
+      relationship('from_nowhere', 'ghost', ['order_id'], 'orders', ['order_id']),
+    );
+
+    expect(crossOf(buildGraphPayload(model, [MAIN, OPS]))).toMatchObject({ to_nowhere: null, from_nowhere: null });
+    expect(crossOf(buildGraphPayload(model, [MAIN]))).toMatchObject({ to_nowhere: null, from_nowhere: null });
   });
 
   it('keeps the source of a dataset as the model writes it', () => {
