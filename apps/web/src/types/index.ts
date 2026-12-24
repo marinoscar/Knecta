@@ -61,7 +61,16 @@ export interface AgentPhaseConfig {
   temperature?: number;
 }
 
-export type AgentPhasesConfig = Partial<Record<DataAgentModelPhase, AgentPhaseConfig>>;
+/**
+ * Semantic model phases that can have their own model and effort (SMQ.3), as
+ * the API lists them (`apps/api/src/common/types/agent-phases.ts`).
+ * `queryDraft` drafts the query of a dataset (QDS.5, #671).
+ */
+export type SemanticModelPhase = 'describe' | 'relationships' | 'metrics' | 'verifier' | 'repair' | 'domains' | 'suggest' | 'queryDraft';
+
+export type AgentPhase = DataAgentModelPhase | SemanticModelPhase;
+
+export type AgentPhasesConfig = Partial<Record<AgentPhase, AgentPhaseConfig>>;
 
 export interface AgentProviderConfig {
   temperature?: number;
@@ -201,8 +210,25 @@ export interface SemanticModelDomainsSettings {
   max: number;
 }
 
+/**
+ * `semanticModel.queryDatasets` (QDS.2, #668): datasets whose source is a
+ * read-only query. Ranges and defaults follow
+ * apps/api/src/common/schemas/settings.schema.ts.
+ */
+export interface SemanticModelQueryDatasetsSettings {
+  enabled: boolean;
+  /** Characters of a query, 1000 to 100000. */
+  maxQueryLength: number;
+  /** Rows a test shows, 1 to 200. */
+  testRowLimit: number;
+  /** Seconds a test may take, 5 to 300. */
+  testTimeoutSeconds: number;
+  ai: { enabled: boolean };
+}
+
 export interface SemanticModelSystemSettings {
   domains?: SemanticModelDomainsSettings;
+  queryDatasets?: Partial<Omit<SemanticModelQueryDatasetsSettings, 'ai'>> & { ai?: { enabled?: boolean } };
   [key: string]: unknown;
 }
 
