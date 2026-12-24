@@ -65,8 +65,11 @@ export interface QueryDatasetDrift {
   reasonCode?: string;
   /** #676: of a query over several sources, each with the source the table was on. */
   removedTables: Array<SchemaDrift['removedTables'][number] & { sourceKey?: string }>;
-  /** #676: the table of a query over several sources that `reasonCode` is about, with its source. */
-  input?: { sourceKey: string; table: string };
+  /**
+   * #676: the table of a query over several sources that `reasonCode` is about, with its source,
+   * and its column when the reason is about one (`input_type_not_supported`). Names only.
+   */
+  input?: { sourceKey: string; table: string; column?: string };
   newColumns: SchemaDrift['newColumns'];
   removedColumns: SchemaDrift['removedColumns'];
   changedTypes: SchemaDrift['changedTypes'];

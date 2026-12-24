@@ -200,7 +200,15 @@ function DriftLists({ drift, picked, onPick, canGenerate, onAddDataset, addActio
                       {t.table && isAcross(t) && (
                         <>
                           {' '}
-                          The table is <Mono>{inDatabase(t, t.table)}</Mono>
+                          {t.column ? (
+                            <>
+                              The column is <Mono>{t.column}</Mono> of table <Mono>{inDatabase(t, t.table)}</Mono>
+                            </>
+                          ) : (
+                            <>
+                              The table is <Mono>{inDatabase(t, t.table)}</Mono>
+                            </>
+                          )}
                           <OnConnection entry={t} />.
                         </>
                       )}

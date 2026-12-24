@@ -34,8 +34,11 @@ export interface SchemaDrift {
   newColumns: { dataset: string; table: string; column: string; dataType: string }[];
   removedColumns: { dataset: string; table: string; field: string; column: string }[];
   changedTypes: { dataset: string; table: string; field: string; column: string; modelType: string; liveType: string }[];
-  /** Tables of model datasets whose columns could not be read. */
-  inconclusiveTables: { dataset: string; table: string; reasonCode: string }[];
+  /**
+   * Tables of model datasets whose columns could not be read. `column`: of a query dataset over several
+   * sources, the column of `table` that the reason is about (`input_type_not_supported`, #676); a name only.
+   */
+  inconclusiveTables: { dataset: string; table: string; column?: string; reasonCode: string }[];
   /** Fields with a computed expression: no column to compare. */
   uncheckedFields: number;
   counts: { newTables: number; removedTables: number; newColumns: number; removedColumns: number; changedTypes: number };

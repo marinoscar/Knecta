@@ -162,6 +162,7 @@ describe('the schema changes dialog', () => {
           data: drift([
             { ...at, dataset: 'accounts_360', table: 'crm.accounts', reasonCode: 'input_type_not_supported' },
             { ...at, dataset: 'owners_360', table: 'crm.owners', reasonCode: 'permission_denied' },
+            { ...at, dataset: 'periods_360', table: 'crm.periods', column: 'billing_period', reasonCode: 'input_type_not_supported' },
           ]),
         }),
       ),
@@ -174,6 +175,10 @@ describe('the schema changes dialog', () => {
       'Not checked: a column of a table the query reads has a type or a value that Knecta cannot carry exactly into the join of a query over several connections. Leave the column out of the query, or create a view in that database that casts it. The table is crm.accounts on Operations.',
     );
     expect(within(typed).getByRole('button', { name: 'Edit query of accounts_360' })).toBeInTheDocument();
+    // The API names the column when the reason is about one
+    expect(group.getByText('billing_period').closest('li')!).toHaveTextContent(
+      'create a view in that database that casts it. The column is billing_period of table crm.periods on Operations.',
+    );
     const denied = group.getByText('crm.owners').closest('li')!;
     expect(denied).toHaveTextContent('Not checked: the login of a connection can no longer read a table of the query, or cannot tell whether it exists. The table is crm.owners on Operations.');
     // Access is settled on the connection, not in the query

@@ -178,6 +178,16 @@ describe('drift of a query dataset (#673)', () => {
       expect(out.inconclusiveTables).toEqual([expect.objectContaining({ dataset: 'order_names', reasonCode: 'query_table_missing', sourceKind: 'query' })]);
       expect(w.sent).toEqual([]);
     });
+
+    it('a column that cannot be carried exactly: not checked, with the table, its source and the column by name', async () => {
+      const w = across({ nameType: 'interval' });
+      const out = await drift(w, doc(queryDataset(ACROSS, ['ventas', 'ops'])), TWO);
+      expect(out.inconclusiveTables).toEqual([
+        { dataset: 'order_names', table: 'public.customers', column: 'name', sourceKey: 'ops', sourceKeys: ['ventas', 'ops'], reasonCode: 'input_type_not_supported', sourceKind: 'query' },
+      ]);
+      // Names only: nothing of the query
+      expect(JSON.stringify(out)).not.toContain(QUERY_MARKER);
+    });
   });
 
   it('with several sources its entries name the source, and that source is not "checked" when its query was not read', async () => {

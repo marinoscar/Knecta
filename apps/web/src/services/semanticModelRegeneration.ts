@@ -92,8 +92,9 @@ export interface SchemaDrift {
   /**
    * Without a source key for a dataset whose source is not known (`source_unknown`).
    * A query dataset that was not compared is here with its reason, never left out.
+   * `column`: of a query over several connections, the column of `table` the reason is about (`input_type_not_supported`).
    */
-  inconclusiveTables: ({ dataset: string; table: string; reasonCode: string } & EntryScope & FromQuery)[];
+  inconclusiveTables: ({ dataset: string; table: string; column?: string; reasonCode: string } & EntryScope & FromQuery)[];
   uncheckedFields: number;
   counts: { newTables: number; removedTables: number; newColumns: number; removedColumns: number; changedTypes: number };
   failedTables?: OutstandingFailedTable[];
