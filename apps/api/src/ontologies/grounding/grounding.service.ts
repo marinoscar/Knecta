@@ -749,6 +749,10 @@ export class GroundingService {
         threshold: settings.verifiedQueryThreshold,
         limit: settings.maxVerifiedExamples,
         ...(excludeIds?.length ? { excludeIds } : {}),
+        onLeftOut: (count) => {
+          warnings.push('verified_examples_not_datasets');
+          this.logger.warn(`${count} verified examples of ontology ${ontologyId} left out: their SQL reads something else than its datasets`);
+        },
       });
       const examples = similar.map((e) => ({ ...e, datasets: datasetsReferencedBySql(e.sql, catalog.datasets) }));
       if (!sources) return examples;

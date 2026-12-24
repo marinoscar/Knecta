@@ -396,6 +396,7 @@ export function renderBundleMarkdown(bundle: DiagnosticBundle): string {
   if (g.answerNumbers) guardRows.push(['answerNumbers', `${g.answerNumbers.outcome ?? dash}; cited: ${g.answerNumbers.cited ?? dash}; supported: ${g.answerNumbers.supported ?? dash}`]);
   if (g.metricConformance) guardRows.push(['metricConformance', `checked: ${g.metricConformance.checked ?? dash}; verbatim: ${g.metricConformance.verbatim ?? dash}; adapted: ${g.metricConformance.adapted.join(', ') || dash}${g.metricConformance.reason !== null ? `; reason: ${t(g.metricConformance.reason)}` : ''}`]);
   if (g.sourceChanges) guardRows.push(['sourceChanges', `checked: ${g.sourceChanges.checked ?? dash}; matched: ${g.sourceChanges.matched.join(', ') || dash}; findings: ${g.sourceChanges.findingCodes.join(', ') || dash}; Doctor run: ${g.sourceChanges.runId ?? dash}; age (hours): ${g.sourceChanges.ageHours ?? dash}${g.sourceChanges.reason !== null ? `; reason: ${g.sourceChanges.reason}` : ''}`]);
+  if (g.datasetsOnly) guardRows.push(['datasetsOnly', `checked: ${g.datasetsOnly.checked ?? dash}; statements: ${g.datasetsOnly.statements ?? dash}; refused: ${g.datasetsOnly.refusedStatements ?? dash}; inconclusive: ${g.datasetsOnly.inconclusive ?? dash}`]);
   for (const f of g.fanOut) guardRows.push(['fanOut', `step ${f.stepId ?? dash}: ${f.classification ?? dash}; ${f.reasons.map(t).join('; ') || dash}`]);
   out.push(...table(['Guard', 'Outcome'], guardRows));
   if (g.requirements && g.requirements.checked.length > 0) {

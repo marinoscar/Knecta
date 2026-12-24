@@ -17,7 +17,7 @@ function makePrisma() {
         semanticModelId: 'sm-1',
         status: 'ready',
         semanticModel: {
-          model: {},
+          model: { semantic_model: [{ datasets: [{ name: 'sales', source: 'shop.public.sales', fields: [] }] }] },
           sources: [{ key: 'shop', connectionId: 'conn-1', databaseName: 'shop', connection: { name: 'Shop', dbType: 'postgresql' } }],
         },
       }),
@@ -126,7 +126,7 @@ describe('VerifiedQueriesService (DA2.15)', () => {
       discovery.validateQuery.mockResolvedValue({ data: { ok: true, skipped: true }, timings: { elapsedMs: 0 } });
       const validation = await service.runValidation({ connectionId: 'conn-1', databaseName: 'shop', dbType: 'postgresql' }, 'SELECT 1');
       expect(validation).toEqual({ ok: true, stage: 'dry_run', method: 'explain', skipped: true });
-      await service.create(ONTOLOGY, { question: 'Count orders', sql: 'SELECT COUNT(*) FROM orders' }, USER);
+      await service.create(ONTOLOGY, { question: 'Count orders', sql: 'SELECT COUNT(*) FROM sales' }, USER);
       expect(prisma.dataAgentVerifiedQuery.create).toHaveBeenCalled();
     });
 
@@ -158,11 +158,21 @@ describe('VerifiedQueriesService (DA2.15)', () => {
 
     it('stores a failing query only as disabled, with its error', async () => {
       discovery.validateQuery.mockRejectedValue(new Error('syntax error'));
-      await service.create(ONTOLOGY, { question: 'Draft', sql: 'SELECT FROM', status: 'disabled' }, USER);
+      await service.create(ONTOLOGY, { question: 'Draft', sql: 'SELECT regoin FROM sales', status: 'disabled' }, USER);
       expect(prisma.dataAgentVerifiedQuery.create.mock.calls[0][0].data).toMatchObject({
         status: 'disabled',
         lastValidationError: 'syntax error',
       });
+    });
+
+    it('refuses SQL that reads something else than the datasets, before anything is sent (#736)', async () => {
+      for (const sql of ['SELECT * FROM hr.salaries', 'SELECT * FROM public.sales s JOIN hr.salaries h ON h.id = s.id', 'SELECT * FROM (public.sales s JOIN hr.salaries h ON h.id = s.id)', 'SELECT * FROM ONLY hr.salaries', 'SELECT * FROM pg_catalog.pg_class']) {
+        await expect(service.create(ONTOLOGY, { question: 'Salaries', sql }, USER)).rejects.toMatchObject({
+          response: { details: { stage: 'dry_run', error: expect.stringMatching(/hr\.salaries|pg_catalog\.pg_class/) } },
+        });
+      }
+      expect(discovery.validateQuery).not.toHaveBeenCalled();
+      expect(prisma.dataAgentVerifiedQuery.create).not.toHaveBeenCalled();
     });
 
     it('refuses a source message that is not an answer on this ontology', async () => {
@@ -230,8 +240,8 @@ describe('VerifiedQueriesService (DA2.15)', () => {
 
   describe('rebuild re-validation', () => {
     it('ontology rebuild disables broken verified queries and lists them', async () => {
-      await service.create(ONTOLOGY, { question: 'Works', sql: 'SELECT ok FROM t' }, USER);
-      await service.create(ONTOLOGY, { question: 'Breaks', sql: 'SELECT gone FROM t' }, USER);
+      await service.create(ONTOLOGY, { question: 'Works', sql: 'SELECT ok FROM sales' }, USER);
+      await service.create(ONTOLOGY, { question: 'Breaks', sql: 'SELECT gone FROM sales' }, USER);
       await service.create(ONTOLOGY, { question: 'Already off', sql: 'SELECT x', status: 'disabled' }, USER);
       discovery.validateQuery.mockReset();
       discovery.validateQuery.mockImplementation(async (_c: string, sql: string) => {
@@ -256,6 +266,16 @@ describe('VerifiedQueriesService (DA2.15)', () => {
       expect(discovery.validateQuery).toHaveBeenCalledTimes(2);
     });
 
+    it('disables a stored query that reads a table which is no dataset, and says which (#736)', async () => {
+      await service.create(ONTOLOGY, { question: 'Works', sql: 'SELECT ok FROM sales' }, USER);
+      prisma._rows.get('vq-1').sql = 'SELECT amount FROM hr.salaries';
+      discovery.validateQuery.mockClear();
+      await expect(service.revalidateForOntology(ONTOLOGY, USER)).resolves.toMatchObject({ checked: 1, disabled: [{ id: 'vq-1' }] });
+      expect(prisma._rows.get('vq-1')).toMatchObject({ status: 'disabled', lastValidationError: expect.stringContaining('hr.salaries') });
+      expect(prisma._rows.get('vq-1').lastValidationError).not.toContain('SELECT amount');
+      expect(discovery.validateQuery).not.toHaveBeenCalled();
+    });
+
     it('a failing rebuild does not re-validate', async () => {
       const spy = jest.spyOn(service, 'revalidateForOntology');
       const neo: any = { deleteGraph: jest.fn(), loadGraph: jest.fn().mockRejectedValue(new Error('down')) };
@@ -272,6 +292,16 @@ describe('VerifiedQueriesService (DA2.15)', () => {
   });
 
   describe('findSimilar', () => {
+    it('leaves out a stored query that reads a table which is no dataset, and fills its place (#736)', async () => {
+      const row = (id: string, sql: string, cos: number) => ({ id, question: id, sql, notes: null, sourceKey: null, embedding: [cos, Math.sqrt(1 - cos * cos)] });
+      prisma.dataAgentVerifiedQuery.findMany.mockResolvedValue([row('decoy', 'SELECT * FROM hr.salaries', 0.99), row('good', 'SELECT * FROM sales', 0.9), row('next', 'SELECT 1 FROM public.sales', 0.8)]);
+      const onLeftOut = jest.fn();
+      const out = await service.findSimilar(ONTOLOGY, [1, 0], { threshold: 0.75, limit: 2, onLeftOut });
+      expect(out.map((r) => r.id)).toEqual(['good', 'next']);
+      expect(onLeftOut).toHaveBeenCalledWith(1);
+      expect(prisma.dataAgentVerifiedQuery.update).not.toHaveBeenCalled();
+    });
+
     it('reads active rows of the ontology only and skips rows from another embedding model', async () => {
       prisma.dataAgentVerifiedQuery.findMany.mockResolvedValue([
         { id: 'a', question: 'A', sql: 'SELECT 1', notes: null, embedding: [1, 0] },

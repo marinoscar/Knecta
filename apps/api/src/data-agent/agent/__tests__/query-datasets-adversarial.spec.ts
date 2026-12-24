@@ -554,10 +554,16 @@ describe('joins and tables behind a query dataset', () => {
 });
 
 describe('a model without a query dataset', () => {
-  it('gets the service itself, so what is sent is byte for byte the statement', () => {
+  it('is sent byte for byte, and its errors come back as they are (#736)', async () => {
     const inner = fakeWarehouse();
     const model = { semantic_model: [{ name: 'shop', datasets: [{ name: 'orders', source: 'db.public.orders', fields: [] }] }] };
-    expect(withQueryDatasets(inner, new QueryDatasets(model, SOURCES))).toBe(inner);
+    const wrapped = withQueryDatasets(inner, new QueryDatasets(model, SOURCES));
+    const sql = 'SELECT  o.id -- the id\n FROM public.orders o ;';
+    await wrapped.executeQuery(SOURCES[0].connectionId, sql, 5);
+    expect((inner.executeQuery as jest.Mock).mock.calls.at(-1)!.slice(0, 2)).toEqual([SOURCES[0].connectionId, sql]);
+    const own = new Error('column o.idd does not exist');
+    (inner.executeQuery as jest.Mock).mockRejectedValueOnce(own);
+    await expect(wrapped.executeQuery(SOURCES[0].connectionId, sql, 5)).rejects.toBe(own);
   });
 
   it('with a query dataset, a statement that does not name it is sent byte for byte', () => {

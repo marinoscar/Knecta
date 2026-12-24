@@ -79,6 +79,7 @@ const guards = {
   information: { enabled: true },
   metricConformance: { enabled: true, repair: false },
   sourceChanges: { enabled: false, maxAgeHours: 48 },
+  datasetsOnly: { enabled: true },
 };
 
 const research = {
@@ -300,6 +301,14 @@ describe('dataAgent guards settings (epic #166)', () => {
 });
 
 describe('source changes guard settings (OD.17, #585)', () => {
+  it('the datasets-only guard is on by default and is switched alone (#736)', () => {
+    expect(resolveDataAgentSettings({ guards: {} }).guards.datasetsOnly).toEqual({ enabled: true });
+    const parsed = dataAgentSettingsPatchSchema.parse({ guards: { datasetsOnly: { enabled: false } } });
+    expect(parsed.guards).toEqual({ datasetsOnly: { enabled: false } });
+    expect(mergeGuardSettings(guards, parsed.guards)).toEqual({ ...guards, datasetsOnly: { enabled: false } });
+    expect(guardsSettingsSchema.safeParse({ datasetsOnly: { enabled: 'no' } }).success).toBe(false);
+  });
+
   const patch = (sourceChanges: unknown) => dataAgentSettingsPatchSchema.safeParse({ guards: { sourceChanges } });
 
   it('is off by default with a diagnosis age limit of 48 hours', () => {

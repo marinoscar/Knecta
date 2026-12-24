@@ -46,6 +46,9 @@ import { ident, parseSelect, subqueryAst, type SqlDialect } from '../../data-age
 import { namesInExpression, type DenyMatcher } from '../../ontologies/value-index/deny-patterns';
 import { datasetTable, formatDatasetSource, parseDatasetSource, sourceCovering, type SourceRef } from './dataset-source';
 import { readRelationTokens, type TokenReading } from './relation-tokens';
+import { statementTokens } from './statement-tokens';
+
+export { LexicalDisagreementError, statementTokens, type StatementToken } from './statement-tokens';
 
 /** `semanticModel.queryDatasets.maxQueryLength` when the caller passes none. */
 export const DEFAULT_MAX_QUERY_LENGTH = 20000;
@@ -373,7 +376,7 @@ const asciiUpper = (s: string) => s.replace(/[a-z]/g, (c) => c.toUpperCase());
  * Server may or may not (it is a server setting), so there a name is only
  * itself.
  */
-function foldName(name: string, quoted: boolean, dialect: SqlDialect): string {
+export function foldName(name: string, quoted: boolean, dialect: SqlDialect): string {
   switch (dialect) {
     case 'postgresql':
       return quoted ? name : asciiLower(name);
@@ -1290,63 +1293,9 @@ export function relationAlias(alias: string, dialect: SqlDialect): string {
   return plain ? alias : quoteName(alias, dialect);
 }
 
-/** A token of a statement with its place in the text (`end` exclusive). */
-export type StatementToken = SqlTokenSpan;
-
-/** The statement reads differently under two of the lexical rules its text could depend on. */
-export class LexicalDisagreementError extends Error {
-  constructor() {
-    super('the statement reads differently depending on how its strings and comments are taken');
-    this.name = 'LexicalDisagreementError';
-  }
-}
-
 /** Whether a reserved word of the dialect: a name that is one is only read in quotes. */
 export function isReservedName(name: string, dialect: SqlDialect): boolean {
   return !!RESERVED_ALIASES[dialect]?.has(name.toLowerCase());
-}
-
-/**
- * The tokens of a statement, without its comments: a string or a quoted name
- * is one token, whatever it holds. For the reading of a statement of a model
- * with query datasets (`dataset-statement.ts`).
- *
- * The statement is read under every combination of lexical rules the
- * read-only validator tries (`ruleVariants`: backslash escapes in strings,
- * and the rules a dialect leaves open). The tokens are returned only when
- * every reading gives the same ones; else `LexicalDisagreementError` is
- * thrown, because what one reading takes for a string another takes for SQL.
- * Throws the tokenizer's error when no reading tokenizes it.
- */
-export function statementTokens(sql: string, dialect: SqlDialect): StatementToken[] {
-  let first: StatementToken[] | null = null;
-  let shape = '';
-  for (const rules of ruleVariants(sql, dialect)) {
-    let tokens: StatementToken[];
-    try {
-      tokens = tokenizeSqlSpans(sql, rules).filter((t) => t.type !== 'comment');
-    } catch (error) {
-      if (first) throw new LexicalDisagreementError();
-      // The first reading failed: another that succeeds disagrees with it
-      for (const other of ruleVariants(sql, dialect).slice(1)) {
-        try {
-          tokenizeSqlSpans(sql, other);
-        } catch {
-          continue;
-        }
-        throw new LexicalDisagreementError();
-      }
-      throw error;
-    }
-    const own = tokens.map((t) => `${t.type}:${t.start}:${t.end}`).join(' ');
-    if (!first) {
-      first = tokens;
-      shape = own;
-    } else if (own !== shape) {
-      throw new LexicalDisagreementError();
-    }
-  }
-  return first ?? [];
 }
 
 /**

@@ -1,4 +1,6 @@
 import { isQueryDataset, sourceNames } from '../../../semantic-models/sources/dataset-source';
+import { readRelationTokens, type RelationToken, type TokenReading } from '../../../semantic-models/sources/relation-tokens';
+import { LexicalDisagreementError, statementTokens, type StatementToken } from '../../../semantic-models/sources/statement-tokens';
 import { Parser } from 'node-sql-parser';
 
 /**
@@ -72,6 +74,18 @@ export const SQL_PARSER_GRAMMARS: Readonly<Record<SqlDialect, readonly string[]>
   databricks: ['hive', 'bigquery'],
   duckdb: ['postgresql'],
 };
+
+/** Whether a statement has a NATURAL JOIN, which names no join columns (#736). False when its text has no one reading. */
+export function hasNaturalJoin(sql: string, dialect: SqlDialect): boolean {
+  let tokens: StatementToken[];
+  try {
+    tokens = statementTokens(sql, dialect);
+  } catch {
+    return false;
+  }
+  const word = (i: number) => (tokens[i]?.type === 'word' ? tokens[i].value : '');
+  return tokens.some((_t, i) => word(i) === 'NATURAL' && ['JOIN', 'INNER', 'LEFT', 'RIGHT', 'FULL'].includes(word(i + 1)));
+}
 
 /** The SQL dialect of a connection type (`DatabaseType`); null when unknown. */
 export function sqlDialectOf(databaseType: string | null | undefined): SqlDialect | null {
@@ -195,12 +209,137 @@ export function parseSelect(sql: string, dialect: SqlDialect): { parsed: true; r
   return { parsed: true, root };
 }
 
-/** Analyse one SQL statement. Returns `{ parsed: false, reason }` for one `parseSelect` or the analyzer cannot read. */
-export function analyzeSql(sql: string, dialect: SqlDialect): SqlAnalysisResult {
-  const statement = parseSelect(sql, dialect);
-  if (!statement.parsed) return statement;
+/**
+ * A statement read twice (#736): by its tokens, which place every relation
+ * and miss none, and by the grammar, which knows their structure.
+ * - `agreed`: both find the same relations; `commas` of the FROM lists follow
+ *   a JOIN and are `FULL JOIN` without a condition in `root`.
+ * - `tokens_only`: no grammar of the dialect reads the statement, and the
+ *   tokens name every relation.
+ * - `unreadable`: the readings differ, or something that may read data has no
+ *   name. `names` holds the relations only one reading found.
+ */
+export type StatementReading =
+  | { state: 'agreed'; root: any; relations: RelationToken[]; commas: number }
+  | { state: 'tokens_only'; reason: string; relations: RelationToken[] }
+  | { state: 'unreadable'; reason: string; names: string[] };
+
+export function readStatement(sql: string, dialect: SqlDialect): StatementReading {
+  const unreadable = (reason: string, names: string[] = []): StatementReading => ({ state: 'unreadable', reason, names });
+  if (!SQL_PARSER_GRAMMARS[dialect as SqlDialect]) return unreadable('unsupported_dialect: the SQL parser does not support this database');
+  if (typeof sql !== 'string' || !sql.trim()) return unreadable('empty_statement: there is no SQL to analyse');
+  let tokens: StatementToken[];
+  let reading: TokenReading;
   try {
-    return new Analyzer(getParser(), SQL_PARSER_GRAMMARS[dialect][0]).run(statement.root);
+    tokens = statementTokens(sql, dialect);
+    reading = readRelationTokens(sql, tokens);
+  } catch (error) {
+    return unreadable(
+      error instanceof LexicalDisagreementError
+        ? 'ambiguous_text: the statement reads differently depending on how a backslash in a string is taken'
+        : 'parse_error: the SQL parser could not read the statement',
+    );
+  }
+  const statement = parseSelect(grammarText(sql, tokens, reading, dialect), dialect);
+  if (!statement.parsed && !statement.reason.startsWith('parse_error')) return unreadable(statement.reason);
+  if (reading.unread > 0) return unreadable(statement.parsed ? 'relation_not_named: something the statement reads has no table name' : statement.reason);
+  if (!statement.parsed) return { state: 'tokens_only', reason: statement.reason, relations: reading.relations };
+  const names = relationsNotAgreed(statement.root, reading.relations);
+  if (names.length > 0) return unreadable('relations_not_agreed: the relations of the statement could not be read for certain', names.filter((n) => n !== FUNCTION_RELATION));
+  return { state: 'agreed', root: statement.root, relations: reading.relations, commas: reading.commasAfterJoin.length };
+}
+
+/**
+ * The text the grammar reads: without ONLY (PostgreSQL), which it takes for a
+ * table, and with a comma that follows a JOIN of its FROM list as `FULL JOIN`,
+ * because it takes what follows such a comma for a part of the join condition.
+ * No engine accepts a FULL JOIN without a condition, so the analysis tells it
+ * from one that was written. Comments are left out: `FROM t--note` is one
+ * name to it. Only the parse reads this text.
+ */
+function grammarText(sql: string, tokens: StatementToken[], reading: TokenReading, dialect: SqlDialect): string {
+  const gaps = [...tokens, { start: sql.length }].map((t, i) => ({ start: i === 0 ? 0 : tokens[i - 1].end, end: t.start, text: ' ' }));
+  const edits = [
+    ...gaps.filter((g) => sql.slice(g.start, g.end).trim() !== ''),
+    ...reading.commasAfterJoin.map((at) => ({ start: at, end: at + 1, text: ' FULL JOIN ' })),
+    ...(dialect === 'postgresql' ? reading.onlys.map((o) => ({ ...o, text: ' ' })) : []),
+  ].sort((a, b) => b.start - a.start);
+  return edits.reduce((text, e) => `${text.slice(0, e.start)}${e.text}${text.slice(e.end)}`, sql);
+}
+
+const FUNCTION_RELATION = '()';
+
+/** The names of the relations only one of the two readings holds, or holds more often. */
+function relationsNotAgreed(root: any, relations: RelationToken[]): string[] {
+  const counts = new Map<string, { name: string; n: number }>();
+  const add = (name: string, qualified: boolean, by: number) => {
+    const key = `${qualified ? 'q' : 'u'}:${lower(name)}`;
+    const entry = counts.get(key) ?? { name, n: 0 };
+    entry.n += by;
+    counts.set(key, entry);
+  };
+  for (const item of grammarRelations(root)) {
+    if (item.name === null) add(FUNCTION_RELATION, false, 1);
+    else add(item.name, item.qualified, 1);
+  }
+  for (const r of relations) {
+    if (r.fn) add(FUNCTION_RELATION, false, -1);
+    else add(r.parts[r.parts.length - 1].text, r.parts.length > 1, -1);
+  }
+  return [...counts.values()].filter((c) => c.n !== 0).map((c) => c.name);
+}
+
+/** Every relation of a parsed statement, at every depth: tables and CTEs by name, functions and what else is no subquery with a null name. */
+function grammarRelations(root: any): Array<{ name: string | null; qualified: boolean }> {
+  const out: Array<{ name: string | null; qualified: boolean }> = [];
+  const seen = new Set<unknown>();
+  const items = (list: any[]): void => {
+    for (const item of list) {
+      if (!item || typeof item !== 'object' || seen.has(item)) continue;
+      const bracket = bracketedItems(item);
+      if (bracket) {
+        seen.add(item);
+        items(bracket);
+        walk(item.on);
+        continue;
+      }
+      const name = item.expr ? null : ident(item.table);
+      if (name) out.push({ name, qualified: !!ident(item.db) || !!ident(item.schema) });
+      else if (!subqueryAst(item.expr) && !isSelect(item.ast) && item.expr?.type !== 'values' && item.type !== 'values') out.push({ name: null, qualified: false });
+      walk(item);
+    }
+  };
+  const walk = (node: any): void => {
+    if (!node || typeof node !== 'object' || seen.has(node)) return;
+    seen.add(node);
+    if (Array.isArray(node)) {
+      node.forEach(walk);
+      return;
+    }
+    if (isSelect(node) && node.from) items(Array.isArray(node.from) ? node.from : [node.from]);
+    for (const [key, value] of Object.entries(node)) if (key !== 'from' || !isSelect(node)) walk(value);
+  };
+  walk(root);
+  return out;
+}
+
+/** The FROM items inside brackets that are no subquery (`FROM (a JOIN b ON …)`, `FROM (a)`); null for another item. */
+const bracketedItems = (item: any): any[] | null => (item?.expr?.type === 'tables' && Array.isArray(item.expr.expr) ? item.expr.expr : null);
+
+/** What the grammar makes of `SELECT … UNION (SELECT …)`: a FROM item that is the other query, and no join. */
+const isSetOperand = (item: any): boolean => typeof item?.join === 'string' && /^(union|intersect|except|minus)\b/i.test(item.join);
+
+/**
+ * Analyse one SQL statement. Returns `{ parsed: false, reason }` for one that
+ * no grammar reads, whose relations the grammar and the tokens do not agree
+ * on, or that the analyzer cannot read: a statement is never "parsed" with a
+ * relation missing.
+ */
+export function analyzeSql(sql: string, dialect: SqlDialect): SqlAnalysisResult {
+  const statement = readStatement(sql, dialect);
+  if (statement.state !== 'agreed') return notParsed(statement.reason);
+  try {
+    return new Analyzer(getParser(), SQL_PARSER_GRAMMARS[dialect][0], statement.commas).run(statement.root);
   } catch {
     // An AST shape the analyzer does not know: never a partial "parsed" result
     return notParsed('unsupported_construct: the statement uses a construct the analysis does not cover');
@@ -228,6 +367,14 @@ interface DerivedInfo {
 type Source =
   | { kind: 'table'; key: string; qualifiers: string[] }
   | { kind: 'derived'; alias: string; qualifiers: string[]; info: DerivedInfo | null };
+
+/** A FROM item with the sources it brings; `inner` for a bracket, with the scope of its own when it has an alias. */
+interface FromUnit {
+  item: any;
+  sources: Source[];
+  inner: FromUnit[] | null;
+  scope: Scope | null;
+}
 
 interface Scope {
   sources: Source[];
@@ -308,14 +455,20 @@ class Analyzer {
   private readonly filters: SqlAnalysis['filters'] = [];
   private readonly filterSeen = new Set<string>();
   private hasAggregate = false;
+  /** FULL JOINs without a condition read so far. */
+  private readonly conditionless = new Set<any>();
 
   constructor(
     private readonly parser: Parser,
     private readonly database: string,
+    /** Commas after a JOIN, written `FULL JOIN` for the grammar (`grammarText`). */
+    private readonly commas: number,
   ) {}
 
   run(root: any): SqlAnalysis {
     const { scope } = this.visitStatement(root, null);
+    // One more FULL JOIN without a condition than commas: they cannot be told apart
+    if (this.conditionless.size !== this.commas) throw new Error('unsupported FULL JOIN');
     return {
       parsed: true,
       tables: this.tables,
@@ -364,14 +517,12 @@ class Analyzer {
 
     // FROM: sources first, then joins (ON may name any source to its left)
     const from: any[] = Array.isArray(ast.from) ? ast.from : ast.from ? [ast.from] : [];
-    for (const item of from) scope.sources.push(this.sourceOf(item, scope));
+    const operands = from.filter(isSetOperand);
+    const units = this.unitsOf(from.filter((item) => !isSetOperand(item)), scope);
 
     const whereConjuncts = splitAnd(ast.where);
     const consumed = new Set<any>();
-    from.forEach((item, i) => {
-      if (i === 0) return;
-      this.joinOf(item, i, scope, whereConjuncts, consumed);
-    });
+    this.joinUnits(units, scope, whereConjuncts, consumed);
 
     // Columns, filters and nested subqueries of every clause
     for (const col of Array.isArray(ast.columns) ? ast.columns : []) {
@@ -387,7 +538,48 @@ class Analyzer {
     for (const o of Array.isArray(ast.orderby) ? ast.orderby : []) this.walk(o?.expr ?? o, scope);
     if (ast.qualify) this.walk(ast.qualify, scope);
 
-    return { info: this.outputOf(ast, scope), scope };
+    const info = this.outputOf(ast, scope);
+    if (operands.length === 0) return { info, scope };
+    // The other queries of a set operation read their own tables; the columns come from several selects
+    for (const item of operands) this.visitStatement(subqueryAst(item.expr) ?? item.ast, parent);
+    return { info: { columns: new Map(info.order.map((name) => [lower(name), null])), star: null, order: info.order }, scope };
+  }
+
+  /**
+   * The FROM items with the sources each brings. A bracket without an alias
+   * brings the sources inside it, which the rest of the statement names; one
+   * with an alias (`(a JOIN b ON …) AS j`) hides them, and its columns are
+   * not traced.
+   */
+  private unitsOf(items: any[], scope: Scope): FromUnit[] {
+    return items.map((item) => {
+      const inner = bracketedItems(item);
+      if (!inner) {
+        const source = this.sourceOf(item, scope);
+        scope.sources.push(source);
+        return { item, sources: [source], inner: null, scope: null };
+      }
+      const alias = ident(item.as);
+      if (!alias) {
+        const units = this.unitsOf(inner, scope);
+        return { item, sources: units.flatMap((u) => u.sources), inner: units, scope: null };
+      }
+      const own: Scope = { sources: [], ctes: scope.ctes, parent: scope.parent };
+      const units = this.unitsOf(inner, own);
+      const source: Source = { kind: 'derived', alias, qualifiers: [lower(alias)], info: null };
+      scope.sources.push(source);
+      return { item, sources: [source], inner: units, scope: own };
+    });
+  }
+
+  /** The joins between the units of one FROM list, those inside a bracket first. */
+  private joinUnits(units: FromUnit[], scope: Scope, whereConjuncts: any[], consumed: Set<any>): void {
+    const left: Source[] = [];
+    units.forEach((unit, i) => {
+      if (unit.inner) this.joinUnits(unit.inner, unit.scope ?? scope, unit.scope ? [] : whereConjuncts, consumed);
+      if (i > 0) this.joinOf(unit.item, left, unit.sources, scope, whereConjuncts, consumed);
+      left.push(...unit.sources);
+    });
   }
 
   /** A FROM item as a source; base tables are recorded. */
@@ -421,38 +613,43 @@ class Analyzer {
     return { kind: 'derived', alias: alias ?? '(expression)', qualifiers: alias ? [lower(alias)] : [], info: null };
   }
 
-  /** The join that brings FROM item `i` in, from its ON, its USING or (comma joins) the WHERE equalities. */
-  private joinOf(item: any, i: number, scope: Scope, whereConjuncts: any[], consumed: Set<any>): void {
-    const right = scope.sources[i];
-    const implicit = !item.join;
+  /**
+   * The join that brings a FROM item in, from its ON, its USING or (comma
+   * joins) the WHERE equalities. `left` holds the sources of its list before
+   * it, `right` its own: one, or those of a bracket.
+   */
+  private joinOf(item: any, left: Source[], right: Source[], scope: Scope, whereConjuncts: any[], consumed: Set<any>): void {
+    const using = Array.isArray(item.using) && item.using.length > 0;
+    const comma = String(item.join ?? '').toUpperCase() === 'FULL JOIN' && !item.on && !using;
+    if (comma) this.conditionless.add(item);
+    const implicit = !item.join || comma;
     const type = implicit ? 'IMPLICIT' : String(item.join).toUpperCase();
+    const last = left[left.length - 1];
     const pairs: Array<{ left: Resolved; right: Resolved }> = [];
 
-    if (Array.isArray(item.using) && item.using.length > 0) {
+    if (using) {
+      // Which table of a bracket holds the column is not known
+      if (right.length > 1) throw new Error('unsupported USING');
       for (const u of item.using) {
         const column = ident(u);
         if (!column) continue;
         // The left side is a CTE or subquery to the left that outputs the column, else the item just before
-        const derived = scope.sources
-          .slice(0, i)
-          .reverse()
-          .find((s) => s.kind === 'derived' && s.info?.columns.has(lower(column)));
-        const left = derived ?? scope.sources[i - 1];
-        pairs.push({ left: this.resolveIn(left, column), right: this.resolveIn(right, column) });
+        const derived = [...left].reverse().find((s) => s.kind === 'derived' && s.info?.columns.has(lower(column)));
+        pairs.push({ left: this.resolveIn(derived ?? last, column), right: this.resolveIn(right[0], column) });
       }
     } else {
       const conjuncts = implicit ? whereConjuncts : splitAnd(item.on);
       for (const c of conjuncts) {
         const pair = this.columnEquality(c, scope);
+        const isRight = (r: Resolved) => right.includes(r.source!);
         // Comma joins: only equalities between this item and a source to its left
-        if (pair && (pair.left.source === right || pair.right.source === right) && pair.left.source !== pair.right.source) {
-          const leftIdx = scope.sources.indexOf(pair.left.source!);
-          const rightIdx = scope.sources.indexOf(pair.right.source!);
-          if (leftIdx < 0 || rightIdx < 0 || leftIdx > i || rightIdx > i) {
+        if (pair && isRight(pair.left) !== isRight(pair.right)) {
+          const [l, r] = isRight(pair.right) ? [pair.left, pair.right] : [pair.right, pair.left];
+          if (!left.includes(l.source!)) {
             if (!implicit) this.filterWalk(c, scope, 'where');
             continue;
           }
-          pairs.push(pair.right.source === right ? pair : { left: pair.right, right: pair.left });
+          pairs.push({ left: l, right: r });
           if (implicit) consumed.add(c);
           // Record the columns of the join condition
           this.walk(c, scope);
@@ -463,7 +660,7 @@ class Analyzer {
     }
 
     if (pairs.length === 0) {
-      this.joins.push({ left: sideName(scope.sources[i - 1], null), right: sideName(right, null), on: [], type });
+      this.joins.push({ left: sideName(last, null), right: sideName(right[0], null), on: [], type });
       return;
     }
     // One join per pair of tables the conditions connect (a derived side traces to its base tables)

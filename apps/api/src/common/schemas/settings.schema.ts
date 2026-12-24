@@ -535,6 +535,10 @@ export const fastPathSettingsSchema = z.object({
  * - `sourceChanges` (OD.17, #585): refuse, with the reason, a question that
  *   needs an element an open breaking finding of the Ontology Doctor names. A
  *   diagnosis older than `maxAgeHours` is not used.
+ * - `datasetsOnly` (#736): a statement that reads anything but the datasets of
+ *   the model is not sent. On by default: a safety rule in code, with no model
+ *   call. A model with a query dataset, and the SQL a person saves, are checked
+ *   whatever this says.
  */
 export const guardsSettingsSchema = z.object({
   conceptCoverage: z.object({ enabled: z.boolean().default(true) }).default({}),
@@ -560,6 +564,7 @@ export const guardsSettingsSchema = z.object({
       maxAgeHours: z.number().int().min(1).max(720).default(48),
     })
     .default({}),
+  datasetsOnly: z.object({ enabled: z.boolean().default(true) }).default({}),
 });
 
 export type GuardSettings = z.infer<typeof guardsSettingsSchema>;
@@ -577,6 +582,7 @@ export const guardsSettingsPatchSchema = z.object({
   information: guardsSettingsSchema.shape.information.removeDefault().partial().optional(),
   metricConformance: guardsSettingsSchema.shape.metricConformance.removeDefault().partial().optional(),
   sourceChanges: guardsSettingsSchema.shape.sourceChanges.removeDefault().partial().optional(),
+  datasetsOnly: guardsSettingsSchema.shape.datasetsOnly.removeDefault().partial().optional(),
 });
 
 export type GuardSettingsPatch = z.infer<typeof guardsSettingsPatchSchema>;

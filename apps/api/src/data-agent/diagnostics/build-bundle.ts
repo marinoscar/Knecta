@@ -854,6 +854,7 @@ function buildChecks(meta: Rec, routing: Rec | null): DiagnosticBundle['checks']
   const answerCheck = rec(meta.answerCheck);
   const conformance = rec(rec(meta.guards)?.metricConformance);
   const sourceChanges = rec(rec(meta.guards)?.sourceChanges);
+  const datasetsOnly = rec(rec(meta.guards)?.datasetsOnly);
   const lineage = rec(meta.dataLineage);
   return {
     verification: v
@@ -922,6 +923,16 @@ function buildChecks(meta: Rec, routing: Rec | null): DiagnosticBundle['checks']
               runId: str(sourceChanges.runId),
               ageHours: num(sourceChanges.ageHours),
               reason: str(sourceChanges.reason),
+            },
+          }
+        : {}),
+      ...(datasetsOnly
+        ? {
+            datasetsOnly: {
+              checked: bool(datasetsOnly.checked),
+              statements: num(datasetsOnly.statements),
+              refusedStatements: num(datasetsOnly.refusedStatements),
+              inconclusive: num(datasetsOnly.inconclusive),
             },
           }
         : {}),

@@ -484,6 +484,8 @@ const ChecksSchema = z.object({
     sourceChanges: z
       .object({ checked: boolOrNull, matched: names, findingCodes: names, runId: strOrNull, ageHours: numOrNull, reason: strOrNull })
       .optional(),
+    /** Absent when the guard is off or no statement was looked at (#736). Counts only: what was refused may be any name the model wrote. */
+    datasetsOnly: z.object({ checked: boolOrNull, statements: numOrNull, refusedStatements: numOrNull, inconclusive: numOrNull }).optional(),
     fanOut: z.array(z.object({ stepId: numOrNull, classification: strOrNull, measureDatasets: names, reasons: z.array(Text) })),
   }),
   /** `metadata.evidence` without its SQL (see `queries`) and without concept definitions. */

@@ -1,4 +1,4 @@
-import { DATASET_NAME_REDEFINED, QueryDatasets, isDatasetStatementRefused } from './dataset-statement';
+import { DATASET_NAME_REDEFINED, QueryDatasets, TABLE_NOT_A_DATASET, isDatasetStatementRefused } from './dataset-statement';
 import { sentDatasetsOf, withQueryDatasets } from './dataset-statement-discovery';
 
 const QUERY = 'SELECT c.id FROM public.customers c WHERE c.active';
@@ -14,10 +14,9 @@ function discovery() {
 }
 
 describe('withQueryDatasets (#674)', () => {
-  it('returns the service itself when the model has no query dataset', () => {
+  it('returns the service itself without a model', () => {
     const d = discovery();
     expect(withQueryDatasets(d, null)).toBe(d);
-    expect(withQueryDatasets(d, new QueryDatasets({ semantic_model: [{ datasets: [{ name: 'orders', source: 'public.orders' }] }] }, SOURCES))).toBe(d);
   });
 
   it('sends the statement with the query in front, and hands back the dataset names only', async () => {
@@ -70,5 +69,62 @@ describe('withQueryDatasets (#674)', () => {
     const wrapped = withQueryDatasets(d, new QueryDatasets(model(), SOURCES));
     const error = await wrapped.executeQuery('c1', 'SELECT x FROM active_customers', 1, 'shop').catch((e: unknown) => e);
     expect(sentDatasetsOf(error)).toEqual(['active_customers']);
+  });
+});
+
+describe('withQueryDatasets for a model of tables only (#736)', () => {
+  const tables = () => new QueryDatasets({ semantic_model: [{ datasets: [{ name: 'orders', source: 'shop.public.orders', fields: [] }] }] }, SOURCES);
+  const DECOY = 'SELECT s.pay FROM hr.salaries s';
+
+  it('sends a statement over datasets as written, dry run and execution, and tells it once', async () => {
+    const d = discovery();
+    const onDatasetsOnly = jest.fn();
+    const wrapped = withQueryDatasets(d, tables(), { onDatasetsOnly });
+    const sql = 'SELECT  o.id FROM public.orders o -- note';
+    await wrapped.validateQuery('c1', sql, 'shop');
+    await wrapped.executeQuery('c1', sql, 5, 'shop');
+    expect(d.validateQuery).toHaveBeenCalledWith('c1', sql, 'shop');
+    expect(d.executeQuery).toHaveBeenCalledWith('c1', sql, 5, 'shop');
+    expect(onDatasetsOnly.mock.calls).toEqual([[{ status: 'passed', relations: [] }]]);
+    expect(wrapped.other()).toBe('kept');
+  });
+
+  it('refuses any other table: a failed dry run that names it, and an execution that throws', async () => {
+    const d = discovery();
+    const onDatasetsOnly = jest.fn();
+    const wrapped = withQueryDatasets(d, tables(), { onDatasetsOnly });
+    const dry = await wrapped.validateQuery('c1', DECOY, 'shop');
+    expect(dry.data).toMatchObject({ ok: false, code: TABLE_NOT_A_DATASET, error: expect.stringContaining('hr.salaries') });
+    const thrown = await wrapped.executeQuery('c1', DECOY, 5, 'shop').catch((e: unknown) => e);
+    expect(isDatasetStatementRefused(thrown)).toBe(true);
+    expect((thrown as Error).message).not.toContain('s.pay');
+    expect(d.validateQuery).not.toHaveBeenCalled();
+    expect(d.executeQuery).not.toHaveBeenCalled();
+    expect(onDatasetsOnly.mock.calls).toEqual([[{ status: 'refused', relations: ['hr.salaries'] }]]);
+  });
+
+  it('a statement that writes is refused as one that writes, before its tables', async () => {
+    const d = discovery();
+    const wrapped = withQueryDatasets(d, tables());
+    await expect(wrapped.executeQuery('c1', 'DELETE FROM hr.salaries', 5, 'shop')).rejects.toThrow(/read-only|read only/i);
+    expect(d.executeQuery).not.toHaveBeenCalled();
+  });
+
+  it('off behaves as before: anything is sent and nothing is told; the switch is read at each statement', async () => {
+    const d = discovery();
+    const onDatasetsOnly = jest.fn();
+    const options = { datasetsOnly: true, onDatasetsOnly };
+    const wrapped = withQueryDatasets(d, tables(), options);
+    options.datasetsOnly = false;
+    await wrapped.validateQuery('c1', DECOY, 'shop');
+    expect(d.validateQuery).toHaveBeenCalledWith('c1', DECOY, 'shop');
+    expect(onDatasetsOnly).not.toHaveBeenCalled();
+  });
+
+  it('off does not switch off the rule of a model with a query dataset (#674)', async () => {
+    const d = discovery();
+    const wrapped = withQueryDatasets(d, new QueryDatasets(model(), SOURCES), { datasetsOnly: false });
+    expect((await wrapped.validateQuery('c1', DECOY, 'shop')).data).toMatchObject({ ok: false, code: TABLE_NOT_A_DATASET });
+    expect(d.validateQuery).not.toHaveBeenCalled();
   });
 });

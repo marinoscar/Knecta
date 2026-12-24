@@ -11,7 +11,8 @@ import { semanticContextFromPack } from './utils/semantic-context-from-pack';
 import { createWebSearchTool } from './tools';
 import { DataAgentMessageMetadata, DiscoveryResult, JoinPlanArtifact, RoutingInfo, ConceptCoverageInfo } from './types';
 import { SOURCE_CHANGED, SourceChangeGuard } from './utils/source-changes';
-import { sourceChangesCaveats } from './utils/result-caveats';
+import { datasetsOnlyCaveats, sourceChangesCaveats } from './utils/result-caveats';
+import { datasetsOnlyRecorder } from './utils/datasets-only';
 import { DoctorReadService } from '../../ontologies/doctor/doctor-read.service';
 import { DataAgentTracer } from './utils/data-agent-tracer';
 import type { SemanticContext } from './prompts/metrics.prompt';
@@ -255,11 +256,13 @@ export class DataAgentAgentService {
       sources: modelSources,
     });
     // Query datasets (#674): the model names each as a relation, and the statement is completed with its
-    // checked query at the moment it is sent. A model with none keeps the service as it is.
+    // checked query at the moment it is sent. Of a model with none, a statement goes as written once every
+    // relation it reads is a dataset (#736, `guards.datasetsOnly`).
     const queryDatasets = new QueryDatasets(semanticModel.model, modelSources);
     // #676: a statement over datasets whose query reads several connections runs in DuckDB; the row cap of
     // its tables is that of a cross-connection input (#649), known once the settings are read below
-    const engineOptions: { rowCap?: number } = {};
+    const datasetsOnly = datasetsOnlyRecorder();
+    const engineOptions: { rowCap?: number; datasetsOnly?: boolean; onDatasetsOnly?: typeof datasetsOnly.record } = { onDatasetsOnly: datasetsOnly.record };
     const discoveryService = withQueryDatasets(this.discoveryService, queryDatasets, engineOptions);
     const connectionId = sources ? '' : modelSources[0].connectionId;
     const databaseName = sources ? '' : (modelSources[0].databaseName ?? '');
@@ -287,6 +290,7 @@ export class DataAgentAgentService {
     // exchanges in full, all within a token budget.
     const agentSettings = await this.agentSettings();
     engineOptions.rowCap = agentSettings.research.intermediateRowCap;
+    engineOptions.datasetsOnly = agentSettings.guards.datasetsOnly?.enabled !== false;
     // DA5.1: activity events, the model call time limit and visible retries
     const activityOptions = this.activityOptions(agentSettings, startedAt);
     const activity = createActivityEmitter(onEvent, activityOptions);
@@ -446,6 +450,7 @@ export class DataAgentAgentService {
         databaseName,
         databaseType,
         sources,
+        datasetsOnly,
         agentSettings,
         conversationContext,
         effectivePreferences,
@@ -625,7 +630,10 @@ export class DataAgentAgentService {
       ]);
 
       const sourceChangesOutcome = sourceChanges?.outcome() ?? null;
-      const caveats = [...new Set([...(explainerOutput?.caveats ?? []), ...sourceChangesCaveats(sourceChangesOutcome)])];
+      const datasetsOnlyOutcome = datasetsOnly.outcome();
+      const caveats = [
+        ...new Set([...(explainerOutput?.caveats ?? []), ...sourceChangesCaveats(sourceChangesOutcome), ...datasetsOnlyCaveats(datasetsOnlyOutcome)]),
+      ];
       const metadata: DataAgentMessageMetadata = {
         toolCalls: finalState.toolCalls || [],
         tokensUsed: finalState.tokensUsed || { prompt: 0, completion: 0, total: 0 },
@@ -659,11 +667,12 @@ export class DataAgentAgentService {
         ...(explainerOutput?.evidence
           ? { evidence: explainerOutput.evidence }
           : {}),
-        ...(explainerOutput?.metricConformance || sourceChangesOutcome
+        ...(explainerOutput?.metricConformance || sourceChangesOutcome || datasetsOnlyOutcome
           ? {
               guards: {
                 ...(explainerOutput?.metricConformance ? { metricConformance: explainerOutput.metricConformance } : {}),
                 ...(sourceChangesOutcome ? { sourceChanges: sourceChangesOutcome } : {}),
+                ...(datasetsOnlyOutcome ? { datasetsOnly: datasetsOnlyOutcome } : {}),
               },
             }
           : {}),
@@ -833,6 +842,8 @@ export class DataAgentAgentService {
     sources?: AnswerSources | null;
     /** The warehouse calls of the run, completing statements over query datasets (#674). */
     discoveryService: DiscoveryService;
+    /** What the datasets-only guard said of the statements sent through `discoveryService` (#736). */
+    datasetsOnly: ReturnType<typeof datasetsOnlyRecorder>;
     agentSettings: Awaited<ReturnType<DataAgentAgentService['agentSettings']>>;
     conversationContext: string;
     effectivePreferences: Array<{ key: string; value: string; source: string }>;
@@ -1001,8 +1012,13 @@ export class DataAgentAgentService {
       const report = run.report;
       const content = report?.report.answer ?? run.answer ?? '';
       const sourceChangesOutcome = sourceChanges?.outcome() ?? null;
+      const datasetsOnlyOutcome = ctx.datasetsOnly.outcome();
       const caveats = [
-        ...new Set([...(report?.caveats.length ? report.caveats : run.scope.caveats), ...sourceChangesCaveats(sourceChangesOutcome)]),
+        ...new Set([
+          ...(report?.caveats.length ? report.caveats : run.scope.caveats),
+          ...sourceChangesCaveats(sourceChangesOutcome),
+          ...datasetsOnlyCaveats(datasetsOnlyOutcome),
+        ]),
       ];
       const metadata: DataAgentMessageMetadata = {
         ...common,
@@ -1017,7 +1033,14 @@ export class DataAgentAgentService {
                   : run.cannotAnswer,
             }
           : {}),
-        ...(sourceChangesOutcome ? { guards: { sourceChanges: sourceChangesOutcome } } : {}),
+        ...(sourceChangesOutcome || datasetsOnlyOutcome
+          ? {
+              guards: {
+                ...(sourceChangesOutcome ? { sourceChanges: sourceChangesOutcome } : {}),
+                ...(datasetsOnlyOutcome ? { datasetsOnly: datasetsOnlyOutcome } : {}),
+              },
+            }
+          : {}),
         ...(run.executedQueries.length ? { executedQueries: run.executedQueries } : {}),
         ...sourcesMetadata(ctx.sources, run.executedQueries),
         ...(report?.evidence?.datasets?.length ? { datasetsUsed: report.evidence.datasets } : {}),

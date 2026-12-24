@@ -27,7 +27,7 @@ const chat = {
     name: 'O',
     status: 'ready',
     semanticModelId: 'sm-1',
-    semanticModel: { id: 'sm-1', sources: [{ key: 'main', connectionId: 'conn-1', databaseName: null, connection: { name: 'Main', dbType: 'postgresql' } }] },
+    semanticModel: { id: 'sm-1', model: { semantic_model: [{ datasets: [{ name: 'orders', source: 'public.orders', fields: [] }] }] }, sources: [{ key: 'main', connectionId: 'conn-1', databaseName: null, connection: { name: 'Main', dbType: 'postgresql' } }] },
   },
 };
 

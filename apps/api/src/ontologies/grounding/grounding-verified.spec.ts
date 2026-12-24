@@ -54,6 +54,15 @@ describe('GroundingService verified examples (DA2.15)', () => {
   beforeEach(() => {
     prisma = {
       dataAgentVerifiedQuery: { findMany: jest.fn().mockResolvedValue(rows) },
+      ontology: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: ONTOLOGY,
+          semanticModel: {
+            model: { semantic_model: [{ datasets: CATALOG.map((d) => ({ name: d.name, source: d.source, fields: [] })) }] },
+            sources: [{ key: 'main', connectionId: 'conn-1', databaseName: 'shop', connection: { name: 'Shop', dbType: 'postgresql' } }],
+          },
+        }),
+      },
     };
     verified = new VerifiedQueriesService(prisma, {} as any, {} as any);
     const neoOntology: any = {
@@ -70,6 +79,14 @@ describe('GroundingService verified examples (DA2.15)', () => {
     jest.spyOn(resolver, 'getTopology').mockResolvedValue(TOPOLOGY);
     settings = { getSettings: jest.fn().mockResolvedValue({}) };
     service = new GroundingService(neoOntology, neoVector, embedding, resolver, settings, undefined, verified);
+  });
+
+  it('an example that reads a table which is no dataset never reaches the pack; the pack says so (#736)', async () => {
+    prisma.dataAgentVerifiedQuery.findMany.mockResolvedValue([...rows, { id: 'vq-decoy', question: 'Salaries', sql: 'SELECT s.pay FROM hr.salaries s', notes: null, embedding: at(0.99) }]);
+    const pack = await service.buildContextPack(ONTOLOGY, 'Revenue by region');
+    expect(pack.verifiedExamples!.map((e) => e.id)).toEqual(['vq-high', 'vq-mid', 'vq-edge']);
+    expect(pack.warnings).toContain('verified_examples_not_datasets');
+    expect(JSON.stringify(pack)).not.toContain('salaries');
   });
 
   it('returns the top 3 active examples at or above the default threshold 0.75, best first, with scores', async () => {

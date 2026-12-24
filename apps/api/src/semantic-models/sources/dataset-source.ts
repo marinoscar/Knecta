@@ -314,6 +314,18 @@ export function parseDatasetSource(dataset: unknown, sources: readonly SourceRef
   };
 }
 
+/**
+ * The table of a dataset whose `source` is one bare name (a hand-written
+ * document), with its connection; null for every other dataset. No catalog
+ * place is known for it, so it is read by that name only (#736).
+ */
+export function bareTable(dataset: unknown, sources: readonly SourceRef[] = []): { connectionId: string | null; table: string } | null {
+  if (isQueryDataset(dataset, sources)) return null;
+  const names = sourceNames(isObj(dataset) ? dataset.source : null, databasesOf(sources));
+  if (names?.length !== 1) return null;
+  return { connectionId: sourceOfDataset(dataset, sources)?.connectionId ?? null, table: names[0] };
+}
+
 /** The table of a table dataset; null for a query dataset and for a `source` that names no table. */
 export function datasetTable(dataset: unknown, sources: readonly SourceRef[] = []): DatasetSource | null {
   const parsed = parseDatasetSource(dataset, sources);
