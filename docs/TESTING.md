@@ -1217,7 +1217,7 @@ BENCHMARK_E2E_IT=1 POSTGRES_HOST=127.0.0.1 POSTGRES_DB=appdb_677 \
 
 Without Neo4j, a local run can add `E2E_MEMORY_GRAPH=1`, which holds the graph in memory. It is refused when `CI` is set. The spec switches `dataAgent.guards.sourceChanges` on and lowers `dataAgent.research.intermediateRowCap` for one step, and puts both back.
 
-CI runs the other opt-in PostgreSQL specs of query datasets in the job **Dataset Query Integration** (`dataset-query-integration` in `.github/workflows/ci.yml`): `dataset-query-authoring.pg`, `dataset-query-test.pg`, `dataset-query-proofs.pg`, `dataset-query-readers.pg`, `dataset-query-data-agent.pg`, `dataset-query-cross-source.pg` and `dataset-query-cross-source-fidelity.adversarial.pg`, with `dataset-query-cross-source-timezone.pg` as its own step under `TZ=Asia/Tokyo`.
+CI runs the other opt-in PostgreSQL specs of query datasets in the job **Dataset Query Integration** (`dataset-query-integration` in `.github/workflows/ci.yml`): `dataset-query-authoring.pg`, `dataset-query-test.pg`, `dataset-query-proofs.pg`, `dataset-query-readers.pg`, `dataset-query-data-agent.pg`, `dataset-query-cross-source.pg` and `dataset-query-cross-source-fidelity.adversarial.pg`, with `dataset-query-cross-source-timezone.pg` as its own step under `TZ=Asia/Tokyo`. The job also runs `semantic-model-relationship-proof.pg`, the relationship proof over tables: the fixture's joins, and the counts of the proof statements (#759).
 
 ## Test Configuration
 

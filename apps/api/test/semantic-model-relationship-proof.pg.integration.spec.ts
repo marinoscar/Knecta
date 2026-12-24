@@ -180,6 +180,13 @@ describeIfDb('Relationship proof on the fixture database (PostgreSQL integration
     }
   });
 
+  afterAll(async () => {
+    const client = new Client({ ...pg, database });
+    await client.connect();
+    await client.query(`DROP SCHEMA IF EXISTS ${FIXTURE_SCHEMA} CASCADE`);
+    await client.end();
+  });
+
   const proofOf = (from: string, col: string, to: string) => {
     const r = proposals.find((x) => x.from === from && x.fromColumns.join() === col && x.to === to);
     expect(r).toBeDefined();
