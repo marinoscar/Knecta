@@ -48,6 +48,7 @@ export function createProveRelationshipsNode(
         datasets: state.datasets,
         profiles: state.tableProfiles ?? [],
         timeoutMs: options.timeoutMs,
+        sources: state.sources,
       };
       proofs = await Promise.all(
         proposals.map(async (r) => {
