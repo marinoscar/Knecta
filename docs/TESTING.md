@@ -1123,6 +1123,8 @@ docker rm -f pg-doctor neo4j-doctor
 
 The variables are those of the CI job **Ontology Doctor End to End** (`.github/workflows/ci.yml`). The PostgreSQL user needs to create databases and roles; each spec makes, migrates and drops a database of its own. Replace the two containers with your own servers if you have them.
 
+A rebuild answers while the ontology is still building, so a spec that rebuilds waits for the `ontology.rebuilt` audit event and then reads `build.report.verifiedQueries` from the ontology.
+
 The other real-database specs of the Doctor are `test/ontology-doctor-*.pg.integration.spec.ts` and run the same way, with `'ontology-doctor.*\.pg'` as the pattern.
 
 `test/ontology-doctor-query-datasets.pg.integration.spec.ts` covers datasets from a query (#675): a dropped table, a dropped column, a repeated key and a function that writes, through the HTTP API, with one PostgreSQL as application database and warehouse. It needs only PostgreSQL (the graph check is replaced by a stand-in) and no LLM key:

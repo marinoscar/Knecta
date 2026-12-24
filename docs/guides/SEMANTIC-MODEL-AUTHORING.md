@@ -154,6 +154,8 @@ Knecta reads each table on its own connection, read-only, then joins the rows it
 - It is slower than a query on one connection.
 - It works only inside Knecta. The export keeps the query, but other tools cannot run it.
 
+<img src="../ux/screenshots/web-semantic-model-query-dataset-connections-type-not-supported-desktop-dark.png" alt="Test refusing a table because a column type cannot be carried exactly into the join" width="100%">
+
 <img src="../ux/screenshots/web-semantic-model-query-dataset-connections-too-large-desktop-dark.png" alt="Test stopped because one table has more rows than the limit" width="100%">
 
 Design picture: [a query over two connections](../ux/mocks/semantic-model-query-datasets/05-two-connections.png). Rules: [Several connections](../specs/SEMANTIC-MODELS.md#several-connections-676).
@@ -206,6 +208,8 @@ A failure that only rows cause, such as a division by zero, passes the quick che
 | Could not be checked | The connection, a permission, the time limit or the row limit stopped the check | Fix that, then run the check-up again |
 
 "Could not be checked" never counts as healthy. The finding says what to do for its reason: for example give the login the right to read a table, narrow a table over the row limit with a view, or leave out or cast a column that cannot be carried into a join over several connections.
+
+<img src="../ux/screenshots/web-ontology-doctor-query-dataset-input-type-desktop-dark.png" alt="Doctor finding for a column type that cannot be carried, with what to do" width="100%">
 
 <img src="../ux/screenshots/web-ontology-doctor-query-dataset-table-removed-desktop-dark.png" alt="Finding for a query that reads a removed table, with what it affects and the treatment" width="100%">
 

@@ -2164,6 +2164,7 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet>-<light|dark>.png`
 | `semantic-model-query-dataset-connections` | `/semantic-models/m-1/datasets?dataset=orders&addDataset=1` (a query over two connections) | desktop, phone | light, dark |
 | `semantic-model-query-dataset-connections-result` | `/semantic-models/m-1/datasets?dataset=orders&addDataset=1` (the rows read on each connection) | desktop, phone | light, dark |
 | `semantic-model-query-dataset-connections-too-large` | `/semantic-models/m-1/datasets?dataset=orders&addDataset=1` (a table over the row limit) | desktop, phone | light, dark |
+| `semantic-model-query-dataset-connections-type-not-supported` | `/semantic-models/m-1/datasets?dataset=orders&addDataset=1` (a table refused for a column type that cannot be carried exactly) | desktop, phone | light, dark |
 | `semantic-model-query-dataset-connections-dataset` | `/semantic-models/m-1/datasets?dataset=orders&addDataset=1` (the dataset step over two connections) | desktop, phone | light, dark |
 | `semantic-model-query-dataset-card` | `/semantic-models/m-1/datasets?dataset=customers_360` (a stored query dataset) | desktop, phone | light, dark |
 | `semantic-model-query-dataset-card-connections` | `/semantic-models/m-1/datasets?dataset=customer_support` (one over two connections) | desktop, phone | light, dark |
@@ -2249,6 +2250,7 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet>-<light|dark>.png`
 | `ontology-doctor-query-dataset-table-removed` | `/ontologies/o-1?section=doctor&finding=q-1` (a removed table) | desktop, phone | light, dark |
 | `ontology-doctor-query-dataset-dry-run-failed` | `/ontologies/o-1?section=doctor&finding=q-2` (a query that no longer runs) | desktop, phone | light, dark |
 | `ontology-doctor-query-dataset-key-not-unique` | `/ontologies/o-1?section=doctor&finding=q-3` (a repeated key) | desktop, phone | light, dark |
+| `ontology-doctor-query-dataset-input-type` | `/ontologies/o-1?section=doctor&finding=q-4` (a column type that cannot be carried, with "What to do") | desktop, phone | light, dark |
 | `ontology-doctor-export` | `/ontologies/o-1?section=doctor&view=export` (the Export section, sample open) | desktop, phone | light, dark |
 | `ontology-doctor-healthy` | `/ontologies/o-1?section=doctor` (a healthy verdict) | desktop, phone | light, dark |
 | `ontology-doctor-partial` | `/ontologies/o-1?section=doctor` (nothing found, one layer partly examined, full results older than the model) | desktop, phone | dark |

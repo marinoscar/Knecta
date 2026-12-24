@@ -56,6 +56,12 @@ When the model uses several connections, each is checked on its own. A connectio
 
 A dataset built from a query is checked through its query; see [Datasets from a query](SEMANTIC-MODEL-AUTHORING.md#the-ontology-doctor) for what is checked and how to treat each finding.
 
+When a column of a table cannot be carried into a query over several connections, the finding says what to do about that column.
+
+<p align="center">
+  <img src="../ux/screenshots/web-ontology-doctor-query-dataset-input-type-desktop-dark.png" alt="Finding for a column type that cannot be carried into a query over several connections, with what to do" width="80%">
+</p>
+
 A check-up runs in the background. You can leave the page, or **Cancel** it. One runs at a time for each ontology.
 
 The **Semantic model** card of a quick check-up may say that some relationships and metrics have never been checked. That does not change the verdict; a full examination tests them.

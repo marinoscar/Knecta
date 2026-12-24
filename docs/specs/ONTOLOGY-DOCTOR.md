@@ -697,7 +697,7 @@ While a run is live the state is read every 2 seconds, each read after the one b
 | `refresh_value_index` | Refresh stored values | starts the value index refresh | `ontologies:write` |
 | `rerun_checkup` | Run check-up; Run full examination for a finding only that tier tests; no button for a reason another examination would only repeat (section 4) | starts a quick check-up, or a full examination after its confirmation | `ontologies:write` |
 | `grant_read_access` | Copy the grant statement (or: Copy the request) | the clipboard; the text is shown if the clipboard is unavailable | none |
-| `change_query_input` | no button; done in the warehouse or the query editor. The sentence is shown under "What to do", followed by the confirm step | | |
+| `change_query_input` | Open the dataset, when its params name a dataset; otherwise no button. The sentence is shown under "What to do", followed by the confirm step; the change is made in the warehouse or the query editor | `/semantic-models/:m/datasets?dataset=` | `semantic_models:write` |
 | `test_connection` | Open connections | `/connections` | `connections:test` |
 | `none` | no button | | |
 
