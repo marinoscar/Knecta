@@ -3,7 +3,6 @@ import { ConfigService } from '@nestjs/config';
 import {
   BadRequestException,
   NotFoundException,
-  UnauthorizedException,
 } from '@nestjs/common';
 import { DeviceAuthService } from '../device-auth.service';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -13,6 +12,7 @@ import {
   MockPrismaService,
 } from '../../../test/mocks/prisma.mock';
 import { DeviceCodeStatus } from '@prisma/client';
+import { RawBodyHttpException } from '../../common/exceptions/raw-body-http.exception';
 
 describe('DeviceAuthService', () => {
   let service: DeviceAuthService;
@@ -44,6 +44,7 @@ describe('DeviceAuthService', () => {
         refreshToken: 'mock-refresh-token',
         expiresIn: 900,
       }),
+      recordAudit: jest.fn().mockResolvedValue(undefined),
     } as any;
     mockConfigService = {
       get: jest.fn((key: string, defaultValue?: any) => {
@@ -178,9 +179,10 @@ describe('DeviceAuthService', () => {
 
       try {
         await service.pollForToken(deviceCode);
-        fail('Expected BadRequestException to be thrown');
+        fail('Expected RawBodyHttpException to be thrown');
       } catch (error: any) {
-        expect(error).toBeInstanceOf(BadRequestException);
+        expect(error).toBeInstanceOf(RawBodyHttpException);
+        expect(error.getStatus()).toBe(400);
         expect(error.response.error).toBe('authorization_pending');
       }
     });
@@ -195,9 +197,10 @@ describe('DeviceAuthService', () => {
 
       try {
         await service.pollForToken(deviceCode);
-        fail('Expected BadRequestException to be thrown');
+        fail('Expected RawBodyHttpException to be thrown');
       } catch (error: any) {
-        expect(error).toBeInstanceOf(BadRequestException);
+        expect(error).toBeInstanceOf(RawBodyHttpException);
+        expect(error.getStatus()).toBe(400);
         expect(error.response.error).toBe('access_denied');
       }
     });
@@ -213,9 +216,10 @@ describe('DeviceAuthService', () => {
 
       try {
         await service.pollForToken(deviceCode);
-        fail('Expected BadRequestException to be thrown');
+        fail('Expected RawBodyHttpException to be thrown');
       } catch (error: any) {
-        expect(error).toBeInstanceOf(BadRequestException);
+        expect(error).toBeInstanceOf(RawBodyHttpException);
+        expect(error.getStatus()).toBe(400);
         expect(error.response.error).toBe('expired_token');
       }
 
@@ -246,7 +250,7 @@ describe('DeviceAuthService', () => {
         expiresIn: 900,
       });
 
-      expect(mockAuthService.generateFullTokens).toHaveBeenCalledWith(mockUser);
+      expect(mockAuthService.generateFullTokens).toHaveBeenCalledWith(mockUser, {}, 'device-code-1');
 
       // Should mark as expired to prevent reuse
       expect(mockPrisma.deviceCode.update).toHaveBeenCalledWith({
@@ -261,9 +265,10 @@ describe('DeviceAuthService', () => {
 
       try {
         await service.pollForToken(deviceCode);
-        fail('Expected UnauthorizedException to be thrown');
+        fail('Expected RawBodyHttpException to be thrown');
       } catch (error: any) {
-        expect(error).toBeInstanceOf(UnauthorizedException);
+        expect(error).toBeInstanceOf(RawBodyHttpException);
+        expect(error.getStatus()).toBe(400);
         expect(error.response.error).toBe('invalid_grant');
       }
     });
@@ -280,9 +285,10 @@ describe('DeviceAuthService', () => {
 
       try {
         await service.pollForToken(deviceCode);
-        fail('Expected UnauthorizedException to be thrown');
+        fail('Expected RawBodyHttpException to be thrown');
       } catch (error: any) {
-        expect(error).toBeInstanceOf(UnauthorizedException);
+        expect(error).toBeInstanceOf(RawBodyHttpException);
+        expect(error.getStatus()).toBe(400);
         expect(error.response.error).toBe('invalid_grant');
       }
     });
@@ -307,9 +313,10 @@ describe('DeviceAuthService', () => {
       // Second immediate poll should throw slow_down
       try {
         await service.pollForToken(rateLimitDeviceCode);
-        fail('Expected BadRequestException to be thrown');
+        fail('Expected RawBodyHttpException to be thrown');
       } catch (error: any) {
-        expect(error).toBeInstanceOf(BadRequestException);
+        expect(error).toBeInstanceOf(RawBodyHttpException);
+        expect(error.getStatus()).toBe(400);
         expect(error.response.error).toBe('slow_down');
       }
     });
@@ -575,7 +582,23 @@ describe('DeviceAuthService', () => {
       expect(mockPrisma.deviceCode.findMany).toHaveBeenCalledWith({
         where: {
           userId: 'user-1',
-          status: DeviceCodeStatus.approved,
+          OR: [
+            { status: DeviceCodeStatus.approved },
+            {
+              status: { not: DeviceCodeStatus.denied },
+              refreshTokens: {
+                some: { userId: 'user-1', revokedAt: null, expiresAt: { gt: expect.any(Date) } },
+              },
+            },
+          ],
+        },
+        include: {
+          refreshTokens: {
+            where: { userId: 'user-1', revokedAt: null, expiresAt: { gt: expect.any(Date) } },
+            select: { expiresAt: true },
+            orderBy: { expiresAt: 'desc' },
+            take: 1,
+          },
         },
         orderBy: {
           createdAt: 'desc',
@@ -599,7 +622,7 @@ describe('DeviceAuthService', () => {
       );
     });
 
-    it('should filter by approved status only', async () => {
+    it('should list approved codes and codes with a live refresh token', async () => {
       mockPrisma.deviceCode.findMany.mockResolvedValue([]);
       mockPrisma.deviceCode.count.mockResolvedValue(0);
 
@@ -608,9 +631,17 @@ describe('DeviceAuthService', () => {
       expect(mockPrisma.deviceCode.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
           where: {
-            userId: 'user-1',
-            status: DeviceCodeStatus.approved,
-          },
+          userId: 'user-1',
+          OR: [
+            { status: DeviceCodeStatus.approved },
+            {
+              status: { not: DeviceCodeStatus.denied },
+              refreshTokens: {
+                some: { userId: 'user-1', revokedAt: null, expiresAt: { gt: expect.any(Date) } },
+              },
+            },
+          ],
+        },
         }),
       );
     });
@@ -624,6 +655,8 @@ describe('DeviceAuthService', () => {
         status: DeviceCodeStatus.approved,
       } as any);
       mockPrisma.deviceCode.update.mockResolvedValue({} as any);
+      mockPrisma.refreshToken.updateMany.mockResolvedValue({ count: 2 } as any);
+      mockPrisma.$transaction.mockImplementation(async (ops: any) => Promise.all(ops));
 
       const result = await service.revokeDeviceSession('user-1', 'session-1');
 
@@ -686,6 +719,7 @@ describe('DeviceAuthService', () => {
               },
             },
           ],
+          refreshTokens: { none: { expiresAt: { gt: expect.any(Date) } } },
         },
       });
     });

@@ -8,7 +8,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { createHash, randomBytes } from 'crypto';
-import { Prisma } from '@prisma/client';
+import { DeviceCodeStatus, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AdminBootstrapService } from '../common/services/admin-bootstrap.service';
 import { AllowlistService } from '../allowlist/allowlist.service';
@@ -459,6 +459,7 @@ export class AuthService {
       userRoles: Array<{ role: { name: string } }>;
     },
     options: AccessTokenOptions = {},
+    deviceCodeId?: string,
   ): Promise<FullTokenResponse> {
     // A new session: its sign-in time is now, stored on the refresh token row
     // (created_at) and carried in the access token (auth_time).
@@ -468,7 +469,9 @@ export class AuthService {
     const passwordChangeRequired =
       options.passwordChangeRequired ?? (await this.mustChangePassword(user.id));
     const accessToken = this.generateAccessToken(user, { ...options, passwordChangeRequired, authTime });
-    const refreshToken = await this.createRefreshToken(user.id, authTime);
+    // `deviceCodeId` links the session to the device code it was issued for,
+    // so that revoking the device session can revoke its tokens (#783).
+    const refreshToken = await this.createRefreshToken(user.id, authTime, deviceCodeId);
 
     return {
       accessToken: accessToken.token,
@@ -517,8 +520,14 @@ export class AuthService {
    * Create a new refresh token. `sessionStartedAt` is stored as the row's
    * `created_at`: the session's sign-in time, which a rotation copies to the
    * next row so that it survives refresh (AUTH.6, fresh-session rule).
+   * `deviceCodeId` is the device session the token belongs to; a rotation
+   * copies it too.
    */
-  private async createRefreshToken(userId: string, sessionStartedAt?: Date): Promise<string> {
+  private async createRefreshToken(
+    userId: string,
+    sessionStartedAt?: Date,
+    deviceCodeId?: string | null,
+  ): Promise<string> {
     const refreshTtlDays = this.configService.get<number>(
       'jwt.refreshTtlDays',
       14,
@@ -537,6 +546,7 @@ export class AuthService {
         tokenHash,
         expiresAt,
         ...(sessionStartedAt ? { createdAt: sessionStartedAt } : {}),
+        ...(deviceCodeId ? { deviceCodeId } : {}),
       },
     });
 
@@ -562,6 +572,7 @@ export class AuthService {
             },
           },
         },
+        deviceCode: { select: { status: true } },
       },
     });
 
@@ -571,11 +582,31 @@ export class AuthService {
 
     // Check if revoked
     if (storedToken.revokedAt) {
+      // A token of a device session that its owner revoked (the device code is
+      // `denied`): every token of that session is already revoked, so this is
+      // the cut-off device asking again, not a sign that another session was
+      // stolen. It fails without signing the user out everywhere.
+      if (storedToken.deviceCodeId && storedToken.deviceCode?.status === DeviceCodeStatus.denied) {
+        this.logger.warn(
+          `Refresh refused for revoked device session ${storedToken.deviceCodeId} of user: ${storedToken.userId}`,
+        );
+        throw new UnauthorizedException('Refresh token has been revoked');
+      }
       // Potential token reuse attack - revoke all tokens for user
       await this.revokeAllUserTokens(storedToken.userId);
       this.logger.warn(
         `Refresh token reuse detected for user: ${storedToken.userId}`,
       );
+      throw new UnauthorizedException('Refresh token has been revoked');
+    }
+
+    // A live token of a revoked device session (a rotation that raced the
+    // revocation) is refused and revoked, never rotated.
+    if (storedToken.deviceCodeId && storedToken.deviceCode?.status === DeviceCodeStatus.denied) {
+      await this.prisma.refreshToken.update({
+        where: { id: storedToken.id },
+        data: { revokedAt: new Date() },
+      });
       throw new UnauthorizedException('Refresh token has been revoked');
     }
 
@@ -599,7 +630,11 @@ export class AuthService {
     // The new row keeps the session's sign-in time (created_at), and so does
     // the access token (auth_time).
     const authTime = storedToken.createdAt ?? new Date();
-    const newRefreshToken = await this.createRefreshToken(storedToken.userId, authTime);
+    const newRefreshToken = await this.createRefreshToken(
+      storedToken.userId,
+      authTime,
+      storedToken.deviceCodeId,
+    );
     // A user who still must change the password keeps the limited token.
     const passwordChangeRequired = await this.mustChangePassword(storedToken.userId);
     const accessToken = this.generateAccessToken(storedToken.user, { passwordChangeRequired, authTime });
