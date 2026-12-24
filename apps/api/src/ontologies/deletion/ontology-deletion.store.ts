@@ -30,7 +30,8 @@ const asJson = (steps: DeletionStep[]) => steps as unknown as Prisma.InputJsonVa
  * The rows of `ontology_deletions` (#747, #748): who holds a deletion, and how
  * far it is. Every write of a worker is conditional on its claim token, so a
  * worker that lost its claim changes nothing. Audit rows hold ids, step keys,
- * codes and counts, and are written in the transaction of what they record.
+ * codes, counts and, once it is gone, the name of the ontology; they are
+ * written in the transaction of what they record.
  */
 @Injectable()
 export class OntologyDeletionStore {
@@ -155,9 +156,9 @@ export class OntologyDeletionStore {
       await tx.$executeRaw`SELECT 1 FROM ontologies WHERE id = ${ontologyId}::uuid FOR UPDATE`;
       const { count } = await tx.ontologyDeletion.updateMany({ where: this.held(claim), data: { heartbeatAt: new Date() } });
       if (count === 0) return false;
-      await tx.ontology.delete({ where: { id: ontologyId }, select: { id: true } });
+      const { name } = await tx.ontology.delete({ where: { id: ontologyId }, select: { name: true } });
       const counts = Object.fromEntries(claim.steps.filter((s) => s.total !== null).map((s) => [s.key, s.done]));
-      await this.audit(tx, claim, 'ontology.deleted', { counts });
+      await this.audit(tx, claim, 'ontology.deleted', { name, counts });
       return true;
     }, FINISH_TX_OPTIONS);
   }
