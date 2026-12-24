@@ -308,7 +308,7 @@ Built.
 
 **Writes.** `POST elements` and `PUT elements/:elementId` accept a query dataset when the read-only rules pass and it has a `primary_key`. No connection is opened for this. Refusals: 422 `QUERY_NOT_READ_ONLY`, `QUERY_TABLE_NOT_FOUND` (a table rule: a table in no source of the model) or `PRIMARY_KEY_REQUIRED`; 403 `QUERY_DATASETS_DISABLED`; 422 `QUERY_TOO_LONG` and the source codes; 409 `ELEMENT_EXISTS` also for the same query. `POST elements` runs nothing on the warehouse.
 
-**Replace with another query.** When the normalised text changes, the columns of the new result are read first by a zero-row run, on a dry run too. A field of the fragment whose column is gone is 409 `QUERY_DROPS_FIELDS` (`details.fields`, `details.dependents`), unless the fragment leaves the field out. A query that fails is 422 `QUERY_FAILS` or `QUERY_TABLE_NOT_FOUND`; one that cannot be run is 503 `CONNECTION_UNAVAILABLE`. Nothing is written in either case. A replace that keeps the query runs nothing on the warehouse.
+**Replace with another query.** When the normalised text changes, the columns of the new result are read first by a zero-row run, on a dry run too. A field of the fragment whose column is gone is 409 `QUERY_DROPS_FIELDS` (`details.fields`, `details.dependents`), unless the fragment leaves the field out. A query that fails is 422 `QUERY_FAILS` or `QUERY_TABLE_NOT_FOUND`; one that cannot be run is 503 `CONNECTION_UNAVAILABLE`. Nothing is written in either case. A replace that keeps the query runs nothing on the warehouse. The zero-row run counts toward the 20 query tests per user per minute. A changed query or primary key sets the dataset's stored check to `not_checked` and proves nothing.
 
 **Check.** `POST elements/check` takes a query dataset. In place of the catalog lookup it runs these steps in order:
 
@@ -324,6 +324,8 @@ Built.
 | The primary key has no duplicate | `KEY_NOT_UNIQUE` |
 
 A step that cannot run is `inconclusive`. A refused query is 200 `valid: false` with a problem at `/source` and opens no connection; a missing primary key is 200 `valid: false` with a problem at `/primary_key`. A field of a query dataset is checked against the query result.
+
+**Proofs and dry runs, until #673.** A relationship proof with a query dataset at either end, and a metric dry run that would read one, are `inconclusive` with `QUERY_DATASET_NOT_SUPPORTED_YET` and send nothing to the warehouse.
 
 **Remap.** `POST elements/:elementId/remap` on a field of a query dataset takes a column of the query result (`field-remap.service.ts`). 503 `CATALOG_UNAVAILABLE` when the result columns cannot be read.
 
@@ -489,6 +491,8 @@ The web (#672) states under the input what AI sees. A draft marks "Drafted by AI
 ## 14. Readers of the model, ontology and Data Agent
 
 ### 14.1 Readers (#673)
+
+Until #673 the proof and the dry run are `inconclusive` for a query dataset (section 8.4) and drift skips it without saying so.
 
 | Reader | With a query dataset |
 |---|---|
@@ -705,7 +709,7 @@ Where this section and an earlier point differ, this section says what was built
 73. **The origin is `user`.** The first design said `manual`; the origin enum has no such value.
 74. **`from-query` answers its own shape** (section 8.3): the answer of `POST elements` for a dataset, with `fragment`, `warnings` and `check`. It is not the shape of `from-table`.
 75. **The stored row carries the check result** of the create (`check_status`, reason code, evidence with `recheckedAt`). A check that fails or is inconclusive does not stop the create.
-76. **A replace does not reset or repeat that result.** The dataset row keeps the outcome of the create when the query changes. `elements/check` stores nothing and `recheck` takes no dataset.
+76. **A replace resets that result when it no longer applies, and repeats nothing.** A changed normalised query or `primary_key` sets the dataset row to `not_checked`, with no reason code and evidence `{ queryEdited: true }` or `{ primaryKeyEdited: true }`. A replace that changes neither keeps it. `elements/check` stores nothing and `recheck` takes no dataset.
 77. **The row result does not block an accept by itself.** A filtered bulk accept leaves out a dataset whose check failed or is inconclusive; `PATCH` and an accept by ids take it.
 78. **`PUT` with a changed query runs a zero-row run on a dry run too,** so the preview can answer `QUERY_DROPS_FIELDS`, 422 or 503.
 79. **`PRIMARY_KEY_REQUIRED` applies to every write of a query dataset** and is also a check reason.
@@ -715,4 +719,12 @@ Where this section and an earlier point differ, this section says what was built
 83. **Remap answers 503 `CATALOG_UNAVAILABLE`** for unreadable result columns, the code it uses for a table.
 84. **Nulls are checked before duplicates:** two rows with no key also group as one duplicated key, and the null is the cause.
 85. **The key statements quote with `"`** (PostgreSQL, Snowflake and DuckDB), over the result's own column names, and each ends with `LIMIT 1`.
-86. **Not exercised:** Snowflake and DuckDB, and the new route over HTTP. Relationship proofs and other readers over a query dataset are #673.
+86. **Not exercised:** Snowflake and DuckDB. Relationship proofs and other readers over a query dataset are #673.
+87. **A `PUT` that runs the zero-row run counts as a query test** (20 per user per minute, 429 `RATE_LIMITED`), dry run included. A replace that keeps the query is not counted.
+88. **A proof or metric dry run over a query dataset sends nothing to the warehouse** and is `inconclusive` with `QUERY_DATASET_NOT_SUPPORTED_YET`: it names tables, and a query dataset has none. This covers `elements/check`, `recheck`, generation, regeneration and the Doctor's full examination, until #673 and #675. The guards are in `proveRelationship` and `dryRunMetric`.
+89. **The Doctor export leaves that reason out for now** (the allow-list in `doctor-export.ts`), and the finding sentences have no entry for it.
+90. **Known limit: the parser refuses a doubled quote in an alias, and in some table name positions** (`AS "a""b"`), as `not_parsed`. It fails closed.
+91. **Known limit: the two guards recognise a query dataset from the document alone,** without the model's sources.
+92. **Known limit: `drafts/` and `suggestions/` put the query text into the model prompt as the table label.** To be reviewed in #673.
+93. **Known limit: drift skips a query dataset without saying so** until #673.
+94. **Not tested over HTTP: the 429 of a `PUT`.** It is tested at service level.

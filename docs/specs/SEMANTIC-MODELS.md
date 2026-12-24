@@ -622,15 +622,25 @@ A row from the first is `KEY_HAS_NULLS`, a row from the second `KEY_NOT_UNIQUE`.
 
 **`POST elements`** takes a query dataset when the read-only rules pass and it has a primary key. It opens no connection and runs no check, so the row is `not_checked`.
 
-**`PUT elements/:elementId`** follows the same rules. When the normalised query changes, the columns of the new result are read first (zero-row run, on a dry run too). A field of the fragment whose column is gone is 409 `QUERY_DROPS_FIELDS` with `details.fields` and `details.dependents`: the relationships that join on such a field and the metrics whose formula names its column. Nothing is rewritten. A field the fragment leaves out may go when its column is gone; one whose column is still there is 422 `FIELDS_REMOVED` as usual. A query that fails is 422; one that cannot be run is 503 and nothing is written.
+**`PUT elements/:elementId`** follows the same rules. When the normalised query changes, the columns of the new result are read first (zero-row run, on a dry run too). A field of the fragment whose column is gone is 409 `QUERY_DROPS_FIELDS` with `details.fields` and `details.dependents`: the relationships that join on such a field and the metrics whose formula names its column. Nothing is rewritten. A field the fragment leaves out may go when its column is gone; one whose column is still there is 422 `FIELDS_REMOVED` as usual. A query that fails is 422; one that cannot be run is 503 and nothing is written. That zero-row run, on a dry run too, counts toward the 20 query tests per user per minute (429 `RATE_LIMITED`); a replace that keeps the query runs nothing and is not counted. A changed query or primary key resets the stored check (see **Review** below).
 
 **`POST elements/check`** answers 200 `valid: false` for a refused query (problem at `/source`, code `query`, no connection opened) and for a missing primary key (`/primary_key`). `run: false` skips the check; a changed query that leaves a stored field out still runs a zero-row run. A field of a query dataset is checked against the query result.
 
 **Remap.** `toColumn` is a column of the query result (409 `COLUMN_NOT_FOUND`; 503 `CATALOG_UNAVAILABLE` when the columns cannot be read).
 
-**Review.** A filtered bulk accept leaves out a dataset whose check failed or is inconclusive. `PATCH` and an accept by ids do not refuse it. The stored outcome is that of the create: a replace does not reset or repeat it, `elements/check` stores nothing, and `recheck` takes no dataset.
+**Review.** A filtered bulk accept leaves out a dataset whose check failed or is inconclusive. `PATCH` and an accept by ids do not refuse it. The row holds the outcome of the create until a replace changes the normalised query (`evidence: { queryEdited: true }`) or the primary key (`{ primaryKeyEdited: true }`): the check status is then `not_checked` with no reason code, and nothing is proved again. A replace that changes neither keeps the result. `elements/check` stores nothing and `recheck` takes no dataset.
 
 **Origin and audit.** Origin is `user`. `from-query` writes `semantic_model.dataset_query_tested` and `semantic_model.element_created`. The create, replace, check and remap rows carry `sourceKind: "query"`, never the query. Only the authoring routes use `DatasetQueryCheckService`; no MCP tool and no Data Agent code does (`apps/api/test/architecture/semantic-model-authoring.spec.ts`).
+
+**Proofs and dry runs do not read a query dataset yet.** A relationship proof with a query dataset at either end, and a metric dry run that would read one, are `inconclusive` with reason `QUERY_DATASET_NOT_SUPPORTED_YET`, and send nothing to the warehouse. This holds for `elements/check`, `recheck` (**Run the proof again**, **Check again**), generation and regeneration, and the Ontology Doctor's full examination, until #673 and #675. The guards are in `proveRelationship` (`agent/relationships/prove-relationship.ts`) and `dryRunMetric` (`agent/metrics/metric-checks.ts`).
+
+**Known limits.**
+
+- The parser refuses a doubled quote in an alias (`AS "a""b"`), and in some table name positions, as `not_parsed`. It fails closed.
+- The guards of the proof and the dry run recognise a query dataset from the dataset in the document alone, without the model's sources.
+- The AI drafts and suggestions put the query text into the model prompt where the table name goes. To be reviewed in #673.
+- Schema drift skips a query dataset without saying so, until #673.
+- The 429 of a replace is tested at service level, not over HTTP.
 
 **Not exercised:** Snowflake and DuckDB. Relationship proofs and the other readers over a query dataset are #673.
 
@@ -2458,7 +2468,7 @@ All are under `/api/semantic-models/:id` and need `semantic_models:write`. Reque
 |---|---|---|---|---|---|
 | `POST elements` | Add one element; a dataset with up to 20 relationships | the element | required | none | 400 `METRIC_SCOPE_NOT_SUPPORTED`, `INVALID_IF_MATCH`; 404 `DATASET_NOT_FOUND`; 409 `ELEMENT_EXISTS`, `MODEL_EMPTY`, `MODEL_VERSION_STALE`; 422 `MODEL_INVALID`, `OSSIE_SCHEMA_INVALID`; 428; 503 `BULK_TIMEOUT` |
 | `POST elements/from-query` | [Dataset from a query](#creating-and-checking-a-dataset-from-a-query-670) | the dataset and its fields | required | 20 (with the query test) | see [API.md](../API.md#add-a-dataset-from-a-query-qds4) |
-| `PUT elements/:elementId` | Replace one element, rename included; `dryRun` | the element (not on `dryRun`) | required, also on `dryRun` | none | 400 `INVALID_IF_MATCH`; 404 `ELEMENT_NOT_FOUND`; 409 `ELEMENT_EXISTS`, `ELEMENT_NOT_IN_MODEL`, `MODEL_EMPTY`, `MODEL_VERSION_STALE`; 422 `FIELDS_REMOVED`, `MODEL_INVALID`, `OSSIE_SCHEMA_INVALID`; 428; 503 `BULK_TIMEOUT` |
+| `PUT elements/:elementId` | Replace one element, rename included; `dryRun` | the element (not on `dryRun`) | required, also on `dryRun` | none; 20 (with the query test) when a [query dataset](#creating-and-checking-a-dataset-from-a-query-670)'s query changes | 400 `INVALID_IF_MATCH`; 404 `ELEMENT_NOT_FOUND`; 409 `ELEMENT_EXISTS`, `ELEMENT_NOT_IN_MODEL`, `MODEL_EMPTY`, `MODEL_VERSION_STALE`; 422 `FIELDS_REMOVED`, `MODEL_INVALID`, `OSSIE_SCHEMA_INVALID`; 428; 503 `BULK_TIMEOUT`; the [query dataset](#creating-and-checking-a-dataset-from-a-query-670) codes |
 | `POST elements/check` | Check a fragment that is not stored | the audit row only | optional | 30 | 404 `ELEMENT_NOT_FOUND`, `DATASET_NOT_FOUND`; 409 `ELEMENT_NOT_IN_MODEL`, `MODEL_EMPTY`, `MODEL_VERSION_STALE`; 429. An invalid fragment is 200 `valid: false` |
 | `GET tables/available` | Tables that are not in the model | nothing | none | 60 | 404 `SCHEMA_NOT_FOUND`; 409 `MODEL_EMPTY`; 429; 503 `CATALOG_UNAVAILABLE` |
 | `POST elements/from-table` | Dataset fragment of one table from the catalog | nothing | none | 60 | 404 `TABLE_NOT_FOUND`; 409 `TABLE_IN_MODEL`, `MODEL_EMPTY`; 429; 503 `CATALOG_UNAVAILABLE` |
@@ -2472,13 +2482,13 @@ The editors also use the older routes for review and checks: `PATCH elements/:el
 | Write | Review status | Check status | Also |
 |---|---|---|---|
 | `POST elements` | `needs_review` | `not_checked` | Origin `user`. A rejected key used again starts over. Runs nothing on the data source |
-| `PUT elements/:elementId` | unchanged | unchanged, but a changed join or formula goes back to `not_checked` | Origin unchanged; marked edited. Dependents: see below |
+| `PUT elements/:elementId` | unchanged | unchanged, but a changed join or formula, or the query or primary key of a query dataset, goes back to `not_checked` | Origin unchanged; marked edited. Dependents: see below |
 | `elements/check`, `tables/available`, `from-table`, `draft`, `suggestions` | unchanged | unchanged | Store no element |
 | `recheck` (relationship or metric) | unchanged | `passed`, `failed` or `inconclusive` | Writes the proof's cardinality, or the portable formula that passed; raises the model version |
 | Accept (`PATCH`, `bulk`) | `accepted` | unchanged | 409 `RELATIONSHIP_NOT_PROVEN` for a relationship whose check `failed`; 409 `METRIC_DOES_NOT_RUN` for a metric whose dry run failed |
 | Reject (`PATCH`, `bulk`) | `rejected` | unchanged | The element leaves the document and is kept as a proposal |
 
-Datasets and fields have no stored check: `recheck` does not take them, so their rows stay `not_checked` and can be accepted. A dataset and each field are separate rows. `inconclusive` can be accepted through the API. The editors are stricter: **Save and accept** needs a passed check.
+`recheck` takes no dataset or field. A table dataset and a field have no stored check, so their rows stay `not_checked` and can be accepted; a [query dataset](#creating-and-checking-a-dataset-from-a-query-670) created with `from-query` holds the outcome of that check, which does not block an accept by itself. A dataset and each field are separate rows. `inconclusive` can be accepted through the API. The editors are stricter: **Save and accept** needs a passed check.
 
 What each check runs is in the table under [Create, replace and check](#create-replace-and-check-sma2); what a rename does to dependents is there too.
 
@@ -2530,7 +2540,7 @@ A person adds, replaces or checks one element without sending the whole document
 | relationship | The SMQ.7 proof. With `datasetFragment`, the unsaved dataset's table is looked up first. A passed proof with rows without a match adds the `rows_without_match` warning |
 | metric | The checks of generation and the dry run (`semanticModel.metrics.dryRun.enabled`). A plain single-column aggregate is the `plain_aggregate` warning, not a failure. With `elementId`, the duplicate check leaves out the stored metric |
 
-A dataset from a query, and a field of one, are checked against the query instead ([Creating and checking a dataset from a query](#creating-and-checking-a-dataset-from-a-query-670)).
+A dataset from a query, and a field of one, are checked against the query instead ([Creating and checking a dataset from a query](#creating-and-checking-a-dataset-from-a-query-670)). A relationship with a query dataset at either end, and a metric whose dry run would read one, are `inconclusive` (`QUERY_DATASET_NOT_SUPPORTED_YET`) and send nothing to the warehouse, here and in `recheck`.
 
 A check that cannot run (no table in the source, unsupported engine, unreadable catalog, a table hidden from the login) is `inconclusive`, never `passed`.
 
