@@ -2890,7 +2890,7 @@ No step holds a provider or database message.
 
 | Ontology `status` | `build.status` | Meaning |
 |---|---|---|
-| `failed` | `failed` | `load_graph` failed (or a restart cut the build). `errorMessage` says why |
+| `failed` | `failed` | `load_graph` failed (or the build was interrupted). `errorMessage` says why |
 | `ready` | `completed` | Every step is `done` or `skipped` |
 | `ready` | `partial` | The ontology is usable, but a later step failed or did not run |
 
@@ -2996,7 +2996,7 @@ Create an ontology from a semantic model. The API checks the request, creates th
 
 Poll as described under [`build`](#the-build-object-ob4). The response has no `businessSeed` field.
 
-**Restart:** a build runs inside the API process. At start-up the API marks every ontology still `creating` as `failed` with `errorMessage` `The build was interrupted by an API restart. Try the build again.` ([retry](#post-ontologiesidbuildretry)). Its `running` build ends `failed`; the `running` build of a `ready` ontology ends `partial` (`completed` when every step had ended well). The cut step has `errorCode: "interrupted"`. This assumes one API process per database.
+**Restart:** a build runs inside the API process, which gives a sign of life every 20 s. Every API process looks, at start-up and every 30 s, for builds without one for 2 minutes, or given back by a shutdown (SIGTERM, SIGINT). It marks an ontology still `creating` as `failed` with `errorMessage` `The build was interrupted by an API restart. Try the build again.` ([retry](#post-ontologiesidbuildretry)). Its `running` build ends `failed`; the `running` build of a `ready` ontology ends `partial` (`completed` when every step had ended well). The cut step has `errorCode: "interrupted"`. So this happens within about 30 s of a clean shutdown when another API process is running (else at the next start-up), and up to about 2.5 minutes after a crash. Several API processes on one database are safe for builds.
 
 **Error Cases:**
 - 400 Bad Request - Invalid body, or the semantic model is not `ready` or has no data
@@ -3013,7 +3013,7 @@ Delete an ontology in the background: its graph, its business concepts, **every 
 **Errors:**
 - 403 Forbidden - Missing `ontologies:delete`
 - 404 Not Found - Ontology not found
-- 409 Conflict - Code `ONTOLOGY_BUILDING`: a create, a rebuild or a [retry](#post-ontologiesidbuildretry) of the ontology is running (during a retry the status can be `ready`). Nothing is deleted. Wait until the build ends, then delete it. An ontology left `creating` by an API restart is marked `failed` at start-up, so it can always be deleted afterwards:
+- 409 Conflict - Code `ONTOLOGY_BUILDING`: a create, a rebuild or a [retry](#post-ontologiesidbuildretry) of the ontology is running (during a retry the status can be `ready`). Nothing is deleted. Wait until the build ends, then delete it. An ontology left `creating` by an API restart is marked `failed` once its build counts as abandoned (see **Restart** under [POST /ontologies](#post-ontologies)), so it can be deleted afterwards:
 ```json
 { "statusCode": 409, "code": "ONTOLOGY_BUILDING", "message": "The ontology is still being built. Wait until the build ends, then delete it.", "timestamp": "...", "path": "/api/ontologies/uuid" }
 ```

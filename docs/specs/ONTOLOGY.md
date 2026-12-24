@@ -264,7 +264,7 @@ Neo4j limits the memory of all transactions together, so no write or deletion gr
 
 - **Load.** `loadGraph` writes datasets, fields, relationships and metrics in batches of at most 1,000 rows and about 2 MB of YAML, each in its own transaction, then the `OntologyMeta` node. Rows are built as they are read.
 - **Check.** It then compares the nodes per label and the edges per type in Neo4j with the counts the model gives. This catches, for example, a batch written twice after a commit the driver could not confirm.
-- **Failure.** When a batch or the count check fails, everything written is deleted and the original error is thrown (a failed cleanup is only logged). The graph can be seen half-loaded while the load runs. A process that dies mid-load leaves nodes behind: the ontology is marked `failed` at start-up, and deleting it removes them.
+- **Failure.** When a batch or the count check fails, everything written is deleted and the original error is thrown (a failed cleanup is only logged). The graph can be seen half-loaded while the load runs. A process that dies mid-load leaves nodes behind: the ontology is marked `failed` once its build counts as abandoned ([Restart](#restart)), and deleting it removes them. A build that [lost its claim](#restart) does not run this cleanup, because the graph may be a newer build's.
 - **Delete.** `deleteGraph` and `BusinessProjectionService.removeAll` delete at most 1,000 nodes, with their edges, per transaction. An ontology deletion calls both as steps and reports progress per batch ([Delete Ontology](#4-delete-ontology)).
 
 Measured with stub embeddings, a 512 MB Neo4j heap and 20 fields per table:
@@ -698,7 +698,7 @@ POST /api/ontologies
 
 Steps 3 to 9 run after the response. `OntologiesService.create()` still waits for the whole build; the benchmark suite install and the generated semantics use it.
 
-**Failure:** only a failed graph load sets status `failed` with `errorMessage`; a later failed step leaves the ontology `ready` with a `partial` build (see [How a failure ends](#how-a-failure-ends)). A build lives in the API process, so a restart cuts it short. At start-up the API marks every ontology still `creating` as `failed` with `The build was interrupted by an API restart. Try the build again.` A [retry](#8-retry-a-build) then builds it from step 1, concepts included. This assumes one API process per database. The recorded build is ended too (see [Restart](#restart)).
+**Failure:** only a failed graph load sets status `failed` with `errorMessage`; a later failed step leaves the ontology `ready` with a `partial` build (see [How a failure ends](#how-a-failure-ends)). A build lives in the API process, so a restart or a crash cuts it short. An API process then ends the abandoned build and marks an ontology still `creating` as `failed` with `The build was interrupted by an API restart. Try the build again.` (see [Restart](#restart)). A [retry](#8-retry-a-build) then builds it from step 1, concepts included.
 
 ---
 
@@ -977,9 +977,9 @@ A retry of later steps loads no graph, so verified queries, the value index and 
 
 `OntologyBuildService.claimRebuild`, `claimRetry` and `claimDeletion` decide who may work on an ontology. Each locks its row (`SELECT ... FOR NO KEY UPDATE`), reads the status and the build, and writes its claim in the same transaction. So one of several simultaneous requests wins, also when they reach different API processes. A build runs when the status is `creating`, or when the build row of a `ready` ontology says a retry is `running`. A `deleting` ontology refuses every claim (409 `ONTOLOGY_DELETING`).
 
-**Restart.** At start-up a retry on a `ready` ontology is ended as `partial`, with the step it was in `failed` (`interrupted`), and the ontology stays `ready`. A retry of all steps ends `failed`, like a creation. Both can be tried again.
+**Restart.** An abandoned retry on a `ready` ontology is ended as `partial`, with the step it was in `failed` (`interrupted`), and the ontology stays `ready`. An abandoned retry of all steps ends `failed`, like a creation. Both can be tried again. See [Restart](#restart).
 
-Tests: `src/ontologies/ontologies.build.spec.ts` (a retry from each step, both 409 codes), `test/ontology-build.pg.integration.spec.ts` (opt-in, real PostgreSQL: simultaneous requests from two processes, a restart, a failed creation that ends `ready` with its concepts).
+Tests: `src/ontologies/ontologies.build.spec.ts` (a retry from each step, both 409 codes), `test/ontology-build.pg.integration.spec.ts` (opt-in, real PostgreSQL: simultaneous requests from two processes, a restart, a failed creation that ends `ready` with its concepts), `test/ontology-build-claims.pg.integration.spec.ts` (opt-in: build claims and abandoned builds).
 
 ---
 
@@ -1073,15 +1073,23 @@ A build is what `POST /api/ontologies` and a rebuild run. The API records which 
 
 ### Storage and order
 
-Table `ontology_builds` (model `OntologyBuild`): one row per ontology, replaced by each new build, deleted with the ontology. Columns: `ontology_id` (key), `kind` (`create` \| `rebuild` \| `retry`), `status` (`running` \| `completed` \| `partial` \| `failed`), `steps` (JSONB, five entries `{ key, state, done, total, errorCode }`), `report` (JSONB: what a rebuild or retry checked, `BuildReport` under [Rebuild Ontology](#7-rebuild-ontology); null otherwise), `started_by_user_id` (set null when the user is deleted), `started_at`, `finished_at`, `updated_at`. Older ontologies have no row.
+Table `ontology_builds` (model `OntologyBuild`): one row per ontology, replaced by each new build, deleted with the ontology. Columns: `ontology_id` (key), `kind` (`create` \| `rebuild` \| `retry`), `status` (`running` \| `completed` \| `partial` \| `failed`), `steps` (JSONB, five entries `{ key, state, done, total, errorCode }`), `report` (JSONB: what a rebuild or retry checked, `BuildReport` under [Rebuild Ontology](#7-rebuild-ontology); null otherwise), `started_by_user_id` (set null when the user is deleted), `started_at`, `finished_at`, `updated_at`, `heartbeat_at` (last sign of life) and `claim_token` (the worker that holds the build). Older ontologies have no row.
 
-- `OntologyBuildRecorder` writes when a step starts or ends and at most once per second in between. A failed write is logged and never fails the build.
+- `OntologyBuildRecorder` writes when a step starts or ends and at most once per second in between. A failed write is logged and never fails the build. Every write is conditional on the claim token ([Restart](#restart)).
 - The ontology stays `creating` until the last step ends, so it cannot be deleted or rebuilt meanwhile.
-- The new ontology status and the end of the build are written in one transaction. The final write is tried three times; if it still fails, the status is written alone.
+- The new ontology status and the end of the build are written in one transaction. The final write is tried three times; if it still fails, the status is written alone, only while the build is still held.
 
 ### Restart
 
-At start-up, after `creating` ontologies are marked `failed`, every build still `running` is ended (`OntologyBuildService.sweepInterrupted`). The running step, or the next waiting one, becomes `failed` with `interrupted`. The build of a `ready` ontology ends `partial`, or `completed` when all steps had ended well; any other ends `failed`. A maintenance command that loads the application without an HTTP server sweeps nothing.
+A build is held by one worker (#772, `build/ontology-build.service.ts`, `worker-claim.ts`).
+
+- **Claim.** Each build has a claim token in its row. A creation writes the row together with the ontology. The worker gives a sign of life (`heartbeat_at`) every 20 s, also in a maintenance command.
+- **Abandoned.** A `running` build with no token, or with no sign of life for 2 minutes.
+- **Sweep.** Every API process looks for abandoned builds at start-up and every 30 s; a maintenance command without an HTTP server does not. The running step, or the next waiting one, becomes `failed` with `interrupted`. The build of a `ready` ontology ends `partial`, or `completed` when all steps had ended well; any other ends `failed`, and an ontology still `creating` is marked `failed`. An ontology `creating` with no running build, unchanged for 2 minutes, is marked `failed` too. All can be retried. Several API processes on one database are safe for builds.
+- **Lost claim.** A build that lost its claim stops before its next batch or step and writes nothing more. When its ontology is being deleted or is gone, it also removes its graph.
+- **Database outage.** An outage shorter than 2 minutes does not by itself end a build.
+- **Shutdown.** On SIGTERM or SIGINT the API gives back its running builds and [deletions](#4-delete-ontology), waiting at most 3 s (`common/shutdown.ts`), so the next check acts on them without the 2-minute wait. After a crash it takes up to about 2.5 minutes. Nest's shutdown hooks stay off on purpose: closing the server would wait for open SSE streams. `start:prod` must keep `exec`, or npm does not pass the signal on to Node.
+- **Upgrade.** Builds of a version without claim tokens have none, so in a rolling deploy the new version ends the builds the old one is running.
 
 ---
 

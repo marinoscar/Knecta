@@ -994,18 +994,19 @@ It covers one password-only deployment: the sign-in page with no single sign-on,
 
 ## Ontology Deletion Tests (epic #744)
 
-Unit and in-memory specs run in CI (`src/ontologies/deletion/__tests__/`, `test/ontology-deletion-guards.integration.spec.ts`, `test/ontology-deletion-preview.integration.spec.ts`, `test/architecture/ontology-deletion.spec.ts`). Three specs need a real database and run only when `ONTOLOGY_DELETION_IT_DATABASE` names a throwaway PostgreSQL database with all migrations applied (`POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_USER`, `POSTGRES_PASSWORD`; `NEO4J_HOST`, `NEO4J_PORT`, `NEO4J_USER`, `NEO4J_PASSWORD` where Neo4j is used). They delete what they create. CI runs them in the Ontology Doctor job:
+Unit and in-memory specs run in CI (`src/ontologies/deletion/__tests__/`, `test/ontology-deletion-guards.integration.spec.ts`, `test/ontology-deletion-preview.integration.spec.ts`, `test/architecture/ontology-deletion.spec.ts`). These specs need a real database and run only when `ONTOLOGY_DELETION_IT_DATABASE` names a throwaway PostgreSQL database with all migrations applied (`POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_USER`, `POSTGRES_PASSWORD`; `NEO4J_HOST`, `NEO4J_PORT`, `NEO4J_USER`, `NEO4J_PASSWORD` where Neo4j is used). They delete what they create. CI runs them in the Ontology Doctor job:
 
 | Spec | Checks |
 |---|---|
 | `test/ontology-deletion.pg.integration.spec.ts` | A whole deletion; each of the five steps cut half-way and finished by another process; two processes; failures of either database; races with every other writer; an answer that is streaming. It resumes every abandoned deletion in the database it is given |
 | `test/ontology-deletion-preview.pg.integration.spec.ts` | The preview's counts, and its answer with Neo4j down |
 | `test/semantic-model-in-use.pg.integration.spec.ts` | A semantic model with ontologies is not deleted, also while an ontology is being created |
+| `test/ontology-build-claims.pg.integration.spec.ts` | Build claims and abandoned builds (#772) |
 
 ```bash
 cd apps/api
 ONTOLOGY_DELETION_IT_DATABASE=<throwaway database> POSTGRES_HOST=127.0.0.1 POSTGRES_PASSWORD=postgres \
-  NEO4J_PASSWORD=<password> npx jest --config ./test/jest.config.js 'ontology-deletion.*\.pg|semantic-model-in-use\.pg' -w 1
+  NEO4J_PASSWORD=<password> npx jest --config ./test/jest.config.js 'ontology-deletion.*\.pg|semantic-model-in-use\.pg|ontology-build-claims\.pg' -w 1
 ```
 
 ## Business Ontology Tests (epic #202)
