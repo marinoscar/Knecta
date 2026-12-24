@@ -817,6 +817,7 @@ Administrators set the `research` block without editing JSON on the **Deep resea
 | `dataAgent.guards.metricConformance.repair` | boolean | `false` | | On an `adapted` metric, sends the query back once through the existing single-repair path. Off because it changes answers and is unmeasured |
 | `dataAgent.evidence.inPrompt` | boolean | `false` | | Adds a "Definitions used" block (metric names and expressions from `evidence.metrics`) to the Standard Explainer prompt. Off keeps the prompt byte-identical; a snapshot test proves it |
 | `dataAgent.guards.sourceChanges.enabled`, `.maxAgeHours` | boolean, integer | `false`, 48 | 1 to 720 | A sub-question that needs an element the Ontology Doctor reports as broken ends `not_answerable` with reason `source_changed` ([DATA_AGENT.md](DATA_AGENT.md#answer-time-guards-epic-166)); the diagnosis is read once per run and the outcome is at `metadata.guards.sourceChanges` |
+| `dataAgent.guards.datasetsOnly.enabled` | boolean | `true` | | The SQL of every sub-question and of corroboration reads the datasets of the model only ([DATA_AGENT.md](DATA_AGENT.md#20-datasets-only)); one outcome per run at `metadata.guards.datasetsOnly` |
 
 Environment variables (not settings): `DUCKDB_MEMORY_LIMIT` (default `1GB`) and `DUCKDB_THREADS` (default 2), applied to every DuckDB session (data lake and combine) when it opens, before configuration is locked (#345); an invalid value falls back to the default. `base.compose.yml` passes both; `docs/specs/CLOUD-STORAGE-CONNECTIONS.md` ("Limits and quoting").
 

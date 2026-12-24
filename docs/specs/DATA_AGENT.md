@@ -23,6 +23,7 @@ This is the specification of the Data Agent, version 2 (epic [#108](https://gith
 17. [Diagnostics](#17-diagnostics)
 18. [Answers across connections](#18-answers-across-connections)
 19. [Query datasets](#19-query-datasets)
+20. [Datasets only](#20-datasets-only)
 
 Deep research mode (epic #333) is specified in [DATA_AGENT_RESEARCH.md](DATA_AGENT_RESEARCH.md). The send-message call takes `mode` (`standard`, the default, or `deep_research`); a `deep_research` message runs the research graph (`agent/research/graph.ts`, #348) in place of the graph below. With the mode absent or `standard`, everything in this file is unchanged: no research code runs, the pending message is stored as `{}` and the final metadata has no `mode`.
 
@@ -91,6 +92,7 @@ Eight guards act at answer time. Each has a switch under `dataAgent.guards` (see
 | Information route (DA3.6, #173) | `information.enabled`, on | Router or Planner, then the Explainer | 1 (`information_narrative`, instead of the data path) | `routing.route`/`tier` `information` | "Answered from the ontology's definitions; no data was queried." |
 | Metric conformance (DA4.4, #337) | `metricConformance.enabled`, on; `metricConformance.repair` **off** | Verifier, on the SQL that ran (code check), reused by the Explainer; with `repair` on, the Executor sends a step's query back once through `runValidatedQuery` | 0; with `repair` on, at most 1 per step (the single repair) | `metadata.guards.metricConformance` `{ checked, verbatim, adapted }`; evidence check `metric_conformance` | "`<metric>` was not applied as defined: ..." |
 | Source changes (OD.17, #585) | `sourceChanges.enabled`, **off**; `maxAgeHours` 48 | Router (simple tier), after Grounding, after the SQL Builder, and when a query fails in Validate or `runValidatedQuery` | 0 | `metadata.guards.sourceChanges` `{ checked, matched, findingCodes, runId, ageHours, reason? }`; `cannotAnswer.changedElements` | Refusal in code, reason `source_changed`: "I cannot answer this now: amount on orders changed in the source (the column was removed). ..."; when the check could not run: "It was not checked whether the data this question needs changed in the source: ..." |
+| Datasets only (#736) | `datasetsOnly.enabled`, on | Every dry run and execution of both graphs, before anything is sent | 0; a refusal uses the one repair of the statement | `metadata.guards.datasetsOnly` `{ checked, statements, refusedStatements, refused, inconclusive }` | "A query was not run because it read something that is not a dataset of this ontology: hr.salaries."; when the names of a query were read one way only, that it was checked by name only |
 
 **Business terms (BO.13, #215).** Concept coverage also knows the business layer (see "Business concepts" in section 3): a blocking concept that names a business concept with status `none` ends in `cannotAnswer` with reason `no_data_yet` ("The business model defines Supplier, but no data is mapped to it yet.", the concept's display name and definition, `cannotAnswer.concepts`, `routing.conceptCoverage.noDataYet`, and the caveat "The business model defines Supplier, but no data is mapped to it yet; no query was run." from `utils/result-caveats.ts`). A phrase that matches nothing keeps `no_matching_data`; when some missing concepts have no data yet and others match nothing, the reason is `no_matching_data` and the refusal still names the concepts that exist. A concept with data in the pack covers its synonyms (`coveredBy: 'concept'`). On the information route any matched concept covers its phrase, whatever its status, so "what does Supplier mean?" is answered from its definition.
 
@@ -104,7 +106,9 @@ Eight guards act at answer time. Each has a switch under `dataAgent.guards` (see
 - **When it cannot check.** No completed check-up (`no_diagnosis`), one older than `maxAgeHours` (`diagnosis_too_old`) or a failed read (`diagnosis_unavailable`) gives `checked: false` with that `reason` and a caveat. It is never a pass and never a refusal.
 - **What does not change.** Grounding, the join path resolver and the prompts. No prompt gets text of a finding. With the guard off nothing is read or recorded.
 
-Details are in the sections named under "Where it runs": routing in section 2, repair in section 5, the Executor in section 6, the Verifier in section 7, the Explainer in section 8, metadata in section 11 and caveats in section 15. Three of the guards (`requirementsCheck`, `answerNumbers`, `sourceChanges`) stay off until the benchmark has measured their false alarms (section 14).
+Details are in the sections named under "Where it runs": routing in section 2, repair in section 5, the Executor in section 6, the Verifier in section 7, the Explainer in section 8, metadata in section 11 and caveats in section 15. **Datasets only (#736).** Agent SQL reads the datasets of the semantic model and nothing else, even when the warehouse login can read more. This guard is a safety rule, so it is on without a benchmark: it is checked in code, needs no model call and changes no prompt. The rule and its limits are in [section 20](#20-datasets-only). Off, a statement of the agent is sent as before; person-written SQL and models with a query dataset stay checked.
+
+Three of the guards (`requirementsCheck`, `answerNumbers`, `sourceChanges`) stay off until the benchmark has measured their false alarms (section 14).
 
 ---
 
@@ -849,7 +853,7 @@ Phases are `router`, `validate`, `planner`, `grounding`, `sql_builder`, `executo
 | `answerCheck` | `outcome` (`ok`, `rewritten`, `fallback`, `not_applicable`), `cited`, `supported`; only with `answerNumbers` on, absent on conversational and cannot-answer messages. Logged as `answer_check outcome=... cited=... supported=... messageId=...` | new |
 | `caveats` | the limitations the answer must state (section 8) | new |
 | `evidence` | the evidence receipt (section 8, DA4.4): concepts, path, mappings, metrics with usage and fingerprint, datasets, columns, joins with their relationship, filters with `resolvedFrom`, time window, grain, queries, verified query, checks, caveats, `source`; data answers only, absent on conversational, information, clarification and cannot-answer messages | new |
-| `guards` | `metricConformance`: `checked`, `verbatim`, `adapted[]`, optional `reason` and `repairRequested[]` (section 8); only with the guard on and on data answers. `sourceChanges`: `checked`, `matched[]` (element names), `findingCodes[]`, `runId`, `ageHours`, optional `reason` (section 1); only with that guard on, on answers that needed data, Deep research included | new |
+| `guards` | `metricConformance`: `checked`, `verbatim`, `adapted[]`, optional `reason` and `repairRequested[]` (section 8); only with the guard on and on data answers. `sourceChanges`: `checked`, `matched[]` (element names), `findingCodes[]`, `runId`, `ageHours`, optional `reason` (section 1); only with that guard on, on answers that needed data, Deep research included. `datasetsOnly`: `checked` (false when a statement was checked by name only), `statements`, `refusedStatements`, `refused[]` (relation names, at most 20), `inconclusive`; only with that guard on and a statement to check, both modes, absent for a model with a query dataset (section 20) | new |
 | `followUps` | at most 3 `{ text, kind }` (`drill`, `compare`, `detail`) built in code from the evidence and the context pack (section 8, DA4.22); data answers only, absent when none can be built or `dataAgent.suggestions.enabled` is off | new |
 | `dataLineage` | datasets, joins, time window, filters, grain, row count | kept |
 | `sourcesUsed`, `crossSource` | the connections the statements ran on; only for a model with several ([section 18](#18-answers-across-connections)) | new |
@@ -1299,8 +1303,8 @@ A signal holds a code, and at most a phase, a step id, a count and a name define
 | `llm_timeout` | a call passed the time limit | a trace whose error is the time-limit text, `llm_timeout` activity events, `error` or `reason` `llm_timeout` with `failedPhase` | none |
 | `slow_call` | a call took at least `dataAgent.activity.slowCallSeconds` | trace `durationMs`; with no traces, `llm_slow` activity events | none |
 | `result_truncated` | a result was cut at its row cap | `stepResults[].sqlResult.truncated`; Deep research: `research.report.findings[].truncated` | none |
-| `guard_fired` | an answer-time guard acted or found something | `routing.conceptCoverage`, `routing.ambiguousDate`, `stepResults[].emptyResultProbe` and `metricRepair`, `requirements`, `answerCheck`, `research.report.answerCheck`, `guards.metricConformance`, `guards.sourceChanges.matched`, `fanOut[]` (`fan_out` or `multi_fact`) | `conceptCoverage`, `ambiguousDate`, `emptyResultProbe`, `requirementsCheck`, `answerNumbers`, `metricConformance`, `sourceChanges`, `fanOut` |
-| `check_inconclusive` | a check could not run or decide | `verificationReport.status`, `evidence.checks[]` (and each finding's), `guards.metricConformance.checked`, `guards.sourceChanges.checked`, `routing.conceptCoverage.checked`, `requirements.checked[]`, `stepResults[].emptyResultProbe.outcome`, `joinPlan.steps[].joinCheckSource` `declared`, `research.corroboration[]` | `verification`, `verification_skipped`, `evidence_check`, `metricConformance`, `sourceChanges`, `conceptCoverage`, `requirementsCheck`, `emptyResultProbe`, `join_check`, `total_check`, `second_route` |
+| `guard_fired` | an answer-time guard acted or found something | `routing.conceptCoverage`, `routing.ambiguousDate`, `stepResults[].emptyResultProbe` and `metricRepair`, `requirements`, `answerCheck`, `research.report.answerCheck`, `guards.metricConformance`, `guards.sourceChanges.matched`, `guards.datasetsOnly.refusedStatements`, `fanOut[]` (`fan_out` or `multi_fact`) | `conceptCoverage`, `ambiguousDate`, `emptyResultProbe`, `requirementsCheck`, `answerNumbers`, `metricConformance`, `sourceChanges`, `fanOut` |
+| `check_inconclusive` | a check could not run or decide | `verificationReport.status`, `evidence.checks[]` (and each finding's), `guards.metricConformance.checked`, `guards.sourceChanges.checked`, `guards.datasetsOnly.inconclusive`, `routing.conceptCoverage.checked`, `requirements.checked[]`, `stepResults[].emptyResultProbe.outcome`, `joinPlan.steps[].joinCheckSource` `declared`, `research.corroboration[]` | `verification`, `verification_skipped`, `evidence_check`, `metricConformance`, `sourceChanges`, `conceptCoverage`, `requirementsCheck`, `emptyResultProbe`, `join_check`, `total_check`, `second_route` |
 | `clarification_asked` | the run ended with questions; `count` is the questions | status `clarification_needed` or `clarificationQuestions` | none |
 | `cannot_answer` | the run ended without an answer the ontology can give | `cannotAnswer`, `research.scopeOutcome` | `sql_generation_failed`, `no_matching_data`, `no_data_yet`, `source_changed`, `dataset_query_refused` (section 19) and the reasons of section 18; any other reason has no name |
 | `budget_exhausted` | a Deep research cap stopped the run | `research.report.stoppedBy` | `maxSubQuestions`, `maxQueries`, `maxLlmCalls`, `maxConceptToolCalls`, `maxDurationSeconds`, `budgetUsd` |
@@ -1795,7 +1799,7 @@ The join check, the repair, the lineage, the record of executed queries and late
 
 ### What a statement may read
 
-For a model with at least one query dataset, every statement is checked before it is sent, also one that names no query dataset. A model without a query dataset is not checked: its statements go as they are, byte for byte.
+For a model with at least one query dataset, every statement is checked before it is sent, also one that names no query dataset. A model without a query dataset has the rule of [section 20](#20-datasets-only); its statements go as they are, byte for byte, once they pass.
 
 **Datasets only.** Every relation the statement reads must be one of these:
 
@@ -1896,10 +1900,58 @@ These hold for a model with at least one query dataset.
 - Snowflake errors have no position.
 - None of this is measured by an answer benchmark yet. It was not run: no model key was provided.
 
-A model without a query dataset has no such check. Agent SQL there can read any table the warehouse login can read. This existed before #674 and is tracked in [#736](https://github.com/marinoscar/knecta/issues/736).
+These hold whatever `dataAgent.guards.datasetsOnly.enabled` says. The rule for a model without a query dataset ([section 20](#20-datasets-only)) accepts more forms: generators, `ONLY` and bracketed joins.
 
 ### Not verified
 
 No model call, paid benchmark or component check was run for this. It is not verified on Snowflake, on a file connection (DuckDB) or with a graph database.
 
 Tests: `agent/__tests__/query-datasets.spec.ts`, `data-agent/agent/__tests__/query-datasets-adversarial.spec.ts`, `agent/__tests__/query-datasets-run.spec.ts`, `sources/dataset-statement.spec.ts`, `sources/dataset-statement-relations.spec.ts`, `sources/dataset-statement-errors.spec.ts`, `sources/dataset-statement.adversarial.spec.ts`, `apps/api/test/architecture/dataset-query-data-agent.spec.ts`, `apps/api/test/dataset-query-data-agent.pg-adversarial.integration.spec.ts`.
+
+---
+
+## 20. Datasets only
+
+Every statement over a semantic model reads its datasets and nothing else (#736). Before, a statement the agent wrote could read any table the warehouse login could read, although no prompt names one. The rule is `checkDatasetsOnly` (`semantic-models/sources/datasets-only.ts`), applied by the wrapper that every dry run and execution passes through (`withQueryDatasets`). A model with a query dataset has the stricter rule of [section 19](#19-query-datasets) instead.
+
+### What a statement may read
+
+- **A dataset's table**, on the connection of the statement, named as the engine resolves names: a bare name is folded and a quoted one is exact on PostgreSQL and Snowflake; names have no case on SQL Server, Databricks and DuckDB. A database in front must be the dataset's. A name without a schema counts only when one dataset has that table and its schema is the engine's default (`public`, `dbo`, `main`, `default`, or the database itself on MySQL), or when the dataset's own `source` is that bare name.
+- **A CTE**, where it is visible.
+- **A derived table**, a `VALUES` list or a `LATERAL` subquery. What is inside is checked too.
+- **A function that makes rows from its arguments** (`GENERATORS`, per dialect): `generate_series` and `unnest`; the JSON and `regexp` splitters of PostgreSQL; `flatten`, `split_to_table` and `generator` on Snowflake; `range` on DuckDB; `json_table` on MySQL; `string_split` and `openjson` on SQL Server; `explode` and its kin on Databricks.
+
+Anything else is refused by name (`TABLE_NOT_A_DATASET`): another table, a system catalog, a function that reads a table, a file or a past result, or that runs text.
+
+### Two readings
+
+The statement is read by the SQL grammar and by its tokens (`readStatement`, `agent/sql/sql-analysis.ts`).
+
+| Reading | Outcome |
+|---|---|
+| Both name the same relations, all allowed | Sent; `passed` |
+| No grammar reads it, the tokens name every relation, all allowed (for example `QUALIFY` on DuckDB, `SUBSTRING(x FROM 1 FOR 3)`) | Sent; `inconclusive`, with a caveat |
+| The two readings differ, a relation has no name (a file, a stage, a parameter), or the text reads differently under two rules for strings and comments | Refused (`STATEMENT_NOT_READ`) |
+
+A refusal is a failed dry run, so the statement's one repair can correct it. The message holds relation names and how a dataset of that name is written, never the SQL. A statement that writes is still refused as one that writes.
+
+`analyzeSql` reads a `FROM` in brackets, `FROM ONLY t` and `FROM ONLY (t)`, or answers `parsed: false`; it never reports a statement with a `FROM` as parsed with a table missing. So an undeclared join inside brackets fails `checkAllQueryJoins`. A `NATURAL JOIN` always fails it, because it names no columns.
+
+### Where it applies
+
+| SQL | Rule |
+|---|---|
+| The agent, Standard (both tiers) and Deep research (investigate, corroborate), repairs and probes | While `dataAgent.guards.datasetsOnly.enabled` is on (the default); outcome in `metadata.guards.datasetsOnly` |
+| Verified queries (create, update, validate, rebuild), corrected SQL of an answer review, reference SQL of a benchmark on your own ontology, the Ontology Doctor's verified query dry runs | Always: the switch does not weaken them |
+| Any statement over a model with a query dataset | Always ([section 19](#19-query-datasets)) |
+| The benchmark's schema-only control arm | Never: it has no ontology |
+
+**Stored verified queries.** One that reads a table that is no dataset stays stored and active until its next validation: a validate or a rebuild disables it with the refusal as the reason, and the full examination reports it (`verified_query_dry_run_failed`, reason `table_not_a_dataset`) without changing it. It is never put into a prompt as an example, whatever the switch says; the next similar one takes its place, and the context pack has the warning `verified_examples_not_datasets`.
+
+### Limits
+
+- A bare name in the engine's default schema is accepted. A login with another search path could resolve it to a table of the same name elsewhere. Use a read-only login that reaches only the schemas it needs.
+- A view or a function of the database that a dataset names is read as the database defines it.
+- A subquery in `WHERE` is not a join for the join check, but its tables are checked here.
+- A refusal the join check makes first is not counted in `metadata.guards.datasetsOnly`.
+- Refusals on the reference SQL and verified examples of the built-in suites: 0 of 277 (`test/benchmark/__tests__/datasets-only.spec.ts`). The answer benchmark was not run: no model key was provided.
