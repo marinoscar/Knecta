@@ -17,12 +17,14 @@
  * | Knecta `data_type`                      | `datatype` enum (`./datatype.ts`)                       |
  * | Knecta relationship `cardinality`       | `cardinality` (ManyToOne, OneToOne, OneToMany)          |
  * | field `label`                           | `display_name`                                          |
+ * | metric label (Knecta `label`)           | `display_name`; not repeated in Knecta's entry          |
  * | Knecta field `default_aggregation`      | `extended_metadata.default_aggregation`                 |
  *
  * Findings name element keys, reason codes, function names and type names;
  * never an expression, a description or a literal.
  */
 import { SourceRef, datasetTable } from '../../../sources/dataset-source';
+import { metricLabel } from '../../../elements/element-document';
 import { KNECTA_EXTENSION_KEY, KNECTA_EXTENSION_VENDOR } from '../knecta-extensions';
 import { prepareOssieDocument } from '../ossie-document';
 import { TEMPORAL_DATATYPES, toOssie03Datatype } from './datatype';
@@ -151,7 +153,12 @@ class Exporter {
     return {};
   }
 
-  extensions(element: Obj, at: string): Obj[] | undefined {
+  /**
+   * The extensions of an element. `change` is merged into Knecta's entry; a
+   * value of `undefined` is left out of it. An entry left empty is dropped,
+   * unless another follows it: then it keeps its place.
+   */
+  extensions(element: Obj, at: string, change: Obj = {}): Obj[] | undefined {
     const list = element.custom_extensions;
     if (!Array.isArray(list) || list.length === 0) return undefined;
     const out: Obj[] = [];
@@ -181,7 +188,13 @@ class Exporter {
       }
       const isKnecta =
         (vendor.toUpperCase() === KNECTA_EXTENSION_VENDOR || vendor.toUpperCase() === 'KNECTA') && isObject(data[KNECTA_EXTENSION_KEY]);
-      out.push(isKnecta ? { vendor_name: KNECTA_03_VENDOR, data: data[KNECTA_EXTENSION_KEY] } : { vendor_name: vendor, data });
+      if (!isKnecta) {
+        out.push({ vendor_name: vendor, data });
+        return;
+      }
+      const values = Object.fromEntries(Object.entries({ ...(data[KNECTA_EXTENSION_KEY] as Obj), ...change }).filter(([, v]) => v !== undefined));
+      const emptied = Object.keys(change).length > 0 && Object.keys(values).length === 0;
+      if (!emptied || i < list.length - 1) out.push({ vendor_name: KNECTA_03_VENDOR, data: values });
     });
     return out.length > 0 ? out : undefined;
   }
@@ -303,11 +316,12 @@ class Exporter {
 
   metric(metric: Obj, ctx: PortableSqlContext, at: string): Obj {
     this.dropUnknown(metric, METRIC_KEYS, at);
-    const out: Obj = { name: metric.name };
+    const label = metricLabel(metric);
+    const out: Obj = { name: metric.name, ...(label !== undefined ? { display_name: label } : {}) };
     if (metric.description !== undefined) out.description = metric.description;
     out.expression = this.expression(metric.expression, ctx, at);
     if (metric.ai_context !== undefined) out.ai_context = metric.ai_context;
-    const extensions = this.extensions(metric, at);
+    const extensions = this.extensions(metric, at, label !== undefined ? { label: undefined } : {});
     if (extensions) out.nonportable_extensions = extensions;
     return out;
   }
