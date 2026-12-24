@@ -74,6 +74,39 @@ export function datasetQueryDialect(dbType: string | null | undefined): SqlDiale
   }
 }
 
+/**
+ * The stand-in source of the datasets whose query reads several sources
+ * (#676). A statement over them runs in DuckDB, on no connection: where code
+ * routes a statement by the source of its datasets, they are of this one. No
+ * source of a model has the key (a source key is a slug, with no `_`), and no
+ * connection the id (an id is a UUID).
+ */
+export const CROSS_SOURCE_ENGINE_KEY = 'knecta_duckdb';
+export const CROSS_SOURCE_ENGINE_CONNECTION = 'knecta:duckdb';
+/** The engine type of that source: `sqlDialectOf` reads it as DuckDB. */
+export const CROSS_SOURCE_ENGINE_TYPE = 'duckdb';
+
+export interface CrossSourceEngineSource {
+  key: typeof CROSS_SOURCE_ENGINE_KEY;
+  connectionId: typeof CROSS_SOURCE_ENGINE_CONNECTION;
+  databaseName: null;
+  dbType: typeof CROSS_SOURCE_ENGINE_TYPE;
+}
+
+export const CROSS_SOURCE_ENGINE: CrossSourceEngineSource = Object.freeze({
+  key: CROSS_SOURCE_ENGINE_KEY,
+  connectionId: CROSS_SOURCE_ENGINE_CONNECTION,
+  databaseName: null,
+  dbType: CROSS_SOURCE_ENGINE_TYPE,
+});
+
+/** True for a dataset whose query reads several sources of the model. */
+export function isCrossSourceQueryDataset(dataset: unknown, sources: readonly SourceRef[]): boolean {
+  if (sources.length < 2) return false;
+  const parsed = parseDatasetSource(dataset, sources);
+  return parsed.kind === 'query' && parsed.engine === 'duckdb';
+}
+
 /** How SQL built in code can read a dataset. */
 export type DatasetReadiness =
   /** A table, or a `source` that names nothing: read as ever. */

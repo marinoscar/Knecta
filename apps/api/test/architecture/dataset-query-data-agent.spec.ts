@@ -91,7 +91,8 @@ describe('#674: the query of a dataset outside the helpers', () => {
 
   it('the agent runs every statement of a graph through the wrapped discovery service', () => {
     const text = withoutComments(read('data-agent/agent/agent.service.ts'));
-    expect(text).toContain('withQueryDatasets(this.discoveryService, queryDatasets)');
+    // (#676: with the row cap and the time limit of a statement that runs in DuckDB)
+    expect(text).toContain('withQueryDatasets(this.discoveryService, queryDatasets, engineOptions)');
     // The one mention of its own service is the wrapping
     expect(text.match(/this\.discoveryService/g)).toHaveLength(1);
   });

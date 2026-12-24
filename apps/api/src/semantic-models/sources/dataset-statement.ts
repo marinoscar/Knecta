@@ -20,9 +20,14 @@
  * - a statement that reads a relation that is no dataset of the model, or a
  *   query dataset in any form but its accepted name: it is never sent as
  *   written, where the engine would read a table of that name;
- * - a query dataset whose stored query no longer passes the rules, that reads
- *   several sources (#676), that is on another connection than the statement,
- *   or whose engine runs no dataset query.
+ * - a query dataset whose stored query no longer passes the rules, that is on
+ *   another connection than the statement, or whose engine runs no dataset
+ *   query.
+ *
+ * A dataset whose query reads several sources (#676) is on no connection: a
+ * statement over it runs in DuckDB (`CROSS_SOURCE_ENGINE_CONNECTION`), where
+ * the tables of its query are loaded under names of their own. There the
+ * statement reads such datasets only, and the same rules hold.
  * A model without a query dataset is not concerned: its statements go as
  * they are.
  *
@@ -31,8 +36,26 @@
  */
 import { ident as identOf, parseSelect, sqlDialectOf, subqueryAst, type SqlDialect } from '../../data-agent/agent/sql/sql-analysis';
 import { definitionOf } from '../elements/element-document';
-import { LexicalDisagreementError, datasetQueryReads, isReservedName, relationAlias, statementTokens, type StatementToken } from './dataset-query';
-import { checkedDatasetCte, datasetQueryDialect, isDatasetQueryNotSupported, isDatasetQueryRefused, QUERY_NOT_READ_ONLY } from './dataset-relation';
+import {
+  LexicalDisagreementError,
+  crossSourcePlanOf,
+  datasetQueryBody,
+  datasetQueryReads,
+  isReservedName,
+  prefixedCrossSourcePlan,
+  relationAlias,
+  statementTokens,
+  type StatementToken,
+} from './dataset-query';
+import {
+  CROSS_SOURCE_ENGINE_CONNECTION,
+  checkedDatasetCte,
+  datasetQueryDialect,
+  isCrossSourceQueryDataset,
+  isDatasetQueryNotSupported,
+  isDatasetQueryRefused,
+  QUERY_NOT_READ_ONLY,
+} from './dataset-relation';
 import { QUERY_DATASET_NOT_SUPPORTED_YET, formatDatasetSource, isQueryDataset, parseDatasetSource, type SourceRef } from './dataset-source';
 
 /** A source of the model with its engine (`ModelSource` and `RunSource` fit). */
@@ -70,6 +93,11 @@ export const TABLE_NOT_A_DATASET = 'TABLE_NOT_A_DATASET';
 export const QUERY_DATASET_FAILS = 'QUERY_DATASET_FAILS';
 /** The query dataset is on another connection than the statement. */
 export const QUERY_DATASET_OTHER_CONNECTION = 'QUERY_DATASET_OTHER_CONNECTION';
+/**
+ * A table of a query over several sources has more rows than may be read
+ * (#676): nothing ran, and no answer is given from part of the rows.
+ */
+export const QUERY_DATASET_INPUT_TOO_LARGE = 'QUERY_DATASET_INPUT_TOO_LARGE';
 /** The engine of the connection runs no dataset query. */
 export const QUERY_DATASET_ENGINE_NOT_SUPPORTED = 'QUERY_DATASET_ENGINE_NOT_SUPPORTED';
 
@@ -82,6 +110,7 @@ export type StatementRefusalCode =
   | typeof QUERY_NOT_READ_ONLY
   | typeof QUERY_DATASET_NOT_SUPPORTED_YET
   | typeof QUERY_DATASET_OTHER_CONNECTION
+  | typeof QUERY_DATASET_INPUT_TOO_LARGE
   | typeof QUERY_DATASET_ENGINE_NOT_SUPPORTED;
 
 export type ExpandedStatement =
@@ -93,6 +122,12 @@ export type ExpandedStatement =
       datasets: string[];
       /** Where the parts of `sql` come from; only when a query was put in front. */
       layout?: StatementLayout;
+      /**
+       * #676, a statement that runs in DuckDB: the datasets whose tables have to be
+       * loaded first, each with the prefix its tables have in `sql`. Not listed with
+       * the fields.
+       */
+      engineParts?: Array<{ dataset: string; prefix: string }>;
     }
   | {
       ok: false;
@@ -142,9 +177,12 @@ export function queryDatasetView(dataset: unknown, sources: readonly StatementSo
   const dialect = datasetQueryDialect(own[0]?.dbType ?? sources[0]?.dbType) ?? 'postgresql';
   let tables: string[] = [];
   try {
-    tables = datasetQueryReads(parsed.sql, dialect, sources, { maxQueryLength: Number.MAX_SAFE_INTEGER }).map((r) =>
-      formatDatasetSource({ database: r.database, schema: r.schema, table: r.table }),
-    );
+    // Over several sources (#676) the query is read as DuckDB reads it, each table under its source
+    const reads =
+      parsed.engine === 'duckdb'
+        ? datasetQueryReads(parsed.sql, 'duckdb', sources, { maxQueryLength: Number.MAX_SAFE_INTEGER, sourceKeys: parsed.sourceKeys, crossSource: true })
+        : datasetQueryReads(parsed.sql, dialect, sources, { maxQueryLength: Number.MAX_SAFE_INTEGER });
+    tables = reads.map((r) => formatDatasetSource({ database: r.database, schema: r.schema, table: r.table }));
   } catch {
     tables = [];
   }
@@ -468,12 +506,14 @@ export class QueryDatasets {
   private readonly byName = new Map<string, { name: string; dataset: unknown }>();
   /** The tables of the table datasets: what a statement of this model may read beside the query datasets. */
   private readonly tables: DatasetTable[] = [];
+  private readonly all: unknown[];
 
   constructor(
     model: unknown,
     private readonly sources: readonly StatementSource[],
   ) {
     const datasets = definitionOf(model)?.datasets;
+    this.all = Array.isArray(datasets) ? datasets : [];
     for (const d of Array.isArray(datasets) ? datasets : []) {
       if (typeof d?.name !== 'string' || !d.name.trim()) continue;
       if (isQueryDataset(d, sources)) {
@@ -504,6 +544,13 @@ export class QueryDatasets {
   view(name: string): QueryDatasetView | null {
     const entry = this.byName.get(lc(name));
     return entry ? queryDatasetView(entry.dataset, this.sources) : null;
+  }
+
+  /** The stored dataset and the sources of the model, for a dataset whose query reads several sources (#676); null for another. */
+  crossSourceOf(name: string): { dataset: unknown; sources: readonly StatementSource[]; datasets: unknown[] } | null {
+    const entry = this.byName.get(lc(name));
+    if (!entry || !isCrossSourceQueryDataset(entry.dataset, this.sources)) return null;
+    return { dataset: entry.dataset, sources: this.sources, datasets: this.all };
   }
 
   /** The source key of a query dataset over one source; null over several, or when it cannot be told. */
@@ -556,13 +603,15 @@ export class QueryDatasets {
       return this.names.filter((n) => set.has(n));
     };
 
+    // #676: the statement runs in DuckDB, over datasets whose query reads several sources
+    const inEngine = target.connectionId === CROSS_SOURCE_ENGINE_CONNECTION;
     const at = this.sources.filter((s) => s.connectionId === target.connectionId);
     const database = (target.databaseName ?? '').trim();
     const here = at.filter((s) => !s.databaseName || !database || lc(s.databaseName) === lc(database));
-    const engine = (here[0] ?? at[0])?.dbType ?? null;
+    const engine = inEngine ? 'duckdb' : ((here[0] ?? at[0])?.dbType ?? null);
     // The grammar of the connection the statement runs on; one the parser lacks is read as PostgreSQL to find names only
     const dialect = sqlDialectOf(engine) ?? 'postgresql';
-    const queryDialect = datasetQueryDialect(engine);
+    const queryDialect = inEngine ? 'duckdb' : datasetQueryDialect(engine);
     const aliasDialect = queryDialect ?? dialect;
     const plainName = (name: string) => `\`${relationAlias(name, aliasDialect)}\``;
     const howToRead = `Read a dataset that is a table by its table, and ${this.names.length === 1 ? 'the dataset' : 'each of the datasets'} ${this.names
@@ -768,12 +817,46 @@ export class QueryDatasets {
     if (usedNames.length === 0) return { ok: true, sql, datasets: [] };
 
     const ctes: Array<{ dataset: string; text: string; queryStart: number }> = [];
+    const engineParts: Array<{ dataset: string; prefix: string }> = [];
     for (const name of usedNames) {
       const { dataset } = this.byName.get(lc(name))!;
       const parsed = parseDatasetSource(dataset, this.sources);
       if (parsed.kind !== 'query') continue;
       if (parsed.sourceKeys.length > 1) {
-        return refuse(QUERY_DATASET_NOT_SUPPORTED_YET, false, [name], `The dataset "${name}" is a query over several connections, which is not read yet.`);
+        if (!inEngine) {
+          return refuse(
+            QUERY_DATASET_OTHER_CONNECTION,
+            false,
+            [name],
+            `The dataset "${name}" is read through a query over several connections, which runs on none of them alone: not on the one this statement runs on.`,
+          );
+        }
+        try {
+          // The rules again, at this moment; a query that no longer passes them throws
+          checkedDatasetCte({ dataset, sources: this.sources, inDuckDb: true }, 'duckdb', name);
+        } catch (error) {
+          if (isDatasetQueryRefused(error)) {
+            return refuse(
+              QUERY_NOT_READ_ONLY,
+              false,
+              [name],
+              `The query of the dataset "${name}" no longer passes the read-only rules (${error.problemCodes.join(', ') || 'not readable'}), so nothing was run.`,
+              error.problemCodes,
+            );
+          }
+          if (isDatasetQueryNotSupported(error)) {
+            return refuse(QUERY_DATASET_NOT_SUPPORTED_YET, false, [name], `The dataset "${name}" is a query over several connections that cannot be placed, so nothing was run.`);
+          }
+          throw error;
+        }
+        const plan = crossSourcePlanOf(parsed.sql, this.sources, parsed.sourceKeys);
+        if (!plan) return refuse(QUERY_NOT_READ_ONLY, false, [name], `The query of the dataset "${name}" no longer passes the read-only rules (not readable), so nothing was run.`);
+        // Its tables under names of their own: two datasets of one statement never share one
+        const prefix = `kq${engineParts.length}_`;
+        engineParts.push({ dataset: name, prefix });
+        const head = `${relationAlias(name, 'duckdb')} AS (\n`;
+        ctes.push({ dataset: name, text: `${head}${datasetQueryBody(prefixedCrossSourcePlan(plan, prefix).sql, 'duckdb')}\n)`, queryStart: head.length });
+        continue;
       }
       const source = this.sources.find((s) => s.key === parsed.sourceKeys[0]);
       if (!source || !here.some((s) => s.key === source.key)) {
@@ -823,6 +906,7 @@ export class QueryDatasets {
     const expanded: ExpandedStatement = { ok: true, sql: text + sql.slice(rest), datasets: usedNames };
     // Not listed with the fields: offsets for `locateInStatement`, which nothing stores or prints
     Object.defineProperty(expanded, 'layout', { value: layout, enumerable: false });
+    if (engineParts.length > 0) Object.defineProperty(expanded, 'engineParts', { value: engineParts, enumerable: false });
     return expanded;
   }
 }
@@ -880,12 +964,17 @@ export class DatasetStatementRefusedError extends Error {
   readonly code: StatementRefusalCode;
   readonly datasets: string[];
   readonly problemCodes: string[];
-  constructor(refusal: Pick<Extract<ExpandedStatement, { ok: false }>, 'message' | 'code' | 'datasets' | 'problemCodes'>) {
+  /** #676: the table of a query over several sources that the refusal is about: its source key and name, never a value. */
+  readonly input?: { sourceKey: string; table: string };
+  constructor(
+    refusal: Pick<Extract<ExpandedStatement, { ok: false }>, 'message' | 'code' | 'datasets' | 'problemCodes'> & { input?: { sourceKey: string; table: string } },
+  ) {
     super(refusal.message);
     this.name = 'DatasetStatementRefusedError';
     this.code = refusal.code;
     this.datasets = refusal.datasets;
     this.problemCodes = refusal.problemCodes;
+    if (refusal.input) this.input = { ...refusal.input };
   }
 }
 

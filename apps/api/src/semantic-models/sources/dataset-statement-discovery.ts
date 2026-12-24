@@ -28,13 +28,45 @@
  * follows. Every caller of the wrapped service gets this, because it is done
  * here and nowhere else.
  *
+ * A statement over datasets whose query reads several sources (#676) runs on
+ * no connection: its target is `CROSS_SOURCE_ENGINE_CONNECTION`. For it the
+ * tables of those queries are read on their own connections, each with one
+ * read-only statement built in code, and the statement runs over them in a
+ * locked DuckDB session (`sources/cross-source-relation.ts`). A dry run reads
+ * no row. A table with more rows than the cap stops it
+ * (`QUERY_DATASET_INPUT_TOO_LARGE`): never a result over part of the rows.
+ * Each dataset is run alone with zero rows first, so a failure of its query
+ * is told apart from a mistake of the statement.
+ *
  * A model without a query dataset is never wrapped: the service itself is
  * returned and nothing changes. Nothing here logs.
  */
+import { validateReadOnly } from '../../connections/drivers/read-only-sql';
 import { thrownStatementErrorPlace, type StatementErrorPlace } from '../../connections/drivers/query-helpers';
 import { classifyWarehouseError, type WarehouseFailure } from '../../connections/drivers/warehouse-error';
 import { dryRunErrorKind } from '../agent/metrics/dry-run-error-kind';
-import { DatasetStatementRefusedError, locateInStatement, QUERY_DATASET_FAILS, type ExpandedStatement, type QueryDatasets } from './dataset-statement';
+import {
+  DEFAULT_CROSS_SOURCE_ROW_CAP,
+  isCrossSourceError,
+  prefixedCrossSource,
+  prepareCrossSourceRelation,
+  withCrossSourceTables,
+  type CrossSource,
+  type CrossSourceDiscovery,
+  type CrossSourceError,
+  type CrossSourceStatements,
+  type PreparedCrossSource,
+} from './cross-source-relation';
+import { relationAlias } from './dataset-query';
+import { CROSS_SOURCE_ENGINE_CONNECTION, QUERY_NOT_READ_ONLY } from './dataset-relation';
+import {
+  DatasetStatementRefusedError,
+  locateInStatement,
+  QUERY_DATASET_FAILS,
+  QUERY_DATASET_INPUT_TOO_LARGE,
+  type ExpandedStatement,
+  type QueryDatasets,
+} from './dataset-statement';
 
 /** The two calls of the discovery service that send a statement. */
 export interface StatementDiscovery {
@@ -169,6 +201,143 @@ function reducedError(error: unknown, expanded: Sent, written: string): unknown 
   return reduced.kind === 'dataset' ? reduced.refusal : markError(new WrappedStatementError(reduced.message, code), expanded);
 }
 
+// ─── A statement that runs in DuckDB (#676) ──────────────────────────────────
+
+/** How a statement over datasets of several sources is run. */
+export interface CrossSourceStatementOptions {
+  /** Rows a table of such a dataset may have (`dataAgent.research.intermediateRowCap`). */
+  rowCap?: number;
+  /** Time limit of each statement, on a connection and in DuckDB. */
+  statementTimeoutMs?: number;
+  /** When every statement has to be done, in ms since the epoch: each gets no more time than is left. */
+  deadlineAt?: number;
+  /** Aborted when the caller gives up: no further statement is started. */
+  signal?: AbortSignal;
+}
+
+const DEFAULT_ENGINE_TIMEOUT_MS = 60_000;
+
+const NOT_JUDGED_CODE: Partial<Record<CrossSourceError['reasonCode'], keyof typeof NOT_JUDGED>> = {
+  timeout: 'timeout',
+  permission_denied: 'permission',
+  not_supported: 'unsupported',
+  connection_unavailable: 'connection',
+};
+
+/** The sentence of a failure of a dataset's own table or query; names and codes only. */
+function datasetFailure(error: CrossSourceError, dataset: string, rowCap: number): DatasetStatementRefusedError {
+  const where = error.input ? ` (connection ${error.input.sourceKey}, table ${error.input.table})` : '';
+  if (error.reasonCode === 'input_too_large') {
+    return new DatasetStatementRefusedError({
+      code: QUERY_DATASET_INPUT_TOO_LARGE,
+      datasets: [dataset],
+      problemCodes: [error.reasonCode],
+      ...(error.input ? { input: error.input } : {}),
+      message:
+        `The dataset "${dataset}" is read through a query over several connections, and a table it reads${where} has more than ${rowCap} rows. ` +
+        'Its rows are not read in part, so nothing was run.',
+    });
+  }
+  if (error.reasonCode === 'query_not_read_only') {
+    return new DatasetStatementRefusedError({
+      code: QUERY_NOT_READ_ONLY,
+      datasets: [dataset],
+      problemCodes: [],
+      message: `The query of the dataset "${dataset}" no longer passes the read-only rules, so nothing was run.`,
+    });
+  }
+  return new DatasetStatementRefusedError({
+    code: QUERY_DATASET_FAILS,
+    datasets: [dataset],
+    problemCodes: [error.reasonCode],
+    ...(error.input ? { input: error.input } : {}),
+    message: `The query of the dataset "${dataset}" fails: ${error.kind ?? error.reasonCode.replace(/_/g, ' ')}${where}.`,
+  });
+}
+
+/**
+ * Runs `work` in a DuckDB session that holds the tables of the datasets the
+ * statement names. Every failure leaves as a refusal of a dataset, or as an
+ * error whose message is a sentence of ours: never a message of a database.
+ */
+async function inEngine<R>(
+  target: StatementDiscovery,
+  queryDatasets: QueryDatasets,
+  expanded: Sent,
+  options: CrossSourceStatementOptions,
+  rows: 'all' | 'none',
+  work: (session: CrossSourceStatements) => Promise<R>,
+): Promise<{ value: R; inputsMs: number; joinMs: number }> {
+  // The shared validator before any connection, as on every path; its error is ours and names no text
+  validateReadOnly(expanded.sql, { dialect: 'duckdb' });
+  const rowCap = Math.max(1, Math.floor(options.rowCap ?? DEFAULT_CROSS_SOURCE_ROW_CAP));
+  const parts: Array<{ dataset: string; prepared: PreparedCrossSource }> = [];
+  for (const part of expanded.engineParts ?? []) {
+    const stored = queryDatasets.crossSourceOf(part.dataset);
+    const prepared = stored ? prepareCrossSourceRelation(stored.dataset, stored.sources as readonly CrossSource[], { datasets: stored.datasets }) : null;
+    if (!prepared?.ok) {
+      throw new DatasetStatementRefusedError({
+        code: QUERY_NOT_READ_ONLY,
+        datasets: [part.dataset],
+        problemCodes: prepared?.problemCodes ?? [],
+        message: `The query of the dataset "${part.dataset}" no longer passes the read-only rules (${prepared?.problemCodes.join(', ') || prepared?.reasonCode || 'not readable'}), so nothing was run.`,
+      });
+    }
+    parts.push({ dataset: part.dataset, prepared: prefixedCrossSource(prepared, part.prefix) });
+  }
+  const started = Date.now();
+  let inputsMs = 0;
+  let judging = false;
+  try {
+    return await withCrossSourceTables(
+      target as unknown as CrossSourceDiscovery,
+      parts.map((p) => p.prepared),
+      {
+        statementTimeoutMs: options.statementTimeoutMs ?? DEFAULT_ENGINE_TIMEOUT_MS,
+        rowCap,
+        rows,
+        ...(options.deadlineAt !== undefined ? { deadlineAt: options.deadlineAt } : {}),
+        ...(options.signal ? { signal: options.signal } : {}),
+      },
+      async (session) => {
+        inputsMs = Date.now() - started;
+        // Each dataset alone, with no row: a failure here is the dataset's, not the author's
+        for (const part of parts) {
+          try {
+            await session.describe(`SELECT * FROM (\n${part.prepared.plan.sql.trim().replace(/;+\s*$/, '')}\n) AS ${relationAlias(part.dataset, 'duckdb')} LIMIT 0`);
+          } catch (error) {
+            if (isCrossSourceError(error) && (error.reasonCode === 'query_fails' || error.reasonCode === 'query_column_missing')) throw datasetFailure(error, part.dataset, rowCap);
+            throw error;
+          }
+        }
+        judging = true;
+        const value = await work(session);
+        return { value, inputsMs, joinMs: session.joinMs() };
+      },
+    );
+  } catch (error) {
+    if (!isCrossSourceError(error)) throw error;
+    const cls = NOT_JUDGED_CODE[error.reasonCode];
+    if (cls) {
+      const where = error.input ? ` (connection ${error.input.sourceKey})` : '';
+      throw markError(new WrappedStatementError(`The database did not judge the statement: ${NOT_JUDGED[cls]}${where}. ${hiddenFor(expanded.datasets)}.`, undefined), expanded);
+    }
+    // The statement as written, after every dataset ran alone: the author's to correct
+    if (judging && (error.reasonCode === 'query_fails' || error.reasonCode === 'query_column_missing')) {
+      throw new EngineStatementError(
+        `The database refused the statement: ${error.kind ?? 'the statement was refused'}. ${hiddenFor(expanded.datasets)}, and the place of the error is not known.`,
+      );
+    }
+    throw datasetFailure(error, error.dataset ?? expanded.datasets[0] ?? '', rowCap);
+  }
+}
+
+/** The statement as written failed in DuckDB: a failed dry run, or a failed execution, with a sentence of ours. */
+class EngineStatementError extends Error {}
+
+const hiddenFor = (names: readonly string[]): string =>
+  `The statement reads ${names.length > 1 ? 'the datasets' : 'the dataset'} ${quoted(names)} through ${names.length > 1 ? 'their own queries' : 'its own query'}, so the message of the database is not shown`;
+
 /**
  * `discovery` with every statement expanded before it is sent. With no query
  * dataset (`queryDatasets` null or empty) the service itself is returned.
@@ -181,7 +350,11 @@ function reducedError(error: unknown, expanded: Sent, written: string): unknown 
  * refused. Any other failure of a statement comes back reduced
  * (`reducedFailure`), whether a query was put in front of it or not.
  */
-export function withQueryDatasets<T extends StatementDiscovery>(discovery: T, queryDatasets: QueryDatasets | null | undefined): T {
+export function withQueryDatasets<T extends StatementDiscovery>(
+  discovery: T,
+  queryDatasets: QueryDatasets | null | undefined,
+  engineOptions: CrossSourceStatementOptions = {},
+): T {
   if (!queryDatasets || queryDatasets.isEmpty) return discovery;
   return new Proxy(discovery, {
     get(target, prop, receiver) {
@@ -191,6 +364,16 @@ export function withQueryDatasets<T extends StatementDiscovery>(discovery: T, qu
           if (!expanded.ok) {
             if (!expanded.repairable) throw new DatasetStatementRefusedError(expanded);
             return { data: { ok: false, error: expanded.message, code: expanded.code }, timings: undefined };
+          }
+          if (connectionId === CROSS_SOURCE_ENGINE_CONNECTION) {
+            // #676: no connection runs it; a dry run in DuckDB over tables loaded with no row
+            try {
+              const ran = await inEngine(target, queryDatasets, expanded, engineOptions, 'none', (session) => session.describe(expanded.sql));
+              return mark({ data: { ok: true }, timings: { connectMs: ran.inputsMs, elapsedMs: ran.joinMs } }, expanded);
+            } catch (error) {
+              if (error instanceof EngineStatementError) return mark({ data: { ok: false, error: error.message }, timings: undefined }, expanded);
+              throw markError(error, expanded);
+            }
           }
           let answer: any;
           try {
@@ -215,6 +398,14 @@ export function withQueryDatasets<T extends StatementDiscovery>(discovery: T, qu
         return async (connectionId: string, sql: string, maxRows?: number, databaseName?: string) => {
           const expanded = queryDatasets.expand(sql, { connectionId, databaseName });
           if (!expanded.ok) throw new DatasetStatementRefusedError(expanded);
+          if (connectionId === CROSS_SOURCE_ENGINE_CONNECTION) {
+            try {
+              const ran = await inEngine(target, queryDatasets, expanded, engineOptions, 'all', (session) => session.query(expanded.sql, maxRows ?? 100));
+              return mark({ data: ran.value, timings: { connectMs: ran.inputsMs, elapsedMs: ran.joinMs } }, expanded);
+            } catch (error) {
+              throw markError(error instanceof EngineStatementError ? new WrappedStatementError(error.message, undefined) : error, expanded);
+            }
+          }
           try {
             return mark(await target.executeQuery(connectionId, expanded.sql, maxRows, databaseName), expanded);
           } catch (error) {
@@ -226,4 +417,28 @@ export function withQueryDatasets<T extends StatementDiscovery>(discovery: T, qu
       return typeof value === 'function' ? value.bind(target) : value;
     },
   });
+}
+
+/**
+ * `client` with the last error its two statement methods threw kept: a caller
+ * that goes through `runValidatedQuery`, which reduces every error to a
+ * sentence, reads from it why nothing judged a statement (#676).
+ */
+export function rememberingFailure<T extends StatementDiscovery>(client: T): { client: Pick<T, 'validateQuery' | 'executeQuery'>; lastFailure: () => unknown } {
+  let thrown: unknown;
+  const keep = async <R>(run: () => Promise<R>): Promise<R> => {
+    try {
+      return await run();
+    } catch (error) {
+      thrown = error;
+      throw error;
+    }
+  };
+  return {
+    client: {
+      validateQuery: ((...args: Parameters<T['validateQuery']>) => keep(() => client.validateQuery(...(args as Parameters<StatementDiscovery['validateQuery']>)))) as T['validateQuery'],
+      executeQuery: ((...args: Parameters<T['executeQuery']>) => keep(() => client.executeQuery(...(args as Parameters<StatementDiscovery['executeQuery']>)))) as T['executeQuery'],
+    },
+    lastFailure: () => thrown,
+  };
 }

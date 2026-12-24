@@ -963,6 +963,23 @@ export function crossSourcePlanOf(sql: string, sources: readonly CrossSourceRef[
   return analysis.ok ? (analysis.crossSource ?? null) : null;
 }
 
+/**
+ * The plan with each loaded table under `prefix` + its name. The names of a
+ * plan are words the query as written does not hold (`analyzeCrossSource`
+ * picks the stem so), so every place one stands is a table of the plan.
+ */
+export function prefixedCrossSourcePlan(plan: CrossSourcePlan, prefix: string): CrossSourcePlan {
+  if (!prefix || plan.inputs.length === 0) return plan;
+  const names = plan.inputs.map((input) => input.name).sort((a, b) => b.length - a.length);
+  const escaped = names.map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  const pattern = new RegExp(`(?<![A-Za-z0-9_$])(${escaped.join('|')})(?![A-Za-z0-9_$])`, 'g');
+  return {
+    sql: plan.sql.replace(pattern, (name) => prefix + name),
+    inputs: plan.inputs.map((input) => ({ ...input, name: prefix + input.name })),
+    columnNames: plan.columnNames,
+  };
+}
+
 // ─── The relation in generated SQL ───────────────────────────────────────────
 
 /** A dataset that SQL cannot name: its `source` is no table and no query, or its query cannot be read. */

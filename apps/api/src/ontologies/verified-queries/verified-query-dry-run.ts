@@ -54,7 +54,7 @@ export interface VerifiedQueryDryRun {
    * `outcome` is then `failed`, which is what the verified-query routes store; a reader that
    * tells the refusals apart (the Ontology Doctor) reads this first.
    */
-  refusal?: { code: StatementRefusalCode; datasets: string[] };
+  refusal?: { code: StatementRefusalCode; datasets: string[]; /** #676: the table the refusal is about, by its source key and name. */ input?: { sourceKey: string; table: string } };
   /** What the verified-query routes store and return. Its error can quote the SQL or a value. */
   validation: VerifiedQueryValidation;
 }
@@ -62,8 +62,8 @@ export interface VerifiedQueryDryRun {
 /** The refusals the wrapped dry run answers with instead of throwing: the author can write the statement differently. */
 const WRITTEN_REFUSALS: ReadonlySet<string> = new Set([TABLE_NOT_A_DATASET, STATEMENT_NOT_READ, DATASET_REFERENCE_NOT_SUPPORTED, DATASET_NAME_REDEFINED]);
 
-function refused(code: StatementRefusalCode, datasets: string[], error: string): VerifiedQueryDryRun {
-  return { outcome: 'failed', errorCode: 'query_failed', refusal: { code, datasets }, validation: { ok: false, stage: 'dry_run', error } };
+function refused(code: StatementRefusalCode, datasets: string[], error: string, input?: { sourceKey: string; table: string }): VerifiedQueryDryRun {
+  return { outcome: 'failed', errorCode: 'query_failed', refusal: { code, datasets, ...(input ? { input } : {}) }, validation: { ok: false, stage: 'dry_run', error } };
 }
 
 const ERROR_CODES: Record<WarehouseFailure['class'], VerifiedQueryDryRunErrorCode> = {
@@ -115,7 +115,7 @@ export async function dryRunVerifiedQuery(
     };
   } catch (error) {
     if (isReadOnlyViolation(error)) return notOk({ class: 'read_only' }, 'read_only', error.message);
-    if (isDatasetStatementRefused(error)) return refused(error.code, [...error.datasets], clip(error.message));
+    if (isDatasetStatementRefused(error)) return refused(error.code, [...error.datasets], clip(error.message), error.input);
     return notOk(classifyThrownDryRunError(error), 'dry_run', clip(errorText(error)));
   }
 }

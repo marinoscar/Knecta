@@ -32,8 +32,9 @@ import { DuckDBSession, mapDuckDBType } from '../../connections/drivers/duckdb.u
 import { validateReadOnly } from '../../connections/drivers/read-only-sql';
 import { classifyThrownDryRunError, classifyWarehouseError } from '../../connections/drivers/warehouse-error';
 import { inferColumnType } from '../../data-agent/agent/combine/locked-combine';
+import { dryRunErrorKind } from '../agent/metrics/dry-run-error-kind';
 import type { SqlDialect } from '../../data-agent/agent/sql/sql-analysis';
-import { analyzeDatasetQuery, datasetRelationSql, type CrossSourceInput, type CrossSourcePlan, type DatasetQueryRead } from './dataset-query';
+import { analyzeDatasetQuery, datasetRelationSql, prefixedCrossSourcePlan, type CrossSourceInput, type CrossSourcePlan, type DatasetQueryRead } from './dataset-query';
 import { DatasetQueryNotSupportedError, DatasetQueryRefusedError, datasetQueryDialect, type DatasetRelation } from './dataset-relation';
 import { formatDatasetSource, parseDatasetSource, setSourceKey, type SourceRef } from './dataset-source';
 
@@ -173,12 +174,19 @@ export type CrossSourceFailureCode =
 
 /** A failure of a cross-source read: a code and, for a table, its source and name. Never a message of a database. */
 export class CrossSourceError extends Error {
+  /** The dataset whose table or query failed, when several were read together. */
+  readonly dataset?: string;
+  /** What kind of mistake DuckDB found in a statement, from a fixed list (`dryRunErrorKind`): never its message. */
+  readonly kind?: string;
   constructor(
     readonly reasonCode: CrossSourceFailureCode,
     readonly input?: { sourceKey: string; table: string },
+    more: { dataset?: string; kind?: string } = {},
   ) {
     super(`cross-source relation: ${reasonCode}`);
     this.name = 'CrossSourceError';
+    if (more.dataset) this.dataset = more.dataset;
+    if (more.kind) this.kind = more.kind;
   }
 }
 
@@ -231,33 +239,43 @@ export interface CrossSourceOptions {
   rows?: 'all' | 'none';
   /** Stops between two statements. */
   signal?: AbortSignal;
+  /** When every statement has to be done, in ms since the epoch: a statement gets no more time than is left. */
+  deadlineAt?: number;
+  /** Called once a connection of the query has answered: a failure before it says nothing about the query. */
+  onOpened?: () => void;
   /** Opens the DuckDB session; tests pass their own. */
   openEngine?: () => Promise<CrossSourceEngine>;
 }
 
-/** The relation of a query over several sources, in its DuckDB session. */
-export interface CrossSourceSession {
+/** The DuckDB session that holds the loaded tables of one or more queries over several sources. */
+export interface CrossSourceStatements {
   dialect: 'duckdb';
-  /** What stands after FROM for the dataset, with its alias. */
-  relation(alias?: string): string;
-  /** One read-only statement over the relation; the shared validator runs on it first. */
+  /** One read-only statement over the loaded tables; the shared validator runs on it first. */
   query(sql: string, maxRows: number): Promise<QueryResult>;
   /** The result columns of a statement with DuckDB's types mapped to the usual names; no row is read. */
   describe(sql: string): Promise<QueryColumn[]>;
-  /** The columns of the dataset. */
-  columns(): Promise<QueryColumn[]>;
-  /** The first rows of the dataset: at most `maxRows`, `truncated` when it has more. */
-  firstRows(maxRows: number): Promise<QueryResult>;
-  /** How many rows the dataset has; null when DuckDB gives no number. */
-  countRows(): Promise<number | null>;
   /** DuckDB offers no read-only session: the validator and the loaded tables are the protection. */
   readOnlySession: false;
-  /** What was read of each table, in the order of the query. */
+  /** What was read of each table, in the order of the queries. */
   inputs: CrossSourceInputRead[];
   /** True when every connection read its tables in a session whose engine refuses a write. */
   inputsReadOnly: boolean;
   /** Time spent in DuckDB statements so far. */
   joinMs(): number;
+}
+
+/** The relation of a query over several sources, in its DuckDB session. */
+export interface CrossSourceSession extends CrossSourceStatements {
+  /** What stands after FROM for the dataset, with its alias. */
+  relation(alias?: string): string;
+  /** The columns of the dataset. */
+  columns(): Promise<QueryColumn[]>;
+  /** The first rows of the dataset: at most `maxRows`, `truncated` when it has more. */
+  firstRows(maxRows: number): Promise<QueryResult>;
+  /** Reads at most `maxRows` rows of the dataset and tells only how many there were; the rows are dropped here. */
+  sampleRows(maxRows: number): Promise<number>;
+  /** How many rows the dataset has; null when DuckDB gives no number. */
+  countRows(): Promise<number | null>;
 }
 
 const RELATION_ALIAS = 'knecta_relation';
@@ -298,35 +316,94 @@ const plainValue = (v: unknown): unknown =>
  * a `CrossSourceError`; the session and every connection are closed whatever
  * happens.
  */
-export async function withCrossSourceRelation<T>(
+export function withCrossSourceRelation<T>(
   discovery: CrossSourceDiscovery,
   prepared: PreparedCrossSource,
   options: CrossSourceOptions,
   work: (session: CrossSourceSession) => Promise<T>,
 ): Promise<T> {
-  const { dataset, sources, plan } = prepared;
+  const { dataset, sources } = prepared;
+  return withCrossSourceTables(discovery, [prepared], options, (statements) => {
+    const { query, describe } = statements;
+    const relation = (alias = RELATION_ALIAS) => datasetRelationSql(dataset, 'duckdb', alias, sources);
+    return work({
+      ...statements,
+      relation,
+      firstRows: (maxRows) => query(`SELECT * FROM ${relation()} LIMIT ${Math.max(0, Math.floor(maxRows)) + 1}`, maxRows),
+      sampleRows: async (maxRows) => {
+        const limit = Math.max(1, Math.floor(maxRows));
+        return (await query(`SELECT * FROM ${relation()} LIMIT ${limit}`, limit)).rowCount;
+      },
+      countRows: async () => {
+        const counted = await query(`SELECT COUNT(*) AS n FROM ${relation()}`, 1);
+        const n = Number(counted.rows[0]?.[0]);
+        return counted.rows.length === 1 && Number.isFinite(n) ? n : null;
+      },
+      columns: () => describe(`SELECT * FROM ${relation()} LIMIT 0`),
+    });
+  });
+}
+
+/**
+ * The tables of a query under `prefix` + their names: two queries read in one
+ * session (a statement that names two datasets) then never share a name.
+ */
+export function prefixedCrossSource(prepared: PreparedCrossSource, prefix: string): PreparedCrossSource {
+  if (!prefix) return prepared;
+  const plan = prefixedCrossSourcePlan(prepared.plan, prefix);
+  return { ...prepared, plan, inputs: prepared.inputs.map((input) => ({ ...input, name: prefix + input.name })) };
+}
+
+const datasetNameOf = (prepared: PreparedCrossSource): string | undefined => {
+  const name = (prepared.dataset as { name?: unknown } | null)?.name;
+  return typeof name === 'string' && name ? name : undefined;
+};
+
+/**
+ * Reads every table of every query on its own connection, loads the rows into
+ * one locked DuckDB session and runs `work` there. The session holds these
+ * tables and nothing else. Rejects with a `CrossSourceError`; the session and
+ * every connection are closed whatever happens.
+ */
+export async function withCrossSourceTables<T>(
+  discovery: CrossSourceDiscovery,
+  parts: readonly PreparedCrossSource[],
+  options: CrossSourceOptions,
+  work: (session: CrossSourceStatements) => Promise<T>,
+): Promise<T> {
   const rowCap = Math.max(1, Math.floor(options.rowCap ?? DEFAULT_CROSS_SOURCE_ROW_CAP));
   const rows = options.rows ?? 'all';
   const sessions = new Map<string, WarehouseSession>();
   const inputs: CrossSourceInputRead[] = [];
   const tables: TypedTable[] = [];
-  let inputsReadOnly = prepared.inputs.length > 0;
+  let inputsReadOnly = parts.some((p) => p.inputs.length > 0);
+  /** The limit of the next statement: the caller's, or what is left of its time. */
+  const limitMs = (): number => {
+    if (options.deadlineAt === undefined) return options.statementTimeoutMs;
+    const left = Math.floor(options.deadlineAt - Date.now());
+    if (left <= 0) throw new CrossSourceError('timeout');
+    return Math.min(options.statementTimeoutMs, left);
+  };
 
   try {
     // 1. Each table on its own connection
-    for (const input of prepared.inputs) {
+    for (const [prepared, input] of parts.flatMap((p) => p.inputs.map((input) => [p, input] as const))) {
+      const { sources, plan } = prepared;
+      const more = { dataset: datasetNameOf(prepared) };
       options.signal?.throwIfAborted();
       const at = { sourceKey: input.sourceKey, table: inputTableName(input) };
       const database = input.database ?? input.source.databaseName;
-      if (!database) throw new CrossSourceError('database_unknown', at);
+      if (!database) throw new CrossSourceError('database_unknown', at, more);
       const started = Date.now();
       let catalog: Pick<ColumnInfo, 'name' | 'dataType'>[];
       try {
         catalog = (await discovery.listColumns(input.source.connectionId, database, input.schema, input.table)).data;
       } catch (error) {
-        throw new CrossSourceError(connectionFailure(error, true), at);
+        throw new CrossSourceError(connectionFailure(error, true), at, more);
       }
-      if (catalog.length === 0) throw new CrossSourceError('query_table_missing', at);
+      // The connection answered: from here a failure can be the query's
+      options.onOpened?.();
+      if (catalog.length === 0) throw new CrossSourceError('query_table_missing', at, more);
       const names = columnsToRead(catalog.map((c) => c.name), plan);
 
       let statement: string;
@@ -335,15 +412,16 @@ export async function withCrossSourceRelation<T>(
         // The shared validator, before the connection; the driver validates again
         validateReadOnly(statement, { dialect: input.dialect });
       } catch {
-        throw new CrossSourceError('query_not_read_only', at);
+        throw new CrossSourceError('query_not_read_only', at, more);
       }
       const sessionKey = JSON.stringify([input.source.connectionId, lc(database)]);
       let session = sessions.get(sessionKey);
       if (!session) {
         try {
-          session = await discovery.openReadOnlySession(input.source.connectionId, database, { statementTimeoutMs: options.statementTimeoutMs });
+          session = await discovery.openReadOnlySession(input.source.connectionId, database, { statementTimeoutMs: limitMs() });
         } catch (error) {
-          throw new CrossSourceError(connectionFailure(error, true), at);
+          if (isCrossSourceError(error)) throw new CrossSourceError(error.reasonCode, at, more);
+          throw new CrossSourceError(connectionFailure(error, true), at, more);
         }
         sessions.set(sessionKey, session);
         if (!session.readOnlySession) inputsReadOnly = false;
@@ -352,9 +430,9 @@ export async function withCrossSourceRelation<T>(
       try {
         result = await session.query(statement, rowCap);
       } catch (error) {
-        throw new CrossSourceError(connectionFailure(error, false), at);
+        throw new CrossSourceError(connectionFailure(error, false), at, more);
       }
-      if (result.truncated || result.rows.length > rowCap) throw new CrossSourceError('input_too_large', at);
+      if (result.truncated || result.rows.length > rowCap) throw new CrossSourceError('input_too_large', at, more);
       const types = new Map(catalog.map((c) => [lc(c.name), c.dataType]));
       tables.push({
         name: input.name,
@@ -391,6 +469,7 @@ export async function withCrossSourceRelation<T>(
   /** DuckDB has no statement timeout: past the limit the call fails and the session is closed. */
   const timed = async <R>(run: () => Promise<R>): Promise<R> => {
     if (closed) throw statementTimeout();
+    const limit = limitMs();
     const started = Date.now();
     let timer: NodeJS.Timeout | undefined;
     const pending = run();
@@ -399,7 +478,7 @@ export async function withCrossSourceRelation<T>(
         engine.interrupt?.();
         void close();
         reject(statementTimeout());
-      }, options.statementTimeoutMs);
+      }, limit);
     });
     try {
       return await Promise.race([pending, expired]);
@@ -417,9 +496,12 @@ export async function withCrossSourceRelation<T>(
       if (isCrossSourceError(error)) throw error;
       // DuckDB names no error code: a column the loaded tables lack is told from the kind of its message, which is not kept
       if (/binder error:[^\n]*(\bcolumn\b[^\n]*\bnot found\b|\bdoes not have a column\b)/i.test(String((error as { message?: unknown } | null)?.message ?? ''))) {
-        throw new CrossSourceError('query_column_missing');
+        throw new CrossSourceError('query_column_missing', undefined, { kind: 'undefined column' });
       }
-      throw new CrossSourceError(connectionFailure(error, false));
+      const code = connectionFailure(error, false);
+      // The kind of the mistake from a fixed list; the message, which can quote a value, is dropped here
+      const kind = code === 'query_fails' ? dryRunErrorKind(String((error as { message?: unknown } | null)?.message ?? ''), undefined) : undefined;
+      throw new CrossSourceError(code, undefined, { kind });
     }
   };
 
@@ -428,10 +510,10 @@ export async function withCrossSourceRelation<T>(
       for (const table of tables) await timed(() => createTypedTable(engine, table));
       await engine.lockDown();
     } catch (error) {
+      if (isCrossSourceError(error)) throw error;
       const timeout = connectionFailure(error, false) === 'timeout';
       throw new CrossSourceError(timeout ? 'timeout' : 'input_not_loaded');
     }
-    const relation = (alias = RELATION_ALIAS) => datasetRelationSql(dataset, 'duckdb', alias, sources);
     const checked = (sql: string): string => {
       try {
         validateReadOnly(sql, { dialect: 'duckdb' });
@@ -457,19 +539,11 @@ export async function withCrossSourceRelation<T>(
     };
     return await work({
       dialect: 'duckdb',
-      relation,
-      firstRows: (maxRows) => query(`SELECT * FROM ${relation()} LIMIT ${Math.max(0, Math.floor(maxRows)) + 1}`, maxRows),
-      countRows: async () => {
-        const counted = await query(`SELECT COUNT(*) AS n FROM ${relation()}`, 1);
-        const n = Number(counted.rows[0]?.[0]);
-        return counted.rows.length === 1 && Number.isFinite(n) ? n : null;
-      },
       readOnlySession: false,
       inputs,
       inputsReadOnly,
       joinMs: () => joinMs,
       describe,
-      columns: () => describe(`SELECT * FROM ${relation()} LIMIT 0`),
       query,
     });
   } finally {
@@ -485,8 +559,9 @@ async function closeAll(sessions: Map<string, WarehouseSession>): Promise<void> 
 /** A failure of a connection or a statement as a code, read from the class of the error: its text is never kept. */
 function connectionFailure(error: unknown, opening: boolean): CrossSourceFailureCode {
   const failure = opening ? classifyThrownDryRunError(error) : classifyWarehouseError(error);
+  // While a connection opens or its catalog is read no statement was judged: never a code of the query
   // 25006: PostgreSQL refused a write in a read-only transaction
-  if (failure.class === 'read_only' || failure.engineCode === '25006') return 'query_not_read_only';
+  if (!opening && (failure.class === 'read_only' || failure.engineCode === '25006')) return 'query_not_read_only';
   if (failure.class === 'sql' && !opening) {
     if (failure.engineCode === '42703') return 'query_column_missing';
     if (failure.engineCode === '42P01') return 'query_table_missing';

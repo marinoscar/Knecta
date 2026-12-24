@@ -24,6 +24,8 @@ const OTHER_VALIDATOR_USERS: Record<string, string> = {
   'semantic-models/elements/relationship-recheck.service.ts': 'the proof statement of a relationship, built in code',
   'semantic-models/sources/cross-source-relation.ts':
     'a query dataset over several sources (#676): the statement built in code that reads one table on its connection, and each statement that runs in the DuckDB session of the loaded tables, after the decider passed the query',
+  'semantic-models/sources/dataset-statement-discovery.ts':
+    'a statement over a query dataset over several sources (#676): the expanded statement that runs in DuckDB is validated before any connection of its tables is opened',
   'semantic-models/sources/dataset-relation-session.ts':
     'the final statement over the relation of a query dataset (drift, profile, value index: #673), after the decider passed the query',
 };
