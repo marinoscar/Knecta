@@ -12,6 +12,7 @@
 
 import { mkdirSync } from 'fs';
 import { dirname } from 'path';
+import { sqlIdentifier, sqlString } from '../../connections/drivers/duckdb.util';
 
 // ─── DuckDB lazy loader ────────────────────────────────────────────────────
 
@@ -234,7 +235,7 @@ export async function writeParquet(
 
     // 4. CREATE TABLE — quote column names to handle reserved words and spaces
     const columnDefs = columns
-      .map((col, idx) => `"${col.outputName}" ${duckdbTypes[idx]}`)
+      .map((col, idx) => `${sqlIdentifier(col.outputName)} ${duckdbTypes[idx]}`)
       .join(', ');
 
     await execAsync(conn, `CREATE TABLE extract_data (${columnDefs});`);
@@ -257,7 +258,7 @@ export async function writeParquet(
 
     // 6. COPY TO Parquet — DuckDB on Windows requires forward slashes
     const posixPath = outputPath.replace(/\\/g, '/');
-    await execAsync(conn, `COPY extract_data TO '${posixPath}' (FORMAT PARQUET);`);
+    await execAsync(conn, `COPY extract_data TO ${sqlString(posixPath)} (FORMAT PARQUET);`);
   } finally {
     // Always close the database, even on error
     await closeAsync(db);
