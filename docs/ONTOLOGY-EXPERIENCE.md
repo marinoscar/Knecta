@@ -97,6 +97,7 @@ And three ways in, because a large ontology cannot be shown at once:
 - **KPIs** are attached to the concept they measure.
 - A concept with **no data** is still drawn, with a dashed border.
 - When concepts have no mapping, a user with `ontologies:write` sees the notice "N concepts are not mapped to data" above the view, with the action **Map from the semantic model**. It maps what it can and reports how many it mapped and how many it could not. It is not shown in full screen.
+- When the business model is above the API's safety limit, the notice "Part of this business model is not shown" gives the true totals (`business/LayerNotice.tsx`, #699). It sits above the Business and Mapping views and in the Glossary; when links are left out, the graph views also say "Showing X of Y links". It is not shown in full screen (screens `ontology-over-limit` and `ontology-over-limit-glossary` in `scripts/ux-screens/web.mjs`).
 - There is no table name anywhere. A bridge table such as `order_items` is not a box; it is simply how "Order contains Product" is stored.
 
 Light and dark are both shown above; the design mock in light is [02-business-view-light.png](ux/mocks/ontology/02-business-view-light.png). A phone opens on Browse (the list) with a **Show graph** action; the phone picture is the graph itself.
@@ -348,6 +349,27 @@ The picture is made in the browser: nothing is sent to the server except the req
 
 <table>
 <tr><td align="center"><b>Diagnosis, dark</b><br><img src="ux/screenshots/web-ontology-doctor-desktop-dark.png" width="420" alt="Ontology Doctor diagnosis, dark"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-doctor-phone-dark.png" width="200" alt="Ontology Doctor diagnosis on a phone, dark"></td></tr>
+</table>
+
+### 4.18 While it is built
+
+**Built (#695).** A build has five steps: Load tables and fields, Make data searchable, Create business concepts, Connect concepts to data, Make concepts searchable. A rebuild calls the third "Check business concepts": your concepts are kept. Both screens refresh every few seconds while a build runs.
+
+| State | The list | The ontology page |
+|---|---|---|
+| **Creating** | Percentage, bar, "Step 2 of 5 · Make data searchable"; no counts; "When ready" instead of the Data Agent switch; Delete is blocked | The progress card only: no tabs yet, no node or relationship chips. Delete is disabled. The graph opens by itself when the build ends |
+| **Rebuilding** | The same, with the counts and the switch kept; Delete is blocked | The card above the tabs. It warns that questions asked meanwhile may fail. Delete is disabled |
+| **Partial** | A Partial chip and what is missing | "Ready, but business concepts are not connected" (or what else is missing) above the tabs, what that means for answers, and the failed step |
+| **Failed** | "Stopped at step 1 of 5"; "–" for the counts | "The build stopped at step 1", the reason with a next action, and that the semantic model is unchanged. The tabs stay; the Graph tab says "No graph was built". No node or relationship chips |
+| **Ready, search skipped** (no embedding provider) | A Ready chip, nothing added | No card. One info line: ready without search by meaning, words match only, and what to ask the administrator |
+
+The card shows real counts and the time elapsed, never a time remaining. A blocked Delete on the list stays focusable and its tooltip says "You can delete it when the build ends".
+
+<table>
+<tr><td align="center"><b>Ontologies list, dark</b><br><img src="ux/screenshots/web-ontologies-building-desktop-dark.png" width="420" alt="Ontologies list, dark"></td><td align="center"><b>Building, dark</b><br><img src="ux/screenshots/web-ontology-build-running-desktop-dark.png" width="420" alt="Building, dark"></td></tr>
+<tr><td align="center"><b>Building, phone, dark</b><br><img src="ux/screenshots/web-ontology-build-running-phone-dark.png" width="200" alt="Building, phone, dark"></td><td align="center"><b>Failed, phone, dark</b><br><img src="ux/screenshots/web-ontology-build-failed-phone-dark.png" width="200" alt="Failed, phone, dark"></td></tr>
+<tr><td align="center"><b>Partial, dark</b><br><img src="ux/screenshots/web-ontology-build-partial-desktop-dark.png" width="420" alt="Partial, dark"></td><td align="center"><b>Partial, light</b><br><img src="ux/screenshots/web-ontology-build-partial-desktop-light.png" width="420" alt="Partial, light"></td></tr>
+<tr><td align="center"><b>Search skipped, dark</b><br><img src="ux/screenshots/web-ontology-build-no-search-desktop-dark.png" width="420" alt="Ready without search by meaning, dark"></td><td align="center"><b>Search skipped, phone, dark</b><br><img src="ux/screenshots/web-ontology-build-no-search-phone-dark.png" width="200" alt="Ready without search by meaning on a phone, dark"></td></tr>
 </table>
 
 ## 5. Vocabulary

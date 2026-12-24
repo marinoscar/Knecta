@@ -50,6 +50,7 @@ import {
   MAX_CARDS_IN_VIEW,
   MIN_READABLE_FONT,
   NAME_MIN_ZOOM,
+  OVERVIEW_MAX_LINES,
   SHOW_LABELS,
   conceptsInView,
   nearestConcept,
@@ -61,8 +62,6 @@ import { ATTRIBUTE_TEXT, loadAttributes } from './overviewLabels';
 import type { AttributeCache } from './overviewLabels';
 import { MAX_EXPORT_ATTRIBUTE_CARDS, overviewPainter } from './overviewPaint';
 
-/** Lines drawn at most (pairs beyond are left out; the concepts stay). */
-export const OVERVIEW_MAX_LINES = 5000;
 /** A fit of the overview never zooms in past this: a small ontology keeps its text at its real size. */
 export const OVERVIEW_MAX_FIT_ZOOM = 1;
 /** Duration of "Auto arrange" and of the notice's "Zoom in". */
@@ -382,7 +381,8 @@ export function OverviewView({ overview, onOpenConcept, toolbarProps, ontologyId
   const elements = useMemo(() => (layout ? buildOverviewElements(overview, layout, mode) : []), [overview, layout, mode]);
   const stylesheet = useMemo(() => buildOverviewStylesheet(theme), [theme]);
   const legend = useMemo(() => overviewLegend(theme, layout?.show ?? show), [theme, layout, show]);
-  const countText = `${new Intl.NumberFormat('en').format(count)} of ${new Intl.NumberFormat('en').format(count)} concepts`;
+  const nf = new Intl.NumberFormat('en');
+  const countText = `${nf.format(count)} of ${nf.format(Math.max(count, overview.layerTotals?.entityConcepts ?? count))} concepts`;
 
   /** Where every concept is now: the layout's positions, changed by drags. */
   const live = useMemo<ConceptBoxes & { x: number[]; y: number[] }>(

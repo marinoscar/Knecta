@@ -1,5 +1,6 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import neo4j, { type ManagedTransaction } from 'neo4j-driver';
+import { yieldToEventLoop } from '../../common/utils/yield-to-event-loop';
 import { PrismaService } from '../../prisma/prisma.service';
 import { NeoGraphService } from '../../neo-graph/neo-graph.service';
 import { NeoVectorService } from '../../neo-graph/neo-vector.service';
@@ -264,8 +265,9 @@ export class BusinessProjectionService {
    * Re-project the named concepts and every concept that references them
    * (its document or mapping names one of them). Names may include concepts
    * that no longer exist (deleted, the old name of a rename): their nodes are
-   * removed. Without names, or while the projection is stale, the whole
-   * ontology. Throws, leaving the projection marked stale, when it fails.
+   * removed. The whole ontology without names, when the names cover every
+   * concept, or while the projection is stale. Throws, leaving the projection
+   * marked stale, when it fails.
    */
   async refresh(ontologyId: string, conceptNames?: string[]): Promise<ProjectionRefreshResult | null> {
     return this.serialize(ontologyId, () => this.doRefresh(ontologyId, conceptNames));
@@ -346,9 +348,13 @@ export class BusinessProjectionService {
       throw error;
     }
     const wasStale = layer.model?.projectionStale === true;
-    const full = conceptNames === undefined || wasStale;
     const input = { document: layer.document, mappings: layer.mappings, semanticModel: layer.ontology.semanticModel ?? null };
     const allNames = layer.document.concepts.map((c) => c.name);
+    // Names that cover the whole layer (a new ontology, a replacing import)
+    // make a full refresh: every concept is written anyway, so there are no
+    // referrers to look for (#692).
+    const requested = new Set(conceptNames);
+    const full = conceptNames === undefined || wasStale || (allNames.length > 0 && allNames.every((n) => requested.has(n)));
     const { project, removed } = full ? { project: allNames, removed: [] as string[] } : affectedConcepts(input, conceptNames);
     if (!full && project.length === 0 && removed.length === 0) {
       return { full, projected: [], removed: [], embedded: 0 };
@@ -387,6 +393,7 @@ export class BusinessProjectionService {
       const built = full
         ? buildBusinessProjection(input)
         : buildBusinessProjection(input, new Set([...project, ...partnerCandidates, ...roleConcepts]));
+      await yieldToEventLoop();
       const relationships = built.relationships.filter((r) => projectSet.has(r.owner));
       const keys = new Set(relationships.map((r) => r.key));
       const plan: BusinessProjection = {
@@ -460,10 +467,16 @@ export class BusinessProjectionService {
     // whole write, which rolls the transaction back.
     const sent: Array<Promise<unknown>> = [];
     const send = (cypher: string, params: Record<string, unknown>) => {
-      sent.push(tx.run(cypher, { ...p, ...params }));
+      const run = Promise.resolve(tx.run(cypher, { ...p, ...params }));
+      // A failure while later statements are still being sent is not unhandled: `Promise.all` below reports it.
+      run.catch(() => undefined);
+      sent.push(run);
     };
-    const sendRows = (cypher: string, rows: unknown[]) => {
-      if (rows.length > 0) send(cypher, { rows });
+    // Serializing the rows of a large layer is synchronous: requests are answered between statements.
+    const sendRows = async (cypher: string, rows: unknown[]) => {
+      if (rows.length === 0) return;
+      send(cypher, { rows });
+      await yieldToEventLoop();
     };
 
     if (full || removed.length > 0) {
@@ -484,24 +497,24 @@ export class BusinessProjectionService {
       // Distinct: MATCH-then-CREATE, unlike MERGE, would create a repeated name twice.
       send(PROJECTION_CYPHER.createConcepts, { names: [...new Set(plan.concepts.map((c) => c.name))] });
     }
-    sendRows(
+    await sendRows(
       PROJECTION_CYPHER.upsertConcepts,
       plan.concepts.map((c) => upsertRow({ name: c.name }, conceptProps(c), clear.has(`c:${c.name}`))),
     );
     if (plan.relationships.length > 0) {
       send(PROJECTION_CYPHER.createRelationships, { keys: [...new Set(plan.relationships.map((r) => r.key))] });
     }
-    sendRows(
+    await sendRows(
       PROJECTION_CYPHER.upsertRelationships,
       plan.relationships.map((r) => upsertRow({ key: r.key }, relationshipProps(r), clear.has(`r:${r.key}`))),
     );
-    sendRows(
+    await sendRows(
       PROJECTION_CYPHER.createPlays,
       plan.plays.map((x) => ({ ...x, position: int(x.position) })),
     );
-    sendRows(PROJECTION_CYPHER.createExtends, plan.extends);
-    sendRows(PROJECTION_CYPHER.createMapsTo, plan.mapsTo);
-    sendRows(
+    await sendRows(PROJECTION_CYPHER.createExtends, plan.extends);
+    await sendRows(PROJECTION_CYPHER.createMapsTo, plan.mapsTo);
+    await sendRows(
       PROJECTION_CYPHER.updateCounts,
       counts.map((c) => ({ name: c.name, linkCount: int(c.linkCount), degree: int(c.degree) })),
     );

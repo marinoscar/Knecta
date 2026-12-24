@@ -29,6 +29,8 @@ import {
 import { useOntologies } from '../hooks/useOntologies';
 import { useOntologyBuildPolling } from '../hooks/useOntologyBuildPolling';
 import { usePermissions } from '../hooks/usePermissions';
+import { OntologyBuildStatus } from '../components/ontologies/build/OntologyBuildStatus';
+import { deleteBlockedReason, formatCount, isBuildRunning, isOntologyBuilding, listLine } from '../components/ontologies/build/buildText';
 import { BenchmarkSuiteChip } from '../components/ontologies/BenchmarkSuiteChip';
 import { CreateOntologyDialog } from '../components/ontologies/CreateOntologyDialog';
 import { AVAILABILITY_LABEL, OntologyAvailabilitySwitch } from '../components/ontologies/OntologyAvailabilitySwitch';
@@ -39,7 +41,6 @@ import {
   PageContainer,
   PageHeader,
   ResponsiveList,
-  StatusChip,
   statusLabel,
   useConfirm,
   type Column,
@@ -49,6 +50,17 @@ import type { Ontology, OntologyStatus } from '../types';
 const STATUS_OPTIONS: OntologyStatus[] = ['creating', 'ready', 'failed'];
 
 const formatDate = (dateString: string) => new Date(dateString).toLocaleString();
+
+/** Its first build is running: nothing to count or to offer in the Data Agent yet. */
+const firstBuild = (o: Ontology) => isBuildRunning(o.build) && o.build.kind === 'create';
+/** The build has more to show than the status chip. */
+const hasBuildLine = (o: Ontology) => Boolean(o.build && listLine(o.build));
+/** Not built yet, or its build failed: no graph to count. */
+const noGraphYet = (o: Ontology) => o.status !== 'ready';
+const countOf = (o: Ontology, count: number) => (noGraphYet(o) ? '–' : formatCount(count));
+
+/** A cell that wraps between words, so the build progress fits beside the other columns. */
+const wrapped = (text: string, minWidth: number) => <Box sx={{ minWidth, whiteSpace: 'normal' }}>{text}</Box>;
 
 export default function OntologiesPage() {
   const navigate = useNavigate();
@@ -93,9 +105,8 @@ export default function OntologiesPage() {
   const refetch = () => fetchOntologies({ page, pageSize, ...filters() });
 
   // An ontology is built in the background (#535): while one on this page is
-  // `creating`, the list is refreshed silently (the rows stay on screen).
-  const anyCreating = ontologies.some((o) => o.status === 'creating');
-  useOntologyBuildPolling(anyCreating, () =>
+  // being built, the list is refreshed silently (the rows stay on screen).
+  useOntologyBuildPolling(ontologies.some(isOntologyBuilding), () =>
     fetchOntologies({ page, pageSize, ...filters() }, { silent: true }),
   );
 
@@ -159,34 +170,40 @@ export default function OntologiesPage() {
     />
   );
 
-  const rowActions = (ontology: Ontology) => (
-    <Box sx={{ display: 'flex', gap: 0.5, justifyContent: 'flex-end' }}>
-      <Tooltip title="View details">
-        <IconButton size="small" aria-label={`View ${ontology.name}`} onClick={() => handleView(ontology.id)}>
-          <VisibilityIcon />
-        </IconButton>
-      </Tooltip>
-      {canDelete && (
-        <Tooltip title="Delete ontology">
-          <IconButton
-            size="small"
-            color="error"
-            aria-label={`Delete ${ontology.name}`}
-            onClick={() => void handleDeleteClick(ontology)}
-          >
-            <DeleteIcon />
+  const rowActions = (ontology: Ontology) => {
+    const blocked = deleteBlockedReason(ontology);
+    return (
+      <Box sx={{ display: 'flex', gap: 0.5, justifyContent: 'flex-end', '& .MuiIconButton-root': { minWidth: { xs: 44, md: 0 }, minHeight: { xs: 44, md: 0 } } }}>
+        <Tooltip title="View details">
+          <IconButton size="small" aria-label={`View ${ontology.name}`} onClick={() => handleView(ontology.id)}>
+            <VisibilityIcon />
           </IconButton>
         </Tooltip>
-      )}
-    </Box>
-  );
+        {canDelete && (
+          // Kept focusable while blocked, so the keyboard and a screen reader reach the reason.
+          <Tooltip title={blocked ?? 'Delete ontology'} describeChild>
+            <IconButton
+              size="small"
+              color={blocked ? 'default' : 'error'}
+              aria-label={`Delete ${ontology.name}`}
+              aria-disabled={blocked ? true : undefined}
+              onClick={blocked ? undefined : () => void handleDeleteClick(ontology)}
+              sx={blocked ? { color: 'action.disabled', cursor: 'default' } : undefined}
+            >
+              <DeleteIcon />
+            </IconButton>
+          </Tooltip>
+        )}
+      </Box>
+    );
+  };
 
   const columns: Column<Ontology>[] = [
     {
       key: 'name',
       header: 'Name',
       render: (o) => (
-        <Box>
+        <Box sx={{ minWidth: 170 }}>
           <Stack direction="row" spacing={1} useFlexGap sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
             <Typography variant="body2" sx={{ fontWeight: 500 }}>
               {o.name}
@@ -201,12 +218,12 @@ export default function OntologiesPage() {
         </Box>
       ),
     },
-    { key: 'model', header: 'Semantic Model', render: (o) => (o.semanticModel ? o.semanticModel.name : '-') },
-    { key: 'status', header: 'Status', render: (o) => <StatusChip status={o.status} /> },
-    { key: 'nodes', header: 'Nodes', align: 'right', render: (o) => o.nodeCount },
-    { key: 'relationships', header: 'Relationships', align: 'right', render: (o) => o.relationshipCount },
-    { key: 'dataAgent', header: AVAILABILITY_LABEL, render: availabilitySwitch },
-    { key: 'created', header: 'Created', hideBelow: 'lg', render: (o) => formatDate(o.createdAt) },
+    { key: 'model', header: 'Semantic Model', render: (o) => wrapped(o.semanticModel ? o.semanticModel.name : '-', 110) },
+    { key: 'status', header: 'Status', render: (o) => <OntologyBuildStatus ontology={o} /> },
+    { key: 'nodes', header: 'Nodes', align: 'right', render: (o) => countOf(o, o.nodeCount) },
+    { key: 'relationships', header: 'Relationships', align: 'right', render: (o) => countOf(o, o.relationshipCount) },
+    { key: 'dataAgent', header: wrapped(AVAILABILITY_LABEL, 110), render: (o) => (firstBuild(o) ? <Typography variant="body2" color="text.secondary">When ready</Typography> : availabilitySwitch(o)) },
+    { key: 'created', header: 'Created', hideBelow: 'lg', render: (o) => wrapped(formatDate(o.createdAt), 90) },
     { key: 'actions', header: 'Actions', align: 'right', render: rowActions },
   ];
 
@@ -220,7 +237,7 @@ export default function OntologiesPage() {
             </Typography>
             <Stack direction="row" spacing={0.5} useFlexGap sx={{ flexWrap: 'wrap', justifyContent: 'flex-end' }}>
               <BenchmarkSuiteChip ontology={o} />
-              <StatusChip status={o.status} />
+              {!hasBuildLine(o) && <OntologyBuildStatus ontology={o} />}
             </Stack>
           </Stack>
           {o.description && (
@@ -228,8 +245,14 @@ export default function OntologiesPage() {
               {o.description}
             </Typography>
           )}
+          {hasBuildLine(o) && (
+            <Box sx={{ mt: 1.5 }}>
+              <OntologyBuildStatus ontology={o} fullWidth />
+            </Box>
+          )}
           <Typography variant="caption" color="text.secondary" component="p" sx={{ mt: 1 }}>
-            {o.semanticModel ? o.semanticModel.name : '-'} · {o.nodeCount} nodes · {o.relationshipCount} relationships
+            {o.semanticModel ? o.semanticModel.name : '-'}
+            {!noGraphYet(o) && ` · ${formatCount(o.nodeCount)} nodes · ${formatCount(o.relationshipCount)} relationships`}
           </Typography>
           <Typography variant="caption" color="text.secondary" component="p">
             {formatDate(o.createdAt)}
@@ -241,7 +264,13 @@ export default function OntologiesPage() {
           <Typography variant="caption" color="text.secondary">
             {AVAILABILITY_LABEL}
           </Typography>
-          {availabilitySwitch(o)}
+          {firstBuild(o) ? (
+            <Typography variant="body2" color="text.secondary" sx={{ minHeight: 44, display: 'flex', alignItems: 'center' }}>
+              When ready
+            </Typography>
+          ) : (
+            availabilitySwitch(o)
+          )}
         </Box>
         {rowActions(o)}
       </CardActions>
