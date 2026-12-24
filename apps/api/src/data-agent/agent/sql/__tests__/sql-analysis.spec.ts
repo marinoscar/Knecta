@@ -147,8 +147,8 @@ describe('analyzeSql — dialect specifics and refusals', () => {
   it('reads a Databricks three-part name with backticks', () => {
     const a = parsed('SELECT o.id FROM `main`.`sales`.`orders` o JOIN main.sales.customers c ON o.customer_id = c.id', 'databricks');
     expect(a.tables).toEqual([
-      { name: 'orders', alias: 'o', schema: 'sales' },
-      { name: 'customers', alias: 'c', schema: 'sales' },
+      { name: 'orders', alias: 'o', schema: 'sales', database: 'main' },
+      { name: 'customers', alias: 'c', schema: 'sales', database: 'main' },
     ]);
     expect(joinsOf(a)).toEqual([{ left: 'sales.orders', right: 'sales.customers', on: [{ leftColumn: 'customer_id', rightColumn: 'id' }] }]);
   });
