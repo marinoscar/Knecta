@@ -206,6 +206,12 @@ export interface SemanticModelLike {
 export interface BusinessValidationInput {
   /** The whole ontology document (after the change being validated). */
   ontology: unknown;
+  /**
+   * Set for a whole document given by a person (import, validate): the
+   * `version` it had, which must be the spec version. Left out for a document
+   * put together in code, whose version is checked only when present.
+   */
+  givenVersion?: { version: unknown };
   /** The mapping document, if any. */
   mapping?: unknown;
   /** The stored semantic model JSON, for `dataset.field` checks in mapping expressions. */

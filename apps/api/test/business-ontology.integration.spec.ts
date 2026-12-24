@@ -123,7 +123,7 @@ describe('Business ontology API (Integration)', () => {
       await request(server()).delete(`${base}/concepts/Field`).set(auth).expect(403);
       await request(server()).put(`${base}/concepts/Field/mapping`).set(auth).send({}).expect(403);
       await request(server()).post(`${base}/validate`).set(auth).send({ concept: field }).expect(403);
-      await request(server()).post(`${base}/import`).set(auth).send({ mode: 'replace', ontology: { name: 'X', concepts: [] } }).expect(403);
+      await request(server()).post(`${base}/import`).set(auth).send({ mode: 'replace', ontology: { version: '0.3.0.dev0', name: 'X', concepts: [] } }).expect(403);
       expect(JSON.stringify(store)).toBe(before);
     });
   });
@@ -357,7 +357,7 @@ describe('Business ontology API (Integration)', () => {
       const res = await request(server())
         .post(`${base}/import`)
         .set(authHeader(user.accessToken))
-        .send({ mode: 'replace', dryRun: true, ontology: { name: 'Upstream', concepts: [{ ...field, description: 'changed' }, well] } })
+        .send({ mode: 'replace', dryRun: true, ontology: { version: '0.3.0.dev0', name: 'Upstream', concepts: [{ ...field, description: 'changed' }, well] } })
         .expect(200);
       expect(res.body.data).toMatchObject({ dryRun: true, valid: true, added: ['Well'], changed: ['Field'], removed: ['Lease'], problems: [] });
       expect(JSON.stringify(store)).toBe(before);
@@ -365,7 +365,7 @@ describe('Business ontology API (Integration)', () => {
       const bad = await request(server())
         .post(`${base}/import`)
         .set(authHeader(user.accessToken))
-        .send({ mode: 'merge', dryRun: true, ontology: { name: 'Upstream', concepts: [{ name: 'Rig', type: 'EntityType', extends: ['Nope'] }] } })
+        .send({ mode: 'merge', dryRun: true, ontology: { version: '0.3.0.dev0', name: 'Upstream', concepts: [{ name: 'Rig', type: 'EntityType', extends: ['Nope'] }] } })
         .expect(200);
       expect(bad.body.data).toMatchObject({ dryRun: true, valid: false, added: ['Rig'], changed: [], removed: [] });
       expect(bad.body.data.problems[0]).toMatchObject({ code: 'unknown_reference', concept: 'Rig' });
@@ -379,7 +379,7 @@ describe('Business ontology API (Integration)', () => {
       const res = await request(server())
         .post(`${base}/import`)
         .set(authHeader(user.accessToken))
-        .send({ mode: 'merge', ontology: { name: 'Other', concepts: [{ ...field, description: 'merged' }, well] } })
+        .send({ mode: 'merge', ontology: { version: '0.3.0.dev0', name: 'Other', concepts: [{ ...field, description: 'merged' }, well] } })
         .expect(200);
       expect(res.body.data).toMatchObject({ added: ['Well'], changed: ['Field'], removed: [] });
       const doc = load((await request(server()).get(`${base}/export`).set(authHeader(user.accessToken))).text) as any;
@@ -396,7 +396,7 @@ describe('Business ontology API (Integration)', () => {
         .post(`${base}/import`)
         .set(authHeader(user.accessToken))
         .set('If-Match', '"1"')
-        .send({ mode: 'merge', ontology: { name: 'X', concepts: [] } })
+        .send({ mode: 'merge', ontology: { version: '0.3.0.dev0', name: 'X', concepts: [] } })
         .expect(409);
     });
   });
@@ -419,7 +419,7 @@ describe('Business ontology API (Integration)', () => {
     await request(server())
       .post(`${base}/import`)
       .set(authHeader(user.accessToken))
-      .send({ mode: 'merge', ontology: { name: 'Upstream', concepts: [{ name: 'Rig', type: 'EntityType', description: 'Import secret' }] } })
+      .send({ mode: 'merge', ontology: { version: '0.3.0.dev0', name: 'Upstream', concepts: [{ name: 'Rig', type: 'EntityType', description: 'Import secret' }] } })
       .expect(200);
     await request(server()).delete(`${base}/concepts/Rig`).set(authHeader(user.accessToken)).expect(204);
 

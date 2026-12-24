@@ -469,13 +469,16 @@ function resolvePlaceholder(slots: RoleSlot[], ph: { concept: string; role?: str
   return all.length === 1 ? all[0] : -1;
 }
 
-function* checkOntology(doc: unknown, p: Problems): Steps<ConceptIndex | null> {
+function* checkOntology(doc: unknown, givenVersion: BusinessValidationInput['givenVersion'], p: Problems): Steps<ConceptIndex | null> {
   if (!isObject(doc)) {
     p.error('shape', '', 'The ontology document must be an object with "name" and "concepts".');
     return null;
   }
   checkUnknownKeys(doc, ONTOLOGY_KEYS, '', 'the ontology', p);
-  if (doc.version !== undefined && doc.version !== OSSIE_SPEC_VERSION) {
+  const { version } = givenVersion ?? doc;
+  if (givenVersion && version === undefined) {
+    p.error('shape', '', `The ontology needs "version" ("${OSSIE_SPEC_VERSION}").`);
+  } else if (version !== undefined && version !== OSSIE_SPEC_VERSION) {
     p.error('shape', '/version', `"version" must be "${OSSIE_SPEC_VERSION}".`);
   }
   checkRequiredName(doc, 'name', '', 'The ontology', p);
@@ -968,7 +971,7 @@ export function validateBusinessModel(
 
 function* validationSteps(input: BusinessValidationInput): Steps<BusinessValidationResult> {
   const onto = new Problems('ontology');
-  const index = yield* checkOntology(input.ontology, onto);
+  const index = yield* checkOntology(input.ontology, input.givenVersion, onto);
   let problems = onto.list;
   if (input.mapping !== undefined) {
     const map = new Problems('mapping');

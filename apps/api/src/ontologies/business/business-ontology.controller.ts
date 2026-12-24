@@ -230,7 +230,7 @@ export class BusinessOntologyController {
   @ApiOperation({
     summary: 'Validate without saving (ontologies:write)',
     description:
-      'With ontology (and mapping), validates those documents alone. Otherwise validates the stored model with a concept (replacing originalName or the same name, else added), a conceptMapping or a whole mapping document applied. Always 200 with { valid, problems }.',
+      'With ontology (and mapping), validates those documents alone; the ontology document needs version 0.3.0.dev0. Otherwise validates the stored model with a concept (replacing originalName or the same name, else added), a conceptMapping or a whole mapping document applied. Always 200 with { valid, problems }.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiResponse({ status: 200, description: '{ valid, problems }' })
@@ -298,7 +298,7 @@ export class BusinessOntologyController {
   @ApiOperation({
     summary: 'Import an Ossie ontology (and mapping) document (ontologies:write)',
     description:
-      'mode=replace makes the document the business layer (without a mapping document, mappings of concepts that remain are kept); mode=merge adds or replaces concepts and mappings by name. Documents are JSON objects or YAML/JSON text. dryRun returns { added, changed, removed, problems } and writes nothing. Otherwise 422 on any error. If-Match (the layer version from GET /business) is optional. Audited as ontology.business_imported (counts only).',
+      'mode=replace makes the document the business layer (without a mapping document, mappings of concepts that remain are kept); mode=merge adds or replaces concepts and mappings by name. Documents are JSON objects or YAML/JSON text, and the ontology document needs version 0.3.0.dev0 (a shape problem otherwise). dryRun returns { added, changed, removed, problems } and writes nothing. Otherwise 422 on any error. If-Match (the layer version from GET /business) is optional. Audited as ontology.business_imported (counts only).',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiHeader({ name: 'If-Match', description: 'The layer version', required: false })

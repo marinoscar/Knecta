@@ -79,6 +79,8 @@ interface WriteOptions {
   expectedLayerVersion?: number;
   /** The semantic model the documents were built from; read with the layer when absent. */
   semanticModel?: unknown;
+  /** The `version` of the ontology document a person gave (import), which the mutation drops. */
+  givenVersion?: { version: unknown };
 }
 
 /** A layer as a write left it, for the answer to that write. */
@@ -146,6 +148,11 @@ function clone<T>(v: T): T {
 
 function isObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+/** The `version` of a whole ontology document given by a person, for the validator to require. */
+function givenVersionOf(ontology: unknown): { version: unknown } {
+  return { version: isObject(ontology) ? ontology.version : undefined };
 }
 
 function json(v: unknown): Prisma.InputJsonValue | typeof Prisma.DbNull {
@@ -427,7 +434,7 @@ export class BusinessOntologyService {
     const mapping = request.mapping === undefined || request.mapping === null ? undefined : this.parseDocument(request.mapping, 'mapping');
     const result = await this.write(
       ontologyId,
-      { userId, origin: 'import', reviewStatus: 'reviewed', dryRun: request.dryRun === true, expectedLayerVersion },
+      { userId, origin: 'import', reviewStatus: 'reviewed', dryRun: request.dryRun === true, expectedLayerVersion, givenVersion: givenVersionOf(ontology) },
       (layer) => {
         // Copies: `importMutation` edits them, and a retry starts from the request again.
         const copy = isObject(ontology) && Array.isArray(ontology.concepts) ? clone(ontology) : ontology;
@@ -522,7 +529,10 @@ export class BusinessOntologyService {
       const ontology = this.parseDocument(request.ontology, 'ontology');
       const mapping = request.mapping === undefined ? undefined : this.parseDocument(request.mapping, 'mapping');
       const layer = await this.reader.loadLayer(ontologyId, { withSemanticModel: true });
-      const { problems } = await validateBusinessModel({ ontology, mapping, semanticModel: layer.ontology.semanticModel ?? undefined }, 'yielding');
+      const { problems } = await validateBusinessModel(
+        { ontology, givenVersion: givenVersionOf(ontology), mapping, semanticModel: layer.ontology.semanticModel ?? undefined },
+        'yielding',
+      );
       const mappingList = isObject(mapping) && Array.isArray(mapping.concept_mappings) ? (mapping.concept_mappings as ConceptMapping[]) : undefined;
       return { valid: isValid({ problems }), problems: annotateProblems(problems, ontology as OntologyDocument, mappingList) };
     }
@@ -817,7 +827,10 @@ export class BusinessOntologyService {
           await yieldToEventLoop();
           const m = mutate(layer);
           const mappingDocument = m.mappingDocument ?? mappingDocumentOf({ ...layer, document: m.ontology }, m.mappings);
-          const { problems } = await validateBusinessModel({ ontology: m.ontology, mapping: mappingDocument, semanticModel }, 'yielding');
+          const { problems } = await validateBusinessModel(
+            { ontology: m.ontology, givenVersion: options.givenVersion, mapping: mappingDocument, semanticModel },
+            'yielding',
+          );
           const mappingList = isObject(mappingDocument) && Array.isArray(mappingDocument.concept_mappings)
             ? (mappingDocument.concept_mappings as ConceptMapping[])
             : m.mappings;
