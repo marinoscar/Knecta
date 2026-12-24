@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Ontologies</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@700&display=swap">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="position: relative; display: flex; flex-direction: column; min-height: 900px; box-sizing: border-box; background: #0b1220; color: #e8edf5; font-family: Inter, Roboto, Helvetica, Arial, sans-serif; font-size: 16px; line-height: 1.5">
+
+<header style="display: flex; align-items: center; justify-content: space-between; height: 64px; box-sizing: border-box; padding: 0 28px; background: #141d2e; border-bottom: 1px solid #253047">
+<div style="display: flex; align-items: center; gap: 12px">
+<svg width="24" height="24" viewBox="20 8 80 104" aria-hidden="true"><path d="M34 24V96M34 60L86 28M34 60L86 92" fill="none" stroke="#6cb4e8" stroke-width="11" stroke-linecap="round"></path><circle cx="34" cy="24" r="11" fill="#6cb4e8"></circle><circle cx="34" cy="96" r="11" fill="#6cb4e8"></circle><circle cx="86" cy="28" r="11" fill="#6cb4e8"></circle><circle cx="86" cy="92" r="11" fill="#6cb4e8"></circle><circle cx="34" cy="60" r="14" fill="#fb923c"></circle></svg>
+<span style="font-family: 'Space Grotesk', Inter, sans-serif; font-weight: 700; font-size: 21px; letter-spacing: -0.02em">knecta</span>
+</div>
+<span aria-label="María López" style="display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: #253047; font-size: 14px; font-weight: 500">ML</span>
+</header>
+
+<div style="display: flex; flex-wrap: wrap; flex: 1 1 auto; align-items: stretch">
+<nav aria-label="Main" style="flex: 1 0 220px; max-width: 220px; box-sizing: border-box; padding: 12px 4px; background: #141d2e; border-right: 1px solid #253047; display: flex; flex-direction: column; gap: 2px">
+<sc-for list="{{ nav }}" as="n" hint-placeholder-count="6">
+<span style="display: flex; align-items: center; gap: 12px; height: 38px; padding: 0 24px; border-radius: 8px; font-size: 14px; color: #e8edf5; background: {{ n.bg }}"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="{{ n.ink }}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{ n.d }}"></path></svg>{{ n.label }}</span>
+</sc-for>
+</nav>
+
+<main style="flex: 999 1 560px; min-width: 0; box-sizing: border-box; padding: 36px 24px">
+
+<sc-if value="{{ onList }}" hint-placeholder-val="{{ true }}">
+<div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px">
+<h1 style="margin: 0; font-family: 'Space Grotesk', Inter, sans-serif; font-size: 34px; line-height: 1.2; letter-spacing: -0.01em">Ontologies</h1>
+<button type="button" style="height: 44px; padding: 0 18px; border: 0; border-radius: 8px; background: #6cb4e8; color: #0b1220; font: 500 14px Inter, sans-serif">+ New ontology</button>
+</div>
+<p style="margin: 8px 0 24px; color: #a0aabb">Browse and manage knowledge graph ontologies</p>
+<div style="overflow-x: auto">
+<table style="width: 100%; min-width: 960px; border-collapse: separate; border-spacing: 0; font-size: 14px; text-align: left">
+<thead><tr>
+<th scope="col" style="width: 27%; padding: 14px 16px; font-weight: 500; border-bottom: 1px solid #253047">Name</th>
+<th scope="col" style="width: 15%; padding: 14px 16px; font-weight: 500; border-bottom: 1px solid #253047">Semantic model</th>
+<th scope="col" style="width: 23%; padding: 14px 16px; font-weight: 500; border-bottom: 1px solid #253047">Status</th>
+<th scope="col" style="width: 9%; padding: 14px 16px; font-weight: 500; border-bottom: 1px solid #253047; text-align: right">Nodes</th>
+<th scope="col" style="width: 15%; padding: 14px 16px; font-weight: 500; border-bottom: 1px solid #253047">Available in the Data Agent</th>
+<th scope="col" style="width: 11%; padding: 14px 16px; font-weight: 500; border-bottom: 1px solid #253047; text-align: right">Actions</th>
+</tr></thead>
+<tbody>
+<sc-for list="{{ rows }}" as="r" hint-placeholder-count="4">
+<tr>
+<th scope="row" style="padding: 16px; font-weight: 500; border-bottom: 1px solid #253047; background: {{ r.bg }}">{{ r.name }}<div style="margin-top: 2px; font-weight: 400; font-size: 13px; color: #a0aabb">{{ r.desc }}</div></th>
+<td style="padding: 16px; border-bottom: 1px solid #253047; background: {{ r.bg }}">{{ r.model }}</td>
+<td style="padding: 16px; border-bottom: 1px solid #253047; background: {{ r.bg }}">
+<div style="display: flex; align-items: center; justify-content: space-between"><span style="display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px; border-radius: 12px; font-size: 13px; color: #0b1220; background: {{ r.tone }}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#0b1220" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{ r.icon }}"></path></svg>{{ r.status }}</span>
+<sc-if value="{{ r.deleting }}" hint-placeholder-val="{{ false }}"><span style="font-weight: 600; color: #6cb4e8; font-variant-numeric: tabular-nums">{{ pct }}</span></sc-if></div>
+<sc-if value="{{ r.deleting }}" hint-placeholder-val="{{ false }}">
+<div style="height: 6px; margin-top: 8px; border-radius: 3px; background: #2f4a63; overflow: hidden"><div style="height: 6px; background: #6cb4e8; width: {{ pct }}"></div></div>
+<div style="margin-top: 8px; color: #a0aabb">{{ stepLine }}</div>
+</sc-if></td>
+<td style="padding: 16px; border-bottom: 1px solid #253047; text-align: right; font-variant-numeric: tabular-nums; background: {{ r.bg }}">{{ r.nodes }}</td>
+<td style="padding: 16px; border-bottom: 1px solid #253047; color: {{ r.availInk }}; background: {{ r.bg }}">{{ r.avail }}</td>
+<td style="padding: 8px 8px; border-bottom: 1px solid #253047; text-align: right; background: {{ r.bg }}"><div style="display: flex; justify-content: flex-end">
+<sc-if value="{{ r.deleting }}" hint-placeholder-val="{{ false }}"><button type="button" onClick="{{ openProgress }}" style="height: 44px; padding: 0 8px; border: 0; background: transparent; color: #6cb4e8; font: 500 14px Inter, sans-serif; cursor: pointer; white-space: nowrap">See progress</button></sc-if>
+<sc-if value="{{ r.idle }}" hint-placeholder-val="{{ true }}">
+<button type="button" aria-label="{{ r.viewLabel }}" style="width: 44px; height: 44px; padding: 0; border: 0; background: transparent"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#e8edf5" stroke-width="1.8" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.600 7-10 7S2 12 2 12z"></path><circle cx="12" cy="12" r="3"></circle></svg></button>
+<button type="button" aria-label="{{ r.deleteLabel }}" onClick="{{ r.ask }}" style="width: 44px; height: 44px; padding: 0; border: 0; background: transparent; cursor: pointer"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#f87171" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"></path></svg></button>
+</sc-if></div></td>
+</tr>
+</sc-for>
+</tbody>
+</table>
+</div>
+</sc-if>
+
+<sc-if value="{{ onProgress }}" hint-placeholder-val="{{ false }}">
+<button type="button" onClick="{{ openList }}" style="height: 44px; margin: -12px 0 0; padding: 0; border: 0; background: transparent; color: #6cb4e8; font: 400 14px Inter, sans-serif; cursor: pointer">← Ontologies</button>
+<h1 style="margin: 0; font-family: 'Space Grotesk', Inter, sans-serif; font-size: 34px; line-height: 1.2; letter-spacing: -0.01em">Upstream operations</h1>
+<p style="margin: 8px 0 16px; color: #a0aabb">Wells, facilities, production and maintenance</p>
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px; font-size: 14px; color: #a0aabb"><span style="display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border-radius: 15px; color: #0b1220; background: {{ chipTone }}">{{ chipText }}</span>Started by María López at 10:42</div>
+
+<section aria-label="Deletion" style="margin-top: 24px; padding: 28px; border: 1px solid {{ cardLine }}; border-radius: 8px; background: #141d2e">
+<div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 16px">
+<div><h2 style="margin: 0; font-size: 22px; line-height: 1.3; font-weight: 600">{{ cardTitle }}</h2><p role="status" style="margin: 4px 0 0; font-size: 15px; color: #a0aabb">{{ cardLineText }}</p></div>
+<span style="font-family: 'Space Grotesk', Inter, sans-serif; font-weight: 700; font-size: 40px; line-height: 1; color: {{ pctInk }}; font-variant-numeric: tabular-nums">{{ pct }}</span>
+</div>
+<div style="height: 10px; margin: 20px 0; border-radius: 5px; background: #2f4a63; overflow: hidden"><div style="height: 10px; border-radius: 5px; background: {{ pctInk }}; width: {{ pct }}"></div></div>
+<ol style="list-style: none; margin: 0; padding: 0">
+<sc-for list="{{ steps }}" as="s" hint-placeholder-count="5">
+<li style="display: flex; gap: 16px">
+<div style="display: flex; flex-direction: column; align-items: center; flex: none"><span style="display: grid; place-items: center; box-sizing: border-box; width: 28px; height: 28px; border-radius: 50%; border: 2px solid {{ s.ring }}; background: {{ s.fill }}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#0b1220" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{ s.icon }}"></path></svg></span><span style="flex: 1; width: 2px; min-height: 10px; background: {{ s.rail }}"></span></div>
+<div style="flex: 1; min-width: 0; padding: 2px 0 16px">
+<div style="display: flex; flex-wrap: wrap; justify-content: space-between; column-gap: 16px"><span style="font-weight: {{ s.weight }}; color: {{ s.ink }}">{{ s.title }}</span><span style="font-size: 14px; color: {{ s.countInk }}; font-variant-numeric: tabular-nums">{{ s.count }}</span></div>
+<div style="font-size: 14px; color: #a0aabb">{{ s.detail }}</div>
+<sc-if value="{{ s.now }}" hint-placeholder-val="{{ false }}"><div style="height: 6px; margin-top: 10px; border-radius: 3px; background: #2f4a63; overflow: hidden"><div style="height: 6px; background: {{ pctInk }}; width: {{ s.w }}"></div></div></sc-if>
+</div>
+</li>
+</sc-for>
+</ol>
+<sc-if value="{{ failed }}" hint-placeholder-val="{{ false }}">
+<p style="margin: 4px 0 20px; padding-top: 20px; border-top: 1px solid #253047; font-size: 14px; color: #a0aabb">What was removed cannot be brought back, so this ontology cannot be used again. Continue picks up from where it stopped.</p>
+<div style="display: flex; flex-wrap: wrap; gap: 12px"><button type="button" onClick="{{ resume }}" style="height: 44px; padding: 0 20px; border: 0; border-radius: 8px; background: #6cb4e8; color: #0b1220; font: 500 15px Inter, sans-serif; cursor: pointer">Continue deleting</button><button type="button" onClick="{{ openList }}" style="height: 44px; padding: 0 20px; border: 1px solid #4a5a75; border-radius: 8px; background: transparent; color: #e8edf5; font: 500 15px Inter, sans-serif; cursor: pointer">Back to Ontologies</button></div>
+</sc-if>
+<sc-if value="{{ working }}" hint-placeholder-val="{{ true }}"><p style="margin: 4px 0 0; padding-top: 20px; border-top: 1px solid #253047; font-size: 14px; color: #a0aabb">You can leave this page or close the browser: the deletion continues, even if Knecta restarts. It cannot be stopped or undone. The ontology leaves the list when all five steps are done.</p></sc-if>
+</section>
+</sc-if>
+</main>
+</div>
+
+<sc-if value="{{ asking }}" hint-placeholder-val="{{ false }}">
+<div style="position: absolute; inset: 0; display: flex; align-items: flex-start; justify-content: center; box-sizing: border-box; padding: 32px 16px; background: rgba(3, 7, 15, 0.72)">
+<div role="dialog" aria-modal="true" aria-labelledby="dt" style="width: 100%; max-width: 640px; box-sizing: border-box; padding: 28px; border: 1px solid #253047; border-radius: 8px; background: #141d2e; box-shadow: 0 24px 64px rgba(0, 0, 0, 0.5)">
+<h2 id="dt" style="margin: 0; font-size: 22px; line-height: 1.3; font-weight: 600">Delete “Upstream operations”?</h2>
+<p style="margin: 8px 0 20px; font-size: 15px; color: #a0aabb">This cannot be undone, and it affects other people. It runs in the background and can take several minutes for an ontology this large.</p>
+<h3 style="margin: 0 0 4px; font-size: 15px; font-weight: 600; color: #f87171">Deleted for good</h3>
+<div style="display: flex; flex-direction: column">
+<sc-for list="{{ losses }}" as="l" hint-placeholder-count="5">
+<div style="display: flex; gap: 16px; padding: 9px 0; border-bottom: 1px solid #253047"><span style="flex: 0 0 72px; text-align: right; font-size: 18px; line-height: 1.3; font-weight: 600; font-variant-numeric: tabular-nums">{{ l.n }}</span><span style="flex: 1; min-width: 0; font-size: 15px; line-height: 1.4">{{ l.what }}<span style="display: block; font-size: 14px; color: #a0aabb">{{ l.more }}</span></span></div>
+</sc-for>
+</div>
+<h3 style="margin: 18px 0 4px; font-size: 15px; font-weight: 600; color: #4ade80">Not touched</h3>
+<p style="margin: 0; font-size: 15px; line-height: 1.45">The semantic model “Upstream operations”, its connections and the data in your warehouse. You can create a new ontology from the model, but not get this one back.</p>
+<div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 16px; margin: 18px 0; padding: 8px 8px 8px 16px; border-radius: 8px; background: #0b1220; font-size: 14px"><span style="flex: 1 1 280px">Only want people to stop using it? Switch it off and keep everything.</span><button type="button" onClick="{{ switchOff }}" style="height: 44px; padding: 0 12px; border: 0; background: transparent; color: #6cb4e8; font: 500 14px Inter, sans-serif; cursor: pointer">Switch off instead</button></div>
+<label for="nm" style="display: block; margin-bottom: 6px; font-size: 14px">Type <strong>Upstream operations</strong> to confirm</label>
+<input id="nm" type="text" autocomplete="off" value="{{ typed }}" onChange="{{ onType }}" style="width: 100%; height: 44px; box-sizing: border-box; padding: 0 14px; border: 1px solid #4a5a75; border-radius: 8px; background: #0b1220; color: #e8edf5; font: 400 16px Inter, sans-serif">
+<div style="display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 12px; margin-top: 20px"><button type="button" onClick="{{ cancel }}" style="height: 44px; padding: 0 20px; border: 0; border-radius: 8px; background: transparent; color: #6cb4e8; font: 500 15px Inter, sans-serif; cursor: pointer">Cancel</button><button type="button" disabled="{{ locked }}" onClick="{{ start }}" style="height: 44px; padding: 0 20px; border: 0; border-radius: 8px; background: {{ delBg }}; color: {{ delInk }}; font: 500 15px Inter, sans-serif; cursor: pointer">Delete ontology</button></div>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{ toast }}" hint-placeholder-val="{{ false }}">
+<div role="status" style="position: absolute; left: 0; right: 0; bottom: 28px; display: flex; justify-content: center; padding: 0 16px"><div style="display: flex; align-items: center; gap: 12px; padding: 14px 20px; border: 1px solid #4ade80; border-radius: 8px; background: #141d2e; font-size: 15px"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#4ade80" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.500l4.500 4.500L19 7.500"></path></svg>{{ toastText }}</div></div>
+</sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"start":{"editor":"enum","options":["list","confirm","progress","deleting","failed","done"],"default":"list"},"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    const s = props.start ?? 'list';
+    this.state = {
+      view: s === 'progress' || s === 'failed' ? 'progress' : 'list',
+      asking: s === 'confirm', typed: s === 'confirm' ? 'Upstream operations' : '',
+      phase: { progress: 'deleting', deleting: 'deleting', failed: 'failed', done: 'gone' }[s] ?? 'idle',
+      n: s === 'deleting' ? 14862 : 8412, off: false,
+    };
+  }
+  componentWillUnmount() { clearInterval(this.timer); }
+  run(n) {
+    clearInterval(this.timer);
+    this.setState({ asking: false, view: 'progress', phase: 'deleting', n });
+    this.timer = setInterval(() => this.setState((s) => {
+      if (s.n + 260 < 18618) return { n: s.n + 260 };
+      clearInterval(this.timer);
+      return { n: 18618, phase: 'gone', view: 'list' };
+    }), 250);
+  }
+  renderVals() {
+    const { view, asking, typed, phase, n, off } = this.state;
+    const f = (x) => x.toLocaleString('en-US');
+    const ok = 'M5 12.5l4.5 4.5L19 7.5', turn = 'M20 11a8 8 0 0 0-14.500-3.500L4 9M4 4v5h5M4 13a8 8 0 0 0 14.500 3.500L20 15M20 20v-5h-5', bang = 'M12 6v7M12 17.500v.1';
+    const failed = phase === 'failed', deleting = phase === 'deleting';
+    const defs = [
+      ['Take it out of use', 'New questions, chats and connected AI apps can no longer reach it', 0],
+      ['Delete the data graph', 'Tables, fields, relationships and metrics', 14380],
+      ['Delete the business glossary', 'Concepts, their relationships and their links to data', 990],
+      ['Delete chats', 'With their answers, shared links and feedback', 47],
+      ['Delete what is left', 'Verified queries, values kept for search and check-up history', 3201],
+    ];
+    let before = 0, current = 0;
+    const steps = defs.map(([title, detail, total], i) => {
+      const d = Math.max(0, Math.min(total, n - before));
+      const done = d === total && (i === 0 || n >= before + total);
+      const now = !done && n >= before;
+      before += total;
+      if (now) current = i;
+      const tone = done ? '#4ade80' : now ? (failed ? '#f87171' : '#6cb4e8') : '#6b7890';
+      return { title, detail, now, w: total ? (d / total) * 100 + '%' : '0%', ring: tone, fill: done || now ? tone : 'transparent',
+        icon: done ? ok : now ? (failed ? bang : turn) : '', rail: i === 4 ? 'transparent' : done ? '#4ade80' : '#253047',
+        weight: done || now ? 600 : 400, ink: done || now ? '#e8edf5' : '#a0aabb', countInk: now ? tone : '#a0aabb',
+        count: done ? (total ? 'Done · ' + f(total) + ' items' : 'Done') : now ? (failed ? 'Stopped at ' : '') + f(d) + ' of ' + f(total) : 'Waiting' };
+    });
+    const ready = { tone: '#4ade80', status: 'Ready', icon: ok, idle: true, deleting: false, avail: 'On', availInk: '#e8edf5', bg: 'transparent' };
+    const rows = [
+      { name: 'Upstream operations', desc: 'Wells, facilities, production and maintenance', model: 'Upstream operations', nodes: '14,062', ask: () => this.setState({ asking: true, typed: '' }) },
+      { name: 'Sales', desc: 'Customers, orders and products', model: 'Sales and customers', nodes: '1,152' },
+      { name: 'Asset maintenance', desc: 'Equipment, work orders and crews', model: 'Asset maintenance', nodes: '232' },
+      { name: 'General ledger', desc: 'Accounts and journal entries', model: 'General ledger', nodes: '486' },
+    ].map((r) => ({ ...ready, ...r, viewLabel: 'Open ' + r.name, deleteLabel: 'Delete ' + r.name }));
+    if (off) rows[0].avail = 'Off';
+    if (deleting || failed) Object.assign(rows[0], { idle: false, deleting: true, status: failed ? 'Deletion stopped' : 'Deleting', tone: failed ? '#f87171' : '#7dd3fc', icon: failed ? bang : turn, nodes: '–', avail: 'No longer available', availInk: '#a0aabb', bg: '#141d2e' });
+    if (phase === 'gone') rows.shift();
+    const locked = typed.trim() !== 'Upstream operations';
+    const D = { home: 'M3 11l9-7 9 7M6 9.500V20h12V9.500', chat: 'M4 4h16v13H8l-4 4z', conn: 'M4 5h16v4H4zM4 10.500h16v4H4zM4 16h16v4H4z', model: 'M3 4h6v5H3zM15 4h6v5h-6zM15 15h6v5h-6zM9 6.500h6M12 6.500v11h3', onto: 'M12 9.500a2.500 2.500 0 1 0 0 5 2.500 2.500 0 0 0 0-5zM12 9.500V5M14 13.500l4 3M10 13.500l-4 3M12 2.500v2M19 17.500v2M5 17.500v2', imp: 'M12 16V5M7.500 9L12 4.500 16.500 9M4 15v5h16v-5' };
+    const nav = [['Home', D.home], ['Chats', D.chat], ['Connections', D.conn], ['Semantic models', D.model], ['Ontologies', D.onto], ['Data import', D.imp]]
+      .map(([label, d]) => ({ label, d, bg: label === 'Ontologies' ? '#22374d' : 'transparent', ink: label === 'Ontologies' ? '#6cb4e8' : '#a0aabb' }));
+    return {
+      nav, rows, steps, failed, working: deleting, asking, typed, locked,
+      onList: view === 'list', onProgress: view === 'progress',
+      pct: Math.floor((n / 18618) * 100) + '%', pctInk: failed ? '#f87171' : '#6cb4e8',
+      stepLine: (failed ? 'Stopped at step ' : 'Step ') + (current + 1) + ' of 5 · ' + defs[current][0],
+      chipText: failed ? 'Deletion stopped' : 'Deleting', chipTone: failed ? '#f87171' : '#7dd3fc', cardLine: failed ? '#8a464c' : '#253047',
+      cardTitle: failed ? 'The deletion stopped before the end' : 'Deleting this ontology',
+      cardLineText: failed ? 'The graph database did not answer after 3 tries. Try again in a few minutes.' : 'Step ' + (current + 1) + ' of 5',
+      losses: [
+        { n: '47', what: 'chats of 9 people', more: 'With their answers and feedback. 6 shared links stop working.' },
+        { n: '386', what: 'business concepts', more: 'Including the 124 your team edited by hand' },
+        { n: '23', what: 'verified queries', more: 'The approved examples the Data Agent learns from' },
+        { n: '14,380', what: 'items in the data graph', more: '412 tables, 13,640 fields, 318 relationships and 10 metrics' },
+        { n: '58', what: 'check-ups', more: 'The Ontology Doctor history, and the values kept for search' },
+      ],
+      delBg: locked ? '#253047' : '#f87171', delInk: locked ? '#8b97ab' : '#0b1220',
+      onType: (e) => this.setState({ typed: e.target.value }),
+      cancel: () => this.setState({ asking: false }), switchOff: () => this.setState({ asking: false, off: true }),
+      start: () => { if (!locked) this.run(0); }, resume: () => this.run(n),
+      openProgress: () => this.setState({ view: 'progress' }), openList: () => this.setState({ view: 'list' }),
+      toast: view === 'list' && (phase === 'gone' || off),
+      toastText: phase === 'gone' ? '“Upstream operations” was deleted. Its semantic model is still there.' : '“Upstream operations” is off in the Data Agent. Nothing was deleted.',
+    };
+  }
+}
+</script>
+</body>
+</html>
