@@ -39,6 +39,14 @@ describe.each(['postgresql', 'snowflake', 'duckdb'] as ProfileDialect[])('key re
     expect(statement).toContain('"or""ders; DROP TABLE x"');
   });
 
+  it('refuses a column whose name would not reach the engine as it is (#740)', () => {
+    const read = (name: string) => () => sql({ kind: 'sample', table: { ...table, columns: [{ name, kind: 'text' }] }, limit: 1 });
+    expect(read('')).toThrow('is empty');
+    expect(read('a\0b')).toThrow('has a NUL character');
+    if (dialect === 'postgresql') expect(read('c'.repeat(64))).toThrow('longer than the 63 bytes');
+    else expect(read('c'.repeat(64))).not.toThrow();
+  });
+
   it.each([
     ['no hash', []],
     ['more than one statement takes', Array(MAX_HASHES_PER_READ + 1).fill(HASH)],

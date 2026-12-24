@@ -275,6 +275,7 @@ jobs:
       QUERY_CROSS_IT_DATABASE: postgres
       QUERY_CROSS_ADV_PG_PORT: '5432'
       QUERY_CROSS_ADV_PG_PASSWORD: postgres
+      DRIVER_NAMES_IT_DATABASE: postgres
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -296,6 +297,11 @@ jobs:
           'dataset-query-data-agent\.pg'
           'dataset-query-cross-source\.pg'
           'dataset-query-cross-source-fidelity\.adversarial\.pg'
+        working-directory: apps/api
+
+      # A driver reads the table it is asked for, whatever its name (#740).
+      - name: Run the driver name quoting spec
+        run: npx jest --config ./test/jest.config.js -w 1 'driver-names\.pg'
         working-directory: apps/api
 
       # Skipped in a process in UTC, so it has its own step and time zone.

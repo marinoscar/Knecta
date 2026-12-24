@@ -19,7 +19,7 @@ import {
   SessionOptions,
   WarehouseSession,
 } from './driver.interface';
-import { validationFailure, isDryRunnable, withStatementErrorPlace } from './query-helpers';
+import { validationFailure, isDryRunnable, PG_MAX_IDENTIFIER_BYTES, quoteAddress, quoteIdentifier, withStatementErrorPlace } from './query-helpers';
 
 /** Statement timeout for agent SQL, in milliseconds. */
 export const PG_STATEMENT_TIMEOUT_MS = 30000;
@@ -182,11 +182,6 @@ export class PostgreSQLDriver implements DiscoveryDriver {
       throw error;
     }
     return client;
-  }
-
-  private sanitizeIdentifier(identifier: string): string {
-    // Remove any double quotes and keep only alphanumeric and underscore
-    return identifier.replace(/[^a-zA-Z0-9_]/g, '');
   }
 
   async listDatabases(params: ConnectionParams): Promise<DatabaseInfo[]> {
@@ -434,13 +429,12 @@ export class PostgreSQLDriver implements DiscoveryDriver {
   }
 
   async getSampleData(params: ConnectionParams, database: string, schema: string, table: string, limit = 5): Promise<SampleDataResult> {
+    const from = quoteAddress({ schema, table }, PG_MAX_IDENTIFIER_BYTES);
+
     const client = await this.createClient(params, database);
     try {
-      const sanitizedSchema = this.sanitizeIdentifier(schema);
-      const sanitizedTable = this.sanitizeIdentifier(table);
-
       const result = await client.query(
-        `SELECT * FROM "${sanitizedSchema}"."${sanitizedTable}" LIMIT ${limit}`
+        `SELECT * FROM ${from} LIMIT ${limit}`
       );
 
       const columns = result.fields.map(field => field.name);
@@ -457,28 +451,27 @@ export class PostgreSQLDriver implements DiscoveryDriver {
   }
 
   async getColumnStats(params: ConnectionParams, database: string, schema: string, table: string, column: string): Promise<ColumnStatsResult> {
+    const from = quoteAddress({ schema, table }, PG_MAX_IDENTIFIER_BYTES);
+    const col = quoteIdentifier(column, { schema, table }, PG_MAX_IDENTIFIER_BYTES);
+
     const client = await this.createClient(params, database);
     try {
-      const sanitizedSchema = this.sanitizeIdentifier(schema);
-      const sanitizedTable = this.sanitizeIdentifier(table);
-      const sanitizedColumn = this.sanitizeIdentifier(column);
-
       // Get statistics
       const statsResult = await client.query(
         `SELECT
-           COUNT(DISTINCT "${sanitizedColumn}") AS "distinctCount",
-           COUNT(*) FILTER (WHERE "${sanitizedColumn}" IS NULL) AS "nullCount",
+           COUNT(DISTINCT ${col}) AS "distinctCount",
+           COUNT(*) FILTER (WHERE ${col} IS NULL) AS "nullCount",
            COUNT(*) AS "totalCount",
-           MIN("${sanitizedColumn}"::text) AS "min",
-           MAX("${sanitizedColumn}"::text) AS "max"
-         FROM "${sanitizedSchema}"."${sanitizedTable}"`
+           MIN(${col}::text) AS "min",
+           MAX(${col}::text) AS "max"
+         FROM ${from}`
       );
 
       // Get sample distinct values
       const samplesResult = await client.query(
-        `SELECT DISTINCT "${sanitizedColumn}"::text AS value
-         FROM "${sanitizedSchema}"."${sanitizedTable}"
-         WHERE "${sanitizedColumn}" IS NOT NULL
+        `SELECT DISTINCT ${col}::text AS value
+         FROM ${from}
+         WHERE ${col} IS NOT NULL
          LIMIT 10`
       );
 
@@ -513,19 +506,19 @@ export class PostgreSQLDriver implements DiscoveryDriver {
     parentColumn: string,
     sampleSize = 1000,
   ): Promise<ColumnValueOverlapResult> {
+    const child = { schema: childSchema, table: childTable };
+    const parent = { schema: parentSchema, table: parentTable };
+    const childFrom = quoteAddress(child, PG_MAX_IDENTIFIER_BYTES);
+    const childCol = quoteIdentifier(childColumn, child, PG_MAX_IDENTIFIER_BYTES);
+    const parentFrom = quoteAddress(parent, PG_MAX_IDENTIFIER_BYTES);
+    const parentCol = quoteIdentifier(parentColumn, parent, PG_MAX_IDENTIFIER_BYTES);
+
     const client = await this.createClient(params, database);
     try {
-      const sanitizedChildSchema = this.sanitizeIdentifier(childSchema);
-      const sanitizedChildTable = this.sanitizeIdentifier(childTable);
-      const sanitizedChildColumn = this.sanitizeIdentifier(childColumn);
-      const sanitizedParentSchema = this.sanitizeIdentifier(parentSchema);
-      const sanitizedParentTable = this.sanitizeIdentifier(parentTable);
-      const sanitizedParentColumn = this.sanitizeIdentifier(parentColumn);
-
       const result = await client.query(
         `WITH child_sample AS (
-           SELECT "${sanitizedChildColumn}" AS val
-           FROM "${sanitizedChildSchema}"."${sanitizedChildTable}"
+           SELECT ${childCol} AS val
+           FROM ${childFrom}
            LIMIT ${sampleSize}
          ),
          child_stats AS (
@@ -541,9 +534,9 @@ export class PostgreSQLDriver implements DiscoveryDriver {
            WHERE val IS NOT NULL
          ),
          parent_vals AS (
-           SELECT DISTINCT "${sanitizedParentColumn}"::text AS val
-           FROM "${sanitizedParentSchema}"."${sanitizedParentTable}"
-           WHERE "${sanitizedParentColumn}" IS NOT NULL
+           SELECT DISTINCT ${parentCol}::text AS val
+           FROM ${parentFrom}
+           WHERE ${parentCol} IS NOT NULL
            LIMIT ${sampleSize}
          )
          SELECT

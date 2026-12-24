@@ -116,3 +116,53 @@ export function validationFailure(
     ...(sent ? statementErrorPlace(err, sent.sql, sent.prefix) : {}),
   };
 }
+
+/** Bytes PostgreSQL keeps of an identifier (`NAMEDATALEN - 1`); it cuts a longer one without an error. */
+export const PG_MAX_IDENTIFIER_BYTES = 63;
+
+/** Where a statement built in code reads; the parts an engine does not use are left out. */
+export interface TableAddress {
+  database?: string;
+  schema?: string;
+  table?: string;
+}
+
+const partsOf = (at: TableAddress) => [at.database, at.schema, at.table].filter((p): p is string => p !== undefined);
+
+/**
+ * One identifier in double quotes, exactly as given: each double quote inside
+ * it is doubled and nothing is removed or rewritten, so a read of one table is
+ * never a read of another (#740). `at` names the table in the error.
+ *
+ * Throws for a name that would not reach the engine as it is: an empty one, one
+ * with a NUL character or half a surrogate pair, and, with `maxBytes`, one
+ * longer than the engine keeps. PostgreSQL cuts such a name without an error,
+ * and the rest can be the name of another table.
+ */
+export function quoteIdentifier(name: string, at: TableAddress, maxBytes?: number): string {
+  const problem =
+    typeof name !== 'string' || name === ''
+      ? 'is empty'
+      : name.includes('\0')
+        ? 'has a NUL character'
+        : Buffer.from(name, 'utf8').toString('utf8') !== name
+          ? 'is not valid text'
+          : maxBytes !== undefined && Buffer.byteLength(name, 'utf8') > maxBytes
+            ? `is longer than the ${maxBytes} bytes the database keeps`
+            : null;
+  if (problem) {
+    const address = partsOf(at).map((p) => JSON.stringify(p)).join('.');
+    // Without a table to name, the name itself is all there is to say
+    if (!address) throw new Error(`Cannot quote the name ${JSON.stringify(name)}: it ${problem}`);
+    const what = at.table !== undefined ? 'table' : at.schema !== undefined ? 'schema' : 'database';
+    throw new Error(`Cannot read ${what} ${address}: the name ${JSON.stringify(name)} ${problem}`);
+  }
+  return `"${name.replace(/"/g, '""')}"`;
+}
+
+/** The address of a table (or schema, or database) with every part quoted by `quoteIdentifier`. */
+export function quoteAddress(at: TableAddress, maxBytes?: number): string {
+  return partsOf(at)
+    .map((part) => quoteIdentifier(part, at, maxBytes))
+    .join('.');
+}

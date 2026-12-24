@@ -14,7 +14,8 @@
  * composite key joined with `CHR(31)`. Nothing else is changed.
  */
 import type { DatasetRelation } from '../semantic-models/sources/dataset-relation';
-import { ProfileDialect, quoteIdent } from './table-profile-sql';
+import { quoteIdentifier } from '../connections/drivers/query-helpers';
+import { ProfileDialect, maxIdentifierBytes } from './table-profile-sql';
 
 /** How a key column is written as text. */
 export type KeyColumnKind = 'integer' | 'decimal' | 'float' | 'text';
@@ -60,8 +61,11 @@ function numberText(dialect: ProfileDialect, column: string, kind: 'decimal' | '
   return `CASE WHEN ${column} = TRUNC(${column}) THEN ${text(`CAST(${column} AS DECIMAL(38, 0))`)} ELSE ${text(column)} END`;
 }
 
+/** A column of the table alias `t`; a name the engine would cut is refused (#740). */
+const keyColumnRef = (dialect: ProfileDialect, name: string) => `t.${quoteIdentifier(name, {}, maxIdentifierBytes(dialect))}`;
+
 function keyColumnText(dialect: ProfileDialect, { name, kind }: KeyColumn): string {
-  const column = `t.${quoteIdent(name)}`;
+  const column = keyColumnRef(dialect, name);
   if (kind === 'integer') return text(column);
   if (kind !== 'text') return numberText(dialect, column, kind);
   const trim = dialect === 'postgresql' ? 'BTRIM' : 'TRIM';
@@ -73,7 +77,7 @@ export function keyText(dialect: ProfileDialect, columns: readonly KeyColumn[]):
   if (columns.length === 0) throw new Error('A key read needs at least one column');
   const parts = columns.map((c) => keyColumnText(dialect, c));
   const present = columns.flatMap((c, i) => [
-    `t.${quoteIdent(c.name)} IS NOT NULL`,
+    `${keyColumnRef(dialect, c.name)} IS NOT NULL`,
     ...(c.kind === 'text' ? [`${parts[i]} <> ''`] : []),
   ]);
   return { expression: parts.join(' || CHR(31) || '), whole: present.join(' AND ') };

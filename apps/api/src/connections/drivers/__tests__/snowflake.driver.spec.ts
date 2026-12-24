@@ -312,3 +312,74 @@ describe('SnowflakeDriver.listSchemas', () => {
     expect(mockDestroy).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('SnowflakeDriver names in SQL (#740)', () => {
+  const driver = new SnowflakeDriver();
+  const sent = () => executed.map((e) => e.sqlText);
+  const DB = 'My-Db';
+  const AT = '"My-Db"."s.1"';
+
+  beforeEach(() => {
+    answer = (sql) => {
+      if (sql.includes('INFORMATION_SCHEMA') || sql.startsWith('SHOW')) return [];
+      if (sql.includes('SELECT DISTINCT') && !sql.includes('WITH')) return [{ value: 'v' }];
+      return undefined;
+    };
+    table = [
+      {
+        distinctCount: '1', nullCount: '0', totalCount: '1', min: 'v', max: 'v',
+        childDistinctCount: '1', childNullCount: '0', childSampleSize: '1', parentDistinctCount: '1', overlapCount: '1',
+      },
+    ];
+  });
+
+  it.each([
+    ['a hyphen', 'sec-ret', '"sec-ret"'],
+    ['a space', 'sec ret', '"sec ret"'],
+    ['a dot', 'sec.ret', '"sec.ret"'],
+    ['a quote', 'sec"ret', '"sec""ret"'],
+    ['mixed case', 'SecRet', '"SecRet"'],
+    ['a dollar sign', 'SEC$RET', '"SEC$RET"'],
+  ])('keeps a name with %s in every statement', async (_title, name, quoted) => {
+    await driver.getSampleData(params, DB, 's.1', name, 5);
+    expect(sent()).toEqual([`SELECT * FROM ${AT}.${quoted} LIMIT 5`]);
+
+    executed.length = 0;
+    await driver.getColumnStats(params, DB, 's.1', name, name);
+    expect(sent()).toHaveLength(2);
+    expect(sent()[0]).toContain(`COUNT(DISTINCT ${quoted})`);
+    expect(sent()[0]).toContain(`MIN(${quoted})::VARCHAR`);
+    for (const sql of sent()) expect(sql).toContain(`FROM ${AT}.${quoted}`);
+    expect(sent()[1]).toContain(`WHERE ${quoted} IS NOT NULL`);
+
+    executed.length = 0;
+    await driver.getColumnValueOverlap(params, DB, 's.1', name, 'c-1', 'p"s', 'p t', name);
+    expect(sent()).toHaveLength(1);
+    expect(sent()[0]).toMatch(/SELECT "c-1" AS val\s+FROM /);
+    expect(sent()[0]).toContain(`FROM ${AT}.${quoted}\n`);
+    expect(sent()[0]).toContain(`SELECT DISTINCT ${quoted}::VARCHAR AS val`);
+    expect(sent()[0]).toContain('FROM "My-Db"."p""s"."p t"');
+
+    executed.length = 0;
+    await driver.listColumns(params, DB, 's.1', name);
+    expect(sent()[1]).toBe(`SHOW PRIMARY KEYS IN TABLE ${AT}.${quoted}`);
+
+    executed.length = 0;
+    await driver.listForeignKeys(params, DB, name);
+    expect(sent()).toEqual([`SHOW IMPORTED KEYS IN SCHEMA "My-Db".${quoted}`]);
+  });
+
+  it('refuses a name it cannot quote before it connects', async () => {
+    for (const bad of ['', 'a\0b']) {
+      const refused = /^Cannot read (table|schema|database) /;
+      await expect(driver.listSchemas(params, bad)).rejects.toThrow(refused);
+      await expect(driver.listTables(params, DB, bad)).rejects.toThrow(refused);
+      await expect(driver.listColumns(params, DB, 's', bad)).rejects.toThrow(refused);
+      await expect(driver.listForeignKeys(params, DB, bad)).rejects.toThrow(refused);
+      await expect(driver.getSampleData(params, DB, 's', bad)).rejects.toThrow(refused);
+      await expect(driver.getColumnStats(params, DB, 's', 't', bad)).rejects.toThrow('Cannot read table "My-Db"."s"."t"');
+      await expect(driver.getColumnValueOverlap(params, DB, 's', 'c', 'id', 's', bad, 'id')).rejects.toThrow(refused);
+    }
+    expect(mockCreateConnection).not.toHaveBeenCalled();
+  });
+});

@@ -16,7 +16,7 @@ import {
   SessionOptions,
   WarehouseSession,
 } from './driver.interface';
-import { errorMessage, isDryRunnable, statementErrorPlace, stripTrailingSemicolons, withStatementErrorPlace } from './query-helpers';
+import { errorMessage, isDryRunnable, quoteAddress, quoteIdentifier, statementErrorPlace, stripTrailingSemicolons, withStatementErrorPlace } from './query-helpers';
 import { DuckDBSession, DuckDBSessionOptions, ViewLocation, validateReadOnly, mapDuckDBType } from './duckdb.util';
 import { catalogOf, hasReservedName, mayNameOwnTables, withoutReservedNames, withRealNames } from './reserved-lake-names';
 import { analyzeSql } from '../../data-agent/agent/sql/sql-analysis';
@@ -152,6 +152,8 @@ export abstract class DataLakeBaseDriver implements DiscoveryDriver {
     schema: string,
     table: string,
   ): Promise<ColumnInfo[]> {
+    // Refuses a name that cannot be quoted before anything is listed or read
+    quoteAddress({ database, schema, table });
     const isPartitioned = await this.isPartitionedDataset(params, database, schema, table);
     const uri = isPartitioned
       ? this.buildPartitionedUri(params, database, schema, table)
@@ -187,6 +189,9 @@ export abstract class DataLakeBaseDriver implements DiscoveryDriver {
     table: string,
     limit = 5,
   ): Promise<SampleDataResult> {
+    // Refuses a name that cannot be quoted before anything is listed or read
+    quoteAddress({ database, schema, table });
+    const view = quoteIdentifier(table, { database, schema, table });
     const isPartitioned = await this.isPartitionedDataset(params, database, schema, table);
     const uri = isPartitioned
       ? this.buildPartitionedUri(params, database, schema, table)
@@ -201,7 +206,7 @@ export abstract class DataLakeBaseDriver implements DiscoveryDriver {
       }
 
       const { columns, rows } = await session.query(
-        `SELECT * FROM "${table}" LIMIT ${limit}`,
+        `SELECT * FROM ${view} LIMIT ${limit}`,
       );
 
       return { columns, rows };
@@ -221,6 +226,10 @@ export abstract class DataLakeBaseDriver implements DiscoveryDriver {
     table: string,
     column: string,
   ): Promise<ColumnStatsResult> {
+    // Refuses a name that cannot be quoted before anything is listed or read
+    quoteAddress({ database, schema, table });
+    const view = quoteIdentifier(table, { database, schema, table });
+    const col = quoteIdentifier(column, { database, schema, table });
     const isPartitioned = await this.isPartitionedDataset(params, database, schema, table);
     const uri = isPartitioned
       ? this.buildPartitionedUri(params, database, schema, table)
@@ -236,21 +245,21 @@ export abstract class DataLakeBaseDriver implements DiscoveryDriver {
 
       const aggregateSql = `
         SELECT
-          COUNT(DISTINCT "${column}")            AS distinct_count,
-          COUNT(*) FILTER (WHERE "${column}" IS NULL) AS null_count,
-          COUNT(*)                               AS total_count,
-          MIN("${column}")                       AS min_val,
-          MAX("${column}")                       AS max_val
-        FROM "${table}"
+          COUNT(DISTINCT ${col})              AS distinct_count,
+          COUNT(*) FILTER (WHERE ${col} IS NULL) AS null_count,
+          COUNT(*)                            AS total_count,
+          MIN(${col})                         AS min_val,
+          MAX(${col})                         AS max_val
+        FROM ${view}
       `;
 
       const { rows: statsRows } = await session.query(aggregateSql);
       const statsRow = statsRows[0] ?? [];
 
       const sampleSql = `
-        SELECT DISTINCT "${column}" AS val
-        FROM "${table}"
-        WHERE "${column}" IS NOT NULL
+        SELECT DISTINCT ${col} AS val
+        FROM ${view}
+        WHERE ${col} IS NOT NULL
         LIMIT 10
       `;
       const { rows: sampleRows } = await session.query(sampleSql);
@@ -293,6 +302,13 @@ export abstract class DataLakeBaseDriver implements DiscoveryDriver {
     parentColumn: string,
     sampleSize = 1000,
   ): Promise<ColumnValueOverlapResult> {
+    const child = { database, schema: childSchema, table: childTable };
+    const parent = { database, schema: parentSchema, table: parentTable };
+    // Refuses a name that cannot be quoted before anything is listed or read
+    quoteAddress(child);
+    quoteAddress(parent);
+    const childCol = quoteIdentifier(childColumn, child);
+    const parentCol = quoteIdentifier(parentColumn, parent);
     const [childIsPartitioned, parentIsPartitioned] = await Promise.all([
       this.isPartitionedDataset(params, database, childSchema, childTable),
       this.isPartitionedDataset(params, database, parentSchema, parentTable),
@@ -326,7 +342,7 @@ export abstract class DataLakeBaseDriver implements DiscoveryDriver {
 
       const sql = `
         WITH child_sample AS (
-          SELECT "${childColumn}" AS val
+          SELECT ${childCol} AS val
           FROM "${childView}"
           LIMIT ${sampleSize}
         ),
@@ -343,9 +359,9 @@ export abstract class DataLakeBaseDriver implements DiscoveryDriver {
           WHERE val IS NOT NULL
         ),
         parent_vals AS (
-          SELECT DISTINCT CAST("${parentColumn}" AS VARCHAR) AS val
+          SELECT DISTINCT CAST(${parentCol} AS VARCHAR) AS val
           FROM "${parentView}"
-          WHERE "${parentColumn}" IS NOT NULL
+          WHERE ${parentCol} IS NOT NULL
           LIMIT ${sampleSize}
         )
         SELECT
