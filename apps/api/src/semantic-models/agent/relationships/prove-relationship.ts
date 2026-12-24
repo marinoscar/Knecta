@@ -17,7 +17,10 @@
  *     columns of the target dataset with the target column's type family.
  *     The candidate must beat the best decoy by `DECOY_MARGIN` (0.2, i.e. 20
  *     percentage points of containment), else `failed`,
- *     `no_better_than_chance`. With no decoy column (or a composite key) the
+ *     `no_better_than_chance`. A decoy that would fail the join but repeats the
+ *     key in the same row (`isKeyCopy`, #758) says nothing about chance: it is
+ *     left out, counted in `decoys.copiesLeftOut`, and the next column takes
+ *     its place. With no decoy column left (or a composite key) the
  *     check cannot run: that is recorded, and for a relationship without
  *     declared or name evidence the outcome is `inconclusive`,
  *     `no_decoy_columns`.
@@ -51,11 +54,14 @@ import { INPUT_TOO_LARGE, INPUT_TYPE_NOT_SUPPORTED } from '../../sources/dataset
 
 export { INPUT_TOO_LARGE, INPUT_TYPE_NOT_SUPPORTED };
 import { engineOfDataset, type RunSource } from '../../sources/run-sources';
+import { PROOF_STATEMENT_TIMEOUT_MS } from '../../../discovery/relationship-proof-sql';
 import type { TableProfile } from '../profile/table-profile';
 import type {
   ContainmentCounts,
   IntegerRangeCounts,
+  KeyCopyCounts,
   ProbeResult,
+  ProofRelationRef,
   RelationshipProofRequest,
   RelationshipProofResult,
   UniquenessCounts,
@@ -66,14 +72,29 @@ import { fieldDataType, ProposedRelationship, RelationshipCardinality, Relations
 export const MIN_CONTAINMENT = 0.5;
 /** How much the candidate's containment must beat the best decoy's (absolute). */
 export const DECOY_MARGIN = 0.2;
-/** Decoy columns tried per relationship. */
+/** Decoy columns a relationship is compared with. */
 export const MAX_DECOYS = 2;
+/** Columns of the target tried as decoys, those left out as copies of the key included (#758). */
+export const MAX_DECOY_TRIES = 6;
+/** Fewest rows in which a column must equal the key to be a copy of it. */
+export const COPY_MIN_EQUAL_ROWS = 2;
+/** Largest share of the rows in which a copy of the key may differ from it. */
+export const COPY_MAX_DIFFERENT_SHARE = 0.05;
+/** Rows in which a copy of the key may differ from it however small the table is. */
+export const COPY_MIN_DIFFERENT_ROWS = 1;
 /** Share of a span filled by distinct values above which an integer column is dense. */
 export const DENSE_MIN_DENSITY = 0.9;
 /** Largest span (max - min + 1) of a "small" integer range. */
 export const DENSE_MAX_SPAN = 100_000;
-/** Default time limit of one proof statement. */
-export const DEFAULT_PROOF_TIMEOUT_MS = 60_000;
+/** Time for what surrounds a statement: connecting (at most 15 s, Snowflake), session set-up and reading the answer. */
+export const PROOF_CONNECT_ALLOWANCE_MS = 20_000;
+/**
+ * Default time the proof waits for one statement, connecting included. Longer
+ * than the engine's own limit (#759): the engine then stops the statement and
+ * reports it, and this limit only ends a call that never answers. A shorter one
+ * would leave the statement running in the warehouse next to the following ones.
+ */
+export const DEFAULT_PROOF_TIMEOUT_MS = PROOF_STATEMENT_TIMEOUT_MS + PROOF_CONNECT_ALLOWANCE_MS;
 
 export type ProofCheckStatus = 'passed' | 'failed' | 'inconclusive';
 
@@ -121,6 +142,8 @@ export interface RelationshipProofEvidence {
     bestContainment?: number;
     margin?: number;
     requiredMargin: number;
+    /** #758: columns left out because they repeat the key row by row. */
+    copiesLeftOut?: number;
   };
   denseIntegers: { status: 'not_applicable' | 'dense' | 'not_dense' | 'not_run'; fromDensity?: number; toDensity?: number };
   castUsed: boolean;
@@ -263,7 +286,7 @@ class StepFailed extends Error {
   }
 }
 
-/** Runs one statement of a proof, for at most `timeoutMs`. */
+/** Runs one statement of a proof and waits at most `timeoutMs` for it, connecting included. */
 export async function withProofTimeout<T>(timeoutMs: number, run: () => Promise<T>): Promise<T> {
   let timer: NodeJS.Timeout | undefined;
   try {
@@ -294,6 +317,57 @@ export function decoyResult(ratio: number, containments: readonly number[]): Rel
     bestContainment: round4(best),
     margin,
     requiredMargin: DECOY_MARGIN,
+  };
+}
+
+/** Whether a column that equals the key in `same` of `rows` rows is a copy of it (#758). */
+export function isKeyCopy({ rows, same }: KeyCopyCounts): boolean {
+  return same >= COPY_MIN_EQUAL_ROWS && rows - same <= Math.max(COPY_MIN_DIFFERENT_ROWS, COPY_MAX_DIFFERENT_SHARE * rows);
+}
+
+/** What the comparison with decoys reads of a column of the target. Each read is a statement, and may throw. */
+export interface DecoyReads {
+  /** Share of the distinct `from` keys found in the column. */
+  share(column: string): Promise<number>;
+  /** How often the column equals the key in the same row. Asked only when the column would fail the join. */
+  keyCopy(column: string): Promise<KeyCopyCounts>;
+  /** Whether the numbers of the column explain its match (across sources). Asked only when the column would fail the join. */
+  isDense?(column: string, share: number): Promise<boolean>;
+}
+
+/**
+ * Better than chance: the join against up to `MAX_DECOYS` of `columns`. A
+ * column that would fail it is first checked for being a copy of the key; a
+ * copy is replaced by the next column, for at most `MAX_DECOY_TRIES` columns.
+ * The first column that does fail the join decides, so no further one is read.
+ */
+export async function compareWithDecoys(
+  ratio: number,
+  columns: readonly string[],
+  reads: DecoyReads,
+): Promise<RelationshipProofEvidence['decoys'] & { denseLeftOut?: number }> {
+  const shares: number[] = [];
+  let copies = 0;
+  let dense = 0;
+  for (const column of columns.slice(0, MAX_DECOY_TRIES)) {
+    if (shares.length + dense >= MAX_DECOYS) break;
+    const share = await reads.share(column);
+    const wouldFail = decoyResult(ratio, [share]).status === 'failed';
+    if (wouldFail && (await reads.isDense?.(column, share))) {
+      dense += 1;
+      continue;
+    }
+    if (wouldFail && isKeyCopy(await reads.keyCopy(column))) {
+      copies += 1;
+      continue;
+    }
+    shares.push(share);
+    if (wouldFail) break;
+  }
+  return {
+    ...(shares.length > 0 ? decoyResult(ratio, shares) : { status: 'skipped' as const, reason: 'no_decoy_columns' as const, count: 0, requiredMargin: DECOY_MARGIN }),
+    ...(dense > 0 ? { denseLeftOut: dense } : {}),
+    ...(copies > 0 ? { copiesLeftOut: copies } : {}),
   };
 }
 
@@ -353,7 +427,7 @@ export function columnTypeOf(profile: TableProfile | undefined, dataset: OSIData
   return p?.dataType ?? fieldDataType(dataset, column);
 }
 
-/** Up to `MAX_DECOYS` other columns of the target with the same type family; most distinct values first. */
+/** Up to `MAX_DECOY_TRIES` other columns of the target with the same type family; most distinct values first. */
 export function pickDecoys(
   dataset: OSIDataset | undefined,
   profile: TableProfile | undefined,
@@ -370,7 +444,12 @@ export function pickDecoys(
     })
     .filter((o) => !o.allEmpty && typeFamily(o.type) === family);
   options.sort((a, b) => b.distinct - a.distinct || a.name.localeCompare(b.name));
-  return options.slice(0, MAX_DECOYS).map((o) => o.name);
+  return options.slice(0, MAX_DECOY_TRIES).map((o) => o.name);
+}
+
+/** Text types (`uuid`, an enum, `varchar`) have no common `=` on every engine, so they are compared as text. */
+export function keyCopyRequest(at: ProofRelationRef, column: string, other: string, family: TypeFamily): RelationshipProofRequest {
+  return { kind: 'key_copy', ...at, column, other, castToText: family === 'text' };
 }
 
 /** Prove one relationship. Never throws: a statement that cannot run makes it `inconclusive`. */
@@ -481,18 +560,14 @@ export async function proveRelationship(r: ProposedRelationship, ctx: ProveConte
       evidence.decoys = { status: 'skipped', reason: 'composite_key', count: 0, requiredMargin: DECOY_MARGIN };
     } else {
       const family = typeFamily(columnTypeOf(toProfile, toDs, r.toColumns[0]));
-      const decoys = pickDecoys(toDs, toProfile, r.toColumns[0], family);
-      if (decoys.length === 0) {
-        evidence.decoys = { status: 'skipped', reason: 'no_decoy_columns', count: 0, requiredMargin: DECOY_MARGIN };
-      } else {
-        const containments: number[] = [];
-        for (const decoy of decoys) {
+      evidence.decoys = await compareWithDecoys(ratio, pickDecoys(toDs, toProfile, r.toColumns[0], family), {
+        share: async (decoy) => {
           const d = await run<ContainmentCounts>({ kind: 'containment', from, to: { ...to, columns: [decoy] }, castToText });
-          containments.push(d.fromDistinct > 0 ? d.matchedDistinct / d.fromDistinct : 0);
-        }
-        evidence.decoys = decoyResult(ratio, containments);
-        if (evidence.decoys.status === 'failed') return finish('failed', 'no_better_than_chance');
-      }
+          return d.fromDistinct > 0 ? d.matchedDistinct / d.fromDistinct : 0;
+        },
+        keyCopy: (decoy) => run<KeyCopyCounts>(keyCopyRequest(toAt, r.toColumns[0], decoy, family)),
+      });
+      if (evidence.decoys.status === 'failed') return finish('failed', 'no_better_than_chance');
     }
 
     // 5. Dense integer guard

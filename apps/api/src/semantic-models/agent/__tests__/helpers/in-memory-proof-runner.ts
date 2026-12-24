@@ -1,7 +1,7 @@
 /**
  * A relationship proof runner over in-memory tables (SMQ.7 tests). Computes
  * the same counts as the SQL in `discovery/relationship-proof-sql.ts`:
- * uniqueness, containment and orphans, join probe and integer range, with
+ * uniqueness, containment and orphans, join probe, copy of the key and integer range, with
  * the optional text cast (values compared as strings). No database.
  */
 import type {
@@ -59,6 +59,11 @@ export function inMemoryProofRunner(
               orphanRows: from.filter((r) => !matches(r)).length,
             },
           };
+        }
+        case 'key_copy': {
+          const rs = table(request.table).filter((r) => present(r[request.column]));
+          const same = rs.filter((r) => tuple(r, [request.column], request.castToText) === tuple(r, [request.other], request.castToText) && present(r[request.other]));
+          return { data: { rows: rs.length, same: same.length } };
         }
         case 'integer_range': {
           const vals = table(request.table).map((r) => r[request.column]).filter(present).map(Number);

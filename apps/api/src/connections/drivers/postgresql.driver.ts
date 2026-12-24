@@ -577,10 +577,10 @@ export class PostgreSQLDriver implements DiscoveryDriver {
     }
   }
 
-  async executeReadOnlyQuery(params: ConnectionParams, sql: string, maxRows = 100): Promise<QueryResult> {
+  async executeReadOnlyQuery(params: ConnectionParams, sql: string, maxRows = 100, options?: SessionOptions): Promise<QueryResult> {
     // Layer 1 (application): exactly one read-only statement, before connecting.
     validateReadOnly(sql, { dialect: 'postgresql' });
-    const session = await this.openSession(params);
+    const session = await this.openSession(params, options);
     try {
       return await session.query(sql, maxRows);
     } finally {

@@ -54,10 +54,13 @@ export function runPhases(progress: RunProgressState, { sources, between, tables
   const total = progress.totalTables ?? tables;
   const failed = progress.failedTables?.length ?? 0;
 
+  const ofTotal = (count: number) => `${n(count)} of ${n(total)}${failed > 0 ? `, ${n(failed)} failed` : ''}`;
+
   const detailOf = (key: string, state: PhaseState): string | null => {
     if (state === 'waiting') return null;
+    if (key === 'profile' && state !== 'done' && progress.profiledTables !== undefined) return ofTotal(progress.profiledTables);
     if (key === 'profile') return `${n(total)} ${total === 1 ? 'table' : 'tables'}`;
-    if (key === 'describe') return `${n(progress.completedTables ?? 0)} of ${n(total)}${failed > 0 ? `, ${n(failed)} failed` : ''}`;
+    if (key === 'describe') return ofTotal(progress.completedTables ?? 0);
     if (!several || (key !== 'inside' && key !== 'across')) return null;
     const own = found.filter((r) => r.crossSource === (key === 'across'));
     const checked = own.length > 0 ? checkedText(own) : state === 'done' ? 'None checked' : null;

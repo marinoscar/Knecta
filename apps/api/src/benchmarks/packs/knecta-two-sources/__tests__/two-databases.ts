@@ -1,7 +1,7 @@
 /** The two databases of the suite, each a DuckDB session of its own that holds its own schema only (tests; no server). */
 import { DuckDBSession } from '../../../../connections/drivers/duckdb.util';
 import { buildKeyReadSql, parseKeyRead } from '../../../../discovery/key-read-sql';
-import { buildIntegerRangeSql, buildUniquenessSql, parseIntegerRangeRow, parseUniquenessRow } from '../../../../discovery/relationship-proof-sql';
+import { buildIntegerRangeSql, buildKeyCopySql, buildUniquenessSql, parseIntegerRangeRow, parseKeyCopyRow, parseUniquenessRow } from '../../../../discovery/relationship-proof-sql';
 import type { CrossSourceProofRunner } from '../../../../semantic-models/agent/relationships/cross-source/prove-across-sources';
 import { packParts } from '../../../suites/pack-sources';
 import { insertStatementsFor } from '../../../suites/suite-database';
@@ -44,6 +44,10 @@ export async function openDatabases() {
       if (request.kind === 'integer_range') {
         const { rows } = await query(connectionId, buildIntegerRangeSql({ tableRef: table(request), columns: [request.column] }));
         return { data: parseIntegerRangeRow(rows[0]) };
+      }
+      if (request.kind === 'key_copy') {
+        const { rows } = await query(connectionId, buildKeyCopySql({ ...request, tableRef: table(request) }));
+        return { data: parseKeyCopyRow(rows[0]) };
       }
       throw new Error(`unexpected ${request.kind}`);
     },

@@ -744,7 +744,7 @@ async getColumnStats(
 
 ---
 
-#### `executeReadOnlyQuery(params, sql, maxRows)` → DuckDB SQL Execution
+#### `executeReadOnlyQuery(params, sql, maxRows, options?)` → DuckDB SQL Execution
 
 Used by the Data Agent, profiling, relationship proofs, metric dry runs, the value index, verified queries and the Doctor. The statement is validated (one read-only statement), a DuckDB session is opened and locked down, and a view is created for each table the statement reads, under the name the statement uses. The SQL is not rewritten, except for [reserved names](#table-name-resolution-detail). See [Table Name Resolution Detail](#table-name-resolution-detail).
 

@@ -78,6 +78,25 @@ describe('proof statements over a query dataset (#673)', () => {
     onlyReadOnlyPath();
   });
 
+  it('proof statements and key reads carry the time limit of the proof, profiling the default of the driver (#759)', async () => {
+    const at = { ...customers, columns: ['customer_id'] };
+    const limitOf = () => executeReadOnlyQuery.mock.calls.at(-1)![3];
+    for (const request of [
+      { kind: 'uniqueness', ...at },
+      { kind: 'containment', from: at, to: at, castToText: false },
+      { kind: 'probe', from: at, to: at, castToText: false },
+      { kind: 'integer_range', ...customers, column: 'customer_id' },
+    ] as const) {
+      await service.runRelationshipProof('conn-1', 'db', request as never);
+      expect(limitOf()).toEqual({ statementTimeoutMs: 60_000 });
+    }
+    await service.getTopColumnValues('conn-1', 'db', 'public', 'customers', 'segment', 100, 5);
+    expect(limitOf()).toBeUndefined();
+    executeReadOnlyQuery.mockResolvedValue({ columns: [], rows: [], rowCount: 0 });
+    await service.readKeys('conn-1', 'db', { kind: 'sample', table: { ...customers, columns: [{ name: 'customer_id', kind: 'text' }] }, limit: 10 });
+    expect(limitOf()).toEqual({ statementTimeoutMs: 60_000 });
+  });
+
   it('containment between two query datasets: two CTEs', async () => {
     const other = `SELECT c.customer_id FROM public.customers c`;
     await service.runRelationshipProof('conn-1', 'db', {
@@ -98,6 +117,17 @@ describe('proof statements over a query dataset (#673)', () => {
       expect(sql.startsWith(`WITH knecta_rows AS (\n${SQL}\n)\n`)).toBe(true);
       expect(sql).not.toContain('customer_totals');
     }
+    onlyReadOnlyPath();
+  });
+
+  it('key_copy counts over the query (#758)', async () => {
+    executeReadOnlyQuery.mockResolvedValue({ columns: [], rows: [['8', '7']], rowCount: 1 });
+    const { data } = await service.runRelationshipProof('conn-1', 'db', { kind: 'key_copy', ...ofQuery(), column: 'customer_id', other: 'total', castToText: false });
+    expect(data).toEqual({ rows: 8, same: 7 });
+    expect(sent()).toHaveLength(1);
+    expect(sent()[0].startsWith(`WITH knecta_rows AS (\n${SQL}\n)\nSELECT`)).toBe(true);
+    expect(sent()[0]).toContain('FROM knecta_rows t WHERE t."customer_id" IS NOT NULL');
+    expect(() => validateReadOnly(sent()[0], { dialect: 'postgresql' })).not.toThrow();
     onlyReadOnlyPath();
   });
 
@@ -128,6 +158,7 @@ describe('proof statements over a query dataset (#673)', () => {
       () => service.runRelationshipProof('conn-1', 'db', { kind: 'probe', from: { ...customers, columns: ['customer_id'] }, to: { ...ofQuery(sql), columns: ['customer_id'] }, castToText: false }),
       () => service.runRelationshipProof('conn-1', 'db', { kind: 'containment', from: { ...ofQuery(sql), columns: ['customer_id'] }, to: { ...customers, columns: ['customer_id'] }, castToText: false }),
       () => service.runRelationshipProof('conn-1', 'db', { kind: 'integer_range', ...ofQuery(sql), column: 'customer_id' }),
+      () => service.runRelationshipProof('conn-1', 'db', { kind: 'key_copy', ...ofQuery(sql), column: 'customer_id', other: 'total', castToText: false }),
       () => service.readKeys('conn-1', 'db', { kind: 'sample', table: { ...ofQuery(sql), columns: [{ name: 'customer_id', kind: 'text' }] }, limit: 10 }),
     ];
     for (const request of requests) {

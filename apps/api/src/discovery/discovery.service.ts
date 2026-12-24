@@ -31,14 +31,17 @@ import {
   profileTableRef,
 } from './table-profile-sql';
 import {
+  PROOF_STATEMENT_TIMEOUT_MS,
   RelationshipProofRequest,
   RelationshipProofResult,
   buildContainmentSql,
   buildIntegerRangeSql,
   buildJoinProbeSql,
+  buildKeyCopySql,
   buildUniquenessSql,
   parseContainmentRow,
   parseIntegerRangeRow,
+  parseKeyCopyRow,
   parseUniquenessRow,
 } from './relationship-proof-sql';
 import { KeyReadRequest, KeyReadResult, buildKeyReadSql, keyReadMaxRows, parseKeyRead } from './key-read-sql';
@@ -747,10 +750,19 @@ LIMIT ${limit}`;
         return { data: result };
       }
     }
+    if (request.kind === 'key_copy') {
+      const cross = crossSourceOfRelation(request.relation);
+      if (cross) {
+        const { rows } = await this.runOverCrossSource(cross, request, (tableRef) => buildKeyCopySql({ ...request, tableRef }), 1);
+        this.logger.debug?.(`Relationship proof statement ${request.kind} ran over a query dataset of ${cross.sourceKeys.length} sources`);
+        return { data: parseKeyCopyRow(rows[0]) };
+      }
+    }
     const { params, dbType } = await this.getConnectionParams(connectionId);
     const dialect = profileDialectFor(dbType);
     if (!dialect) throw new ProofNotSupportedError(dbType);
-    const run = (sql: string, maxRows: number) => this.runProfileQuery(dbType, { ...params, databaseName: database }, sql, maxRows);
+    const run = (sql: string, maxRows: number) =>
+      this.runProfileQuery(dbType, { ...params, databaseName: database }, sql, maxRows, { statementTimeoutMs: PROOF_STATEMENT_TIMEOUT_MS });
     // A query dataset is read through its query, as a CTE in front of the statement (#673)
     const one = (of: ProofRelationRef) => {
       const { refs, withClause } = relationRefs(dialect, database, [{ name: ONE_RELATION, of }]);
@@ -787,6 +799,11 @@ LIMIT ${limit}`;
         data = parseIntegerRangeRow(r.rows[0]);
         break;
       }
+      case 'key_copy': {
+        const { tableRef, withClause } = one(request);
+        data = parseKeyCopyRow((await run(withClause + buildKeyCopySql({ ...request, tableRef }), 1)).rows[0]);
+        break;
+      }
     }
     this.logger.debug?.(`Relationship proof statement ${request.kind} ran for connection ${connectionId}`);
     return { data };
@@ -810,7 +827,9 @@ LIMIT ${limit}`;
     if (!dialect) throw new ProofNotSupportedError(dbType);
     const { refs, withClause } = relationRefs(dialect, database, [{ name: ONE_RELATION, of: request.table }]);
     const sql = withClause + buildKeyReadSql(dialect, refs[0], request);
-    const result = await this.runProfileQuery(dbType, { ...params, databaseName: database }, sql, keyReadMaxRows(request));
+    const result = await this.runProfileQuery(dbType, { ...params, databaseName: database }, sql, keyReadMaxRows(request), {
+      statementTimeoutMs: PROOF_STATEMENT_TIMEOUT_MS,
+    });
     this.logger.debug?.(`Key read ${request.kind} ran for connection ${connectionId}`);
     return { data: parseKeyRead(request, result.rows) };
   }
@@ -829,10 +848,13 @@ LIMIT ${limit}`;
     return withCrossSourceRelation(this, prepared, { statementTimeoutMs: CROSS_SOURCE_STATEMENT_MS }, (session) => session.query(sql, maxRows));
   }
 
-  /** Profiling SQL built in code: the read-only validator, then the driver's read-only path. */
-  private async runProfileQuery(dbType: string, params: ConnectionParams, sql: string, maxRows: number): Promise<QueryResult> {
+  /**
+   * Profiling and proof SQL built in code: the read-only validator, then the
+   * driver's read-only path. Without `options` the driver's default time limit applies.
+   */
+  private async runProfileQuery(dbType: string, params: ConnectionParams, sql: string, maxRows: number, options?: SessionOptions): Promise<QueryResult> {
     validateReadOnly(sql, { dialect: sqlDialectFor(dbType) });
-    return getDiscoveryDriver(dbType).executeReadOnlyQuery(params, sql, maxRows);
+    return getDiscoveryDriver(dbType).executeReadOnlyQuery(params, sql, maxRows, options);
   }
 
   /**

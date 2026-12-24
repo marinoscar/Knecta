@@ -193,6 +193,27 @@ describe('AgentLog', () => {
       expect(errorIcons.length).toBeGreaterThan(0);
     });
 
+    it('passes a profiled table on and adds nothing to the log for it', async () => {
+      const profiled = { type: 'table_profiled', tableName: 'public.orders', profiledTables: 1, totalTables: 2, percentComplete: 10 };
+      global.fetch = vi.fn().mockResolvedValue({
+        ok: true,
+        body: createSSEStream([
+          { type: 'run_start' },
+          { type: 'step_start', step: 'profile_tables', label: 'Profiling Tables' },
+          { type: 'progress', currentTable: 1, totalTables: 2, tableName: 'public.orders', phase: 'discover', percentComplete: 0 },
+          profiled,
+          { type: 'text', content: 'After the event' },
+        ]),
+      } as Response);
+      const onEvent = vi.fn();
+
+      render(<AgentLog runId="test-run-1" onEvent={onEvent} />);
+
+      expect(await screen.findByText(/After the event/)).toBeInTheDocument();
+      expect(onEvent).toHaveBeenCalledWith(profiled);
+      expect(screen.getAllByText('public.orders')).toHaveLength(1);
+    });
+
     it('should track multiple tables simultaneously', async () => {
       global.fetch = vi.fn().mockResolvedValue({
         ok: true,

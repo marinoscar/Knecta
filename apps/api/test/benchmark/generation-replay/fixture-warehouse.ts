@@ -35,9 +35,11 @@ import {
   buildContainmentSql,
   buildIntegerRangeSql,
   buildJoinProbeSql,
+  buildKeyCopySql,
   buildUniquenessSql,
   parseContainmentRow,
   parseIntegerRangeRow,
+  parseKeyCopyRow,
   parseUniquenessRow,
   type RelationshipProofRequest,
   type RelationshipProofResult,
@@ -254,6 +256,8 @@ export function fixtureDiscovery(engine: Engine, catalog: FixtureCatalog = fixtu
           );
           return { data: { hit: (await run(sql)).rows.length > 0 } };
         }
+        case 'key_copy':
+          return { data: parseKeyCopyRow((await run(buildKeyCopySql({ ...request, tableRef: ref(request.schema, request.table) }))).rows[0]) };
         case 'integer_range':
           return {
             data: parseIntegerRangeRow(

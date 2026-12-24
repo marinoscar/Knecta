@@ -302,7 +302,7 @@ model SemanticModelRun {
 | `selection` | JSONB | No | `[{ connectionId, database, schema, table }]`, the tables of the run. Null on older runs; the API then derives it from the columns above |
 | `status` | Enum | Yes | Run status (pending, planning, executing, completed, failed, cancelled) |
 | `plan` | JSONB | No | What the run was asked to do beyond its tables: the scope of a regeneration run, or `{ kind: "generation", description }` when the creator gave a model description. Null otherwise |
-| `progress` | JSONB | No | Per-table progress: `{ completedTables, totalTables, percentComplete, partialModel, tableStatus[], tokensUsed, elapsedMs }` |
+| `progress` | JSONB | No | Per-table progress: `{ completedTables, totalTables, percentComplete, partialModel, tableStatus[], tokensUsed, elapsedMs }`. While the tables are profiled: `{ currentStep: "profile_tables", currentStepLabel, profiledTables, totalTables, failedTables[], completedTables: 0, percentComplete (0-20), tokensUsed, steps }`, written when the step starts and as tables end; `profiledTables` counts the tables that ended, failed ones included (#755) |
 | `errorMessage` | String | No | Error details if status is failed |
 | `report` | JSONB | No | Run report (SMQ.2), see "Run report". Written when the run ends, whatever the outcome; null on runs recorded before SMQ.2 |
 | `promptTokens` | Int | No | Prompt tokens of every LLM call of the run (BM.19). Null on runs recorded before the column existed |
@@ -479,7 +479,7 @@ The step runs in generation and regeneration with several sources. It is skipped
 2. The keys of the `to` side that are in that sample, looked up by MD5 (10,000 hashes per statement). No value of one connection is written into a statement of the other.
 3. Both lists go into one in-memory DuckDB session that is locked down, counts the matches and is closed.
 
-Only the key columns are read, and for the decoy check other columns of the target, which return a count only. Every statement is built in code, has a `LIMIT`, passes `validateReadOnly` and takes the driver's read-only path, with 60 s per statement. Key values are never stored, logged or audited.
+Only the key columns are read, and for the decoy check other columns of the target, which return a count only. Every statement is built in code, has a `LIMIT`, passes `validateReadOnly` and takes the driver's read-only path, with [60 s per statement](#proof-statements-and-time-limit-759). Key values are never stored, logged or audited.
 
 **Coercions**, listed in the evidence: every key is compared as text (`text_cast`); text is trimmed (`trim`) and lower-cased (`case`), and empty text is no key; a number with an empty fraction is written as an integer (`integral_numbers`); the columns of a composite key are joined (`composite_key`). A float with a fraction is `unsupported_type`. A decimal with a fraction keeps its scale in the key text (`0.50` and `0.5000` do not match).
 
@@ -507,6 +507,7 @@ The thresholds are those of the proof inside one source ([Relationship proof](#r
 
 - **Serial numbers.** Two systems number unrelated things 1, 2, 3, so a name is not enough: only a link in the context proves such a pair. The density is the share of the integers between the lowest and highest target key that the column holds.
 - A target column used as a decoy can be a dense run of integers itself, such as a surrogate id. An integer decoy that would fail the proof, and whose share does not beat the density of its own range by 0.2, is left out and counted in `decoys.denseLeftOut`. If none is left, the row for no decoy column applies.
+- A target column that repeats the key is left out too, by the rule of the proof inside one source ("Copies of the key" in [Relationship proof](#relationship-proof-smq7-315)), and counted in `decoys.copiesLeftOut`. The rows are counted on the connection of the target. A value that differs from the key only in case or spaces counts as different here.
 - The scale of a decimal column is read from the catalog, because recorded types leave it out. This is one more catalog read, which every Snowflake integer key needs (listed as `NUMBER`).
 - Two connections with the same schema give an `id` to `id` candidate for each pair of same-named tables. One that ends `inconclusive` is kept for review.
 - **Limits.** Digits stored as text and `numeric` keys without a stated scale are not recognised as serial numbers. Lower-casing of accented letters follows the collation of the PostgreSQL column or database ("C" lower-cases ASCII only), so such keys can fail to match but never match wrongly.
@@ -1548,7 +1549,8 @@ POST /api/semantic-models/runs/:runId/stream
 | `run_start` | `{}` | Agent execution started |
 | `step_start` | `{ step, label }` | Node execution started |
 | `step_end` | `{ step }` | Node execution completed |
-| `progress` | `{ currentTable, totalTables, tableName, sourceKey?, phase, percentComplete }` | Per-table progress update (`sourceKey` on this and the next two: several sources only) |
+| `progress` | `{ currentTable, totalTables, tableName, sourceKey?, phase, percentComplete }` | Per-table progress update (`sourceKey` on this and the next three: several sources only) |
+| `table_profiled` | `{ tableName, sourceKey?, profiledTables, totalTables, percentComplete }` | A table was profiled, or failed to be: `profiledTables` of `totalTables` have ended (#755) |
 | `table_complete` | `{ tableName, sourceKey?, tableIndex, totalTables, datasetName }` | Table processing completed |
 | `table_error` | `{ tableName, sourceKey?, error }` | Table processing failed |
 | `text` | `{ content }` | Step description or LLM-generated text |
@@ -2200,7 +2202,7 @@ See "profile_tables and describe_datasets" above. The text below describes the n
 
 `generate_relationships` and `prove_relationships` replace the old overlap-only review. Code builds the numbered candidates (declared foreign keys, naming matches, type-only matches only when the target is a declared unique key). The model may only pick candidate ids or propose a relationship as an exact pair of dataset and column names; an invented id or name is dropped and counted (`unknownIds`, `droppedNames`). An empty answer is retried once; if the call fails, only declared keys continue and `selectionFailed` is set. Declared foreign keys are always kept and proven.
 
-`prove_relationships` runs read-only SQL (`discovery/relationship-proof-sql.ts`, 60 s per statement) for every column of a composite key:
+`prove_relationships` runs read-only SQL (`discovery/relationship-proof-sql.ts`, [60 s per statement](#proof-statements-and-time-limit-759)) for every column of a composite key:
 
 | Step | Failing reason code |
 |------|---------------------|
@@ -2212,7 +2214,21 @@ See "profile_tables and describe_datasets" above. The text below describes the n
 
 Declared or name evidence waives the dense-integer guard. When no decoy column exists the step is `inconclusive` (`no_decoy_columns`) unless declared or name evidence exists. Orphans (source values with no target) are counted and reported. A statement that times out, is denied, runs on an engine without support or fails is `inconclusive` (`timeout`, `permission_denied`, `unsupported_engine`, `query_failed`); a failed step outranks an inconclusive one.
 
+**Copies of the key (#758).** A column that repeats the key, such as a natural key beside it, matches as well as the key does and says nothing about chance. So when a decoy would fail the join, one more statement counts, in the target, the rows with a key and those where the decoy equals the key in the same row (counts only; an empty value differs). The decoy is a copy when at least 2 rows are equal and at most 5% of the rows, or 1 row in a small table, differ. A copy is left out, counted in `evidence.decoys.copiesLeftOut`, and the next column of the same type takes its place, for at most 6 columns in all. When no decoy is left, the rule for no decoy column applies. A decoy that matches as well and is not a copy fails the join, and no further column is read. When the count cannot run, the proof is `inconclusive` with the reason (`timeout`, for example). Relationships stored before this rule keep their result until a person runs the proof again.
+
 Result: `passed` is stored `accepted` only when the relationship is declared, fully matching and has no orphans, otherwise `needs_review`; `inconclusive` is kept as `needs_review`; `failed` is stored `rejected`, outside the model, with its proposal so a person can review it. Cardinality (`one_to_one`, `many_to_one`) is stored in the Knecta extension. A junction table becomes two many-to-one relationships and its dataset is marked `junction: true`. With `semanticModel.proveRelationships.enabled` off, the old overlap path runs, every relationship inside a source is `not_checked` and the phase is `skipped`. Relationships between connections have [their own proof](#relationships-between-connections-645).
+
+##### Proof statements and time limit (#759)
+
+**Each relation is read once.** A relation can be a view that is expensive to compute, so the uniqueness and containment statements name each side once.
+
+- Uniqueness groups the non-null keys: the number of groups is the distinct count, the sum of their sizes the row count.
+- Containment groups the non-null `from` keys with their row count, left joins the distinct non-null `to` keys, and derives the four counts (rows, distinct keys, matched keys, orphan rows).
+- With the text cast, `from` keys are still counted on their own values; only the comparison is on text.
+- When types differ, one `from` key can equal several distinct `to` keys (the number 1 and the texts `1` and `01` in Snowflake). The join is grouped by the `from` key again, so each key counts once.
+- The statements hold no `WITH` of their own: the one of a query dataset goes in front.
+
+**Time limit.** The engine stops a statement of the proof, or a key read of the proof across sources, after 60 s (`PROOF_STATEMENT_TIMEOUT_MS`, passed to the driver as `statementTimeoutMs`). The caller waits 20 s longer (`DEFAULT_PROOF_TIMEOUT_MS`, 80 s), because its wait includes connecting (at most 15 s in Snowflake). So the engine stops the statement itself, and it does not keep running next to the following ones. Both give `timeout`. In DuckDB the call ends at the limit but [the statement is not stopped](DATABASE-CONNECTIONS.md#optional-driver-capabilities-for-a-dataset-query-669). Profiling, metric dry runs and agent SQL keep the driver's default (30 s; none in DuckDB).
 
 Evidence on the fixture: all 18 gold relationships passed and the planted wrong join failed `no_better_than_chance`; F1 of what enters the model was 0.947.
 

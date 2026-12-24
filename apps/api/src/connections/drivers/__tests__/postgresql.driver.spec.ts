@@ -91,6 +91,11 @@ describe('PostgreSQLDriver.executeReadOnlyQuery', () => {
     expect(mockEnd).toHaveBeenCalled();
   });
 
+  it('takes a time limit from the caller (#759)', async () => {
+    await driver.executeReadOnlyQuery(params, 'SELECT 1', 1, { statementTimeoutMs: 60_000 });
+    expect(mockQuery.mock.calls[0][0]).toBe('SET statement_timeout = 60000');
+  });
+
   it('never fetches more than maxRows + 1 rows and reports truncated correctly', async () => {
     const big = {
       fields: [{ name: 'id' }],

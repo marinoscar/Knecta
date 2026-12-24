@@ -587,12 +587,13 @@ export class SnowflakeDriver implements DiscoveryDriver {
     params: ConnectionParams,
     sql: string,
     maxRows = 100,
+    options?: SessionOptions,
   ): Promise<QueryResult> {
     // Layer 1 (application): exactly one read-only statement, before connecting.
     // Snowflake has no read-only session or transaction mode, so this and the
     // connection's role are the boundary (docs/specs/DATABASE-CONNECTIONS.md).
     validateReadOnly(sql, { dialect: 'snowflake' });
-    const session = await this.openSession(params);
+    const session = await this.openSession(params, options);
     try {
       return await session.query(sql, maxRows);
     } finally {

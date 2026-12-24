@@ -12,10 +12,16 @@
  *
  * Unlike profiling, the proof reads whole tables, not a sample: a sample of
  * the first rows cannot show containment. A statement that takes too long is
- * stopped by the caller's timeout and the relationship is `inconclusive`.
+ * stopped at `PROOF_STATEMENT_TIMEOUT_MS` and the relationship is `inconclusive`.
  */
 import type { DatasetRelation } from '../semantic-models/sources/dataset-relation';
 import { quoteIdent } from './table-profile-sql';
+
+/**
+ * Time limit the engine puts on one statement of a relationship proof or a key
+ * read (#759). Longer than a driver's default: the proof reads whole tables.
+ */
+export const PROOF_STATEMENT_TIMEOUT_MS = 60_000;
 
 export interface ProofSide {
   /** Table reference, already quoted (`profileTableRef`), or the name of the CTE that holds a query dataset. */
@@ -28,7 +34,9 @@ export type RelationshipProofRequest =
   | ({ kind: 'uniqueness'; columns: string[] } & ProofRelationRef)
   | { kind: 'containment'; from: ProofTable; to: ProofTable; castToText: boolean }
   | { kind: 'probe'; from: ProofTable; to: ProofTable; castToText: boolean }
-  | ({ kind: 'integer_range'; column: string } & ProofRelationRef);
+  | ({ kind: 'integer_range'; column: string } & ProofRelationRef)
+  /** #758: how many rows of the target hold the same value in its key `column` and in `other`. */
+  | ({ kind: 'key_copy'; column: string; other: string; castToText: boolean } & ProofRelationRef);
 
 /**
  * What a statement reads: a table by its names, or (#673) a query dataset by
@@ -74,7 +82,14 @@ export interface IntegerRangeCounts {
   span: number;
 }
 
-export type RelationshipProofResult = UniquenessCounts | ContainmentCounts | ProbeResult | IntegerRangeCounts;
+export interface KeyCopyCounts {
+  /** Rows with a non-null key. */
+  rows: number;
+  /** Those whose other column equals the key in the same row; a null there is not equal. */
+  same: number;
+}
+
+export type RelationshipProofResult = UniquenessCounts | ContainmentCounts | ProbeResult | IntegerRangeCounts | KeyCopyCounts;
 
 const col = (alias: string, name: string, castToText: boolean) => {
   const ref = `${alias}.${quoteIdent(name)}`;
@@ -95,16 +110,15 @@ function assertSameWidth(from: ProofSide, to: ProofSide): void {
 
 /**
  * Target uniqueness: non-null rows and distinct key tuples of `side`. The key
- * is unique when both counts are equal.
+ * is unique when both counts are equal. The relation is read once (#759): it
+ * can be a view that is expensive to compute.
  */
 export function buildUniquenessSql(side: ProofSide): string {
   if (side.columns.length === 0) throw new Error('A uniqueness check needs at least one column');
   const cols = side.columns.map((c) => `t.${quoteIdent(c)}`).join(', ');
-  const nn = notNull('t', side.columns);
   return [
-    'SELECT',
-    `  (SELECT COUNT(*) FROM ${side.tableRef} t WHERE ${nn}) AS key_rows,`,
-    `  (SELECT COUNT(*) FROM (SELECT DISTINCT ${cols} FROM ${side.tableRef} t WHERE ${nn}) d) AS key_distinct`,
+    'SELECT SUM(g.n) AS key_rows, COUNT(*) AS key_distinct',
+    `FROM (SELECT COUNT(*) AS n FROM ${side.tableRef} t WHERE ${notNull('t', side.columns)} GROUP BY ${cols}) g`,
   ].join('\n');
 }
 
@@ -112,18 +126,35 @@ export function buildUniquenessSql(side: ProofSide): string {
  * Containment and orphans of `from` in `to`: non-null `from` rows, their
  * distinct tuples, the distinct tuples found in `to`, and the rows with no
  * match. With `castToText` both sides are compared as text.
+ *
+ * Each relation is read once (#759): it can be a view that is expensive to
+ * compute. The `from` keys are grouped with their row count, on their own
+ * values also with `castToText`, and joined to the distinct `to` keys. A `from`
+ * key can still equal several distinct `to` keys when the types differ (the
+ * number 1 and the texts '1' and '01' in Snowflake), so the join is grouped by
+ * the `from` key again before anything is counted. No CTE: the caller puts the
+ * `WITH` clause of a query dataset in front. The sums are NULL over no rows,
+ * which `parseContainmentRow` reads as 0.
  */
 export function buildContainmentSql(from: ProofSide, to: ProofSide, castToText: boolean): string {
   assertSameWidth(from, to);
-  const fcols = from.columns.map((c) => `f.${quoteIdent(c)}`).join(', ');
-  const nn = notNull('f', from.columns);
-  const exists = `EXISTS (SELECT 1 FROM ${to.tableRef} t WHERE ${match(from, to, castToText)})`;
+  const list = (item: (column: string, i: number) => string, columns: string[]) => columns.map(item).join(', ');
+  const fromKeys = list((c, i) => `f.${quoteIdent(c)} AS k${i}`, from.columns);
+  const fromGroup = list((c) => `f.${quoteIdent(c)}`, from.columns);
+  const toKeys = list((c, i) => `${col('t', c, castToText)} AS k${i}`, to.columns);
+  const on = from.columns.map((_, i) => `tk.k${i} = ${castToText ? `CAST(fk.k${i} AS VARCHAR)` : `fk.k${i}`}`).join(' AND ');
   return [
     'SELECT',
-    `  (SELECT COUNT(*) FROM ${from.tableRef} f WHERE ${nn}) AS from_rows,`,
-    `  (SELECT COUNT(*) FROM (SELECT DISTINCT ${fcols} FROM ${from.tableRef} f WHERE ${nn}) d) AS from_distinct,`,
-    `  (SELECT COUNT(*) FROM (SELECT DISTINCT ${fcols} FROM ${from.tableRef} f WHERE ${nn} AND ${exists}) m) AS matched_distinct,`,
-    `  (SELECT COUNT(*) FROM ${from.tableRef} f WHERE ${nn} AND NOT ${exists}) AS orphan_rows`,
+    '  SUM(m.n) AS from_rows,',
+    '  COUNT(*) AS from_distinct,',
+    '  SUM(m.found) AS matched_distinct,',
+    '  SUM(CASE WHEN m.found = 0 THEN m.n ELSE 0 END) AS orphan_rows',
+    'FROM (',
+    '  SELECT MAX(fk.n) AS n, MAX(CASE WHEN tk.k0 IS NULL THEN 0 ELSE 1 END) AS found',
+    `  FROM (SELECT ${fromKeys}, COUNT(*) AS n FROM ${from.tableRef} f WHERE ${notNull('f', from.columns)} GROUP BY ${fromGroup}) fk`,
+    `  LEFT JOIN (SELECT DISTINCT ${toKeys} FROM ${to.tableRef} t WHERE ${notNull('t', to.columns)}) tk ON ${on}`,
+    `  GROUP BY ${list((_, i) => `fk.k${i}`, from.columns)}`,
+    ') m',
   ].join('\n');
 }
 
@@ -148,6 +179,16 @@ export function buildIntegerRangeSql(side: ProofSide): string {
   ].join('\n');
 }
 
+/** Rows of `tableRef` with a non-null key, and those where `other` equals the key in the same row (#758). One read of the table. */
+export function buildKeyCopySql({ tableRef, column, other, castToText }: { tableRef: string; column: string; other: string; castToText: boolean }): string {
+  return [
+    'SELECT',
+    '  COUNT(*) AS key_rows,',
+    `  SUM(CASE WHEN ${col('t', column, castToText)} = ${col('t', other, castToText)} THEN 1 ELSE 0 END) AS same_rows`,
+    `FROM ${tableRef} t WHERE ${notNull('t', [column])}`,
+  ].join('\n');
+}
+
 function num(v: unknown): number {
   if (v === null || v === undefined) return 0;
   const n = typeof v === 'number' ? v : typeof v === 'bigint' ? Number(v) : Number(String(v));
@@ -165,4 +206,8 @@ export function parseContainmentRow(row: unknown[] | undefined): ContainmentCoun
 export function parseIntegerRangeRow(row: unknown[] | undefined): IntegerRangeCounts {
   const distinct = num(row?.[0]);
   return { distinct, span: distinct === 0 ? 0 : num(row?.[1]) };
+}
+
+export function parseKeyCopyRow(row: unknown[] | undefined): KeyCopyCounts {
+  return { rows: num(row?.[0]), same: num(row?.[1]) };
 }

@@ -8,7 +8,7 @@
  * only signal.
  */
 import type { CheckStatus, ModelElement, ReviewStatus } from '../../../services/semanticModelElements';
-import { crossSourceSentence, crossSourceSteps, crossSourceVerdict, isCrossSource } from './crossSourceProof';
+import { copiesLeftOutNote, crossSourceSentence, crossSourceSteps, crossSourceVerdict, isCrossSource } from './crossSourceProof';
 import { QUERY_DATASET_NOT_SUPPORTED_YET, reasonSentence, type ReviewChip } from './reasonSentences';
 
 type Obj = Record<string, unknown>;
@@ -22,7 +22,7 @@ export interface RelationshipEvidence {
   probe?: { status?: 'hit' | 'empty' | 'not_run'; castToText?: boolean };
   containment?: { ratio: number; fromRows: number; fromDistinct: number; matchedDistinct: number } | null;
   orphanRows?: number | null;
-  decoys?: { status?: 'passed' | 'failed' | 'skipped' | 'not_run'; reason?: string; count?: number; bestContainment?: number; margin?: number; denseLeftOut?: number };
+  decoys?: { status?: 'passed' | 'failed' | 'skipped' | 'not_run'; reason?: string; count?: number; bestContainment?: number; margin?: number; denseLeftOut?: number; copiesLeftOut?: number };
   denseIntegers?: { status?: 'not_applicable' | 'dense' | 'not_dense' | 'not_run' };
   cardinality?: string;
   fullyMatching?: boolean;
@@ -166,23 +166,34 @@ export function proofSteps(el: Pick<ModelElement, 'summary' | 'evidence'>): Proo
   });
 
   const decoys = ev.decoys;
+  const copiesNote = copiesLeftOutNote(ev);
+  const withCopies = (note: string | null) => {
+    const text = [note, copiesNote].filter(Boolean).join(' ');
+    return text ? { note: text } : {};
+  };
   steps.push({
     id: 'decoys',
     label: 'Better than a decoy column',
     outcome:
       decoys?.status === 'passed'
-        ? { kind: 'check', status: 'passed' }
+        ? { kind: 'check', status: 'passed', ...withCopies(null) }
         : decoys?.status === 'failed'
           ? {
               kind: 'check',
               status: 'failed',
-              ...(typeof decoys.bestContainment === 'number' ? { note: `An unrelated column matched ${percent(decoys.bestContainment)}.` } : {}),
+              ...withCopies(typeof decoys.bestContainment === 'number' ? `An unrelated column matched ${percent(decoys.bestContainment)}.` : null),
             }
           : decoys?.status === 'skipped'
             ? {
                 kind: 'check',
                 status: 'inconclusive',
-                note: decoys.reason === 'composite_key' ? 'Skipped: a key of several columns has no decoy.' : 'Skipped: the target has no other column of the same type.',
+                ...withCopies(
+                  decoys.reason === 'composite_key'
+                    ? 'Skipped: a key of several columns has no decoy.'
+                    : copiesNote
+                      ? 'Skipped: the target has no other column to compare with.'
+                      : 'Skipped: the target has no other column of the same type.',
+                ),
               }
             : notRun,
   });
