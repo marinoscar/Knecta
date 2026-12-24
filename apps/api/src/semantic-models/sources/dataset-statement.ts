@@ -189,7 +189,11 @@ export function queryDatasetView(dataset: unknown, sources: readonly StatementSo
     const reads =
       parsed.engine === 'duckdb'
         ? datasetQueryReads(parsed.sql, 'duckdb', sources, { maxQueryLength: Number.MAX_SAFE_INTEGER, sourceKeys: parsed.sourceKeys, crossSource: true })
-        : datasetQueryReads(parsed.sql, dialect, sources, { maxQueryLength: Number.MAX_SAFE_INTEGER });
+        : datasetQueryReads(parsed.sql, dialect, sources, {
+            maxQueryLength: Number.MAX_SAFE_INTEGER,
+            // Its `schema.table` names are tables of its own source, as for every other reader of the query
+            ...(parsed.sourceKeys.length > 0 ? { sourceKeys: parsed.sourceKeys } : {}),
+          });
     tables = reads.map((r) => formatDatasetSource({ database: r.database, schema: r.schema, table: r.table }));
   } catch {
     tables = [];
