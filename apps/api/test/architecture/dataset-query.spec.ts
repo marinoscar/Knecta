@@ -22,6 +22,8 @@ const PARSER = 'semantic-models/sources/dataset-source.ts';
 /** Files under `semantic-models/` that call the drivers' validator, and on what. */
 const OTHER_VALIDATOR_USERS: Record<string, string> = {
   'semantic-models/elements/relationship-recheck.service.ts': 'the proof statement of a relationship, built in code',
+  'semantic-models/sources/cross-source-relation.ts':
+    'a query dataset over several sources (#676): the statement built in code that reads one table on its connection, and each statement that runs in the DuckDB session of the loaded tables, after the decider passed the query',
   'semantic-models/sources/dataset-relation-session.ts':
     'the final statement over the relation of a query dataset (drift, profile, value index: #673), after the decider passed the query',
 };

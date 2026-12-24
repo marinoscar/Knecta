@@ -25,6 +25,13 @@ export interface DatasetRelation {
   dataset: unknown;
   /** The sources of the model: the table rules of a query need them. */
   sources: readonly SourceRef[];
+  /**
+   * #676: the statement runs in the DuckDB session of a query over several
+   * sources, which holds its loaded tables (`cross-source-relation.ts`). Only
+   * then may a statement hold such a query; on a connection it names tables
+   * no engine has.
+   */
+  inDuckDb?: boolean;
 }
 
 /** The query of a dataset does not pass the rules of a dataset query. Holds codes, never the text. */
@@ -40,7 +47,7 @@ export class DatasetQueryRefusedError extends Error {
 export class DatasetQueryNotSupportedError extends Error {
   readonly code = QUERY_DATASET_NOT_SUPPORTED_YET;
   constructor() {
-    super('A query dataset over several sources is not read yet');
+    super('A query dataset over several sources is not read by a statement of one connection');
     this.name = 'DatasetQueryNotSupportedError';
   }
 }
@@ -75,7 +82,7 @@ export type DatasetReadiness =
   | { kind: 'query' }
   /** A query that does not pass the rules: `problemCodes` say why. */
   | { kind: 'refused'; problemCodes: string[] }
-  /** A query over several sources (#676). */
+  /** A query over several sources that passes the rules (#676): it runs in DuckDB, never on one connection. */
   | { kind: 'several_sources' };
 
 /**
@@ -86,7 +93,12 @@ export type DatasetReadiness =
 export function datasetReadiness(dataset: unknown, dialect: SqlDialect, sources: readonly SourceRef[] = []): DatasetReadiness {
   const parsed = parseDatasetSource(dataset, sources);
   if (parsed.kind !== 'query') return { kind: 'table' };
-  if (parsed.engine !== 'connection') return { kind: 'several_sources' };
+  if (parsed.engine !== 'connection') {
+    // Without the sources of the model its tables cannot be placed: not read
+    if (sources.length === 0) return { kind: 'several_sources' };
+    const cross = checkDatasetQuery(parsed.sql, 'duckdb', { maxQueryLength: Number.MAX_SAFE_INTEGER, sources, sourceKeys: parsed.sourceKeys, crossSource: true });
+    return cross.ok ? { kind: 'several_sources' } : { kind: 'refused', problemCodes: [...new Set(cross.problems.map((p) => p.code))] };
+  }
   const check = checkDatasetQuery(parsed.sql, dialect, {
     maxQueryLength: Number.MAX_SAFE_INTEGER,
     ...(sources.length > 0 ? { sources, sourceKeys: parsed.sourceKeys } : {}),
@@ -94,11 +106,14 @@ export function datasetReadiness(dataset: unknown, dialect: SqlDialect, sources:
   return check.ok ? { kind: 'query' } : { kind: 'refused', problemCodes: [...new Set(check.problems.map((p) => p.code))] };
 }
 
-/** Throws unless SQL may read the dataset. */
-export function assertDatasetReadable(dataset: unknown, dialect: SqlDialect, sources: readonly SourceRef[] = []): void {
+/**
+ * Throws unless SQL may read the dataset. A query over several sources is read
+ * only by a statement of its DuckDB session (`inDuckDb`).
+ */
+export function assertDatasetReadable(dataset: unknown, dialect: SqlDialect, sources: readonly SourceRef[] = [], inDuckDb = false): void {
   const ready = datasetReadiness(dataset, dialect, sources);
   if (ready.kind === 'refused') throw new DatasetQueryRefusedError(ready.problemCodes);
-  if (ready.kind === 'several_sources') throw new DatasetQueryNotSupportedError();
+  if (ready.kind === 'several_sources' && !(inDuckDb && dialect === 'duckdb' && sources.length > 0)) throw new DatasetQueryNotSupportedError();
 }
 
 /**
@@ -108,7 +123,7 @@ export function assertDatasetReadable(dataset: unknown, dialect: SqlDialect, sou
  * not pass, before anything is built.
  */
 export function checkedDatasetCte(relation: DatasetRelation, dialect: SqlDialect, name: string): string | null {
-  assertDatasetReadable(relation.dataset, dialect, relation.sources);
+  assertDatasetReadable(relation.dataset, dialect, relation.sources, relation.inDuckDb);
   try {
     return datasetCteSql(relation.dataset, dialect, name, relation.sources);
   } catch (error) {
@@ -122,7 +137,7 @@ export function checkedDatasetCte(relation: DatasetRelation, dialect: SqlDialect
  * checked: the quoted table, or the query in brackets.
  */
 export function checkedDatasetRef(relation: DatasetRelation, dialect: SqlDialect): string {
-  assertDatasetReadable(relation.dataset, dialect, relation.sources);
+  assertDatasetReadable(relation.dataset, dialect, relation.sources, relation.inDuckDb);
   try {
     return datasetRelationRef(relation.dataset, dialect, relation.sources);
   } catch (error) {

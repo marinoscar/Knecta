@@ -16,6 +16,14 @@
  *
  * A problem holds a code and a position, never the SQL. The tables a query
  * reads are derived here when needed and never stored.
+ *
+ * A query over several sources (#676, section 16) is written in DuckDB SQL and
+ * names each table `<source>.<schema>.<table>` (`<source>.<database>.<schema>.<table>`
+ * where the source covers several databases), `<source>` being the source key
+ * with `-` written as `_`. `analyzeDatasetQuery` with `crossSource` holds it to
+ * the same rules and returns the plan of its run: the statement DuckDB runs,
+ * in which each table is one loaded input, and those inputs. A query over one
+ * source is not touched by any of this.
  */
 import {
   LOCKING_AFTER_FOR,
@@ -53,7 +61,20 @@ export interface DatasetQueryProblem {
   table?: string;
   /** `unknown_table`: the qualified name of a table of the model with that name. */
   suggestion?: string;
+  /** `unknown_table` of a query over several sources: why the reference names no table of the model. */
+  reason?: CrossSourceTableReason;
 }
+
+/** Why a reference of a query over several sources is no table of the model. */
+export type CrossSourceTableReason =
+  /** The name does not start with a source of the model, or has no schema. */
+  | 'source_missing'
+  /** It starts with a source of the model that the query was not given. */
+  | 'source_not_chosen'
+  /** A function, a file or an address in FROM, or a function that reads outside the loaded tables. */
+  | 'not_a_table'
+  /** A table name stands where a column is read. */
+  | 'table_as_column';
 
 export interface DatasetQueryCheck {
   ok: boolean;
@@ -78,11 +99,46 @@ export interface DatasetQueryOptions {
   sourceKeys?: readonly string[];
   /** The datasets of the model, for the qualified name suggested for a bare one. */
   datasets?: readonly unknown[];
+  /**
+   * #676: the query reads several sources and runs in DuckDB. `dialect` is
+   * then `duckdb`, `sources` is required and every table is written with its
+   * source in front. Absent or false: a query over one source, as ever.
+   */
+  crossSource?: boolean;
+}
+
+/** A source with its engine, as far as a query over several sources needs it (`ModelSource` and `RunSource` fit). */
+export type CrossSourceRef = SourceRef & { dbType?: string | null };
+
+/** One table of a query over several sources: read on its own connection and loaded under `name`. */
+export interface CrossSourceInput {
+  /** The table name in the statement DuckDB runs: a plain identifier the query does not hold. */
+  name: string;
+  sourceKey: string;
+  /** Null when neither the reference nor the source names a database. */
+  database: string | null;
+  schema: string;
+  table: string;
+}
+
+/** How a query over several sources runs. Pure data: no row, no value. */
+export interface CrossSourcePlan {
+  /** The statement DuckDB runs: the query with each table reference replaced by the name of its input. */
+  sql: string;
+  inputs: CrossSourceInput[];
+  /**
+   * Lower-case names of every identifier the query writes: a column of an
+   * input that is not among them is not read. Null when that cannot be told
+   * (`*`, `COLUMNS(...)`, a whole row): every column is read.
+   */
+  columnNames: string[] | null;
 }
 
 export interface DatasetQueryAnalysis extends DatasetQueryCheck {
   /** The tables read that passed the table rules; empty when the statement did not parse. */
   reads: DatasetQueryRead[];
+  /** #676: the plan of a query over several sources that passed every rule; absent otherwise. */
+  crossSource?: CrossSourcePlan;
 }
 
 // ─── Positions ───────────────────────────────────────────────────────────────
@@ -570,6 +626,7 @@ export function analyzeDatasetQuery(sql: string, dialect: SqlDialect, options: D
   const refused = (problems: DatasetQueryProblem[]): DatasetQueryAnalysis => ({ ok: false, problems, reads: [] });
   if (typeof sql !== 'string') return refused([{ code: 'not_parsed', ...START }]);
   if (sql.length > (options.maxQueryLength ?? DEFAULT_MAX_QUERY_LENGTH)) return refused([{ code: 'query_too_long', ...START }]);
+  if (options.crossSource) return analyzeCrossSourceQuery(sql, options);
 
   const tokenRules = readOnlyProblems(sql, dialect);
   if (tokenRules.length > 0) return refused(tokenRules);
@@ -648,6 +705,262 @@ export function datasetQueryReads(
   options: Omit<DatasetQueryOptions, 'sources'> = {},
 ): DatasetQueryRead[] {
   return analyzeDatasetQuery(sql, dialect, { ...options, sources }).reads;
+}
+
+// ─── A query over several sources (#676) ─────────────────────────────────────
+
+/** The source key as a query over several sources writes it: `-` as `_` (a key holds no `_`, so the mapping is exact). */
+export function sourceAlias(key: string): string {
+  return key.replace(/-/g, '_');
+}
+
+const PLAIN_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/** A name as DuckDB SQL writes it: bare when it is a plain identifier and no reserved word, else in double quotes. */
+function duckdbName(name: string): string {
+  return PLAIN_NAME.test(name) && !isReservedName(name, 'duckdb') ? name : quoteName(name, 'duckdb');
+}
+
+/**
+ * A table as a query over several sources names it: `<source>.<schema>.<table>`,
+ * with the database after the source where the source covers several. For
+ * "Insert a table" and the catalog an AI draft is given.
+ */
+export function crossSourceTableName(source: SourceRef, table: { database?: string | null; schema: string; table: string }): string {
+  const parts = [sourceAlias(source.key), ...(source.databaseName === null && table.database ? [table.database] : []), table.schema, table.table];
+  return parts.map(duckdbName).join('.');
+}
+
+/** What stands in front of `schema.table` for the tables of a source in a query over several: `shop.`, or `lake.raw.`. */
+export function crossSourceTablePrefix(source: SourceRef, database?: string | null): string {
+  return `${[sourceAlias(source.key), ...(source.databaseName === null && database ? [database] : [])].map(duckdbName).join('.')}.`;
+}
+
+/** How the engine of a source reads a name of a query over several sources: as its own SQL would. */
+function foldForSource(name: string, quoted: boolean, dbType: string | null | undefined): string {
+  if (dbType === 'postgresql' || dbType === 'snowflake') return foldName(name, quoted, dbType);
+  return name;
+}
+
+/**
+ * Table and file functions a query over several sources may not call anywhere:
+ * its session holds the loaded inputs and nothing else is read (the list of
+ * the combine step of #649).
+ */
+const DENIED_CROSS_SOURCE_FUNCTIONS =
+  /^(READ_\w+|SNIFF_CSV|GLOB|PARQUET_\w+|DUCKDB_\w+|PRAGMA_\w+|ICEBERG_\w+|DELTA_SCAN|SQLITE_\w+|POSTGRES_\w+|MYSQL_\w+|QUERY|QUERY_TABLE|WHICH_SECRET|LOAD_EXTENSION|HTTP_\w+|GETENV)$/;
+
+const isNameToken = (t: SqlTokenSpan | undefined): t is SqlTokenSpan => !!t && (t.type === 'word' || t.type === 'quoted_identifier');
+
+/** Every node of a parsed statement, subqueries included. */
+function eachNode(node: any, visit: (n: any) => void, seen = new Set<object>()): void {
+  if (!node || typeof node !== 'object' || seen.has(node)) return;
+  seen.add(node);
+  if (Array.isArray(node)) {
+    for (const n of node) eachNode(n, visit, seen);
+    return;
+  }
+  visit(node);
+  for (const [key, value] of Object.entries(node)) {
+    if (key !== 'tableList' && key !== 'columnList' && key !== 'loc') eachNode(value, visit, seen);
+  }
+}
+
+/**
+ * The rules and the plan of a query over several sources. In this order:
+ * the token rules on the text as written (DuckDB); each table reference, a
+ * dotted name that starts with a source, replaced by the name of its input;
+ * the parse of that statement; then every table it reads must be an input.
+ * What reads anything else is refused: nothing is guessed.
+ */
+function analyzeCrossSourceQuery(sql: string, options: DatasetQueryOptions): DatasetQueryAnalysis {
+  const dialect: SqlDialect = 'duckdb';
+  const refused = (problems: DatasetQueryProblem[]): DatasetQueryAnalysis => ({ ok: false, problems, reads: [] });
+  const sources: readonly CrossSourceRef[] = options.sources ?? [];
+  const allowed = options.sourceKeys ? sources.filter((s) => options.sourceKeys!.includes(s.key)) : sources;
+
+  const tokenRules = readOnlyProblems(sql, dialect);
+  if (tokenRules.length > 0) return refused(tokenRules);
+
+  let tokens: SqlTokenSpan[];
+  try {
+    tokens = statementTokens(sql, dialect);
+  } catch {
+    return refused([{ code: 'not_parsed', ...START }]);
+  }
+
+  const problems: DatasetQueryProblem[] = [];
+  const byAlias = new Map(sources.map((s) => [lc(sourceAlias(s.key)), s]));
+  const lowered = sql.toLowerCase();
+  let stem = 'knecta_in';
+  while (lowered.includes(stem)) stem += '_';
+
+  const inputs = new Map<string, CrossSourceInput>();
+  /** Replacements in the order of the text. */
+  const replaced: { start: number; end: number; name: string }[] = [];
+  for (let i = 0; i < tokens.length; i += 1) {
+    const first = tokens[i];
+    if (!isNameToken(first) || tokens[i - 1]?.type === 'dot') continue;
+    const chain = [first];
+    while (tokens[i + chain.length * 2 - 1]?.type === 'dot' && isNameToken(tokens[i + chain.length * 2])) chain.push(tokens[i + chain.length * 2]);
+    const source = byAlias.get(lc(nameOfToken(sql, first)));
+    if (!source) continue;
+    // Source, [database,] schema, table; a shorter name is a column of an alias named like the source
+    const length = source.databaseName === null ? 4 : 3;
+    if (chain.length < length) continue;
+    const last = chain[length - 1];
+    // `source.schema.name(...)` is a call, never a table
+    if (chain.length === length && tokens[i + length * 2 - 1]?.type === 'open_paren') continue;
+    const written = chain.slice(0, length).map((t) => nameOfToken(sql, t) ?? '').join('.');
+    if (!allowed.includes(source)) {
+      problems.push({ code: 'unknown_table', ...positionAt(sql, first.start), table: written, reason: 'source_not_chosen' });
+      i += length * 2 - 2;
+      continue;
+    }
+    const [database, schema, table] = [...(length === 4 ? [] : [null]), ...chain.slice(1, length)].map((t) =>
+      t ? foldForSource(nameOfToken(sql, t) ?? '', t.type === 'quoted_identifier', source.dbType) : source.databaseName,
+    ) as [string | null, string, string];
+    if ([database, schema, table].some((name) => name !== null && looksLikePath(name))) {
+      problems.push({ code: 'unknown_table', ...positionAt(sql, first.start), table: written, reason: 'not_a_table' });
+      i += length * 2 - 2;
+      continue;
+    }
+    const fold = source.dbType === 'postgresql' || source.dbType === 'snowflake' ? (n: string | null) => n ?? '' : lc;
+    const key = JSON.stringify([source.key, fold(database), fold(schema), fold(table)]);
+    let input = inputs.get(key);
+    if (!input) {
+      input = { name: `${stem}_${inputs.size}`, sourceKey: source.key, database, schema, table };
+      inputs.set(key, input);
+    }
+    replaced.push({ start: first.start, end: last.end, name: input.name });
+    i += length * 2 - 2;
+  }
+
+  // A function that reads a file, an address or another catalog, wherever it stands
+  for (let i = 0; i < tokens.length; i += 1) {
+    const t = tokens[i];
+    if (t.type === 'word' && tokens[i + 1]?.type === 'open_paren' && tokens[i - 1]?.type !== 'dot' && DENIED_CROSS_SOURCE_FUNCTIONS.test(t.value)) {
+      problems.push({ code: 'unknown_table', ...positionAt(sql, t.start), table: sql.slice(t.start, t.end), reason: 'not_a_table' });
+    }
+  }
+
+  let engineSql = sql;
+  for (const r of [...replaced].reverse()) engineSql = engineSql.slice(0, r.start) + r.name + engineSql.slice(r.end);
+  /** The place in the query as written of a place in the statement DuckDB runs. */
+  const written = (at: { line: number; column: number }): { line: number; column: number } => {
+    let offset = 0;
+    for (let line = 1, i = 0; i < engineSql.length && line < at.line; i += 1) {
+      if (engineSql[i] === '\n') {
+        line += 1;
+        offset = i + 1;
+      }
+    }
+    offset += at.column - 1;
+    let shift = 0;
+    for (const r of replaced) {
+      const start = r.start + shift;
+      if (offset < start) break;
+      if (offset < start + r.name.length) return positionAt(sql, r.start);
+      shift += r.name.length - (r.end - r.start);
+    }
+    return positionAt(sql, offset - shift);
+  };
+
+  const plain = withoutDoubledQuotes(engineSql, dialect);
+  if (!plain) return refused([{ code: 'not_parsed', ...START }]);
+  const parsed = parseSelect(plain.sql, dialect);
+  if (!parsed.parsed) {
+    // A table that was refused above stays in the text as written, and may be why it does not parse
+    if (problems.length > 0) return refused(problems);
+    const code = parsed.reason.startsWith('not_a_query') ? 'not_a_select' : parsed.reason.startsWith('multiple_statements') ? 'multiple_statements' : 'not_parsed';
+    return refused([{ code, ...START }]);
+  }
+  restoreNames(parsed.root, plain.names);
+  const names = namesOfText(engineSql, dialect);
+  let references: TableReference[];
+  try {
+    references = tableReferences(parsed.root, names.canon);
+  } catch {
+    return refused([{ code: 'not_parsed', ...START }]);
+  }
+
+  const byName = new Map([...inputs.values()].map((input) => [input.name, input]));
+  const locate = referenceLocator(engineSql, dialect);
+  const read = new Map<string, CrossSourceInput>();
+  for (const ref of references) {
+    const input = !ref.notATable && ref.names.length === 1 ? byName.get(lc(ref.names[0])) : undefined;
+    if (input) {
+      read.set(input.name, input);
+      continue;
+    }
+    const isFile = ref.notATable || ref.names.some((name) => looksLikePath(name) || names.isLiteral(name));
+    problems.push({
+      code: 'unknown_table',
+      ...written(locate(ref.names, !!ref.notATable)),
+      table: ref.names.join('.'),
+      reason: isFile ? 'not_a_table' : 'source_missing',
+    });
+  }
+
+  // What stands where a column is read: a table name there is a whole row, and an alias of a table too
+  const aliases = new Set<string>();
+  let wholeRow = false;
+  eachNode(parsed.root, (n) => {
+    // Of a table or a subquery in FROM only: an alias of the select list is no row
+    if (typeof n.as === 'string' && ('table' in n || n.expr?.ast)) aliases.add(lc(n.as));
+  });
+  eachNode(parsed.root, (n) => {
+    if (n.type !== 'column_ref') return;
+    const column = lc(ident(n.column));
+    if (ident(n.table) === null && byName.has(column)) {
+      problems.push({ code: 'unknown_table', ...START, table: byName.get(column)!.table, reason: 'table_as_column' });
+    } else if (ident(n.table) === null && aliases.has(column)) {
+      wholeRow = true;
+    }
+  });
+  if (problems.length > 0) {
+    const sorted = [...problems].sort((a, b) => a.line - b.line || a.column - b.column);
+    return { ok: false, problems: sorted, reads: [] };
+  }
+
+  // Which columns the query can read: every name it writes, unless it reads columns it does not name
+  const engineTokens = tokenizeSqlSpans(engineSql, defaultLexicalRules(dialect)).filter((t) => t.type !== 'comment');
+  const operand = (t: SqlTokenSpan | undefined) =>
+    !!t && (t.type === 'number' || t.type === 'string' || t.type === 'quoted_identifier' || t.type === 'close_paren' || (t.type === 'word' && !STAR_BEFORE.has(t.value)));
+  const unnamed = engineTokens.some((t, i) => {
+    const text = engineSql.slice(t.start, t.end);
+    if (t.type === 'word' && (t.value === 'COLUMNS' || t.value === 'NATURAL' || t.value === 'EXCLUDE')) return true;
+    if (text !== '*') return false;
+    const [prev, next] = [engineTokens[i - 1], engineTokens[i + 1]];
+    // COUNT(*) reads no column; `a * b` multiplies
+    if (prev?.type === 'open_paren' && next?.type === 'close_paren' && engineTokens[i - 2]?.type === 'word' && engineTokens[i - 2].value === 'COUNT') return false;
+    return !operand(prev);
+  });
+  const columnNames =
+    unnamed || wholeRow
+      ? null
+      : [...new Set(engineTokens.filter(isNameToken).map((t) => lc(nameOfToken(engineSql, t))))].filter((name) => !byName.has(name));
+
+  const used = [...inputs.values()].filter((input) => read.has(input.name));
+  return {
+    ok: true,
+    problems: [],
+    reads: used.map(({ sourceKey, database, schema, table }) => ({ sourceKey, database, schema, table })),
+    crossSource: { sql: engineSql, inputs: used, columnNames },
+  };
+}
+
+/** Words after which `*` is every column, never a multiplication. */
+const STAR_BEFORE = new Set(['SELECT', 'DISTINCT', 'ALL', 'ON', 'BY', 'WHEN', 'THEN', 'ELSE', 'AND', 'OR', 'NOT', 'RETURNING']);
+
+/**
+ * The plan of a stored query over several sources, decided again on every
+ * read: null when it no longer passes the rules. The length limit is not
+ * applied: a stored query was held to it when it was written.
+ */
+export function crossSourcePlanOf(sql: string, sources: readonly CrossSourceRef[], sourceKeys: readonly string[]): CrossSourcePlan | null {
+  const analysis = analyzeDatasetQuery(sql, 'duckdb', { maxQueryLength: Number.MAX_SAFE_INTEGER, sources, sourceKeys, crossSource: true });
+  return analysis.ok ? (analysis.crossSource ?? null) : null;
 }
 
 // ─── The relation in generated SQL ───────────────────────────────────────────
@@ -858,7 +1171,19 @@ export function datasetRelationRef(dataset: unknown, dialect: SqlDialect, source
   const parsed = parseDatasetSource(dataset, sources);
   if (parsed.kind === 'none') throw new DatasetRelationError('no_source');
   if (parsed.kind === 'table') return tableReference(parsed, dialect);
-  return `(\n${datasetQueryBody(parsed.sql, dialect)}\n)`;
+  return `(\n${queryBodyOf(parsed, dialect, sources)}\n)`;
+}
+
+/**
+ * The query of a query dataset as a statement holds it. Over several sources
+ * (#676) that is the statement DuckDB runs, in which each table is the name of
+ * a loaded input: the text as written names tables no engine has.
+ */
+function queryBodyOf(parsed: { sql: string; sourceKeys: string[]; engine: 'connection' | 'duckdb' }, dialect: SqlDialect, sources: readonly SourceRef[]): string {
+  if (parsed.engine !== 'duckdb') return datasetQueryBody(parsed.sql, dialect);
+  const plan = crossSourcePlanOf(parsed.sql, sources, parsed.sourceKeys);
+  if (!plan) throw new DatasetRelationError('not_parsed');
+  return datasetQueryBody(plan.sql, 'duckdb');
 }
 
 /**
@@ -870,5 +1195,5 @@ export function datasetCteSql(dataset: unknown, dialect: SqlDialect, name: strin
   const parsed = parseDatasetSource(dataset, sources);
   if (parsed.kind === 'none') throw new DatasetRelationError('no_source');
   if (parsed.kind === 'table') return null;
-  return `${relationAlias(name, dialect)} AS (\n${datasetQueryBody(parsed.sql, dialect)}\n)`;
+  return `${relationAlias(name, dialect)} AS (\n${queryBodyOf(parsed, dialect, sources)}\n)`;
 }
