@@ -1075,7 +1075,7 @@ The `audit_events` table provides a comprehensive audit trail for compliance and
 - Data Agent answers (`data_agent.answer_completed`) and answer feedback (`data_agent.feedback_recorded`, `.feedback_removed`, `.feedback_reviewed`), with ids, outcomes and ratings only (see "Answer feedback and the review queue")
 - Answer reviews (`data_agent.answer_reviewed`, `.answer_review_removed`) and keeping traces (`data_agent.traces_kept`, `.traces_keep_removed`), with ids, codes, counts and booleans only (see "Answer reviews")
 - Data Agent diagnostics downloads (`data_agent.diagnostics_exported`, and `data_agent.diagnostics_viewed` when an administrator downloads one answer), with ids, enumerated filter values, times, level, format, counts and scope only (see "Diagnostics downloads")
-- Trace retention (`data_agent.traces_purged`): system actor (no user), with counts, the cut-off, the period, the batch count and whether the run was complete (see "Trace retention")
+- Trace retention (`data_agent.traces_purged`): system actor (no user), with counts, the cut-off, the period, the batch count and whether the run was complete (see "Trace retention"). The same for the traces of AI suggestions and drafts on a semantic model (`semantic_model.traces_purged`)
 
 **Audit Event Structure:**
 ```typescript
@@ -1498,7 +1498,7 @@ These rules hold for every statement `read-only-sql.ts` checks, not only dataset
   - SQL given as text or other connections (`query_to_xml*`, `table_to_xml*`, `cursor_to_xml*`, `database_to_xml*`, `schema_to_xml*`, `ts_stat`, `ts_rewrite`, `dblink*`, `http`, `http_*`).
 - **Data lake relations.** A table written with its folder must be in the folder's listing. Otherwise the statement is refused before anything is registered or sent, so a name such as `data.csv` is never read as a file. A bare name that is not found and may be a CTE is left to DuckDB, whose local file system is disabled.
 
-**Known limit.** The S3 credentials of a data-lake connection are still session settings of its DuckDB session. The functions that read settings are refused. Moving the credentials to a DuckDB secret was not verified and is not done ([#741](https://github.com/marinoscar/knecta/issues/741)).
+**S3 credentials of a data lake session.** They are a DuckDB secret, not session settings ([#741](https://github.com/marinoscar/knecta/issues/741)). DuckDB shows settings in clear, and redacts the secret access key of a secret. The refusal of the functions above stays as the first layer. When DuckDB does not accept the credentials, its message can quote the statement with the key, so only the kind of the error is kept. Details: [CLOUD-STORAGE-CONNECTIONS.md](specs/CLOUD-STORAGE-CONNECTIONS.md#s3-credentials).
 
 ### Validation before execution (Data Agent v2)
 
@@ -1571,7 +1571,7 @@ No connection runs it. Code builds one read-only `SELECT` per table, checks it, 
 
 - **Names only.** From the warehouse catalog the prompt takes schema, table and column names, data types, keys and comments. Never a value, sample, row, statistic, column default or test result. The request, the current query, the history, the generation context and catalog comments are free text and are sent as written: a value typed into one of them reaches the provider.
 - **Output checked in code.** The answer must pass the read-only rules above and read only tables the catalog holds; a refused one is retried once, then not returned. Column names are not checked. The person still decides: a draft runs only if they test it, under the layers above.
-- **Traces.** Each call is stored in `llm_traces` with the prompt and answer, so the request, history and query are in it. The retention job does not delete semantic model traces.
+- **Traces.** Each call is stored in `llm_traces` with the prompt and answer, so the request, history and query are in it. No route reads it. It is deleted after `semanticModel.traces.retentionDays` (default 90 days; see "Trace retention").
 - **Never logged or audited:** the request, the history, a query or the prompt. The audit event `semantic_model.dataset_query_drafted` holds ids, source keys, the outcome, codes and counts. Schema names are logged by the catalog reads.
 - No MCP tool and no Data Agent code reaches the draft (`apps/api/test/architecture/dataset-query-draft.spec.ts`).
 
@@ -1594,9 +1594,6 @@ Limits are per user per minute, held in the API process, and answer 429 `RATE_LI
 #### Known limits
 
 - **File connections: the statement time limit is not enforced inside DuckDB** (measured on `duckdb` 1.4.4). The call fails and the session takes no further statement, but the statement runs to its natural end, holding its threads and memory (`DUCKDB_THREADS`, `DUCKDB_MEMORY_LIMIT`) ([#686](https://github.com/marinoscar/knecta/issues/686)).
-- **AI draft traces** (`llm_traces`, with the request, history and query) have no route that reads them and no retention: the retention job deletes Data Agent traces only ([#741](https://github.com/marinoscar/knecta/issues/741)).
-- **S3 credentials** are session settings of a DuckDB session, not a DuckDB secret ([#741](https://github.com/marinoscar/knecta/issues/741)).
-- **The PostgreSQL driver** strips characters from a table name and can read another table ([#740](https://github.com/marinoscar/knecta/issues/740)).
 - **A model without a query dataset** has no datasets-only check on agent SQL, and a bracketed join escapes the join check ([#736](https://github.com/marinoscar/knecta/issues/736)).
 - **Exact-value rules** across connections apply to PostgreSQL inputs; other engines are read as before.
 - **Error positions** on a PostgreSQL database with `SQL_ASCII` encoding can be off after non-ASCII text.
@@ -1674,7 +1671,8 @@ The owner of a chat can download the diagnostics of one answer or of the whole c
 LLM traces hold prompts, which can hold value-index values and result rows. The traces of Data Agent answers are not kept for ever: a daily job deletes them after `dataAgent.diagnostics.retentionDays` (default 90; `0` keeps everything; otherwise 7-3650), with `metadata.activity` of the same messages (DIAG.5, #519).
 
 - **Exemption.** A reviewer can keep the traces of one answer (off by default, audited, reversible; see "Answer reviews"). That answer keeps its traces and `metadata.activity` until then.
-- **What stays.** The answer text and the rest of the message metadata (including SQL and filter values) stay until the chat is deleted. Traces of semantic model runs, suggestions and drafts are not deleted by this job. Retention does not reach files that were already downloaded, or database backups.
+- **What stays.** The answer text and the rest of the message metadata (including SQL and filter values) stay until the chat is deleted. Traces of semantic model generation runs stay until the run or its model is deleted. Retention does not reach files that were already downloaded, or database backups.
+- **AI suggestions and drafts on a semantic model** ([#741](https://github.com/marinoscar/knecta/issues/741)). Their traces hold what a person typed, the query in the editor, the generation context and possibly sample values. A second daily job deletes them after `semanticModel.traces.retentionDays` (same default and bounds), edited at Administration > Semantic models. It writes `semantic_model.traces_purged` with counts, the cut-off and the period only.
 - **Audit.** A run that deleted rows writes `data_agent.traces_purged` with no actor and counts, the cut-off, the period, the batch count and `complete` only. Logs hold the same kind of figures, never a prompt, a response, a question or a message id.
 
 Details: [`specs/DATA_AGENT.md`](specs/DATA_AGENT.md) section 17.

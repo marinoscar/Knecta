@@ -1202,6 +1202,30 @@ ONTOLOGY_DOCTOR_IT=1 npx jest --config ./test/jest.config.js -w 1 test/ontology-
 
 Test titles that start with `DEFECT:` record the fault that was found. The fix commit (`c79fd5ce`) reports two failures that remain: one asserts a 40-digit numeric that DuckDB cannot hold, and one is [#740](https://github.com/marinoscar/knecta/issues/740).
 
+## S3 Credentials in DuckDB
+
+`apps/api/test/s3-duckdb-secret.integration.spec.ts` ([#741](https://github.com/marinoscar/knecta/issues/741)) uses the real `httpfs` extension against an S3-compatible store. It writes a Parquet file, reads the table through `S3Driver`, and checks in a raw session that `duckdb_settings()` holds no key and `duckdb_secrets()` is redacted. It runs only with `S3_IT_ENDPOINT`. It needs the `duckdb` native module and access to `extensions.duckdb.org` (or the extension already installed). CI runs it in the job **Dataset Query Integration** with moto as the store.
+
+```bash
+python3 -m venv /tmp/moto && /tmp/moto/bin/pip install 'moto[server]'
+/tmp/moto/bin/moto_server -H 127.0.0.1 -p 5555 &
+cd apps/api
+S3_IT_ENDPOINT=http://127.0.0.1:5555 S3_IT_ACCESS_KEY_ID=knecta-it-id \
+S3_IT_SECRET_ACCESS_KEY=knecta-it-planted-key S3_IT_BUCKET=knecta-it \
+  npx jest --config ./test/jest.config.js s3-duckdb-secret -w 1
+```
+
+The bucket is created when it is missing. The spec writes under its own folder and deletes the file it wrote.
+
+## Trace Retention Tests
+
+`trace-retention.pg.integration.spec.ts` (Data Agent answers, #519) and `semantic-model-trace-retention.pg.integration.spec.ts` (AI suggestions and drafts, #741) run the two daily jobs on a real PostgreSQL. Each creates, migrates and drops its own database, because the jobs delete across the whole table. They use the `AUTH_E2E_*` variables of [Password sign-in end to end](#password-sign-in-end-to-end); CI runs both in the job **Password Sign-in End to End**.
+
+```bash
+cd apps/api
+AUTH_E2E_IT=1 npx jest --config ./test/jest.config.js 'trace-retention\.pg' -w 1
+```
+
 ## Datasets From a Query, End to End (#677)
 
 `apps/api/test/dataset-query-e2e.pg.integration.spec.ts` follows a dataset from a query through the HTTP API: test, create and check, a relationship and a metric, the ontology build, a Data Agent answer, both Ontology Doctor check-ups, a dropped column and the source changes guard. It does this over one connection and over two. The warehouses, logins, checks, Neo4j graph and DuckDB are real. The Data Agent's chat model and the embeddings are stand-ins, so no key is used and no model's accuracy is measured. The semantic model starts as one table dataset that the spec writes.

@@ -338,7 +338,7 @@ DuckDB is an in-process analytical SQL engine. It requires no external server an
 1. Open DuckDB in-memory instance        db = new duckdb.Database(':memory:')
 2. Set memory and thread limits          SET memory_limit = '1GB'; SET threads = 2;   (DUCKDB_MEMORY_LIMIT, DUCKDB_THREADS)
 3. Install and load extension            INSTALL httpfs; LOAD httpfs;    (or azure)
-4. Configure cloud credentials           SET s3_access_key_id = '...';   (every value through sqlString)
+4. Configure cloud credentials           CREATE SECRET s3_secret (TYPE S3, ...);   (or azure_secret; every value through sqlString)
 5. Lock down (agent SQL only)            local files off, extension loading off, lock_configuration
 6. Register a view per table read        CREATE VIEW <name as written> AS SELECT * FROM read_parquet('...')
 7. Execute SQL query                     SELECT * FROM <table> LIMIT 50
@@ -406,19 +406,14 @@ export class DuckDBSession {
       const creds = options.credentials as S3Credentials;
       await this.exec(`INSTALL httpfs; LOAD httpfs;`);
       // sqlString(v) = `'${v.replace(/'/g, "''")}'` (finding D2)
-      await this.exec(`SET s3_access_key_id=${sqlString(creds.accessKeyId)};`);
-      await this.exec(`SET s3_secret_access_key=${sqlString(creds.secretAccessKey)};`);
-      await this.exec(`SET s3_region=${sqlString(creds.region)};`);
-      if (creds.endpointUrl) {
-        await this.exec(`SET s3_endpoint=${sqlString(new URL(creds.endpointUrl).host)};`);
-        await this.exec(`SET s3_use_ssl=true;`);
-        await this.exec(`SET s3_url_style='path';`);
-      }
+      // CREATE SECRET s3_secret (TYPE S3, PROVIDER CONFIG, KEY_ID, SECRET, REGION
+      //   [, ENDPOINT, URL_STYLE 'path', USE_SSL true|false]): see "S3 credentials"
+      await this.createSecret(s3SecretSql(creds));
     } else {
       const creds = options.credentials as AzureBlobCredentials;
       await this.exec(`INSTALL azure; LOAD azure;`);
       if (creds.sasToken) {
-        await this.exec(
+        await this.createSecret(
           `CREATE SECRET azure_secret (TYPE AZURE, PROVIDER SERVICE_PRINCIPAL,` +
           ` ACCOUNT_NAME ${sqlString(creds.accountName)}, SAS_TOKEN ${sqlString(creds.sasToken)});`
         );
@@ -426,7 +421,7 @@ export class DuckDBSession {
         const connStr =
           `DefaultEndpointsProtocol=https;AccountName=${creds.accountName};` +
           `AccountKey=${creds.accountKey};EndpointSuffix=core.windows.net`;
-        await this.exec(`CREATE SECRET azure_secret (TYPE AZURE, CONNECTION_STRING ${sqlString(connStr)});`);
+        await this.createSecret(`CREATE SECRET azure_secret (TYPE AZURE, CONNECTION_STRING ${sqlString(connStr)});`);
       }
     }
   }
@@ -464,6 +459,22 @@ export class DuckDBSession {
   }
 }
 ```
+
+### S3 credentials
+
+An S3 session gets its credentials in one `CREATE SECRET` (`s3SecretSql`, [#741](https://github.com/marinoscar/knecta/issues/741)), never with `SET s3_*`: DuckDB shows settings in clear, and shows a secret with its key as `redacted`. The secret is temporary: it lives in the memory of the session and is not written to disk.
+
+| Option | Value |
+|---|---|
+| `KEY_ID`, `SECRET` | The access key ID and the secret access key of the connection. There is no session token: the connection has no field for one |
+| `REGION` | `options.region`, else the host field, else `us-east-1` |
+| `ENDPOINT`, `URL_STYLE`, `USE_SSL` | Only with a custom endpoint: its host and port, `'path'`, and `true` unless the endpoint URL is `http://`. Without a custom endpoint DuckDB's defaults hold (AWS, TLS) |
+
+Before #741 TLS was always on for a custom endpoint, so a connection with an `http://` endpoint could be tested and browsed but not read.
+
+**Errors.** DuckDB quotes the statement in some errors, and a `CREATE SECRET` holds the key. A failed one (S3 or Azure) therefore becomes `Could not connect to the storage: DuckDB did not accept the credentials of the connection (<kind of error>)`, with no message of DuckDB and no `cause`.
+
+**Test.** `apps/api/test/s3-duckdb-secret.integration.spec.ts` reads a Parquet table through `S3Driver` from an S3-compatible store, and checks that `duckdb_settings()` holds no key and that `duckdb_secrets()` is redacted. How to run it: [TESTING.md](../TESTING.md#s3-credentials-in-duckdb).
 
 ### Extension Setup
 
@@ -987,13 +998,13 @@ DuckDB sessions used for `executeReadOnlyQuery` enforce read-only access at two 
 3. **Catalog tables only (#676).** A relation written with its folder is read only when that folder's listing has it (names compared with letter case aside). Otherwise the statement fails with `Catalog Error: Table with name X does not exist!` before any view is registered or anything runs. In DuckDB `data.csv` is also a file name, so this keeps it from being read as a file. A bare name that is not found and may be a CTE is left to DuckDB, where the local file system is disabled.
 4. **No settings or secrets.** The shared validator refuses `current_setting`, `getenv`, `getvariable`, `which_secret`, `duckdb_settings`, `duckdb_secrets`, `pg_settings` and `pragma_*` ([SECURITY-ARCHITECTURE.md](../SECURITY-ARCHITECTURE.md#what-the-validator-also-refuses-676)).
 
-**Known limit.** The S3 credentials are still session settings of the DuckDB session. Moving them to a DuckDB secret was not verified and is not done.
+5. **The S3 credentials are a DuckDB secret, not settings ([#741](https://github.com/marinoscar/knecta/issues/741)).** A statement that got past layer 4 would find no key in the settings, and the secret access key redacted in the secrets. `duckdb_secrets()` does show the access key ID, which is not the secret half. DuckDB itself refuses to show an unredacted secret, and that cannot be changed while a session is open.
 
 ### Transport Security
 
-- All S3 API calls use HTTPS (AWS SDK default; enforced with `SET s3_use_ssl=true` in DuckDB)
+- S3 calls use HTTPS, from the AWS SDK and from DuckDB, unless the connection has a custom endpoint whose URL is `http://`. Then listings and data go in clear, as the person who typed the address asked: use it only inside a private network
 - All Azure Blob API calls use HTTPS (`DefaultEndpointsProtocol=https` in connection strings)
-- The `useSsl` field is always `true` for cloud storage connections and is enforced by the drivers
+- The `useSsl` field is always `true` for cloud storage connections. For S3 the scheme of the endpoint URL decides, not this field
 - Nginx terminates TLS for all API traffic from the frontend
 
 ### Credentials Not Logged
@@ -1806,13 +1817,13 @@ File: `apps/api/test/duckdb-session.spec.ts`
 
 **Coverage:**
 - Successfully creates an in-memory DuckDB session
-- Configures S3 credentials via `SET` statements
+- Configures S3 credentials via `CREATE SECRET`, with no `SET s3_*`
 - Configures Azure Account Key via `CREATE SECRET`
 - Configures Azure SAS Token via `CREATE SECRET`
 - Registers a view over a mock Parquet URI
 - Executes a basic `SELECT 1` query and returns results
 - `close()` does not throw even if called multiple times
-- Custom S3 endpoint sets `s3_endpoint` and `s3_url_style='path'`
+- Custom S3 endpoint sets `ENDPOINT`, `URL_STYLE 'path'` and `USE_SSL` from the scheme of the URL
 
 **Run:**
 ```bash

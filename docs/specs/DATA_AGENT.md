@@ -1631,7 +1631,7 @@ A daily job deletes old traces, so that `llm_traces` does not grow without bound
 
 **What is deleted.**
 
-- `llm_traces` rows with a `message_id`: answers from the web chat, MCP and benchmark trials. Traces of semantic model runs, suggestions and drafts are not touched.
+- `llm_traces` rows with a `message_id`: answers from the web chat, MCP and benchmark trials. Traces of semantic model runs are not touched; those of suggestions and drafts have their own job and setting ([SETTINGS.md](SETTINGS.md#traces-of-ai-suggestions-and-drafts-semanticmodeltraces-741)).
 - `metadata.activity` of the messages whose rows are deleted.
 
 **Kept messages (DIAG2.3).** A message whose [review](#answer-feedback-and-audit-da418-351) has `keep_traces` keeps its traces and `metadata.activity` and gets no marker, for as long as it is kept. It is off by default and set per answer. Setting it to false or removing the review puts the message back under retention at the next run. The select, the delete and the marker update all exclude kept messages (excluded in the select, so kept old rows do not fill every batch). Deleting the chat, message or ontology still removes everything, the review included.

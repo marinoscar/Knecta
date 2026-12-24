@@ -440,9 +440,23 @@ The optional `semanticModel` block of system settings (`semanticModelSettingsSch
 | `semanticModel.queryDatasets.testTimeoutSeconds` | Integer 5-300 | `30` | Time limit of each statement of a test or check of a query (#669) |
 | `semanticModel.queryDatasets.ai.enabled` | Boolean | `true` | Read by the draft route (#671). Off: no AI draft of a query (403 `QUERY_DRAFT_DISABLED`); the test route is not affected. The web hides **Ask AI** for a user who may read system settings; for others the route's answer turns it off |
 
+| `semanticModel.traces.retentionDays` | Integer: `0`, or 7-3650 | `90` | #741: days the LLM traces of AI suggestions and drafts are kept; `0` keeps everything. See below. Editable at Administration > Semantic models |
+
 ```json
 { "semanticModel": { "profiling": { "sampleRows": 2000, "maxSampleValues": 5 }, "describe": { "columnsPerCall": 40 } } }
 ```
+
+#### Traces of AI suggestions and drafts (`semanticModel.traces`, #741)
+
+A daily job (05:10, in the API process's time zone; `apps/api/src/semantic-models/trace-retention/`) deletes the traces older than `retentionDays`.
+
+- **Deleted:** `llm_traces` rows with a `semantic_model_id`: suggestions of synonyms and descriptions, element drafts and dataset query drafts. No route reads them.
+- **Kept:** traces of generation runs (`semantic_model_run_id`), which `GET /api/semantic-models/runs/:runId/traces` reads; they go with their run. Traces of Data Agent answers follow `dataAgent.diagnostics.retentionDays`.
+- `0` keeps everything. A value from 1 to 6, above 3650 or not whole is refused (400). A stored block without the key uses 90. When the settings cannot be read, or the stored value is not valid, nothing is deleted.
+- A change applies from the next run. Raising the value does not bring deleted traces back. PATCH: `{ "semanticModel": { "traces": { "retentionDays": 180 } } }`.
+- One run deletes at most 1,000,000 rows, 5,000 per statement; the next run continues. A run that deleted rows writes the audit event `semantic_model.traces_purged` (no actor; `tracesDeleted`, `cutoff`, `retentionDays`, `batches`, `complete`). Logs hold the same figures.
+
+**Operator note.** Retention is on by default: after an upgrade, the first run deletes suggestion and draft traces older than 90 days. To keep them, set `retentionDays` to `0` before that run.
 
 ### Sensitive-column patterns (`dataAgent.valueIndex.denyPatterns`, #738)
 
@@ -519,7 +533,7 @@ The switch covers downloads only. `metadata.diagnostics` is recorded on each run
 | `diagnostics.retentionDays` | `90` | `0`, or 7-3650 (whole days) | DIAG.5, #519 | A daily job deletes the LLM traces of Data Agent answers that are older than this. `0` keeps everything. Another value is refused (400). |
 
 - **Deleted:** `llm_traces` rows with a `message_id` (web chat, MCP and benchmark trial answers), and `metadata.activity` of the same messages.
-- **Kept:** the messages, the rest of their metadata (context, signals, checks, SQL), feedback, benchmark trial rows and scorecards. Traces of semantic model runs, suggestions and drafts are never deleted.
+- **Kept:** the messages, the rest of their metadata (context, signals, checks, SQL), feedback, benchmark trial rows and scorecards. Traces of semantic model generation runs are never deleted by age; those of suggestions and drafts have their own setting, `semanticModel.traces.retentionDays`.
 - **Exempt:** an answer whose review keeps its traces (`keep_traces`, DIAG2.3) until that is turned off or the review removed.
 - Retention runs whether `diagnostics.enabled` is on or off. That switch covers downloads only.
 - A change applies from the next run. Raising the value does not bring deleted traces back.
