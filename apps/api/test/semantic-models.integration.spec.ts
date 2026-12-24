@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import request from 'supertest';
 import {
   TestContext,
@@ -659,6 +660,7 @@ describe('Semantic Models (Integration)', () => {
       });
 
       context.prismaMock.semanticModel.findUnique.mockResolvedValue(mockModel);
+      context.prismaMock.ontology.findMany.mockResolvedValue([]);
       context.prismaMock.semanticModel.delete.mockResolvedValue(mockModel);
       context.prismaMock.auditEvent.create.mockResolvedValue({} as any);
 
@@ -669,6 +671,48 @@ describe('Semantic Models (Integration)', () => {
 
       expect(context.prismaMock.semanticModel.delete).toHaveBeenCalledWith({
         where: { id: '123e4567-e89b-12d3-a456-426614174011' },
+      });
+    });
+
+    describe('while ontologies use the model (#746)', () => {
+      const id = '123e4567-e89b-12d3-a456-426614174011';
+      const ontologies = [
+        { id: '123e4567-e89b-12d3-a456-426614174021', name: 'Finanzas' },
+        { id: '123e4567-e89b-12d3-a456-426614174022', name: 'Operaciones' },
+      ];
+      const inUse = {
+        code: 'SEMANTIC_MODEL_IN_USE',
+        message: 'The semantic model is used by 2 ontologies. Delete them first.',
+        details: { ontologies },
+      };
+      const remove = async () => {
+        const contributor = await createMockContributorUser(context);
+        context.prismaMock.semanticModel.findUnique.mockResolvedValue(createMockSemanticModel({ id, name: 'In use' }));
+        return request(context.app.getHttpServer()).delete(`/api/semantic-models/${id}`).set(authHeader(contributor.accessToken));
+      };
+
+      it('answers 409 with the ontologies and deletes nothing', async () => {
+        context.prismaMock.ontology.findMany.mockResolvedValue(ontologies);
+
+        const response = await remove();
+
+        expect(response.status).toBe(409);
+        expect(response.body).toMatchObject(inUse);
+        expect(context.prismaMock.semanticModel.delete).not.toHaveBeenCalled();
+        expect(context.prismaMock.auditEvent.create).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ['P2003', new Prisma.PrismaClientKnownRequestError('fk', { code: 'P2003', clientVersion: 'x' })],
+        ['23001 of PostgreSQL 18', new Prisma.PrismaClientUnknownRequestError('PostgresError { code: "23001", message: "violates RESTRICT" }', { clientVersion: 'x' })],
+      ])('answers the same 409 when the foreign key refuses (%s)', async (_code, error) => {
+        context.prismaMock.ontology.findMany.mockResolvedValueOnce([]).mockResolvedValue(ontologies);
+        context.prismaMock.semanticModel.delete.mockRejectedValue(error);
+
+        const response = await remove();
+
+        expect(response.status).toBe(409);
+        expect(response.body).toMatchObject(inUse);
       });
     });
 

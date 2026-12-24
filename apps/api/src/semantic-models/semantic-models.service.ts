@@ -18,6 +18,7 @@ import { CreateRunDto } from './dto/create-run.dto';
 import { validateAndFixModel } from './agent/validation/structural-validator';
 import { buildErrorRunReport, mergeRunReport, summarizeStoredReport } from './agent/report/run-report';
 import { announceModelChange } from './semantic-model-events';
+import { removeSemanticModel } from './semantic-model-removal';
 import { computeModelStats } from './utils/compute-model-stats';
 import { toYaml } from './agent/osi/yaml-serializer';
 import { syncElements } from './elements/element-sync';
@@ -414,22 +415,13 @@ export class SemanticModelsService {
   }
 
   /**
-   * Delete a semantic model
+   * Delete a semantic model that no ontology uses (else 409 `SEMANTIC_MODEL_IN_USE`)
    */
   async delete(id: string, userId: string) {
-    // Verify model exists
-    const model = await this.prisma.semanticModel.findUnique({
-      where: { id },
-    });
-
+    const model = await removeSemanticModel(this.prisma, id);
     if (!model) {
       throw new NotFoundException(`Semantic model with ID ${id} not found`);
     }
-
-    // Its runs stay, without a model (SET NULL); they go with the connection
-    await this.prisma.semanticModel.delete({
-      where: { id },
-    });
 
     // Create audit event
     await this.createAuditEvent(
