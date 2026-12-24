@@ -1007,6 +1007,34 @@ describe('NeoOntologyService', () => {
         await expect(embedded.embedGraph('ont-1', v2Model)).resolves.toMatchObject({ stored: texts, failed: 0 });
       });
 
+      it('onlyMissing embeds the nodes without a vector, with the text of a full build (#696)', async () => {
+        await embedded.embedGraph('ont-1', v2Model);
+        const all = allTexts();
+        const dataset = v2Model.semantic_model[0].datasets[0];
+        const field = dataset.fields[0];
+        provider.generateEmbeddings.mockClear();
+        vector.updateNodeEmbeddings.mockClear();
+        vector.updateFieldEmbeddings.mockClear();
+        const lacks = (records: object[]) =>
+          mockNeoGraphService.readTransaction.mockImplementationOnce(async (work: any) =>
+            work({ run: jest.fn().mockResolvedValue({ records: records.map((r) => mockRecord(r)) }) }),
+          );
+
+        lacks([{ kind: 'Field', datasetName: dataset.name, name: field.name }]);
+        await expect(embedded.embedGraph('ont-1', v2Model, { onlyMissing: true })).resolves.toMatchObject({ total: 1, stored: 1, failed: 0 });
+        expect(allTexts()).toHaveLength(1);
+        expect(all).toContain(allTexts()[0]);
+        expect(vector.updateNodeEmbeddings).not.toHaveBeenCalled();
+        expect(vector.updateFieldEmbeddings).toHaveBeenCalledWith('ont-1', [
+          { datasetName: dataset.name, name: field.name, embedding: expect.any(Array) },
+        ]);
+
+        provider.generateEmbeddings.mockClear();
+        lacks([]);
+        await expect(embedded.embedGraph('ont-1', v2Model, { onlyMissing: true })).resolves.toMatchObject({ total: 0, failed: 0 });
+        expect(provider.generateEmbeddings).not.toHaveBeenCalled();
+      });
+
       it('a batch that fails is counted and coded, and its message is not logged', async () => {
         const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
         provider.generateEmbeddings

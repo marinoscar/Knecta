@@ -224,30 +224,35 @@ describeDoctorPg('Ontology Doctor graph check on PostgreSQL and Neo4j', () => {
     ]);
   });
 
-  it.each([
-    ['without a business model row', false],
-    ['with an emptied business model', true],
-  ])('clears leftover concept nodes on rebuild when PostgreSQL has no concepts, %s', async (_label, hadModel) => {
+  it('clears leftover concept nodes on rebuild when PostgreSQL has no concepts', async () => {
     const id = await newOntology();
     const other = await newOntology();
     for (const concept of CONCEPTS) await writer.createConcept(other, concept, null as unknown as string);
-    if (hadModel) {
-      for (const concept of CONCEPTS) await writer.createConcept(id, concept, null as unknown as string);
-      // Rows removed without their nodes, as when a projection write was lost
-      await prisma.ontologyConcept.deleteMany({ where: { ontologyId: id } });
-    } else {
-      await cypher("CREATE (:Concept {ontologyId: $ontologyId, name: 'Left over'})", id);
-      await cypher("CREATE (:ConceptRelationship {ontologyId: $ontologyId, key: 'k', owner: 'Left over'})", id);
-    }
+    for (const concept of CONCEPTS) await writer.createConcept(id, concept, null as unknown as string);
+    // Rows removed without their nodes, as when a projection write was lost
+    await prisma.ontologyConcept.deleteMany({ where: { ontologyId: id } });
     expect((await check(id)).findings.map((f) => f.subject.key)).toEqual(['graph:business']);
 
-    const report = await seed.afterRebuild(id);
+    const report = await seed.afterRebuild(id, null as unknown as string);
 
     expect(report).toMatchObject({ checked: true, concepts: 0 });
     expect((await counts(id)).business).toEqual({ Concept: 0, ConceptRelationship: 0 });
     expect(await check(id)).toEqual({ findings: [] });
     // Another ontology's projection is not touched
     expect((await counts(other)).business).toEqual({ Concept: 2, ConceptRelationship: 1 });
+  });
+
+  it('gives an ontology without a business model the one a creation seeds, and clears what was left (#696)', async () => {
+    const id = await newOntology();
+    await cypher("CREATE (:Concept {ontologyId: $ontologyId, name: 'Left over'})", id);
+    await cypher("CREATE (:ConceptRelationship {ontologyId: $ontologyId, key: 'k', owner: 'Left over'})", id);
+
+    const report = await seed.afterRebuild(id, null as unknown as string);
+
+    expect(report).toMatchObject({ checked: true, gaps: [] });
+    expect(report.concepts).toBeGreaterThan(0);
+    expect((await counts(id)).business.Concept).toBe(report.concepts);
+    expect(await check(id)).toEqual({ findings: [] });
   });
 
   it('is inconclusive with graph_unreachable when nothing listens on the port', async () => {
