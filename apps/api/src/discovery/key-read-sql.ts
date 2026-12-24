@@ -65,15 +65,21 @@ function keyColumnText(dialect: ProfileDialect, { name, kind }: KeyColumn): stri
   return `LOWER(${trim}(${text(column)}, ${WHITE_SPACE}))`;
 }
 
-/** The rows that have a whole key, as `SELECT <key> AS k ...`. */
-function keyRows(dialect: ProfileDialect, tableRef: string, columns: KeyColumn[], distinct: boolean): string {
+/** The key of a row as text, over the table alias `t`, and what makes it a whole key. */
+export function keyText(dialect: ProfileDialect, columns: readonly KeyColumn[]): { expression: string; whole: string } {
   if (columns.length === 0) throw new Error('A key read needs at least one column');
   const parts = columns.map((c) => keyColumnText(dialect, c));
   const present = columns.flatMap((c, i) => [
     `t.${quoteIdent(c.name)} IS NOT NULL`,
     ...(c.kind === 'text' ? [`${parts[i]} <> ''`] : []),
   ]);
-  return `SELECT ${distinct ? 'DISTINCT ' : ''}${parts.join(' || CHR(31) || ')} AS k FROM ${tableRef} t WHERE ${present.join(' AND ')}`;
+  return { expression: parts.join(' || CHR(31) || '), whole: present.join(' AND ') };
+}
+
+/** The rows that have a whole key, as `SELECT <key> AS k ...`. */
+function keyRows(dialect: ProfileDialect, tableRef: string, columns: KeyColumn[], distinct: boolean): string {
+  const { expression, whole } = keyText(dialect, columns);
+  return `SELECT ${distinct ? 'DISTINCT ' : ''}${expression} AS k FROM ${tableRef} t WHERE ${whole}`;
 }
 
 function hashList(hashes: string[]): string {

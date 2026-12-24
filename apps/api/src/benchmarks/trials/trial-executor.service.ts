@@ -39,9 +39,11 @@ import { DataAgentService } from '../../data-agent/data-agent.service';
 import { DataAgentAgentService } from '../../data-agent/agent/agent.service';
 import { DiscoveryService } from '../../discovery/discovery.service';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
+import type { ExecutedQuery } from '../../data-agent/agent/executed-queries/types';
 import type { LlmModelConfig } from '../../llm/llm.service';
 import { costOfAnswer, priceOverridesSchema, type PriceOverride } from '../../llm/pricing';
 import type { BenchmarkArm } from '../benchmarks.schemas';
+import { finalStatement, rerunCombined, runReferenceAcrossSources, type GradedResult, type ReadSource } from '../grading/across-sources';
 import type { GradingRuleName } from '../grading/pack-rules';
 import { computeRunMetrics, countQueryCalls } from '../grading/metrics';
 import { extractReferenceTables, retrievalRecall } from '../grading/retrieval';
@@ -53,6 +55,7 @@ import { ensureBenchmarkSystemUser } from './benchmark-system-user';
 import {
   caveatCount,
   eventsOfSubQuestion,
+  finalQueries,
   guardOutcomes,
   joinViolationsOf,
   modelsOf,
@@ -64,6 +67,9 @@ import {
 } from './trial-metrics';
 import { gradedOnRows } from '../suites/questions';
 import { runReadOnlyQuery } from '../own-ontology/read-only-query';
+import { readModelSources } from '../../semantic-models/sources/source-rows';
+import { BUILT_IN_PACKS } from '../packs';
+import { suiteSchemaTypes } from '../generated/suite-column-types';
 
 /** Rows the reference and the re-run final SQL may return. */
 export const TRIAL_RESULT_ROW_CAP = 10_000;
@@ -310,6 +316,10 @@ export class TrialExecutor {
     const report = researchReportOf(metadata);
     const primary = report ? primaryFindingSql(report) : null;
     if (report) metrics.finalSql = primary?.sql ?? null;
+    // #649: the events of the graded answer, and its last statement as it ran
+    const answerEvents = report ? eventsOfSubQuestion(events, primaryFinding(report)?.subQuestionId ?? null) : events;
+    const ran = finalStatement(answerEvents);
+    const last = ran && metrics.finalSql && ran.sql === metrics.finalSql ? ran : null;
     const research: TrialResearchMetrics | null = report ? researchMetricsOf(report) : null;
 
     // ── Grade ──
@@ -334,7 +344,9 @@ export class TrialExecutor {
         if (ctx.ownOntology) {
           // Ran (and passed) before the agent; kept in memory only.
           reference = ownReference;
-          if (metrics.finalSql) {
+          if (last?.sourceKey || last?.kind === 'combine') {
+            ({ result: actual, error: actualError } = await this.rerunOnSources(suite, last, answerEvents, report ? null : metadata, true));
+          } else if (metrics.finalSql) {
             ({ result: actual, error: actualError } = await runReadOnlyQuery(
               this.discoveryService,
               suite,
@@ -343,12 +355,15 @@ export class TrialExecutor {
             ));
           }
         } else if (question.referenceSql) {
-          ({ result: reference, error: referenceError } = await this.query(suite, question.referenceSql, 'reference'));
+          ({ result: reference, error: referenceError } = await this.reference(suite, benchmark.suiteKey, question.referenceSql));
         } else {
           referenceError = 'the question has no reference SQL';
         }
         if (!ctx.ownOntology && metrics.finalSql && !referenceError) {
-          ({ result: actual, error: actualError } = await this.query(suite, metrics.finalSql, 'final'));
+          ({ result: actual, error: actualError } =
+            last?.sourceKey || last?.kind === 'combine'
+              ? await this.rerunOnSources(suite, last, answerEvents, report ? null : metadata, false)
+              : await this.query(suite, metrics.finalSql, 'final'));
         }
       }
 
@@ -367,13 +382,13 @@ export class TrialExecutor {
         joinViolations:
           metrics.finalSql && !control
             ? report
-              ? joinViolationsOf(eventsOfSubQuestion(events, primaryFinding(report)?.subQuestionId ?? null), null)
+              ? joinViolationsOf(answerEvents, null)
               : joinViolationsOf(events, metadata)
             : [],
         infraError,
         rule: ctx.gradingRule,
         research: report
-          ? { findings: report.findings, unanswered: report.unanswered, primaryRerunnable: primary?.rerunnable ?? true }
+          ? { findings: report.findings, unanswered: report.unanswered, primaryRerunnable: (primary?.rerunnable ?? true) || last?.kind === 'combine' }
           : null,
       });
     } catch (err) {
@@ -541,6 +556,56 @@ export class TrialExecutor {
       await this.sleep(this.traceWaitIntervalMs);
     }
     return traces;
+  }
+
+  /** Reference SQL of a built-in suite: on its database, or over all of them (#649). */
+  private async reference(suite: TrialSuiteTarget, suiteKey: string, sql: string): Promise<GradedResult> {
+    const manifest = BUILT_IN_PACKS.find((p) => p.key === suiteKey);
+    if (!manifest?.sources) return this.query(suite, sql, 'reference');
+    const types = suiteSchemaTypes(manifest);
+    if (!types) return { result: null, error: 'the column types of the suite could not be read' };
+    try {
+      const read = await this.readSource(suite, false);
+      return await runReferenceAcrossSources(sql, { sources: manifest.sources.list, types }, read, TRIAL_RESULT_ROW_CAP);
+    } catch (err) {
+      return { result: null, error: messageOf(err) };
+    }
+  }
+
+  /** The final statement of an answer of a model with several connections: on its own connection, or combined again (#649). */
+  private async rerunOnSources(
+    suite: TrialSuiteTarget,
+    last: ExecutedQuery,
+    events: readonly TimedEvent[],
+    metadata: unknown,
+    ownOntology: boolean,
+  ): Promise<GradedResult> {
+    try {
+      const read = await this.readSource(suite, ownOntology);
+      if (last.kind === 'combine') return await rerunCombined(last, events, finalQueries(events, metadata).joinPlan, read, TRIAL_RESULT_ROW_CAP);
+      const { columns, rows } = await read(last.sourceKey!, last.sql, TRIAL_RESULT_ROW_CAP);
+      return { result: { columns, rows }, error: null };
+    } catch (err) {
+      return { result: null, error: messageOf(err) };
+    }
+  }
+
+  /** Reads the connections of the suite's semantic model; an ontology suite through `runReadOnlyQuery`, as its other statements. */
+  private async readSource(suite: TrialSuiteTarget, ownOntology: boolean): Promise<ReadSource> {
+    const { semanticModelId } = await this.prisma.ontology.findUniqueOrThrow({ where: { id: suite.ontologyId }, select: { semanticModelId: true } });
+    const sources = semanticModelId ? await readModelSources(this.prisma, semanticModelId) : [];
+    return async (sourceKey, sql, maxRows) => {
+      const source = sources.find((s) => s.key === sourceKey);
+      if (!source) throw new Error(`the semantic model has no connection "${sourceKey}" any more`);
+      if (ownOntology) {
+        const { result, error, stage } = await runReadOnlyQuery(this.discoveryService, source, sql, maxRows);
+        if (stage === 'row_cap') return { columns: [], rows: [], truncated: true };
+        if (!result) throw new Error(error ?? 'the query did not run');
+        return { ...result, truncated: false };
+      }
+      const { data } = await this.discoveryService.executeQuery(source.connectionId, sql, maxRows, source.databaseName ?? undefined);
+      return { columns: data.columns, rows: data.rows, truncated: data.truncated };
+    };
   }
 
   /** Runs SQL on the suite database through the read-only path; the result stays in memory. */

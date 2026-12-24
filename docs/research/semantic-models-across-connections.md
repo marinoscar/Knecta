@@ -529,6 +529,8 @@ Every Data Agent rule in `AGENTS.md` holds: no model navigates the physical onto
 
 No route is added or changed for the Data Agent.
 
+**As built (#649).** Both modes, no switch. Differences from the plan above are rows 16 to 24 of section 20. Behaviour: `docs/specs/DATA_AGENT.md`, section 18. The paid answer benchmark was not run (no LLM key).
+
 ## 15. Settings
 
 `semanticModel.crossSource`, a new sub-block of `semanticModel` in `settings.schema.ts`, editable at Administration > Semantic models.
@@ -579,7 +581,7 @@ No other setting and no environment variable is added. The limits of decision 4 
 
 What #618 does not touch, and so cannot conflict: the Prisma schema, `NewSemanticModelPage.tsx`, the Data Agent, ontologies and the Ontology Doctor.
 
-**Shim (#638).** Only `semantic-models/sources/` reads the sources table. The services of #618 read the sources through it; the remaining users of the legacy pair are the Ontology Doctor, value index and verified queries (#648) and the Data Agent side (#649), named in the architecture spec.
+**Shim (#638).** Only `semantic-models/sources/` reads the sources table. The services of #618 read the sources through it; the remaining users of the legacy pair were the Ontology Doctor, value index and verified queries (#648) and the Data Agent side (#649). All have moved; #649 removed the shim, and the architecture spec now allows no exception.
 
 ## 19. Plan and out of scope
 
@@ -629,3 +631,12 @@ What #618 does not touch, and so cannot conflict: the Prisma schema, `NewSemanti
 | 13 | #643 asks for a unique model name check; names are not unique today | 409 `SEMANTIC_MODEL_NAME_TAKEN` on run creation only, no constraint (section 8.2) |
 | 14 | #646 needs the relationships found while a run is going; no route or event gives them | Section 8.7a |
 | 15 | An import into a one-source model may name a database that no source covers but the stored document already uses, which would break a re-import of its own export (#639) | With one source, a database the stored document names is that source's (section 8.3) |
+| 16 | Section 14 says Deep research makes one sub-question per source | Not built. A sub-question reads every connection it needs and combines inside its sub-run, with the same split and combine as Standard (#649) |
+| 17 | Which relationships between connections may join an answer | In the model, not rejected, and check passed or accepted by a person |
+| 18 | Two equally short ways between connections | Refused (`several_connections`); the question must name one |
+| 19 | Steps that hand values to each other across connections | Merged into one step. Code passes no value between connections. In Deep research, earlier results are passed in words, and a reflection sub-question naming a value from another connection is not run. That guard sees text values only, not numbers |
+| 20 | Section 14 allows a truncated input to be refused or caveated | Always refused (`input_truncated`), in both modes |
+| 21 | `intermediateRowCap` is a `research` setting | It also bounds Standard combine inputs; the key was not renamed |
+| 22 | A two-source "variant of the fixture" with a new pack version | A separate pack, `knecta-two-sources` version 1. The fixture and its version are unchanged. It has no schema-only or generated arms |
+| 23 | Requirements check and total checks on a joined result | The requirements check does not run on a combined plan (its requirements are recorded as `inconclusive`). Corroboration's total and second route are not applicable to a joined result |
+| 24 | Grading a reference that reads both databases | Tables are loaded into DuckDB and the reference runs there (`docs/specs/BENCHMARKS.md` section 4.7) |

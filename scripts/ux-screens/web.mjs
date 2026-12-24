@@ -26,6 +26,7 @@ const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
 import { benchmarkFixtures } from './benchmark-fixtures.mjs';
 import { doctorFixtures } from './doctor-fixtures.mjs';
+import { crossSourceFixtures } from './cross-source-fixtures.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const webDir = join(root, 'apps/web');
@@ -1776,6 +1777,8 @@ const openInsights = async (p) => {
 // Benchmarks (epic #237): sample figures, computed from seeded sample trials.
 const BENCH = benchmarkFixtures({ root, ago, now });
 const DOCTOR = doctorFixtures({ ago });
+// #649: answers over two connections, and the suite that measures them.
+const crossSourceRespond = crossSourceFixtures({ ago, suiteDetail: BENCH.respond('GET', '/benchmarks/suites/knecta-fixture') })(smModel(models[0]));
 const BENCH_TRIAL = `/admin/settings/benchmarks/${BENCH.ids.release}/trials/${BENCH.ids.trial}`;
 // BO.9: the business layer of o-1 (shapes of services/businessOntology.ts).
 const concept = (name, displayName, summary, status, sources, extra = {}) => ({
@@ -1878,6 +1881,12 @@ async function openEvidenceReceipt(p) {
 /** Bring a part of the answer card to the top of the thread (DA4.21 shots). */
 async function scrollAnswerTo(p, testId) {
   await p.getByTestId(testId).first().evaluate((el) => el.scrollIntoView({ block: 'start' }));
+  await p.waitForTimeout(600);
+}
+
+/** Bring a part of the page to the middle of its scroll area (#649 shots). */
+async function centreOn(p, testId) {
+  await p.getByTestId(testId).last().evaluate((el) => el.scrollIntoView({ block: 'center' }));
   await p.waitForTimeout(600);
 }
 
@@ -2697,6 +2706,24 @@ const SHOTS = [
   // DA4.21: a data answer as a card (headline, how the question was read, chart), then its table and actions.
   { name: 'agent-answer-card', path: '/agent/ch-5', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: (p) => scrollAnswerTo(p, 'answer-card') },
   { name: 'agent-answer-card-table', path: '/agent/ch-5', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: (p) => scrollAnswerTo(p, 'result-table') },
+  // #649: an answer over two connections, its evidence and its queries, a refusal, and the suite that measures it.
+  { name: 'agent-cross-connection', path: '/agent/ch-649', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], respond: crossSourceRespond, action: (p, vp) => (vp === 'phone' ? centreOn(p, 'connections-read') : scrollAnswerTo(p, 'answer-card')) },
+  { name: 'agent-cross-connection-evidence', path: '/agent/ch-649', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], respond: crossSourceRespond, action: async (p, vp) => {
+    // Open by default from `sm`, collapsed on a phone
+    if (vp === 'phone') await p.getByRole('button', { name: /how i read your question/i }).click();
+    await p.waitForTimeout(400);
+    await p.getByRole('button', { name: /^details/i }).click();
+    await p.waitForTimeout(600);
+    await p.getByRole('button', { name: /how i read your question/i }).evaluate((el) => el.scrollIntoView({ block: 'start' }));
+    await p.waitForTimeout(400);
+  } },
+  { name: 'agent-cross-connection-queries', path: '/agent/ch-649', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], respond: crossSourceRespond, action: async (p, vp) => {
+    await openInsights(p, vp);
+    await p.getByTestId('sql-queries-section').evaluate((el) => el.scrollIntoView({ block: 'start' }));
+    await centreOn(p, vp === 'phone' ? 'query-joined-on' : 'query-connection');
+  } },
+  { name: 'agent-connection-refusal', path: '/agent/ch-649-no', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], respond: crossSourceRespond, action: (p) => centreOn(p, 'source-refusal') },
+  { name: 'benchmark-suite-two-sources', path: '/admin/settings/benchmarks/suites/knecta-two-sources', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1500, respond: crossSourceRespond },
   { name: 'ontology-verified-queries', path: '/ontologies/o-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1500, action: async (p) => { await p.getByRole('tab', { name: 'Verified queries' }).click(); await p.waitForTimeout(600); } },
   // #648: a model over two connections: the stored one in the list, and the choice when the SQL does not tell.
   { name: 'ontology-verified-queries-sources', path: '/ontologies/o-1?section=verified', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1500, respond: twoSourcesRespond },

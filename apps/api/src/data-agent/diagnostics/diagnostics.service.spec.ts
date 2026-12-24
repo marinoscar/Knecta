@@ -111,6 +111,26 @@ describe('DiagnosticsService (#516)', () => {
     expect(prisma.dataAgentAnswerReview.findUnique.mock.calls[0][0]).toEqual({ where: { messageId: 'msg-1' } });
   });
 
+  it('reads a reviewer\'s SQL in the dialect of its connection, and removes it when that cannot be told (#649)', async () => {
+    const source = (key: string, dbType: string) => ({ key, connectionId: key, databaseName: null, connection: { name: key, dbType } });
+    const datasets = ['erp', 'ops'].map((key) => ({
+      name: `${key}_orders`,
+      source: `${key}.public.orders`,
+      custom_extensions: [{ vendor_name: 'COMMON', data: JSON.stringify({ knecta: { source_key: key } }) }],
+    }));
+    const share = async (sources: unknown[], correctedSql: string) => {
+      const { service, prisma } = setup();
+      (prisma as any).ontology = { findUnique: jest.fn().mockResolvedValue({ semanticModel: { model: { semantic_model: [{ datasets }] }, sources } }) };
+      prisma.dataAgentAnswerReview.findUnique.mockResolvedValue({ messageId: 'msg-1', ...REVIEW, correctedSql });
+      return (await service.getMessageBundle(request('shareable'))).review!.correctedSql;
+    };
+    const two = [source('erp', 'postgresql'), source('ops', 'snowflake')];
+    const comment = `FROM public.orders // ${PLANTED.reviewLiteral}`;
+    expect(await share([two[1]], `SELECT region ${comment}`)).toBe('SELECT region FROM public.orders');
+    expect(await share(two, `SELECT region ${comment}`)).toEqual({ redacted: true, reason: 'unparseable' });
+    expect(await share(two, 'SELECT "id" FROM ops.public.orders')).toBe('SELECT "id" FROM ops.public.orders');
+  });
+
   it('pairs each message of an ontology export with its own review (#545)', async () => {
     const chat = { id: 'chat-1', ontologyId: 'onto-1', ownerId: 'user-1', benchmarkId: null };
     const answer = (id: string) => ({ id, chatId: 'chat-1', role: 'assistant', content: '', metadata: {}, status: 'complete', createdAt: AT, chat });

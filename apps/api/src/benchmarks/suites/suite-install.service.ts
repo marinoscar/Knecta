@@ -26,7 +26,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ModuleRef } from '@nestjs/core';
-import { randomBytes } from 'crypto';
+import { createHash, randomBytes } from 'crypto';
 import { Prisma, type BenchmarkSuiteInstall } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ConnectionsService } from '../../connections/connections.service';
@@ -37,7 +37,7 @@ import { ValueIndexService } from '../../ontologies/value-index/value-index.serv
 import { EmbeddingService } from '../../embedding/embedding.service';
 import { VerifiedQueriesController } from '../../ontologies/verified-queries/verified-queries.controller';
 import { BusinessOntologyController } from '../../ontologies/business/business-ontology.controller';
-import { newModelSources, setFirstSource } from '../../semantic-models/sources/source-rows';
+import { addModelSources, clearModelSources, modelSourcesOf, newModelSources, setFirstSource } from '../../semantic-models/sources/source-rows';
 import { syncElements } from '../../semantic-models/elements/element-sync';
 import { computeModelStats } from '../../semantic-models/utils/compute-model-stats';
 import { hashSemanticModel, hashVerifiedExamples } from '../../semantic-models/utils/semantic-model-hash';
@@ -48,11 +48,13 @@ import {
 } from '../../semantic-models/agent/osi/ossie-document';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
 import type { RequestUser } from '../../auth/interfaces/authenticated-user.interface';
+import { RelationshipRecheckService } from '../../semantic-models/elements/relationship-recheck.service';
 import { SuiteRegistry } from './suite-registry';
 import { SuiteDatabase, SuitePrivilegeError } from './suite-database';
 import { diffSemanticModels, diffVerifiedExamples, type SuiteChange } from './suite-changes';
 import { syncVerifiedQueries, type VerifiedQueriesWriter } from './verified-queries';
 import { importSuiteBusinessLayer, type BusinessLayerImporter } from './business-layer';
+import { packParts, type PackPart } from './pack-sources';
 import type { BenchmarkPackManifest, LoadedSuite } from './suite.types';
 
 /** System user that owns benchmark chats (same as the command-line runner). */
@@ -63,6 +65,17 @@ export type SuiteInstallStatus = 'installing' | 'ready' | 'failed' | 'restoring'
 /** Status of the generated variant (BM.19). */
 export type GeneratedStatus = 'none' | 'generating' | 'ready' | 'failed';
 export type SuiteState = 'not_installed' | SuiteInstallStatus | 'factory' | 'modified';
+/** One database of a suite and what it holds; a usual suite has one. */
+interface SuitePart {
+  part: PackPart;
+  db: SuiteDatabase;
+}
+/** A connection of an installed suite; `key` as in `PackPart`. */
+interface SuiteConnection {
+  key: string | null;
+  connectionId: string;
+  databaseName: string;
+}
 type Operation = 'install' | 'restore' | 'reload_data';
 
 const BUSY: SuiteInstallStatus[] = ['installing', 'restoring', 'reloading'];
@@ -165,6 +178,14 @@ export class SuiteInstallService implements OnApplicationBootstrap {
       kind: (manifest.publicPack ? 'public' : 'built_in') as 'built_in' | 'public',
       /** BM.21: source, licence, grading rule and sample of a downloaded public pack. */
       publicPack: manifest.publicPack ?? null,
+      /** #649: the connections of a suite whose model reads several; null for a suite of one. */
+      sources:
+        manifest.sources?.list.map((s) => ({
+          key: s.key,
+          title: s.title,
+          tables: s.tables.length,
+          databaseName: row?.databaseName ? partDatabaseName(row.databaseName, s.databaseSuffix) : null,
+        })) ?? null,
       counts: manifest.counts,
       categories: suite.categories,
       changelog: manifest.changelog,
@@ -321,7 +342,15 @@ export class SuiteInstallService implements OnApplicationBootstrap {
       const own = [row.semanticModelId, row.generatedSemanticModelId].filter((id): id is string => !!id);
       await this.connections.assertNotInUse(row.connectionId, own);
     }
-    const db = this.database(row.databaseName ?? undefined);
+    // #649: the other connections of the suite, by the login that only its install creates
+    const [first, ...others] = this.partsOf(suite, row.databaseName ?? undefined);
+    const otherConnections: string[] = [];
+    for (const { db } of others) {
+      const id = await this.connectionOf(db);
+      if (!id) continue;
+      await this.connections.assertNotInUse(id, row.semanticModelId ? [row.semanticModelId] : []);
+      otherConnections.push(id);
+    }
 
     const generated = await this.removeGeneratedVariant(row, user.id);
 
@@ -334,7 +363,8 @@ export class SuiteInstallService implements OnApplicationBootstrap {
     if (row.connectionId && (await this.prisma.dataConnection.findUnique({ where: { id: row.connectionId }, select: { id: true } }))) {
       await this.connections.delete(row.connectionId, user.id);
     }
-    await db.dropAll();
+    for (const id of otherConnections) await this.connections.delete(id, user.id);
+    for (const { db } of [first, ...others]) await db.dropAll();
     await this.prisma.benchmarkSuiteInstall.delete({ where: { id: row.id } });
     await this.audit(user.id, 'benchmark.suite_uninstalled', row.id, {
       suiteKey: key,
@@ -380,27 +410,36 @@ export class SuiteInstallService implements OnApplicationBootstrap {
     // them the suite cannot be what it claims to be, so stop before creating anything.
     this.assertEmbeddingsAvailable();
 
-    const db = this.database(undefined, manifest);
-    await db.assertPrivileges();
-    await this.prisma.benchmarkSuiteInstall.update({ where: { id: rowId }, data: { databaseName: db.databaseName } });
+    const parts = this.partsOf(suite);
+    for (const { db } of parts) await db.assertPrivileges();
+    await this.prisma.benchmarkSuiteInstall.update({ where: { id: rowId }, data: { databaseName: parts[0].db.databaseName } });
 
-    // 1. Database, schema, data, fingerprint
-    await db.ensureDatabase();
-    const rows = await db.loadData(manifest, suite.schemaSql);
-    this.logger.log(`Benchmark suite ${key}: loaded ${rows} rows into ${db.databaseName}`);
+    const connections: SuiteConnection[] = [];
+    const fingerprints: string[] = [];
+    for (const { part, db } of parts) {
+      // 1. Database, schema, data, fingerprint
+      await db.ensureDatabase();
+      const rows = await db.loadData(part.manifest, part.schemaSql);
+      this.logger.log(`Benchmark suite ${key}: loaded ${rows} rows into ${db.databaseName}`);
 
-    // 2. Read-only login and a system connection that uses it
-    const password = randomBytes(24).toString('hex');
-    await db.ensureReadOnlyRole(manifest.schemaName, password);
-    await db.verifyReadOnlyLogin(manifest.schemaName, manifest.tableOrder[0], password);
-    const dataFingerprint = await db.fingerprint(manifest);
-    const connectionId = await this.ensureConnection(suite, rowId, db, password, userId);
-    await this.prisma.benchmarkSuiteInstall.update({ where: { id: rowId }, data: { connectionId, dataFingerprint } });
+      // 2. Read-only login and a system connection that uses it
+      const password = randomBytes(24).toString('hex');
+      await db.ensureReadOnlyRole(part.manifest.schemaName, password);
+      await db.verifyReadOnlyLogin(part.manifest.schemaName, part.manifest.tableOrder[0], password);
+      fingerprints.push(await db.fingerprint(part.manifest));
+      const id = await this.ensureConnection(suite, rowId, part, db, password, userId);
+      connections.push({ key: part.key, connectionId: id, databaseName: db.databaseName });
+      // Recorded at once, so a retry after a later failure finds it
+      const data = { connectionId: connections[0].connectionId, dataFingerprint: combinedFingerprint(fingerprints) };
+      await this.prisma.benchmarkSuiteInstall.update({ where: { id: rowId }, data });
+    }
+    const { connectionId } = connections[0];
 
     // 3. Gold semantic model (status ready)
     const benchmarkUser = await this.ensureBenchmarkUser();
-    const semanticModelId = await this.ensureGoldModel(suite, rowId, connectionId, db.databaseName, benchmarkUser);
+    const semanticModelId = await this.ensureGoldModel(suite, rowId, connections, benchmarkUser);
     await this.prisma.benchmarkSuiteInstall.update({ where: { id: rowId }, data: { semanticModelId } });
+    await this.proveCrossingRelationships(suite, semanticModelId, userId);
 
     // 4. Ontology through OntologiesService (graph + embeddings), switched off at once
     const ontologyId = await this.ensureOntology(suite, rowId, semanticModelId, userId);
@@ -438,13 +477,7 @@ export class SuiteInstallService implements OnApplicationBootstrap {
 
   private async runReload(suite: LoadedSuite, row: BenchmarkSuiteInstall): Promise<void> {
     const { manifest } = suite;
-    const db = this.database(row.databaseName ?? undefined);
-    await db.assertPrivileges();
-    await db.ensureDatabase();
-    await db.loadData(manifest, suite.schemaSql);
-    await db.grantSelect(manifest.schemaName);
-    const dataFingerprint = await db.fingerprint(manifest);
-    if (row.connectionId) await this.warehousePool?.evict(row.connectionId);
+    const dataFingerprint = await this.reloadParts(suite, row);
     if (row.ontologyId) {
       const since = await this.lastValueIndexRefresh(row.ontologyId);
       await this.valueIndex.scheduleRefresh(row.ontologyId);
@@ -489,13 +522,8 @@ export class SuiteInstallService implements OnApplicationBootstrap {
     await syncElements(this.prisma, semanticModelId, previous?.model ?? null, checked.document, { origin: 'imported' });
 
     // Data from the pack, grants again (the tables are new)
-    const db = this.database(row.databaseName ?? undefined);
-    await db.assertPrivileges();
-    await db.ensureDatabase();
-    await db.loadData(manifest, suite.schemaSql);
-    await db.grantSelect(manifest.schemaName);
-    const dataFingerprint = await db.fingerprint(manifest);
-    if (row.connectionId) await this.warehousePool?.evict(row.connectionId);
+    const dataFingerprint = await this.reloadParts(suite, row);
+    await this.proveCrossingRelationships(suite, semanticModelId, userId);
 
     // Ontology rebuilt in place: same id, availability switch untouched
     const since = await this.lastValueIndexRefresh(ontologyId);
@@ -535,17 +563,79 @@ export class SuiteInstallService implements OnApplicationBootstrap {
 
   // ─── Steps ────────────────────────────────────────────────────────────────
 
+  /** The databases of a suite. `name`: the suite database recorded on the install row. */
+  private partsOf(suite: LoadedSuite, name?: string): SuitePart[] {
+    const main = this.database(name, suite.manifest);
+    return packParts(suite).map((part) => ({
+      part,
+      db: part.suffix ? this.database(partDatabaseName(main.databaseName, part.suffix)) : main,
+    }));
+  }
+
+  /** The data of every database from the pack again, with its grants (the tables are new); the new data fingerprint. */
+  private async reloadParts(suite: LoadedSuite, row: BenchmarkSuiteInstall): Promise<string> {
+    const parts = this.partsOf(suite, row.databaseName ?? undefined);
+    for (const { db } of parts) await db.assertPrivileges();
+    const fingerprints: string[] = [];
+    for (const { part, db } of parts) {
+      await db.ensureDatabase();
+      await db.loadData(part.manifest, part.schemaSql);
+      await db.grantSelect(part.manifest.schemaName);
+      fingerprints.push(await db.fingerprint(part.manifest));
+      const connectionId = part.suffix ? await this.connectionOf(db) : row.connectionId;
+      if (connectionId) await this.warehousePool?.evict(connectionId);
+    }
+    return combinedFingerprint(fingerprints);
+  }
+
+  /**
+   * The connection on one of the suite's further databases. The install row
+   * links the first only; the login of a suite database is used by nothing else.
+   */
+  private async connectionOf(db: SuiteDatabase): Promise<string | null> {
+    const found = await this.prisma.dataConnection.findFirst({
+      where: { databaseName: db.databaseName, username: db.roleName },
+      select: { id: true },
+    });
+    return found?.id ?? null;
+  }
+
+  /**
+   * #649: runs the product's proof of every relationship between two
+   * connections of the suite, as the admin who started the operation. The
+   * agent joins connections only on a relationship that passed it, so one that
+   * does not pass fails the operation.
+   */
+  private async proveCrossingRelationships(suite: LoadedSuite, semanticModelId: string, userId: string): Promise<void> {
+    const names = suite.manifest.sources?.crossingRelationships ?? [];
+    if (names.length === 0) return;
+    const recheck = this.moduleRef.get(RelationshipRecheckService, { strict: false });
+    for (const name of names) {
+      const where = { semanticModelId, kind: 'relationship' as const, key: name };
+      const element = await this.prisma.semanticModelElement.findFirst({ where, select: { id: true } });
+      const model = await this.prisma.semanticModel.findUnique({ where: { id: semanticModelId }, select: { modelVersion: true } });
+      if (!element || !model) throw new Error(`The gold model has no relationship ${name}`);
+      await recheck.recheck(semanticModelId, element.id, model.modelVersion, userId);
+      const after = await this.prisma.semanticModelElement.findFirst({ where, select: { checkStatus: true, reasonCode: true } });
+      if (after?.checkStatus !== 'passed') {
+        throw new Error(`The relationship ${name} between the suite's connections was not confirmed (${after?.reasonCode ?? after?.checkStatus ?? 'unknown'})`);
+      }
+    }
+  }
+
   private async ensureConnection(
     suite: LoadedSuite,
     rowId: string,
+    part: PackPart,
     db: SuiteDatabase,
     password: string,
     userId: string,
   ): Promise<string> {
     const row = await this.prisma.benchmarkSuiteInstall.findUnique({ where: { id: rowId } });
+    const title = part.title ? `${suite.manifest.title} (${part.title})` : suite.manifest.title;
     const dto = {
-      name: `Benchmark: ${suite.manifest.title}`,
-      description: `Read-only login to the ${suite.manifest.title} benchmark suite database (managed by the suite install)`,
+      name: `Benchmark: ${title}`,
+      description: `Read-only login to the ${title} benchmark suite database (managed by the suite install)`,
       dbType: 'postgresql' as const,
       host: this.config.get<string>('database.host') ?? 'localhost',
       port: this.config.get<number>('database.port') ?? 5432,
@@ -554,8 +644,9 @@ export class SuiteInstallService implements OnApplicationBootstrap {
       password,
       useSsl: this.config.get<boolean>('database.ssl') ?? false,
     };
-    if (row?.connectionId) {
-      const existing = await this.prisma.dataConnection.findUnique({ where: { id: row.connectionId }, select: { id: true } });
+    const known = part.suffix ? await this.connectionOf(db) : row?.connectionId;
+    if (known) {
+      const existing = await this.prisma.dataConnection.findUnique({ where: { id: known }, select: { id: true } });
       if (existing) {
         await this.connections.update(existing.id, dto, userId);
         return existing.id;
@@ -577,10 +668,12 @@ export class SuiteInstallService implements OnApplicationBootstrap {
   private async ensureGoldModel(
     suite: LoadedSuite,
     rowId: string,
-    connectionId: string,
-    databaseName: string,
+    connections: SuiteConnection[],
     benchmarkUserId: string,
   ): Promise<string> {
+    const [{ connectionId, databaseName }] = connections;
+    // #649: the gold model names the keys of its connections
+    const keyed = connections.flatMap((c) => (c.key ? [{ ...c, key: c.key }] : []));
     const gold = suite.manifest.buildSemanticModel();
     const def = gold.semantic_model[0];
     const stats = computeModelStats(gold as unknown as Record<string, unknown>);
@@ -601,13 +694,18 @@ export class SuiteInstallService implements OnApplicationBootstrap {
       if (existing) {
         await this.prisma.$transaction(async (tx) => {
           await tx.semanticModel.update({ where: { id: existing.id }, data });
-          await setFirstSource(tx, existing.id, { connectionId, databaseName });
+          if (keyed.length > 0) {
+            await clearModelSources(tx, existing.id);
+            await addModelSources(tx, existing.id, keyed);
+          } else {
+            await setFirstSource(tx, existing.id, { connectionId, databaseName });
+          }
         });
         await syncElements(this.prisma, existing.id, existing.model, checked.document, { origin: 'imported' });
         return existing.id;
       }
     }
-    const sources = await newModelSources(this.prisma, [{ connectionId, databaseName }]);
+    const sources = keyed.length > 0 ? modelSourcesOf(keyed) : await newModelSources(this.prisma, [{ connectionId, databaseName }]);
     const created = await this.prisma.semanticModel.create({ data: { ...data, sources, createdByUserId: benchmarkUserId } });
     await syncElements(this.prisma, created.id, null, checked.document, { origin: 'imported' });
     return created.id;
@@ -971,6 +1069,13 @@ export class SuiteInstallService implements OnApplicationBootstrap {
     });
   }
 }
+
+/** Database of a further source of a suite. */
+const partDatabaseName = (suiteDatabase: string, suffix: string | null | undefined): string => (suffix ? `${suiteDatabase}_${suffix}` : suiteDatabase);
+
+/** One database keeps its own fingerprint. */
+const combinedFingerprint = (parts: string[]): string =>
+  parts.length === 1 ? parts[0] : `sha256:${createHash('sha256').update(parts.join('\n')).digest('hex')}`;
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);

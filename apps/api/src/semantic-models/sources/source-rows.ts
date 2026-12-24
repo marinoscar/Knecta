@@ -129,6 +129,11 @@ export async function addModelSources(tx: Prisma.TransactionClient, semanticMode
   });
 }
 
+/** Takes every source from a model whose sources are written again in the same transaction. */
+export async function clearModelSources(tx: Prisma.TransactionClient, semanticModelId: string): Promise<void> {
+  await tx.semanticModelSource.deleteMany({ where: { semanticModelId } });
+}
+
 /**
  * Point the first source of an existing single-source model at `pair`, for a
  * model whose legacy pair is written again (a benchmark suite reinstall). The

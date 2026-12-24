@@ -28,6 +28,7 @@ export interface ExecutedQueryContext {
   findingId?: string | null;
   engine?: ExecutedQueryEngine;
   dialect?: string;
+  sourceKey?: string;
   runnableOnSource?: boolean;
   standaloneSql?: string;
 }
@@ -59,6 +60,7 @@ export class ExecutedQueryRecorder {
       origin,
       engine,
       dialect: ctx.dialect ?? (engine === 'duckdb' ? 'duckdb' : this.dialect),
+      ...(ctx.sourceKey ? { sourceKey: ctx.sourceKey } : {}),
       sql: run.sql,
       runnableOnSource: ctx.runnableOnSource ?? engine === 'warehouse',
       ...(ctx.standaloneSql ? { standaloneSql: ctx.standaloneSql } : {}),

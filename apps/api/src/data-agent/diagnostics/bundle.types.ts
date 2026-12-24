@@ -164,6 +164,8 @@ const OutcomeSchema = z.object({
       detailErrorInfo: ErrorInfoOrNull,
       missingDatasets: names,
       missingJoins: names,
+      /** Keys of the connections a refusal is about (#649); absent for another reason. */
+      sourceKeys: names.optional(),
       /** Concepts of the question, in the user's words. */
       missingConcepts: z.array(Text),
       /** Business concepts with no data mapped yet (names). */
@@ -176,6 +178,10 @@ const OutcomeSchema = z.object({
     z.object({ question: Text, assumption: TextOrNull, options: z.array(z.object({ label: Text, interpretation: Text })) }),
   ),
   datasetsUsed: names,
+  /** Keys of the connections the answer read (#649); absent while the model has one. */
+  sourceKeys: names.optional(),
+  /** The answer joins results of several connections. */
+  crossSource: bool.optional(),
   /** Kinds of the follow-up suggestions (their text can name a result value and is never copied). */
   followUpKinds: names,
 });
@@ -372,6 +378,27 @@ const StepSchema = z.object({
     })
     .nullable(),
   metricRepair: z.object({ metrics: names, outcome: strOrNull }).nullable(),
+  /** The connection the step ran on (#649); absent while the model has one. */
+  sourceKey: str.optional(),
+  /** The combine step this step's result went into; absent on every other step. */
+  partOf: num.optional(),
+  /** The join in memory of results of several connections: names and counts, never a key. */
+  combine: z
+    .object({
+      inputs: z.array(z.object({ stepId: numOrNull, sourceKey: strOrNull, datasets: names, rowCount: numOrNull })),
+      links: z.array(
+        z.object({
+          relationship: strOrNull,
+          from: strOrNull,
+          to: strOrNull,
+          fromKeys: numOrNull,
+          toKeys: numOrNull,
+          matchedKeys: numOrNull,
+          unmatchedRows: numOrNull,
+        }),
+      ),
+    })
+    .optional(),
 });
 
 const QuerySchema = z.object({
@@ -383,6 +410,7 @@ const QuerySchema = z.object({
   origin: strOrNull,
   engine: strOrNull,
   dialect: strOrNull,
+  sourceKey: str.optional(),
   sql: TextOrNull,
   standaloneSql: TextOrNull,
   runnableOnSource: boolOrNull,
@@ -408,7 +436,7 @@ const EvidenceSchema = z.object({
   grain: TextOrNull,
   concepts: z.array(z.object({ name: str, rulesApplied: num })),
   mappings: z.array(z.object({ concept: strOrNull, dataset: strOrNull, fields: names })),
-  queries: z.array(z.object({ queryId: strOrNull, engine: strOrNull, rowCount: numOrNull, truncated: boolOrNull, executedAt: strOrNull })),
+  queries: z.array(z.object({ queryId: strOrNull, engine: strOrNull, sourceKey: str.optional(), rowCount: numOrNull, truncated: boolOrNull, executedAt: strOrNull })),
   verifiedQuery: z.object({ id: strOrNull, verifiedAt: strOrNull }).nullable(),
   checks: z.array(z.object({ name: str, outcome: strOrNull, detail: TextOrNull })),
   caveats: z.array(Text),

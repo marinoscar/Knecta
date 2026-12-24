@@ -2,7 +2,9 @@
 // statement that ran, built from `metadata.executedQueries` (or, live, from the
 // `query_database` tool events; for messages stored before #353, from the trace
 // parser). Pure functions only: the component renders what these return.
-import type { ExecutedQuery, ExecutedQueryKind, ExecutedQueryOrigin } from '../../types';
+import type { ExecutedQuery, ExecutedQueryKind, ExecutedQueryOrigin, StepCombineOutcome } from '../../types';
+import { JOINED_IN_KNECTA, linkColumns, matchText, partLabel, type PartRead } from './answerSources';
+import type { ReceiptEvidence } from './EvidenceReceipt';
 import type { SqlQueryInfo } from './traceInsightsParser';
 
 /** One query as the panel shows it. */
@@ -23,6 +25,14 @@ export interface SqlQueryEntry {
   error?: string;
   findingId: string | null;
   subQuestionId: string | null;
+  /** The connection it ran on, in a model with several (#649). */
+  sourceKey?: string;
+  /** It read an input of the join in memory: no answer of its own (#649). */
+  part?: boolean;
+  /** It joined results of several connections in memory (#649). */
+  joined?: boolean;
+  /** What the join used and how many keys matched, one line per relationship. */
+  joinedOn?: string[];
 }
 
 /** A finding of a research message and its queries. */
@@ -54,6 +64,12 @@ export interface SqlQueryLabelContext {
   findings?: Array<{ id: string; subQuestionId: string }>;
   /** `metadata.mode === 'deep_research'` or a `metadata.research` block. */
   research?: boolean;
+  /** The steps that read an input of another one (#649). */
+  parts?: ReadonlyMap<number, PartRead>;
+  /** How the steps joined several connections (#649). */
+  combines?: ReadonlyArray<{ stepId: number; combine: StepCombineOutcome }>;
+  /** Names the key columns of those joins. */
+  evidence?: ReceiptEvidence | null;
 }
 
 export const SUPPORTING_KINDS: ReadonlySet<ExecutedQueryKind> = new Set(['probe', 'corroboration', 'reconcile']);
@@ -77,6 +93,15 @@ export const ORIGIN_LABELS: Record<ExecutedQueryOrigin, string | null> = {
 export const COMBINE_NOTE =
   'This step ran on combined results. Run the queries above first; it cannot run on your database as one statement.';
 
+export const JOINED_NOTE =
+  'Knecta joined the results of the connections in memory. It cannot run on one of your databases.';
+
+/** The kind of a query as its chip says it: a read for the join is no answer, and the join says where it ran (#649). */
+export function kindLabelOf(entry: Pick<SqlQueryEntry, 'kind' | 'part' | 'joined'>): string {
+  if (entry.joined) return JOINED_IN_KNECTA;
+  return entry.part && entry.kind === 'answer' ? 'Read for the join' : KIND_LABELS[entry.kind];
+}
+
 /** What Copy puts on the clipboard: the warehouse statement when there is one, else the text that ran. */
 export function copyTextOf(entry: Pick<SqlQueryEntry, 'sql' | 'standaloneSql'>): string {
   return entry.standaloneSql || entry.sql;
@@ -93,6 +118,8 @@ function labelOf(q: ExecutedQuery, index: number, ctx: SqlQueryLabelContext): st
     if (sq?.text) return sq.text;
   }
   if (q.stepId != null && !q.subQuestionId) {
+    const part = ctx.parts?.get(q.stepId);
+    if (part) return partLabel(part);
     const step = ctx.planSteps?.find((s) => s.id === q.stepId);
     if (step?.description) return step.description;
   }
@@ -102,6 +129,19 @@ function labelOf(q: ExecutedQuery, index: number, ctx: SqlQueryLabelContext): st
 
 /** Entries from `metadata.executedQueries` (or the live list), in run order. */
 export function entriesFromExecutedQueries(queries: ExecutedQuery[], ctx: SqlQueryLabelContext = {}): SqlQueryEntry[] {
+  // An answer over several connections (#649); none of it is set for a model with one
+  const several = new Set(queries.map((q) => q.sourceKey).filter(Boolean)).size > 1;
+  const isJoin = (q: ExecutedQuery) => several && q.kind === 'combine' && q.engine === 'duckdb';
+  const joinedSubQuestions = new Set(queries.filter((q) => q.subQuestionId && isJoin(q)).map((q) => q.subQuestionId));
+  const across = (q: ExecutedQuery): Partial<SqlQueryEntry> => {
+    if (isJoin(q)) {
+      const links = q.subQuestionId ? [] : (ctx.combines ?? []).filter((c) => c.stepId === q.stepId).flatMap((c) => c.combine.links);
+      return { joined: true, joinedOn: links.map((l) => `${linkColumns(l, ctx.evidence) ?? l.relationship}: ${matchText(l)}`) };
+    }
+    if (!q.sourceKey) return {};
+    const part = q.subQuestionId ? joinedSubQuestions.has(q.subQuestionId) : q.stepId != null && Boolean(ctx.parts?.has(q.stepId));
+    return { sourceKey: q.sourceKey, ...(part ? { part } : {}) };
+  };
   return queries.map((q, i) => ({
     key: q.id || `q-${i}`,
     label: labelOf(q, i, ctx),
@@ -119,6 +159,7 @@ export function entriesFromExecutedQueries(queries: ExecutedQuery[], ctx: SqlQue
     error: q.error,
     findingId: q.findingId ?? null,
     subQuestionId: q.subQuestionId ?? null,
+    ...across(q),
   }));
 }
 
@@ -216,15 +257,18 @@ function withTerminator(sql: string): string {
 
 /**
  * Copy all: the answer and combine queries in run order, each preceded by a
- * comment line naming it. Supporting queries are left out.
+ * comment line naming it, with its connection in a model with several (#649).
+ * Supporting queries are left out.
  */
-export function buildCopyAllText(entries: SqlQueryEntry[]): string {
+export function buildCopyAllText(entries: SqlQueryEntry[], connectionName: (key: string) => string = (key) => key): string {
   const parts: string[] = [];
   let n = 0;
+  const where = (e: SqlQueryEntry) =>
+    e.joined ? ' (joined in Knecta)' : e.kind === 'combine' ? ' (combine)' : e.sourceKey ? ` (connection ${connectionName(e.sourceKey).replace(/\s+/g, ' ')})` : '';
   for (const e of entries) {
     if (e.kind !== 'answer' && e.kind !== 'combine') continue;
     n += 1;
-    const name = `-- ${n}. ${e.label.replace(/\s+/g, ' ').trim()}${e.kind === 'combine' ? ' (combine)' : ''}`;
+    const name = `-- ${n}. ${e.label.replace(/\s+/g, ' ').trim()}${where(e)}`;
     const lines = [name];
     if (needsCombineNote(e)) lines.push('-- Ran on combined results of the queries above; it cannot run on your database as one statement.');
     lines.push(withTerminator(copyTextOf(e)));
