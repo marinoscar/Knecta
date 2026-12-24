@@ -11,6 +11,7 @@ import { checkOssieDocument } from '../../agent/osi/ossie-document';
 import { exportToOssie03, validateOssie03Document } from '../../agent/osi/ossie-03';
 import { toYaml } from '../../agent/osi/yaml-serializer';
 import { validateAndFixModel } from '../../agent/validation/structural-validator';
+import { createFakePrisma } from '../../elements/__tests__/fake-prisma';
 import { databaseOfSource, setDatasetQuery, setSourceKey } from '../../sources/dataset-source';
 import { SemanticModelInterchangeService } from '../semantic-model-interchange.service';
 
@@ -229,9 +230,7 @@ describe('an edit of the 0.3 text is applied, never reverted (#768)', () => {
     expect(r.counts!.total).toEqual({ added: 0, changed: 1, removed: 0 });
   });
 
-  // BUG (older than #768, same for 0.1.1): the structural validator gives the
-  // partial document an empty model `ai_context`, which replaces the stored one.
-  it.failing.each(['0.1.1', '0.3.0.dev0'])('merge of a partial %s document keeps the model ai_context it leaves out', async (version) => {
+  it.each(['0.1.1', '0.3.0.dev0'])('merge of a partial %s document keeps the model ai_context it leaves out', async (version) => {
     const table = version === '0.1.1' ? 'db.public.orders' : { kind: 'table', identifier: ['db', 'public', 'orders'] };
     const expression = version === '0.1.1' ? ansi('cust_id') : { sql: 'cust_id' };
     const model = { name: 'shop', datasets: [{ name: 'orders', source: table, fields: [{ name: 'customer_id', expression }] }] };
@@ -265,5 +264,84 @@ describe('an edit of the 0.3 text is applied, never reverted (#768)', () => {
 
   it('the exported text loads as YAML with no 0.1.1 wrapper', () => {
     expect(load(toYaml(exportOf(shop(), SHOP_SOURCES)))).not.toHaveProperty('semantic_model');
+  });
+});
+
+describe('`ai_context` of an imported document (#773)', () => {
+  const MODEL_CONTEXT = { instructions: 'i', synonyms: ['store'] };
+  const ORDERS_CONTEXT = { synonyms: ['purchases'] };
+
+  function storedShop(): any {
+    const raw = shop((d) => (d.datasets[0].ai_context = ORDERS_CONTEXT));
+    validateAndFixModel(raw);
+    return checkOssieDocument(raw).document;
+  }
+
+  /** `orders` with one field, in either version; `model` and `orders` add properties. */
+  function partial(version: string, { model = {}, orders = {}, added = false } = {}) {
+    const old = version === '0.1.1';
+    const dataset = (name: string, field: string) => ({
+      name,
+      source: old ? `db.public.${name}` : { kind: 'table', identifier: ['db', 'public', name] },
+      fields: [{ name: field, expression: old ? ansi(field) : { sql: field } }],
+    });
+    const def = {
+      name: 'shop',
+      ...model,
+      datasets: [{ ...dataset('orders', 'customer_id'), ...orders }, ...(added ? [dataset('returns', 'id')] : [])],
+    };
+    return old ? { version, semantic_model: [def] } : { version, ...def };
+  }
+
+  /** Applies the import and returns the result with the model as written. */
+  async function apply(document: unknown, mode: 'replace' | 'merge' = 'merge') {
+    const prisma: any = createFakePrisma();
+    prisma.models.push({ id: 'm', name: 'shop', model: storedShop(), modelVersion: 1, sources: [] });
+    const findUnique = prisma.semanticModel.findUnique;
+    prisma.semanticModel.findUnique = async ({ where }: any) => ({ ...(await findUnique({ where })), sources: rowsOf(SHOP_SOURCES) });
+    prisma.auditEvent = prisma.auditEvent ?? { create: jest.fn(async () => ({})) };
+    const service = new SemanticModelInterchangeService(prisma as never);
+    const result = await service.importDocument('m', { document: document as any, mode }, 1, 'u');
+    expect(result).toMatchObject({ valid: true, problems: [] });
+    const [def] = prisma.models[0].model.semantic_model;
+    const dataset = (name: string) => def.datasets.find((d: any) => d.name === name);
+    return { result, def, dataset };
+  }
+
+  describe.each(['0.1.1', '0.3.0.dev0'])('%s', (version) => {
+    it('merge keeps the stored model and dataset `ai_context` left out, and says nothing was added', async () => {
+      const dry = await dryRun(storedShop(), partial(version), SHOP_SOURCES, 'merge');
+      expect(dry.modelChanged).toBe(false);
+      expect(dry.diff!.dataset).toEqual(NO_DIFF);
+
+      const { result, def, dataset } = await apply(partial(version, { orders: { description: 'New' } }));
+      expect(def.ai_context).toEqual(MODEL_CONTEXT);
+      expect(dataset('orders')).toMatchObject({ description: 'New', ai_context: ORDERS_CONTEXT });
+      expect(dataset('customers').ai_context).toEqual({ synonyms: [] });
+      const claimed = /^(Added missing model-level ai_context|Dataset\[\d+\] "(orders|customers)": added missing ai_context)/;
+      expect(result.fixedIssues.filter((i) => claimed.test(i))).toEqual([]);
+    });
+
+    it.each([
+      ['a new', { synonyms: ['shop'], instructions: 'n' }, { synonyms: ['sales'] }],
+      ['an empty', { synonyms: [], instructions: '' }, { synonyms: [] }],
+    ])('merge replaces the stored one with %s `ai_context` the document gives', async (_name, modelContext, ordersContext) => {
+      const { def, dataset } = await apply(partial(version, { model: { ai_context: modelContext }, orders: { ai_context: ordersContext } }));
+      expect(def.ai_context).toEqual(modelContext);
+      expect(dataset('orders').ai_context).toEqual(ordersContext);
+    });
+
+    it('merge gives a dataset it adds the default `ai_context`', async () => {
+      const { def, dataset } = await apply(partial(version, { added: true }));
+      expect(dataset('returns').ai_context).toEqual({ synonyms: [] });
+      expect(dataset('orders').ai_context).toEqual(ORDERS_CONTEXT);
+      expect(def.ai_context).toEqual(MODEL_CONTEXT);
+    });
+
+    it('replace gives a left-out `ai_context` the default', async () => {
+      const { def, dataset } = await apply(partial(version), 'replace');
+      expect(def.ai_context).toEqual({ synonyms: [], instructions: '' });
+      expect(dataset('orders').ai_context).toEqual({ synonyms: [] });
+    });
   });
 });

@@ -32,6 +32,7 @@ import {
   mapImportSources,
   mergeDocuments,
   parseImportDocument,
+  withoutDefaultAiContext,
 } from './import-document';
 import { LossyMapping, ReadDocument, keepStoredWording, readAsStored, readImportDocument, relocate } from './import-ossie-03';
 import { datasetTable, isQueryDataset, parseDatasetSource, sourceOfDataset, tableKey } from '../sources/dataset-source';
@@ -201,7 +202,7 @@ export class SemanticModelInterchangeService {
       ownBlocking.forEach((p) => (p.document = 'imported'));
       if (ownBlocking.length === 0) {
         const base = existing.model ? checkOssieDocument(existing.model).document : null;
-        final = checkDocument(mergeDocuments(base, own.checked.document));
+        final = checkDocument(mergeDocuments(base, withoutDefaultAiContext(own.checked.document, read.document)));
         final.errors.forEach((p) => (p.document = 'result'));
         final.warnings.forEach((p) => (p.document = 'result'));
       }
