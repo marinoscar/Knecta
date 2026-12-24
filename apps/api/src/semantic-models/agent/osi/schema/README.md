@@ -49,9 +49,9 @@ conformance check in CI (`../__tests__/ossie-03-conformance.spec.ts`, run by
 |---|---|
 | Repository | https://github.com/apache/ossie |
 | Branch | `main` (no tag carries 0.3.0.dev0; the next release is `0.3.0-incubating`) |
-| Commit | `ac32edbe3ba1a3c888a22d1eb8a8268a85307860` (`main` on 2026-12-21; the epic research read `ac32edb`) |
+| Commit | `5c13e62a31513dc7dd44e9b5e241878016a282b3` (`main` on 2026-12-24; the same commit as the ontology schemas, the examples and the official validator that CI runs) |
 | Path | `core-spec/ossie-schema.json` |
-| URL | https://raw.githubusercontent.com/apache/ossie/ac32edbe3ba1a3c888a22d1eb8a8268a85307860/core-spec/ossie-schema.json |
+| URL | https://raw.githubusercontent.com/apache/ossie/5c13e62a31513dc7dd44e9b5e241878016a282b3/core-spec/ossie-schema.json |
 | SHA-256 | `b19c09a4f917130f0027e97904497cf72fd643e6c88d4d7631c7f36f0862e244` |
 | Licence | Apache License 2.0 |
 | JSON Schema dialect | draft 2020-12 (validated with `ajv/dist/2020`) |

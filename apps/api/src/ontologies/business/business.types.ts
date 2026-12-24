@@ -3,7 +3,7 @@
  *
  * The document types mirror the Apache Ossie ontology and mapping drafts,
  * `ontology/ontology.json` and `ontology/mapping.json` at commit
- * ed7f5afd32420e8f23e8bc9f7bab92fa6a9e0af8 (specification version 0.3.0.dev0),
+ * 5c13e62a31513dc7dd44e9b5e241878016a282b3 (specification version 0.3.0.dev0),
  * vendored unchanged in `./spec/`. Field names keep the Ossie snake_case so a
  * parsed YAML or JSON document is assignable as is.
  *

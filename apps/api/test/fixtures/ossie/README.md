@@ -2,7 +2,7 @@
 
 Copied unchanged, with their Apache License 2.0 headers, from
 [Apache Ossie](https://github.com/apache/ossie) commit
-`ed7f5afd32420e8f23e8bc9f7bab92fa6a9e0af8`, directory `examples/`:
+`5c13e62a31513dc7dd44e9b5e241878016a282b3`, directory `examples/`:
 `flights`, `people` and `sap_business_partner`, each as an ontology, a mapping and a
 semantic model document. Used by `src/ontologies/business/business-validator.spec.ts`.
 
