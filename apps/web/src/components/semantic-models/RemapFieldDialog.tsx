@@ -33,12 +33,14 @@ import {
 } from '@mui/material';
 import { ArrowForward as ToIcon } from '@mui/icons-material';
 import { ApiError, getConnectionColumns, getSemanticModel } from '../../services/api';
-import { isStaleVersion } from '../../services/semanticModelElements';
+import { getDatasetColumns } from '../../services/semanticModelDatasetColumns';
+import { isStaleVersion, listElements } from '../../services/semanticModelElements';
 import { getElementDetail } from '../../services/semanticModelRegeneration';
 import { applyFieldRemap, previewFieldRemap, remapErrorMessage, type FieldRemapResult } from '../../services/semanticModelRemap';
 import type { ColumnInfo } from '../../types';
 import { ErrorBanner, useBreakpoint } from '../../ui';
 import { placeOfDataset, severalSources, sourceLabel } from './modelSources';
+import { isQuerySource, queryColumnsErrorMessage, resultColumns } from './queryColumns';
 import { reasonSentence } from './review/reasonSentences';
 import { fieldSourceColumn, findDataset, findField, sourceTable } from './review/datasetDocument';
 import { problemsOf } from './review/ossieProblems';
@@ -79,6 +81,8 @@ interface Loaded {
   usedBy: Map<string, string>;
   /** #647: the connection the columns are read from, for a model with several. */
   connection: string | null;
+  /** #673: the dataset reads a query, so the columns are those of its result. */
+  ofQuery: boolean;
 }
 
 interface Failure {
@@ -100,7 +104,21 @@ async function loadField(modelId: string, elementId: string, currentColumn: stri
   const { sources } = model;
   const place = placeOfDataset(dataset, sources);
   const connection = severalSources(sources) && place ? sourceLabel(place.source, sources) : null;
-  const loaded = { modelVersion: model.modelVersion, current: fieldSourceColumn(field) ?? currentColumn, usedBy, connection };
+  const ofQuery = isQuerySource(dataset);
+  const loaded = { modelVersion: model.modelVersion, current: fieldSourceColumn(field) ?? currentColumn, usedBy, connection, ofQuery };
+  if (ofQuery) {
+    // A query has no table in a catalog: the API reads the columns its result has, with a run of zero rows
+    try {
+      const name = element.key.split('.')[0];
+      const row = (await listElements(modelId, { kind: 'dataset', dataset: name, pageSize: 1 })).items.find((d) => d.key === name);
+      if (!row) return { ...loaded, columns: null, columnsError: 'The dataset of this field is no longer in the model, so the columns of its query cannot be listed.' };
+      const columns = resultColumns(await getDatasetColumns(modelId, row.id));
+      if (columns.length > 0) return { ...loaded, columns, columnsError: null };
+      return { ...loaded, columns: null, columnsError: 'The query returns no column.' };
+    } catch (err) {
+      return { ...loaded, columns: null, columnsError: queryColumnsErrorMessage(err) };
+    }
+  }
   const table = sourceTable(dataset);
   if (!table) return { ...loaded, columns: null, columnsError: 'The dataset of this field does not name a table, so its columns cannot be listed.' };
   if (severalSources(sources) && !place) return { ...loaded, columns: null, columnsError: `The columns cannot be listed. ${reasonSentence('source_unknown')}` };
@@ -451,9 +469,14 @@ export function RemapFieldDialog({
                       The columns are read from the connection {loaded.connection}.
                     </Typography>
                   )}
+                  {loaded.ofQuery && loaded.columns && (
+                    <Typography variant="body2" color="text.secondary">
+                      This dataset reads a query: the columns to choose from are those the query returns.
+                    </Typography>
+                  )}
                   {currentMissing && (
                     <Typography variant="body2" color="text.secondary">
-                      The table no longer has this column.
+                      {loaded.ofQuery ? 'The query no longer returns this column.' : 'The table no longer has this column.'}
                     </Typography>
                   )}
                 </Box>
@@ -467,7 +490,9 @@ export function RemapFieldDialog({
                     disabled={loading || applying}
                     helperText={
                       suggestionMissing
-                        ? `The suggested column ${suggestedColumn} is not in the table any more.`
+                        ? loaded.ofQuery
+                          ? `The query does not return the suggested column ${suggestedColumn}.`
+                          : `The suggested column ${suggestedColumn} is not in the table any more.`
                         : suggestedColumn && same(column, suggestedColumn)
                           ? 'Suggested: likely the renamed column'
                           : undefined
@@ -487,7 +512,7 @@ export function RemapFieldDialog({
                     })}
                   </TextField>
                 ) : (
-                  loaded.columns && <Alert severity="info">The table has no other column.</Alert>
+                  loaded.columns && <Alert severity="info">{loaded.ofQuery ? 'The query returns no other column.' : 'The table has no other column.'}</Alert>
                 )}
                 {previewing && (
                   <Box role="status" aria-label="Checking what follows">

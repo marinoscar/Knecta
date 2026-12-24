@@ -425,6 +425,7 @@ export function DatasetEditor({ modelId, modelVersion, document, source, opened,
         <AddColumnsDialog
           source={source}
           dataset={fragment}
+          {...(opened ? { stored: { modelId, elementId: opened.element.id } } : {})}
           onAdd={(fields) => {
             setOpen(null);
             editor.update((f) => addFields(f, fields));
