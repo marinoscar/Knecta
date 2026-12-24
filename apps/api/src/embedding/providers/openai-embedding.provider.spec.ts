@@ -71,7 +71,7 @@ describe('OpenAIEmbeddingProvider retries', () => {
   it('sends a failing batch 4 times in all, and reads the retry-after header', async () => {
     answer = () => ({ status: 429, headers: { 'retry-after': '7' } });
     const waits: number[] = [];
-    expect(await run(1, waits)).toMatchObject({ stored: 0, errorKind: 'rate_limit', fatal: false });
+    expect(await run(1, waits)).toMatchObject({ stored: 0, errorKind: 'rate_limit', stopped: false });
     expect(requests).toBe(4);
     expect(waits).toHaveLength(3);
     waits.forEach((ms) => expect(ms).toBeGreaterThanOrEqual(7000));
@@ -83,7 +83,7 @@ describe('OpenAIEmbeddingProvider retries', () => {
     [429, 'insufficient_quota', 'quota_exhausted'],
   ])('sends a batch refused with %i %s once', async (status, code, errorKind) => {
     answer = () => ({ status, code });
-    expect(await run(1)).toMatchObject({ stored: 0, errorKind, fatal: true });
+    expect(await run(1)).toMatchObject({ stored: 0, errorKind, stopped: true });
     expect(requests).toBe(1);
   });
 

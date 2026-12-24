@@ -1,6 +1,7 @@
 import {
   classifyEmbeddingError,
   EMBEDDING_CONCURRENCY,
+  EMBEDDING_MAX_FAILURES_IN_A_ROW,
   EMBEDDING_MAX_WAIT_MS,
   embedInBatches,
   type EmbedInBatchesOptions,
@@ -39,7 +40,7 @@ describe('embedInBatches', () => {
     const progress: number[] = [];
     const result = await embedInBatches({ ...options, onProgress: (done, total) => progress.push(done, total) });
 
-    expect(result).toEqual({ total: 95, stored: 95, failed: 0, failedBatches: 0, fatal: false });
+    expect(result).toEqual({ total: 95, stored: 95, failed: 0, failedBatches: 0, stopped: false });
     numbers(95).forEach((n) => expect(saved.get(n)).toEqual([n]));
     const done = progress.filter((_, i) => i % 2 === 0);
     expect(done).toHaveLength(10);
@@ -50,7 +51,7 @@ describe('embedInBatches', () => {
 
   it('does nothing for no items', async () => {
     const { options, generateEmbeddings } = setup(0);
-    expect(await embedInBatches(options)).toEqual({ total: 0, stored: 0, failed: 0, failedBatches: 0, fatal: false });
+    expect(await embedInBatches(options)).toEqual({ total: 0, stored: 0, failed: 0, failedBatches: 0, stopped: false });
     expect(generateEmbeddings).not.toHaveBeenCalled();
   });
 
@@ -122,7 +123,7 @@ describe('embedInBatches', () => {
       if (texts[0] === '10' && failures++ === 0) throw fail({ status: 429 });
       return vectorsOf(texts);
     });
-    expect(await embedInBatches(options)).toMatchObject({ stored: 30, failed: 0, fatal: false });
+    expect(await embedInBatches(options)).toMatchObject({ stored: 30, failed: 0, stopped: false });
     expect(waits).toHaveLength(1);
   });
 
@@ -135,7 +136,7 @@ describe('embedInBatches', () => {
     const result = await embedInBatches({ ...options, onProgress: (done) => progress.push(done) });
 
     expect(result).toEqual({
-      total: 100, stored: 90, failed: 10, failedBatches: 1, fatal: false, errorKind: 'server_error',
+      total: 100, stored: 90, failed: 10, failedBatches: 1, stopped: false, errorKind: 'server_error',
     });
     expect(generateEmbeddings.mock.calls.filter(([texts]) => texts[0] === '20')).toHaveLength(4);
     expect(saved.has(20)).toBe(false);
@@ -177,7 +178,7 @@ describe('embedInBatches', () => {
     });
     const result = await embedInBatches(options);
     expect(result).toEqual({
-      total: 400, stored: 30, failed: 370, failedBatches: 37, fatal: true, errorKind: kind,
+      total: 400, stored: 30, failed: 370, failedBatches: 37, stopped: true, errorKind: kind,
     });
     expect(generateEmbeddings).toHaveBeenCalledTimes(EMBEDDING_CONCURRENCY);
     expect(waits).toHaveLength(0);
@@ -191,8 +192,31 @@ describe('embedInBatches', () => {
     });
     const started = Date.now();
     const result = await embedInBatches({ ...options, sleep: undefined }); // the real wait
-    expect(result).toMatchObject({ stored: 0, failedBatches: 2, fatal: true, errorKind: 'refused_key' });
+    expect(result).toMatchObject({ stored: 0, failedBatches: 2, stopped: true, errorKind: 'refused_key' });
     expect(Date.now() - started).toBeLessThan(5_000);
+  });
+
+  it('stops after 5 failed batches in a row, and counts the batches never sent as failed', async () => {
+    const { options, generateEmbeddings } = setup(4000, async (texts) => {
+      if (Number(texts[0]) < 100) return vectorsOf(texts);
+      await tick(5); // the good batches are stored by then
+      throw fail({ status: 503 });
+    });
+    expect(await embedInBatches(options)).toEqual({
+      total: 4000, stored: 100, failed: 3900, failedBatches: 390, stopped: true, errorKind: 'server_error',
+    });
+    const sent = new Set(generateEmbeddings.mock.calls.map(([texts]) => texts[0])).size - 10;
+    expect(sent).toBeGreaterThanOrEqual(EMBEDDING_MAX_FAILURES_IN_A_ROW);
+    // The batches under way when it stopped are the only ones above 5.
+    expect(sent).toBeLessThan(EMBEDDING_MAX_FAILURES_IN_A_ROW + EMBEDDING_CONCURRENCY);
+  });
+
+  it('goes on when failed batches are not in a row', async () => {
+    const { options } = setup(1000, async (texts) => {
+      if (Number(texts[0]) % 50 === 0) throw fail({});
+      return vectorsOf(texts);
+    });
+    expect(await embedInBatches(options)).toMatchObject({ stored: 800, failedBatches: 20, stopped: false });
   });
 
   it('fails a batch with a wrong vector count, without a retry', async () => {
@@ -200,7 +224,7 @@ describe('embedInBatches', () => {
       vectorsOf(texts[0] === '10' ? texts.slice(1) : texts),
     );
     expect(await embedInBatches(options)).toMatchObject({
-      stored: 20, failedBatches: 1, fatal: false, errorKind: 'vector_count',
+      stored: 20, failedBatches: 1, stopped: false, errorKind: 'vector_count',
     });
     expect(saved.has(11)).toBe(false);
     expect(generateEmbeddings).toHaveBeenCalledTimes(3);
@@ -227,7 +251,7 @@ describe('embedInBatches', () => {
       if (items[0] === 10) throw fail(props);
     });
     expect(await embedInBatches({ ...options, storeBatch })).toEqual({
-      total: 50, stored: 40, failed: 10, failedBatches: 1, fatal: false, errorKind: 'store_failed',
+      total: 50, stored: 40, failed: 10, failedBatches: 1, stopped: false, errorKind: 'store_failed',
     });
     expect(storeBatch.mock.calls.filter(([items]) => items[0] === 10)).toHaveLength(attempts);
   });

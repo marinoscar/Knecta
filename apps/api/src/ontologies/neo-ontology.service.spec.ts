@@ -3,6 +3,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { prepareOssieDocument } from '../semantic-models/agent/osi/ossie-document';
 import {
   EMBEDDING_BATCH_SIZE,
+  NODES_WITHOUT_EMBEDDING,
   GRAPH_RESPONSE_HIDDEN_PROPERTIES,
   NeoOntologyService,
   toGraphResponseProperties,
@@ -981,7 +982,8 @@ describe('NeoOntologyService', () => {
       for (const call of provider.generateEmbeddings.mock.calls) {
         expect(call[0].length).toBeLessThanOrEqual(EMBEDDING_BATCH_SIZE);
       }
-      expect(vector.updateFieldEmbeddings).toHaveBeenCalledTimes(2);
+      const calls = [...vector.updateNodeEmbeddings.mock.calls.map((c) => c[2]), ...vector.updateFieldEmbeddings.mock.calls.map((c) => c[1])];
+      expect(calls.every((rows) => rows.length <= EMBEDDING_BATCH_SIZE)).toBe(true);
       const fieldCount = vector.updateFieldEmbeddings.mock.calls.reduce((n: number, c: any[]) => n + c[1].length, 0);
       expect(fieldCount).toBe(4 + EMBEDDING_BATCH_SIZE + 10);
     });
@@ -1007,13 +1009,37 @@ describe('NeoOntologyService', () => {
         await expect(embedded.embedGraph('ont-1', v2Model)).resolves.toMatchObject({ stored: texts, failed: 0 });
       });
 
-      it('a batch that fails is counted and coded, and its message is not logged', async () => {
+      /** `v2Model` with a second dataset of `n` fields. */
+      const wideModel = (n: number) => {
+        const wide = JSON.parse(JSON.stringify(v2Model));
+        wide.semantic_model[0].datasets[1].fields = Array.from({ length: n }, (_, i) => ({
+          name: `c${i}`,
+          expression: { dialects: [{ dialect: 'ANSI_SQL', expression: `c${i}` }] },
+        }));
+        return wide;
+      };
+
+      it('a batch that fails costs that batch only, and its message is not logged', async () => {
         const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
-        provider.generateEmbeddings
-          .mockResolvedValueOnce([[1], [2]])
-          .mockRejectedValueOnce(Object.assign(new Error(secret), { status: 429 }));
-        const outcome = await embedded.embedGraph('ont-1', v2Model);
-        expect(outcome).toMatchObject({ stored: 2, failed: outcome.total - 2, noProvider: false, errorCode: 'embedding_failed' });
+        const answer = provider.generateEmbeddings.getMockImplementation()!;
+        let call = 0;
+        provider.generateEmbeddings.mockImplementation(async (texts: string[]) => {
+          if (++call === 2) throw new Error(secret);
+          return answer(texts);
+        });
+        const outcome = await embedded.embedGraph('ont-1', wideModel(4 * EMBEDDING_BATCH_SIZE));
+        expect(outcome).toEqual({
+          total: outcome.total,
+          stored: outcome.total - EMBEDDING_BATCH_SIZE,
+          failed: EMBEDDING_BATCH_SIZE,
+          noProvider: false,
+          errorCode: 'embedding_failed',
+        });
+        const written = [...vector.updateNodeEmbeddings.mock.calls.map((c) => c[2]), ...vector.updateFieldEmbeddings.mock.calls.map((c) => c[1])];
+        expect(written.flat()).toHaveLength(outcome.stored);
+        // The metrics are in the last batch, after the one that failed.
+        expect(vector.updateNodeEmbeddings.mock.calls.map((c) => c[1])).toContain('Metric');
+        expect(JSON.stringify(warn.mock.calls)).toContain('1 batches failed');
         expect(JSON.stringify(warn.mock.calls)).not.toContain(secret);
         warn.mockRestore();
       });
@@ -1021,6 +1047,55 @@ describe('NeoOntologyService', () => {
       it('fewer vectors than texts is a failure, not a node without a vector', async () => {
         provider.generateEmbeddings.mockResolvedValue([[1]]);
         await expect(embedded.embedGraph('ont-1', v2Model)).resolves.toMatchObject({ stored: 0, errorCode: 'embedding_failed' });
+      });
+
+      describe('onlyMissing (#696)', () => {
+        const missing = (rows: Array<[string, string | null, string]>) =>
+          mockNeoGraphService.readTransaction.mockImplementation(async (work: any) =>
+            work({
+              run: async (query: string, params: any) => {
+                expect(query).toBe(NODES_WITHOUT_EMBEDDING);
+                expect(params).toEqual({ ontologyId: 'ont-1' });
+                return { records: rows.map(([kind, datasetName, name]) => mockRecord({ kind, datasetName, name })) };
+              },
+            }),
+          );
+
+        it('embeds only the nodes without a vector, told apart by dataset, with the same texts', async () => {
+          missing([
+            ['Dataset', null, 'customers'],
+            ['Field', 'customers', 'id'], // `orders.id` has its vector
+            ['Metric', null, 'total_revenue'],
+          ]);
+          const onProgress = jest.fn();
+          const outcome = await embedded.embedGraph('ont-1', v2Model, { onlyMissing: true, onProgress });
+          expect(outcome).toEqual({ total: 3, stored: 3, failed: 0, noProvider: false, errorCode: null });
+          expect(onProgress.mock.calls).toEqual([[0, 3], [3, 3]]);
+          expect(vector.updateNodeEmbeddings.mock.calls.map((c) => [c[1], c[2].map((r: any) => r.name)])).toEqual([
+            ['Dataset', ['customers']],
+            ['Metric', ['total_revenue']],
+          ]);
+          expect(vector.updateFieldEmbeddings).toHaveBeenCalledWith('ont-1', [
+            { datasetName: 'customers', name: 'id', embedding: expect.any(Array) },
+          ]);
+          const some = allTexts();
+          provider.generateEmbeddings.mockClear();
+          await embedded.embedGraph('ont-1', v2Model);
+          expect(allTexts()).toEqual(expect.arrayContaining(some));
+        });
+
+        it('calls no provider when every node has a vector', async () => {
+          missing([]);
+          await expect(embedded.embedGraph('ont-1', v2Model, { onlyMissing: true })).resolves.toEqual({
+            total: 0, stored: 0, failed: 0, noProvider: false, errorCode: null,
+          });
+          expect(provider.generateEmbeddings).not.toHaveBeenCalled();
+        });
+
+        it('throws when the missing nodes cannot be read', async () => {
+          mockNeoGraphService.readTransaction.mockRejectedValue(new Error('neo4j down'));
+          await expect(embedded.embedGraph('ont-1', v2Model, { onlyMissing: true })).rejects.toThrow('neo4j down');
+        });
       });
 
       it('says that no provider is configured', async () => {

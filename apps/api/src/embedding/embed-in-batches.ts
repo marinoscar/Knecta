@@ -7,6 +7,12 @@ export const EMBEDDING_CONCURRENCY = 4;
 /** Retries of one batch's provider call: 4 attempts in all. */
 export const EMBEDDING_MAX_RETRIES = 3;
 
+/**
+ * Failed batches in a row, each already retried, after which the run stops: a
+ * provider that is down must not cost a large model hundreds of retry cycles.
+ */
+export const EMBEDDING_MAX_FAILURES_IN_A_ROW = 5;
+
 /** Longest wait before a retry, also when the provider asks for more. */
 export const EMBEDDING_MAX_WAIT_MS = 60_000;
 
@@ -57,13 +63,16 @@ export interface EmbedInBatchesOptions<T> {
 export interface EmbedInBatchesResult {
   total: number;
   stored: number;
-  /** `total - stored`, with the items never sent after a fatal error. */
+  /** `total - stored`, with the items never sent because the run stopped. */
   failed: number;
-  /** Batches not stored, with those never sent after a fatal error. */
+  /** Batches not stored, with those never sent because the run stopped. */
   failedBatches: number;
-  /** True when a refused key, an exhausted quota or an invalid request stopped the run. */
-  fatal: boolean;
-  /** The fatal error, else the first one. Absent when every item was stored. */
+  /**
+   * True when the run stopped starting batches: a refused key, an exhausted
+   * quota, an invalid request, or too many failed batches in a row.
+   */
+  stopped: boolean;
+  /** The refusal that stopped the run, else the first one. Absent when every item was stored. */
   errorKind?: EmbedErrorKind;
 }
 
@@ -80,7 +89,8 @@ class EmbedBatchError extends Error {
  *
  * This is the one place that retries a bulk embedding call: the provider is
  * asked for a single attempt (`retry: false`). A failed batch costs that batch
- * only; a fatal error starts no new batch, and the running ones finish.
+ * only. A refusal that every batch would get, or 5 failed batches in a row,
+ * starts no new batch: calls under way finish, waits before a retry end.
  *
  * Never throws and logs nothing: the caller reports the counts.
  */
@@ -96,6 +106,7 @@ export async function embedInBatches<T>(options: EmbedInBatchesOptions<T>): Prom
   let next = 0;
   let stored = 0;
   let storedBatches = 0;
+  let failuresInARow = 0;
   let fatalKind: EmbedErrorKind | undefined;
   let firstKind: EmbedErrorKind | undefined;
 
@@ -141,14 +152,14 @@ export async function embedInBatches<T>(options: EmbedInBatchesOptions<T>): Prom
       } catch (error) {
         const kind = classifyEmbeddingError(error);
         firstKind ??= kind;
-        if (FATAL.has(kind)) {
-          fatalKind ??= kind;
-          stop.abort();
-        }
+        failuresInARow += 1;
+        if (FATAL.has(kind)) fatalKind ??= kind;
+        if (fatalKind || failuresInARow >= EMBEDDING_MAX_FAILURES_IN_A_ROW) stop.abort();
         continue;
       }
       stored += batch.length;
       storedBatches += 1;
+      failuresInARow = 0;
       try {
         onProgress?.(stored, total);
       } catch {
@@ -165,7 +176,7 @@ export async function embedInBatches<T>(options: EmbedInBatchesOptions<T>): Prom
     stored,
     failed: total - stored,
     failedBatches: batches - storedBatches,
-    fatal: fatalKind !== undefined,
+    stopped: stop.signal.aborted,
     ...(errorKind ? { errorKind } : {}),
   };
 }
