@@ -14,6 +14,12 @@ export interface VerifiedQueryDryRunInput {
   /** The ontology's verified queries; only the active ones are run. `decision`: where, for a model with several sources; or why nowhere. */
   queries: readonly { id: string; sql: string; status: string; decision?: QuerySourceDecision }[];
   index: DependencyIndex;
+  /**
+   * Names of the datasets whose source is a query (#675). A verified query that names one is not
+   * run: its SQL names a dataset where the warehouse has no table, and the Data Agent's wrapping
+   * of it (#674) is not this check's to repeat. Absent: no dataset is one.
+   */
+  queryDatasets?: ReadonlySet<string>;
   /** Ids of queries whose failure is known (`knownFailures`): not run, and not counted as unchecked. */
   known: ReadonlySet<string>;
   /** `ontologyDoctor.full.maxVerifiedQueries`. */
@@ -36,12 +42,30 @@ export function runVerifiedQueryDryRuns(ctx: FullCheckContext, input: VerifiedQu
     return { discovery, connectionId, databaseName, databaseType: dbType, sourceKey: decision.source.key };
   };
 
+  /** The query datasets a verified query names, as far as its SQL could be read. */
+  const queryDatasetsOf = (id: string): string[] =>
+    (input.index.referencesOfVerifiedQuery(id)?.tables ?? []).flatMap((t) => t.datasets).filter((d) => input.queryDatasets?.has(d));
+  const notSupported = (id: string): RawFinding => {
+    const subject = doctorSubject.verifiedQuery(id);
+    return {
+      code: 'verified_query_dry_run_inconclusive',
+      severity: 'inconclusive',
+      layer: 'verified_queries',
+      subject,
+      concepts: input.index.conceptsOf(subject),
+      affects: emptyAffects(),
+      evidence: { reason: 'query_dataset_not_supported_yet' },
+    };
+  };
+
   return examineElements(ctx, {
     layer: 'verified_queries',
     elements: input.queries.filter((q) => q.status === 'active' && !input.known.has(q.id)),
     max: input.max,
-    place: ({ decision }) => placeOf(decision),
+    // One that reads a query dataset is decided without a warehouse: not run, so not healthy
+    place: ({ id, decision }) => (queryDatasetsOf(id).length > 0 ? 'not_needed' : placeOf(decision)),
     unplaced: ({ id, decision }) => {
+      if (queryDatasetsOf(id).length > 0) return { finding: notSupported(id) };
       const subject = doctorSubject.verifiedQuery(id);
       const refused = decision && decision.status !== 'source' ? decision : null;
       return {

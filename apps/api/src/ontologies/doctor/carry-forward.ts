@@ -72,7 +72,9 @@ export function carryForward({ fullRun, findings, modelHash, current, isAcknowle
   const queries = new Set(
     current.verifiedQueries.filter((q) => q.status === 'active' && q.updatedAt.getTime() <= fullRun.finishedAt.getTime()).map((q) => q.id),
   );
-  const ofFullTier = findings.filter((f) => FINDING_CATALOGUE[f.code]?.tier === 'full');
+  // #675: only the full examination reads rows of a dataset query, so only it sees a write the read-only
+  // session refuses. The code is a quick one (the rules raise it too), and this finding of it is kept
+  const ofFullTier = findings.filter((f) => FINDING_CATALOGUE[f.code]?.tier === 'full' || (f.code === 'query_not_read_only' && f.evidence.reason === 'write_refused'));
 
   if (fullRun.modelHash !== modelHash) {
     // An element that is gone still counts: under another name it may fail as before
