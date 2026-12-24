@@ -841,3 +841,17 @@ Where this section and an earlier point differ, this section says what was built
 145. **The inputs are read again for every run**, also for each statement of a relationship proof. Nothing is cached, so no rows are held after the run and a result never mixes old and new rows.
 146. **Not supported:** a metric that mixes such a dataset with a dataset of a connection; relationship proposals by generation for a query dataset; a verified query that reads such a dataset with a warehouse table.
 147. **Not verified:** a real file connection, Snowflake and a model call. The data lake side of the integration test is a stand-in DuckDB session.
+
+### Found in the audit of #676 (2026-12-24)
+
+Six defects were found and fixed. Where these points and an earlier one differ, these say what was built.
+
+148. **The Doctor's warehouse layer was inconclusive on a healthy model.** The catalog read counted a dataset over several connections as unresolved. It is now in no connection's part, and the query dataset reader checks its tables on each connection.
+149. **`crossSource` was null on a relationship** with such a dataset in the graph. It is now `true` when the other end is on a connection.
+150. **A drafted relationship was not marked `cross_source`.**
+151. **Prompts had no connection line** for such a dataset. They now show `query over <source keys> (DuckDB)`.
+152. **Formula rewrites had no engine** for such a dataset. Formulas over it are now written and rewritten in the DuckDB dialect.
+153. **The proof step of a generation run was silent** about such a dataset. It now says `inconclusive`, `QUERY_DATASET_NOT_SUPPORTED_YET`; a recheck proves it on sampled keys.
+154. **Web limits.** The connections of a stored dataset cannot be changed in "Edit query". For a source with no fixed database and no dataset yet, the person types the database.
+155. **One row cap.** `dataAgent.research.intermediateRowCap` applies to every reader of such a dataset. The discovery service reads it and keeps it 30 seconds.
+156. **Point 132 no longer holds** for a verified query that reads such a dataset alone: it is run in DuckDB. One that also reads a table of a connection stays `query_dataset_not_supported_yet`.

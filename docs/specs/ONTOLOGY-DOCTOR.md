@@ -213,6 +213,8 @@ At most `quick.maxQueryDatasets` query datasets are read, `full.concurrency` at 
 
 **Several connections (#676).** A query over several connections is run in DuckDB. The zero-row run reads zero rows of each input, on each table's own connection. A connection that cannot be opened leaves the finding `inconclusive` with `connection_unavailable`. Findings name the connection (`sourceKeys`, `tableSources`, `sourceKey`), and the cause of `query_table_removed` holds `<source>:<table>`. The full examination reads the inputs up to `dataAgent.research.intermediateRowCap` rows. An input over that is `inconclusive` with `input_too_large`, never healthy.
 
+Such a dataset belongs to no connection's part of the catalog read (`catalog-parts.ts`), and it is not an unresolved source. The query dataset reader checks its tables on each connection.
+
 The full examination then reads rows of each query dataset whose zero-row run passed (`checks/full/query-dataset-proofs.ts`), also of one with no primary key:
 
 1. **Row sample.** At most 1000 rows are read through the query (`QUERY_ROW_SAMPLE`). They are never kept. When the warehouse refuses it, the finding is `query_dry_run_failed` with the reason `fails_on_rows`, with `sampleRows` and the engine's code. It is raised in the `semantic_model` layer, and what stands on the dataset is not tested again. A sample that cannot run for another reason (time, permission, connection) is `query_key_inconclusive`.
@@ -236,6 +238,8 @@ Reading rows also finds a function that writes. The read-only session stops it, 
 Every evidence may also hold `sourceKey` in a model with several connections, and a finding of the full examination the source it was tested on. A finding about a query over several connections holds `sourceKeys`, and `tableSources` in the order of `tables`; `sourceKey` when all its tables are on one. Relationship, metric and verified query findings can also be `inconclusive` with `input_too_large`. `edit_query` and `choose_key` name the dataset, never the query.
 
 `dependency-index.ts` links each table to the query datasets that read it, and from there to their fields, relationships, metrics, concepts and verified queries. So `openBreakingSubjects` (section 13) names the query dataset and what stands on it. `field-dependents.ts` in `ontologies/` has no such link.
+
+For a dataset over several connections, a table is tied with its connection, and the impact is on the dataset as a whole, not on single fields. A column is tied to the dataset only where the parser can tie it to one table.
 
 **What rows show.** A zero-row run reads no row. A failure that only rows raise, such as a division by zero or a stored text that does not cast to a number, passes it. The full examination finds it when it is in the sample. What is still not caught:
 

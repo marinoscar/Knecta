@@ -439,7 +439,7 @@ One run reads every source of its tables and produces one document. A run over o
 
 **Metrics.** A metric over datasets of one source is dry-run there. A metric over several sources is never sent to a warehouse: unless another check rejects it, it is kept with check `not_checked`, reason `cross_source_metric`, review status `needs_review`. `no_join_path` is not checked for it.
 
-**Prompts.** Only with several sources, the describe, relationships, metrics, metric repair and verifier prompts name the source key and SQL engine of each dataset or metric.
+**Prompts.** Only with several sources, the describe, relationships, metrics, metric repair and verifier prompts name the source key and SQL engine of each dataset or metric. A dataset whose query reads several connections is shown as `query over <source keys> (DuckDB)` (#676).
 
 **Model hash.** A model that gets a second source has `source_key` written on every dataset, which changes the model hash, so its ontologies become out of date.
 
@@ -774,7 +774,7 @@ The measures and reason codes are those of a table. The rules are checked twice:
 | Outcome of `inconclusive` | When |
 |---|---|
 | `QUERY_NOT_READ_ONLY` | The stored query no longer passes the rules (nothing is sent), or PostgreSQL refuses a write (`25006`) |
-| `QUERY_DATASET_NOT_SUPPORTED_YET` | A metric that mixes a dataset over several connections with a dataset of a connection, or a caller that passes no sources or cannot open connections |
+| `QUERY_DATASET_NOT_SUPPORTED_YET` | A metric that mixes a dataset over several connections with a dataset of a connection, the proof step of a generation run for such a dataset, or a caller that passes no sources or cannot open connections |
 | `unsupported_engine` | The connection runs no dataset query |
 
 **Columns.** The columns of a query dataset are those of its result, read by a zero-row run and used by the remap of a field, the check of a field and `GET .../elements/:elementId/columns`. They are cached in the API process per model version and query, for at most 10 minutes and 200 entries. Limits:
@@ -835,11 +835,14 @@ Nothing is attached. No connection sees the tables of another. The rows are read
 
 | Reader | Behaviour |
 |---|---|
-| Relationship proof and recheck | Proven as a [relationship between connections](#relationships-between-connections-645), with the keys read through the dataset's query. `input_too_large` is `inconclusive` |
+| Relationship check and recheck | Proven on sampled keys, as a [relationship between connections](#relationships-between-connections-645), with the keys read through the dataset's query. `input_too_large` is `inconclusive` |
+| Proof step of a generation run | Does not read such a dataset: `inconclusive`, `QUERY_DATASET_NOT_SUPPORTED_YET`. A recheck proves it |
+| AI drafts | The prompt shows `query over <source keys> (DuckDB)`. A drafted relationship with such a dataset at either end is marked `cross_source` |
+| Formulas | Formulas over such a dataset are written, checked and rewritten (field remap, replace) in the DuckDB dialect |
 | Metric dry run | Runs in DuckDB when every dataset of the metric is of this kind. A metric that mixes one with a dataset of a connection is `inconclusive` with `QUERY_DATASET_NOT_SUPPORTED_YET` |
 | Drift | Columns are compared by name and by kind of type (number, text, time, other), because DuckDB types them. An entry carries `sourceKeys`; a removed or unreadable table carries its `sourceKey` |
 | Value index | Read through DuckDB. A field whose input is over the cap is skipped with `input_too_large` |
-| Ontology graph | The Dataset node carries `sourceKeys` |
+| Ontology graph | The Dataset node carries `sourceKeys`. A relationship with it has `crossSource: true` |
 | Data Agent | [DATA_AGENT.md](DATA_AGENT.md#19-query-datasets) |
 | Ontology Doctor | [ONTOLOGY-DOCTOR.md](ONTOLOGY-DOCTOR.md#query-datasets) |
 
@@ -849,10 +852,17 @@ Nothing is attached. No connection sees the tables of another. The rows are read
 
 **Limits.**
 
-- A metric that mixes such a dataset with a dataset of a connection is not run.
-- Generation proposes no relationship for a query dataset. A person adds one.
-- A verified query that reads such a dataset together with a warehouse table is refused.
-- Nothing is cached, so each test, answer and check-up reads the tables again.
+Not supported yet:
+
+- The proof step of a generation run does not read such a dataset (`inconclusive`, `QUERY_DATASET_NOT_SUPPORTED_YET`). A recheck proves it.
+- A metric that mixes such a dataset with a table of a connection is not run.
+- No relationship candidate is proposed for such a dataset. A person adds one.
+- A verified query that reads such a dataset together with a table of a connection is refused: 422 on create and validate. The Ontology Doctor reports `query_dataset_not_supported_yet`.
+
+Also:
+
+- In the Ontology Doctor's dependency index, the impact of a source table is on such a dataset as a whole, not on single fields.
+- Nothing is cached. The inputs are read again for every statement, so each test, answer and check-up reads the tables again.
 - The query is valid inside Knecta only.
 
 **Tests.** `apps/api/test/dataset-query-cross-source.pg.integration.spec.ts` uses real PostgreSQL databases. Its data lake side is a stand-in DuckDB session. No real file connection, Snowflake or model call was exercised.

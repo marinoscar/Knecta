@@ -1095,7 +1095,19 @@ QUERY_CROSS_IT_DATABASE=qds676 POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 \
   npx jest --config ./test/jest.config.js dataset-query-cross-source.pg
 ```
 
-`apps/api/test/ontology-doctor-query-cross-source.pg.integration.spec.ts` checks the Ontology Doctor on such a dataset. Like the other Doctor PostgreSQL specs, it runs with `ONTOLOGY_DOCTOR_IT=1` and reads the server from `AUTH_E2E_PG_*`.
+`apps/api/test/ontology-doctor-query-cross-source.pg.integration.spec.ts` checks the Ontology Doctor on such a dataset. It boots the real application over HTTP, with a real application database and two PostgreSQL databases, each its own connection. It covers:
+
+- the quick check-up and the full examination of a healthy model;
+- a repeated key, a join that matches nothing, a removed table on either connection, one table name on both connections, and a connection that cannot be opened;
+- the export and the Data Agent's guard;
+- the semantic model routes that read a dataset (review, remap, drift, export and import, regeneration, recheck, tables from the catalog);
+- starter questions, verified queries, a rebuild, the value index, the profile and the one row cap.
+
+It needs no Neo4j (the graph is a stand-in) and no model call. Like the other Doctor PostgreSQL specs, it runs with `ONTOLOGY_DOCTOR_IT=1` and reads the server from `AUTH_E2E_PG_*`:
+
+```bash
+ONTOLOGY_DOCTOR_IT=1 npx jest --config ./test/jest.config.js -w 1 test/ontology-doctor-query-cross-source.pg.integration.spec.ts
+```
 
 ## Test Configuration
 

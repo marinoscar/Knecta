@@ -249,7 +249,7 @@ A metric whose datasets cannot be resolved is still loaded, with `unresolved: tr
 }
 ```
 
-`sourceKey` and `crossSource` (#648) are written when a graph is built, so an existing graph has them only after a rebuild. `GET /api/ontologies/:id/graph` returns them with the other properties. A relationship with `crossSource: true` is a declared relationship like any other.
+`sourceKey` and `crossSource` (#648) are written when a graph is built, so an existing graph has them only after a rebuild. `GET /api/ontologies/:id/graph` returns them with the other properties. A relationship with `crossSource: true` is a declared relationship like any other. A dataset whose query [reads several connections](SEMANTIC-MODELS.md#several-connections-676) is on none of them, so a relationship between it and a dataset on a connection has `crossSource: true` (#676).
 
 ### Indexes (Neo4j)
 
