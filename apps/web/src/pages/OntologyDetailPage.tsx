@@ -3,6 +3,7 @@ import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Badge,
   Box,
+  Button,
   Paper,
   Chip,
   Alert,
@@ -14,14 +15,15 @@ import {
   useTheme,
 } from '@mui/material';
 import { AccountTree as AccountTreeIcon, Delete as DeleteIcon, Download as DownloadIcon, Autorenew as RebuildIcon, UploadFileOutlined as ImportIcon } from '@mui/icons-material';
-import { getOntology, exportOntologyRdf, deleteOntology, rebuildOntology } from '../services/api';
+import { getOntology, exportOntologyRdf, deleteOntology, rebuildOntology, retryOntologyBuild } from '../services/api';
 import type { Ontology } from '../types';
 import { VerifiedQueriesPanel } from '../components/ontologies/VerifiedQueriesPanel';
 import { AnswerFeedbackReviewPanel } from '../components/ontologies/AnswerFeedbackReviewPanel';
 import { ValueIndexStatus } from '../components/ontologies/ValueIndexStatus';
 import { AVAILABILITY_LABEL, OntologyAvailabilitySwitch } from '../components/ontologies/OntologyAvailabilitySwitch';
 import { OntologyBuildCard } from '../components/ontologies/build/OntologyBuildCard';
-import { NO_GRAPH, deleteBlockedReason, isBuildRunning, isOntologyBuilding, ontologyDisplayStatus, skippedSearchText } from '../components/ontologies/build/buildText';
+import { BuildReportAlert } from '../components/ontologies/build/BuildReportAlert';
+import { NO_GRAPH, buildStartError, deleteBlockedReason, isBuildRunning, isOntologyBuilding, ontologyDisplayStatus, retryStepNumber, skippedSearchText } from '../components/ontologies/build/buildText';
 import { usePermissions } from '../hooks/usePermissions';
 import { useOntologyBuildPolling } from '../hooks/useOntologyBuildPolling';
 import { OntologyGraphPanel } from '../components/ontologies/business/OntologyGraphPanel';
@@ -46,6 +48,9 @@ const GRAPH_MIN_HEIGHT = 360;
  * the page scrolls to it, so the drawing keeps room.
  */
 const PHONE_GRAPH_MIN_HEIGHT = 720;
+
+/** How long the page shows what a rebuild reported, also to a person who left while it ran. */
+const REPORT_SHOWN_MS = 24 * 60 * 60 * 1000;
 
 const BACK = { to: '/ontologies', label: 'Ontologies' };
 
@@ -84,8 +89,8 @@ export default function OntologyDetailPage() {
   const [importOpen, setImportOpen] = useState(false);
   /** Bumped after an import and when a build ends: the graph panel loads everything again. */
   const [businessKey, setBusinessKey] = useState(0);
-  /** Bumped after a rebuild that recorded no build: the panel stays and loads the data graph again. */
-  const [graphKey, setGraphKey] = useState(0);
+  /** End time of the build whose report the person closed. */
+  const [closedReport, setClosedReport] = useState<string | null>(null);
   const [snackbar, setSnackbar] = useState<{
     open: boolean;
     message: string;
@@ -116,20 +121,22 @@ export default function OntologyDetailPage() {
     fetchOntology();
   }, [id]);
 
-  // The ontology is built in the background (#535): while it is `creating`, or
-  // a build of it runs (#695), ask again silently. Once it is `ready` the graph
-  // panel loads its data; a failed or partial build keeps its card. A failed
-  // refresh is ignored and tried again.
-  useOntologyBuildPolling(Boolean(id) && !!ontology && isOntologyBuilding(ontology), async () => {
+  const refresh = async () => {
     if (!id) return;
     try {
       const result = await getOntology(id);
       // Ignore an answer for an ontology the page has since left.
       setOntology((prev) => (prev && prev.id === result.id ? result : prev));
     } catch {
-      // Keep the last state; the next tick asks again.
+      // Keep the last state; the next poll or reload asks again.
     }
-  });
+  };
+
+  // The ontology is built in the background (#535): while it is `creating`, or
+  // a build of it runs (#695), ask again silently. Once it is `ready` the graph
+  // panel loads its data; a failed or partial build keeps its card. A failed
+  // refresh is ignored and tried again.
+  useOntologyBuildPolling(Boolean(id) && !!ontology && isOntologyBuilding(ontology), refresh);
 
   // A build ended behind the open tabs (seen running, or found with a new end
   // time): what they show is out of date. Not `updatedAt`: the Data Agent
@@ -149,6 +156,62 @@ export default function OntologyDetailPage() {
     setVerifiedReloadKey((k) => k + 1);
     void reloadDoctor();
   }, [shownId, buildingBehindTabs, buildEndedAt, reloadDoctor]);
+
+  // A rebuild or a retry this page followed ended well: say so. One that failed or lost a part says it on its card.
+  const followedBuild = useRef<string | null>(null);
+  useEffect(() => {
+    if (!ontology) return;
+    if (isOntologyBuilding(ontology)) {
+      followedBuild.current = ontology.id;
+      return;
+    }
+    const followed = followedBuild.current === ontology.id;
+    followedBuild.current = null;
+    if (!followed || ontology.status !== 'ready' || ontology.build?.status !== 'completed' || ontology.build.kind === 'create') return;
+    setSnackbar({ open: true, message: ontology.build.kind === 'rebuild' ? 'Ontology graph rebuilt' : 'The build is complete', severity: 'success' });
+  }, [ontology]);
+
+  // A build started here: show its card, also from far down a tab.
+  const buildCardRef = useRef<HTMLDivElement>(null);
+  const [buildsStarted, setBuildsStarted] = useState(0);
+  useEffect(() => {
+    if (buildsStarted > 0) buildCardRef.current?.focus();
+  }, [buildsStarted]);
+
+  /** The person asked for the graph while another tab was open: shown once it is mounted. */
+  const wantGraph = useRef(false);
+  const graphRef = useRef<HTMLDivElement>(null);
+  const showGraph = () => {
+    if (!wantGraph.current || !graphRef.current) return;
+    wantGraph.current = false;
+    graphRef.current.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+    graphRef.current.focus({ preventScroll: true });
+  };
+  useEffect(() => {
+    if (tab === 'graph') showGraph();
+  }, [tab]);
+
+  /** Starts a rebuild or a retry; it runs in the background and the page follows it. */
+  const starting = useRef(false);
+  const startBuild = async (start: (ontologyId: string) => Promise<Ontology>) => {
+    // A second click before the button is disabled.
+    if (!ontology || starting.current) return;
+    starting.current = true;
+    setRebuilding(true);
+    try {
+      const result = await start(ontology.id);
+      setOntology((prev) => (prev && prev.id === result.id ? result : prev));
+      setBuildsStarted((n) => n + 1);
+    } catch (err) {
+      const { message, conflict } = buildStartError(err);
+      setSnackbar({ open: true, message, severity: 'error' });
+      // Someone else started or repaired it: show what there is now.
+      if (conflict) await refresh();
+    } finally {
+      starting.current = false;
+      setRebuilding(false);
+    }
+  };
 
   const handleExportRdf = async () => {
     if (!ontology) return;
@@ -199,6 +262,8 @@ export default function OntologyDetailPage() {
         message: err instanceof Error ? err.message : 'Failed to delete ontology',
         severity: 'error',
       });
+      // Refused while someone else's build runs: show it.
+      if (buildStartError(err).conflict) await refresh();
     }
   };
 
@@ -210,36 +275,14 @@ export default function OntologyDetailPage() {
       confirmLabel: 'Rebuild',
     });
     if (!ok) return;
-    setRebuilding(true);
-    try {
-      const { verifiedQueries, ...result } = await rebuildOntology(ontology.id);
-      setOntology(result);
-      // A recorded build refreshes the tabs when it ends (above).
-      if (result.status === 'ready' && !result.build) setGraphKey((k) => k + 1);
-      // A rebuild can start a check-up of its own.
-      void doctor.reload();
-      const disabled = verifiedQueries?.disabled.length ?? 0;
-      if (verifiedQueries) setVerifiedReloadKey((k) => k + 1);
-      setSnackbar(
-        result.status !== 'ready'
-          ? { open: true, message: result.errorMessage || 'Rebuild failed', severity: 'error' }
-          : disabled > 0
-            ? {
-                open: true,
-                message: `Ontology graph rebuilt. ${disabled} verified ${disabled === 1 ? 'query no longer runs and was' : 'queries no longer run and were'} disabled: see Verified queries.`,
-                severity: 'error',
-              }
-            : { open: true, message: 'Ontology graph rebuilt', severity: 'success' },
-      );
-    } catch (err) {
-      setSnackbar({
-        open: true,
-        message: err instanceof Error ? err.message : 'Failed to rebuild ontology',
-        severity: 'error',
-      });
-    } finally {
-      setRebuilding(false);
-    }
+    await startBuild(rebuildOntology);
+  };
+
+  /** "Open the graph": the Graph tab when another is open, and the panel in view. */
+  const openGraph = () => {
+    wantGraph.current = true;
+    if (tab === 'graph') showGraph();
+    else setTab('graph');
   };
 
   // The window's height less what sits around the page: the top bar (its toolbar
@@ -276,6 +319,36 @@ export default function OntologyDetailPage() {
   /** Its first build is running: no graph to count or to offer yet. */
   const firstBuild = buildRunning && build.kind === 'create';
 
+  /** Its card offers "Try again" and "Delete", so the header does not. */
+  const stopped = ontology.status === 'failed' && build?.status === 'failed';
+  const retryStep = retryStepNumber(build);
+  const buildActions = stopped ? (
+    <>
+      {canWrite && (
+        <Button variant="contained" startIcon={<RebuildIcon />} disabled={rebuilding} onClick={() => void startBuild(retryOntologyBuild)}>
+          Try again
+        </Button>
+      )}
+      {canDelete && (
+        <Button variant="outlined" color="error" startIcon={<DeleteIcon />} disabled={deleting || rebuilding} onClick={() => void handleDelete()}>
+          Delete
+        </Button>
+      )}
+    </>
+  ) : ontology.status === 'ready' && build?.status === 'partial' ? (
+    <>
+      {canWrite && retryStep !== null && (
+        <Button variant="contained" startIcon={<RebuildIcon />} disabled={rebuilding} onClick={() => void startBuild(retryOntologyBuild)}>
+          {`Retry from step ${retryStep}`}
+        </Button>
+      )}
+      <Button variant="outlined" onClick={openGraph}>
+        Open the graph
+      </Button>
+    </>
+  ) : undefined;
+  const showReport = build !== null && build.finishedAt !== closedReport && Date.now() - Date.parse(build.finishedAt ?? '') < REPORT_SHOWN_MS;
+
   const skippedSearch = ontology.status === 'ready' ? skippedSearchText(build) : null;
 
   const actions: PageAction[] = [
@@ -300,7 +373,7 @@ export default function OntologyDetailPage() {
       Icon: RebuildIcon,
       onClick: () => void handleRebuild(),
       disabled: rebuilding || buildRunning,
-      hidden: !canWrite || ontology.status === 'creating',
+      hidden: !canWrite || ontology.status === 'creating' || stopped,
     },
     {
       key: 'delete',
@@ -309,7 +382,7 @@ export default function OntologyDetailPage() {
       color: 'error',
       onClick: () => void handleDelete(),
       disabled: deleting || deleteBlockedReason(ontology) !== null,
-      hidden: !canDelete,
+      hidden: !canDelete || stopped,
     },
   ];
 
@@ -350,7 +423,14 @@ export default function OntologyDetailPage() {
       {/* The card says why a recorded build failed. */}
       {ontology.status === 'failed' && ontology.errorMessage && build?.status !== 'failed' && <ErrorBanner error={ontology.errorMessage} />}
 
-      {build && build.status !== 'completed' && <OntologyBuildCard build={build} opensWhenDone={ontology.status === 'creating'} />}
+      {build && build.status !== 'completed' && (
+        // Takes the focus when a build starts here: the button that started it is gone.
+        <Box ref={buildCardRef} tabIndex={-1} sx={{ flex: 'none', '&:focus': { outline: 'none' } }}>
+          <OntologyBuildCard build={build} opensWhenDone={ontology.status === 'creating'} actions={buildActions} />
+        </Box>
+      )}
+
+      {showReport && <BuildReportAlert build={build} onClose={() => setClosedReport(build.finishedAt)} />}
 
       {skippedSearch && (
         <Alert severity="info" sx={{ mb: 2 }}>
@@ -440,19 +520,30 @@ export default function OntologyDetailPage() {
           doctor={doctor}
           hasPermission={hasPermission}
           onRebuild={() => void handleRebuild()}
-          rebuilding={rebuilding}
+          rebuilding={rebuilding || buildRunning}
           onNotify={(message, severity) => setSnackbar({ open: true, message, severity })}
         />
       )}
 
-      {tab === 'graph' && ontology.status === 'failed' && <EmptyState Icon={AccountTreeIcon} {...NO_GRAPH} />}
+      {tab === 'graph' && ontology.status === 'failed' && (
+        <EmptyState
+          Icon={AccountTreeIcon}
+          {...NO_GRAPH}
+          // No card to try again from: it failed before builds were recorded. There is no graph to lose, so no question.
+          action={{ key: 'try-again', label: 'Try again', Icon: RebuildIcon, onClick: () => void startBuild(rebuildOntology), disabled: rebuilding, hidden: !canWrite || stopped || buildRunning }}
+        />
+      )}
 
       {tab === 'graph' && ontology.status === 'ready' && (
         <>
           {/* Takes the height the header leaves, never less than the floor. */}
           <Paper
+            ref={graphRef}
+            tabIndex={-1}
+            role="region"
+            aria-label="Ontology graph"
             variant="outlined"
-            sx={{ position: 'relative', flex: '1 1 auto', minHeight: { xs: PHONE_GRAPH_MIN_HEIGHT + noticeExtra, sm: GRAPH_MIN_HEIGHT + noticeExtra }, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}
+            sx={{ position: 'relative', flex: '1 1 auto', minHeight: { xs: PHONE_GRAPH_MIN_HEIGHT + noticeExtra, sm: GRAPH_MIN_HEIGHT + noticeExtra }, overflow: 'hidden', display: 'flex', flexDirection: 'column', scrollMarginTop: APP_BAR_HEIGHT + 8, '&:focus': { outline: 'none' } }}
           >
             <Box sx={{ flex: '1 1 0', minHeight: 0, position: 'relative' }}>
               <Box sx={{ position: 'absolute', inset: 0 }}>
@@ -461,7 +552,6 @@ export default function OntologyDetailPage() {
                   ontologyId={ontology.id}
                   semanticModelId={ontology.semanticModelId}
                   canWrite={canWrite}
-                  graphKey={String(graphKey)}
                   semanticModelName={ontology.semanticModel?.name ?? null}
                   ontologyName={ontology.name}
                   onFullscreenChange={setGraphFullscreen}

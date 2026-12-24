@@ -621,8 +621,15 @@ export interface OntologyBuild {
   startedAt: string;
   finishedAt: string | null;
   steps: OntologyBuildStep[];
-  /** Result of a rebuild (#696). */
-  report?: Record<string, unknown> | null;
+  report?: OntologyBuildReport | null;
+}
+
+/** Result of a rebuild (#696): counts, ids and concept names only. Every part can be absent. */
+export interface OntologyBuildReport {
+  /** `disabled`: ids of the verified queries that no longer ran and were disabled. */
+  verifiedQueries?: { checked?: number; disabled?: string[] };
+  /** `gaps`: names of the concepts mapped to a table or field the semantic model no longer has. */
+  concepts?: { checked?: number; gaps?: string[] };
 }
 
 export interface Ontology {
@@ -684,14 +691,6 @@ export interface VerifiedQueryPayload {
 export type VerifiedQueryValidation =
   | { ok: true; stage: 'dry_run'; skipped?: boolean; method: 'explain' }
   | { ok: false; stage: 'read_only' | 'dry_run' | 'connection'; error: string };
-
-/** The rebuild response: the ontology plus the verified queries re-validated after it. */
-export interface OntologyRebuildResult extends Ontology {
-  verifiedQueries?: {
-    checked: number;
-    disabled: Array<{ id: string; question: string; error: string }>;
-  };
-}
 
 /** `GET /api/ontologies/:id/values`: the value index's state, never its values (DA2.14). */
 export interface OntologyValueIndexStatus {
