@@ -96,6 +96,11 @@ export class ResearchBudget {
     return Math.max(0, (this.now() - this.startedAt) / 1000);
   }
 
+  /** What is left of `maxDurationSeconds`; 0 when the time is up. */
+  remainingMs(): number {
+    return Math.max(0, (this.limits.maxDurationSeconds - this.elapsedSeconds()) * 1000);
+  }
+
   /**
    * Whether `kind` may happen now. Returns the stop (and latches it) when a
    * cap is reached or the signal aborted; null when it may go ahead.

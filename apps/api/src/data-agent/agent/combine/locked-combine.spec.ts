@@ -1,7 +1,8 @@
 /** #649: the shared combine, and join keys written as the check of a relationship between connections writes them. */
 import { DuckDBSession } from '../../../connections/drivers/duckdb.util';
+import { DuckDBProcess } from '../../../connections/drivers/duckdb-process';
 import { buildKeyReadSql, type KeyColumn } from '../../../discovery/key-read-sql';
-import { runLockedCombine, type CombineSession, type LockedCombineDeps } from './locked-combine';
+import { COMBINE_TIMED_OUT, runLockedCombine, type CombineSession, type LockedCombineDeps } from './locked-combine';
 
 const table = (name: string, columns: string[], rows: unknown[][], key: KeyColumn[], truncated = false) => ({
   name,
@@ -84,5 +85,78 @@ describe('runLockedCombine (#649)', () => {
     expect(out.error).toContain('failed validation twice');
     expect(call).toHaveBeenCalledTimes(2);
     expect(closed).toBe(1);
+  });
+});
+
+describe('the time limit of a combine (#686)', () => {
+  const key: KeyColumn[] = [{ name: 'k', kind: 'integer' }];
+  const rows = Array.from({ length: 20_000 }, (_, i) => [i]);
+  /** 8 * 10^12 rows: hours of work, if nothing stops it. */
+  const LONG = 'SELECT SUM(a.k * b.k + c.k) AS s FROM a, a b, a c';
+
+  afterEach(() => jest.restoreAllMocks());
+
+  it('kills the session, repairs nothing and says why', async () => {
+    const start = jest.spyOn(DuckDBProcess, 'start');
+    const emit = jest.fn();
+    const record = jest.fn();
+    const { out, call } = await run([table('a', ['k'], rows, key)], [LONG, LONG], { statementTimeoutMs: 1_000, emit, sqlErrors: { record } as any });
+
+    expect(out).toEqual({ data: null, error: COMBINE_TIMED_OUT, query: expect.objectContaining({ sql: LONG, origin: 'model', error: COMBINE_TIMED_OUT }) });
+    expect(call.mock.calls.map(([kind]) => kind)).toEqual(['write']);
+    expect(emit).toHaveBeenCalledWith({ type: 'tool_error', phase: 'executor', name: 'combine_findings', error: COMBINE_TIMED_OUT });
+    expect(record).toHaveBeenCalledTimes(1);
+    const { pid } = await start.mock.results[0].value;
+    expect(() => process.kill(pid, 0)).toThrow('ESRCH');
+  });
+
+  /** A session in which statements that match hang until it is interrupted. */
+  function hangingAt(match: RegExp) {
+    const interrupt = jest.fn();
+    const answer = (sql: string) => (match.test(sql) ? new Promise<never>(() => undefined) : Promise.resolve({ columns: ['s'], rows: [[1]] }));
+    const openSession = async (): Promise<CombineSession> => ({ exec: async (sql) => void (await answer(sql)), query: answer, queryCapped: answer, lockDown: async () => undefined, close: async () => undefined, interrupt });
+    return { openSession, interrupt };
+  }
+
+  it.each([
+    ['loading a table', /^CREATE TABLE/, 0],
+    ['building the keys', /^CREATE OR REPLACE TABLE/, 0],
+    ['reading the tables', /^SELECT inspect/, 0],
+    ['the dry run', /^EXPLAIN/, 1],
+    ['the run', /^SELECT k/, 1],
+  ])('covers %s', async (_name, match, calls) => {
+    const { openSession, interrupt } = hangingAt(match);
+    const call = jest.fn(async () => 'SELECT k FROM a');
+    const out = await runLockedCombine(
+      { tables: [table('a', ['k'], [[1]], key)], rowCap: 10, question: 'q', queryId: 'c', inspect: async (session) => void (await session.query('SELECT inspect')) },
+      { call, emit: jest.fn(), phase: 'executor', openSession, statementTimeoutMs: 20 },
+    );
+    expect(out).toMatchObject({ data: null, error: COMBINE_TIMED_OUT });
+    expect(call).toHaveBeenCalledTimes(calls);
+    expect(interrupt).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not count the time the model takes', async () => {
+    const { openSession, interrupt } = hangingAt(/never/);
+    const call = async () => {
+      await new Promise((resolve) => setTimeout(resolve, 80));
+      return 'SELECT k FROM a';
+    };
+    const { out } = await run([table('a', ['k'], [[1]], key)], [], { call, openSession, statementTimeoutMs: 20 });
+    expect(out.data?.rows).toEqual([[1]]);
+    expect(interrupt).not.toHaveBeenCalled();
+  });
+
+  it('repairs nothing either when the session dies under the dry run', async () => {
+    const openSession = async (): Promise<CombineSession> => ({
+      exec: async () => undefined,
+      query: async () => Promise.reject(new Error('connection closed: the DuckDB process ended (SIGKILL)')),
+      queryCapped: jest.fn(),
+      lockDown: async () => undefined,
+      close: async () => undefined,
+    });
+    const { out, call } = await run([table('a', ['k'], [[1]], key)], ['SELECT k FROM a', 'SELECT k FROM a'], { openSession });
+    expect(out.error).toBe('the combine session ended before the statement did');
+    expect(call).toHaveBeenCalledTimes(1);
   });
 });

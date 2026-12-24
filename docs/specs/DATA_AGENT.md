@@ -1719,6 +1719,8 @@ The combine step runs `combine/linked-combine.ts` on the shared locked DuckDB se
 4. One model call writes the statement. It sees the table schemas and 5 sample rows, as data. It uses the `sql` phase's model, and one repair uses the repair model. It may answer `CANNOT_COMBINE: <reason>`.
 5. The statement passes the read-only validator, a table check (only `step_` tables, no file or table functions), a dry run, and a join check (`combine/check-combine-joins.ts`). Tables join only on equality of the link's key between the two link tables. Cross joins, natural joins, comma joins and other equalities are refused. So is **fan-out**: an aggregate that would count rows more than once, re-aggregating an average, ratio, distinct or extreme value, and `SUM(DISTINCT)`.
 
+**Time limit.** Each statement of the session (loading a table, building its keys, the key counts, the dry run, the run) may take 60 s (`COMBINE_STATEMENT_TIMEOUT_MS`). Waiting for the model does not count. Past the limit the DuckDB process is killed, there is no repair call, and the step fails with "the combine statement passed its time limit" (`combine_failed`).
+
 A statement that still fails after the repair refuses the answer (`combine_failed`). The result is capped at 500 rows and marked `truncated` above that.
 
 The Explainer and Verifier see only the answering steps, never the part steps. The requirements check does not run on a combined plan; its requirements are recorded as `inconclusive` (or `not_checked` for kinds the check never reads). A verifier diagnosis returned to the SQL Builder after a combine names the failed code checks only, never a value.
@@ -1741,7 +1743,7 @@ Every input of a combine is complete or the answer is refused. A part query retu
 | `connection_unknown` | The connection of a dataset or a statement cannot be told |
 | `cross_source_metric` | The question, plan or SQL uses a metric whose definition spans connections |
 | `input_truncated` | A part result, or a result another step needs, was cut at its row cap |
-| `combine_failed` | A part query or the combine statement could not be made correct, or the model could not write it |
+| `combine_failed` | A part query or the combine statement could not be made correct, the model could not write it, or it passed its time limit |
 
 **Still refused, whatever the mode:** a metric defined over several connections; a verified query over several connections (there is no stored form, [ONTOLOGY.md](ONTOLOGY.md#verified-queries-and-connections)); two equally short relationship paths across connections.
 

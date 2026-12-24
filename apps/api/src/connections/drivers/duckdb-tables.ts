@@ -5,10 +5,77 @@ import { DuckDBSession, sqlIdentifier, sqlString } from './duckdb.util';
  * research (#345) and the proof of a relationship across connections (#645).
  * An error of DuckDB can quote a value of a row: a caller never logs, returns
  * or stores its text.
+ *
+ * Also the time limit of a DuckDB statement (#686), which DuckDB itself lacks.
  */
 
 /** The part of a `DuckDBSession` that is needed here. */
-export type TableSession = Pick<DuckDBSession, 'exec' | 'query' | 'lockDown' | 'close'>;
+export type TableSession = Pick<DuckDBSession, 'exec' | 'query' | 'queryCapped' | 'lockDown' | 'close'> & Partial<Pick<DuckDBSession, 'interrupt'>>;
+
+/** Time limit of one statement over tables in memory, when the caller gives none. */
+export const TABLE_STATEMENT_TIMEOUT_MS = 60_000;
+
+/** A statement passed its time limit. The text names no statement and no value. */
+export class StatementTimeoutError extends Error {
+  constructor() {
+    super('statement timeout');
+    this.name = 'StatementTimeoutError';
+  }
+}
+
+export function isStatementTimeout(error: unknown): boolean {
+  return error instanceof StatementTimeoutError;
+}
+
+/**
+ * Waits for `run` at most `limitMs`. Past it `stop` is called, which ends the
+ * session, and the call fails with a `StatementTimeoutError`. Only a `killable`
+ * session stops the statement itself (`duckdb-process.ts`).
+ */
+export async function withinTimeLimit<T>(limitMs: number, run: () => Promise<T>, stop: () => void): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const expired = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      // Before the session ends: its end also rejects `run`
+      reject(new StatementTimeoutError());
+      stop();
+    }, limitMs);
+  });
+  const work = run();
+  try {
+    return await Promise.race([work, expired]);
+  } finally {
+    clearTimeout(timer);
+    work.catch(() => undefined); // an abandoned statement can reject after the race is over
+  }
+}
+
+export interface TimeLimitedSession extends TableSession {
+  /** Any other work of the session, under the same limit as one call. */
+  within<T>(run: () => Promise<T>): Promise<T>;
+}
+
+/**
+ * The session with a time limit on each call. Time between calls does not
+ * count. The first limit that fires ends the session. A function gives the
+ * limit of the next call.
+ */
+export function timeLimited(session: TableSession, limitMs: number | (() => number)): TimeLimitedSession {
+  const limited = <T>(run: () => Promise<T>) =>
+    withinTimeLimit(typeof limitMs === 'function' ? limitMs() : limitMs, run, () => {
+      session.interrupt?.();
+      void session.close().catch(() => undefined);
+    });
+  return {
+    within: limited,
+    exec: (sql) => limited(() => session.exec(sql)),
+    query: (sql) => limited(() => session.query(sql)),
+    queryCapped: (sql, limit) => limited(() => session.queryCapped(sql, limit)),
+    lockDown: () => limited(() => session.lockDown()),
+    interrupt: () => session.interrupt?.(),
+    close: () => session.close(),
+  };
+}
 
 export interface TypedTable {
   name: string;
@@ -69,14 +136,17 @@ export async function createTypedTable(session: Pick<TableSession, 'exec'>, { na
 /**
  * Runs `use` on an in-memory session (`DUCKDB_MEMORY_LIMIT`, `DUCKDB_THREADS`)
  * that holds only these tables and is locked down before `use` starts. The
- * session is closed whatever happens.
+ * session is closed whatever happens. Each statement, those that load the
+ * tables included, has the time limit; past it the process of the session is
+ * killed and the call fails with a `StatementTimeoutError` (#686).
  */
-export async function withLockedTables<T, S extends TableSession = DuckDBSession>(
+export async function withLockedTables<T>(
   tables: readonly TypedTable[],
-  use: (session: S) => Promise<T>,
-  open: () => Promise<S> = () => DuckDBSession.createInMemory() as Promise<TableSession> as Promise<S>,
+  use: (session: TableSession) => Promise<T>,
+  open: () => Promise<TableSession> = () => DuckDBSession.createInMemory({ killable: true }),
+  limitMs: number | (() => number) = TABLE_STATEMENT_TIMEOUT_MS,
 ): Promise<T> {
-  const session = await open();
+  const session = timeLimited(await open(), limitMs);
   try {
     for (const table of tables) await createTypedTable(session, table);
     await session.lockDown();

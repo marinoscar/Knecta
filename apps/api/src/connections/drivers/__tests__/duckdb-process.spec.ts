@@ -10,7 +10,8 @@ import { join } from 'path';
 import { relationFailureCode } from '../../../semantic-models/sources/dataset-relation-session';
 import { withCrossSourceTables } from '../../../semantic-models/sources/cross-source-relation';
 import { DuckDBProcess, childEnvironment } from '../duckdb-process';
-import { createTypedTable } from '../duckdb-tables';
+import { StatementTimeoutError, createTypedTable, withLockedTables } from '../duckdb-tables';
+import { WarehouseConnectionPool } from '../../pool/warehouse-connection-pool.service';
 import { DuckDBSession, type DuckDBSessionPlace } from '../duckdb.util';
 import { S3Driver } from '../s3.driver';
 import { classifyWarehouseError } from '../warehouse-error';
@@ -122,10 +123,90 @@ describe('the time limit stops the statement', () => {
     await session.close();
   });
 
-  it('a session with no limit stays in the API process', async () => {
+  it('of a dry run, which is thrown as a timeout and not returned as an error of the statement', async () => {
+    const session = await new S3Driver().openSession(params, { statementTimeoutMs: LIMIT_MS });
+    // DuckDB plans in milliseconds: the statement that runs long stands in for a slow store
+    const run = DuckDBSession.prototype.query;
+    jest.spyOn(DuckDBSession.prototype, 'query').mockImplementation(function (this: DuckDBSession, sql) {
+      return run.call(this, sql.startsWith('EXPLAIN') ? LONG : sql);
+    });
+    await expect(session.validate('SELECT a FROM (SELECT 1 AS a) t')).rejects.toThrow(/^statement timeout$/);
+    expect(await goneAfter(started[0].pid!)).toBeLessThan(1_000);
+    expect(await session.isAlive()).toBe(false);
+  });
+
+  it('of tables in memory, and says so by its type', async () => {
+    const failure = await withLockedTables([], (session) => session.query(LONG), undefined, LIMIT_MS).catch((e) => e);
+    expect(failure).toBeInstanceOf(StatementTimeoutError);
+    expect(failure.message).toBe('statement timeout');
+    expect(started).toHaveLength(1);
+    expect(exists(started[0].pid!)).toBe(false);
+  });
+
+  const lakeRead: Array<[string, (driver: S3Driver) => Promise<unknown>]> = [
+    ['listColumns', (d) => d.listColumns(params, 'lake', 'sales', 'orders')],
+    ['getSampleData', (d) => d.getSampleData(params, 'lake', 'sales', 'orders')],
+    ['getColumnStats', (d) => d.getColumnStats(params, 'lake', 'sales', 'orders', 's')],
+    ['getColumnValueOverlap', (d) => d.getColumnValueOverlap(params, 'lake', 'sales', 'orders', 's', 'sales', 'items', 's')],
+  ];
+
+  it.each(lakeRead)('of %s, which fails and gives no result', async (_name, read) => {
+    const driver = new S3Driver();
+    (driver as any).readTimeoutMs = 300;
+    jest.spyOn(driver as any, 'isPartitionedDataset').mockResolvedValue(false);
+    // No store here: each view is the statement that runs for hours
+    jest.spyOn(DuckDBSession.prototype, 'registerView').mockImplementation(function (this: DuckDBSession, name) {
+      return this.exec(`CREATE TEMP VIEW "${name}" AS ${LONG};`);
+    });
+    // DESCRIBE only binds a view, so its run stands in for a slow store
+    const run = DuckDBSession.prototype.query;
+    jest.spyOn(DuckDBSession.prototype, 'query').mockImplementation(function (this: DuckDBSession, sql) {
+      return run.call(this, sql.replace(/^DESCRIBE/, 'FROM'));
+    });
+
+    const error = await read(driver).then(() => null, (e) => e);
+    expect(error).toBeInstanceOf(StatementTimeoutError);
+    expect(started).toHaveLength(1);
+    expect(exists(started[0].pid!)).toBe(false);
+  });
+
+  it.each(lakeRead)('of %s while it registers a view, which reads file footers', async (_name, read) => {
+    const driver = new S3Driver();
+    (driver as any).readTimeoutMs = 300;
+    jest.spyOn(driver as any, 'isPartitionedDataset').mockResolvedValue(true);
+    jest.spyOn(DuckDBSession.prototype, 'registerPartitionedView').mockImplementation(function (this: DuckDBSession) {
+      return this.exec(`${LONG};`);
+    });
+    await expect(read(driver)).rejects.toThrow(/^statement timeout$/);
+    expect(exists(started[0].pid!)).toBe(false);
+  });
+
+  it('of a pooled session, which is replaced and never used again', async () => {
+    class LakePool extends WarehouseConnectionPool {
+      protected openSession() {
+        return new S3Driver().openSession(params, { statementTimeoutMs: LIMIT_MS });
+      }
+    }
+    const pool = new LakePool();
+    const target = { connectionId: 'conn-lake', dbType: 's3', params };
+    const run = (sql: string) => pool.withSession(target, (session) => session.query(sql, 5));
+
+    expect((await run('SELECT 1 AS a')).reused).toBe(false);
+    await expect(run(LONG)).rejects.toThrow('statement timeout');
+    expect(started).toHaveLength(1);
+    expect(await goneAfter(started[0].pid!)).toBeLessThan(1_000);
+
+    expect(await run('SELECT 2 AS a')).toMatchObject({ reused: false, value: { rows: [[2]] } });
+    expect(started).toHaveLength(2);
+    expect((await run('SELECT 3 AS a')).reused).toBe(true);
+    await pool.onModuleDestroy();
+    expect(started.map((one) => exists(one.pid!))).toEqual([false, false]);
+  });
+
+  it('a file connection has a process of its own also when no limit is asked for', async () => {
     const session = await new S3Driver().openSession(params);
     expect(await session.query('SELECT 1 AS a', 5)).toMatchObject({ rows: [[1]] });
-    expect(started).toHaveLength(0);
+    expect(started).toHaveLength(1);
     await session.close();
   });
 });

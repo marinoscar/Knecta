@@ -26,7 +26,7 @@ const sfConnection = {
 };
 jest.mock('snowflake-sdk', () => ({ createConnection: () => sfConnection }));
 
-import { DataLakeSession } from '../datalake-base.driver';
+import { DataLakeSession, LAKE_STATEMENT_TIMEOUT_MS } from '../datalake-base.driver';
 import { PG_STATEMENT_TIMEOUT_MS, PostgreSQLDriver } from '../postgresql.driver';
 import { isReadOnlyViolation } from '../read-only-sql';
 import { SnowflakeDriver } from '../snowflake.driver';
@@ -209,12 +209,45 @@ describe('file connections (DuckDB)', () => {
     expect(duck.interrupt).toHaveBeenCalledTimes(1);
   });
 
-  it('has no time limit unless one is asked for', async () => {
+  it.each<[string, (session: DataLakeSession) => Promise<unknown>, string]>([
+    ['a view that is registered', (s) => s.query('SELECT 1 AS a FROM t', 5), 'registerView'],
+    ['the view of a dry run', (s) => s.validate('SELECT 1 AS a FROM t'), 'registerView'],
+    ['a dry run', (s) => s.validate('SELECT 1 AS a FROM t'), 'query'],
+    ['a describe', (s) => s.describe('SELECT 1 AS a FROM t'), 'query'],
+  ])('the limit covers %s: a timeout is thrown and the session is dead', async (_name, call, hangs) => {
+    const duck = fakeDuck(jest.fn());
+    (duck as any)[hangs].mockImplementation(() => new Promise(() => undefined));
+    const view = { ref: { database: null, schema: null, name: 't' }, uri: 's3://lake/t.parquet', partitioned: false };
+    const session = new DataLakeSession(duck as any, async () => [view], 20);
+
+    await expect(call(session)).rejects.toThrow(/^statement timeout$/);
+    expect(duck.interrupt).toHaveBeenCalledTimes(1);
+    expect(await session.isAlive()).toBe(false);
+    await expect(session.validate('SELECT 1 AS a FROM t')).rejects.toThrow('connection closed');
+  });
+
+  it('a ping that hangs ends the session', async () => {
+    const duck = fakeDuck(jest.fn(() => new Promise(() => undefined)));
+    const session = new DataLakeSession(duck as any, async () => [], 20);
+    expect(await session.isAlive()).toBe(false);
+    expect(duck.interrupt).toHaveBeenCalledTimes(1);
+  });
+
+  it('a dry run on a process that is gone throws: the statement was not judged', async () => {
+    const duck = fakeDuck(jest.fn(async () => Promise.reject(new Error('connection closed: the DuckDB process ended (SIGKILL)'))));
+    await expect(new DataLakeSession(duck as any, async () => []).validate('SELECT 1 AS a FROM t')).rejects.toThrow('connection closed');
+  });
+
+  it('has a limit above that of the databases when none is asked for', async () => {
+    const timer = jest.spyOn(global, 'setTimeout');
     const duck = fakeDuck(jest.fn());
     duck.queryCapped.mockResolvedValue({ columns: ['a'], rows: [[1]] });
     const session = new DataLakeSession(duck as any, async () => []);
 
     expect(await session.query('SELECT 1 AS a', 5)).toEqual({ columns: ['a'], rows: [[1]], rowCount: 1, truncated: false });
+    expect(timer.mock.calls.map((call) => call[1])).toEqual([LAKE_STATEMENT_TIMEOUT_MS]);
+    expect(LAKE_STATEMENT_TIMEOUT_MS).toBeGreaterThan(PG_STATEMENT_TIMEOUT_MS);
     expect(duck.interrupt).not.toHaveBeenCalled();
+    timer.mockRestore();
   });
 });

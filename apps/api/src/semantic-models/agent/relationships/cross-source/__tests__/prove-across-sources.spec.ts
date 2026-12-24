@@ -3,6 +3,7 @@
  * sections 12.2 to 12.4). The statements built in code run on DuckDB, one
  * session per connection.
  */
+import { StatementTimeoutError } from '../../../../../connections/drivers/duckdb-tables';
 import { Logger } from '@nestjs/common';
 import { MAX_HASHES_PER_READ } from '../../../../../discovery/key-read-sql';
 import { isIntegerColumn } from '../key-columns';
@@ -266,12 +267,26 @@ describe('a check that cannot run', () => {
       openSession: async () => ({
         exec: async () => Promise.reject(error('Conversion Error')),
         query: jest.fn(),
+        queryCapped: jest.fn(),
         lockDown: jest.fn(),
         close: jest.fn(async () => {}),
       }),
     });
     expect(outcome(proof)).toEqual(['inconclusive', 'duckdb_failed']);
     expect(JSON.stringify([proof, logs])).not.toContain(PLANTED);
+  });
+
+  it('is inconclusive with timeout when the comparison passes its time limit', async () => {
+    const proof = await run(undefined, {
+      openSession: async () => ({
+        exec: async () => Promise.reject(new StatementTimeoutError()),
+        query: jest.fn(),
+        queryCapped: jest.fn(),
+        lockDown: jest.fn(),
+        close: jest.fn(async () => {}),
+      }),
+    });
+    expect(outcome(proof)).toEqual(['inconclusive', 'timeout']);
   });
 
   it('is inconclusive with timeout when a read takes too long', async () => {

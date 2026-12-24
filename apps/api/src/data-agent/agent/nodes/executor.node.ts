@@ -7,6 +7,7 @@ import { combineRefusal, metricRefusal, statementRoute, truncatedRefusal, type S
 import { databaseTypeOfStep, dialectOfStep, sharesConnection } from '../utils/step-engine';
 import { checkPart, sidesOf } from '../combine/check-part';
 import { runLinkedCombine, type CombinePart } from '../combine/linked-combine';
+import { COMBINE_TIMED_OUT } from '../combine/locked-combine';
 import type { StepCombine } from '../combine/types';
 import { applyUsedJoins } from '../utils/join-check';
 import { buildExecutorRepairPrompt, buildPythonGenerationPrompt } from '../prompts/executor.prompt';
@@ -385,7 +386,7 @@ export function createExecutorNode(
       }
       if (!outcome.data || !query) {
         fail(`The results of the connections were not joined: ${outcome.cannotCombine ?? outcome.error ?? 'nothing ran'}.`);
-        notRouted.refusal = refusedMetric.length > 0 ? metricRefusal(refusedMetric) : combineRefusal(keysOf(combine));
+        notRouted.refusal = refusedMetric.length > 0 ? metricRefusal(refusedMetric) : combineRefusal(keysOf(combine), outcome.error === COMBINE_TIMED_OUT);
         return;
       }
       if (query.origin === 'repaired') stepResult.repaired = true;

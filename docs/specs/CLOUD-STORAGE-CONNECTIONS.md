@@ -350,17 +350,17 @@ Each `DuckDBSession` instance is single-use and closed in a `finally` block rega
 
 ### Time limit ([#686](https://github.com/marinoscar/knecta/issues/686))
 
-A session opened with a time limit (`openSession(params, { statementTimeoutMs })`) runs DuckDB in a process of its own instead of in the API process. The steps above are the same; the statements are sent to that process. When the limit fires, the call fails with `statement timeout` and the process is killed, so the statement stops and its threads and memory are free within milliseconds. A session without a time limit stays in the API process, where nothing can stop a running statement. Measurements, what the process may read and how it ends: [DATABASE-CONNECTIONS.md](DATABASE-CONNECTIONS.md#optional-driver-capabilities-for-a-dataset-query-669).
+Every session of `openSession` has a time limit and runs DuckDB in a process of its own instead of in the API process: pooled Data Agent queries, `executeReadOnlyQuery` and `validateQuery` included. The limit is the caller's `statementTimeoutMs`, else 120 s (`LAKE_STATEMENT_TIMEOUT_MS`; higher than the 30 s of the databases, because files are read over the network). It covers all that DuckDB does for one call: registering the views, which reads file footers, and then the query, the dry run, the `DESCRIBE` or the pool's ping. Listing the store and opening the session are not in it. The steps above are the same; the statements are sent to that process. When the limit fires, the call fails with `statement timeout` and the process is killed, so the statement stops and its threads and memory are free within milliseconds. A dry run past the limit throws; it is not returned as an error of the statement, so nothing is repaired. The pool replaces such a session and never uses it again. The reads of one table (`listColumns`, `getSampleData`, `getColumnStats`, `getColumnValueOverlap`) open a session of their own with the same 120 s limit, for each view they register and each statement. A timeout is a failed read, never an empty result. Measurements, what the process may read and how it ends: [DATABASE-CONNECTIONS.md](DATABASE-CONNECTIONS.md#optional-driver-capabilities-for-a-dataset-query-669).
 
 ### Limits and quoting (epic #333, #345)
 
 - **Memory and threads (finding D1).** Every DuckDB session, data lake and research combine, sets `memory_limit` and `threads` right after it opens, before any credential, view or statement, and so before `lock_configuration` freezes them. The values come from the API environment: `DUCKDB_MEMORY_LIMIT` (default `1GB`; a size such as `512MB` or `2GiB`) and `DUCKDB_THREADS` (default `2`; a whole number from 1 to 64). A value that is not a size or a thread count falls back to the default (`duckdbLimits()` in `duckdb.util.ts`), so a typo cannot lift the limit. `base.compose.yml` passes both to the API container. A statement cannot raise them: after `lockDown()` a `SET` fails with "the configuration has been locked".
-  The VPS deployment (`infra/deploy/compose.yml`) sets `DUCKDB_MEMORY_LIMIT=512MB` and a 1536M container limit with a 1024 MB Node heap, so the heap and a DuckDB session fit under the limit; raise the container limit when you raise the DuckDB limit. The process of a session with a time limit counts toward the same container limit, with about 80 MB on top.
+  The VPS deployment (`infra/deploy/compose.yml`) sets `DUCKDB_MEMORY_LIMIT=512MB` and a 1536M container limit with a 1024 MB Node heap, so the heap and a DuckDB session fit under the limit; raise the container limit when you raise the DuckDB limit. The process of a session counts toward the same container limit, with about 80 MB on top. Each pooled lake session is such a process, also while idle: at most `WAREHOUSE_POOL_MAX_PER_KEY` (default 4) per connection and database, so about 320 MB, for up to `WAREHOUSE_POOL_IDLE_MS` after its last use. With several busy file connections, lower one of the two or raise the container limit.
 - **Credential quoting (finding D2).** Every value interpolated into a DuckDB statement goes through one helper, `sqlString()`, which wraps it in single quotes and doubles each single quote inside: the S3 region, access key id, secret key and endpoint host; the Azure account name, SAS token and connection string; the Parquet URI of a view. A credential that contains a single quote configures the session as typed and cannot end the literal early.
 
 ### Research combine sessions (#345)
 
-The Data Agent's Deep research mode (`docs/specs/DATA_AGENT_RESEARCH.md`, stage 3a) keeps DuckDB's ability to aggregate several datasets as a core capability: when a sub-question needs the results of earlier ones and one warehouse statement cannot do it, `DuckDBSession.createInMemory()` opens a session with the same limits and no cloud extension or credentials. The complete results of the earlier findings are registered as typed tables `finding_<id>`, the session is locked down, and one model-written statement runs over those tables only (`validateReadOnly`, a table check, a dry run, at most one repair). Nothing is read from storage or the local file system in such a session.
+The Data Agent's Deep research mode (`docs/specs/DATA_AGENT_RESEARCH.md`, stage 3a) keeps DuckDB's ability to aggregate several datasets as a core capability: when a sub-question needs the results of earlier ones and one warehouse statement cannot do it, `DuckDBSession.createInMemory()` opens a session with the same limits and no cloud extension or credentials. The complete results of the earlier findings are registered as typed tables `finding_<id>`, the session is locked down, and one model-written statement runs over those tables only (`validateReadOnly`, a table check, a dry run, at most one repair). Each statement of the session has a time limit of 60 s (`COMBINE_STATEMENT_TIMEOUT_MS`), after which its process is killed (#686). Nothing is read from storage or the local file system in such a session.
 
 ### DuckDBSession Utility
 
@@ -417,17 +417,9 @@ export class DuckDBSession {
     } else {
       const creds = options.credentials as AzureBlobCredentials;
       await this.exec(`INSTALL azure; LOAD azure;`);
-      if (creds.sasToken) {
-        await this.createSecret(
-          `CREATE SECRET azure_secret (TYPE AZURE, PROVIDER SERVICE_PRINCIPAL,` +
-          ` ACCOUNT_NAME ${sqlString(creds.accountName)}, SAS_TOKEN ${sqlString(creds.sasToken)});`
-        );
-      } else {
-        const connStr =
-          `DefaultEndpointsProtocol=https;AccountName=${creds.accountName};` +
-          `AccountKey=${creds.accountKey};EndpointSuffix=core.windows.net`;
-        await this.createSecret(`CREATE SECRET azure_secret (TYPE AZURE, CONNECTION_STRING ${sqlString(connStr)});`);
-      }
+      // CONNECTION_STRING 'BlobEndpoint=<account URL>;SharedAccessSignature=<SAS token>'
+      //                or 'BlobEndpoint=<account URL>;AccountName=<name>;AccountKey=<key>': see "Azure credentials"
+      await this.createSecret(azureSecretSql(creds));
     }
   }
 
@@ -480,6 +472,20 @@ Before #741 TLS was always on for a custom endpoint, so a connection with an `ht
 **Errors.** DuckDB quotes the statement in some errors, and a `CREATE SECRET` holds the key. A failed one (S3 or Azure) therefore becomes `Could not connect to the storage: DuckDB did not accept the credentials of the connection (<kind of error>)`, with no message of DuckDB and no `cause`.
 
 **Test.** `apps/api/test/s3-duckdb-secret.integration.spec.ts` reads a Parquet table through `S3Driver` from an S3-compatible store, and checks that `duckdb_settings()` holds no key and that `duckdb_secrets()` is redacted. How to run it: [TESTING.md](../TESTING.md#s3-credentials-in-duckdb).
+
+### Azure credentials
+
+An Azure session gets its credentials in one `CREATE SECRET` with a connection string (`azureSecretSql`, [#741](https://github.com/marinoscar/knecta/issues/741)). The `azure` extension has no secret option for a SAS token: the statement used before was refused, so a SAS connection could be tested and browsed but not read.
+
+| Setting | Value |
+|---|---|
+| `BlobEndpoint` | The account URL of the connection, for both sign-in methods; without one, `https://<account>.blob.core.windows.net`. The listing client uses the same address, so an address outside `core.windows.net` works for both |
+| `SharedAccessSignature` | SAS token sign-in: the token without its leading `?` |
+| `AccountName`, `AccountKey` | Account key sign-in |
+
+A `;` separates the settings of a connection string and cannot be escaped. An account URL, account name, SAS token or account key that holds one is refused before DuckDB sees it; the error names the field, never its value. Loading `azure` copies no `AZURE_*` variable of the API process into the DuckDB settings (checked with DuckDB 1.4.4), so nothing is reset.
+
+**Test.** `apps/api/test/azure-duckdb-secret.integration.spec.ts` reads a Parquet table through `AzureBlobDriver` with the real extension, from a small local HTTP server, with each sign-in method. It has not been run against Azure itself. How to run it: [TESTING.md](../TESTING.md#azure-credentials-in-duckdb).
 
 ### Extension Setup
 
@@ -1008,7 +1014,7 @@ DuckDB sessions used for `executeReadOnlyQuery` enforce read-only access at two 
 ### Transport Security
 
 - S3 calls use HTTPS, from the AWS SDK and from DuckDB, unless the connection has a custom endpoint whose URL is `http://`. Then listings and data go in clear, as the person who typed the address asked: use it only inside a private network
-- All Azure Blob API calls use HTTPS (`DefaultEndpointsProtocol=https` in connection strings)
+- Azure Blob API calls use HTTPS, from the Azure SDK and from DuckDB, unless the account URL of the connection starts with `http://`. Use that only inside a private network
 - The `useSsl` field is always `true` for cloud storage connections. For S3 the scheme of the endpoint URL decides, not this field
 - Nginx terminates TLS for all API traffic from the frontend
 

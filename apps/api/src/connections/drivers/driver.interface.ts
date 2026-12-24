@@ -137,7 +137,7 @@ export interface QueryColumn {
 export interface SessionOptions {
   /**
    * Time limit of each statement of the session, in milliseconds. Absent: the
-   * driver's default for agent SQL (30 s; none in DuckDB).
+   * driver's default for agent SQL (30 s; 120 s in DuckDB).
    */
   statementTimeoutMs?: number;
 }

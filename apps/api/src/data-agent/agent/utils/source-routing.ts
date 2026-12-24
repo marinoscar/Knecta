@@ -138,7 +138,15 @@ export function routeSteps(sources: AnswerSources, steps: readonly StepNeed[], c
 }
 
 /** The results of the connections were read, or could not be read right, and nothing valid joined them. */
-export function combineRefusal(sourceKeys: string[]): SourceRefusal {
+export function combineRefusal(sourceKeys: string[], timedOut = false): SourceRefusal {
+  if (timedOut) {
+    return refusal(
+      COMBINE_FAILED,
+      `The question needs data of several connections (${sourceKeys.join(', ')}), and joining their results passed the time limit. ` +
+        'No answer is given. Asking for fewer figures at once can help.',
+      sourceKeys,
+    );
+  }
   return refusal(
     COMBINE_FAILED,
     `The question needs data of several connections (${sourceKeys.join(', ')}), and no valid statement joined their results on the declared relationships, ` +

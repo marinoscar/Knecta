@@ -169,6 +169,8 @@ const OWN_PATTERNS: ErrorPattern[] = [
   p('read_only', /^the statement (?:calls \w+\(\), which|reads a file, which) a combine statement may not/),
   p('timeout', /^The model did not reply within \d+ s while /),
   p('timeout', /^Timed out waiting for a warehouse session/),
+  // The time limit of a DuckDB statement (#686)
+  p('timeout', /^(?:statement timeout$|the combine statement passed its time limit)/),
   p('connection', /^The duckdb native module is not available/),
 ];
 

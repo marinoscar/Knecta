@@ -18,8 +18,17 @@ import {
 } from './driver.interface';
 import { errorMessage, isDryRunnable, quoteAddress, quoteIdentifier, statementErrorPlace, stripTrailingSemicolons, withStatementErrorPlace } from './query-helpers';
 import { DuckDBSession, DuckDBSessionOptions, ViewLocation, validateReadOnly, mapDuckDBType } from './duckdb.util';
+import { isStatementTimeout, timeLimited, withinTimeLimit, type TimeLimitedSession } from './duckdb-tables';
 import { catalogOf, hasReservedName, mayNameOwnTables, withoutReservedNames, withRealNames } from './reserved-lake-names';
 import { analyzeSql } from '../../data-agent/agent/sql/sql-analysis';
+
+/**
+ * Time limit of a statement on a data lake when the caller gives none: agent
+ * SQL on a pooled session, dry runs, profiles, and the reads of one table
+ * (columns, sample rows, statistics, overlap). Higher than the 30 s of the
+ * databases, because the files are read over the network.
+ */
+export const LAKE_STATEMENT_TIMEOUT_MS = 120_000;
 
 // ==========================================
 // Table manifest entry (stored in params.options.tableManifest)
@@ -57,6 +66,9 @@ export interface LakeView extends TableManifestEntry {
  * URI / session-options builders used by the shared DuckDB methods.
  */
 export abstract class DataLakeBaseDriver implements DiscoveryDriver {
+  /** Time limit of each statement of a table read; tests set a short one. */
+  protected readTimeoutMs = LAKE_STATEMENT_TIMEOUT_MS;
+
   // ----------------------------------------
   // Abstract — storage-specific listing
   // ----------------------------------------
@@ -159,23 +171,16 @@ export abstract class DataLakeBaseDriver implements DiscoveryDriver {
       ? this.buildPartitionedUri(params, database, schema, table)
       : this.buildParquetUri(params, database, schema, table);
 
-    const session = await DuckDBSession.create(this.buildSessionOptions(params));
-    try {
+    return this.readTables(params, async (session, register) => {
       // Register under a predictable internal view name to avoid collisions
       const viewName = '__list_columns_target';
-      if (isPartitioned) {
-        await session.registerPartitionedView(viewName, uri);
-      } else {
-        await session.registerView(viewName, uri);
-      }
+      await register(viewName, uri, isPartitioned);
 
       // DESCRIBE returns: column_name, column_type, null, key, default, extra
       const { columns, rows } = await session.query(`DESCRIBE "${viewName}"`);
 
       return rows.map((row) => this.mapDescribeRow(row, columns));
-    } finally {
-      await session.close();
-    }
+    });
   }
 
   // ----------------------------------------
@@ -197,22 +202,15 @@ export abstract class DataLakeBaseDriver implements DiscoveryDriver {
       ? this.buildPartitionedUri(params, database, schema, table)
       : this.buildParquetUri(params, database, schema, table);
 
-    const session = await DuckDBSession.create(this.buildSessionOptions(params));
-    try {
-      if (isPartitioned) {
-        await session.registerPartitionedView(table, uri);
-      } else {
-        await session.registerView(table, uri);
-      }
+    return this.readTables(params, async (session, register) => {
+      await register(table, uri, isPartitioned);
 
       const { columns, rows } = await session.query(
         `SELECT * FROM ${view} LIMIT ${limit}`,
       );
 
       return { columns, rows };
-    } finally {
-      await session.close();
-    }
+    });
   }
 
   // ----------------------------------------
@@ -235,13 +233,8 @@ export abstract class DataLakeBaseDriver implements DiscoveryDriver {
       ? this.buildPartitionedUri(params, database, schema, table)
       : this.buildParquetUri(params, database, schema, table);
 
-    const session = await DuckDBSession.create(this.buildSessionOptions(params));
-    try {
-      if (isPartitioned) {
-        await session.registerPartitionedView(table, uri);
-      } else {
-        await session.registerView(table, uri);
-      }
+    return this.readTables(params, async (session, register) => {
+      await register(table, uri, isPartitioned);
 
       const aggregateSql = `
         SELECT
@@ -272,9 +265,7 @@ export abstract class DataLakeBaseDriver implements DiscoveryDriver {
         max: statsRow[4],
         sampleValues: sampleRows.map((r) => r[0]),
       };
-    } finally {
-      await session.close();
-    }
+    });
   }
 
   // ----------------------------------------
@@ -322,23 +313,13 @@ export abstract class DataLakeBaseDriver implements DiscoveryDriver {
       ? this.buildPartitionedUri(params, database, parentSchema, parentTable)
       : this.buildParquetUri(params, database, parentSchema, parentTable);
 
-    const session = await DuckDBSession.create(this.buildSessionOptions(params));
-    try {
+    return this.readTables(params, async (session, register) => {
       // Register both tables — use distinct view names to avoid aliasing issues
       const childView = '__overlap_child';
       const parentView = '__overlap_parent';
 
-      if (childIsPartitioned) {
-        await session.registerPartitionedView(childView, childUri);
-      } else {
-        await session.registerView(childView, childUri);
-      }
-
-      if (parentIsPartitioned) {
-        await session.registerPartitionedView(parentView, parentUri);
-      } else {
-        await session.registerView(parentView, parentUri);
-      }
+      await register(childView, childUri, childIsPartitioned);
+      await register(parentView, parentUri, parentIsPartitioned);
 
       const sql = `
         WITH child_sample AS (
@@ -394,9 +375,7 @@ export abstract class DataLakeBaseDriver implements DiscoveryDriver {
         overlapRatio,
         nullRatio,
       };
-    } finally {
-      await session.close();
-    }
+    });
   }
 
   // ----------------------------------------
@@ -433,11 +412,13 @@ export abstract class DataLakeBaseDriver implements DiscoveryDriver {
    * Opens a DuckDB session with the connection's credentials and locks it
    * down (local files off, extensions frozen, configuration locked) before
    * any agent SQL can reach it. The lock lasts for the life of the session,
-   * so a pooled session stays locked.
+   * so a pooled session stays locked. Without a time limit from the caller it
+   * is `LAKE_STATEMENT_TIMEOUT_MS`.
    */
   async openSession(params: ConnectionParams, options: SessionOptions = {}): Promise<WarehouseSession> {
+    const limitMs = hasTimeLimit(options.statementTimeoutMs) ? options.statementTimeoutMs : LAKE_STATEMENT_TIMEOUT_MS;
     // Only a process of its own can be stopped when the time limit fires (#686)
-    const session = await DuckDBSession.create(this.buildSessionOptions(params), { killable: hasTimeLimit(options.statementTimeoutMs) });
+    const session = await DuckDBSession.create(this.buildSessionOptions(params), { killable: true });
     try {
       await session.lockDown();
     } catch (error) {
@@ -448,12 +429,33 @@ export abstract class DataLakeBaseDriver implements DiscoveryDriver {
       (database) => this.listSchemas(params, database),
       (database, schema) => this.listTables(params, database, schema),
     );
-    return new DataLakeSession(session, (sql) => this.resolveViews(params, sql, folders), options.statementTimeoutMs);
+    return new DataLakeSession(session, (sql) => this.resolveViews(params, sql, folders), limitMs);
   }
 
   // ----------------------------------------
   // Private helpers
   // ----------------------------------------
+
+  /**
+   * Runs `use` on a session of its own and closes it. Each view it registers
+   * (DuckDB reads the footers of the files) and each statement has the time
+   * limit; past it the process of the session is killed and the read fails
+   * with `statement timeout` (#686).
+   */
+  private async readTables<T>(
+    params: ConnectionParams,
+    use: (session: TimeLimitedSession, register: (view: string, uri: string, partitioned: boolean) => Promise<void>) => Promise<T>,
+  ): Promise<T> {
+    const session = await DuckDBSession.create(this.buildSessionOptions(params), { killable: true });
+    const limited = timeLimited(session, this.readTimeoutMs);
+    try {
+      return await use(limited, (view, uri, partitioned) =>
+        limited.within(() => (partitioned ? session.registerPartitionedView(view, uri) : session.registerView(view, uri))),
+      );
+    } finally {
+      await session.close();
+    }
+  }
 
   /**
    * The bucket or container of a table that names none: the database the
@@ -634,8 +636,8 @@ export class DataLakeSession implements WarehouseSession {
   constructor(
     private readonly session: DuckDBSession,
     private readonly viewsFor: (sql: string) => Promise<LakeView[]>,
-    /** Time limit of a statement; absent: none, as before #669. */
-    private readonly statementTimeoutMs?: number,
+    /** Time limit of what DuckDB does for one call: the views it registers and the statement. */
+    private readonly statementTimeoutMs: number = LAKE_STATEMENT_TIMEOUT_MS,
   ) {}
 
   async query(sql: string, maxRows: number): Promise<QueryResult> {
@@ -644,9 +646,12 @@ export class DataLakeSession implements WarehouseSession {
     const cap = Math.max(0, Math.floor(maxRows));
     let statement = sql;
     try {
-      statement = await this.prepare(sql);
-      // Reads at most cap + 1 rows from the result stream, then stops.
-      const { columns, rows } = await this.withinTimeLimit(this.session.queryCapped(statement, cap + 1));
+      const views = await this.viewsFor(sql);
+      const { columns, rows } = await this.timed(async () => {
+        statement = await this.prepare(sql, views);
+        // Reads at most cap + 1 rows from the result stream, then stops.
+        return this.session.queryCapped(statement, cap + 1);
+      });
       const truncated = rows.length > cap;
       const kept = rows.slice(0, cap);
       // DuckDB names a column without an alias after its expression, table name included
@@ -659,15 +664,20 @@ export class DataLakeSession implements WarehouseSession {
 
   async validate(sql: string): Promise<QueryValidationResult> {
     validateReadOnly(sql);
+    this.assertOpen();
     if (!isDryRunnable(sql, ['FROM'])) return { ok: true, skipped: true };
     let statement = sql;
     try {
-      statement = await this.prepare(sql);
-      // EXPLAIN binds and plans the statement without running it.
-      await this.session.query(`EXPLAIN\n${stripTrailingSemicolons(statement)}\n`);
+      const views = await this.viewsFor(sql);
+      await this.timed(async () => {
+        statement = await this.prepare(sql, views);
+        // EXPLAIN binds and plans the statement without running it.
+        await this.session.query(`EXPLAIN\n${stripTrailingSemicolons(statement)}\n`);
+      });
       return { ok: true };
     } catch (error) {
-      if (this.closed) throw error;
+      // The time limit fired or the process is gone: the statement was not judged, so it is no SQL error to repair
+      if (this.closed || isStatementTimeout(error) || errorMessage(error).startsWith('connection closed:')) throw error;
       if (statement !== sql) return { ok: false, error: withRealNames(errorMessage(error)) };
       // `EXPLAIN` stands on a line of its own in front of the statement
       return { ok: false, error: errorMessage(error), ...statementErrorPlace(error, stripTrailingSemicolons(sql), 'EXPLAIN\n') };
@@ -684,10 +694,11 @@ export class DataLakeSession implements WarehouseSession {
     this.assertOpen();
     let statement = sql;
     try {
-      statement = await this.prepare(sql);
-      const { columns, rows } = await this.withinTimeLimit(
-        this.session.query(`DESCRIBE\n${stripTrailingSemicolons(statement)}\n`),
-      );
+      const views = await this.viewsFor(sql);
+      const { columns, rows } = await this.timed(async () => {
+        statement = await this.prepare(sql, views);
+        return this.session.query(`DESCRIBE\n${stripTrailingSemicolons(statement)}\n`);
+      });
       const name = columns.indexOf('column_name');
       const type = columns.indexOf('column_type');
       if (rows.length > 0 && (name < 0 || type < 0)) throw new Error('DESCRIBE is not supported for this statement');
@@ -702,27 +713,15 @@ export class DataLakeSession implements WarehouseSession {
   /**
    * DuckDB has no statement timeout. Past the limit the call fails with a
    * timeout and the session is closed: it takes no further statement. Its
-   * process is killed (`openSession` gives a session with a time limit one of
-   * its own), so the statement stops and its threads and memory are freed
-   * (#686).
+   * process is killed, so the statement stops and its threads and memory are
+   * freed (#686). The limit covers all DuckDB does for a call: a view reads the
+   * footers of its files, and so does a dry run. Listing the store is not in it.
    */
-  private async withinTimeLimit<T>(work: Promise<T>): Promise<T> {
-    const limit = this.statementTimeoutMs;
-    if (!hasTimeLimit(limit)) return work;
-    let timer: NodeJS.Timeout | undefined;
-    const expired = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => {
-        this.session.interrupt();
-        void this.close().catch(() => undefined);
-        reject(new Error('statement timeout'));
-      }, limit);
+  private timed<T>(run: () => Promise<T>): Promise<T> {
+    return withinTimeLimit(this.statementTimeoutMs, run, () => {
+      this.session.interrupt();
+      void this.close().catch(() => undefined);
     });
-    try {
-      return await Promise.race([work, expired]);
-    } finally {
-      if (timer) clearTimeout(timer);
-      work.catch(() => undefined); // an abandoned statement can reject after the race is over
-    }
   }
 
   /** A session closed by the time limit runs nothing more. */
@@ -733,7 +732,7 @@ export class DataLakeSession implements WarehouseSession {
   async isAlive(): Promise<boolean> {
     if (this.closed) return false;
     try {
-      await this.session.query('SELECT 1 AS ok');
+      await this.timed(() => this.session.query('SELECT 1 AS ok'));
       return true;
     } catch {
       return false;
@@ -750,8 +749,7 @@ export class DataLakeSession implements WarehouseSession {
    * Registers the views a statement needs and returns the statement for DuckDB:
    * the same one, unless a bucket or folder has a name DuckDB reserves (#706).
    */
-  private async prepare(sql: string): Promise<string> {
-    const views = await this.viewsFor(sql);
+  private async prepare(sql: string, views: LakeView[]): Promise<string> {
     const reserved = views.some((v) => hasReservedName(v.ref));
     try {
       await this.registerViews(views);
