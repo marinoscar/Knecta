@@ -129,7 +129,7 @@ Details: [docs/specs/ONTOLOGY.md](docs/specs/ONTOLOGY.md) and [docs/ONTOLOGY-EXP
 - **Schema drift** shows what changed in the database; **regenerate part** of a model without losing accepted or edited elements.
 - Documents are checked against **Apache Ossie 0.1.1**, with import and export (and an export-only preview of the 0.3 draft).
 
-Details: [docs/specs/SEMANTIC-MODELS.md](docs/specs/SEMANTIC-MODELS.md), [reviewing a semantic model](docs/guides/SEMANTIC-MODEL-REVIEW.md), [adding to it by hand](docs/guides/SEMANTIC-MODEL-AUTHORING.md) and the [quality review](docs/research/semantic-model-quality.md).
+Details: [docs/specs/SEMANTIC-MODELS.md](docs/specs/SEMANTIC-MODELS.md), [reviewing a semantic model](docs/guides/SEMANTIC-MODEL-REVIEW.md), [adding to it by hand](docs/guides/SEMANTIC-MODEL-AUTHORING.md), [models across several connections](docs/guides/SEMANTIC-MODELS-ACROSS-CONNECTIONS.md) and the [quality review](docs/research/semantic-model-quality.md).
 
 ## Measured, not claimed: benchmarks
 
@@ -294,14 +294,14 @@ cd apps/web && npm test
 
 - [Development](docs/DEVELOPMENT.md), [Architecture](docs/ARCHITECTURE.md), [API](docs/API.md), [Testing](docs/TESTING.md)
 - [Security architecture](docs/SECURITY-ARCHITECTURE.md), [Password sign-in](docs/guides/PASSWORD-SIGN-IN.md), [Device authorization](docs/DEVICE-AUTH.md), [Service access](docs/SERVICE-ACCESS.md)
-- [AI clients (MCP)](docs/MCP-CLIENTS.md), [Ontology experience](docs/ONTOLOGY-EXPERIENCE.md), [Reviewing a semantic model](docs/guides/SEMANTIC-MODEL-REVIEW.md), [Adding to a semantic model by hand](docs/guides/SEMANTIC-MODEL-AUTHORING.md), [Ontology Doctor](docs/guides/ONTOLOGY-DOCTOR.md)
+- [AI clients (MCP)](docs/MCP-CLIENTS.md), [Ontology experience](docs/ONTOLOGY-EXPERIENCE.md), [Reviewing a semantic model](docs/guides/SEMANTIC-MODEL-REVIEW.md), [Adding to a semantic model by hand](docs/guides/SEMANTIC-MODEL-AUTHORING.md), [Semantic models across several connections](docs/guides/SEMANTIC-MODELS-ACROSS-CONNECTIONS.md), [Ontology Doctor](docs/guides/ONTOLOGY-DOCTOR.md)
 - [Snowflake key pair setup](docs/guides/SNOWFLAKE-KEY-PAIR-SETUP.md), [Databricks OAuth setup](docs/guides/DATABRICKS-OAUTH-M2M-SETUP.md)
 
 **Research** (records of why, not of current behaviour)
 
 - [Data Agent v2](docs/research/data-agent-v2.md), [Deep research](docs/research/data-agent-deep-research.md)
 - [Semantic model quality](docs/research/semantic-model-quality.md), [Ontology landscape](docs/research/ontology-landscape-2026-12.md)
-- [Semantic model authoring](docs/research/semantic-model-authoring.md), [Semantic models across connections](docs/research/semantic-models-across-connections.md) (design records; planned work)
+- [Semantic model authoring](docs/research/semantic-model-authoring.md), [Semantic models across connections](docs/research/semantic-models-across-connections.md) (design records)
 
 **Design and brand**
 
