@@ -47,6 +47,9 @@ import type { OSIDataset } from '../osi/types';
 import { QUERY_DATASET_NOT_SUPPORTED_YET, byDataset, isQueryDataset, parseDatasetSource } from '../../sources/dataset-source';
 import { QUERY_NOT_READ_ONLY, datasetQueryDialect, datasetReadiness, isDatasetQueryNotSupported, isDatasetQueryRefused, type DatasetRelation } from '../../sources/dataset-relation';
 import { isCrossSourceError, prepareCrossSourceRelation } from '../../sources/cross-source-relation';
+import { INPUT_TOO_LARGE } from '../../sources/dataset-relation-session';
+
+export { INPUT_TOO_LARGE };
 import { engineOfDataset, type RunSource } from '../../sources/run-sources';
 import type { TableProfile } from '../profile/table-profile';
 import type {
@@ -89,18 +92,15 @@ export type ProofReasonCode =
   | 'query_failed'
   /** #673: the query of a query dataset no longer passes the read-only rules; nothing was sent. */
   | typeof QUERY_NOT_READ_ONLY
-  /** A query dataset this proof cannot read: one over several sources (#676), or a caller that gives no sources. */
-  | typeof QUERY_DATASET_NOT_SUPPORTED_YET;
+  /** A query dataset this proof cannot read: a caller that gives no sources, or that cannot read a query over several (#676). */
+  | typeof QUERY_DATASET_NOT_SUPPORTED_YET
+  /**
+   * #676: a table of a query dataset over several sources has more rows than
+   * the cap; nothing ran over a part of them and the proof is `inconclusive`.
+   */
+  | typeof INPUT_TOO_LARGE;
 
-/**
- * #676: a table of a query dataset over several sources has more rows than the
- * cap; nothing ran and the proof is `inconclusive`. Only a proof that reads
- * such a dataset gives it (`proveBetween`: the check and the recheck of a
- * relationship). It is not yet a member of `ProofReasonCode`: the Ontology
- * Doctor's export lists every member of that type, and the Doctor does not
- * read such a dataset yet. It joins the type with the Doctor's part of #676.
- */
-export const INPUT_TOO_LARGE = 'input_too_large';
+
 
 export interface RelationshipProofEvidence {
   origin: RelationshipOrigin;
@@ -223,7 +223,7 @@ export function proofErrorReason(error: unknown): ProofReasonCode {
   if (isCrossSourceError(error)) {
     switch (error.reasonCode) {
       case 'input_too_large':
-        return INPUT_TOO_LARGE as unknown as ProofReasonCode;
+        return INPUT_TOO_LARGE;
       case 'timeout':
       case 'permission_denied':
         return error.reasonCode;

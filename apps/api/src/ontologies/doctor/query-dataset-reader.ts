@@ -22,6 +22,7 @@ import {
   isQueryFault,
   prepareDatasetRelation,
   relationFailureCode,
+  relationFailureInput,
   withDatasetRelation,
   type PreparedRelation,
   type RelationDiscovery,
@@ -57,7 +58,8 @@ export interface QueryRulesRefusal {
   /**
    * `not_read_only`: a rule of the read-only decider refuses it.
    * `unreadable`: it cannot be parsed, so nothing can be said about it.
-   * `several_sources`, `source_unresolved`, `unsupported_engine`: no check can read it yet.
+   * `source_unresolved`, `unsupported_engine`: no check can read it. `several_sources` is left for a
+   * reader that cannot open the connections of a query over several (#676); this one can.
    */
   kind: 'not_read_only' | 'unreadable' | 'several_sources' | 'source_unresolved' | 'unsupported_engine';
   rules: string[];
@@ -65,18 +67,27 @@ export interface QueryRulesRefusal {
 
 export type QueryDryRun =
   | { status: 'ok'; columns: QueryColumn[] }
-  /** The warehouse refuses the statement itself. */
-  | { status: 'failed'; reason: string; engineCode?: string }
-  /** It could not run, which says nothing about the query. */
-  | { status: 'inconclusive'; reason: string; engineCode?: string }
+  /** The warehouse refuses the statement itself. `input`: the table of a query over several sources where it fails. */
+  | { status: 'failed'; reason: string; engineCode?: string; input?: { sourceKey: string; table: string } }
+  /**
+   * It could not run, which says nothing about the query. `input`: the table of a query over
+   * several sources that the reason is about (#676), by its source key and name.
+   */
+  | { status: 'inconclusive'; reason: string; engineCode?: string; input?: { sourceKey: string; table: string } }
   /** Nothing was sent: the rules refuse it, or it is over the limit of the check-up. */
   | { status: 'not_run' };
 
 /** What was read about one query dataset. */
 export interface QueryDatasetRead {
   dataset: string;
-  /** The source the query reads; null when that cannot be told. */
+  /** The source the query reads; null when that cannot be told, and for a query over several (#676). */
   sourceKey: string | null;
+  /** #676: the sources of a query over several, in the order it reads them; absent for a query over one. */
+  sourceKeys?: string[];
+  /** #676: the source of each of `reads`, in the same order; absent for a query over one. */
+  readSources?: string[];
+  /** #676: the source of each of `missingTables`, in the same order; absent for a query over one. */
+  missingSources?: string[];
   refusal: QueryRulesRefusal | null;
   /** The tables the query reads, `schema.table` as it names them. */
   reads: string[];
@@ -179,34 +190,61 @@ export async function readQueryDatasets(discovery: QueryDatasetDiscovery, input:
     const out: QueryDatasetRead = { dataset: dataset.name, sourceKey: null, refusal: null, reads: [], missingTables: [], existenceConfirmed: false, dryRun: { status: 'not_run' } };
 
     // 1. The rules, before any connection
-    const prepared = prepareDatasetRelation(dataset, input.sources, { datasets: allDatasets });
+    // A query over several sources (#676) is read too: each table on its own connection, with no row
+    const prepared = prepareDatasetRelation(dataset, input.sources, { datasets: allDatasets, crossSource: true });
     if (!prepared.ok) return { ...out, refusal: refusalOf(prepared.reasonCode, prepared.problemCodes) };
-    out.sourceKey = prepared.source.key;
-    out.reads = prepared.reads.map((r) => `${r.schema}.${r.table}`);
-
-    const down = input.unavailable.get(prepared.source.key);
-    if (down !== undefined) return { ...out, dryRun: { status: 'inconclusive', reason: 'connection_unavailable' } };
-
-    // 2. The tables it reads
-    const database = (read: { database: string | null }) => read.database ?? prepared.database ?? '';
-    let access: TableAccess[] | null = null;
-    try {
-      access = await orAborted(discovery.listTableAccess(prepared.source.connectionId, prepared.database ?? '', prepared.reads), within);
-    } catch (error) {
-      signal.throwIfAborted();
-      input.onReadFailed?.(dataset.name, (error as Error)?.name ?? 'Error', budget.signal.aborted ? TIME_LIMIT : 'access_not_read');
-    }
-    const exists = access && new Set(access.map((row) => `${lc(row.schema)}.${lc(row.table)}`));
-    out.existenceConfirmed = exists !== null;
+    const across = prepared.crossSource !== undefined;
+    /** The sources it reads, each with the tables read there. */
+    const places = new Map<string, { source: RelationSource; reads: typeof prepared.reads }>();
     for (const read of prepared.reads) {
-      const name = `${read.schema}.${read.table}`;
-      // Exists, whatever the login may see of it
-      if (exists?.has(lc(name))) continue;
-      const listing = await listed(prepared, database(read), read.schema);
-      if (listing?.has(lc(read.table))) continue;
-      // Not listed and not known to exist; an unreadable listing alone proves nothing
-      if (listing || exists) out.missingTables.push(name);
+      const source = across ? input.sources.find((s) => s.key === read.sourceKey) : prepared.source;
+      if (!source) continue;
+      const place = places.get(source.key) ?? { source, reads: [] };
+      place.reads.push(read);
+      places.set(source.key, place);
     }
+    out.reads = prepared.reads.map((r) => `${r.schema}.${r.table}`);
+    if (across) {
+      out.sourceKeys = [...places.keys()];
+      out.readSources = prepared.reads.map((r) => r.sourceKey ?? '');
+      out.missingSources = [];
+    } else out.sourceKey = prepared.source.key;
+
+    const down = [...places.keys()].find((key) => input.unavailable.has(key));
+    if (down !== undefined) {
+      const lost = places.get(down)!.reads[0];
+      return { ...out, dryRun: { status: 'inconclusive', reason: 'connection_unavailable', ...(across && lost ? { input: { sourceKey: down, table: `${lost.schema}.${lost.table}` } } : {}) } };
+    }
+
+    // 2. The tables it reads, each source on its own connection
+    let confirmed = true;
+    for (const { source, reads } of places.values()) {
+      const at = { ...prepared, source };
+      const own = across ? (source.databaseName ?? reads.find((r) => r.database)?.database ?? '') : (prepared.database ?? '');
+      const database = (read: { database: string | null }) => read.database ?? own;
+      let access: TableAccess[] | null = null;
+      try {
+        access = await orAborted(discovery.listTableAccess(source.connectionId, own, reads), within);
+      } catch (error) {
+        signal.throwIfAborted();
+        input.onReadFailed?.(dataset.name, (error as Error)?.name ?? 'Error', budget.signal.aborted ? TIME_LIMIT : 'access_not_read');
+      }
+      const exists = access && new Set(access.map((row) => `${lc(row.schema)}.${lc(row.table)}`));
+      confirmed &&= exists !== null;
+      for (const read of reads) {
+        const name = `${read.schema}.${read.table}`;
+        // Exists, whatever the login may see of it
+        if (exists?.has(lc(name))) continue;
+        const listing = await listed(at, database(read), read.schema);
+        if (listing?.has(lc(read.table))) continue;
+        // Not listed and not known to exist; an unreadable listing alone proves nothing
+        if (listing || exists) {
+          out.missingTables.push(name);
+          out.missingSources?.push(source.key);
+        }
+      }
+    }
+    out.existenceConfirmed = confirmed;
 
     // 3. The run of zero rows, also when a table is gone: the warehouse then says how the query fails
     const statementTimeoutMs = budget.signal.aborted ? null : statementLimitMs(input.deadlineAt);
@@ -219,7 +257,13 @@ export async function readQueryDatasets(discovery: QueryDatasetDiscovery, input:
     let opened = false;
     try {
       const columns = await orAborted(
-        withDatasetRelation(discovery, prepared, { statementTimeoutMs, onOpened: () => (opened = true) }, (session) => session.columns()),
+        withDatasetRelation(
+          discovery,
+          prepared,
+          // Over several sources: no row of any table is read, and the whole reading ends with the check-up's time
+          { statementTimeoutMs, onOpened: () => (opened = true), ...(across ? { rows: 'none' as const, signal: within, deadlineAt: input.deadlineAt } : {}) },
+          (session) => session.columns(),
+        ),
         within,
       );
       out.dryRun = { status: 'ok', columns };
@@ -232,10 +276,13 @@ export async function readQueryDatasets(discovery: QueryDatasetDiscovery, input:
       }
       const code = relationFailureCode(error, !opened);
       // A session that did not open judged nothing, whatever its error looks like
-      const reason = !opened && isQueryFault(code) ? 'connection_unavailable' : code;
+      // (a failed read of a query over several sources carries its own code, which is exact wherever it failed)
+      const reason = !across && !opened && isQueryFault(code) ? 'connection_unavailable' : code;
       const failure = !opened || reason === 'connection_unavailable' ? classifyThrownDryRunError(error) : classifyWarehouseError(error);
       input.onReadFailed?.(dataset.name, (error as Error)?.name ?? 'Error', reason);
-      out.dryRun = { status: isQueryFault(reason) ? 'failed' : 'inconclusive', reason, ...engineCodeOf(failure) };
+      // Of a query over several sources: the table the failure is about, and never a code of DuckDB as the warehouse's
+      const at = across ? relationFailureInput(error) : undefined;
+      out.dryRun = { status: isQueryFault(reason) ? 'failed' : 'inconclusive', reason, ...(across ? {} : engineCodeOf(failure)), ...(at ? { input: at } : {}) };
     }
     return out;
   };

@@ -17,6 +17,7 @@ import { CatalogReader } from './catalog-reader.service';
 import { layerStatus, mergeCheckResults } from './checks/check-helpers';
 import {
   ExaminationGate,
+  engineWarehouse,
   examinationIncomplete,
   knownFailures,
   withFullChecks,
@@ -26,6 +27,7 @@ import {
   type NotChecked,
 } from './checks/full/examination';
 import { CrossSourceProver } from './checks/full/cross-source-prover';
+import { isCrossSourceQueryDataset } from '../../semantic-models/sources/dataset-relation';
 import { runMetricDryRuns } from './checks/full/metric-dry-runs';
 import { runQueryDatasetProofs } from './checks/full/query-dataset-proofs';
 import { runRelationshipProofs } from './checks/full/relationship-proofs';
@@ -406,7 +408,15 @@ export class DoctorPipeline {
       };
     }
     const [first] = sources;
+    const model = required(ctx.source, 'source').inputs.semanticModel.model;
+    const acrossSources = new Set(
+      queryDatasetsOf(model, sources)
+        .filter((d) => isCrossSourceQueryDataset(d, sources))
+        .map((d) => d.name),
+    );
     const warehouseOf = (dataset: string): ExaminationWarehouse | null => {
+      // #676: a dataset whose query reads several sources is on none of them: it is tested in DuckDB
+      if (acrossSources.has(dataset)) return engineWarehouse(discovery);
       const part = partOfDataset(catalog, dataset);
       return part
         ? { discovery, sourceKey: part.sourceKey, connectionId: part.connectionId, databaseName: part.databaseName, databaseType: part.dbType }
@@ -422,6 +432,7 @@ export class DoctorPipeline {
         databaseType: first.dbType,
       },
       warehouseOf,
+      engine: discovery,
       onProgress: (done, total) => ctx.progress({ stage, done, total }),
     };
   }

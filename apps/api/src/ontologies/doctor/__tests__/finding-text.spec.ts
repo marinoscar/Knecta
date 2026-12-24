@@ -163,6 +163,9 @@ describe('the web says the same', () => {
     { sourceKey: 'ops', datasets: ['one', 'two', 'three', 'four'], count: 12 },
     { sourceKey: 'ops', partial: true, hiddenColumns: ['one'], count: 1, reason: 'permission_denied' },
     { sourceKey: 'ops', existenceConfirmed: false },
+    // #676: a table of a query over several connections, with the connection it is on
+    { tables: ['shop.orders', 'crm.customers'], tableSources: ['shop', 'crm'], count: 2, sourceKeys: ['shop', 'crm'] },
+    { reason: 'input_too_large', tables: ['shop.big'], tableSources: ['shop'], sourceKey: 'shop', sourceKeys: ['shop', 'crm'] },
     { reason: 'parse_error: near something' },
     { reason: 'a_code_without_a_sentence' },
     { reason: 'timeout', partial: true, count: 2 },

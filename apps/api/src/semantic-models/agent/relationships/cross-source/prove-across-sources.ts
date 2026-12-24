@@ -25,6 +25,7 @@ import type { ColumnInfo } from '../../../../connections/drivers/driver.interfac
 import { KeyColumn, KeyReadRequest, KeyReadResult, KeyTable, MAX_HASHES_PER_READ } from '../../../../discovery/key-read-sql';
 import type { IntegerRangeCounts, RelationshipProofRequest, UniquenessCounts } from '../../../../discovery/relationship-proof-sql';
 import { withSourceColumns } from '../../../elements/source-columns';
+import { isCrossSourceError } from '../../../sources/cross-source-relation';
 import { byDataset } from '../../../sources/dataset-source';
 import type { DatasetRelation } from '../../../sources/dataset-relation';
 import type { RunConnection, RunSource } from '../../../sources/run-sources';
@@ -78,6 +79,12 @@ export interface CrossSourceProofEvidence extends Pick<RelationshipProofEvidence
   decoys: RelationshipProofEvidence['decoys'] & { denseLeftOut?: number };
   /** Match rate with leading zeros removed: a hint on a failed proof, never applied. */
   zeroPaddingMatchRate?: number;
+  /**
+   * #676: the table of a dataset over several sources that the read stopped at
+   * (`input_too_large`, a connection, a table that is gone): its source key and
+   * name, never a value.
+   */
+  input?: { sourceKey: string; table: string };
 }
 
 export type CrossSourceProof = RelationshipProof<CrossSourceProofEvidence, CrossSourceReasonCode>;
@@ -386,6 +393,7 @@ export async function proveAcrossSources(
     return unproven ? finish('inconclusive', unproven, cardinality) : finish('passed', undefined, cardinality);
   } catch (error) {
     signal?.throwIfAborted();
+    if (isCrossSourceError(error) && error.input) evidence.input = { ...error.input };
     return finish('inconclusive', error instanceof ProofStopped ? error.reason : proofErrorReason(error));
   }
 }

@@ -1064,7 +1064,7 @@ describe('Ontology Doctor, query datasets: adversarial (#675)', () => {
         const [query] = of(prepared, 'verified_query_dry_run_inconclusive');
         expect(query).toMatchObject({ severity: 'inconclusive', evidence: { reason: 'query_dataset_not_supported_yet' } });
         expect(judged.verdict).toBe('needs_attention');
-        expect(exported(prepared, judged, 'full').text).toContain('It reads a dataset whose query reads tables of several connections. This check does not run such a query yet, so it was not checked.');
+        expect(exported(prepared, judged, 'full').text).toContain('It reads a dataset whose query reads tables of several connections, and this check could not open them, so it was not checked.');
       });
     });
   });
