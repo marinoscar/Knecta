@@ -164,3 +164,25 @@ export function checkImportQueries(doc: unknown, options: ImportQueryOptions): {
   });
   return { problems, queries };
 }
+
+/**
+ * The query datasets of a document that a write changes (S5): `checkImportQueries`
+ * for the datasets that are new, or whose `source`, sources or primary key
+ * differ from the stored dataset of the same name. A dataset the model already
+ * holds, sent back as it is stored, is not judged again: the write does not
+ * touch it. Pure, like the check of an import.
+ */
+export function checkChangedQueries(doc: unknown, options: ImportQueryOptions): { problems: LocatedProblem[]; queries: ImportedQuery[] } {
+  const identity = (d: Obj): string => {
+    const parsed = parseDatasetSource(d, options.sources);
+    return JSON.stringify([d.source ?? null, parsed.kind, parsed.kind === 'query' ? parsed.sourceKeys : null, Array.isArray(d.primary_key) ? d.primary_key : null]);
+  };
+  const stored = new Map(datasetsOf(options.stored).filter((d) => isObj(d) && typeof d.name === 'string').map((d) => [d.name as string, identity(d)]));
+  const changed = new Set(datasetsOf(doc).filter((d) => isObj(d) && typeof d.name === 'string' && stored.get(d.name) !== identity(d)).map((d) => d.name as string));
+  if (changed.size === 0) return { problems: [], queries: [] };
+  const all = checkImportQueries(doc, options);
+  return {
+    problems: all.problems.filter((p) => !p.element || changed.has(p.element.key)),
+    queries: all.queries.filter((q) => changed.has(q.dataset)),
+  };
+}
