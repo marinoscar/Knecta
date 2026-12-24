@@ -71,6 +71,36 @@ export function duckdbLimits(env: NodeJS.ProcessEnv = process.env): { memoryLimi
 }
 
 // ==========================================
+// S3 secret
+// ==========================================
+
+/** The kinds of error a failed `CREATE SECRET` may be reported with: DuckDB's own words, never text of the statement. */
+const SECRET_ERROR_KIND = /^(?:Parser|Syntax|Binder|Catalog|Invalid Input|Invalid Configuration|Not implemented|Missing Extension|Permission|IO|HTTP|INTERNAL) Error(?=:)/;
+
+/**
+ * The statement that gives a session the credentials of an S3 connection
+ * (#741). A secret, not `SET s3_*`: DuckDB shows settings in clear and redacts
+ * the key of a secret. Without a custom endpoint DuckDB's own defaults hold
+ * (AWS, TLS). A custom endpoint is addressed by path, with TLS unless its URL
+ * is `http://`, as the listing client does (`S3Driver.buildS3Client`).
+ */
+export function s3SecretSql(creds: S3Credentials): string {
+  const options = [
+    'TYPE S3',
+    'PROVIDER CONFIG',
+    `KEY_ID ${sqlString(creds.accessKeyId)}`,
+    `SECRET ${sqlString(creds.secretAccessKey)}`,
+    `REGION ${sqlString(creds.region)}`,
+  ];
+  if (creds.endpointUrl) {
+    // DuckDB takes the host and port only
+    const { host, protocol } = new URL(creds.endpointUrl);
+    options.push(`ENDPOINT ${sqlString(host)}`, `URL_STYLE 'path'`, `USE_SSL ${protocol !== 'http:'}`);
+  }
+  return `CREATE SECRET s3_secret (${options.join(', ')});`;
+}
+
+// ==========================================
 // Read-only SQL guard
 // ==========================================
 
@@ -229,17 +259,7 @@ export class DuckDBSession {
 
       await this.exec('INSTALL httpfs;');
       await this.exec('LOAD httpfs;');
-      await this.exec(`SET s3_region=${sqlString(creds.region)};`);
-      await this.exec(`SET s3_access_key_id=${sqlString(creds.accessKeyId)};`);
-      await this.exec(`SET s3_secret_access_key=${sqlString(creds.secretAccessKey)};`);
-
-      if (creds.endpointUrl) {
-        // Strip protocol — DuckDB expects only the hostname (+ optional port)
-        const host = new URL(creds.endpointUrl).host;
-        await this.exec(`SET s3_endpoint=${sqlString(host)};`);
-        await this.exec(`SET s3_url_style='path';`);
-        await this.exec(`SET s3_use_ssl=true;`);
-      }
+      await this.createSecret(s3SecretSql(creds));
     } else {
       // azure_blob
       const creds = options.credentials as AzureBlobCredentials;
@@ -249,7 +269,7 @@ export class DuckDBSession {
 
       if (creds.sasToken) {
         // SAS token authentication
-        await this.exec(
+        await this.createSecret(
           `CREATE SECRET azure_secret (` +
             `TYPE AZURE, ` +
             `PROVIDER SERVICE_PRINCIPAL, ` +
@@ -264,8 +284,22 @@ export class DuckDBSession {
           `AccountName=${creds.accountName};` +
           `AccountKey=${creds.accountKey ?? ''};` +
           `EndpointSuffix=core.windows.net`;
-        await this.exec(`CREATE SECRET azure_secret (TYPE AZURE, CONNECTION_STRING ${sqlString(connStr)});`);
+        await this.createSecret(`CREATE SECRET azure_secret (TYPE AZURE, CONNECTION_STRING ${sqlString(connStr)});`);
       }
+    }
+  }
+
+  /**
+   * Runs a `CREATE SECRET`. DuckDB quotes the statement in some of its errors,
+   * and with it the key, so a failure keeps only the kind of the error: no
+   * message and no `cause`, because errors reach logs and users.
+   */
+  private async createSecret(sql: string): Promise<void> {
+    try {
+      await this.exec(sql);
+    } catch (error) {
+      const kind = SECRET_ERROR_KIND.exec(error instanceof Error ? error.message : '')?.[0] ?? 'unknown error';
+      throw new Error(`Could not connect to the storage: DuckDB did not accept the credentials of the connection (${kind})`);
     }
   }
 

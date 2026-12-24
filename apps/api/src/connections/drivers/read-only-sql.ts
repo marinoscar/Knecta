@@ -497,9 +497,9 @@ export const DENIED_FUNCTIONS: RegExp[] = [
 
 /**
  * DuckDB: what shows the settings, the secrets and the environment of the
- * session. A data lake session holds the keys of its connection in settings
- * (`s3_secret_access_key`), and `current_setting` returned them. Refused in
- * every DuckDB statement of a person or of the agent, called or named as a
+ * session. The keys of a data lake connection are a secret of its session
+ * (#741), whose key DuckDB redacts; this refusal is the second layer, and the
+ * environment of the process has other secrets. Refused in every DuckDB statement of a person or of the agent, called or named as a
  * relation, quoted or not, whatever its schema.
  */
 export const DUCKDB_DENIED_NAMES: RegExp[] = [/^CURRENT_SETTING$/, /^GETENV$/, /^GETVARIABLE$/, /^WHICH_SECRET$/, /^DUCKDB_(SETTINGS|SECRETS)$/, /^PG_SETTINGS$/, /^PRAGMA_/];

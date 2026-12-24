@@ -6,6 +6,8 @@
  */
 
 const mockExecCalls: string[] = [];
+/** Set by a test: the error DuckDB answers a `CREATE SECRET` with. */
+let mockSecretError: ((sql: string) => Error) | null = null;
 function mockDuckdbInstalled(): boolean {
   try {
     require.resolve('duckdb');
@@ -22,7 +24,7 @@ jest.mock(
       connect: () => ({
         exec: jest.fn((sql: string, cb: (err: Error | null) => void) => {
           mockExecCalls.push(sql);
-          cb(null);
+          cb(mockSecretError && sql.startsWith('CREATE SECRET') ? mockSecretError(sql) : null);
         }),
         all: jest.fn(),
       }),
@@ -34,12 +36,12 @@ jest.mock(
   { virtual: !mockDuckdbInstalled() },
 );
 
-import { DuckDBSession, sqlString } from '../duckdb.util';
-
-// The real native module, for reading literals back
-const realDuckdb = jest.requireActual('duckdb') as typeof import('duckdb');
+import { DuckDBSession, s3SecretSql, sqlString } from '../duckdb.util';
+import { classifyWarehouseError } from '../warehouse-error';
 
 function readLiteral(literal: string): Promise<string> {
+  // The real native module, for reading literals back
+  const realDuckdb = jest.requireActual('duckdb') as typeof import('duckdb');
   const db = new realDuckdb.Database(':memory:');
   return new Promise((resolve, reject) => {
     db.all(`SELECT ${literal} AS v`, (err: Error | null, rows: Array<Record<string, unknown>>) => {
@@ -84,21 +86,80 @@ describe('DuckDB credentials with a single quote (D2)', () => {
     const session = await DuckDBSession.create({ storageType: 's3', credentials: creds });
     await session.close();
 
-    const sets = mockExecCalls.filter((s) => s.startsWith('SET s3_'));
-    expect(sets).toEqual(
-      expect.arrayContaining([
-        "SET s3_region='us-east-1''x';",
-        "SET s3_access_key_id='AKIA''KEY';",
-        "SET s3_secret_access_key='se''cr''et';",
-        "SET s3_endpoint='minio.example.com:9000';",
-      ]),
+    const secret = mockExecCalls.find((s) => s.startsWith('CREATE SECRET'))!;
+    expect(secret).toBe(
+      "CREATE SECRET s3_secret (TYPE S3, PROVIDER CONFIG, KEY_ID 'AKIA''KEY', SECRET 'se''cr''et', REGION 'us-east-1''x', " +
+        "ENDPOINT 'minio.example.com:9000', URL_STYLE 'path', USE_SSL true);",
     );
-    for (const sql of sets) {
-      for (const lit of literalsOf(sql)) {
-        const value = await readLiteral(lit);
-        expect([creds.region, creds.accessKeyId, creds.secretAccessKey, 'minio.example.com:9000', 'path']).toContain(value);
+    const values = await Promise.all(literalsOf(secret).map(readLiteral));
+    expect(values).toEqual([creds.accessKeyId, creds.secretAccessKey, creds.region, 'minio.example.com:9000', 'path']);
+  });
+
+  it('gives the S3 keys as a secret only: no setting holds one (#741)', async () => {
+    const session = await DuckDBSession.create({
+      storageType: 's3',
+      credentials: { region: 'us-east-1', accessKeyId: 'PLANTED-ID', secretAccessKey: 'PLANTED-KEY', endpointUrl: 'https://s3.example.com' },
+    });
+    await session.lockDown();
+    await session.close();
+
+    expect(mockExecCalls.filter((s) => /^SET s3_/i.test(s))).toEqual([]);
+    expect(mockExecCalls.filter((s) => s.includes('PLANTED'))).toEqual([expect.stringMatching(/^CREATE SECRET s3_secret /)]);
+    // The secret type belongs to httpfs, and the lock comes last
+    const at = (start: string) => mockExecCalls.findIndex((s) => s.startsWith(start));
+    expect(at('LOAD httpfs')).toBeLessThan(at('CREATE SECRET'));
+    expect(at('CREATE SECRET')).toBeLessThan(at('SET lock_configuration'));
+  });
+
+  describe('the options of the S3 secret (#741)', () => {
+    const creds = { region: 'eu-west-1', accessKeyId: 'a', secretAccessKey: 'b' };
+
+    it('leaves address, style and TLS to DuckDB without a custom endpoint', () => {
+      for (const endpointUrl of [undefined, '']) {
+        expect(s3SecretSql({ ...creds, endpointUrl })).toBe(
+          "CREATE SECRET s3_secret (TYPE S3, PROVIDER CONFIG, KEY_ID 'a', SECRET 'b', REGION 'eu-west-1');",
+        );
       }
-    }
+    });
+
+    it.each([
+      ['https://s3.example.com', 's3.example.com', true],
+      ['https://s3.example.com:9443/', 's3.example.com:9443', true],
+      ['http://minio:9000', 'minio:9000', false],
+      ['HTTP://127.0.0.1:9000', '127.0.0.1:9000', false],
+    ])('%s: host %s, TLS %s', (endpointUrl, host, ssl) => {
+      expect(s3SecretSql({ ...creds, endpointUrl })).toContain(`, ENDPOINT '${host}', URL_STYLE 'path', USE_SSL ${ssl});`);
+    });
+  });
+
+  describe('a CREATE SECRET that DuckDB refuses (#741)', () => {
+    afterEach(() => {
+      mockSecretError = null;
+    });
+
+    const s3 = { storageType: 's3' as const, credentials: { region: 'us-east-1', accessKeyId: 'PLANTED-ID', secretAccessKey: 'PLANTED-KEY' } };
+    const azureKey = { storageType: 'azure_blob' as const, credentials: { accountName: 'acc', accountKey: 'PLANTED-KEY', accountUrl: 'https://acc.blob.core.windows.net' } };
+    const azureSas = { storageType: 'azure_blob' as const, credentials: { accountName: 'acc', sasToken: 'PLANTED-SAS', accountUrl: 'https://acc.blob.core.windows.net' } };
+    const refusal = async (options: Parameters<typeof DuckDBSession.create>[0]) =>
+      DuckDBSession.create(options).then(
+        () => { throw new Error('expected a refusal'); },
+        (e: Error) => e,
+      );
+
+    it.each([['S3', s3], ['Azure account key', azureKey], ['Azure SAS token', azureSas]])('%s: the error names its kind and never quotes the statement', async (_name, options) => {
+      mockSecretError = (sql) => Object.assign(new Error(`Parser Error: syntax error at or near "x"\nLINE 1: ${sql}`), { sql });
+      const error = await refusal(options);
+      expect(error.message).toBe('Could not connect to the storage: DuckDB did not accept the credentials of the connection (Parser Error)');
+      // Nothing hangs off the error either: a logger prints causes and own properties
+      expect(JSON.stringify(error, Object.getOwnPropertyNames(error))).not.toContain('PLANTED');
+      expect(error.cause).toBeUndefined();
+      expect(classifyWarehouseError(error).class).toBe('connection');
+    });
+
+    it('does not repeat a message of an unknown form', async () => {
+      mockSecretError = () => new Error('PLANTED-KEY Error: odd');
+      expect((await refusal(s3)).message).toMatch(/\(unknown error\)$/);
+    });
   });
 
   it('configures an Azure session with a SAS token: account name and token are quoted', async () => {

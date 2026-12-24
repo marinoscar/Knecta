@@ -1,0 +1,109 @@
+/**
+ * #741: the credentials of an S3 connection are a DuckDB secret, against a real
+ * S3-compatible store with the real `duckdb` module and its `httpfs` extension.
+ *
+ * Opt-in: runs only with S3_IT_ENDPOINT. It needs the `duckdb` native module
+ * and extensions.duckdb.org (or an extension already installed for this DuckDB
+ * version). It creates the bucket when missing, writes under its own folder
+ * and deletes what it wrote. A throwaway store:
+ *
+ *   python3 -m venv /tmp/moto && /tmp/moto/bin/pip install 'moto[server]'
+ *   /tmp/moto/bin/moto_server -p 5555 &
+ *   S3_IT_ENDPOINT=http://127.0.0.1:5555 S3_IT_ACCESS_KEY_ID=knecta-it-id \
+ *   S3_IT_SECRET_ACCESS_KEY=knecta-it-planted-key S3_IT_BUCKET=knecta-it \
+ *     npx jest --config ./test/jest.config.js s3-duckdb-secret -w 1
+ */
+import { randomUUID } from 'crypto';
+import { mkdtempSync, readFileSync, rmSync } from 'fs';
+import { tmpdir } from 'os';
+import { join } from 'path';
+import { CreateBucketCommand, DeleteObjectCommand, HeadBucketCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { ConnectionParams } from '../src/connections/drivers/driver.interface';
+import { DuckDBSession, S3Credentials, sqlString } from '../src/connections/drivers/duckdb.util';
+import { S3Driver } from '../src/connections/drivers/s3.driver';
+
+const endpoint = process.env.S3_IT_ENDPOINT;
+const describeS3 = endpoint ? describe : describe.skip;
+
+jest.setTimeout(120_000);
+
+describeS3('S3 credentials as a DuckDB secret (#741)', () => {
+  const credentials: S3Credentials = {
+    accessKeyId: process.env.S3_IT_ACCESS_KEY_ID || 'knecta-it-id',
+    secretAccessKey: process.env.S3_IT_SECRET_ACCESS_KEY || 'knecta-it-planted-key',
+    region: process.env.S3_IT_REGION || 'us-east-1',
+    endpointUrl: endpoint,
+  };
+  const bucket = process.env.S3_IT_BUCKET || 'knecta-it';
+  const folder = `it_${randomUUID().slice(0, 8)}`;
+  const key = `${folder}/orders.parquet`;
+  const params = {
+    username: credentials.accessKeyId,
+    password: credentials.secretAccessKey,
+    options: { region: credentials.region, endpointUrl: endpoint, bucket },
+  } as unknown as ConnectionParams;
+  const driver = new S3Driver();
+  let client: S3Client;
+
+  beforeAll(async () => {
+    client = new S3Client({ region: credentials.region, endpoint, forcePathStyle: true, credentials });
+    await client.send(new HeadBucketCommand({ Bucket: bucket })).catch(() => client.send(new CreateBucketCommand({ Bucket: bucket })));
+    const dir = mkdtempSync(join(tmpdir(), 'knecta-s3-it-'));
+    const session = await DuckDBSession.createInMemory();
+    try {
+      const file = join(dir, 'orders.parquet');
+      await session.exec(`COPY (SELECT * FROM (VALUES (1, 'north', 10.5), (2, 'south', 20.0), (3, 'north', 4.5)) t(id, region, total)) TO ${sqlString(file)} (FORMAT PARQUET);`);
+      await client.send(new PutObjectCommand({ Bucket: bucket, Key: key, Body: readFileSync(file) }));
+    } finally {
+      await session.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  afterAll(async () => {
+    await client?.send(new DeleteObjectCommand({ Bucket: bucket, Key: key })).catch(() => undefined);
+    client?.destroy();
+  });
+
+  it('lists and reads the table through the driver, over the scheme of the endpoint', async () => {
+    expect((await driver.listTables(params, bucket, folder)).map((t) => t.name)).toEqual(['orders']);
+    expect((await driver.listColumns(params, bucket, folder, 'orders')).map((c) => c.name)).toEqual(['id', 'region', 'total']);
+    // The path of agent and dataset SQL: validated, and in a locked session
+    const result = await driver.executeReadOnlyQuery(params, `SELECT region, count(*)::int AS n FROM "${folder}"."orders" GROUP BY region ORDER BY region`, 10);
+    expect(result.rows).toEqual([['north', 2], ['south', 1]]);
+  });
+
+  it('shows no key in the settings of a raw session, and a redacted one in its secrets', async () => {
+    // A raw session: no validator in front of it, so this is what a statement that got past it would see
+    const session = await DuckDBSession.create({ storageType: 's3', credentials });
+    try {
+      await session.lockDown();
+      const settings = await session.query('SELECT name, value FROM duckdb_settings()');
+      expect(settings.rows.length).toBeGreaterThan(50);
+      expect(JSON.stringify(settings.rows)).not.toContain(credentials.secretAccessKey);
+      expect(JSON.stringify(settings.rows)).not.toContain(credentials.accessKeyId);
+      const s3 = new Map(settings.rows.map(([name, value]) => [name, value]));
+      expect(s3.has('s3_secret_access_key')).toBe(true);
+      expect(s3.get('s3_secret_access_key') || null).toBeNull();
+      expect(s3.get('s3_access_key_id') || null).toBeNull();
+
+      const secrets = await session.query('SELECT name, type, secret_string FROM duckdb_secrets()');
+      expect(secrets.rows).toHaveLength(1);
+      expect(secrets.rows[0].slice(0, 2)).toEqual(['s3_secret', 's3']);
+      expect(String(secrets.rows[0][2])).toContain('secret=redacted');
+      expect(String(secrets.rows[0][2])).not.toContain(credentials.secretAccessKey);
+
+      // Redaction cannot be switched off, nor the secret replaced by settings, in a locked session
+      await expect(session.query('SELECT * FROM duckdb_secrets(redact = false)')).rejects.toThrow(/unredacted/i);
+      await expect(session.exec('SET allow_unredacted_secrets = true;')).rejects.toThrow();
+    } finally {
+      await session.close();
+    }
+  });
+
+  it('refuses a statement that reads settings or secrets before it reaches the session', async () => {
+    for (const sql of ["SELECT current_setting('s3_secret_access_key')", 'SELECT * FROM duckdb_settings()', 'SELECT * FROM duckdb_secrets()']) {
+      await expect(driver.executeReadOnlyQuery(params, sql, 10)).rejects.toThrow(/^read-only: /);
+    }
+  });
+});
