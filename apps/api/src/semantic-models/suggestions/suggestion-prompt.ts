@@ -12,6 +12,7 @@
  */
 import { contextBlock } from '../context/context-block';
 import type { DatasetFacts, FieldFacts, MetricFacts, RelationshipFacts, SuggestionMode, SuggestionTarget } from './suggestion-types';
+import { QUERY_SOURCE_LABEL } from './suggestion-input';
 
 function pct(share: number | null | undefined): string | undefined {
   return typeof share === 'number' ? `${Math.round(share * 1000) / 10}%` : undefined;
@@ -42,7 +43,7 @@ function datasetBlock(d: DatasetFacts): string {
   return [
     `Name: ${d.name}`,
     d.label ? `Label: ${d.label}` : null,
-    d.source ? `Source table: ${d.source}` : null,
+    d.source ? (d.source === QUERY_SOURCE_LABEL ? `Source: ${d.source}` : `Source table: ${d.source}`) : null,
     d.description ? `Description: ${d.description}` : null,
     `Synonyms: ${d.synonyms.length > 0 ? d.synonyms.join(', ') : '(none)'}`,
     d.primaryKey.length > 0 ? `Primary key: ${d.primaryKey.join(', ')}` : null,
