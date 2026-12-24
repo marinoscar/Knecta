@@ -51,7 +51,7 @@ Paths are under `apps/api/src/` unless noted.
 - One page of 890 lines (`apps/web/src/pages/NewSemanticModelPage.tsx`): source, database, tables, generate. It renders every table and never lists what was picked.
 - The context is cut at 2,000 characters in the wizard and by the run request, 8,000 by the context routes, and is sliced to 8,000 when a generated model is stored (`semantic-models/agent/nodes/persist-model.ts`).
 
-**Data lake note (to verify, #650).** For agent SQL the data lake driver takes its default database from the connection's `bucket` or `containerName` option before the database name, and builds table addresses with `options.tableManifest` or `options.defaultSchema` (`default`). Nothing outside the driver sets either option (`connections/drivers/datalake-base.driver.ts`). So the database and schema of a dataset `source` may not be honoured when a data lake table is queried.
+**Data lake note (verified in #650, fixed in #705).** The fault was real. The data lake driver built every address as `<bucket>/default/<table>.parquet`, so the database and schema of a dataset `source` were not honoured. A table of the same name in a `default/` folder was read without an error. The driver now resolves each table a statement reads to its bucket or container, folder and file ([CLOUD-STORAGE-CONNECTIONS.md](../specs/CLOUD-STORAGE-CONNECTIONS.md#table-name-resolution-detail)). Not tested against real S3 or Azure.
 
 ## 2. What Ossie says about sources
 
@@ -440,7 +440,7 @@ A key is first normalised in SQL (section 12.3); `h(k)` is `MD5(k)`, which Postg
 2. **`to` side:** the distinct normalised keys `WHERE h(k) IN (<hashes of the sample>)`, with `LIMIT sampleKeys`, at most 10,000 hashes per statement. No value of one source is written into a statement of the other.
 3. Both lists go into one in-memory DuckDB session (`DUCKDB_MEMORY_LIMIT`, `DUCKDB_THREADS`), which computes the matches. The session is closed after each proof.
 
-Only the key columns' values are read out. Statements are built in code, pass the drivers' read-only validator and carry a `LIMIT`. The time limit of one statement is 60 s, as in the in-source proof. A data lake table is addressed as profiling addresses it, not through the agent session (see the data lake note in section 1.2).
+Only the key columns' values are read out. Statements are built in code, pass the drivers' read-only validator and carry a `LIMIT`. The time limit of one statement is 60 s, as in the in-source proof. A data lake table is addressed as profiling addresses it, by its full name. These reads used the same driver session as agent SQL, so the fault of the data lake note in section 1.2 affected them too until #705.
 
 ### 12.3 Type coercions
 

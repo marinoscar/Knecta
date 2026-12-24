@@ -340,7 +340,7 @@ DuckDB is an in-process analytical SQL engine. It requires no external server an
 3. Install and load extension            INSTALL httpfs; LOAD httpfs;    (or azure)
 4. Configure cloud credentials           SET s3_access_key_id = '...';   (every value through sqlString)
 5. Lock down (agent SQL only)            local files off, extension loading off, lock_configuration
-6. Register parquet file as view         CREATE VIEW <table> AS SELECT * FROM read_parquet('...')
+6. Register a view per table read        CREATE VIEW <name as written> AS SELECT * FROM read_parquet('...')
 7. Execute SQL query                     SELECT * FROM <table> LIMIT 50
 8. Return results                        rows: unknown[][], columns: string[]
 9. Close instance                        db.close()
@@ -478,7 +478,7 @@ DuckDB installs extensions from its official extension repository the first time
 
 All SQL executed through `DuckDBSession` is read-only by construction:
 
-1. `registerView` creates temporary read-only views over Parquet files
+1. `registerView` creates views over Parquet files in the in-memory instance (see [Table Name Resolution Detail](#table-name-resolution-detail))
 2. `executeReadOnlyQuery` in the driver validates the SQL statement before execution:
 
 ```typescript
@@ -730,44 +730,16 @@ async getColumnStats(
 
 #### `executeReadOnlyQuery(params, sql, maxRows)` → DuckDB SQL Execution
 
-Used by the Data Agent to execute SQL queries against Parquet data. The driver resolves table references in the SQL to Parquet URIs, registers them as views, and executes the query.
-
-```typescript
-async executeReadOnlyQuery(
-  params: ConnectionParams,
-  sql: string,
-  maxRows = 1000,
-): Promise<QueryResult> {
-  this.validateReadOnly(sql);
-  const tables = this.extractTableReferences(sql); // Parse table names from SQL
-  const session = await DuckDBSession.create(this.buildSessionOptions(params));
-  try {
-    for (const { schema, table } of tables) {
-      const uri = this.buildParquetUri(params, /* bucket from params */ '', schema, table);
-      const isPartitioned = await this.isPartitionedDataset(params, '', schema, table);
-      await session.registerView(table, uri, isPartitioned);
-    }
-    const wrappedSql = `SELECT * FROM (${sql}) __result LIMIT ${maxRows}`;
-    const { columns, data } = await session.query(wrappedSql);
-    return { columns, rows: data, rowCount: data.length };
-  } finally {
-    session.close();
-  }
-}
-```
-
-**Table Name Resolution:**
-
-The Data Agent generates SQL using the table names discovered during the Semantic Model build phase (e.g., `orders`, `events`). The driver resolves these to Parquet URIs using the convention:
+Used by the Data Agent, profiling, relationship proofs, metric dry runs, the value index, verified queries and the Doctor. The statement is validated (one read-only statement), a DuckDB session is opened and locked down, and a view is created for each table the statement reads, under the name the statement uses. The SQL is not rewritten. See [Table Name Resolution Detail](#table-name-resolution-detail).
 
 ```
-s3://{bucket}/{schema}/{table}.parquet          (single file)
-s3://{bucket}/{schema}/{table}/**/*.parquet     (partitioned folder)
-az://{container}/{schema}/{table}.parquet       (Azure, single file)
-az://{container}/{schema}/{table}/**/*.parquet  (Azure, partitioned folder)
+s3://{bucket}/{pathPrefix}/{schema}/{table}.parquet          (single file)
+s3://{bucket}/{pathPrefix}/{schema}/{table}/**/*.parquet     (partitioned folder)
+az://{container}/{pathPrefix}/{schema}/{table}.parquet       (Azure, single file)
+az://{container}/{pathPrefix}/{schema}/{table}/**/*.parquet  (Azure, partitioned folder)
 ```
 
-The `bucket`/`container` is stored in the `database` parameter passed by the `DiscoveryService`.
+`pathPrefix` is left out when not set. The schema `_root` adds no folder.
 
 ---
 
@@ -1113,26 +1085,19 @@ The same data structures flow into the LLM prompt for cloud storage as for relat
 
 ### Source Field Convention
 
-The OSI model `source` field on each dataset uses the Parquet URI format to precisely identify the data location:
+The `source` of a dataset is `database.schema.table`: bucket or container, folder, and file or partitioned folder. A part that needs quotes is in double quotes.
 
 ```yaml
-# Single-file Parquet table
 datasets:
   - name: orders
-    source: "s3://my-data-lake/sales/orders.parquet"
-
-# Partitioned Parquet dataset
-datasets:
+    source: my-data-lake.sales.orders          # sales/orders.parquet
   - name: events
-    source: "s3://my-data-lake/analytics/events/**/*.parquet"
-
-# Azure Blob
-datasets:
-  - name: products
-    source: "az://datalake/catalog/products.parquet"
+    source: my-data-lake.analytics.events      # analytics/events/**/*.parquet
+  - name: flags
+    source: my-data-lake._root.flags           # flags.parquet, in no folder
 ```
 
-This URI is stored in the OSI model JSON and appears in the Neo4j Dataset node's `yaml` property, making it available to the Data Agent for table name resolution.
+The `source` is stored in the OSI model JSON and in the Neo4j Dataset node's `yaml` property. The driver builds the Parquet address from these names (see [Table Name Resolution Detail](#table-name-resolution-detail)).
 
 ### What Works Unchanged
 
@@ -1162,18 +1127,18 @@ The Data Agent executes user queries against cloud storage connections using the
 1. User sends natural language question in chat for an ontology backed by an S3 connection
 2. Planner: Decomposes question into sub-tasks with strategy='sql'
 3. Navigator: Uses Neo4j ontology tools to find relevant datasets
-   - get_dataset_details → returns OSI YAML including source='s3://bucket/schema/table.parquet'
+   - get_dataset_details → returns OSI YAML including source='bucket.schema.table'
    - get_relationships → finds join paths
 4. SQL Builder: Generates DuckDB SQL for each sub-task
    - Receives dialect hint: 'duckdb'
    - Receives relevant dataset YAMLs (column names, types)
-   - Uses plain table names (e.g., orders) — driver resolves to Parquet URI
+   - Names tables as the dataset source does, or by a shorter name; the driver finds the files
 5. Executor: Calls DiscoveryService.executeReadOnlyQuery(connectionId, sql)
    - DiscoveryService → getDiscoveryDriver('s3') → S3Driver
    - S3Driver.executeReadOnlyQuery:
-     a. Parses table names from SQL
-     b. Resolves each table to Parquet URI via buildParquetUri()
-     c. Opens DuckDB session, registers views
+     a. Opens a DuckDB session and locks it down
+     b. Parses table names from SQL
+     c. Resolves each to a single file or a partitioned folder, registers views
      d. Executes SQL, returns QueryResult
 6. Verifier: Checks results for grain issues, join explosions, NULLs
 7. Explainer: Generates natural language response with data lineage
@@ -1222,29 +1187,39 @@ DuckDB-specific guidance:
 - Window functions: standard ANSI syntax supported
 - Lateral joins: CROSS JOIN LATERAL or UNNEST() for array expansion
 - Avoid: stored procedures, temporary tables (use CTEs instead), database-specific types
-
-IMPORTANT: Use the plain table name (e.g., orders) in all SQL. Do NOT use bucket names,
-container names, or file paths in SQL. The query engine resolves table names to Parquet URIs
-automatically using the ontology's source field mapping.
 ```
+
+The prompts are built in `apps/api/src/data-agent/agent/prompts/`. They ask for the dataset `source` as the table name. The DuckDB line of the SQL prompt still says to use simple table names without a schema. A simple name fails when several folders have it.
 
 ### Table Name Resolution Detail
 
-The `executeReadOnlyQuery` driver method resolves table names from the SQL query to Parquet URIs. The resolution uses the connection's default bucket/container from `options`, the schema discovered during ontology creation, and the table name:
+`datalake-base.driver.ts` resolves each table a statement reads to a bucket or container, a folder and a file (#705). It registers a view under the name the statement uses, so the SQL is not rewritten.
 
-```typescript
-// The Data Agent passes SQL like:
-//   SELECT o.order_id, c.name FROM orders o JOIN customers c ON o.customer_id = c.id
+| Name in the statement | Read from | View created in |
+|---|---|---|
+| `orders` | the one folder of the default bucket or container that has `orders` | a temporary view |
+| `sales.orders` | folder `sales` of the default bucket or container | schema `sales` of the in-memory catalog |
+| `"my-lake".sales.orders` | folder `sales` of `my-lake` | schema `sales` of an attached in-memory catalog `my-lake` |
+| `_root.flags` | files in no folder | schema `_root` |
 
-// S3Driver extracts: ['orders', 'customers']
-// For each table, it queries its Parquet URI from the ontology source field
-// Or derives it from the default bucket + schema convention:
-//   orders → s3://my-data-lake/sales/orders.parquet   (single file found)
-//   customers → s3://my-data-lake/sales/customers.parquet
-// Registers both as DuckDB views before executing the JOIN
-```
+- **Default bucket or container.** The database of the request, else the one on the connection (`options.bucket` or `containerName`). Without either, only three-part names work.
+- **`main.orders`** reads the folder `main`. Its view is a temporary view, so one statement cannot read both `main.orders` and a bare `orders` of another folder.
+- **Path prefix.** `options.pathPrefix` is put in front of every folder, on S3 and Azure. Files directly under it are in `_root`; this is how the tables of a data import are read.
+- **File or partitioned folder.** A folder `{schema}/{table}/` with files is read as partitioned (`/**/*.parquet`, Hive partitioning). Otherwise `{table}.parquet` is read.
+- **Bare names.** The folders of the default bucket or container are listed, `_root` included. An exact name wins over a match that ignores letter case. The list is cached for 60 seconds per DuckDB session.
+- **Ambiguity.** A bare name in several folders is an error that names them, for example `Ambiguous table name "orders": it can be "default"."orders", "sales"."orders". Write it as schema.table`. No folder is preferred, `default` included.
+- **Unknown names.** A name in no folder gives `Catalog Error: Table with name nope does not exist!`.
+- **CTE names** are not looked up.
 
-For production robustness, the Data Agent passes `relevantDatasets[].yaml` to the Executor, which includes the `source` field. The Executor extracts the Parquet URI from `source` and passes it to the driver, bypassing the need for the driver to re-discover URIs at query time.
+Profiling, the value index, relationship proofs and key reads write the full three-part name.
+
+**Limits**
+
+- A bucket or container named `temp`, `system` or `main` cannot be used in a three-part name, because DuckDB reserves these names. Its tables are therefore not profiled.
+- A two-part name whose folder is `temp`, `system` or `memory` is refused: DuckDB reads it as an ambiguous catalog or schema.
+- One statement cannot use a name both as a bucket (three parts) and as a folder (two parts). Write both with three parts.
+- A bare name that exists in several folders is now an error, also when one of them is `default`. Earlier releases read `default/`. A stored verified query with a bare name may need its folder.
+- Not tested against real S3 or Azure. The tests use a real DuckDB over local Parquet files with a stand-in for the cloud SDKs (`drivers/__tests__/datalake-addresses.spec.ts`).
 
 ### What Works Unchanged
 
