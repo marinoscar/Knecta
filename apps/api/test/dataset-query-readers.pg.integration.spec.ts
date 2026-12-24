@@ -172,7 +172,10 @@ describeIfDb('The readers of a model and a dataset from a query (PostgreSQL inte
       ontology: { findUnique: async () => ({ id: ONTOLOGY, status: 'ready', semanticModel: { model: prisma.models.find((m: any) => m.id === model.id).model, sources: sourceRows } }) },
       ontologyFieldValue: { deleteMany: jest.fn(), createMany: jest.fn(), findMany: jest.fn().mockResolvedValue([]), count: jest.fn().mockResolvedValue(0) },
       ontologyFieldValueStat: { deleteMany: jest.fn(), upsert: jest.fn(), findMany: jest.fn().mockResolvedValue([]) },
-      $transaction: jest.fn().mockResolvedValue([]),
+      $transaction: jest.fn(async (work: any) =>
+        // The row lock of a write reads the status of the ontology
+        typeof work === 'function' ? work({ ...indexPrisma, $queryRaw: jest.fn(async () => [{ status: 'ready' }]) }) : [],
+      ),
       $queryRaw: jest.fn().mockResolvedValue([]),
     };
     const valueIndex = new ValueIndexService(indexPrisma, discovery, settings);
