@@ -29,6 +29,9 @@ export interface SimpleCheckDataset {
   name: string;
   source: string;
   yaml: string;
+  /** `"query"`: read through a query, named in SQL by the dataset name (#674). */
+  sourceKind?: 'query';
+  sourceTables?: string[];
 }
 
 export interface SimpleCheckContext {
@@ -106,6 +109,32 @@ export function findUnlistedTables(sql: string, used: Set<string>, datasets: Sim
     if (new RegExp(`(^|[^a-z0-9_.])${source}($|[^a-z0-9_])`).test(text)) found.push(d.name);
   }
   return found;
+}
+
+/**
+ * Tables the SQL reads that are no dataset of the pack but are read by the
+ * query of a query dataset (#674): the dataset is read by its own name, never
+ * by the tables behind it.
+ */
+export function findInlinedQueryTables(sql: string, datasets: SimpleCheckDataset[]): string[] {
+  const text = lower(stripSqlLiterals(sql).replace(/"/g, ''));
+  const tables = new Set(datasets.filter((d) => d.sourceKind !== 'query').map((d) => lower((sourceNames(d.source) ?? []).slice(-2).join('.'))));
+  const violations: string[] = [];
+  const seen = new Set<string>();
+  for (const d of datasets) {
+    if (d.sourceKind !== 'query') continue;
+    for (const read of d.sourceTables ?? []) {
+      const names = sourceNames(read) ?? [];
+      if (names.length < 2) continue;
+      const table = lower(names.slice(-2).join('.'));
+      if (tables.has(table) || seen.has(table)) continue;
+      const pattern = table.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      if (!new RegExp(`(^|[^a-z0-9_.])([a-z0-9_]+\\.)?${pattern}($|[^a-z0-9_])`).test(text)) continue;
+      seen.add(table);
+      violations.push(`The SQL reads the table ${table}, which is not a dataset. It is part of the dataset ${d.name}: read that dataset by its own name after FROM or JOIN.`);
+    }
+  }
+  return violations;
 }
 
 function formatPath(edges: TopologyEdge[]): string {
@@ -201,6 +230,9 @@ export async function checkSimpleQuery(query: RouterQuery, ctx: SimpleCheckConte
         'list every dataset the query reads and join it only through declared relationships.',
     );
   }
+
+  // A table that the query of a query dataset reads, written in place of the dataset (#674)
+  violations.push(...findInlinedQueryTables(query.sql, [...ctx.datasets.values()]));
 
   // ── Columns ──
   if (unknownDatasets.length === 0) {

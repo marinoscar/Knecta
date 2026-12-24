@@ -514,6 +514,8 @@ export interface ProbeDataset {
   name: string;
   source: string;
   yaml: string;
+  /** `"query"`: read through a query, named in SQL by the dataset name with no schema (#674). */
+  sourceKind?: 'query';
 }
 
 export interface ResolvedField {
@@ -595,6 +597,11 @@ function fieldFor(dataset: ProbeDataset, column: string): ResolvedField | null {
 function datasetForTable(table: TableReference, datasets: ProbeDataset[]): ProbeDataset | null {
   if (table.parts.length === 0) return null;
   const parts = table.parts.map(lower);
+  // A query dataset is the relation of its own name, before any table of that name (#674)
+  if (parts.length === 1) {
+    const queries = datasets.filter((d) => d.sourceKind === 'query' && lower(d.name) === parts[0]);
+    if (queries.length === 1) return queries[0];
+  }
   const matches = datasets.filter((d) => {
     const src = (sourceNames(d.source) ?? []).map(lower);
     if (src.length === 0) return false;
