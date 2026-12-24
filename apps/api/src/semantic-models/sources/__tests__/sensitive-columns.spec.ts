@@ -76,10 +76,74 @@ describe('sensitiveColumnsOfQuery', () => {
     for (const dialect of ['postgresql', 'snowflake', 'duckdb']) {
       expect(hidden('SELECT id, p."E-Mail", p."Full Name" AS a, upper(p."full.name") AS b, p."Order Status" AS c FROM hr.people p', ['id', 'E-Mail', 'a', 'b', 'c'], dialect)).toEqual(['E-Mail', 'a', 'b']);
     }
-    // The Snowflake grammar takes a quoted name without a table for a text: not certain, so every column is hidden
-    expect(of('SELECT id, "E-Mail" AS a FROM hr.people', 'snowflake').all).toBe(true);
     // The derivation is not certain: naming one is enough
     expect(of('WITH x AS (SELECT id, "E-Mail" AS a FROM hr.people) SELECT a FROM x').all).toBe(true);
+  });
+
+  describe.each(['snowflake', 'postgresql', 'duckdb'])('a quoted name without a table is a column in %s (#738)', (dialect) => {
+    const show = (sql: string, columns: string[]) => hidden(sql, columns, dialect);
+
+    it('alone, renamed, inside a function and beside a qualified one', () => {
+      expect(show('SELECT ID, "E-Mail", "City" FROM HR.PEOPLE', ['ID', 'E-Mail', 'City'])).toEqual(['E-Mail']);
+      expect(show('SELECT "id", "E-Mail" AS "a", p."E-Mail" AS b, "city" FROM hr.people p', ['id', 'a', 'b', 'city'])).toEqual(['a', 'b']);
+      expect(show(`SELECT "id", upper("E-Mail"), CASE WHEN "Full Name" LIKE 'A%' THEN 1 END AS b, count(DISTINCT "E-Mail") AS c, "city" FROM hr.people`, ['id', 'UPPER', 'b', 'c', 'city'])).toEqual(['UPPER', 'b', 'c']);
+      expect(show('SELECT "id", ROW_NUMBER() OVER (PARTITION BY "E-Mail" ORDER BY "id") AS rn FROM hr.people', ['id', 'rn'])).toEqual(['rn']);
+    });
+
+    it('a name with doubled quotes inside', () => {
+      expect(show('SELECT "id", "my ""e-mail""", "my ""e-mail""" AS a, "a""b" FROM hr.people', ['id', 'my "e-mail"', 'a', 'a"b'])).toEqual(['my "e-mail"', 'a']);
+    });
+
+    it('one that only filters, groups, orders or joins hides nothing', () => {
+      expect(show('SELECT "city", count(*) AS n FROM hr.people WHERE "E-Mail" IS NOT NULL GROUP BY "city", "E-Mail" ORDER BY "E-Mail"', ['city', 'n'])).toEqual([]);
+      expect(show('SELECT "id" FROM hr.people JOIN hr.staff USING ("E-Mail")', ['id'])).toEqual([]);
+    });
+
+    it('a text in single quotes is not one, also with double quotes in it', () => {
+      expect(show(`SELECT "id", 'E-Mail' AS label, '"E-Mail"' AS b, 'it''s "ssn"' AS c FROM hr.people`, ['id', 'label', 'b', 'c'])).toEqual([]);
+      expect(show(`SELECT 'it''s "E-Mail"' AS a, "E-Mail" AS b FROM hr.people`, ['a', 'b'])).toEqual(['b']);
+    });
+
+    it('a quoted table alias read as a value is a whole row', () => {
+      expect(show('SELECT "p" FROM hr.people "p"', ['p'])).toEqual(['p']);
+      expect(show('SELECT "id", to_json("p") AS a FROM hr.people "p"', ['id', 'a'])).toEqual(['a']);
+    });
+
+    it('beside a star it is found by its name, and without a name everything is hidden', () => {
+      expect(show('SELECT p.*, "E-Mail" AS a FROM hr.people p', ['id', 'name', 'a'])).toEqual(['a']);
+      expect(of(`SELECT p.*, "E-Mail" || '' FROM hr.people p`, dialect).all).toBe(true);
+    });
+
+    it('a CTE with a quoted name', () => {
+      expect(show('WITH "x" AS (SELECT "id", "E-Mail" AS "a" FROM hr.people) SELECT * FROM "x"', ['id', 'a'])).toEqual(['a']);
+      expect(of('WITH "x" AS (SELECT "id" FROM hr.people) SELECT "id" FROM "x"', dialect).all).toBe(false);
+    });
+
+    it('the result name of another item carries what that item holds, in any order and over several steps', () => {
+      expect(show(`SELECT "c", y || '' AS z, upper("x") AS y, "E-Mail" AS x FROM hr.people`, ['c', 'z', 'y', 'x'])).toEqual(['z', 'y', 'x']);
+      expect(show('SELECT ssn AS a, a AS b, p.a AS c FROM hr.people p', ['a', 'b', 'c'])).toEqual(['a', 'b']);
+    });
+
+    // Where the derivation is not read column by column, a sensitive name still hides everything
+    it.each([
+      ['a CTE with a filter', 'WITH x AS (SELECT "id", "E-Mail" AS a FROM hr.people) SELECT a FROM x WHERE "id" > 1'],
+      ['a CTE column called "*"', 'WITH x AS (SELECT "id", "E-Mail" AS a FROM hr.people) SELECT "*", a FROM x'],
+      ['a subquery', 'SELECT q.a FROM (SELECT "E-Mail" AS a FROM hr.people) q'],
+      ['a scalar subquery', 'SELECT "id", (SELECT max("E-Mail") FROM hr.people) AS a FROM hr.people'],
+      ['a set operation', 'SELECT "city" FROM hr.people UNION ALL SELECT "E-Mail" FROM hr.people'],
+      ['a quoted function', 'SELECT "ssn"("id") AS a FROM hr.people'],
+      ['a PIVOT', `SELECT "'x'" AS a FROM hr.people PIVOT(MAX("ssn") FOR kind IN ('x'))`],
+      ['a PIVOT read by a star', `SELECT * FROM hr.people PIVOT(MAX(ssn) FOR kind IN ('x'))`],
+      ['an UNPIVOT', 'SELECT * FROM hr.people UNPIVOT(a FOR k IN (ssn, city))'],
+      ['a flattened column', 'SELECT f.value AS a FROM hr.people, LATERAL FLATTEN(input => "E-Mail") f'],
+      ['a renamed star', 'SELECT * RENAME ("E-Mail" AS a) FROM hr.people'],
+    ])('a sensitive column does not escape through %s', (_title, sql) => {
+      expect(of(sql, dialect).all).toBe(true);
+    });
+  });
+
+  it('in a dialect where double quotes can hold a text, a sensitive name in them still hides everything', () => {
+    expect(of('SELECT id, "E-Mail" AS a FROM people', 'mysql').all).toBe(true);
   });
 
   it('a text or a comment that holds the word is not a column', () => {
@@ -134,6 +198,12 @@ describe('one rule for the test of a query, the value index and the profile (S4)
   it('the value index skips the fields of such columns, renamed ones too (#738)', () => {
     const out = selectValueFields('SELECT p.id, p."E-Mail" AS a, p."Full Name" AS b, p."Order Status" AS c FROM hr.people p', ['a', 'b', 'c']);
     expect(out.skipped.map((s: any) => [s.field, s.reason])).toEqual([['a', 'deny_pattern'], ['b', 'deny_pattern']]);
+    expect(out.candidates.map((c: any) => c.field)).toEqual(['c']);
+  });
+
+  it('the value index keeps the other fields of a query that writes a quoted name without its table (#738)', () => {
+    const out = selectValueFields('SELECT "id", "E-Mail" AS a, "Order Status" AS c FROM hr.people', ['a', 'c']);
+    expect(out.skipped.map((s: any) => [s.field, s.reason])).toEqual([['a', 'deny_pattern']]);
     expect(out.candidates.map((c: any) => c.field)).toEqual(['c']);
   });
 
