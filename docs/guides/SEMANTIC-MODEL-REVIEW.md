@@ -146,6 +146,8 @@ In the **Relationships** tab, such a relationship can end up like this:
 - **Not proven:** Knecta could not tell. This does not mean the link is wrong. It is in the model and waits for your review.
 - **Failed:** the values do not match. It is left out of the model.
 
+<img src="../ux/screenshots/web-semantic-model-relationships-across-desktop-dark.png" alt="Relationships tab filtered to links across connections, with the sampled-key proof of one open" width="100%">
+
 The most common reason for **Not proven** is numbering. If both systems number their records 1, 2, 3 and so on, customer 57 in one "matches" record 57 in the other, even when they have nothing to do with each other. The same column name in both is not enough. Only you can say whether they are the same key.
 
 ### Help Knecta

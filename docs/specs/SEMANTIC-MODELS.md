@@ -27,11 +27,12 @@ The Semantic Models feature enables users to automatically generate semantic mod
 - **AI-Powered Discovery**: LangGraph-based agent explores database schemas, tables, columns, and relationships
 - **Data-Driven Relationship Discovery**: Three-tier discovery pipeline: (1) explicit FK constraints from database catalogs, (2) programmatic naming heuristic analysis with type compatibility checking, and (3) value overlap validation via sample-based SQL queries. Includes automatic many-to-many junction table detection. The LLM reviews pre-validated candidates rather than discovering relationships from scratch.
 - **Real-Time Progress**: Direct SSE streaming provides log-style progress view with per-table status
-- **Multi-Provider LLM Support**: Pluggable architecture supports OpenAI, Anthropic, and Azure OpenAI
+- **Multi-Provider LLM Support**: OpenAI, Anthropic, Azure OpenAI, Snowflake Cortex and Databricks, configured as [LLM providers](#llm-provider-configuration)
 - **OSI Compliance**: Generated models follow the Open Semantic Interface specification
 - **Import, export and validate**: Ossie 0.1.1 and 0.3.0.dev0 documents are imported (replace or merge, with a dry run), exported as YAML or JSON, and validated against Ossie and Knecta's checks on demand (SMQ.15)
 - **Run Tracking**: Complete audit trail of agent execution with status, progress, and results
 - **System-Level Shared Resources**: All authorized users can view and manage semantic models based on RBAC permissions
+- **After generation**: [review](#element-review-state-smq5), [authoring by hand](#authoring-by-hand), [datasets from a query](#query-as-a-dataset-source-668), [several connections](#sources-of-a-model-638), [regeneration and schema drift](#regenerating-part-of-a-model-smq16)
 
 ### Use Cases
 
@@ -59,7 +60,7 @@ The feature follows a sophisticated agent-based architecture with real-time SSE 
 │         ↓                                                    │
 │  AgentLog (log-style progress view)                         │
 │         ↓                                                    │
-│  SemanticModelDetailPage (5-tab viewer)                     │
+│  SemanticModelDetailPage (7 tabs)                           │
 └────────────────────────────┬────────────────────────────────┘
                              │ HTTPS (Nginx)
                              ▼
@@ -69,7 +70,7 @@ The feature follows a sophisticated agent-based architecture with real-time SSE 
 │                                                               │
 │  AgentStreamController (SSE via Fastify hijack)             │
 │         ↓                                                    │
-│  LangGraph StateGraph (linear pipeline, 6 nodes)            │
+│  LangGraph StateGraph (see Agent Graph Flow)                │
 │    ├─ Programmatic Discovery (DiscoveryService)            │
 │    └─ OSI Model Generation                                  │
 │         ↓                                                    │
@@ -85,12 +86,13 @@ The feature follows a sophisticated agent-based architecture with real-time SSE 
 │                                                               │
 │  semantic_models table (JSON OSI models)                    │
 │  semantic_model_runs table (agent execution tracking)       │
+│  plus sources, elements and context parts tables            │
 └─────────────────────────────────────────────────────────────┘
 ```
 
 ### Dynamic OSI Specification Fetching
 
-The agent dynamically fetches the latest OSI specification from GitHub before each run to ensure compliance with the current standard:
+Before each run the agent fetches the OSI specification of a pinned release from GitHub:
 
 **OsiSpecService** (`apps/api/src/semantic-models/agent/osi/osi-spec.service.ts`):
 - Fetches OSI spec YAML and JSON schema from GitHub:
@@ -100,15 +102,8 @@ The agent dynamically fetches the latest OSI specification from GitHub before ea
 - **In-memory caching**: 1-hour TTL to minimize GitHub API calls
 - **Fetch timeout**: 10 seconds (AbortController) to prevent blocking
 - **Graceful fallback**: Uses bundled static spec if fetch fails
-- **Prompt injection**: Spec YAML is injected into all LLM prompts as "OSI Specification Reference"
-- **Schema caching**: JSON schema is cached for future programmatic validation but not injected into prompts
-
-**Benefits:**
-- Always uses the latest OSI specification
-- No need to manually update bundled spec files
-- Minimal latency impact due to caching
-- Resilient to network failures with fallback
-- Provides LLM with authoritative reference for field naming, structure, and semantics
+- **Prompt injection**: the spec YAML goes into the relationship selection prompt (`generate_relationships`) as "OSI Specification Reference"
+- **Validation**: stored documents are checked against a vendored copy of the schema, not against the fetched one (see [Ossie schema validation](#ossie-schema-validation-smq4))
 
 ### Layer Responsibilities
 
@@ -124,7 +119,7 @@ The agent dynamically fetches the latest OSI specification from GitHub before ea
 - **SemanticModelsController**: CRUD operations for semantic models
 - **DiscoveryController**: Schema introspection endpoints (databases, schemas, tables, columns)
 - **LangGraph Agent**: Linear StateGraph (no tool-calling loop)
-- **LLM Service**: Multi-provider LLM abstraction (OpenAI, Anthropic, Azure)
+- **LLM Service**: Multi-provider LLM abstraction (OpenAI, Anthropic, Azure OpenAI, Snowflake Cortex, Databricks)
 - **Discovery Service**: Database schema metadata extraction
 
 #### Agent Graph Flow
@@ -178,7 +173,7 @@ model SemanticModel {
   databaseName        String?              @map("database_name")            // deprecated: first source
   status              SemanticModelStatus  @default(draft)
   model               Json?                // OSI-compliant JSON model
-  modelVersion        String?              @map("model_version")
+  modelVersion        Int                  @default(1) @map("model_version")
   tableCount          Int                  @default(0) @map("table_count")
   fieldCount          Int                  @default(0) @map("field_count")
   relationshipCount   Int                  @default(0) @map("relationship_count")
@@ -196,7 +191,7 @@ model SemanticModel {
   updatedAt           DateTime             @updatedAt @map("updated_at") @db.Timestamptz
 
   // Relations
-  connection    DataConnection? @relation("SemanticModelConnection", fields: [connectionId], references: [id], onDelete: Restrict)
+  connection    DataConnection? @relation("ConnectionSemanticModels", fields: [connectionId], references: [id], onDelete: Restrict)
   sources       SemanticModelSource[]
   createdByUser User?          @relation("UserSemanticModels", fields: [createdByUserId], references: [id], onDelete: SetNull)
   runs          SemanticModelRun[] @relation("SemanticModelRuns")
@@ -219,7 +214,7 @@ model SemanticModel {
 | `databaseName` | String | No | Deprecated: the database of the first source |
 | `status` | Enum | Yes | Generation status (draft, generating, ready, failed) |
 | `model` | JSONB | No | OSI-compliant semantic model JSON |
-| `modelVersion` | String | No | OSI specification version (e.g., "1.0") |
+| `modelVersion` | Integer | Yes | Version of the stored document, starting at 1 and raised by each write; sent as `If-Match` |
 | `tableCount` | Integer | Yes | Number of datasets in model (default: 0) |
 | `fieldCount` | Integer | Yes | Number of fields across all datasets (default: 0) |
 | `relationshipCount` | Integer | Yes | Number of relationships discovered (default: 0) |
@@ -579,6 +574,10 @@ Ossie allows a dataset `source` to be a query. The design is in [datasets-from-a
 
 `POST /api/semantic-models/:id/dataset-queries/test` with `{ sql, sourceKeys? }` (`semantic_models:write`; request, response and errors in [API.md](../API.md#test-a-dataset-query-qds3)). It tells whether the query works, which columns it gives and its first rows. It stores nothing and calls no model. Code: `apps/api/src/semantic-models/dataset-queries/` (`dataset-query-test.ts` pure parts, `dataset-query-test.service.ts`, `dataset-query-test.controller.ts`).
 
+![Query step of a new dataset with a passed test, the tables read and the first rows, the email column hidden](../ux/screenshots/web-semantic-model-query-dataset-tested-desktop-dark.png)
+
+*The web query step after a test passed (sample data).*
+
 `sourceKeys` names the sources the query reads. It may be left out when the model has exactly one. Two or more keys make a [query over several connections](#several-connections-676).
 
 **Check order.** A later check is `not_run` when an earlier one stops the test.
@@ -923,11 +922,11 @@ GET /api/semantic-models
 
 **Query Parameters:**
 - `page` (number, default: 1) - Page number
-- `pageSize` (number, default: 20) - Items per page
+- `pageSize` (number, default: 20, at most 100) - Items per page
 - `search` (string, optional) - Search in name/description
 - `status` (enum, optional) - Filter by status (draft, generating, ready, failed)
 - `connectionId` (UUID, optional) - Models with any [source](#sources-of-a-model-638) on this connection
-- `sortBy` (enum, default: 'createdAt') - Sort field (name, status, createdAt, tableCount)
+- `sortBy` (enum, default: 'createdAt') - Sort field (name, status, createdAt, updatedAt)
 - `sortOrder` (enum, default: 'desc') - Sort direction (asc, desc)
 
 **Permission:** `semantic_models:read`
@@ -947,7 +946,7 @@ GET /api/semantic-models
           { "key": "sales", "connectionId": "uuid", "connectionName": "Sales", "dbType": "postgresql", "databaseName": "sales_db" }
         ],
         "status": "ready",
-        "modelVersion": "1.0",
+        "modelVersion": 1,
         "tableCount": 8,
         "fieldCount": 45,
         "relationshipCount": 12,
@@ -992,7 +991,7 @@ PATCH /api/semantic-models/:id
 
 **Permission:** `semantic_models:write`
 
-**Request Body:** Partial update (name and description only)
+**Request Body:** Partial update: `name` (at most 200 characters), `description` (at most 1,000) and `model` (a whole Ossie document). An optional `If-Match` header with the model version gives 409 `MODEL_VERSION_STALE` when it is no longer current.
 ```json
 {
   "name": "Updated Model Name",
@@ -1052,24 +1051,20 @@ GET /api/semantic-models/:id/runs
 
 **Permission:** `semantic_models:read`
 
-**Response (200):**
+**Response (200):** every run of the model, newest first, not paged. Each has the fields of [Get Run Status](#8-get-run-status) without `contextParts`.
+
 ```json
 {
-  "data": {
-    "items": [
-      {
-        "id": "uuid",
-        "status": "completed",
-        "startedAt": "2024-01-15T10:00:00Z",
-        "completedAt": "2024-01-15T10:05:32Z",
-        "plan": { "steps": [...] },
-        "progress": { "currentStep": 5, "totalSteps": 5, "percentage": 100 }
-      }
-    ],
-    "total": 3,
-    "page": 1,
-    "pageSize": 20
-  }
+  "data": [
+    {
+      "id": "uuid",
+      "status": "completed",
+      "startedAt": "2024-01-15T10:00:00Z",
+      "completedAt": "2024-01-15T10:05:32Z",
+      "sources": [],
+      "contextSummary": { "parts": 0, "files": 0, "characters": 0 }
+    }
+  ]
 }
 ```
 
@@ -1085,7 +1080,7 @@ Issue [#325](https://github.com/marinoscar/knecta/issues/325), epic #308. Knecta
 GET /api/semantic-models/:id/export?format=yaml|json&spec=0.1.1|0.3     (semantic_models:read, attachment)
 ```
 
-Headers: `X-Ossie-Spec-Version`, `X-Ossie-Spec-Status` (`development` for 0.3, `released` for 0.1.1), `X-Ossie-Schema-Valid` (against the pinned schema), `X-Ossie-Lossy-Mappings` (0.3 only: count of findings that lose information). An invalid document is still sent, so the owner can inspect it; the header says it fails the schema.
+Headers: `X-Ossie-Spec-Version`, `X-Ossie-Spec-Status` (`development` for 0.3, `released` for 0.1.1), `X-Ossie-Schema-Valid` (against the pinned schema), `X-Ossie-Lossy-Mappings` (count of findings that lose information; sent for 0.3, and for 0.1.1 when a dataset query reads several connections, which also sends `X-Ossie-Lossy-Datasets`). An invalid document is still sent, so the owner can inspect it; the header says it fails the schema.
 
 **Code.** `apps/api/src/semantic-models/agent/osi/ossie-03/`: `exportToOssie03(model)` is pure (no I/O, input never mutated) and returns `{ document, findings, summary }`. Every mapping that cannot carry information portably is a **finding** with a reason code (element key and code only, never an expression, description or value). `portable-sql.ts` is a conservative check of the portable Ossie SQL subset; `datatype.ts` maps types; `schema-validator.ts` pins and runs the schema.
 
@@ -1229,6 +1224,10 @@ GET  /api/semantic-models/:id/export      (semantic_models:read; audited semanti
 
 **Validate.** Without a body the stored model is checked and its Ossie columns (`spec_*`) are updated; with a document, that document is checked and nothing is stored. The answer separates `ossie` (the schema of the document's version) and `knecta` (structural and reference checks and the sources), and lists in `lossy` what an import of a 0.3 document would leave out.
 
+![Import dialog showing a dry run of a 0.3 document, the items that will be left out and the changes per kind](../ux/screenshots/web-semantic-model-import-ossie-03-desktop-dark.png)
+
+*A dry run of an Ossie 0.3.0.dev0 document.*
+
 **Audit and logs.** `semantic_model.imported` (applied imports only) and `semantic_model.exported` (downloads) hold ids, mode, format, spec (an import: `specVersion` and the count `lossyMappings`), counts per kind, warning counts and the source check outcome. Never a document, a description, an expression or a source name: logs carry ids and counts too.
 
 **Web** (`apps/web/src/components/semantic-models/interchange/`, service `apps/web/src/services/semanticModelInterchange.ts`):
@@ -1300,19 +1299,12 @@ GET /api/semantic-models/runs/:runId
   "data": {
     "id": "uuid",
     "status": "executing",
-    "plan": {
-      "steps": [
-        "Discover table schemas",
-        "Analyze foreign key relationships",
-        "Infer implicit relationships",
-        "Generate semantic model"
-      ]
-    },
+    "plan": null,
     "progress": {
-      "currentStep": 2,
-      "totalSteps": 4,
-      "percentage": 50,
-      "message": "Analyzing foreign key relationships..."
+      "completedTables": 2,
+      "totalTables": 4,
+      "percentComplete": 50,
+      "tableStatus": []
     },
     "startedAt": "2024-01-15T10:00:00Z"
   }
@@ -1367,6 +1359,14 @@ POST /api/semantic-models/runs/:runId/cancel
 **Response (400):** Run already completed or failed
 
 **What cancel does (SMQ.14).** The run becomes `cancelled` at once. The SSE controller reads the run status every 2 seconds while the graph runs (`CANCEL_POLL_MS`, `agent/run-cancellation.ts`) and aborts the graph through its `AbortSignal` (in-flight model calls stop too); the stream then sends `run_cancelled` and ends. The end nodes check again: `persist_model` reads the status inside its transaction and saves no model when the run is cancelled (`RunCancelledError` rolls it back), `fail_run` does not overwrite it, and `updateRunStatus(..., 'failed')` keeps a cancelled run cancelled. Token usage is still recorded. A cancelled run has no report.
+
+#### Other run and check routes
+
+| Route | Permission | Does |
+|---|---|---|
+| `GET /api/semantic-models/runs?page=&pageSize=&status=` | `semantic_models:read` | Every run, newest first: `{ runs, total, page, pageSize }`, each with its `semanticModel` (`id`, `name`) |
+| `DELETE /api/semantic-models/runs/:runId` | `semantic_models:delete` | Delete a failed or cancelled run (204; 400 otherwise) |
+| `POST /api/semantic-models/validate` | `semantic_models:write` | Check a `{ model }` document that is sent in the body; nothing is saved |
 
 ---
 
@@ -1521,40 +1521,26 @@ GET /api/connections/:id/databases/:db/schemas/:schema/tables/:table/columns
 GET /api/llm/providers
 ```
 
-**Permission:** `semantic_models:read`
+**Permission:** `llm_providers:read`
 
-**Response (200):**
+**Response (200):** the providers that are enabled, as configured in Administration > LLM providers. `type` is `openai`, `anthropic`, `azure_openai`, `snowflake_cortex` or `databricks`.
+
 ```json
 {
   "data": {
     "providers": [
       {
-        "name": "openai",
-        "label": "OpenAI",
+        "id": "uuid",
+        "type": "anthropic",
+        "name": "Anthropic",
         "enabled": true,
         "isDefault": true,
-        "models": ["gpt-4o", "gpt-4-turbo", "gpt-3.5-turbo"]
-      },
-      {
-        "name": "anthropic",
-        "label": "Anthropic",
-        "enabled": true,
-        "isDefault": false,
-        "models": ["claude-sonnet-4-5-20250929", "claude-opus-4-6"]
-      },
-      {
-        "name": "azure",
-        "label": "Azure OpenAI",
-        "enabled": false,
-        "isDefault": false,
-        "models": []
+        "model": "claude-sonnet-4-5-20250929"
       }
     ]
   }
 }
 ```
-
-**Note:** A provider is enabled if its required environment variables are configured.
 
 ---
 
@@ -1680,14 +1666,14 @@ The agent has read-only access to databases with multiple safety layers:
 
 1. **Read-Only Queries**: DiscoveryService methods only execute SELECT queries; write keywords are blocked
 2. **Query Timeout**: 30-second timeout prevents long-running queries
-3. **Row Limit**: 100 row limit on sample data queries
+3. **Row Limit**: profiling reads at most `semanticModel.profiling.sampleRows` rows per table (default 1,000)
 4. **Connection Validation**: Agent validates connection exists and is accessible
 5. **Error Handling**: All discovery errors are caught and logged without exposing sensitive info
 6. **Atomic Run Claiming**: `claimRun()` prevents duplicate concurrent execution of the same run
 
 ### LLM API Key Security
 
-LLM provider API keys are stored as environment variables:
+LLM provider API keys are stored encrypted with the provider configuration (`llm_providers`). When no provider is configured there, these environment variables are the fallback:
 
 - **OpenAI**: `OPENAI_API_KEY`
 - **Anthropic**: `ANTHROPIC_API_KEY`
@@ -1751,7 +1737,7 @@ async list(
 
 ## LLM Provider Configuration
 
-The feature uses a pluggable multi-provider architecture for LLM access.
+The feature uses a pluggable multi-provider architecture for LLM access. Providers are configured in Administration > LLM providers (`/admin/settings/llm-providers`) and stored encrypted; Snowflake Cortex and Databricks are configured only there. The environment variables below apply to OpenAI, Anthropic and Azure OpenAI when no provider is configured.
 
 ### Supported Providers
 
@@ -1808,14 +1794,10 @@ LLM_MAX_RETRIES=3            # Retry attempts for transient failures (default: 3
 ```
 
 **Provider Selection Logic:**
-1. Use `LLM_DEFAULT_PROVIDER` if set and enabled
-2. Fall back to first enabled provider (OpenAI → Anthropic → Azure)
-3. Error if no provider is configured
+1. The provider marked as default in Administration > LLM providers
+2. Else `LLM_DEFAULT_PROVIDER` (`openai` when unset), configured by the environment variables above
 
-**Validation:**
-- At least one provider must have valid API key configured
-- Application startup fails if no LLM provider is available
-- Provider availability is checked at runtime (not startup)
+A missing provider does not stop the application from starting; the AI steps fail (`LLM_NOT_CONFIGURED` where a route says so) until one is configured.
 
 ---
 
@@ -1837,109 +1819,15 @@ A table that fails to profile or describe does not stop the others. Table work r
 
 ### Parallel Table Processing
 
-The `discover_and_generate` node (replaced by `profile_tables` and `describe_datasets`, SMQ.6; the concurrency notes below still describe the per-table parallelism) processes tables in parallel for performance, with configurable concurrency control.
-
-#### Architecture
-
-**Sequential Processing (Prior Implementation):**
-```typescript
-for (const table of selectedTables) {
-  // Discovery + LLM generation
-  const dataset = await processTable(table);
-  datasets.push(dataset);
-}
-```
-- Processing time: `N tables × avg_time_per_table`
-- Example: 10 tables × 5 seconds = 50 seconds total
-
-**Parallel Processing (Current Implementation):**
-```typescript
-// Pre-fetch foreign keys for all unique schemas
-const fksBySchema = await prefetchForeignKeys(selectedTables);
-
-// Process tables in parallel with concurrency limit
-const results = await processTablesInParallel(selectedTables, {
-  concurrency: SEMANTIC_MODEL_CONCURRENCY,
-  onTableComplete: (tableName, dataset) => {
-    // Emit SSE progress event
-  }
-});
-```
-- Processing time: `(N tables / concurrency) × avg_time_per_table`
-- Example: 10 tables / 5 concurrency × 5 seconds = 10 seconds total (~5x speedup)
-
-#### Implementation Details
-
-**Concurrency Limiter:**
-- Custom lightweight utility (`createConcurrencyLimiter` in `apps/api/src/semantic-models/agent/utils/concurrency.ts`)
-- Manages a queue of pending tasks and controls active execution count
-- No external dependencies (similar pattern to `p-limit`)
-
-**Pre-fetch Phase:**
-- Foreign keys are fetched once per unique schema before parallel processing begins
-- Stored in a Map keyed by schema name for O(1) lookup during table processing
-- Prevents duplicate FK queries when multiple tables share the same schema
-
-**Error Isolation:**
-- `Promise.allSettled()` ensures one table's failure doesn't cancel other tables in the batch
-- Failed tables are tracked separately in `failedTables` array
-- Partial models are still persisted with successful tables
-
-**Progress Tracking:**
-- Completion-count based (not sequential index)
-- SSE events may be interleaved as tables complete out of order
-- `progress.completedTables` increments atomically after each table completes
-- `progress.tableStatus` map tracks per-table phase (discovering → generating → complete/failed)
-
-**Thread Safety:**
-- Node.js single-threaded event loop makes synchronous operations safe between awaits
-- Array pushes and counter increments are atomic within the event loop
-- No locks or mutexes needed for state updates
+Warehouse reads and model calls run in parallel, up to `SEMANTIC_MODEL_CONCURRENCY` at a time (`agent/utils/concurrency.ts`, `agent/utils/source-reads.ts`). Warehouse reads have this limit for each connection, and connections run in parallel. Tables are independent: one that fails does not stop the others, and progress events can arrive out of order.
 
 #### Configuration
 
-**Environment Variable:**
 ```bash
 SEMANTIC_MODEL_CONCURRENCY=5  # Default: 5, Range: 1-20
 ```
 
-**Validation:**
-- Value is clamped to 1-20 range at runtime
-- Invalid values default to 5
-- Setting to 1 effectively disables parallelism (sequential processing)
-
-**Added to:** `infra/compose/.env.example`
-
-#### Performance Impact
-
-**Speedup Measurements:**
-| Concurrency | Tables | Time (seconds) | Speedup |
-|-------------|--------|----------------|---------|
-| 1 (sequential) | 10 | 50 | 1x (baseline) |
-| 5 (default) | 10 | 10 | 5x |
-| 10 | 10 | 5 | 10x |
-| 20 | 10 | 5 | 10x (no benefit beyond table count) |
-
-**Key Observations:**
-- Linear speedup up to number of tables
-- No quality degradation (each table's LLM prompt is self-contained)
-- Token usage unchanged (same number of LLM calls)
-- Network/DB latency is the primary bottleneck for small tables
-
-**Recommended Settings:**
-- **Small models (1-10 tables):** 5 (default)
-- **Medium models (10-50 tables):** 10
-- **Large models (50+ tables):** 10-15 (balance throughput and LLM API rate limits)
-
-#### Independence of Table Processing
-
-Each table's processing is completely independent:
-- No cross-table dependencies during discovery or LLM generation
-- Foreign key data is collected per-table (relationships generated later in `generate_relationships` node)
-- Sample data and statistics are table-specific
-- LLM prompts contain only single-table context
-
-This independence allows safe parallel execution without race conditions or ordering dependencies.
+The value is clamped to 1-20; one that is not a number counts as 5. It is listed in `infra/compose/.env.example`. `base.compose.yml` does not pass it to the API container, so add it to the `api` environment to set it in Docker.
 
 ---
 
@@ -1955,12 +1843,12 @@ To ensure 100% accuracy of database field metadata, the agent uses a hybrid appr
 
 #### Stage 1: Field-Level Data Types
 `injectFieldDataTypes()` utility (`apps/api/src/semantic-models/agent/utils/inject-field-data-types.ts`):
-- Runs after each table's LLM generation in `discover-and-generate` node
+- Runs after each table's description in `describe_datasets`
 - Matches each field to discovered `ColumnInfo` (case-insensitive)
 - Injects into field's `ai_context` object (until SMQ.4 stores them in `custom_extensions`; see [Ossie schema validation](#ossie-schema-validation-smq4)):
   - `data_type` — Generic type (e.g., "integer", "varchar", "timestamp")
   - `is_primary_key` — Boolean from schema
-  - `sample_data` — Array of distinct representative values (eligible columns only, see rules below)
+  - `sample_data` — Short representative values (eligible columns only, see rules below)
 - Handles string → object conversion, null creation, preserves existing properties
 - Skips calculated/expression fields that don't match columns
 
@@ -1986,20 +1874,8 @@ To ensure 100% accuracy of database field metadata, the agent uses a hybrid appr
 - Text columns with `maxLength > 500`
 
 **Collection rules:**
-- Up to 5 distinct non-null values per column; injects empty `[]` if none are available
-- Each value is truncated to 25 characters
-- Cap: max 30 eligible columns per table to limit database queries
-
-**Ordering — `detectRecencyColumn()` helper:**
-- Checks column names for a recency signal: `updated_at`, `modified_at`, `last_modified`, `updated_date`, `created_at`, `created_date`, `createdat`, `updatedat`
-- The candidate column must be a date, time, or timestamp type
-- Fallback: integer `version` column
-- If a recency column is found, values are fetched with `ORDER BY <recency_col> DESC` to prefer values from recent rows
-- If no recency column exists, values are fetched in any order
-
-**Implementation:**
-- `getDistinctColumnValues()` method on `DiscoveryService` handles cross-database SQL to collect distinct values
-- Called per eligible column during the `discover-and-generate` node, after LLM generation
+- Values come from the profile (`profile_tables`), so no extra query runs: only low-cardinality text columns outside the value deny patterns have any
+- At most `semanticModel.profiling.maxSampleValues` values per column (default 5), each cut to 25 characters
 
 #### Stage 2: Relationship Column Types
 `injectRelationshipDataTypes()` utility (same file):
@@ -2360,7 +2236,7 @@ Evidence on the fixture: all 18 gold relationships passed and the planted wrong 
 
 ### Complete Data Flow (OSI Spec + Field Data Types)
 
-This diagram shows the full pipeline from agent run start to downstream consumption:
+This diagram shows the pipeline in outline, from agent run start to downstream consumption; [Agent Graph Flow](#agent-graph-flow) lists every node:
 
 ```
 1. Agent Run Start
@@ -2374,34 +2250,10 @@ This diagram shows the full pipeline from agent run start to downstream consumpt
    │
    └─ Build and compile LangGraph
 
-2. discover_and_generate Node
-   ├─ Pre-fetch Phase:
-   │  └─ Fetch ForeignKeys for all unique schemas → Map<schema, ForeignKeyInfo[]>
-   │
-   ├─ Parallel Table Processing (concurrency: SEMANTIC_MODEL_CONCURRENCY, default 5):
-   │  └─ For each table (in parallel batches):
-   │     ├─ Programmatic Discovery:
-   │     │  ├─ DiscoveryService.listColumns() → ColumnInfo[]
-   │     │  ├─ Get ForeignKeys from pre-fetched cache
-   │     │  ├─ DiscoveryService.getSampleData() → rows[]
-   │     │  └─ DiscoveryService.getColumnStats() → stats
-   │     │
-   │     ├─ LLM Generation (1 call per table):
-   │     │  ├─ Prompt includes: osiSpecText + columns + sample data
-   │     │  └─ LLM outputs: { name, description, fields[{name, description}] }
-   │     │
-   │     ├─ Parse JSON → OSIDataset
-   │     │
-   │     ├─ injectFieldDataTypes(dataset, columns):
-   │     │  └─ For each field matching a column:
-   │     │     └─ field.ai_context = {
-   │     │        data_type: "integer",
-   │     │        native_type: "int4",
-   │     │        is_nullable: false,
-   │     │        is_primary_key: true
-   │     │     }
-   │     │
-   │     └─ Emit SSE progress + persist partial model
+2. profile_tables, then describe_datasets
+   ├─ Profile each selected table (catalog, bounded sample, column statistics)
+   ├─ Describe each dataset with structured LLM calls (describe prompt)
+   └─ injectFieldDataTypes(dataset, columns): data_type, is_primary_key, sample_data
 
 2.5. discover_relationships Node (NEW)
    ├─ Phase 1: Candidate Generation (in-memory)
@@ -2471,7 +2323,7 @@ This diagram shows the full pipeline from agent run start to downstream consumpt
 ```
 
 **Key Points:**
-- **OSI spec flows through entire LLM generation** (discover_and_generate, generate_relationships)
+- **The fetched OSI spec text** goes into the relationship selection prompt (`generate_relationships`)
 - **Data types injected programmatically** (zero LLM hallucination)
 - **Enriched metadata persists** to PostgreSQL, then Neo4j, then Data Agent
 - **No duplication** — types injected once per table, reused downstream
@@ -2517,7 +2369,7 @@ The agent uses DiscoveryService for programmatic database introspection (no LLM 
 
 ### Per-Table Prompts
 
-The agent uses focused prompts for each table to generate rich metadata:
+The agent uses focused prompts. Datasets are described by `agent/prompts/describe-dataset-prompt.ts` with structured output; the first block below shows the original shape of that prompt, not its current text.
 
 **Dataset Generation Prompt (per table):**
 ```
@@ -2569,125 +2421,34 @@ Metrics are proposed by `propose_metrics` after `prove_relationships` (see "Prov
 
 ### OSI Specification Structure
 
-Generated models follow the Open Semantic Interface (OSI) specification:
-
-```typescript
-interface OSIModel {
-  version: string;           // OSI spec version (e.g., "1.0")
-  datasets: Dataset[];       // Tables/views
-  relationships: Relationship[];
-  metrics: Metric[];
-}
-
-interface Dataset {
-  name: string;              // Dataset identifier
-  description?: string;
-  table: string;             // Schema-qualified table name (e.g., "public.customers")
-  fields: Field[];
-}
-
-interface Field {
-  name: string;
-  type: string;              // Data type (integer, varchar, timestamp, etc.)
-  description?: string;
-  primary_key?: boolean;
-  nullable?: boolean;
-  default_value?: string;
-}
-
-interface Relationship {
-  name: string;
-  type: 'one-to-one' | 'one-to-many' | 'many-to-many';
-  from: {
-    dataset: string;         // Dataset name
-    field: string;           // Field name
-  };
-  to: {
-    dataset: string;
-    field: string;
-  };
-  implicit?: boolean;        // True if inferred (not explicit FK)
-}
-
-interface Metric {
-  name: string;
-  description?: string;
-  aggregation: 'sum' | 'count' | 'avg' | 'min' | 'max';
-  field: string;             // Field to aggregate
-  dataset: string;           // Source dataset
-}
-```
-
-**Example OSI JSON:**
+Stored models are Ossie 0.1.1 documents (the schema is vendored; see [Ossie schema validation](#ossie-schema-validation-smq4)). A shortened example:
 
 ```json
 {
-  "version": "1.0",
-  "datasets": [
+  "version": "0.1.1",
+  "semantic_model": [
     {
-      "name": "customers",
-      "description": "Customer master data",
-      "table": "public.customers",
-      "fields": [
+      "name": "shop",
+      "datasets": [
         {
-          "name": "customer_id",
-          "type": "integer",
-          "primary_key": true,
-          "nullable": false
-        },
-        {
-          "name": "email",
-          "type": "varchar",
-          "nullable": false
+          "name": "orders",
+          "source": "db.public.orders",
+          "primary_key": ["order_id"],
+          "fields": [
+            {
+              "name": "customer_id",
+              "expression": { "dialects": [{ "dialect": "ANSI_SQL", "expression": "customer_id" }] },
+              "custom_extensions": [{ "vendor_name": "COMMON", "data": "{\"knecta\":{\"data_type\":\"integer\"}}" }]
+            }
+          ]
         }
+      ],
+      "relationships": [
+        { "name": "orders_to_customers", "from": "orders", "to": "customers", "from_columns": ["customer_id"], "to_columns": ["customer_id"] }
+      ],
+      "metrics": [
+        { "name": "total_revenue", "expression": { "dialects": [{ "dialect": "ANSI_SQL", "expression": "SUM(orders.amount)" }] } }
       ]
-    },
-    {
-      "name": "orders",
-      "description": "Customer orders",
-      "table": "public.orders",
-      "fields": [
-        {
-          "name": "order_id",
-          "type": "integer",
-          "primary_key": true,
-          "nullable": false
-        },
-        {
-          "name": "customer_id",
-          "type": "integer",
-          "nullable": false
-        },
-        {
-          "name": "total_amount",
-          "type": "decimal",
-          "nullable": false
-        }
-      ]
-    }
-  ],
-  "relationships": [
-    {
-      "name": "order_customer",
-      "type": "many-to-one",
-      "from": {
-        "dataset": "orders",
-        "field": "customer_id"
-      },
-      "to": {
-        "dataset": "customers",
-        "field": "customer_id"
-      },
-      "implicit": false
-    }
-  ],
-  "metrics": [
-    {
-      "name": "total_revenue",
-      "description": "Sum of all order amounts",
-      "aggregation": "sum",
-      "field": "total_amount",
-      "dataset": "orders"
     }
   ]
 }
@@ -2883,7 +2644,7 @@ A person adds, replaces or checks one element without sending the whole document
 | relationship | The SMQ.7 proof, or the [proof across sources](#relationships-between-connections-645). With `datasetFragment`, the unsaved dataset's table is looked up first. A passed proof with rows (across sources: sampled keys) without a match adds the `rows_without_match` warning |
 | metric | The checks of generation and the dry run (`semanticModel.metrics.dryRun.enabled`). A plain single-column aggregate is the `plain_aggregate` warning, not a failure. With `elementId`, the duplicate check leaves out the stored metric |
 
-Each check runs on the connection of the dataset concerned ([table](#which-connection-a-read-or-check-uses-647)); `datasetSource` names it for a dataset that is not stored yet (a new dataset's `fragment`, or a relationship's `datasetFragment`; 400 elsewhere) and overrides its `source_key`. Without it, a `source_key` the model does not have, or a source that cannot be told, is 422 `SOURCE_REQUIRED`. A dataset from a query, and a field of one, are checked against the query instead ([Creating and checking a dataset from a query](#creating-and-checking-a-dataset-from-a-query-670)). A relationship with a query dataset at either end, and a metric whose dry run would read one, are `inconclusive` (`QUERY_DATASET_NOT_SUPPORTED_YET`) and send nothing to the warehouse, here and in `recheck`.
+Each check runs on the connection of the dataset concerned ([table](#which-connection-a-read-or-check-uses-647)); `datasetSource` names it for a dataset that is not stored yet (a new dataset's `fragment`, or a relationship's `datasetFragment`; 400 elsewhere) and overrides its `source_key`. Without it, a `source_key` the model does not have, or a source that cannot be told, is 422 `SOURCE_REQUIRED`. A dataset from a query, and a field of one, are checked against the query instead ([Creating and checking a dataset from a query](#creating-and-checking-a-dataset-from-a-query-670)). Relationship proofs and metric dry runs read a query dataset through its query, here and in `recheck` ([Reading a query dataset](#reading-a-query-dataset-673)); only a metric that mixes a dataset over several connections with a table of a connection is `inconclusive` (`QUERY_DATASET_NOT_SUPPORTED_YET`).
 
 A check that cannot run (no table in the source, unsupported engine, unreadable catalog, a table hidden from the login) is `inconclusive`, never `passed`.
 
@@ -3298,18 +3059,12 @@ File: `apps/web/src/pages/SemanticModelsPage.tsx`
 **Purpose:** Main list page for semantic models
 
 **Key Features:**
-- Table with columns: Name, Database, Status, Tables, Fields, Relationships, Metrics, Actions
-- Search by name/description
-- Filter by status (All, Draft, Generating, Ready, Failed)
-- Filter by connection
+- Two tabs, **Models** and **Runs** (see [Reopening a run](#reopening-a-run-smq14))
+- Models columns: Name (with description), Connection, Database, Status, Tables, Fields, Updated, Actions
+- Search by name or description, and a status filter
 - Pagination
-- Status chips with color coding:
-  - Draft (gray)
-  - Generating (blue, with spinner)
-  - Ready (green)
-  - Failed (red)
-- Action buttons: View, Export YAML, Delete
-- "New Semantic Model" button (permission-aware)
+- Action buttons: View, Export YAML (ready models), Delete (needs `semantic_models:delete`)
+- "New semantic model" button (permission-aware)
 
 **State Management:**
 ```typescript
@@ -3323,7 +3078,7 @@ const {
   fetchModels,
   deleteModel,
   exportYaml,
-} = useSemanticModels();
+} = useSemanticModels(); // also totalPages
 ```
 
 ---
@@ -3337,6 +3092,11 @@ File: `apps/web/src/pages/NewSemanticModelPage.tsx` (the permission gate, `seman
 A run over more than one source (a connection and database, so also two databases of one connection) produces one model, with each table read on its own connection; see [Generation over several sources](#generation-over-several-sources-644).
 
 #### Step 1: Choose tables
+
+![Choose tables step with a tree of connections, a search over tables and the selected tables of two connections](../ux/screenshots/web-semantic-model-wizard-tables-desktop-dark.png)
+
+*Step 1 with tables selected from two connections.*
+
 
 Three panels, side by side from `lg`, stacked below it. Below `sm` they are the tabs **Browse**, **Tables** and **Selected** (with the number selected), above a sticky footer with **Cancel**, the number of tables and **Next**.
 
@@ -3383,6 +3143,10 @@ The model name and the number of tables per connection, then **Start Agent**, wh
 - **With several sources** also **Relationships found so far** (from, to, kind **Across connections** or **Same connection**, and the proof or why it was not added; the ones across come first, and more than 3 inside a connection wait behind a button), and three steps that explain how links across connections are found.
 
 In the wizard the log waits behind **Show the detailed log**; how the run ended is shown above the phases.
+
+![Run view with the run summary, progress by phase and the steps that find relationships across connections](../ux/screenshots/web-semantic-model-run-view-desktop-dark.png)
+
+*A generation run over two connections.*
 
 **Agent UI** (`AgentLog` on its own, as in the regeneration run view):
 - Linear progress bar showing percentage completion
@@ -3484,6 +3248,10 @@ Components in `apps/web/src/components/semantic-models/runs/`. It reads the mode
 - **Cost of the run**: model calls, tokens in and out, warehouse queries ("all read-only"), and "Open the trace of each model call" (`RunTracesDialog`, `GET /semantic-models/runs/:runId/traces`, full screen on a phone) for a person with `semantic_models:read`.
 - A run recorded before reports existed shows the empty state "No report for this run"; a cancelled run shows "This run was cancelled".
 
+![Run report tab with tiles for datasets, relationships, metrics and schema, the items to review first and the steps of the run](../ux/screenshots/web-semantic-model-run-report-desktop-dark.png)
+
+*The run report of a run that finished with warnings.*
+
 #### Reopening a run (SMQ.14)
 
 - **Runs list** (`SemanticModelsPage`, Runs tab): the **Connections** column and **Tables** count come from the run's own `sources` and `selection` (names are looked up in the catalog, with `connections:read`, only for a response without `sources`). Every run has an open action (and a row click on desktop). A completed run with a model opens `/semantic-models/:id/run-report?run=<runId>`; any other run opens the run page `/semantic-models/runs/:runId` (`SemanticModelRunPage`).
@@ -3505,6 +3273,10 @@ Components in `apps/web/src/components/semantic-models/runs/`. It reads the mode
 
 Every Ossie property of a dataset and its fields, visible and editable through forms, with YAML as a second tab. Mock: `docs/semantic-models/screens/02-dataset-field-editor.png`.
 
+![Datasets tab with the dataset list, the orders dataset and its fields, and the field panel of order_date](../ux/screenshots/web-semantic-model-datasets-desktop-dark.png)
+
+*The dataset and field editor.*
+
 - **Layout.** Three columns from `lg` (1200 px): the dataset list, the dataset detail with its fields, the field panel. Below `lg` the field panel is a drawer (full screen on a phone). On a phone the dataset list and the dataset are one screen at a time ("All datasets" goes back). The open dataset and field are in the address (`?dataset=orders&field=orders.order_date`).
 - **Dataset list.** `GET .../elements?kind=dataset&q=&page=`, one page of 50. The search runs on the server over dataset and field names, display names, descriptions and synonyms (a matching field finds its dataset). A chip per dataset from `reviewCounts` (the dataset and its fields together): "N to review" or "Reviewed"; "Failed" for a table of the last run's failed list (`lastRun.failedTables`). A failed table that has no dataset is listed under the datasets (first page, no search) and opens its reason sentence. With several sources, each dataset and failed table also shows its connection under the name (`modelSources.ts`: the source's connection name, with the database when two sources share the name; **Not known** for a dataset whose source cannot be told).
 - **Connection filter** (#646, several sources only): **All connections**, one choice per source, and **Not known** when a dataset cannot be placed. `GET /elements` has no source filter, so the web reads every page of the search (100 each) and filters them (`filterElements.ts`). It narrows the list only: **Accept all** and **Retry N failed tables** still act on the whole model. Screenshot: `web-semantic-model-datasets-connection-filter-*.png`.
@@ -3522,6 +3294,11 @@ Every Ossie property of a dataset and its fields, visible and editable through f
 **Screenshots:** `docs/ux/screenshots/web-semantic-model-datasets-desktop-{light,dark}.png` (three columns), `web-semantic-model-datasets-phone-*.png` (a dataset and its fields on a phone) and `web-semantic-model-datasets-field-phone-*.png` (the field panel full screen).
 
 #### Relationships review screen (`RelationshipsReviewTab`, SMQ.13, #321)
+
+![Relationships tab with filters, a table of joins with their proofs and statuses, and the panel of one relationship](../ux/screenshots/web-semantic-model-relationships-desktop-dark.png)
+
+*The relationships review screen with one relationship open.*
+
 
 - **Filters with counts**: All and Not proven (check not `passed`: `inconclusive`, `failed` or `not_checked`) from `elements/summary`; Declared in the database (`origin=declared`) and Inferred (`origin=inferred,model_suggested`) from two one-row list requests. Search by dataset or column (`q`). Paged (50).
 - **Table** (cards on a phone): From and to (`dataset.column → dataset.column`, every column of a composite key), Cardinality, How it was found (`Declared key`, `Inferred from names`, `Suggested by the model`, and words of their own for `generated`, `imported` and `user`), Proof (one sentence from the evidence: "Join returned rows. 98.9% match", "Not proven: target is not unique", "Match no better than chance"), Status (`RelationshipStatusChip`: Accepted, Rejected by checks, Rejected, Needs review, Not proven, Proof failed, Not checked; each with an icon and words, never colour alone). Words live in `relationshipEvidence.ts`; reason sentences in `reasonSentences.ts`.
@@ -3548,6 +3325,10 @@ Components in `apps/web/src/components/semantic-models/regeneration/`; API calls
 - **Schema changes** (`SchemaDriftDialog`, from the header and the Overview card): `GET /semantic-models/:id/drift`. A headline that never says "No changes found" unless `status` is `checked`; `inconclusive` reads "Could not check the database", `partial` says the changes cover only what was read; a **Not checked** list names each schema or table that could not be read with its reason sentence. Then new tables (checkboxes, "Failed in an earlier run" chip, **Add the new tables** → scope `new_tables`), tables no longer in the database, column changes (new, removed, changed type) with **Regenerate** for the datasets they touch (scope `datasets`), and the count of computed fields not compared. Add and Regenerate need `semantic_models:generate`.
   - **Several sources** (#647). One group per connection, each with its own verdict and lists; **Add the new tables** and **Regenerate** stand above the groups, because one run can take tables and datasets of all of them. A group whose source is `unavailable` reads "This connection could not be checked, so its changes are not known." and a `partial` one "Only part of this connection was checked."; only a `checked` group reads "No changes found.". The headline reads "Could not check any of the connections" or "part of the model was not checked". Datasets whose source cannot be told are under **Connection not known**. With one source the dialog is as above.
 - **Proposals**: a list row whose element has `regeneratedProposal` carries the chip **New version available** (dataset list, fields, relationships, metrics). The dataset detail, the field panel, the relationship panel and the metric panel show a notice with **Compare** (`ProposalNotice`). The compare dialog (`ProposalCompareDialog`; full screen on a phone) reads `GET /elements/:elementId` and shows the current fragment and the regenerated one as YAML side by side from `md` (one under the other on a phone); changed lines carry a sign (− / +), a tint and screen-reader words, never colour alone (`fragmentDiff.ts`, a line LCS). **Apply new version** / **Keep current** send `POST .../proposal` with `If-Match` set to the version the compare view was read at; 409 `MODEL_VERSION_STALE` or `NO_PROPOSAL` offers Reload, 422 lists the problems, `ELEMENT_CONFLICT` says to edit by hand. Without `semantic_models:write` the compare is read-only.
+
+![Schema changes dialog with parts not checked, new tables and column changes](../ux/screenshots/web-semantic-model-drift-desktop-dark.png)
+
+*Schema changes after a partial check.*
 
 **Screenshots** (dark and light, desktop and phone): `docs/ux/screenshots/web-semantic-model-regenerate-*.png` (the confirm dialog), `web-semantic-model-drift-*.png` (a partial drift check; `drift-connections` has two sources) and `web-semantic-model-proposal-*.png` (the compare view).
 
@@ -3592,20 +3373,12 @@ const [error, setError] = useState<string | null>(null);
 
 **Methods:**
 ```typescript
-fetchModels({ page?, pageSize?, search?, status?, connectionId? })
-getModelById(id: string)
-updateModel(id: string, data: { name?, description? })
+fetchModels({ page?, pageSize?, search?, status?, connectionId?, sortBy?, sortOrder? })
 deleteModel(id: string)
 exportYaml(id: string) → string
-getModelRuns(id: string)
-createRun(data: CreateRunPayload)
-getRun(runId: string)
-cancelRun(runId: string)
 ```
 
-**Auto-Refresh:**
-- CRUD operations refresh list automatically
-- Polling for run status updates (every 2s while status is "generating" or "executing")
+`deleteModel` refreshes the list. Runs are read and cancelled through `services/semanticModelRuns.ts` and `services/api.ts`, not through this hook.
 
 ---
 
@@ -3619,28 +3392,17 @@ File: `apps/web/src/App.tsx`
 <Route path="/semantic-models" element={<SemanticModelsPage />} />
 <Route path="/semantic-models/new" element={<NewSemanticModelPage />} />
 <Route path="/semantic-models/:id" element={<SemanticModelDetailPage />} />
+<Route path="/semantic-models/runs/:runId" element={<SemanticModelRunPage />} />
+<Route path="/semantic-models/:id/:tab" element={<SemanticModelDetailPage />} />
 ```
 
-**Sidebar Entry:**
-
-File: `apps/web/src/components/navigation/Sidebar.tsx`
-
-```tsx
-import AccountTreeIcon from '@mui/icons-material/AccountTree';
-
-<RequirePermission permission="semantic_models:read">
-  <ListItem button component={Link} to="/semantic-models">
-    <ListItemIcon>
-      <AccountTreeIcon />
-    </ListItemIcon>
-    <ListItemText primary="Semantic Models" />
-  </ListItem>
-</RequirePermission>
-```
+**Navigation:** the "Semantic models" destination in `NAVIGATION` (`apps/web/src/components/shell/navigation.ts`), shown with `semantic_models:read`.
 
 ---
 
 ## Key Patterns for Reuse
+
+The code below is illustrative: it shows the pattern, not the current source.
 
 ### 1. Implementing an AI Agent with LangGraph
 
@@ -4105,6 +3867,8 @@ async exportYaml(
 
 ## File Inventory
 
+The files of the first version of the feature. Later work added `sources/`, `elements/`, `drafts/`, `dataset-queries/`, `context/`, `domains/`, `interchange/`, `regeneration/`, `suggestions/` and others, named in their sections.
+
 ### Backend Files (Created)
 
 ```
@@ -4129,21 +3893,13 @@ apps/api/
 │   │   │   └── semantic-model-query.dto.ts     # List query validation (Zod)
 │   │   └── agent/
 │   │       ├── agent.service.ts                # Agent orchestration and graph configuration
-│   │       ├── graph.ts                        # LangGraph StateGraph (6 linear nodes)
+│   │       ├── graph.ts                        # LangGraph StateGraph
 │   │       ├── state.ts                        # Agent state (LangGraph Annotation.Root)
 │   │       ├── utils.ts                        # JSON extraction, token tracking utilities
-│   │       ├── nodes/                          # Graph nodes (linear pipeline)
-│   │       │   ├── discover-and-generate.ts    # Table-by-table discovery + LLM generation
-│   │       │   ├── discover-relationships.ts   # Programmatic relationship discovery and validation node
-│   │       │   ├── generate-relationships.ts   # LLM review of pre-validated candidates (1 LLM call)
-│   │       │   ├── assemble-model.ts           # Pure programmatic JSON assembly
-│   │       │   ├── validate-model.ts           # Structural checks + optional LLM review
-│   │       │   └── persist-model.ts            # Save model + stats to database
+│   │       ├── nodes/                          # Graph nodes, one per step (see Agent Graph Flow)
 │   │       ├── validation/
 │   │       │   └── structural-validator.ts     # Programmatic OSI model validation
-│   │       ├── prompts/
-│   │       │   ├── generate-dataset-prompt.ts  # Per-table dataset generation (includes OSI spec)
-│   │       │   └── generate-relationships-prompt.ts  # Relationships generation (includes OSI spec)
+│   │       ├── prompts/                        # describe, relationships, metrics, repair and verify prompts
 │   │       ├── osi/
 │   │       │   ├── osi-spec.service.ts         # Dynamic OSI spec fetcher
 │   │       │   ├── spec.ts                     # Static fallback spec
@@ -4167,19 +3923,16 @@ apps/api/
 │   ├── llm/
 │   │   ├── llm.module.ts                       # NestJS module
 │   │   ├── llm.service.ts                      # Multi-provider LLM service
-│   │   ├── llm.controller.ts                   # Provider listing endpoint
-│   │   └── providers/
-│   │       ├── openai.provider.ts              # OpenAI implementation
-│   │       ├── anthropic.provider.ts           # Anthropic implementation
-│   │       └── azure.provider.ts               # Azure OpenAI implementation
+│   │   ├── llm-providers.controller.ts         # Provider configuration and listing endpoints
+│   │   └── llm-provider.service.ts             # Stored providers
 │   └── connections/
 │       └── drivers/
 │           ├── driver.interface.ts             # DiscoveryDriver interface added
 │           ├── postgresql.driver.ts            # PostgreSQL discovery implementation
-│           └── index.ts                        # getDiscoveryDriver factory added
+│           └── index.ts                        # getDiscoveryDriver factory (PostgreSQL, Snowflake, S3, Azure Blob, ...)
 └── test/
-    ├── semantic-models.integration.spec.ts     # 33 integration tests
-    ├── discovery.integration.spec.ts           # 19 integration tests
+    ├── semantic-models.integration.spec.ts     # integration tests
+    ├── discovery.integration.spec.ts           # integration tests
     └── fixtures/
         └── test-data.factory.ts                # createMockSemanticModel helper
 ```
@@ -4201,7 +3954,7 @@ apps/web/
     ├── pages/
     │   ├── SemanticModelsPage.tsx              # List page
     │   ├── NewSemanticModelPage.tsx            # 3-step wizard (permission gate)
-    │   └── SemanticModelDetailPage.tsx         # 5-tab detail view
+    │   └── SemanticModelDetailPage.tsx         # 7-tab detail view
     ├── services/
     │   ├── catalog.ts                          # Catalog API client
     │   └── api.ts                              # API functions (modified)
@@ -4209,7 +3962,7 @@ apps/web/
     │   └── index.ts                            # TypeScript types (modified)
     └── __tests__/
         └── pages/
-            └── SemanticModelsPage.test.tsx     # 28 frontend tests
+            └── SemanticModelsPage.test.tsx     # frontend tests
 ```
 
 ### Configuration Files (Modified)
@@ -4225,8 +3978,8 @@ apps/web/
 └── src/
     ├── App.tsx                                 # Added routes: /semantic-models, /semantic-models/new, /semantic-models/:id
     └── components/
-        └── navigation/
-            └── Sidebar.tsx                     # Added sidebar entry with AccountTreeIcon
+        └── shell/
+            └── navigation.ts                   # The "Semantic models" destination
 ```
 
 ---
@@ -4239,7 +3992,7 @@ apps/web/
 
 File: `apps/api/test/semantic-models.integration.spec.ts`
 
-**Coverage (33 tests):**
+**Coverage (main cases):**
 
 **GET /api/semantic-models**
 - ✅ 401 if not authenticated
@@ -4310,7 +4063,7 @@ cd apps/api && npm test -- semantic-models.integration
 
 File: `apps/api/test/discovery.integration.spec.ts`
 
-**Coverage (19 tests):**
+**Coverage (main cases):**
 
 **GET /api/connections/:id/databases**
 - ✅ 401 if not authenticated
@@ -4352,7 +4105,7 @@ cd apps/api && npm test -- discovery.integration
 
 File: `apps/api/src/semantic-models/agent/osi/__tests__/osi-spec.service.spec.ts`
 
-**Coverage (10 tests):**
+**Coverage (main cases):**
 
 **Spec Fetching**
 - ✅ Fetches spec YAML from GitHub on first call
@@ -4381,9 +4134,9 @@ cd apps/api && npm test -- osi-spec.service
 
 File: `apps/api/src/semantic-models/agent/utils/__tests__/inject-field-data-types.spec.ts`
 
-**Coverage (16 tests):**
+**Coverage (main cases):**
 
-**injectFieldDataTypes() (9 tests)**
+**injectFieldDataTypes()**
 - ✅ Injects data_type, native_type, is_nullable, is_primary_key into field ai_context
 - ✅ Converts string ai_context to object before injection
 - ✅ Creates ai_context object if null or undefined
@@ -4394,7 +4147,7 @@ File: `apps/api/src/semantic-models/agent/utils/__tests__/inject-field-data-type
 - ✅ Does not mutate original dataset
 - ✅ Works with multiple fields per dataset
 
-**injectRelationshipDataTypes() (7 tests)**
+**injectRelationshipDataTypes()**
 - ✅ Injects column_types into relationship ai_context
 - ✅ Creates ai_context object if it doesn't exist
 - ✅ Creates column_types with from_columns and to_columns
@@ -4414,12 +4167,10 @@ cd apps/api && npm test -- inject-field-data-types
 
 File: `apps/api/src/semantic-models/agent/__tests__/table-by-table-agent.spec.ts`
 
-**New Coverage (6 additional tests):**
+**Coverage (main cases):**
 
 **OSI Spec Integration**
 - ✅ osiSpecText is set in initial agent state
-- ✅ osiSpecText is passed to discover-and-generate node
-- ✅ OSI spec YAML is included in dataset generation prompt
 - ✅ OSI spec YAML is included in relationships generation prompt
 
 **Field Data Type Validation**
@@ -4443,7 +4194,7 @@ cd apps/api && npm test -- table-by-table-agent
 
 File: `apps/web/src/__tests__/pages/SemanticModelsPage.test.tsx`
 
-**Coverage (28 tests):**
+**Coverage (main cases):**
 
 **Page Layout**
 - ✅ Renders page title
@@ -4535,7 +4286,7 @@ SEMANTIC_MODEL_CONCURRENCY=5  # Default: 5, Range: 1-20 (parallel table processi
 ```
 
 **Validation:**
-- At least one LLM provider must be configured
+- Generation needs an LLM provider: one stored in Administration > LLM providers, else these variables
 - Missing LLM configuration will cause semantic model generation to fail
 - Other features (connections, storage, etc.) work without LLM config
 - `SEMANTIC_MODEL_CONCURRENCY` is optional (defaults to 5 if not set, clamped to 1-20 range)
@@ -4549,11 +4300,11 @@ Added to `apps/api/package.json`:
 ```json
 {
   "dependencies": {
-    "@langchain/langgraph": "^0.0.20",
-    "@langchain/core": "^0.1.30",
-    "@langchain/openai": "^0.0.20",
-    "@langchain/anthropic": "^0.1.10",
-    "js-yaml": "^4.1.0"
+    "@langchain/langgraph": "^1.1.4",
+    "@langchain/core": "^1.1.19",
+    "@langchain/openai": "^1.2.5",
+    "@langchain/anthropic": "^1.3.15",
+    "js-yaml": "^4.1.1"
   },
   "devDependencies": {
     "@types/js-yaml": "^4.0.9"
@@ -4566,11 +4317,11 @@ Added to `apps/web/package.json`:
 ```json
 {
   "dependencies": {
-    "react-markdown": "^9.0.0",
-    "react-syntax-highlighter": "^15.5.0"
+    "react-markdown": "^8.0.7",
+    "react-syntax-highlighter": "^15.6.6"
   },
   "devDependencies": {
-    "@types/react-syntax-highlighter": "^15.5.0"
+    "@types/react-syntax-highlighter": "^15.5.13"
   }
 }
 ```
@@ -4622,20 +4373,20 @@ The Semantic Models feature provides an AI-powered, autonomous way to generate s
 - **Advanced agent architecture** using LangGraph with table-by-table pipeline
 - **Real-time progress streaming** via direct SSE with Fastify hijack
 - **Multi-provider LLM support** with pluggable architecture
-- **Dynamic OSI specification fetching** for always-current compliance
+- **Pinned OSI specification fetching** with a bundled fallback
 - **Hybrid metadata enrichment** combining LLM descriptions with programmatic data type injection
 - **Zero hallucination on technical metadata** through programmatic field data type injection
 - **Intelligent relationship inference** beyond explicit foreign keys
-- **Comprehensive discovery** for PostgreSQL databases (extensible to other DBs)
+- **Discovery** for PostgreSQL, Snowflake, S3 and Azure Blob (extensible to other DBs)
 - **Security and safety** with read-only queries, timeouts, and row limits
 - **RBAC enforcement** at API and UI levels
 - **Type safety** with TypeScript and Zod validation
-- **Testability** with comprehensive unit and integration tests (80+ tests)
+- **Testability** with unit and integration tests
 - **Downstream correctness** enabling accurate SQL generation in Data Agent
 
 **Key Innovations:**
 
-1. **Dynamic Spec Fetching**: Always uses latest OSI spec from GitHub with graceful fallback
+1. **Spec Fetching**: Uses the pinned OSI release from GitHub with graceful fallback
 2. **Programmatic Type Injection**: Zero LLM hallucination on data types by injecting from database system catalogs
 3. **Table-by-Table Pipeline**: ~80% token reduction vs ReAct while improving quality
 4. **Parallel Table Processing**: 5-10x speedup with configurable concurrency (no quality degradation)
