@@ -114,6 +114,21 @@ const embeddingWrites = (writes: Run[][]) => writes.filter(isEmbeddingWrite);
 const rowsOf = (runs: Run[], cypher: string) => runs.find((r) => r.cypher === cypher)?.params.rows ?? [];
 
 describe('BusinessProjectionService', () => {
+  it('a refusal before the main write, or before the vectors, ends the refresh and leaves it stale (#772)', async () => {
+    for (const allowed of [0, 1]) {
+      const { service, neo, prisma } = setup({ layer: layerOf('people') });
+      const refusal = new Error('not yours');
+      let left = allowed;
+      const beforeBatch = async () => {
+        if (left-- <= 0) throw refusal;
+      };
+      await expect(service.refresh('ont-1', undefined, { beforeBatch })).rejects.toBe(refusal);
+      expect(neo.writes).toHaveLength(1 + allowed); // the indexes, and the main write
+      expect(embeddingWrites(neo.writes)).toHaveLength(0);
+      expect(prisma.$executeRaw).toHaveBeenCalledTimes(1); // marked stale, never cleared
+    }
+  });
+
   it('full refresh writes every node and edge of the example, in one transaction', async () => {
     const { service, neo, neoVector } = setup({ layer: layerOf('people') });
     const result = await service.refresh(ONTOLOGY_ID);

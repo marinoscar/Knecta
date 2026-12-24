@@ -5,10 +5,9 @@ import {
   BadRequestException,
   ConflictException,
   Optional,
-  type OnApplicationBootstrap,
 } from '@nestjs/common';
-import { HttpAdapterHost } from '@nestjs/core';
 import { EventEmitter2 } from '@nestjs/event-emitter';
+import type { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { NeoOntologyService } from './neo-ontology.service';
 import { JoinPathResolverService } from './join-paths/join-path-resolver.service';
@@ -35,15 +34,12 @@ import type { EmbeddingOutcome } from './build/embedding-outcome';
 import { assertNotDeleting } from './deletion/deletion-guard';
 import { toDeletionView } from './deletion/deletion-steps';
 import { OntologyDeletionService } from './deletion/ontology-deletion.service';
-import { OntologyBuildRecorder, type BuildSnapshot } from './build/ontology-build-recorder';
+import { BuildClaimLostError, OntologyBuildRecorder, type BuildSnapshot } from './build/ontology-build-recorder';
 import {
   ONTOLOGY_BUILDING,
   OntologyBuildService,
   type BuildClaim,
 } from './build/ontology-build.service';
-
-/** Error message of an ontology whose build was cut short by an API restart (#535, #696). */
-export const CREATION_INTERRUPTED_MESSAGE = 'The build was interrupted by an API restart. Try the build again.';
 
 /**
  * What the list, get and availability routes load with an ontology: its
@@ -111,9 +107,9 @@ function buildAuditFields({ status, steps }: Pick<BuildSnapshot, 'status' | 'ste
 }
 
 @Injectable()
-export class OntologiesService implements OnApplicationBootstrap {
+export class OntologiesService {
   private readonly logger = new Logger(OntologiesService.name);
-  /** Ontologies whose background build is running in this process (#535). */
+  /** Ontologies whose background build is running in this process (#535). Tests wait for it to be empty. */
   private readonly runningBuilds = new Set<string>();
 
   constructor(
@@ -127,51 +123,8 @@ export class OntologiesService implements OnApplicationBootstrap {
     @Optional() private readonly businessProjection?: BusinessProjectionService,
     @Optional() private readonly events?: EventEmitter2,
     @Optional() private readonly builds?: OntologyBuildService,
-    @Optional() private readonly host?: HttpAdapterHost,
     @Optional() private readonly deletions?: OntologyDeletionService,
   ) {}
-
-  /**
-   * Start-up sweep (#535). A creation build lives in the API process, so an
-   * ontology still `creating` when the API starts was cut short by a restart:
-   * nothing will finish it. Mark it failed so the person can try the build
-   * again or delete the ontology. Never throws: a failure here is logged, not fatal.
-   *
-   * The recorded builds come second (OB.4): how one ended depends on the
-   * status its ontology ends with. A maintenance command loads the application
-   * without a server and sweeps nothing: the builds it finds may be running in
-   * the API beside it.
-   */
-  async onApplicationBootstrap(): Promise<void> {
-    if (this.host && !this.host.httpAdapter) return;
-    await this.sweepInterruptedCreations();
-    await this.builds?.sweepInterrupted(this.runningBuilds);
-  }
-
-  private async sweepInterruptedCreations(): Promise<void> {
-    try {
-      const rows =
-        (await this.prisma.ontology.findMany({
-          where: { status: 'creating' },
-          select: { id: true },
-        })) ?? [];
-      const ids = rows.map((row) => row.id).filter((id) => !this.runningBuilds.has(id));
-      if (ids.length === 0) return;
-      const { count } = await this.prisma.ontology.updateMany({
-        where: { id: { in: ids }, status: 'creating' },
-        data: { status: 'failed', errorMessage: CREATION_INTERRUPTED_MESSAGE },
-      });
-      this.logger.warn(
-        `Marked ${count} ontologies failed: their build was interrupted by an API restart (${ids.join(', ')})`,
-      );
-    } catch (error) {
-      this.logger.error(
-        `Could not check for interrupted ontology creations at start-up: ${
-          error instanceof Error ? error.message : String(error)
-        }`,
-      );
-    }
-  }
 
   /**
    * List ontologies with pagination and filtering
@@ -240,11 +193,11 @@ export class OntologiesService implements OnApplicationBootstrap {
    * Create a new ontology from semantic model and wait for the whole build
    * (graph, business seed, audit). Used where the caller needs the finished
    * ontology (benchmark suite installs); the HTTP route uses
-   * `createInBackground`.
+   * `createInBackground`. Rejects when the claim of the build is lost.
    */
   async create(dto: CreateOntologyDto, userId: string) {
-    const { ontology, model, sources } = await this.createRecord(dto, userId);
-    return this.build(ontology, model, sources, userId, await this.startBuild(ontology.id, userId));
+    const { ontology, model, sources, recorder } = await this.createRecord(dto, userId);
+    return this.whileHeld(recorder, ontology.id, () => this.build(ontology, model, sources, userId, recorder));
   }
 
   /**
@@ -256,10 +209,7 @@ export class OntologiesService implements OnApplicationBootstrap {
    * build that throws does not leave the row in `creating`.
    */
   async createInBackground(dto: CreateOntologyDto, userId: string) {
-    const { ontology, model, sources } = await this.createRecord(dto, userId);
-    const id: string = ontology.id;
-    this.runningBuilds.add(id);
-    const recorder = await this.startBuild(id, userId);
+    const { ontology, model, sources, recorder } = await this.createRecord(dto, userId);
     return this.inBackground(ontology, recorder, () => this.build(ontology, model, sources, userId, recorder));
   }
 
@@ -272,36 +222,75 @@ export class OntologiesService implements OnApplicationBootstrap {
     const id: string = ontology.id;
     this.runningBuilds.add(id);
     const answer = this.mapOntology({ ...ontology, build: recorder.snapshot() });
-    void work()
-      .catch(async (error) => {
+    const marked = async () => {
+      try {
+        await work();
+      } catch (error) {
+        if (error instanceof BuildClaimLostError) throw error;
         const reason = error instanceof Error ? error.message : String(error);
         this.logger.error(`Background build of ontology ${id} failed (${errorClass(error)})`);
-        try {
-          // Only a row still `creating`: a build that failed after the graph
-          // was built (the audit write, say) keeps its `ready` graph.
-          const { count } = await this.prisma.ontology.updateMany({
-            where: { id, status: 'creating' },
-            data: { status: 'failed', errorMessage: reason },
-          });
-          // Does nothing when the build has ended.
-          await recorder.finish(count > 0 ? 'failed' : 'partial');
-        } catch (markError) {
-          this.logger.error(
-            `Could not mark ontology ${id} failed (${errorClass(markError)})`,
-          );
-        }
+        // Only a row still `creating`: a build that failed after the graph
+        // was built (the audit write, say) keeps its `ready` graph.
+        const failed = await recorder.writeAlone((tx) =>
+          tx.ontology.updateMany({ where: { id, status: 'creating' }, data: { status: 'failed', errorMessage: reason } }),
+        );
+        // Does nothing when the build has ended.
+        await recorder.finish(failed?.count ? 'failed' : 'partial');
+      }
+    };
+    void this.whileHeld(recorder, id, marked)
+      .catch((error) => {
+        if (error instanceof BuildClaimLostError) return;
+        this.logger.error(`Could not mark ontology ${id} failed (${errorClass(error)})`);
       })
       .finally(() => this.runningBuilds.delete(id));
     return answer;
   }
 
-  /** Check the semantic model and create the PG record with status 'creating'. */
+  /**
+   * Runs a build. One that lost its claim (#772) has stopped by itself and
+   * written nothing more: this says so once, and rejects with that error.
+   */
+  private async whileHeld<T>(recorder: OntologyBuildRecorder, id: string, work: () => Promise<T>): Promise<T> {
+    try {
+      return await work();
+    } catch (error) {
+      if (error instanceof BuildClaimLostError) {
+        this.logger.warn(`Build of ontology ${id} stopped: this process no longer holds it`);
+        this.joinPathResolver.invalidate(id);
+        this.groundingService?.invalidate(id);
+        await this.removeGraphIfGoing(id);
+      }
+      throw error;
+    } finally {
+      recorder.close();
+    }
+  }
+
+  /**
+   * The last batch of a build that lost its claim can commit after a deletion
+   * found the graph empty: its nodes would then belong to no ontology for
+   * ever. So the status is read once that write has settled. A deletion that
+   * starts later finds the nodes itself, and a rebuild replaces them. Never throws.
+   */
+  private async removeGraphIfGoing(id: string): Promise<void> {
+    try {
+      const ontology = await this.prisma.ontology.findUnique({ where: { id }, select: { status: true } });
+      if (ontology && ontology.status !== 'deleting') return;
+      await this.neoOntologyService.deleteGraph(id);
+    } catch (error) {
+      this.logger.warn(`Could not check for, or remove, what a stopped build of ontology ${id} left in the graph (${errorClass(error)})`);
+    }
+  }
+
+  /** Check the semantic model and create the PG record with status 'creating', and its build with it. */
   private async createRecord(dto: CreateOntologyDto, userId: string) {
     const readModel = () =>
       this.modelToBuild(dto.semanticModelId, () =>
         new NotFoundException(`Semantic model with ID ${dto.semanticModelId} not found`),
       );
     const { model, sources } = await readModel();
+    const build = this.builds?.creation(userId);
 
     const ontology = await this.prisma.ontology.create({
       data: {
@@ -310,6 +299,7 @@ export class OntologiesService implements OnApplicationBootstrap {
         semanticModelId: dto.semanticModelId,
         createdByUserId: userId,
         status: 'creating',
+        ...(build ? { build: { create: build.row } } : {}),
       },
       include: {
         semanticModel: {
@@ -325,7 +315,8 @@ export class OntologiesService implements OnApplicationBootstrap {
       throw error;
     });
 
-    return { ontology, model, sources };
+    const recorder = build?.start(ontology.id) ?? OntologyBuildRecorder.unrecorded(ontology.id, 'create', this.prisma);
+    return { ontology, model, sources, recorder };
   }
 
   /** The document of a semantic model a graph can be built from, and its connections: 400 unless it is `ready` and has one. */
@@ -395,31 +386,33 @@ export class OntologiesService implements OnApplicationBootstrap {
       : this.mapOntology(ontology);
   }
 
-  /** Starts the record of a creation. Never throws. */
-  private async startBuild(id: string, userId: string): Promise<OntologyBuildRecorder> {
-    return this.builds ? this.builds.start(id, userId) : OntologyBuildRecorder.unrecorded(id, 'create');
-  }
-
-  /** Records and logs a step that failed: its code and the kind of error only, because a message can hold content of the model. */
+  /**
+   * Records and logs a step that failed: its code and the kind of error only,
+   * because a message can hold content of the model. A lost claim is no
+   * failure of the step: it is thrown on and ends the build.
+   */
   private async stepFailed(recorder: OntologyBuildRecorder, id: string, key: BuildStepKey, error: unknown): Promise<void> {
+    if (error instanceof BuildClaimLostError) throw error;
     const code = buildErrorCode(error, key);
     this.logger.error(`Build of ontology ${id}: step ${key} failed (${code}, ${errorClass(error)})`);
     await recorder.stepEnded(key, 'failed', code);
   }
 
-  /** The first of the five steps of a build (epic #690, D2). Never throws: returns the counts, or the error that ends the build. */
+  /** The first of the five steps of a build (epic #690, D2). Throws only for a lost claim: returns the counts, or the error that ends the build. */
   private async loadGraph(
     recorder: OntologyBuildRecorder,
     id: string,
     model: any,
     options: { sources: readonly ModelSource[]; replaceGraph?: boolean },
   ): Promise<GraphLoad> {
+    const beforeBatch = () => recorder.prove();
     await recorder.stepStarted('load_graph', 0);
     try {
-      if (options.replaceGraph) await this.neoOntologyService.deleteGraph(id);
+      if (options.replaceGraph) await this.neoOntologyService.deleteGraph(id, { beforeBatch });
       const load = await this.neoOntologyService.loadGraph(id, model, {
         sources: options.sources,
         onProgress: (done, total) => recorder.advance('load_graph', done, total),
+        beforeBatch,
       });
       await recorder.stepEnded('load_graph', 'done');
       return load;
@@ -431,7 +424,7 @@ export class OntologiesService implements OnApplicationBootstrap {
 
   /**
    * The other four steps, each recorded with its real counts and how it ended;
-   * one that is done already does not run again. Never throws. A failed
+   * one that is done already does not run again. Throws only for a lost claim. A failed
    * `embed_graph` does not stop the next steps; after a failed `seed_concepts`
    * or `project_concepts` the later ones stay `waiting`.
    */
@@ -441,6 +434,7 @@ export class OntologiesService implements OnApplicationBootstrap {
     model: any,
     options: { onlyMissing?: boolean; seedConcepts: (seeder: BusinessSeedService) => Promise<ConceptStepResult> },
   ): Promise<void> {
+    const beforeBatch = () => recorder.prove();
     const failed = (key: BuildStepKey, error: unknown) => this.stepFailed(recorder, id, key, error);
 
     if (recorder.isOpen('embed_graph')) {
@@ -448,6 +442,7 @@ export class OntologiesService implements OnApplicationBootstrap {
       try {
         const outcome = await this.neoOntologyService.embedGraph(id, model, {
           onProgress: (done, total) => recorder.advance('embed_graph', done, total),
+          beforeBatch,
           ...(options.onlyMissing ? { onlyMissing: true } : {}),
         });
         await this.endEmbedding(recorder, 'embed_graph', outcome);
@@ -489,15 +484,18 @@ export class OntologiesService implements OnApplicationBootstrap {
     await recorder.stepStarted(projected ? 'embed_concepts' : 'project_concepts', 0);
     try {
       const result = await projection.refresh(id, undefined, {
+        beforeBatch,
         onProjectProgress: (done, total) => recorder.advance('project_concepts', done, total),
         onProjected: () => {
           projected = true;
-          void recorder.stepEnded('project_concepts', 'done');
-          void recorder.stepStarted('embed_concepts', 0);
+          // Written in this order. A lost claim shows at the next batch or step
+          recorder.stepEnded('project_concepts', 'done').catch(() => undefined);
+          recorder.stepStarted('embed_concepts', 0).catch(() => undefined);
         },
         onEmbedProgress: (done, total) => recorder.advance('embed_concepts', done, total),
       });
-      // Null: the ontology is gone, which the claim of the build prevents.
+      // Null: the ontology is being deleted or gone, which only a lost claim allows.
+      if (!result) await recorder.prove();
       if (!result) throw new Error('the ontology does not exist');
       await this.endEmbedding(recorder, 'embed_concepts', result.embedding);
     } catch (error) {
@@ -521,7 +519,8 @@ export class OntologiesService implements OnApplicationBootstrap {
    * transaction as the build row. The API reads the ontology, then its build:
    * it can answer `creating` with an ended build for one moment, but never
    * `ready` with this build still running. When only the build row cannot be
-   * written, the status is written alone. The
+   * written, the status is written alone. Either way only while the build is
+   * held: rejects with `BuildClaimLostError` otherwise. The
    * model hash marks what the graph was built from ("ontology out of date"
    * when the model changes, BM.6). Returns the ontology with its build.
    */
@@ -542,15 +541,14 @@ export class OntologiesService implements OnApplicationBootstrap {
             errorMessage: null,
             sourceModelHash: hashSemanticModel(model),
           };
-    const update = () =>
-      this.prisma.ontology.update({
-        // A restart of another process can end a build that still runs here, and the ontology be deleted since
-        where: { id, status: { not: 'deleting' } },
+    const update = (tx: Prisma.TransactionClient) =>
+      tx.ontology.update({
+        where: { id },
         data,
         include: { semanticModel: { select: { name: true, status: true } } },
       });
     // `finish` makes it `partial` when a step failed or never ran.
-    const ontology = (await recorder.finish(data.status === 'ready' ? 'completed' : 'failed', report, update)) ?? (await update());
+    const ontology = (await recorder.finish(data.status === 'ready' ? 'completed' : 'failed', report, update)) ?? (await recorder.writeAlone(update));
     return { ...ontology, build: recorder.snapshot() };
   }
 
@@ -638,7 +636,7 @@ export class OntologiesService implements OnApplicationBootstrap {
    */
   async rebuild(id: string, userId: string) {
     const job = await this.claimBuild(id, userId, 'rebuild');
-    return this.mapOntology(await this.runFullBuild(job));
+    return this.mapOntology(await this.whileHeld(job.recorder, id, () => this.runFullBuild(job)));
   }
 
   /** `rebuild` without the wait (#696): the checks and the claim are done, and the ontology comes back `creating`. */
@@ -684,7 +682,7 @@ export class OntologiesService implements OnApplicationBootstrap {
       data: { status: 'creating', errorMessage: null },
     });
     if (count === 0) throw new ConflictException({ code: ONTOLOGY_BUILDING, message: 'Ontology graph is already being built' });
-    return { recorder: OntologyBuildRecorder.unrecorded(id, kind), from: 'load_graph' };
+    return { recorder: OntologyBuildRecorder.unrecorded(id, kind, this.prisma), from: 'load_graph' };
   }
 
   /** All five steps of a rebuild or a retry, and everything that follows a new graph. */
@@ -698,7 +696,7 @@ export class OntologiesService implements OnApplicationBootstrap {
       // Verified queries written against the old graph may no longer run:
       // re-validate the active ones by dry run and disable the broken ones
       // (DA2.15). Before `ready`, so the end of the build carries the result.
-      const checked = await this.verifiedQueriesService?.revalidateForOntology(id, userId);
+      const checked = await this.verifiedQueriesService?.revalidateForOntology(id, userId, () => recorder.isHeld());
       if (checked) {
         report.verifiedQueries = {
           checked: checked.checked,

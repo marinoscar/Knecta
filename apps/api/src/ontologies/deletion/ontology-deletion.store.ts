@@ -3,14 +3,12 @@ import { randomUUID } from 'crypto';
 import type { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { OntologyBuildService } from '../build/ontology-build.service';
+import { abandoned } from '../worker-claim';
 import type { DeletionErrorCode } from './deletion-error-code';
 import { initialDeletionSteps, parseDeletionSteps, resumeSteps, type DeletionStep, type DeletionStepKey } from './deletion-steps';
 
 /** Body code of the 409 of a continuation while the deletion runs. */
 export const DELETION_RUNNING = 'DELETION_RUNNING';
-
-/** A running deletion without a sign of life for this long has no process behind it. Several times the heartbeat interval. */
-export const DELETION_STALE_MS = 2 * 60_000;
 
 /** The last transaction: the cascade of what no step counted, for example a chat created at the last moment. */
 const FINISH_TX_OPTIONS = { maxWait: 10_000, timeout: 60_000 };
@@ -95,7 +93,7 @@ export class OntologyDeletionStore {
   /** Running deletions nobody works on: released by a shutdown, or without a sign of life. Oldest first. */
   async findAbandoned(): Promise<string[]> {
     const rows = await this.prisma.ontologyDeletion.findMany({
-      where: this.abandoned(),
+      where: abandoned(),
       orderBy: { startedAt: 'asc' },
       select: { ontologyId: true },
     });
@@ -105,14 +103,14 @@ export class OntologyDeletionStore {
   /** Takes over an abandoned deletion; null when another process was faster or it is not abandoned. */
   async takeOver(ontologyId: string): Promise<DeletionClaim | null> {
     const row = await this.prisma.ontologyDeletion.findFirst({
-      where: { ontologyId, ...this.abandoned() },
+      where: { ontologyId, ...abandoned() },
       select: { steps: true, startedByUserId: true },
     });
     if (!row) return null;
     const claim: DeletionClaim = { ontologyId, token: randomUUID(), steps: resumeSteps(parseDeletionSteps(row.steps)), userId: row.startedByUserId };
     // The conditions again: one of several processes wins the update
     const { count } = await this.prisma.ontologyDeletion.updateMany({
-      where: { ontologyId, ...this.abandoned() },
+      where: { ontologyId, ...abandoned() },
       data: { claimToken: claim.token, heartbeatAt: new Date(), steps: asJson(claim.steps), attempt: { increment: 1 } },
     });
     return count > 0 ? claim : null;
@@ -165,13 +163,6 @@ export class OntologyDeletionStore {
 
   private held({ ontologyId, token }: DeletionClaim) {
     return { ontologyId, status: 'running', claimToken: token } as const;
-  }
-
-  private abandoned() {
-    return {
-      status: 'running' as const,
-      OR: [{ claimToken: null }, { heartbeatAt: { lt: new Date(Date.now() - DELETION_STALE_MS) } }],
-    };
   }
 
   private async audit(tx: Prisma.TransactionClient, claim: DeletionClaim, action: string, meta: Prisma.InputJsonObject): Promise<void> {

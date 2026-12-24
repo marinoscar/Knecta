@@ -59,6 +59,8 @@ export interface EmbedGraphOptions {
   onProgress?: EmbeddingProgress;
   /** Embed only the nodes that have no vector yet (the retry of a failed step). */
   onlyMissing?: boolean;
+  /** Awaited before each batch of vectors is stored; what it throws ends the work and is thrown. */
+  beforeBatch?: BatchHooks['beforeBatch'];
 }
 
 export interface LoadGraphOptions {
@@ -66,6 +68,8 @@ export interface LoadGraphOptions {
   sources?: readonly SourceRef[];
   /** Called after each batch with the nodes written so far and the nodes the whole graph has. */
   onProgress?: (done: number, total: number) => void;
+  /** Awaited before each batch. What it throws ends the load and is thrown, and then nothing is deleted either. */
+  beforeBatch?: BatchHooks['beforeBatch'];
 }
 
 /**
@@ -326,7 +330,9 @@ export class NeoOntologyService {
    * the size of the model does not decide the memory Neo4j needs (epic #690,
    * OB.3). It still ends whole or not at all: when a batch fails, or Neo4j
    * holds other counts than the model gives, what was written is deleted and
-   * the original error is thrown.
+   * the original error is thrown. Only `beforeBatch` can forbid that: it is
+   * asked before each batch of the deletion too, because the graph may be
+   * another build's by then (#772).
    */
   async loadGraph(
     ontologyId: string,
@@ -341,6 +347,15 @@ export class NeoOntologyService {
     // The names the rows refer to, which is all their expected counts need
     const written: Mutable<GraphCountInput> = { datasetNodes: [], fieldNodes: [], relationshipEdges: [], metricNodes: [] };
     let done = 0;
+    let refused = false;
+    const beforeBatch = async () => {
+      try {
+        await options.beforeBatch?.();
+      } catch (error) {
+        refused = true;
+        throw error;
+      }
+    };
     const writeAll = async <T extends { yaml: string }>(
       cypher: string,
       param: string,
@@ -349,6 +364,7 @@ export class NeoOntologyService {
       areNodes = true,
     ) => {
       for await (const batch of batchesOf(source, { weigh: (r) => r.yaml.length, maxWeight: MAX_BATCH_YAML_CHARS })) {
+        await beforeBatch();
         await this.neoGraphService.writeTransaction((tx) => tx.run(cypher, { [param]: batch, ontologyId }));
         wrote(batch);
         if (areNodes) done += batch.length;
@@ -374,13 +390,16 @@ export class NeoOntologyService {
       await writeAll(CREATE_METRICS, 'metrics', rows.metrics(), (batch) =>
         written.metricNodes.push(...batch.map(({ datasets }) => ({ datasets }))),
       );
+      await beforeBatch();
       await this.neoGraphService.writeTransaction((tx) => tx.run(CREATE_META, { meta: rows.meta, ontologyId }));
       await this.checkCounts(ontologyId, graphPayloadCounts(written));
       options.onProgress?.(rows.nodeCount, rows.nodeCount);
     } catch (error) {
+      if (refused) throw error;
       try {
-        await this.deleteGraph(ontologyId);
+        await this.deleteGraph(ontologyId, { beforeBatch });
       } catch (cleanupError) {
+        if (refused) throw cleanupError;
         this.logger.error(
           `Could not remove the unfinished graph of ontology ${ontologyId}: ${
             cleanupError instanceof Error ? cleanupError.message : String(cleanupError)
@@ -408,7 +427,8 @@ export class NeoOntologyService {
   /**
    * Generate and store the embeddings of a graph `loadGraph` has written. The
    * input is built from the model again, so the rows of the load are not kept.
-   * A provider or a write that fails is in the outcome, not thrown.
+   * A provider or a write that fails is in the outcome, not thrown; what
+   * `beforeBatch` throws is.
    *
    * With `onlyMissing` the outcome counts only the nodes that had no vector
    * (`total` 0 when none is missing); it throws when they cannot be read.
@@ -463,7 +483,7 @@ export class NeoOntologyService {
   private async generateAndStoreEmbeddings(
     ontologyId: string,
     input: GraphEmbeddingInput,
-    { onProgress, onlyMissing }: EmbedGraphOptions = {},
+    { onProgress, onlyMissing, beforeBatch }: EmbedGraphOptions = {},
   ): Promise<EmbeddingOutcome> {
     let items: GraphEmbeddingItem[] = [
       ...input.datasets.map((d) => ({ kind: 'Dataset' as const, ...d })),
@@ -496,6 +516,7 @@ export class NeoOntologyService {
             : metricEmbeddingText(item),
       batchSize: EMBEDDING_BATCH_SIZE,
       storeBatch: (batch, vectors) => this.storeGraphEmbeddings(ontologyId, batch, vectors),
+      beforeStore: beforeBatch,
       onProgress,
     });
 

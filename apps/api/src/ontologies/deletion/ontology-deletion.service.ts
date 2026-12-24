@@ -17,6 +17,7 @@ import { JoinPathResolverService } from '../join-paths/join-path-resolver.servic
 import { NeoOntologyService } from '../neo-ontology.service';
 import { announceDeletion } from '../ontology-events';
 import { ValueIndexService } from '../value-index/value-index.service';
+import { ABANDONED_CHECK_INTERVAL_MS, HEARTBEAT_INTERVAL_MS } from '../worker-claim';
 import { classifyDeletionError, type DeletionErrorCode } from './deletion-error-code';
 import { isOntologyDeleting } from './deletion-guard';
 import {
@@ -31,10 +32,6 @@ import {
 import { advanceStep, countSteps, DELETION_STEP_KEYS, endStep, failStep, startStep, type DeletionStepKey } from './deletion-steps';
 import { DELETION_RUNNING, OntologyDeletionStore, type DeletionClaim } from './ontology-deletion.store';
 
-/** A sign of life while one batch, a count or a wait takes long. Well below `DELETION_STALE_MS`. */
-export const HEARTBEAT_INTERVAL_MS = 20_000;
-/** How often an API process looks for deletions whose process died. */
-export const RESUME_INTERVAL_MS = 30_000;
 /** Progress is stored with a batch, at most this often. */
 export const PROGRESS_INTERVAL_MS = 1_000;
 /** Waits between the three tries of a step that failed for a passing reason. */
@@ -97,7 +94,7 @@ export class OntologyDeletionService implements OnApplicationBootstrap, OnModule
   // ─── Lifecycle ────────────────────────────────────────────────────────────
 
   /**
-   * Goes on with abandoned deletions, now and every `RESUME_INTERVAL_MS`: after
+   * Goes on with abandoned deletions, now and every `ABANDONED_CHECK_INTERVAL_MS`: after
    * a quick restart the last sign of life is still recent, and another API
    * process can die while this one runs. Start-up does not wait for it. A
    * maintenance command, which has no server, resumes nothing.
@@ -105,11 +102,11 @@ export class OntologyDeletionService implements OnApplicationBootstrap, OnModule
   onApplicationBootstrap(): void {
     if (this.host && !this.host.httpAdapter) return;
     void this.resumeAbandoned();
-    this.resumeTimer = setInterval(() => void this.resumeAbandoned(), RESUME_INTERVAL_MS);
+    this.resumeTimer = setInterval(() => void this.resumeAbandoned(), ABANDONED_CHECK_INTERVAL_MS);
     this.resumeTimer.unref();
   }
 
-  /** Gives the running deletions back, so the next process takes them over at once. A batch under way ends; the next one is not started. */
+  /** Gives the running deletions back, so the next process takes them over at once. A batch under way ends; the next one is not started. A signal calls it too (`common/shutdown.ts`). */
   async onModuleDestroy(): Promise<void> {
     this.closing = true;
     clearInterval(this.resumeTimer);

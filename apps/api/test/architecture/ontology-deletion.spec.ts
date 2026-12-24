@@ -29,10 +29,10 @@ describe('deletion of an ontology (architecture)', () => {
     expect(text).not.toMatch(/\$(queryRaw|executeRaw)/);
   });
 
-  it('only the deletion itself uses the rows file and the store, and only the ontologies service the deletion', () => {
+  it('only the deletion itself uses the rows file and the store, and only the ontologies service the deletion, besides its release at shutdown', () => {
     expect(matching(/\/deletion-rows['"]/)).toEqual([`${DIR}ontology-deletion.service.ts`]);
     expect(matching(/\/ontology-deletion\.store['"]/)).toEqual([`${DIR}ontology-deletion.service.ts`, 'ontologies/ontologies.module.ts']);
-    expect(matching(/\/ontology-deletion\.service['"]/)).toEqual(['ontologies/ontologies.module.ts', 'ontologies/ontologies.service.ts']);
+    expect(matching(/\/ontology-deletion\.service['"]/)).toEqual(['main.ts', 'ontologies/ontologies.module.ts', 'ontologies/ontologies.service.ts']);
   });
 
   it('no MCP tool and no Data Agent code reaches a deletion', () => {

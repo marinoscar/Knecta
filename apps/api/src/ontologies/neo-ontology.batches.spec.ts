@@ -114,6 +114,47 @@ describe('NeoOntologyService batches', () => {
     expect(logged).toHaveBeenCalledWith(expect.stringContaining('still down'));
   });
 
+  describe('beforeBatch (#772)', () => {
+    const refusal = new Error('not yours');
+    /** Lets `allowed` batches go. */
+    const gate = (allowed: number) => {
+      let left = allowed;
+      return jest.fn(async () => {
+        if (left-- <= 0) throw refusal;
+      });
+    };
+
+    it('is asked before each batch and the last node', async () => {
+      const { service, store } = setup();
+      const beforeBatch = jest.fn(async () => undefined);
+      await service.loadGraph(ONTOLOGY_ID, model(1200, 2), { beforeBatch });
+      expect(beforeBatch).toHaveBeenCalledTimes(store.transactions.length - 1); // not for the indexes
+    });
+
+    it.each([0, 1, 4])('a refusal after %i batches is thrown, and nothing is deleted', async (allowed) => {
+      const { service, store } = setup();
+      await expect(service.loadGraph(ONTOLOGY_ID, model(1200, 2), { beforeBatch: gate(allowed) })).rejects.toBe(refusal);
+      expect(store.transactions).toHaveLength(1 + allowed);
+      expect(store.deletions).toEqual([]);
+    });
+
+    it('a load that failed deletes nothing once it is refused', async () => {
+      const { service, store } = setup({ failWrite: (query) => (query.includes('CREATE (fld:Field') ? new Error('down') : undefined) });
+      const logged = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+      // 2 batches of datasets, the failed one of fields, then the cleanup
+      await expect(service.loadGraph(ONTOLOGY_ID, model(1200, 2), { beforeBatch: gate(3) })).rejects.toBe(refusal);
+      expect(store.deletions).toEqual([]);
+      expect(store.nodes.Dataset).toBe(1200);
+      expect(logged).not.toHaveBeenCalled();
+    });
+
+    it('the cleanup of a failed load stops at the batch that is refused', async () => {
+      const { service, store } = setup({ failWrite: (query) => (query.includes('CREATE (mt:Metric') ? new Error('down') : undefined) });
+      await expect(service.loadGraph(ONTOLOGY_ID, model(1200, 2), { beforeBatch: gate(8 + 1) })).rejects.toBe(refusal);
+      expect(store.deletions).toEqual(['Field']);
+    });
+  });
+
   it.each([
     ['nodes', { Field: 5 }, 'Field 5 instead of 4'],
     ['edges', { RELATES_TO: 2 }, 'RELATES_TO 2 instead of 1'],

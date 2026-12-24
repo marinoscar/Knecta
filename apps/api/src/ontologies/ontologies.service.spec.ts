@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, Logger, NotFoundException } from '@nestjs/common';
-import { CREATION_INTERRUPTED_MESSAGE, OntologiesService } from './ontologies.service';
+import { OntologiesService } from './ontologies.service';
 
 /** Every text of the graph got its vector. */
 const embedGraph = jest.fn(async () => ({ total: 3, stored: 3, failed: 0, noProvider: false, errorCode: null }));
@@ -417,67 +417,6 @@ describe('OntologiesService passes the sources of the model to the graph load (#
   });
 });
 
-describe('OntologiesService.onApplicationBootstrap (#535)', () => {
-  beforeEach(() => {
-    jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
-    jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
-  });
-
-  afterEach(() => {
-    jest.restoreAllMocks();
-  });
-
-  it('marks ontologies left in creating as failed', async () => {
-    const t = creationSetup();
-    t.prisma.ontology.findMany.mockResolvedValue([{ id: 'old-1' }, { id: 'old-2' }]);
-    t.prisma.ontology.updateMany.mockResolvedValue({ count: 2 });
-
-    await t.service.onApplicationBootstrap();
-
-    expect(t.prisma.ontology.findMany).toHaveBeenCalledWith({ where: { status: 'creating' }, select: { id: true } });
-    expect(t.prisma.ontology.updateMany).toHaveBeenCalledWith({
-      where: { id: { in: ['old-1', 'old-2'] }, status: 'creating' },
-      data: { status: 'failed', errorMessage: CREATION_INTERRUPTED_MESSAGE },
-    });
-  });
-
-  it('leaves a build that is running in this process alone', async () => {
-    const graph = heldGraph();
-    const t = creationSetup({ loadGraph: graph.loadGraph });
-    await t.service.createInBackground(t.dto, 'user-1');
-
-    t.prisma.ontology.findMany.mockResolvedValue([{ id: t.ontologyId }]);
-    await t.service.onApplicationBootstrap();
-    expect(t.prisma.ontology.updateMany).not.toHaveBeenCalled();
-
-    t.prisma.ontology.findMany.mockResolvedValue([{ id: t.ontologyId }, { id: 'old-1' }]);
-    t.prisma.ontology.updateMany.mockResolvedValue({ count: 1 });
-    await t.service.onApplicationBootstrap();
-    expect(t.prisma.ontology.updateMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { id: { in: ['old-1'] }, status: 'creating' } }),
-    );
-
-    graph.release({ nodeCount: 1, relationshipCount: 0 });
-    await t.settled();
-    expect(t.row.status).toBe('ready');
-  });
-
-  it('writes nothing when no ontology is creating', async () => {
-    const t = creationSetup();
-    await t.service.onApplicationBootstrap();
-    expect(t.prisma.ontology.updateMany).not.toHaveBeenCalled();
-  });
-
-  it.each(['findMany', 'updateMany'])('does not throw when %s fails', async (method) => {
-    const t = creationSetup();
-    t.prisma.ontology.findMany.mockResolvedValue([{ id: 'old-1' }]);
-    t.prisma.ontology[method].mockRejectedValue(new Error('database down'));
-
-    await expect(t.service.onApplicationBootstrap()).resolves.toBeUndefined();
-    expect(Logger.prototype.error).toHaveBeenCalledWith(expect.stringContaining('database down'));
-  });
-});
-
 describe('OntologiesService recorded builds (OB.4, #694)', () => {
   const steps = [
     { key: 'load_graph', state: 'done', done: 10501, total: 10501, errorCode: null },
@@ -485,7 +424,7 @@ describe('OntologiesService recorded builds (OB.4, #694)', () => {
   ];
   const build = { kind: 'create', status: 'running', steps, report: null, startedAt: new Date(), finishedAt: null };
 
-  function setup(host?: any) {
+  function setup() {
     const prisma: any = {
       ontology: {
         findMany: jest.fn().mockResolvedValue([]),
@@ -494,10 +433,8 @@ describe('OntologiesService recorded builds (OB.4, #694)', () => {
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       },
     };
-    const builds: any = { sweepInterrupted: jest.fn().mockResolvedValue(undefined) };
-    const none = undefined;
-    const service = new OntologiesService(prisma, {} as any, {} as any, none, none, none, none, none, none, builds, host);
-    return { prisma, builds, service };
+    const service = new OntologiesService(prisma, {} as any, {} as any);
+    return { prisma, service };
   }
 
   it('list and get return the build, null without a row; the list reads them in its one query', async () => {
@@ -512,36 +449,6 @@ describe('OntologiesService recorded builds (OB.4, #694)', () => {
     prisma.ontology.findUnique.mockResolvedValue({ id: 'a', build });
     expect((await service.getById('a')).build).toMatchObject({ status: 'running', percent: 27 });
   });
-
-  it('sweeps the builds after the ontologies, also when no ontology was creating or that sweep failed', async () => {
-    jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
-    jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
-    const { prisma, builds, service } = setup();
-    await service.onApplicationBootstrap();
-    expect(builds.sweepInterrupted).toHaveBeenCalledTimes(1);
-
-    prisma.ontology.findMany.mockResolvedValue([{ id: 'a' }]);
-    await service.onApplicationBootstrap();
-    expect(builds.sweepInterrupted.mock.invocationCallOrder[1]).toBeGreaterThan(
-      prisma.ontology.updateMany.mock.invocationCallOrder[0],
-    );
-
-    prisma.ontology.findMany.mockRejectedValue(new Error('down'));
-    await service.onApplicationBootstrap();
-    expect(builds.sweepInterrupted).toHaveBeenCalledTimes(3);
-    jest.restoreAllMocks();
-  });
-
-  it('sweeps nothing in a maintenance command, which has no HTTP adapter', async () => {
-    const command = setup({ httpAdapter: undefined });
-    await command.service.onApplicationBootstrap();
-    expect(command.prisma.ontology.findMany).not.toHaveBeenCalled();
-    expect(command.builds.sweepInterrupted).not.toHaveBeenCalled();
-
-    const api = setup({ httpAdapter: {} });
-    await api.service.onApplicationBootstrap();
-    expect(api.builds.sweepInterrupted).toHaveBeenCalledTimes(1);
-  });
 });
 
 describe('OntologiesService: an ontology that is being deleted (#747)', () => {
@@ -555,7 +462,7 @@ describe('OntologiesService: an ontology that is being deleted (#747)', () => {
       deleteAndWait: jest.fn(async () => undefined),
     };
     const none = undefined;
-    const service = new OntologiesService(prisma, {} as any, {} as any, none, none, none, none, none, none, none, none, deletions);
+    const service = new OntologiesService(prisma, {} as any, {} as any, none, none, none, none, none, none, none, deletions);
     return { prisma, deletions, service };
   };
 

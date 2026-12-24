@@ -49,6 +49,8 @@ export interface EmbedInBatchesOptions<T> {
   batchSize: number;
   /** Stores one batch; `vectors[i]` belongs to `items[i]`. */
   storeBatch: (items: T[], vectors: number[][]) => Promise<unknown>;
+  /** Awaited before every store; what it throws ends the run and is thrown (#772). */
+  beforeStore?: () => Promise<void>;
   /** `done` counts the items stored so far. It only grows. */
   onProgress?: (done: number, total: number) => void;
   /**
@@ -92,13 +94,13 @@ class EmbedBatchError extends Error {
  * only. A refusal that every batch would get, or 5 failed batches in a row,
  * starts no new batch: calls under way finish, waits before a retry end.
  *
- * Never throws and logs nothing: the caller reports the counts.
+ * Throws only what `beforeStore` throws, and logs nothing: the caller reports
+ * the counts.
  */
 export async function embedInBatches<T>(options: EmbedInBatchesOptions<T>): Promise<EmbedInBatchesResult> {
   const { provider, items, textOf, storeBatch, onProgress } = options;
   const batchSize = Math.max(1, Math.floor(options.batchSize) || 1);
   const sleep = options.sleep ?? ((ms: number, signal: AbortSignal) => delay(ms, undefined, { signal }));
-  const store = options.serializeStore === false ? storeBatch : oneAtATime(storeBatch);
 
   const total = items.length;
   const batches = Math.ceil(total / batchSize);
@@ -109,6 +111,19 @@ export async function embedInBatches<T>(options: EmbedInBatchesOptions<T>): Prom
   let failuresInARow = 0;
   let fatalKind: EmbedErrorKind | undefined;
   let firstKind: EmbedErrorKind | undefined;
+  let refusal: { error: unknown } | undefined;
+
+  const storeUnlessRefused = async (batch: T[], vectors: number[][]): Promise<unknown> => {
+    try {
+      await options.beforeStore?.();
+    } catch (error) {
+      refusal ??= { error };
+      stop.abort();
+      throw error;
+    }
+    return storeBatch(batch, vectors);
+  };
+  const store = options.serializeStore === false ? storeUnlessRefused : oneAtATime(storeUnlessRefused);
 
   const embed = async (texts: string[]): Promise<number[][]> => {
     for (let attempt = 0; ; attempt++) {
@@ -169,6 +184,7 @@ export async function embedInBatches<T>(options: EmbedInBatchesOptions<T>): Prom
   };
 
   await Promise.all(Array.from({ length: Math.min(EMBEDDING_CONCURRENCY, batches) }, worker));
+  if (refusal) throw (refusal as { error: unknown }).error;
 
   const errorKind = fatalKind ?? firstKind;
   return {

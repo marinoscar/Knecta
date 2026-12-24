@@ -280,6 +280,13 @@ describe('VerifiedQueriesService (DA2.15)', () => {
       expect(discovery.validateQuery).not.toHaveBeenCalled();
     });
 
+    it('writes nothing once the rebuild is no longer wanted (#772)', async () => {
+      await service.create(ONTOLOGY, { question: 'Works', sql: 'SELECT ok FROM sales' }, USER);
+      prisma._rows.get('vq-1').sql = 'SELECT amount FROM hr.salaries';
+      await expect(service.revalidateForOntology(ONTOLOGY, USER, async () => false)).resolves.toEqual({ checked: 0, disabled: [] });
+      expect(prisma._rows.get('vq-1').status).toBe('active');
+    });
+
     it('a failing rebuild does not re-validate', async () => {
       const spy = jest.spyOn(service, 'revalidateForOntology');
       const neo: any = { deleteGraph: jest.fn(), loadGraph: jest.fn().mockRejectedValue(new Error('down')) };

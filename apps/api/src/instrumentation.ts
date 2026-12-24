@@ -11,6 +11,7 @@ import {
 } from '@opentelemetry/semantic-conventions';
 import { diag, DiagConsoleLogger, DiagLogLevel } from '@opentelemetry/api';
 import { redactUrl } from './common/logger/redact-url';
+import { beforeExit } from './common/shutdown';
 
 // Enable OTEL diagnostics in development
 if (process.env.NODE_ENV === 'development' && process.env.OTEL_DEBUG === 'true') {
@@ -77,13 +78,14 @@ export function initializeOtel(): NodeSDK | null {
 
   console.log(`OpenTelemetry initialized - exporting to ${endpoint}`);
 
-  // Graceful shutdown
-  process.on('SIGTERM', () => {
-    sdk.shutdown()
-      .then(() => console.log('OpenTelemetry SDK shut down'))
-      .catch((err) => console.error('Error shutting down OTEL SDK', err))
-      .finally(() => process.exit(0));
-  });
+  // Graceful shutdown: the last spans are sent before the process exits
+  beforeExit(
+    () =>
+      sdk.shutdown()
+        .then(() => console.log('OpenTelemetry SDK shut down'))
+        .catch((err) => console.error('Error shutting down OTEL SDK', err)),
+    { exitCode: 0 },
+  );
 
   return sdk;
 }
