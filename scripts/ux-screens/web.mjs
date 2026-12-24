@@ -792,17 +792,19 @@ const ontologyBuild = (over, states) => ({
 });
 const BUILDS = {
   building: ontologyBuild({ percent: 27, stepIndex: 2 }, [['done', 10501, 10501], ['running', 6400, 10500]]),
-  rebuilding: ontologyBuild({ kind: 'rebuild', percent: 51, stepIndex: 4 }, [['done', 152, 152], ['done', 151, 151], ['done', 160, 160], ['running', 72, 160]]),
-  rebuildingLast: ontologyBuild({ kind: 'rebuild', percent: 84, stepIndex: 5 }, [['done', 152, 152], ['done', 151, 151], ['done', 160, 160], ['done', 160, 160], ['running', 192, 320]]),
+  rebuilding: ontologyBuild({ kind: 'rebuild', percent: 84, stepIndex: 5 }, [['done', 152, 152], ['done', 151, 151], ['done', 160, 160], ['done', 160, 160], ['running', 192, 320]]),
   partial: ontologyBuild({ status: 'partial', percent: 45, stepIndex: 4 }, [['done', 2140, 2140], ['done', 2139, 2139], ['done', 2139, 2139], ['failed', 900, 2139, 'graph_out_of_memory']]),
   failed: ontologyBuild({ status: 'failed', percent: 5, stepIndex: 1 }, [['failed', 16000, 42001, 'graph_out_of_memory']]),
+  // Ended well, with no embedding provider: steps 2 and 5 skipped.
+  noSearch: ontologyBuild({ status: 'completed', percent: 100, stepIndex: 5 }, [['done', 152, 152], ['skipped', 0, 0, 'no_embedding_provider'], ['done', 160, 160], ['done', 160, 160], ['skipped', 0, 0, 'no_embedding_provider']]),
 };
 const buildOntology = (over) => ({ ...ontologies[0], createdAt: ago(80), ...over });
+// The two whose pages show a graph are about sales, as the mocked graph is.
 const BUILD_ONTOLOGIES = [
   buildOntology({ id: 'o-b1', name: 'Upstream operations', description: 'Wells, facilities, production and maintenance', semanticModel: { name: 'Upstream operations', status: 'ready' }, status: 'creating', nodeCount: 0, relationshipCount: 0, build: BUILDS.building }),
-  buildOntology({ id: 'o-b2', name: 'Asset maintenance', description: 'Equipment, work orders and crews', semanticModel: { name: 'Asset maintenance', status: 'ready' }, nodeCount: 152, relationshipCount: 171, build: BUILDS.rebuildingLast }),
-  buildOntology({ id: 'o-b3', name: 'Land and leases', description: 'Leases, owners and obligations', semanticModel: { name: 'Land records', status: 'ready' }, nodeCount: 2140, relationshipCount: 2391, build: BUILDS.partial }),
-  buildOntology({ id: 'o-b4', name: 'Sales', description: 'Customers, orders and products', build: null }),
+  buildOntology({ id: 'o-b2', name: 'Sales', description: 'Customers, orders and products', nodeCount: 152, relationshipCount: 171, build: BUILDS.rebuilding }),
+  buildOntology({ id: 'o-b3', name: 'Retail sales', description: 'Stores, products and returns', semanticModel: { name: 'Retail sales', status: 'ready' }, nodeCount: 2140, relationshipCount: 2391, build: BUILDS.partial }),
+  buildOntology({ id: 'o-b4', name: 'Asset maintenance', description: 'Equipment, work orders and crews', semanticModel: { name: 'Asset maintenance', status: 'ready' }, build: null }),
   buildOntology({ id: 'o-b5', name: 'General ledger', description: 'Accounts and journal entries', semanticModel: { name: 'General ledger', status: 'ready' }, status: 'failed', nodeCount: 0, relationshipCount: 0, errorMessage: 'Graph creation failed', dataAgentEnabled: false, build: BUILDS.failed }),
 ];
 /** The list, or one of its ontologies (`over` changes it), for a shot of a build. */
@@ -2286,8 +2288,9 @@ const SHOTS = [
   // The progress and outcome of an ontology build (#695; mocks in docs/ux/mocks/ontology-build).
   { name: 'ontologies-building', path: '/ontologies', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, respond: buildRespond() },
   { name: 'ontology-build-running', path: '/ontologies/o-b1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, respond: buildRespond('o-b1') },
-  { name: 'ontology-build-rebuilding', path: '/ontologies/o-b2', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 2000, respond: buildRespond('o-b2', { build: BUILDS.rebuilding }) },
+  { name: 'ontology-build-rebuilding', path: '/ontologies/o-b2', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 2000, respond: buildRespond('o-b2') },
   { name: 'ontology-build-partial', path: '/ontologies/o-b3', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 2000, respond: buildRespond('o-b3') },
+  { name: 'ontology-build-no-search', path: '/ontologies/o-b2', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2000, respond: buildRespond('o-b2', { build: BUILDS.noSearch }) },
   { name: 'ontology-build-failed', path: '/ontologies/o-b5', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, respond: buildRespond('o-b5') },
   // The Graph tab: Business (Explore) on a desktop; a phone opens on Browse (BO.15), so its Business shot asks for Explore.
   { name: 'ontology-detail', phoneScroll: true, path: '/ontologies/o-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500 },
