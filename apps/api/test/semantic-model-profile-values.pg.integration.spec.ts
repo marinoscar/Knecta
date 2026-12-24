@@ -9,8 +9,7 @@
  * Opt-in: runs only when SMQ_VALUES_IT_DATABASE names a throwaway UTF-8
  * database on the server given by POSTGRES_HOST / POSTGRES_PORT /
  * POSTGRES_USER / POSTGRES_PASSWORD. The test creates and drops its own schema.
- *   SMQ_VALUES_IT_DATABASE=postgres POSTGRES_HOST=127.0.0.1 POSTGRES_PASSWORD=postgres \
- *     npx jest --config ./test/jest.config.js semantic-model-profile-values.pg
+ * The command is in docs/TESTING.md.
  */
 import { randomBytes } from 'crypto';
 import { Client } from 'pg';
