@@ -67,6 +67,7 @@ function table(rows: any[], defaults: () => Record<string, any>) {
       return { count };
     },
     count: async ({ where }: any = {}) => rows.filter((r) => matches(r, where)).length,
+    findMany: async ({ where }: any = {}) => rows.filter((r) => matches(r, where)).map((r) => ({ ...r })),
     findUnique: async ({ where }: any) => {
       const row = rows.find((r) => matches(r, where));
       return row ? { ...row } : null;
@@ -129,6 +130,22 @@ export function installBusinessStore(prismaMock: any): BusinessStore {
   install(prismaMock.ontologyConceptRelationship, table(store.relationships, () => ({ roles: [], derivedBy: [], requires: [], position: 0 })));
   install(prismaMock.ontologyConceptMapping, table(store.mappings, () => ({ objectMappings: [], linkMappings: [] })));
 
+  // The bulk inserts of BusinessOntologyService (#712): the table, the JSON batch and the
+  // values given once per batch. The SQL itself is covered by the *.pg.integration specs.
+  prismaMock.$executeRaw.mockImplementation(async (query: Prisma.Sql) => {
+    const insert = /INSERT INTO (ontology_concepts|ontology_concept_relationships|ontology_concept_mappings) \(/.exec(query.sql ?? '');
+    if (!insert) return 0;
+    const isBatch = (v: unknown) => typeof v === 'string' && v.startsWith('[');
+    const rows = JSON.parse(query.values.find(isBatch) as string);
+    const [ontologyId, ...rest] = query.values.filter((v) => !isBatch(v));
+    const userId = rest[rest.length - 1] ?? null;
+    const [delegate, extra] =
+      insert[1] === 'ontology_concepts'
+        ? [prismaMock.ontologyConcept, { origin: rest[0], reviewStatus: rest[1], version: 1 }]
+        : [insert[1] === 'ontology_concept_relationships' ? prismaMock.ontologyConceptRelationship : prismaMock.ontologyConceptMapping, {}];
+    const data = rows.map((r: any) => ({ ...r, ...extra, ontologyId, createdByUserId: userId, updatedByUserId: userId }));
+    return (await delegate.createMany({ data })).count;
+  });
   prismaMock.$transaction.mockImplementation(async (arg: any) => (typeof arg === 'function' ? arg(prismaMock) : Promise.all(arg)));
   prismaMock.auditEvent.create.mockResolvedValue({});
   return store;
