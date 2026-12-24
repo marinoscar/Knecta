@@ -43,7 +43,6 @@ The Semantic Models feature enables users to automatically generate semantic mod
 ### Current Limitations
 
 - **Discovery drivers**: schema discovery is implemented for PostgreSQL, Snowflake, S3 and Azure Blob (`getDiscoveryDriver`, `apps/api/src/connections/drivers/index.ts`). Other connection types (MySQL, SQL Server, Databricks) answer 400 "Schema discovery not yet implemented" and are deferred
-- **Several sources:** generation reads every [source](#sources-of-a-model-638) of a run, but parts of Knecta still read only the first ([Generation over several sources](#generation-over-several-sources-644))
 
 ---
 
@@ -331,7 +330,7 @@ model SemanticModelRun {
 
 ## Sources of a model (#638)
 
-A **source** is one connection and database that a model reads. A model has a list of sources in `semantic_model_sources`. The design is in [semantic-models-across-connections.md](../research/semantic-models-across-connections.md).
+A **source** is one connection and database that a model reads. A model has a list of sources in `semantic_model_sources`. The design is in [semantic-models-across-connections.md](../research/semantic-models-across-connections.md), and the user guide is [semantic models across several connections](../guides/SEMANTIC-MODELS-ACROSS-CONNECTIONS.md).
 
 | Column | Rules |
 |--------|-------|
@@ -3161,32 +3160,7 @@ cancelRun(runId: string)
 
 ---
 
-### 8. useDiscovery Hook
-
-File: `apps/web/src/hooks/useDiscovery.ts`
-
-**Purpose:** Database schema discovery (the wizard does not use it: it reads the [catalog API](../API.md#catalog) through `services/catalog.ts`)
-
-**Methods:**
-```typescript
-getDatabases(connectionId: string)
-getSchemas(connectionId: string, databaseName: string)
-getTables(connectionId: string, databaseName: string, schemaName: string)
-getColumns(connectionId: string, databaseName: string, schemaName: string, tableName: string)
-```
-
-**State:**
-```typescript
-const [databases, setDatabases] = useState<string[]>([]);
-const [schemas, setSchemas] = useState<Schema[]>([]);
-const [tables, setTables] = useState<Table[]>([]);
-const [isLoading, setIsLoading] = useState(false);
-const [error, setError] = useState<string | null>(null);
-```
-
----
-
-### 9. Routing and Navigation
+### 8. Routing and Navigation
 
 **Route Definitions:**
 
@@ -3774,8 +3748,7 @@ apps/web/
     │       ├── authoring/                      # Editors of one element: shared shell, relationship, metric, dataset and field editors
     │       └── review/                         # Review screens: metrics (SMQ.11), datasets and fields (SMQ.12), relationships (SMQ.13)
     ├── hooks/
-    │   ├── useSemanticModels.ts                # State + API integration
-    │   └── useDiscovery.ts                     # Schema discovery hook
+    │   └── useSemanticModels.ts                # State + API integration
     ├── pages/
     │   ├── SemanticModelsPage.tsx              # List page
     │   ├── NewSemanticModelPage.tsx            # 3-step wizard (permission gate)
