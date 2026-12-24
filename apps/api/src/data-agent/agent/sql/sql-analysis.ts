@@ -17,7 +17,13 @@ export type SqlDialect = 'postgresql' | 'snowflake' | 'mysql' | 'sqlserver' | 'd
 export interface SqlAnalysis {
   parsed: true;
   /** Base tables the statement reads, one entry per reference (CTE names excluded). */
-  tables: Array<{ name: string; alias: string | null; schema: string | null }>;
+  tables: Array<{
+    name: string;
+    alias: string | null;
+    schema: string | null;
+    /** Only when the statement names a database (or catalog) in front of the schema. */
+    database?: string;
+  }>;
   /**
    * Joins, with each side named by its table key (`tableKey`: `schema.name` or
    * `name`). A side on a CTE or subquery is traced to the base table of its
@@ -369,10 +375,11 @@ class Analyzer {
         return { kind: 'derived', alias: name, qualifiers: [lower(name)], info: scope.ctes.get(lower(table))! };
       }
       const key = tableKey({ name: table, schema: schema ?? null });
-      const seen = `${lower(key)}|${alias ? lower(alias) : ''}`;
+      const database = ident(item.schema) ? ident(item.db) : null;
+      const seen = `${database ? lower(database) : ''}|${lower(key)}|${alias ? lower(alias) : ''}`;
       if (!this.tableSeen.has(seen)) {
         this.tableSeen.add(seen);
-        this.tables.push({ name: table, alias: alias ?? null, schema: schema ?? null });
+        this.tables.push({ name: table, alias: alias ?? null, schema: schema ?? null, ...(database ? { database } : {}) });
       }
       const qualifiers = alias ? [lower(alias), lower(table), lower(key)] : [lower(table), lower(key)];
       return { kind: 'table', key, qualifiers };
