@@ -371,15 +371,18 @@ export class ElementCheckService {
   // ----------------------------------------------------------------- metric
 
   private async checkMetric(target: CheckTarget, document: Obj, metric: DocElement, warnings: CandidateWarning[]): Promise<CandidateCheck> {
-    const { dryRun } = resolveSemanticModelSettings((await this.systemSettings.getSettings())?.semanticModel).metrics;
+    const settings = resolveSemanticModelSettings((await this.systemSettings.getSettings())?.semanticModel);
+    const { dryRun } = settings.metrics;
+    const engineOptions = { statementTimeoutMs: settings.queryDatasets.testTimeoutSeconds * 1000 };
     const { dataset, name } = splitChildKey('metric', metric.key);
-    const source = metricSource(this.discovery, document, { name, fragment: metric.fragment, dataset: dataset || undefined }, target.sources);
+    const source = metricSource(this.discovery, document, { name, fragment: metric.fragment, dataset: dataset || undefined }, target.sources, engineOptions);
     const outcome = await checkMetric(
       metricProposalFromFragment(name, metric.fragment, source.databaseType),
       source.context,
       {
         dryRunEnabled: dryRun.enabled,
         dryRun: source.dryRun,
+        dryRunInEngine: source.dryRunInEngine,
         plainAggregate: 'warn',
       },
       otherFormulas(document, metric.key, source.databaseType),
