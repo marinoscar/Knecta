@@ -842,6 +842,58 @@ Where this section and an earlier point differ, this section says what was built
 146. **Not supported:** a metric that mixes such a dataset with a dataset of a connection; relationship proposals by generation for a query dataset; a verified query that reads such a dataset with a warehouse table.
 147. **Not verified:** a real file connection, Snowflake and a model call. The data lake side of the integration test is a stand-in DuckDB session.
 
+### Found in the audit of #676 (2026-12-24)
+
+Six defects were found and fixed. Where these points and an earlier one differ, these say what was built.
+
+148. **The Doctor's warehouse layer was inconclusive on a healthy model.** The catalog read counted a dataset over several connections as unresolved. It is now in no connection's part, and the query dataset reader checks its tables on each connection.
+149. **`crossSource` was null on a relationship** with such a dataset in the graph. It is now `true` when the other end is on a connection.
+150. **A drafted relationship was not marked `cross_source`.**
+151. **Prompts had no connection line** for such a dataset. They now show `query over <source keys> (DuckDB)`.
+152. **Formula rewrites had no engine** for such a dataset. Formulas over it are now written and rewritten in the DuckDB dialect.
+153. **The proof step of a generation run was silent** about such a dataset. It now says `inconclusive`, `QUERY_DATASET_NOT_SUPPORTED_YET`; a recheck proves it on sampled keys.
+154. **Web limits.** The connections of a stored dataset cannot be changed in "Edit query". For a source with no fixed database and no dataset yet, the person types the database.
+155. **One row cap.** `dataAgent.research.intermediateRowCap` applies to every reader of such a dataset. The discovery service reads it and keeps it 30 seconds.
+156. **Point 132 no longer holds** for a verified query that reads such a dataset alone: it is run in DuckDB. One that also reads a table of a connection stays `query_dataset_not_supported_yet`.
+
+### Found in the reviews of #676 (2026-12-24)
+
+Two reviews followed the build: an independent review and a security review. Where these points and an earlier one differ, these say what was built.
+
+Independent review:
+
+157. **A table after a comma that follows `JOIN ... ON` was not read.** It could read an unlisted relation. Tables are now read twice, by the parser and by a token scan, and both must agree (`not_read_for_certain`).
+158. **A lost grant looked like a missing table.** It is now `inconclusive` with `permission_denied`, naming source and table.
+159. **Column pruning could drop a needed column.** All columns of a table are read when the select list cannot be attributed with certainty.
+160. **Types changed silently on the way into DuckDB** (decimals, microseconds, `char(n)`, `bytea`, arrays, dates by time zone). PostgreSQL types are now carried faithfully or refused with `input_type_not_supported`.
+161. **Cancel waited for a slow read.** It now returns promptly.
+162. **A junk dataset `source` (neither a name nor a query) was accepted.** The element routes now refuse it (422 `MODEL_INVALID`).
+
+Security review:
+
+163. **S1.** A backslash in a double-quoted name could hide the rest of a statement. It no longer escapes on Snowflake, DuckDB and SQL Server; uncertain cases are read both ways.
+164. **S2.** DuckDB statements could read settings, secrets and the environment. Those functions are refused.
+165. **S3.** `seq.NEXTVAL` advanced a sequence. It is refused outside PostgreSQL and DuckDB, and Snowflake `SYSTEM$` functions are refused too.
+166. **S4.** An alias un-hid a sensitive column, and a query could read engine catalogs. Sensitivity follows derivation; system catalogs are refused.
+167. **S5.** `PATCH` with a `model` body skipped the checks of a query dataset. It now applies the import's checks and the feature switch.
+168. **S7.** PostgreSQL functions that run SQL given as text or act outside the transaction passed. They are refused.
+169. **S8.** The drift route ran stored queries without a limit. It is limited to 20 per user per minute.
+170. **S9.** A data-lake name could be read as a file. Only tables of the catalog are read.
+
+Decisions:
+
+171. **Faithful or refused** for types: a value is never changed to make it load. This is for PostgreSQL inputs; other engines are read as before.
+172. **Sensitive by derivation, fail-safe:** when derivation cannot be proven and a deny-pattern name appears, every column is hidden.
+173. **The test route shows rows the connection's login can read** to any holder of `semantic_models:write`. This is stated, not changed.
+
+Follow-ups, not done:
+
+174. [#738](https://github.com/marinoscar/knecta/issues/738): deny patterns miss names with spaces or hyphens.
+175. [#740](https://github.com/marinoscar/knecta/issues/740): the PostgreSQL driver strips characters from a table name and can read another table.
+176. [#686](https://github.com/marinoscar/knecta/issues/686): a DuckDB statement is not stopped by its time limit.
+177. **S3 credentials as a DuckDB secret:** not verified, not done.
+178. **Retention of draft traces:** not done.
+
 ## As delivered
 
 Where this list and an earlier section differ, the specs say how the product behaves.
@@ -868,6 +920,9 @@ Known limits and follow-up issues:
 - [#736](https://github.com/marinoscar/knecta/issues/736): a model without a query dataset has no datasets-only check on agent SQL, and a bracketed join escapes the join check.
 - [#738](https://github.com/marinoscar/knecta/issues/738): the sensitive-column patterns miss names with spaces or hyphens.
 - [#740](https://github.com/marinoscar/knecta/issues/740): the PostgreSQL driver strips characters from a table name and can read another table.
-- AI draft traces have no reader and no retention.
+- [#741](https://github.com/marinoscar/knecta/issues/741): S3 credentials are not held as a DuckDB secret, and AI draft traces have no reader and no retention.
+- Exact-value rules (points 160 and 171) apply to PostgreSQL inputs; other engines are read as before.
+- Error positions on a PostgreSQL database with `SQL_ASCII` encoding can be off after non-ASCII text.
 - A metric that mixes a dataset over several connections with a dataset of one connection is not run.
 - Snowflake and real file connections have not been exercised.
+- Of the opt-in PostgreSQL specs named `test/dataset-query*.pg*`, CI runs `dataset-query-e2e.pg` only ([TESTING.md](../TESTING.md)).

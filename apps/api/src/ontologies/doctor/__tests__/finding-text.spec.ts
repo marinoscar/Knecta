@@ -93,6 +93,77 @@ describe('server finding text', () => {
     expect(server.layerNoteText('stored_checks_not_run:1')).toBe('1 relationship or metric has never been checked. A full examination tests it.');
   });
 
+  it('says which column cannot be carried into the join of a query over several connections, and what to do (#676)', () => {
+    const dataset = doctorSubject.dataset('customers_360');
+    const evidence = { reason: 'input_type_not_supported', sourceKeys: ['sales', 'ops'], tables: ['crm.accounts'], tableSources: ['ops'], columns: ['billing_period'], sourceKey: 'ops' };
+    expect(findingText({ ...bare('query_key_inconclusive'), subject: dataset, evidence }).sentence).toBe(
+      'A column of a table it reads has a type or a value that Knecta cannot carry exactly into the join of a query over several connections. Nothing was joined, so it was not checked. Leave the column out of the query, or create a view in that database that casts it. The column is billing_period of table crm.accounts, on connection ops. The key is not reported as unique.',
+    );
+    // Without the column the table is still named
+    const { columns: _, ...noColumn } = evidence;
+    expect(findingText({ ...bare('query_dry_run_inconclusive'), subject: dataset, evidence: noColumn }).sentence).toContain(' The table is crm.accounts, on connection ops. The dataset and what depends on it are not reported as healthy.');
+    // Running it again changes nothing
+    for (const code of ['query_key_inconclusive', 'query_dry_run_inconclusive', 'metric_dry_run_inconclusive', 'verified_query_dry_run_inconclusive'] as const) {
+      expect(treatmentText({ action: 'rerun_checkup', params: {} }, { ...bare(code), evidence })).toBe('Another examination gives the same result while the column has this type or value.');
+    }
+    const metric = findingText({ ...bare('metric_dry_run_inconclusive'), evidence }).sentence;
+    expect(metric).toContain('It has no dry run that could judge it');
+    expect(metric).toContain('a column of one of those tables has a type or a value that Knecta cannot carry exactly into the join. Nothing was joined, so it was not checked.');
+    expect(metric).toMatch(/ The column is billing_period of table crm\.accounts, on connection ops\.$/);
+  });
+
+  it('says what to do about the table that kept a check over a dataset query from running, by the reason (#676)', () => {
+    const quick = { ...bare('query_dry_run_inconclusive'), subject: doctorSubject.dataset('customers_360') };
+    const full = { ...bare('query_key_inconclusive'), subject: doctorSubject.dataset('customers_360') };
+    const at = { dataset: 'customers_360', table: 'crm.accounts', sourceKey: 'ops' };
+    const text = (params: TreatmentOption['params'], f: FindingTextInput = quick) => treatmentText({ action: 'change_query_input', params }, f);
+
+    expect(text({ reason: 'input_type_not_supported', ...at, column: 'billing_period' })).toBe(
+      'Leave the column billing_period of the table crm.accounts (connection ops) out of the query of dataset customers_360, or create a view in that database that casts it and read the view instead. Another examination gives the same result until then.',
+    );
+    expect(text({ reason: 'input_type_not_supported', ...at })).toBe(
+      'Leave the column of the table crm.accounts (connection ops) that cannot be carried over out of the query of dataset customers_360, or create a view in that database that casts it and read the view instead. Another examination gives the same result until then.',
+    );
+    expect(text({ reason: 'input_too_large', ...at })).toBe(
+      'Narrow the table crm.accounts (connection ops) with a view in that database and read the view in the query of dataset customers_360, or ask an administrator to raise the row limit of a query over several connections in Administration. Then run the check-up again.',
+    );
+    expect(text({ reason: 'permission_denied', ...at })).toBe('Give the login of the connection read access to the table crm.accounts (connection ops), then run the check-up again.');
+    // What only the full examination tests is confirmed by one
+    expect(text({ reason: 'input_too_large', ...at }, full)).toMatch(/ Then run the full examination again\.$/);
+    expect(text({ reason: 'permission_denied', dataset: 'customers_360' }, full)).toBe(
+      'Give the login of the connection read access to the tables the query of dataset customers_360 reads, then run the full examination again.',
+    );
+    expect(treatmentText({ action: 'grant_read_access', params: {} }, full)).toBe('Ask the warehouse administrator to grant read access, then run the full examination again.');
+    expect(treatmentText({ action: 'grant_read_access', params: {} }, quick)).toBe('Ask the warehouse administrator to grant read access, then run the check-up again.');
+    // Without a dataset or a table it is still a sentence, and never the one about stating a connection
+    for (const reason of ['input_type_not_supported', 'input_too_large', 'permission_denied', 'something_else']) {
+      for (const f of [quick, full, bare('metric_dry_run_inconclusive')]) {
+        expect(text({ reason }, f)).toMatch(/^[A-Z][^]+\.$/);
+        expect(text({ reason }, f)).not.toMatch(/undefined|null|State the connection/);
+      }
+    }
+    expect(text({}, full)).toBe('Run the full examination again.');
+  });
+
+  it('says that a login can no longer read a table of a dataset query: not checked, never broken (#676)', () => {
+    const evidence = { reason: 'permission_denied', sourceKeys: ['sales', 'ops'], tables: ['crm.accounts'], tableSources: ['ops'], sourceKey: 'ops' };
+    for (const code of ['query_key_inconclusive', 'query_dry_run_inconclusive'] as const) {
+      const { sentence } = findingText({ ...bare(code), subject: doctorSubject.dataset('customers_360'), evidence });
+      expect(sentence).toMatch(/^The login of a connection can no longer read a table it reads, or cannot tell whether the table exists\. Nothing was run, so it was not checked\. The table is crm\.accounts, on connection ops\./);
+    }
+    // Elsewhere the reason keeps its sentence
+    expect(findingText({ ...bare('table_unreadable'), evidence: { reason: 'permission_denied' } }).sentence).toContain('Permission was denied for the Knecta warehouse role.');
+  });
+
+  it('names the connection a removed column was on (#676)', () => {
+    const f = { ...bare('column_removed'), subject: doctorSubject.column('orders', 'amount') };
+    expect(findingText(f)).toEqual({ title: 'Column orders.amount no longer exists', sentence: 'The model uses it and the warehouse no longer has it.' });
+    expect(findingText({ ...f, evidence: { sourceKey: 'billing', renameCandidates: ['total'] } })).toEqual({
+      title: 'Column orders.amount (billing) no longer exists',
+      sentence: 'The model uses it and the connection billing no longer has it. The same table has a column of a matching type that the model does not use, total: likely a rename.',
+    });
+  });
+
   it('reads no layer note from the prototype', () => {
     expect(parseLayerNote('constructor')).toBeNull();
     expect(parseLayerNote('toString:1')).toBeNull();
@@ -166,6 +237,11 @@ describe('the web says the same', () => {
     // #676: a table of a query over several connections, with the connection it is on
     { tables: ['shop.orders', 'crm.customers'], tableSources: ['shop', 'crm'], count: 2, sourceKeys: ['shop', 'crm'] },
     { reason: 'input_too_large', tables: ['shop.big'], tableSources: ['shop'], sourceKey: 'shop', sourceKeys: ['shop', 'crm'] },
+    // #676: a column that cannot be carried into the join, and a table the login may no longer read
+    { reason: 'input_type_not_supported', tables: ['shop.big'], tableSources: ['shop'], columns: ['period'], sourceKey: 'shop', sourceKeys: ['shop', 'crm'] },
+    { reason: 'input_type_not_supported', tables: ['shop.big'], tableSources: ['shop'], sourceKey: 'shop', sourceKeys: ['shop', 'crm'] },
+    { reason: 'permission_denied', tables: ['shop.big'], tableSources: ['shop'], sourceKey: 'shop', sourceKeys: ['shop', 'crm'] },
+    { sourceKey: 'ops', renameCandidates: ['one'], fields: ['one'] },
     { reason: 'parse_error: near something' },
     { reason: 'a_code_without_a_sentence' },
     { reason: 'timeout', partial: true, count: 2 },
@@ -211,6 +287,14 @@ describe('the web says the same', () => {
       {},
       { dataset: 'customers', field: 'region_code', toColumn: 'region_id', metric: 'orders::Revenue', concept: 'Customer', dependents: '1', tables: ['crm.leads'], statement: 'GRANT SELECT ON "a" TO <role>;' },
       { datasets: ['customers', 'orders'], fields: ['name', 'email'], concepts: ['Customer', 'Order'], dependents: '6', tables: ['crm.leads', 'crm.visits'], statement: 'Ask for access' },
+      // #676: the table of a dataset query that kept a check from running
+      { reason: 'input_type_not_supported', dataset: 'customers_360', table: 'crm.accounts', sourceKey: 'ops', column: 'billing_period' },
+      { reason: 'input_type_not_supported', table: 'crm.accounts' },
+      { reason: 'input_too_large', dataset: 'customers_360', table: 'crm.accounts', sourceKey: 'ops' },
+      { reason: 'input_too_large' },
+      { reason: 'permission_denied', dataset: 'customers_360' },
+      { reason: 'permission_denied', table: 'crm.accounts', sourceKey: 'ops' },
+      { reason: 'a_reason_without_a_sentence' },
     ];
     for (const code of CODES) {
       // Only this treatment reads the reason

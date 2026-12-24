@@ -243,6 +243,7 @@ export type TreatmentAction =
   | 'revalidate_verified_query'
   | 'refresh_value_index'
   | 'grant_read_access'
+  | 'change_query_input'
   | 'test_connection'
   | 'open_model_validation'
   | 'rerun_checkup'

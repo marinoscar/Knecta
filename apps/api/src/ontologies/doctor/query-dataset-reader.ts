@@ -68,12 +68,13 @@ export interface QueryRulesRefusal {
 export type QueryDryRun =
   | { status: 'ok'; columns: QueryColumn[] }
   /** The warehouse refuses the statement itself. `input`: the table of a query over several sources where it fails. */
-  | { status: 'failed'; reason: string; engineCode?: string; input?: { sourceKey: string; table: string } }
+  | { status: 'failed'; reason: string; engineCode?: string; input?: { sourceKey: string; table: string; column?: string } }
   /**
    * It could not run, which says nothing about the query. `input`: the table of a query over
-   * several sources that the reason is about (#676), by its source key and name.
+   * several sources that the reason is about (#676), by its source key and name, with its column
+   * when the reason is about one (`input_type_not_supported`).
    */
-  | { status: 'inconclusive'; reason: string; engineCode?: string; input?: { sourceKey: string; table: string } }
+  | { status: 'inconclusive'; reason: string; engineCode?: string; input?: { sourceKey: string; table: string; column?: string } }
   /** Nothing was sent: the rules refuse it, or it is over the limit of the check-up. */
   | { status: 'not_run' };
 

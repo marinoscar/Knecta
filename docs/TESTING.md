@@ -1095,7 +1095,35 @@ QUERY_CROSS_IT_DATABASE=qds676 POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 \
   npx jest --config ./test/jest.config.js dataset-query-cross-source.pg
 ```
 
-`apps/api/test/ontology-doctor-query-cross-source.pg.integration.spec.ts` checks the Ontology Doctor on such a dataset. Like the other Doctor PostgreSQL specs, it runs with `ONTOLOGY_DOCTOR_IT=1` and reads the server from `AUTH_E2E_PG_*`.
+`apps/api/test/ontology-doctor-query-cross-source.pg.integration.spec.ts` checks the Ontology Doctor on such a dataset. It boots the real application over HTTP, with a real application database and two PostgreSQL databases, each its own connection. It covers:
+
+- the quick check-up and the full examination of a healthy model;
+- a repeated key, a join that matches nothing, a removed table on either connection, one table name on both connections, and a connection that cannot be opened;
+- the export and the Data Agent's guard;
+- the semantic model routes that read a dataset (review, remap, drift, export and import, regeneration, recheck, tables from the catalog);
+- starter questions, verified queries, a rebuild, the value index, the profile and the one row cap.
+
+It needs no Neo4j (the graph is a stand-in) and no model call. Like the other Doctor PostgreSQL specs, it runs with `ONTOLOGY_DOCTOR_IT=1` and reads the server from `AUTH_E2E_PG_*`:
+
+```bash
+ONTOLOGY_DOCTOR_IT=1 npx jest --config ./test/jest.config.js -w 1 test/ontology-doctor-query-cross-source.pg.integration.spec.ts
+```
+
+### Adversarial and security specs of #676
+
+Unit specs run with `npm test`: `src/connections/drivers/__tests__/read-only-sql.security.spec.ts` (validator), `datalake-catalog-only.spec.ts`, and under `src/semantic-models/`: `sources/__tests__/{cross-source-types,cross-source-relation,dataset-query-system-catalog,sensitive-columns,table-source-problem}.spec.ts`, `__tests__/patch-query-datasets.spec.ts`, `regeneration/__tests__/drift-rate-limit.spec.ts`.
+
+Two opt-in specs need a throwaway PostgreSQL server with trust authentication for `postgres` on 127.0.0.1, given as `QUERY_CROSS_ADV_PG_PORT`. They create their own databases.
+
+```bash
+cd apps/api
+QUERY_CROSS_ADV_PG_PORT=54704 npx jest --config ./test/jest.config.js dataset-query-cross-source-fidelity
+# Must start in a zone ahead of UTC; in UTC the spec is skipped
+TZ=Asia/Tokyo QUERY_CROSS_ADV_PG_PORT=54704 npx jest --config ./test/jest.config.js dataset-query-cross-source-timezone
+ONTOLOGY_DOCTOR_IT=1 npx jest --config ./test/jest.config.js -w 1 test/ontology-doctor-query-cross-source.adversarial
+```
+
+Test titles that start with `DEFECT:` record the fault that was found. The fix commit (`c79fd5ce`) reports two failures that remain: one asserts a 40-digit numeric that DuckDB cannot hold, and one is [#740](https://github.com/marinoscar/knecta/issues/740).
 
 ## Datasets From a Query, End to End (#677)
 

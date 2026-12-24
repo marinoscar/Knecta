@@ -92,8 +92,9 @@ export interface SchemaDrift {
   /**
    * Without a source key for a dataset whose source is not known (`source_unknown`).
    * A query dataset that was not compared is here with its reason, never left out.
+   * `column`: of a query over several connections, the column of `table` the reason is about (`input_type_not_supported`).
    */
-  inconclusiveTables: ({ dataset: string; table: string; reasonCode: string } & EntryScope & FromQuery)[];
+  inconclusiveTables: ({ dataset: string; table: string; column?: string; reasonCode: string } & EntryScope & FromQuery)[];
   uncheckedFields: number;
   counts: { newTables: number; removedTables: number; newColumns: number; removedColumns: number; changedTypes: number };
   failedTables?: OutstandingFailedTable[];
@@ -103,6 +104,18 @@ export interface SchemaDrift {
 
 export function getSchemaDrift(modelId: string): Promise<SchemaDrift> {
   return api.get<SchemaDrift>(`/semantic-models/${modelId}/drift`);
+}
+
+/** Words for a failed schema check. A 429 says when to try again, never the API's own message. */
+export function driftErrorMessage(err: unknown): string {
+  if (err instanceof ApiError && err.status === 429) {
+    const s = Number((err.details as { retryAfterSeconds?: unknown } | undefined)?.retryAfterSeconds);
+    const wait = Number.isFinite(s) && s > 0 ? Math.ceil(s) : null;
+    return wait
+      ? `Too many schema checks in a short time. Try again in ${wait} ${wait === 1 ? 'second' : 'seconds'}.`
+      : 'Too many schema checks in a short time. Try again in a minute.';
+  }
+  return err instanceof Error ? err.message : 'The schema check failed';
 }
 
 /** Total number of changes the drift found. */

@@ -20,6 +20,7 @@ import {
   setQuerySources,
   setSourceKey,
   statedSourceKey,
+  tableSourceProblem,
   statedSourceKeys,
 } from '../sources/dataset-source';
 import { ElementDocumentError, ElementKind, definitionOf, elementPointer, extractElements, metricKey } from './element-document';
@@ -250,6 +251,13 @@ function ownProblems(document: unknown, c: Candidate): ElementProblem[] {
   }
   if (c.kind === 'metric' && typeof c.fragment.name === 'string' && c.fragment.name.includes('::')) add('/name', 'a metric name cannot contain "::"');
   if ((candidateKey(c, document)?.length ?? 0) > MAX_ELEMENT_KEY) add('/name', 'the name is too long');
+  if (c.kind === 'dataset' && !isQueryDataset(c.fragment, c.sources ?? [])) {
+    // #676: a statement that is not a query (`DELETE FROM shop.decoy`) is not the name of a table.
+    // A stored source stays replaceable as it is
+    const stored = c.replaceKey === undefined ? undefined : extractElements(document).find((e) => e.kind === 'dataset' && e.key === c.replaceKey);
+    const problem = stored?.fragment?.source === c.fragment.source ? null : tableSourceProblem(c.fragment.source, (c.sources ?? []).map((s) => s.databaseName ?? null));
+    if (problem) add('/source', problem);
+  }
   if (c.kind === 'dataset') {
     if (c.replaceKey !== undefined) {
       const removable = new Set(c.removableFields ?? []);

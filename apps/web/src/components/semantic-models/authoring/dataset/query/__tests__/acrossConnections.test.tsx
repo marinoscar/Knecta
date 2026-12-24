@@ -339,6 +339,39 @@ describe('the result of a test over two connections', () => {
     expect(button('Test query')).toBeEnabled();
   }, 20000);
 
+  it.each([
+    [
+      'input_type_not_supported',
+      { table: 'ops_eu.crm.accounts', columnName: 'billing_period' },
+      'The query could not be tested. The column billing_period of the table ops_eu.crm.accounts has a type or a value that Knecta cannot carry exactly into the join',
+      'A column has a type Knecta cannot carry between connections. Leave it out or read a view that casts it, then test again.',
+    ],
+    [
+      'permission_denied',
+      { table: 'ops_eu.crm.accounts' },
+      'The query could not be tested. The login of the connection can no longer read the table ops_eu.crm.accounts, or cannot tell whether it exists.',
+      'The login of a connection may not read a table of the query. Ask for read access, then test again.',
+    ],
+  ])('says what stopped the test at a table (%s), and that nothing ran', async (code, at, sentence, hint) => {
+    const user = setup();
+    const stopped = { ...tooLarge(), problems: [{ code, ...at }] };
+    stopped.checks = stopped.checks.map((c) => (c.name === 'runs' ? { ...c, code } : c));
+    serve({ 'POST dataset-queries/test': () => ok(stopped) });
+    open();
+    await toTwoConnections(user);
+    write(SQL);
+    await user.click(button('Test query'));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(sentence);
+    expect(alert).toHaveTextContent('so nothing says your query is wrong.');
+    expect(screen.getByText(hint)).toBeInTheDocument();
+    expect(screen.queryByText('The query did not pass the test')).not.toBeInTheDocument();
+    expect(screen.queryByText(/test it again/)).not.toBeInTheDocument();
+    expect(screen.getByText('Runs on the database').closest('li')!).toHaveTextContent(`Could not be checked. ${sentence.replace('The query could not be tested. ', '')}`);
+    expect(next()).toBeDisabled();
+    expect(button('Test query')).toBeEnabled();
+  }, 20000);
+
   it('says the row limit the test answered, in the sentence and in the note, and keeps it while the query is edited', async () => {
     const user = setup();
     serve({ 'POST dataset-queries/test': () => ok({ ...tooLarge(), inputRowCap: 25000 }) });

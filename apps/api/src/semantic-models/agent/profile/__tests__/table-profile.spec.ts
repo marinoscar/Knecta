@@ -183,6 +183,16 @@ describe('profileTable', () => {
     expect(withFk.uniqueKeyCandidates).toEqual(['email']);
   });
 
+  it('reads no value of a column a dataset query derives from a sensitive one, whatever it is called (S4)', async () => {
+    const { discovery, calls } = fakeDiscovery(COLUMNS, rowsOf(30));
+    // `code` is the new name the query gave a sensitive column
+    const p = await profileTable(discovery, input({ isSensitiveColumn: (name: string) => name === 'code' }));
+    const code = p.columns.find((c) => c.name === 'code')!;
+    expect(calls.values).not.toContain('code');
+    expect(code.sampleValues).toEqual([]);
+    expect(code.sampleValuesReason).toBe('deny_pattern');
+  });
+
   it('reads no value of a deny-pattern column', async () => {
     const { discovery, calls } = fakeDiscovery(COLUMNS, rowsOf(30));
     const p = await profileTable(discovery, input());

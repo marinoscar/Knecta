@@ -136,8 +136,10 @@ export function runQueryDatasetChecks({ model, sources, reads, index, renameSugg
     if (dryRun.status === 'not_run') continue;
     if (dryRun.status !== 'ok') {
       const engineCode: DoctorEvidence = dryRun.engineCode ? { engineCode: dryRun.engineCode } : {};
-      // #676: the table of a query over several sources the outcome is about, with its source
-      const about: DoctorEvidence = dryRun.input ? { tables: [dryRun.input.table], ...sourcesOf([dryRun.input.sourceKey]) } : {};
+      // #676: the table of a query over several sources the outcome is about, with its source, and its column when the outcome names one
+      const about: DoctorEvidence = dryRun.input
+        ? { tables: [dryRun.input.table], ...sourcesOf([dryRun.input.sourceKey]), ...(dryRun.input.column ? { columns: [dryRun.input.column] } : {}) }
+        : {};
       if (dryRun.status === 'inconclusive') {
         // With a missing grant the treatment names the tables the query reads
         add('query_dry_run_inconclusive', 'inconclusive', 'warehouse', {

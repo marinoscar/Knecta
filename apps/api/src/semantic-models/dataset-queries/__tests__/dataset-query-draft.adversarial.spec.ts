@@ -448,7 +448,7 @@ describe('DatasetQueryDraftService, adversarial (QDS.5)', () => {
       expect((await draft()).explanation).toContain(`${CUT}: 40 of 41 tables were considered`);
     });
 
-    it('with more than 80 tables the cut note and the prompt count every table, not only those whose columns were read', async () => {
+    it('with more than 80 tables the cut note and the prompt count all of them, not only the 80 whose columns were read', async () => {
       tablesOf = () => many(300);
       answers(reply(null));
       const res = await draft();
@@ -456,7 +456,7 @@ describe('DatasetQueryDraftService, adversarial (QDS.5)', () => {
       expect(fake.prompts[0]).toContain('260 more tables of the source are not listed here');
     });
 
-    it('when tables of schemas beyond the twentieth are dropped, the catalog is said to be cut', async () => {
+    it('tables of schemas beyond the twentieth are left out, and the draft says the catalog was cut', async () => {
       schemas = Array.from({ length: 25 }, (_, i) => `s${String(i).padStart(2, '0')}`);
       tablesOf = (schema) => [table(`t_${schema}`)];
       answers(reply('SELECT a.id FROM s00.t_s00 a'));

@@ -540,7 +540,7 @@ describe('Ontology Doctor, query datasets: adversarial (#675)', () => {
       const [failed] = of(prepared, 'query_dry_run_failed');
       expect(column.subject.key).toBe('orders.order_date');
       expect(failed.evidence).toMatchObject({ reason: 'query_fails', engineCode: '42883' });
-      // Folded under the column, acknowledging the column hides the failure: verdict, alert and list
+      // Were it folded under the column, acknowledging the column would hide the failure from the verdict, the alert and the list
       expect(failed.causedBy).toBeNull();
     });
 

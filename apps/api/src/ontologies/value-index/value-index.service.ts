@@ -21,6 +21,7 @@ import {
   prepareDatasetRelation,
   quoteColumn,
   INPUT_TOO_LARGE,
+  INPUT_TYPE_NOT_SUPPORTED,
   relationFailureCode,
   withDatasetRelation,
 } from '../../semantic-models/sources/dataset-relation-session';
@@ -230,7 +231,8 @@ export class ValueIndexService {
       } catch (error) {
         // The session did not open: none of its fields was read
         // (#676: or a table of a query over several sources is over the row cap)
-        const reason = relationFailureCode(error, true) === INPUT_TOO_LARGE ? INPUT_TOO_LARGE : 'source_unavailable';
+        const code = relationFailureCode(error, true);
+        const reason = code === INPUT_TOO_LARGE ? INPUT_TOO_LARGE : code === INPUT_TYPE_NOT_SUPPORTED ? INPUT_TYPE_NOT_SUPPORTED : 'source_unavailable';
         for (const candidate of fields.filter((c) => !done.has(c))) {
           skipped.push({ dataset, field: candidate.field, reason });
           progress.fieldsDone++;

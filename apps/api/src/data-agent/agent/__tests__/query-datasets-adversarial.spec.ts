@@ -435,7 +435,7 @@ describe('deep research corroboration over a query dataset', () => {
 });
 
 /** A database names what it read: the error of a statement sent with the query in front can quote the query. */
-describe('a database error after wrapping does not carry the text of the dataset query', () => {
+describe('a database error after wrapping never carries the text of the dataset query', () => {
   const DB_ERROR = `invalid input syntax for type integer: "${MARKER}"`;
   const failing = () => fakeWarehouse({ validateQuery: jest.fn().mockResolvedValue({ data: { ok: false, error: DB_ERROR }, timings }) });
 

@@ -529,6 +529,43 @@ describe('Ontology Doctor: datasets from a query (#675)', () => {
       ]);
     });
 
+    it('names the table, its connection and the column of an outcome that is about one (#676)', () => {
+      const input = fixture();
+      const index = buildDependencyIndex({ ...input, sources: ONE_SOURCE } as never);
+      const across = (dryRun: QueryDatasetRead['dryRun']): QueryDatasetRead => ({
+        ...read(null),
+        sourceKeys: ['sales', 'ops'],
+        reads: ['shop.orders', 'crm.accounts'],
+        readSources: ['sales', 'ops'],
+        existenceConfirmed: true,
+        dryRun,
+      });
+      const evidenceOf = (dryRun: QueryDatasetRead['dryRun']) => {
+        const out = runQueryDatasetChecks({ model: input.model, sources: ONE_SOURCE, reads: { datasets: [across(dryRun)], overLimit: 0 }, index, renameSuggestion: true });
+        expect(out.semanticModel.findings).toEqual([]);
+        expect(out.warehouse.findings).toHaveLength(1);
+        return out.warehouse.findings[0];
+      };
+      const at = { sourceKey: 'ops', table: 'crm.accounts' };
+
+      expect(evidenceOf({ status: 'inconclusive', reason: 'input_type_not_supported', input: { ...at, column: 'billing_period' } })).toMatchObject({
+        code: 'query_dry_run_inconclusive',
+        evidence: { reason: 'input_type_not_supported', tables: ['crm.accounts'], tableSources: ['ops'], sourceKey: 'ops', columns: ['billing_period'], sourceKeys: ['sales', 'ops'] },
+      });
+      // An outcome about the table as a whole names no column
+      expect(evidenceOf({ status: 'inconclusive', reason: 'input_too_large', input: at }).evidence).toEqual({
+        reason: 'input_too_large',
+        tables: ['crm.accounts'],
+        tableSources: ['ops'],
+        sourceKey: 'ops',
+        sourceKeys: ['sales', 'ops'],
+      });
+      expect(evidenceOf({ status: 'failed', reason: 'query_fails', input: { ...at, column: 'billing_period' } })).toMatchObject({
+        code: 'query_dry_run_failed',
+        evidence: { tables: ['crm.accounts'], tableSources: ['ops'], columns: ['billing_period'] },
+      });
+    });
+
     it('a statement that cannot be read is inconclusive, not a verdict', () => {
       expect(checked({ kind: 'unreadable', rules: ['not_parsed'] })).toEqual([
         expect.objectContaining({ code: 'query_unreadable', severity: 'inconclusive', layer: 'semantic_model', evidence: { reason: 'not_parsed' } }),

@@ -81,8 +81,10 @@ const BIGINT_MIN = BigInt('-9223372036854775808');
 /**
  * The DuckDB type of a result column, from its values (the drivers return no
  * column types): BOOLEAN, BIGINT, DECIMAL(38,s) for exact decimals sent as
- * text (PostgreSQL `numeric`), DOUBLE, DATE, TIMESTAMP, else VARCHAR. Text
- * with a leading zero ("00123") stays text.
+ * text (PostgreSQL `numeric`), DOUBLE, DATE, TIMESTAMP, BLOB for bytes, else
+ * VARCHAR. Text with a leading zero ("00123") stays text. A decimal keeps
+ * every digit of its fraction while its digits fit DECIMAL(38,s); one that
+ * does not fit is a DOUBLE, which is no longer exact.
  */
 export function inferColumnType(values: unknown[]): string {
   const present = values.filter((v) => v !== null && v !== undefined);
@@ -90,6 +92,7 @@ export function inferColumnType(values: unknown[]): string {
   if (present.every((v) => typeof v === 'boolean')) return 'BOOLEAN';
   if (present.every((v) => v instanceof Date && !Number.isNaN(v.getTime()))) return 'TIMESTAMP';
   if (present.every((v) => typeof v === 'string' && DATE_TEXT.test(v))) return 'DATE';
+  if (present.every((v) => v instanceof Uint8Array)) return 'BLOB';
 
   let integer = true;
   let fraction = false;
@@ -120,7 +123,7 @@ export function inferColumnType(values: unknown[]): string {
         integer = false;
         fraction = true;
         scale = Math.max(scale, m[2].length);
-        digits = Math.max(digits, m[1].length);
+        digits = Math.max(digits, m[1].replace(/^0+/, '').length);
         continue;
       }
     }
@@ -129,8 +132,8 @@ export function inferColumnType(values: unknown[]): string {
   if (float) return 'DOUBLE';
   if (integer) return digits > 18 ? (digits <= 38 ? 'DECIMAL(38,0)' : 'VARCHAR') : 'BIGINT';
   if (fraction) {
-    const s = Math.min(scale, 18);
-    return digits + s <= 38 ? `DECIMAL(38,${s})` : 'DOUBLE';
+    // Every digit of the fraction: a scale cut short would round the values without a word
+    return digits + scale <= 38 ? `DECIMAL(38,${scale})` : 'DOUBLE';
   }
   return 'VARCHAR';
 }

@@ -134,6 +134,8 @@ const REASONS: Record<string, string> = {
   query_dataset_not_supported_yet: 'It reads a dataset whose query reads tables of several connections, and this check could not open them, so it was not checked.',
   input_too_large:
     'It reads a dataset whose query reads tables of several connections, and one of those tables has more rows than Knecta reads for such a query. Nothing is computed over a part of the rows, so it was not checked.',
+  input_type_not_supported:
+    'It reads a dataset whose query reads tables of several connections, and a column of one of those tables has a type or a value that Knecta cannot carry exactly into the join. Nothing was joined, so it was not checked. Leave the column out of the query of that dataset, or create a view in that database that casts it.',
   query_dataset_fails: 'The query of a dataset it reads fails on the warehouse. Its own SQL is not at fault.',
   table_not_a_dataset: 'Its SQL reads a table that is not a dataset of the model. The model has a dataset from a query, and a statement over such a model reads datasets only, so it can no longer be validated as written.',
   statement_not_read: 'Its SQL cannot be read for certain. The model has a dataset from a query, and a statement over such a model is sent only when every table it reads is recognised, so it can no longer be validated as written.',
@@ -222,6 +224,9 @@ const QUERY_REASONS: Record<string, string> = {
   write_refused: 'It calls something that writes: the read-only session stopped it, and nothing was written.',
   query_dataset_not_supported_yet: 'It reads tables of several connections, and this check could not open them, so it was not checked.',
   input_too_large: 'A table it reads has more rows than Knecta reads for a query over several connections. Nothing is run over a part of the rows, so it was not checked.',
+  input_type_not_supported:
+    'A column of a table it reads has a type or a value that Knecta cannot carry exactly into the join of a query over several connections. Nothing was joined, so it was not checked. Leave the column out of the query, or create a view in that database that casts it.',
+  permission_denied: 'The login of a connection can no longer read a table it reads, or cannot tell whether the table exists. Nothing was run, so it was not checked.',
   query_fails: 'The warehouse returned an error for it.',
   fails_on_rows: 'It runs with no rows, and the warehouse returns an error once it reads rows, as a division by zero or a value that no longer converts does.',
   time_limit: 'The check-up had no time left to run it.',
@@ -257,6 +262,7 @@ export const SAME_RESULT: Partial<Record<DoctorFindingCode, Readonly<Record<stri
     source_unresolved: 'Another examination gives the same result until the semantic model says which connection each dataset is on.',
     dry_run_not_built: 'Another examination gives the same result while no test query can be built. Check the formula of the metric and the relationships it needs.',
     unsupported_engine: 'Another examination gives the same result on this type of database. Check by hand that the formula gives the right result.',
+    input_type_not_supported: 'Another examination gives the same result while the column has this type or value.',
   },
   verified_query_dry_run_inconclusive: {
     verified_query_cross_source: 'Another examination gives the same result until the SQL reads tables of one connection only.',
@@ -265,14 +271,17 @@ export const SAME_RESULT: Partial<Record<DoctorFindingCode, Readonly<Record<stri
     dry_run_skipped: 'Another examination skips it again: this kind of statement has no dry run. Check by hand that the query runs.',
     unsupported_engine: 'Another examination gives the same result on this type of database. Check by hand that the query runs.',
     query_dataset_not_supported_yet: 'Another examination gives the same result while the SQL reads a dataset whose query reads tables of several connections. Check by hand that the query runs.',
+    input_type_not_supported: 'Another examination gives the same result while the column has this type or value.',
   },
   query_dry_run_inconclusive: {
     query_dataset_not_supported_yet: 'Another examination gives the same result while the query reads tables of several connections. Check by hand that it runs.',
     unsupported_engine: 'Another examination gives the same result on this type of database. Check by hand that the query runs.',
     not_supported: 'Another examination gives the same result on this type of database. Check by hand that the query runs.',
+    input_type_not_supported: 'Another examination gives the same result while the column has this type or value.',
   },
   query_key_inconclusive: {
     no_primary_key: 'Another examination gives the same result until the dataset names a primary key. Choose one in the semantic model.',
+    input_type_not_supported: 'Another examination gives the same result while the column has this type or value.',
   },
   examination_incomplete: {
     over_limit: 'Another examination stops at the same limit. An administrator can raise it in the Ontology Doctor settings.',
@@ -304,7 +313,10 @@ function withSources(tables: string[], e: DoctorEvidence): string[] {
 function tableAt(e: DoctorEvidence): string {
   const tables = evidenceNames(e, 'tables');
   const at = evidenceNames(e, 'tableSources');
-  return tables.length === 1 && at.length === 1 ? ` The table is ${tables[0]}, on connection ${at[0]}.` : '';
+  if (tables.length !== 1 || at.length !== 1) return '';
+  // A type that cannot be carried over is the type of one column: it is named with its table
+  const columns = e.reason === 'input_type_not_supported' ? evidenceNames(e, 'columns') : [];
+  return columns.length === 1 ? ` The column is ${columns[0]} of table ${tables[0]}, on connection ${at[0]}.` : ` The table is ${tables[0]}, on connection ${at[0]}.`;
 }
 
 // ---------------------------------------------------------------- one function per code
@@ -370,7 +382,12 @@ export const FINDING_TEXT: Readonly<Record<DoctorFindingCode, (f: FindingTextInp
         : candidates.length > 1
           ? ` The same table has columns of a matching type that the model does not use: ${joinNames(candidates)}. One of them may be the new name.`
           : '';
-    return { title: `Column ${f.subject.key} no longer exists`, sentence: `The model uses it and the warehouse no longer has it.${rename}` };
+    // On one of several connections: which one, as for a table that is gone
+    const source = evidenceText(f.evidence, 'sourceKey');
+    return {
+      title: `Column ${f.subject.key}${source ? ` (${source})` : ''} no longer exists`,
+      sentence: `The model uses it and ${source ? `the connection ${source}` : 'the warehouse'} no longer has it.${rename}`,
+    };
   },
   column_type_changed: (f) => {
     const from = evidenceText(f.evidence, 'storedType');
@@ -700,6 +717,35 @@ const theFields = (o: TreatmentOption, f: FindingTextInput) => named(o, 'field',
 /** Reads "it" for one name and "them" for several. */
 const itOrThem = (o: TreatmentOption, many: string) => (paramList(o, many).length > 1 ? 'them' : 'it');
 
+/** #676: "the table crm.accounts (connection ops)", or `fallback` when the treatment names none. */
+function inputTable(o: TreatmentOption, fallback: string): string {
+  const table = paramText(o, 'table');
+  const at = paramText(o, 'sourceKey');
+  return table ? `the table ${table}${at ? ` (connection ${at})` : ''}` : fallback;
+}
+
+/** #676: what to do about the table that kept a check over a dataset query from running, by the reason. */
+function queryInputText(o: TreatmentOption, again: string): string | null {
+  const dataset = paramText(o, 'dataset');
+  const query = dataset ? `the query of dataset ${dataset}` : 'the query of the dataset';
+  switch (paramText(o, 'reason')) {
+    case 'input_type_not_supported': {
+      const column = paramText(o, 'column');
+      const what = column ? `the column ${column}${paramText(o, 'table') ? ` of ${inputTable(o, '')}` : ''}` : `the column of ${inputTable(o, 'the table')} that cannot be carried over`;
+      return `Leave ${what} out of ${query}, or create a view in that database that casts it and read the view instead. Another examination gives the same result until then.`;
+    }
+    case 'input_too_large':
+      return `Narrow ${inputTable(o, 'the table')} with a view in that database and read the view in ${query}, or ask an administrator to raise the row limit of a query over several connections in Administration. Then ${again}.`;
+    case 'permission_denied':
+      return `Give the login of the connection read access to ${inputTable(o, `the tables ${query} reads`)}, then ${again}.`;
+    default:
+      return null;
+  }
+}
+
+/** "run the check-up again", or the full examination for a finding only it tests. */
+const runAgain = (f: FindingTextInput) => (FINDING_CATALOGUE[f.code].tier === 'full' ? 'run the full examination again' : 'run the check-up again');
+
 const TREATMENT: Record<TreatmentAction, TreatmentText> = {
   remap_field: (o, f) =>
     `If the column was renamed, point ${theFields(o, f)} at ${paramText(o, 'toColumn') ?? 'its new column'}. It is a suggestion; you confirm it.`,
@@ -741,10 +787,11 @@ const TREATMENT: Record<TreatmentAction, TreatmentText> = {
   edit_verified_query: () => 'Change the SQL of the verified query, or delete it.',
   revalidate_verified_query: () => 'Validate the verified query again. Change its SQL if it still fails.',
   refresh_value_index: () => 'Refresh the stored values.',
-  grant_read_access: (o) =>
-    `Ask the warehouse administrator to grant read access, then run the check-up again.${
+  grant_read_access: (o, f) =>
+    `Ask the warehouse administrator to grant read access, then ${runAgain(f)}.${
       paramText(o, 'statement')?.includes('<role>') ? ' Replace <role> in the statement with the role Knecta uses.' : ''
     }`,
+  change_query_input: (o, f) => queryInputText(o, runAgain(f)) ?? `${runAgain(f).charAt(0).toUpperCase()}${runAgain(f).slice(1)}.`,
   test_connection: () => 'Test the connection and correct its settings, then run the check-up again.',
   open_model_validation: () => 'Open the semantic model and choose “Validate against Ossie” to see each problem.',
   edit_query: (o, f) =>

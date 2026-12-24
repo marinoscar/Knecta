@@ -1,7 +1,7 @@
 /**
  * #674, adversarial: what the diagnostics of an answer hold when a database
  * error that quotes a dataset's query was recorded with the answer (see the
- * database-error cases in `agent/__tests__/query-datasets-adversarial.spec.ts`).
+ * database error cases in `agent/__tests__/query-datasets-adversarial.spec.ts`).
  * `shareable` must hold no part of a query (docs/research/datasets-from-a-query.md,
  * section 18); `full` copies stored texts as they are.
  */

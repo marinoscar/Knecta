@@ -446,17 +446,29 @@ describeDoctorPg('A dataset whose query reads two connections, through the real 
       const before = await datasetOf('order_customers');
       expect(JSON.parse(exported.text).semantic_model[0].datasets.find((d: any) => d.name === 'order_customers').source).toBe(before.source);
 
-      // With a table of the query gone, an import still does not run it: the lookup says so instead
-      const statementsBefore = (await shop.query(`SELECT COALESCE(sum(seq_scan), 0)::int AS n FROM pg_stat_user_tables WHERE schemaname = '${S}'`)).rows[0].n;
-      const dry = await send('post', sm('/import'), { document: exported.text, format: 'json', mode: 'replace', dryRun: true }, await version());
-      expect(dry.status).toBeLessThan(300);
-      const applied = await send('post', sm('/import'), { document: exported.text, format: 'json', mode: 'replace' }, await version());
-      expect(applied.status).toBeLessThan(300);
-      const after = await datasetOf('order_customers');
-      expect(after).toEqual(before);
-      expect(await datasetOf('notes_both')).toBeDefined();
-      const statementsAfter = (await shop.query(`SELECT COALESCE(sum(seq_scan), 0)::int AS n FROM pg_stat_user_tables WHERE schemaname = '${S}'`)).rows[0].n;
-      expect(statementsAfter).toBe(statementsBefore);
+      // An import checks the query in code and never runs it: no statement sent to a warehouse names a table of it.
+      // (Not `pg_stat_user_tables`: its counters arrive late, so the index builds of `beforeEach` were counted here.)
+      const { Client: PgClient } = require('pg');
+      const sent = jest.spyOn(PgClient.prototype, 'query');
+      /** Statements of any connection that name the schema of the warehouse tables; catalog reads pass it as a parameter. */
+      const overTheTables = () => sent.mock.calls.map(([q]: any[]) => String(q?.text ?? q)).filter((text) => text.includes(S));
+      try {
+        const dry = await send('post', sm('/import'), { document: exported.text, format: 'json', mode: 'replace', dryRun: true }, await version());
+        expect(dry.status).toBeLessThan(300);
+        const applied = await send('post', sm('/import'), { document: exported.text, format: 'json', mode: 'replace' }, await version());
+        expect(applied.status).toBeLessThan(300);
+        const after = await datasetOf('order_customers');
+        expect(after).toEqual(before);
+        expect(await datasetOf('notes_both')).toBeDefined();
+        expect(overTheTables()).toEqual([]);
+
+        // The same spy does see a query that runs, on either connection
+        await send('post', sm('/dataset-queries/test'), { sql: QUERY, sourceKeys: ['shop', 'crm'] });
+        expect(overTheTables().join('\n')).toContain('"orders"');
+        expect(overTheTables().join('\n')).toContain('"customers"');
+      } finally {
+        sent.mockRestore();
+      }
     });
 
     it('regeneration: a run of the dataset is planned by its name, on no table, and its source and keys are those stored', async () => {

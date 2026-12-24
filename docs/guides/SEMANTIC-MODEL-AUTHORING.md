@@ -107,7 +107,7 @@ Press **Test query**. Knecta checks the rules, checks that the tables exist, and
 **What happens to the rows:**
 
 - They are shown to you only. Knecta does not store or log them, and the AI never sees them.
-- Columns whose names look sensitive, such as `email` or `full_name`, show as **[hidden]**. This goes by the name of the column in the result, so a column renamed with `AS` is not hidden.
+- Columns whose names look sensitive, such as `email` or `full_name`, show as **[hidden]**. A column that is computed or renamed from such a column is hidden too, so `email AS contact` stays hidden. When Knecta cannot prove where the columns come from, for example with a subquery or a union that names a sensitive column, the whole result is hidden.
 
 <img src="../ux/screenshots/web-semantic-model-query-dataset-tested-phone-dark.png" alt="Passed test on a phone, with the first rows as cards" width="320">
 
@@ -119,7 +119,7 @@ A test that does not pass says why, with a line number when there is one.
 
 A query that is not read-only is refused. Three layers protect your data:
 
-1. **Knecta reads the query first.** It must be one `SELECT`. Anything that changes data, locks rows or holds several statements is refused before a connection is opened.
+1. **Knecta reads the query first.** It must be one `SELECT`. Anything that changes data, locks rows, holds several statements or reads the database's system tables (such as `pg_catalog` or `information_schema`) is refused before a connection is opened. Knecta reads the list of tables twice, in two ways, and refuses the query when they disagree.
 2. **A read-only session, where the database offers one.** PostgreSQL does. The database itself then refuses a write.
 3. **The login's own rights.** Ask for a connection login that can only read. This is the only layer that stops every side effect.
 
@@ -149,6 +149,8 @@ Press **Continue to the dataset**, name the dataset and choose its **primary key
 Knecta reads each table on its own connection, read-only, then joins the rows itself in DuckDB. So:
 
 - Each table has a row limit, 10,000 unless an administrator changed it. A table with more rows is not read, and the query does not run. This is **input too large**. Knecta never answers from part of a table. Filtering inside the query does not help, because the whole table is read; use a smaller table or a view.
+- A column of a PostgreSQL table whose type or value cannot be carried exactly into the join refuses that table, by name. Leave the column out of the query, or create a view in that database that casts it.
+- If a connection's login lost the right to read a table, the test says it could not be checked, not that the table is missing.
 - It is slower than a query on one connection.
 - It works only inside Knecta. The export keeps the query, but other tools cannot run it.
 
@@ -175,7 +177,7 @@ Open the dataset and press **Edit query**. Test the new text, press **Use this q
 - Rebuild the ontology, and check verified queries that use the dataset.
 - You cannot change the connections of a stored dataset. Add a new dataset.
 
-**Schema changes** compares a query dataset with the columns its query returns, without reading a row.
+**Schema changes** compares a query dataset with the columns its query returns, without reading a row. Because it runs the stored queries, each user can open it at most 20 times a minute.
 
 <img src="../ux/screenshots/web-semantic-model-query-dataset-drift-desktop-dark.png" alt="Schema changes listing query datasets that changed or could not be checked" width="100%">
 
@@ -203,7 +205,7 @@ A failure that only rows cause, such as a division by zero, passes the quick che
 | The key repeats or is empty (full only) | The key does not tell rows apart | Choose another key, or edit the query |
 | Could not be checked | The connection, a permission, the time limit or the row limit stopped the check | Fix that, then run the check-up again |
 
-"Could not be checked" never counts as healthy.
+"Could not be checked" never counts as healthy. The finding says what to do for its reason: for example give the login the right to read a table, narrow a table over the row limit with a view, or leave out or cast a column that cannot be carried into a join over several connections.
 
 <img src="../ux/screenshots/web-ontology-doctor-query-dataset-table-removed-desktop-dark.png" alt="Finding for a query that reads a removed table, with what it affects and the treatment" width="100%">
 
@@ -232,6 +234,16 @@ A question that needs a metric over data of two connections is also refused.
 - A verified query cannot read a dataset over several connections together with a database table.
 - MySQL, SQL Server and Databricks connections.
 - Snowflake, file connections and the quality of AI drafts have not been tried against the real services.
+
+Known limits:
+
+- On a file connection the time limit fails the test, but the database keeps running the query until it ends ([#686](https://github.com/marinoscar/knecta/issues/686)).
+- Column names with spaces or hyphens, such as `E-Mail` or `Full Name`, are not hidden ([#738](https://github.com/marinoscar/knecta/issues/738)).
+- On PostgreSQL, a table name with unusual characters can be read as another table ([#740](https://github.com/marinoscar/knecta/issues/740)).
+- A model with no query dataset does not limit the Data Agent's SQL to the model's tables ([#736](https://github.com/marinoscar/knecta/issues/736)).
+- AI draft records are kept with no time limit, and S3 keys are not stored as a DuckDB secret ([#741](https://github.com/marinoscar/knecta/issues/741)).
+- The rule that values are carried exactly or refused applies to PostgreSQL tables. Other databases are read as before.
+- On a PostgreSQL database with `SQL_ASCII` encoding, an error's line or column can be off after non-English characters.
 
 ## Edit a dataset or a field
 

@@ -201,6 +201,7 @@ export async function readModelDrift(
         ...(q.input ? { sourceKey: q.input.sourceKey } : {}),
         dataset: q.dataset,
         table: q.input?.table ?? '',
+        ...(q.input?.column ? { column: q.input.column } : {}),
         reasonCode: q.reasonCode ?? QUERY_NOT_READ,
       });
     }

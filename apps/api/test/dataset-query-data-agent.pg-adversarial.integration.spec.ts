@@ -217,11 +217,11 @@ describeIfDb('Wrapping a statement over a query dataset on PostgreSQL (adversari
       expect({ sent, rows }).toEqual({ sent: expect.anything(), rows: expect.not.arrayContaining(['DECOY']) });
     };
 
-    it("an E'..' string with an escaped quote before the read reads no decoy table", async () => {
+    it("an E'..' string with an escaped quote before the read", async () => {
       await readsNoDecoy("SELECT E'\\'' AS s, name FROM active_customers -- '");
     });
 
-    it("two E'..' strings that hold an apostrophe around a subquery over the dataset read no decoy table", async () => {
+    it("two E'..' strings that hold an apostrophe around a subquery over the dataset", async () => {
       // Both ids of the dataset are in customers_raw; the table of its name holds only 99, so reading it gives no row
       const { outcome, sent } = await run(
         `SELECT name FROM ${RAW} WHERE name <> E'O\\'B' AND customer_id IN (SELECT customer_id FROM active_customers) AND name <> E'D\\'A'`,
@@ -276,7 +276,7 @@ describeIfDb('Wrapping a statement over a query dataset on PostgreSQL (adversari
       expect(given).toEqual([raw.error]);
     });
 
-    // The position of `o.amout` is that of `o`, and a quoted name starts with its quote: the repair must still be told which column
+    // The position of `o.amout` is that of `o`, and a quoted name starts with its quote: the column is still named
     it.each([
       ['qualified by an alias', `SELECT o.order_id, o.amout FROM ${ORDERS} o`],
       ['quoted', `SELECT "amout" FROM ${ORDERS}`],

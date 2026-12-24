@@ -215,7 +215,7 @@ describe('on DuckDB (data lake connections)', () => {
     expect(data.error).not.toContain('LINE');
   });
 
-  // DuckDB reads E'..' with backslash escapes; the token scan does not, and takes `FROM ds` for part of a string
+  // DuckDB reads E'..' with backslash escapes: `FROM ds` behind it is SQL, not part of a string
   it("an E'..' string with an escaped quote does not hide the read of the dataset", () => {
     const sql = "SELECT E'\\'' AS s, name FROM ds -- '";
     const out = over(QUERY).expand(sql, TARGET);
@@ -224,10 +224,9 @@ describe('on DuckDB (data lake connections)', () => {
 });
 
 /**
- * PostgreSQL reads `\'` inside E'..' as a quote. A reader that does not would
- * run the string on to the next apostrophe and swallow `FROM ds`: no token has
- * the name, the statement is sent as written and a table `ds` is read in place of
- * the dataset.
+ * PostgreSQL reads `\'` inside E'..' as a quote. A scan that did not would run
+ * the string on to the next apostrophe, swallow `FROM ds`, and send the
+ * statement as written: a table `ds` read in place of the dataset.
  */
 describe("an E'..' string with an escaped quote does not hide the read of a query dataset", () => {
   it.each([
@@ -241,8 +240,8 @@ describe("an E'..' string with an escaped quote does not hide the read of a quer
 });
 
 /**
- * Words that code takes as reserved, and so ignores unless they follow FROM or
- * JOIN, but that PostgreSQL accepts bare as a table name.
+ * Words that look reserved but that PostgreSQL accepts bare as a table name, so
+ * also where they do not follow FROM or JOIN directly.
  */
 describe('a dataset named with a word PostgreSQL does not reserve is never sent bare', () => {
   it.each(['pivot', 'semi', 'anti', 'qualify', 'show', 'describe', 'asof', 'positional', 'summarize', 'unpivot'])('%s', (name) => {
@@ -285,7 +284,7 @@ describe('forms that must neither be sent bare nor be read as something else', (
 
 /**
  * A dataset with an ordinary name. Each statement below reads public.sales only
- * and never the dataset, so a word of it that equals the name must not refuse it.
+ * and never the dataset, though a word of it equals the name: it is sent.
  */
 describe('a dataset with a common name does not refuse ordinary statements that do not read it', () => {
   const sentAsWritten = (name: string, sql: string) => {

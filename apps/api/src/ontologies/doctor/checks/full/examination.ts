@@ -90,8 +90,10 @@ export function engineDiscovery(ctx: Pick<FullCheckContext, 'engine'>, watched: 
 }
 
 /** The table a reason is about, as evidence: its name and its source (#676). */
-export const aboutInput = (input: { sourceKey: string; table: string } | undefined): { tables?: string[]; tableSources?: string[]; sourceKey?: string } =>
-  input ? { tables: [input.table], tableSources: [input.sourceKey], sourceKey: input.sourceKey } : {};
+export const aboutInput = (
+  input: { sourceKey: string; table: string; column?: string } | undefined,
+): { tables?: string[]; tableSources?: string[]; sourceKey?: string; columns?: string[] } =>
+  input ? { tables: [input.table], tableSources: [input.sourceKey], sourceKey: input.sourceKey, ...(input.column ? { columns: [input.column] } : {}) } : {};
 
 /** What every full-tier check takes beside its own elements. */
 export interface FullCheckContext {

@@ -47,9 +47,9 @@ import type { OSIDataset } from '../osi/types';
 import { QUERY_DATASET_NOT_SUPPORTED_YET, byDataset, isQueryDataset, parseDatasetSource } from '../../sources/dataset-source';
 import { QUERY_NOT_READ_ONLY, datasetQueryDialect, datasetReadiness, isDatasetQueryNotSupported, isDatasetQueryRefused, type DatasetRelation } from '../../sources/dataset-relation';
 import { isCrossSourceError, prepareCrossSourceRelation } from '../../sources/cross-source-relation';
-import { INPUT_TOO_LARGE } from '../../sources/dataset-relation-session';
+import { INPUT_TOO_LARGE, INPUT_TYPE_NOT_SUPPORTED } from '../../sources/dataset-relation-session';
 
-export { INPUT_TOO_LARGE };
+export { INPUT_TOO_LARGE, INPUT_TYPE_NOT_SUPPORTED };
 import { engineOfDataset, type RunSource } from '../../sources/run-sources';
 import type { TableProfile } from '../profile/table-profile';
 import type {
@@ -98,7 +98,9 @@ export type ProofReasonCode =
    * #676: a table of a query dataset over several sources has more rows than
    * the cap; nothing ran over a part of them and the proof is `inconclusive`.
    */
-  | typeof INPUT_TOO_LARGE;
+  | typeof INPUT_TOO_LARGE
+  /** #676: a column of such a table cannot be loaded exactly; nothing ran and the proof is `inconclusive`. */
+  | typeof INPUT_TYPE_NOT_SUPPORTED;
 
 
 
@@ -224,6 +226,8 @@ export function proofErrorReason(error: unknown): ProofReasonCode {
     switch (error.reasonCode) {
       case 'input_too_large':
         return INPUT_TOO_LARGE;
+      case 'input_type_not_supported':
+        return INPUT_TYPE_NOT_SUPPORTED;
       case 'timeout':
       case 'permission_denied':
         return error.reasonCode;
