@@ -103,6 +103,13 @@ export interface CrossSourceProofOptions {
   schedule?: <T>(at: RunConnection, read: () => Promise<T>) => Promise<T>;
   /** Opens the DuckDB session; tests pass their own. */
   openSession?: () => Promise<TableSession>;
+  /**
+   * #676: also read a query dataset over several sources. Its statements run
+   * in DuckDB over the rows of its tables (the discovery service does that
+   * for a statement that reads such a dataset). Set by `proveBetween`; a
+   * caller that does not set it gets `QUERY_DATASET_NOT_SUPPORTED_YET`.
+   */
+  queryDatasetsAcrossSources?: boolean;
 }
 
 interface Side {
@@ -218,7 +225,7 @@ export async function proveAcrossSources(
   // #673: a query dataset is read through its query (as in `proveRelationship`). Its rules are
   // checked here, before any read: a query that no longer passes sends nothing
   for (const name of [r.from, r.to]) {
-    const obstacle = queryDatasetObstacle(options.datasets.find((d) => d.name === name), options.sources);
+    const obstacle = queryDatasetObstacle(options.datasets.find((d) => d.name === name), options.sources, { acrossSources: options.queryDatasetsAcrossSources });
     if (obstacle) return finish('inconclusive', obstacle);
   }
 

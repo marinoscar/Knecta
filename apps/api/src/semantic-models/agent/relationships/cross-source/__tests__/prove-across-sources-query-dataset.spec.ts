@@ -15,10 +15,11 @@ import { buildKeyReadSql, parseKeyRead } from '../../../../../discovery/key-read
 import { buildIntegerRangeSql, buildUniquenessSql, parseIntegerRangeRow, parseUniquenessRow } from '../../../../../discovery/relationship-proof-sql';
 import type { OSIDataset } from '../../../osi/types';
 import { proposalFromFragment } from '../../../../elements/relationship-recheck';
+import { CrossSourceError, crossSourceOfRelation } from '../../../../sources/cross-source-relation';
 import { QUERY_NOT_READ_ONLY } from '../../../../sources/dataset-relation';
 import { QUERY_DATASET_NOT_SUPPORTED_YET, setDatasetQuery } from '../../../../sources/dataset-source';
 import { CrossSourceProofRunner, proveAcrossSources } from '../prove-across-sources';
-import { proveBetween } from '../prove-between';
+import { isCrossSourceProof, proveBetween } from '../prove-between';
 import { AT, SOURCES } from './duck-warehouse';
 
 const MARKER = 'query_marker_673_645';
@@ -177,12 +178,47 @@ describe('the proof across sources with a query dataset (#673, #645)', () => {
     expect(message).not.toContain(MARKER);
   });
 
-  it('a query dataset over several sources stays inconclusive and sends nothing (#676)', async () => {
+  // #676: a query over several sources writes each table with its source in front, and runs in DuckDB
+  const ACROSS = `SELECT o.customer_id, SUM(o.amount) AS total FROM a.public.orders o JOIN b.public.visits v ON v.customer_id = o.customer_id WHERE o.note <> '${MARKER}' GROUP BY o.customer_id`;
+
+  it('a query over several sources that is not written for them does not pass the rules: inconclusive, nothing sent (#676)', async () => {
     const all = datasets(SQL, [SOURCES[0].key, SOURCES[1].key]);
     const { proxy, calls } = untouched();
     const proof = await proveBetween(proposalFromFragment('j', 'user', fragment('customer_totals', 'customers'), all), SOURCES, { ...OPTIONS, datasets: all }, proxy);
+    expect(proof).toMatchObject({ checkStatus: 'inconclusive', reasonCode: QUERY_NOT_READ_ONLY });
+    expect(calls).toEqual([]);
+  });
+
+  it('proveAcrossSources reads a query dataset over several sources only for a caller that says so (#676)', async () => {
+    const all = datasets(ACROSS, [SOURCES[0].key, SOURCES[1].key]);
+    const { proxy, calls } = untouched();
+    const proof = await proveAcrossSources(proposalFromFragment('j', 'user', fragment('customer_totals', 'customers'), all), AT, { ...OPTIONS, datasets: all, sources: SOURCES }, proxy);
     expect(proof).toMatchObject({ checkStatus: 'inconclusive', reasonCode: QUERY_DATASET_NOT_SUPPORTED_YET });
     expect(calls).toEqual([]);
+  });
+
+  it('proveBetween proves a query dataset over several sources across sources: each statement reads one dataset, through its relation (#676)', async () => {
+    const all = datasets(ACROSS, [SOURCES[0].key, SOURCES[1].key]);
+    const requests: { connectionId: string; kind: string; crossSource: boolean }[] = [];
+    // The discovery service runs a statement over such a dataset in DuckDB; here a table of it is over the row cap
+    const runner: CrossSourceProofRunner = {
+      async readKeys(connectionId: string, _database: string, request: any) {
+        requests.push({ connectionId, kind: request.kind, crossSource: crossSourceOfRelation(request.table.relation) !== null });
+        throw new CrossSourceError('input_too_large', { sourceKey: 'a', table: 'public.orders' });
+      },
+      async runRelationshipProof() {
+        throw new Error('not asked for');
+      },
+      async listColumns() {
+        return { data: [] };
+      },
+    } as unknown as CrossSourceProofRunner;
+    const proof = await proveBetween(proposalFromFragment('j', 'user', fragment('customer_totals', 'customers'), all), SOURCES, { ...OPTIONS, datasets: all }, runner);
+    expect(proof).toMatchObject({ checkStatus: 'inconclusive', reasonCode: 'input_too_large' });
+    expect(isCrossSourceProof(proof)).toBe(true);
+    // The dataset is on no connection: the statement names none, and carries the relation of the dataset
+    expect(requests).toEqual([{ connectionId: '', kind: 'sample', crossSource: true }]);
+    expect(JSON.stringify(proof)).not.toContain(MARKER);
   });
 
   it.each([

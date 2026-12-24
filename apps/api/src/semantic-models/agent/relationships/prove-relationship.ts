@@ -46,6 +46,7 @@ import { withSourceColumns } from '../../elements/source-columns';
 import type { OSIDataset } from '../osi/types';
 import { QUERY_DATASET_NOT_SUPPORTED_YET, byDataset, isQueryDataset, parseDatasetSource } from '../../sources/dataset-source';
 import { QUERY_NOT_READ_ONLY, datasetQueryDialect, datasetReadiness, isDatasetQueryNotSupported, isDatasetQueryRefused, type DatasetRelation } from '../../sources/dataset-relation';
+import { isCrossSourceError, prepareCrossSourceRelation } from '../../sources/cross-source-relation';
 import { engineOfDataset, type RunSource } from '../../sources/run-sources';
 import type { TableProfile } from '../profile/table-profile';
 import type {
@@ -90,6 +91,16 @@ export type ProofReasonCode =
   | typeof QUERY_NOT_READ_ONLY
   /** A query dataset this proof cannot read: one over several sources (#676), or a caller that gives no sources. */
   | typeof QUERY_DATASET_NOT_SUPPORTED_YET;
+
+/**
+ * #676: a table of a query dataset over several sources has more rows than the
+ * cap; nothing ran and the proof is `inconclusive`. Only a proof that reads
+ * such a dataset gives it (`proveBetween`: the check and the recheck of a
+ * relationship). It is not yet a member of `ProofReasonCode`: the Ontology
+ * Doctor's export lists every member of that type, and the Doctor does not
+ * read such a dataset yet. It joins the type with the Doctor's part of #676.
+ */
+export const INPUT_TOO_LARGE = 'input_too_large';
 
 export interface RelationshipProofEvidence {
   origin: RelationshipOrigin;
@@ -151,11 +162,26 @@ export interface ProveContext {
 export function queryDatasetObstacle(
   dataset: unknown,
   sources: readonly RunSource[] | undefined,
+  /**
+   * #676: `acrossSources` is set by a caller whose statements read one dataset
+   * each and go through the discovery service, which runs those over a query
+   * of several sources in DuckDB (the proof across sources). Any other caller
+   * cannot read such a dataset yet.
+   */
+  options: { acrossSources?: boolean } = {},
 ): typeof QUERY_NOT_READ_ONLY | typeof QUERY_DATASET_NOT_SUPPORTED_YET | 'unsupported_engine' | null {
   if (!isQueryDataset(dataset, sources ?? [])) return null;
   if (!sources) return QUERY_DATASET_NOT_SUPPORTED_YET;
   const parsed = parseDatasetSource(dataset, sources);
-  if (parsed.kind === 'query' && parsed.engine !== 'connection') return QUERY_DATASET_NOT_SUPPORTED_YET;
+  if (parsed.kind === 'query' && parsed.engine !== 'connection') {
+    // The rules first, whoever asks: a query that no longer passes them is said so
+    const cross = prepareCrossSourceRelation(dataset, sources);
+    if (!cross.ok) {
+      if (cross.reasonCode === 'query_not_read_only' || cross.reasonCode === 'query_table_not_in_model') return QUERY_NOT_READ_ONLY;
+      return cross.reasonCode === 'engine_not_supported' ? 'unsupported_engine' : QUERY_DATASET_NOT_SUPPORTED_YET;
+    }
+    return options.acrossSources ? null : QUERY_DATASET_NOT_SUPPORTED_YET;
+  }
   const dialect = datasetQueryDialect(engineOfDataset(dataset, sources));
   if (!dialect) return 'unsupported_engine';
   const ready = datasetReadiness(dataset, dialect, sources);
@@ -193,6 +219,22 @@ export function proofErrorReason(error: unknown): ProofReasonCode {
   // The runner checks the rules of a query dataset again on every statement
   if (isDatasetQueryRefused(error)) return QUERY_NOT_READ_ONLY;
   if (isDatasetQueryNotSupported(error)) return QUERY_DATASET_NOT_SUPPORTED_YET;
+  // #676: a read of a query over several sources fails with a code of its own, never a database message
+  if (isCrossSourceError(error)) {
+    switch (error.reasonCode) {
+      case 'input_too_large':
+        return INPUT_TOO_LARGE as unknown as ProofReasonCode;
+      case 'timeout':
+      case 'permission_denied':
+        return error.reasonCode;
+      case 'query_not_read_only':
+        return QUERY_NOT_READ_ONLY;
+      case 'not_supported':
+        return 'unsupported_engine';
+      default:
+        return 'query_failed';
+    }
+  }
   const name = (error as { name?: string })?.name ?? '';
   const code = String((error as { code?: string })?.code ?? '');
   const message = String((error as { message?: string })?.message ?? '');

@@ -41,6 +41,7 @@ import {
   parseUniquenessRow,
 } from './relationship-proof-sql';
 import { KeyReadRequest, KeyReadResult, buildKeyReadSql, keyReadMaxRows, parseKeyRead } from './key-read-sql';
+import { crossSourceOfRelation, withCrossSourceRelation, type PreparedCrossSource } from '../semantic-models/sources/cross-source-relation';
 import { checkedDatasetCte } from '../semantic-models/sources/dataset-relation';
 import type { ProofRelationRef } from './relationship-proof-sql';
 import type { ProfileDialect } from './table-profile-sql';
@@ -79,6 +80,9 @@ export function relationRefs(
 const FROM_RELATION = 'knecta_from_rows';
 const TO_RELATION = 'knecta_to_rows';
 const ONE_RELATION = 'knecta_rows';
+
+/** Time limit of a statement over a query dataset of several sources (#676): on each connection and in DuckDB. */
+const CROSS_SOURCE_STATEMENT_MS = 60_000;
 
 /**
  * Warehouse timings of one agent statement (DA2.11). `connectMs` is 0 when a
@@ -709,6 +713,18 @@ LIMIT ${limit}`;
     database: string,
     request: RelationshipProofRequest,
   ): Promise<{ data: RelationshipProofResult }> {
+    // #676: a statement that reads one query dataset over several sources runs in DuckDB, on no connection
+    if (request.kind === 'uniqueness' || request.kind === 'integer_range') {
+      const cross = crossSourceOfRelation(request.relation);
+      if (cross) {
+        const result =
+          request.kind === 'uniqueness'
+            ? parseUniquenessRow((await this.runOverCrossSource(cross, request, (tableRef) => buildUniquenessSql({ tableRef, columns: request.columns }), 1)).rows[0])
+            : parseIntegerRangeRow((await this.runOverCrossSource(cross, request, (tableRef) => buildIntegerRangeSql({ tableRef, columns: [request.column] }), 1)).rows[0]);
+        this.logger.debug?.(`Relationship proof statement ${request.kind} ran over a query dataset of ${cross.sourceKeys.length} sources`);
+        return { data: result };
+      }
+    }
     const { params, dbType } = await this.getConnectionParams(connectionId);
     const dialect = profileDialectFor(dbType);
     if (!dialect) throw new ProofNotSupportedError(dbType);
@@ -760,6 +776,13 @@ LIMIT ${limit}`;
    * to the caller only: nothing of them is logged here.
    */
   async readKeys(connectionId: string, database: string, request: KeyReadRequest): Promise<{ data: KeyReadResult }> {
+    // #676: the keys of a query dataset over several sources are read in DuckDB, on no connection
+    const cross = crossSourceOfRelation(request.table.relation);
+    if (cross) {
+      const result = await this.runOverCrossSource(cross, request.table, (ref) => buildKeyReadSql('duckdb', ref, request), keyReadMaxRows(request));
+      this.logger.debug?.(`Key read ${request.kind} ran over a query dataset of ${cross.sourceKeys.length} sources`);
+      return { data: parseKeyRead(request, result.rows) };
+    }
     const { params, dbType } = await this.getConnectionParams(connectionId);
     const dialect = profileDialectFor(dbType);
     if (!dialect) throw new ProofNotSupportedError(dbType);
@@ -768,6 +791,20 @@ LIMIT ${limit}`;
     const result = await this.runProfileQuery(dbType, { ...params, databaseName: database }, sql, keyReadMaxRows(request));
     this.logger.debug?.(`Key read ${request.kind} ran for connection ${connectionId}`);
     return { data: parseKeyRead(request, result.rows) };
+  }
+
+  /**
+   * #676: one statement built in code over a query dataset of several sources.
+   * Each table of the query is read on its own connection (read-only path, row
+   * cap: over it nothing runs and the call fails with `input_too_large`), the
+   * rows are loaded into a locked DuckDB session, and the statement, with the
+   * checked query in front as a CTE, passes the read-only validator and runs
+   * there. The tables are read again for every statement.
+   */
+  private runOverCrossSource(prepared: PreparedCrossSource, of: ProofRelationRef, build: (tableRef: string) => string, maxRows: number): Promise<QueryResult> {
+    const { refs, withClause } = relationRefs('duckdb', '', [{ name: ONE_RELATION, of: { ...of, relation: { ...of.relation!, inDuckDb: true } } }]);
+    const sql = withClause + build(refs[0]);
+    return withCrossSourceRelation(this, prepared, { statementTimeoutMs: CROSS_SOURCE_STATEMENT_MS }, (session) => session.query(sql, maxRows));
   }
 
   /** Profiling SQL built in code: the read-only validator, then the driver's read-only path. */
