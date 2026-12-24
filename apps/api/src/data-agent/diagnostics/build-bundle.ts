@@ -11,6 +11,7 @@ import { copyDecisions } from './decisions';
 import { classifyError, classifyIfRecognised, copyErrorInfo, errorEngineOf, NO_MODEL_NAMES, type ErrorEngine, type ModelNames } from './error-info';
 import { copySqlErrors } from './sql-error-log';
 import { readTracesPurged } from './types';
+import { isQueryDataset } from '../../semantic-models/sources/dataset-source';
 
 /**
  * `buildBundle` (DIAG.2, #516): the level `full` diagnostic bundle of one
@@ -596,7 +597,7 @@ function buildGrounding(meta: Rec): DiagnosticBundle['grounding'] {
             .map((m) => ({ name: m.name as string, score: num(m.score) })),
           packDatasets: recs(d.packDatasets)
             .filter((p) => typeof p.name === 'string')
-            .map((p) => ({ name: p.name as string, source: str(p.source), role: str(p.role), trimmed: bool(p.trimmed) })),
+            .map((p) => ({ name: p.name as string, source: tableSource(p.source), role: str(p.role), trimmed: bool(p.trimmed) })),
           retrieval: recs(d.retrieval)
             .filter((h) => typeof h.node === 'string')
             .map((h) => ({ node: h.node as string, type: str(h.type), source: str(h.source), score: num(h.score), dataset: str(h.dataset) })),
@@ -610,7 +611,7 @@ function buildGrounding(meta: Rec): DiagnosticBundle['grounding'] {
           // The YAML and description of each dataset are schema text already in the prompts; names and tables are enough here
           datasets: recs(jp.relevantDatasets)
             .filter((r) => typeof r.name === 'string')
-            .map((r) => ({ name: r.name as string, source: str(r.source) })),
+            .map((r) => ({ name: r.name as string, source: tableSource(r.source) })),
           notes: text(jp.notes),
           warnings: strings(jp.warnings),
           joinPaths: recs(jp.joinPaths).map((p) => ({ datasets: strings(p.datasets), edges: recs(p.edges).map(edge) })),
@@ -1064,4 +1065,14 @@ function buildResearch(research: Rec | null): DiagnosticBundle['research'] {
         }
       : null,
   };
+}
+
+/**
+ * The `source` of a dataset in a bundle: its table. A query dataset has none
+ * (#674), and metadata written before that could hold its query there: a
+ * bundle never does, at any level.
+ */
+function tableSource(value: unknown): string | null {
+  const source = str(value);
+  return source && isQueryDataset({ source }) ? null : source;
 }

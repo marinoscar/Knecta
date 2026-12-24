@@ -62,7 +62,9 @@ export class ExecutedQueryRecorder {
       dialect: ctx.dialect ?? (engine === 'duckdb' ? 'duckdb' : this.dialect),
       ...(ctx.sourceKey ? { sourceKey: ctx.sourceKey } : {}),
       sql: run.sql,
-      runnableOnSource: ctx.runnableOnSource ?? engine === 'warehouse',
+      ...(run.queryDatasets?.length ? { queryDatasets: [...run.queryDatasets] } : {}),
+      // A statement over a query dataset does not run on its own: the query of the dataset is not part of it (#674)
+      runnableOnSource: run.queryDatasets?.length ? false : (ctx.runnableOnSource ?? engine === 'warehouse'),
       ...(ctx.standaloneSql ? { standaloneSql: ctx.standaloneSql } : {}),
       rowCount: run.rowCount,
       truncated: run.truncated,
@@ -100,8 +102,9 @@ const ORIGINS: ReadonlySet<string> = new Set(['model', 'compiled', 'repaired', '
 /**
  * The executed queries of a message for the public share view: `sql`, `kind`,
  * `origin` and `rowCount` (plus `runnableOnSource` and `standaloneSql`, so the
- * share view can copy a combine statement); ids, step links, timings and
- * errors are dropped. Null when the message has none (older messages).
+ * share view can copy a combine statement, and `queryDatasets`, the names of
+ * the query datasets a statement reads, so it can say why that statement does
+ * not run on its own); ids, step links, timings and errors are dropped. Null when the message has none (older messages).
  */
 export function shareExecutedQueries(raw: unknown): SharedExecutedQuery[] | null {
   if (!Array.isArray(raw)) return null;
@@ -116,6 +119,10 @@ export function shareExecutedQueries(raw: unknown): SharedExecutedQuery[] | null
       origin: r.origin as SharedExecutedQuery['origin'],
       rowCount: typeof r.rowCount === 'number' ? r.rowCount : null,
       ...(typeof r.runnableOnSource === 'boolean' ? { runnableOnSource: r.runnableOnSource } : {}),
+      // Names of datasets only: they say why the statement does not run on its own
+      ...(Array.isArray(r.queryDatasets) && r.queryDatasets.length > 0 && r.queryDatasets.every((n) => typeof n === 'string')
+        ? { queryDatasets: [...(r.queryDatasets as string[])] }
+        : {}),
       ...(typeof r.standaloneSql === 'string' && r.standaloneSql ? { standaloneSql: r.standaloneSql } : {}),
     });
   }

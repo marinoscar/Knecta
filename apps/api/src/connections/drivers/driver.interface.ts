@@ -111,7 +111,15 @@ export interface QueryResult {
  */
 export type QueryValidationResult =
   | { ok: true; skipped?: boolean }
-  | { ok: false; error: string; code?: string };
+  | {
+      ok: false;
+      error: string;
+      code?: string;
+      /** Where the engine says the error is, in the statement given: offset of a character from 0. */
+      position?: number;
+      /** The same as a line, from 1, when the engine gives only that. */
+      line?: number;
+    };
 
 /** A column of a statement's result, as the engine names its type. Names only: never a value. */
 export interface QueryColumn {

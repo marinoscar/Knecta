@@ -29,6 +29,7 @@ import { ResearchBudget, ResearchBudgetStopError, runInSubQuestion, type BudgetC
 import type { LocateResult } from './locate';
 import type { ResearchStop, ResearchSubQuestion } from './types';
 import type { ExecutedQuery } from '../executed-queries/types';
+import { queryDatasetFields } from '../utils/dataset-queries';
 
 /**
  * One research sub-run (DA4.11, #344; docs/specs/DATA_AGENT_RESEARCH.md
@@ -228,7 +229,7 @@ export async function runSubQuestion(
         conversationContext: [deps.conversationContext ?? '', deps.dependencyContext ?? ''].filter((t) => t.trim()).join('\n\n'),
         previousTurn: null,
         relevantDatasets: pack.datasets.map((d) => d.name),
-        relevantDatasetDetails: pack.datasets.map((d) => ({ name: d.name, description: d.description, source: d.source, yaml: d.yaml })),
+        relevantDatasetDetails: pack.datasets.map((d) => ({ name: d.name, description: d.description, source: d.source, yaml: d.yaml, ...queryDatasetFields(d) })),
         semanticContext: semanticContextFromPack(pack),
         contextPack: pack,
         ontologyDatasetNames: deps.run.ontologyDatasetNames,

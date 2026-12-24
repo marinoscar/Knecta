@@ -26,6 +26,7 @@ import type {
 import type { TopologyEdge } from '../../../ontologies/join-paths/join-path-resolver';
 import type { CannotAnswerArtifact, DataLineage } from '../types';
 import { noMatchingDataArtifact } from './concept-coverage';
+import { queryDatasetFields } from './dataset-queries';
 
 /** Trace purpose of the Explainer's information call. */
 export const INFORMATION_NARRATIVE = 'information_narrative';
@@ -54,6 +55,9 @@ export interface InformationField {
 export interface InformationDataset {
   name: string;
   source: string;
+  /** `"query"`: the dataset is read through a query, which is never shown (#674). */
+  sourceKind?: 'query';
+  sourceTables?: string[];
   description: string;
   label: string | null;
   synonyms: string[];
@@ -115,6 +119,7 @@ export function describeDataset(ds: ContextPackDataset): InformationDataset {
   return {
     name: ds.name,
     source: ds.source,
+    ...queryDatasetFields(ds),
     description: ds.description ?? '',
     label: str(doc?.label),
     synonyms: synonymsOf(doc?.ai_context),
@@ -196,7 +201,7 @@ function fieldLine(f: InformationField): string {
 
 function datasetSection(d: InformationDataset): string {
   const lines = [`### ${d.name}${d.label && d.label !== d.name ? ` (${oneLine(d.label)})` : ''}`];
-  lines.push(`Table: \`${d.source}\`${d.role === 'bridge' ? ' (included to connect the datasets above)' : ''}`);
+  lines.push(`${d.sourceKind === 'query' ? 'Built from a query in the semantic model' : `Table: \`${d.source}\``}${d.role === 'bridge' ? ' (included to connect the datasets above)' : ''}`);
   if (d.description) lines.push(oneLine(d.description));
   if (d.synonyms.length) lines.push(`Synonyms: ${d.synonyms.map(oneLine).join(', ')}`);
   if (d.matchedFields.length) lines.push('Fields that match the question:', ...d.matchedFields.map(fieldLine));

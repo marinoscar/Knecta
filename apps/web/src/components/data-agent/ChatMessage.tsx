@@ -363,6 +363,7 @@ function MessageBody({
             ontologyId={ontologyId}
             connections={connectionsRead(message.metadata)}
             checkModelId={checkModelId}
+            executedQueries={message.metadata?.executedQueries}
             renderMarkdown={(text) => (
               <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents(theme)}>
                 {text}
@@ -553,7 +554,7 @@ function MessageBody({
             )}
 
             {/* How this was answered: the evidence receipt (DA4.5) */}
-            {message.status === 'complete' && <EvidenceReceipt evidence={message.metadata?.evidence} combines={combines} />}
+            {message.status === 'complete' && <EvidenceReceipt evidence={message.metadata?.evidence} combines={combines} executedQueries={message.metadata?.executedQueries} />}
             {message.status === 'complete' && actions}
           </>
         )}

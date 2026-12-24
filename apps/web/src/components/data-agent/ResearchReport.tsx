@@ -53,6 +53,8 @@ interface ResearchReportProps {
   connections?: readonly string[];
   /** The chat's semantic model, given only to someone who may check its relationships (needs a router; #649). */
   checkModelId?: string;
+  /** The message's executed queries: they say which query datasets a finding's statement reads (#674). */
+  executedQueries?: ReadonlyArray<{ id?: string; sql?: string; queryDatasets?: string[] }> | null;
 }
 
 function Section({ title, children, testId }: { title: string; children: ReactNode; testId?: string }) {
@@ -70,9 +72,11 @@ function Section({ title, children, testId }: { title: string; children: ReactNo
 function FindingItem({
   finding,
   onViewQueries,
+  executedQueries,
 }: {
   finding: ReportFindingView;
   onViewQueries?: (findingId: string) => void;
+  executedQueries?: ResearchReportProps['executedQueries'];
 }) {
   const [open, setOpen] = useState(finding.primary);
   const summaryId = useId();
@@ -130,7 +134,7 @@ function FindingItem({
             {[rows, finding.columns.length > 0 ? `Columns: ${finding.columns.join(', ')}` : null].filter(Boolean).join(' · ')}
           </Typography>
         )}
-        <EvidenceReceipt evidence={finding.evidence} title="Evidence" />
+        <EvidenceReceipt evidence={finding.evidence} title="Evidence" executedQueries={executedQueries} />
         {onViewQueries && finding.id && finding.queryCount > 0 && (
           <Button
             size="small"
@@ -159,7 +163,7 @@ function FindingItem({
  * "What we could not answer"; "Assumptions"; "Outside context". Rendered the
  * same from the stream, after a reload and on the shared page.
  */
-export function ResearchReport({ view, renderMarkdown, durationMs, onViewFindingQueries, ontologyId, connections = [], checkModelId }: ResearchReportProps) {
+export function ResearchReport({ view, renderMarkdown, durationMs, onViewFindingQueries, ontologyId, connections = [], checkModelId, executedQueries }: ResearchReportProps) {
   const facts = researchFacts(view, durationMs);
   const stopped = stoppedByText(view.stoppedBy);
   const confirmed = view.findings.filter((f) => f.status === 'confirmed').length;
@@ -217,7 +221,7 @@ export function ResearchReport({ view, renderMarkdown, durationMs, onViewFinding
       {view.findings.length > 0 && (
         <Section title="What we found" testId="report-findings">
           {view.findings.map((f) => (
-            <FindingItem key={f.key} finding={f} onViewQueries={onViewFindingQueries} />
+            <FindingItem key={f.key} finding={f} onViewQueries={onViewFindingQueries} executedQueries={executedQueries} />
           ))}
         </Section>
       )}

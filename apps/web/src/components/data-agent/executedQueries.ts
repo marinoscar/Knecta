@@ -29,6 +29,8 @@ export interface SqlQueryEntry {
   sourceKey?: string;
   /** It read an input of the join in memory: no answer of its own (#649). */
   part?: boolean;
+  /** The query datasets the statement names (#674); Knecta adds their queries when it runs. */
+  queryDatasets?: string[];
   /** It joined results of several connections in memory (#649). */
   joined?: boolean;
   /** What the join used and how many keys matched, one line per relationship. */
@@ -96,6 +98,38 @@ export const COMBINE_NOTE =
 export const JOINED_NOTE =
   'Knecta joined the results of the connections in memory. It cannot run on one of your databases.';
 
+/** The names of the query datasets a statement reads: trimmed, once each. */
+export function queryDatasetNames(names: unknown): string[] {
+  if (!Array.isArray(names)) return [];
+  return [...new Set(names.filter((n): n is string => typeof n === 'string').map((n) => n.trim()).filter(Boolean))];
+}
+
+/**
+ * Under a statement that reads query datasets (#674): why a name after FROM is
+ * no table of the database. Names only, never a query. Null when it reads none.
+ */
+export function queryDatasetsNote(names: unknown): string | null {
+  const list = queryDatasetNames(names);
+  if (list.length === 0) return null;
+  return list.length === 1
+    ? `Reads the query dataset: ${list[0]}. Its query is added by Knecta when the statement runs.`
+    : `Reads the query datasets: ${list.join(', ')}. Their queries are added by Knecta when the statement runs.`;
+}
+
+/**
+ * The query datasets of a statement of the evidence receipt: those of the
+ * executed query with its id, else of one with the same text (a shared message
+ * has no ids).
+ */
+export function queryDatasetsOfStatement(
+  statement: { queryId?: string; sql: string },
+  executed: ReadonlyArray<{ id?: string; sql?: string; queryDatasets?: string[] }> | null | undefined,
+): string[] {
+  const list = executed ?? [];
+  const match = (statement.queryId ? list.find((q) => q.id === statement.queryId) : undefined) ?? list.find((q) => q.sql === statement.sql && q.queryDatasets?.length);
+  return queryDatasetNames(match?.queryDatasets);
+}
+
 /** The kind of a query as its chip says it: a read for the join is no answer, and the join says where it ran (#649). */
 export function kindLabelOf(entry: Pick<SqlQueryEntry, 'kind' | 'part' | 'joined'>): string {
   if (entry.joined) return JOINED_IN_KNECTA;
@@ -159,6 +193,7 @@ export function entriesFromExecutedQueries(queries: ExecutedQuery[], ctx: SqlQue
     error: q.error,
     findingId: q.findingId ?? null,
     subQuestionId: q.subQuestionId ?? null,
+    ...(queryDatasetNames(q.queryDatasets).length > 0 ? { queryDatasets: queryDatasetNames(q.queryDatasets) } : {}),
     ...across(q),
   }));
 }
@@ -257,7 +292,8 @@ function withTerminator(sql: string): string {
 
 /**
  * Copy all: the answer and combine queries in run order, each preceded by a
- * comment line naming it, with its connection in a model with several (#649).
+ * comment line naming it, with its connection in a model with several (#649)
+ * and the query datasets it reads (#674).
  * Supporting queries are left out.
  */
 export function buildCopyAllText(entries: SqlQueryEntry[], connectionName: (key: string) => string = (key) => key): string {
@@ -271,6 +307,8 @@ export function buildCopyAllText(entries: SqlQueryEntry[], connectionName: (key:
     const name = `-- ${n}. ${e.label.replace(/\s+/g, ' ').trim()}${where(e)}`;
     const lines = [name];
     if (needsCombineNote(e)) lines.push('-- Ran on combined results of the queries above; it cannot run on your database as one statement.');
+    const reads = queryDatasetsNote(e.queryDatasets);
+    if (reads) lines.push(`-- ${reads}`);
     lines.push(withTerminator(copyTextOf(e)));
     parts.push(lines.join('\n'));
   }

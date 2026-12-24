@@ -1062,8 +1062,13 @@ export interface ExecutedQuery {
   origin: ExecutedQueryOrigin;
   engine: 'warehouse' | 'duckdb';
   dialect: string;
-  /** Exactly the text sent to the engine, after any repair. */
+  /** Exactly the text sent to the engine, after any repair; with `queryDatasets`, the statement as it was written. */
   sql: string;
+  /**
+   * The query datasets the statement names (#674): Knecta put the query of each
+   * in front of `sql` when it ran. Names only; the queries are in the semantic model.
+   */
+  queryDatasets?: string[];
   /** False for a DuckDB combine over finding tables. */
   runnableOnSource: boolean;
   /** One statement that runs on the warehouse, for a combine query; absent when that is not possible. */
@@ -1078,7 +1083,7 @@ export interface ExecutedQuery {
 }
 
 /** An executed query of a shared message: no ids or timings. */
-export type SharedExecutedQuery = Pick<ExecutedQuery, 'sql' | 'kind' | 'origin' | 'rowCount'> & {
+export type SharedExecutedQuery = Pick<ExecutedQuery, 'sql' | 'kind' | 'origin' | 'rowCount' | 'queryDatasets'> & {
   standaloneSql?: string;
   runnableOnSource?: boolean;
 };
@@ -1192,7 +1197,9 @@ export type SourceRefusalReason =
   | 'connection_unknown'
   | 'cross_source_metric'
   | 'input_truncated'
-  | 'combine_failed';
+  | 'combine_failed'
+  // A query dataset the question needs cannot be read; `missingDatasets` names it (#674)
+  | 'dataset_query_refused';
 
 export interface ResearchLocatedSubQuestion {
   subQuestionId: string;
@@ -1382,7 +1389,7 @@ export interface DataChatMessage {
     durationMs?: number;
     startedAt?: number;
     stepResults?: StepResultMetadata[];
-    joinPlan?: { relevantDatasets: Array<{ name: string; description: string; source: string; yaml?: string }>; joinPaths: Array<{ datasets: string[]; edges: Array<{ fromDataset: string; toDataset: string; fromColumns: string[]; toColumns: string[]; relationshipName: string }> }>; notes: string; version?: 2; steps?: Array<Record<string, any>>; warnings?: string[]; timings?: { resolveMs: number; totalMs: number } };
+    joinPlan?: { relevantDatasets: Array<{ name: string; description: string; source: string; yaml?: string; sourceKind?: 'query'; sourceTables?: string[] }>; joinPaths: Array<{ datasets: string[]; edges: Array<{ fromDataset: string; toDataset: string; fromColumns: string[]; toColumns: string[]; relationshipName: string }> }>; notes: string; version?: 2; steps?: Array<Record<string, any>>; warnings?: string[]; timings?: { resolveMs: number; totalMs: number } };
     /** `options`: the readings of the question a Deep research clarification offers (DA4.15). */
     clarificationQuestions?: Array<{ question: string; assumption: string; options?: ResearchAlternative[] }>;
     /** Data Agent mode (DA4.15): `deep_research`; absent means standard. */
@@ -1443,6 +1450,7 @@ export interface DataChatMessage {
       sourceKeys?: string[];
       /** Concepts of the question the ontology has no match for (reason 'no_matching_data'). */
       missingConcepts?: string[];
+      /** Datasets the answer lacks; with reason 'dataset_query_refused', the query datasets that cannot be read (#674). */
       missingDatasets?: string[];
       missingJoins?: string[];
       availableDatasets?: string[];

@@ -35,9 +35,18 @@ export interface ExecutedQuery {
   dialect: string;
   /** The connection it ran on, by source key (#649). Absent while the model has one connection, and on a combine. */
   sourceKey?: string;
-  /** Exactly the text sent to the engine, after any repair. */
+  /**
+   * Exactly the text sent to the engine, after any repair; with `queryDatasets`,
+   * the statement as it was written, in front of which code put those queries.
+   */
   sql: string;
-  /** False for a DuckDB combine over finding tables. */
+  /**
+   * The query datasets the statement names (#674): the checked query of each
+   * was put in front of `sql`, as a CTE of that name, when it was sent. The
+   * query itself is in the semantic model and is not copied here.
+   */
+  queryDatasets?: string[];
+  /** False for a DuckDB combine over finding tables, and for a statement over a query dataset (`queryDatasets`): the copied text does not run on its own. */
   runnableOnSource: boolean;
   /** One statement the user can run on the warehouse, for a combine query (see `standalone-sql.ts`). */
   standaloneSql?: string;
@@ -58,4 +67,6 @@ export interface SharedExecutedQuery {
   rowCount: number | null;
   runnableOnSource?: boolean;
   standaloneSql?: string;
+  /** The query datasets the statement names (#674): names only. */
+  queryDatasets?: string[];
 }

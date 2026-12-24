@@ -70,6 +70,7 @@ import { runReadOnlyQuery } from '../own-ontology/read-only-query';
 import { readModelSources } from '../../semantic-models/sources/source-rows';
 import { BUILT_IN_PACKS } from '../packs';
 import { suiteSchemaTypes } from '../generated/suite-column-types';
+import { discoveryOverOntology } from '../../ontologies/sources/load-query-datasets';
 
 /** Rows the reference and the re-run final SQL may return. */
 export const TRIAL_RESULT_ROW_CAP = 10_000;
@@ -348,7 +349,7 @@ export class TrialExecutor {
             ({ result: actual, error: actualError } = await this.rerunOnSources(suite, last, answerEvents, report ? null : metadata, true));
           } else if (metrics.finalSql) {
             ({ result: actual, error: actualError } = await runReadOnlyQuery(
-              this.discoveryService,
+              await this.discoveryOf(suite),
               suite,
               metrics.finalSql,
               TRIAL_RESULT_ROW_CAP,
@@ -443,7 +444,7 @@ export class TrialExecutor {
     if (!ctx.suite) return fail('grader_error', 'the ontology suite has no warehouse target');
     if (!question.referenceSql) return fail('reference_error', 'the verified query has no SQL');
     try {
-      const r = await runReadOnlyQuery(this.discoveryService, ctx.suite, question.referenceSql, TRIAL_RESULT_ROW_CAP);
+      const r = await runReadOnlyQuery(await this.discoveryOf(ctx.suite), ctx.suite, question.referenceSql, TRIAL_RESULT_ROW_CAP);
       if (r.error !== null) {
         if (r.stage === 'execute' && isWarehouseUnreachable(r.error)) {
           return fail('warehouse_unreachable', `reference SQL: ${r.error}`);
@@ -590,15 +591,24 @@ export class TrialExecutor {
     }
   }
 
+  /**
+   * The warehouse calls for an own ontology's statements (#674): a reference or a final statement
+   * that names a query dataset is completed with the checked query of the dataset when it is sent.
+   */
+  private discoveryOf(suite: TrialSuiteTarget): Promise<DiscoveryService> {
+    return discoveryOverOntology(this.prisma, this.discoveryService, suite.ontologyId);
+  }
+
   /** Reads the connections of the suite's semantic model; an ontology suite through `runReadOnlyQuery`, as its other statements. */
   private async readSource(suite: TrialSuiteTarget, ownOntology: boolean): Promise<ReadSource> {
     const { semanticModelId } = await this.prisma.ontology.findUniqueOrThrow({ where: { id: suite.ontologyId }, select: { semanticModelId: true } });
     const sources = semanticModelId ? await readModelSources(this.prisma, semanticModelId) : [];
+    const discovery = ownOntology ? await this.discoveryOf(suite) : this.discoveryService;
     return async (sourceKey, sql, maxRows) => {
       const source = sources.find((s) => s.key === sourceKey);
       if (!source) throw new Error(`the semantic model has no connection "${sourceKey}" any more`);
       if (ownOntology) {
-        const { result, error, stage } = await runReadOnlyQuery(this.discoveryService, source, sql, maxRows);
+        const { result, error, stage } = await runReadOnlyQuery(discovery, source, sql, maxRows);
         if (stage === 'row_cap') return { columns: [], rows: [], truncated: true };
         if (!result) throw new Error(error ?? 'the query did not run');
         return { ...result, truncated: false };

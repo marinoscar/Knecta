@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { fireEvent, screen } from '@testing-library/react';
+import { fireEvent, screen, within } from '@testing-library/react';
 
 vi.mock('@uiw/react-codemirror', () => ({ default: ({ value }: { value: string }) => <pre>{value}</pre> }));
 vi.mock('@codemirror/lang-yaml', () => ({ yaml: () => [] }));
@@ -89,5 +89,45 @@ describe('NodeInspector over several connections (#648)', () => {
     show(g);
     expect(screen.queryByText('Connection')).not.toBeInTheDocument();
     expect(screen.queryByText(/two connections/)).not.toBeInTheDocument();
+  });
+});
+
+describe('NodeInspector for a dataset built from a query (#674)', () => {
+  const dataset = (properties: Record<string, unknown>) => ({ id: 'd9', label: 'Dataset' as const, name: 'active_orders', properties: { name: 'active_orders', ...properties } });
+  const show = (properties: Record<string, unknown>) => render(<NodeInspector node={dataset(properties)} open onClose={() => {}} />);
+  const readTables = () => within(screen.getByRole('list', { name: 'Tables the query reads' })).getAllByRole('listitem').map((li) => li.textContent);
+
+  it('shows the Query chip and the tables it reads in place of a table', () => {
+    show({ source: '', sourceKind: 'query', sourceTables: ['public.orders', 'public.order_status'] });
+    const source = within(screen.getByTestId('dataset-source'));
+    expect(source.getByText('Query')).toBeInTheDocument();
+    expect(readTables()).toEqual(['public.orders', 'public.order_status']);
+    expect(source.getByText(/Built from a query, not a table/)).toBeInTheDocument();
+    expect(screen.queryByText('undefined')).not.toBeInTheDocument();
+  });
+
+  it('reads the tables stored as the text of a list', () => {
+    show({ source: '', sourceKind: 'query', sourceTables: '["public.orders","public.orders","public.refunds"]' });
+    expect(readTables()).toEqual(['public.orders', 'public.refunds']);
+  });
+
+  it('says so when the tables are not recorded, with no empty list', () => {
+    show({ source: '', sourceKind: 'query' });
+    expect(screen.getByText('Query')).toBeInTheDocument();
+    expect(screen.getByText(/The tables it reads are not recorded/)).toBeInTheDocument();
+    expect(screen.queryByRole('list', { name: 'Tables the query reads' })).not.toBeInTheDocument();
+  });
+
+  it('still names the table of a table dataset', () => {
+    show({ source: 'public.orders' });
+    const source = within(screen.getByTestId('dataset-source'));
+    expect(source.getByText('public.orders')).toBeInTheDocument();
+    expect(source.queryByText('Query')).not.toBeInTheDocument();
+  });
+
+  it('shows no source row when the node names none', () => {
+    show({ source: '' });
+    expect(screen.queryByTestId('dataset-source')).not.toBeInTheDocument();
+    expect(screen.queryByText('Source')).not.toBeInTheDocument();
   });
 });

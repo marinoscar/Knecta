@@ -148,7 +148,9 @@ The feature uses a dual-database architecture with PostgreSQL for metadata and N
   ontologyId: string;        // UUID namespace isolation
   name: string;              // Dataset name (e.g., "customers")
   label: string;             // Display label (OSI `label`; may be empty)
-  source: string;            // Schema-qualified table name (e.g., "public.customers")
+  source: string;            // Schema-qualified table name (e.g., "public.customers"); empty for a query dataset
+  sourceKind?: 'query';      // Query dataset only (#674)
+  sourceTables?: string[];   // Query dataset only: the tables its query reads
   sourceKey?: string;        // Key of the model source (connection) the dataset is in; absent when it cannot be told
   description?: string;      // Business description
   yaml: string;              // Full OSI YAML for this dataset
@@ -160,6 +162,8 @@ The feature uses a dual-database architecture with PostgreSQL for metadata and N
   aiContext: string;         // ai_context instructions + examples, flattened
 }
 ```
+
+**Query datasets (#674).** A dataset whose `source` is a query is a Dataset node like any other, with its fields and relationships. Its `source` is empty, `sourceKind` is `query`, `sourceTables` lists the tables read (`database.schema.table` or `schema.table`; empty when they cannot be told) and its `yaml` has no `source`. The query is in no node property. A graph built earlier may still hold the query as `source`: every reader removes it on the way out (`datasetNodeSource` and `datasetNodeYaml` in `utils/graph-payload.util.ts`) and returns `sourceKind: "query"` with no tables. A rebuild fills `sourceTables` and removes the stored text.
 
 #### Field Node
 
@@ -795,6 +799,8 @@ GET /api/ontologies/:id/rdf
 | RELATES_TO edge | `knecta:Relationship` | `knecta:Rel_<name>` | `rdfs:label`, `knecta:fromDataset`, `knecta:toDataset`, `knecta:fromColumns`, `knecta:toColumns` |
 | Metric node (v2) | `knecta:Metric` | `knecta:Metric_<name>` | `rdfs:label`, `rdfs:comment`, `knecta:expression_<DIALECT>` (one per dialect), `knecta:synonym`, `knecta:aiContext`, `knecta:usesDataset`, `knecta:unresolved` (only when true); linked from the ontology by `knecta:hasMetric` |
 
+A query dataset (#674) has no `knecta:source`. It has `knecta:sourceKind "query"` and one `knecta:readsTable` per table its query reads (none for a graph built earlier, until a rebuild). The query is never exported.
+
 **Library:** n3 (Node.js RDF serializer)
 
 **Frontend Integration:**
@@ -995,6 +1001,8 @@ A verified query runs on one connection. With several sources (#648, `verified-q
 - Tables of several sources: refused, 422 `VERIFIED_QUERY_CROSS_SOURCE`. No cross-source form is stored.
 - A table name that datasets of two sources share, or SQL whose tables cannot be matched: 422 `VERIFIED_QUERY_SOURCE_AMBIGUOUS`, until the SQL names the schema or database or the request sends `sourceKey`.
 - A `sourceKey` the model does not have, or that does not hold the tables: 422 `VERIFIED_QUERY_SOURCE_INVALID`.
+
+A verified query may name a query dataset after `FROM` or `JOIN`, by the dataset name with no schema (#674). It belongs to the connection the dataset's query reads. Its dry run (create, update, validate, rebuild) adds the dataset's checked query as a CTE; a dataset whose query is refused fails the validation. The stored SQL keeps the dataset name. The check of the Data Agent that refuses a table behind a query dataset is not applied to verified queries ([DATA_AGENT.md](DATA_AGENT.md#19-query-datasets)).
 
 `data_agent_verified_queries.source_key` holds the `sourceKey` only when the tables alone do not tell the source, and every later check uses it. A rebuild disables an active query that is now across sources or whose stored key is no longer valid. One whose source cannot be told stays active, is not checked and is listed in `verifiedQueries.notChecked`. With one source every statement runs on it. Routes: [`docs/API.md`](../API.md#verified-queries-da215).
 

@@ -186,7 +186,7 @@ export interface GroundingTimings {
 export interface JoinPlanArtifact {
   version?: 2;
   /** `sourceKey`: the connection of the dataset, when the model has several (#649). */
-  relevantDatasets: Array<{ name: string; description: string; source: string; yaml: string; sourceKey?: string }>;
+  relevantDatasets: Array<{ name: string; description: string; source: string; yaml: string; sourceKey?: string; sourceKind?: 'query'; sourceTables?: string[] }>;
   joinPaths: JoinPath[];
   notes: string;
   steps?: GroundedStep[];
@@ -661,7 +661,7 @@ export interface DiscoveryResult {
   retrieval?: RetrievalHit[];
   retrievalMode?: RetrievalMode;
   /** Pack datasets with their table and role (the benchmark's retrieval recall reads `source`). */
-  packDatasets?: Array<{ name: string; source: string; role: 'candidate' | 'bridge'; trimmed: boolean }>;
+  packDatasets?: Array<{ name: string; source: string; role: 'candidate' | 'bridge'; trimmed: boolean; sourceKind?: 'query'; sourceTables?: string[] }>;
   joinStatus?: ContextPackJoins['status'];
   trimmed?: boolean;
   warnings?: string[];

@@ -200,6 +200,8 @@ function setup(opts: {
   const prisma: any = {
     user: { upsert: jest.fn().mockResolvedValue({ id: USER_ID }) },
     benchmarkSuiteInstall: { findUnique: jest.fn() },
+    // The model of the ontology, read for its query datasets (#674): this one has none
+    ontology: { findUnique: jest.fn().mockResolvedValue({ semanticModel: { model: { semantic_model: [{ datasets: [] }] }, sources: [] } }) },
     benchmarkTrial: { updateMany: jest.fn().mockResolvedValue({ count: 1 }), findFirst: jest.fn().mockResolvedValue(null) },
     dataChat: { findFirst: jest.fn() },
     dataChatMessage: { findUnique: jest.fn().mockResolvedValue({ metadata: { caveats: [] } }) },

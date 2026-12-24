@@ -4,6 +4,7 @@ import { stepDatasetScope } from '../nodes/grounding.node';
 import { analyzeSql, datasetOfTable, datasetsIn, tableKey, tableRef } from '../sql/sql-analysis';
 import type { DatasetTableRef, SqlAnalysis, SqlDialect } from '../sql/sql-analysis';
 import { neutraliseStepRefs } from '../sql/step-values';
+import { inlinedQueryTableViolations, inlinedQueryTables, schemaQualifiedQueryDatasets, schemaQualifiedViolations } from './dataset-queries';
 
 export { datasetOfTable };
 export type { DatasetTableRef };
@@ -246,7 +247,13 @@ function parsedJoinViolations(
   for (const t of analysis.tables) datasetByKey.set(lower(tableKey(t)), datasetOfTable(t, datasets));
   const edges = allowedEdges(step);
   const used = new Set(spec.relationshipsUsed ?? []);
-  const violations: string[] = [];
+  // A table that the query of a query dataset reads, written in place of the dataset (#674): refused, never run
+  const violations: string[] = inlinedQueryTableViolations(
+    inlinedQueryTables(analysis.tables, datasets, (t) => datasetOfTable(t, datasets)),
+    `${prefix}: `,
+  );
+  // The name of a query dataset with a schema in front: a table of the database, not the dataset
+  violations.push(...schemaQualifiedViolations(schemaQualifiedQueryDatasets(analysis.tables, datasets, (t) => datasetOfTable(t, datasets)), `${prefix}: `));
   let unverified: string | null = null;
 
   for (const join of analysis.joins) {

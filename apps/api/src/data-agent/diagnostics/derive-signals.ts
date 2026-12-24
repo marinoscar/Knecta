@@ -52,6 +52,8 @@ const CANNOT_ANSWER_CODES: ReadonlySet<string> = new Set([
   'cross_source_metric',
   'input_truncated',
   'combine_failed',
+  // A query dataset the statement names cannot be read (#674)
+  'dataset_query_refused',
 ]);
 
 /** `research.report.stoppedBy` values that are caps of `dataAgent.research` (not `user`, `enough_evidence` or `refused`). */

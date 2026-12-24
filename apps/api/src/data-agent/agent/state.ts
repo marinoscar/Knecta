@@ -58,7 +58,7 @@ export const DataAgentState = Annotation.Root({
   }),
 
   // ─── Pre-fetched Dataset Details (with YAML) ───
-  relevantDatasetDetails: Annotation<Array<{ name: string; description: string; source: string; yaml: string }>>({
+  relevantDatasetDetails: Annotation<Array<{ name: string; description: string; source: string; yaml: string; sourceKind?: 'query'; sourceTables?: string[] }>>({
     reducer: (_, next) => next,
     default: () => [],
   }),

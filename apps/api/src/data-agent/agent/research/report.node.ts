@@ -129,6 +129,7 @@ const REASON_WORDS: Record<string, string> = {
   cross_source_metric: 'its metric reads data of several connections',
   input_truncated: 'a result it needs was cut at the row cap, so the answer would be incomplete',
   combine_failed: 'the results of several connections could not be joined in a valid way',
+  dataset_query_refused: 'a dataset it needs is built from a query that cannot be read, or that the database refuses',
   cannot_combine: 'the earlier results could not be combined',
   dependency_failed: 'a sub-question it depends on was not answered',
   no_result: 'the query returned no result',
