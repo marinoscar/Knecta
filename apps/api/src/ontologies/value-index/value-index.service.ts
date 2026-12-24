@@ -20,6 +20,7 @@ import {
   type RelationSession,
   prepareDatasetRelation,
   quoteColumn,
+  INPUT_TOO_LARGE,
   relationFailureCode,
   withDatasetRelation,
 } from '../../semantic-models/sources/dataset-relation-session';
@@ -228,8 +229,10 @@ export class ValueIndexService {
         });
       } catch (error) {
         // The session did not open: none of its fields was read
+        // (#676: or a table of a query over several sources is over the row cap)
+        const reason = relationFailureCode(error, true) === INPUT_TOO_LARGE ? INPUT_TOO_LARGE : 'source_unavailable';
         for (const candidate of fields.filter((c) => !done.has(c))) {
-          skipped.push({ dataset, field: candidate.field, reason: 'source_unavailable' });
+          skipped.push({ dataset, field: candidate.field, reason });
           progress.fieldsDone++;
         }
         this.logger.warn(`Value index: query dataset ${dataset} of ontology ${ontologyId} could not be read (${relationFailureCode(error, true)})`);
@@ -344,7 +347,7 @@ export class ValueIndexService {
     for (const candidate of candidates) {
       const name = candidate.dataset;
       if (!out.has(name) && !refused.has(name)) {
-        const relation = prepareDatasetRelation(datasets.find((d) => (d as { name?: unknown } | null)?.name === name), sources, { datasets });
+        const relation = prepareDatasetRelation(datasets.find((d) => (d as { name?: unknown } | null)?.name === name), sources, { datasets, crossSource: true });
         if (relation.ok) out.set(name, { dataset: name, relation, candidates: [] });
         else {
           const reason =

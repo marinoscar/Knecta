@@ -50,8 +50,10 @@ export type ValueSkipReason =
   | 'source_unresolved'
   /** The stored query of a query dataset no longer passes the read-only rules: nothing was sent (#673). */
   | 'query_not_read_only'
-  /** A query dataset that no one connection reads: several sources, or an engine without dataset queries. */
-  | 'query_not_supported';
+  /** A query dataset that cannot be read: an engine without dataset queries. */
+  | 'query_not_supported'
+  /** #676: a table of a query over several sources has more rows than the cap: no value was read from a part of them. */
+  | 'input_too_large';
 
 /** A field the build will count and maybe index. */
 export interface ValueFieldCandidate {
