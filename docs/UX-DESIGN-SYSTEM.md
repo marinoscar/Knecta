@@ -2150,6 +2150,9 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet>-<light|dark>.png`
 | `ontology-glossary` | `/ontologies/o-2?section=glossary` | desktop, phone | light, dark |
 | `ontology-highlight` | `/ontologies/o-1?concept=Customer (neighbours lit)` | desktop | light, dark |
 | `ontology-physical` | `/ontologies/o-1?view=physical` | desktop, phone | light, dark |
+| `ontology-physical-large` | `/ontologies/o-9?view=physical` (2,000 datasets) | desktop, phone | light, dark |
+| `ontology-physical-large-search` | the same, with a search typed | desktop, phone | light, dark |
+| `ontology-physical-large-dataset` | the same, with a dataset found and opened | desktop, phone | light, dark |
 | `ontology-concept` | `/ontologies/o-1?concept=Customer (drawer, Overview)` | desktop, phone | light, dark |
 | `ontology-concept-data` | ...?concept=Customer&tab=data | desktop, phone | light, dark |
 | `ontology-concept-unconnected` | ...?concept=WeatherReading (the unconnected case) | desktop, phone | light, dark |

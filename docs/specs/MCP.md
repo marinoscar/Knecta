@@ -485,6 +485,7 @@ Input: `{ ontologyId: uuid, domain?: string, query?: string, limit?: 1..100 (def
 Output: `{ ontologyId, concepts: [{ name, displayName, domain, summary, status, linkCount, attributeCount }], total, nextCursor, truncated? }`.
 
 - Concepts come in layer order (position, then name). `summary` is the first sentence of the description, at most 200 characters. `linkCount` and `attributeCount` count the concept's own relationships (not inherited ones). `status` is the derived mapping status (`none`, `partial`, `conflicting`, `mapped`; null for value types and calculated concepts).
+- The server filters and pages first and describes only the concepts of the page (`BusinessOntologyReadService.listConcepts`, #713), so the cost of a call does not grow with the descriptions, relationships and mappings of the ontology.
 - `total` counts every concept matching the filters. `nextCursor` is an opaque string, or `null` on the last page; pass it back with the same filters to read the next page. A cursor the server did not issue returns `invalid_cursor`.
 
 `get_concept`

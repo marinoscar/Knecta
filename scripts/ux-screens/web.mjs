@@ -26,6 +26,7 @@ const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
 import { benchmarkFixtures } from './benchmark-fixtures.mjs';
 import { doctorFixtures } from './doctor-fixtures.mjs';
+import { largeGraphRespond } from './large-graph-fixture.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const webDir = join(root, 'apps/web');
@@ -844,6 +845,19 @@ const graph = {
     ...METRICS.flatMap(([id, , , uses]) => uses.map((target) => ({ id: `u-${id}-${target}`, source: id, target, type: 'USES', properties: {} }))),
   ],
 };
+// GET /graph/overview (#698) of a graph above: names, counts and links only; ends are indices into `datasets`.
+const graphOverview = (g) => {
+  const of = (label) => g.nodes.filter((n) => n.label === label);
+  const datasets = of('Dataset');
+  const at = new Map(datasets.map((d, i) => [d.id, i]));
+  const edges = (type) => g.edges.filter((e) => e.type === type);
+  const relationships = edges('RELATES_TO').map((e) => ({ name: e.properties.name, from: at.get(e.source), to: at.get(e.target) }));
+  const metrics = of('Metric').map((m) => ({ name: m.name, label: m.properties.label ?? '', datasets: edges('USES').filter((e) => e.source === m.id).map((e) => at.get(e.target)) }));
+  return {
+    datasets: datasets.map((d) => ({ name: d.name, label: d.properties.label ?? '', fieldCount: edges('HAS_FIELD').filter((e) => e.source === d.id).length })),
+    relationships, metrics, totals: { datasets: datasets.length, fields: of('Field').length, relationships: relationships.length, metrics: metrics.length }, truncated: false,
+  };
+};
 const imports = [
   { id: 'i-1', name: 'Q3 production volumes', sourceFileName: 'q3-production.xlsx', sourceFileType: 'xlsx', sourceFileSizeBytes: 2_480_000, sourceStoragePath: 'x', status: 'completed', config: null, parseResult: null, outputTables: [{ tableName: 'q3_production', schemaName: 'imports', rowCount: 48_210, columnCount: 14, sizeBytes: 6_100_000 }], totalRowCount: 48_210, totalSizeBytes: 6_100_000, errorMessage: null, connectionId: 'c-2', connection: { id: 'c-2', name: 'Operations Postgres', dbType: 'postgresql' }, createdByUserId: 'u-1', createdAt: ago(60 * 20), updatedAt: ago(60 * 19) },
   { id: 'i-2', name: 'Supplier price list', sourceFileName: 'suppliers.csv', sourceFileType: 'csv', sourceFileSizeBytes: 310_000, sourceStoragePath: 'x', status: 'importing', config: null, parseResult: null, outputTables: null, totalRowCount: null, totalSizeBytes: null, errorMessage: null, connectionId: 'c-2', connection: { id: 'c-2', name: 'Operations Postgres', dbType: 'postgresql' }, createdByUserId: 'u-1', createdAt: ago(6), updatedAt: ago(1) },
@@ -1124,7 +1138,7 @@ const reviewRespond = (stored) => (method, path) => {
   const p = path.replace(/^\/api/, '').split('?')[0];
   if (/\/answer-feedback$/.test(p)) return page(answerFeedback.map((f) => ({ ...f, review: f.id === 'fb-1' ? answerReview : null, tracesPurged: f.id === 'fb-3' })));
   if (/\/answer-reviews\//.test(p)) return stored;
-  if (/\/ontologies\/o-2\/graph$/.test(p)) return { nodes: [reviewDataset('work_orders', 'Work orders'), reviewDataset('assets', 'Assets'), reviewDataset('crews', 'Crews'), reviewDataset('permits', 'Permits')], edges: [] };
+  if (/\/ontologies\/o-2\/graph\/overview$/.test(p)) return graphOverview({ nodes: [reviewDataset('work_orders', 'Work orders'), reviewDataset('assets', 'Assets'), reviewDataset('crews', 'Crews'), reviewDataset('permits', 'Permits')], edges: [] });
   if (/\/business\/attributes$/.test(p)) return { items: answerReview.expectedConcepts.map((concept) => ({ concept, total: 0, attributes: [] })), layerVersion: 7 };
   return undefined;
 };
@@ -1960,6 +1974,7 @@ function respond(method, path) {
     // The Data Agent welcome screen asks for ready ontologies only (status=ready).
     [/^\/ontologies$/, () => page(q.get('dataAgentEnabled') && q.get('status') ? ontologies.filter((o) => o.status === q.get('status')) : ontologies)],
     [/^\/ontologies\/([^/]+)\/graph$/, () => graph],
+    [/^\/ontologies\/([^/]+)\/graph\/overview$/, (m) => ({ ontologyId: m[1], ...graphOverview(graph) })],
     [/^\/ontologies\/([^/]+)\/business$/, () => BUSINESS_MODEL],
     [/^\/ontologies\/([^/]+)\/business\/summary$/, () => BUSINESS_SUMMARY],
     // SMQ.21: the domains the drawer's picker and "Assign domain…" offer, with the layer version the writes send.
@@ -2352,6 +2367,22 @@ const SHOTS = [
   // BO.17: a selected concept (from the URL) lit with its neighbours, the rest faded.
   { name: 'ontology-highlight', path: '/ontologies/o-1?concept=Customer', viewports: ['desktop'], modes: ['light', 'dark'], settle: 2500 },
   { name: 'ontology-physical', phoneScroll: true, path: '/ontologies/o-1?view=physical', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500 },
+  // #698: 2,000 tables. Drawn around the most connected one, with what is not drawn said above the canvas; the search
+  // asks the API; a dataset's fields and YAML are loaded when it is opened.
+  { name: 'ontology-physical-large', phoneScroll: true, path: '/ontologies/o-9?view=physical', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 3000, respond: largeGraphRespond },
+  {
+    name: 'ontology-physical-large-search', phoneScroll: true, path: '/ontologies/o-9?view=physical', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500, respond: largeGraphRespond,
+    action: async (p) => { await p.getByRole('combobox', { name: 'Find a dataset, field or metric' }).fill('cost'); await p.getByRole('option').first().waitFor(); await p.waitForTimeout(500); },
+  },
+  {
+    name: 'ontology-physical-large-dataset', phoneScroll: true, path: '/ontologies/o-9?view=physical', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500, respond: largeGraphRespond,
+    action: async (p) => {
+      await p.getByRole('combobox', { name: 'Find a dataset, field or metric' }).fill('equipment');
+      await p.getByRole('option').first().click();
+      await p.getByRole('list', { name: 'Fields' }).waitFor();
+      await p.waitForTimeout(1200);
+    },
+  },
   { name: 'ontology-concept', path: '/ontologies/o-1?concept=Customer', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500 },
   { name: 'ontology-concept-data', path: '/ontologies/o-1?concept=Customer&tab=data', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500 },
   { name: 'ontology-concept-unconnected', path: '/ontologies/o-1?concept=WeatherReading', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500, action: async (p) => { await p.getByRole('button', { name: 'Show full description' }).click(); await p.waitForTimeout(400); } },

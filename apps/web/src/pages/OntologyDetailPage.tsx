@@ -14,9 +14,8 @@ import {
   useTheme,
 } from '@mui/material';
 import { AccountTree as AccountTreeIcon, Delete as DeleteIcon, Download as DownloadIcon, Autorenew as RebuildIcon, UploadFileOutlined as ImportIcon } from '@mui/icons-material';
-import { getOntology, getOntologyGraph, exportOntologyRdf, deleteOntology, rebuildOntology } from '../services/api';
-import type { Ontology, OntologyGraph, GraphNode } from '../types';
-import { NodeInspector } from '../components/ontologies/NodeInspector';
+import { getOntology, exportOntologyRdf, deleteOntology, rebuildOntology } from '../services/api';
+import type { Ontology } from '../types';
 import { VerifiedQueriesPanel } from '../components/ontologies/VerifiedQueriesPanel';
 import { AnswerFeedbackReviewPanel } from '../components/ontologies/AnswerFeedbackReviewPanel';
 import { ValueIndexStatus } from '../components/ontologies/ValueIndexStatus';
@@ -30,7 +29,6 @@ import { ImportBusinessDialog } from '../components/ontologies/business/ImportBu
 import { DoctorPanel } from '../components/ontologies/doctor/DoctorPanel';
 import { plural } from '../components/ontologies/doctor/findingText';
 import { useOntologyDoctor } from '../hooks/useOntologyDoctor';
-import type { MetricGroupSelection } from '../components/ontologies/OntologyGraph';
 
 // The Glossary tab (BO.12): its own chunk, loaded when opened.
 const GlossaryPanel = lazy(() => import('../components/ontologies/business/GlossaryPanel'));
@@ -67,14 +65,8 @@ export default function OntologyDetailPage() {
   const canRead = hasPermission('ontologies:read');
 
   const [ontology, setOntology] = useState<Ontology | null>(null);
-  const [graph, setGraph] = useState<OntologyGraph | null>(null);
   const [loading, setLoading] = useState(true);
-  const [graphLoading, setGraphLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [selectedNode, setSelectedNode] = useState<GraphNode | null>(null);
-  const [selectedGroup, setSelectedGroup] = useState<MetricGroupSelection | null>(null);
-  /** The node selected in the Physical view; the inspector's "Related datasets" moves it. */
-  const [physicalSelectedId, setPhysicalSelectedId] = useState<string | null>(null);
   const [rebuilding, setRebuilding] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -90,8 +82,10 @@ export default function OntologyDetailPage() {
   const [graphFullscreen, setGraphFullscreen] = useState(false);
   const [graphNoticeHeight, setGraphNoticeHeight] = useState(0);
   const [importOpen, setImportOpen] = useState(false);
-  /** Bumped after an import: the graph panel loads the business model again. */
+  /** Bumped after an import and when a build ends: the graph panel loads everything again. */
   const [businessKey, setBusinessKey] = useState(0);
+  /** Bumped after a rebuild that recorded no build: the panel stays and loads the data graph again. */
+  const [graphKey, setGraphKey] = useState(0);
   const [snackbar, setSnackbar] = useState<{
     open: boolean;
     message: string;
@@ -123,8 +117,8 @@ export default function OntologyDetailPage() {
   }, [id]);
 
   // The ontology is built in the background (#535): while it is `creating`, or
-  // a build of it runs (#695), ask again silently. Once it is `ready` the effect
-  // below loads the graph; a failed or partial build keeps its card. A failed
+  // a build of it runs (#695), ask again silently. Once it is `ready` the graph
+  // panel loads its data; a failed or partial build keeps its card. A failed
   // refresh is ignored and tried again.
   useOntologyBuildPolling(Boolean(id) && !!ontology && isOntologyBuilding(ontology), async () => {
     if (!id) return;
@@ -137,64 +131,24 @@ export default function OntologyDetailPage() {
     }
   });
 
-  // A build that ran behind the open tabs ended: what they show is out of date.
-  const buildingBehindTabs = !!ontology && ontology.status !== 'creating' && isBuildRunning(ontology.build);
-  const wasBuildingBehindTabs = useRef(false);
+  // A build ended behind the open tabs (seen running, or found with a new end
+  // time): what they show is out of date. Not `updatedAt`: the Data Agent
+  // switch changes it too, and the graph would lose its centre and selection.
+  const shownId = ontology && ontology.status !== 'creating' ? ontology.id : null;
+  const buildingBehindTabs = isBuildRunning(ontology?.build);
+  const buildEndedAt = ontology?.build?.finishedAt ?? null;
+  /** The build the tabs show; `endedAt` is undefined while a newer one runs. */
+  const shownBuild = useRef<{ id: string; endedAt: string | null | undefined } | null>(null);
   const reloadDoctor = doctor.reload;
   useEffect(() => {
-    if (wasBuildingBehindTabs.current && !buildingBehindTabs) {
-      setBusinessKey((k) => k + 1);
-      setVerifiedReloadKey((k) => k + 1);
-      void reloadDoctor();
-    }
-    wasBuildingBehindTabs.current = buildingBehindTabs;
-  }, [buildingBehindTabs, reloadDoctor]);
-
-  // Fetch graph data (only if ontology is ready). Keyed on what changes the
-  // graph, so polling a rebuild does not download it again on every tick.
-  const graphVersion = ontology?.status === 'ready' ? `${ontology.id} ${ontology.updatedAt} ${ontology.build?.finishedAt ?? ''}` : null;
-  useEffect(() => {
-    if (!id || !graphVersion) {
-      setGraph(null);
-      return;
-    }
-
-    const fetchGraph = async () => {
-      setGraphLoading(true);
-      try {
-        const result = await getOntologyGraph(id);
-        setGraph(result);
-      } catch (err) {
-        console.error('Failed to load graph:', err);
-        setError(err instanceof Error ? err.message : 'Failed to load graph');
-      } finally {
-        setGraphLoading(false);
-      }
-    };
-
-    fetchGraph();
-  }, [id, graphVersion]);
-
-  const handleNodeClick = (node: GraphNode) => {
-    setSelectedGroup(null);
-    setSelectedNode(node);
-  };
-
-  const handleMetricGroupClick = (group: MetricGroupSelection) => {
-    setSelectedNode(null);
-    setSelectedGroup(group);
-  };
-
-  const handleSelectRelated = (node: GraphNode) => {
-    setSelectedGroup(null);
-    setSelectedNode(node);
-    setPhysicalSelectedId(node.id);
-  };
-
-  const closeInspector = () => {
-    setSelectedNode(null);
-    setSelectedGroup(null);
-  };
+    const before = shownBuild.current;
+    shownBuild.current = shownId ? { id: shownId, endedAt: buildingBehindTabs ? undefined : buildEndedAt } : null;
+    if (!shownId || buildingBehindTabs || before?.id !== shownId || before.endedAt === buildEndedAt) return;
+    // A new key mounts the graph panel again, which loads the data graph too.
+    setBusinessKey((k) => k + 1);
+    setVerifiedReloadKey((k) => k + 1);
+    void reloadDoctor();
+  }, [shownId, buildingBehindTabs, buildEndedAt, reloadDoctor]);
 
   const handleExportRdf = async () => {
     if (!ontology) return;
@@ -257,10 +211,11 @@ export default function OntologyDetailPage() {
     });
     if (!ok) return;
     setRebuilding(true);
-    setSelectedNode(null);
     try {
       const { verifiedQueries, ...result } = await rebuildOntology(ontology.id);
       setOntology(result);
+      // A recorded build refreshes the tabs when it ends (above).
+      if (result.status === 'ready' && !result.build) setGraphKey((k) => k + 1);
       // A rebuild can start a check-up of its own.
       void doctor.reload();
       const disabled = verifiedQueries?.disabled.length ?? 0;
@@ -392,9 +347,6 @@ export default function OntologyDetailPage() {
         </Stack>
       </PageHeader>
 
-      {/* A graph that failed to load, with the ontology itself loaded. */}
-      <ErrorBanner error={error} onClose={() => setError(null)} />
-
       {/* The card says why a recorded build failed. */}
       {ontology.status === 'failed' && ontology.errorMessage && build?.status !== 'failed' && <ErrorBanner error={ontology.errorMessage} />}
 
@@ -509,13 +461,8 @@ export default function OntologyDetailPage() {
                   ontologyId={ontology.id}
                   semanticModelId={ontology.semanticModelId}
                   canWrite={canWrite}
-                  graph={graph}
-                  graphLoading={graphLoading}
+                  graphKey={String(graphKey)}
                   semanticModelName={ontology.semanticModel?.name ?? null}
-                  onPhysicalNodeClick={handleNodeClick}
-                  onMetricGroupClick={handleMetricGroupClick}
-                  physicalSelectedId={physicalSelectedId}
-                  onPhysicalSelectionChange={setPhysicalSelectedId}
                   ontologyName={ontology.name}
                   onFullscreenChange={setGraphFullscreen}
                   onNoticeHeightChange={setGraphNoticeHeight}
@@ -523,16 +470,6 @@ export default function OntologyDetailPage() {
               </Box>
             </Box>
           </Paper>
-
-          {/* Node Inspector Drawer */}
-          <NodeInspector
-            node={selectedNode}
-            group={selectedGroup}
-            graph={graph}
-            open={!!selectedNode || !!selectedGroup}
-            onClose={closeInspector}
-            onSelectNode={handleSelectRelated}
-          />
         </>
       )}
 

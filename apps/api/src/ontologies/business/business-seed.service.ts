@@ -1,9 +1,9 @@
 import { BadRequestException, ConflictException, Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { buildErrorCode, errorClass, type BuildErrorCode } from '../build/build-error-code';
-import type { BusinessProblem } from './business-edit';
+import type { BusinessProblem, LayerDiff } from './business-edit';
 import { BusinessOntologyService } from './business-ontology.service';
-import { BusinessOntologyReadService } from './business-ontology-read.service';
+import { BusinessOntologyReadService, type BusinessLayer } from './business-ontology-read.service';
 import { BusinessProjectionService } from './business-projection.service';
 import {
   findMappingGaps,
@@ -107,6 +107,10 @@ export interface BackfillResult {
   failed: Array<{ ontologyId: string; reason: string }>;
 }
 
+function touchedNames(diff: LayerDiff): string[] {
+  return [...diff.added, ...diff.changed, ...diff.removed];
+}
+
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -146,13 +150,24 @@ export class BusinessSeedService {
    * with the stored concept, for `map_unmapped` to repair. 400 when the
    * semantic model has no data.
    */
-  async seedOntology(
+  async seedOntology(ontologyId: string, mode: SeedMode, userId: string | null): Promise<SeedOutcome> {
+    const { outcome, touched } = await this.writeSeed(ontologyId, mode, userId, await this.reader.loadLayer(ontologyId, { withSemanticModel: true }));
+    await this.project(ontologyId, touched);
+    return outcome;
+  }
+
+  /**
+   * The seed without its projection: builds the documents from the layer as
+   * read and writes them. The layer, the semantic model and the documents are
+   * let go when it returns, before the projection reads the layer again
+   * (#712). `touched` names the concepts to project.
+   */
+  private async writeSeed(
     ontologyId: string,
     mode: SeedMode,
     userId: string | null,
-    { project = true }: ProjectOption = {},
-  ): Promise<SeedOutcome> {
-    const layer = await this.reader.loadLayer(ontologyId, { withSemanticModel: true });
+    layer: BusinessLayer,
+  ): Promise<{ outcome: SeedOutcome; touched: string[] }> {
     const semanticModel = layer.ontology.semanticModel;
     if (!semanticModel) throw new BadRequestException('The linked semantic model has no data');
     const exists = layer.model !== null || layer.concepts.length > 0;
@@ -172,19 +187,26 @@ export class BusinessSeedService {
     });
     if (addMissing && seed.ontology.concepts.length === 0) {
       // Every dataset is mapped or has its concept already: nothing to write, the outcomes say which.
-      return { mode, added: [], datasets: seed.datasets, warnings: [], layerVersion: layer.model?.version ?? 0 };
+      return { outcome: { mode, added: [], datasets: seed.datasets, warnings: [], layerVersion: layer.model?.version ?? 0 }, touched: [] };
     }
     const result = await this.writer.seed(
       ontologyId,
-      { ontology: seed.ontology, mapping: seed.mapping },
+      { ontology: seed.ontology, mapping: seed.mapping, semanticModel },
       addMissing ? 'add_missing' : 'replace',
       userId,
-      project,
     );
     this.logger.log(
       `Business seed (${mode}) of ontology ${ontologyId}: ${result.diff.added.length} concepts added, layer version ${result.layerVersion}`,
     );
-    return { mode, added: result.diff.added, datasets: seed.datasets, warnings: result.problems, layerVersion: result.layerVersion };
+    return {
+      outcome: { mode, added: result.diff.added, datasets: seed.datasets, warnings: result.problems, layerVersion: result.layerVersion },
+      touched: touchedNames(result.diff),
+    };
+  }
+
+  /** Project written concepts to the graph. Never throws: a failure is logged and the layer is kept. */
+  private async project(ontologyId: string, touched: string[]): Promise<void> {
+    if (touched.length > 0) await this.writer.refreshProjection(ontologyId, touched);
   }
 
   /**
@@ -197,6 +219,17 @@ export class BusinessSeedService {
    * no data.
    */
   async mapUnmapped(ontologyId: string, userId: string | null, options: { dryRun?: boolean } = {}): Promise<MapUnmappedOutcome> {
+    const { outcome, touched } = await this.writeMappings(ontologyId, userId, options);
+    await this.project(ontologyId, touched);
+    return outcome;
+  }
+
+  /** `mapUnmapped` without its projection. */
+  private async writeMappings(
+    ontologyId: string,
+    userId: string | null,
+    options: { dryRun?: boolean },
+  ): Promise<{ outcome: MapUnmappedOutcome; touched: string[] }> {
     const layer = await this.reader.loadLayer(ontologyId, { withSemanticModel: true });
     const semanticModel = layer.ontology.semanticModel;
     if (!semanticModel) throw new BadRequestException('The linked semantic model has no data');
@@ -213,7 +246,7 @@ export class BusinessSeedService {
       skipped: plan.skipped,
       layerVersion: layer.model?.version ?? 0,
     };
-    if (options.dryRun || plan.repairs.length === 0) return outcome;
+    if (options.dryRun || plan.repairs.length === 0) return { outcome, touched: [] };
     const result = await this.writer.seed(
       ontologyId,
       {
@@ -224,6 +257,7 @@ export class BusinessSeedService {
           semanticModelRef: { name: layer.ontology.semanticModelName ?? layer.document.name },
           conceptMappings: plan.repairs.map((r) => r.mapping),
         }),
+        semanticModel,
       },
       'map_unmapped',
       userId,
@@ -234,7 +268,7 @@ export class BusinessSeedService {
     this.logger.log(
       `Business seed (map_unmapped) of ontology ${ontologyId}: ${mapped.length} concepts mapped, ${plan.skipped.length} skipped, layer version ${result.layerVersion}`,
     );
-    return { ...outcome, mapped, layerVersion: result.layerVersion };
+    return { outcome: { ...outcome, mapped, layerVersion: result.layerVersion }, touched: touchedNames(result.diff) };
   }
 
   /**
@@ -326,21 +360,28 @@ export class BusinessSeedService {
    * At ontology creation, after the physical graph is built. Never throws:
    * a failure is logged and returned so the caller records it.
    */
-  async seedAtCreation(ontologyId: string, userId: string, options: ProjectOption = {}): Promise<CreationSeedResult> {
+  async seedAtCreation(ontologyId: string, userId: string, { project = true }: ProjectOption = {}): Promise<CreationSeedResult> {
     try {
-      const layer = await this.reader.loadLayer(ontologyId, { withSemanticModel: true });
-      if (!this.hasDatasets(layer.ontology.semanticModel)) {
-        return { status: 'skipped', conceptCount: 0, reason: 'no_datasets' };
-      }
-      if (layer.model !== null || layer.concepts.length > 0) {
-        return { status: 'skipped', conceptCount: layer.concepts.length, reason: 'exists' };
-      }
-      const outcome = await this.seedOntology(ontologyId, 'initial', userId, options);
-      return { status: 'seeded', conceptCount: outcome.added.length };
+      const { result, touched } = await this.writeCreationSeed(ontologyId, userId);
+      if (project) await this.project(ontologyId, touched);
+      return result;
     } catch (error) {
       this.logger.error(`Business seed of new ontology ${ontologyId} failed; the ontology is kept (${errorClass(error)})`);
       return { status: 'failed', conceptCount: 0, errorCode: buildErrorCode(error, 'seed_concepts'), reason: message(error).slice(0, 500) };
     }
+  }
+
+  /** The write of `seedAtCreation`; the layer is read once. */
+  private async writeCreationSeed(ontologyId: string, userId: string): Promise<{ result: CreationSeedResult; touched: string[] }> {
+    const layer = await this.reader.loadLayer(ontologyId, { withSemanticModel: true });
+    if (!this.hasDatasets(layer.ontology.semanticModel)) {
+      return { result: { status: 'skipped', conceptCount: 0, reason: 'no_datasets' }, touched: [] };
+    }
+    if (layer.model !== null || layer.concepts.length > 0) {
+      return { result: { status: 'skipped', conceptCount: layer.concepts.length, reason: 'exists' }, touched: [] };
+    }
+    const { outcome, touched } = await this.writeSeed(ontologyId, 'initial', userId, layer);
+    return { result: { status: 'seeded', conceptCount: outcome.added.length }, touched };
   }
 
   /**

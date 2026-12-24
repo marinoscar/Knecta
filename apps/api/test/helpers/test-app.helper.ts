@@ -27,6 +27,8 @@ export interface TestAppOptions {
    * Set to false only for true E2E tests that need a real database
    */
   useMockDatabase?: boolean;
+  /** Fastify router options, when a test needs those of main.ts */
+  routerOptions?: { maxParamLength?: number };
 }
 
 /**
@@ -121,7 +123,7 @@ export async function createTestApp(
   }
 
   const app = moduleFixture.createNestApplication<NestFastifyApplication>(
-    new FastifyAdapter(),
+    new FastifyAdapter(options.routerOptions ? { routerOptions: options.routerOptions } : {}),
   );
 
   // Register cookie plugin for auth tests

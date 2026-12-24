@@ -32,7 +32,9 @@ async function bootstrap() {
   const app = await NestFactory.create<NestFastifyApplication>(
     AppModule,
     // Request URLs are redacted: search text in a query string is never logged (BO.8).
-    new FastifyAdapter({ logger: FASTIFY_LOGGER_OPTIONS }),
+    // Fastify answers 404 for a path parameter over 100 characters by default;
+    // dataset and concept names in a path can be longer (OB.8).
+    new FastifyAdapter({ logger: FASTIFY_LOGGER_OPTIONS, routerOptions: { maxParamLength: 1024 } }),
   );
 
   // Register cookie plugin

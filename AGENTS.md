@@ -502,6 +502,9 @@ Rows carry `signInMethods`, `passwordStatus` (`none|set|must_change|locked`), `s
 - `POST /api/ontologies` - Create ontology from semantic model (201 in `creating`, built in the background: poll `GET` until `ready` or `failed`; no `businessSeed` in the response; a build cut short by an API restart is marked `failed` at start-up)
 - `DELETE /api/ontologies/:id` - Delete ontology (both PG and Neo4j; 409 `ONTOLOGY_BUILDING` while its status is `creating`, nothing is deleted)
 - `GET /api/ontologies/:id/graph` - Get graph data for visualization
+- `GET /api/ontologies/:id/graph/overview` - Datasets with field counts, relationships and metrics of the data graph, no fields, YAML or descriptions; at most 5,000 datasets, 20,000 relationships and 5,000 metrics, `truncated` and `totals` (`ontologies:read`)
+- `GET /api/ontologies/:id/graph/datasets/:name` - One dataset with its fields, relationships in both directions, the datasets at the other end (`related`, without `yaml`) and metrics; at most 2,000 fields, 500 relationships and 500 metrics, `truncated` (`ontologies:read`; 404 `DATASET_NOT_FOUND`)
+- `GET /api/ontologies/:id/graph/search?q=&limit=` - Datasets, then metrics, then fields whose name or label contains `q`; `q` 1-200, `limit` 20 by default, at most 50, `truncated` (`ontologies:read`; `q` is never logged: request URLs carry `q=[redacted]`)
 - `GET /api/ontologies/:id/rdf` - Export as RDF Turtle
 - `POST /api/ontologies/:id/rebuild` - Rebuild the graph from its semantic model (`ontologies:write`; keeps chats and preferences; re-validates verified queries and disables failures; never deletes or changes a business concept, reports concepts whose mapped dataset disappeared)
 - `GET /api/ontologies/:id/values` - Value index status: progress, last refresh, per-field outcome, never values (`ontologies:read`)
