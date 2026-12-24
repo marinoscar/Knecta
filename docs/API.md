@@ -2843,7 +2843,7 @@ Every ontology object also carries `deletion`: `null` unless the status is `dele
 }
 ```
 
-- `status` is `running` or `stopped`. `errorCode` (of the deletion and of a `failed` step) is `graph_unavailable`, `database_error`, `internal` or `null`.
+- `status` is `running` or `stopped`. `errorCode` (of the deletion and of a `failed` step) is `graph_unavailable`, `database_error`, `internal` or `null`. `graph_unavailable` also covers a write of an earlier build that is still open in Neo4j; continue the deletion later.
 - `percent` is a whole number from 0 to 99: items deleted out of items counted before the first deletion. It never goes down, and it is never 100: when the last step ends the ontology is gone and `GET` answers **404**.
 - `done` and `total` count graph nodes, rows or chats. `total` is `null` until counted, and always for `take_out_of_use`. `stepIndex` is the 1-based step that runs or stopped.
 

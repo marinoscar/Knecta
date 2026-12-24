@@ -258,6 +258,8 @@ A metric whose datasets cannot be resolved is still loaded, with `unresolved: tr
 
 `loadGraph` creates these range indexes if missing (`CREATE INDEX ... IF NOT EXISTS`, once per API process, in their own transaction; a failure is logged and does not stop graph creation): `ontologyId` and `(ontologyId, name)` on `Dataset`, `Field` and `Metric`, and `ontologyId` on `OntologyMeta`. The `dataset_embedding` vector index is unchanged.
 
+One uniqueness constraint, `ontology_build_fence_ontology_id` on `OntologyBuildFence.ontologyId` (the [build fence](#restart)), is created before the first fence is taken. The Neo4j user must therefore be allowed to create constraints: unlike a range index, a failure here fails the build step.
+
 ### Writing and deleting the graph
 
 Neo4j limits the memory of all transactions together, so no write or deletion grows with the ontology in one transaction (epic #690, `neo-graph/neo-batch.util.ts`).
@@ -723,13 +725,14 @@ GET /api/ontologies/:id/deletion/preview
 | Key | What it does | Counted |
 |---|---|---|
 | `take_out_of_use` | Stops the value index refresh, cancels a live Doctor check-up, waits for a running projection refresh, drops the caches | none |
-| `delete_graph` | Deletes the physical graph in batches; checks that no node is left | nodes |
+| `delete_graph` | Removes the [build fence](#restart), then deletes the physical graph in batches; checks that no node is left | nodes |
 | `delete_glossary` | Deletes the business projection in batches, checked empty; then relationships, mappings and concepts in PostgreSQL, in batches | nodes and rows |
 | `delete_chats` | Every chat, benchmark trial chats included, 10 per transaction; traces and, for long chats, messages first in batches of their own | chats |
 | `delete_rest` | Verified queries, value index and Doctor history in batches; checks both graphs again; last, the ontology's row, whose cascade takes the rest | rows |
 
 - Every count is taken before the first deletion. `percent` is items deleted out of items counted, at most 99, and never goes down.
 - **The ontology's row goes last, and only after both graphs are confirmed empty.** A failure stops the deletion; it is never skipped.
+- **Fence first.** Removing the fence waits for an open write of a build that lost its claim and refuses later ones. A write that stays open for 60 s counts as a passing failure (see Retry), so the deletion can stop with `graph_unavailable` and be continued.
 - Every step deletes what is there now, so it can run again. Progress is stored with a batch, at most once a second.
 - **Retry.** A passing failure (lost connection, timeout, deadlock) is tried 3 times, with waits of 2 s and 8 s; a try that deleted something starts the count again. Then `status` is `stopped` with `graph_unavailable`, `database_error` or `internal`, and `POST .../deletion/continue` goes on at the first step that is not done.
 - **Restart.** At start-up and every 30 s an API process takes over `running` deletions that were released by a shutdown or have had no heartbeat for 2 minutes. The claim token makes every write conditional, so a worker that lost its claim stops before its next batch. A maintenance command without an HTTP server resumes nothing. A `deleting` ontology is not touched by the sweep of interrupted builds.
@@ -741,7 +744,7 @@ GET /api/ontologies/:id/deletion/preview
 
 **Preview.** Counts of what would go (chats, people, shared links, concepts, verified queries, graph, check-ups), the semantic model that stays and what blocks a deletion now. It changes nothing, is not audited, and `graph` is `null` when Neo4j does not answer within 3 seconds.
 
-**Graphs left by earlier versions.** Before #744 a failed Neo4j deletion only logged a warning, and deleting a semantic model cascaded to its ontologies without cleaning Neo4j. `node scripts/clean-orphan-graphs.mjs --dry-run` lists graphs whose `ontologyId` has no row in PostgreSQL; `--yes` deletes them (`--allow-empty` when the `ontologies` table is empty). It never touches a node with another label or a foreign id. **Warning:** if another deployment shares the Neo4j with its own PostgreSQL, its graphs are listed as orphans and `--yes` deletes them.
+**Graphs left by earlier versions.** Before #744 a failed Neo4j deletion only logged a warning, and deleting a semantic model cascaded to its ontologies without cleaning Neo4j. `node scripts/clean-orphan-graphs.mjs --dry-run` lists graphs whose `ontologyId` has no row in PostgreSQL (a build fence left alone counts too); `--yes` deletes them (`--allow-empty` when the `ontologies` table is empty). It never touches a node with another label or a foreign id. **Warning:** if another deployment shares the Neo4j with its own PostgreSQL, its graphs are listed as orphans and `--yes` deletes them.
 
 ---
 
@@ -1086,10 +1089,13 @@ A build is held by one worker (#772, `build/ontology-build.service.ts`, `worker-
 - **Claim.** Each build has a claim token in its row. A creation writes the row together with the ontology. The worker gives a sign of life (`heartbeat_at`) every 20 s, also in a maintenance command.
 - **Abandoned.** A `running` build with no token, or with no sign of life for 2 minutes.
 - **Sweep.** Every API process looks for abandoned builds at start-up and every 30 s; a maintenance command without an HTTP server does not. The running step, or the next waiting one, becomes `failed` with `interrupted`. The build of a `ready` ontology ends `partial`, or `completed` when all steps had ended well; any other ends `failed`, and an ontology still `creating` is marked `failed`. An ontology `creating` with no running build, unchanged for 2 minutes, is marked `failed` too. All can be retried. Several API processes on one database are safe for builds.
-- **Lost claim.** A build that lost its claim stops before its next batch or step and writes nothing more. When its ontology is being deleted or is gone, it also removes its graph.
+- **Lost claim.** A build that lost its claim stops before its next batch or step. A Neo4j transaction already open can still commit, but not after another build has taken the fence or a deletion has removed it. When its ontology is being deleted or is gone, the build also removes its graph.
+- **Fence.** The claim is in PostgreSQL and the graph in Neo4j, so each ontology also has one `OntologyBuildFence` node (`build/graph-fence.ts`). A build takes it (stores its claim token, proving the claim while the node is locked) before it writes. Every write of graph data by a build passes the check as `inWrite`: the transaction first locks the node and must find its token, else it rolls back. A deletion removes the node first. A new write path of a build must do the same. The node is not part of the graph and counts nowhere; an ontology without one is normal.
+- **Open write.** A new build waits up to 60 s for an open write of the build before, then the step that needed the fence (`load_graph` in a creation or rebuild) fails with `timeout` and can be retried.
+- **Seed.** The concept seed commits to PostgreSQL only while the build is still held.
 - **Database outage.** An outage shorter than 2 minutes does not by itself end a build.
 - **Shutdown.** On SIGTERM or SIGINT the API gives back its running builds and [deletions](#4-delete-ontology), waiting at most 3 s (`common/shutdown.ts`), so the next check acts on them without the 2-minute wait. After a crash it takes up to about 2.5 minutes. Nest's shutdown hooks stay off on purpose: closing the server would wait for open SSE streams. `start:prod` must keep `exec`, or npm does not pass the signal on to Node.
-- **Upgrade.** Builds of a version without claim tokens have none, so in a rolling deploy the new version ends the builds the old one is running.
+- **Upgrade.** Builds of a version without claim tokens have none, so in a rolling deploy the new version ends the builds the old one is running. The fence needs no migration, but a build of an older version running beside does not respect it.
 
 ---
 

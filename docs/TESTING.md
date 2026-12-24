@@ -1001,7 +1001,7 @@ Unit and in-memory specs run in CI (`src/ontologies/deletion/__tests__/`, `test/
 | `test/ontology-deletion.pg.integration.spec.ts` | A whole deletion; each of the five steps cut half-way and finished by another process; two processes; failures of either database; races with every other writer; an answer that is streaming. It resumes every abandoned deletion in the database it is given |
 | `test/ontology-deletion-preview.pg.integration.spec.ts` | The preview's counts, and its answer with Neo4j down |
 | `test/semantic-model-in-use.pg.integration.spec.ts` | A semantic model with ontologies is not deleted, also while an ontology is being created |
-| `test/ontology-build-claims.pg.integration.spec.ts` | Build claims and abandoned builds (#772) |
+| `test/ontology-build-claims.pg.integration.spec.ts` | Build claims and abandoned builds (#772), and late Neo4j writes of a build that lost its claim |
 
 ```bash
 cd apps/api
