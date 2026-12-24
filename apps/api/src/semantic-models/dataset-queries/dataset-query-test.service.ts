@@ -10,7 +10,7 @@ import {
 import type { Prisma } from '@prisma/client';
 import { resolveDataAgentSettings, resolveSemanticModelSettings } from '../../common/schemas/settings.schema';
 import { supportsDiscovery } from '../../connections/drivers';
-import type { QueryColumn, WarehouseSession } from '../../connections/drivers/driver.interface';
+import type { QueryColumn, QueryResult, WarehouseSession } from '../../connections/drivers/driver.interface';
 import { classifyThrownDryRunError, classifyWarehouseError, type WarehouseFailure } from '../../connections/drivers/warehouse-error';
 import { sourceNotDiscoverable } from '../../connections/source-discoverable';
 import type { SqlDialect } from '../../data-agent/agent/sql/sql-analysis';
@@ -25,6 +25,7 @@ import { analyzeDatasetQuery, datasetQueryBody, type DatasetQueryRead } from '..
 import { formatDatasetSource } from '../sources/dataset-source';
 import { SemanticModelSourcesService } from '../sources/semantic-model-sources.service';
 import type { ModelSource } from '../sources/source-rows';
+import type { DatasetQueryInspection } from './dataset-query-check';
 import {
   columnNameProblems,
   inconclusiveCode,
@@ -82,6 +83,35 @@ function dialectOf(dbType: string): SqlDialect {
   return dbType === 'snowflake' ? 'snowflake' : 'postgresql';
 }
 
+/** Runs one more statement in the session of an inspection, on the driver's read-only path, under the same time limit. */
+export type InspectionStatement = (sql: string, maxRows: number) => Promise<QueryResult>;
+
+export interface InspectionContext {
+  dialect: SqlDialect;
+  sources: readonly ModelSource[];
+}
+
+export interface InspectOptions {
+  /** Stop after the read-only rules: nothing connects. */
+  rulesOnly?: boolean;
+  /**
+   * Called inside the read-only session when every step passed, to run further
+   * statements over the query (the proof of a key). It handles its own errors.
+   */
+  withSession?: (run: InspectionStatement, columns: readonly DatasetQueryTestColumn[], context: InspectionContext) => Promise<void>;
+}
+
+/** What a request is about, once it may be worked on. */
+interface Prepared {
+  modelId: string;
+  limits: { maxQueryLength: number; testRowLimit: number; testTimeoutSeconds: number };
+  denyPatterns: string[];
+  datasets: unknown[];
+  sources: ModelSource[];
+  source: ModelSource;
+  dialect: SqlDialect;
+}
+
 /**
  * #669: runs the query of a dataset the way a query dataset would be read and
  * tells whether it works, which columns it gives and its first rows. Nothing
@@ -126,6 +156,73 @@ export class DatasetQueryTestService {
   /** `POST /api/semantic-models/:id/dataset-queries/test`. */
   async test(modelId: string, body: DatasetQueryTestBody, userId: string): Promise<DatasetQueryTestResponse> {
     const started = Date.now();
+    const prepared = await this.prepare(modelId, body);
+    const { source } = prepared;
+    const draft = this.newDraft();
+
+    // 1. The rules, before any connection
+    const reads = this.rules(draft, prepared, body.sql);
+    if (!reads) return this.finish(draft, { modelId, userId, source, started });
+
+    // 2. The tables, against the live catalog
+    const tables = await this.tablesExist(draft, source, reads);
+    if (tables) {
+      // 3 to 5. Columns, first rows and the row count, in one read-only session
+      await this.run(draft, { sql: body.sql, dialect: prepared.dialect, source, tables, limits: prepared.limits, denyPatterns: prepared.denyPatterns });
+      if (draft.readOnlySession !== 'not_checked') draft.readOnlyLogin = await this.readOnlyLogin(source, tables);
+    }
+    return this.finish(draft, { modelId, userId, source, started });
+  }
+
+  /**
+   * #670: steps 1 to 3 of the test for the check of a query dataset: the
+   * rules, the tables, and the columns by a zero-row run. No row is read and
+   * nothing is audited here: the caller audits what it does. The same refusals
+   * as the test (403 `QUERY_DATASETS_DISABLED`, 422 `QUERY_TOO_LONG` and the
+   * source codes).
+   */
+  async inspect(modelId: string, body: DatasetQueryTestBody, options: InspectOptions = {}): Promise<DatasetQueryInspection> {
+    const started = Date.now();
+    const prepared = await this.prepare(modelId, body);
+    const { source } = prepared;
+    const draft = this.newDraft();
+    const reads = this.rules(draft, prepared, body.sql);
+    if (reads && !options.rulesOnly) {
+      const tables = await this.tablesExist(draft, source, reads);
+      if (tables) {
+        const { withSession } = options;
+        await this.run(draft, {
+          sql: body.sql,
+          dialect: prepared.dialect,
+          source,
+          tables,
+          limits: prepared.limits,
+          denyPatterns: [],
+          columnsOnly: true,
+          after: withSession && ((run, columns) => withSession(run, columns, { dialect: prepared.dialect, sources: prepared.sources })),
+        });
+      }
+    }
+    const checks = [draft.checks.read_only, draft.checks.tables_exist, draft.checks.runs, draft.checks.column_names];
+    // With the rules alone, the status says what they found: the other steps were not asked for
+    const status = options.rulesOnly && reads ? 'inconclusive' : statusOf(checks);
+    const codes = checks.filter((c) => c.code).map((c) => `${c.name}:${c.code}`);
+    this.logger.log(
+      `Inspected a dataset query on semantic model ${modelId}${options.rulesOnly ? ' (rules only)' : ''}: ${status}` +
+        `${codes.length ? ` (${codes.join(', ')})` : ''}, ${draft.columns.length} columns, ${Date.now() - started} ms`,
+    );
+    return {
+      status,
+      checks,
+      problems: draft.problems,
+      columns: draft.columns.map(({ name, dataType }) => ({ name, dataType })),
+      sourceKey: source.key,
+      readOnlySession: draft.readOnlySession,
+    };
+  }
+
+  /** The switch, the length limit, the model and the one source: whatever refuses a request before it is looked at. */
+  private async prepare(modelId: string, body: DatasetQueryTestBody): Promise<Prepared> {
     const settings = await this.systemSettingsService.getSettings();
     const limits = resolveSemanticModelSettings(settings.semanticModel).queryDatasets;
     if (!limits.enabled) {
@@ -145,9 +242,20 @@ export class DatasetQueryTestService {
     const sources = await this.sources.sourcesOf(model.id);
     const source = this.sourceOf(sources, body.sourceKeys);
     if (!supportsDiscovery(source.dbType)) throw sourceNotDiscoverable(source.connectionId, 'no_discovery');
-    const dialect = dialectOf(source.dbType);
+    const datasets = definitionOf(model.model)?.datasets;
+    return {
+      modelId,
+      limits,
+      denyPatterns: resolveDataAgentSettings(settings.dataAgent).valueIndex.denyPatterns,
+      datasets: Array.isArray(datasets) ? datasets : [],
+      sources,
+      source,
+      dialect: dialectOf(source.dbType),
+    };
+  }
 
-    const draft: Draft = {
+  private newDraft(): Draft {
+    return {
       checks: {
         read_only: { name: 'read_only', outcome: 'not_run' },
         tables_exist: { name: 'tables_exist', outcome: 'not_run' },
@@ -164,14 +272,15 @@ export class DatasetQueryTestService {
       readOnlyLogin: 'unknown',
       readOnlySession: 'not_checked',
     };
+  }
 
-    // 1. The rules, before any connection
-    const datasets = definitionOf(model.model)?.datasets;
-    const analysis = analyzeDatasetQuery(sql, dialect, {
-      maxQueryLength: limits.maxQueryLength,
-      sources,
-      sourceKeys: [source.key],
-      datasets: Array.isArray(datasets) ? datasets : [],
+  /** Step 1: the rules, before any connection. The tables the query reads, or null when the rules refuse it. */
+  private rules(draft: Draft, prepared: Prepared, sql: string): DatasetQueryRead[] | null {
+    const analysis = analyzeDatasetQuery(sql, prepared.dialect, {
+      maxQueryLength: prepared.limits.maxQueryLength,
+      sources: prepared.sources,
+      sourceKeys: [prepared.source.key],
+      datasets: prepared.datasets,
     });
     draft.reads = analysis.reads;
     if (!analysis.ok) {
@@ -184,19 +293,10 @@ export class DatasetQueryTestService {
         draft.checks.read_only.outcome = 'passed';
         this.fail(draft, 'tables_exist', TEST_PROBLEM_CODES.unknownTable);
       }
-      return this.finish(draft, { modelId, userId, source, started });
+      return null;
     }
     draft.checks.read_only.outcome = 'passed';
-
-    // 2. The tables, against the live catalog
-    const tables = await this.tablesExist(draft, source, analysis.reads);
-    if (tables) {
-      // 3 to 5. Columns, first rows and the row count, in one read-only session
-      const denyPatterns = resolveDataAgentSettings(settings.dataAgent).valueIndex.denyPatterns;
-      await this.run(draft, { sql, dialect, source, tables, limits, denyPatterns });
-      if (draft.readOnlySession !== 'not_checked') draft.readOnlyLogin = await this.readOnlyLogin(source, tables);
-    }
-    return this.finish(draft, { modelId, userId, source, started });
+    return analysis.reads;
   }
 
   // ─── The source ────────────────────────────────────────────────────────────
@@ -320,6 +420,10 @@ export class DatasetQueryTestService {
       tables: readonly CatalogTable[];
       limits: { testRowLimit: number; testTimeoutSeconds: number };
       denyPatterns: string[];
+      /** #670: stop after the zero-row run; no row of the query is read. */
+      columnsOnly?: boolean;
+      /** #670: further statements in the same session, once the columns are known. */
+      after?: (run: InspectionStatement, columns: readonly DatasetQueryTestColumn[]) => Promise<void>;
     },
   ): Promise<void> {
     const { sql, source, tables, limits } = input;
@@ -363,6 +467,34 @@ export class DatasetQueryTestService {
           draft.columns = this.columnsOf(described, tables, []);
           return;
         }
+      }
+
+      if (input.columnsOnly) {
+        let columns = described;
+        if (!columns) {
+          // No engine metadata: the names of an empty result are all there is
+          let empty: QueryResult;
+          try {
+            empty = await session.query(describe.text, 1);
+          } catch (error) {
+            await this.statementFailed(draft, error, sql, describe, source, tables);
+            return;
+          }
+          draft.checks.runs.outcome = 'passed';
+          if (empty.columns.length === 0) {
+            this.inconclusive(draft, 'column_names', 'columns_unknown');
+            return;
+          }
+          columns = empty.columns.map((name) => ({ name, dataType: 'unknown' }));
+          if (!this.columnNamesPass(draft, empty.columns)) {
+            draft.columns = this.columnsOf(columns, tables, []);
+            return;
+          }
+        }
+        draft.checks.runs.outcome = 'passed';
+        draft.columns = this.columnsOf(columns, tables, []);
+        if (input.after) await input.after((text, maxRows) => session.query(text, maxRows), draft.columns);
+        return;
       }
 
       // 4. The first rows

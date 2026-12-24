@@ -39,7 +39,7 @@
  */
 import { withSourceColumns } from '../../elements/source-columns';
 import type { OSIDataset } from '../osi/types';
-import { byDataset } from '../../sources/dataset-source';
+import { QUERY_DATASET_NOT_SUPPORTED_YET, byDataset, isQueryDataset } from '../../sources/dataset-source';
 import type { TableProfile } from '../profile/table-profile';
 import type {
   ContainmentCounts,
@@ -78,7 +78,8 @@ export type ProofReasonCode =
   | 'timeout'
   | 'permission_denied'
   | 'unsupported_engine'
-  | 'query_failed';
+  | 'query_failed'
+  | typeof QUERY_DATASET_NOT_SUPPORTED_YET;
 
 export interface RelationshipProofEvidence {
   origin: RelationshipOrigin;
@@ -265,6 +266,12 @@ export async function proveRelationship(r: ProposedRelationship, ctx: ProveConte
       if (timer) clearTimeout(timer);
     }
   };
+
+  // #670: the statements below name a table. A query dataset has none, and its query runs only
+  // in the read-only session of #669, so nothing is sent until #673 reads it as a relation
+  if (isQueryDataset(datasetOf(ctx, r.from)) || isQueryDataset(datasetOf(ctx, r.to))) {
+    return finish('inconclusive', QUERY_DATASET_NOT_SUPPORTED_YET);
+  }
 
   // The proof compares and queries source columns, not field names (#584)
   const fromDs = sourceDatasetOf(ctx, r.from);

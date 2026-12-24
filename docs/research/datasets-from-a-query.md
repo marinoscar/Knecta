@@ -241,7 +241,7 @@ A check that cannot run is `inconclusive`, never `passed`, with the code `connec
 | 422 `SOURCE_NOT_DISCOVERABLE` | The source's type has no catalog Knecta can read |
 | 429 `RATE_LIMITED` | Over 20 per minute |
 
-The route never answers 503: a connection that is down is a 200 `inconclusive`. #670 maps that to 503 itself (section 8.3).
+The route never answers 503: a connection that is down is a 200 `inconclusive`. `from-query` (#670) maps that to 503 itself (section 8.3).
 
 Audit `semantic_model.dataset_query_tested`: model id, source keys, status, column count, row count, duration.
 
@@ -275,37 +275,61 @@ Audit `semantic_model.dataset_query_drafted`: model id, source keys, table count
 
 ### 8.3 Create (#670)
 
-`POST /elements/from-query`, `If-Match` model version. Body `{ sql, name, sourceKeys?, primaryKey: [..] }`. Runs the test of 8.1 on the server, then creates one dataset: a field per result column (name, data type, expression = the column), `source` = the query text, the extension values, review status `needs_review`, origin `manual`. Response in the shape of `POST elements/from-table`.
+Built. `POST /elements/from-query`, `semantic_models:write`, `If-Match` model version. Body `{ sql (1-100,000), name (1-500), sourceKeys? (at most 20), primaryKey (result columns, at most 50) }`, no other key.
+
+Order: the rate limit (the 20 per user per minute of the test); `If-Match`; the model; a given primary key; the name and same-query conflicts. Nothing runs before these pass. Then the test of 8.1 runs on the server. A client result is never taken. Then the primary key is matched to the result columns, the dataset is built (one field per result column: name, data type, expression = the column; `source` = the query text; the extension values), checked (8.4) and stored: origin `user`, `needs_review`, with the outcome of the check on its row.
+
+201 `{ modelVersion, element, fields, relationships: [], fragment, warnings: [{ code, message }], check: { status, reasonCode, evidence } }`.
 
 | Status and code | When |
 |---|---|
-| 409 `ELEMENT_EXISTS` | The name is taken, or a query dataset has the same normalised text |
+| 400 | Invalid body |
+| 403 `QUERY_DATASETS_DISABLED` | Switched off (or no permission) |
+| 404 | Unknown model |
 | 409 `MODEL_VERSION_STALE` / 428 | Stale or absent `If-Match` |
-| 422 `PRIMARY_KEY_REQUIRED` | No primary key, or a name that is not a result column |
+| 409 `MODEL_EMPTY` | The model has no document |
+| 409 `ELEMENT_EXISTS` | The name is taken, or a query dataset has the same normalised text |
+| 422 `PRIMARY_KEY_REQUIRED` | No primary key, or a name that is not a result column (`details.unknownColumns`) |
 | 422 `QUERY_NOT_READ_ONLY`, `QUERY_TABLE_NOT_FOUND`, `QUERY_FAILS` | The server-side test is `blocked` or `failed` (`details.problems`) |
-| 503 `CONNECTION_UNAVAILABLE` | The test is `inconclusive`: nothing is created |
+| 422 `QUERY_TOO_LONG`, `SOURCE_REQUIRED`, `SOURCE_NOT_FOUND`, `MULTI_SOURCE_NOT_SUPPORTED`, `SOURCE_NOT_DISCOVERABLE` | As for the test |
+| 422 `MODEL_INVALID`, `OSSIE_SCHEMA_INVALID` | The model with the dataset is not valid |
+| 429 `RATE_LIMITED` | Over the limit |
+| 503 `CONNECTION_UNAVAILABLE` | The test is `inconclusive` (`details.reason`): nothing is created |
 
-A key that is not unique does not stop the create: the dataset is stored with a failed check, and "Save and accept" needs a passed check, as for other hand-made elements.
+A check that does not pass does not stop the create: a key that is not unique or holds a null, and a check that is `inconclusive`, are stored as such and named in `warnings`. Only an inconclusive test answers 503.
 
 The normalised text is the query without comments, with runs of white space as one space and no trailing semicolon; string literals are kept as written.
 
+Audit: `semantic_model.dataset_query_tested` and `semantic_model.element_created` (with `sourceKind: "query"` and the check status). Never the query.
+
 ### 8.4 Replace and check (#670)
 
-`PUT elements/:elementId`, `POST elements` and `POST elements/check` accept a query dataset when `checkDatasetQuery` passes. For a query source the dataset check replaces the catalog lookup with these steps:
+Built.
+
+**Writes.** `POST elements` and `PUT elements/:elementId` accept a query dataset when the read-only rules pass and it has a `primary_key`. No connection is opened for this. Refusals: 422 `QUERY_NOT_READ_ONLY`, `QUERY_TABLE_NOT_FOUND` (a table rule: a table in no source of the model) or `PRIMARY_KEY_REQUIRED`; 403 `QUERY_DATASETS_DISABLED`; 422 `QUERY_TOO_LONG` and the source codes; 409 `ELEMENT_EXISTS` also for the same query. `POST elements` runs nothing on the warehouse.
+
+**Replace with another query.** When the normalised text changes, the columns of the new result are read first by a zero-row run, on a dry run too. A field of the fragment whose column is gone is 409 `QUERY_DROPS_FIELDS` (`details.fields`, `details.dependents`), unless the fragment leaves the field out. A query that fails is 422 `QUERY_FAILS` or `QUERY_TABLE_NOT_FOUND`; one that cannot be run is 503 `CONNECTION_UNAVAILABLE`. Nothing is written in either case. A replace that keeps the query runs nothing on the warehouse. The zero-row run counts toward the 20 query tests per user per minute. A changed query or primary key sets the dataset's stored check to `not_checked` and proves nothing.
+
+**Check.** `POST elements/check` takes a query dataset. In place of the catalog lookup it runs these steps in order:
 
 | Step | Reason code |
 |---|---|
 | Read-only rules | `QUERY_NOT_READ_ONLY` |
+| A primary key is stated | `PRIMARY_KEY_REQUIRED` |
 | Tables exist | `QUERY_TABLE_NOT_FOUND` |
-| The query runs with zero rows | `QUERY_FAILS` |
-| Every field's column is a result column | `QUERY_COLUMN_MISSING` |
+| The query runs with zero rows, with usable column names | `QUERY_FAILS` |
+| Every field's column, and every key column, is a result column | `QUERY_COLUMN_MISSING` |
 | With a compatible data type | `QUERY_TYPE_MISMATCH` |
-| The primary key has no duplicate (`GROUP BY <key> HAVING COUNT(*) > 1`, one row) | `KEY_NOT_UNIQUE` |
 | The primary key has no null | `KEY_HAS_NULLS` |
+| The primary key has no duplicate | `KEY_NOT_UNIQUE` |
 
-A step that cannot run is `inconclusive`. Changing the query is a replace of the dataset. When a field's column leaves the result, the response lists the fields and their dependents and the write answers 409 `QUERY_DROPS_FIELDS`, unless the fragment also removes those fields. A field remap (`field-remap.service.ts`) on a query dataset points at another result column.
+A step that cannot run is `inconclusive`. A refused query is 200 `valid: false` with a problem at `/source` and opens no connection; a missing primary key is 200 `valid: false` with a problem at `/primary_key`. A field of a query dataset is checked against the query result.
 
-Every write that raises `modelVersion` calls `announceModelChange` after its transaction. The existing audit events gain `sourceKind: "query"`, never the text.
+**Proofs and dry runs, until #673.** A relationship proof with a query dataset at either end, and a metric dry run that would read one, are `inconclusive` with `QUERY_DATASET_NOT_SUPPORTED_YET` and send nothing to the warehouse.
+
+**Remap.** `POST elements/:elementId/remap` on a field of a query dataset takes a column of the query result (`field-remap.service.ts`). 503 `CATALOG_UNAVAILABLE` when the result columns cannot be read.
+
+Every write that raises `modelVersion` calls `announceModelChange` after its transaction. The audit events gain `sourceKind: "query"`, never the text.
 
 ## 9. Read-only rules (#668)
 
@@ -467,6 +491,8 @@ The web (#672) states under the input what AI sees. A draft marks "Drafted by AI
 ## 14. Readers of the model, ontology and Data Agent
 
 ### 14.1 Readers (#673)
+
+Until #673 the proof and the dry run are `inconclusive` for a query dataset (section 8.4) and drift skips it without saying so.
 
 | Reader | With a query dataset |
 |---|---|
@@ -641,7 +667,7 @@ Where this section and an earlier point differ, this section says what was built
 37. **The response has more fields** than the first design: `readOnlySession`, `rowCountReason` (`timeout`, `unavailable` or null), `engineCode` on a `query_failed` problem and `hidden` on a masked column.
 38. **New problem code `write_refused`:** the read-only session or the driver's validator refused a statement the rules let through. The status is `blocked`, although a connection was opened.
 39. **A table rule problem alone is `failed`, not `blocked`:** `read_only` passes, `tables_exist` fails, and no connection is opened.
-40. **The route never answers 503:** a connection that is down is a 200 `inconclusive`. #670 maps that to 503 itself.
+40. **The route never answers 503:** a connection that is down is a 200 `inconclusive`. `from-query` (#670) maps that to 503 itself.
 41. **Two more 422 codes:** `SOURCE_NOT_FOUND` and `SOURCE_NOT_DISCOVERABLE`. `SOURCE_REQUIRED` also covers a model with no source.
 42. **The rate limit code is `RATE_LIMITED`.**
 43. **An `unknown_table` found in the catalog** carries `table` and `suggestion`, and no line or column.
@@ -677,3 +703,28 @@ Where this section and an earlier point differ, this section says what was built
 70. **Column reads are quiet in the logs** (`listColumns` with `{ quiet: true }`). `listTables` and `getForeignKeys` still log schema names.
 71. **The agent configuration page does not list `queryDraft` yet** (#672).
 72. **No live model call was made in the tests:** no LLM key is provided.
+
+### Found while building #670 (2026-12-23)
+
+73. **The origin is `user`.** The first design said `manual`; the origin enum has no such value.
+74. **`from-query` answers its own shape** (section 8.3): the answer of `POST elements` for a dataset, with `fragment`, `warnings` and `check`. It is not the shape of `from-table`.
+75. **The stored row carries the check result** of the create (`check_status`, reason code, evidence with `recheckedAt`). A check that fails or is inconclusive does not stop the create.
+76. **A replace resets that result when it no longer applies, and repeats nothing.** A changed normalised query or `primary_key` sets the dataset row to `not_checked`, with no reason code and evidence `{ queryEdited: true }` or `{ primaryKeyEdited: true }`. A replace that changes neither keeps it. `elements/check` stores nothing and `recheck` takes no dataset.
+77. **The row result does not block an accept by itself.** A filtered bulk accept leaves out a dataset whose check failed or is inconclusive; `PATCH` and an accept by ids take it.
+78. **`PUT` with a changed query runs a zero-row run on a dry run too,** so the preview can answer `QUERY_DROPS_FIELDS`, 422 or 503.
+79. **`PRIMARY_KEY_REQUIRED` applies to every write of a query dataset** and is also a check reason.
+80. **`elements/check` on a refused query is 200 `valid: false`,** like any invalid fragment, and opens no connection.
+81. **A create writes two audit rows** (`dataset_query_tested`, `element_created`) and counts toward the 20 query tests per user per minute. It counts before `If-Match` is read, so a refused request counts too.
+82. **The dependents of `QUERY_DROPS_FIELDS`** are the relationships that join on a dropped field and the metrics whose formula names its column (`dataset.column`; a bare column only in a metric of that dataset). They have `change: "none"` and `needsEdit: true`. Keys of the dataset are not listed. Nothing is rewritten.
+83. **Remap answers 503 `CATALOG_UNAVAILABLE`** for unreadable result columns, the code it uses for a table.
+84. **Nulls are checked before duplicates:** two rows with no key also group as one duplicated key, and the null is the cause.
+85. **The key statements quote with `"`** (PostgreSQL, Snowflake and DuckDB), over the result's own column names, and each ends with `LIMIT 1`.
+86. **Not exercised:** Snowflake and DuckDB. Relationship proofs and other readers over a query dataset are #673.
+87. **A `PUT` that runs the zero-row run counts as a query test** (20 per user per minute, 429 `RATE_LIMITED`), dry run included. A replace that keeps the query is not counted.
+88. **A proof or metric dry run over a query dataset sends nothing to the warehouse** and is `inconclusive` with `QUERY_DATASET_NOT_SUPPORTED_YET`: it names tables, and a query dataset has none. This covers `elements/check`, `recheck`, generation, regeneration and the Doctor's full examination, until #673 and #675. The guards are in `proveRelationship` and `dryRunMetric`.
+89. **The Doctor export leaves that reason out for now** (the allow-list in `doctor-export.ts`), and the finding sentences have no entry for it.
+90. **Known limit: the parser refuses a doubled quote in an alias, and in some table name positions** (`AS "a""b"`), as `not_parsed`. It fails closed.
+91. **Known limit: the two guards recognise a query dataset from the document alone,** without the model's sources.
+92. **Known limit: `drafts/` and `suggestions/` put the query text into the model prompt as the table label.** To be reviewed in #673.
+93. **Known limit: drift skips a query dataset without saying so** until #673.
+94. **Not tested over HTTP: the 429 of a `PUT`.** It is tested at service level.

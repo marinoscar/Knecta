@@ -245,6 +245,9 @@ function lastName(reference: string): string {
 const UNDEFINED_COLUMN = '42703';
 const UNDEFINED_TABLE = '42P01';
 const READ_ONLY_TRANSACTION = '25006';
+
+/** Whether the database's read-only session refused a statement as a write (#670 reads it for the key statements too). */
+export const isWriteRefusal = (failure: WarehouseFailure): boolean => failure.engineCode === READ_ONLY_TRANSACTION;
 /** Snowflake's error number of "invalid identifier" (`000904`). */
 const SNOWFLAKE_INVALID_IDENTIFIER = 904;
 

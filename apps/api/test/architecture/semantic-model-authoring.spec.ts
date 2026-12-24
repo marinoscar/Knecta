@@ -24,6 +24,18 @@ const files = sourceFiles(SRC).map((path) => ({ path: relative(SRC, path).replac
 const PRIVATE = /element-authoring\.(service|controller)['"]|element-check\.service['"]|element-replace['"]|candidate-fragment['"]|\b(ElementAuthoringService|ElementCheckService)\b/;
 const users = () => files.filter((f) => PRIVATE.test(f.text)).map((f) => f.path);
 
+/** #670: the check of a query dataset, which runs statements over a person's query. */
+const QUERY_CHECK = /dataset-query-check(\.service)?['"]|\bDatasetQueryCheckService\b/;
+const QUERY_CHECK_USERS = [
+  'semantic-models/dataset-queries/dataset-query-check.service.ts',
+  'semantic-models/dataset-queries/dataset-query-test.service.ts',
+  'semantic-models/elements/element-authoring.controller.ts',
+  'semantic-models/elements/element-authoring.service.ts',
+  'semantic-models/elements/element-check.service.ts',
+  'semantic-models/elements/field-remap.service.ts',
+  'semantic-models/semantic-models.module.ts',
+];
+
 describe('element authoring is a person\'s action (architecture)', () => {
   it('no MCP or Data Agent code reaches it', () => {
     expect(files.some((f) => f.path.startsWith('mcp/'))).toBe(true);
@@ -34,5 +46,18 @@ describe('element authoring is a person\'s action (architecture)', () => {
   it('only the elements code and its module use it', () => {
     const outside = users().filter((p) => !p.startsWith('semantic-models/elements/') && p !== 'semantic-models/semantic-models.module.ts');
     expect(outside).toEqual([]);
+  });
+
+  it('the query dataset check is used by the authoring routes only (#670)', () => {
+    const found = files.filter((f) => QUERY_CHECK.test(f.text)).map((f) => f.path);
+    expect(found.filter((p) => p.startsWith('mcp/') || p.startsWith('data-agent/'))).toEqual([]);
+    expect(found.sort()).toEqual(QUERY_CHECK_USERS);
+  });
+
+  it('a query dataset statement runs only in the session of the query test (#670)', () => {
+    // The check service holds no connection of its own: it has the test service and nothing else
+    const service = files.find((f) => f.path === 'semantic-models/dataset-queries/dataset-query-check.service.ts')!.text;
+    expect(/DiscoveryService|openReadOnlySession|executeQuery|validateQuery|runValidatedQuery/.test(service)).toBe(false);
+    expect(/constructor\(private readonly tester: DatasetQueryTestService\) \{\}/.test(service)).toBe(true);
   });
 });
