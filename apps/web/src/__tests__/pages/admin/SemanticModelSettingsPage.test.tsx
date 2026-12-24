@@ -57,6 +57,17 @@ describe('SemanticModelSettingsPage', () => {
     expect(updateSettings).toHaveBeenCalledWith({ semanticModel: { crossSource: { maxCandidates: 10 } } });
   });
 
+  it('loads and saves the days traces of AI suggestions and drafts are kept (#741)', async () => {
+    const user = userEvent.setup();
+    const updateSettings = setup(['system_settings:read', 'system_settings:write'], { traces: { retentionDays: 30 } });
+    const days = screen.getByLabelText('Keep AI suggestion and draft traces for (days)');
+    expect(days).toHaveValue(30);
+    await user.clear(days);
+    await user.type(days, '180');
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await waitFor(() => expect(updateSettings).toHaveBeenCalledWith({ semanticModel: { traces: { retentionDays: 180 } } }));
+  });
+
   it('shows the defaults, read-only, for an API without the block and a user without write', () => {
     setup(['system_settings:read']);
     expect(screen.getByLabelText('Find relationships between connections')).toBeChecked();

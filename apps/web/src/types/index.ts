@@ -239,11 +239,17 @@ export interface SemanticModelCrossSourceSettings {
   maxCandidates: number;
 }
 
+/** `semanticModel.traces` (#741): days the traces of AI suggestions and drafts are kept; 0 keeps everything, else 7 to 3650. */
+export interface SemanticModelTracesSettings {
+  retentionDays: number;
+}
+
 export interface SemanticModelSystemSettings {
   domains?: SemanticModelDomainsSettings;
   queryDatasets?: Partial<Omit<SemanticModelQueryDatasetsSettings, 'ai'>> & { ai?: { enabled?: boolean } };
   describe?: { columnsPerCall: number };
   crossSource?: SemanticModelCrossSourceSettings;
+  traces?: SemanticModelTracesSettings;
   [key: string]: unknown;
 }
 

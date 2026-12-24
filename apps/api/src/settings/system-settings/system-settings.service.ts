@@ -117,11 +117,12 @@ export class SystemSettingsService {
    * Undefined when nothing is stored.
    */
   async getStoredRetentionDays(): Promise<unknown> {
-    const settings = await this.prisma.systemSettings.findUnique({
-      where: { key: SETTINGS_KEY },
-      select: { value: true },
-    });
-    return (settings?.value as any)?.dataAgent?.diagnostics?.retentionDays;
+    return ((await this.readStoredValue()) as any)?.dataAgent?.diagnostics?.retentionDays;
+  }
+
+  /** `semanticModel.traces.retentionDays` as stored (#741), unresolved for the same reason. */
+  async getStoredSemanticModelTraceRetentionDays(): Promise<unknown> {
+    return ((await this.readStoredValue()) as any)?.semanticModel?.traces?.retentionDays;
   }
 
   /**

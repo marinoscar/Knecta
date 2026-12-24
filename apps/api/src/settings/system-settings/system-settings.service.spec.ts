@@ -302,6 +302,29 @@ describe('SystemSettingsService', () => {
       expect(mockPrisma.systemSettings.create).not.toHaveBeenCalled();
     });
 
+    it('should patch and return the trace retention of semantic models (#741)', async () => {
+      const stored = (semanticModel: unknown) =>
+        mockPrisma.systemSettings.findUnique.mockResolvedValue({
+          ...mockSystemSettings,
+          value: { ...DEFAULT_SYSTEM_SETTINGS, semanticModel } as any,
+        } as any);
+      (mockPrisma.systemSettings.update as jest.Mock).mockImplementation(async ({ data }: any) => ({
+        ...mockSystemSettings,
+        value: data.value,
+      }));
+      mockPrisma.auditEvent.create.mockResolvedValue({} as any);
+
+      stored({ domains: { enabled: false, max: 5 } });
+      const result = await service.patchSettings({ semanticModel: { traces: { retentionDays: 0 } } } as any, mockUserId);
+      expect(result.semanticModel).toMatchObject({ traces: { retentionDays: 0 }, domains: { enabled: false, max: 5 } });
+
+      // Stored as it is, not resolved: an invalid sibling must not turn 0 into 90
+      stored({ traces: { retentionDays: 0 }, domains: { max: 999 } });
+      await expect(service.getStoredSemanticModelTraceRetentionDays()).resolves.toBe(0);
+      stored(undefined);
+      await expect(service.getStoredSemanticModelTraceRetentionDays()).resolves.toBeUndefined();
+    });
+
     it('should accept a patch holding the removed businessOntology key and not store it (#538)', async () => {
       // A row saved before #538 still holds the key
       mockPrisma.systemSettings.findUnique.mockResolvedValue({

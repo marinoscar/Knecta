@@ -168,6 +168,50 @@ describe('SemanticModelSettingsForm, relationships between connections', () => {
   });
 });
 
+describe('SemanticModelSettingsForm, traces of AI suggestions and drafts (#741)', () => {
+  const onSave = vi.fn();
+  beforeEach(() => {
+    vi.clearAllMocks();
+    onSave.mockResolvedValue(undefined);
+  });
+  const renderForm = (props: Partial<React.ComponentProps<typeof SemanticModelSettingsForm>> = {}) =>
+    render(<SemanticModelSettingsForm domains={{ enabled: true, max: 12 }} onSave={onSave} {...props} />, { wrapperOptions: { user: mockAdminUser } });
+  const days = () => screen.getByLabelText('Keep AI suggestion and draft traces for (days)');
+  const save = () => screen.getByRole('button', { name: 'Save Changes' });
+
+  it('loads the stored days, and 90 when the API returns none', () => {
+    const { unmount } = renderForm({ traces: { retentionDays: 30 } });
+    expect(days()).toHaveValue(30);
+    unmount();
+    renderForm();
+    expect(days()).toHaveValue(90);
+    expect(save()).toBeDisabled();
+  });
+
+  it('saves 0 (keep everything), and only that block', async () => {
+    const user = userEvent.setup();
+    renderForm({ traces: { retentionDays: 90 } });
+    await user.clear(days());
+    await user.type(days(), '0');
+    await user.click(save());
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith({ traces: { retentionDays: 0 } }));
+  });
+
+  it.each(['', '3', '3651', '7.5'])('refuses "%s": message, no save', async (text) => {
+    const user = userEvent.setup();
+    renderForm({ traces: { retentionDays: 90 } });
+    await user.clear(days());
+    if (text) await user.type(days(), text);
+    expect(screen.getByText('0 to keep everything, or a whole number from 7 to 3650')).toBeInTheDocument();
+    expect(save()).toBeDisabled();
+  });
+
+  it('is read-only when disabled', () => {
+    renderForm({ disabled: true });
+    expect(days()).toBeDisabled();
+  });
+});
+
 describe('the Semantic models admin card', () => {
   it('is declared with the permission the API enforces and the route of its page', () => {
     const card = ADMIN_SECTIONS.flatMap((s) => s.cards).find((c) => c.title === 'Semantic models');

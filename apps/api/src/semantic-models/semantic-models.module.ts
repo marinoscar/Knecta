@@ -43,6 +43,8 @@ import { SourceChoiceService } from './sources/source-choice';
 import { TimeFlagFixService } from './time-flags/time-flag-fix.service';
 import { DatasetQueryDraftController } from './dataset-queries/dataset-query-draft.controller';
 import { DatasetQueryDraftService } from './dataset-queries/dataset-query-draft.service';
+import { SemanticModelTraceRetentionService } from './trace-retention/semantic-model-trace-retention.service';
+import { SemanticModelTraceRetentionTask } from './trace-retention/semantic-model-trace-retention.task';
 
 @Module({
   imports: [PrismaModule, DiscoveryModule, LlmModule, SettingsModule, LargeBodyModule],
@@ -88,6 +90,8 @@ import { DatasetQueryDraftService } from './dataset-queries/dataset-query-draft.
     SemanticModelSourcesService,
     DatasetQueryDraftService,
     SourceChoiceService,
+    SemanticModelTraceRetentionService,
+    SemanticModelTraceRetentionTask,
   ],
   exports: [SemanticModelsService, AgentService, SemanticModelElementsService, SemanticModelSourcesService],
 })
