@@ -45,5 +45,7 @@ export function computePackFingerprint(
   // DA4.17: the curated business layer, when the pack has one (a pack without
   // it keeps the fingerprint it had).
   if (suite.businessLayer) parts.businessLayer = sha256(canonicalJson(suite.businessLayer));
+  // #649: likewise, which connection holds what
+  if (manifest.sources) parts.sources = sha256(canonicalJson(manifest.sources));
   return { fingerprint: `sha256:${sha256(canonicalJson(parts))}`, parts };
 }
