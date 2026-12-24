@@ -30,6 +30,8 @@ const ontology: DoctorSubject = { kind: 'ontology', key: 'ontology' };
 const concept: DoctorSubject = { kind: 'concept', key: 'Customer' };
 const field: DoctorSubject = { kind: 'field', key: 'orders.total', dataset: 'orders', field: 'total' };
 
+const queryDataset: DoctorSubject = { kind: 'dataset', key: 'orders', dataset: 'orders' };
+
 // A new finding code without a row here fails typecheck, and the first test below at run time.
 const EXPECTED: Record<DoctorFindingCode, { subject: DoctorSubject; title: string }> = {
   table_removed: { subject: table, title: 'Table public.orders was removed' },
@@ -64,6 +66,17 @@ const EXPECTED: Record<DoctorFindingCode, { subject: DoctorSubject; title: strin
   metric_dry_run_inconclusive: { subject: metric, title: 'Metric net_revenue could not be tested' },
   verified_query_dry_run_failed: { subject: vq, title: 'A verified query does not run' },
   verified_query_dry_run_inconclusive: { subject: vq, title: 'A verified query could not be tested' },
+  // Datasets from a query (#675)
+  query_table_removed: { subject: queryDataset, title: 'The query of dataset orders reads a table that is gone' },
+  query_dry_run_failed: { subject: queryDataset, title: 'The query of dataset orders no longer runs' },
+  query_dry_run_inconclusive: { subject: queryDataset, title: 'The query of dataset orders could not be checked' },
+  query_not_read_only: { subject: queryDataset, title: 'The query of dataset orders is not read-only' },
+  query_unreadable: { subject: queryDataset, title: 'The query of dataset orders could not be read' },
+  query_column_missing: { subject: column, title: 'The query no longer returns orders.amount' },
+  query_column_type_changed: { subject: column, title: 'Query column orders.amount changed its type' },
+  query_new_column: { subject: queryDataset, title: 'The query of dataset orders returns 1 column the model does not use' },
+  query_key_not_unique: { subject: queryDataset, title: 'The primary key of dataset orders is not unique' },
+  query_key_inconclusive: { subject: queryDataset, title: 'The primary key of dataset orders could not be checked' },
   examination_incomplete: { subject: ontology, title: 'The examination did not cover everything' },
 };
 
@@ -142,8 +155,8 @@ describe('findingText', () => {
   });
 
   it('never calls an inconclusive finding healthy', () => {
-    // These three are raised as `info` when nothing is broken; they are never inconclusive.
-    const informational: DoctorFindingCode[] = ['new_table', 'new_column', 'column_type_changed'];
+    // These are raised as `info` when nothing is broken; they are never inconclusive.
+    const informational: DoctorFindingCode[] = ['new_table', 'new_column', 'column_type_changed', 'query_new_column', 'query_column_type_changed'];
     for (const code of DOCTOR_FINDING_CODES.filter((c) => !informational.includes(c))) {
       const text = findingText(finding({ code, subject: EXPECTED[code].subject, severity: 'inconclusive' }));
       expect(`${text.title} ${text.sentence}`).not.toMatch(/\b(is|are|looks) healthy|no problems|nothing is broken/i);
@@ -169,6 +182,8 @@ const ACTIONS: Record<TreatmentAction, RegExp> = {
   grant_read_access: /grant read access, then run the check-up again/,
   test_connection: /^Test the connection/,
   open_model_validation: /Validate against Ossie/,
+  edit_query: /^Edit the query of dataset /,
+  choose_key: /^Choose a primary key for dataset /,
   rerun_checkup: /^Run the check-up again/,
   none: /^No treatment is needed/,
 };

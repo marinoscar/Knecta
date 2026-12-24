@@ -130,6 +130,9 @@ export function treatmentTarget(option: TreatmentOption, finding: DoctorFinding,
     case 'edit_field':
       return needs('semantic_models:write', { kind: 'link', label: 'Open the field', to: datasetPath(modelId, dataset, field) });
     case 'remove_dataset':
+    // #675: the query and the key of a dataset are edited on the dataset
+    case 'edit_query':
+    case 'choose_key':
       return needs('semantic_models:write', { kind: 'link', label: 'Open the dataset', to: datasetPath(modelId, dataset, null) });
     case 'edit_metric': {
       const key = paramText(option, 'metric') ?? (subject.kind === 'metric' ? subject.key : finding.affects.metrics[0]?.key);

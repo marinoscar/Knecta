@@ -14,6 +14,8 @@ const FULL: DoctorFindingCode[] = [
   'metric_dry_run_inconclusive',
   'verified_query_dry_run_failed',
   'verified_query_dry_run_inconclusive',
+  'query_key_not_unique',
+  'query_key_inconclusive',
   'examination_incomplete',
 ];
 
@@ -172,7 +174,10 @@ describe('treatmentTarget: rerun_checkup by the tier that tests the finding', ()
       const f = finding({ code, evidence: { reason } });
       expect(treatmentTarget(rerun, f, ctx())).toEqual({ button: null, missing: null });
       expect(treatmentTarget(rerun, f, ctx({ hasPermission: () => false }))).toEqual({ button: null, missing: null });
-      expect(treatmentTarget(rerun, finding({ code, evidence: { reason: 'timeout' } }), ctx()).button).toMatchObject({ action: 'full_examination' });
+      // With a reason that another run can change, the check-up that tests the code is offered
+      expect(treatmentTarget(rerun, finding({ code, evidence: { reason: 'timeout' } }), ctx()).button).toMatchObject({
+        action: FULL.includes(code) ? 'full_examination' : 'rerun_checkup',
+      });
     },
   );
 
