@@ -12,7 +12,7 @@ import type { Fragment } from '../../../../services/semanticModelAuthoring';
 import { ResponsiveList, type Column } from '../../../../ui';
 import { SuggestButton } from '../../suggestions/SuggestButton';
 import { SuggestionPanel } from '../../suggestions/SuggestionPanel';
-import { datasetView, fieldValues, isKeyField } from '../../review/datasetDocument';
+import { datasetView, fieldSourceColumn, fieldValues, isKeyField } from '../../review/datasetDocument';
 import type { ElementEditor } from '../useElementEditor';
 import { fieldsOf, keyText, nameOf, parseKey, withContext, withKnecta, withPrimaryKey, withText, withUniqueKeys } from './datasetDraft';
 import { ChipsInput, DraftText } from './DraftInputs';
@@ -40,6 +40,14 @@ export interface DatasetFormProps {
   storedBlocked: string | null;
   /** Names of the fields the model already has: removing one rejects it. */
   storedFields: string[];
+  /**
+   * The dataset reads a query (#672): `source` stands in place of the Source
+   * input, the primary key is required, and each field says which table its
+   * column comes from, where the test of the query told.
+   */
+  query?: { source: ReactNode; from: Record<string, string> };
+  /** Fields that cannot be removed here: the columns of a new query dataset. */
+  lockedFields?: string[];
 }
 
 const TWO_COLUMNS = { display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', sm: 'repeat(2, minmax(0, 1fr))' }, gap: 2, alignItems: 'start' } as const;
@@ -69,7 +77,7 @@ export function DatasetForm(p: DatasetFormProps) {
       <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2, pt: 0.5 }}>
         <Box sx={TWO_COLUMNS}>
           {nameInput}
-          {sourceInput}
+          {p.query ? <DraftText label="Source" value="A query. Show the details to see it." readOnly onValue={() => undefined} /> : sourceInput}
         </Box>
         <Box
           component="section"
@@ -136,7 +144,7 @@ export function DatasetForm(p: DatasetFormProps) {
       <Box sx={TWO_COLUMNS}>
         {nameInput}
         <DraftText label="Display name" value={v.label} readOnly={readOnly} onValue={(s) => onChange((f) => withKnecta(f, 'label', s))} {...fieldProps('/custom_extensions', undefined, true)} />
-        {sourceInput}
+        {p.query ? <Box sx={{ gridColumn: '1 / -1', minWidth: 0 }}>{p.query.source}</Box> : sourceInput}
         {suggestible(
           'description',
           <DraftText
@@ -156,7 +164,8 @@ export function DatasetForm(p: DatasetFormProps) {
           value={v.primaryKey}
           readOnly={readOnly}
           onValue={(list) => onChange((f) => withPrimaryKey(f, list))}
-          {...fieldProps('/primary_key', 'Chosen from the fields', true)}
+          {...fieldProps('/primary_key', p.query ? 'A query declares no key: choose the fields that identify a row. Check proves it.' : 'Chosen from the fields', true)}
+          required={p.query !== undefined}
         />
         <ChipsInput
           label="Unique keys"
@@ -207,7 +216,7 @@ function Count({ n, more }: { n: number; more?: string }) {
   );
 }
 
-function Fields({ rows, fragment, readOnly, fieldProps, onePerColumn, onAddField, onAddColumns, onEditField, onRemoveField, storedFields, storedBlocked }: DatasetFormProps & { rows: FieldRow[] }) {
+function Fields({ rows, fragment, readOnly, fieldProps, onePerColumn, onAddField, onAddColumns, onEditField, onRemoveField, storedFields, storedBlocked, query, lockedFields = [] }: DatasetFormProps & { rows: FieldRow[] }) {
   const undescribed = rows.filter((r) => !fieldValues(r.fragment).description.trim()).length;
 
   const nameCell = (r: FieldRow) => {
@@ -234,6 +243,21 @@ function Fields({ rows, fragment, readOnly, fieldProps, onePerColumn, onAddField
       {fieldValues(r.fragment).dataType || 'Not recorded'}
     </Typography>
   );
+  // Which table the column of a field comes from: only what the test of the query said
+  const fromOf = (r: FieldRow): string | null => {
+    const column = fieldSourceColumn(r.fragment);
+    const table = column === null ? undefined : (query?.from[column] ?? Object.entries(query?.from ?? {}).find(([name]) => name.toLowerCase() === column.toLowerCase())?.[1]);
+    return table ? (table.split('.').pop() ?? table) : null;
+  };
+  const showFrom = query !== undefined && rows.some((r) => fromOf(r) !== null);
+  const from = (r: FieldRow) => {
+    const table = fromOf(r);
+    return (
+      <Typography variant="body2" color={table ? 'text.primary' : 'text.secondary'} sx={{ fontFamily: table ? 'monospace' : undefined, overflowWrap: 'break-word', whiteSpace: 'normal', minWidth: 130 }}>
+        {table ?? (fieldSourceColumn(r.fragment) === null ? 'Computed' : 'Not known')}
+      </Typography>
+    );
+  };
   const description = (r: FieldRow) => {
     const text = fieldValues(r.fragment).description;
     return (
@@ -245,6 +269,7 @@ function Fields({ rows, fragment, readOnly, fieldProps, onePerColumn, onAddField
   const actions = (r: FieldRow) => {
     const name = nameOf(r.fragment) || `field ${r.index + 1}`;
     const stored = storedFields.includes(nameOf(r.fragment));
+    const column = lockedFields.includes(nameOf(r.fragment));
     return (
       <Box sx={{ display: 'flex', justifyContent: 'flex-end', flexShrink: 0 }}>
         <Tooltip title="Edit field">
@@ -252,9 +277,9 @@ function Fields({ rows, fragment, readOnly, fieldProps, onePerColumn, onAddField
             <EditIcon fontSize="small" />
           </IconButton>
         </Tooltip>
-        <Tooltip title={(stored && storedBlocked) || (stored ? 'Remove from the model (reject)' : 'Remove field')}>
+        <Tooltip title={column ? 'A column of the query: take it out of the query with Edit query' : (stored && storedBlocked) || (stored ? 'Remove from the model (reject)' : 'Remove field')}>
           <span>
-            <IconButton aria-label={`Remove ${name}`} onClick={() => onRemoveField(r.index)} disabled={stored && storedBlocked !== null} sx={{ width: 44, height: 44 }}>
+            <IconButton aria-label={`Remove ${name}`} onClick={() => onRemoveField(r.index)} disabled={column || (stored && storedBlocked !== null)} sx={{ width: 44, height: 44 }}>
               <RemoveIcon fontSize="small" />
             </IconButton>
           </span>
@@ -266,6 +291,7 @@ function Fields({ rows, fragment, readOnly, fieldProps, onePerColumn, onAddField
   const columns: Column<FieldRow>[] = [
     { key: 'field', header: 'Field', width: '28%', render: nameCell },
     { key: 'type', header: 'Data type', width: 130, render: type },
+    ...(showFrom ? [{ key: 'from', header: 'From', width: 190, render: from }] : []),
     { key: 'description', header: 'Description', grow: true, render: description },
     ...(readOnly ? [] : [{ key: 'actions', header: '', width: 104, align: 'right' as const, render: actions }]),
   ];
@@ -275,7 +301,7 @@ function Fields({ rows, fragment, readOnly, fieldProps, onePerColumn, onAddField
     <Box component="section" aria-label="Fields" sx={{ display: 'flex', flexDirection: 'column', gap: 1.5, minWidth: 0 }}>
       <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1 }}>
         <Typography component="h3" variant="subtitle1" sx={{ fontWeight: 600, flex: '1 1 auto' }}>
-          Fields <Count n={rows.length} more={onePerColumn ? ', one per column' : ''} />
+          Fields <Count n={rows.length} more={onePerColumn ? (query ? ', one per column of the query' : ', one per column') : ''} />
         </Typography>
         {undescribed > 0 && (
           <Typography variant="caption" color="text.secondary">
@@ -302,7 +328,7 @@ function Fields({ rows, fragment, readOnly, fieldProps, onePerColumn, onAddField
       )}
       {rows.length === 0 ? (
         <Typography variant="body2" color="text.secondary" sx={{ border: 1, borderStyle: 'dashed', borderColor: 'divider', borderRadius: 1, p: 2 }}>
-          No fields yet. Add one by hand, or fill in the source and add them from the columns of its table.
+          {query ? 'No fields yet. Add one by hand: each field reads a column of the query.' : 'No fields yet. Add one by hand, or fill in the source and add them from the columns of its table.'}
         </Typography>
       ) : (
         <Box sx={{ border: { md: 1 }, borderColor: { md: 'divider' }, borderRadius: 1, overflow: 'hidden' }}>
@@ -317,6 +343,11 @@ function Fields({ rows, fragment, readOnly, fieldProps, onePerColumn, onAddField
                   <Box sx={{ flex: '1 1 0', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 0.25 }}>
                     {nameCell(r)}
                     {type(r)}
+                    {showFrom && (
+                      <Typography variant="caption" color="text.secondary" component="div">
+                        From {from(r)}
+                      </Typography>
+                    )}
                     {description(r)}
                   </Box>
                   {!readOnly && actions(r)}

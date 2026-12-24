@@ -12,7 +12,7 @@ import {
   Typography,
 } from '@mui/material';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
-import type { AgentPhaseConfig, AgentPhasesConfig, DataAgentModelPhase } from '../../types';
+import type { AgentPhase, AgentPhaseConfig, AgentPhasesConfig, DataAgentModelPhase, SemanticModelPhase } from '../../types';
 
 /**
  * Phases in pipeline order, with their default effort (DA2.9), as the API lists
@@ -35,6 +35,29 @@ export const DATA_AGENT_PHASES: Array<{
   { key: 'research_scope', label: 'Research scope', defaultEffort: 'provider setting', deepResearchOnly: true },
   { key: 'research_reflect', label: 'Research reflection', defaultEffort: 'low', deepResearchOnly: true },
 ];
+
+/**
+ * Phases of semantic model generation and authoring, in the order the API
+ * lists them (`SEMANTIC_MODEL_PHASES`). Every one inherits the provider's
+ * effort unless set (`SEMANTIC_MODEL_PHASE_EFFORT_DEFAULTS`).
+ */
+export const SEMANTIC_MODEL_PHASES: Array<{ key: SemanticModelPhase; label: string; defaultEffort: string; note?: string }> = [
+  { key: 'describe', label: 'Describe', defaultEffort: 'provider setting', note: 'Datasets and fields' },
+  { key: 'relationships', label: 'Relationships', defaultEffort: 'provider setting' },
+  { key: 'metrics', label: 'Metrics', defaultEffort: 'provider setting' },
+  { key: 'verifier', label: 'Verifier', defaultEffort: 'provider setting' },
+  { key: 'repair', label: 'Repair', defaultEffort: 'provider setting' },
+  { key: 'domains', label: 'Domains', defaultEffort: 'provider setting' },
+  { key: 'suggest', label: 'Suggestions', defaultEffort: 'provider setting', note: 'Synonyms and descriptions' },
+  { key: 'queryDraft', label: 'Query draft', defaultEffort: 'provider setting', note: 'Ask AI for a dataset query' },
+];
+
+type PhaseRow = { key: AgentPhase; label: string; defaultEffort: string; deepResearchOnly?: boolean; note?: string };
+
+const ANTHROPIC_NOTE = {
+  dataAgent: ' Thinking stays off for the router, planner, SQL, chart and research phases, which need forced tool calls.',
+  semanticModel: ' Thinking stays off for the relationships, domains, suggestions and query draft phases, which need structured output.',
+} as const;
 
 function effortOptions(providerType: string): { value: string; label: string }[] | null {
   if (providerType === 'openai' || providerType === 'azure_openai') {
@@ -59,6 +82,8 @@ interface DataAgentPhaseSettingsProps {
   phases: AgentPhasesConfig | undefined;
   onChange: (phases: AgentPhasesConfig) => void;
   disabled?: boolean;
+  /** Which agent's phases to list; the Data Agent's by default. */
+  agent?: 'dataAgent' | 'semanticModel';
 }
 
 /**
@@ -70,15 +95,17 @@ export function DataAgentPhaseSettings({
   phases,
   onChange,
   disabled,
+  agent = 'dataAgent',
 }: DataAgentPhaseSettingsProps) {
+  const rows: PhaseRow[] = agent === 'semanticModel' ? SEMANTIC_MODEL_PHASES : DATA_AGENT_PHASES;
   const options = effortOptions(providerType);
   const current = phases ?? {};
   const overrides = Object.keys(current).filter((k) => {
-    const entry = current[k as DataAgentModelPhase];
+    const entry = current[k as AgentPhase];
     return entry && Object.keys(entry).length > 0;
   }).length;
 
-  const updatePhase = (phase: DataAgentModelPhase, updates: Partial<AgentPhaseConfig>) => {
+  const updatePhase = (phase: AgentPhase, updates: Partial<AgentPhaseConfig>) => {
     const entry: AgentPhaseConfig = { ...current[phase], ...updates };
     (Object.keys(entry) as (keyof AgentPhaseConfig)[]).forEach((k) => {
       if (entry[k] === '' || entry[k] === undefined) delete entry[k];
@@ -104,11 +131,10 @@ export function DataAgentPhaseSettings({
           Leave a field empty to use the provider setting above or the default.
           {options && providerType !== 'anthropic' &&
             ' An effort the model does not accept is sent as the nearest value it accepts.'}
-          {providerType === 'anthropic' &&
-            ' Thinking stays off for the router, planner, SQL, chart and research phases, which need forced tool calls.'}
+          {providerType === 'anthropic' && ANTHROPIC_NOTE[agent]}
         </Typography>
 
-        {DATA_AGENT_PHASES.map((phase) => {
+        {rows.map((phase) => {
           const entry = current[phase.key] ?? {};
           return (
             <Box
@@ -125,6 +151,11 @@ export function DataAgentPhaseSettings({
                 <Typography variant="body2" fontWeight={500}>
                   {phase.label}
                 </Typography>
+                {phase.note && (
+                  <Typography variant="caption" color="text.secondary">
+                    {phase.note}
+                  </Typography>
+                )}
                 {phase.deepResearchOnly && (
                   <Typography variant="caption" color="text.secondary">
                     Deep research only

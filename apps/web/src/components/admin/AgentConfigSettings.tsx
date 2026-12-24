@@ -225,8 +225,9 @@ export function AgentConfigSettings({
 
         {renderReasoningLevelControl(provider, providerType)}
 
-        {agentKey === 'dataAgent' && (
+        {(agentKey === 'dataAgent' || agentKey === 'semanticModel') && (
           <DataAgentPhaseSettings
+            agent={agentKey}
             providerType={providerType}
             phases={config.phases}
             onChange={(phases) => updateProviderConfig(providerType, { phases })}

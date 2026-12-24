@@ -55,6 +55,9 @@ const AGGREGATION_WORD: Record<string, string> = {
   count_distinct: 'distinct count',
 };
 
+/** The reason of a proof or a dry run that was not run because a dataset it needs reads a query. */
+export const QUERY_DATASET_NOT_SUPPORTED_YET = 'QUERY_DATASET_NOT_SUPPORTED_YET';
+
 export const REASON_SENTENCES: Record<string, Sentence> = {
   // Metric checks (SMQ.8)
   parse_error: (p) => (p.detail ? `The expression does not parse (${p.detail}).` : 'The expression does not parse.'),
@@ -105,6 +108,8 @@ export const REASON_SENTENCES: Record<string, Sentence> = {
   low_containment: 'Fewer than half of the source values are found in the target.',
   no_decoy_columns: 'The target has no other column of the same type to compare against, and neither a declared key nor the column names support the join.',
   unsupported_engine: 'The proof cannot run on this type of database.',
+  // A relationship proof or a metric dry run that touches a dataset from a query (epic #666): not run, never a pass
+  [QUERY_DATASET_NOT_SUPPORTED_YET]: 'Not checked yet: one of its datasets comes from a query. Knecta cannot prove this yet.',
   // A draft relationship of a dataset that is not stored yet (#624)
   no_table: 'The source of the new dataset does not name a table.',
   SOURCE_NOT_FOUND: 'The table of the new dataset was not found on the data source.',

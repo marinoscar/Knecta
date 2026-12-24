@@ -51,9 +51,9 @@ function missingOf(fragment: Fragment): string | null {
 
 /** The checks to show: of the draft, or the stored ones while a stored metric is unchanged. */
 function shownCheck(e: ElementEditor) {
-  if (e.result?.check) return { status: e.result.check.status, evidence: e.result.check.evidence, of: 'On this draft' };
+  if (e.result?.check) return { status: e.result.check.status, evidence: e.result.check.evidence, reasonCode: e.result.check.reasonCode, of: 'On this draft' };
   if (!e.dirty && !e.result && e.element && e.element.checkStatus !== 'not_checked') {
-    return { status: e.element.checkStatus, evidence: e.element.evidence, of: 'When it was last checked' };
+    return { status: e.element.checkStatus, evidence: e.element.evidence, reasonCode: e.element.reasonCode, of: 'When it was last checked' };
   }
   return null;
 }
@@ -62,7 +62,7 @@ function MetricChecks({ editor: e }: { editor: ElementEditor }) {
   const shown = shownCheck(e);
   const evidence = shown?.evidence ?? null;
   const checks = allMetricChecks(evidence);
-  const list = <MetricCheckList checks={checks} evidence={evidence} explainPassed />;
+  const list = <MetricCheckList checks={checks} evidence={evidence} reasonCode={shown?.reasonCode} explainPassed />;
   const warned = checks.filter((c) => c.status === 'warning').length;
   // The plain aggregate is in the list; any other warning of the API is said here
   const others = (e.result?.warnings ?? []).filter((w) => w.code !== 'plain_aggregate');

@@ -17,11 +17,12 @@
  * `editor.stored`: a reload can bring another name and other fields.
  */
 import { useCallback, useMemo, useRef, useState } from 'react';
-import { Alert, Box, Button, Typography } from '@mui/material';
+import { Alert, Box, Button, Chip, Typography } from '@mui/material';
 import { STALE_VERSION_MESSAGE, isStaleVersion, reviewElement, writeErrorMessage, type ModelElement } from '../../../../services/semanticModelElements';
 import {
   MAX_DATASET_RELATIONSHIPS,
   createElement,
+  replaceElement,
   type DatasetFromTable,
   type Fragment,
 } from '../../../../services/semanticModelAuthoring';
@@ -50,7 +51,12 @@ import {
 } from './datasetRelationships';
 import { DraftRelationships, StoredRelationships } from './DatasetRelationshipsSection';
 import { FieldEditor } from './FieldEditor';
-import type { ModelSource } from './modelSource';
+import { sourceKeysOf, type ModelSource } from './modelSource';
+import { EditQueryDialog } from './query/EditQueryDialog';
+import { QuerySourceBlock } from './query/QuerySourceBlock';
+import { isQueryDataset, listOf, originOf, shortTable, tablesNamedIn, uncheckedSince, withQuery, type QueryOrigin } from './query/queryDataset';
+import type { TestedQuery } from './query/QueryStep';
+import { inWords, saveNewQueryDataset } from './query/saveNewQueryDataset';
 import { confirmRename } from './RenameDependents';
 import { findStoredField } from './storedField';
 
@@ -72,6 +78,16 @@ export interface DatasetEditorProps {
   /** What a new dataset starts from (the draft of a table); default empty. Read when the editor opens. */
   initialFragment?: Fragment;
   fromTable?: TableDraft;
+  /**
+   * A new dataset made from a query that passed its test (#672). A stored
+   * query dataset needs none of this: the editor sees that its source is a query.
+   */
+  query?: {
+    /** The tables the query reads, and the table of each column, as the test said. */
+    origin: QueryOrigin;
+    /** "Edit query": back to the query step, with the draft of this editor. */
+    onEditQuery: (fragment: Fragment) => void;
+  };
   canWrite: boolean;
   onSaved: (outcome: SaveOutcome) => void;
   onClose: () => void;
@@ -84,6 +100,7 @@ const count = (n: number, one: string, many: string) => `${n.toLocaleString('en-
 type Open =
   | { kind: 'field'; index: number | null; stored: StoredElement | null }
   | { kind: 'columns' }
+  | { kind: 'query' }
   | { kind: 'relationship'; row: DraftRelationship | null; stored: StoredElement | null }
   | null;
 
@@ -97,7 +114,14 @@ function storedFieldGone(fragment: Fragment, stored: string[]): string | null {
   return gone === undefined ? null : `The stored field ${gone} is missing from the draft. Put it back: rename or remove it with its own buttons in the Fields list.`;
 }
 
-export function DatasetEditor({ modelId, modelVersion, document, source, opened, initialFragment: newFragment, fromTable, canWrite, onSaved, onClose, onReload }: DatasetEditorProps) {
+/** A new dataset from a query is stored with one field per result column: a column whose field was renamed or removed in the YAML would come back. */
+function columnFieldGone(fragment: Fragment, columns: string[]): string | null {
+  const names = fieldNames(fragment);
+  const gone = columns.find((n) => !names.includes(n));
+  return gone === undefined ? null : `The field ${gone} is missing from the draft. Each column of the query is a field: put it back, or take the column out of the query with Edit query.`;
+}
+
+export function DatasetEditor({ modelId, modelVersion, document, source, opened, initialFragment: newFragment, fromTable, query, canWrite, onSaved, onClose, onReload }: DatasetEditorProps) {
   const confirm = useConfirm();
   const [initialFragment] = useState<Fragment>(() => opened?.fragment ?? newFragment ?? emptyDataset(source?.choice));
   const [rows, setRows] = useState<DraftRelationship[]>(() =>
@@ -112,6 +136,15 @@ export function DatasetEditor({ modelId, modelVersion, document, source, opened,
   /** The row of a stored field is being asked for, or the field is being rejected. */
   const [fieldBusy, setFieldBusy] = useState(false);
   const ticked = rows.filter((r) => r.ticked);
+  /** The source is a query, decided when the editor opens: the form of a query dataset has no Source input to type a table in. */
+  const [isQuery] = useState(() => query !== undefined || isQueryDataset(initialFragment));
+  const [origin, setOrigin] = useState<QueryOrigin | null>(query?.origin ?? null);
+  /** The query the editor opened with: the one that was tested. */
+  const [openedSql] = useState(() => (typeof initialFragment.source === 'string' ? initialFragment.source : ''));
+  /** A new dataset from a query: the API makes its fields from the columns, so each column keeps its field until the save. */
+  const queryColumns = useMemo(() => (query ? fieldNames(initialFragment) : []), [query, initialFragment]);
+  /** What the save of a new query dataset has to tell besides "saved". */
+  const saveNotes = useRef<string[]>([]);
   /** #647: the connection chosen for a new dataset goes with every request about it. */
   const datasetSource = opened ? undefined : source?.choice;
 
@@ -123,22 +156,46 @@ export function DatasetEditor({ modelId, modelVersion, document, source, opened,
     initialFragment,
     canWrite,
     fallbackName: 'the new dataset',
+    // A new dataset from a query: the query was written and tested before this editor opened
+    unsavedWork: query !== undefined,
     missing: (f, stored) =>
-      datasetMissing(f) ??
+      datasetMissing(f, isQuery) ??
       storedFieldGone(f, stored ? fieldNames(stored.fragment) : []) ??
+      columnFieldGone(f, queryColumns) ??
       (ticked.length > MAX_DATASET_RELATIONSHIPS ? `One save takes at most ${MAX_DATASET_RELATIONSHIPS} relationships. Untick some to save.` : null),
     ...(opened
       ? {
-          beforeSave: (f: Fragment, version: number, stored: StoredElement | null) => confirmRename(confirm, modelId, stored?.element ?? opened.element, f, version),
+          // The dry run of a rename also describes a changed query, so it can be refused for the query's reasons
+          beforeSave: (f: Fragment, version: number, stored: StoredElement | null) =>
+            confirmRename(confirm, modelId, stored?.element ?? opened.element, f, version).catch((err: unknown) => {
+              throw isQueryDataset(initialFragment) ? inWords(err) : err;
+            }),
+          // A query dataset: the API describes a changed query before it stores it, and its refusals are about the query
+          ...(isQueryDataset(initialFragment)
+            ? {
+                write: (f: Fragment, version: number) =>
+                  replaceElement(modelId, opened.element.id, { fragment: f }, version).catch((err: unknown) => {
+                    throw inWords(err);
+                  }),
+              }
+            : {}),
         }
       : {
           runCheck: (f: Fragment, o: { run: boolean; modelVersion: number }) => checkDataset(modelId, f, rows, { ...o, ...(datasetSource ? { datasetSource } : {}) }),
-          write: (f: Fragment, version: number) => {
+          write: async (f: Fragment, version: number) => {
+            if (query) {
+              const saved = await saveNewQueryDataset(modelId, f, initialFragment, version, sourceKeysOf(source).sourceKeys);
+              saveNotes.current = saved.notes;
+              return saved.written;
+            }
             const relationships = tickedFragments(rows, nameOf(f));
             return createElement(modelId, { kind: 'dataset', fragment: f, ...(relationships.length > 0 ? { relationships } : {}), ...(datasetSource ? { datasetSource } : {}) }, version);
           },
         }),
-    onSaved,
+    onSaved: (outcome) => {
+      const notes = saveNotes.current;
+      onSaved(notes.length === 0 ? outcome : { ...outcome, complete: false, message: `${outcome.message.replace(/\.$/, '')}. ${notes.join(' ')}` });
+    },
     onClose,
     onReload,
   });
@@ -147,6 +204,8 @@ export function DatasetEditor({ modelId, modelVersion, document, source, opened,
   const storedFields = useMemo(() => (stored ? fieldNames(stored.fragment) : []), [stored]);
   const name = nameOf(fragment);
   const result = editor.result as DatasetCheckResult | null;
+  /** The stored check lost its result when the query or the key changed: said until a check runs or the draft changes. */
+  const unchecked = isQuery && !editor.dirty && editor.busy !== 'check' ? uncheckedSince(element) : null;
 
   /** Every change of the relationships makes the last check an old one. */
   const changeRows = (next: (rows: DraftRelationship[]) => DraftRelationship[]) => {
@@ -160,7 +219,7 @@ export function DatasetEditor({ modelId, modelVersion, document, source, opened,
   const discover = useAiDraft(modelId);
   const latest = useRef(fragment);
   latest.current = fragment;
-  const unnamed = datasetMissing(fragment);
+  const unnamed = datasetMissing(fragment, isQuery);
 
   const askDescriptions = async () => {
     setNotice(null);
@@ -184,7 +243,7 @@ export function DatasetEditor({ modelId, modelVersion, document, source, opened,
   // ---------------------------------------------------------------- fields
   const locked = editor.readOnly || describe.loading || loading || fieldBusy;
   const storedBlocked = editor.dirty ? SAVE_FIRST : null;
-  const [tableFields] = useState(() => (fromTable ? fieldNames(initialFragment) : null));
+  const [tableFields] = useState(() => (fromTable || query ? fieldNames(initialFragment) : null));
   const onePerColumn = tableFields !== null && JSON.stringify(tableFields) === JSON.stringify(fieldNames(fragment));
 
   const applyField = (index: number | null, field: Fragment) => {
@@ -256,6 +315,36 @@ export function DatasetEditor({ modelId, modelVersion, document, source, opened,
     }
   };
 
+  // ---------------------------------------------------------------- the query
+  const sql = typeof fragment.source === 'string' ? fragment.source : '';
+  const reads = useMemo(() => (origin && origin.reads.length > 0 ? origin.reads : tablesNamedIn(sql)), [origin, sql]);
+  /** A query that passed its test replaces the one of a stored dataset: a field per column it gained. */
+  const takeQuery = (tested: TestedQuery) => {
+    setOpen(null);
+    setOrigin(originOf(tested.columns, tested.reads));
+    const { added, lost } = withQuery(fragment, tested.sql, tested.columns);
+    editor.update((f) => withQuery(f, tested.sql, tested.columns).fragment);
+    const parts = [
+      'The query is in the draft. Nothing is stored until you save.',
+      added.length > 0 ? `Added ${count(added.length, 'field', 'fields')} for the new ${added.length === 1 ? 'column' : 'columns'}: ${added.join(', ')}.` : '',
+      lost.length > 0 ? `The result no longer has the ${lost.length === 1 ? 'column' : 'columns'} of ${lost.join(', ')}: a save is refused while a metric or a relationship uses ${lost.length === 1 ? 'it' : 'them'}.` : '',
+    ];
+    setNotice({ text: parts.filter(Boolean).join(' '), severity: lost.length > 0 ? 'warning' : 'info' });
+  };
+  const sourceProblem = editor.fieldProps('/source');
+  const querySource = isQuery ? (
+    <QuerySourceBlock
+      modelId={modelId}
+      sql={sql}
+      reads={reads}
+      source={source}
+      readOnly={locked || !canWrite}
+      onEditQuery={() => (query ? query.onEditQuery(fragment) : setOpen({ kind: 'query' }))}
+      onTested={setOrigin}
+      problem={sourceProblem.error ? String(sourceProblem.helperText) : null}
+    />
+  ) : null;
+
   // ---------------------------------------------------------------- relationships
   const otherDrafts = useMemo(
     () => (open?.kind === 'relationship' ? rows.filter((r) => r.id !== open.row?.id).map((r) => rowFragment(r, name)) : []),
@@ -291,6 +380,10 @@ export function DatasetEditor({ modelId, modelVersion, document, source, opened,
         {typeof initialFragment.source === 'string' ? initialFragment.source : fromTable.table}
       </Box>{' '}
       · {editor.tab === 'yaml' ? 'the YAML is the same draft as the form' : 'filled from the database catalog, no AI call'}
+    </>
+  ) : query ? (
+    <>
+      From a query{reads.length > 0 && <> over {listOf(reads.map(shortTable))}</>} · {editor.tab === 'yaml' ? 'the YAML is the same draft as the form' : 'filled from the query result'}
     </>
   ) : element ? (
     'The dataset, its fields and its relationships'
@@ -351,7 +444,9 @@ export function DatasetEditor({ modelId, modelVersion, document, source, opened,
         compact={compact}
         onExpand={() => setCompact(false)}
         onAddField={() => setOpen({ kind: 'field', index: null, stored: null })}
-        onAddColumns={source ? () => setOpen({ kind: 'columns' }) : null}
+        onAddColumns={source && !isQuery ? () => setOpen({ kind: 'columns' }) : null}
+        {...(querySource ? { query: { source: querySource, from: origin?.from ?? {} } } : {})}
+        lockedFields={queryColumns}
         onEditField={(index) => void editField(index)}
         onRemoveField={(index) => void removeField(index)}
         storedFields={storedFields}
@@ -365,6 +460,10 @@ export function DatasetEditor({ modelId, modelVersion, document, source, opened,
           {...(locked ? {} : { onAdd: addRelationship, onEdit: editRelationship })}
           blocked={storedBlocked}
         />
+      ) : query ? (
+        <Typography variant="body2" color="text.secondary">
+          Relationships of this dataset are added after it is saved, from the dataset or the Relationships tab.
+        </Typography>
       ) : (
         <DraftRelationships
           rows={rows}
@@ -390,13 +489,36 @@ export function DatasetEditor({ modelId, modelVersion, document, source, opened,
         title={element ? (canWrite ? `Edit ${element.name}` : element.name) : 'New dataset'}
         subtitle={from}
         form={form}
-        checkView={result ? <DatasetCheckView result={result.dataset ?? result} checkedAt={editor.checkedAt} /> : null}
+        checkView={
+          result ? (
+            <DatasetCheckView result={result.dataset ?? result} checkedAt={editor.checkedAt} query={isQuery} />
+          ) : unchecked ? (
+            <Box component="section" aria-label="Check result" data-check="not_checked" sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1.5, border: 1, borderColor: 'divider', borderRadius: 1, p: 2, minWidth: 0 }}>
+              <Box sx={{ flex: '1 1 240px', minWidth: 0 }}>
+                <Typography component="h3" variant="subtitle1" sx={{ fontWeight: 600 }}>
+                  {unchecked}
+                </Typography>
+                <Typography variant="body2" color="text.secondary">
+                  Check runs the query read-only and proves the primary key again. Nothing is stored.
+                </Typography>
+              </Box>
+              <Button variant="outlined" onClick={() => void editor.check()} disabled={!editor.canCheck} sx={{ minHeight: 44 }}>
+                Check
+              </Button>
+            </Box>
+          ) : null
+        }
         ai={
           aiAvailable
             ? { label: 'Draft descriptions with AI', onClick: () => void askDescriptions(), active: false, loading: describe.loading, disabled: unnamed !== null || editor.yamlInvalid }
             : null
         }
-        notCheckedHint="Check looks at the Ossie schema, the model's rules, and the source and columns on the connection."
+        headerChips={query && sql === openedSql ? <Chip size="small" color="success" variant="outlined" label="Query tested" /> : undefined}
+        notCheckedHint={
+          isQuery
+            ? 'Check runs the query read-only, compares its columns with the fields, and proves the primary key is unique.'
+            : "Check looks at the Ossie schema, the model's rules, and the source and columns on the connection."
+        }
         footerHint={footerHint && <Typography variant="body2" color="text.secondary">{footerHint}</Typography>}
         saveLabel={!element && ticked.length > 0 ? `Save dataset and ${count(ticked.length, 'relationship', 'relationships')}` : 'Save'}
         yamlNote="One dataset in Ossie 0.1.1. A change here is also in the form."
@@ -414,7 +536,12 @@ export function DatasetEditor({ modelId, modelVersion, document, source, opened,
               }
             : {
                 draft: { dataset: fragment, index: open.index, ...(element ? { datasetElementId: element.id } : {}), onApply: (f: Fragment) => applyField(open.index, f) },
-                nameLocked: open.index !== null && storedFields.includes(nameOf(fieldsOf(fragment)[open.index] ?? {})) ? `${SAVE_FIRST} to rename this field` : null,
+                nameLocked:
+                  open.index !== null && storedFields.includes(nameOf(fieldsOf(fragment)[open.index] ?? {}))
+                    ? `${SAVE_FIRST} to rename this field`
+                    : open.index !== null && queryColumns.includes(nameOf(fieldsOf(fragment)[open.index] ?? {}))
+                      ? 'A field of a new query dataset is named after its column. Rename the column in the query with AS, or rename the field after the save.'
+                      : null,
               })}
           canWrite={canWrite}
           onClose={close}
@@ -433,6 +560,7 @@ export function DatasetEditor({ modelId, modelVersion, document, source, opened,
           onClose={close}
         />
       )}
+      {open?.kind === 'query' && source && <EditQueryDialog modelId={modelId} source={source} datasetName={name} sql={sql} onUse={takeQuery} onClose={close} />}
       {open?.kind === 'relationship' && (
         <RelationshipEditor
           key={open.row?.id ?? open.stored?.element.id ?? 'new'}
