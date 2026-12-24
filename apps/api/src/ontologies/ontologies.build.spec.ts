@@ -7,6 +7,8 @@ import { OntologiesService } from './ontologies.service';
 import { NeoOntologyService } from './neo-ontology.service';
 import { setDatasetQuery } from '../semantic-models/sources/dataset-source';
 import { fakeGraphStore } from '../../test/helpers/neo-graph-load.fake';
+import { GraphBusyTimeoutError } from './build/graph-fence';
+import { fakeGraphFence } from '../../test/helpers/graph-fence';
 
 const ID = 'ont-1';
 const USER = 'user-1';
@@ -85,6 +87,7 @@ function setup() {
     row.status = status;
   };
   const neo = {
+    fence: fakeGraphFence(),
     deleteGraph: jest.fn().mockResolvedValue(undefined),
     loadGraph: jest.fn(async (_id: string, _model: any, o: any) => {
       o.onProgress(10, 30);
@@ -625,6 +628,55 @@ describe('OntologiesService: a build that lost its claim (#772)', () => {
     expect(t.neo.deleteGraph.mock.calls.at(-1)).toEqual([ID]);
     expect(t.neo.deleteGraph).toHaveBeenCalledTimes(2);
     expect(t.row.status).toBe('deleting');
+  });
+
+  it.each([
+    ['create', (t: Setup) => t.create()],
+    ['rebuild', (t: Setup) => t.rebuild()],
+  ] as const)('%s: takes the fence with its claim token before the first write, and gives the check to everything that writes', async (_kind, run) => {
+    const t = setup();
+    await run(t);
+    const { claimToken } = t.buildRow;
+    expect(t.neo.fence.take.mock.calls.map((c) => c.slice(0, 2))).toEqual(t.neo.fence.take.mock.calls.map(() => [ID, claimToken]));
+    const [taken] = t.neo.fence.take.mock.invocationCallOrder;
+    for (const write of [t.neo.deleteGraph, t.neo.loadGraph]) {
+      for (const order of write.mock.invocationCallOrder) expect(taken).toBeLessThan(order);
+    }
+    const hooks = [t.neo.loadGraph.mock.calls[0][2], t.neo.embedGraph.mock.calls[0][2], t.projection.refresh.mock.calls[0][2]];
+    const tx = {} as any;
+    for (const { inWrite } of hooks) await inWrite(tx);
+    expect(t.neo.fence.check.mock.calls).toEqual(hooks.map(() => [tx, ID, claimToken]));
+  });
+
+  it('an earlier write that stays open fails the build as a timeout, which a retry repairs', async () => {
+    const t = setup();
+    t.stored('ready');
+    t.neo.fence.take.mockRejectedValueOnce(new GraphBusyTimeoutError(new Error(SECRET)));
+    await t.service.rebuild(ID, USER);
+    expect(t.row).toMatchObject({ status: 'failed', errorMessage: expect.stringContaining('still open') });
+    expect(t.buildRow.steps[0]).toMatchObject({ state: 'failed', errorCode: 'timeout' });
+    expect(t.neo.deleteGraph).not.toHaveBeenCalled();
+    expect(t.neo.loadGraph).not.toHaveBeenCalled();
+    await t.service.retryBuild(ID, USER);
+    await t.idle();
+    expect(t.row.status).toBe('ready');
+  });
+
+  it('a retry of the later steps takes the fence before it reads what is missing', async () => {
+    const t = setup();
+    const steps = initialSteps().map((s, i): BuildStep => ({ ...s, state: i === 0 ? 'done' : i === 1 ? 'failed' : 'waiting' }));
+    t.stored('ready', { status: 'partial', steps });
+    await t.service.retryBuild(ID, USER);
+    await t.idle();
+    expect(t.neo.fence.take.mock.invocationCallOrder[0]).toBeLessThan(t.neo.embedGraph.mock.invocationCallOrder[0]);
+  });
+
+  it('create: a seed that is refused ends the build', async () => {
+    const t = setup();
+    t.seeder.seedAtCreation.mockImplementation((async (_id: string, _user: string, { confirm }: any) => (t.takeAway(), confirm(t.prisma))) as any);
+    await expect(t.create()).rejects.toThrow(LOST);
+    expect(t.projection.refresh).not.toHaveBeenCalled();
+    expect(t.audit()).toEqual([]);
   });
 
   it('create: rejects, and removes the graph of an ontology that is gone', async () => {

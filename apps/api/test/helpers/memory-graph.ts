@@ -15,6 +15,7 @@
  * first proven on Neo4j.
  */
 import { NeoGraphService } from '../../src/neo-graph/neo-graph.service';
+import { GraphFence } from '../../src/ontologies/build/graph-fence';
 import { NeoOntologyService } from '../../src/ontologies/neo-ontology.service';
 import { JoinPathResolverService } from '../../src/ontologies/join-paths/join-path-resolver.service';
 import { BusinessTermsReader, mappingExpressions, mappingFieldsByDataset } from '../../src/ontologies/grounding/business-terms.reader';
@@ -41,6 +42,9 @@ export function useMemoryGraph(prisma?: () => PrismaService): void {
   jest.spyOn(NeoGraphService.prototype, 'onModuleDestroy').mockResolvedValue(undefined);
   jest.spyOn(NeoGraphService.prototype, 'readTransaction').mockImplementation(async (work: any) => work(emptyTx));
   jest.spyOn(NeoGraphService.prototype, 'writeTransaction').mockImplementation(async (work: any) => work(emptyTx));
+
+  // Nothing keeps the fence of a build (#772) here: every write is let in
+  jest.spyOn(GraphFence.prototype, 'check').mockResolvedValue(undefined);
 
   const neo = NeoOntologyService.prototype;
   jest.spyOn(neo, 'loadGraph').mockImplementation(async (id, model, options) => {

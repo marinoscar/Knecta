@@ -1,8 +1,9 @@
 import { BadRequestException, ConflictException, Injectable, Logger } from '@nestjs/common';
+import { WriteRefusedError } from '../../common/utils/write-refused-error';
 import { PrismaService } from '../../prisma/prisma.service';
 import { buildErrorCode, errorClass, type BuildErrorCode } from '../build/build-error-code';
 import type { BusinessProblem, LayerDiff } from './business-edit';
-import { BusinessOntologyService } from './business-ontology.service';
+import { BusinessOntologyService, type ConfirmWrite } from './business-ontology.service';
 import { BusinessOntologyReadService, type BusinessLayer } from './business-ontology-read.service';
 import { BusinessProjectionService } from './business-projection.service';
 import {
@@ -89,13 +90,15 @@ export interface RebuildBusinessReport {
   errorCode?: BuildErrorCode;
 }
 
-export interface ProjectOption {
+export interface BuildSeedOptions {
   /**
    * False when the caller refreshes the projection itself, to follow it: an
    * ontology build reports the concepts and their projection as separate steps
    * (OB.4). Default true.
    */
   project?: boolean;
+  /** Awaited in the transaction that writes the seed (#772). A `WriteRefusedError` leaves nothing written and is thrown. */
+  confirm?: ConfirmWrite;
 }
 
 export interface BackfillResult {
@@ -167,6 +170,7 @@ export class BusinessSeedService {
     mode: SeedMode,
     userId: string | null,
     layer: BusinessLayer,
+    confirm?: ConfirmWrite,
   ): Promise<{ outcome: SeedOutcome; touched: string[] }> {
     const semanticModel = layer.ontology.semanticModel;
     if (!semanticModel) throw new BadRequestException('The linked semantic model has no data');
@@ -194,6 +198,7 @@ export class BusinessSeedService {
       { ontology: seed.ontology, mapping: seed.mapping, semanticModel },
       addMissing ? 'add_missing' : 'replace',
       userId,
+      { confirm },
     );
     this.logger.log(
       `Business seed (${mode}) of ontology ${ontologyId}: ${result.diff.added.length} concepts added, layer version ${result.layerVersion}`,
@@ -357,22 +362,23 @@ export class BusinessSeedService {
   }
 
   /**
-   * At ontology creation, after the physical graph is built. Never throws:
-   * a failure is logged and returned so the caller records it.
+   * At ontology creation, after the physical graph is built. Throws only a
+   * refusal of `confirm`: a failure is logged and returned so the caller records it.
    */
-  async seedAtCreation(ontologyId: string, userId: string, { project = true }: ProjectOption = {}): Promise<CreationSeedResult> {
+  async seedAtCreation(ontologyId: string, userId: string, { project = true, confirm }: BuildSeedOptions = {}): Promise<CreationSeedResult> {
     try {
-      const { result, touched } = await this.writeCreationSeed(ontologyId, userId);
+      const { result, touched } = await this.writeCreationSeed(ontologyId, userId, confirm);
       if (project) await this.project(ontologyId, touched);
       return result;
     } catch (error) {
+      if (error instanceof WriteRefusedError) throw error;
       this.logger.error(`Business seed of new ontology ${ontologyId} failed; the ontology is kept (${errorClass(error)})`);
       return { status: 'failed', conceptCount: 0, errorCode: buildErrorCode(error, 'seed_concepts'), reason: message(error).slice(0, 500) };
     }
   }
 
   /** The write of `seedAtCreation`; the layer is read once. */
-  private async writeCreationSeed(ontologyId: string, userId: string): Promise<{ result: CreationSeedResult; touched: string[] }> {
+  private async writeCreationSeed(ontologyId: string, userId: string, confirm?: ConfirmWrite): Promise<{ result: CreationSeedResult; touched: string[] }> {
     const layer = await this.reader.loadLayer(ontologyId, { withSemanticModel: true });
     if (!this.hasDatasets(layer.ontology.semanticModel)) {
       return { result: { status: 'skipped', conceptCount: 0, reason: 'no_datasets' }, touched: [] };
@@ -380,7 +386,7 @@ export class BusinessSeedService {
     if (layer.model !== null || layer.concepts.length > 0) {
       return { result: { status: 'skipped', conceptCount: layer.concepts.length, reason: 'exists' }, touched: [] };
     }
-    const { outcome, touched } = await this.writeSeed(ontologyId, 'initial', userId, layer);
+    const { outcome, touched } = await this.writeSeed(ontologyId, 'initial', userId, layer, confirm);
     return { result: { status: 'seeded', conceptCount: outcome.added.length }, touched };
   }
 
@@ -389,14 +395,14 @@ export class BusinessSeedService {
    * semantic model, report concepts whose mapped dataset (or field) is gone,
    * and refresh the projection. Changes no concept. An ontology without a
    * business model and concepts, whose creation never got that far, is seeded
-   * as at creation (#696). Never throws.
+   * as at creation (#696). Throws only a refusal of `confirm`.
    */
-  async afterRebuild(ontologyId: string, userId: string, { project = true }: ProjectOption = {}): Promise<RebuildBusinessReport> {
+  async afterRebuild(ontologyId: string, userId: string, { project = true, confirm }: BuildSeedOptions = {}): Promise<RebuildBusinessReport> {
     let report: RebuildBusinessReport;
     try {
       const stored = await this.checkLayer(ontologyId);
       if (!stored) {
-        const seed = await this.seedAtCreation(ontologyId, userId, { project });
+        const seed = await this.seedAtCreation(ontologyId, userId, { project, confirm });
         const seeded = { checked: seed.status !== 'failed', concepts: seed.conceptCount, mappings: 0, gaps: [], errorCode: seed.errorCode };
         // Without datasets nothing was written: the refresh below still clears what a lost deletion left.
         if (seed.reason !== 'no_datasets') return seeded;
@@ -405,6 +411,7 @@ export class BusinessSeedService {
         report = stored;
       }
     } catch (error) {
+      if (error instanceof WriteRefusedError) throw error;
       this.logger.error(`Business re-validation after rebuild of ontology ${ontologyId} failed (${errorClass(error)})`);
       return {
         checked: false,

@@ -227,6 +227,7 @@ async function cleanup(services, tag) {
   const { name, email } = named(tag);
   const ontologies = await prisma.ontology.findMany({ where: { name }, select: { id: true } });
   for (const { id } of ontologies) {
+    await get('NeoOntologyService').fence.remove(id);
     await get('NeoOntologyService').deleteGraph(id);
     await get('BusinessProjectionService').removeAll(id);
     const left = await countNodes(neo, id);

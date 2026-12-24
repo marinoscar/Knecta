@@ -1,4 +1,5 @@
 import { setTimeout as delay } from 'node:timers/promises';
+import { WriteRefusedError } from '../common/utils/write-refused-error';
 import type { EmbeddingProvider } from './providers/embedding-provider.interface';
 
 /** Batches embedded at the same time. Also the number of batches whose vectors are in memory. */
@@ -47,7 +48,7 @@ export interface EmbedInBatchesOptions<T> {
   /** Text of one item. Called when its batch starts, so the texts never all exist at once. */
   textOf: (item: T) => string;
   batchSize: number;
-  /** Stores one batch; `vectors[i]` belongs to `items[i]`. */
+  /** Stores one batch; `vectors[i]` belongs to `items[i]`. A `WriteRefusedError` ends the run and is thrown. */
   storeBatch: (items: T[], vectors: number[][]) => Promise<unknown>;
   /** Awaited before every store; what it throws ends the run and is thrown (#772). */
   beforeStore?: () => Promise<void>;
@@ -94,7 +95,7 @@ class EmbedBatchError extends Error {
  * only. A refusal that every batch would get, or 5 failed batches in a row,
  * starts no new batch: calls under way finish, waits before a retry end.
  *
- * Throws only what `beforeStore` throws, and logs nothing: the caller reports
+ * Throws only what `beforeStore` throws and a refused store, and logs nothing: the caller reports
  * the counts.
  */
 export async function embedInBatches<T>(options: EmbedInBatchesOptions<T>): Promise<EmbedInBatchesResult> {
@@ -114,14 +115,21 @@ export async function embedInBatches<T>(options: EmbedInBatchesOptions<T>): Prom
   let refusal: { error: unknown } | undefined;
 
   const storeUnlessRefused = async (batch: T[], vectors: number[][]): Promise<unknown> => {
+    const refuse = (error: unknown) => {
+      refusal ??= { error };
+      stop.abort();
+      return error;
+    };
     try {
       await options.beforeStore?.();
     } catch (error) {
-      refusal ??= { error };
-      stop.abort();
-      throw error;
+      throw refuse(error);
     }
-    return storeBatch(batch, vectors);
+    try {
+      return await storeBatch(batch, vectors);
+    } catch (error) {
+      throw error instanceof WriteRefusedError ? refuse(error) : error;
+    }
   };
   const store = options.serializeStore === false ? storeUnlessRefused : oneAtATime(storeUnlessRefused);
 

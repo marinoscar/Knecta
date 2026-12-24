@@ -331,7 +331,13 @@ export class OntologyDeletionService implements OnApplicationBootstrap, OnModule
     run.countedAlready = true;
   }
 
+  /**
+   * The fence first (#772): that waits for an open write of a build that lost
+   * its claim, and refuses a later one, so the nodes deleted next are the last.
+   */
   private async deleteGraph(ontologyId: string, hooks: DeleteHooks): Promise<void> {
+    await hooks.beforeBatch();
+    await this.neoOntology.fence.remove(ontologyId);
     await this.neoOntology.deleteGraph(ontologyId, hooks);
     if ((await this.neoOntology.countNodes(ontologyId)) > 0) throw new GraphNotEmptyError();
   }

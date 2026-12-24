@@ -4,6 +4,8 @@ import { ontologyDeleting } from '../deletion-guard';
 import { initialDeletionSteps, resumeSteps, type DeletionStep } from '../deletion-steps';
 import { OntologyDeletionService, RETRY_WAITS_MS } from '../ontology-deletion.service';
 import { DELETION_RUNNING } from '../ontology-deletion.store';
+import { GraphBusyTimeoutError } from '../../build/graph-fence';
+import { fakeGraphFence } from '../../../../test/helpers/graph-fence';
 
 const ID = 'ont-1';
 const USER = 'user-1';
@@ -89,7 +91,7 @@ function setup(options: { host?: unknown; graph?: number; concepts?: number; cha
       hooks.onProgress(deleted);
     }
   };
-  const neo = { deleteGraph: jest.fn(drop('physical')), countNodes: jest.fn(async () => graphs.physical) };
+  const neo = { fence: fakeGraphFence(), deleteGraph: jest.fn(drop('physical')), countNodes: jest.fn(async () => graphs.physical) };
   const projection = {
     removeAll: jest.fn(drop('business')),
     countNodes: jest.fn(async () => graphs.business),
@@ -191,6 +193,24 @@ describe('OntologyDeletionService', () => {
     expect(t.db.row!.steps[1]).toMatchObject({ key: 'delete_graph', state: 'failed', errorCode: 'graph_unavailable' });
     expect(t.log).toEqual([]);
     expect(JSON.stringify(logs.map((l) => l.mock.calls))).not.toContain('secreto');
+  });
+
+  it('removes the fence of the builds before the nodes, each time it empties the graph (#772)', async () => {
+    const t = setup();
+    await t.start();
+    const [removed, nodes] = [t.neo.fence.remove, t.neo.deleteGraph].map((m) => m.mock.invocationCallOrder);
+    expect(removed).toHaveLength(2);
+    removed.forEach((order, i) => expect(order).toBeLessThan(nodes[i]));
+  });
+
+  it('a build write that stays open is waited for again, then stops the deletion with no node deleted (#772)', async () => {
+    const t = setup();
+    const busy = new GraphBusyTimeoutError(new neo4j.Neo4jError('secreto', 'Neo.ClientError.Transaction.LockClientStopped' as any, '', ''));
+    t.neo.fence.remove.mockRejectedValue(busy);
+    await t.start();
+    expect(t.neo.fence.remove).toHaveBeenCalledTimes(3);
+    expect(t.db.row).toMatchObject({ status: 'stopped', errorCode: 'graph_unavailable' });
+    expect(t.log).toEqual([]);
   });
 
   it('an error that no other try can help stops at once', async () => {

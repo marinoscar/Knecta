@@ -954,7 +954,7 @@ describe('NeoOntologyService', () => {
       expect(vector.updateNodeEmbeddings).toHaveBeenCalledWith('ont-1', 'Dataset', [
         { name: 'orders', embedding: expect.any(Array) },
         { name: 'customers', embedding: expect.any(Array) },
-      ]);
+      ], undefined);
       const fieldUpdates = vector.updateFieldEmbeddings.mock.calls.flatMap((c: any[]) => c[1]);
       expect(fieldUpdates.map((f: any) => `${f.datasetName}.${f.name}`)).toEqual([
         'orders.id',
@@ -968,6 +968,7 @@ describe('NeoOntologyService', () => {
         'ont-1',
         'Metric',
         expect.arrayContaining([{ name: 'total_revenue', embedding: expect.any(Array) }]),
+        undefined,
       );
     });
 
@@ -1077,7 +1078,7 @@ describe('NeoOntologyService', () => {
           ]);
           expect(vector.updateFieldEmbeddings).toHaveBeenCalledWith('ont-1', [
             { datasetName: 'customers', name: 'id', embedding: expect.any(Array) },
-          ]);
+          ], undefined);
           const some = allTexts();
           provider.generateEmbeddings.mockClear();
           await embedded.embedGraph('ont-1', v2Model);
@@ -1128,7 +1129,7 @@ describe('NeoOntologyService', () => {
       ]);
       expect(vector.updateFieldEmbeddings).toHaveBeenCalledWith('ont-1', [
         { datasetName: 'orders', name: 'amount', embedding: expect.any(Array) },
-      ]);
+      ], undefined);
     });
   });
 
@@ -1203,6 +1204,7 @@ describe('NeoOntologyService', () => {
       const graph = await service.getGraph('ont-1');
 
       expect(run.mock.calls[0][0]).toContain('WHERE NOT n:OntologyMeta');
+      expect(run.mock.calls[0][0]).toContain('NOT n:OntologyBuildFence');
       // The business projection (BO.6) is not part of the physical graph.
       expect(run.mock.calls[0][0]).toContain('NOT n:Concept AND NOT n:ConceptRelationship');
       expect(run.mock.calls[1][0]).toContain('WHERE NOT a:Concept AND NOT a:ConceptRelationship');

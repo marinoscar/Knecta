@@ -263,14 +263,16 @@ export class OntologyBuildService implements OnApplicationBootstrap, OnModuleDes
   private record(snapshot: BuildSnapshot): OntologyBuildRecorder {
     const { ontologyId, claimToken } = snapshot;
     this.active.set(ontologyId, claimToken);
+    const hold = async (client: Prisma.TransactionClient, next?: BuildSnapshot) => {
+      const { count } = await client.ontologyBuild.updateMany({
+        where: { ontologyId, claimToken, status: 'running' },
+        data: next ? toRow(next) : { heartbeatAt: new Date() },
+      });
+      return count > 0;
+    };
     return new OntologyBuildRecorder(snapshot, {
-      hold: async (next) => {
-        const { count } = await this.prisma.ontologyBuild.updateMany({
-          where: { ontologyId, claimToken, status: 'running' },
-          data: next ? toRow(next) : { heartbeatAt: new Date() },
-        });
-        return count > 0;
-      },
+      hold: (next) => hold(this.prisma, next),
+      holdIn: (tx) => hold(tx),
       end: (next, alongside) => this.end(ontologyId, claimToken, next, alongside),
       onWriteError: (error) =>
         this.logger.warn(`Could not record the build progress of ontology ${ontologyId} (${errorClass(error)})`),

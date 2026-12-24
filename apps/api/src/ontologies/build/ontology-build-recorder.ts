@@ -1,4 +1,5 @@
 import type { Prisma } from '@prisma/client';
+import { WriteRefusedError } from '../../common/utils/write-refused-error';
 import { CLAIM_STALE_MS, HEARTBEAT_INTERVAL_MS } from '../worker-claim';
 import type { BuildErrorCode, BuildSkipCode } from './build-error-code';
 import {
@@ -20,7 +21,7 @@ export const FINAL_WRITE_ATTEMPTS = 3;
 const FINAL_WRITE_RETRY_MS = 500;
 
 /** The build is another worker's now, or was given back or ended by a sweep: stop, and write nothing more. */
-export class BuildClaimLostError extends Error {
+export class BuildClaimLostError extends WriteRefusedError {
   constructor() {
     super('The ontology build was stopped: this process no longer holds it');
   }
@@ -46,6 +47,8 @@ export type AlongsideWrite<T> = (tx: Prisma.TransactionClient) => Promise<T>;
 export interface BuildRecorderHooks {
   /** Gives a sign of life while the build is held, with `snapshot` also its progress. False: the claim is lost. */
   hold: (snapshot?: BuildSnapshot) => Promise<boolean>;
+  /** `hold` inside a transaction of the build: until it ends, nobody can take the build away. */
+  holdIn: (tx: Prisma.TransactionClient) => Promise<boolean>;
   /**
    * Writes the last row (null: only `alongside`), both or neither, and returns
    * what `alongside` returned. May be repeated: an earlier try can have
@@ -101,7 +104,7 @@ export class OntologyBuildRecorder {
         startedAt: new Date(),
         finishedAt: null,
       },
-      { hold: async () => true, end: async (_snapshot, alongside) => alongside?.(client), onWriteError: () => undefined },
+      { hold: async () => true, holdIn: async () => true, end: async (_snapshot, alongside) => alongside?.(client), onWriteError: () => undefined },
     );
   }
 
@@ -123,6 +126,15 @@ export class OntologyBuildRecorder {
   /** Before each batch and step: rejects with `BuildClaimLostError` when the claim is lost. */
   async prove(): Promise<void> {
     if (!(await this.isHeld())) throw new BuildClaimLostError();
+  }
+
+  /**
+   * `prove` for a transaction that writes rows: they commit while the build is
+   * held, or not at all. No grace here: `tx` reaches the database or fails. The
+   * caller has locked the ontology, which every claim locks first.
+   */
+  async proveIn(tx: Prisma.TransactionClient): Promise<void> {
+    if (this.lost || !(await this.hooks.holdIn(tx))) throw new BuildClaimLostError();
   }
 
   /** Gives no more signs of life. For a build that ended or that an error cut short. */

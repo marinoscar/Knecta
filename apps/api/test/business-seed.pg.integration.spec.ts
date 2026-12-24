@@ -23,6 +23,7 @@ import { OntologyBuildService } from '../src/ontologies/build/ontology-build.ser
 import { OntologiesService } from '../src/ontologies/ontologies.service';
 import type { PrismaService } from '../src/prisma/prisma.service';
 import { buildOsiModel } from '../src/benchmarks/packs/knecta-fixture/osi-model';
+import { fakeGraphFence } from './helpers/graph-fence';
 
 const database = process.env.BUSINESS_IT_DATABASE;
 const describeIfDb = database ? describe : describe.skip;
@@ -41,6 +42,7 @@ describeIfDb('Business seed on PostgreSQL (integration)', () => {
   const neo = {
     loadGraph: jest.fn(async () => ({ nodeCount: 1, relationshipCount: 1 })),
     embedGraph: jest.fn(async () => ({ total: 1, stored: 1, failed: 0, noProvider: false, errorCode: null })),
+    fence: fakeGraphFence(),
     deleteGraph: jest.fn(async () => undefined),
   };
 

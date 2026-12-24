@@ -47,9 +47,10 @@ function gate() {
 /**
  * Where a build can be stopped. `batch`: before the second graph batch; `sent`:
  * the first batch, inside its open transaction; `wipe`: inside the transaction
- * that removes the old datasets, before its statement.
+ * that removes the old datasets, before its statement. `batch proved` and
+ * `projection proved`: the claim was just proved, and the write is not sent yet.
  */
-type Point = 'batch' | 'sent' | 'wipe' | 'embed' | 'seed' | 'projection' | 'end';
+type Point = 'batch' | 'batch proved' | 'sent' | 'wipe' | 'embed' | 'seed' | 'projection' | 'projection proved' | 'end';
 
 function graphService(): NeoGraphService {
   const env: Record<string, unknown> = {
@@ -113,7 +114,7 @@ describeIfDb('Ontology build claims (PostgreSQL and Neo4j integration, #772)', (
 
     const graph = {
       readTransaction: (work: any) => neo.readTransaction(work),
-      writeTransaction: (work: any) =>
+      writeTransaction: (work: any, ...rest: any[]) =>
         neo.writeTransaction(async (tx: any) => {
           let datasets = false;
           const result = await work({
@@ -125,7 +126,7 @@ describeIfDb('Ontology build claims (PostgreSQL and Neo4j integration, #772)', (
           });
           if (datasets) await at('sent');
           return result;
-        }),
+        }, ...rest),
     } as unknown as NeoGraphService;
 
     const stored = jest.fn();
@@ -146,14 +147,16 @@ describeIfDb('Ontology build claims (PostgreSQL and Neo4j integration, #772)', (
       load(id, model, {
         ...options,
         beforeBatch: async () => {
-          if (++state.batches === 2) await at('batch');
+          const second = ++state.batches === 2;
+          if (second) await at('batch');
           await options.beforeBatch?.();
+          if (second) await at('batch proved');
         },
       });
     const projection = new BusinessProjectionService(prisma, graph, neoVector, embeddings);
     const refresh = projection.refresh.bind(projection);
     projection.refresh = (id, names, hooks = {}) =>
-      refresh(id, names, { ...hooks, beforeBatch: async () => (await at('projection'), await hooks.beforeBatch?.()) });
+      refresh(id, names, { ...hooks, beforeBatch: async () => (await at('projection'), await hooks.beforeBatch?.(), await at('projection proved')) });
     const reader = new BusinessOntologyReadService(prisma);
     const writer = new BusinessOntologyService(prisma, reader, projection);
     const write = writer.seed.bind(writer);
@@ -195,7 +198,7 @@ describeIfDb('Ontology build claims (PostgreSQL and Neo4j integration, #772)', (
         await pause(5);
       }
     };
-    const p = { state, stopAt, builds, service, idle, /** Value index builds and events. */ after: stored };
+    const p = { state, stopAt, builds, service, fence: physical.fence, idle, /** Value index builds and events. */ after: stored };
     procs.push(p);
     return p;
   }
@@ -250,6 +253,47 @@ describeIfDb('Ontology build claims (PostgreSQL and Neo4j integration, #772)', (
     const ontology = await read(id);
     expect(ontology).toMatchObject({ status: 'ready', errorMessage: null, build: { status: 'completed' } });
     expect(await graphOf(id)).toEqual(reference);
+  }
+
+  /** The graph without the fence, which a failed build keeps. */
+  async function graphNodesOf(id: string): Promise<Record<string, number>> {
+    const { OntologyBuildFence: _, ...graph } = await graphOf(id);
+    return graph;
+  }
+
+  /** Neo4j itself says that a transaction for this ontology is blocked by another one, at the fence. */
+  async function waitsForFence(id: string): Promise<boolean> {
+    return rawNeo.readTransaction(async (tx) => {
+      const { records } = await tx.run(
+        `SHOW TRANSACTIONS YIELD status, currentQuery, parameters
+         WHERE status STARTS WITH 'Blocked' AND currentQuery CONTAINS 'OntologyBuildFence' AND parameters.ontologyId = $id
+         RETURN status`,
+        { id },
+      );
+      return records.length > 0;
+    });
+  }
+  async function untilWaitsForFence(id: string) {
+    for (let i = 0; !(await waitsForFence(id)); i++) {
+      if (i > 1000) throw new Error('nothing waits for the fence');
+      await pause(5);
+    }
+  }
+
+  /** B has claimed the ontology and waits for the open transaction of A: it has written and removed nothing. */
+  async function expectWaiting(id: string, graph: Record<string, number>) {
+    await untilWaitsForFence(id);
+    expect(await read(id)).toMatchObject({ status: 'creating', build: { status: 'running' } });
+    expect(await graphNodesOf(id)).toEqual(graph);
+    expect(await waitsForFence(id)).toBe(true);
+  }
+
+  /** What B's rebuild leaves when A, which woke meanwhile, wrote nothing. */
+  async function expectOnlyB(a: Proc, id: string, token: string | null, auditsOfB: string[]) {
+    await expectReady(id);
+    expect((await read(id))!.build!.claimToken).toBe(token);
+    expect(await audits(id)).toEqual(auditsOfB);
+    expect(a.after).not.toHaveBeenCalled();
   }
 
   // ─── Actions ────────────────────────────────────────────────────────────
@@ -368,6 +412,7 @@ describeIfDb('Ontology build claims (PostgreSQL and Neo4j integration, #772)', (
     const projection = new BusinessProjectionService(db as unknown as PrismaService, rawNeo, new NeoVectorService(rawNeo), {} as any);
     const physical = new NeoOntologyService(rawNeo, {} as any, {} as any);
     for (const id of ontologyIds) {
+      await physical.fence.remove(id);
       await physical.deleteGraph(id);
       await projection.removeAll(id);
     }
@@ -507,7 +552,7 @@ describeIfDb('Ontology build claims (PostgreSQL and Neo4j integration, #772)', (
 
   // ─── 3. Ontology deleted while A is silent ──────────────────────────────
 
-  it.each(['batch', 'sent', 'embed', 'seed', 'projection', 'end'] as const)(
+  it.each(['batch', 'batch proved', 'embed', 'seed', 'projection', 'projection proved', 'end'] as const)(
     'deleted while A is silent, A wakes at %s: nothing is left and A writes nothing',
     async (point) => {
       const a = proc(0);
@@ -527,9 +572,45 @@ describeIfDb('Ontology build claims (PostgreSQL and Neo4j integration, #772)', (
     },
   );
 
+  it('deleted while a transaction of A is open: the deletion waits for it, and A commits late but leaves nothing', async () => {
+    const a = proc(0);
+    const b = proc(1);
+    const { id, wake } = await silentAt(a, b, 'sent');
+    let deleted = false;
+    const deletion = b.service.deleteAndWait(id, userId).then(() => (deleted = true));
+    await untilWaitsForFence(id);
+    expect(await read(id)).toMatchObject({ status: 'deleting' });
+    expect(deleted).toBe(false);
+
+    await wake();
+    await deletion;
+
+    // The fence is no exception here: no node at all
+    expect(await graphOf(id)).toEqual({});
+    expect(await rows(id)).toEqual({});
+    expect(await read(id)).toBeNull();
+    expect(await audits(id)).toEqual(['ontology.deletion_started', 'ontology.deleted']);
+    expect(a.after).not.toHaveBeenCalled();
+  });
+
+  it('a transaction of A that stays open stops the deletion, which can go on once it is gone', async () => {
+    const a = proc(0);
+    const b = proc(1);
+    const { id, wake } = await silentAt(a, b, 'sent');
+    b.fence.waitMs = 300;
+    await expect(b.service.deleteAndWait(id, userId)).rejects.toMatchObject({ response: { details: { errorCode: 'graph_unavailable' } } });
+    expect(await read(id)).toMatchObject({ status: 'deleting' });
+
+    await wake();
+    await b.service.deleteAndWait(id, userId);
+
+    expect(await graphOf(id)).toEqual({});
+    expect(await rows(id)).toEqual({});
+  });
+
   // ─── 4. B rebuilds while A is silent ────────────────────────────────────
 
-  const rebuilds = (['batch', 'embed', 'seed', 'projection', 'end'] as const).flatMap((point) =>
+  const rebuilds = (['batch', 'batch proved', 'embed', 'seed', 'projection', 'projection proved', 'end'] as const).flatMap((point) =>
     (['while B loads', 'after B ended'] as const).map((when) => [point, when] as const),
   );
 
@@ -553,59 +634,44 @@ describeIfDb('Ontology build claims (PostgreSQL and Neo4j integration, #772)', (
     await expectReady(id);
   });
 
-  it.each(['while B loads', 'after B ended'] as const)('A wakes %s and its own batch fails: the graph of B stays', async (when) => {
+  // A's transaction holds the fence, so B cannot load beside it: B waits, and goes on when A lets go.
+  // A stops in its first load, so the ontology has no concepts and B seeds them, once.
+  const SEEDED_BY_B = ['ontology.business_seeded', 'ontology.rebuilt'];
+  const afterwards = ['B stops in its load', 'B goes on to its end'] as const;
+
+  /** B rebuilds and waits for the open transaction of A; A wakes, and B goes on as `then` says. */
+  async function rebuildBehind(b: Proc, id: string, wake: () => Promise<void>, then: (typeof afterwards)[number], graph: Record<string, number> = {}) {
+    const stop = then === 'B stops in its load' ? b.stopAt('batch') : null;
+    await b.service.rebuildInBackground(id, userId);
+    await expectWaiting(id, graph);
+    const { token } = await record(id);
+
+    await wake();
+
+    if (stop) {
+      await stop.reached;
+      // A has ended by now, and the build is still B's alone
+      expect(await record(id)).toMatchObject({ status: 'creating', token, build: { status: 'running' }, audits: [] });
+      stop.release();
+    }
+    await b.idle();
+    return token;
+  }
+
+  it.each(afterwards)('a batch of A fails while B waits, and %s: the graph of B stays', async (then) => {
     const a = proc(0);
     const b = proc(1);
     const { id, wake } = await silentAt(a, b, 'sent', { fail: true });
-    const stop = when === 'while B loads' ? b.stopAt('batch') : null;
-    await b.service.rebuildInBackground(id, userId);
-    if (stop) await stop.reached;
-    else await b.idle();
-    const before = await record(id);
-
-    await wake();
-
-    expect(await record(id)).toEqual(before);
-    stop?.release();
-    await b.idle();
-    await expectReady(id);
+    const token = await rebuildBehind(b, id, wake, then);
+    await expectOnlyB(a, id, token, SEEDED_BY_B);
   });
 
-  it('a batch of A that commits while B loads fails the build of B, which a retry repairs', async () => {
+  it.each(afterwards)('a batch of A commits while B waits, and %s: B ends ready with its own graph', async (then) => {
     const a = proc(0);
     const b = proc(1);
     const { id, wake } = await silentAt(a, b, 'sent');
-    const stop = b.stopAt('batch');
-    await b.service.rebuildInBackground(id, userId);
-    await stop.reached;
-
-    await wake();
-    stop.release();
-    await b.idle();
-
-    const failed = await read(id);
-    expect(failed).toMatchObject({ status: 'failed', build: { status: 'failed' } });
-    expect(failed!.errorMessage).toContain('does not match');
-    expect(await graphOf(id)).toEqual({});
-    await b.service.retryBuild(id, userId);
-    await b.idle();
-    await expectReady(id);
-  });
-
-  it('a batch of A that commits after B ended does not leave a wrong graph marked ready', async () => {
-    const a = proc(0);
-    const b = proc(1);
-    const { id, wake } = await silentAt(a, b, 'sent');
-    await b.service.rebuildInBackground(id, userId);
-    await b.idle();
-    await expectReady(id);
-
-    await wake();
-
-    const ontology = await read(id);
-    const graph = await graphOf(id);
-    // Either B's graph is untouched, or the ontology no longer claims to be ready
-    expect({ status: ontology!.status, graph }).toEqual({ status: 'ready', graph: reference });
+    const token = await rebuildBehind(b, id, wake, then);
+    await expectOnlyB(a, id, token, SEEDED_BY_B);
   });
 
   it('a removal of A that was under way does not take datasets from the finished graph of B', async () => {
@@ -613,20 +679,44 @@ describeIfDb('Ontology build claims (PostgreSQL and Neo4j integration, #772)', (
     const b = proc(1);
     const id = await create(a);
     await a.idle();
+    a.after.mockClear();
+    await db.auditEvent.deleteMany({ where: { targetId: id } });
     const stop = a.stopAt('wipe');
     await a.service.rebuildInBackground(id, userId);
     await stop.reached;
     const wake = await goSilent(a, id);
     await b.builds.sweepAbandoned();
+    // Fields and metrics go before the datasets
+    const token = await rebuildBehind(b, id, () => wake(stop.release), 'B goes on to its end', await graphNodesOf(id));
+    await expectOnlyB(a, id, token, ['ontology.rebuilt']);
+  });
+
+  it('A never lets go: B gives up at its limit, nothing is ready, and a retry after A is gone ends ready', async () => {
+    const a = proc(0);
+    const b = proc(1);
+    const { id, wake } = await silentAt(a, b, 'sent');
+    b.fence.waitMs = 1000;
+    const from = Date.now();
+    await b.service.rebuildInBackground(id, userId);
+    await expectWaiting(id, {});
+    await b.idle();
+
+    expect(Date.now() - from).toBeGreaterThanOrEqual(1000);
+    const ended = await read(id);
+    expect(ended).toMatchObject({ status: 'failed', build: { status: 'failed' } });
+    expect(ended!.errorMessage).toContain('still open');
+    expect(stepsOf(ended!.build!)[0]).toBe('failed:timeout');
+    expect(await graphNodesOf(id)).toEqual({});
+    expect(b.after).not.toHaveBeenCalled();
+
+    // A's batch commits now: it is no graph anybody reads
+    await wake();
+    expect(await read(id)).toMatchObject({ status: 'failed', build: { status: 'failed', claimToken: ended!.build!.claimToken } });
+    expect(a.after).not.toHaveBeenCalled();
+
     await b.service.retryBuild(id, userId);
     await b.idle();
     await expectReady(id);
-
-    await wake(stop.release);
-
-    const ontology = await read(id);
-    const graph = await graphOf(id);
-    expect({ status: ontology!.status, graph }).toEqual({ status: 'ready', graph: reference });
   });
 
   // ─── 5. PostgreSQL out of reach ─────────────────────────────────────────

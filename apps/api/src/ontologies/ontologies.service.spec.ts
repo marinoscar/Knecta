@@ -1,5 +1,6 @@
 import { BadRequestException, ConflictException, Logger, NotFoundException } from '@nestjs/common';
 import { OntologiesService } from './ontologies.service';
+import { fakeGraphFence } from '../../test/helpers/graph-fence';
 
 /** Every text of the graph got its vector. */
 const embedGraph = jest.fn(async () => ({ total: 3, stored: 3, failed: 0, noProvider: false, errorCode: null }));
@@ -26,6 +27,7 @@ describe('OntologiesService.rebuild', () => {
       auditEvent: { create: jest.fn().mockResolvedValue({}) },
     };
     neo = {
+      fence: fakeGraphFence(),
       deleteGraph: jest.fn().mockResolvedValue(undefined),
       loadGraph: jest.fn().mockResolvedValue({ nodeCount: 3, relationshipCount: 2 }),
       embedGraph,
@@ -80,6 +82,7 @@ describe('OntologiesService grounding cache (DA2.6)', () => {
       auditEvent: { create: jest.fn().mockResolvedValue({}) },
     };
     const neo: any = {
+      fence: fakeGraphFence(),
       deleteGraph: jest.fn().mockResolvedValue(undefined),
       loadGraph: jest.fn().mockResolvedValue({ nodeCount: 3, relationshipCount: 2 }),
       embedGraph,
@@ -108,7 +111,7 @@ describe('OntologiesService value index (DA2.14)', () => {
       semanticModel: { findUnique: jest.fn().mockResolvedValue({ id: 'sm-1', status: 'ready', model }) },
       auditEvent: { create: jest.fn().mockResolvedValue({}) },
     };
-    const neo: any = { deleteGraph: jest.fn().mockResolvedValue(undefined), loadGraph, embedGraph };
+    const neo: any = { fence: fakeGraphFence(), deleteGraph: jest.fn().mockResolvedValue(undefined), loadGraph, embedGraph };
     const valueIndex: any = { scheduleRefresh: jest.fn().mockResolvedValue(undefined) };
     const service = new OntologiesService(prisma, neo, { invalidate: jest.fn() } as any, { invalidate: jest.fn() } as any, valueIndex);
     return { service, valueIndex };
@@ -146,7 +149,7 @@ describe('OntologiesService model hash (BM.6, "ontology out of date")', () => {
       semanticModel: { findUnique: jest.fn().mockResolvedValue({ id: 'sm-1', status: 'ready', model }) },
       auditEvent: { create: jest.fn().mockResolvedValue({}) },
     };
-    const neo: any = { deleteGraph: jest.fn().mockResolvedValue(undefined), loadGraph, embedGraph };
+    const neo: any = { fence: fakeGraphFence(), deleteGraph: jest.fn().mockResolvedValue(undefined), loadGraph, embedGraph };
     return { prisma, service: new OntologiesService(prisma, neo, { invalidate: jest.fn() } as any) };
   }
 
@@ -198,7 +201,7 @@ function creationSetup(options: { loadGraph?: jest.Mock; seed?: jest.Mock } = {}
     auditEvent: { create: jest.fn().mockResolvedValue({}) },
   };
   const loadGraph = options.loadGraph ?? jest.fn().mockResolvedValue({ nodeCount: 3, relationshipCount: 2 });
-  const neo: any = { loadGraph, embedGraph, deleteGraph: jest.fn().mockResolvedValue(undefined) };
+  const neo: any = { loadGraph, embedGraph, fence: fakeGraphFence(), deleteGraph: jest.fn().mockResolvedValue(undefined) };
   const valueIndex: any = { scheduleRefresh: jest.fn().mockResolvedValue(undefined) };
   const seed = options.seed ?? jest.fn().mockResolvedValue({ status: 'seeded', conceptCount: 4 });
   const service = new OntologiesService(
@@ -258,7 +261,7 @@ describe('OntologiesService.createInBackground (#535)', () => {
     await t.settled();
 
     expect(t.row).toMatchObject({ status: 'ready', nodeCount: 12, relationshipCount: 9 });
-    expect(t.seed).toHaveBeenCalledWith(t.ontologyId, 'user-1', { project: false });
+    expect(t.seed).toHaveBeenCalledWith(t.ontologyId, 'user-1', { project: false, confirm: expect.any(Function) });
     expect(t.prisma.auditEvent.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
         actorUserId: 'user-1',

@@ -376,6 +376,7 @@ describeIfDb('Ontology deletion (PostgreSQL and Neo4j integration, #747, #748)',
     const projection = new BusinessProjectionService(db as unknown as PrismaService, rawNeo, new NeoVectorService(rawNeo), noEmbeddings as any);
     const physical = new NeoOntologyService(rawNeo, noEmbeddings as any, {} as any);
     for (const id of ontologyIds) {
+      await physical.fence.remove(id);
       await physical.deleteGraph(id);
       await projection.removeAll(id);
     }

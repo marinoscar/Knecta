@@ -32,6 +32,7 @@ import {
   useEnvironment,
   type RealApp,
 } from './helpers/auth-pg.helper';
+import { fakeGraphFence } from './helpers/graph-fence';
 
 const describeDoctorPg = process.env.ONTOLOGY_DOCTOR_IT === '1' ? describe : describe.skip;
 
@@ -92,6 +93,7 @@ describeDoctorPg('An ontology over two connections on PostgreSQL (#648)', () => 
   let ontologyId: string;
   let opsConnectionId: string;
   const graph = {
+    fence: fakeGraphFence(),
     deleteGraph: jest.fn().mockResolvedValue(undefined),
     loadGraph: jest.fn().mockResolvedValue({ nodeCount: 4, relationshipCount: 1 }),
     embedGraph: jest.fn().mockResolvedValue({ total: 0, stored: 0, failed: 0, noProvider: false, errorCode: null }),

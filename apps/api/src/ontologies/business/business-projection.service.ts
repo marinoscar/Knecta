@@ -5,7 +5,7 @@ import { yieldToEventLoop } from '../../common/utils/yield-to-event-loop';
 import { PrismaService } from '../../prisma/prisma.service';
 import { NeoGraphService } from '../../neo-graph/neo-graph.service';
 import { NeoVectorService } from '../../neo-graph/neo-vector.service';
-import { NEO_BATCH_ROWS, batchesOf, breather, deleteInBatches, toCount, type BatchHooks } from '../../neo-graph/neo-batch.util';
+import { NEO_BATCH_ROWS, batchesOf, breather, deleteInBatches, toCount, writeWith, type BatchHooks } from '../../neo-graph/neo-batch.util';
 import { embedInBatches } from '../../embedding/embed-in-batches';
 import { EmbeddingService } from '../../embedding/embedding.service';
 import type { EmbeddingProvider } from '../../embedding/providers/embedding-provider.interface';
@@ -46,6 +46,8 @@ export const SINGLE_TRANSACTION_CONCEPTS = 1000;
 export interface ProjectionHooks {
   /** Awaited before each transaction that writes nodes or vectors; what it throws ends the refresh, which leaves the projection stale (#772). */
   beforeBatch?: BatchHooks['beforeBatch'];
+  /** Awaited first in each of those transactions. A `WriteRefusedError` ends the refresh like `beforeBatch`. */
+  inWrite?: BatchHooks['inWrite'];
   /** Concepts fully written (node, relationships and edges) and concepts to write; after each batch. */
   onProjectProgress?: (done: number, total: number) => void;
   /** The main write has committed; the vectors of the new and changed texts come next. */
@@ -570,7 +572,7 @@ export class BusinessProjectionService {
         await this.stopIfGoing(ontologyId);
         await hooks.beforeBatch?.();
         sent.write = true;
-        await this.neoGraph.writeTransaction(async (tx) => {
+        await writeWith(this.neoGraph, hooks.inWrite, async (tx) => {
           await this.write(tx, ontologyId, { full, project, removed, keep: allNames, plan, counts, clear });
         });
         hooks.onProjectProgress?.(project.length, project.length);
@@ -580,13 +582,15 @@ export class BusinessProjectionService {
       await this.stopIfGoing(ontologyId);
       hooks.onProjected?.();
 
-      // Throws only for `beforeBatch`: a batch that fails leaves its nodes without a vector,
+      // Throws only for the hooks: a batch that fails leaves its nodes without a vector,
       // and without a hash they are pending again at the next refresh.
       const embedding = provider
         ? await this.storeEmbeddings(ontologyId, provider, pending, hooks)
         : { ...NOTHING_TO_EMBED, noProvider: true };
       const embedded = embedding.stored;
 
+      // A newer build may project now: its mark is not ours to clear
+      await hooks.beforeBatch?.();
       await this.setStale(ontologyId, false);
       this.logger.log(
         `Projected business layer of ontology ${ontologyId}: ${full ? 'full' : 'partial'}, ${project.length} concepts, ${removed.length} removed, ${embedded} embedded`,
@@ -712,7 +716,7 @@ export class BusinessProjectionService {
       await this.stopIfGoing(ontologyId);
       await hooks.beforeBatch?.();
       sent.write = true;
-      await this.neoGraph.writeTransaction((tx) =>
+      await writeWith(this.neoGraph, hooks.inWrite, (tx) =>
         Promise.all(statements.map(([cypher, params]) => tx.run(cypher, { ontologyId, ...params }))),
       );
     };
@@ -830,13 +834,13 @@ export class BusinessProjectionService {
    * vectors and hashes in a write transaction of its own: the vectors held in
    * memory are those of the running batches (#535, #697). The nodes of a batch
    * that fails have no vector and no hash (the main write removed them), so
-   * the next refresh embeds them again. Throws only what `beforeBatch` throws.
+   * the next refresh embeds them again. Throws only what the hooks throw.
    */
   private async storeEmbeddings(
     ontologyId: string,
     provider: EmbeddingProvider,
     pending: PendingEmbedding[],
-    { onEmbedProgress: onProgress, beforeBatch }: ProjectionHooks,
+    { onEmbedProgress: onProgress, beforeBatch, inWrite }: ProjectionHooks,
   ): Promise<EmbeddingOutcome> {
     onProgress?.(0, pending.length);
     const result = await embedInBatches({
@@ -853,7 +857,7 @@ export class BusinessProjectionService {
           if (x.kind === 'concept') concepts.push({ name: x.key, embedding: vectors[j], embeddingHash: x.hash });
           else relationships.push({ key: x.key, embedding: vectors[j], embeddingHash: x.hash });
         });
-        await this.neoGraph.writeTransaction(async (tx) => {
+        await writeWith(this.neoGraph, inWrite, async (tx) => {
           const sent: Array<Promise<unknown>> = [];
           if (concepts.length > 0) {
             sent.push(tx.run(PROJECTION_CYPHER.setConceptEmbeddings, { ontologyId, rows: concepts }));

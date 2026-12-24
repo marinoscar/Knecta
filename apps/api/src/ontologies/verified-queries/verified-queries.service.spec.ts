@@ -1,6 +1,7 @@
 import { BadGatewayException, BadRequestException, NotFoundException } from '@nestjs/common';
 import { VerifiedQueriesService } from './verified-queries.service';
 import { OntologiesService } from '../ontologies.service';
+import { fakeGraphFence } from '../../../test/helpers/graph-fence';
 
 const ONTOLOGY = '11111111-1111-4111-8111-111111111111';
 const USER = 'user-1';
@@ -254,6 +255,7 @@ describe('VerifiedQueriesService (DA2.15)', () => {
       });
 
       const neo: any = {
+        fence: fakeGraphFence(),
         deleteGraph: jest.fn().mockResolvedValue(undefined),
         loadGraph: jest.fn().mockResolvedValue({ nodeCount: 3, relationshipCount: 2 }),
         embedGraph: jest.fn().mockResolvedValue({ total: 0, stored: 0, failed: 0, noProvider: false, errorCode: null }),
@@ -289,7 +291,7 @@ describe('VerifiedQueriesService (DA2.15)', () => {
 
     it('a failing rebuild does not re-validate', async () => {
       const spy = jest.spyOn(service, 'revalidateForOntology');
-      const neo: any = { deleteGraph: jest.fn(), loadGraph: jest.fn().mockRejectedValue(new Error('down')) };
+      const neo: any = { fence: fakeGraphFence(), deleteGraph: jest.fn(), loadGraph: jest.fn().mockRejectedValue(new Error('down')) };
       const ontologies = new OntologiesService(prisma, neo, { invalidate: jest.fn() } as any, undefined, undefined, service);
       const result: any = await ontologies.rebuild(ONTOLOGY, USER);
       expect(result.status).toBe('failed');

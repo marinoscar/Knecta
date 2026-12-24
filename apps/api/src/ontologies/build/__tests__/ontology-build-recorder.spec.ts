@@ -13,6 +13,7 @@ function setup(write?: jest.Mock) {
   const hooks = {
     hold: jest.fn(write ? async (snapshot?: BuildSnapshot) => ((await write(snapshot)), true) : keep),
     end: (write ?? jest.fn(keep)) as jest.Mock,
+    holdIn: jest.fn(async (_tx: any) => true),
     onWriteError: jest.fn(),
     onClosed: jest.fn(),
   };
@@ -282,6 +283,18 @@ describe('OntologyBuildRecorder', () => {
       const proof = settle(recorder.prove());
       await jest.advanceTimersByTimeAsync(2 * CLAIM_STALE_MS);
       expect(await proof).toBe('ok');
+    });
+
+    it('proves it inside a transaction of the caller, without the grace of `prove`', async () => {
+      const { recorder, hooks } = setup();
+      const tx = {} as any;
+      await expect(recorder.proveIn(tx)).resolves.toBeUndefined();
+      expect(hooks.holdIn).toHaveBeenCalledWith(tx);
+      hooks.holdIn.mockRejectedValueOnce(new Error('down'));
+      await expect(recorder.proveIn(tx)).rejects.toThrow('down');
+      hooks.holdIn.mockResolvedValueOnce(false);
+      expect(await settle(recorder.proveIn(tx))).toEqual(lost);
+      recorder.close();
     });
   });
 });

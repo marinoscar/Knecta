@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import type { Prisma } from '@prisma/client';
+import type { ManagedTransaction } from 'neo4j-driver';
 import { PrismaService } from '../prisma/prisma.service';
 import { NeoOntologyService } from './neo-ontology.service';
 import { JoinPathResolverService } from './join-paths/join-path-resolver.service';
@@ -277,6 +278,7 @@ export class OntologiesService {
     try {
       const ontology = await this.prisma.ontology.findUnique({ where: { id }, select: { status: true } });
       if (ontology && ontology.status !== 'deleting') return;
+      await this.neoOntologyService.fence.remove(id);
       await this.neoOntologyService.deleteGraph(id);
     } catch (error) {
       this.logger.warn(`Could not check for, or remove, what a stopped build of ontology ${id} left in the graph (${errorClass(error)})`);
@@ -349,7 +351,7 @@ export class OntologiesService {
     if (!('error' in load)) {
       await this.runLaterSteps(recorder, id, model, {
         seedConcepts: async (seeder) => {
-          businessSeed = await seeder.seedAtCreation(id, userId, { project: false });
+          businessSeed = await seeder.seedAtCreation(id, userId, { project: false, confirm: (tx) => recorder.proveIn(tx) });
           return {
             concepts: businessSeed.conceptCount,
             failed: businessSeed.status === 'failed' ? (businessSeed.errorCode ?? 'internal') : undefined,
@@ -398,6 +400,21 @@ export class OntologiesService {
     await recorder.stepEnded(key, 'failed', code);
   }
 
+  /**
+   * What a build does around its writes to Neo4j (#772). `take` comes before the
+   * first one, and before a step reads what it is about to change: from then on
+   * no write of an earlier build commits. `hooks` go into everything that writes.
+   */
+  private graphWrites(recorder: OntologyBuildRecorder, id: string) {
+    const { fence } = this.neoOntologyService;
+    const { claimToken } = recorder.snapshot();
+    const beforeBatch = () => recorder.prove();
+    return {
+      take: () => fence.take(id, claimToken, beforeBatch),
+      hooks: { beforeBatch, inWrite: (tx: Pick<ManagedTransaction, 'run'>) => fence.check(tx, id, claimToken) },
+    };
+  }
+
   /** The first of the five steps of a build (epic #690, D2). Throws only for a lost claim: returns the counts, or the error that ends the build. */
   private async loadGraph(
     recorder: OntologyBuildRecorder,
@@ -405,14 +422,15 @@ export class OntologiesService {
     model: any,
     options: { sources: readonly ModelSource[]; replaceGraph?: boolean },
   ): Promise<GraphLoad> {
-    const beforeBatch = () => recorder.prove();
+    const { take, hooks } = this.graphWrites(recorder, id);
     await recorder.stepStarted('load_graph', 0);
     try {
-      if (options.replaceGraph) await this.neoOntologyService.deleteGraph(id, { beforeBatch });
+      await take();
+      if (options.replaceGraph) await this.neoOntologyService.deleteGraph(id, hooks);
       const load = await this.neoOntologyService.loadGraph(id, model, {
         sources: options.sources,
         onProgress: (done, total) => recorder.advance('load_graph', done, total),
-        beforeBatch,
+        ...hooks,
       });
       await recorder.stepEnded('load_graph', 'done');
       return load;
@@ -434,15 +452,16 @@ export class OntologiesService {
     model: any,
     options: { onlyMissing?: boolean; seedConcepts: (seeder: BusinessSeedService) => Promise<ConceptStepResult> },
   ): Promise<void> {
-    const beforeBatch = () => recorder.prove();
+    const { take, hooks } = this.graphWrites(recorder, id);
     const failed = (key: BuildStepKey, error: unknown) => this.stepFailed(recorder, id, key, error);
 
     if (recorder.isOpen('embed_graph')) {
       await recorder.stepStarted('embed_graph', 0);
       try {
+        await take();
         const outcome = await this.neoOntologyService.embedGraph(id, model, {
           onProgress: (done, total) => recorder.advance('embed_graph', done, total),
-          beforeBatch,
+          ...hooks,
           ...(options.onlyMissing ? { onlyMissing: true } : {}),
         });
         await this.endEmbedding(recorder, 'embed_graph', outcome);
@@ -483,8 +502,9 @@ export class OntologiesService {
     let projected = !recorder.isOpen('project_concepts');
     await recorder.stepStarted(projected ? 'embed_concepts' : 'project_concepts', 0);
     try {
+      await take();
       const result = await projection.refresh(id, undefined, {
-        beforeBatch,
+        ...hooks,
         onProjectProgress: (done, total) => recorder.advance('project_concepts', done, total),
         onProjected: () => {
           projected = true;
@@ -691,7 +711,7 @@ export class OntologiesService {
     const report: BuildReport = {};
     const load = await this.loadGraph(recorder, id, model, { sources, replaceGraph: true });
     if (!('error' in load)) {
-      await this.runLaterSteps(recorder, id, model, { seedConcepts: this.checkConcepts(id, userId, report) });
+      await this.runLaterSteps(recorder, id, model, { seedConcepts: this.checkConcepts(recorder, id, userId, report) });
 
       // Verified queries written against the old graph may no longer run:
       // re-validate the active ones by dry run and disable the broken ones
@@ -747,7 +767,7 @@ export class OntologiesService {
     const report: BuildReport = { ...recorder.snapshot().report };
     await this.runLaterSteps(recorder, id, model, {
       onlyMissing: true,
-      seedConcepts: this.checkConcepts(id, userId, report),
+      seedConcepts: this.checkConcepts(recorder, id, userId, report),
     });
     // The grounding catalog knows which nodes have a vector.
     this.groundingService?.invalidate(id);
@@ -756,9 +776,12 @@ export class OntologiesService {
   }
 
   /** `seed_concepts` of a rebuild or a retry: checks the stored concepts, or seeds them when there are none. */
-  private checkConcepts(id: string, userId: string, report: BuildReport) {
+  private checkConcepts(recorder: OntologyBuildRecorder, id: string, userId: string, report: BuildReport) {
     return async (seeder: BusinessSeedService): Promise<ConceptStepResult> => {
-      const { checked, concepts, gaps, errorCode } = await seeder.afterRebuild(id, userId, { project: false });
+      const { checked, concepts, gaps, errorCode } = await seeder.afterRebuild(id, userId, {
+        project: false,
+        confirm: (tx) => recorder.proveIn(tx),
+      });
       if (!checked) return { concepts, failed: errorCode ?? 'internal' };
       report.concepts = { checked: concepts, gaps: gaps.map((g) => g.concept) };
       return { concepts };

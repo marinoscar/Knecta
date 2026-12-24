@@ -10,6 +10,7 @@ import { NeoGraphService } from '../../src/neo-graph/neo-graph.service';
 import { NeoVectorService } from '../../src/neo-graph/neo-vector.service';
 import { NeoOntologyService } from '../../src/ontologies/neo-ontology.service';
 import { prismaMock } from '../mocks/prisma.mock';
+import { fakeGraphFence } from './graph-fence';
 
 export interface TestContext {
   app: NestFastifyApplication;
@@ -80,6 +81,7 @@ export async function createTestApp(
     loadGraph: jest.fn().mockResolvedValue({ nodeCount: 0, relationshipCount: 0 }),
     embedGraph: jest.fn().mockResolvedValue({ total: 0, stored: 0, failed: 0, noProvider: false, errorCode: null }),
     getGraph: jest.fn().mockResolvedValue({ nodes: [], edges: [] }),
+    fence: fakeGraphFence(),
     deleteGraph: jest.fn().mockResolvedValue(undefined),
     listDatasets: jest.fn().mockResolvedValue([]),
     getDatasetsByNames: jest.fn().mockResolvedValue([]),

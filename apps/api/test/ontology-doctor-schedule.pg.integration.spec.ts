@@ -30,6 +30,7 @@ import {
   seedDatabase,
   useEnvironment,
 } from './helpers/auth-pg.helper';
+import { fakeGraphFence } from './helpers/graph-fence';
 
 const describeDoctorPg = process.env.ONTOLOGY_DOCTOR_IT === '1' ? describe : describe.skip;
 
@@ -114,6 +115,7 @@ describeDoctorPg('The Doctor schedule on PostgreSQL (OD.13, #581)', () => {
     Object.assign(real.module.get(NeoOntologyService, { strict: false }), {
       loadGraph: async () => ({ nodeCount: 3, relationshipCount: 1 }),
       embedGraph: async () => ({ total: 3, stored: 3, failed: 0, noProvider: false, errorCode: null }),
+      fence: fakeGraphFence(),
       deleteGraph: async () => undefined,
     });
 

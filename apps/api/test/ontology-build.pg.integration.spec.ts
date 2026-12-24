@@ -25,6 +25,7 @@ import { OntologyDeletionService } from '../src/ontologies/deletion/ontology-del
 import { OntologyDeletionStore } from '../src/ontologies/deletion/ontology-deletion.store';
 import { CLAIM_STALE_MS } from '../src/ontologies/worker-claim';
 import type { PrismaService } from '../src/prisma/prisma.service';
+import { fakeGraphFence } from './helpers/graph-fence';
 
 const database = process.env.BUSINESS_IT_DATABASE;
 const describeIfDb = database ? describe : describe.skip;
@@ -37,6 +38,7 @@ function apiProcess(url: string) {
   const db = prisma as unknown as PrismaService;
   const state = { gate: Promise.resolve() };
   const neo = {
+    fence: fakeGraphFence(),
     deleteGraph: jest.fn(async () => undefined),
     countNodes: jest.fn(async () => 0),
     loadGraph: jest.fn(async () => {

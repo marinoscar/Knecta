@@ -1,5 +1,6 @@
 /** OB.3 (#693): the data graph is written and deleted in batches, and a load that fails leaves nothing. */
 import { Logger } from '@nestjs/common';
+import { WriteRefusedError } from '../common/utils/write-refused-error';
 import { NeoOntologyService } from './neo-ontology.service';
 import { fakeGraphStore } from '../../test/helpers/neo-graph-load.fake';
 
@@ -152,6 +153,66 @@ describe('NeoOntologyService batches', () => {
       const { service, store } = setup({ failWrite: (query) => (query.includes('CREATE (mt:Metric') ? new Error('down') : undefined) });
       await expect(service.loadGraph(ONTOLOGY_ID, model(1200, 2), { beforeBatch: gate(8 + 1) })).rejects.toBe(refusal);
       expect(store.deletions).toEqual(['Field']);
+    });
+  });
+
+  describe('inWrite (#772)', () => {
+    /** Marks its place in the transaction; refuses from the `allowed`th one on. */
+    const check = (allowed = Infinity, error: Error = new WriteRefusedError('not yours')) => {
+      let left = allowed;
+      return jest.fn(async (tx: any) => {
+        await tx.run('CHECK');
+        if (left-- <= 0) throw error;
+      });
+    };
+
+    it('is the first statement of every write transaction, of the deletion too', async () => {
+      const { service, store } = setup();
+      const inWrite = check();
+      await service.loadGraph(ONTOLOGY_ID, model(1200, 2), { inWrite });
+      const data = store.transactions.slice(1); // the first holds the indexes
+      expect(data.map((t) => t[0].query)).toEqual(data.map(() => 'CHECK'));
+      expect(data.every((t) => t.length === 2)).toBe(true);
+      inWrite.mockClear();
+      await service.deleteGraph(ONTOLOGY_ID, { inWrite });
+      expect(inWrite).toHaveBeenCalledTimes(store.deletions.length);
+    });
+
+    it('a refusal is thrown, and nothing is deleted', async () => {
+      const { service, store } = setup();
+      await expect(service.loadGraph(ONTOLOGY_ID, model(1200, 2), { inWrite: check(1) })).rejects.toThrow('not yours');
+      expect(store.nodes.Dataset).toBe(1000);
+      expect(store.deletions).toEqual([]);
+    });
+
+    it('the cleanup of a failed load stops at the transaction that is refused', async () => {
+      const { service, store } = setup({ failWrite: (query) => (query.includes('CREATE (mt:Metric') ? new Error('down') : undefined) });
+      await expect(service.loadGraph(ONTOLOGY_ID, model(1200, 2), { inWrite: check(8 + 1) })).rejects.toThrow('not yours');
+      expect(store.deletions).toEqual(['Field']);
+    });
+
+    it('a check that could not run is a failed batch, and what was written is removed', async () => {
+      const { service, store } = setup();
+      const once = check(1, new Error('connection lost'));
+      const inWrite = async (tx: any) => (once.mock.calls.length < 2 ? once(tx) : undefined);
+      await expect(service.loadGraph(ONTOLOGY_ID, model(1200, 2), { inWrite })).rejects.toThrow('connection lost');
+      expect(Object.values(store.nodes).every((n) => n === 0)).toBe(true);
+    });
+
+    it('goes with each batch of vectors, and a refused one ends the embedding', async () => {
+      const refusal = new WriteRefusedError('not yours');
+      const vectors = {
+        updateNodeEmbeddings: jest.fn(async (..._args: any[]) => undefined),
+        updateFieldEmbeddings: jest.fn(async (..._args: any[]) => { throw refusal; }),
+        ensureVectorIndex: jest.fn(),
+      };
+      const provider = { getDimensions: () => 1, generateEmbeddings: async (texts: string[]) => texts.map(() => [1]) };
+      const service = new NeoOntologyService(fakeGraphStore().neoGraph as any, { getProvider: () => provider } as any, vectors as any);
+      const inWrite = check();
+      await expect(service.embedGraph(ONTOLOGY_ID, model(2, 1), { inWrite })).rejects.toBe(refusal);
+      expect(vectors.updateNodeEmbeddings.mock.calls[0][3]).toBe(inWrite);
+      expect(vectors.updateFieldEmbeddings.mock.calls[0][2]).toBe(inWrite);
+      expect(vectors.updateFieldEmbeddings).toHaveBeenCalledTimes(1);
     });
   });
 

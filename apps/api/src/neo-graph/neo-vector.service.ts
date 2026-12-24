@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import neo4j from 'neo4j-driver';
+import { writeWith, type BatchHooks } from './neo-batch.util';
 import { NeoGraphService } from './neo-graph.service';
 
 /** Node labels `searchScoped` accepts. */
@@ -95,11 +96,13 @@ export class NeoVectorService {
    * @param ontologyId The ontology ID to scope the update
    * @param nodeLabel Label of nodes to update (must be valid identifier)
    * @param embeddings Array of objects with name and embedding vector
+   * @param inWrite Awaited first in the write transaction
    */
   async updateNodeEmbeddings(
     ontologyId: string,
     nodeLabel: string,
     embeddings: Array<{ name: string; embedding: number[] }>,
+    inWrite?: BatchHooks['inWrite'],
   ): Promise<void> {
     if (embeddings.length === 0) {
       this.logger.warn('No embeddings to update');
@@ -120,7 +123,7 @@ export class NeoVectorService {
       SET n.embedding = e.embedding
     `;
 
-    await this.neoGraphService.writeTransaction(async (tx) => {
+    await writeWith(this.neoGraphService, inWrite, async (tx) => {
       await tx.run(cypher, {
         ontologyId,
         embeddings,
@@ -137,6 +140,7 @@ export class NeoVectorService {
   async updateFieldEmbeddings(
     ontologyId: string,
     embeddings: Array<{ datasetName: string; name: string; embedding: number[] }>,
+    inWrite?: BatchHooks['inWrite'],
   ): Promise<void> {
     if (embeddings.length === 0) return;
 
@@ -146,7 +150,7 @@ export class NeoVectorService {
       SET n.embedding = e.embedding
     `;
 
-    await this.neoGraphService.writeTransaction(async (tx) => {
+    await writeWith(this.neoGraphService, inWrite, async (tx) => {
       await tx.run(cypher, { ontologyId, embeddings });
     });
 
