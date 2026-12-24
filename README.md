@@ -127,7 +127,7 @@ Details: [docs/specs/ONTOLOGY.md](docs/specs/ONTOLOGY.md) and [docs/ONTOLOGY-EXP
 - **Domains**: the AI suggests a business domain for each dataset, and people review, edit, merge or move them in the semantic model and in the ontology.
 - **AI suggestions** for synonyms and descriptions, guided by a **generation context** you write for each model. Nothing is saved until you save.
 - **Schema drift** shows what changed in the database; **regenerate part** of a model without losing accepted or edited elements.
-- Documents are checked against **Apache Ossie 0.1.1**, with import and export (and an export-only preview of the 0.3 draft).
+- Documents are checked against **Apache Ossie 0.1.1**, with import and export, also in the 0.3 draft (a development version).
 
 Details: [docs/specs/SEMANTIC-MODELS.md](docs/specs/SEMANTIC-MODELS.md), [reviewing a semantic model](docs/guides/SEMANTIC-MODEL-REVIEW.md), [adding to it by hand](docs/guides/SEMANTIC-MODEL-AUTHORING.md), [models across several connections](docs/guides/SEMANTIC-MODELS-ACROSS-CONNECTIONS.md) and the [quality review](docs/research/semantic-model-quality.md).
 

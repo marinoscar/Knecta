@@ -2,7 +2,7 @@
 
 Two schemas live here. `osi-schema-0.1.1.json` is the shape Knecta stores and
 validates on every write. `ossie-schema-0.3.0.dev0.json` is the development
-version Knecta only exports to (SMQ.17, #325); see the second section.
+version Knecta exports to (SMQ.17, #325) and imports (#768) but never stores; see the second section.
 
 ## Ossie 0.1.1 (stored)
 
@@ -36,13 +36,13 @@ To move to a newer release: vendor the new file beside this one, update
 0.3 line (`ossie-schema.json`, `nonportable_extensions`) is a different shape;
 see below.
 
-## Ossie 0.3.0.dev0 (export only)
+## Ossie 0.3.0.dev0 (exchange only, never stored)
 
 `ossie-schema-0.3.0.dev0.json` is the official JSON Schema of the Ossie core
 specification on `main`, version **0.3.0.dev0**, copied byte for byte. That
 version is **unreleased and declared mutable** upstream: Knecta does not store
-it. It is the target of the 0.3 export adapter (`../ossie-03/`) and of the
-conformance check in CI (`../__tests__/ossie-03-conformance.spec.ts`, run by
+it. It is what the 0.3 export and import adapters (`../ossie-03/`) and the
+conformance check in CI follow (`../__tests__/ossie-03-conformance.spec.ts`, run by
 `npm test` in the `api` job). Nothing fetches it at run time.
 
 | | |

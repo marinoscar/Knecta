@@ -29,7 +29,7 @@ The Semantic Models feature enables users to automatically generate semantic mod
 - **Real-Time Progress**: Direct SSE streaming provides log-style progress view with per-table status
 - **Multi-Provider LLM Support**: Pluggable architecture supports OpenAI, Anthropic, and Azure OpenAI
 - **OSI Compliance**: Generated models follow the Open Semantic Interface specification
-- **Import, export and validate**: Ossie 0.1.1 documents are imported (replace or merge, with a dry run), exported as YAML or JSON, and validated against Ossie and Knecta's checks on demand (SMQ.15)
+- **Import, export and validate**: Ossie 0.1.1 and 0.3.0.dev0 documents are imported (replace or merge, with a dry run), exported as YAML or JSON, and validated against Ossie and Knecta's checks on demand (SMQ.15)
 - **Run Tracking**: Complete audit trail of agent execution with status, progress, and results
 - **System-Level Shared Resources**: All authorized users can view and manage semantic models based on RBAC permissions
 
@@ -800,7 +800,7 @@ The measures and reason codes are those of a table. The rules are checked twice:
 
 **Import.** `POST import` checks each query dataset in code: the rules for the source or sources it names, a `primary_key`, `enabled`, and the tables it reads by catalog listing. No query is run. A failure is a problem in `IMPORT_INVALID`, on a dry run too (codes in [API.md](../API.md#post-semantic-modelsidimport)). Imported query datasets get `source_kind` and `source_keys`. A `source` that is neither a table nor a query and has a space outside quotes is refused unless the model already stores it.
 
-**Export.** Both `spec=0.1.1` and `spec=0.3` write the query as the `source` string. A query over several connections is also [marked as lossy](#several-connections-676). There is no 0.3 import.
+**Export.** Both `spec=0.1.1` and `spec=0.3` write the query as the `source` string. A query over several connections is also [marked as lossy](#several-connections-676). A 0.3 [import](#ossie-03-import) reads it back.
 
 **Prompts.** No prompt of the generation steps, the element drafts or the suggestions holds a dataset's query text. A description prompt names the dataset and the tables the query reads; the others say "a query". The [query draft](#drafting-a-dataset-query-with-ai-671) is the exception by design: it sends the query in the editor.
 
@@ -1077,7 +1077,7 @@ GET /api/semantic-models/:id/runs
 
 ### Ossie 0.3 export (SMQ.17)
 
-Issue [#325](https://github.com/marinoscar/knecta/issues/325), epic #308. Knecta stores Ossie **0.1.1**. Ossie `main` is **0.3.0.dev0**: unreleased, declared mutable upstream, and it rejects the 0.1.1 shape. Storage does not move; Knecta can only **export** the 0.3 shape, so the day a 0.3 release is tagged the migration is a known quantity.
+Issue [#325](https://github.com/marinoscar/knecta/issues/325), epic #308. Knecta stores Ossie **0.1.1**. Ossie `main` is **0.3.0.dev0**: unreleased, declared mutable upstream, and it rejects the 0.1.1 shape. Storage does not move; Knecta **exports** the 0.3 shape and [**imports**](#ossie-03-import) it, both through pure adapters, so the day a 0.3 release is tagged the migration is a known quantity.
 
 ```
 GET /api/semantic-models/:id/export?format=yaml|json&spec=0.1.1|0.3     (semantic_models:read, attachment)
@@ -1093,19 +1093,57 @@ Headers: `X-Ossie-Spec-Version`, `X-Ossie-Spec-Status` (`development` for 0.3, `
 | `semantic_model[0]` wrapper | flat root with `version: "0.3.0.dev0"` | `extra_semantic_model_dropped` |
 | `custom_extensions` (data as a JSON string) | `nonportable_extensions` (data as an object); Knecta's entry under `vendor_name: "KNECTA"` | `extension_data_not_json`, `extension_data_not_object` |
 | expression `dialects[ANSI_SQL]` | `expression.sql` only when it passes the portable SQL check; otherwise `nonportable_dialects`, never silently in `sql`. Other dialects go to `nonportable_dialects` unchanged | `expression_not_portable`, `expression_no_ansi_sql`, `expression_missing` |
-| Knecta `data_type` | `datatype` enum | `datatype_opaque`, `datatype_unrecognised`, `is_time_made_explicit` |
+| Knecta `data_type` | `datatype` enum | `datatype_opaque`, `datatype_unrecognised`, `is_time_made_explicit` (the added `dimension.is_time: false` is marked `is_time_implicit: true` in Knecta's entry of the field) |
 | relationship `cardinality` (Knecta extension, SMQ.7) | `cardinality` (`ManyToOne`, `OneToOne`, `OneToMany`) when present | `cardinality_not_representable` (many-to-many), `cardinality_unrecognised` |
 | field `label` | `display_name` | none |
+| metric label (Knecta `label`) | `metrics[].display_name`; no longer repeated in Knecta's entry | none |
 | field `default_aggregation` (Knecta extension, SMQ.8) | `extended_metadata.default_aggregation` when present | `default_aggregation_unrecognised` |
 | dataset `label` | no 0.3 home; stays in the Knecta extension | `dataset_label_nonportable` |
 | model `domains`, dataset `domain` and `domain_reason` (SMQ.19, Knecta extension) | stay in the Knecta extension, so they leave under `nonportable_extensions` with `vendor_name: "KNECTA"`, on the root and on the dataset. 0.3 has no domain concept (`group_labels` groups fields, not datasets) | none: the exporter does not read them |
 | other keys | dropped | `unknown_property_dropped`, `empty_key_dropped` |
 
-**Conformance.** The 0.3 JSON Schema and the 8 official semantic model examples are vendored byte for byte at a pinned commit (`apache/ossie` `ac32edbe3ba1a3c888a22d1eb8a8268a85307860`, schema SHA-256 `b19c09a4f917130f0027e97904497cf72fd643e6c88d4d7631c7f36f0862e244`; details in `apps/api/src/semantic-models/agent/osi/schema/README.md`). `ossie-03-conformance.spec.ts` validates the examples, the exported fixture gold model and the replayed generated model against it, and fails on a deliberately broken document. CI runs it as the "Ossie 0.3 conformance" step of the `api` job. Updating the pin is a deliberate PR.
+**Conformance.** One upstream commit, `5c13e62a31513dc7dd44e9b5e241878016a282b3`, pins the 0.3 core schema (SHA-256 `b19c09a4f917130f0027e97904497cf72fd643e6c88d4d7631c7f36f0862e244`), the ontology and mapping schemas, the vendored examples and the official validator CI runs (details in `apps/api/src/semantic-models/agent/osi/schema/README.md` and `apps/api/src/ontologies/business/spec/README.md`). `ossie-03-conformance.spec.ts` validates the examples, the exported fixture gold model and the replayed generated model against the schema, and fails on a deliberately broken document (the "Ossie 0.3 conformance" step of the `api` job). The job "Official Ossie Validator" runs the upstream validator, schema and semantic checks, on every 0.3 document Knecta writes ([TESTING.md](../TESTING.md#official-ossie-validator)). Updating the pin is a deliberate PR.
 
-**Tracking upstream.** What to watch in `apache/ossie`: the dated list of spec changes (changelog) and the roadmap in the repository, tags (the next release is `0.3.0-incubating`; no tag carries `0.3.0.dev0`), and any change to `core-spec/ossie-schema.json` on `main`. Because 0.3.0.dev0 is mutable, a schema change can make the export invalid without any Knecta change; the pin keeps CI stable and a re-pin shows the difference. The business layer (`docs/specs/ONTOLOGY.md`) follows the same development version at an earlier commit; the two pins are independent and are moved on purpose.
+**Tracking upstream.** What to watch in `apache/ossie`: the dated list of spec changes (changelog) and the roadmap in the repository, tags (the next release is `0.3.0-incubating`; no tag carries `0.3.0.dev0`), and any change to `core-spec/ossie-schema.json`, `ontology/` or `validation/` on `main`. Because 0.3.0.dev0 is mutable, a newer draft can make a document invalid without any Knecta change; the pin keeps CI stable and a re-pin shows the difference.
 
-**Rule.** Storage moves to 0.3 only after a **tagged release**, in its own epic (migration of stored models, validator and generation agent). Importing 0.3 is out of scope here.
+**Rule.** Storage moves to 0.3 only after a **tagged release**, in its own epic (migration of stored models, validator and generation agent).
+
+### Ossie 0.3 import
+
+Issue [#768](https://github.com/marinoscar/knecta/issues/768), epic [#763](https://github.com/marinoscar/knecta/issues/763). [Import and validate](#import-export-and-validate-smq15) also take a document whose root `version` is `0.3.0.dev0`. It is checked against the pinned 0.3 schema, read into the 0.1.1 shape by the pure `agent/osi/ossie-03/import-0.3.ts` (the inverse of the export), and then goes through the same path as a 0.1.1 document. Only 0.1.1 is stored.
+
+| 0.3.0.dev0 | 0.1.1 (stored) |
+|---|---|
+| flat root | `semantic_model[0]` wrapper, `version: "0.1.1"` |
+| `nonportable_extensions` | `custom_extensions` (data as a JSON string); the `KNECTA` entry back under `COMMON`, key `knecta` |
+| `expression.sql`, `nonportable_dialects` | `dialects`: `sql` as `ANSI_SQL`, the others unchanged |
+| `source: { kind: table, identifier }` | `database.schema.table`, quoted where needed (`sources/dataset-source.ts`); a string `source` stays |
+| `datatype` | Knecta `data_type`, only when Knecta's entry has none |
+| `cardinality` | Knecta relationship `cardinality` |
+| field `display_name` (else `label`), metric `display_name` | field `label`, Knecta metric label |
+| `extended_metadata.default_aggregation` | Knecta `default_aggregation`, only when Knecta's entry has none |
+| Knecta `is_time_implicit` | removed, with the `is_time: false` the export added |
+
+What 0.1.1 has no place for is left out and listed in `lossy` (`{ pointer, code, element, detail? }`, `element` null for the model itself; `detail` names a dialect, vendor, type or property, never a value or an expression):
+
+| Code | Left out or kept |
+|---|---|
+| `dialect_dropped` | A dialect 0.1.1 has no name for |
+| `ansi_sql_dialect_dropped` | A second `ANSI_SQL` expression beside `sql` |
+| `vendor_extension_dropped` | An extension of a vendor 0.1.1 has no name for |
+| `label_dropped` | A field `label` beside another `display_name`; on a metric, `display_name` replaces another label of Knecta's entry |
+| `datatype_opaque` | `Opaque`, with no type in Knecta's entry: the field gets no type |
+| `metric_datatype_dropped` | The `datatype` of a metric |
+| `extension_value_kept` | Knecta's entry has another `datatype`, `default_aggregation` or `cardinality`: the entry wins |
+| `dataset_metric_dropped` | A metric of a dataset |
+| `metric_agg_dropped` | A metric that uses another through `AGG(...)` (the whole metric) |
+| `hidden_dropped`, `group_labels_dropped`, `desired_direction_dropped`, `default_time_granularity_dropped` | The extended metadata of that name |
+
+A temporal field that leaves `is_time` unset is a time dimension in 0.3 and is stored as one; this loses nothing and is not listed.
+
+Two things block the import, as problems (422 `IMPORT_INVALID`; on a dry run `valid: false`): `EXPRESSION_NOT_REPRESENTABLE` (no `sql` and no dialect 0.1.1 knows) and `SOURCE_IDENTIFIER_TOO_LONG` (more than three names). A document that fails the 0.3 schema is refused the same way. Pointers, of problems, warnings, `lossy` and the source check, go into the document as given (in a merge, those marked `document: "result"` go into the merged result).
+
+**Round trip.** The export leaves some of the stored wording out, such as the order of dialects or a database a `source` omits. `keepStoredWording` (`interchange/import-ossie-03.ts`) keeps the stored property wherever the stored model, exported and read back, says the same, and the stored `source` for the same table (letter case included). So the 0.3 export of a model, imported back with `mode: replace`, changes nothing. The data of an extension is compared as JSON, not as text. The stored wording is not kept if the result would fail the 0.1.1 schema.
 
 ### Domains (SMQ.19)
 
@@ -1168,7 +1206,7 @@ Errors: 404 unknown model; 428 `PRECONDITION_REQUIRED` (no `If-Match` on `PUT`);
 
 ### Import, export and validate (SMQ.15)
 
-Issue [#323](https://github.com/marinoscar/knecta/issues/323), epic #308. The semantic model is an Ossie 0.1.1 document that can be brought in safely, taken out as YAML or JSON, and checked on demand. Request and response shapes: [`docs/API.md`](../API.md#post-semantic-modelsidimport).
+Issue [#323](https://github.com/marinoscar/knecta/issues/323), epic #308. The semantic model is an Ossie 0.1.1 document that can be brought in safely (a 0.3.0.dev0 one too, [read as 0.1.1](#ossie-03-import)), taken out as YAML or JSON, and checked on demand. Request and response shapes: [`docs/API.md`](../API.md#post-semantic-modelsidimport).
 
 ```
 POST /api/semantic-models/:id/import      (semantic_models:write; If-Match to apply)
@@ -1179,7 +1217,7 @@ GET  /api/semantic-models/:id/export      (semantic_models:read; audited semanti
 **Code.** `apps/api/src/semantic-models/interchange/`: `import-document.ts` is pure (parse, locate problems, map sources, merge, diff) and `semantic-model-interchange.service.ts` reads and writes. Export stays in `SemanticModelsService.exportDocument`; `GET /:id/yaml` delegates to it.
 
 **Import pipeline.**
-1. **Parse.** Text is read as YAML with the core schema (a date-like value stays a string) or, with `format: json`, as strict JSON; an object is taken as is. A parse error gives a line and column, never a snippet. A document that expands past 200,000 values (YAML aliases) is refused. A root `version` other than `0.1.1` is refused with `OSSIE_VERSION_UNSUPPORTED`: importing the 0.3 shape is a later decision.
+1. **Parse.** Text is read as YAML with the core schema (a date-like value stays a string) or, with `format: json`, as strict JSON; an object is taken as is. A parse error gives a line and column, never a snippet. A document that expands past 200,000 values (YAML aliases) is refused. A root `version` other than `0.1.1` or `0.3.0.dev0` is refused with `OSSIE_VERSION_UNSUPPORTED`; a 0.3 document is first [read as 0.1.1](#ossie-03-import).
 2. **Check.** The same steps as a PATCH: the structural validator on a copy (auto-fixes recorded in `fixedIssues`), normalization, then the pinned Ossie 0.1.1 schema. Structural messages are turned into JSON Pointers (`Dataset[i].fields[j]` → `/semantic_model/0/datasets/i/fields/j`); every problem carries the element it falls in, so a screen can jump to it.
    **Map sources** (both modes, before the merge). Each dataset of the imported document goes to a source of the model: by its `source_key`, else by the database its `source` names, both looked up in the request's `sourceMap` (`{ "<database or source_key>": "<source key of the model>" }`, letter case ignored) first. With one source, a database that the stored document already names is that source's, and a dataset with no database and no key goes to it. A dataset that no source covers, or more than one, is 422 `IMPORT_SOURCE_UNMAPPED` with `details.unmapped: [{ dataset, source }]`, on a dry run too (other problems are reported first). `source_key` is rewritten to the model's key: on every dataset of a model with several sources, and with one source only where the document states a key. The text of `source` does not change. A dry run returns `sourceMapping: [{ dataset, sourceKey }]` (#639).
 3. **Merge** (mode `merge`). The imported document must pass the schema on its own; it is merged into the stored (normalized) document by name and the result must pass both checks. Merge never removes an element: model-level and dataset properties given replace the stored ones and those left out stay; fields, dataset metrics, relationships and model metrics are replaced whole by name; new names are appended in import order.
@@ -1187,19 +1225,20 @@ GET  /api/semantic-models/:id/export      (semantic_models:read; audited semanti
 5. **Source check.** Each dataset `source` is looked up on the connection of its own source through the discovery service (catalog listing, read-only, one call per database and schema, at most 20 for each source, sources in parallel). The result is `sources`, in a dry run too. Missing: warning `SOURCE_NOT_FOUND`. A lookup that cannot run: `inconclusive`, never passed.
 6. **Apply** (not on a dry run; `If-Match` required). In one transaction the version is compared and set (409 when another write came first), the document, stats and Ossie columns are stored, and `syncElements` reconciles the rows (origin `imported` for new rows; renames keep their row). Rows of added and changed elements are then reset to `origin: imported`, `needs_review`, `not_checked`, with evidence and decision cleared. A no-op import writes nothing and keeps the version.
 
-**Validate.** Without a body the stored model is checked and its Ossie columns (`spec_*`) are updated; with a document, that document is checked and nothing is stored. The answer separates `ossie` (the schema, with its version) and `knecta` (structural and reference checks and the sources).
+**Validate.** Without a body the stored model is checked and its Ossie columns (`spec_*`) are updated; with a document, that document is checked and nothing is stored. The answer separates `ossie` (the schema of the document's version) and `knecta` (structural and reference checks and the sources), and lists in `lossy` what an import of a 0.3 document would leave out.
 
-**Audit and logs.** `semantic_model.imported` (applied imports only) and `semantic_model.exported` (downloads) hold ids, mode, format, spec, counts per kind, warning counts and the source check outcome. Never a document, a description, an expression or a source name: logs carry ids and counts too.
+**Audit and logs.** `semantic_model.imported` (applied imports only) and `semantic_model.exported` (downloads) hold ids, mode, format, spec (an import: `specVersion` and the count `lossyMappings`), counts per kind, warning counts and the source check outcome. Never a document, a description, an expression or a source name: logs carry ids and counts too.
 
 **Web** (`apps/web/src/components/semantic-models/interchange/`, service `apps/web/src/services/semanticModelInterchange.ts`):
-- **Import** (`ImportModelDialog`, full screen below `sm`): choose a file (or drop one; `.yaml`, `.yml`, `.json`, at most 1 MB, the format follows the extension) or paste the text; format YAML or JSON; mode **Merge** (the default; the label says merge never removes an element) or **Replace**. **Dry run** sends `dryRun: true` and shows the totals, a table of added, changed and removed per kind with the element keys, the source check (all found, N not found, *inconclusive* or *not checked*: never shown as passed), the warnings, the auto-fixes and the problems. **Apply import** is enabled only after a valid dry run of the same text, format and mode that changes something; it sends `If-Match: <modelVersion>`. A 409 offers **Reload**; a 422 shows the API's message and `details.problems`. Afterwards the page reloads the model and the review counts.
+- **Import** (`ImportModelDialog`, full screen below `sm`): choose a file (or drop one; `.yaml`, `.yml`, `.json`, at most 1 MB, the format follows the extension) or paste the text; format YAML or JSON; mode **Merge** (the default; the label says merge never removes an element) or **Replace**. **Dry run** sends `dryRun: true`; for a 0.3 document it shows the version read, that 0.3 is a development version and the model is stored as 0.1.1, and what will be left out, by reason (`Ossie03Notice`; the Validate dialog shows the same). It shows the totals, a table of added, changed and removed per kind with the element keys, the source check (all found, N not found, *inconclusive* or *not checked*: never shown as passed), the warnings, the auto-fixes and the problems. **Apply import** is enabled only after a valid dry run of the same text, format and mode that changes something; it sends `If-Match: <modelVersion>`. A 409 offers **Reload**; a 422 shows the API's message and `details.problems`. Afterwards the page reloads the model and the review counts.
   - **Which connection is each source?** (#647, `ImportSourceStep`, `importSources.ts`). When a dry run answers 422 `IMPORT_SOURCE_UNMAPPED`, the dialog lists each database or source key of the document that the model does not have, with its datasets and a connection to choose among the model's sources. **Dry run** waits until each has one; the choices go as `sourceMap` with the dry run and the apply, and are forgotten when the document changes. A dataset that states neither a source key nor a database cannot be placed here: its `source` must be written as `database.schema.table` in the document. With several sources, a preview also shows **Datasets per connection** and groups the datasets not found or not looked up by connection (**Connection not known** when it cannot be told).
 - **Problems** (`ProblemList`) show the check that found each one (Ossie schema, Knecta, parse), the pointer, the line in the text (pasted or chosen YAML, through `yamlPointer.ts`) and, where the element is on the model page, a link to its tab: `/semantic-models/:id/<datasets|relationships|metrics>?element=<key>`. In the import dialog an element the import would add has no link.
+- **YAML tab**: text that says it is 0.3 cannot be saved there; Validate checks it and Import brings it in.
 - **Validate against Ossie** (`OssieValidationDialog`) calls `POST /validate` without a body, shows the two results (Ossie schema with its version; Knecta problems, warnings, auto-fixes and the source check), and the page reloads so the header chips show the stored result.
-- **Export** is a header menu: YAML or JSON, Ossie 0.1.1 or Ossie 0.3 (marked development, export only). It downloads `GET /export?format=&spec=` and reads its headers: a development version, `X-Ossie-Lossy-Mappings` above 0 or `X-Ossie-Schema-Valid: false` turn the confirmation into a warning that says so.
-- Tests: `interchange/__tests__/` (dialog, words), `src/__tests__/pages/SemanticModelDetailPage.test.tsx`, `src/__tests__/components/semantic-models/YamlEditor.test.tsx`. Screenshots: `semantic-model-import`, `semantic-model-import-connections`, `semantic-model-import-connections-checked` and `semantic-model-validate` in `scripts/ux-screens/web.mjs`.
+- **Export** is a header menu: YAML or JSON, Ossie 0.1.1 or Ossie 0.3 (marked development). It downloads `GET /export?format=&spec=` and reads its headers: a development version, `X-Ossie-Lossy-Mappings` above 0 or `X-Ossie-Schema-Valid: false` turn the confirmation into a warning that says so.
+- Tests: `interchange/__tests__/` (dialog, words), `src/__tests__/pages/SemanticModelDetailPage.test.tsx`, `src/__tests__/components/semantic-models/YamlEditor.test.tsx`. Screenshots: `semantic-model-import`, `semantic-model-import-connections`, `semantic-model-import-connections-checked`, `semantic-model-import-ossie-03` and `semantic-model-validate` in `scripts/ux-screens/web.mjs`.
 
-**Tests.** `src/semantic-models/interchange/import-document.spec.ts` (parse, pointers, merge, diff, sources), `test/semantic-model-import.integration.spec.ts` (RBAC, status codes, audit) and `test/semantic-model-import.pg.integration.spec.ts` (opt-in with `IMPORT_IT_DATABASE`: export then import is a no-op, a dry run changes nothing, merge never removes, element rows, validate).
+**Tests.** `src/semantic-models/interchange/import-document.spec.ts` (parse, pointers, merge, diff, sources), the `ossie-03` import specs, `test/semantic-model-import.integration.spec.ts` (RBAC, status codes, audit) and `test/semantic-model-import.pg.integration.spec.ts` (opt-in with `IMPORT_IT_DATABASE`: export then import is a no-op, a dry run changes nothing, merge never removes, element rows, validate).
 
 ---
 
@@ -1987,7 +2026,7 @@ To ensure 100% accuracy of database field metadata, the agent uses a hybrid appr
 
 Issue #312, epic #308. Every write of a semantic model is checked against the official Ossie JSON Schema.
 
-**Schema source.** The pinned schema `osi-0.1.1-rc1` (no final `0.1.1` tag exists; the repository lists only this one) is vendored at `apps/api/src/semantic-models/agent/osi/schema/osi-schema-0.1.1.json` with its tag, commit and SHA-256 recorded in the `README.md` beside it and in `OSSIE_SCHEMA_SOURCE` (`ossie-schema-validator.ts`); a test fails if the file changes without them. Nothing fetches it at validation time (`OsiSpecService` still fetches the spec text for prompts only). Ossie `main` (0.3.0.dev0) has a different shape; the 0.3 export is SMQ.17 (#325).
+**Schema source.** The pinned schema `osi-0.1.1-rc1` (no final `0.1.1` tag exists; the repository lists only this one) is vendored at `apps/api/src/semantic-models/agent/osi/schema/osi-schema-0.1.1.json` with its tag, commit and SHA-256 recorded in the `README.md` beside it and in `OSSIE_SCHEMA_SOURCE` (`ossie-schema-validator.ts`); a test fails if the file changes without them. Nothing fetches it at validation time (`OsiSpecService` still fetches the spec text for prompts only). Ossie `main` (0.3.0.dev0) has a different shape; it is read and written through adapters ([export](#ossie-03-export-smq17), [import](#ossie-03-import)).
 
 **Validator.** `OssieSchemaValidator` (ajv, draft 2020-12) returns `{ valid, specVersion, problems: [{ pointer, message }], truncated }`. Problems are capped; messages never include a value from the document.
 
