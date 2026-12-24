@@ -81,7 +81,9 @@ describe('choosing how to start', () => {
     open({ source: null });
     expect(screen.getByRole('radio', { name: /From a table/ })).toBeDisabled();
     expect(screen.getByRole('radio', { name: /By hand/ })).toBeChecked();
-    expect(screen.getByText(/connection of this model was deleted/)).toBeInTheDocument();
+    // The table and, since #672, the query both need the connection
+    expect(screen.getByRole('radio', { name: /From a query/ })).toBeDisabled();
+    expect(screen.getAllByText(/connection of this model was deleted/)).toHaveLength(2);
   });
 });
 

@@ -65,6 +65,8 @@ export interface ElementEditorDialogProps<R extends CheckElementResult = CheckEl
   saveLabel?: string;
   /** Line above the YAML ("One relationship in Ossie 0.1.1. A change here is also in the form."). */
   yamlNote?: string;
+  /** More chips after the status chips of the header ("Query tested"). */
+  headerChips?: ReactNode;
 }
 
 const STEP_TEXT = { write: 'Saving...', check: 'Saved. Running the check on the data source...', accept: 'Accepting...' } as const;
@@ -112,6 +114,7 @@ export function ElementEditorDialog<R extends CheckElementResult = CheckElementR
   footerHint,
   saveLabel = 'Save',
   yamlNote,
+  headerChips,
 }: ElementEditorDialogProps<R>) {
   const { isPhone, isDesktop } = useBreakpoint();
   const titleId = useId();
@@ -123,6 +126,7 @@ export function ElementEditorDialog<R extends CheckElementResult = CheckElementR
     <>
       <ReviewStatusChip reviewStatus={e.element?.reviewStatus ?? 'needs_review'} checkStatus={e.element?.checkStatus ?? 'not_checked'} />
       <CheckChip status={e.checkStatus} />
+      {headerChips}
     </>
   );
   const close = (

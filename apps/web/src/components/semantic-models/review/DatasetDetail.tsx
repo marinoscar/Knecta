@@ -15,6 +15,8 @@ import type { ModelElement } from '../../../services/semanticModelElements';
 import { CodeText, PanelField, ReopenButton, ReviewStatusChip } from './ReviewParts';
 import { reasonSentence } from './reasonSentences';
 import { datasetView, domainsTabPath, findDataset, uniqueKeyBasis } from './datasetDocument';
+import { QueryChip, ReadsChips } from '../authoring/dataset/query/QueryParts';
+import { isQueryDataset, tablesNamedIn } from '../authoring/dataset/query/queryDataset';
 
 export interface FailedTable {
   table: string;
@@ -96,6 +98,9 @@ export function DatasetDetail({
 }: DatasetDetailProps) {
   const fragment = findDataset(document, datasetKey);
   const view = datasetView(fragment, datasetKey);
+  /** The source is a query (#672): shown as the tables it reads, not as a long text. */
+  const ofQuery = isQueryDataset(fragment);
+  const reads = ofQuery ? tablesNamedIn(view.source) : [];
   const reopen = canWrite && element && onReopen ? <ReopenButton reviewStatus={element.reviewStatus} onClick={onReopen} disabled={reopening} /> : null;
   const edit = (
     <Button variant="outlined" startIcon={<EditIcon aria-hidden />} onClick={onEdit} sx={{ minHeight: 44 }}>
@@ -160,10 +165,11 @@ export function DatasetDetail({
             ) : (
               <Chip size="small" variant="outlined" label={`Domain: ${view.domain}`} sx={{ maxWidth: '100%' }} />
             ))}
+          {ofQuery && <QueryChip />}
           {element && <ReviewStatusChip reviewStatus={element.reviewStatus} checkStatus={element.checkStatus} />}
           {canWrite && edit}
           {reopen}
-          {canGenerate && onRegenerate && view.source && <RegenerateButton onClick={onRegenerate} />}
+          {canGenerate && onRegenerate && view.source && !ofQuery && <RegenerateButton onClick={onRegenerate} />}
           {canWrite && onAcceptAll && (
             <Button
               variant="contained"
@@ -193,7 +199,13 @@ export function DatasetDetail({
 
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(3, minmax(0, 1fr))' }, gap: 2, mb: 2 }}>
         <PanelField label="Source">
-          {view.source ? <CodeText>{view.source}</CodeText> : <Typography variant="body2" color="text.secondary">Not recorded</Typography>}
+          {ofQuery ? (
+            reads.length > 0 ? <ReadsChips tables={reads} label="A query that reads" /> : <Typography variant="body2">A query. Edit shows it.</Typography>
+          ) : view.source ? (
+            <CodeText>{view.source}</CodeText>
+          ) : (
+            <Typography variant="body2" color="text.secondary">Not recorded</Typography>
+          )}
         </PanelField>
         <PanelField label="Primary key">
           <Keys columns={view.primaryKey} />
