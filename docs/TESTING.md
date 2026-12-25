@@ -977,6 +977,7 @@ node scripts/field-test.mjs --cleanup --out field-test-results/first          # 
 ```
 
 - **One chat per question**, named `Field test <id>`, `--parallel` at a time (default 3). Follow-ups go to the same chat. A clarification question gets the reply of the file, at most three times. `--timeout` (default 1,200 s) limits one question with its follow-ups and replies; an answer that passes it goes on running on the server.
+- **Behind an HTTPS proxy,** Node needs `NODE_USE_ENV_PROXY=1` to use `HTTPS_PROXY`.
 - **The stored message is the result.** When the stream drops, the script polls the message until it ends. When the drop came before the run started, it opens the stream again.
 - **Output:** `<out>/results.json`, written after every turn, and `<out>/results.md` with totals per group and one row per turn: status, seconds, model calls, the longest call and the largest reply (from the traces), tokens, queries, tier, signals, guard outcomes and the Deep research budget. A field the deployed version does not record yet is null. The default folder is `field-test-results/<time>`, which git ignores.
 - **No question, answer, SQL, row or date of the data** is in these files. `--keep-answers` adds `<out>/answers.json` with the stored messages, which hold all of them, and is refused for a folder that git would track.

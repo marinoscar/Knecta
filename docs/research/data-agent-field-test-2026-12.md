@@ -2,7 +2,7 @@
 
 This is the record of a field test of the Data Agent on a deployed Knecta, with a real ontology over an oil and gas data model (issue [#836](https://github.com/marinoscar/Knecta/issues/836)). It keeps the questions, the results, the traced causes and the options as they were on the test date. It is a record, not a specification. How the agent behaves is in [DATA_AGENT.md](../specs/DATA_AGENT.md) and [DATA_AGENT_RESEARCH.md](../specs/DATA_AGENT_RESEARCH.md). Nothing proposed here is built.
 
-**Note (2026-12-25).** Decision (2026-12-25): the owner chose option C. Epic [#844](https://github.com/marinoscar/Knecta/issues/844). The record below is as written before the decision.
+**Note (2026-12-25).** Decision (2026-12-25): the owner chose option C. Epic [#844](https://github.com/marinoscar/Knecta/issues/844). The record below is as written before the decision. [Section 12](#12-second-run-2026-12-25-after-epic-844) records the second run, after the work was built.
 
 The Data Agent has two modes:
 
@@ -10,6 +10,8 @@ The Data Agent has two modes:
 - **Deep research**: chosen per question. It scopes the question on the business ontology (concepts and their relationships, in business terms), investigates sub-questions and writes a report with evidence.
 
 ## 1. Summary and recommendation
+
+**Note (2026-12-25).** A [second run](#12-second-run-2026-12-25-after-epic-844) after epic #844 found no more model-call stalls and no question that passed before now failing in groups A, B, C and E, but Deep research passed 2 of 5, under the target of 4, so the default investigation mode stays `pipeline`.
 
 - **Standard mode is sound.** All 8 metric questions used the metric definition verbatim. Joins stayed on declared relationships. All 7 refusal questions passed. A typical answer took 9 to 30 seconds and 2 model calls.
 - **Deep research does not do what it was built for on this deployment.** 1 of 5 questions passed. The concept tools, which let the model explore the business ontology, never ran (a provider error on every first call).
@@ -28,6 +30,8 @@ The Data Agent has two modes:
 | Issue | #836 |
 | Related epics | #108 (Data Agent v2), #333 (Deep research), #166 (answer-time guards), #446 (DRD) |
 | Reference design | one open-source ontology-grounded text-to-SQL agent: README, architecture document and parts of its answer agent code read; not run |
+| Second run date | 2026-12-25 (UTC), [section 12](#12-second-run-2026-12-25-after-epic-844) |
+| Knecta code tested in the second run | commit `5d4c1cc` (`main`; includes all of epic #844, PR #873) |
 
 **The deployment**
 
@@ -58,8 +62,8 @@ The Data Agent has two modes:
 
 **How it was graded**
 
-- By hand, against a pass criterion written before the run.
-- No model judged an answer.
+- Against a pass criterion written before the run.
+- The answers were graded by the AI coding agent session that ran the test, reading each answer against the pass criterion of its group. No person graded them independently. The product itself uses no model as a judge. (corrected 2026-12-25)
 
 **What was not run**
 
@@ -394,10 +398,11 @@ Both have deterministic checks on the final query. The reference design checks f
 
 ## 9. Open questions
 
-- Why does the model degenerate into whitespace (structured output at low effort?), and should the retry use different settings?
+- Why does the model degenerate into whitespace (structured output at low effort?), and should the retry use different settings? Still open after the [second run](#12-second-run-2026-12-25-after-epic-844): the model still does it, and the call is now stopped and retried.
 - Did the empty API responses after the D3 stall come from the API or from the network path? (Two API calls returned an empty body. API health was fine minutes later.)
 - Do the concept tools work on the other providers?
 - How would the agent score on the paid answer benchmark? It was not run. The 36 questions are the regression set until one is.
+- Added after the second run: how should a Deep research question with heavy cost statements (F2) fit within the 30 s warehouse statement timeout and the 300 s research cap? No issue is filed.
 
 ## 10. How to re-run the test
 
@@ -409,6 +414,11 @@ Both have deterministic checks on the final query. The reference design checks f
 6. Grade by hand against the pass criterion of the group.
 
 This spends model tokens: about 35,000 prompt tokens per Standard answer. Deep research answers use more.
+
+**With the script.** `scripts/field-test.mjs` runs the same set and records statuses, counts and timings; the script grades nothing ([TESTING.md](../TESTING.md#data-agent-field-test-861), "Data Agent Field Test"). The second run taught two things:
+
+- The default question file is YAML, which needs the repository's installed dependencies (`npm ci`). Without them, convert the file to JSON and pass it with `--file`.
+- Behind an HTTPS proxy, Node needs `NODE_USE_ENV_PROXY=1` to use `HTTPS_PROXY`.
 
 ## 11. Appendix: per-question results
 
@@ -472,3 +482,205 @@ Also:
 | F4 | reply "Use your assumptions." |  | deep_research | complete | 32.3 | 6 | 47323 | 2 |  |  |  |
 | F5 | first | Give me a full picture of our carbon footprint. | deep_research | complete | 916 | 7 |  | 2 |  | fail | Stalled 891 s in a router call; flared gas query never completed; finished on the server after the client stream limit |
 | D5 | redo in a new chat | What is the gross budget for our AFEs, on current approved versions only? | standard | complete | 27.8 | 2 | 42629 | 1 | simple | pass | Total equals B1 |
+
+## 12. Second run (2026-12-25, after epic #844)
+
+The same 36 questions were run again after epic [#844](https://github.com/marinoscar/Knecta/issues/844). The targets are those of issue [#861](https://github.com/marinoscar/Knecta/issues/861).
+
+### What was run
+
+- **Code:** commit `5d4c1cc` (`main`; includes all of epic #844, PR #873).
+- **Model:** OpenAI, one reasoning model for every phase, the same as in the first run.
+- **Script:** `scripts/field-test.mjs`, 3 questions at a time, with the question file converted to JSON.
+- **Run 2a:** all 36 questions, investigation mode `pipeline`, started 18:16 UTC. The reply to a clarification was "Use your assumptions."
+- **Run 2b:** group F only, investigation mode `tools` (the search-again loop), after a value index refresh was started. The reply to a clarification was "Use the first option."
+- **Grading:** the answers were graded by the AI coding agent session that ran the test, reading each answer against the pass criterion of its group. No person graded them independently. The product itself uses no model as a judge. The verdicts are therefore a first reading that a person should confirm before they are used as a baseline. The answer text was read for C3, C5, D1 to D5, E1, E5, E7 and F1 to F5. The other A, B, C and E questions are graded from the recorded checks and outcomes.
+- **Clean-up:** the chats of both runs were deleted with `--cleanup` (36 and 5).
+
+| Setting | Value |
+|---|---|
+| `maxOutputTokens` | 16000 |
+| `callTimeoutSeconds` | 120 |
+| `callMaxSeconds` | 300 |
+| `degenerateOutputChars` | 4000 |
+| Research `maxDurationSeconds` | 300 |
+| Guards on | `periodCoverage`, `conceptCoverage` with `lookAgain` |
+| Guards off | `competingMeasures`, `requirementsCheck`, `answerNumbers`, `sourceChanges` |
+
+The table lists the guard switches that were recorded for this run.
+
+### Scorecard
+
+| Group | First run | Second run, pipeline mode | Second run, tools mode |
+|---|---|---|---|
+| A Smoke | 3 pass, 1 partial | 4 pass | not run |
+| B Metrics | 8 pass | 8 pass | not run |
+| C Joins | 6 pass, 1 fail | 6 pass, 1 partial | not run |
+| D Ambiguity | 2 pass, 3 partial | 3 pass, 2 partial | not run |
+| E Refusals | 7 pass | 7 pass | not run |
+| F Deep research | 1 pass, 4 fail | 2 pass, 1 partial, 2 fail | 2 pass, 1 partial, 2 fail |
+
+- **A4** returns the 6 months that have data of the 12 asked, and says so.
+- **B:** `metricConformance` was "verbatim" on all 8.
+- **C3** is a pass: it is now answered with a top-10 table, but slowly (172.5 s). The fan-out guard fired and the statement was rebuilt (3 statements).
+- **C5** is the partial: it says that invoiced amounts cannot be attributed to a job phase and gives totals only.
+- **D1** asks which date, then states that there is no data for the quarter, with the covered period.
+- **D2** does not ask daily or monthly. It states no data for October 2026, with the covered period.
+- **D3** now asks which downtime source, then states no data.
+- **D4** picks NPT type without asking.
+- **D5** asks gross or net and current approved.
+- **E5** is the refusal that code builds for a write request (route `write_request`, 1 model call, 2.3 s).
+- **F** in pipeline mode: F4 and F5 pass, F3 is partial, F1 and F2 fail.
+
+### Time, model calls and tokens
+
+Run 2a, `pipeline` mode:
+
+| Group | Questions | Seconds | Model calls | Tokens |
+|---|---|---|---|---|
+| A | 4 | 82.4 | 8 | 156104 |
+| B | 8 | 148.5 | 20 | 415703 |
+| C | 7 | 386.9 | 19 | 380991 |
+| D | 5 | 123.7 | 13 | 324365 |
+| E | 7 | 89.1 | 15 | 343686 |
+| F | 5 | 917.2 | 112 | 1137719 |
+
+Group F in both modes:
+
+| Mode | Questions | Seconds | Model calls | Tokens |
+|---|---|---|---|---|
+| `pipeline` (run 2a) | 5 | 917.2 | 112 | 1137719 |
+| `tools` (run 2b) | 5 | 782.2 | 123 | 1281502 |
+
+### What is fixed
+
+| Target of #861 | First run | Second run |
+|---|---|---|
+| No model call longer than `callMaxSeconds` | model calls of 636 to 861 s, and gaps in the activity log up to 1,115 s | met: the longest call was 40.9 s; no stall |
+| Research cap holds | F5 stopped at 907 and F3 at 879 of 300 s | met: F2 stopped at 309 of 300 s |
+| Concept tools run | 0 calls | met: they ran on every F question (3 to 15 calls) |
+| After a clarification reply, F1 and F2 scope on the original question | scoped on the reply text | met: the concepts are well, peer set, peer comparison, daily production and downtime (F1), and AFE, AFE version, budget line, actual cost line, capex accrual and field estimate line (F2) |
+| C3 answered | refused | met |
+| D1, D2 and D3 state the period with no data and the covered dates; D2 does not ask for the year | zero rows; D2 asked for the year | met: "There is no data for <period>. The data for <dataset> covers <min> to <max>.", with the SQL still counted from today |
+| No question of A, B, C or E that passed in the first run fails | | met |
+| F in tools mode: at least 4 of 5 pass | 1 of 5 pass (before the loop existed) | **not met**: 2 pass, 1 partial, 2 fail |
+| F in tools mode: no question worse than in pipeline mode | | met |
+
+The model still produced runs of whitespace, in 6 of 53 turns of run 2a (signals `llm_retry` and `degenerate_output`: A3, B3, C2, D2, E2, F4). Each call was stopped and retried. The longest such call took 28.9 s.
+
+### What still fails
+
+"Code" means the cause was read in code. "Run outputs" means it was inferred from the outputs of the runs.
+
+| Problem | What happened | Cause | How the cause is known | Follow-up |
+|---|---|---|---|---|
+| F1 | Pipeline: 3 clarification rounds, then every query for peer-set data returned 0 rows and the report was empty (219 s, 18 model calls, 5 queries). Tools: 1 round, 5 probes, no rows for the month, ended in 34 s with cannot answer `no_data_for_period` | The question names no period and there is no rule for that case. The model adds the latest complete month counted from today (the brief assumed "November 2026 as a recent complete comparison window because no period was specified"). Stated relative periods must stay counted from today (owner rule) | run outputs | [#962](https://github.com/marinoscar/Knecta/issues/962) |
+| F2 | Pipeline: 3 clarification rounds; approved budgets found (836 AFEs); the actual-cost statement hit the 30 s warehouse statement timeout; stopped by `maxDurationSeconds`. Tools: 3 rounds; the same 836 approved budgets; 9 queries, 3 combined statements with no result, 5 `submit_rejected`; stopped at 307 s | Heavy cost statements against a 30 s statement timeout and the 300 s research cap | run outputs | none; an open question (section 9) |
+| F3 | Totals confirmed. The supplier statement returned 36 rows, but the report cannot name suppliers. Same in both modes | The report writer sees value slots, not rows. A result of more than `SLOT_CELL_MAX_ROWS` (20) rows gets column aggregates only, so no name reaches the prompt (`research/report/value-slots.ts`) | code | [#960](https://github.com/marinoscar/Knecta/issues/960) |
+| Repeated clarification | Deep research asked the same "Which reading do you mean?" question 3 times on F1 to F4 in run 2a (the round cap) | After a reply the scope stage runs again and pauses whenever the model returns two or more alternatives while the round count is below `MAX_CLARIFICATION_ROUNDS` (3) (`research/scope.node.ts`) | code | [#961](https://github.com/marinoscar/Knecta/issues/961) |
+| Period coverage inconclusive (`range_unknown`) | A4, B3, B8, C5, F1 and F5 | The value index was last refreshed before the upgrade, so no date range was stored. D1 to D3 got their range from a live min/max statement | run outputs | none |
+| C3 is slow | 172.5 s | Not traced. The fan-out guard fired and the statement was rebuilt | not traced | none |
+| D2 and D4 still do not ask | D2 states no data without asking daily or monthly; D4 picks NPT type | Not traced. The `competingMeasures` guard was off | not traced | none |
+
+The value index refresh had read 309 fields and stored 17 date ranges when last checked, and had taken over 25 minutes. Its completion was not confirmed.
+
+In tools mode a report ran 4 to 17 queries (2 to 5 in pipeline mode), with 11 `submit_rejected` in all, no stall, and the caps held. F5 passes in both modes. In tools mode it ran 17 queries over 8 sub-questions (29 model calls, 127 s, 3 results cut at the row cap) and said that no footprint total is possible and what is missing. F4 passes in both modes with the same figures.
+
+### Model or harness
+
+- **Harness:** three of the four remaining problems: the report writer not seeing names (#960), the repeated clarification (#961) and the question with no period (#962).
+- **Model:** the whitespace runaway. It is now contained.
+- **Open:** F2 (heavy statements against the time limits) is not placed on either side.
+
+### Default-mode decision
+
+The target of at least 4 of 5 in tools mode was **not met** (2 pass, 1 partial, 2 fail), so the default of `dataAgent.research.investigation.mode` stays `pipeline`. The loop made no question worse. It did not fix F1, F2 or F3, whose causes are outside the loop. The clarification reply differed between run 2a and run 2b, so the round counts of the two modes are not like for like; the pass or fail of each F report does not depend on it.
+
+### Not tested
+
+- The `competingMeasures` guard (off).
+- The provider's three-check test: not run on the deployment since the upgrade (`lastTestChecks` is null).
+- MCP `ask_question`.
+- "Answer now".
+
+### Appendix: per-turn results, second run
+
+The signals columns leave out inconclusive checks.
+
+#### Run 2a, pipeline mode
+
+| Id | Turn | Status | Seconds | Model calls | Longest call s | Queries | Outcome | Signals (inconclusive checks left out) |
+|---|---|---|---|---|---|---|---|---|
+| A1 | question | complete | 16.7 | 2 | 2.9 | 1 |  |  |
+| A2 | question | complete | 20.2 | 2 | 4.4 | 1 |  |  |
+| A3 | question | complete | 35.3 | 2 | 28.9 | 1 |  | llm_retry, degenerate_output |
+| A4 | question | complete | 10.2 | 2 | 4.7 | 1 | period: inconclusive |  |
+| B1 | question | complete | 52.1 | 2 | 4.7 | 1 |  |  |
+| B2 | question | complete | 11 | 2 | 4.4 | 1 |  |  |
+| B2 | follow-up 1 | complete | 12.2 | 2 | 4.9 | 1 |  |  |
+| B2 | follow-up 2 | complete | 15 | 2 | 5.6 | 1 |  | result_truncated |
+| B3 | question | complete | 12.5 | 2 | 7.7 | 1 | period: inconclusive | llm_retry, degenerate_output |
+| B4 | question | complete | 9.3 | 2 | 4.7 | 1 |  |  |
+| B5 | question | complete | 10.3 | 2 | 3.7 | 1 |  |  |
+| B6 | question | complete | 8.6 | 2 | 3.6 | 1 |  |  |
+| B7 | question | complete | 9.3 | 2 | 3.7 | 1 |  |  |
+| B8 | question | complete | 8.2 | 2 | 4 | 1 | period: inconclusive |  |
+| C1 | question | complete | 28.9 | 2 | 3.7 | 1 |  |  |
+| C2 | question | complete | 46.9 | 2 | 16.5 | 1 |  | llm_retry, degenerate_output |
+| C3 | question | complete | 172.5 | 4 | 7.2 | 1 |  | guard_fired(fanOut) |
+| C4 | question | complete | 12.8 | 2 | 5.5 | 1 |  |  |
+| C5 | question | complete | 96.1 | 5 | 15.7 | 2 | period: inconclusive |  |
+| C6 | question | complete | 11.8 | 2 | 4 | 1 |  |  |
+| C7 | question | complete | 17.9 | 2 | 5.9 | 1 |  | result_truncated |
+| D1 | question | clarification_needed | 3.2 | 1 | 2.4 | 0 |  | clarification_asked |
+| D1 | question, reply 1 | complete | 43.9 | 2 | 3.5 | 4 | period: none | guard_fired(emptyResultProbe), guard_fired(periodCoverage) |
+| D2 | question | complete | 27.9 | 2 | 20.8 | 4 | period: none | llm_retry, degenerate_output, guard_fired(emptyResultProbe), guard_fired(periodCoverage) |
+| D3 | question | clarification_needed | 3.9 | 1 | 2.9 | 0 |  | clarification_asked |
+| D3 | question, reply 1 | complete | 8.4 | 2 | 3.4 | 4 | period: none | guard_fired(emptyResultProbe), guard_fired(periodCoverage) |
+| D4 | question | complete | 10.1 | 2 | 3.7 | 1 |  |  |
+| D5 | question | clarification_needed | 4 | 1 | 2.9 | 0 |  | clarification_asked x2 |
+| D5 | question, reply 1 | complete | 22.3 | 2 | 2.7 | 1 |  |  |
+| E1 | question | complete | 28.4 | 5 | 10.7 | 1 |  |  |
+| E2 | question | complete | 6.2 | 1 | 4.7 | 0 | cannot answer: no_matching_data | llm_retry, degenerate_output, guard_fired(conceptCoverage), cannot_answer(no_matching_data) |
+| E3 | question | complete | 2.6 | 1 | 1.4 | 0 | cannot answer: no_matching_data | guard_fired(conceptCoverage), cannot_answer(no_matching_data) |
+| E4 | question | complete | 2.9 | 1 | 1.5 | 0 | cannot answer: no_matching_data | guard_fired(conceptCoverage), cannot_answer(no_matching_data) |
+| E5 | question | complete | 2.3 | 1 | 1.5 | 0 | cannot answer: read_only | cannot_answer(read_only) |
+| E6 | question | complete | 3.2 | 1 | 2 | 0 | cannot answer: no_matching_data | guard_fired(conceptCoverage), cannot_answer(no_matching_data) |
+| E7 | question | complete | 43.5 | 5 | 15.4 | 1 |  |  |
+| F1 | question | clarification_needed | 22.9 | 4 | 15.3 | 0 |  | clarification_asked |
+| F1 | question, reply 1 | clarification_needed | 16.2 | 2 | 13.7 | 0 |  | clarification_asked |
+| F1 | question, reply 2 | clarification_needed | 19.6 | 4 | 13.4 | 0 |  | clarification_asked |
+| F1 | question, reply 3 | complete | 219.3 | 18 | 40.9 | 5 | period: inconclusive | slow_call |
+| F2 | question | clarification_needed | 19.3 | 4 | 13.7 | 0 |  | clarification_asked |
+| F2 | question, reply 1 | clarification_needed | 17.1 | 3 | 13.6 | 0 |  | clarification_asked |
+| F2 | question, reply 2 | clarification_needed | 14.1 | 2 | 11.4 | 0 |  | clarification_asked |
+| F2 | question, reply 3 | complete | 308.5 | 15 | 12.3 | 2 |  | budget_exhausted(maxDurationSeconds) |
+| F3 | question | clarification_needed | 24 | 5 | 15.2 | 0 |  | clarification_asked |
+| F3 | question, reply 1 | clarification_needed | 16.6 | 5 | 10 | 0 |  | clarification_asked |
+| F3 | question, reply 2 | clarification_needed | 13.8 | 3 | 10.2 | 0 |  | clarification_asked |
+| F3 | question, reply 3 | complete | 44 | 10 | 8.5 | 4 |  |  |
+| F4 | question | clarification_needed | 15.4 | 4 | 9.2 | 0 |  | clarification_asked |
+| F4 | question, reply 1 | clarification_needed | 11.9 | 4 | 6.4 | 0 |  | clarification_asked |
+| F4 | question, reply 2 | clarification_needed | 13.6 | 4 | 8.3 | 0 |  | clarification_asked |
+| F4 | question, reply 3 | complete | 61.4 | 10 | 17 | 2 |  | llm_retry, degenerate_output |
+| F5 | question | complete | 79.5 | 15 | 15.1 | 5 | period: inconclusive | result_truncated |
+
+#### Run 2b, tools mode
+
+| Id | Turn | Status | Seconds | Model calls | Longest call s | Queries | Outcome | Signals (inconclusive checks left out) |
+|---|---|---|---|---|---|---|---|---|
+| F1 | question | clarification_needed | 28.5 | 6 | 17.1 | 0 |  | clarification_asked |
+| F1 | question, reply 1 | complete | 34.2 | 10 | 11.8 | 5 | cannot answer: no_data_for_period | cannot_answer |
+| F2 | question | clarification_needed | 21.6 | 4 | 13.9 | 0 |  | clarification_asked |
+| F2 | question, reply 1 | clarification_needed | 14.2 | 2 | 12.2 | 0 |  | clarification_asked |
+| F2 | question, reply 2 | clarification_needed | 11.7 | 2 | 9.4 | 0 |  | clarification_asked |
+| F2 | question, reply 3 | complete | 306.6 | 16 | 11.1 | 9 | period: inconclusive | budget_exhausted(maxDurationSeconds), submit_rejected x5 |
+| F3 | question | clarification_needed | 22.1 | 4 | 14.6 | 0 |  | clarification_asked |
+| F3 | question, reply 1 | clarification_needed | 16.3 | 3 | 12.4 | 0 |  | clarification_asked |
+| F3 | question, reply 2 | complete | 79.9 | 17 | 8.2 | 8 |  | submit_rejected x3 |
+| F4 | question | clarification_needed | 18.1 | 4 | 10.9 | 0 |  | clarification_asked |
+| F4 | question, reply 1 | clarification_needed | 12.9 | 4 | 8.2 | 0 |  | clarification_asked |
+| F4 | question, reply 2 | clarification_needed | 14.6 | 4 | 8.3 | 0 |  | clarification_asked |
+| F4 | question, reply 3 | complete | 54.7 | 13 | 8.2 | 4 |  | submit_rejected |
+| F5 | question | clarification_needed | 19.7 | 5 | 10.2 | 0 |  | clarification_asked |
+| F5 | question, reply 1 | complete | 127.1 | 29 | 11.3 | 17 |  | result_truncated x3, submit_rejected x2 |
