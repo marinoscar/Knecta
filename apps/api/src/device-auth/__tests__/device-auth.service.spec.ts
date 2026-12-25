@@ -732,4 +732,89 @@ describe('DeviceAuthService', () => {
       expect(result).toBe(0);
     });
   });
+
+  describe('device sessions (#783)', () => {
+    const liveToken = { userId: 'user-1', revokedAt: null, expiresAt: { gt: expect.any(Date) } };
+
+    it('revokes the tokens of the device in one transaction and audits ids and a count', async () => {
+      mockPrisma.deviceCode.findUnique.mockResolvedValue({ id: 'session-1', userId: 'user-1' } as any);
+      mockPrisma.$transaction.mockResolvedValue([{}, { count: 3 }] as any);
+
+      await service.revokeDeviceSession('user-1', 'session-1');
+
+      expect(mockPrisma.refreshToken.updateMany).toHaveBeenCalledWith({
+        where: { deviceCodeId: 'session-1', userId: 'user-1', revokedAt: null },
+        data: { revokedAt: expect.any(Date) },
+      });
+      expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1);
+      expect((mockPrisma.$transaction.mock.calls[0][0] as unknown as unknown[]).length).toBe(2);
+      expect(mockAuthService.recordAudit).toHaveBeenCalledWith('auth.device_session_revoked', 'user-1', {
+        deviceCodeId: 'session-1',
+        revokedTokens: 3,
+      });
+    });
+
+    it("answers 404 for another user's session, with no write and no audit", async () => {
+      mockPrisma.deviceCode.findUnique.mockResolvedValue({ id: 'session-1', userId: 'other' } as any);
+
+      await expect(service.revokeDeviceSession('user-1', 'session-1')).rejects.toThrow(NotFoundException);
+      expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+      expect(mockPrisma.refreshToken.updateMany).not.toHaveBeenCalled();
+      expect(mockAuthService.recordAudit).not.toHaveBeenCalled();
+    });
+
+    it('lists an exchanged code with a live token as approved, until the token expires', async () => {
+      const codeExpiry = new Date('2026-01-01T00:15:00Z');
+      const tokenExpiry = new Date('2027-01-01T00:00:00Z');
+      const base = { userCode: 'AAAA-BBBB', clientInfo: {}, createdAt: new Date('2026-01-01'), expiresAt: codeExpiry };
+      mockPrisma.deviceCode.findMany.mockResolvedValue([
+        { ...base, id: 'signed-in', status: DeviceCodeStatus.expired, refreshTokens: [{ expiresAt: tokenExpiry }] },
+        { ...base, id: 'approved', status: DeviceCodeStatus.approved, refreshTokens: [] },
+      ] as any);
+      mockPrisma.deviceCode.count.mockResolvedValue(2);
+
+      const { sessions } = await service.getUserDeviceSessions('user-1');
+
+      expect(sessions[0]).toMatchObject({ status: 'approved', expiresAt: tokenExpiry.toISOString() });
+      expect(sessions[1]).toMatchObject({ status: 'approved', expiresAt: codeExpiry.toISOString() });
+    });
+
+    it('counts with the same filter as it lists', async () => {
+      mockPrisma.deviceCode.findMany.mockResolvedValue([]);
+      mockPrisma.deviceCode.count.mockResolvedValue(0);
+
+      await service.getUserDeviceSessions('user-1');
+
+      const { where } = mockPrisma.deviceCode.findMany.mock.calls[0][0] as any;
+      expect((mockPrisma.deviceCode.count.mock.calls[0][0] as any).where).toEqual(where);
+      expect(where.OR[1].refreshTokens).toEqual({ some: liveToken });
+    });
+
+    it('cleanup keeps a code that unexpired tokens still point at', async () => {
+      mockPrisma.deviceCode.deleteMany.mockResolvedValue({ count: 0 } as any);
+
+      await service.cleanupExpiredCodes();
+
+      const { where } = mockPrisma.deviceCode.deleteMany.mock.calls[0][0] as any;
+      expect(where.refreshTokens).toEqual({ none: { expiresAt: { gt: expect.any(Date) } } });
+    });
+
+    // BUG (#783): the expiry check comes before the status check and writes
+    // `expired` over `denied`. A revoked device that polls its old device code
+    // after those 15 minutes undoes the mark, and its next refresh with the
+    // revoked token is then treated as token reuse: every session of the user
+    // is signed out. Remove `.failing` once fixed.
+    it.failing('keeps a denied code denied when it is polled after its expiry', async () => {
+      mockPrisma.deviceCode.findUnique.mockResolvedValue({
+        id: 'device-code-1',
+        status: DeviceCodeStatus.denied,
+        expiresAt: new Date(Date.now() - 1000),
+      } as any);
+
+      await expect(service.pollForToken(`revoked-${Date.now()}`)).rejects.toThrow();
+
+      expect(mockPrisma.deviceCode.update).not.toHaveBeenCalled();
+    });
+  });
 });
+

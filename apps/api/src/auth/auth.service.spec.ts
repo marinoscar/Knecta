@@ -801,6 +801,74 @@ describe('AuthService', () => {
     });
   });
 
+  describe('device sessions (#783)', () => {
+    const user = { id: 'user-1', email: 'test@example.com', isActive: true, userRoles: [{ role: { name: 'viewer' } }] };
+    const row = (overrides: Record<string, unknown> = {}) => ({
+      id: 'token-1',
+      userId: 'user-1',
+      tokenHash: 'hash',
+      expiresAt: new Date(Date.now() + 60_000),
+      revokedAt: null as Date | null,
+      createdAt: new Date(),
+      deviceCodeId: null as string | null,
+      deviceCode: null as { status: string } | null,
+      user,
+      ...overrides,
+    });
+    const revokeAll = { where: { userId: 'user-1', revokedAt: null }, data: { revokedAt: expect.any(Date) } };
+    const find = (value: unknown) => mockPrisma.refreshToken.findUnique.mockResolvedValue(value as any);
+    const createdData = () => (mockPrisma.refreshToken.create.mock.calls[0][0] as any).data;
+
+    it('generateFullTokens stores the device code id when given one', async () => {
+      await service.generateFullTokens(user, {}, 'code-1');
+      expect(createdData().deviceCodeId).toBe('code-1');
+    });
+
+    it('generateFullTokens leaves the column out without one', async () => {
+      await service.generateFullTokens(user);
+      expect(createdData()).not.toHaveProperty('deviceCodeId');
+    });
+
+    it('a rotation copies the device code id', async () => {
+      find(row({ deviceCodeId: 'code-1', deviceCode: { status: 'expired' } }));
+      await service.refreshAccessToken('t');
+      expect(createdData().deviceCodeId).toBe('code-1');
+    });
+
+    it('a rotation of a web token leaves it unset', async () => {
+      find(row());
+      await service.refreshAccessToken('t');
+      expect(createdData()).not.toHaveProperty('deviceCodeId');
+    });
+
+    it('refuses a revoked token of a denied device without revoking the other sessions', async () => {
+      find(row({ revokedAt: new Date(), deviceCodeId: 'code-1', deviceCode: { status: 'denied' } }));
+      await expect(service.refreshAccessToken('t')).rejects.toThrow(UnauthorizedException);
+      expect(mockPrisma.refreshToken.updateMany).not.toHaveBeenCalled();
+      expect(mockPrisma.refreshToken.create).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['a device code that is still live (expired after its exchange)', { deviceCodeId: 'code-1', deviceCode: { status: 'expired' } }],
+      ['no device link', {}],
+    ])('treats a revoked token with %s as reuse', async (_name, link) => {
+      find(row({ revokedAt: new Date(), ...link }));
+      await expect(service.refreshAccessToken('t')).rejects.toThrow('Refresh token has been revoked');
+      expect(mockPrisma.refreshToken.updateMany).toHaveBeenCalledWith(revokeAll);
+    });
+
+    it('revokes, and never rotates, a live token of a denied device', async () => {
+      find(row({ deviceCodeId: 'code-1', deviceCode: { status: 'denied' } }));
+      await expect(service.refreshAccessToken('t')).rejects.toThrow(UnauthorizedException);
+      expect(mockPrisma.refreshToken.update).toHaveBeenCalledWith({
+        where: { id: 'token-1' },
+        data: { revokedAt: expect.any(Date) },
+      });
+      expect(mockPrisma.refreshToken.create).not.toHaveBeenCalled();
+      expect(mockPrisma.refreshToken.updateMany).not.toHaveBeenCalled();
+    });
+  });
+
   describe('logout', () => {
     it('should revoke specific refresh token when provided', async () => {
       mockPrisma.refreshToken.updateMany.mockResolvedValue({ count: 1 } as any);
