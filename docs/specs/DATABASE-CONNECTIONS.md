@@ -186,7 +186,7 @@ model DataConnection {
 | `dbType` | Enum | Yes | Database type (postgresql, mysql, sqlserver, databricks, snowflake, s3, azure_blob) |
 | `host` | String | Yes | Hostname or IP address (max 255 chars) |
 | `port` | Integer | Yes | Port number (1-65535) |
-| `databaseName` | String | No | Database/catalog name (max 255 chars). Optional: empty means no database is fixed (see "Schema discovery without a database") |
+| `databaseName` | String | No | Database/catalog name (max 255 chars). Optional, and a default, not a limit (see "Schema discovery without a database") |
 | `username` | String | No | Authentication username (max 255 chars) |
 | `encryptedCredential` | String | No | AES-256-GCM encrypted password/token |
 | `useSsl` | Boolean | Yes | Enable SSL/TLS (default: false) |
@@ -923,7 +923,19 @@ A driver builds SQL itself for sample data, column statistics, value overlap and
 
 ### Schema discovery without a database
 
-`databaseName` is optional. When it is empty, the database list holds the databases the login can read (PostgreSQL: those it has the `CONNECT` privilege on), and the caller picks one.
+`databaseName` is optional. With or without it, the database list holds the databases the login can read (PostgreSQL: those it has the `CONNECT` privilege on), and the caller picks one.
+
+**The saved database is a default, not a limit.** Tables of every database the login can read can be browsed and used in a semantic model. To limit what a connection may read, limit its login in the warehouse: for example revoke `CONNECT` on a PostgreSQL database, or `USAGE` on a Snowflake one. A bucket or container set in the options of an S3 or Azure Blob connection is a limit: the connection lists that one only.
+
+A semantic model keeps, per source, the database its tables were picked from. Everything that reads the source afterwards opens that database, not the saved one:
+
+| Type | What decides the database | Saved database used for |
+|---|---|---|
+| PostgreSQL | A session of its own per database | The connection test, and a call that names no database |
+| Snowflake | The session's current database, and three-part names in the SQL a driver builds | The same |
+| S3, Azure Blob | The bucket or container in every file address and view | The same |
+
+This holds for discovery, profiling, relationship proofs, metric dry runs, the value index, the Ontology Doctor and the queries of the Data Agent.
 
 - **PostgreSQL** must open a session on some database. Without `databaseName`, the connection test and the database list connect to the login's default database; if that one does not exist or the login may not connect to it, they try `postgres` before failing. The test reports the database it used. Agent SQL never uses this fallback.
 - **Listing tables (PostgreSQL)** is one query for the names, types and row estimates of a schema, whatever the number of tables. A partitioned table's estimate is the sum of its leaf partitions. A view, or a table that has never been analysed, has no estimate: `rowCountEstimate` is left out, never negative.
@@ -979,6 +991,19 @@ GRANT SELECT ON FUTURE EXTERNAL TABLES IN DATABASE <database> TO ROLE <read_only
 | PostgreSQL | Yes, where known | Yes: columns the login has a privilege on | Yes |
 | Snowflake | Tables only | No | Yes |
 | S3, Azure Blob | No | No | No |
+
+**Which databases are read**
+
+| Question | Databases |
+|---|---|
+| Browse: the tree, and any route with a `database` | Every one the login can read. The saved one is marked `default` |
+| Search with no `database` | The saved one, or every one when none is saved. A search over up to 20 connections must not read every database of each |
+| `tableCountEstimate` | Same as a search with no `database` |
+
+- A named database is matched in the listing: exactly, or else ignoring case. PostgreSQL, S3 and Azure Blob can hold two that differ only in letter case.
+- The saved database, written as it is saved, is read without the listing. It works when the databases cannot be listed. Snowflake is the exception: its listing is always asked, to get the stored letter case.
+- When the databases cannot be listed, the tree answers the saved one alone with `listing: { status: "saved_only", reason }`, or 503 when none is saved.
+- A search over several connections for a named database is 404 `DATABASE_NOT_FOUND` only when every connection was listed and none has it.
 
 A catalog listing holds one table per name. In a data lake, `orders.parquet` next to a folder `orders` is one `orders`. MySQL, SQL Server and Databricks cannot list tables (422 `SOURCE_NOT_DISCOVERABLE`).
 
