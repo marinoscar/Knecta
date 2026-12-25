@@ -7,11 +7,6 @@ import { closeTestApp, createTestApp, type TestContext } from '../helpers/test-a
 
 const MAX_OPERATIONS = 20;
 
-/** Tags that may hold more, and why. An entry that no longer needs to be here must leave the list. */
-const LARGE_TAGS: Record<string, string> = {
-  'Business ontology': 'one controller over one layer: concepts, mappings, domains and the views of them; the table of #807 keeps it whole',
-};
-
 /** Summaries start with one of these, so that a list of operations reads as a list of actions. */
 const VERBS = new Set(
   ('Abort Accept Acknowledge Add Apply Approve Build Cancel Change Check Compare Complete Continue Count Create Delete ' +
@@ -69,7 +64,7 @@ describe('Groups and tags of the OpenAPI document', () => {
 
   it(`holds at most ${MAX_OPERATIONS} operations per tag`, () => {
     const large = names().filter((name) => operations.filter(({ op }) => op.tags.includes(name)).length > MAX_OPERATIONS);
-    expect(large).toEqual(Object.keys(LARGE_TAGS));
+    expect(large).toEqual([]);
   });
 
   it('puts an answer on an ontology under the Data Agent, and the sign-in routes of administrators together', () => {

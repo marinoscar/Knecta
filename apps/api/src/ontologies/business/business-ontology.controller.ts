@@ -68,7 +68,7 @@ function etag(version: number): string {
  * `ontologies:write`. Reads need `ontologies:read`. No agent, MCP tool or job
  * calls the write methods (apps/api/test/architecture/business-ontology.spec.ts).
  */
-@ApiTag('BUSINESS_ONTOLOGY')
+@ApiTag('BUSINESS_CONCEPTS')
 @Controller('ontologies/:id/business')
 export class BusinessOntologyController {
   constructor(
@@ -226,6 +226,7 @@ export class BusinessOntologyController {
   }
 
   @Post('validate')
+  @ApiTag('BUSINESS_DOCUMENTS')
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
@@ -241,6 +242,7 @@ export class BusinessOntologyController {
   }
 
   @Get('export')
+  @ApiTag('BUSINESS_DOCUMENTS')
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
   @ApiOperation({
     summary: 'Export the ontology or mapping document',
@@ -268,6 +270,7 @@ export class BusinessOntologyController {
   }
 
   @Get('concepts/:name/export')
+  @ApiTag('BUSINESS_DOCUMENTS')
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
   @ApiOperation({
     summary: 'Export one concept',
@@ -294,6 +297,7 @@ export class BusinessOntologyController {
   }
 
   @Post('import')
+  @ApiTag('BUSINESS_DOCUMENTS')
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
@@ -317,6 +321,7 @@ export class BusinessOntologyController {
   }
 
   @Post('seed')
+  @ApiTag('BUSINESS_DOCUMENTS')
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
   @ApiOperation({
     summary: 'Seed a draft business model from the semantic model',
@@ -346,6 +351,7 @@ export class BusinessOntologyController {
   // -------------------------------------------------------------------------
 
   @Get('domains')
+  @ApiTag('BUSINESS_DOMAINS')
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
   @ApiOperation({
     summary: 'List the domains of the business layer',
@@ -360,6 +366,7 @@ export class BusinessOntologyController {
   }
 
   @Post('domains/assign')
+  @ApiTag('BUSINESS_DOMAINS')
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
@@ -384,6 +391,7 @@ export class BusinessOntologyController {
   }
 
   @Post('domains/rename')
+  @ApiTag('BUSINESS_DOMAINS')
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
@@ -409,6 +417,7 @@ export class BusinessOntologyController {
   }
 
   @Post('domains/remove')
+  @ApiTag('BUSINESS_DOMAINS')
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
@@ -546,6 +555,7 @@ export class BusinessOntologyController {
   @Inject(DomainSuggestionService) private readonly domainSuggestions!: DomainSuggestionService;
 
   @Post('domains/suggest')
+  @ApiTag('BUSINESS_DOMAINS')
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
   @HttpCode(HttpStatus.OK)
   @ApiOperation({

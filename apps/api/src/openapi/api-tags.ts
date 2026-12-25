@@ -48,7 +48,13 @@ const TABLE = {
 
   ONTOLOGIES: tag('Ontologies', 'Ontologies', 'Create, build, switch on or off and delete ontologies, and refresh their value index.'),
   ONTOLOGY_GRAPH: tag('Ontologies', 'Graph', 'The data graph of an ontology, whole or in parts, and its RDF export.'),
-  BUSINESS_ONTOLOGY: tag('Ontologies', 'Business ontology', 'Business concepts, their relationships, mappings and domains.'),
+  BUSINESS_CONCEPTS: tag('Ontologies', 'Business concepts', 'Business concepts with their relationships, mappings and hierarchy, and views and search over them.'),
+  BUSINESS_DOMAINS: tag('Ontologies', 'Business domains', 'The domains business concepts are grouped in. Suggested domains are not saved.'),
+  BUSINESS_DOCUMENTS: tag(
+    'Ontologies',
+    'Business import and export',
+    'Validate, import and export the business ontology as an Ossie document, or seed it from the semantic model.',
+  ),
   VERIFIED_QUERIES: tag('Ontologies', 'Verified queries', 'Approved pairs of question and SQL that guide the Data Agent.'),
   ONTOLOGY_DOCTOR: tag('Ontologies', 'Ontology Doctor', 'Check-ups of an ontology, their findings and their schedule.'),
 
