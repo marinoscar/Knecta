@@ -2,7 +2,7 @@
 // the export download (an attachment, not the `{ data }` envelope).
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { api, ApiError } from '../../services/api';
-import { estimateGeneratedSemantics, exportBenchmark, generateSemantics, getBenchmarkTrials, removeGeneratedSemantics } from '../../services/benchmarks';
+import { estimateGeneratedSemantics, exportBenchmark, generateSemantics, getBenchmarkTrials, removeGeneratedSemantics, restoreBenchmarkSuite, uninstallBenchmarkSuite } from '../../services/benchmarks';
 
 describe('benchmark detail services', () => {
   const fetchMock = vi.fn();
@@ -67,9 +67,24 @@ describe('generated semantics services (BM.28, #295)', () => {
   });
 
   it('removeGeneratedSemantics sends DELETE', async () => {
-    fetchMock.mockResolvedValue(ok({ key: 'knecta-fixture', removed: true }));
-    await removeGeneratedSemantics('knecta-fixture');
+    fetchMock.mockResolvedValue(new Response(JSON.stringify({ data: { key: 'knecta-fixture', status: 'uninstalling', progress: null } }), { status: 202 }));
+    expect(await removeGeneratedSemantics('knecta-fixture')).toMatchObject({ status: 'uninstalling' });
     expect(fetchMock.mock.calls[0][1].method).toBe('DELETE');
+  });
+
+  it('uninstallBenchmarkSuite sends DELETE and returns the uninstall that started (#829)', async () => {
+    fetchMock.mockResolvedValue(new Response(JSON.stringify({ data: { key: 'knecta-fixture', status: 'uninstalling', progress: null } }), { status: 202 }));
+    expect(await uninstallBenchmarkSuite('knecta-fixture')).toMatchObject({ status: 'uninstalling' });
+    expect(String(fetchMock.mock.calls[0][0]).endsWith('/api/benchmarks/suites/knecta-fixture')).toBe(true);
+    expect(fetchMock.mock.calls[0][1].method).toBe('DELETE');
+  });
+
+  it('restoreBenchmarkSuite sends removeGenerated only when asked (#829)', async () => {
+    fetchMock.mockImplementation(async () => ok({ key: 'knecta-fixture', status: 'restoring', progress: null }));
+    await restoreBenchmarkSuite('knecta-fixture');
+    await restoreBenchmarkSuite('knecta-fixture', { removeGenerated: true });
+    expect(fetchMock.mock.calls[0][1].body).toBeUndefined();
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ removeGenerated: true });
   });
 
   it('estimateGeneratedSemantics asks for a one-arm generated estimate and returns its generation line', async () => {

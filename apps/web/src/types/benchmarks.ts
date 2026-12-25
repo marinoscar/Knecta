@@ -14,6 +14,7 @@
 //
 // The scorecard (§9) has its own file: `benchmark-scorecard.ts`.
 import type { BenchmarkArmMode, BenchmarkScorecard, BenchmarkTrialVerdict } from './benchmark-scorecard';
+import type { JobProgressView } from './jobProgress';
 
 export type { BenchmarkArmMode, BenchmarkScorecard, BenchmarkTrialVerdict };
 
@@ -21,7 +22,7 @@ export type { BenchmarkArmMode, BenchmarkScorecard, BenchmarkTrialVerdict };
 // Shapes copied from apps/api/src/benchmarks/suites/suite-install.service.ts.
 
 /** The status of a suite's install row (`benchmark_suite_installs.status`). */
-export type BenchmarkSuiteInstallStatus = 'installing' | 'ready' | 'failed' | 'restoring' | 'reloading';
+export type BenchmarkSuiteInstallStatus = 'installing' | 'ready' | 'failed' | 'restoring' | 'reloading' | 'uninstalling';
 
 /**
  * A suite's state as the API reports it: not installed, an operation under
@@ -29,8 +30,8 @@ export type BenchmarkSuiteInstallStatus = 'installing' | 'ready' | 'failed' | 'r
  */
 export type BenchmarkSuiteState = 'not_installed' | BenchmarkSuiteInstallStatus | 'factory' | 'modified';
 
-/** Install, reload and restore run in the background: poll while one of these. */
-export const SUITE_BUSY_STATES: readonly BenchmarkSuiteState[] = ['installing', 'reloading', 'restoring'];
+/** Install, reload, restore and uninstall run in the background: poll while one of these. */
+export const SUITE_BUSY_STATES: readonly BenchmarkSuiteState[] = ['installing', 'reloading', 'restoring', 'uninstalling'];
 
 export interface BenchmarkSuiteCounts {
   questions: number;
@@ -75,7 +76,7 @@ export interface BenchmarkSuiteInstall {
 }
 
 /** State of a suite's generated-semantics variant (BM.19, spec §4.3). */
-export type BenchmarkGeneratedStatus = 'none' | 'generating' | 'ready' | 'failed';
+export type BenchmarkGeneratedStatus = 'none' | 'generating' | 'uninstalling' | 'ready' | 'failed';
 
 /**
  * The `generated` block of a suite install (BM.19): the semantic model made by
@@ -118,6 +119,8 @@ export interface BenchmarkGeneratedScore {
 export interface BenchmarkGeneratedSemantics {
   key: string;
   status: BenchmarkGeneratedStatus;
+  /** The steps of the latest generation or removal (#829); null when none was recorded. */
+  progress: JobProgressView | null;
   semanticModelId: string | null;
   ontology: { id: string; status: string; dataAgentEnabled: boolean; builtAt: string } | null;
   run: {
@@ -151,10 +154,7 @@ export interface BenchmarkGeneratedSemantics {
 export type BenchmarkGenerateSemanticsResponse = BenchmarkGeneratedSemantics & { reused: boolean };
 
 /** `DELETE /api/benchmarks/suites/:key/generated`. */
-export interface BenchmarkRemoveGeneratedResponse {
-  key: string;
-  removed: boolean;
-}
+export type BenchmarkRemoveGeneratedResponse = BenchmarkGeneratedSemantics;
 
 /** One entry of `GET /api/benchmarks/suites`. */
 export interface BenchmarkSuite {
@@ -170,6 +170,8 @@ export interface BenchmarkSuite {
   /** Null until the suite was ever installed. */
   install: BenchmarkSuiteInstall | null;
   state: BenchmarkSuiteState;
+  /** The steps of the latest install, reload, restore or uninstall (#829); null when none was recorded. */
+  progress: JobProgressView | null;
 }
 
 // ─── Ontology suites (BM.20; GET /api/benchmarks/suites?kind=ontology) ──
@@ -204,10 +206,11 @@ export interface BenchmarkOntologySuite {
   dataAgentEnabled: boolean;
 }
 
-/** `POST /api/benchmarks/suites/:key/install` (202). */
+/** The answer (202) of install, reload-data, restore and `DELETE /api/benchmarks/suites/:key`. */
 export interface BenchmarkSuiteOperationResponse {
   key: string;
   status: BenchmarkSuiteInstallStatus;
+  progress: JobProgressView | null;
   install: BenchmarkSuiteInstall;
 }
 
@@ -417,6 +420,8 @@ export interface BenchmarkCheckRun {
   commit: string | null;
   startedAt: string;
   completedAt: string | null;
+  /** One step per check (#829); null for a run recorded before steps were. */
+  progress: JobProgressView | null;
   /** Null while running (or when the stored results do not parse). */
   results: BenchmarkCheckRunResults | null;
 }

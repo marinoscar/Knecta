@@ -175,17 +175,15 @@ const BACKGROUND_WRITERS = [
   'semantic-models/regeneration/persist-regeneration.ts',
 ];
 
-const UNINSTALL = 'waits for the deletion of an ontology; becomes a background job (point 5 of #828)';
-
 /** Routes from which a long transaction is reached, on top of `NO_BUDGET`, with the reason why they have no budget. */
 const NO_BUDGET_LONG_WRITE: Record<string, string> = {
   'DELETE /ontologies/:id': BACKGROUND,
   'POST /ontologies/:id/deletion/continue': BACKGROUND,
   'DELETE /semantic-models/:id': BACKGROUND,
   'POST /semantic-models/:id/deletion/continue': BACKGROUND,
-  'DELETE /benchmarks/suites/:key': UNINSTALL,
-  'DELETE /benchmarks/suites/:key/generated': UNINSTALL,
-  'DELETE /benchmarks/public-packs/:key': UNINSTALL,
+  'DELETE /benchmarks/suites/:key': BACKGROUND,
+  'DELETE /benchmarks/suites/:key/generated': BACKGROUND,
+  'DELETE /benchmarks/public-packs/:key': BACKGROUND,
 };
 
 /**

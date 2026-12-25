@@ -264,11 +264,13 @@ jobs:
       # dataset-query-e2e: datasets from a query, over one connection and over
       # two, from the query to an answer and an Ontology Doctor finding (#677,
       # epic #666).
+      # benchmark-suite-jobs: suite, generated, pack and check operations that a
+      # stopped process left, ended by another one (#829). PostgreSQL only.
       - name: Run the benchmarks end-to-end test
         run: >-
           npx jest --config ./test/jest.config.js -w 1
           benchmarks-e2e.pg research-e2e.pg multi-connection-e2e.pg benchmark-generated-semantics.pg
-          dataset-query-e2e.pg
+          dataset-query-e2e.pg 'benchmark-suite-jobs\.pg'
         working-directory: apps/api
         env:
           BENCHMARK_SUITE_IT: '1'

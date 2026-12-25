@@ -4543,7 +4543,9 @@ Specification: [`docs/specs/BENCHMARKS.md`](specs/BENCHMARKS.md). Reads need `be
 
 #### Suites
 
-A suite is installed once per deployment. Its state is one of `not_installed`, `installing`, `reloading`, `restoring`, `failed`, `factory` (semantics as shipped) or `modified`.
+A suite is installed once per deployment. Its state is one of `not_installed`, `installing`, `reloading`, `restoring`, `uninstalling`, `failed`, `factory` (semantics as shipped) or `modified`.
+
+**`progress`.** Built-in suites (list and detail), the generated variant, public packs and component-check runs, and the 202 answers that start their jobs, carry the steps of the latest job, or `null` when none was recorded: `{ kind, status, percent, stepIndex, stepCount, steps: [{ key, state, done, total, errorCode }], startedAt, finishedAt, updatedAt, startedBy: { id, name } | null, errorCode, canCancel, canRetry }`. A step's `state` is `waiting`, `running`, `done`, `skipped` or `failed`; `errorCode` says why it failed or was skipped. Step keys and codes per job kind: [specs/BENCHMARKS.md](specs/BENCHMARKS.md), §4.8. A job whose process stopped is ended by any API process (`interrupted`).
 
 ##### GET /benchmarks/suites?kind=built_in|ontology
 Built-in suites with their install and state, then (BM.20) ontology suites. `kind` narrows the list (400 for another value).
@@ -4584,7 +4586,7 @@ Built-in suites with their install and state, then (BM.20) ontology suites. `kin
 **Ontology suites (BM.20).** Listed only for a caller who also has `ontologies:read`: one entry per `ready` ontology that is not a built-in suite's. `verifiedQueries` counts its active verified queries; the ontology is `available` from `minVerifiedQueries` (5) up. `state` is `available`, `too_few_verified_queries` or `ontology_out_of_date` (the build recorded a model hash that differs from the model now). `version` hashes the active queries (a benchmark of a subset records the hash of its selection). Counts and hashes only: never a question or SQL. A switched-off ontology (`dataAgentEnabled: false`) can be benchmarked. The `:key` routes below are for built-in suites only.
 
 ##### GET /benchmarks/suites/:key
-The suite's layers, counts, install and state. `install` (or `null`) holds the status, ids of the connection, semantic model and ontology, `databaseName`, `dataFingerprint`, the factory hashes, `errorMessage`, `adminSql` (set when a PostgreSQL privilege is missing: the exact SQL an administrator runs before Retry), `retryable`, `installedAt`, `restoredAt` and `generated` (`{ status, semanticModelId, ontologyId, generatedAt, errorMessage }`, the generated variant, spec §4.3). `semantics` gives the factory and current model and example hashes and `changeCount`; `ontology` gives `id`, `status`, `dataAgentEnabled` and `outOfDate` (`model_changed`, `build_not_recorded` or `null`); `valueIndex` gives counts only, never values. `versionMismatch` is true when the installed suite version differs from the pack. `sources` (#649) is `[{ key, title, tables, databaseName }]` for a suite whose model reads several connections, with `tables` a count, and `null` otherwise.
+The suite's layers, counts, install, state and `progress`. `install` (or `null`) holds the status, ids of the connection, semantic model and ontology, `databaseName`, `dataFingerprint`, the factory hashes, `errorMessage`, `adminSql` (set when a PostgreSQL privilege is missing: the exact SQL an administrator runs before Retry), `retryable`, `installedAt`, `restoredAt` and `generated` (`{ status, semanticModelId, ontologyId, generatedAt, errorMessage }`, the generated variant, spec §4.3). `semantics` gives the factory and current model and example hashes and `changeCount`; `ontology` gives `id`, `status`, `dataAgentEnabled` and `outOfDate` (`model_changed`, `build_not_recorded` or `null`); `valueIndex` gives counts only, never values. `versionMismatch` is true when the installed suite version differs from the pack. `sources` (#649) is `[{ key, title, tables, databaseName }]` for a suite whose model reads several connections, with `tables` a count, and `null` otherwise.
 
 **Error Cases:** 400 malformed key (lower-case letters, digits and hyphens); 404 unknown suite.
 
@@ -4615,19 +4617,19 @@ Differences from factory settings, one entry per differing element. Elements are
 Questions, categories and reference SQL of the pack: `{ key, version, categories, total, questions: [{ id, question, category, referenceSql, expect, followUpOf, orderMatters, tolerance }] }`.
 
 ##### POST /benchmarks/suites/:key/install
-Starts the install in the background and answers **202** with `{ key, status, install }`; poll `GET /benchmarks/suites/:key`. A suite with several connections (`knecta-two-sources`) creates two databases, two logins and two connections, `<BENCHMARK_DB_NAME>_two_sources` and `_two_sources_support`, and proves its crossing relationships (spec §4.7). Steps (spec §4.2): create the database `BENCHMARK_DB_NAME`, run `schema.sql`, load the data and record its fingerprint; create a read-only login and a system connection that uses it; insert the gold semantic model (`ready`); create the ontology through the ontology service and switch it off in the Data Agent; wait for the value index; sync the verified examples; write the factory hashes. Audited as `benchmark.suite_installed` (ids and outcome).
+Starts the install in the background and answers **202** with `{ key, status, progress, install }`; poll `GET /benchmarks/suites/:key`. A suite with several connections (`knecta-two-sources`) creates two databases, two logins and two connections, `<BENCHMARK_DB_NAME>_two_sources` and `_two_sources_support`, and proves its crossing relationships (spec §4.7). Steps (spec §4.2): create the database `BENCHMARK_DB_NAME`, run `schema.sql`, load the data and record its fingerprint; create a read-only login and a system connection that uses it; insert the gold semantic model (`ready`); create the ontology through the ontology service and switch it off in the Data Agent; wait for the value index; sync the verified examples; write the factory hashes. Audited as `benchmark.suite_installed` (ids and outcome).
 
 - Idempotent: on a `ready` suite it changes nothing; on a `failed` one it runs again (Retry).
 - If the Knecta database user may not create the database or the login, nothing is created and the install ends `failed` with `adminSql`. There is no fallback to a read-write login.
 - Without an embedding provider the install ends `failed` with the reason (the ontology and verified examples need embeddings); it never reports `ready` with missing embeddings. A value index that indexes no field also fails it.
-- An install interrupted by an API restart is marked `failed` with a Retry at startup.
+- An install whose process stopped is marked `failed` with a Retry.
 
 **Error Cases:** 403 missing `benchmarks:run` or `ontologies:write`; 404 unknown suite; 409 `SUITE_BUSY`.
 
 ##### POST /benchmarks/suites/:key/reload-data
 **202.** Re-creates schema and data from the pack, re-grants the read-only login, records the data fingerprint and rebuilds the value index. Semantics are not touched.
 
-**Error Cases:** 403; 404 not installed; 409 `BENCHMARK_RUNNING` (a benchmark on the suite is queued or running) or `SUITE_BUSY`.
+**Error Cases:** 403; 404 not installed; 409 `BENCHMARK_RUNNING` (a benchmark on the suite is queued or running), `SUITE_BUSY` or `SUITE_INCOMPLETE` (the install or an uninstall did not finish).
 
 ##### POST /benchmarks/suites/:key/restore
 **202.** Restore factory settings: the gold semantic model and the pack's verified examples replace the current ones, the data is reloaded, the ontology is rebuilt in place (same id; past benchmarks stay linked) and the value index rebuilt. The **Available in the Data Agent** switch is left as set. Nothing outside the suite changes. Audited as `benchmark.suite_restored` (with `generatedRemoved`).
@@ -4637,9 +4639,9 @@ Optional body: `{ "removeGenerated": true }` also deletes the generated variant 
 **Error Cases:** 400 invalid body; 403; 404 not installed; 409 `BENCHMARK_RUNNING`, `SUITE_BUSY` (also while the semantic model is being generated) or `SUITE_INCOMPLETE` (the install never finished: Retry the install); with `removeGenerated`, 409 `SEMANTIC_MODEL_IN_USE` when someone built another ontology on the generated model (nothing is changed). With `removeGenerated`, the restore also answers 409 `RUN_IN_PROGRESS` while a run of the generated model is live, and waits for the model's [deletion](#deleting-a-semantic-model-826).
 
 ##### DELETE /benchmarks/suites/:key
-Uninstall (synchronous, **200** `{ key, uninstalled: true }`): deletes the ontology (Neo4j graph included), the semantic model, the generated variant's semantic model and ontology, and the connection, drops the suite database and its read-only login, and removes the install row. Benchmark rows are kept. Audited as `benchmark.suite_uninstalled`.
+Uninstall in the background (**202** `{ key, status: "uninstalling", progress, install }`): deletes the ontology (Neo4j graph included), the semantic model, the generated variant's semantic model and ontology, and the connection, drops the suite database and its read-only login, and removes the install row. Benchmark rows are kept. Poll `GET /benchmarks/suites/:key`: `state` is `uninstalling`, then `not_installed`, or `failed`; the same request goes on with what is left. Audited as `benchmark.suite_uninstalled`.
 
-**Error Cases:** 403 missing `benchmarks:run`; 404 not installed; 409 `BENCHMARK_RUNNING` or `SUITE_BUSY` (also while the semantic model is being generated), or `CONNECTION_IN_USE` because a semantic model of your own uses the suite's connection (delete it first), or `SEMANTIC_MODEL_IN_USE` because you built another ontology on a model of the suite (delete it first); nothing is removed. The ontologies are deleted and waited for inside the request: 503 `ONTOLOGY_DELETION_STOPPED` when one stops. The request also waits for the semantic models to be deleted: 503 `SEMANTIC_MODEL_DELETION_STOPPED` when a deletion stops. 409 `RUN_IN_PROGRESS` while a run of one is live; nothing is removed.
+**Error Cases:** 403 missing `benchmarks:run`; 404 not installed; 409 `BENCHMARK_RUNNING` or `SUITE_BUSY` (also while the semantic model is being generated), or `CONNECTION_IN_USE` because a semantic model of your own uses the suite's connection (delete it first), or `SEMANTIC_MODEL_IN_USE` because you built another ontology on a model of the suite (delete it first), or `RUN_IN_PROGRESS` while a run of one of its models is live; nothing is removed.
 
 #### Public packs
 
@@ -4688,7 +4690,7 @@ Every public pack with its source and install state (`benchmarks:read`). `GET /b
   ]
 }
 ```
-`state` is `not_installed`, `installing`, `ready` or `failed`. `checksum.source` is `pinned` (the adapter's value), `override` (the `envVar` environment variable) or `null` (unknown: the install is refused). `suppliedFiles` lists files the publisher does not serve publicly (LiveSQLBench's ground truth), each with `howToObtain`, `present` and `path`. `blockers` says, in words, why an install cannot start yet. `install` (or `null`) holds `status`, `suiteVersion`, `databaseName`, `connectionId`, `dataFingerprint`, `errorMessage`, `adminSql`, `installedAt` and `generatedStatus`; `installed` (once ready) holds `questions`, `sourceQuestions`, `sampleSize`, `excluded`, `excludedQuestions` (`[{ sourceId, reason }]`), `tables`, `rows` and `files` (name, SHA-256 and whether the checksum was `pinned`, `override` or `supplied`).
+`state` is `not_installed`, `installing`, `uninstalling`, `ready` or `failed`. `checksum.source` is `pinned` (the adapter's value), `override` (the `envVar` environment variable) or `null` (unknown: the install is refused). `suppliedFiles` lists files the publisher does not serve publicly (LiveSQLBench's ground truth), each with `howToObtain`, `present` and `path`. `blockers` says, in words, why an install cannot start yet. `install` (or `null`) holds `status`, `suiteVersion`, `databaseName`, `connectionId`, `dataFingerprint`, `errorMessage`, `adminSql`, `installedAt` and `generatedStatus`; `installed` (once ready) holds `questions`, `sourceQuestions`, `sampleSize`, `excluded`, `excludedQuestions` (`[{ sourceId, reason }]`), `tables`, `rows` and `files` (name, SHA-256 and whether the checksum was `pinned`, `override` or `supplied`).
 
 ##### POST /benchmarks/public-packs/:key/install
 Download, verify and install a pack in the background (`benchmarks:run`; **202**). Body:
@@ -4698,12 +4700,12 @@ Download, verify and install a pack in the background (`benchmarks:run`; **202**
 ```
 `acknowledgeSourceAndLicence` must be `true`: the administrator saw the source, the licence and the size. `sampleSize` (10-5000) installs a stratified sample (BIRD: by difficulty, default 150); `null` installs every question; omitted uses the pack's default. Each file is downloaded from the publisher to `BENCHMARK_PACKS_DIR/<key>/` and its SHA-256 checked: **a mismatch deletes the file and fails the install** before anything is read. The pack then loads into its own database with a read-only login, and each gold SQL runs once; questions whose gold SQL fails or returns more than 10,000 rows are excluded. A refused download fails the install with the blocked host in `errorMessage`. Audited as `benchmark.public_pack_installed` (`outcome`, and the error class on failure).
 
-**Response (202):** `{ "data": { "key": "bird-minidev", "status": "installing", "started": true, "sampleSize": 150 } }` (`started: false` when already ready).
+**Response (202):** `{ "data": { "key": "bird-minidev", "status": "installing", "started": true, "sampleSize": 150, "progress": { ... } } }` (`started: false` when already ready).
 
 **Error Cases:** 400 `VALIDATION_ERROR` (no acknowledgement, bad `sampleSize`) or `INVALID_SAMPLE` (the pack has no sample option); 403; 404 unknown pack; 409 `CHECKSUM_UNKNOWN` (names the variable that sets it), `SUPPLIED_FILE_MISSING` (names the file and how to obtain it), `SUITE_BUSY`. Nothing is downloaded on any of these.
 
 ##### DELETE /benchmarks/public-packs/:key?deleteFiles=true
-Uninstall (`benchmarks:run`): drops the pack's database and login, deletes its connection and generated variant; benchmark rows are kept. The downloads stay unless `deleteFiles=true`. Audited as `benchmark.public_pack_uninstalled`. **Error Cases:** 404 not installed; 409 `SUITE_BUSY`, `BENCHMARK_RUNNING`, or `CONNECTION_IN_USE` because a semantic model of your own uses the pack's connection, or `SEMANTIC_MODEL_IN_USE` because you built another ontology on the generated model (delete it first; nothing is removed).
+Uninstall in the background (`benchmarks:run`; **202** `{ key, status: "uninstalling", started: true, deleteFiles, progress }`): drops the pack's database and login, deletes its connection and generated variant; benchmark rows are kept. The downloads stay unless `deleteFiles=true`. Audited as `benchmark.public_pack_uninstalled`. Poll `GET /benchmarks/public-packs/:key`: `uninstalling`, then `not_installed`, or `failed` (the same request goes on). **Error Cases:** 404 not installed; 409 `SUITE_BUSY`, `BENCHMARK_RUNNING`, or `CONNECTION_IN_USE` because a semantic model of your own uses the pack's connection, or `SEMANTIC_MODEL_IN_USE` because you built another ontology on the generated model (delete it first), or `RUN_IN_PROGRESS` while a run of that model is live; nothing is removed.
 
 #### Generated semantics
 
@@ -4737,7 +4739,7 @@ Knecta's semantic-model agent can generate the suite's semantic model itself; th
   }
 }
 ```
-`status` is `none`, `generating`, `ready` or `failed`. `stale` is true when the variant was generated with other settings, suite version or data: a benchmark will not use it until it is regenerated. `cost.known` is false when a model had no price (the figure is then a lower bound). Relationships match on unordered `table.column` endpoint pairs, primary keys on table and key columns, metrics on the result of their expression on the suite data (never on text); `score` holds names and counts, never a warehouse value. `metrics.status` is `inconclusive` (with `reason`) when a gold metric could not be evaluated.
+`status` is `none`, `generating`, `uninstalling`, `ready` or `failed`. `stale` is true when the variant was generated with other settings, suite version or data: a benchmark will not use it until it is regenerated. `cost.known` is false when a model had no price (the figure is then a lower bound). Relationships match on unordered `table.column` endpoint pairs, primary keys on table and key columns, metrics on the result of their expression on the suite data (never on text); `score` holds names and counts, never a warehouse value. `metrics.status` is `inconclusive` (with `reason`) when a gold metric could not be evaluated.
 
 **Error Cases:** 404 unknown or not installed suite.
 
@@ -4746,15 +4748,15 @@ Knecta's semantic-model agent can generate the suite's semantic model itself; th
 
 - A suite with several connections (`knecta-two-sources`) has no generated variant: 409 `GENERATED_SEMANTICS_NOT_SUPPORTED`.
 - When a `ready` variant was generated with the current settings, it is reused: `reused: true`, nothing runs and nothing is spent.
-- Otherwise the generation runs in the background (`status: "generating"`): a semantic-model run on the suite's read-only connection (its tokens recorded on the run), an ontology built from the model and switched off in the Data Agent, its value index, and the score against gold. Poll `GET .../generated`. The previous variant is replaced only when the new one is ready; a failed regeneration keeps it and shows `errorMessage`.
-- Audited as `benchmark.suite_generated` (ids, call and token counts, outcome; never a prompt or SQL). A generation interrupted by an API restart is marked `failed` at startup.
+- Otherwise the generation runs in the background (`status: "generating"`): a semantic-model run on the suite's read-only connection (its tokens recorded on the run), an ontology built from the model and switched off in the Data Agent, its value index, and the score against gold. Poll `GET .../generated`. The previous variant is replaced only when the new one is ready; a failed or interrupted regeneration keeps it (`ready`) and shows `errorMessage`.
+- Audited as `benchmark.suite_generated` (ids, call and token counts, outcome; never a prompt or SQL). A generation whose process stopped goes back to `ready` when the earlier variant's ontology is there and ready, else `failed`.
 
 **Error Cases:** 400 invalid body; 403 missing `benchmarks:run` or `ontologies:write`; 404 unknown or not installed suite; 409 `SUITE_NOT_READY`, `SUITE_VERSION_MISMATCH`, `SUITE_BUSY`, `BENCHMARK_RUNNING` or `GENERATED_SEMANTICS_NOT_SUPPORTED`.
 
 ##### DELETE /benchmarks/suites/:key/generated
-`benchmarks:run`. **200** `{ key, removed }`: deletes the generated semantic model and its ontology (Neo4j graph included). The request waits for the model's [deletion](#deleting-a-semantic-model-826), which removes the generation run and its traces too. Audited as `benchmark.suite_generated_removed`.
+`benchmarks:run`. **202** with the variant (as `GET`): deletes the generated semantic model and its ontology (Neo4j graph included) in the background. Poll `GET .../generated`: `uninstalling`, then `none`, or `ready` or `failed` when it did not finish; the same request goes on. With nothing to remove the answer has `status: "none"`. The generation run and its traces go with the [model](#deleting-a-semantic-model-826). Audited as `benchmark.suite_generated_removed`.
 
-**Error Cases:** 404 not installed; 409 `SUITE_BUSY` (generating), `BENCHMARK_RUNNING`, or `SEMANTIC_MODEL_IN_USE` when someone built another ontology on the generated model (nothing is removed). 409 `RUN_IN_PROGRESS` while a run of the model is live; 503 `SEMANTIC_MODEL_DELETION_STOPPED`.
+**Error Cases:** 404 not installed; 409 `SUITE_BUSY` (generating or being removed), `BENCHMARK_RUNNING`, or `SEMANTIC_MODEL_IN_USE` when someone built another ontology on the generated model, or `RUN_IN_PROGRESS` while a run of the model is live (nothing is removed).
 
 #### Component checks
 
@@ -4772,7 +4774,7 @@ Outcomes per check and per question: `passed`, `failed`, `inconclusive` or `skip
 Results hold ids, table, dataset and field names, edge keys (`orders(customer_id)>customers(customer_id)`), counts and timings: never a warehouse value (the value check names the expected `dataset.field`, not the value).
 
 ##### POST /benchmarks/checks
-Body `{ "suite": "knecta-fixture" }`. Creates a run with status `running` and starts it in the background; answers **202** with the run. A suite that is not installed still gets a run, whose checks are all `inconclusive`. A run interrupted by an API restart is marked `failed` at startup. Audited as `benchmark.checks_run` when the run ends (ids, status, per-check outcome and counts).
+Body `{ "suite": "knecta-fixture" }`. Creates a run with status `running` and starts it in the background; answers **202** with the run. A suite that is not installed still gets a run, whose checks are all `inconclusive`. A run whose process stopped is marked `failed` by any API process; one that another process is still running is left alone. `progress` has one step per check. Audited as `benchmark.checks_run` when the run ends (ids, status, per-check outcome and counts).
 
 **Response (202):**
 ```json
@@ -4786,6 +4788,7 @@ Body `{ "suite": "knecta-fixture" }`. Creates a run with status `running` and st
     "commit": null,
     "startedAt": "2026-12-21T08:00:50.202Z",
     "completedAt": null,
+    "progress": { "kind": "benchmark_checks", "status": "running", "percent": 0, "stepCount": 4, "...": "see progress above" },
     "results": null
   }
 }
@@ -5378,8 +5381,7 @@ The common codes; routes with their own codes list them in their sections.
 | `ONTOLOGY_DELETING` | 409 | The ontology is being deleted: a second delete, or a write, build or check-up of it (see [A `deleting` ontology](#a-deleting-ontology)) |
 | `DELETION_RUNNING` | 409 | `deletion/continue` (ontology or semantic model) while the deletion runs |
 | `SEMANTIC_MODEL_DELETING` | 409 | The semantic model is being deleted: a second delete, or a write, run or AI step on it, or an ontology created from it |
-| `RUN_IN_PROGRESS` | 409 | A run of the semantic model is pending or running (delete, regeneration); `details.runId` |
-| `SEMANTIC_MODEL_DELETION_STOPPED` | 503 | A benchmark route waited for the deletion of a suite's model, which stopped; `details.semanticModelId`, `details.errorCode` |
+| `RUN_IN_PROGRESS` | 409 | A run of the semantic model is pending or running (delete, regeneration, removal of a benchmark suite, its generated variant or a pack); `details.runId` |
 | `SEMANTIC_MODEL_IN_USE` | 409 | A semantic model with ontologies is not deleted; `details.ontologies` lists `{ id, name }` |
 | `DOCTOR_RUNNING` | 409 | A check-up of the ontology is already queued or running |
 | `DOCTOR_NOT_LIVE` | 409 | The check-up has already ended (cancel) |

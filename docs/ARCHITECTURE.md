@@ -540,8 +540,9 @@ Work runs inside the API process; there is no job queue or worker container.
 | Semantic model deletion (resumed after a restart) | After the request returns | `semantic-models/deletion/` |
 | Bulk synonym suggestions (interrupted, not resumed, after a restart); their rows are deleted hourly, 24 hours after they ended | After the request returns | `semantic-models/suggestions/` |
 | Ontology Doctor check-ups (a background job with named steps; one without a sign of life for 2 minutes is ended by any process) | On request, on a schedule (every 15 minutes), after a rebuild or model change | `ontologies/doctor/`, `common/jobs/` |
-| Benchmarks, suite installs and component checks | After the request returns | `benchmarks/` |
 | Semantic model generation and regeneration runs | With the request that creates them; ended as `interrupted` after a restart | `semantic-models/runs/`, `common/jobs/` |
+| Answer benchmarks (resumed after a restart; ends `runner_gave_up` after repeated failures) | After the request returns | `benchmarks/runner/` |
+| Suite installs and uninstalls, generated semantics, public packs and component checks: jobs with steps; one whose process stopped is ended by any process | After the request returns | `benchmarks/`, `common/jobs/` |
 | Cleanup of device codes, refresh tokens, personal access tokens, OAuth rows and storage uploads | Daily | `*/tasks/`, `*-cleanup.task.ts` |
 | Expiry of idle MCP sessions | On a timer | `mcp/mcp-sessions.task.ts` |
 | LLM trace retention (Data Agent; semantic model suggestions and drafts) | Daily | `data-agent/diagnostics/`, `semantic-models/trace-retention/` |
@@ -560,7 +561,7 @@ Work runs inside the API process; there is no job queue or worker container.
 
 Ontology build and deletion run on it. Semantic model runs, answers and import runs register through `live-rows.ts` (#819): their work is still inside a request, and they only get the sign of life, the sweep and the shutdown. The other work in the table above has its own mechanics until it is moved.
 
-`test/architecture/background-jobs.spec.ts` lets background work start only through `JobRunner.start`. It lists the files still to move; the list only gets shorter. It reads code without types, so it misses a promise that is neither awaited, marked `void` nor followed by `.then`, `.catch` or `.finally`.
+`test/architecture/background-jobs.spec.ts` lets background work start only through `JobRunner.start`. It lists the few small promises that are no job, each with its reason. It reads code without types, so it misses a promise that is neither awaited, marked `void` nor followed by `.then`, `.catch` or `.finally`.
 
 **The queue (#795)** replaces the inside of `JobRunner.start`. Job types, steps, the view and the web do not change.
 

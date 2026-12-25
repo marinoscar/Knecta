@@ -701,14 +701,14 @@ Specs: `docs/specs/MCP.md` (technical), `docs/MCP-CLIENTS.md` (owner setup guide
 - `GET /api/benchmarks/suites/:key/questions` - Questions, categories and reference SQL (`benchmarks:read`)
 - `POST /api/benchmarks/suites/:key/install` - Install in the background (202; `benchmarks:run` and `ontologies:write`; idempotent; missing PostgreSQL privilege → `failed` with the admin SQL)
 - `POST /api/benchmarks/suites/:key/reload-data` - Re-create the data from the pack (202; `benchmarks:run` and `ontologies:write`; 409 while a benchmark is live)
-- `POST /api/benchmarks/suites/:key/restore` - Restore factory settings (202; same ontology id, availability switch kept; keeps the generated variant unless `{ removeGenerated: true }`; 409 `BENCHMARK_RUNNING` while a benchmark is queued or running; with `removeGenerated`, 409 `SEMANTIC_MODEL_IN_USE`)
-- `DELETE /api/benchmarks/suites/:key` - Uninstall: database, login, connection, model and ontology, and the generated variant; benchmark rows kept; 409 `SEMANTIC_MODEL_IN_USE` when someone built another ontology on one of its models, nothing removed (also the two routes below)
+- `POST /api/benchmarks/suites/:key/restore` - Restore factory settings (202; same ontology id, availability switch kept; keeps the generated variant unless `{ removeGenerated: true }`; 409 `BENCHMARK_RUNNING` while a benchmark is queued or running; with `removeGenerated`, 409 `SEMANTIC_MODEL_IN_USE` or `RUN_IN_PROGRESS`)
+- `DELETE /api/benchmarks/suites/:key` - Uninstall in the background (202; state `uninstalling`, then `not_installed` or `failed`; the same request goes on): database, login, connection, model and ontology, and the generated variant; benchmark rows kept; 409 `SEMANTIC_MODEL_IN_USE` when someone built another ontology on one of its models, `RUN_IN_PROGRESS` while a run of one is live, nothing removed (also the two routes below)
 - `GET /api/benchmarks/suites/:key/generated` - Generated semantics variant: status, run tokens, cost, stale, score against gold (`benchmarks:read`)
 - `POST /api/benchmarks/suites/:key/generated` - Generate the suite semantic model with Knecta's agent, build its ontology (switched off) and score it (202; `benchmarks:run` and `ontologies:write`; spends tokens; cached per suite version, data and settings, `reused: true`, unless `{ regenerate: true }`); 409 `GENERATED_SEMANTICS_NOT_SUPPORTED` for a suite with several connections (`knecta-two-sources`)
-- `DELETE /api/benchmarks/suites/:key/generated` - Remove the generated model and ontology (`benchmarks:run`)
+- `DELETE /api/benchmarks/suites/:key/generated` - Remove the generated model and ontology in the background (202; status `uninstalling`; `benchmarks:run`)
 - `GET /api/benchmarks/public-packs` and `GET /api/benchmarks/public-packs/:key` - Downloadable public packs (BIRD Mini-Dev, LiveSQLBench Base-Lite): source, licence, files with host, size and checksum status, blockers, grading rule, install state (`benchmarks:read`)
 - `POST /api/benchmarks/public-packs/:key/install` - Download from the publisher, verify the pinned SHA-256 (a mismatch aborts), load into the pack's own database, check the gold SQL (202; `benchmarks:run`; body `{ acknowledgeSourceAndLicence: true, sampleSize? }`; 409 `CHECKSUM_UNKNOWN`, `SUPPLIED_FILE_MISSING`). Nothing downloads at build or start time; the built-in suite routes answer 409 `PUBLIC_PACK` for a public pack
-- `DELETE /api/benchmarks/public-packs/:key` - Uninstall a public pack (`benchmarks:run`; `?deleteFiles=true` also deletes the downloads)
+- `DELETE /api/benchmarks/public-packs/:key` - Uninstall a public pack in the background (202; `benchmarks:run`; `?deleteFiles=true` also deletes the downloads)
 - `POST /api/benchmarks/checks` - Run the component checks of a suite in the background (`{ suite }`; 202; `benchmarks:run`; no chat-model call): context-pack recall, join paths, value index matches, semantic model against gold (scores the cached generated variant; `skipped` without one). A check that cannot run is `inconclusive` with a reason; 409 `CHECKS_RUNNING`
 - `GET /api/benchmarks/checks/latest?suite=` and `GET /api/benchmarks/checks/:id` - A check run with per-check and per-question results (`benchmarks:read`; never a warehouse value)
 - `POST /api/benchmarks/estimate` - Trials, spend range and time of a benchmark not yet started (`benchmarks:read`; median and p90 per trial of the last completed benchmark on the suite, else pack defaults, priced per arm; `basis` says which; a separate `generation` line when an arm uses generated semantics)
@@ -825,7 +825,8 @@ Spec: `docs/specs/BENCHMARKS.md`; API: `docs/API.md`, "Benchmarks".
 - `benchmark_suite_installs` - One row per installed benchmark suite (status, links to connection, semantic model and ontology, factory hashes; the generated variant: status, model, ontology and run, cache key, settings and cost, score)
 - `benchmarks` - One benchmark (config, status, settings snapshot, spend, cached scorecard, baseline)
 - `benchmark_trials` - One trial per question, arm and trial index (verdict, final SQL, per-trial metrics; chat and message links set null on delete)
-- `benchmark_check_runs` - Component-check runs (per check and per question results)
+- `benchmark_suite_jobs` - Latest background operation per suite install and slot (`suite|generated`: kind, status, steps with keys, counts and codes, who started it, claim token and heartbeat; never a message or value; cascade with the install)
+- `benchmark_check_runs` - Component-check runs (per check and per question results; steps, error code, who started it, claim token and heartbeat)
 
 ## Semantic model authoring rules
 
@@ -846,7 +847,7 @@ The generation context of a semantic model is never cut and has no length limit 
 
 Read `docs/ARCHITECTURE.md` ("Background Jobs") before adding or changing work that runs in the background (`apps/api/src/common/jobs/`, epic #812).
 
-- **Work that outlives a request starts only through `JobRunner.start`** (`apps/api/test/architecture/background-jobs.spec.ts`; its list of files still to move only gets shorter).
+- **Work that outlives a request starts only through `JobRunner.start`** (`apps/api/test/architecture/background-jobs.spec.ts`).
 - **A new job registers a type** (`jobs.register`) in its service and keeps its own table and step keys; no line in `main.ts`.
 - **Job rows hold ids, codes, counts and times only**, as do their logs and audit.
 - **Polling a `GET` is the source of truth** for progress; a stream is optional.
@@ -988,6 +989,7 @@ Two ways to run it (details in `docs/TESTING.md`, "Benchmarks"):
 # The product feature: a running API, an admin session (`app auth login`), benchmarks:run
 app benchmarks install --wait                      # install the built-in suite (knecta-fixture)
 app benchmarks checks --wait                       # component checks: no chat-model call, no spend
+app benchmarks uninstall knecta-fixture --wait     # database, connection, model and ontology; results stay
 app benchmarks run --arm openai --control --estimate   # trials, spend range and time; starts nothing
 app benchmarks run --arm openai --category join_2 --wait   # spends tokens; exit 1 if it fails or is cancelled
 

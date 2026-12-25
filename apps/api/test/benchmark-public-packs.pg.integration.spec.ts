@@ -17,6 +17,7 @@
  *   BENCHMARK_PUBLIC_PACKS_IT=1 POSTGRES_HOST=127.0.0.1 POSTGRES_DB=appdb_258 \
  *   BENCHMARK_DB_NAME=appdb_258_bench npx jest --config ./test/jest.config.js benchmark-public-packs.pg -w 1
  */
+import { fakeSuiteJobs } from './helpers/suite-jobs.fake';
 import * as fs from 'fs';
 import * as path from 'path';
 import { createHash } from 'crypto';
@@ -101,6 +102,8 @@ describeIf('Public pack install (PostgreSQL integration)', () => {
         updateMany: jest.fn(async () => ({ count: 1 })),
         delete: jest.fn(async ({ where }: any) => rows.splice(rows.findIndex((r) => r.id === where.id), 1)[0]),
       },
+      benchmarkSuiteJob: fakeSuiteJobs().table,
+      $transaction: jest.fn(async (fn: any) => fn(prisma)),
       dataConnection: { findUnique: jest.fn(async () => ({ id: 'conn-it' })) },
       auditEvent: { create: jest.fn(async ({ data }: any) => audits.push(data)) },
     };
@@ -115,7 +118,12 @@ describeIf('Public pack install (PostgreSQL integration)', () => {
       'database.ssl': false,
     };
     const config: any = { get: (k: string) => values[k] };
-    const suites: any = { assertNoLiveBenchmark: jest.fn(), assertNotGenerating: jest.fn(), removeGeneratedVariant: jest.fn(async () => false) };
+    const suites: any = {
+      assertNoLiveBenchmark: jest.fn(), assertNotGenerating: jest.fn(), assertOnlyOwnOntology: jest.fn(),
+      leftoverGeneration: jest.fn(async () => null),
+      removeGeneratedStep: jest.fn(async (job: any) => (await job.skip('delete_generated', 'nothing_to_delete'), { ontologyId: null, semanticModelId: null })),
+      deleteConnection: jest.fn(async () => true),
+    };
     const connections: any = { create: jest.fn(async () => ({ id: 'conn-it' })), update: jest.fn(), delete: jest.fn(), assertNotInUse: jest.fn() };
     registry = new SuiteRegistry();
     service = new PublicPackService(prisma, config, registry, suites, connections, [BIRD_MINIDEV_PACK]);
@@ -185,6 +193,7 @@ describeIf('Public pack install (PostgreSQL integration)', () => {
 
   it('uninstall drops the database and the login and unregisters the suite', async () => {
     await service.uninstall('bird-minidev', user, { deleteFiles: false });
+    await service.waitForIdle('bird-minidev');
     expect(rows).toEqual([]);
     expect(() => registry.getManifest('bird-minidev')).toThrow();
     const exists = await onServer(pg.database, (c) => c.query(`SELECT 1 FROM pg_database WHERE datname = $1`, [PACK_DB]));

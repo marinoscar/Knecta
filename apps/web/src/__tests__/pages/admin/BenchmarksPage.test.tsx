@@ -14,11 +14,15 @@ vi.mock('../../../services/benchmarks', () => ({
   getLatestBenchmarkChecks: vi.fn(),
   startBenchmarkChecks: vi.fn(),
   installBenchmarkSuite: vi.fn(),
+  reloadBenchmarkSuiteData: vi.fn(),
+  restoreBenchmarkSuite: vi.fn(),
+  uninstallBenchmarkSuite: vi.fn(),
 }));
 // Public packs (BM.21, #258) load on their own; PublicPacksSection.test.tsx covers them.
 vi.mock('../../../services/benchmark-public-packs', () => ({
   getPublicPacks: vi.fn().mockResolvedValue([]),
   installPublicPack: vi.fn(),
+  uninstallPublicPack: vi.fn(),
 }));
 
 import {
@@ -28,7 +32,9 @@ import {
   getLatestBenchmarkChecks,
   installBenchmarkSuite,
   startBenchmarkChecks,
+  uninstallBenchmarkSuite,
 } from '../../../services/benchmarks';
+import { failedJob, runningJob } from '../../helpers/benchmarkJob';
 import BenchmarksPage from '../../../pages/admin/BenchmarksPage';
 import { SettingsHub } from '../../../components/settings/SettingsHub';
 import { RequireSettingsCard } from '../../../components/settings/RequireSettingsCard';
@@ -54,6 +60,7 @@ function suite(state: BenchmarkSuite['state']): BenchmarkSuite {
     changelog: [],
     install: null,
     state,
+    progress: null,
   };
 }
 
@@ -122,6 +129,7 @@ const checksRun: BenchmarkCheckRun = {
   commit: '1473ff3abcdef',
   startedAt: '2026-12-21T08:00:00.000Z',
   completedAt: '2026-12-21T08:00:49.000Z',
+  progress: null,
   results: {
     ontologyId: 'o1',
     durationMs: 48000,
@@ -425,7 +433,7 @@ describe('BenchmarksPage', () => {
     const user = userEvent.setup();
     vi.mocked(getBenchmarkSuites).mockResolvedValue([suite('not_installed')]);
     vi.mocked(getBenchmarks).mockResolvedValue(list([]));
-    vi.mocked(installBenchmarkSuite).mockResolvedValue({ key: 'knecta-fixture', status: 'installing', install: {} as never });
+    vi.mocked(installBenchmarkSuite).mockResolvedValue({ key: 'knecta-fixture', status: 'installing', progress: null, install: {} as never });
     visit();
     expect(await screen.findByText('No suite installed')).toBeInTheDocument();
     expect(screen.getByText('No benchmark yet')).toBeInTheDocument();
@@ -491,6 +499,67 @@ describe('BenchmarksPage', () => {
 function Where() {
   return <div data-testid="where">{useLocation().pathname}</div>;
 }
+
+describe('BenchmarksPage steps (#829)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(getBenchmarkSuites).mockResolvedValue([suite('factory')]);
+    vi.mocked(getOntologyBenchmarkSuites).mockResolvedValue([]);
+    vi.mocked(getBenchmarks).mockResolvedValue(list([completed]));
+    vi.mocked(getLatestBenchmarkChecks).mockResolvedValue(checksRun);
+  });
+
+  it('a suite in the list says how far its install is', async () => {
+    vi.mocked(getBenchmarkSuites).mockResolvedValue([{ ...suite('installing'), progress: runningJob('install', 'load_data', { done: 8, total: 13 }) }]);
+    visit();
+    expect(await screen.findByText('Step 2 of 6 · Load the data')).toBeInTheDocument();
+    expect(screen.getByRole('progressbar', { name: 'Installing: Knecta fixture' })).toBeInTheDocument();
+  });
+
+  it('a failed uninstall in the list says where it stopped, and Retry uninstalls', async () => {
+    vi.mocked(getBenchmarkSuites).mockResolvedValue([suite('factory'), { ...suite('failed'), key: 'other', title: 'Other suite', progress: failedJob('uninstall', 'drop_database', 'internal') }]);
+    visit();
+    expect(await screen.findByText('Uninstall failed')).toBeInTheDocument();
+    expect(screen.getByText('Stopped at step 5 of 5 · Delete the database')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Retry uninstall of Other suite' }));
+    await waitFor(() => expect(uninstallBenchmarkSuite).toHaveBeenCalledWith('other'));
+    expect(installBenchmarkSuite).not.toHaveBeenCalled();
+  });
+
+  it('while the checks run, their steps take the place of the results, and none reads as passed', async () => {
+    const progress = runningJob('component_checks', 'value_index_matches');
+    Object.assign(progress.steps[1], { state: 'skipped', errorCode: 'inconclusive' });
+    vi.mocked(getLatestBenchmarkChecks).mockResolvedValue({ ...checksRun, status: 'running', results: null, completedAt: null, progress });
+    visit();
+    const card = await screen.findByRole('region', { name: 'Running the component checks' });
+    expect(within(card).getByText('Step 3 of 4')).toBeInTheDocument();
+    expect(within(card).getByText('Checked')).toBeInTheDocument();
+    const inconclusive = within(card).getByText('Join paths').closest('li') as HTMLElement;
+    expect(inconclusive).toHaveTextContent('Inconclusive');
+    expect(inconclusive).toHaveTextContent('This check could not run, so it says nothing about the suite');
+    expect(card).not.toHaveTextContent(/Passed|Done/);
+    expect(screen.queryByRole('list', { name: 'Component checks' })).not.toBeInTheDocument();
+  });
+
+  it('a failed check run says where it stopped, and Try again runs the checks', async () => {
+    vi.mocked(getLatestBenchmarkChecks).mockResolvedValue({ ...checksRun, status: 'failed', results: null, progress: failedJob('component_checks', 'join_paths', 'interrupted') });
+    vi.mocked(startBenchmarkChecks).mockResolvedValue({ ...checksRun, id: 'c2', status: 'running', results: null, completedAt: null });
+    visit();
+    expect(await screen.findByRole('heading', { name: 'The run stopped at step 2' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Run checks' })).not.toBeInTheDocument();
+    const again = screen.getByRole('button', { name: 'Try again' });
+    await waitFor(() => expect(again).toBeEnabled());
+    await userEvent.click(again);
+    await waitFor(() => expect(startBenchmarkChecks).toHaveBeenCalledWith('knecta-fixture'));
+  });
+
+  it('a viewer sees where the checks stopped, without Try again', async () => {
+    vi.mocked(getLatestBenchmarkChecks).mockResolvedValue({ ...checksRun, status: 'failed', results: null, progress: failedJob('component_checks', 'join_paths', 'internal') });
+    visit(reader);
+    expect(await screen.findByRole('heading', { name: 'The run stopped at step 2' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
+  });
+});
 
 describe('Benchmarks admin card', () => {
   const hub = (user: MockUser) =>
