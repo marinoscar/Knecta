@@ -186,6 +186,26 @@ describe('Fast path insights (DA2.13)', () => {
   });
 });
 
+describe('Write requests (DA6.12)', () => {
+  const routing = { fastPath: true, route: 'write_request', tier: 'write_request', escalated: false, repairs: 0 } as const;
+
+  it('shows a refused request to change data with its route and no steps', () => {
+    const msg = message({
+      plan: { complexity: 'conversational', intent: 'Delete events', steps: [] },
+      cannotAnswer: { reason: 'read_only' },
+      routing,
+    });
+    render(<AgentInsightsPanel messages={[msg]} streamEvents={[]} isStreaming={false} onClose={() => {}} />);
+    expect(screen.getByTestId('routing-section')).toHaveTextContent('Request to change data (refused)');
+    expect(screen.getByTestId('plan-no-steps')).toHaveTextContent('No query steps.');
+  });
+
+  it('reads the plan of a write request from the router trace', () => {
+    const trace = { phase: 'router', structuredOutput: true, responseContent: JSON.stringify({ route: 'write_request', intent: 'Delete events' }) };
+    expect(extractPlanFromTraces([trace as unknown as LlmTraceRecord])).toEqual({ complexity: 'conversational', intent: 'Delete events', steps: [] });
+  });
+});
+
 describe('Information answers (DA3.6)', () => {
   const INFO_ROUTING = {
     fastPath: true,

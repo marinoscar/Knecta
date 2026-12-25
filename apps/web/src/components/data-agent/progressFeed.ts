@@ -298,6 +298,7 @@ const DECISION_TEXT: Record<string, string> = {
   cannot_answer: 'the data cannot answer this',
   conversational: 'no data is needed',
   information: 'a question about the data itself',
+  write_request: 'it asks to change data, and data can only be read',
   continue: 'keep investigating',
   add: 'investigate further',
   drop: 'drop sub-questions that cannot help',

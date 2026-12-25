@@ -122,7 +122,7 @@ export function resolveGraphGuards(deps: Pick<DataAgentGraphDeps, 'guards'>): Gu
 // ─── Conditional routing after the router (fast path) ───
 function routeAfterRouter(state: DataAgentStateType): 'validate' | 'planner' | 'explainer' | '__end__' {
   const tier = state.routing?.tier;
-  // Concept coverage (DA3.1): the ontology does not hold the question's data
+  // Concept coverage (DA3.1): the ontology does not hold the question's data; a write request (DA6.12) is refused too
   if (state.cannotAnswer) return 'explainer';
   if (tier === 'clarify' && state.plan?.shouldClarify && state.plan.clarificationQuestions?.length > 0) {
     return '__end__';

@@ -46,6 +46,15 @@ describe('SharedChatPage: query datasets', () => {
     expect(api.getSemanticModel).not.toHaveBeenCalled();
   });
 
+  it('words the refusal of a request to change data (#856)', async () => {
+    vi.mocked(api.getSharedChat).mockResolvedValue(
+      shared('I can only read data. I cannot change, add or delete anything in the warehouse.', { cannotAnswer: { reason: 'read_only' } }),
+    );
+    render(<SharedChatPage />);
+    expect(await screen.findByText(/it asks to change data, and data can only be read/)).toBeInTheDocument();
+    expect(screen.queryByText(/read_only/)).not.toBeInTheDocument();
+  });
+
   it('says under the SQL which query datasets the statement reads, when the share says so', async () => {
     vi.mocked(api.getSharedChat).mockResolvedValue(
       shared('Revenue by region.', { evidence, executedQueries: [{ sql: SQL, kind: 'answer', origin: 'model', rowCount: 4, queryDatasets: ['active_orders'] }] }),
