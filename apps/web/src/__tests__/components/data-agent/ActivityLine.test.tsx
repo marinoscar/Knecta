@@ -178,6 +178,18 @@ describe('after the answer', () => {
     const line = screen.getByRole('button', { name: /Answered in 12 s · 10 steps · 1 model call/ });
     expect(line).toHaveAttribute('aria-expanded', 'false');
     expect(screen.getByTestId('agent-progress-feed')).toHaveAttribute('data-state', 'done');
+    expect(screen.getByTestId('CheckCircleIcon')).toBeInTheDocument();
+    expect(screen.queryByTestId('BlockIcon')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('activity-line-elapsed')).not.toBeInTheDocument();
+  });
+
+  it('says that the person stopped the answer, without the success icon', () => {
+    render(<AgentProgressFeed events={LIVE} isStreaming={false} messageStatus="cancelled" totalMs={17_000} />);
+    expect(screen.getByRole('button', { name: /^Stopped after 17 s · / })).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByTestId('agent-progress-feed')).toHaveAttribute('data-state', 'stopped');
+    expect(screen.getByTestId('BlockIcon')).toHaveAttribute('aria-hidden', 'true');
+    expect(screen.queryByTestId('CheckCircleIcon')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('activity-spinner')).not.toBeInTheDocument();
     expect(screen.queryByTestId('activity-line-elapsed')).not.toBeInTheDocument();
   });
 

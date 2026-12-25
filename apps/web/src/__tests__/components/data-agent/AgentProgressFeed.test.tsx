@@ -104,6 +104,8 @@ describe('buildProgressFeed', () => {
     const feed = buildProgressFeed([...SIMPLE_RUN, at(6900, { type: 'message_complete' })]);
     expect(summarizeFeed(feed, 'answered', 6900)).toBe('Answered in 6.9 s, 5 steps');
     expect(summarizeFeed(feed, 'failed', null)).toBe('Stopped, 5 steps');
+    expect(summarizeFeed(feed, 'stopped', 17_000)).toBe('Stopped after 17 s, 5 steps');
+    expect(summarizeFeed(feed, 'stopped', null)).toBe('Stopped, 5 steps');
   });
 });
 

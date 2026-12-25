@@ -239,6 +239,8 @@ describe('fallback without activity events', () => {
     ]);
     expect(feed.line.modelCalls).toBe(2);
     expect(activityLineText(feed, 'answered', 1000)).toEqual({ main: 'Answered in 1.0 s', detail: '1 step · 2 model calls', tone: 'normal' });
+    expect(activityLineText(feed, 'stopped', 17_000)).toEqual({ main: 'Stopped after 17 s', detail: '1 step · 2 model calls', tone: 'normal' });
+    expect(activityLineText({ ...feed, line: { ...feed.line, spanMs: null } }, 'stopped', null)?.main).toBe('Stopped');
   });
 });
 
