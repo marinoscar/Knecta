@@ -5,7 +5,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError } from '../../../services/api';
-import { contextSizeMessage, measureContext, retryAfterSeconds, type ContextMeasure } from '../../../services/semanticModelSuggestions';
+import { contextSizeMessage, measureContext, retryAfterSeconds, type ContextMeasure, type ContextPartInput } from '../../../services/semanticModelSuggestions';
 import type { ContextDraft } from './contextDraft';
 
 /** Typing rests this long before the context is sent to be measured; a large one waits longer. */
@@ -40,12 +40,32 @@ export interface ContextMeter extends ContextSize {
 
 const EMPTY: ContextSize = { status: 'empty', measure: null, error: null };
 
-function measureErrorMessage(err: unknown): string {
+/**
+ * Names the parts a 400 is about by their titles, as the list of files does: its
+ * paths (`parts.2.text`) count the parts sent. Null when it is about something else.
+ */
+function partProblems(err: ApiError, parts: readonly ContextPartInput[]): string | null {
+  const fields = (err.details as { fields?: unknown } | undefined)?.fields;
+  if (err.code !== 'BAD_REQUEST' || !Array.isArray(fields)) return null;
+  const named = new Map<string, Set<string>>();
+  for (const field of fields as { path?: unknown; message?: unknown }[]) {
+    const part = parts[Number(/^parts\.(\d+)\./.exec(String(field?.path))?.[1])];
+    if (!part || typeof field.message !== 'string') return null;
+    const name = part.title || (part.kind === 'file' ? 'File without a name' : 'Text without a name');
+    named.set(field.message, (named.get(field.message) ?? new Set()).add(name));
+  }
+  return [...named].map(([message, names]) => `${[...names].join(', ')}: ${message}`).join(' ') || null;
+}
+
+function measureErrorMessage(err: unknown, parts: readonly ContextPartInput[]): string {
   const size = contextSizeMessage(err);
   if (size) return size;
   if (err instanceof ApiError) {
     if (err.status === 429) return 'Too many size checks in a short time. The size is checked again in a moment.';
-    if (err.status === 400) return 'The context holds a character that cannot be stored (a NUL, or half of a character pair). Saving will be refused until it is removed.';
+    if (err.status === 400) {
+      const problems = partProblems(err, parts);
+      return problems ? `${problems} Saving will be refused until this is corrected.` : `The size of the context could not be checked. ${err.message}`;
+    }
   }
   return 'The size of the context could not be checked. You can go on: the run checks it before it starts.';
 }
@@ -89,7 +109,7 @@ export function useContextMeasure(draft: ContextDraft, scope?: MeasureScope): Co
       })
       .catch((err: unknown) => {
         inFlight.current = null;
-        settle({ status: 'failed', measure: null, error: measureErrorMessage(err) });
+        settle({ status: 'failed', measure: null, error: measureErrorMessage(err, parts) });
         if (err instanceof ApiError && err.status === 429) {
           const wait = (retryAfterSeconds(err) ?? DEFAULT_RETRY_SECONDS) * 1000;
           d.quietUntil = Date.now() + wait;

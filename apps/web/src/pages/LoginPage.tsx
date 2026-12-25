@@ -24,6 +24,7 @@ type Banner =
   | { kind: 'invalid' }
   | { kind: 'locked'; minutes: number }
   | { kind: 'rate_limited' }
+  | { kind: 'refused'; message: string }
   | { kind: 'failed' };
 
 export default function LoginPage() {
@@ -110,6 +111,9 @@ export default function LoginPage() {
         setBanner({ kind: 'invalid' });
       } else if (err instanceof ApiError && err.status === 429) {
         setBanner({ kind: 'rate_limited' });
+      } else if (err instanceof ApiError && err.status === 400) {
+        // The request did not validate: says which field, nothing about the account
+        setBanner({ kind: 'refused', message: err.message });
       } else {
         setBanner({ kind: 'failed' });
       }
@@ -146,6 +150,11 @@ export default function LoginPage() {
       {banner?.kind === 'rate_limited' && (
         <Alert severity="warning" role="alert" sx={{ mb: 3 }}>
           Too many sign-in attempts from this network. Wait a minute and try again.
+        </Alert>
+      )}
+      {banner?.kind === 'refused' && (
+        <Alert severity="error" role="alert" sx={{ mb: 3 }}>
+          {banner.message}
         </Alert>
       )}
       {banner?.kind === 'failed' && (
