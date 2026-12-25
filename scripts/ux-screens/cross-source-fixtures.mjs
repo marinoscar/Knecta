@@ -1,8 +1,10 @@
 // Fixtures of an answer over several connections (#649) for web.mjs: customers
 // in one warehouse, invoices in another, joined in memory by Knecta; a refusal
 // for a relationship nobody confirmed; the suite with two connections. All
-// names and figures are invented. Shapes follow apps/web/src/types/index.ts
-// and apps/web/src/types/benchmarks.ts.
+// names and figures are invented, except the suite's version and counts, which
+// are the pack's own. Shapes follow apps/web/src/types/index.ts and
+// apps/web/src/types/benchmarks.ts.
+import { packFacts } from './benchmark-fixtures.mjs';
 
 const SOURCES = [
   { key: 'ventas', connectionId: 'w-1', connectionName: 'Ventas Warehouse', dbType: 'snowflake', databaseName: 'ANALYTICS' },
@@ -29,7 +31,7 @@ const COMBINE = {
 };
 const ON = 'invoices.customer_id = customers.customer_id';
 
-export function crossSourceFixtures({ ago, suiteDetail }) {
+export function crossSourceFixtures({ ago, root, suiteDetail, benchModel, benchOntology }) {
   const query = (id, stepId, over) => ({
     id, stepId, subQuestionId: null, findingId: null, kind: 'answer', origin: 'model', engine: 'warehouse', runnableOnSource: true, truncated: false, executedAt: ago(12), ...over,
   });
@@ -123,16 +125,34 @@ export function crossSourceFixtures({ ago, suiteDetail }) {
     'ch-649': chat('ch-649', 'María López owes the most on invoices past due: **$48,210.50** on 6 invoices.\n\nThe five customers below owe $155,008.45 together. Javier Castillo follows with $37,980.00.', metadata),
     'ch-649-no': chat('ch-649-no', `I cannot answer this question.\n\n${detail}`, refusal),
   };
+  // The pack's own figures (apps/api/src/benchmarks/packs/knecta-two-sources/pack.ts). Its gold model (osi-model.ts) has 32 fields,
+  // so a build counts 7 datasets + 32 fields + 3 metrics + 1 meta node, and 32 HAS_FIELD + 6 RELATES_TO + 3 USES.
+  const PACK = packFacts(root, 'knecta-two-sources');
+  const suiteModel = {
+    ...benchModel, id: 'm-bench-2s', name: 'Knecta two sources', description: 'Knecta two sources: gold semantics of the built-in suite', databaseName: 'knecta_benchmark_two_sources',
+    model: { semantic_model: [{ name: 'Knecta two sources', datasets: [], relationships: [], metrics: [] }] },
+    tableCount: PACK.counts.datasets, fieldCount: 32, relationshipCount: PACK.counts.relationships, metricCount: PACK.counts.metrics,
+  };
+  const suiteOntology = { ...benchOntology, id: 'o-bench-2s', name: 'Knecta two sources', semanticModelId: 'm-bench-2s', semanticModel: { name: 'Knecta two sources', status: 'ready' }, nodeCount: 43, relationshipCount: 41 };
   const suite = {
-    ...suiteDetail, key: 'knecta-two-sources', version: 1, title: 'Knecta two sources',
+    ...suiteDetail, key: 'knecta-two-sources', version: PACK.version, title: 'Knecta two sources',
     description: 'An invented software reseller whose sales are in one database and whose support tickets are in another, with one hand-written gold model over both.',
-    counts: { questions: 18, categories: 8, verifiedQueries: 2, valuePhrases: 5, tables: 7, rows: 915, datasets: 7, relationships: 6, metrics: 3 },
+    counts: PACK.counts,
     categories: { join_2: 5, fan_out: 5, single_table: 2, cannot_answer: 2, filter_literal: 1, join_3_4: 1, metric: 1, time: 1 },
     sources: [
       { key: 'erp', title: 'ERP', tables: 4, databaseName: 'knecta_benchmark_two_sources' },
       { key: 'support', title: 'Support', tables: 3, databaseName: 'knecta_benchmark_two_sources_support' },
     ],
-    layers: { ...suiteDetail.layers, questions: { editable: false, count: 18 } },
+    // Its own model and ontology, not the fixture suite's.
+    ontology: { ...suiteDetail.ontology, id: 'o-bench-2s', name: 'Knecta two sources' },
+    // Sample figures: what a value index holds is a build's outcome, not a fact of the pack.
+    valueIndex: { ...suiteDetail.valueIndex, fieldsIndexed: 9, fieldsSkipped: 2, valuesStored: 74 },
+    layers: {
+      ...suiteDetail.layers,
+      data: { ...suiteDetail.layers.data, databaseName: 'knecta_benchmark_two_sources' },
+      semanticModel: { editable: true, id: 'm-bench-2s' }, ontology: { editable: true, id: 'o-bench-2s' },
+      questions: { editable: false, count: PACK.counts.questions },
+    },
   };
   const generated = { key: suite.key, status: 'none', semanticModelId: null, ontology: null, run: null, generatedAt: null, errorMessage: null, stale: false, cacheKey: null, currentCacheKey: null, settings: null, usage: null, cost: null, score: null };
   /** What the shots of #649 answer themselves; `undefined` for the rest. `semanticModel`: the page's own model. */
@@ -143,6 +163,8 @@ export function crossSourceFixtures({ ago, suiteDetail }) {
     if (id && chats[id]) return chats[id];
     if (/\/semantic-models\/m-1$/.test(p)) return { ...semanticModel, sources: SOURCES };
     if (/\/benchmarks\/suites\/knecta-two-sources$/.test(p)) return suite;
+    if (/\/semantic-models\/m-bench-2s$/.test(p)) return suiteModel;
+    if (/\/ontologies\/o-bench-2s$/.test(p)) return suiteOntology;
     if (/\/benchmarks\/suites\/knecta-two-sources\/changes$/.test(p)) return { key: 'knecta-two-sources', state: 'factory', ontologyOutOfDate: false, ontologyOutOfDateReason: null, changes: [] };
     if (/\/benchmarks\/suites\/knecta-two-sources\/generated$/.test(p)) return generated;
     return undefined;

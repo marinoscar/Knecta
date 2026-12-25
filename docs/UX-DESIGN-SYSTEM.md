@@ -609,7 +609,7 @@ Groups are drawn by `groupDestinations(destinations)`, which splits the visible 
 
 <table>
 <tr>
-<td align="center"><b>Collapsed (768 px tablet)</b><br><img src="ux/screenshots/web-rail-collapsed-tablet-light.png" width="300" alt="Collapsed rail on a tablet"></td>
+<td align="center"><b>Collapsed (768 px tablet)</b><br><img src="ux/screenshots/web-rail-collapsed-tablet-dark.png" width="300" alt="Collapsed rail on a tablet"></td>
 <td align="center"><b>Console mode (admin, expanded)</b><br><img src="ux/screenshots/web-admin-hub-desktop-dark.png" width="460" alt="Console rail with Back to Knecta and grouped admin cards, dark"></td>
 </tr>
 </table>
@@ -641,8 +641,8 @@ Cards are filtered by the same function as the hub (`visibleSettingsSections`), 
 
 <table>
 <tr>
-<td align="center"><b>Bar with More active</b><br><img src="ux/screenshots/web-settings-hub-phone-light.png" width="200" alt="Bottom bar: Home, Chats, Ontologies, More"></td>
-<td align="center"><b>More sheet</b><br><img src="ux/screenshots/web-phone-more-sheet-phone-light.png" width="200" alt="The More bottom sheet"></td>
+<td align="center"><b>Bar with More active</b><br><img src="ux/screenshots/web-settings-hub-phone-dark.png" width="200" alt="Bottom bar: Home, Chats, Ontologies, More"></td>
+<td align="center"><b>More sheet</b><br><img src="ux/screenshots/web-phone-more-sheet-phone-dark.png" width="200" alt="The More bottom sheet"></td>
 </tr>
 </table>
 
@@ -661,7 +661,7 @@ Contract (`ShellBottomNav.tsx`):
 
 <table>
 <tr>
-<td align="center"><b>User menu</b><br><img src="ux/screenshots/web-user-menu-desktop-light.png" width="460" alt="User menu open on Connections"></td>
+<td align="center"><b>User menu</b><br><img src="ux/screenshots/web-user-menu-desktop-dark.png" width="460" alt="User menu open on Connections"></td>
 <td align="center"><b>Full-bleed chat (phone)</b><br><img src="ux/screenshots/web-agent-phone-dark.png" width="200" alt="Data Agent full-bleed on a phone, dark"></td>
 </tr>
 </table>
@@ -719,8 +719,8 @@ sx={{
 
 <table>
 <tr>
-<td align="center"><b>Settings hub, desktop</b><br><img src="ux/screenshots/web-settings-hub-desktop-light.png" width="420" alt="Settings hub on desktop"></td>
-<td align="center"><b>Settings hub, phone</b><br><img src="ux/screenshots/web-settings-hub-phone-light.png" width="200" alt="Settings hub on a phone as a drill-down list"></td>
+<td align="center"><b>Settings hub, desktop</b><br><img src="ux/screenshots/web-settings-hub-desktop-dark.png" width="420" alt="Settings hub on desktop"></td>
+<td align="center"><b>Settings hub, phone</b><br><img src="ux/screenshots/web-settings-hub-phone-dark.png" width="200" alt="Settings hub on a phone as a drill-down list"></td>
 </tr>
 </table>
 
@@ -869,12 +869,12 @@ export default function AppearanceSettingsPage() {
 
 <table>
 <tr>
-<td align="center"><b>Appearance, desktop</b><br><img src="ux/screenshots/web-settings-appearance-desktop-light.png" width="420" alt="Appearance card page, desktop"></td>
-<td align="center"><b>Appearance, phone</b><br><img src="ux/screenshots/web-settings-appearance-phone-light.png" width="200" alt="Appearance card page, phone, with app-bar drill-down"></td>
+<td align="center"><b>Appearance, desktop</b><br><img src="ux/screenshots/web-settings-appearance-desktop-dark.png" width="420" alt="Appearance card page, desktop"></td>
+<td align="center"><b>Appearance, phone</b><br><img src="ux/screenshots/web-settings-appearance-phone-dark.png" width="200" alt="Appearance card page, phone, with app-bar drill-down"></td>
 </tr>
 <tr>
 <td align="center"><b>Users</b><br><img src="ux/screenshots/web-admin-users-desktop-dark.png" width="420" alt="Administration, Users, dark"></td>
-<td align="center"><b>LLM providers</b><br><img src="ux/screenshots/web-admin-llm-providers-desktop-light.png" width="420" alt="Administration, LLM providers"></td>
+<td align="center"><b>LLM providers</b><br><img src="ux/screenshots/web-admin-llm-providers-desktop-dark.png" width="420" alt="Administration, LLM providers"></td>
 </tr>
 </table>
 
@@ -1145,7 +1145,7 @@ Never colour a status any other way. A new backend status is added to the table 
 ### 8.8 `useConfirm` / `ConfirmProvider` / `ConfirmDialog`
 
 <table>
-<tr><td align="center"><img src="ux/screenshots/web-confirm-dialog-desktop-light.png" width="460" alt="Confirm dialog for deleting a connection"></td></tr>
+<tr><td align="center"><img src="ux/screenshots/web-confirm-dialog-desktop-dark.png" width="460" alt="Confirm dialog for deleting a connection"></td></tr>
 </table>
 
 ```ts
@@ -1221,11 +1221,11 @@ Row actions (test, edit, delete) are icon buttons with `aria-label="Delete conne
 <td align="center"><b>Semantic models, dark</b><br><img src="ux/screenshots/web-semantic-models-desktop-dark.png" width="420" alt="Semantic models, dark"></td>
 </tr>
 <tr>
-<td align="center"><b>Ontologies, desktop</b><br><img src="ux/screenshots/web-ontologies-desktop-light.png" width="420" alt="Ontologies, desktop"></td>
-<td align="center"><b>Ontologies, phone</b><br><img src="ux/screenshots/web-ontologies-phone-light.png" width="200" alt="Ontologies, phone"></td>
+<td align="center"><b>Ontologies, desktop</b><br><img src="ux/screenshots/web-ontologies-desktop-dark.png" width="420" alt="Ontologies, desktop"></td>
+<td align="center"><b>Ontologies, phone</b><br><img src="ux/screenshots/web-ontologies-phone-dark.png" width="200" alt="Ontologies, phone"></td>
 </tr>
 <tr>
-<td align="center" colspan="2"><b>Data imports</b><br><img src="ux/screenshots/web-data-imports-desktop-light.png" width="460" alt="Data imports list"></td>
+<td align="center" colspan="2"><b>Data imports</b><br><img src="ux/screenshots/web-data-imports-desktop-dark.png" width="460" alt="Data imports list"></td>
 </tr>
 </table>
 
@@ -1242,7 +1242,7 @@ Row actions (test, edit, delete) are icon buttons with `aria-label="Delete conne
 
 <table>
 <tr>
-<td align="center"><b>Semantic model detail</b><br><img src="ux/screenshots/web-semantic-model-detail-desktop-light.png" width="420" alt="Semantic model detail"></td>
+<td align="center"><b>Semantic model detail</b><br><img src="ux/screenshots/web-semantic-model-detail-desktop-dark.png" width="420" alt="Semantic model detail"></td>
 </tr>
 <tr>
 <td align="center"><b>Semantic model, Metrics review, dark</b><br><img src="ux/screenshots/web-semantic-model-metrics-desktop-dark.png" width="420" alt="Metrics review with the metric panel, dark"></td>
@@ -1487,7 +1487,7 @@ Hubs and card pages: see §7. A card page is `SettingsPage` (narrow for user for
 </tr>
 </table>
 
-**While an answer is written** (DA2.10): the activity line stays under the message, the narrative appears as it streams in, and the first result table (up to 50 rows, with the full row count) shows under the phases until the answer is complete. The thread follows the text unless the person scrolled up. While streaming, the composer's send button becomes **Stop**; a stopped answer keeps its text and says "Stopped. This answer is incomplete." Screenshots at every width of §1: `docs/ux/screenshots/web-agent-streaming-{w360,phone,tablet,w900,w1024,desktop}-light.png`, plus desktop and phone in dark.
+**While an answer is written** (DA2.10): the activity line stays under the message, the narrative appears as it streams in, and the first result table (up to 50 rows, with the full row count) shows under the phases until the answer is complete. The thread follows the text unless the person scrolled up. While streaming, the composer's send button becomes **Stop**; a stopped answer keeps its text and says "Stopped. This answer is incomplete." Screenshots at every width of §1: `docs/ux/screenshots/web-agent-streaming-{w360,phone,tablet,w900,w1024,desktop}-{light,dark}.png`.
 
 <table>
 <tr>
@@ -2055,7 +2055,7 @@ output.notice('Not authenticated', 'Run `app auth login` to sign in.');
 - **Submenus** (`dev-menu.ts` and its siblings): each loops until **Back**. The prompt's message is `output.frameHeader('<Area>')`, for example `Knecta v1.0.0 · Development`. That header line is the CLI's breadcrumb: product, version, then the current area. The last row after a separator is always **Back**.
 - **Prompt look** (`interactive/prompt-theme.ts`, `installPromptTheme()` once): no `?` prefix; the active row is `❯ ` in bold info colour, others are indented two spaces; separators are a dim `─` rule (14 wide); disabled rows are dim with their reason in brackets; `pageSize` 12 (shows every menu whole); the answered line shows the short label in the info colour; the cursor is hidden; key hints (`MENU_HINTS`) print under the list. The `list`, `confirm` and `input` prompts all drop the `?` prefix. Answers, keys and flows are inquirer's own.
 - **Confirm and input prompts:** plain messages in sentence case ("Save this URL?", "Enter App URL (e.g., https://myapp.com):").
-- **Mismatch to know about:** the demo script prints the hints `↑↓ move · enter select · q quit · ctrl-c exit`, but the real menu's `MENU_HINTS` has no `q quit`. Follow `MENU_HINTS`.
+- **Key hints:** `MENU_HINTS` is `↑↓ move`, `enter select`, `ctrl-c exit`. There is no key that quits. The demo script prints the same constant.
 
 ### 12.7 Output conventions
 
@@ -2094,6 +2094,7 @@ node tools/app/scripts/demo-output.mjs        # colour on, even when piped
 COLUMNS=40 node tools/app/scripts/demo-output.mjs   # try another width
 NO_COLOR=1 node tools/app/scripts/demo-output.mjs   # plain text
 node tools/app/scripts/demo-output.mjs --no-color
+node tools/app/scripts/demo-output.mjs --screen diagnostics   # or doctor, prisma: one group of screens
 node tools/app/bin/app.js --help              # banner above the help
 ```
 
@@ -2135,18 +2136,18 @@ xvfb-run -a node scripts/ux-screens/web.mjs                 # every shot
 xvfb-run -a node scripts/ux-screens/web.mjs home agent     # only these names
 ```
 
-Needs `playwright` resolvable from the repo root and a Chromium it can launch (headful). Viewports: desktop 1440×900, phone 390×844 (mobile, touch), tablet 768×900.
+Needs `playwright` resolvable from the repo root and a Chromium it can launch (headful). Viewports: desktop 1440×900, phone 390×844 (mobile, touch), tablet 768×900, `w360` 360×780, `w900` 900×900, `w1024` 1024×900.
 
-Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet>-<light|dark>.png`.
+Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<light|dark>.png`.
 
 | Name | Path | Viewports | Modes |
 |---|---|---|---|
 | `home` | `/` | desktop, phone | light, dark |
 | `home-research` | `/` (full height, with the mode control) | desktop, phone | light, dark |
 | `home-first-run` | `/` (first-run summary fixture) | desktop, phone | light, dark |
-| `connections` | `/connections` | desktop, phone | light |
+| `connections` | `/connections` | desktop, phone | light, dark |
 | `semantic-models` | `/semantic-models` | desktop | light, dark |
-| `semantic-model-detail` | `/semantic-models/m-1` | desktop | light |
+| `semantic-model-detail` | `/semantic-models/m-1` | desktop | light, dark |
 | `semantic-model-metrics` | `/semantic-models/m-1/metrics` | desktop, phone | light, dark |
 | `semantic-model-import` | `/semantic-models/m-1` | desktop, phone | light, dark |
 | `semantic-model-validate` | `/semantic-models/m-1` | desktop, phone | light, dark |
@@ -2179,7 +2180,7 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet>-<light|dark>.png`
 | `semantic-model-remap` | `/semantic-models/m-1/datasets?dataset=orders` (the remap dialog with its preview) | desktop, phone | light, dark |
 | `semantic-model-remap-applied` | `/semantic-models/m-1/datasets?dataset=orders` (the dialog after the change, with what is left to do) | desktop, phone | light, dark |
 | `semantic-model-remap-stale` | `/semantic-models/m-1/datasets?dataset=orders` (the model changed meanwhile: Reload) | desktop, phone | light, dark |
-| `semantic-model-add-dataset-choice` | `/semantic-models/m-1/datasets?dataset=orders&addDataset=1` (from a table or by hand) | desktop, phone | dark |
+| `semantic-model-add-dataset-choice` | `/semantic-models/m-1/datasets?dataset=orders&addDataset=1` (Add dataset: from a table, from a query or by hand) | desktop, phone | dark |
 | `semantic-model-add-dataset-tables` | `/semantic-models/m-1/datasets?dataset=orders&addDataset=1` (the tables that are not in the model) | desktop, phone | dark |
 | `semantic-model-add-dataset-form` | `/semantic-models/m-1/datasets?dataset=orders&addDataset=1` (the dataset editor, full height) | desktop, phone | dark |
 | `semantic-model-add-dataset-yaml` | `/semantic-models/m-1/datasets?dataset=orders&addDataset=1` (its YAML with a problem on its line) | desktop, phone | dark |
@@ -2215,7 +2216,7 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet>-<light|dark>.png`
 | `semantic-model-import-connections-checked` | `/semantic-models/m-1` (import: the dry run, per connection) | desktop, phone | light, dark |
 | `semantic-model-proposal` | `/semantic-models/m-1/datasets?dataset=orders&field=orders.status` | desktop, phone | light, dark |
 | `semantic-model-datasets-field` | `/semantic-models/m-1/datasets?dataset=orders&field=orders.order_date` | phone | light, dark |
-| `ontologies` | `/ontologies` | desktop, phone | light |
+| `ontologies` | `/ontologies` | desktop, phone | light, dark |
 | `ontologies-building` | `/ontologies` (builds that run, lost a part or failed) | desktop, phone | light, dark |
 | `ontology-build-running` | `/ontologies/o-b1` (a first build) | desktop, phone | light, dark |
 | `ontology-build-rebuilding` | `/ontologies/o-b2` (a rebuild) | desktop, phone | light, dark |
@@ -2251,7 +2252,7 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet>-<light|dark>.png`
 | `ontology-concept` | `/ontologies/o-1?concept=Customer (drawer, Overview)` | desktop, phone | light, dark |
 | `ontology-concept-data` | ...?concept=Customer&tab=data | desktop, phone | light, dark |
 | `ontology-concept-unconnected` | ...?concept=WeatherReading (the unconnected case) | desktop, phone | light, dark |
-| `ontology-physical-fields` | `/ontologies/o-1?view=physical (turns on Show Fields)` | desktop | light |
+| `ontology-physical-fields` | `/ontologies/o-1?view=physical (turns on Show Fields)` | desktop | light, dark |
 | `ontology-concept-yaml` | ...?concept=Customer&tab=yaml | desktop, phone | light, dark |
 | `ontology-concept-download` | the YAML tab with the Download menu open | desktop | light, dark |
 | `ontology-concept-yaml-edit` | the YAML editor with a problem on its line | desktop, phone | light, dark |
@@ -2265,7 +2266,7 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet>-<light|dark>.png`
 | `agent-answer-card` | `/agent/ch-5` (the answer card) | desktop, phone | light, dark |
 | `agent-answer-card-table` | `/agent/ch-5` (the result table of the card) | desktop, phone | light, dark |
 | `ontology-verified-queries` | `/ontologies/o-1 (Verified queries tab)` | desktop, phone | light, dark |
-| `verified-query-dialog` | `/agent/ch-3` (opens "Save as verified query") | desktop | light |
+| `verified-query-dialog` | `/agent/ch-3` (opens "Save as verified query") | desktop | light, dark |
 | `agent-insights` | `/agent/ch-6` (opens Insights) | desktop, phone | light, dark |
 | `agent-insights-research` | `/agent/ch-7` (Insights of a research answer) | desktop, phone | light, dark |
 | `agent-research-toggle` | `/agent/ch-6` (chooses Deep research in the composer) | desktop, phone | light, dark |
@@ -2314,9 +2315,9 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet>-<light|dark>.png`
 | `agent-query-dataset` | `/agent/ch-677` (an answer over a query dataset) | desktop, phone | light, dark |
 | `agent-query-dataset-queries` | `/agent/ch-677` (its SQL) | desktop, phone | light, dark |
 | `agent-query-dataset-refusal` | `/agent/ch-677-no` (cannot answer: a query dataset cannot be read) | desktop, phone | light, dark |
-| `data-imports` | `/data-imports` | desktop | light |
-| `settings-hub` | `/settings` | desktop, phone | light |
-| `settings-appearance` | `/settings/appearance` | desktop, phone | light |
+| `data-imports` | `/data-imports` | desktop | light, dark |
+| `settings-hub` | `/settings` | desktop, phone | light, dark |
+| `settings-appearance` | `/settings/appearance` | desktop, phone | light, dark |
 | `admin-hub` | `/admin/settings` | desktop, phone | light, dark |
 | `admin-users` | `/admin/settings/users` | desktop, phone | light, dark |
 | `settings-security` | `/settings/security` | desktop, phone | light, dark |
@@ -2325,7 +2326,7 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet>-<light|dark>.png`
 | `admin-add-user-password` | `/admin/settings/users` | desktop, phone | light, dark |
 | `admin-set-password` | `/admin/settings/users` | desktop, phone | light, dark |
 | `admin-authentication` | `/admin/settings/authentication` | desktop, phone | light, dark |
-| `admin-llm-providers` | `/admin/settings/llm-providers` | desktop | light |
+| `admin-llm-providers` | `/admin/settings/llm-providers` | desktop | light, dark |
 | `admin-deep-research` | `/admin/settings/deep-research` | desktop, phone | light, dark |
 | `admin-agents-research-phases` | `/admin/settings/agents` | desktop, phone | light, dark |
 | `oauth-consent` | `/oauth/consent?request=req-demo` | desktop, phone | light, dark |
@@ -2343,10 +2344,10 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet>-<light|dark>.png`
 | `ontology-domains-menu` | `/ontologies/o-2?entry=domains` (opens "Edit domains") | desktop, phone | light, dark |
 | `ontology-domains-suggest` | `/ontologies/o-2?entry=domains` (opens "Review the suggested domains") | desktop, phone | light, dark |
 | `ontology-browse-assign` | `/ontologies/o-2?entry=browse` (opens "Assign domain…") | desktop, phone | light, dark |
-| `rail-collapsed` | `/semantic-models` | tablet | light |
-| `phone-more-sheet` | `/` (clicks "More destinations") | phone | light |
-| `user-menu` | `/connections` (opens "Account menu") | desktop | light |
-| `confirm-dialog` | `/connections` (clicks "Delete connection …") | desktop | light |
+| `rail-collapsed` | `/semantic-models` | tablet | light, dark |
+| `phone-more-sheet` | `/` (clicks "More destinations") | phone | light, dark |
+| `user-menu` | `/connections` (opens "Account menu") | desktop | light, dark |
+| `confirm-dialog` | `/connections` (clicks "Delete connection …") | desktop | light, dark |
 | `benchmarks-list` | `/admin/settings/benchmarks` | desktop, phone | light, dark |
 | `benchmarks-new` | `/admin/settings/benchmarks/new?from=<id>` | desktop, phone | light, dark |
 | `benchmarks-detail` | `/admin/settings/benchmarks/<id>` | desktop, phone | light, dark |
@@ -2355,7 +2356,7 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet>-<light|dark>.png`
 | `benchmarks-suite` | `/admin/settings/benchmarks/suites/knecta-fixture` | desktop, phone | light, dark |
 | `benchmarks-suite-rebuilding` | `/admin/settings/benchmarks/suites/knecta-fixture` (its ontology is being rebuilt) | desktop, phone | light, dark |
 | `benchmarks-suite-partial` | the same, with a partial build of its ontology | desktop, phone | light, dark |
-| `login` | `/login` (signed out) | desktop, phone | light |
+| `login` | `/login` (signed out) | desktop, phone | light, dark |
 | `login-password` | `/login` | desktop, phone | light, dark |
 | `login-password-only` | `/login` | desktop | dark |
 | `login-wrong-password` | `/login` | desktop | light, dark |
@@ -2363,6 +2364,7 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet>-<light|dark>.png`
 | `login-password-changed` | `/login?passwordChanged=1` | desktop | dark |
 | `forgot-password` | `/forgot-password` | desktop, phone | light, dark |
 | `change-password` | `/change-password` | desktop, phone | light, dark |
+| `device-activate` | `/activate?code=KNCT-7Q4M` (approve or deny a device) | desktop, phone | dark |
 | `connections-linked` | `/connections?connection=c-3` | desktop, phone | dark |
 | `semantic-models-connections` | `/semantic-models` | desktop, phone | light, dark |
 | `semantic-model-import-ossie-03` | `/semantic-models/m-1` | desktop, phone | dark |
@@ -2436,10 +2438,11 @@ Script: `scripts/ux-screens/cli.mjs`. It runs the CLI's demo (`tools/app/scripts
 
 ```bash
 npm -w tools/app run build
-xvfb-run -a node scripts/ux-screens/cli.mjs
+xvfb-run -a node scripts/ux-screens/cli.mjs                              # every shot
+xvfb-run -a node scripts/ux-screens/cli.mjs cli-menu cli-menu-narrow     # only these names
 ```
 
-Output: `cli-help.png`, `cli-menu.png`, `cli-output.png`, `cli-connection-box.png`, `cli-diagnostics-list.png`, `cli-diagnostics-export.png`, `cli-doctor-run.png`, `cli-doctor-status.png`, `cli-doctor-history.png`, `cli-menu-narrow.png` in `docs/ux/screenshots/`. The diagnostics and Ontology Doctor shots come from the demo's `--screen` modes, with made-up data.
+Output: `cli-help.png`, `cli-menu.png`, `cli-output.png`, `cli-connection-box.png`, `cli-diagnostics-list.png`, `cli-diagnostics-export.png`, `cli-doctor-run.png`, `cli-doctor-status.png`, `cli-doctor-history.png`, `cli-menu-narrow.png` in `docs/ux/screenshots/`. The diagnostics, Ontology Doctor and connection box shots come from the demo's `--screen` modes (`diagnostics`, `doctor`, `prisma`), with made-up data. The connection box is shown as `app prisma migrate status` prints it.
 
 ### 13.4 Do / Don't
 

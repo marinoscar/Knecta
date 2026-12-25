@@ -9,6 +9,7 @@
 
 import { brandBanner, c, colorBanner, colorEnabled, GLYPHS, setColorEnabled } from '../dist/utils/brand.js';
 import * as output from '../dist/utils/output.js';
+import { MENU_HINTS } from '../dist/interactive/prompt-theme.js';
 
 const argv = process.argv.slice(2);
 setColorEnabled(colorEnabled({ isTTY: true }, process.env, argv));
@@ -138,6 +139,36 @@ if (screenAt !== -1 && argv[screenAt + 1] === 'doctor') {
   process.exit(0);
 }
 
+// `--screen prisma`: what `app prisma migrate status` prints up to the Prisma
+// call, connection box included (src/commands/prisma.ts: prismaMigrate,
+// runPrismaInDocker, loadDatabaseEnv, getDatabaseConnection). The real command
+// needs Docker and a database, so the same output calls are made here with
+// sample values. There is no command that prints the box alone.
+if (screenAt !== -1 && argv[screenAt + 1] === 'prisma') {
+  const envPath = '/home/maria/knecta/infra/compose/.env';
+  output.header('Prisma Migrate');
+  output.info('Checking migration status...');
+  output.blank();
+  output.step(1, `Loading environment from ${envPath}`);
+  output.success('  Loaded 34 variables (6 database params)');
+  output.step(2, 'Constructing DATABASE_URL from parameters');
+  output.step(3, 'Checking if API container is running...');
+  output.success('  Container "compose-api-1" is running');
+  output.connectionBox({
+    source: envPath,
+    host: 'db.internal',
+    port: '5432',
+    database: 'appdb',
+    user: 'postgres',
+    password: 'supersecret',
+    ssl: false,
+    databaseUrl: 'postgresql://postgres:su********@db.internal:5432/appdb',
+  });
+  output.step(4, 'Executing in Docker: npx prisma migrate status');
+  output.dim('  docker exec -e DATABASE_URL=*** compose-api-1 sh -c "npx prisma migrate status"');
+  process.exit(0);
+}
+
 // 1. The banner, at the terminal's width.
 console.log('');
 print(colorBanner(brandBanner(columns), color, process.env));
@@ -171,7 +202,8 @@ print(
       `  ${c.dim(GLYPHS.rule.repeat(14))}`,
       '  Exit',
     ],
-    ['↑↓ move', 'enter select', 'q quit', 'ctrl-c exit'],
+    // The hints of the real menu (src/interactive/prompt-theme.ts): there is no key that quits
+    MENU_HINTS,
     columns,
   ),
 );

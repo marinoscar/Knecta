@@ -838,6 +838,8 @@ Per-agent tuning panel of the Agent configuration page. Accepts an `agentKey` pr
 
 Both are cards in `apps/web/src/config/adminSections.ts`; saving settings needs `system_settings:write`.
 
+![The LLM providers page with a table of providers showing type, model, status, default, last test and actions](../ux/screenshots/web-admin-llm-providers-desktop-dark.png)
+
 ### Supporting Types
 
 Relevant types from `apps/web/src/types/index.ts` (or equivalent):

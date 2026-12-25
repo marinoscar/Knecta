@@ -30,6 +30,20 @@ function loadQuestions(root) {
   }));
 }
 
+/**
+ * Version and counts of a built-in pack, read from its manifest
+ * (apps/api/src/benchmarks/packs/<key>/pack.ts), so the screens show the suite
+ * as it ships and a new suite version needs no edit here.
+ */
+export function packFacts(root, key) {
+  const text = readFileSync(join(root, 'apps/api/src/benchmarks/packs', key, 'pack.ts'), 'utf8');
+  const version = Number(/^  version: (\d+),$/m.exec(text)?.[1]);
+  const block = /^  counts: \{([^}]*)\}/m.exec(text)?.[1] ?? '';
+  const counts = Object.fromEntries([...block.matchAll(/(\w+): (\d+)/g)].map(([, name, n]) => [name, Number(n)]));
+  if (!version || !counts.questions || !counts.datasets) throw new Error(`could not read the manifest of pack ${key}`);
+  return { version, counts };
+}
+
 /** Deterministic pseudo-random numbers (mulberry32). */
 function rng(seed) {
   let a = seed >>> 0;
@@ -83,6 +97,11 @@ export function benchmarkFixtures({ root, ago, now }) {
   const CATEGORIES = [...new Set(QUESTIONS.map((q) => q.category))];
   const CATEGORY_COUNTS = Object.fromEntries(CATEGORIES.map((c) => [c, QUESTIONS.filter((q) => q.category === c).length]));
   const K = 3;
+  // What the packs ship: version and counts of each built-in suite.
+  const FIXTURE = packFacts(root, 'knecta-fixture');
+  const SCALE = packFacts(root, 'knecta-scale');
+  if (FIXTURE.counts.questions !== QUESTIONS.length) throw new Error('knecta-fixture: the manifest and questions.yaml disagree on the number of questions');
+  const FIXTURE_VERSION = String(FIXTURE.version);
 
   // ─── Sample trials of a benchmark ──────────────────────────────────────────
   /**
@@ -337,7 +356,7 @@ export function benchmarkFixtures({ root, ago, now }) {
     name: 'Release check, full suite',
     status: 'completed',
     suiteKey: 'knecta-fixture',
-    suiteVersion: '3',
+    suiteVersion: FIXTURE_VERSION,
     semanticsState: 'factory',
     arms: releaseArms.map(armSummary),
     progress: { total: releaseTrials.length, done: releaseTrials.length, byVerdict: verdicts(releaseTrials) },
@@ -624,11 +643,11 @@ export function benchmarkFixtures({ root, ago, now }) {
   }));
 
   // ─── Suites, checks and public packs ───────────────────────────────────────
-  const counts = { questions: QUESTIONS.length, categories: CATEGORIES.length, verifiedQueries: 8, valuePhrases: 16, tables: 13, rows: 3700, datasets: 13, relationships: 18, metrics: 7 };
+  const counts = FIXTURE.counts;
   const installRow = {
     id: 'si-1',
     status: 'ready',
-    suiteVersion: '3',
+    suiteVersion: FIXTURE_VERSION,
     connectionId: 'c-bench',
     semanticModelId: 'm-bench',
     ontologyId: 'o-bench',
@@ -646,13 +665,14 @@ export function benchmarkFixtures({ root, ago, now }) {
   };
   const fixtureSuite = {
     key: 'knecta-fixture',
-    version: 3,
+    version: FIXTURE.version,
     title: 'Knecta fixture',
     description:
       'An invented retail business (stores, customers, orders, products, promotions and stock) with a hand-written gold semantic model.',
     kind: 'built_in',
     counts,
     changelog: [
+      { version: 4, date: '2026-12-21', changes: 'Deep research: category research with questions one query cannot answer, and a curated business layer.' },
       { version: 3, date: '2026-12-21', changes: 'Schema-only control arm: the pack stores the frozen schema dump the control arm is given.' },
       { version: 2, date: '2026-12-21', changes: 'Grading in the product: named checks outcome, rows, no_sql and declared_joins.' },
       { version: 1, date: '2026-12-21', changes: 'First versioned release.' },
@@ -662,11 +682,11 @@ export function benchmarkFixtures({ root, ago, now }) {
   };
   const scaleSuite = {
     key: 'knecta-scale',
-    version: 1,
+    version: SCALE.version,
     title: 'Knecta scale',
-    description: 'A generated warehouse of 120 tables in six business domains, to measure grounding when the ontology is large.',
+    description: `A generated enterprise warehouse of ${SCALE.counts.tables} tables over sales, finance, supply and people, to stress retrieval and join resolution at width.`,
     kind: 'built_in',
-    counts: { questions: 240, categories: 6, verifiedQueries: 0, valuePhrases: 0, tables: 120, rows: 96000, datasets: 120, relationships: 164, metrics: 24 },
+    counts: SCALE.counts,
     changelog: [{ version: 1, date: '2026-12-21', changes: 'First release.' }],
     install: null,
     state: 'not_installed',
@@ -690,7 +710,7 @@ export function benchmarkFixtures({ root, ago, now }) {
     },
   };
   const suiteChanges = { key: 'knecta-fixture', state: 'factory', ontologyOutOfDate: false, ontologyOutOfDateReason: null, changes: [] };
-  const suiteQuestions = { key: 'knecta-fixture', version: 3, categories: CATEGORY_COUNTS, total: QUESTIONS.length, questions: QUESTIONS };
+  const suiteQuestions = { key: 'knecta-fixture', version: FIXTURE.version, categories: CATEGORY_COUNTS, total: QUESTIONS.length, questions: QUESTIONS };
   const elementScore = (gold, generated, matched, missed = [], extra = []) => ({
     gold,
     generated,
@@ -712,7 +732,7 @@ export function benchmarkFixtures({ root, ago, now }) {
     stale: false,
     cacheKey: 'sha256:5c1e',
     currentCacheKey: 'sha256:5c1e',
-    settings: { suiteVersion: '3', dataFingerprint: 'sha256:7d0e93', provider: 'anthropic', model: 'claude-sonnet' },
+    settings: { suiteVersion: FIXTURE_VERSION, dataFingerprint: 'sha256:7d0e93', provider: 'anthropic', model: 'claude-sonnet' },
     usage: { promptTokens: 412_880, completionTokens: 38_410, totalTokens: 451_290, llmCalls: 64 },
     cost: { usd: 1.82, known: true, unpricedModels: [] },
     score: {
@@ -724,7 +744,7 @@ export function benchmarkFixtures({ root, ago, now }) {
   const checksRun = {
     id: 'cr-1',
     suiteKey: 'knecta-fixture',
-    suiteVersion: '3',
+    suiteVersion: FIXTURE_VERSION,
     semanticsFingerprint: 'sha256:9b21c4',
     status: 'completed',
     commit: release.commit,
@@ -892,13 +912,15 @@ export function benchmarkFixtures({ root, ago, now }) {
   };
   const generationEstimate = { ...estimate, generation: { cached: true, needsGeneration: false, usd: 0, known: true, basis: 'cached', lastCost: { usd: 1.82, known: true }, arms: ['a1'] } };
 
+  // 66 fields: the fields of the pack's gold model (osi-model.ts).
   const benchModel = (id, name, minutes) => ({
     id, name, description: `${name}: gold semantics of the built-in suite`, connectionId: 'c-bench', databaseName: 'knecta_benchmark', status: 'ready',
-    model: { semantic_model: [{ name, datasets: [], relationships: [], metrics: [] }] }, modelVersion: 2, tableCount: 13, fieldCount: 92,
-    relationshipCount: 18, metricCount: 7, createdByUserId: 'u-1', createdAt: ago(minutes + 60), updatedAt: ago(minutes),
+    model: { semantic_model: [{ name, datasets: [], relationships: [], metrics: [] }] }, modelVersion: 2, tableCount: counts.datasets, fieldCount: 66,
+    relationshipCount: counts.relationships, metricCount: counts.metrics, createdByUserId: 'u-1', createdAt: ago(minutes + 60), updatedAt: ago(minutes),
     connection: { name: 'Knecta benchmark', dbType: 'postgresql' },
   });
-  const benchOntology = { id: 'o-bench', name: 'Knecta fixture', description: 'Gold ontology of the built-in suite', semanticModelId: 'm-bench', semanticModel: { name: 'Knecta fixture', status: 'ready' }, status: 'ready', nodeCount: 118, relationshipCount: 131, errorMessage: null, dataAgentEnabled: false, createdByUserId: 'u-1', createdAt: ago(60 * 24 * 8), updatedAt: ago(60 * 24 * 8) };
+  // The graph of the gold model as a build counts it: 13 datasets + 66 fields + 7 metrics + 1 meta node; 66 HAS_FIELD + 18 RELATES_TO + 11 USES.
+  const benchOntology = { id: 'o-bench', name: 'Knecta fixture', description: 'Gold ontology of the built-in suite', semanticModelId: 'm-bench', semanticModel: { name: 'Knecta fixture', status: 'ready' }, status: 'ready', nodeCount: 87, relationshipCount: 95, errorMessage: null, dataAgentEnabled: false, createdByUserId: 'u-1', createdAt: ago(60 * 24 * 8), updatedAt: ago(60 * 24 * 8) };
 
   const TRIALS = { [RELEASE_ID]: releaseTrials, [BASELINE_ID]: baselineTrials };
   const CARDS = { [RELEASE_ID]: releaseCard, [BASELINE_ID]: baselineCard };

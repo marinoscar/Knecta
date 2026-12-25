@@ -1210,7 +1210,7 @@ const DELETED = {
 };
 /** The benchmark suite's own ontology with a build. */
 const suiteBuildRespond = (over) => (method, path) =>
-  method === 'GET' && /\/ontologies\/o-bench$/.test(path) ? buildOntology({ id: 'o-bench', name: 'Knecta fixture', nodeCount: 213, relationshipCount: 402, ...over }) : undefined;
+  method === 'GET' && /\/ontologies\/o-bench$/.test(path) ? buildOntology({ id: 'o-bench', name: 'Knecta fixture', nodeCount: 87, relationshipCount: 95, ...over }) : undefined;
 const DATASETS = ['customers', 'orders', 'order_items', 'products', 'territories', 'sales_reps', 'returns'];
 const DATASET_LABELS = { customers: 'Customers', orders: 'Sales orders', order_items: 'Order line items', products: 'Product catalogue', territories: 'Sales territories', sales_reps: 'Sales representatives', returns: 'Product returns' };
 // Joins as the API returns them: a relationship name and JSON-encoded column lists.
@@ -2015,7 +2015,10 @@ const openInsights = async (p) => {
 const BENCH = benchmarkFixtures({ root, ago, now });
 const DOCTOR = doctorFixtures({ ago });
 // #649: answers over two connections, and the suite that measures them.
-const crossSourceRespond = crossSourceFixtures({ ago, suiteDetail: BENCH.respond('GET', '/benchmarks/suites/knecta-fixture') })(smModel(models[0]));
+const crossSourceRespond = crossSourceFixtures({
+  ago, root, suiteDetail: BENCH.respond('GET', '/benchmarks/suites/knecta-fixture'),
+  benchModel: BENCH.respond('GET', '/semantic-models/m-bench'), benchOntology: BENCH.respond('GET', '/ontologies/o-bench'),
+})(smModel(models[0]));
 // #677: datasets from a query on a model with two connections (query-dataset-fixtures.mjs).
 const QDF = queryDatasetFixtures({ ago, baseModel: () => smModel(models[0]), smField, smExt, smRow, datasetRows: SM12_DATASET_ROWS, fieldRows: SM12_FIELD_ROWS, check: sma5Check });
 const BENCH_TRIAL = `/admin/settings/benchmarks/${BENCH.ids.release}/trials/${BENCH.ids.trial}`;
@@ -2548,12 +2551,12 @@ const SHOTS = [
   // HOME.10 (#452): the composer offers the Deep research mode; starter questions under the status line.
   { name: 'home-research', path: '/', settle: 1200, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
   { name: 'home-first-run', path: '/', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, respond: (method, path) => (method === 'GET' && /\/api\/home\/summary$/.test(path.split('?')[0]) ? HOME_SUMMARY_FIRST_RUN : undefined) },
-  { name: 'connections', path: '/connections', viewports: ['desktop', 'phone'], modes: ['light'] },
+  { name: 'connections', path: '/connections', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   { name: 'connections-linked', path: '/connections?connection=c-3', viewports: ['desktop', 'phone'], modes: ['dark'] },
   { name: 'semantic-models', path: '/semantic-models', viewports: ['desktop'], modes: ['light', 'dark'] },
   // #650: the models list with models over two and over four connections
   { name: 'semantic-models-connections', path: '/semantic-models', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, respond: sm650Respond },
-  { name: 'semantic-model-detail', path: '/semantic-models/m-1', viewports: ['desktop'], modes: ['light'] },
+  { name: 'semantic-model-detail', path: '/semantic-models/m-1', viewports: ['desktop'], modes: ['light', 'dark'] },
   // SMQ.11: the metrics review (mock 1) with the panel of a metric the checks rejected; on a phone the panel is a full-screen drawer.
   { name: 'semantic-model-metrics', path: '/semantic-models/m-1/metrics', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, maxHeight: { phone: 844 }, settle: 1200, action: async (p) => { await p.getByText('sum_store_id', { exact: true }).first().click(); await p.waitForTimeout(500); } },
   // SMQ.15: Import (a pasted edited copy, dry run in replace mode) and Validate against Ossie on the stored model.
@@ -2927,7 +2930,7 @@ const SHOTS = [
     },
   },
   { name: 'semantic-model-datasets-field', path: '/semantic-models/m-1/datasets?dataset=orders&field=orders.order_date', viewports: ['phone'], modes: ['light', 'dark'], tall: true, maxHeight: { phone: 844 }, settle: 1200 },
-  { name: 'ontologies', path: '/ontologies', viewports: ['desktop', 'phone'], modes: ['light'] },
+  { name: 'ontologies', path: '/ontologies', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   // Deleting an ontology: the confirmation (#750), the progress and the end (#751; mocks in docs/ux/mocks/ontology-delete).
   { name: 'ontology-delete-confirm', path: '/ontologies', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], respond: deletionRespond(), action: askToDelete },
   {
@@ -3043,7 +3046,7 @@ const SHOTS = [
   { name: 'ontology-concept', path: '/ontologies/o-1?concept=Customer', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500 },
   { name: 'ontology-concept-data', path: '/ontologies/o-1?concept=Customer&tab=data', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500 },
   { name: 'ontology-concept-unconnected', path: '/ontologies/o-1?concept=WeatherReading', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500, action: async (p) => { await p.getByRole('button', { name: 'Show full description' }).click(); await p.waitForTimeout(400); } },
-  { name: 'ontology-physical-fields', path: '/ontologies/o-1?view=physical', viewports: ['desktop'], modes: ['light'], settle: 2000, action: async (p) => { await p.getByLabel('Show Fields').check(); await p.waitForTimeout(1200); } },
+  { name: 'ontology-physical-fields', path: '/ontologies/o-1?view=physical', viewports: ['desktop'], modes: ['light', 'dark'], settle: 2000, action: async (p) => { await p.getByLabel('Show Fields').check(); await p.waitForTimeout(1200); } },
   { name: 'ontology-concept-yaml', path: '/ontologies/o-1?concept=Customer&tab=yaml', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500 },
   { name: 'ontology-concept-download', path: '/ontologies/o-1?concept=Customer&tab=yaml', viewports: ['desktop'], modes: ['light', 'dark'], settle: 2500, action: async (p) => { await p.getByRole('button', { name: 'Download' }).first().click(); await p.waitForTimeout(500); } },
   { name: 'ontology-concept-yaml-edit', path: '/ontologies/o-1?concept=Customer&tab=yaml', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500, action: editYamlWithProblem },
@@ -3135,7 +3138,7 @@ const SHOTS = [
       await p.waitForTimeout(500);
     },
   },
-  { name: 'verified-query-dialog', path: '/agent/ch-3', viewports: ['desktop'], modes: ['light'], action: async (p) => { await p.getByRole('button', { name: /save as verified query/i }).first().click(); await p.waitForTimeout(500); } },
+  { name: 'verified-query-dialog', path: '/agent/ch-3', viewports: ['desktop'], modes: ['light', 'dark'], action: async (p) => { await p.getByRole('button', { name: /save as verified query/i }).first().click(); await p.waitForTimeout(500); } },
   // DA4.20 (#353): the SQL queries at the top of the Insights panel, with Copy and Copy all.
   { name: 'agent-insights', path: '/agent/ch-6', settle: 1500, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: openInsights },
   { name: 'agent-insights-research', path: '/agent/ch-7', settle: 1500, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: async (p) => { await openInsights(p); await p.getByText('Finding 3', { exact: true }).click(); await p.waitForTimeout(500); await p.getByText(/^This step ran on combined results/).scrollIntoViewIfNeeded(); await p.waitForTimeout(400); } },
@@ -3198,8 +3201,7 @@ const SHOTS = [
     name: 'ontology-doctor-schedule-readonly', path: '/ontologies/o-1?section=doctor&view=schedule', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true, settle: 1200, timezoneId: 'America/Costa_Rica',
     respond: (m, p) => (/\/auth\/me$/.test(p) ? { ...me, id: 'u-8', email: 'lucia.fernandez@example.com', displayName: 'Lucía Fernández', roles: [{ name: 'viewer' }], permissions: ['ontologies:read', 'user_settings:read'], isSuperAdmin: false } : DOCTOR.disabled(m, p)),
   },
-  { name: 'agent-streaming', path: '/agent/ch-1', viewports: ['w360', 'phone', 'tablet', 'w900', 'w1024', 'desktop'], modes: ['light'], action: askStreamingQuestion },
-  { name: 'agent-streaming', path: '/agent/ch-1', viewports: ['w360', 'phone', 'tablet', 'desktop'], modes: ['dark'], action: askStreamingQuestion },
+  { name: 'agent-streaming', path: '/agent/ch-1', viewports: ['w360', 'phone', 'tablet', 'w900', 'w1024', 'desktop'], modes: ['light', 'dark'], action: askStreamingQuestion },
   // DA5.2 (#472): the activity line while the agent works, its log open, a slow model call
   // with Stop, the summary after the answer, and a Deep research run on the same line.
   { name: 'agent-activity-line', path: '/agent/ch-1', stream: 'activity', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: askForActivity('14 lines so far') },
@@ -3211,9 +3213,9 @@ const SHOTS = [
   { name: 'agent-answered', path: '/agent/ch-1', stream: 'done', viewports: ['w360', 'phone', 'tablet', 'desktop'], modes: ['light', 'dark'], action: askAndWaitForAnswer },
   // The Insights panel as a full-height sheet on a phone.
   { name: 'agent-insights-sheet', path: '/agent/ch-6', settle: 1500, viewports: ['w360'], modes: ['light', 'dark'], action: openInsights },
-  { name: 'data-imports', path: '/data-imports', viewports: ['desktop'], modes: ['light'] },
-  { name: 'settings-hub', path: '/settings', viewports: ['desktop', 'phone'], modes: ['light'] },
-  { name: 'settings-appearance', path: '/settings/appearance', viewports: ['desktop', 'phone'], modes: ['light'] },
+  { name: 'data-imports', path: '/data-imports', viewports: ['desktop'], modes: ['light', 'dark'] },
+  { name: 'settings-hub', path: '/settings', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
+  { name: 'settings-appearance', path: '/settings/appearance', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   { name: 'admin-hub', path: '/admin/settings', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   { name: 'admin-users', path: '/admin/settings/users', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   // Email and password sign-in (epic #381, issue #391; mocks 05 to 10).
@@ -3234,7 +3236,7 @@ const SHOTS = [
     },
   },
   { name: 'admin-authentication-turn-off', path: '/admin/settings/authentication', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: async (p) => { await p.getByRole('switch', { name: 'Allow email and password sign-in' }).click(); await p.waitForTimeout(500); } },
-  { name: 'admin-llm-providers', path: '/admin/settings/llm-providers', viewports: ['desktop'], modes: ['light'] },
+  { name: 'admin-llm-providers', path: '/admin/settings/llm-providers', viewports: ['desktop'], modes: ['light', 'dark'] },
   // Deep research card and the research phases in Agent configuration (DRD.1, #447).
   { name: 'admin-semantic-models', path: '/admin/settings/semantic-models', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
   { name: 'admin-ontology-doctor', path: '/admin/settings/ontology-doctor', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, timezoneId: 'America/Costa_Rica' },
@@ -3251,10 +3253,10 @@ const SHOTS = [
   { name: 'admin-diagnostics-export', path: '/admin/settings/diagnostics?ontology=o-1&outcome=answer', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, action: async (p) => { await p.getByRole('button', { name: 'Export' }).click(); await p.getByRole('menuitemradio', { name: /^Full/ }).click(); await p.waitForTimeout(400); } },
   { name: 'admin-agents-diagnostics', path: '/admin/settings/agents', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, action: async (p) => { await p.getByRole('heading', { name: 'Diagnostics', exact: true }).evaluate((el) => el.scrollIntoView({ block: 'start' })); await p.waitForTimeout(400); } },
   { name: 'admin-about', path: '/admin/settings/about', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], fullPage: true },
-  { name: 'rail-collapsed', path: '/semantic-models', viewports: ['tablet'], modes: ['light'] },
-  { name: 'phone-more-sheet', path: '/', viewports: ['phone'], modes: ['light'], action: async (p) => { await p.getByRole('button', { name: /more destinations/i }).click(); await p.waitForTimeout(400); } },
-  { name: 'user-menu', path: '/connections', viewports: ['desktop'], modes: ['light'], action: async (p) => { await p.getByRole('button', { name: 'Account menu' }).click(); await p.waitForTimeout(400); } },
-  { name: 'confirm-dialog', path: '/connections', viewports: ['desktop'], modes: ['light'], action: async (p) => { await p.getByRole('button', { name: /^delete connection/i }).first().click(); await p.waitForTimeout(400); } },
+  { name: 'rail-collapsed', path: '/semantic-models', viewports: ['tablet'], modes: ['light', 'dark'] },
+  { name: 'phone-more-sheet', path: '/', viewports: ['phone'], modes: ['light', 'dark'], action: async (p) => { await p.getByRole('button', { name: /more destinations/i }).click(); await p.waitForTimeout(400); } },
+  { name: 'user-menu', path: '/connections', viewports: ['desktop'], modes: ['light', 'dark'], action: async (p) => { await p.getByRole('button', { name: 'Account menu' }).click(); await p.waitForTimeout(400); } },
+  { name: 'confirm-dialog', path: '/connections', viewports: ['desktop'], modes: ['light', 'dark'], action: async (p) => { await p.getByRole('button', { name: /^delete connection/i }).first().click(); await p.waitForTimeout(400); } },
   // Benchmarks (epic #237, docs/specs/BENCHMARKS.md §11): sample numbers, no real run.
   { name: 'benchmarks-list', path: '/admin/settings/benchmarks', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1500 },
   {
@@ -3270,7 +3272,16 @@ const SHOTS = [
   // Its ontology is being rebuilt, and a rebuild that lost a part (#696).
   { name: 'benchmarks-suite-rebuilding', path: '/admin/settings/benchmarks/suites/knecta-fixture', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, maxHeight: { desktop: 900, phone: 1500 }, settle: 1500, respond: suiteBuildRespond({ status: 'creating', build: BUILDS.rebuilding }) },
   { name: 'benchmarks-suite-partial', path: '/admin/settings/benchmarks/suites/knecta-fixture', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, maxHeight: { desktop: 900, phone: 1500 }, settle: 1500, respond: suiteBuildRespond({ build: BUILDS.partial }) },
-  { name: 'login', path: '/login', viewports: ['desktop', 'phone'], modes: ['light'], signedOut: true },
+  { name: 'login', path: '/login', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], signedOut: true },
+  // Device authorization (RFC 8628): `app auth login` opens this page; a signed-in user sees the device before approving it.
+  {
+    name: 'device-activate', path: '/activate?code=KNCT-7Q4M', viewports: ['desktop', 'phone'], modes: ['dark'],
+    respond: (method, path) => (method === 'GET' && /\/auth\/device\/activate$/.test(path.split('?')[0])
+      // What the CLI sends about itself (tools/app/src/lib/device-flow.ts); the address is a documentation one (RFC 5737).
+      ? { userCode: 'KNCT-7Q4M', clientInfo: { deviceName: 'Knecta CLI', userAgent: 'app-cli/1.0.0', ipAddress: '203.0.113.24' }, expiresAt: new Date(Date.now() + 12 * 60_000 + 30_000).toISOString() }
+      : undefined),
+    action: (p) => p.getByRole('button', { name: /approve|authorize/i }).first().waitFor(),
+  },
   // Email and password sign-in (epic #381, issue #390, mocks 01-04 and 11). `mock` answers a request first.
   { name: 'login-password', path: '/login', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], signedOut: true, mock: PASSWORD_ON },
   { name: 'login-password-only', path: '/login', viewports: ['desktop'], modes: ['dark'], signedOut: true, mock: (m, p) => (/\/auth\/providers$/.test(p) ? { status: 200, json: { data: { providers: [], password: { enabled: true } } } } : undefined) },

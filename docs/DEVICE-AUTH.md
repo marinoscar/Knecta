@@ -151,7 +151,9 @@ The API responds with device and user codes:
 The user opens the `verificationUri` or `verificationUriComplete` in a web browser and logs in (if not already authenticated).
 
 #### 4. User Enters Code
-On the activation page, the user enters the `userCode` displayed by the device.
+On the activation page, the user enters the `userCode` displayed by the device. A link with the code (`verificationUriComplete`) fills it in. The page then shows which device is asking and offers **Approve** and **Deny**.
+
+<img src="ux/screenshots/web-device-activate-desktop-dark.png" alt="Authorize Device page on desktop showing the device name, client, IP address, time remaining and the Deny and Approve buttons" width="68%"> <img src="ux/screenshots/web-device-activate-phone-dark.png" alt="Authorize Device page on a phone" width="24%">
 
 #### 5. User Approves or Denies
 The frontend calls the authorization endpoint:

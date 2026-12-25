@@ -154,7 +154,7 @@ Audit of 2026-12-21 of `apps/web/src/components/data-agent/` and `docs/ux/screen
 | U8 | No starter questions and no follow-up suggestions; the welcome screen shows node and link counts. | `WelcomeScreen.tsx` | #356 |
 | U9 | The progress stepper shows "Navigate", a stage that no longer exists, and no time per step. | `PhaseIndicator.tsx` | #357 |
 | U10 | The Insights panel leads with token tiles and model traces; a simple answer shows "Execution Plan: No plan data". | `AgentInsightsPanel.tsx` | #357 |
-| U11 | On a phone a three-column table is clipped and the chat title is cut. | `docs/ux/screenshots/web-agent-streaming-w360-light.png` | #357 |
+| U11 | On a phone a three-column table is clipped and the chat title is cut. | `docs/ux/screenshots/web-agent-streaming-w360-dark.png` | #357 |
 | U12 | No mode selector, research progress or report view. | goal | #349 |
 
 ### 5.5 Strengths to keep
