@@ -140,6 +140,30 @@ describe('toBuildView', () => {
   });
 });
 
+describe('toBuildView: the fields every job has (#820)', () => {
+  const startedAt = new Date('2026-12-23T10:00:00Z');
+  const row = { kind: 'create', steps: [], startedAt, finishedAt: null, updatedAt: startedAt } as const;
+
+  it('gives the time of the last write and who started it, without the email', () => {
+    const startedByUser = { id: 'u-1', displayName: null, providerDisplayName: 'Lucía Herrera', email: 'lucia@example.com' };
+    const view = toBuildView({ ...row, status: 'running', startedByUser })!;
+    expect(view.updatedAt).toBe(startedAt);
+    expect(view.startedBy).toEqual({ id: 'u-1', name: 'Lucía Herrera' });
+  });
+
+  it('can never be cancelled; only a build that ended short can be retried, and not while its ontology is deleted', () => {
+    const offers = (status: 'running' | 'completed' | 'partial' | 'failed', ontologyStatus?: string) => {
+      const view = toBuildView({ ...row, status }, ontologyStatus)!;
+      return [view.canCancel, view.canRetry];
+    };
+    expect(offers('running')).toEqual([false, false]);
+    expect(offers('completed')).toEqual([false, false]);
+    expect(offers('partial', 'ready')).toEqual([false, true]);
+    expect(offers('failed', 'failed')).toEqual([false, true]);
+    expect(offers('failed', 'deleting')).toEqual([false, false]);
+  });
+});
+
 describe('parseSteps', () => {
   it('always gives five steps in order and drops what it does not know', () => {
     const parsed = parseSteps([

@@ -118,4 +118,11 @@ describe('deletion steps', () => {
     const user = { id: 'u-1', displayName: null, providerDisplayName: 'Lucía Herrera', email: 'lucia@example.com' };
     expect(toDeletionView({ ...row, startedByUser: user })!.startedBy).toEqual({ id: 'u-1', displayName: 'Lucía Herrera' });
   });
+
+  it('the view can never be cancelled, and can go on only when it stopped (#820)', () => {
+    const startedAt = new Date();
+    const row = { steps: initialDeletionSteps(), errorCode: null, startedAt, stoppedAt: null, updatedAt: startedAt };
+    expect(toDeletionView({ ...row, status: 'running' })).toMatchObject({ updatedAt: startedAt, canCancel: false, canRetry: false });
+    expect(toDeletionView({ ...row, status: 'stopped' })).toMatchObject({ canCancel: false, canRetry: true });
+  });
 });
