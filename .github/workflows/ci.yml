@@ -27,6 +27,7 @@ jobs:
       scripts: ${{ steps.filter.outputs.scripts }}
       api: ${{ steps.filter.outputs.api }}
       web: ${{ steps.filter.outputs.web }}
+      long-running: ${{ steps.filter.outputs.long-running }}
       ossie: ${{ steps.filter.outputs.ossie }}
       docker-api: ${{ steps.filter.outputs.docker-api }}
       docker-web: ${{ steps.filter.outputs.docker-web }}
@@ -65,6 +66,9 @@ jobs:
               - *ci
               - *deps
               - 'apps/web/**'
+            long-running:
+              - 'scripts/e2e/**'
+              - 'tests/e2e/**'
             ossie:
               - *ci
               - *deps
@@ -661,6 +665,63 @@ jobs:
         # Builds the API and the web app, starts a throwaway stack, drives Chromium.
         run: xvfb-run -a node scripts/e2e-password.mjs --build
 
+  # Long-running work in the browser (#832, epic #812): the network drops and
+  # the page is reloaded in the middle of five background processes, in a
+  # headful Chromium against the real API and web app. Stand-ins for the model
+  # and the bucket, no provider key.
+  long-running-e2e:
+    name: Long-running Work in the Browser
+    needs: changes
+    if: needs.changes.outputs.api == 'true' || needs.changes.outputs.web == 'true' || needs.changes.outputs.long-running == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+      neo4j:
+        image: neo4j:5
+        env:
+          NEO4J_AUTH: neo4j/knecta-neo4j
+        ports:
+          - 7687:7687
+        options: >-
+          --health-cmd "cypher-shell -u neo4j -p knecta-neo4j 'RETURN 1'"
+          --health-interval 10s
+          --health-timeout 10s
+          --health-retries 20
+          --health-start-period 20s
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node and dependencies
+        uses: ./.github/actions/setup-node-deps
+
+      - name: Generate Prisma Client
+        run: npx prisma generate
+        working-directory: apps/api
+
+      - name: Install the Playwright runner and Chromium
+        run: |
+          npm install --no-audit --no-fund
+          npx playwright install --with-deps chromium
+        working-directory: tests/e2e
+
+      - name: Browser end-to-end test (headful, virtual display)
+        # Builds the API and the web app, starts a throwaway stack, drives Chromium.
+        run: xvfb-run -a node scripts/e2e/long-running.mjs --build
+
   web:
     name: Web Tests (${{ matrix.shard }}/${{ strategy.job-total }})
     needs: changes
@@ -763,7 +824,7 @@ jobs:
     # Always reports, so it can be the single required check: a job skipped by
     # the path filter passes, a failed or cancelled one fails.
     if: always()
-    needs: [changes, scripts, typecheck, api, ossie-conformance, benchmarks-e2e, dataset-query-integration, ontology-doctor-e2e, password-e2e, web, docker-api, docker-web]
+    needs: [changes, scripts, typecheck, api, ossie-conformance, benchmarks-e2e, dataset-query-integration, ontology-doctor-e2e, password-e2e, long-running-e2e, web, docker-api, docker-web]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
