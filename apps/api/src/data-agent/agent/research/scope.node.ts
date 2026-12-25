@@ -141,6 +141,10 @@ export interface ResearchScopeDeps {
 
 export interface ResearchScopeInput {
   question: string;
+  /** What the starting concepts are searched with: the original question of a clarification reply (#850). Default: `question`. */
+  searchText?: string;
+  /** What the user replied, when the message answers a clarification (#850). */
+  clarificationReply?: string;
   /** The run's conversation context; reduced in code to questions, assumptions and message text. */
   conversationContext?: string;
   userPreferences?: Array<{ key: string; value: string }>;
@@ -516,7 +520,7 @@ export function createResearchScopeNode(deps: ResearchScopeDeps) {
 
     // 0. Code proposes: starting concepts from one business search.
     const startingConcepts: ScopeStartingConcept[] = [];
-    const q = input.question.trim().slice(0, SEARCH_MAX_CHARS);
+    const q = (input.searchText ?? input.question).trim().slice(0, SEARCH_MAX_CHARS);
     if (q.length >= SEARCH_MIN_CHARS) {
       try {
         const response = await search.search(ontologyId, { q, types: ['concept'], limit: MAX_STARTING_CONCEPTS });
@@ -544,6 +548,7 @@ export function createResearchScopeNode(deps: ResearchScopeDeps) {
       summary,
       startingConcepts,
       conversation: scopeConversationContext(input.conversationContext),
+      ...(input.clarificationReply ? { clarificationReply: input.clarificationReply } : {}),
       preferences: (input.userPreferences ?? []).map((p) => ({ key: p.key, value: p.value })),
       maxConceptToolCalls: budget.max,
       maxSubQuestions: limits.maxSubQuestions,
