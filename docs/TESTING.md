@@ -989,6 +989,8 @@ node scripts/field-test.mjs --cleanup --out field-test-results/first          # 
 
 `--file` takes another set, in YAML or JSON. The options, the requests, the summary and the table are tested against a fake server in `scripts/lib/field-test.test.mjs` (`npm run test:scripts`); `apps/api/test/field-tests/field-test-set.spec.ts` checks the question file.
 
+**A run changes the account that runs it.** Replies to clarification questions can be saved as Data Agent preferences of that account. `--cleanup` deletes the chats of the run only. A later run with the same account applies those preferences instead of asking, so group D is not comparable until they are removed (a chat's menu, "Preferences", or `DELETE /api/data-agent/preferences/:id`). Before a run used as a baseline, use a dedicated account or remove those preferences ([third run](research/data-agent-field-test-2026-12.md#13-third-run-2026-12-25-after-960-961-and-962)).
+
 ## Password Sign-In Tests (epic #381)
 
 Email and password sign-in has three layers of tests. Design and rules: [SECURITY-ARCHITECTURE.md](SECURITY-ARCHITECTURE.md), "Password sign-in". Deployment: [guides/PASSWORD-SIGN-IN.md](guides/PASSWORD-SIGN-IN.md).
