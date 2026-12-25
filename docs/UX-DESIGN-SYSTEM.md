@@ -1309,7 +1309,7 @@ Screenshots (`web-<name>-<desktop|phone>-<light|dark>.png`): `ontology-delete-co
 
 **Doctor tab** (ontology detail, OD.8; `components/ontologies/doctor/`; see `docs/specs/ONTOLOGY-DOCTOR.md`, "Web"). A fifth tab after Graph, Glossary, Verified queries and Review, for `ontologies:read`; its badge counts the breaking findings of the last check-up and is absent at 0. Top to bottom: a pill bar (Diagnosis, History, Schedule, Export), the verdict card with the run buttons (`ontologies:write`), four cards "What was examined", severity filters, and the findings grouped by business concept ("Whole ontology" last). A finding card puts the recommended treatment, with one button, beside the finding from `md` and under it below. A severity is a `StatusChip`, so it always has its word.
 
-**Full examination** (OD.10) stands under **Run check-up** with a hint about its cost and time, and always asks through `useConfirm`, also when a treatment starts it. Its progress counts relationships, metrics or verified queries; the bar is indeterminate until the number is known. A quick check-up keeps its findings while the model is the same, and each says "Found by the full examination on" its date. When the model changed, the Semantic model card says that those results are older than the model. A failed poll: [§9.9](#99-long-running-work).
+**Full examination** (OD.10) stands under **Run check-up** with a hint about its cost and time, and always asks through `useConfirm`, also when a treatment starts it. A running check-up of either tier shows the step card (`DoctorProgressCard`, words in `doctorProgressText.ts`), whose counted steps are relationships, metrics and verified queries; **Stop the check-up** asks first. A failed or cancelled one opened from History shows the step it stopped at. A quick check-up keeps its findings while the model is the same, and each says "Found by the full examination on" its date. When the model changed, the Semantic model card says that those results are older than the model. A failed poll: [§9.9](#99-long-running-work).
 
 <table>
 <tr>
@@ -1864,7 +1864,7 @@ Contract:
 
 ### 9.9 Long-running work
 
-**What and why.** Work that runs on the server after the request that started it has answered. It looks and behaves the same everywhere: the person sees how far it is, a lost connection never reads as a failed job, and the page catches up by itself (epic #812). Mocks: `docs/ux/mocks/long-running-work/`. The ontology build and the ontology deletion use the card today, and the Data Agent chat uses the connection notice and `usePolling` (#817); the other processes keep their own progress views until the later issues of the epic move them.
+**What and why.** Work that runs on the server after the request that started it has answered. It looks and behaves the same everywhere: the person sees how far it is, a lost connection never reads as a failed job, and the page catches up by itself (epic #812). Mocks: `docs/ux/mocks/long-running-work/`. The ontology build, the ontology deletion and the Ontology Doctor's check-up use the card today, and the Data Agent chat uses the connection notice and `usePolling` (#817); the other processes keep their own progress views until the later issues of the epic move them.
 
 **The card** (`ui/StepProgressCard.tsx`), for a job with named steps: an outlined card with a title, a status line ("Step 2 of 5" or the outcome, then the elapsed time), a large percentage and a bar, the steps as an ordered list, a foot and buttons. The caller gives every word.
 
@@ -1874,7 +1874,7 @@ Contract:
 - `role="status"` holds the step or the outcome, so it is announced when the step changes, not on each count or second. Bars have accessible names. The spinning icon stops under reduced motion.
 - `notice` is the slot above the title for the connection notice. While it shows, the status line ends with "last update at HH:mm:ss" (`lastUpdateAt`) in place of the elapsed time.
 
-**The compact form** (`ui/JobStatusCompact.tsx`), for a list row or a header card: the status chip and, when there is something to say, the percentage, a thin bar and one line ("Step 2 of 5 · …"). `percent` works as on the card; `fullWidth` for a phone card. `components/ontologies/ontologyJobStatus.ts` fills it for an ontology's build or deletion (Ontologies list, benchmark suite page). The semantic model page uses it for a regeneration whose dialog was closed (`RegenerationStatus`).
+**The compact form** (`ui/JobStatusCompact.tsx`), for a list row or a header card: the status chip and, when there is something to say, the percentage, a thin bar and one line ("Step 2 of 5 · …"). `percent` works as on the card; `fullWidth` for a phone card. `components/ontologies/ontologyJobStatus.ts` fills it for an ontology's build or deletion (Ontologies list, benchmark suite page). The semantic model page uses it for a regeneration whose dialog was closed (`RegenerationStatus`). The ontology page header uses it for a running check-up (`doctorJobStatus` in `doctorProgressText.ts`): only the chip on the Doctor tab, where the card is, and the line and bar on the other tabs; the Doctor tab also carries a running mark. The ontologies list does not show a check-up.
 
 **The connection notice** (`ui/ConnectionNotice.tsx`): amber, outlined, with an icon and `role="status"`: "Connection lost." and one sentence from the caller, which says that the work goes on (for example "This does not stop the build.") and ends with `CATCHES_UP`, "This page tries again every few seconds and catches up by itself.". It shows after 3 failed polls in a row and clears on the next success. The Data Agent chat shows it at once when the stream of an answer drops (or the request for it gets no answer), on the message being written: "Your answer is still being written on Knecta. This page catches up by itself; nothing needs to be asked again." It stays until the answer has ended. A chat opened while its answer is written shows the activity line from the stored activity, and the notice only after 3 failed polls. A failed poll is never a red error and never removes what is on screen. It sits inside the build and deletion cards; elsewhere it stands with the view that it concerns.
 
@@ -1893,7 +1893,7 @@ Contract:
 
 **Words.** "Step x of n"; only the counts the API reports; **no remaining time**; elapsed time counted from the start the server recorded; "Started by {name} at {time}" where the API says who. "You can leave this page" says what goes on without the page, and "even if Knecta restarts" is added only where that is true (an ontology deletion, not a build). Step titles and error sentences live in the web, in one `…Text.ts` file per process; an error code is never shown raw.
 
-**Cancel.** Only where the process supports it: a button on its view that asks first through `useConfirm` and calls the process's cancel route; a refused or failed request is said on the page. Semantic model runs and benchmarks ask; the Ontology Doctor's check-up cancels without asking. An ontology build and an ontology deletion cannot be cancelled. The chat's **Stop** on an answer asks no confirmation.
+**Cancel.** Only where the process supports it: a button on its view that asks first through `useConfirm` and calls the process's cancel route; a refused or failed request is said on the page. Semantic model runs, benchmarks and the Ontology Doctor's check-up (**Stop the check-up**) ask. An ontology build and an ontology deletion cannot be cancelled. The chat's **Stop** on an answer asks no confirmation.
 
 **Shared type.** `types/jobProgress.ts` holds `JobProgressView`, the one shape a job's API returns (`kind`, `status`, `percent`, `stepIndex`, `stepCount`, `steps[]` with `key`, `state`, `done`, `total` and `errorCode`, the times, `startedBy`, `errorCode`, `canCancel`, `canRetry`). The card already takes its step states from it (`JobStepState`); the ontology build and deletion still return their own shapes.
 
@@ -2353,10 +2353,13 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `ontology-doctor-healthy` | `/ontologies/o-1?section=doctor` (a healthy verdict) | desktop, phone | light, dark |
 | `ontology-doctor-partial` | `/ontologies/o-1?section=doctor` (nothing found, one layer partly examined, full results older than the model) | desktop, phone | dark |
 | `ontology-doctor-first-run` | `/ontologies/o-1?section=doctor` (no check-up yet) | desktop, phone | dark |
-| `ontology-doctor-running` | `/ontologies/o-1?section=doctor` (a check-up under way) | desktop, phone | dark |
-| `ontology-doctor-running-full` | `/ontologies/o-1?section=doctor` (a full examination under way) | desktop, phone | dark |
+| `ontology-doctor-running` | `/ontologies/o-1?section=doctor` (a check-up under way) | desktop, phone | light, dark |
+| `ontology-doctor-running-full` | `/ontologies/o-1?section=doctor` (a full examination under way) | desktop, phone | light, dark |
+| `ontology-doctor-stop-confirm` | `/ontologies/o-1?section=doctor` (the question before a check-up is stopped) | desktop, phone | dark |
+| `ontology-doctor-running-header` | `/ontologies/o-1?section=verified` (the header of another tab while a check-up runs) | desktop, phone | light, dark |
+| `ontology-doctor-run-failed` | `/ontologies/o-1?section=doctor&run=dr-failed` (the step a check-up failed at) | desktop, phone | light, dark |
 | `ontology-doctor-full-confirm` | `/ontologies/o-1?section=doctor` (the question before a full examination) | desktop, phone | dark |
-| `ontology-doctor-failed` | `/ontologies/o-1?section=doctor` (the last check-up failed) | desktop, phone | dark |
+| `ontology-doctor-failed` | `/ontologies/o-1?section=doctor` (the last check-up failed) | desktop, phone | light, dark |
 | `ontology-doctor-disabled` | `/ontologies/o-1?section=doctor` (the Doctor switched off) | desktop | dark |
 | `ontology-doctor-history` | `/ontologies/o-1?section=doctor&view=history` (the check-ups kept) | desktop, phone | light, dark |
 | `ontology-doctor-past-run` | `/ontologies/o-1?section=doctor&run=dr-past` (a past check-up) | desktop, phone | light, dark |

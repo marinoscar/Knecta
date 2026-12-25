@@ -38,6 +38,7 @@ import { DoctorScheduleSection } from './DoctorScheduleSection';
 import { DoctorSectionBar, parseDoctorView } from './DoctorSectionBar';
 import type { DoctorTreatmentHandlers } from './DoctorTreatmentButton';
 import { DoctorVerdictCard } from './DoctorVerdictCard';
+import { CONNECTION_LOST, STOP_CONFIRM } from './doctorProgressText';
 import { runErrorText } from './findingText';
 import { doctorPath, type DoctorAction } from './treatmentLinks';
 import { useRemapTreatment } from './useRemapTreatment';
@@ -177,12 +178,16 @@ export function DoctorPanel({ ontologyId, semanticModelId, doctor, hasPermission
   const startFull = async () => {
     const ok = await confirm({
       title: 'Run a full examination?',
-      body: 'Runs read-only queries on your warehouse and uses its compute. It can take several minutes, and you can cancel it. Nothing is changed.',
+      body: 'Runs read-only queries on your warehouse and uses its compute. It can take several minutes, and you can stop it. Nothing is changed.',
       confirmLabel: 'Run examination',
     });
     if (ok) await doctor.start('full');
   };
   const run = (tier: DoctorTier) => void (tier === 'full' ? startFull() : doctor.start(tier));
+
+  const stop = async () => {
+    if (await confirm(STOP_CONFIRM)) await doctor.cancel();
+  };
 
   const [refreshingValues, setRefreshingValues] = useState(false);
   const refreshValues = async () => {
@@ -230,10 +235,19 @@ export function DoctorPanel({ ontologyId, semanticModelId, doctor, hasPermission
         </Alert>
       )}
       {/* A finding of a past check-up: running, cancelling and failures belong to the latest diagnosis. */}
-      {live && !pastRunId && doctor.failing && (
-        <ConnectionNotice sx={{ mb: 0 }}>This does not stop the check-up. {CATCHES_UP}</ConnectionNotice>
+      {live && !pastRunId && (
+        // The column has its own gap
+        <Box sx={{ '& > .MuiCard-root': { mb: 0 } }}>
+          <DoctorProgressCard
+            live={live}
+            canStop={canWrite}
+            stopping={busy}
+            onStop={() => void stop()}
+            notice={doctor.failing && <ConnectionNotice>{CONNECTION_LOST} {CATCHES_UP}</ConnectionNotice>}
+            lastUpdateAt={doctor.lastSuccessAt}
+          />
+        </Box>
       )}
-      {live && !pastRunId && <DoctorProgressCard live={live} canCancel={canWrite} cancelling={busy} onCancel={() => void doctor.cancel()} />}
       {!live && !pastRunId && overview.previousFailure && (
         <Box sx={{ '& > .MuiAlert-root': { mb: 0 } }}>
           <ErrorBanner

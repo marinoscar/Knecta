@@ -6,6 +6,7 @@
  * A finding holds names, codes, counts and type names only: never a data
  * value, question text or SQL. The types mirror `doctor.types.ts` of the API.
  */
+import type { JobProgressView } from '../types/jobProgress';
 import { api, ApiError } from './api';
 
 export type DoctorTier = 'quick' | 'full';
@@ -193,12 +194,8 @@ export interface DoctorRunSummary {
   finishedAt: string | null;
   durationMs: number | null;
   affectedConcepts: number;
-}
-
-export interface DoctorProgress {
-  stage: string;
-  done: number;
-  total: number;
+  /** The steps, kept when the run ends; null for a run recorded before runs kept them. Absent in a fixture only. */
+  progress?: JobProgressView | null;
 }
 
 export interface DoctorLiveRun {
@@ -206,7 +203,7 @@ export interface DoctorLiveRun {
   tier: DoctorTier;
   trigger: DoctorTrigger;
   status: DoctorRunStatus;
-  progress: DoctorProgress | null;
+  progress: JobProgressView | null;
   startedAt: string | null;
 }
 
@@ -281,8 +278,8 @@ export function listDoctorRuns(ontologyId: string, page = 1, pageSize = 50): Pro
   return api.get<DoctorRunPage>(`${base(ontologyId)}/runs?page=${page}&pageSize=${pageSize}`);
 }
 
-export function getDoctorRun(ontologyId: string, runId: string): Promise<DoctorRunSummary & { progress: DoctorProgress | null }> {
-  return api.get<DoctorRunSummary & { progress: DoctorProgress | null }>(`${base(ontologyId)}/runs/${runId}`);
+export function getDoctorRun(ontologyId: string, runId: string): Promise<DoctorRunSummary & { progress: JobProgressView | null }> {
+  return api.get<DoctorRunSummary & { progress: JobProgressView | null }>(`${base(ontologyId)}/runs/${runId}`);
 }
 
 export function listDoctorFindings(ontologyId: string, runId: string, query: DoctorFindingQuery = {}): Promise<DoctorFindingPage> {

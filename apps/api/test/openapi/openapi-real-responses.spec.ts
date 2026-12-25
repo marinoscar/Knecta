@@ -203,6 +203,63 @@ describe('Real responses match the API reference', () => {
     });
   });
 
+  describe('Ontology Doctor', () => {
+    const base = '/api/ontologies/{id}/doctor';
+    const counts = { breaking: 1, degraded: 0, inconclusive: 0, info: 0 };
+    const run = (values: object) =>
+      heldRow('OntologyDoctorRun', {
+        id: ID,
+        ontologyId: ID,
+        tier: 'quick',
+        trigger: 'manual',
+        counts,
+        layers: [{ layer: 'warehouse', status: 'issues', checked: 4, openFindings: counts }],
+        startedByUser: { id: OTHER, displayName: 'Lucía Herrera', providerDisplayName: null, email: 'lucia@example.com' },
+        ...values,
+      });
+    const steps = (state: string) => ({ steps: [{ key: 'loading', state, done: null, total: null, errorCode: null }] });
+    const live = () => run({ status: 'running', startedAt: new Date(), progress: steps('running') });
+    const ended = (progress: object | null) => run({ status: 'completed', verdict: 'needs_treatment', startedAt: new Date(), finishedAt: new Date(), durationMs: 4000, progress });
+
+    beforeEach(() => {
+      db.ontology.findUnique.mockResolvedValue(ontology());
+      db.ontology.findFirst.mockResolvedValue(ontology());
+      db.ontologyDoctorFinding.findMany.mockResolvedValue([]);
+      db.ontologyDoctorAcknowledgement.findMany.mockResolvedValue([]);
+    });
+
+    it('overview, with a latest and a live run', async () => {
+      db.ontologyDoctorRun.findFirst.mockImplementation(async ({ where }: any) => (where.status?.in ? live() : ended(steps('done'))));
+      const { data } = await matches('get', base, 200, { params: { id: ID } });
+      expect(data.latest.progress).toMatchObject({ kind: 'check_up_quick', status: 'completed', percent: 100, canCancel: false });
+      expect(data.live.progress).toMatchObject({ status: 'running', startedBy: { id: OTHER, name: 'Lucía Herrera' }, canCancel: true });
+    });
+
+    it('runs, one of them recorded before runs kept their steps', async () => {
+      db.ontologyDoctorRun.findFirst.mockResolvedValue(null);
+      db.ontologyDoctorRun.findMany.mockResolvedValue([live(), ended(null)]);
+      db.ontologyDoctorRun.count.mockResolvedValue(2);
+      const { data } = await matches('get', `${base}/runs`, 200, { params: { id: ID } });
+      expect(data.items.map((item: any) => item.progress?.status ?? null)).toEqual(['running', null]);
+    });
+
+    it('one run', async () => {
+      db.ontologyDoctorRun.findFirst.mockResolvedValue(live());
+      expect((await matches('get', `${base}/runs/{runId}`, 200, { params: { id: ID, runId: ID } })).data.progress.steps).toHaveLength(1);
+    });
+
+    it('start, and cancel', async () => {
+      db.$transaction.mockImplementation((work: any) => (typeof work === 'function' ? work(db) : Promise.all(work)));
+      db.ontologyDoctorRun.findMany.mockResolvedValue([]);
+      await matches('post', `${base}/runs`, 202, { params: { id: ID }, body: { tier: 'quick' } });
+      db.ontologyDoctorRun.findFirst.mockResolvedValue(live());
+      db.ontologyDoctorRun.updateMany.mockResolvedValue({ count: 1 });
+      await matches('post', `${base}/runs/{runId}/cancel`, 202, { params: { id: ID, runId: ID } });
+      db.ontologyDoctorRun.updateMany.mockResolvedValue({ count: 0 });
+      await matches('post', `${base}/runs/{runId}/cancel`, 409, { params: { id: ID, runId: ID } });
+    });
+  });
+
   describe('Data Agent chats', () => {
     const chat = () => prismaRow('DataChat', { id: ID, ownerId: admin.id, ontology: { name: 'Sales', status: 'ready', dataAgentEnabled: true } });
     const message = (values: object) => heldRow('DataChatMessage', { chatId: ID, status: 'complete', ...values });
