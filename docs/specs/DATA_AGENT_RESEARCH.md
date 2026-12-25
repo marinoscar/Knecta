@@ -1192,7 +1192,7 @@ Settings, in the block `dataAgent.research.investigation` (read once at the star
 
 | Key | Type | Default | Range | Meaning |
 |---|---|---|---|---|
-| `dataAgent.research.investigation.mode` | `pipeline` or `tools` | `pipeline` | | Which sub-run a sub-question uses. `tools` becomes the default only by the decision of DA6.17 (#861) |
+| `dataAgent.research.investigation.mode` | `pipeline` or `tools` | `pipeline` | | Which sub-run a sub-question uses. `tools` becomes the default only by the decision of DA6.17 (#861). The [second field run](../research/data-agent-field-test-2026-12.md#12-second-run-2026-12-25-after-epic-844) (2026-12-25) missed the target, so the default stays `pipeline` |
 | `dataAgent.research.investigation.maxToolCallsPerSubQuestion` | integer | 24 | 4 to 60 | `retrieve`, `probe_sql` and `submit` calls together, per sub-question |
 | `dataAgent.research.investigation.maxProbesPerSubQuestion` | integer | 10 | 0 to 30 | `probe_sql` calls per sub-question |
 | `dataAgent.research.investigation.probeRowCap` | integer | 100 | 10 to 500 | Rows one probe returns |
@@ -1255,10 +1255,10 @@ The accepted statement also gets the requirements check (what code can read from
 
 | Risk | Bound |
 |---|---|
-| Cost and time | The caps per sub-question above and the run caps of section 6; the default mode stays `pipeline` until the field re-run shows the numbers |
+| Cost and time | The caps per sub-question above and the run caps of section 6; the default mode stays `pipeline`: the [field re-run](../research/data-agent-field-test-2026-12.md#12-second-run-2026-12-25-after-epic-844) (2026-12-25) missed the target |
 | Prompt injection through result rows | Rows are wrapped as data and the prompt says so (rule 6); the tools are read-only, take no URL or path, and every statement passes the checks in code |
 | Value exposure | Probe rows reach the model and the LLM trace under the same rule as value-index values: the ontology's access rules, traces treated as sensitive (section 9). Rows are not stored in the record or message metadata by a probe. Never in a log line or an audit row. A probe hides every output column that comes from a field matching the value index's deny patterns (`dataAgent.valueIndex.denyPatterns`), by derivation, as the dataset query test does; a column whose origin cannot be read is hidden while the statement reads a dataset with such a field |
 | A refusal given too early | `look_again_first` |
 | A provider that cannot call tools | The `pipeline` fallback, recorded and shown as a caveat |
 
-No paid answer benchmark covers the loop: it was not run (the owner provides no LLM key). The proof is unit, graph and offline tests, then the field re-run on the deployment (DA6.17, #861).
+No paid answer benchmark covers the loop: it was not run (the owner provides no LLM key). The proof is unit, graph and offline tests, then the field re-run on the deployment (DA6.17, #861): [second run](../research/data-agent-field-test-2026-12.md#12-second-run-2026-12-25-after-epic-844) (2026-12-25), which missed the target, so the default stays `pipeline`.
