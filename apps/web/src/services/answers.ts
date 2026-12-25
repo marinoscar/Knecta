@@ -2,7 +2,7 @@
 // All need `data_agent:diagnostics`.
 import { api } from './api';
 import { downloadAttachment, filterParams } from './diagnostics';
-import type { AnswersExportFormat, AnswersFile, AnswersFilters, AnswersListResponse, AnswersSummary } from '../types/answers';
+import type { AnswerInsights, AnswersExportFormat, AnswersFile, AnswersFilters, AnswersListResponse, AnswersSummary } from '../types/answers';
 
 const enc = encodeURIComponent;
 
@@ -35,6 +35,11 @@ export function getOntologyAnswers(ontologyId: string, query: AnswersFilters & {
 /** The counts of a period. */
 export function getAnswersSummary(ontologyId: string, period: Pick<AnswersFilters, 'from' | 'to'> = {}): Promise<AnswersSummary> {
   return api.get<AnswersSummary>(withQuery(`/ontologies/${enc(ontologyId)}/answers/summary`, filterParams({ from: period.from, to: period.to })));
+}
+
+/** The figures of the Insights tab, for a period. */
+export function getAnswerInsights(ontologyId: string, period: Pick<AnswersFilters, 'from' | 'to'> = {}): Promise<AnswerInsights> {
+  return api.get<AnswerInsights>(withQuery(`/ontologies/${enc(ontologyId)}/answers/insights`, filterParams({ from: period.from, to: period.to })));
 }
 
 /** The filtered answers of an ontology as a spreadsheet, at most `ANSWERS_EXPORT_MAX`. */

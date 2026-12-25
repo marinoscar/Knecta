@@ -26,18 +26,20 @@ export interface AnswersDownloadMenuProps {
   run: (fetchFile: () => Promise<DiagnosticsFile>, noun?: string) => Promise<DiagnosticsFile | null>;
   /** What to say about a file that was cut; null clears it. */
   onNote: (note: string | null) => void;
+  /** Insights: "Download data", with the spreadsheets of the period's answers only. */
+  dataOnly?: boolean;
 }
 
 /** "The 34 answers shown", or "The newest 500 of 812 answers". */
-function holds(total: number | null, max: number): string {
+function holds(total: number | null, max: number, which = 'listed'): string {
   if (total === null) return `At most ${max.toLocaleString()} answers`;
   if (total > max) return `The newest ${max.toLocaleString()} of ${total.toLocaleString()} answers`;
-  return total === 1 ? 'The 1 answer listed' : `The ${total.toLocaleString()} answers listed`;
+  return total === 1 ? `The 1 answer ${which}` : `The ${total.toLocaleString()} answers ${which}`;
 }
 
 const SUBHEADER = { lineHeight: '32px', bgcolor: 'transparent' } as const;
 
-export function AnswersDownloadMenu({ ontologyId, filters, total, disabled, run, onNote }: AnswersDownloadMenuProps) {
+export function AnswersDownloadMenu({ ontologyId, filters, total, disabled, run, onNote, dataOnly = false }: AnswersDownloadMenuProps) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const [level, setLevel] = useState<DiagnosticsLevel>('shareable');
   // The diagnostics export has no Verified or Model filter: it holds more than the list then.
@@ -61,6 +63,36 @@ export function AnswersDownloadMenu({ ontologyId, filters, total, disabled, run,
     </MenuItem>
   );
 
+  // An array, not a fragment: the menu reads its items for the arrow keys.
+  const diagnosticsItems = () => [
+    <Divider key="line" />,
+    <ListSubheader key="heading" component="div" sx={SUBHEADER}>
+      Diagnostics
+    </ListSubheader>,
+    <Typography key="about" variant="body2" color="text.secondary" component="li" role="presentation" sx={{ px: 2, pb: 0.5 }}>
+      {holds(wider ? null : total, DIAGNOSTICS_EXPORT_MAX)}, with the technical record of each.
+      {wider && ' The Verified and Model filters do not apply.'}
+    </Typography>,
+    ...LEVELS.map((choice) => (
+      <MenuItem key={choice.level} role="menuitemradio" aria-checked={level === choice.level} onClick={() => setLevel(choice.level)} sx={{ minHeight: 44 }}>
+        <ListItemIcon>{level === choice.level && <CheckIcon fontSize="small" />}</ListItemIcon>
+        <ListItemText primary={choice.label} secondary={choice.hint} />
+      </MenuItem>
+    )),
+    level === 'full' && (
+      <Alert key="warning" severity="warning" sx={{ mx: 1, my: 0.5, whiteSpace: 'normal' }}>
+        {FULL_LEVEL_WARNING}
+      </Alert>
+    ),
+    <Divider key="line-2" />,
+    <MenuItem key="jsonl" onClick={() => void diagnostics('jsonl')} sx={{ minHeight: 44 }}>
+      Diagnostics (JSONL)
+    </MenuItem>,
+    <MenuItem key="md" onClick={() => void diagnostics('md')} sx={{ minHeight: 44 }}>
+      Diagnostics (Markdown)
+    </MenuItem>,
+  ];
+
   return (
     <>
       <Button
@@ -78,7 +110,7 @@ export function AnswersDownloadMenu({ ontologyId, filters, total, disabled, run,
         }}
         sx={{ ...TOUCH_BUTTON, flexShrink: 0 }}
       >
-        Download
+        {dataOnly ? 'Download data' : 'Download'}
       </Button>
       <Menu
         id="answers-download-menu"
@@ -92,34 +124,9 @@ export function AnswersDownloadMenu({ ontologyId, filters, total, disabled, run,
         <ListSubheader component="div" sx={SUBHEADER}>
           Answers
         </ListSubheader>
-        {item('Excel (.xlsx)', `${holds(total, ANSWERS_EXPORT_MAX)}, one row each`, () => void sheet('xlsx'))}
+        {item('Excel (.xlsx)', `${holds(total, ANSWERS_EXPORT_MAX, dataOnly ? 'of the period' : undefined)}, one row each`, () => void sheet('xlsx'))}
         {item('CSV', 'The same columns, for other tools', () => void sheet('csv'))}
-        <Divider />
-        <ListSubheader component="div" sx={SUBHEADER}>
-          Diagnostics
-        </ListSubheader>
-        <Typography variant="body2" color="text.secondary" component="li" role="presentation" sx={{ px: 2, pb: 0.5 }}>
-          {holds(wider ? null : total, DIAGNOSTICS_EXPORT_MAX)}, with the technical record of each.
-          {wider && ' The Verified and Model filters do not apply.'}
-        </Typography>
-        {LEVELS.map((choice) => (
-          <MenuItem key={choice.level} role="menuitemradio" aria-checked={level === choice.level} onClick={() => setLevel(choice.level)} sx={{ minHeight: 44 }}>
-            <ListItemIcon>{level === choice.level && <CheckIcon fontSize="small" />}</ListItemIcon>
-            <ListItemText primary={choice.label} secondary={choice.hint} />
-          </MenuItem>
-        ))}
-        {level === 'full' && (
-          <Alert severity="warning" sx={{ mx: 1, my: 0.5, whiteSpace: 'normal' }}>
-            {FULL_LEVEL_WARNING}
-          </Alert>
-        )}
-        <Divider />
-        <MenuItem onClick={() => void diagnostics('jsonl')} sx={{ minHeight: 44 }}>
-          Diagnostics (JSONL)
-        </MenuItem>
-        <MenuItem onClick={() => void diagnostics('md')} sx={{ minHeight: 44 }}>
-          Diagnostics (Markdown)
-        </MenuItem>
+        {!dataOnly && diagnosticsItems()}
       </Menu>
     </>
   );

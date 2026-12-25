@@ -2746,6 +2746,27 @@ function answersList(q) {
   return { items, total: items.length, page: 1, pageSize: Number(q.get('pageSize') ?? 25), totalPages: 1 };
 }
 const ANSWERS_SUMMARY = { answers: 412, rated: 96, helpful: 75, notRight: 21, openReviews: 5, cannotAnswer: 18, toVerify: 34 };
+// ANS.8 (#979): Administration > Answers > Insights, in the shape of `GET /api/ontologies/:id/answers/insights`
+// (`AnswerInsights` in apps/web/src/types/answers.ts). The names and figures are invented and add up.
+const answersInsights = () => {
+  const day = 86_400_000;
+  const today = Math.floor(Date.now() / day) * day;
+  const monday = today - ((new Date(today).getUTCDay() + 6) % 7) * day;
+  return {
+    period: { from: new Date(today - 29 * day).toISOString(), to: new Date(today + day).toISOString() },
+    truncated: false,
+    totals: { answers: 412, rated: 96, helpful: 75, notRight: 21, openReviews: 5, toVerify: 34, verifiedQueries: 11, medianDurationMs: 6800, tokensPerAnswer: 17900, tokensTotal: 7_374_800 },
+    outcomes: { answer: 371, clarification: 14, cannot_answer: 18, error: 6, stopped: 3 },
+    weekly: [[9, 6], [14, 5], [16, 4], [17, 3], [19, 3]].map(([helpful, notRight], i) => ({ weekStart: new Date(monday - (4 - i) * 7 * day).toISOString().slice(0, 10), helpful, notRight })),
+    reasons: [['wrong_number', 9], ['misunderstood', 6], ['wrong_data', 3], ['incomplete', 2], ['other', 1]].map(([reason, count]) => ({ reason, count })),
+    datasets: [['orders', 188, 52, 44, 6], ['order_items', 97, 24, 17, 2], ['products', 74, 12, 10, 3], ['inventory', 53, 8, 4, 0], ['suppliers', 11, 3, 2, null]]
+      .map(([dataset, answers, rated, helpful, verifiedQueries]) => ({ dataset, answers, rated, helpful, verifiedQueries })),
+    models: [['openai', 'gpt-5.5', 266, 60, 45, 7400, 18400], ['anthropic', 'claude-sonnet-5-6', 142, 35, 29, 5900, 16900], [null, null, 4, 1, 1, null, null]]
+      .map(([provider, model, answers, rated, helpful, medianDurationMs, tokensPerAnswer]) => ({ provider, model, answers, rated, helpful, medianDurationMs, tokensPerAnswer })),
+    cannotAnswer: [['Returns', 'concept', 7, 4], ['Store staffing', 'concept', 5, 3], ['Supplier costs', 'concept', 3, 2], ['no_join_path', 'reason', 2, 2], ['Sales forecast', 'concept', 1, 1]]
+      .map(([topic, kind, questions, people]) => ({ topic, kind, questions, people })),
+  };
+};
 /** Open the Insights panel's "Download diagnostics" menu and choose "Full", so its warning shows. */
 const openDiagnosticsMenu = async (p) => {
   await openInsights(p);
@@ -2847,6 +2868,7 @@ function respond(method, path) {
     // ANS.5 (#976): the administrator's list of answers and its figures.
     [/^\/ontologies\/([^/]+)\/answers$/, () => answersList(q)],
     [/^\/ontologies\/([^/]+)\/answers\/summary$/, () => ANSWERS_SUMMARY],
+    [/^\/ontologies\/([^/]+)\/answers\/insights$/, answersInsights],
     [/^\/ontologies\/([^/]+)\/answer-feedback$/, () => page(answerFeedback.filter((f) => (!q.get('reviewStatus') || f.reviewStatus === q.get('reviewStatus')) && (!q.get('rating') || f.rating === q.get('rating'))))],
     [/^\/ontologies\/([^/]+)$/, (m) => ontologies.find((x) => x.id === m[1]) ?? ontologies[0]],
     [/^\/data-imports$/, () => page(imports)],
@@ -3717,6 +3739,8 @@ const SHOTS = [
   { name: 'admin-answers-to-verify', path: '/admin/settings/answers?ontology=o-1&rating=up&verified=no', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, tall: true },
   { name: 'admin-answers-empty', path: '/admin/settings/answers', viewports: ['desktop', 'phone'], modes: ['dark'] },
   { name: 'admin-answers-download', path: '/admin/settings/answers?ontology=o-1', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, action: async (p) => { await p.getByRole('button', { name: 'Download' }).click(); await p.waitForTimeout(400); } },
+  // ANS.8 (#979): the Insights tab.
+  { name: 'admin-answers-insights', path: '/admin/settings/answers?ontology=o-1&tab=insights', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1500, tall: true },
   // DIAG.6 (#520): the diagnostics switch and retention on the Agent configuration page.
   { name: 'admin-agents-diagnostics', path: '/admin/settings/agents', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, action: async (p) => { await p.getByRole('heading', { name: 'Diagnostics', exact: true }).evaluate((el) => { el.style.scrollMarginTop = '88px'; el.scrollIntoView({ block: 'start' }); }); await p.waitForTimeout(400); } },
   // The API reference switch (#808), on and off, and the tokens page that links to the reference.

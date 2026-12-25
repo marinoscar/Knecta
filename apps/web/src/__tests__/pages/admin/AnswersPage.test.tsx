@@ -134,9 +134,9 @@ describe('the page', () => {
     await screen.findByRole('table');
   });
 
-  it('draws one tab, Answers, and falls back to it for a tab that does not exist yet', async () => {
-    renderPage('?ontology=o1&tab=insights');
-    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Answers']);
+  it('draws the tabs, and falls back to Answers for one it does not know', async () => {
+    renderPage('?ontology=o1&tab=unknown');
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Answers', 'Insights']);
     expect(screen.getByRole('tabpanel', { name: 'Answers' })).toBeInTheDocument();
     await screen.findByRole('table');
   });
