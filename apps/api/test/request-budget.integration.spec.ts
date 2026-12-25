@@ -344,7 +344,7 @@ describe('Request budget over HTTP (#828)', () => {
 
     it('answers normally past the budget (validate storing its result)', async () => {
       discovery.listTables!.mockResolvedValue(tables);
-      (context.prismaMock.semanticModel.update as jest.Mock).mockImplementation(async (args: any) => slowly(await store.semanticModel.update(args)));
+      (context.prismaMock.$transaction as jest.Mock).mockImplementation(async (fn: any) => slowly(await fn(store)));
       RequestBudgetInterceptor.limitMs = BUDGET_MS;
 
       const started = Date.now();
