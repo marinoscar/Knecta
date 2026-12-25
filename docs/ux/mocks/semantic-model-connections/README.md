@@ -2,6 +2,8 @@
 
 Design mocks (dark theme) for epic #635, approved by the owner. Source HTML (one file per screen) and the capture script are in `source/`. Regenerate the images with `xvfb-run -a node source/capture.mjs` (headful Chromium).
 
+For epic #890, mock 01 (Choose tables) is replaced by the mocks in [semantic-model-table-picker](../semantic-model-table-picker/README.md). Mocks 02 and 03 stay valid.
+
 The design record is [semantic-models-across-connections.md](../../../research/semantic-models-across-connections.md). Where a mock and the record differ, the record wins. Build the layout and content the mocks show; the kit and the theme decide the components. Names, numbers and wording are examples.
 
 The wizard has three steps: **Choose tables**, **Name and context**, **Generate**. No step chooses connections: the model's connections follow from the tables ticked.
