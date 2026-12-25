@@ -22,6 +22,8 @@ import {
   UpdateAnswerFeedbackReviewDto,
 } from './answer-feedback.dto';
 import { ApiTag } from '../../openapi/api-tags';
+import { ApiData } from '../../openapi/response-schema';
+import { AnswerFeedbackPageSchema, AnswerFeedbackQueueItemSchema, AnswerFeedbackSchema } from './feedback.responses';
 
 /**
  * Feedback on an answer (DA4.18): the chat owner's own rating of one
@@ -41,7 +43,7 @@ export class AnswerFeedbackController {
   })
   @ApiParam({ name: 'chatId', type: String, format: 'uuid' })
   @ApiParam({ name: 'messageId', type: String, format: 'uuid' })
-  @ApiResponse({ status: 200, description: 'Feedback saved' })
+  @ApiData(AnswerFeedbackSchema, { description: 'Feedback saved' })
   @ApiResponse({ status: 400, description: 'Invalid body, or the message is not an answer' })
   @ApiResponse({ status: 404, description: 'Chat or message not found (or not your chat)' })
   @ApiResponse({ status: 409, description: 'Benchmark chat, or the answer is still being written (MESSAGE_NOT_FINISHED)' })
@@ -90,7 +92,7 @@ export class AnswerFeedbackReviewController {
   @ApiQuery({ name: 'pageSize', required: false, type: Number })
   @ApiQuery({ name: 'reviewStatus', required: false, enum: ['none', 'open', 'resolved', 'dismissed'] })
   @ApiQuery({ name: 'rating', required: false, enum: ['up', 'down'] })
-  @ApiResponse({ status: 200, description: '{ items, total, page, pageSize, totalPages }. Each item carries `review` (the answer review, or null) and `tracesPurged` (retention already deleted the traces of the answer)' })
+  @ApiData(AnswerFeedbackPageSchema, { description: '{ items, total, page, pageSize, totalPages }. Each item carries `review` (the answer review, or null) and `tracesPurged` (retention already deleted the traces of the answer)' })
   @ApiResponse({ status: 403, description: 'Missing ontologies:write' })
   @ApiResponse({ status: 404, description: 'Ontology not found' })
   async list(@Param('id', ParseUUIDPipe) id: string, @Query() query: AnswerFeedbackQueueQueryDto) {
@@ -106,7 +108,7 @@ export class AnswerFeedbackReviewController {
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiParam({ name: 'feedbackId', type: String, format: 'uuid' })
-  @ApiResponse({ status: 200, description: 'The updated queue item' })
+  @ApiData(AnswerFeedbackQueueItemSchema, { description: 'The updated queue item' })
   @ApiResponse({ status: 403, description: 'Missing ontologies:write' })
   @ApiResponse({ status: 404, description: 'Feedback not found on this ontology' })
   async update(

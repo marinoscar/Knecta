@@ -8,6 +8,8 @@ import { AvailableTablesQueryDto, DatasetFromTableDto } from '../dto/authoring-t
 import { assertMayNameConnection } from '../sources/source-choice';
 import { AuthoringTablesService } from './authoring-tables.service';
 import { ApiTag } from '../../openapi/api-tags';
+import { ApiData } from '../../openapi/response-schema';
+import { AvailableTablesSchema, DatasetFromTableSchema } from '../semantic-models.responses';
 
 /** SMA.3 (#621): add a dataset from a table of the connection, without a model call. */
 @ApiTag('MODEL_ELEMENTS')
@@ -31,10 +33,7 @@ export class AuthoringTablesController {
   @ApiQuery({ name: 'q', required: false, type: String, description: 'Text in the table name' })
   @ApiQuery({ name: 'page', required: false, type: Number })
   @ApiQuery({ name: 'pageSize', required: false, type: Number })
-  @ApiResponse({
-    status: 200,
-    description: '{ schemas: [{ name, inModel }], schema, items: [{ schema, table, type: TABLE|VIEW, rowCountEstimate? }], total }',
-  })
+  @ApiData(AvailableTablesSchema, { description: '{ schemas: [{ name, inModel }], schema, items: [{ schema, table, type: TABLE|VIEW, rowCountEstimate? }], total }' })
   @ApiResponse({ status: 400, description: 'Invalid query, UNKNOWN_SOURCE (details.keys), or a connection type without schema discovery' })
   @ApiResponse({ status: 403, description: 'Missing semantic_models:write, or connections:read with connectionId' })
   @ApiResponse({ status: 422, description: 'SOURCE_NOT_DISCOVERABLE (details: { connectionId, reason }) for a connection the model does not have' })
@@ -64,10 +63,7 @@ export class AuthoringTablesController {
       'Requires `semantic_models:write`; 60 per user per minute; not audited.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiResponse({
-    status: 200,
-    description: '{ fragment, warnings: [{ code, message }], relationships: [{ fragment, source: "foreign_key" }] }',
-  })
+  @ApiData(DatasetFromTableSchema, { description: '{ fragment, warnings: [{ code, message }], relationships: [{ fragment, source: "foreign_key" }] }' })
   @ApiResponse({ status: 400, description: 'Invalid body, UNKNOWN_SOURCE (details.keys), or a connection type without schema discovery' })
   @ApiResponse({ status: 403, description: 'Missing semantic_models:write, or connections:read with connectionId' })
   @ApiResponse({ status: 422, description: 'SOURCE_NOT_DISCOVERABLE (details: { connectionId, reason }) for a connection the model does not have' })

@@ -36,6 +36,9 @@ import { CreateShareDto } from './dto/create-share.dto';
 import { StarterQuestionsService } from '../ontologies/suggestions/starter-questions.service';
 import { AnswerFeedbackService } from './feedback/answer-feedback.service';
 import { ApiTag } from '../openapi/api-tags';
+import { ApiBareData, ApiData } from '../openapi/response-schema';
+import { ChatShareSchema, DataAgentChatDetailSchema, DataAgentChatPageSchema, DataAgentChatSchema, DataAgentFeaturesSchema, DataAgentPreferenceSchema, SentMessageSchema, SharedChatSchema, StarterQuestionsSchema } from './data-agent.responses';
+import { LlmTraceSchema } from '../semantic-models/semantic-models.responses';
 
 @ApiTag('CHATS')
 @Controller('data-agent')
@@ -57,7 +60,7 @@ export class DataAgentController {
       '(features.webSearchEnabled), suggestions (dataAgent.suggestions.enabled) ' +
       'and the diagnostics downloads (dataAgent.diagnostics.enabled).',
   })
-  @ApiResponse({ status: 200, description: '{ webSearch: { enabled }, suggestions: { enabled }, diagnostics: { enabled } }' })
+  @ApiData(DataAgentFeaturesSchema, { description: '{ webSearch: { enabled }, suggestions: { enabled }, diagnostics: { enabled } }' })
   async getFeatures() {
     return this.dataAgentService.getFeatures();
   }
@@ -74,7 +77,7 @@ export class DataAgentController {
       'Empty when dataAgent.suggestions.enabled is off.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiResponse({ status: 200, description: '{ ontologyId, questions: [{ text, source: verified_query | template }] }' })
+  @ApiData(StarterQuestionsSchema, { description: '{ ontologyId, questions: [{ text, source: verified_query | template }] }' })
   @ApiResponse({ status: 404, description: 'Ontology not found' })
   @ApiResponse({ status: 409, description: 'ONTOLOGY_NOT_AVAILABLE: the ontology is switched off for the Data Agent' })
   async getStarterQuestions(@Param('id', ParseUUIDPipe) id: string) {
@@ -91,7 +94,7 @@ export class DataAgentController {
   @ApiOperation({ summary: 'List your preferences' })
   @ApiQuery({ name: 'ontologyId', required: false, type: String })
   @ApiQuery({ name: 'scope', required: false, enum: ['global', 'ontology', 'all'] })
-  @ApiResponse({ status: 200, description: 'Preferences returned' })
+  @ApiBareData(DataAgentPreferenceSchema.array(), { description: 'Preferences returned' })
   async getPreferences(
     @Query() query: PreferenceQueryDto,
     @CurrentUser('id') userId: string,
@@ -104,7 +107,7 @@ export class DataAgentController {
   @ApiTag('AGENT_PREFERENCES')
   @Auth({ permissions: [PERMISSIONS.DATA_AGENT_WRITE] })
   @ApiOperation({ summary: 'Create or update a preference' })
-  @ApiResponse({ status: 201, description: 'Preference created or updated' })
+  @ApiData(DataAgentPreferenceSchema, { status: 201, description: 'Preference created or updated' })
   async createPreference(
     @Body() dto: CreatePreferenceDto,
     @CurrentUser('id') userId: string,
@@ -117,7 +120,7 @@ export class DataAgentController {
   @Auth({ permissions: [PERMISSIONS.DATA_AGENT_WRITE] })
   @ApiOperation({ summary: 'Update a preference' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiResponse({ status: 200, description: 'Preference updated' })
+  @ApiData(DataAgentPreferenceSchema, { description: 'Preference updated' })
   @ApiResponse({ status: 404, description: 'Preference not found' })
   async updatePreference(
     @Param('id', ParseUUIDPipe) id: string,
@@ -163,7 +166,7 @@ export class DataAgentController {
   @Public()
   @ApiOperation({ summary: 'Get a shared chat', description: 'Public: anyone with the link can read the chat.' })
   @ApiParam({ name: 'shareToken', type: String })
-  @ApiResponse({ status: 200, description: 'Shared chat data returned' })
+  @ApiData(SharedChatSchema, { description: 'Shared chat data returned' })
   @ApiResponse({ status: 404, description: 'Share not found' })
   @ApiResponse({ status: 410, description: 'Share expired or revoked' })
   async getSharedChat(@Param('shareToken') shareToken: string) {
@@ -173,7 +176,7 @@ export class DataAgentController {
   @Post('chats')
   @Auth({ permissions: [PERMISSIONS.DATA_AGENT_WRITE] })
   @ApiOperation({ summary: 'Create a chat' })
-  @ApiResponse({ status: 201, description: 'Chat created' })
+  @ApiData(DataAgentChatSchema, { status: 201, description: 'Chat created' })
   @ApiResponse({ status: 400, description: 'Invalid request data' })
   @ApiResponse({ status: 404, description: 'Ontology not found' })
   @ApiResponse({
@@ -198,7 +201,7 @@ export class DataAgentController {
   @ApiQuery({ name: 'sortBy', required: false, enum: ['createdAt', 'updatedAt', 'name'] })
   @ApiQuery({ name: 'sortOrder', required: false, enum: ['asc', 'desc'] })
   @ApiQuery({ name: 'mode', required: false, enum: ['deep_research'], description: 'Only chats whose last answer is a Deep research run' })
-  @ApiResponse({ status: 200, description: 'Paginated list of chats' })
+  @ApiData(DataAgentChatPageSchema, { description: 'Paginated list of chats' })
   async listChats(
     @Query() query: ChatQueryDto,
     @CurrentUser('id') userId: string,
@@ -212,7 +215,7 @@ export class DataAgentController {
   @ApiOperation({ summary: 'List the LLM traces of an answer' })
   @ApiParam({ name: 'chatId', type: String, format: 'uuid' })
   @ApiParam({ name: 'messageId', type: String, format: 'uuid' })
-  @ApiResponse({ status: 200, description: 'LLM traces returned' })
+  @ApiBareData(LlmTraceSchema.array(), { description: 'LLM traces returned' })
   @ApiResponse({ status: 404, description: 'Chat or message not found' })
   async getMessageTraces(
     @Param('chatId', ParseUUIDPipe) chatId: string,
@@ -227,11 +230,7 @@ export class DataAgentController {
   @Auth({ permissions: [PERMISSIONS.DATA_AGENT_READ] })
   @ApiOperation({ summary: 'Get a chat with its messages' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiResponse({
-    status: 200,
-    description:
-      'Chat found. Each assistant message carries `feedback`: your own rating ({ rating, reason, comment, reviewRequested, reviewStatus, updatedAt }) or null (DA4.18; absent on benchmark trial chats).',
-  })
+  @ApiData(DataAgentChatDetailSchema, { description: 'Chat found. Each assistant message carries `feedback`: your own rating ({ rating, reason, comment, reviewRequested, reviewStatus, updatedAt }) or null (DA4.18; absent on benchmark trial chats).' })
   @ApiResponse({ status: 404, description: 'Chat not found' })
   async getChat(
     @Param('id', ParseUUIDPipe) id: string,
@@ -253,7 +252,7 @@ export class DataAgentController {
   @Auth({ permissions: [PERMISSIONS.DATA_AGENT_WRITE] })
   @ApiOperation({ summary: 'Rename a chat' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiResponse({ status: 200, description: 'Chat updated' })
+  @ApiData(DataAgentChatSchema, { description: 'Chat updated' })
   @ApiResponse({ status: 404, description: 'Chat not found' })
   async updateChat(
     @Param('id', ParseUUIDPipe) id: string,
@@ -281,7 +280,7 @@ export class DataAgentController {
   @Auth({ permissions: [PERMISSIONS.DATA_AGENT_WRITE] })
   @ApiOperation({ summary: 'Send a message', description: 'Stores your message and a pending answer. The stream route then runs the Data Agent.' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiResponse({ status: 201, description: 'Message sent, assistant response pending' })
+  @ApiData(SentMessageSchema, { status: 201, description: 'Message sent, assistant response pending' })
   @ApiResponse({ status: 404, description: 'Chat not found' })
   @ApiResponse({
     status: 409,
@@ -306,7 +305,7 @@ export class DataAgentController {
   @Auth({ permissions: [PERMISSIONS.DATA_AGENT_WRITE] })
   @ApiOperation({ summary: 'Create a share link', description: 'Anyone with the link can read the chat.' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiResponse({ status: 201, description: 'Share link created' })
+  @ApiData(ChatShareSchema, { status: 201, description: 'Share link created' })
   @ApiResponse({ status: 404, description: 'Chat not found' })
   async createShare(
     @Param('id', ParseUUIDPipe) id: string,
@@ -321,7 +320,7 @@ export class DataAgentController {
   @Auth({ permissions: [PERMISSIONS.DATA_AGENT_READ] })
   @ApiOperation({ summary: 'Get the share link of a chat' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiResponse({ status: 200, description: 'Share status returned' })
+  @ApiData(ChatShareSchema, { description: 'Share status returned' })
   @ApiResponse({ status: 404, description: 'Chat or share not found' })
   async getShareStatus(
     @Param('id', ParseUUIDPipe) id: string,

@@ -1,0 +1,242 @@
+import { randomBytes } from 'crypto';
+import request from 'supertest';
+import { buildOpenApiDocument } from '../../src/openapi/openapi-document';
+import { setupBaseMocks } from '../fixtures/mock-setup.helper';
+import { authHeader, createMockAdminUser, type TestUser } from '../helpers/auth-mock.helper';
+import { prismaRow } from '../helpers/prisma-row.helper';
+import { ResponseSchemas } from '../helpers/response-schema.helper';
+import { closeTestApp, createTestApp, type TestContext } from '../helpers/test-app.helper';
+import { resetPrismaMock } from '../mocks/prisma.mock';
+
+const ID = '123e4567-e89b-42d3-a456-426614174000';
+const OTHER = '123e4567-e89b-42d3-a456-426614174999';
+
+/**
+ * What the API sends, compared strictly with the API reference: a missing
+ * field, an extra one or another type fails. The rows of the mocked database
+ * hold every column, so a column that a service lets out shows up here.
+ */
+describe('Real responses match the API reference', () => {
+  let context: TestContext;
+  let schemas: ResponseSchemas;
+  let admin: TestUser;
+  let db: any;
+
+  beforeAll(async () => {
+    process.env.ENCRYPTION_KEY = randomBytes(32).toString('base64');
+    context = await createTestApp({ useMockDatabase: true });
+    schemas = new ResponseSchemas(buildOpenApiDocument(context.app));
+  }, 60000);
+
+  afterAll(() => closeTestApp(context));
+
+  beforeEach(async () => {
+    resetPrismaMock();
+    setupBaseMocks();
+    admin = await createMockAdminUser(context);
+    db = context.prismaMock;
+  });
+
+  /** Sends a request, checks its status and compares the body. `path` is the one of the reference. */
+  async function matches(
+    method: 'get' | 'post' | 'patch' | 'delete',
+    path: string,
+    status: number,
+    { params = {}, body, credential = authHeader(admin.accessToken) }: { params?: Record<string, string>; body?: object; credential?: object } = {},
+  ) {
+    const url = path.replace(/\{(\w+)\}/g, (_, name) => params[name]);
+    const response = await request(context.app.getHttpServer())[method](url).set(credential as any).send(body);
+    expect({ status: response.status, body: response.status === status ? undefined : response.body }).toEqual({ status, body: undefined });
+    expect(schemas.problems(method, path, status, response.status === 204 ? response.text : response.body)).toEqual([]);
+    return response.body;
+  }
+
+  const connection = (values = {}) => prismaRow('DataConnection', { id: ID, name: 'Warehouse', dbType: 'postgresql', encryptedCredential: 'SECRET', ...values });
+  const source = () => prismaRow('SemanticModelSource', { key: 'warehouse', position: 0, connection: { name: 'Warehouse', dbType: 'postgresql' } });
+  const model = () =>
+    prismaRow('SemanticModel', {
+      id: ID,
+      status: 'ready',
+      model: { version: '0.1.1', semantic_model: [] },
+      specProblems: [],
+      connection: { name: 'Warehouse', dbType: 'postgresql' },
+      sources: [source()],
+    });
+  const ontology = () => prismaRow('Ontology', { id: ID, status: 'ready', semanticModel: { name: 'Sales', status: 'ready' }, builds: [], build: null });
+
+  describe('connections', () => {
+    it('list', async () => {
+      db.dataConnection.findMany.mockResolvedValue([connection(), connection({ id: OTHER, databaseName: 'sales', lastTestedAt: new Date(), lastTestResult: true })]);
+      db.dataConnection.count.mockResolvedValue(2);
+      const body = await matches('get', '/api/connections', 200);
+      expect(body.data.items).toHaveLength(2);
+      expect(JSON.stringify(body)).not.toContain('SECRET');
+    });
+
+    it('get', async () => {
+      db.dataConnection.findUnique.mockResolvedValue(connection());
+      await matches('get', '/api/connections/{id}', 200, { params: { id: ID } });
+    });
+
+    it('unknown connection', async () => {
+      db.dataConnection.findUnique.mockResolvedValue(null);
+      await matches('get', '/api/connections/{id}', 404, { params: { id: OTHER } });
+    });
+  });
+
+  describe('semantic models', () => {
+    it('list', async () => {
+      db.semanticModel.findMany.mockResolvedValue([model()]);
+      db.semanticModel.count.mockResolvedValue(1);
+      expect((await matches('get', '/api/semantic-models', 200)).data.items).toHaveLength(1);
+    });
+
+    it('get', async () => {
+      db.semanticModel.findUnique.mockResolvedValue(model());
+      await matches('get', '/api/semantic-models/{id}', 200, { params: { id: ID } });
+    });
+
+    it('runs of a model', async () => {
+      db.semanticModel.findUnique.mockResolvedValue(model());
+      db.semanticModelSource.findMany.mockResolvedValue([source()]);
+      db.dataConnection.findMany.mockResolvedValue([connection()]);
+      db.semanticModelRun.findMany.mockResolvedValue([prismaRow('SemanticModelRun', { semanticModelId: ID })]);
+      expect((await matches('get', '/api/semantic-models/{id}/runs', 200, { params: { id: ID } })).data).toHaveLength(1);
+    });
+
+    it('unknown model', async () => {
+      db.semanticModel.findUnique.mockResolvedValue(null);
+      await matches('get', '/api/semantic-models/{id}', 404, { params: { id: OTHER } });
+    });
+  });
+
+  describe('ontologies', () => {
+    beforeEach(() => {
+      db.ontologyBuild.findMany.mockResolvedValue([
+        prismaRow('OntologyBuild', {
+          ontologyId: ID,
+          status: 'running',
+          steps: [{ key: 'load_graph', state: 'running', done: 1, total: 3, errorCode: null }],
+        }),
+      ]);
+    });
+
+    it('list', async () => {
+      db.ontology.findMany.mockResolvedValue([ontology()]);
+      db.ontology.count.mockResolvedValue(1);
+      expect((await matches('get', '/api/ontologies', 200)).data.items).toHaveLength(1);
+    });
+
+    it('get', async () => {
+      db.ontology.findUnique.mockResolvedValue(ontology());
+      db.ontology.findFirst.mockResolvedValue(ontology());
+      await matches('get', '/api/ontologies/{id}', 200, { params: { id: ID } });
+    });
+
+    it('unknown ontology', async () => {
+      db.ontology.findUnique.mockResolvedValue(null);
+      db.ontology.findFirst.mockResolvedValue(null);
+      await matches('get', '/api/ontologies/{id}', 404, { params: { id: OTHER } });
+    });
+  });
+
+  describe('Data Agent chats', () => {
+    const chat = () => prismaRow('DataChat', { id: ID, ownerId: admin.id, ontology: { name: 'Sales', status: 'ready', dataAgentEnabled: true } });
+    const message = (values: object) => prismaRow('DataChatMessage', { chatId: ID, status: 'complete', ...values });
+
+    it('list', async () => {
+      db.dataChat.findMany.mockResolvedValue([{ ...chat(), messages: [{ status: 'complete', metadata: {} }] }]);
+      db.dataChat.count.mockResolvedValue(1);
+      expect((await matches('get', '/api/data-agent/chats', 200)).data.items[0].lastAnswer).not.toBeNull();
+    });
+
+    it('get, with feedback on one of two answers', async () => {
+      db.dataChat.findFirst.mockResolvedValue({
+        ...chat(),
+        messages: [message({ id: '1', role: 'user' }), message({ id: '2', role: 'assistant', metadata: { tier: 'simple' } }), message({ id: '3', role: 'assistant' })],
+      });
+      db.dataAgentAnswerFeedback.findMany.mockResolvedValue([
+        { messageId: '2', rating: 'up', reason: null, comment: null, reviewRequested: false, reviewStatus: 'none', updatedAt: new Date() },
+      ]);
+      const body = await matches('get', '/api/data-agent/chats/{id}', 200, { params: { id: ID } });
+      expect(body.data.messages.map((m: any) => m.feedback?.rating)).toEqual([undefined, 'up', undefined]);
+    });
+
+    it('unknown chat', async () => {
+      db.dataChat.findFirst.mockResolvedValue(null);
+      await matches('get', '/api/data-agent/chats/{id}', 404, { params: { id: OTHER } });
+    });
+
+    it('delete', async () => {
+      db.dataChat.findFirst.mockResolvedValue({ ...chat(), messages: [] });
+      await matches('delete', '/api/data-agent/chats/{id}', 204, { params: { id: ID } });
+    });
+  });
+
+  // Their services return loosely typed values, which the compiler cannot compare with the schema
+  describe('responses the compiler cannot check', () => {
+    const run = () => prismaRow('SemanticModelRun', { id: ID, semanticModelId: ID, semanticModel: { id: ID, name: 'Sales' } });
+    const provider = () => prismaRow('LlmProvider', { id: ID, type: 'openai', encryptedConfig: 'SECRET', createdByUser: null, updatedByUser: null });
+    const dataImport = () => prismaRow('DataImport', { id: ID, sourceFileType: 'csv', connection: null, _count: { runs: 0 } });
+
+    beforeEach(() => {
+      db.semanticModelSource.findMany.mockResolvedValue([source()]);
+      db.dataConnection.findMany.mockResolvedValue([connection()]);
+    });
+
+    it('runs of every model', async () => {
+      db.semanticModelRun.findMany.mockResolvedValue([run()]);
+      db.semanticModelRun.count.mockResolvedValue(1);
+      expect((await matches('get', '/api/semantic-models/runs', 200)).data.runs).toHaveLength(1);
+    });
+
+    it('one run', async () => {
+      db.semanticModelRun.findUnique.mockResolvedValue(run());
+      await matches('get', '/api/semantic-models/runs/{runId}', 200, { params: { runId: ID } });
+    });
+
+    it('LLM providers', async () => {
+      db.llmProvider.findMany.mockResolvedValue([provider()]);
+      const body = await matches('get', '/api/llm/providers', 200);
+      expect(body.data.providers).toHaveLength(1);
+      db.llmProvider.findUnique.mockResolvedValue(provider());
+      const one = await matches('get', '/api/llm/providers/{id}', 200, { params: { id: ID } });
+      expect(JSON.stringify([body, one])).not.toContain('SECRET');
+    });
+
+    it('data imports', async () => {
+      db.dataImport.findMany.mockResolvedValue([dataImport()]);
+      db.dataImport.count.mockResolvedValue(1);
+      expect((await matches('get', '/api/data-imports', 200)).data.items).toHaveLength(1);
+      db.dataImport.findUnique.mockResolvedValue(dataImport());
+      await matches('get', '/api/data-imports/{id}', 200, { params: { id: ID } });
+      db.dataImport.update.mockResolvedValue(prismaRow('DataImport', { id: ID, sourceFileType: 'csv' }));
+      await matches('patch', '/api/data-imports/{id}', 200, { params: { id: ID }, body: { name: 'New' } });
+    });
+
+    it('connected apps', async () => {
+      db.oAuthGrant.findMany.mockResolvedValue([prismaRow('OAuthGrant', { userId: admin.id, client: prismaRow('OAuthClient') })]);
+      expect((await matches('get', '/api/oauth/grants', 200)).data).toHaveLength(1);
+    });
+  });
+
+  describe('errors', () => {
+    it('no credential', () => matches('get', '/api/connections', 401, { credential: {} }));
+    it('a body that does not validate', () => matches('post', '/api/connections', 400, { body: {} }));
+    it('the OAuth form of an OAuth endpoint', () => matches('post', '/api/oauth/token', 400, { body: { grant_type: 'nothing' }, credential: {} }));
+    it('the OAuth form of a device that polls', async () => {
+      db.deviceCode.findFirst.mockResolvedValue(null);
+      db.deviceCode.findUnique.mockResolvedValue(null);
+      const body = await matches('post', '/api/auth/device/token', 400, { body: { deviceCode: 'unknown' }, credential: {} });
+      expect(body).toHaveProperty('error_description');
+    });
+  });
+
+  it('would report an extra field, a missing one and an undocumented status', () => {
+    const body = { data: { accessToken: 'a', leak: 1 }, meta: { timestamp: new Date().toISOString() } };
+    const problems = schemas.problems('post', '/api/auth/refresh', 200, body);
+    expect(problems.join('\n')).toContain('(leak)');
+    expect(problems.join('\n')).toContain("'expiresIn'");
+    expect(schemas.problems('post', '/api/auth/refresh', 418, body)).toEqual(['POST /api/auth/refresh 418: the status is not documented']);
+  });
+});

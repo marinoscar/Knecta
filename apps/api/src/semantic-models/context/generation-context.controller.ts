@@ -8,6 +8,8 @@ import { UpdateGenerationContextDto } from '../dto/generation-context.dto';
 import { parseModelVersion } from '../elements/semantic-model-elements.service';
 import { GenerationContextService } from './generation-context.service';
 import { ApiTag } from '../../openapi/api-tags';
+import { ApiData } from '../../openapi/response-schema';
+import { GenerationContextSchema, GenerationContextUpdatedSchema } from '../semantic-models.responses';
 
 const VIEW_DESCRIPTION =
   '{ semanticModelId, context (the joined text of the parts, or null), parts: [{ id, kind: text|file, title, text, addedBy: { id, name } | null, addedAt }], length, createdBy: { id, name } | null, updatedBy: { id, name } | null, updatedAt, modelVersion }';
@@ -27,7 +29,7 @@ export class GenerationContextController {
       '`context` is the text the AI gets: the parts separated by a blank line, a file preceded by a line with its name. Null when the model has none.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiResponse({ status: 200, description: VIEW_DESCRIPTION })
+  @ApiData(GenerationContextSchema, { description: VIEW_DESCRIPTION })
   @ApiResponse({ status: 404, description: 'Model not found' })
   async get(@Param('id', ParseUUIDPipe) id: string) {
     return this.service.get(id);
@@ -51,7 +53,7 @@ export class GenerationContextController {
     required: true,
     description: 'The model version (`modelVersion`) the change is based on. 409 MODEL_VERSION_STALE when it is no longer current, 428 when absent.',
   })
-  @ApiResponse({ status: 200, description: `${VIEW_DESCRIPTION} plus changed (false when the context was already stored)` })
+  @ApiData(GenerationContextUpdatedSchema, { description: `${VIEW_DESCRIPTION} plus changed (false when the context was already stored)` })
   @ApiResponse({ status: 400, description: 'Invalid body (neither or both of parts and context, or a text that cannot be stored), or an If-Match that is not a version' })
   @ApiResponse({ status: 404, description: 'Model not found' })
   @ApiResponse({ status: 409, description: 'MODEL_VERSION_STALE' })

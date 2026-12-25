@@ -9,11 +9,6 @@ import { buildOpenApiDocument, UNRECORDED_VERSION } from '../../src/openapi/open
 import { describeZod } from '../../src/openapi/zod-swagger.patch';
 import { closeTestApp, createTestApp, type TestContext } from '../helpers/test-app.helper';
 
-/** Components that are empty for a known reason. None comes from a Zod schema. */
-const EMPTY_COMPONENTS: Record<string, string> = {
-  PasswordLoginResponseDto: 'a plain response class without @ApiProperty; response schemas are #810',
-};
-
 /**
  * Whole `@Body()`, `@Query()` or `@Param()` arguments whose type is not a Zod
  * DTO, so nothing is derived from it. Each must be described by hand.
@@ -45,7 +40,7 @@ const FREE_FORM_BODIES = new Set([
 const DESCRIBABLE = new Set([
   'ZodString', 'ZodNumber', 'ZodBoolean', 'ZodEnum', 'ZodNativeEnum', 'ZodLiteral', 'ZodArray', 'ZodObject',
   'ZodRecord', 'ZodUnion', 'ZodDiscriminatedUnion', 'ZodIntersection', 'ZodOptional', 'ZodNullable', 'ZodDefault',
-  'ZodEffects', 'ZodLazy', 'ZodAny', 'ZodUnknown',
+  'ZodEffects', 'ZodLazy', 'ZodDate', 'ZodAny', 'ZodUnknown',
 ]);
 
 type ZodDto = { name: string; isZodDto: true; schema: ZodTypeAny };
@@ -126,7 +121,7 @@ const documentedFields = (schema: any): string[] => [
   ...(schema?.oneOf ?? []).flatMap(documentedFields),
 ];
 const isEmpty = (schema: any): boolean =>
-  !schema || (!schema.enum && !schema.items && !schema.additionalProperties && documentedFields(schema).length === 0);
+  !schema || (!schema.enum && !schema.items && !schema.anyOf && !schema.additionalProperties && documentedFields(schema).length === 0);
 
 describe('OpenAPI document of the whole API', () => {
   let context: TestContext;
@@ -171,8 +166,7 @@ describe('OpenAPI document of the whole API', () => {
 
   it('has no empty component schema', () => {
     const empty = Object.entries(document.components!.schemas!).filter(([, schema]) => isEmpty(schema));
-    // Exact: an entry that is no longer empty must leave the list
-    expect(empty.map(([name]) => name).sort()).toEqual(Object.keys(EMPTY_COMPONENTS).sort());
+    expect(empty.map(([name]) => name)).toEqual([]);
   });
 
   it('has no empty request body, except free-form documents', () => {
@@ -271,6 +265,12 @@ describe('OpenAPI document of the whole API', () => {
 });
 
 describe('describeZod', () => {
+  it('describes a date as a date-time string', () => {
+    const described = describeZod(z.object({ at: z.date(), until: z.coerce.date().optional() })) as any;
+    expect(described.properties.at).toMatchObject({ type: 'string', format: 'date-time' });
+    expect(described.properties.until).toMatchObject({ type: 'string', format: 'date-time' });
+  });
+
   it('requires exactly the fields the schema refuses to miss', () => {
     const blankIsAbsent = z.preprocess((v) => (v === '' ? undefined : v), z.string().optional());
     const schema = z.object({

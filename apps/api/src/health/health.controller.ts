@@ -9,6 +9,8 @@ import { Public } from '../auth/decorators/public.decorator';
 import { DatabaseHealthIndicator } from './indicators/database.indicator';
 import { Neo4jHealthIndicator } from './indicators/neo4j.indicator';
 import { ApiTag } from '../openapi/api-tags';
+import { ApiData } from '../openapi/response-schema';
+import { HealthReportSchema, LivenessSchema } from './health.responses';
 
 @ApiTag('HEALTH')
 @Controller('health')
@@ -25,17 +27,7 @@ export class HealthController {
     summary: 'Check that the API is running',
     description: 'Checks if the application process is running. Used by orchestrators to detect hung processes.',
   })
-  @ApiResponse({
-    status: 200,
-    description: 'Application is alive',
-    schema: {
-      type: 'object',
-      properties: {
-        status: { type: 'string', example: 'ok' },
-        timestamp: { type: 'string', format: 'date-time' },
-      },
-    },
-  })
+  @ApiData(LivenessSchema, { description: 'Application is alive' })
   liveness() {
     return {
       status: 'ok',
@@ -45,56 +37,13 @@ export class HealthController {
 
   @Get('ready')
   @Public()
-  @HealthCheck()
+  @HealthCheck({ swaggerDocumentation: false })
   @ApiOperation({
     summary: 'Check that the API can serve requests',
     description: 'Checks if the application is ready to receive traffic. Includes database connectivity check.',
   })
-  @ApiResponse({
-    status: 200,
-    description: 'Application is ready',
-    schema: {
-      type: 'object',
-      properties: {
-        status: { type: 'string', example: 'ok' },
-        info: {
-          type: 'object',
-          properties: {
-            database: {
-              type: 'object',
-              properties: {
-                status: { type: 'string', example: 'up' },
-              },
-            },
-          },
-        },
-        timestamp: { type: 'string', format: 'date-time' },
-      },
-    },
-  })
-  @ApiResponse({
-    status: 503,
-    description: 'Application is not ready',
-    schema: {
-      type: 'object',
-      properties: {
-        status: { type: 'string', example: 'error' },
-        error: {
-          type: 'object',
-          properties: {
-            database: {
-              type: 'object',
-              properties: {
-                status: { type: 'string', example: 'down' },
-                message: { type: 'string' },
-              },
-            },
-          },
-        },
-        timestamp: { type: 'string', format: 'date-time' },
-      },
-    },
-  })
+  @ApiData(HealthReportSchema, { description: 'Application is ready' })
+  @ApiResponse({ status: 503, description: 'Application is not ready; `details` names the dependencies' })
   async readiness(): Promise<HealthCheckResult & { timestamp: string }> {
     const result = await this.health.check([
       () => this.db.isHealthy('database'),
@@ -109,13 +58,13 @@ export class HealthController {
 
   @Get()
   @Public()
-  @HealthCheck()
+  @HealthCheck({ swaggerDocumentation: false })
   @ApiOperation({
     summary: 'Check the API and its dependencies',
     description: 'Comprehensive health check including all dependencies.',
   })
-  @ApiResponse({ status: 200, description: 'All checks passed' })
-  @ApiResponse({ status: 503, description: 'One or more checks failed' })
+  @ApiData(HealthReportSchema, { description: 'All checks passed' })
+  @ApiResponse({ status: 503, description: 'One or more checks failed; `details` names the dependencies' })
   async fullHealth(): Promise<HealthCheckResult & { timestamp: string }> {
     const result = await this.health.check([
       () => this.db.isHealthy('database'),
