@@ -360,6 +360,30 @@ describe('BenchmarksPage', () => {
     expect(getBenchmarks).toHaveBeenCalledTimes(2);
   });
 
+  it('a failed poll keeps the rows and shows the notice, not an error, after 3 (#814)', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.mocked(getBenchmarks).mockResolvedValue(list([running, completed]));
+    visit();
+    await screen.findByRole('table', { name: 'Answer benchmarks' });
+    const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    await advance(0);
+    vi.mocked(getBenchmarks).mockRejectedValue(new Error('down'));
+
+    await advance(BENCHMARKS_POLL_MS);
+    await advance(BENCHMARKS_POLL_MS * 2);
+    expect(screen.queryByText('Connection lost.')).not.toBeInTheDocument();
+    await advance(15_000);
+
+    expect(screen.getByText('Connection lost.').closest('[role="status"]')).toHaveTextContent('This does not stop what runs.');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.queryByText('down')).not.toBeInTheDocument();
+    expect(screen.getByText('Running · 212 of 498')).toBeInTheDocument();
+
+    vi.mocked(getBenchmarks).mockResolvedValue(list([running, completed]));
+    await advance(15_000);
+    expect(screen.queryByText('Connection lost.')).not.toBeInTheDocument();
+  });
+
   it('live: a check run under way polls too and disables Run checks', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     vi.mocked(getBenchmarks).mockResolvedValue(list([completed]));

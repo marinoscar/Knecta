@@ -25,10 +25,10 @@ vi.mock('../../../../hooks/usePermissions', () => ({
   usePermissions: () => ({ hasPermission: (perm: string) => !denied.includes(perm) }),
 }));
 /** The real polling, every 25 ms: no test waits for the two seconds of a live check-up. */
-vi.mock('../../../../hooks/useOntologyBuildPolling', async (original) => {
-  const actual = await original<typeof import('../../../../hooks/useOntologyBuildPolling')>();
-  const useOntologyBuildPolling: typeof actual.useOntologyBuildPolling = (active, refresh) => actual.useOntologyBuildPolling(active, refresh, 25);
-  return { ...actual, useOntologyBuildPolling };
+vi.mock('../../../../hooks/usePolling', async (original) => {
+  const actual = await original<typeof import('../../../../hooks/usePolling')>();
+  const usePolling: typeof actual.usePolling = (fn, options) => actual.usePolling(fn, { ...options, intervalMs: 25 });
+  return { ...actual, usePolling };
 });
 vi.mock('cytoscape', () => import('../../../helpers/cytoscapeMock').then((m) => m.cytoscapeModule()));
 vi.mock('cytoscape-dagre', () => import('../../../helpers/cytoscapeMock').then((m) => m.dagreModule()));

@@ -1979,12 +1979,13 @@ replaceOntology(updated: Ontology)
 
 Deletion goes through `apps/web/src/hooks/useDeleteOntology.tsx`.
 
-**Auto-Refresh** (`apps/web/src/hooks/useOntologyBuildPolling.ts`):
+**Auto-Refresh** (`apps/web/src/hooks/usePolling.ts`; rules in `docs/UX-DESIGN-SYSTEM.md`, "Long-running work"):
 - After create, the dialog closes and the ontology is listed as "creating"
 - The list and the detail page re-fetch silently every 3 s while an ontology they show is "creating"
 - Polling stops when the status becomes "ready" or "failed"
 - A running deletion is polled the same way; a 404 on it means it ended
 - While all they show is a deletion that stopped, they re-fetch every 15 s (`STOPPED_DELETION_POLL_MS`), because another person may continue it
+- A failed poll keeps what is on screen; after 3 in a row the page shows the connection notice and, on the build or deletion card, when it last read the state
 
 ---
 

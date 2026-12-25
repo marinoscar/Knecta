@@ -24,12 +24,12 @@ import { ValueIndexStatus } from '../components/ontologies/ValueIndexStatus';
 import { AVAILABILITY_LABEL, OntologyAvailabilitySwitch } from '../components/ontologies/OntologyAvailabilitySwitch';
 import { OntologyBuildCard } from '../components/ontologies/build/OntologyBuildCard';
 import { BuildReportAlert } from '../components/ontologies/build/BuildReportAlert';
-import { NO_GRAPH, buildStartError, deleteBlockedReason, isBuildRunning, isOntologyBuilding, ontologyDisplayStatus, rebuildLabel, retryStepNumber, skippedSearchText } from '../components/ontologies/build/buildText';
+import { BUILD_CONNECTION_LOST, NO_GRAPH, buildStartError, deleteBlockedReason, isBuildRunning, isOntologyBuilding, ontologyDisplayStatus, rebuildLabel, retryStepNumber, skippedSearchText } from '../components/ontologies/build/buildText';
 import { OntologyDeletionCard } from '../components/ontologies/deletion/OntologyDeletionCard';
-import { deletionDisplayStatus, isDeletionRunning, isDeletionStopped, isOntologyDeleting, startedText } from '../components/ontologies/deletion/deletionText';
+import { DELETION_TEXT, STOPPED_DELETION_POLL_MS, deletionDisplayStatus, isDeletionRunning, isDeletionStopped, isOntologyDeleting, startedText } from '../components/ontologies/deletion/deletionText';
 import { useDeleteOntology } from '../hooks/useDeleteOntology';
 import { usePermissions } from '../hooks/usePermissions';
-import { ONTOLOGY_BUILD_POLL_MS, STOPPED_DELETION_POLL_MS, useOntologyBuildPolling } from '../hooks/useOntologyBuildPolling';
+import { POLL_MS, usePolling } from '../hooks/usePolling';
 import { OntologyGraphPanel } from '../components/ontologies/business/OntologyGraphPanel';
 import { ImportBusinessDialog } from '../components/ontologies/business/ImportBusinessDialog';
 import { DoctorPanel } from '../components/ontologies/doctor/DoctorPanel';
@@ -43,7 +43,7 @@ const GlossaryPanel = lazy(() => import('../components/ontologies/business/Gloss
 /** Page sections; the URL's `?section=` (the Graph tab when absent). */
 type Section = 'graph' | 'glossary' | 'verified' | 'review' | 'doctor';
 const SECTIONS: Section[] = ['graph', 'glossary', 'verified', 'review', 'doctor'];
-import { APP_BAR_HEIGHT, CardSkeleton, EmptyState, ErrorBanner, PageHeader, StatusChip, useConfirm, type PageAction } from '../ui';
+import { APP_BAR_HEIGHT, CardSkeleton, ConnectionNotice, EmptyState, ErrorBanner, PageHeader, StatusChip, useConfirm, type PageAction } from '../ui';
 
 /** The smallest graph canvas worth drawing; below it the page scrolls instead of squashing the graph. */
 const GRAPH_MIN_HEIGHT = 360;
@@ -158,7 +158,8 @@ export default function OntologyDetailPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
-  const refresh = async () => {
+  /** Reads the ontology again behind what is on screen, and rejects when that failed. */
+  const poll = async () => {
     if (!id) return;
     const seq = ++readSeq.current;
     try {
@@ -171,23 +172,27 @@ export default function OntologyDetailPage() {
       // Ignore an answer for an ontology the page has since left.
       setOntology((prev) => (prev && prev.id === result.id ? result : prev));
     } catch (err) {
-      // Any other failure keeps the last state; the next poll or reload asks again.
-      leaveIfDeleted(err);
+      if (leaveIfDeleted(err) || seq !== readSeq.current) return;
+      if (!hasErrorStatus(err, 404)) throw err;
+      // Deleted while nobody looked, for example in a hidden tab: there is nothing left to follow.
+      setOntology(null);
+      setError(err instanceof Error && err.message ? err.message : 'Ontology not found');
     }
   };
+  /** Once, after a change; a failure keeps the last state. */
+  const refresh = () => poll().catch(() => undefined);
 
   // The ontology is built in the background (#535): while it is `creating`, or
   // a build of it runs (#695), ask again silently. Once it is `ready` the graph
   // panel loads its data; a failed or partial build keeps its card. A failed
-  // refresh is ignored and tried again. A deletion that runs is followed the
+  // poll keeps the last state and is tried again. A deletion that runs is followed the
   // same way (#751), until the API no longer has the ontology; one that stopped
   // slowly, because someone else may continue it.
   const somethingRuns = !!ontology && (isOntologyBuilding(ontology) || isDeletionRunning(ontology));
-  useOntologyBuildPolling(
-    Boolean(id) && !!ontology && (somethingRuns || isDeletionStopped(ontology)),
-    refresh,
-    somethingRuns ? ONTOLOGY_BUILD_POLL_MS : STOPPED_DELETION_POLL_MS,
-  );
+  const { failing, lastSuccessAt } = usePolling(poll, {
+    active: Boolean(id) && !!ontology && (somethingRuns || isDeletionStopped(ontology)),
+    intervalMs: somethingRuns ? POLL_MS : STOPPED_DELETION_POLL_MS,
+  });
 
   // A build ended behind the open tabs (seen running, or found with a new end
   // time): what they show is out of date. Not `updatedAt`: the Data Agent
@@ -400,6 +405,7 @@ export default function OntologyDetailPage() {
   // Nothing on it can be used any more: who deletes it, and how far that is.
   if (deletingNow) {
     const { deletion } = ontology;
+    const notice = failing ? <ConnectionNotice>{isDeletionStopped(ontology) ? DELETION_TEXT.stoppedConnectionLost : DELETION_TEXT.connectionLost}</ConnectionNotice> : null;
     return (
       <Box>
         <PageHeader back={BACK} title={ontology.name} subtitle={ontology.description ?? undefined}>
@@ -414,9 +420,19 @@ export default function OntologyDetailPage() {
         </PageHeader>
         <Box ref={buildCardRef} tabIndex={-1} sx={{ '&:focus': { outline: 'none' } }}>
           {deletion ? (
-            <OntologyDeletionCard deletion={deletion} canDelete={canDelete} continuing={continuing} onContinue={() => void handleContinueDeletion()} />
+            <OntologyDeletionCard
+              deletion={deletion}
+              canDelete={canDelete}
+              continuing={continuing}
+              onContinue={() => void handleContinueDeletion()}
+              notice={notice}
+              lastUpdateAt={lastSuccessAt}
+            />
           ) : (
-            <Alert severity="info">This ontology is being deleted. It leaves the list when the deletion ends.</Alert>
+            <>
+              {notice}
+              <Alert severity="info">This ontology is being deleted. It leaves the list when the deletion ends.</Alert>
+            </>
           )}
         </Box>
         {snackbarElement}
@@ -426,6 +442,7 @@ export default function OntologyDetailPage() {
 
   const build = ontology.build ?? null;
   const buildRunning = isBuildRunning(build);
+  const buildNotice = failing ? <ConnectionNotice>{BUILD_CONNECTION_LOST}</ConnectionNotice> : null;
   /** Its first build is running: no graph to count or to offer yet. */
   const firstBuild = buildRunning && build.kind === 'create';
 
@@ -538,7 +555,7 @@ export default function OntologyDetailPage() {
       {build && build.status !== 'completed' && (
         // Takes the focus when a build starts here: the button that started it is gone.
         <Box ref={buildCardRef} tabIndex={-1} sx={{ flex: 'none', '&:focus': { outline: 'none' } }}>
-          <OntologyBuildCard build={build} opensWhenDone={ontology.status === 'creating'} actions={buildActions} />
+          <OntologyBuildCard build={build} opensWhenDone={ontology.status === 'creating'} actions={buildActions} notice={buildNotice} lastUpdateAt={lastSuccessAt} />
         </Box>
       )}
 
@@ -550,6 +567,7 @@ export default function OntologyDetailPage() {
         </Alert>
       )}
 
+      {!buildRunning && buildNotice}
       {ontology.status === 'creating' && !buildRunning && (
         <Alert severity="info" sx={{ mb: 2 }}>
           The ontology is being built. This can take a few minutes for a large model. This page updates when it is ready.
