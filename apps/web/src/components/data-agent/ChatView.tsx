@@ -13,6 +13,7 @@ import { canInvestigateFurther, isResearchMessage, questionBefore } from './rese
 import type { AgentMode, DataChat, DataChatMessage, DataAgentStreamEvent } from '../../types';
 import { usePermissions } from '../../hooks/usePermissions';
 import { createVerifiedQuery } from '../../services/api';
+import { leftBehindText } from '../../utils/leftBehind';
 import { VerifiedQueryDialog, type VerifiedQueryFormValues } from '../ontologies/VerifiedQueryDialog';
 import { savableSqlOf, questionFor } from './verifiedQuery';
 
@@ -263,7 +264,7 @@ export function ChatView({
                         isStreaming={isStreaming}
                         messageStatus={message.status}
                         totalMs={message.metadata?.durationMs ?? null}
-                        errorMessage={message.metadata?.error ?? null}
+                        errorMessage={leftBehindText(message.metadata?.error) ?? message.metadata?.error ?? null}
                         onStop={message.status === 'generating' && isStreaming ? onStop : undefined}
                         logOpen={activityLogOpen}
                         onLogOpenChange={onActivityLogOpenChange}
@@ -281,7 +282,7 @@ export function ChatView({
                           isStreaming={false}
                           messageStatus={message.status}
                           totalMs={message.metadata?.durationMs ?? null}
-                          errorMessage={message.metadata?.error ?? null}
+                          errorMessage={leftBehindText(message.metadata?.error) ?? message.metadata?.error ?? null}
                         />
                       )}
                     {/* While research runs, the panel above stands in for the typing dots */}

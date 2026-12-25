@@ -14,7 +14,8 @@ import { UpdateChatDto } from './dto/update-chat.dto';
 import { ChatQueryDto } from './dto/chat-query.dto';
 import { deriveLastAnswer } from './utils/derive-last-answer';
 import { MESSAGES_OLDEST_FIRST } from './message-order';
-import { ChatDeletedError, whenChatGone } from './chat-deleted';
+import { AnswerEndedError, ChatDeletedError, whenChatGone } from './chat-deleted';
+import { liveAnswer } from './live-answers.service';
 import { CreatePreferenceDto } from './dto/create-preference.dto';
 import { UpdatePreferenceDto } from './dto/update-preference.dto';
 import {
@@ -413,7 +414,8 @@ export class DataAgentService {
    * so it also writes the `data_agent.answer_completed` audit event (DA4.18)
    * for chats that are not benchmark trial chats: this one place covers the
    * web stream and the MCP ask_question tool. `ChatDeletedError` when the chat
-   * was deleted while the answer ran: nothing is written.
+   * was deleted while the answer ran, `AnswerEndedError` when the answer has
+   * ended already (#819): nothing is written.
    */
   async updateAssistantMessage(
     messageId: string,
@@ -424,14 +426,16 @@ export class DataAgentService {
     const updated = await whenChatGone(
       () =>
         this.prisma.dataChatMessage.update({
-          where: { id: messageId },
+          where: liveAnswer(messageId),
           data: { content, metadata, status },
           include: { chat: { select: { ownerId: true, ontologyId: true, benchmarkId: true } } },
         }),
-      () => {
-        throw new ChatDeletedError();
-      },
+      () => null,
     );
+    if (updated === null) {
+      const ended = await this.prisma.dataChatMessage.findUnique({ where: { id: messageId }, select: { status: true } });
+      throw ended ? new AnswerEndedError(ended.status) : new ChatDeletedError();
+    }
     const { chat, ...message } = (updated ?? {}) as DataChatMessage & {
       chat?: { ownerId: string; ontologyId: string; benchmarkId: string | null } | null;
     };
@@ -506,6 +510,8 @@ export class DataAgentService {
       // The message is created with metadata={} (Standard) or {mode:'deep_research'}
       // (DA4.15), so we check for those exact values. After claiming, metadata
       // gains claimed:true, so a second attempt won't match.
+      // The first sign of life (#819); `LiveAnswersService` gives the next ones while the agent runs.
+      const heartbeatAt = new Date();
       let result = await this.prisma.dataChatMessage.updateMany({
         where: {
           id: messageId,
@@ -518,12 +524,13 @@ export class DataAgentService {
           metadata: {
             claimed: true,
           },
+          heartbeatAt,
         },
       });
       if (result.count === 0) {
         result = await this.prisma.dataChatMessage.updateMany({
           where: { id: messageId, status: 'generating', metadata: { equals: { mode: 'deep_research' } } },
-          data: { metadata: { claimed: true, mode: 'deep_research' } },
+          data: { metadata: { claimed: true, mode: 'deep_research' }, heartbeatAt },
         });
       }
 

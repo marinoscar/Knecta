@@ -620,7 +620,7 @@ Browse and search the tables of all connections (`connections:read`; read-only, 
 - `PUT /api/data-agent/chats/:chatId/messages/:messageId/feedback` - Rate an answer `up`/`down` with reason, comment (≤ 1,000) and "ask for a review" (`data_agent:write`, chat owner; 409 on benchmark chats; audited `data_agent.feedback_recorded`, ids and rating only). `GET /chats/:id` shows the user's own `message.feedback`
 - `DELETE /api/data-agent/chats/:chatId/messages/:messageId/feedback` - Remove own feedback (204)
 
-Every assistant message that ends (web chat and MCP `ask_question`, not benchmark chats) writes the audit event `data_agent.answer_completed` with ids, mode, outcome, tier, LLM calls and duration only; no MCP tool reads or writes feedback.
+Every assistant message that ends (web chat and MCP `ask_question`, not benchmark chats) writes the audit event `data_agent.answer_completed` with ids, mode, outcome, tier, LLM calls and duration only; one the API ended as interrupted or abandoned (#819) writes `data_agent.answer_interrupted` instead. No MCP tool reads or writes feedback.
 - `POST /api/data-agent/chats/:id/share` - Create public share link
 - `GET /api/data-agent/chats/:id/share` - Get share status
 - `DELETE /api/data-agent/chats/:id/share` - Revoke share link
@@ -763,7 +763,7 @@ Spec: `docs/specs/BENCHMARKS.md`; API: `docs/API.md`, "Benchmarks".
 - `data_connections` - Database connection configurations (system-level, encrypted credentials)
 - `semantic_models` - AI-generated semantic models (OSI spec, JSON model, system-level; `spec_version`, `spec_valid`, `spec_problems`, `spec_validated_at`: result of the Ossie 0.1.1 schema check, SMQ.4; `generation_context` with its author, editor and time: text every AI run on the model reads, SMS.1, never logged)
 - `semantic_model_sources` - The connections and databases a semantic model reads (stable `key`, `position`; cascade with the model, restrict on the connection)
-- `semantic_model_runs` - Agent execution tracking (status, plan, progress; `selection` JSONB: the tables of the run with their connection and database; prompt and completion tokens, LLM calls, provider and model of the run; `cached_tokens`; `context_parts` of a run whose model does not exist yet; `report` JSONB: outcome, failed tables with reason codes, validation, review, phases)
+- `semantic_model_runs` - Agent execution tracking (status, plan, progress; `selection` JSONB: the tables of the run with their connection and database; prompt and completion tokens, LLM calls, provider and model of the run; `cached_tokens`; `context_parts` of a run whose model does not exist yet; `report` JSONB: outcome, failed tables with reason codes, validation, review, phases; `heartbeat_at` and `claim_token` of the process running it, #819)
 - `semantic_model_context_parts` - Generation context of a semantic model as ordered parts (kind `text|file`, title, text with no limit, who added it and when; cascade with the model; `semantic_models.generation_context` keeps the joined text; never logged or audited)
 - `semantic_model_elements` - Review state per dataset, field, relationship and metric of a semantic model (kind, key, origin, review and check status, reason code, evidence counts only, `in_model`, `proposal` of a rejected element, edited flag, decision; unique per model, kind and key; cascade with the model)
 - `ontologies` - Graph ontology metadata (status `creating|ready|failed|deleting`, counts, link to semantic model, `data_agent_enabled`, `source_model_hash` of the model the graph was last built from; the semantic model key is Restrict)
@@ -780,7 +780,7 @@ Spec: `docs/specs/BENCHMARKS.md`; API: `docs/API.md`, "Benchmarks".
 - `ontology_doctor_acknowledgements` - A finding snoozed by a person, by ontology and fingerprint, with its end time (cascade with the ontology)
 - `ontology_doctor_schedules` - Per-ontology check-up switches: quick, full, on change, email (a missing row means the defaults: quick and on change on, full and email off; cascade with the ontology)
 - `data_chats` - Data Agent chat conversations (owner, ontology, LLM provider; `benchmark_id` marks a benchmark trial chat, never listed)
-- `data_chat_messages` - Chat messages with metadata (phase artifacts, clarification)
+- `data_chat_messages` - Chat messages with metadata (phase artifacts, clarification; `heartbeat_at` of the process writing the answer, #819)
 - `data_agent_preferences` - Per-user agent preferences (global and ontology-scoped)
 - `data_agent_verified_queries` - Approved question and SQL pairs per ontology (embedding, status, last validation, `source_key` when the SQL alone does not tell the connection)
 - `data_agent_answer_feedback` - A user's rating of one assistant message (`up`/`down`, reason, comment ≤ 1,000, review requested, review status `none|open|resolved|dismissed`, resolved by/at; unique per message and user; cascade with message, chat, ontology and user)
@@ -788,7 +788,7 @@ Spec: `docs/specs/BENCHMARKS.md`; API: `docs/API.md`, "Benchmarks".
 - `llm_traces` - One row per LLM call of an answer, of a semantic model generation run or of a suggestion or draft call on a semantic model (`message_id`, `semantic_model_run_id` or `semantic_model_id`, exactly one): phase, purpose, provider, model, reasoning effort, prompts, response, tokens, timing (prompts can hold value-index values; a dataset query draft's trace holds the request, history and query); traces of Data Agent messages are deleted after `dataAgent.diagnostics.retentionDays`, those of suggestions and drafts (`semantic_model_id`) after `semanticModel.traces.retentionDays`; those of generation runs are kept with their run
 - `data_chat_shares` - Public chat share links (token, expiry, view count, revocation)
 - `data_imports` - Data import metadata (source file, config, output tables, status)
-- `data_import_runs` - Import execution tracking (status, progress, phases)
+- `data_import_runs` - Import execution tracking (status, progress, phases; `heartbeat_at` and `claim_token` of the process running it, #819)
 - `llm_providers` - LLM provider configurations (type, encrypted credentials, test status)
 - `oauth_clients` - OAuth clients for AI apps (admin, dynamic or metadata document; secret hash for confidential clients)
 - `oauth_pending_authorizations` - Authorization requests waiting for consent (10 minutes)

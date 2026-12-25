@@ -91,7 +91,7 @@ describe('DataAgentService — Deep research (DA4.15)', () => {
       await expect(service.claimMessage('m-1')).resolves.toBe(true);
       expect(prisma.dataChatMessage.updateMany).toHaveBeenLastCalledWith({
         where: { id: 'm-1', status: 'generating', metadata: { equals: { mode: 'deep_research' } } },
-        data: { metadata: { claimed: true, mode: 'deep_research' } },
+        data: { metadata: { claimed: true, mode: 'deep_research' }, heartbeatAt: expect.any(Date) },
       });
     });
 

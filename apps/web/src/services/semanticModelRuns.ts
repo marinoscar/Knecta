@@ -10,7 +10,8 @@ import type { CheckedRelationship } from './semanticModelRunProgress';
 import type { DomainsReport } from './semanticModelDomains';
 import type { ContextPartInput } from './semanticModelSuggestions';
 
-export type RunReportOutcome = 'completed' | 'completed_with_warnings' | 'failed';
+/** `interrupted`: Knecta stopped while the run worked; `abandoned`: the run never started. */
+export type RunReportOutcome = 'completed' | 'completed_with_warnings' | 'failed' | 'interrupted' | 'abandoned';
 export type RunPhaseStatus = 'done' | 'partial' | 'skipped' | 'failed';
 
 export interface RunPhaseReport {

@@ -811,6 +811,10 @@ model SemanticModelRun {
   createdByUserId String?    @map("created_by_user_id") @db.Uuid
   createdAt       DateTime   @default(now()) @map("created_at") @db.Timestamptz
   updatedAt       DateTime   @updatedAt @map("updated_at") @db.Timestamptz
+  // Sign of life of the process that runs it (#819)
+  heartbeatAt     DateTime?  @map("heartbeat_at") @db.Timestamptz
+  // The worker that holds the run (#819)
+  claimToken      String?    @map("claim_token") @db.Uuid
 
   // Relations
   createdByUser User?          @relation("UserSemanticModelRuns", fields: [createdByUserId], references: [id], onDelete: SetNull)
@@ -1324,6 +1328,8 @@ model DataChatMessage {
   metadata  Json?
   status    String   @default("complete") @db.VarChar(20)
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+  // Sign of life of the process that writes the answer (#819)
+  heartbeatAt DateTime? @map("heartbeat_at") @db.Timestamptz
 
   // Relations
   chat      DataChat   @relation(fields: [chatId], references: [id], onDelete: Cascade)
@@ -1335,6 +1341,9 @@ model DataChatMessage {
   @@index([chatId])
   // Administrator diagnostics list: assistant messages of an ontology's chats in a time range
   @@index([chatId, role, createdAt])
+  // The sweep of interrupted answers reads only live rows: the migration adds, by
+  // hand (Prisma cannot declare a partial index), data_chat_messages_live on
+  // (heartbeat_at) WHERE status = 'generating' (#819)
   @@map("data_chat_messages")
 }
 
@@ -1670,6 +1679,10 @@ model DataImportRun {
   createdByUserId String?             @map("created_by_user_id") @db.Uuid
   createdAt       DateTime            @default(now()) @map("created_at") @db.Timestamptz
   updatedAt       DateTime            @updatedAt @map("updated_at") @db.Timestamptz
+  // Sign of life of the process that runs it (#819)
+  heartbeatAt     DateTime?           @map("heartbeat_at") @db.Timestamptz
+  // The worker that holds the run (#819)
+  claimToken      String?             @map("claim_token") @db.Uuid
 
   // Relations
   import        DataImport @relation(fields: [importId], references: [id], onDelete: Cascade)

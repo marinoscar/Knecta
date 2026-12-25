@@ -5,13 +5,37 @@
  * The SSE controller watches the status and aborts the graph; the end nodes
  * (`persist_model`, `fail_run`) check it again so that a cancelled run never
  * stores a model nor turns back into `completed` or `failed`.
+ *
+ * The same holds for a run ended as `interrupted` for a worker that was only
+ * slow (#819): every write that ends a run is conditional on it being live.
  */
+import { Prisma, type SemanticModelRun } from '@prisma/client';
 
-/** Thrown inside the persist transaction when the run was cancelled meanwhile; the transaction rolls back. */
-export class RunCancelledError extends Error {
+/** Statuses of a run that has not ended. A run is claimed once, so while it has one its worker still holds it. */
+export const LIVE_RUN_STATUSES = ['pending', 'planning', 'executing'] as const;
+
+/** The condition of a write that ends a run. */
+export const liveRun = (runId: string) => ({ id: runId, status: { in: [...LIVE_RUN_STATUSES] } });
+
+/** Thrown inside the persist transaction when the run ended meanwhile (cancelled, interrupted); the transaction rolls back. */
+export class RunEndedError extends Error {
   constructor(readonly runId: string) {
-    super(`Run ${runId} was cancelled`);
-    this.name = 'RunCancelledError';
+    super(`Run ${runId} has already ended`);
+    this.name = 'RunEndedError';
+  }
+}
+
+/** Writes the end of a live run; null when it had ended already, and then nothing is written. */
+export async function endLiveRun(
+  prisma: Pick<Prisma.TransactionClient, 'semanticModelRun'>,
+  runId: string,
+  data: Prisma.SemanticModelRunUncheckedUpdateInput,
+): Promise<{ run: SemanticModelRun } | null> {
+  try {
+    return { run: await prisma.semanticModelRun.update({ where: liveRun(runId), data }) };
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') return null;
+    throw error;
   }
 }
 

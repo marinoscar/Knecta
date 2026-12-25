@@ -11,6 +11,7 @@ import { SettingsModule } from '../settings/settings.module';
 import { DataAgentController } from './data-agent.controller';
 import { AgentStreamController } from './agent-stream.controller';
 import { DataAgentService } from './data-agent.service';
+import { LiveAnswersService } from './live-answers.service';
 import { DataAgentAgentService } from './agent/agent.service';
 import { AnswerFeedbackService } from './feedback/answer-feedback.service';
 import { AnswerReviewService } from './feedback/answer-review.service';
@@ -57,8 +58,10 @@ import {
   // TraceRetentionService and its daily task (DIAG.5, #519): delete message traces after the retention period
   // AdminDiagnosticsService (DIAG.4, #518): the administrator's list and export per ontology (data_agent:diagnostics)
   // AnswerReviewService (DIAG2.3, #545): the reviewers' diagnosis of an answer; not exported
+  // LiveAnswersService (#819): signs of life of running answers, and the end of those a stopped process left behind
   providers: [
     DataAgentService,
+    LiveAnswersService,
     DataAgentAgentService,
     AnswerFeedbackService,
     AnswerReviewService,
@@ -70,6 +73,6 @@ import {
     AdminDiagnosticsService,
     DiagnosticsEnabledGuard,
   ],
-  exports: [DataAgentService, DataAgentAgentService, DiagnosticsService, TraceRetentionService],
+  exports: [DataAgentService, LiveAnswersService, DataAgentAgentService, DiagnosticsService, TraceRetentionService],
 })
 export class DataAgentModule {}

@@ -416,6 +416,7 @@ export class GeneratedSemanticsService implements OnApplicationBootstrap {
         await this.semanticModels
           .recordRunUsage(run.id, { ...usage.totals(), llmProvider: settings.provider, llmModel: settings.model })
           .catch((e) => this.logger.warn(`Could not record the usage of run ${run.id}: ${errorText(e)}`));
+        this.semanticModels.releaseRun(run.id);
       }
       const done = await this.semanticModels.getRun(run.id);
       // SMQ.2: a model with a fatal structural issue fails the run and is not saved

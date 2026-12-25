@@ -7,6 +7,7 @@ import { SystemSettingsService } from '../../settings/system-settings/system-set
 import { DiscoveryService } from '../../discovery/discovery.service';
 import { SemanticModelsService } from '../semantic-models.service';
 import { definitionOf } from '../elements/element-document';
+import { LIVE_RUN_STATUSES } from '../agent/run-cancellation';
 import { inlineKnectaDocument } from '../agent/osi/knecta-extensions';
 import type { CreateRegenerationRunBody, RegenerationTable } from '../dto/create-regeneration-run.dto';
 import { effectiveRunInstructions, normalizeGenerationContext } from '../context/generation-context';
@@ -36,7 +37,6 @@ import {
 } from '../sources/run-selection';
 
 /** Statuses of a run that is not over. */
-const LIVE_RUN_STATUSES = ['pending', 'planning', 'executing'] as const;
 
 type Obj = Record<string, any>;
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);

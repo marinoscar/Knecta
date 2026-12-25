@@ -13,7 +13,9 @@ import { summarizeTableProfile, TableProfileSummary } from '../profile/table-pro
 import { severalSources } from '../../sources/run-sources';
 import type { RunRelationshipsDetail } from '../relationships/relationship-outcome';
 
-export type RunReportOutcome = 'completed' | 'completed_with_warnings' | 'failed';
+/** `interrupted`: the API stopped while the run worked; `abandoned`: the run never started (#819). */
+export type RunReportOutcome = 'completed' | 'completed_with_warnings' | 'failed' | 'interrupted' | 'abandoned';
+const OUTCOMES: readonly unknown[] = ['completed', 'completed_with_warnings', 'failed', 'interrupted', 'abandoned'] satisfies RunReportOutcome[];
 export type RunPhaseStatus = 'done' | 'partial' | 'skipped' | 'failed';
 
 /** Why a selected table did not become a dataset. */
@@ -475,7 +477,7 @@ export function mergeRunReport(existing: unknown, next: SemanticModelRunReport):
 export function summarizeStoredReport(report: unknown): { outcome: RunReportOutcome | null; failedTables: FailedTable[] } {
   if (!report || typeof report !== 'object') return { outcome: null, failedTables: [] };
   const r = report as any;
-  const outcome = r.outcome === 'completed' || r.outcome === 'completed_with_warnings' || r.outcome === 'failed' ? r.outcome : null;
+  const outcome = OUTCOMES.includes(r.outcome) ? (r.outcome as RunReportOutcome) : null;
   const failedTables = Array.isArray(r.datasets?.failed) ? (r.datasets.failed as FailedTable[]) : [];
   return { outcome, failedTables };
 }

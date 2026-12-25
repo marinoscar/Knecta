@@ -8,7 +8,7 @@ const gone = (code: string) => new Prisma.PrismaClientKnownRequestError('x', { c
 describe('an answer whose chat was deleted while it ran (#747)', () => {
   const setup = () => {
     const prisma: any = {
-      dataChatMessage: { update: jest.fn().mockRejectedValue(gone('P2025')) },
+      dataChatMessage: { update: jest.fn().mockRejectedValue(gone('P2025')), findUnique: jest.fn().mockResolvedValue(null) },
       llmTrace: { createMany: jest.fn().mockRejectedValue(gone('P2003')) },
       auditEvent: { create: jest.fn() },
     };
