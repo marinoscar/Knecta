@@ -26,9 +26,10 @@ import { PERMISSIONS } from '../common/constants/roles.constants';
 import { CreateOntologyDto } from './dto/create-ontology.dto';
 import { OntologyQueryDto } from './dto/ontology-query.dto';
 import { UpdateOntologyDto } from './dto/update-ontology.dto';
-import { OntologyListResponseDto, OntologyResponseDto } from './dto/ontology-response.dto';
 import { ValueIndexService } from './value-index/value-index.service';
 import { ApiTag } from '../openapi/api-tags';
+import { ApiData } from '../openapi/response-schema';
+import { OntologyGraphSchema, OntologyPageSchema, OntologyRdfSchema, OntologySchema, ValueIndexStatusSchema } from './ontologies.responses';
 
 @ApiTag('ONTOLOGIES')
 @Controller('ontologies')
@@ -53,7 +54,7 @@ export class OntologiesController {
   })
   @ApiQuery({ name: 'sortBy', required: false, enum: ['name', 'status', 'createdAt', 'updatedAt'] })
   @ApiQuery({ name: 'sortOrder', required: false, enum: ['asc', 'desc'] })
-  @ApiResponse({ status: 200, description: 'Paginated list of ontologies, each with its latest build', type: OntologyListResponseDto })
+  @ApiData(OntologyPageSchema, { description: 'Paginated list of ontologies, each with its latest build' })
   async list(@Query() query: OntologyQueryDto) {
     return this.service.list(query);
   }
@@ -62,7 +63,7 @@ export class OntologiesController {
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
   @ApiOperation({ summary: 'Get an ontology' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiResponse({ status: 200, description: 'Ontology found, with its latest build', type: OntologyResponseDto })
+  @ApiData(OntologySchema, { description: 'Ontology found, with its latest build' })
   @ApiResponse({ status: 404, description: 'Ontology not found' })
   async getById(@Param('id', ParseUUIDPipe) id: string) {
     return this.service.getById(id);
@@ -75,7 +76,7 @@ export class OntologiesController {
     description:
       'Checks the semantic model, creates the ontology and answers at once with status "creating". The graph, its embeddings and the business concepts are built in the background, in five steps: poll GET /api/ontologies/{id} until the status is "ready" or "failed" (errorMessage says why). `build` holds the progress and the outcome: a "ready" ontology whose build is "partial" lacks what the failed step would have made. The value index follows in its own background job. An ontology still "creating" when the API restarts is marked "failed".',
   })
-  @ApiResponse({ status: 201, description: 'Ontology created in status "creating"; the build continues in the background', type: OntologyResponseDto })
+  @ApiData(OntologySchema, { status: 201, description: 'Ontology created in status "creating"; the build continues in the background' })
   @ApiResponse({ status: 400, description: 'Invalid request data, or the semantic model is not ready or has no data' })
   @ApiResponse({ status: 404, description: 'Semantic model not found' })
   async create(
@@ -101,7 +102,7 @@ export class OntologiesController {
       additionalProperties: false,
     },
   })
-  @ApiResponse({ status: 200, description: 'Ontology updated' })
+  @ApiData(OntologySchema, { description: 'Ontology updated' })
   @ApiResponse({ status: 400, description: 'Invalid request body' })
   @ApiResponse({ status: 403, description: 'Missing ontologies:write' })
   @ApiResponse({ status: 404, description: 'Ontology not found' })
@@ -123,7 +124,7 @@ export class OntologiesController {
       'Takes the ontology out of use, answers at once with status "deleting" and its `deletion`, and deletes the graph, the business concepts, the chats of every user and the rest in five steps; poll GET /api/ontologies/{id} until it answers 404. It cannot be stopped or undone. A step that fails is tried again, then the deletion is "stopped" and can be continued. The semantic model stays. Requires ontologies:delete. Audited as ontology.deletion_started, and ontology.deleted when it ends.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiResponse({ status: 202, description: 'Deletion started; status is deleting', type: OntologyResponseDto })
+  @ApiData(OntologySchema, { status: 202, description: 'Deletion started; status is deleting' })
   @ApiResponse({ status: 403, description: 'Missing ontologies:delete' })
   @ApiResponse({ status: 404, description: 'Ontology not found' })
   @ApiResponse({
@@ -146,7 +147,7 @@ export class OntologiesController {
       'Goes on in the background at the first step that is not done, and answers at once with the ontology and its `deletion`. Anyone with ontologies:delete may continue it. Audited as ontology.deletion_continued.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiResponse({ status: 202, description: 'Deletion continued; status is deleting', type: OntologyResponseDto })
+  @ApiData(OntologySchema, { status: 202, description: 'Deletion continued; status is deleting' })
   @ApiResponse({ status: 403, description: 'Missing ontologies:delete' })
   @ApiResponse({ status: 404, description: 'Ontology not found, or it is not being deleted' })
   @ApiResponse({ status: 409, description: 'DELETION_RUNNING: the deletion is running' })
@@ -166,7 +167,7 @@ export class OntologiesController {
       'Starts the rebuild in the background and answers at once with the ontology in `creating` and its `build`; poll GET /api/ontologies/:id. The rebuild deletes the Neo4j graph and reloads it from the linked semantic model (datasets, fields, relationships, metrics and model context), regenerates embeddings, then checks the business concepts and projects them again; no concept is changed, and an ontology without any gets the ones a creation makes. When it ends the status is "ready" or "failed", and `build.report` names the verified queries it disabled and the concepts whose table or field is gone. Chats and preferences are kept. Requires ontologies:write. Audited as ontology.rebuilt.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiResponse({ status: 202, description: 'Rebuild started; status is creating', type: OntologyResponseDto })
+  @ApiData(OntologySchema, { status: 202, description: 'Rebuild started; status is creating' })
   @ApiResponse({ status: 400, description: 'Linked semantic model missing, not ready or empty' })
   @ApiResponse({ status: 403, description: 'Missing ontologies:write' })
   @ApiResponse({ status: 404, description: 'Ontology not found' })
@@ -187,7 +188,7 @@ export class OntologiesController {
       'Continues a build that failed or lost a part, in the background, and answers at once with the ontology and its `build` (kind "retry"); poll GET /api/ontologies/:id. A "failed" ontology is rebuilt from step 1 and is "creating" meanwhile. A "ready" one (build "partial") runs only the first failed step and the later ones that are not done: it stays "ready" and usable. Requires ontologies:write. Audited as ontology.build_retried.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiResponse({ status: 202, description: 'Retry started; status is creating or ready', type: OntologyResponseDto })
+  @ApiData(OntologySchema, { status: 202, description: 'Retry started; status is creating or ready' })
   @ApiResponse({ status: 400, description: 'Linked semantic model missing, not ready or empty' })
   @ApiResponse({ status: 403, description: 'Missing ontologies:write' })
   @ApiResponse({ status: 404, description: 'Ontology not found' })
@@ -210,7 +211,7 @@ export class OntologiesController {
       'Whether the value index is on, the running build and its progress, the last refresh time and, per text field, whether it is indexed (with its distinct count) or why it was skipped. For a time field, `hasRange` says whether the dates it covers are stored and `rangeRefreshedAt` when they were read. Never returns the stored values or dates. Requires ontologies:read.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiResponse({ status: 200, description: 'Value index status' })
+  @ApiData(ValueIndexStatusSchema, { description: 'Value index status' })
   @ApiResponse({ status: 404, description: 'Ontology not found' })
   async getValueIndexStatus(@Param('id', ParseUUIDPipe) id: string) {
     return this.valueIndexService.getStatus(id);
@@ -225,7 +226,7 @@ export class OntologiesController {
       'Starts a background build that reads the distinct values of low-cardinality text fields, and the earliest and latest date of each time field, from the warehouse (read-only) and stores them for the Data Agent. Returns the status with state "running"; poll GET /api/ontologies/:id/values. Requires ontologies:write.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiResponse({ status: 202, description: 'Build started' })
+  @ApiData(ValueIndexStatusSchema, { status: 202, description: 'Build started' })
   @ApiResponse({ status: 400, description: 'Value index switched off, or ontology not ready' })
   @ApiResponse({ status: 403, description: 'Missing ontologies:write' })
   @ApiResponse({ status: 404, description: 'Ontology not found' })
@@ -243,7 +244,7 @@ export class OntologiesController {
       'Dataset, Field and Metric nodes and their edges with their stored properties, except embedding vectors, which never leave the API.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiResponse({ status: 200, description: 'Graph data retrieved' })
+  @ApiData(OntologyGraphSchema, { description: 'Graph data retrieved' })
   @ApiResponse({ status: 404, description: 'Ontology not found' })
   async getGraph(@Param('id', ParseUUIDPipe) id: string) {
     return this.service.getGraph(id);
@@ -254,7 +255,7 @@ export class OntologiesController {
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
   @ApiOperation({ summary: 'Export the data graph as RDF Turtle' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiResponse({ status: 200, description: 'RDF Turtle exported' })
+  @ApiData(OntologyRdfSchema, { description: 'RDF Turtle exported' })
   @ApiResponse({ status: 404, description: 'Ontology not found' })
   @ApiResponse({ status: 400, description: 'Ontology not ready for export' })
   async exportRdf(@Param('id', ParseUUIDPipe) id: string) {

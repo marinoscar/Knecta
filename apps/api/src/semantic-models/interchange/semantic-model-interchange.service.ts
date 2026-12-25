@@ -14,7 +14,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { DiscoveryService } from '../../discovery/discovery.service';
 import { announceModelChange } from '../semantic-model-events';
 import { computeModelStats } from '../utils/compute-model-stats';
-import { ossieSpecColumns, checkOssieDocument } from '../agent/osi/ossie-document';
+import { ossieSpecColumns, checkOssieDocument, type OssieNormalization } from '../agent/osi/ossie-document';
 import { MAX_SCHEMA_PROBLEMS } from '../agent/osi/ossie-schema-validator';
 import { syncElements } from '../elements/element-sync';
 import { chunked, runBulkTransaction } from '../elements/element-batch';
@@ -96,7 +96,7 @@ export interface ImportResult {
   sources: SourceCheck;
   /** Dry run only: the source of the model each dataset of the document goes to. */
   sourceMapping?: { dataset: string; sourceKey: string }[];
-  normalization: unknown;
+  normalization: OssieNormalization;
   /** The Ossie version of the document as given: `0.1.1` or `0.3.0.dev0`. */
   specVersion: string;
   /** What of a 0.3 document is left out, with pointers into it; empty for 0.1.1. */

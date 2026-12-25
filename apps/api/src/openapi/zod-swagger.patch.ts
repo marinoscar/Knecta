@@ -15,7 +15,8 @@ function isZodDto(type: unknown): type is ZodDtoClass {
  * The OpenAPI schema of a Zod schema. `zodToOpenAPI` decides `required` by the
  * outermost wrapper only, so it calls `z.preprocess(..., x.optional())`,
  * `x.optional().transform(...)` and `x.optional().nullable()` required. Here a
- * field is required when the schema refuses its absence.
+ * field is required when the schema refuses its absence. It also has no form for
+ * `z.date()`, which is an ISO date-time in JSON.
  */
 export function describeZod(schema: ZodTypeAny): SchemaObject {
   const described = zodToOpenAPI(schema);
@@ -25,6 +26,7 @@ export function describeZod(schema: ZodTypeAny): SchemaObject {
 
 function correctRequired(schema: ZodTypeAny, described: SchemaObject | undefined): void {
   if (!described) return;
+  if (schema instanceof z.ZodDate) Object.assign(described, { type: 'string', format: 'date-time' });
   if (schema instanceof z.ZodObject) {
     const required = new Set(described.required ?? []);
     for (const [key, field] of Object.entries<ZodTypeAny>(schema.shape)) {

@@ -30,11 +30,12 @@ import { DeviceAuthorizeRequestDto } from './dto/device-authorize-request.dto';
 // Response DTOs
 import { DeviceCodeResponseDto } from './dto/device-code-response.dto';
 import { DeviceTokenResponseDto } from './dto/device-token-response.dto';
-import { DeviceTokenErrorDto } from './dto/device-token-error.dto';
 import { DeviceActivateResponseDto } from './dto/device-activate-response.dto';
 import { DeviceAuthorizeResponseDto } from './dto/device-authorize-response.dto';
 import { DeviceSessionsResponseDto } from './dto/device-session.dto';
 import { ApiTag } from '../openapi/api-tags';
+import { ApiBareData } from '../openapi/response-schema';
+import { DeviceActivationSchema, DeviceCodeSchema, DeviceDecisionResultSchema, DeviceSessionPageSchema, DeviceTokensSchema } from './device-auth.responses';
 
 @ApiTag('DEVICE_SIGN_IN')
 @Controller('auth/device')
@@ -54,11 +55,7 @@ export class DeviceAuthController {
       'Initiates the device authorization flow by generating a device code and user code pair. ' +
       'The device should poll /auth/device/token while the user authorizes via /device page.',
   })
-  @ApiResponse({
-    status: 200,
-    description: 'Device code generated successfully',
-    type: DeviceCodeResponseDto,
-  })
+  @ApiBareData(DeviceCodeSchema, { description: 'Device code generated successfully' })
   async generateCode(
     @Body() body: DeviceCodeRequestDto,
   ): Promise<{ data: DeviceCodeResponseDto }> {
@@ -86,18 +83,13 @@ export class DeviceAuthController {
       '(wait 5 seconds longer between polls), `access_denied` and `expired_token` (stop), ' +
       '`invalid_grant` (unknown device code) and `invalid_request`.',
   })
-  @ApiResponse({
-    status: 200,
-    description: 'Device authorized - returns access and refresh tokens',
-    type: DeviceTokenResponseDto,
-  })
+  @ApiBareData(DeviceTokensSchema, { description: 'Device authorized - returns access and refresh tokens' })
   @ApiResponse({
     status: 400,
     description:
       'RFC 8628 error body `{ error, error_description }`, unchanged: `authorization_pending`, ' +
       '`slow_down`, `access_denied`, `expired_token`, `invalid_grant` or `invalid_request`. ' +
       'A request body without `deviceCode` is also 400, in the usual error envelope.',
-    type: DeviceTokenErrorDto,
   })
   async pollToken(
     @Body() body: DeviceTokenRequestDto,
@@ -126,11 +118,7 @@ export class DeviceAuthController {
     description: 'User verification code (optional)',
     example: 'ABCD-1234',
   })
-  @ApiResponse({
-    status: 200,
-    description: 'Activation information',
-    type: DeviceActivateResponseDto,
-  })
+  @ApiBareData(DeviceActivationSchema, { description: 'Activation information' })
   @ApiResponse({
     status: 400,
     description: 'Invalid or expired code',
@@ -160,11 +148,7 @@ export class DeviceAuthController {
     description:
       'User authorizes or denies a device using the user code from the activation page.',
   })
-  @ApiResponse({
-    status: 200,
-    description: 'Device authorization processed',
-    type: DeviceAuthorizeResponseDto,
-  })
+  @ApiBareData(DeviceDecisionResultSchema, { description: 'Device authorization processed' })
   @ApiResponse({
     status: 400,
     description: 'Invalid or expired code',
@@ -212,11 +196,7 @@ export class DeviceAuthController {
     description: 'Page size',
     example: 10,
   })
-  @ApiResponse({
-    status: 200,
-    description: 'List of device sessions',
-    type: DeviceSessionsResponseDto,
-  })
+  @ApiBareData(DeviceSessionPageSchema, { description: 'List of device sessions' })
   async getSessions(
     @CurrentUser() user: RequestUser,
     @Query('page') page?: string,
@@ -249,11 +229,7 @@ export class DeviceAuthController {
       'refresh token issued for it is revoked, so the device cannot refresh again (an access ' +
       'token it already holds lives until it expires). Audited `auth.device_session_revoked`.',
   })
-  @ApiResponse({
-    status: 200,
-    description: 'Session revoked successfully',
-    type: DeviceAuthorizeResponseDto,
-  })
+  @ApiBareData(DeviceDecisionResultSchema, { description: 'Session revoked successfully' })
   @ApiResponse({
     status: 404,
     description: 'Session not found',
