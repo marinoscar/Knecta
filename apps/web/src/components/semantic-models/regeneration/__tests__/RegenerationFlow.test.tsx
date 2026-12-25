@@ -124,7 +124,7 @@ describe('regeneration flow', () => {
   });
 
   it('shows a refused run in words and keeps the dialog open', async () => {
-    serve(() => HttpResponse.json({ message: 'busy', code: 'RUN_IN_PROGRESS', details: { runId: 'r-5' } }, { status: 409 }));
+    serve(() => HttpResponse.json({ message: 'busy', code: 'RUN_IN_PROGRESS' }, { status: 409 }));
     const user = userEvent.setup();
     render(<Harness target={{ scope: 'new_tables', tables: ['public.returns', 'public.refunds'] }} onFinished={vi.fn()} />);
     await user.click(screen.getByRole('button', { name: 'open' }));
@@ -133,6 +133,16 @@ describe('regeneration flow', () => {
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('Another run of this model is still working');
     expect(posted[0].body).toEqual({ scope: 'new_tables', tables: ['public.returns', 'public.refunds'], includeMetrics: false });
     expect(screen.queryByTestId('agent-log')).not.toBeInTheDocument();
+  });
+
+  it('follows the run that is already working when the API names it (#821)', async () => {
+    serve(() => HttpResponse.json({ message: 'busy', code: 'RUN_IN_PROGRESS', details: { runId: 'r-5' } }, { status: 409 }));
+    const user = userEvent.setup();
+    render(<Harness target={{ scope: 'new_tables', tables: ['public.returns'] }} onFinished={vi.fn()} />);
+    await user.click(screen.getByRole('button', { name: 'open' }));
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Add tables' }));
+    expect(await screen.findByRole('dialog', { name: 'A regeneration that was already running' })).toBeInTheDocument();
+    expect(screen.getByTestId('agent-log')).toHaveTextContent('r-5');
   });
 
   it('accepts long instructions and sends them whole', async () => {

@@ -7,6 +7,7 @@ import { hasErrorStatus } from '../../../services/errorCodes';
 import { isTemporaryFailure } from '../../../services/http';
 import { getRun, retryRunState, selectionOfRetry, type RetryRun, type RunWithReport } from '../../../services/semanticModelRuns';
 import { CardSkeleton, ErrorBanner, PageHeader, useBreakpoint } from '../../../ui';
+import { runInProgressOf } from '../../../services/semanticModelRegeneration';
 import { runReportPathOf } from '../AgentLog';
 import { createContextDraft, draftOfText } from '../context/contextDraft';
 import { ChooseTablesStep } from './ChooseTablesStep';
@@ -160,6 +161,9 @@ function Wizard({ retry, openedRun, onRun }: WizardProps) {
       });
       showRun(run.id);
     } catch (err) {
+      // This name was started already, and only the answer was lost
+      const live = runInProgressOf(err);
+      if (live) return showRun(live);
       setError(err);
       if (err instanceof ApiError && err.code === 'SEMANTIC_MODEL_NAME_TAKEN') setRefusedName(modelName.trim());
     } finally {

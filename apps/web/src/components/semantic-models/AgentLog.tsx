@@ -25,6 +25,8 @@ import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import { oneDark } from 'react-syntax-highlighter/dist/esm/styles/prism';
 import type { CheckedRelationship } from '../../services/semanticModelRunProgress';
 import type { RunWithReport } from '../../services/semanticModelRuns';
+import { api } from '../../services/api';
+import { errorFromResponse, fetchWithSession, readBody } from '../../services/http';
 import { readBody } from '../../services/http';
 import { useNotifications } from '../../contexts/NotificationContext';
 import { CATCHES_UP, ConnectionNotice } from '../../ui';
@@ -132,9 +134,6 @@ export function AgentLog({ runId, run: initialRun, onRetry, onExit, onViewModel,
     streamRef.current = next;
     setStreamState(next);
   }, []);
-  /** Asks for the stream again, which starts a run that is still pending. */
-  const reconnect = useRef<() => void>();
-  const { refusal, request, shouldAskAgain } = useRunStart(runId);
   const [sections, setSections] = useState<StepSection[]>([]);
   const [tokensUsed, setTokensUsed] = useState<{ prompt: number; completion: number; total: number }>({ prompt: 0, completion: 0, total: 0 });
   const [percentComplete, setPercentComplete] = useState<number>(0);
@@ -148,7 +147,12 @@ export function AgentLog({ runId, run: initialRun, onRetry, onExit, onViewModel,
   const startStep = (step: string, label: string) => {
     const startTime = new Date().toLocaleTimeString();
     // Mark previous sections as inactive
-    setSections((prev) => [...prev.map((s) => ({ ...s, isActive: false })), { step, label, startTime, entries: [], isActive: true }]);
+    setSections((prev) => {
+      const last = prev[prev.length - 1];
+      // Told by both the run and the stream
+      if (last?.isActive && last.step === step) return prev;
+      return [...prev.map((s) => ({ ...s, isActive: false })), { step, label, startTime, entries: [], isActive: true }];
+    });
   };
 
   const showRun = (run: RunWithReport) => {
@@ -157,11 +161,10 @@ export function AgentLog({ runId, run: initialRun, onRetry, onExit, onViewModel,
     setPercentComplete((p) => Math.max(p, progress?.percentComplete ?? 0));
     const tokens = progress?.tokensUsed;
     if (tokens) setTokensUsed((t) => (tokens.total > t.total ? tokens : t));
-    if (streamRef.current !== 'closed') return;
+    // A stream opened while a step runs says nothing of its start
+    if (streamRef.current !== 'closed' && sections.length > 0) return;
     const step = progress?.currentStep;
     if (step && sections[sections.length - 1]?.step !== step) startStep(step, progress.currentStepLabel || step);
-    // The request that starts the run never arrived
-    if (shouldAskAgain(run)) reconnect.current?.();
   };
 
   const showEnd = (end: RunEnd) => {
@@ -188,7 +191,7 @@ export function AgentLog({ runId, run: initialRun, onRetry, onExit, onViewModel,
     }
   };
 
-  const { run, end, failing, check, take, finish } = useFollowRun(runId, {
+  const { end, failing, check, take, finish } = useFollowRun(runId, {
     initial: initialRun,
     intervalMs: stream === 'open' ? STREAMING_POLL_MS : RUN_POLL_MS,
     onRun: showRun,
@@ -218,12 +221,18 @@ export function AgentLog({ runId, run: initialRun, onRetry, onExit, onViewModel,
 
     const connectToStream = async () => {
       try {
-        const response = await request(abortController.signal);
-        const reader = response?.body?.getReader();
-        if (reader && !abortController.signal.aborted) {
-          readerRef.current = reader;
-          setStream('open');
-        }
+        // Delay to handle React StrictMode double-firing: cleanup aborts before fetch starts
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        if (abortController.signal.aborted) return;
+
+        const response = await fetchWithSession(api, `/semantic-models/runs/${runId}/stream`, {
+          method: 'POST',
+          signal: abortController.signal,
+        });
+        if (!response.ok) throw await errorFromResponse(response);
+
+        const reader = response.body!.getReader();
+        readerRef.current = reader;
         const decoder = new TextDecoder();
         let buffer = '';
 
@@ -251,7 +260,7 @@ export function AgentLog({ runId, run: initialRun, onRetry, onExit, onViewModel,
           }
         }
       } catch {
-        // The connection broke off: the run goes on, and the check below reads it
+        // The run works without the stream: the polls follow it, and the check below finds out how it is
       }
       // Left on purpose (a closed dialog, another page): not a drop
       if (abortController.signal.aborted) return;
@@ -269,7 +278,7 @@ export function AgentLog({ runId, run: initialRun, onRetry, onExit, onViewModel,
           break;
 
         case 'progress':
-          setPercentComplete(event.percentComplete);
+          setPercentComplete((p) => Math.max(p, event.percentComplete));
           setSections((prev) => {
             if (prev.length === 0) return prev;
             const updated = [...prev];
@@ -393,7 +402,7 @@ export function AgentLog({ runId, run: initialRun, onRetry, onExit, onViewModel,
         });
       }
     };
-  }, [runId, endedAtStart, check, finish, request, setStream]);
+  }, [runId, endedAtStart, check, finish, setStream]);
 
   // Auto-scroll to bottom when new entries arrive; under an overview it would pull the page away from it
   const hasOverview = overview !== undefined;
@@ -427,11 +436,6 @@ export function AgentLog({ runId, run: initialRun, onRetry, onExit, onViewModel,
       sx={own ? { p: 2, maxHeight: '60vh', overflow: 'auto', bgcolor: 'background.default' } : { bgcolor: 'transparent' }}
     >
       {own && notice}
-      {status === 'running' && refusal && (!run || run.status === 'pending') && (
-        <Alert severity="error" sx={{ mb: 2 }}>
-          {refusal}
-        </Alert>
-      )}
       {own && (status === 'running' || status === 'completed') && (
         <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 1, mb: 1 }}>
           <Chip
