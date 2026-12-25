@@ -955,6 +955,7 @@ export class DataAgentAgentService {
         groundingSettings: { databaseType: ctx.databaseType, ...(ctx.sources ? { sources: ctx.sources } : {}) },
         signal,
         startedAt,
+        callMaxMs: agentSettings.callMaxSeconds * 1000,
         priceOverrides: agentSettings.priceOverrides,
       });
 

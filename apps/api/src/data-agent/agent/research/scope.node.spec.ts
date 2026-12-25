@@ -656,7 +656,8 @@ describe('research scope node (DA4.9)', () => {
       const { node } = setup({ starting: ['Store'], brief: storeBrief(), toolLlm: { model: failing(stop).llm, withoutReasoning: null } });
       const result = await node({ question: REVENUE_QUESTION });
       expect(result.toolsUnavailable).toBeUndefined();
-      expect(result.caveats).toEqual(['Concept exploration stopped when the run reached a limit; the brief was written with what was found.']);
+      // In a run the brief call then stops too, with its own caveat (#847)
+      expect(result.caveats).toEqual([]);
     });
   });
 });

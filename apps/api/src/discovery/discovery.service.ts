@@ -15,6 +15,7 @@ import {
   QueryValidationResult,
   SessionOptions,
   TableAccess,
+  StatementOptions,
   WarehouseSession,
 } from '../connections/drivers';
 import { isReadOnlyViolation, SqlDialect, validateReadOnly } from '../connections/drivers/read-only-sql';
@@ -434,21 +435,23 @@ export class DiscoveryService {
   /**
    * Execute a read-only SQL query on a pooled session (when the pool is
    * available). The warehouse sends at most `maxRows + 1` rows; `truncated`
-   * says more existed.
+   * says more existed. `limits` gives the statement less time than its session
+   * does (#847).
    */
   async executeQuery(
     connectionId: string,
     sql: string,
     maxRows: number = 100,
     databaseName?: string,
+    limits?: StatementOptions,
   ): Promise<{ data: QueryResult; timings: WarehouseCallTimings }> {
     const { params, dbType } = await this.getConnectionParams(connectionId);
     if (databaseName) {
       params.databaseName = databaseName;
     }
     const { value: result, timings } = await this.runOnWarehouse(connectionId, dbType, params, sql, {
-      pooled: (session) => session.query(sql, maxRows),
-      direct: () => getDiscoveryDriver(dbType).executeReadOnlyQuery(params, sql, maxRows),
+      pooled: (session) => (limits ? session.query(sql, maxRows, limits) : session.query(sql, maxRows)),
+      direct: () => getDiscoveryDriver(dbType).executeReadOnlyQuery(params, sql, maxRows, limits),
     });
 
     this.logger.log(
