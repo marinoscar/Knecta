@@ -15,6 +15,7 @@ import { getDriver, supportsDiscovery, ConnectionParams } from './drivers';
 import { assertConnectionNotInUse, removeConnection } from './connection-removal';
 import { WarehouseConnectionPool } from './pool/warehouse-connection-pool.service';
 import { CatalogListingCache } from './catalog-cache/catalog-listing-cache.service';
+import { commitWithinBudget } from '../common/request-budget';
 
 /** A blank text is no value (null); undefined leaves a stored value alone. */
 function blankToNull(value: string | null | undefined): string | null | undefined {
@@ -271,14 +272,16 @@ export class ConnectionsService {
     const result = await driver.testConnection(params);
 
     // Update test results
-    await this.prisma.dataConnection.update({
-      where: { id },
-      data: {
-        lastTestedAt: new Date(),
-        lastTestResult: result.success,
-        lastTestMessage: result.message,
-      },
-    });
+    await commitWithinBudget(() =>
+      this.prisma.dataConnection.update({
+        where: { id },
+        data: {
+          lastTestedAt: new Date(),
+          lastTestResult: result.success,
+          lastTestMessage: result.message,
+        },
+      }),
+    );
 
     // Create audit event
     await this.createAuditEvent(

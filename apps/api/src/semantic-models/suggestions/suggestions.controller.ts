@@ -11,6 +11,7 @@ import { SynonymJobsService } from './synonym-jobs.service';
 import type { RequestUser } from '../../auth/interfaces/authenticated-user.interface';
 import { ApiTag } from '../../openapi/api-tags';
 import { ApiData } from '../../openapi/response-schema';
+import { RequestBudget } from '../../common/decorators/request-budget.decorator';
 import { SynonymJobSchema, SynonymJobStateSchema, TextSuggestionsSchema } from '../semantic-models.responses';
 
 const SYNONYM_JOB_DESCRIPTION =
@@ -32,6 +33,7 @@ export class SuggestionsController {
   ) {}
 
   @Post('elements/:elementId/suggestions')
+  @RequestBudget()
   @AcceptsLargeBody()
   @HttpCode(HttpStatus.OK)
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })

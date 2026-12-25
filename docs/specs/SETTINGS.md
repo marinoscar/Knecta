@@ -392,7 +392,7 @@ Every LLM call of a generation run is stored in `llm_traces` (see `docs/specs/SE
 
 ### Semantic model generation (`semanticModel`, SMQ.6, #314)
 
-The optional `semanticModel` block of system settings (`semanticModelSettingsSchema` in `apps/api/src/common/schemas/settings.schema.ts`) tunes the profile, describe and metric steps of generation, and datasets from a query. Every key has a default, so stored settings without the block keep working; PATCH merges per sub-block. A run reads the block when it starts. Administration > Semantic models edits `domains`, `crossSource`, `traces` and `queryDatasets`. Not to be confused with `agentConfigs.semanticModel` (models per phase, above).
+The optional `semanticModel` block of system settings (`semanticModelSettingsSchema` in `apps/api/src/common/schemas/settings.schema.ts`) tunes the profile, describe and metric steps of generation, and datasets from a query. Every key has a default, so stored settings without the block keep working; PATCH merges per sub-block. A run reads the block when it starts. Administration > Semantic models edits `domains`, `crossSource`, `traces`, `llm` and `queryDatasets`. Not to be confused with `agentConfigs.semanticModel` (models per phase, above).
 
 ![Administration, Semantic models settings](../ux/screenshots/web-admin-semantic-models-desktop-dark.png)
 *Domain suggestions and relationships between connections.*
@@ -415,9 +415,8 @@ The optional `semanticModel` block of system settings (`semanticModelSettingsSch
 | `semanticModel.queryDatasets.enabled` | Boolean | `true` | QDS.2 (#668): datasets from a query. Off: no route creates, changes, checks, tests or drafts one (403 `QUERY_DATASETS_DISABLED`), and a remap or field check on one answers the same; stored ones keep working. Gates the test (#669), draft (#671), and create, replace and check (#670) |
 | `semanticModel.queryDatasets.maxQueryLength` | Integer 1000-100000 | `20000` | Most characters of a dataset query; longer is the problem `query_too_long` |
 | `semanticModel.queryDatasets.testRowLimit` | Integer 1-200 | `50` | Rows a test of a query returns (test route: #669) |
-| `semanticModel.queryDatasets.testTimeoutSeconds` | Integer 5-300 | `30` | Time limit of each statement of a test or check of a query (#669) |
+| `semanticModel.queryDatasets.testTimeoutSeconds` | Integer 5-300 | `30` | Time limit of each statement of a test or check of a query (#669). Inside a request it is at most 45 seconds, whatever the setting says, so that the statement ends before the request does (#828). Background work (profile of a generation run, value index) uses the full value |
 | `semanticModel.queryDatasets.ai.enabled` | Boolean | `true` | Read by the draft route (#671). Off: no AI draft of a query (403 `QUERY_DRAFT_DISABLED`); the test route is not affected. The web hides **Ask AI** for a user who may read system settings; for others the route's answer turns it off |
-
 | `semanticModel.traces.retentionDays` | Integer: `0`, or 7-3650 | `90` | #741: days the LLM traces of AI suggestions and drafts are kept; `0` keeps everything. See below. Editable at Administration > Semantic models |
 | `semanticModel.llm.callTimeoutSeconds` | Integer: `0`, or 10-1800 | `120` | #828: time limit of one model call of a suggestion or a draft, passed to the provider client; `0` means none. The request as a whole ends after 50 seconds (504 `REQUEST_TIMED_OUT`), so only a value under 50 ends a call sooner. Generation runs do not use it. Editable at Administration > Semantic models |
 

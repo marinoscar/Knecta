@@ -1206,6 +1206,18 @@ const buildRespond = (id, over) => (method, path) => {
   if (/\/api\/ontologies$/.test(p)) return page(BUILD_ONTOLOGIES);
   return id && p.endsWith(`/ontologies/${id}`) ? { ...BUILD_ONTOLOGIES.find((o) => o.id === id), ...over } : undefined;
 };
+// #825: a refresh of the value index of o-1, running or failed. Counts and codes only, as the API returns.
+const valueRefresh = (over, state, done) => ({
+  kind: 'value_refresh', status: 'running', percent: 15, stepIndex: 1, stepCount: 1, startedAt: ago(1), finishedAt: null, updatedAt: ago(0), startedBy: { id: 'u-1', name: 'María López' }, errorCode: null, canCancel: false, canRetry: false, ...over,
+  steps: [{ key: 'index_fields', state, done, total: 20, errorCode: over.errorCode ?? null }],
+});
+const VALUE_REFRESHES = {
+  running: valueRefresh({}, 'running', 3),
+  failed: valueRefresh({ status: 'failed', percent: 45, finishedAt: ago(1), errorCode: 'interrupted', canRetry: true }, 'failed', 9),
+};
+const valuesRespond = (refresh) => (method, path) => (method === 'GET' && /\/ontologies\/o-1\/values$/.test(path.split('?')[0])
+  ? { ontologyId: 'o-1', enabled: true, state: refresh.status === 'running' ? 'running' : 'idle', progress: null, refresh, lastRefreshedAt: ago(60 * 5), fieldsIndexed: 18, fieldsSkipped: 24, valuesStored: 642, fields: [] }
+  : undefined);
 /** The first read answers and the next ones fail, until the page says so; the count starts again for the next picture. */
 let lostBuildReads = 0;
 const BUILD_CONNECTION_LOST = {
@@ -3087,6 +3099,9 @@ const SHOTS = [
   { name: 'ontology-build-failed-old', path: '/ontologies/o-b5', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], respond: buildRespond('o-b5', { build: null, errorMessage: 'Creation was interrupted by an API restart. Try the build again.' }) },
   { name: 'ontology-build-no-search', path: '/ontologies/o-b2', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2000, respond: buildRespond('o-b2', { status: 'ready', build: BUILDS.noSearch }) },
   { name: 'ontology-build-failed', path: '/ontologies/o-b5', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, respond: buildRespond('o-b5') },
+  // #825: the refresh of the value index in the page's header.
+  { name: 'ontology-values-running', path: '/ontologies/o-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500, respond: valuesRespond(VALUE_REFRESHES.running) },
+  { name: 'ontology-values-failed', path: '/ontologies/o-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500, respond: valuesRespond(VALUE_REFRESHES.failed) },
   // The Graph tab: Business (Explore) on a desktop; a phone opens on Browse (BO.15), so its Business shot asks for Explore.
   { name: 'ontology-detail', phoneScroll: true, path: '/ontologies/o-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500 },
   { name: 'ontology-business', phoneScroll: true, path: '/ontologies/o-1?entry=explore', viewports: ['phone'], modes: ['light', 'dark'], settle: 2500 },
@@ -3305,11 +3320,15 @@ const SHOTS = [
   { name: 'ontology-doctor-healthy', path: '/ontologies/o-1?section=doctor', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: DOCTOR.healthy },
   { name: 'ontology-doctor-partial', path: '/ontologies/o-1?section=doctor', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true, settle: 1200, respond: DOCTOR.partial },
   { name: 'ontology-doctor-first-run', path: '/ontologies/o-1?section=doctor', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: DOCTOR.respondNever },
-  { name: 'ontology-doctor-running', path: '/ontologies/o-1?section=doctor', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: DOCTOR.running },
+  { name: 'ontology-doctor-running', path: '/ontologies/o-1?section=doctor', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: DOCTOR.running },
   // OD.10 (#578): the full examination under way, and the question before it starts.
-  { name: 'ontology-doctor-running-full', path: '/ontologies/o-1?section=doctor', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: DOCTOR.runningFull },
+  { name: 'ontology-doctor-running-full', path: '/ontologies/o-1?section=doctor', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: DOCTOR.runningFull },
+  // #824: the question before a check-up is stopped, the header of another tab while one runs, and the step one failed at.
+  { name: 'ontology-doctor-stop-confirm', path: '/ontologies/o-1?section=doctor', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: DOCTOR.runningFull, action: async (p) => { await p.getByRole('button', { name: 'Stop the check-up' }).click(); await p.getByRole('dialog').waitFor(); await p.waitForTimeout(500); } },
+  { name: 'ontology-doctor-running-header', path: '/ontologies/o-1?section=verified', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, respond: DOCTOR.runningFull },
+  { name: 'ontology-doctor-run-failed', path: '/ontologies/o-1?section=doctor&run=dr-failed', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: DOCTOR.diagnosis },
   { name: 'ontology-doctor-full-confirm', path: '/ontologies/o-1?section=doctor', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: DOCTOR.diagnosis, action: async (p) => { await p.getByRole('button', { name: 'Full examination' }).click(); await p.getByRole('dialog').waitFor(); await p.waitForTimeout(500); } },
-  { name: 'ontology-doctor-failed', path: '/ontologies/o-1?section=doctor', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: DOCTOR.failed },
+  { name: 'ontology-doctor-failed', path: '/ontologies/o-1?section=doctor', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, respond: DOCTOR.failed },
   // OD.11 (#579, mock 3): the check-ups kept, one of them opened, and acknowledged findings.
   { name: 'ontology-doctor-history', path: '/ontologies/o-1?section=doctor&view=history', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: DOCTOR.diagnosis },
   { name: 'ontology-doctor-past-run', path: '/ontologies/o-1?section=doctor&run=dr-past', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: DOCTOR.diagnosis },

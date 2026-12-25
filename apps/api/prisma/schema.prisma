@@ -80,6 +80,7 @@ model User {
   doctorSchedulesUpdated      OntologyDoctorSchedule[]        @relation("UserDoctorSchedules")
   startedOntologyBuilds       OntologyBuild[]               @relation("UserOntologyBuilds")
   startedOntologyDeletions    OntologyDeletion[]            @relation("UserOntologyDeletions")
+  startedValueRefreshes       OntologyValueRefresh[]        @relation("UserValueRefreshes")
 
   @@map("users")
 }
@@ -921,6 +922,7 @@ model Ontology {
   doctorSchedule         OntologyDoctorSchedule?         @relation("OntologyDoctorSchedule")
   build                  OntologyBuild?                  @relation("OntologyBuild")
   deletion               OntologyDeletion?               @relation("OntologyDeletion")
+  valueRefresh           OntologyValueRefresh?           @relation("OntologyValueRefresh")
 
   @@index([createdByUserId])
   @@index([semanticModelId])
@@ -1050,6 +1052,7 @@ model OntologyDoctorRun {
   verdict         OntologyDoctorVerdict?
   counts          Json                    @default("{}") @db.JsonB
   layers          Json                    @default("[]") @db.JsonB
+  // { steps }: the steps of the run, kept when it ends. Null on a run that ended before #824
   progress        Json?                   @db.JsonB
   errorCode       String?                 @map("error_code") @db.VarChar(60)
   // The semantic model the run checked
@@ -1060,6 +1063,11 @@ model OntologyDoctorRun {
   startedAt       DateTime?               @map("started_at") @db.Timestamptz
   finishedAt      DateTime?               @map("finished_at") @db.Timestamptz
   durationMs      Int?                    @map("duration_ms")
+  // The process that holds the live run, and its last sign of life
+  claimToken        String?   @map("claim_token") @db.Uuid
+  heartbeatAt       DateTime? @map("heartbeat_at") @db.Timestamptz
+  // A person asked to stop the run
+  cancelRequestedAt DateTime? @map("cancel_requested_at") @db.Timestamptz
 
   // Relations
   ontology        Ontology                @relation("OntologyDoctorRuns", fields: [ontologyId], references: [id], onDelete: Cascade)
@@ -1178,6 +1186,40 @@ model OntologyFieldValueStat {
 
   @@unique([ontologyId, datasetName, fieldName])
   @@map("ontology_field_value_stats")
+}
+
+enum OntologyValueRefreshStatus {
+  running
+  completed
+  failed
+  cancelled
+}
+
+// The last refresh of the value index, one row per ontology (#825). Counts and
+// codes only: never a value, a field name or a database message.
+model OntologyValueRefresh {
+  ontologyId      String                     @id @map("ontology_id") @db.Uuid
+  status          OntologyValueRefreshStatus @default(running)
+  // One entry { key, state, done, total, errorCode }
+  steps           Json                       @db.JsonB
+  // What it did; null until it completed
+  fieldsIndexed   Int?                       @map("fields_indexed")
+  fieldsSkipped   Int?                       @map("fields_skipped")
+  valuesStored    Int?                       @map("values_stored")
+  errorCode       String?                    @map("error_code") @db.VarChar(40)
+  // The worker that holds the refresh; a running row without a token is abandoned
+  claimToken      String?                    @map("claim_token") @db.Uuid
+  heartbeatAt     DateTime                   @default(now()) @map("heartbeat_at") @db.Timestamptz
+  // Null for the refresh after a build, which nobody asked for
+  startedByUserId String?                    @map("started_by_user_id") @db.Uuid
+  startedAt       DateTime                   @default(now()) @map("started_at") @db.Timestamptz
+  finishedAt      DateTime?                  @map("finished_at") @db.Timestamptz
+  updatedAt       DateTime                   @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  ontology      Ontology @relation("OntologyValueRefresh", fields: [ontologyId], references: [id], onDelete: Cascade)
+  startedByUser User?    @relation("UserValueRefreshes", fields: [startedByUserId], references: [id], onDelete: SetNull)
+
+  @@map("ontology_value_refreshes")
 }
 
 // =============================================================================

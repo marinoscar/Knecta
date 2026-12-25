@@ -96,6 +96,12 @@ export function keyValue(key: string, value: string): void {
   console.log(field(`${key}:`, value));
 }
 
+/** Where a job is: "Step 3 of 6 · Prove relationships · 86 of 200", without the counts until they are known. */
+export function stepText(step: { index: number; count: number; title: string; done?: number | null; total?: number | null }): string {
+  const counts = step.total ? `${(step.done ?? 0).toLocaleString('en-US')} of ${step.total.toLocaleString('en-US')}` : '';
+  return [`Step ${step.index} of ${step.count}`, step.title, counts].filter(Boolean).join(` ${GLYPHS.dot} `);
+}
+
 /**
  * Print a table row
  */

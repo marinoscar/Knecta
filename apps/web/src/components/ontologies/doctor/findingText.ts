@@ -15,7 +15,6 @@ import type {
   DoctorFindingCode,
   DoctorLayer,
   DoctorLayerSummary,
-  DoctorProgress,
   DoctorRunSummary,
   DoctorSubject,
   TreatmentAction,
@@ -839,35 +838,6 @@ export function layerNoteText(note: string): string {
   if (Object.prototype.hasOwnProperty.call(NOTES, m[1])) return NOTES[m[1]](n);
   return `${words(m[1])}${n === null ? '' : `: ${num(n)}`}.`;
 }
-
-const STAGES: Record<string, string> = {
-  loading: 'Reading the ontology',
-  catalog: 'Reading the tables and columns of the source',
-  warehouse: 'Examining the source warehouse',
-  semantic_model: 'Examining the semantic model',
-  business_ontology: 'Examining the business ontology',
-  verified_queries: 'Examining the verified queries',
-  proving_relationships: 'Proving the relationships on the warehouse',
-  dry_running_metrics: 'Testing the metrics on the warehouse',
-  dry_running_verified_queries: 'Testing the verified queries on the warehouse',
-  saving: 'Saving the diagnosis',
-};
-
-/** What the stages of the full examination count; the other stages count stages. */
-const STAGE_UNIT: Record<string, [string, string]> = {
-  proving_relationships: ['relationship', 'relationships'],
-  dry_running_metrics: ['metric', 'metrics'],
-  dry_running_verified_queries: ['verified query', 'verified queries'],
-};
-
-/** "12 of 40 relationships", "3 of 7"; '' while the total is not known. */
-export function progressText(p: DoctorProgress | null): string {
-  if (!p || p.total <= 0) return '';
-  const unit = STAGE_UNIT[p.stage];
-  return `${num(p.done)} of ${unit ? plural(p.total, ...unit) : num(p.total)}`;
-}
-
-export const stageText = (stage: string | null | undefined): string => (stage ? (STAGES[stage] ?? words(stage)) : 'Waiting to start');
 
 const RUN_ERRORS: Record<string, string> = {
   timeout: 'it took longer than its time limit',

@@ -4,12 +4,16 @@
  * `fetchWithSession`, so no screen shows the browser's own error text.
  */
 
+import { REQUEST_TIMED_OUT } from './errorCodes';
+
 export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '/api';
 
 /** The request got no answer: no connection, or the server is down. */
 export const NETWORK_ERROR_MESSAGE = 'Knecta could not be reached. Check your connection and try again.';
 /** The proxy gave up on the API (502, 503, 504), or the request ran out of time. */
 export const UNAVAILABLE_ERROR_MESSAGE = 'Knecta did not answer in time. It may still be working; try again in a moment.';
+/** 504 `REQUEST_TIMED_OUT`: the API stopped the request before the proxy did. Nothing was stored. */
+export const REQUEST_TIMED_OUT_MESSAGE = 'This took too long, so Knecta stopped it. Nothing was changed. Try again, with less at once if you can.';
 /** A success whose body is not JSON. */
 export const UNREADABLE_ANSWER_MESSAGE = 'Knecta sent an answer this page could not read. Reload the page and try again.';
 /** An error answer that does not say why. */
@@ -93,8 +97,9 @@ export async function errorFromResponse(response: Response, fallback = REQUEST_E
     // Not JSON: the page of a proxy, or no body
   }
   const unavailable = PROXY_STATUSES.includes(response.status) && !body.code;
+  const known = body.code === REQUEST_TIMED_OUT ? REQUEST_TIMED_OUT_MESSAGE : body.message;
   const plain = unavailable ? UNAVAILABLE_ERROR_MESSAGE : response.status === 401 ? 'Unauthorized' : fallback;
-  return new ApiError(body.message || plain, response.status, body.code, body.details, unavailable ? 'unavailable' : 'http');
+  return new ApiError(known || plain, response.status, body.code, body.details, unavailable ? 'unavailable' : 'http');
 }
 
 /** Resolves after `ms`; rejects at once, like `fetch`, when the request is aborted. */

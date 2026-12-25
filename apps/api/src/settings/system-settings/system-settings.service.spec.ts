@@ -594,6 +594,21 @@ describe('SystemSettingsService', () => {
         expect(mockPrisma.$transaction).toHaveBeenCalledWith(['values', 'stats']);
       });
 
+      it('ends the live refreshes before it deletes (#825)', async () => {
+        const findMany = mockPrisma.ontologyValueRefresh.findMany as jest.Mock;
+        findMany.mockResolvedValue([{ ontologyId: 'ontology-1', claimToken: 'token-1', steps: [] }]);
+
+        await service.patchSettings({ dataAgent: { valueIndex: { enabled: false } } } as any, mockUserId);
+
+        expect(findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { status: 'running' } }));
+        const end = mockPrisma.ontologyValueRefresh.updateMany as jest.Mock;
+        expect(end).toHaveBeenCalledWith({
+          where: { ontologyId: 'ontology-1', status: 'running', claimToken: 'token-1' },
+          data: expect.objectContaining({ status: 'cancelled', claimToken: null }),
+        });
+        expect(end.mock.invocationCallOrder[0]).toBeLessThan(mockPrisma.ontologyFieldValue.deleteMany.mock.invocationCallOrder[0]);
+      });
+
       it('deletes nothing when it was already off, or stays on', async () => {
         mockPrisma.systemSettings.findUnique.mockResolvedValue({
           ...mockSystemSettings,
