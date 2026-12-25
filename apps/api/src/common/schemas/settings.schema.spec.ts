@@ -163,7 +163,7 @@ describe('dataAgent settings schema (DA2.6)', () => {
     research,
     // DA5.1 (#471)
     activity,
-    llm: { callTimeoutSeconds: 120 },
+    llm: { callTimeoutSeconds: 120, maxOutputTokens: 16000 },
     // DIAG.3 (#517), DIAG.5 (#519)
     diagnostics: { enabled: true, retentionDays: 90 },
   };
@@ -181,7 +181,7 @@ describe('dataAgent settings schema (DA2.6)', () => {
       guards,
       research,
       activity,
-      llm: { callTimeoutSeconds: 120 },
+      llm: { callTimeoutSeconds: 120, maxOutputTokens: 16000 },
       diagnostics: { enabled: true, retentionDays: 90 },
     });
     expect(systemSettingsSchema.parse({ ui: { allowUserThemeOverride: true }, features: {} }).dataAgent).toBeUndefined();
@@ -209,7 +209,7 @@ describe('dataAgent settings schema (DA2.6)', () => {
       guards,
       research,
       activity,
-      llm: { callTimeoutSeconds: 120 },
+      llm: { callTimeoutSeconds: 120, maxOutputTokens: 16000 },
       diagnostics: { enabled: true, retentionDays: 90 },
     });
     expect(() => dataAgentSettingsSchema.parse({ grounding: { maxDatasets: 51 } })).toThrow();
@@ -503,7 +503,7 @@ describe('dataAgent activity and model call time limit settings (DA5.1, #471)', 
   it('defaults: activity on, slow after 30 s, summaries off, 120 s per call', () => {
     const s = resolveDataAgentSettings(undefined);
     expect(s.activity).toEqual({ enabled: true, slowCallSeconds: 30, reasoningSummary: { enabled: false } });
-    expect(s.llm).toEqual({ callTimeoutSeconds: 120 });
+    expect(s.llm).toEqual({ callTimeoutSeconds: 120, maxOutputTokens: 16000 });
   });
 
   it('enforces the bounds: slowCallSeconds 5-600, callTimeoutSeconds 0 or 10-1800', () => {
@@ -521,6 +521,14 @@ describe('dataAgent activity and model call time limit settings (DA5.1, #471)', 
       reasoningSummary: { enabled: true },
     });
     expect(dataAgentSettingsPatchSchema.parse({ llm: { callTimeoutSeconds: 0 } }).llm).toEqual({ callTimeoutSeconds: 0 });
+  });
+
+  it('maxOutputTokens (DA6.1, #845): 16,000 by default, 0 or 1,000-128,000, patched on its own', () => {
+    for (const [maxOutputTokens, ok] of [[0, true], [1000, true], [128000, true], [500, false], [200000, false], [1500.5, false], [-1, false]] as const) {
+      expect(dataAgentSettingsSchema.safeParse({ llm: { maxOutputTokens } }).success).toBe(ok);
+      expect(dataAgentSettingsPatchSchema.safeParse({ llm: { maxOutputTokens } }).success).toBe(ok);
+    }
+    expect(dataAgentSettingsPatchSchema.parse({ llm: { maxOutputTokens: 8000 } }).llm).toEqual({ maxOutputTokens: 8000 });
   });
 });
 

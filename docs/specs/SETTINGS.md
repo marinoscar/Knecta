@@ -419,6 +419,7 @@ The optional `semanticModel` block of system settings (`semanticModelSettingsSch
 | `semanticModel.queryDatasets.ai.enabled` | Boolean | `true` | Read by the draft route (#671). Off: no AI draft of a query (403 `QUERY_DRAFT_DISABLED`); the test route is not affected. The web hides **Ask AI** for a user who may read system settings; for others the route's answer turns it off |
 
 | `semanticModel.traces.retentionDays` | Integer: `0`, or 7-3650 | `90` | #741: days the LLM traces of AI suggestions and drafts are kept; `0` keeps everything. See below. Editable at Administration > Semantic models |
+| `semanticModel.llm.maxOutputTokens` | Integer: `0`, or 1000-128000 | `16000` | DA6.1 (#845): most output tokens of one model call of generation, suggestions, drafts and domain suggestions (those of a business ontology included), reasoning tokens included; `0` means none is set. A run whose replies are cut (wide tables, many columns per call) needs a higher limit or a smaller `describe.columnsPerCall`. Editable at Administration > Semantic models |
 
 ```json
 { "semanticModel": { "profiling": { "sampleRows": 2000, "maxSampleValues": 5 }, "describe": { "columnsPerCall": 40 } } }
@@ -589,6 +590,7 @@ What the Data Agent shows while it works, and how long one model call may take. 
 | `activity.slowCallSeconds` | `30` | 5-600 | Silence of a model call after which `llm_slow` is sent (then again every period) |
 | `activity.reasoningSummary.enabled` | `false` | | Ask the provider for a reasoning summary where it offers one ([LLM-PROVIDERS.md](LLM-PROVIDERS.md#reasoning-summaries-and-the-call-time-limit-da51)): `llm_thinking` events and the trace's `reasoningSummary`. Off until its cost and latency are measured |
 | `llm.callTimeoutSeconds` | `120` | 0, or 10-1800 | Time limit of one Data Agent model call, passed to the provider client and enforced between streamed fragments; 0 means none. The last attempt past it fails the step (`llm_timeout`) |
+| `llm.maxOutputTokens` | `16000` | 0, or 1000-128000 | DA6.1 (#845): most output tokens of one Data Agent model call, the schema-only benchmark arm included. Reasoning tokens count as output tokens. 0 means none is set and the provider's maximum applies. A model known to accept less gets its own maximum; an Anthropic thinking budget raises the limit to the budget plus 4,000 ([LLM-PROVIDERS.md](LLM-PROVIDERS.md#output-token-limit-da61)). An answer or report cut at it says "The answer was cut at the output limit." |
 
 ### Benchmarks settings (`benchmarks`, epic #237)
 

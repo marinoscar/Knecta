@@ -1525,7 +1525,7 @@ describe('DataAgentAgentService', () => {
 
       expect(mockLlmService.getPhaseModels).toHaveBeenCalledTimes(1);
       // DA5.1: the clients get the call time limit and no client retries (the tracer retries, visibly)
-      expect(mockLlmService.getPhaseModels).toHaveBeenCalledWith('openai', providerConfig, { maxRetries: 0, timeoutMs: 120000 });
+      expect(mockLlmService.getPhaseModels).toHaveBeenCalledWith('openai', providerConfig, { maxRetries: 0, timeoutMs: 120000, maxOutputTokens: 16000 });
       // The old "structuredLlm without reasoning" second model is gone
       expect(mockLlmService.getChatModel).not.toHaveBeenCalled();
     });

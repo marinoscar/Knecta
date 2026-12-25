@@ -22,7 +22,19 @@ function explicitReasoning(self: { reasoning?: unknown }, options?: any): any {
   return reasoning;
 }
 
-export class ExplicitReasoningCompletions extends ChatOpenAICompletions {
+/**
+ * Sends the output-token limit as `max_completion_tokens` (DA6.1, #845). The
+ * library does so only for the names its own check knows and sends the
+ * deprecated `max_tokens` otherwise, which reasoning models refuse.
+ */
+export class MaxCompletionTokensCompletions extends ChatOpenAICompletions {
+  override invocationParams(options?: any, extra?: any): any {
+    const { max_tokens: limit, ...params } = super.invocationParams(options, extra) as any;
+    return limit === undefined ? params : { ...params, max_completion_tokens: limit };
+  }
+}
+
+export class ExplicitReasoningCompletions extends MaxCompletionTokensCompletions {
   protected override _getReasoningParams(options?: any): any {
     return explicitReasoning(this, options);
   }
@@ -32,10 +44,35 @@ export class ExplicitReasoningResponses extends ChatOpenAIResponses {
   protected override _getReasoningParams(options?: any): any {
     return explicitReasoning(this, options);
   }
+
+  /**
+   * The library drops the last event of a streamed reply that was cut
+   * (`response.incomplete`), and with it the reason and the token usage. It
+   * is passed on as the completed event it knows; the text format is left
+   * out, so the library does not parse the cut JSON (DA6.1, #845).
+   */
+  override async completionWithRetry(request: any, requestOptions?: any): Promise<any> {
+    const result: any = await super.completionWithRetry(request, requestOptions);
+    return request?.stream ? withIncompleteAsCompleted(result) : result;
+  }
+}
+
+async function* withIncompleteAsCompleted(events: AsyncIterable<any>): AsyncGenerator<any> {
+  for await (const event of events) {
+    yield event?.type === 'response.incomplete'
+      ? { ...event, type: 'response.completed', response: { ...event.response, text: undefined } }
+      : event;
+  }
+}
+
+/** Azure OpenAI takes `max_completion_tokens` from API version 2024-09-01-preview on. */
+function takesMaxCompletionTokens(fields: Record<string, any>): boolean {
+  const version = fields.configuration?.defaultQuery?.['api-version'];
+  return typeof version !== 'string' || version.slice(0, 10) >= '2024-09-01';
 }
 
 export interface OpenAiChatModelInput {
-  /** Constructor fields without temperature/reasoning (key, model, retries, configuration). */
+  /** Constructor fields without temperature/reasoning (key, model, retries, output limit as `maxTokens`, configuration). */
   fields: Record<string, any>;
   /** Model name used to look up capabilities (for Azure: model, else deployment). */
   capabilityModel: string | undefined;
@@ -81,6 +118,8 @@ export function createOpenAiChatModel(input: OpenAiChatModelInput): {
   if (settings.effort) {
     fields.completions = new ExplicitReasoningCompletions(fields);
     fields.responses = new ExplicitReasoningResponses(fields);
+  } else if (fields.maxTokens !== undefined && takesMaxCompletionTokens(fields)) {
+    fields.completions = new MaxCompletionTokensCompletions(fields);
   }
 
   return { model: new ChatOpenAI(fields), settings };
