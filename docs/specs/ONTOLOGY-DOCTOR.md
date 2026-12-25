@@ -658,7 +658,7 @@ Otherwise the page says that it is not confirmed as treated, and which check-up 
 | Load error | An error banner with a retry |
 | Start or cancel refused | A closable error banner |
 
-While a run is live the state is read every 2 seconds, each read after the one before has ended, until the run ends or the page is left. A failed poll keeps what is on screen.
+While a run is live the state is read every 2 seconds, each read after the one before has ended, until the run ends or the page is left. A failed poll keeps what is on screen and slows the next one; after 3 in a row the tab shows the connection notice (`docs/UX-DESIGN-SYSTEM.md`, "Long-running work").
 
 ### History and acknowledging
 
