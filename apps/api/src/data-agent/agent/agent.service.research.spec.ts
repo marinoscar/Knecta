@@ -381,6 +381,45 @@ describe('DataAgentAgentService — Deep research (DA4.15)', () => {
     expect(metadata.resolvedQuestion).toEqual({ isReply: true, rounds: 1 });
   });
 
+  it('gives the graph the reading a reply picks and stores how it was settled (#961)', async () => {
+    const original = 'Why is EU revenue highest?';
+    const net = { label: 'Net revenue', interpretation: 'after refunds' };
+    const gross = { label: 'Gross revenue', interpretation: 'before refunds' };
+    const clarification = {
+      role: 'assistant',
+      content: 'I have a question before I start the research',
+      status: 'clarification_needed',
+      metadata: { clarificationQuestions: [{ question: 'Which reading?', assumption: net.interpretation, options: [net, gross] }] },
+    };
+    prisma.dataChatMessage.findMany.mockResolvedValueOnce([
+      { role: 'user', content: 'the second', status: 'complete', metadata: {} },
+      clarification,
+      { role: 'user', content: original, status: 'complete', metadata: {} },
+    ] as any);
+    invoke.mockResolvedValueOnce(runResult({ scope: { ...runResult().scope, clarificationResolved: 'ordinal' } }));
+
+    await service.executeAgent(chatId, messageId, 'the second', userId, () => undefined, undefined, undefined, false, { mode: 'deep_research' });
+
+    expect(invoke).toHaveBeenCalledWith(
+      expect.objectContaining({ chosenReading: gross, chosenHow: 'ordinal', shownOptions: [net, gross], clarificationRound: 1 }),
+    );
+    const metadata = dataAgentService.updateAssistantMessage.mock.calls.at(-1)![2];
+    expect(metadata.research.scope).toEqual({ clarificationResolved: 'ordinal' });
+  });
+
+  it('gives the graph no reading for a new question, and keeps both scope details (#961)', async () => {
+    const scope = { ...runResult().scope, clarificationResolved: 'repeated', toolsUnavailable: { code: 'model_error' } };
+    invoke.mockResolvedValueOnce(runResult({ scope }));
+    await run('deep_research');
+    const input = invoke.mock.calls.at(-1)![0];
+    for (const key of ['chosenReading', 'chosenHow', 'shownOptions']) expect(input).not.toHaveProperty(key);
+    const metadata = dataAgentService.updateAssistantMessage.mock.calls.at(-1)![2];
+    expect(metadata.research.scope).toEqual({ toolsUnavailable: { code: 'model_error' }, clarificationResolved: 'repeated' });
+
+    await run('deep_research');
+    expect(dataAgentService.updateAssistantMessage.mock.calls.at(-1)![2].research).not.toHaveProperty('scope');
+  });
+
   it('registers the run so "Answer now" aborts its signal', async () => {
     invoke.mockImplementationOnce(async () => {
       expect(researchDeps.signal.aborted).toBe(false);

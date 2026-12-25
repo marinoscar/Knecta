@@ -437,6 +437,7 @@ export function renderBundleMarkdown(bundle: DiagnosticBundle): string {
   if (research) {
     out.push('## Research', '');
     out.push(`Scope outcome: ${research.scopeOutcome ?? dash}`, '');
+    if (research.clarificationResolved) out.push(`Clarification resolved: ${research.clarificationResolved}`, '');
     if (research.brief) {
       const b = research.brief;
       out.push(`Interpretation: ${t(b.interpretation)}`, '', `Population: ${t(b.population)}; time scope: ${t(b.timeScope)}; concept tool calls: ${b.toolCalls ?? dash}`, '');

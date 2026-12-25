@@ -211,3 +211,44 @@ describe('buildBundle and trace retention (DIAG.5, #519)', () => {
     expect(readTracesPurged(metadata)).toBeNull();
   });
 });
+
+describe('how a clarification was settled (#961)', () => {
+  const planted = ['amarillo reply', 'Zafiro label', 'Zafiro interpretation'];
+  const input = (scope?: Record<string, unknown>) => {
+    const base = researchInput();
+    const metadata = base.message.metadata as Record<string, any>;
+    if (scope) metadata.research.scope = scope;
+    return base;
+  };
+  const scope = {
+    clarificationResolved: 'ordinal',
+    // Not part of the stored shape: the builder must copy the code only
+    reply: planted[0],
+    chosenReading: { label: planted[1], interpretation: planted[2] },
+  };
+
+  it('is in the bundle and its Markdown, full and shareable, as a code only', () => {
+    const full = buildBundle(input(scope));
+    const shareable = redactBundle(full, { sensitiveValues: [] });
+    for (const bundle of [full, shareable]) {
+      expect(() => DiagnosticBundleSchema.parse(bundle)).not.toThrow();
+      expect(bundle.research?.clarificationResolved).toBe('ordinal');
+      const markdown = renderBundleMarkdown(bundle);
+      expect(markdown).toContain('Clarification resolved: ordinal');
+      for (const text of planted) expect(JSON.stringify(bundle.research) + markdown).not.toContain(text);
+    }
+  });
+
+  it('is kept when redaction cannot read the sensitive values', () => {
+    const shareable = redactBundle(buildBundle(input(scope)), { sensitiveValues: null });
+    expect(shareable.research?.clarificationResolved).toBe('ordinal');
+  });
+
+  it('is null, with no line, for a run without one, and an older bundle without the field still parses', () => {
+    const bundle = buildBundle(input());
+    expect(bundle.research?.clarificationResolved).toBeNull();
+    expect(renderBundleMarkdown(bundle)).not.toContain('Clarification resolved');
+    const { clarificationResolved: _dropped, ...older } = bundle.research!;
+    expect(() => DiagnosticBundleSchema.parse({ ...bundle, research: older })).not.toThrow();
+  });
+});

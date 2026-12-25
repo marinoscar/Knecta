@@ -1050,6 +1050,9 @@ export class DataAgentAgentService {
         ...(resolved.reply
           ? { clarificationReply: resolved.reply.answer || ['use your assumptions', ...resolved.assumptions].join('; ') }
           : {}),
+        // #961: the reading the reply picked, matched in code, and what was already shown
+        ...(resolved.choice ? { chosenReading: resolved.choice.option, chosenHow: resolved.choice.how } : {}),
+        ...(resolved.shownOptions.length ? { shownOptions: resolved.shownOptions } : {}),
         chatId,
         messageId,
         userId,
@@ -1386,7 +1389,14 @@ export class DataAgentAgentService {
       ...(run.corroboration.length ? { corroboration: run.corroboration } : {}),
       ...(run.droppedSubQuestions.length ? { droppedSubQuestions: run.droppedSubQuestions } : {}),
       scopeOutcome: run.scope.outcome,
-      ...(run.scope.toolsUnavailable ? { scope: { toolsUnavailable: run.scope.toolsUnavailable } } : {}),
+      ...(run.scope.toolsUnavailable || run.scope.clarificationResolved
+        ? {
+            scope: {
+              ...(run.scope.toolsUnavailable ? { toolsUnavailable: run.scope.toolsUnavailable } : {}),
+              ...(run.scope.clarificationResolved ? { clarificationResolved: run.scope.clarificationResolved } : {}),
+            },
+          }
+        : {}),
       budget: run.budget.snapshot(),
       ...(subQuestions.length ? { subQuestions } : {}),
     };

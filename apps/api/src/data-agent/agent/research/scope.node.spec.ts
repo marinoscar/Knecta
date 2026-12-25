@@ -1,6 +1,6 @@
 import { readFileSync } from 'fs';
 import { join } from 'path';
-import { NotFoundException } from '@nestjs/common';
+import { Logger, NotFoundException } from '@nestjs/common';
 import { AIMessage, type BaseMessage } from '@langchain/core/messages';
 import { parseBusinessLayer } from '../../../benchmarks/suites/business-layer';
 import { buildOsiModel } from '../../../benchmarks/packs/knecta-fixture/osi-model';
@@ -16,12 +16,18 @@ import type { ConceptDocument, ConceptMapping } from '../../../ontologies/busine
 import { DataAgentTracer } from '../utils/data-agent-tracer';
 import {
   CLARIFICATION_QUESTION,
+  MAX_CLARIFICATION_ROUNDS,
   MAX_SCOPE_MODEL_TURNS,
+  REPEATED_READINGS_CAVEAT,
   createResearchScopeNode,
   type ResearchBriefOutput,
   type ResearchScopeDeps,
 } from './scope.node';
 import { ResearchBudgetStopError } from './budget';
+import { resolveQuestion } from '../conversation/resolve-question';
+import type { ConversationMessage } from '../conversation/conversation-context';
+import { buildResearchGraph } from './graph';
+import { FIXED_INTERPRETATION_SENTENCE } from './prompts/scope.prompt';
 import { CONCEPT_TOOL_LIMIT_TEXT } from './tools';
 
 /**
@@ -795,5 +801,203 @@ describe('research scope node (DA4.9)', () => {
       // In a run the brief call then stops too, with its own caveat (#847)
       expect(result.caveats).toEqual([]);
     });
+  });
+});
+
+describe('a clarification is asked once (#961)', () => {
+  const net = { label: 'Net revenue', interpretation: 'Revenue without cancelled orders' };
+  const gross = { label: 'Gross revenue', interpretation: 'Revenue including cancelled orders' };
+  const paid = { label: 'Paid revenue', interpretation: 'Revenue already paid' };
+  const QUESTION = 'What was revenue per region?';
+
+  /** The stub model returns these alternatives on every call. */
+  const ambiguous = (alternatives = [net, gross]) =>
+    brief({
+      concepts: [{ name: 'LineAmount', role: 'measure' }, { name: 'Region', role: 'entity' }],
+      alternatives,
+      assumptions: [],
+    });
+  const stubbed = (alternatives?: Array<typeof net>, activity = false) =>
+    setup({ starting: ['LineAmount', 'Region'], brief: ambiguous(alternatives), activity });
+
+  it.each(['option', 'ordinal', 'proceed'] as const)(
+    'a reply matched in code (%s) gives a brief on round 1 and drops the alternatives',
+    async (how) => {
+      const { node, model } = stubbed();
+      const result = await node({
+        question: QUESTION,
+        clarificationReply: 'the second',
+        clarificationRound: 1,
+        chosenReading: gross,
+        chosenHow: how,
+        shownOptions: [net, gross],
+      });
+
+      expect(result.outcome).toBe('brief');
+      expect(result.clarificationResolved).toBe(how);
+      expect(result.clarificationQuestions).toBeUndefined();
+      expect(result.brief!.alternatives).toBeUndefined();
+      expect(result.brief!.assumptions).toContain(`Read as: ${gross.interpretation}`);
+      expect(result.caveats).not.toContain(REPEATED_READINGS_CAVEAT);
+      const system = (model.briefInvoke.mock.calls[0][0] as BaseMessage[])[0].content as string;
+      expect(system).toContain(FIXED_INTERPRETATION_SENTENCE);
+    },
+  );
+
+  it('an unmatched reply followed by the readings already shown goes on with the first, with a caveat', async () => {
+    const { node } = stubbed([{ label: 'net revenue (selected)', interpretation: net.interpretation }, gross]);
+    const result = await node({ question: QUESTION, clarificationReply: 'only the north', clarificationRound: 1, shownOptions: [net, gross] });
+
+    expect(result.outcome).toBe('brief');
+    expect(result.clarificationResolved).toBe('repeated');
+    expect(result.clarificationQuestions).toBeUndefined();
+    expect(result.brief!.alternatives).toBeUndefined();
+    expect(result.brief!.assumptions).toContain(`Read as: ${net.interpretation}`);
+    expect(result.caveats).toContain(REPEATED_READINGS_CAVEAT);
+    expect(REPEATED_READINGS_CAVEAT).toBe('Your reply did not pick one of the readings, so the first was used.');
+  });
+
+  it('an unmatched reply followed by at least one new reading asks once more', async () => {
+    const { node } = stubbed([net, paid]);
+    const result = await node({ question: QUESTION, clarificationReply: 'only what was paid', clarificationRound: 1, shownOptions: [net, gross] });
+
+    expect(result.outcome).toBe('clarification');
+    expect(result.clarificationResolved).toBeUndefined();
+    expect(result.clarificationQuestions).toEqual([{ question: CLARIFICATION_QUESTION, assumption: net.interpretation, options: [net, paid] }]);
+    expect(result.caveats).not.toContain(REPEATED_READINGS_CAVEAT);
+  });
+
+  it('the round limit still ends the asking, even with new readings', async () => {
+    const { node } = stubbed([net, paid]);
+    const result = await node({ question: QUESTION, clarificationRound: MAX_CLARIFICATION_ROUNDS, shownOptions: [gross] });
+
+    expect(result.outcome).toBe('brief');
+    expect(result.clarificationResolved).toBeUndefined();
+    expect(result.brief!.assumptions).toContain(`Read as: ${net.interpretation}`);
+  });
+
+  /** The graph with the real scope stage; the stages after it are stubs. */
+  function graphRun() {
+    const services = makeServices(['LineAmount', 'Region']);
+    const model = stubModel([], ambiguous());
+    const events: Array<Record<string, any>> = [];
+    const emit = (e: Record<string, any>) => events.push(e);
+    const investigate = jest.fn(async (input: any) => ({
+      research: { findingsRaw: [], located: [], reflections: [], brief: input.brief, droppedSubQuestions: [], stoppedBy: null },
+      caveats: [],
+      durationMs: 1,
+    }));
+    const report = jest.fn(async () => ({
+      report: { findings: [], unanswered: [] },
+      evidence: null,
+      caveats: [],
+      cannotAnswer: null,
+      tokensUsed: { prompt: 0, completion: 0, total: 0 },
+      llmCalls: 0,
+      durationMs: 0,
+    }));
+    const graph = buildResearchGraph({
+      graph: {
+        llm: model.llm,
+        structuredLlm: model.llm,
+        emit,
+        tracer: new DataAgentTracer('msg-1', 'openai', 'test-model', 0, emit),
+        ontologyId: ONTOLOGY,
+        connectionId: 'conn-1',
+        databaseType: 'postgresql',
+        discoveryService: {},
+      } as any,
+      limits: {
+        maxSubQuestions: 8,
+        maxQueries: 20,
+        maxLlmCalls: 40,
+        maxConceptToolCalls: 15,
+        maxDurationSeconds: 300,
+        maxParallel: 1,
+        budgetUsd: 2,
+        intermediateRowCap: 10000,
+      },
+      business: services as any,
+      grounding: {} as any,
+      stages: { investigate: investigate as any, corroborate: (async () => ({ findings: [], corroboration: [] })) as any, report: report as any },
+    });
+    /** One message as the agent service sends it to the graph. */
+    const send = (latest: string, history: ConversationMessage[]) => {
+      const r = resolveQuestion(latest, history);
+      return graph.invoke({
+        question: r.question,
+        ...(r.original ? { searchText: r.original } : {}),
+        ...(r.reply ? { clarificationReply: r.reply.answer || ['use your assumptions', ...r.assumptions].join('; ') } : {}),
+        ...(r.choice ? { chosenReading: r.choice.option, chosenHow: r.choice.how } : {}),
+        ...(r.shownOptions.length ? { shownOptions: r.shownOptions } : {}),
+        clarificationRound: r.rounds,
+        chatId: 'c-1',
+        messageId: 'm-1',
+        userId: 'u-1',
+        userPreferences: [],
+        ontologyDatasetNames: [],
+      });
+    };
+    return { send, investigate, events };
+  }
+
+  const userSays = (content: string): ConversationMessage => ({ role: 'user', content, status: 'complete' });
+  const asked = (questions: unknown): ConversationMessage => ({
+    role: 'assistant',
+    content: 'I have a question',
+    status: 'clarification_needed',
+    metadata: { clarificationQuestions: questions } as any,
+  });
+
+  it.each([
+    ['Use your assumptions.', 'proceed', net],
+    ['Use the first option.', 'ordinal', net],
+    [`${gross.label}: ${gross.interpretation}`, 'option', gross],
+    ['only the north', 'repeated', net],
+  ])('graph: one round, then the run starts after the reply %j', async (reply, resolved, reading) => {
+    const { send, investigate } = graphRun();
+    const first = await send(QUESTION, [userSays(QUESTION)]);
+    expect(first.outcome).toBe('clarification');
+    expect(investigate).not.toHaveBeenCalled();
+
+    const second = await send(reply, [userSays(QUESTION), asked(first.clarificationQuestions), userSays(reply)]);
+
+    expect(second.outcome).toBe('report');
+    expect(second.scope.clarificationResolved).toBe(resolved);
+    expect(second.brief!.alternatives).toBeUndefined();
+    expect(second.brief!.assumptions).toContain(`Read as: ${reading.interpretation}`);
+    expect(investigate).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['resolved', 'Use the first option, amarillo.', gross],
+    ['repeated', 'amarillo, only the north', undefined],
+  ])('no log line or activity event holds the reply or an option label (%s)', async (_name, reply, chosenReading) => {
+    const logs: string[] = [];
+    const spies = (['log', 'warn', 'error', 'debug', 'verbose'] as const).map((level) =>
+      jest.spyOn(Logger.prototype, level).mockImplementation((...args: unknown[]) => void logs.push(JSON.stringify(args))),
+    );
+    try {
+      const { node, events } = stubbed([net, gross], true);
+      await node({
+        question: QUESTION,
+        clarificationReply: reply,
+        clarificationRound: 1,
+        shownOptions: [net, gross],
+        ...(chosenReading ? { chosenReading, chosenHow: 'option' as const } : {}),
+      });
+
+      // The brief event is the answer's own content; `responsePreview` of llm_call_end is the
+      // model's reply shown to the chat owner, as for every stage. Everything else is progress.
+      const progress = events.filter((e) => e.type !== 'research_brief').map(({ responsePreview: _preview, ...e }) => e);
+      expect(progress.some((e) => e.type === 'activity')).toBe(true);
+      expect(logs.join('\n')).toContain('clarificationResolved=');
+      const written = `${logs.join('\n')}\n${JSON.stringify(progress)}`.toLowerCase();
+      for (const text of ['amarillo', net.label, gross.label, net.interpretation, gross.interpretation]) {
+        expect(written).not.toContain(text.toLowerCase());
+      }
+    } finally {
+      spies.forEach((s) => s.mockRestore());
+    }
   });
 });

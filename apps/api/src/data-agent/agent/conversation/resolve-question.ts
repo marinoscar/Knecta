@@ -8,7 +8,17 @@
  *
  * Pure functions, no model call. Question text is user data and is never logged.
  */
-import { hasReplyMarker, parseClarificationReply, withoutReplyMarkers, type ClarificationReplyKind } from '../utils/clarification-preferences';
+import {
+  clarificationOptionsOf,
+  hasReplyMarker,
+  matchClarificationOption,
+  normalizeOptionLabel,
+  parseClarificationReply,
+  withoutReplyMarkers,
+  type ClarificationChoice,
+  type ClarificationOptionLike,
+  type ClarificationReplyKind,
+} from '../utils/clarification-preferences';
 import type { ConversationMessage } from './conversation-context';
 
 export interface ResolvedQuestion {
@@ -22,6 +32,14 @@ export interface ResolvedQuestion {
   assumptions: string[];
   /** Clarification rounds of the current chain, 0 when the message is not a reply. */
   rounds: number;
+  /**
+   * The reading the reply picks among the options of the clarification it
+   * answers, matched in code (#961). Null when that clarification had no
+   * options (Standard mode has none) or the reply is free text.
+   */
+  choice: ClarificationChoice | null;
+  /** Every option the clarifications of the chain put to the user, oldest first, one per label (#961). */
+  shownOptions: ClarificationOptionLike[];
 }
 
 /**
@@ -35,13 +53,24 @@ export function resolveQuestion(latest: string, previousMessages: ConversationMe
   const messages = [...history, { role: 'user', content: latest }];
 
   // Walk back from the latest reply to the question asked before the first clarification of the chain
-  const replies: Array<{ reply: NonNullable<ResolvedQuestion['reply']>; assumptions: string[] }> = [];
+  const replies: Array<{
+    reply: NonNullable<ResolvedQuestion['reply']>;
+    assumptions: string[];
+    choice: ClarificationChoice | null;
+    options: ClarificationOptionLike[];
+  }> = [];
   let original: string | null = latest;
   let index = messages.length - 1;
   for (let answered = clarificationAnsweredBy(messages, index); answered !== null; answered = clarificationAnsweredBy(messages, index)) {
     const questions = questionsOf(messages[answered]);
     const reply = parseClarificationReply(messages[index].content, questions);
-    replies.unshift({ reply, assumptions: reply.kind === 'proceeded' ? assumptionsOf(questions) : [] });
+    const options = clarificationOptionsOf(questions);
+    replies.unshift({
+      reply,
+      assumptions: reply.kind === 'proceeded' ? assumptionsOf(questions) : [],
+      choice: matchClarificationOption(messages[index].content, options, questions),
+      options,
+    });
     index = answered - 1;
     if (messages[index]?.role !== 'user') {
       original = null;
@@ -51,7 +80,7 @@ export function resolveQuestion(latest: string, previousMessages: ConversationMe
   }
 
   const last = replies.at(-1);
-  if (!last) return { question: latest, original: null, reply: null, assumptions: [], rounds: 0 };
+  if (!last) return { question: latest, original: null, reply: null, assumptions: [], rounds: 0, choice: null, shownOptions: [] };
 
   // The question fell out of the history: a reply sent from the clarification card carries it
   if (original === null) {
@@ -66,12 +95,34 @@ export function resolveQuestion(latest: string, previousMessages: ConversationMe
     reply: last.reply,
     assumptions: last.assumptions,
     rounds: replies.length,
+    choice: last.choice,
+    shownOptions: shownOptions(replies.flatMap((r) => r.options)),
   };
 }
 
-function replyText({ reply, assumptions }: { reply: NonNullable<ResolvedQuestion['reply']>; assumptions: string[] }): string {
+function replyText({
+  reply,
+  assumptions,
+  choice,
+}: {
+  reply: NonNullable<ResolvedQuestion['reply']>;
+  assumptions: string[];
+  choice: ClarificationChoice | null;
+}): string {
+  // A position ("the second") means nothing to a later stage: the reading it names does (#961)
+  if (choice?.how === 'ordinal') return `Clarification: ${choice.option.label}: ${choice.option.interpretation}`;
   if (reply.kind === 'answered') return `Clarification: ${reply.answer}`;
   return assumptions.length ? `Assumptions to use: ${assumptions.join('; ')}` : '';
+}
+
+function shownOptions(options: ClarificationOptionLike[]): ClarificationOptionLike[] {
+  const seen = new Set<string>();
+  return options.filter((o) => {
+    const key = normalizeOptionLabel(o.label);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }
 
 function isClarification(message: ConversationMessage | undefined): boolean {

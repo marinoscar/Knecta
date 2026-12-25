@@ -111,6 +111,11 @@ export interface ResearchGraphInput {
   searchText?: string;
   /** What the user replied, when the message answers a clarification (#850). */
   clarificationReply?: string;
+  /** The reading the reply picked among the pending clarification's options, and how code matched it (#961). */
+  chosenReading?: { label: string; interpretation: string };
+  chosenHow?: 'option' | 'ordinal' | 'proceed';
+  /** The options the clarifications of this chain already showed (#961). */
+  shownOptions?: Array<{ label: string; interpretation: string }>;
   chatId: string;
   messageId: string;
   userId: string;
@@ -298,6 +303,8 @@ export function buildResearchGraph(deps: ResearchGraphDeps) {
       question: input.question,
       ...(input.searchText ? { searchText: input.searchText } : {}),
       ...(input.clarificationReply ? { clarificationReply: input.clarificationReply } : {}),
+      ...(input.chosenReading && input.chosenHow ? { chosenReading: input.chosenReading, chosenHow: input.chosenHow } : {}),
+      ...(input.shownOptions?.length ? { shownOptions: input.shownOptions } : {}),
       ...(input.conversationContext ? { conversationContext: input.conversationContext } : {}),
       userPreferences: input.userPreferences,
       clarificationRound: input.clarificationRound ?? 0,

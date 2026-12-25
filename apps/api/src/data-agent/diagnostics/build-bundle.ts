@@ -1038,6 +1038,7 @@ function buildResearch(research: Rec | null): DiagnosticBundle['research'] {
   const briefDropped = rec(brief?.dropped);
   return {
     scopeOutcome: str(research.scopeOutcome),
+    clarificationResolved: str(rec(research.scope)?.clarificationResolved),
     brief: brief
       ? {
           interpretation: text(brief.interpretation),

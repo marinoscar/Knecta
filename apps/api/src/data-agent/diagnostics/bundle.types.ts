@@ -559,6 +559,8 @@ const ChecksSchema = z.object({
 const ResearchSchema = z
   .object({
     scopeOutcome: strOrNull,
+    /** How a clarification was settled without asking again (#961): `option`, `ordinal`, `proceed` or `repeated`. Absent on older bundles. */
+    clarificationResolved: strOrNull.optional(),
     brief: z
       .object({
         interpretation: TextOrNull,
