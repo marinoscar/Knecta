@@ -6,7 +6,8 @@ import { FULL_QUERY_ROW_CAP } from '../utils/result-caveats';
 import { SOURCE_CHANGED } from '../utils/source-changes';
 import { answeringSteps } from '../utils/step-engine';
 import { isSourceRefusal, refusal, SEVERAL_CONNECTIONS, routeSteps, unknownConnection, type AnswerRoute } from '../utils/source-routing';
-import { ResearchBudget, emitResearchActivity, runInSubQuestion, type BudgetCounter } from './budget';
+import { orAborted } from '../../../semantic-models/catalog/catalog-listing';
+import { ResearchBudget, ResearchBudgetStopError, emitResearchActivity, runInSubQuestion, type BudgetCounter } from './budget';
 import {
   buildDependencyContext,
   buildDependencyTopics,
@@ -413,8 +414,14 @@ export function createResearchInvestigateNode(deps: ResearchInvestigateDeps) {
       const truncatedDeps = deps_.filter((f) => f.truncated).map((f) => f.subQuestionId);
       let loc: LocateResult;
       try {
-        loc = await deps.locate({ brief, subQuestion: sq, carryDatasets: carryDatasets(sq) });
+        loc = await orAborted(deps.locate({ brief, subQuestion: sq, carryDatasets: carryDatasets(sq) }), budget.deadlineSignal());
       } catch (err) {
+        if (err instanceof ResearchBudgetStopError) {
+          raw.outcome = 'abandoned';
+          raw.reason = err.stop.cap;
+          raw.durationMs = Date.now() - sqStarted;
+          return raw;
+        }
         raw.outcome = 'failed';
         raw.reason = `locate failed: ${err instanceof Error ? err.message : String(err)}`;
         raw.durationMs = Date.now() - sqStarted;
@@ -485,6 +492,7 @@ export function createResearchInvestigateNode(deps: ResearchInvestigateDeps) {
         graph: deps.graph,
         budget,
         rowCap,
+        signal: budget.deadlineSignal(),
         run: {
           chatId: input.chatId,
           messageId: input.messageId,
@@ -545,7 +553,7 @@ export function createResearchInvestigateNode(deps: ResearchInvestigateDeps) {
         raw.reason = 'llm_timeout';
         raw.caveats = [...raw.caveats, `${llmTimeoutMessage(result.timedOut.phase, result.timedOut.limitMs, result.timedOut.kind)} This sub-question was not answered.`];
       } else if (result.stoppedBy) {
-        // A cap or "Answer now" refused a statement or a model call before a result existed
+        // A cap or "Answer now" refused or stopped a statement or a model call before a result existed
         raw.outcome = 'abandoned';
         raw.reason = result.stoppedBy.cap;
       } else if (stepError || result.error) {

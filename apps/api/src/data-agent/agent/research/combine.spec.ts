@@ -347,4 +347,18 @@ describe('combineFindings: the time limit (#686)', () => {
     expect(Date.now() - started).toBeLessThan(10_000);
     expect(repairLlm.invoke).not.toHaveBeenCalled();
   });
+
+  it('"Answer now" stops the statement in flight (#847)', async () => {
+    const { deps, repairLlm } = setup({ write: [LONG], openSession: killable });
+    const run = new AbortController();
+    const budget = new ResearchBudget(LIMITS, { signal: run.signal });
+    const started = Date.now();
+    const pending = combineFindings(input, { ...deps, budget });
+    setTimeout(() => run.abort(), 1_500);
+    const out = await pending;
+    expect(out.stoppedBy?.cap).toBe('user');
+    expect(out.data).toBeNull();
+    expect(Date.now() - started).toBeLessThan(10_000);
+    expect(repairLlm.invoke).not.toHaveBeenCalled();
+  });
 });
