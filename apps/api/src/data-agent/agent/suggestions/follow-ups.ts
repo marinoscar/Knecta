@@ -12,7 +12,8 @@ import {
 import type { DimensionField } from '../../../ontologies/suggestions/dimensions';
 import { compileDenyPatterns } from '../../../ontologies/value-index/deny-patterns';
 import type { Evidence } from '../evidence/types';
-import type { StepResultData } from '../types';
+import type { PeriodCoverage, StepResultData } from '../types';
+import { addDays, addMonths, endOf, startOf, type DateUnit } from '../utils/date-expression';
 
 /**
  * Follow-up questions under a data answer (DA4.22, #356). Pure: no I/O, no
@@ -28,6 +29,10 @@ import type { StepResultData } from '../types';
  *   the grouping field is not sensitive (value-index deny patterns); the
  *   value comes from the result row already shown.
  * A kind that cannot be built is omitted; an empty list is valid.
+ *
+ * When the data has nothing for the period (#855), the one follow-up is the
+ * same question for the latest full period the data has (`compare`): the
+ * person decides to look at another period, the agent never does.
  *
  * Spec: docs/specs/DATA_AGENT.md, "Suggested questions".
  */
@@ -52,6 +57,9 @@ export interface BuildFollowUpsInput {
   resultData?: Record<number, StepResultData> | null;
   /** Value-index deny patterns: a matching field is never a dimension or a `detail` filter. */
   denyPatterns?: ReadonlyArray<string>;
+  /** Period coverage of the answer, and the UTC date of the run (#855). */
+  periodCoverage?: PeriodCoverage | null;
+  today?: string;
   /** Display names the business model gives to fields (#856). */
   fieldNames?: FieldNames;
 }
@@ -143,6 +151,40 @@ export function previousPeriod(timeWindow: string | null | undefined): string | 
   return null;
 }
 
+/**
+ * The latest period of the same length that the data has in full, named the
+ * way a person names it, or null when there is none (#855). `max` later than
+ * today counts as today.
+ */
+export function latestFullPeriod(coverage: PeriodCoverage | null | undefined, today: string): string | null {
+  for (const { overlap, requested, covered } of coverage?.filters ?? []) {
+    if (overlap !== 'none' || !requested.from || !requested.to || !covered.max) continue;
+    const { from, to } = requested;
+    const last = covered.max < today ? covered.max : today;
+    const from0 = startOf('month', from);
+    const wholeMonths = from === from0 && to === endOf('month', to);
+    const months = (Number(to.slice(0, 4)) - Number(from.slice(0, 4))) * 12 + Number(to.slice(5, 7)) - Number(from.slice(5, 7)) + 1;
+    let start: string;
+    let end: string;
+    let text: string;
+    if (wholeMonths) {
+      const unit: DateUnit = months === 12 && from === startOf('year', from) ? 'year' : months === 3 && from === startOf('quarter', from) ? 'quarter' : 'month';
+      // The unit that holds the last day counts only when the data reaches its end
+      end = endOf(unit, last) === last ? last : addDays(startOf(unit, last), -1);
+      start = addMonths(startOf('month', end), 1 - months) ?? end;
+      const [year, month] = [end.slice(0, 4), Number(end.slice(5, 7))];
+      text =
+        unit === 'year' ? year : unit === 'quarter' ? `Q${month / 3} ${year}` : months === 1 ? `${capitalize(MONTHS[month - 1])} ${year}` : `${start} to ${end}`;
+    } else {
+      end = last;
+      start = addDays(last, -Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000));
+      text = start === end ? end : `${start} to ${end}`;
+    }
+    if (!covered.min || start >= covered.min) return text;
+  }
+  return null;
+}
+
 /** The result rows of the answer's last statement (`step-<id>`), or null. */
 function lastResult(input: BuildFollowUpsInput): StepResultData | null {
   const queries = input.evidence?.queries ?? [];
@@ -163,6 +205,10 @@ function detailValue(value: unknown): string | null {
 export function buildFollowUps(input: BuildFollowUpsInput): FollowUp[] {
   const evidence = input.evidence;
   if (!evidence || evidence.queries.length === 0) return [];
+  if (input.periodCoverage?.overlap === 'none') {
+    const period = input.today ? latestFullPeriod(input.periodCoverage, input.today) : null;
+    return period ? [{ text: `Show the same for ${period}`, kind: 'compare' }] : [];
+  }
   // The measure: a pack metric the answer used (applied as defined first)
   const metric = [...evidence.metrics].sort((a, b) => (a.usage === b.usage ? 0 : a.usage === 'verbatim' ? -1 : 1))[0];
   if (!metric) return [];

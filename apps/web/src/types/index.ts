@@ -311,12 +311,34 @@ export interface DataAgentSystemSettings {
   llm?: DataAgentLlmSettings;
   diagnostics?: DiagnosticsSettings;
   /** Answer-time guards; only those the web edits are typed. */
-  guards?: { sourceChanges?: SourceChangesGuardSettings; datasetsOnly?: DatasetsOnlyGuardSettings; [key: string]: unknown };
+  guards?: { sourceChanges?: SourceChangesGuardSettings; datasetsOnly?: DatasetsOnlyGuardSettings; periodCoverage?: PeriodCoverageGuardSettings; [key: string]: unknown };
   [key: string]: unknown;
+}
+
+/** `metadata.periodCoverage` (#855). Dates are ISO days, both ends included; null is an open or unknown end. */
+export interface PeriodCoverage {
+  overlap: 'full' | 'partial' | 'none' | 'inconclusive';
+  filters: Array<{
+    dataset: string;
+    field: string;
+    requested: { from: string | null; to: string | null };
+    covered: { min: string | null; max: string | null };
+    overlap: 'full' | 'partial' | 'none' | 'inconclusive';
+    reason?: string;
+    /** The day the covered dates were read, when that was before the answer. */
+    readOn?: string;
+    subQuestionId?: string;
+  }>;
+  reason?: string;
 }
 
 /** `dataAgent.guards.datasetsOnly` (#736): a query that reads anything but a dataset is not run; default on. */
 export interface DatasetsOnlyGuardSettings {
+  enabled: boolean;
+}
+
+/** `dataAgent.guards.periodCoverage` (#855): compares the period of a question with the dates the data has; default on. */
+export interface PeriodCoverageGuardSettings {
   enabled: boolean;
 }
 
@@ -1599,6 +1621,8 @@ export interface DataChatMessage {
     };
     /** Explicit requirements of the question checked against the SQL (DA3.3); absent when the guard is off. */
     requirements?: RequirementsCheck;
+    /** The period asked for and the dates the data covers (#855); absent when no query has a period or the guard is off. */
+    periodCoverage?: PeriodCoverage;
     /** Limitations of the answer, built in code (`utils/result-caveats.ts`); shown under the answer (DA4.5). */
     caveats?: string[];
     /** Evidence receipt of a data answer (DA4.4); absent on other messages and older ones. */

@@ -355,8 +355,8 @@ function groupByMessage<T extends { messageId: string | null }>(rows: readonly T
 
 /**
  * Literals the message itself recorded as values of the data: the filter
- * values of its evidence (and of each research finding's) and the literals an
- * empty-result repair changed. They are removed from free text like
+ * values of its evidence (and of each research finding's), the literals an
+ * empty-result repair changed and the dates the data covers. They are removed from free text like
  * value-index values.
  */
 export function literalsOfMessage(metadata: unknown): string[] {
@@ -372,6 +372,15 @@ export function literalsOfMessage(metadata: unknown): string[] {
   const filters = (evidence: any) => {
     for (const f of Array.isArray(evidence?.filters) ? evidence.filters : []) add(f?.value);
   };
+  // The dates the data covers (#855); the period asked for comes from the question and today
+  const covered = (range: any) => {
+    add(range?.min);
+    add(range?.max);
+  };
+  const periods = (coverage: any) => {
+    for (const f of Array.isArray(coverage?.filters) ? coverage.filters : []) covered(f?.covered);
+  };
+  periods(meta.periodCoverage);
   filters(meta.evidence);
   for (const finding of Array.isArray(meta.research?.report?.findings) ? meta.research.report.findings : []) filters(finding?.evidence);
   for (const step of Array.isArray(meta.stepResults) ? meta.stepResults : []) {
@@ -379,6 +388,8 @@ export function literalsOfMessage(metadata: unknown): string[] {
       add(change?.from);
       add(change?.to);
     }
+    for (const range of Array.isArray(step?.emptyResultProbe?.ranges) ? step.emptyResultProbe.ranges : []) covered(range);
+    periods(step?.periodCoverage);
   }
   return [...out];
 }

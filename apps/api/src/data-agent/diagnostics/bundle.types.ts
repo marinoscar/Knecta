@@ -487,6 +487,28 @@ const ChecksSchema = z.object({
       .optional(),
     /** Absent when the guard is off or no statement was looked at (#736). Counts only: what was refused may be any name the model wrote. */
     datasetsOnly: z.object({ checked: boolOrNull, statements: numOrNull, refusedStatements: numOrNull, inconclusive: numOrNull }).optional(),
+    /**
+     * Absent when the guard is off or no query asked for a period (#855).
+     * `overlap` and `reason` are codes. The dates (`requested`, `covered`) are
+     * in the full level only.
+     */
+    periodCoverage: z
+      .object({
+        overlap: strOrNull,
+        reason: strOrNull,
+        filters: z.array(
+          z.object({
+            dataset: strOrNull,
+            field: strOrNull,
+            subQuestionId: strOrNull,
+            overlap: strOrNull,
+            reason: strOrNull,
+            requested: TextOrNull,
+            covered: TextOrNull,
+          }),
+        ),
+      })
+      .optional(),
     fanOut: z.array(z.object({ stepId: numOrNull, classification: strOrNull, measureDatasets: names, reasons: z.array(Text) })),
   }),
   /** `metadata.evidence` without its SQL (see `queries`) and without concept definitions. */

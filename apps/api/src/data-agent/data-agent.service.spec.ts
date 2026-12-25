@@ -868,6 +868,23 @@ describe('DataAgentService', () => {
       expect(JSON.stringify(data.meta)).not.toMatch(/ACME|revenue|SELECT|The answer/);
     });
 
+    it('holds no date of the period or of the data (#855)', async () => {
+      mockPrisma.dataChatMessage.update.mockResolvedValue({
+        id: 'msg-1',
+        chatId: mockChatId,
+        chat: { ownerId: mockUserId, ontologyId: mockOntologyId, benchmarkId: null },
+      } as any);
+      mockPrisma.auditEvent.create.mockResolvedValue({} as any);
+      const periodCoverage = {
+        overlap: 'none',
+        filters: [{ dataset: 'orders', field: 'order_date', requested: { from: '2026-07-01', to: '2026-09-30' }, covered: { min: '2023-01-02', max: '2026-05-31' }, overlap: 'none' }],
+      };
+      await service.updateAssistantMessage('msg-1', 'There is no data for 2026-07-01 to 2026-09-30.', { ...metadata, periodCoverage }, 'complete');
+      const { data } = mockPrisma.auditEvent.create.mock.calls[0][0] as any;
+      expect(data.meta.outcome).toBe('answer');
+      expect(JSON.stringify(data)).not.toMatch(/\d{4}-\d{2}-\d{2}/);
+    });
+
     it('records clarification and error outcomes', async () => {
       mockPrisma.auditEvent.create.mockResolvedValue({} as any);
       mockPrisma.dataChatMessage.update.mockResolvedValue({
@@ -969,6 +986,21 @@ describe('DataAgentService', () => {
       const { messages } = await service.getSharedChat('token');
       expect((messages[0].metadata as any).stepResults.map((r: any) => r.stepId)).toEqual([1]);
       expect(JSON.stringify(messages)).not.toMatch(/customer row|order row/);
+    });
+
+    it('shows no period coverage of the steps or the answer (#855)', async () => {
+      const periodCoverage = { overlap: 'none', filters: [{ covered: { min: '2023-01-02', max: '2026-05-31' } }] };
+      mockPrisma.dataChatShare.findFirst.mockResolvedValue({ id: 's', chatId: mockChatId, isActive: true, expiresAt: null, createdAt: new Date() } as any);
+      mockPrisma.dataChatShare.update.mockResolvedValue({} as any);
+      const metadata = { periodCoverage, stepResults: [{ stepId: 1, periodCoverage }] };
+      mockPrisma.dataChat.findUnique.mockResolvedValue({
+        name: 'c',
+        ontology: null,
+        messages: [{ role: 'assistant', content: 'a', status: 'complete', createdAt: new Date(), metadata, llmTraces: [] }],
+      } as any);
+      const { messages } = await service.getSharedChat('token');
+      expect((messages[0].metadata as any).stepResults).toHaveLength(1);
+      expect(JSON.stringify(messages)).not.toContain('2026-05-31');
     });
   });
 

@@ -31,6 +31,8 @@ import { resolveQuestion, type ResolvedQuestion } from './conversation/resolve-q
 import { buildTurnSummary } from './conversation/turn-summary';
 import { requirementsMetadata } from './utils/question-requirements';
 import { preferencesFromClarification } from './utils/clarification-preferences';
+import { coverageOfSteps } from './utils/period-coverage';
+import { utcDay } from './prompts/output-rules.prompt';
 import { buildFollowUps } from './suggestions/follow-ups';
 import { DEFAULT_RESEARCH_SETTINGS, type ResearchSettings } from '../../common/schemas/settings.schema';
 import type { PriceOverride } from '../../llm/pricing';
@@ -412,6 +414,9 @@ export class DataAgentAgentService {
       ? { ...discoveryResult, decisions: contextPack.decisions }
       : discoveryResult;
 
+    // #855: one "today" for every prompt and check of the run
+    const today = utcDay(new Date(startedAt));
+
     // ── Step 5: Build and invoke multi-phase graph ──
     // One model per phase (DA2.9): each phase gets its own model and reasoning
     // effort from agentConfigs.dataAgent[provider].phases, else the code defaults.
@@ -470,6 +475,7 @@ export class DataAgentAgentService {
         clarificationRound,
         ontologyDatasetNames,
         datasetNames,
+        today,
         discoveryResult: storedDiscovery,
         startedAt,
         activityOptions,
@@ -534,6 +540,7 @@ export class DataAgentAgentService {
         ontologyDatasetNames,
         userPreferences: effectivePreferences,
         clarificationRound,
+        today,
       });
 
       // ── A model call timed out after its retries (DA5.1): the message fails, naming the step and the limit ──
@@ -643,6 +650,7 @@ export class DataAgentAgentService {
         ...(finalState.stepResults ?? []).map((r: { repairedSql?: string }) => r.repairedSql),
       ]);
 
+      const periodCoverage = coverageOfSteps(finalState.stepResults);
       const sourceChangesOutcome = sourceChanges?.outcome() ?? null;
       const datasetsOnlyOutcome = datasetsOnly.outcome();
       const caveats = [
@@ -676,6 +684,8 @@ export class DataAgentAgentService {
         ...(requirementsMetadata(finalState.requirementsReport, finalState.questionRequirements)
           ? { requirements: requirementsMetadata(finalState.requirementsReport, finalState.questionRequirements) }
           : {}),
+        // Period coverage (#855): the dates asked for and the dates the data has (never logged)
+        ...(periodCoverage ? { periodCoverage } : {}),
         ...(explainerOutput?.answerCheck ? { answerCheck: explainerOutput.answerCheck } : {}),
         ...(verifiedQueryUsed ? { verifiedQueryUsed } : {}),
         // Evidence receipt (DA4.4): data answers only (the Explainer's data path builds it)
@@ -719,6 +729,8 @@ export class DataAgentAgentService {
           packDatasets: contextPack.datasets,
           resultData: finalState.resultData,
           denyPatterns: agentSettings.valueIndexDenyPatterns,
+          periodCoverage,
+          today,
           fieldNames: await this.fieldNames(ontology.id, explainerOutput.evidence.datasets),
         });
         if (followUps.length > 0) metadata.followUps = followUps;
@@ -872,6 +884,8 @@ export class DataAgentAgentService {
     clarificationRound: number;
     ontologyDatasetNames: string[];
     datasetNames: string[];
+    /** The UTC date of the run (#855). */
+    today: string;
     discoveryResult: DiscoveryResult;
     startedAt: number;
     /** DA5.1: activity, time limit and visible retries of the run. */
@@ -976,6 +990,7 @@ export class DataAgentAgentService {
         ontologyDatasetNames: ctx.ontologyDatasetNames,
         conversationContext: ctx.conversationContext,
         clarificationRound: ctx.clarificationRound,
+        today: ctx.today,
       });
       // A model call of the run itself (scope, reflection, combine, report) timed out after its retries (DA5.1)
       const timedOut = tracer.timeoutFailure();
@@ -1052,6 +1067,7 @@ export class DataAgentAgentService {
       const metadata: DataAgentMessageMetadata = {
         ...common,
         research: researchMeta,
+        ...(run.periodCoverage ? { periodCoverage: run.periodCoverage } : {}),
         ...(report?.evidence ? { evidence: report.evidence } : {}),
         ...(caveats.length ? { caveats } : {}),
         ...(run.cannotAnswer
