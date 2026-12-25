@@ -96,6 +96,7 @@ const SKIP_REASONS: Record<BulkSkipReason, string> = {
   not_in_model: 'It was rejected or removed from the model.',
   dataset_not_found: 'Its dataset is no longer in the model.',
   llm_error: 'The AI model did not answer for this batch. Try again later.',
+  llm_timeout: 'The AI model took too long for this batch. Try again later.',
   invalid_response: 'The AI model answered in a form Knecta could not read. Try again.',
 };
 
@@ -199,7 +200,7 @@ export function BulkSynonymsDialog({
             message: `Too many suggestion requests. Try again in ${plural(wait, 'second', 'seconds')}.`,
             retry: true,
           });
-        } else if (err instanceof ApiError && err.status === 502 && err.kind !== 'unavailable') {
+        } else if (err instanceof ApiError && (err.code === 'suggestions_failed' || err.code === 'llm_timeout')) {
           setLoadError({
             message:
               'The AI model could not suggest synonyms for any batch. Nothing was changed. Try again.',

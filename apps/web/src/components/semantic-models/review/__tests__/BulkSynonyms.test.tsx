@@ -83,11 +83,14 @@ let suggestCalls: Record<string, unknown>[];
 let bulkCalls: { body: Record<string, unknown>; ifMatch: string | null }[];
 let suggestReply: () => Response;
 let saveReply: () => Response;
+/** The job of the request, ended. */
+let jobReply: () => Promise<unknown>;
 
 function serve() {
   suggestCalls = [];
   bulkCalls = [];
   suggestReply = () => HttpResponse.json({ data: answer() });
+  jobReply = async () => ({ jobId: 'job-1', mode: 'grounded', progress: { status: 'completed', errorCode: null }, result: (await suggestReply().json()).data });
   saveReply = () =>
     HttpResponse.json({
       data: {
@@ -109,8 +112,11 @@ function serve() {
     ),
     http.post('*/api/semantic-models/:id/suggestions/synonyms', async ({ request }) => {
       suggestCalls.push((await request.json()) as Record<string, unknown>);
-      return suggestReply();
+      const reply = suggestReply();
+      if (!reply.ok) return reply;
+      return HttpResponse.json({ data: { jobId: 'job-1', progress: { status: 'running' } } }, { status: 202 });
     }),
+    http.get('*/api/semantic-models/:id/suggestions/synonyms/job-1', async () => HttpResponse.json({ data: await jobReply() })),
     http.post('*/api/semantic-models/:id/elements/bulk', async ({ request }) => {
       bulkCalls.push({ body: (await request.json()) as Record<string, unknown>, ifMatch: request.headers.get('If-Match') });
       return saveReply();
@@ -353,8 +359,8 @@ describe('Bulk synonyms (SMS.4)', () => {
     expect(suggestCalls).toHaveLength(2);
   });
 
-  it('shows an error with Retry when every batch failed (502)', async () => {
-    suggestReply = () => HttpResponse.json({ code: 'SUGGESTIONS_FAILED', message: 'failed', details: { traceIds: [], batches: 2 } }, { status: 502 });
+  it('shows an error with Retry when every batch failed', async () => {
+    jobReply = async () => ({ jobId: 'job-1', mode: 'grounded', progress: { status: 'failed', errorCode: 'suggestions_failed' }, result: answer({ items: [] }) });
     renderDialog();
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent('could not suggest synonyms for any batch');

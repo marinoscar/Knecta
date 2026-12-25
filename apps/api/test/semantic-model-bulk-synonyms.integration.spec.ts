@@ -2,7 +2,7 @@
  * SMS.4 (#463): HTTP contract of bulk synonym suggestions
  * (`POST /api/semantic-models/:id/suggestions/synonyms`) and of the bulk
  * element action `add_synonyms`: RBAC, body validation, batching, partial
- * failure, 502 when every batch fails, the 5-per-minute limit, no write on
+ * failure, a failed job when every batch fails, the 5-per-minute limit, no write on
  * suggest, all-or-nothing save with If-Match, and audit and logs without
  * text. Prisma is mocked with an in-memory store; the chat model is a fake.
  */
@@ -19,7 +19,9 @@ import { checkOssieDocument } from '../src/semantic-models/agent/osi/ossie-docum
 import { validateAndFixModel } from '../src/semantic-models/agent/validation/structural-validator';
 import { LlmService } from '../src/llm/llm.service';
 import { AgentService } from '../src/semantic-models/agent/agent.service';
+import { JobRunner } from '../src/common/jobs/job-runner';
 import { SuggestionsService } from '../src/semantic-models/suggestions/suggestions.service';
+import { SYNONYM_JOB } from '../src/semantic-models/suggestions/synonym-jobs.service';
 import { bulkPromptFields, creative, fakeSuggestLlm, grounded } from '../src/semantic-models/suggestions/__tests__/fake-suggest-llm';
 import { SystemSettingsService } from '../src/settings/system-settings/system-settings.service';
 
@@ -73,7 +75,7 @@ describe('Bulk synonym suggestions and add_synonyms (Integration, SMS.4)', () =>
     await store.semanticModel.create({
       data: { id: MODEL_ID, name: 'shop', connectionId: 'c0a80101-0000-4000-8000-000000000001', databaseName: 'db', model: doc, modelVersion: 4, generationContext: SAVED },
     });
-    for (const t of ['semanticModel', 'semanticModelElement', 'semanticModelRun', 'auditEvent'] as const) {
+    for (const t of ['semanticModel', 'semanticModelElement', 'semanticModelRun', 'semanticModelSuggestionJob', 'auditEvent'] as const) {
       for (const op of ['findUnique', 'findFirst', 'findMany', 'count', 'create', 'createMany', 'update', 'updateMany', 'deleteMany', 'groupBy']) {
         if (context.prismaMock[t][op] && store[t][op]) {
           const impl = store[t][op];
@@ -129,6 +131,14 @@ describe('Bulk synonym suggestions and add_synonyms (Integration, SMS.4)', () =>
       .map((c: any[]) => c[0].data)
       .filter((d: any) => d.action === 'semantic_model.element_reviewed');
 
+  /** Starts a job (202), waits for it and reads it. */
+  async function suggest(accessToken: string, body: Record<string, unknown>) {
+    const started = await request(server()).post(suggestUrl).set(authHeader(accessToken)).send(body).expect(202);
+    const { jobId } = started.body.data;
+    await context.app.get(JobRunner).held(SYNONYM_JOB).get(jobId)?.run?.done;
+    return (await request(server()).get(`${suggestUrl}/${jobId}`).set(authHeader(accessToken)).expect(200)).body.data;
+  }
+
   describe('POST /suggestions/synonyms', () => {
     it('401 without a token; 403 without semantic_models:write', async () => {
       await request(server()).post(suggestUrl).send({}).expect(401);
@@ -139,12 +149,12 @@ describe('Bulk synonym suggestions and add_synonyms (Integration, SMS.4)', () =>
       expect(fake.prompts).toHaveLength(0);
     });
 
-    it('200: every field without synonyms, one batch per dataset; nothing written; one audit without text', async () => {
+    it('202: every field without synonyms, one batch per dataset; nothing written; one audit without text', async () => {
       const user = await createMockContributorUser(context);
       const before = JSON.stringify(model());
       const logSpies = (['log', 'warn', 'error', 'debug', 'verbose'] as const).map((m) => jest.spyOn(Logger.prototype, m));
-      const res = await request(server()).post(suggestUrl).set(authHeader(user.accessToken)).send({ mode: 'grounded' }).expect(200);
-      const body = res.body.data;
+      const { progress, result: body } = await suggest(user.accessToken, { mode: 'grounded' });
+      expect(progress.status).toBe('completed');
 
       expect(fake.prompts.map(bulkPromptFields)).toEqual([
         ['customer_id', 'name'],
@@ -193,28 +203,24 @@ describe('Bulk synonym suggestions and add_synonyms (Integration, SMS.4)', () =>
       store.semanticModelElement.rows.push(
         ...['a1', 'a2', 'a3', 'a4'].map((n) => ({ ...JSON.parse(JSON.stringify(row('field', 'orders.amount'))), id: `5a1b2c3d-0000-4000-8000-00000000000${n[1]}`, key: `orders.${n}` })),
       );
-      const res = await request(server()).post(suggestUrl).set(authHeader(user.accessToken)).send({ datasets: ['orders'] }).expect(200);
+      const { result } = await suggest(user.accessToken, { datasets: ['orders'] });
       expect(fake.prompts.map((p) => bulkPromptFields(p).length)).toEqual([5, 3]);
-      expect(res.body.data.fieldCount).toBe(8);
+      expect(result.fieldCount).toBe(8);
     });
 
-    it('a failed batch is skipped with llm_error; 502 when every batch fails', async () => {
+    it('a failed batch is skipped with llm_error; the job fails when every batch fails', async () => {
       const user = await createMockContributorUser(context);
       jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
       failFor = 'note_id';
-      const res = await request(server()).post(suggestUrl).set(authHeader(user.accessToken)).send({}).expect(200);
-      expect(res.body.data.skipped).toEqual([
+      const { result } = await suggest(user.accessToken, {});
+      expect(result.skipped).toEqual([
         { elementId: row('field', 'notes.note_id').id, dataset: 'notes', field: 'note_id', reason: 'llm_error' },
         { elementId: row('field', 'notes.body').id, dataset: 'notes', field: 'body', reason: 'llm_error' },
       ]);
-      expect(res.body.data.items).toHaveLength(6);
+      expect(result.items).toHaveLength(6);
 
-      const all = await request(server())
-        .post(suggestUrl)
-        .set(authHeader(user.accessToken))
-        .send({ elementIds: [row('field', 'notes.note_id').id] })
-        .expect(502);
-      expect(all.body.code).toBe('SUGGESTIONS_FAILED');
+      const all = await suggest(user.accessToken, { elementIds: [row('field', 'notes.note_id').id] });
+      expect(all.progress).toMatchObject({ status: 'failed', errorCode: 'suggestions_failed' });
       expect(suggestionAudits().map((a: any) => a.meta.outcome)).toEqual(['partial', 'failed']);
     });
 
@@ -240,7 +246,7 @@ describe('Bulk synonym suggestions and add_synonyms (Integration, SMS.4)', () =>
     it('429 after 5 bulk requests per user per minute; the single-element limit is separate', async () => {
       const user = await createMockContributorUser(context);
       const body = { elementIds: [row('field', 'notes.body').id] };
-      for (let i = 0; i < 5; i++) await request(server()).post(suggestUrl).set(authHeader(user.accessToken)).send(body).expect(200);
+      for (let i = 0; i < 5; i++) await suggest(user.accessToken, body);
       const res = await request(server()).post(suggestUrl).set(authHeader(user.accessToken)).send(body).expect(429);
       expect(res.body.details?.retryAfterSeconds).toBeGreaterThan(0);
       expect(fake.prompts).toHaveLength(5);
