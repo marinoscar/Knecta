@@ -255,6 +255,9 @@ export const SystemSettingsSchema = component(
       traces: z.object({
         retentionDays: z.number(),
       }),
+      llm: z.object({
+        callTimeoutSeconds: z.number(),
+      }),
     }),
     ontologyDoctor: z.object({
       enabled: z.boolean(),

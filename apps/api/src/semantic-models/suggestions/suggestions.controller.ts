@@ -1,5 +1,5 @@
 import { Body, Controller, Get, HttpCode, HttpStatus, Param, ParseUUIDPipe, Post } from '@nestjs/common';
-import { ApiExtraModels, ApiOperation, ApiParam, ApiResponse, getSchemaPath } from '@nestjs/swagger';
+import { ApiOperation, ApiParam, ApiResponse } from '@nestjs/swagger';
 import { Auth } from '../../auth/decorators/auth.decorator';
 import { AcceptsLargeBody, LARGE_BODY_413, LARGE_BODY_DESCRIPTION } from '../../common/body-limit/large-body';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
@@ -9,26 +9,13 @@ import { SemanticModelElementsService } from '../elements/semantic-model-element
 import { SuggestionsService } from './suggestions.service';
 import { SynonymJobsService } from './synonym-jobs.service';
 import type { RequestUser } from '../../auth/interfaces/authenticated-user.interface';
-import { JobProgressDto } from '../../common/jobs/job-progress.dto';
 import { ApiTag } from '../../openapi/api-tags';
 import { ApiData } from '../../openapi/response-schema';
-import { BulkSynonymsSchema, TextSuggestionsSchema } from '../semantic-models.responses';
+import { SynonymJobSchema, SynonymJobStateSchema, TextSuggestionsSchema } from '../semantic-models.responses';
 
-const PROGRESS = { $ref: getSchemaPath(JobProgressDto) };
-const JOB_STARTED = { properties: { jobId: { type: 'string', format: 'uuid' }, progress: PROGRESS } };
-const SYNONYM_JOB_SCHEMA = {
-  properties: {
-    jobId: { type: 'string', format: 'uuid' },
-    mode: { type: 'string', enum: ['grounded', 'creative'] },
-    progress: PROGRESS,
-    result: { type: 'object', nullable: true, description: 'Null while the job runs, and when it ended before the fields were read' },
-  },
-};
 const SYNONYM_JOB_DESCRIPTION =
-  '{ jobId, mode, progress, result }. `result`: { items: [{ elementId, dataset, field, suggestions: [{ text, kind, reason, conflict? }] }], ' +
-  'skipped: [{ elementId?, dataset, field?, reason: not_found|not_a_field|not_in_model|dataset_not_found|llm_error|llm_timeout|invalid_response }], ' +
-  'contextUsed, traceIds, truncated, batches, fieldCount }; of a job that was cancelled or cut short, what was answered until then. Steps: ' +
-  'read_fields, ask_model (fields), check_suggestions. Codes: suggestions_failed (every model call failed), llm_timeout (every one took too long), ' +
+  'The job. `result` of one that was cancelled or cut short: what was answered until then. Steps: read_fields, ask_model (fields), ' +
+  'check_suggestions. Codes: suggestions_failed (every model call failed), llm_timeout (every one took too long), ' +
   'context_exceeds_model_window, interrupted, internal';
 
 /**
@@ -36,7 +23,6 @@ const SYNONYM_JOB_DESCRIPTION =
  * or field (SMA.4, #622: also a relationship or metric); SMS.4 (#463): synonyms for many fields, in a background job (#827).
  */
 @ApiTag('MODEL_SUGGESTIONS')
-@ApiExtraModels(JobProgressDto)
 @Controller('semantic-models/:id')
 export class SuggestionsController {
   constructor(
@@ -104,8 +90,7 @@ export class SuggestionsController {
       LARGE_BODY_DESCRIPTION,
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiData(BulkSynonymsSchema, { description: '{ items: [{ elementId, dataset, field, suggestions: [{ text, kind, reason, conflict? }] }], skipped: [{ elementId?, dataset, field?, ' +
-      'reason: not_found|not_a_field|not_in_model|dataset_not_found|llm_error|invalid_response }], contextUsed, traceIds, truncated, batches, fieldCount }' })
+  @ApiData(SynonymJobStateSchema, { status: 202, description: 'The job, which has started' })
   @ApiResponse({ status: 400, description: 'Invalid body' })
   @ApiResponse({ status: 404, description: 'Model not found' })
   @ApiResponse({ status: 409, description: 'MODEL_EMPTY, or SUGGESTIONS_RUNNING: a job of yours on this model runs (details.jobId)' })
@@ -131,7 +116,7 @@ export class SuggestionsController {
     description: 'Your own latest job on the model, running or ended: the same answer as by its id. A job is deleted 24 hours after it ended.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiResponse({ status: 200, description: SYNONYM_JOB_DESCRIPTION, schema: SYNONYM_JOB_SCHEMA })
+  @ApiData(SynonymJobSchema, { description: SYNONYM_JOB_DESCRIPTION })
   @ApiResponse({ status: 404, description: 'SUGGESTIONS_NOT_FOUND: you have no job on this model' })
   async latestSynonymJob(@Param('id', ParseUUIDPipe) id: string, @CurrentUser('id') userId: string) {
     return this.jobs.latest(id, userId);
@@ -147,7 +132,7 @@ export class SuggestionsController {
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiParam({ name: 'jobId', type: String, format: 'uuid' })
-  @ApiResponse({ status: 200, description: SYNONYM_JOB_DESCRIPTION, schema: SYNONYM_JOB_SCHEMA })
+  @ApiData(SynonymJobSchema, { description: SYNONYM_JOB_DESCRIPTION })
   @ApiResponse({ status: 404, description: 'SUGGESTIONS_NOT_FOUND: no such job on this model, or it is not yours to read' })
   async synonymJob(@Param('id', ParseUUIDPipe) id: string, @Param('jobId', ParseUUIDPipe) jobId: string, @CurrentUser() user: RequestUser) {
     return this.jobs.get(id, jobId, user);
@@ -164,7 +149,7 @@ export class SuggestionsController {
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiParam({ name: 'jobId', type: String, format: 'uuid' })
-  @ApiResponse({ status: 202, description: 'The job, which is stopping (`canCancel` is false)', schema: JOB_STARTED })
+  @ApiData(SynonymJobStateSchema, { status: 202, description: 'The job, which is stopping (`canCancel` is false)' })
   @ApiResponse({ status: 404, description: 'SUGGESTIONS_NOT_FOUND: no such job on this model, or it is not yours to stop' })
   @ApiResponse({ status: 409, description: 'SUGGESTIONS_NOT_RUNNING: the job has already ended' })
   async cancelSynonymJob(@Param('id', ParseUUIDPipe) id: string, @Param('jobId', ParseUUIDPipe) jobId: string, @CurrentUser() user: RequestUser) {
