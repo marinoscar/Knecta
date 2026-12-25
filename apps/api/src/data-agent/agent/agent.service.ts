@@ -8,7 +8,8 @@ import { SandboxService } from '../../sandbox/sandbox.service';
 import { DataAgentService } from '../data-agent.service';
 import { MESSAGES_NEWEST_FIRST } from '../message-order';
 import { buildDataAgentGraph } from './graph';
-import { semanticContextFromPack } from './utils/semantic-context-from-pack';
+import { packState } from './utils/pack-state';
+import type { CoverageRetry } from './utils/coverage-retry';
 import { createWebSearchTool } from './tools';
 import { DataAgentMessageMetadata, DiscoveryResult, JoinPlanArtifact, RoutingInfo, ConceptCoverageInfo } from './types';
 import { SOURCE_CHANGED, SourceChangeGuard } from './utils/source-changes';
@@ -16,10 +17,9 @@ import { datasetsOnlyCaveats, sourceChangesCaveats } from './utils/result-caveat
 import { datasetsOnlyRecorder } from './utils/datasets-only';
 import { DoctorReadService } from '../../ontologies/doctor/doctor-read.service';
 import { DataAgentTracer } from './utils/data-agent-tracer';
-import type { SemanticContext } from './prompts/metrics.prompt';
 import { GroundingService } from '../../ontologies/grounding/grounding.service';
 import { JoinPathResolverService } from '../../ontologies/join-paths/join-path-resolver.service';
-import type { ContextPack } from '../../ontologies/grounding/grounding.types';
+import type { ContextPack, GroundingOptions } from '../../ontologies/grounding/grounding.types';
 import { detectVerifiedQueryUsed } from './utils/verified-query-label';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
 import { GuardSettings, resolveDataAgentSettings } from '../../common/schemas/settings.schema';
@@ -353,15 +353,19 @@ export class DataAgentAgentService {
       semanticModel,
     });
     diagnosticsRun.versions = versions;
+    const groundingOptions: GroundingOptions = {
+      databaseType,
+      ...(sources ? { sources } : {}),
+      ...(options.excludeVerifiedQueryIds?.length ? { excludeVerifiedQueryIds: options.excludeVerifiedQueryIds } : {}),
+    };
     const contextPack = await this.groundingService.buildContextPack(
       ontology.id,
       userQuestion,
       previousMessages.map((m) => ({ role: m.role, content: m.content, metadata: m.metadata })),
       effectivePreferences,
-      options.excludeVerifiedQueryIds?.length
-        ? { databaseType, ...(sources ? { sources } : {}), excludeVerifiedQueryIds: options.excludeVerifiedQueryIds }
-        : { databaseType, ...(sources ? { sources } : {}) },
+      groundingOptions,
     );
+    const coverageRetry = this.coverageRetry(ontology.id, agentSettings.guards, groundingOptions);
 
     versions.graphVersion = contextPack.graphVersion ?? null;
 
@@ -390,14 +394,6 @@ export class DataAgentAgentService {
     activity('grounding', 'datasets_found', namesSummary(datasetNames));
     activity('grounding', 'joins_resolved', { count: contextPack.relationships?.length ?? 0 });
     activity('grounding', 'examples_matched', { count: contextPack.verifiedExamples?.length ?? 0 });
-    const relevantDatasetDetails = contextPack.datasets.map((ds) => ({
-      name: ds.name,
-      description: ds.description,
-      source: ds.source,
-      yaml: ds.yaml,
-      ...queryDatasetFields(ds),
-    }));
-    const semanticContext = this.semanticContextFromPack(contextPack);
     // Every dataset name of the ontology (cached topology, no YAML): the Planner may
     // name a dataset outside the pack, and grounding validates every name against it.
     const ontologyDatasetNames = await this.loadOntologyDatasetNames(ontology.id);
@@ -405,9 +401,10 @@ export class DataAgentAgentService {
     const discoveryResult = this.discoveryResultFromPack(contextPack, effectivePreferences.length);
     onEvent({ type: 'discovery_complete', ...discoveryResult });
     // DIAG2.1: the grounding decisions are stored with the message, not streamed with the event above
-    const storedDiscovery: DiscoveryResult = contextPack.decisions
-      ? { ...discoveryResult, decisions: contextPack.decisions }
-      : discoveryResult;
+    const storedDiscoveryOf = (pack: ContextPack): DiscoveryResult => ({
+      ...this.discoveryResultFromPack(pack, effectivePreferences.length),
+      ...(pack.decisions ? { decisions: pack.decisions } : {}),
+    });
 
     // ── Step 5: Build and invoke multi-phase graph ──
     // One model per phase (DA2.9): each phase gets its own model and reasoning
@@ -458,7 +455,8 @@ export class DataAgentAgentService {
         clarificationRound,
         ontologyDatasetNames,
         datasetNames,
-        discoveryResult: storedDiscovery,
+        discoveryResult: storedDiscoveryOf(contextPack),
+        coverageRetry,
         startedAt,
         activityOptions,
         withActivity,
@@ -494,6 +492,7 @@ export class DataAgentAgentService {
       evidenceInPrompt: agentSettings.evidenceInPrompt,
       sqlErrors,
       ...(sourceChanges ? { sourceChanges } : {}),
+      coverageRetry,
       // #649: results of several connections are complete or refused
       ...(sources ? { combineInputRowCap: agentSettings.research.intermediateRowCap } : {}),
     });
@@ -515,14 +514,16 @@ export class DataAgentAgentService {
         ...(sources ? { sources } : {}),
         conversationContext,
         previousTurn,
-        relevantDatasets: datasetNames,
-        relevantDatasetDetails,
-        semanticContext,
-        contextPack,
+        ...packState(contextPack),
         ontologyDatasetNames,
         userPreferences: effectivePreferences,
         clarificationRound,
       });
+
+      // The pack the run ended with: a second look for missing data may have made it larger (#852)
+      const finalPack: ContextPack = finalState.contextPack ?? contextPack;
+      const storedDiscovery = storedDiscoveryOf(finalPack);
+      const finalDatasetNames = finalPack.datasets.map((d) => d.name);
 
       // ── A model call timed out after its retries (DA5.1): the message fails, naming the step and the limit ──
       const timedOut = tracer.timeoutFailure();
@@ -551,7 +552,7 @@ export class DataAgentAgentService {
           withActivity({
             toolCalls: finalState.toolCalls || [],
             tokensUsed: finalState.tokensUsed || { prompt: 0, completion: 0, total: 0 },
-            datasetsUsed: datasetNames,
+            datasetsUsed: finalDatasetNames,
             plan: finalState.plan,
             clarificationQuestions: questions,
             revisionsUsed: 0,
@@ -625,7 +626,7 @@ export class DataAgentAgentService {
       }
 
       // Label the answer when its SQL matches a retrieved verified query (DA2.15)
-      const verifiedQueryUsed = detectVerifiedQueryUsed(contextPack.verifiedExamples, [
+      const verifiedQueryUsed = detectVerifiedQueryUsed(finalPack.verifiedExamples, [
         ...(finalState.querySpecs ?? []).map((q: { fullSql?: string }) => q.fullSql),
         ...(finalState.stepResults ?? []).map((r: { repairedSql?: string }) => r.repairedSql),
       ]);
@@ -638,7 +639,7 @@ export class DataAgentAgentService {
       const metadata: DataAgentMessageMetadata = {
         toolCalls: finalState.toolCalls || [],
         tokensUsed: finalState.tokensUsed || { prompt: 0, completion: 0, total: 0 },
-        datasetsUsed: datasetNames,
+        datasetsUsed: finalDatasetNames,
         plan: finalState.plan || undefined,
         joinPlan: finalState.joinPlan || undefined,
         stepResults: finalState.stepResults || undefined,
@@ -680,8 +681,8 @@ export class DataAgentAgentService {
         // Executed queries (DA4.20): every statement that ran, in run order (never logged)
         ...(finalState.executedQueries?.length ? { executedQueries: finalState.executedQueries } : {}),
         ...sourcesMetadata(sources, finalState.executedQueries),
-        ...(contextPack.verifiedExamples?.length
-          ? { verifiedExamples: contextPack.verifiedExamples.map((e) => ({ id: e.id, score: e.score })) }
+        ...(finalPack.verifiedExamples?.length
+          ? { verifiedExamples: finalPack.verifiedExamples.map((e) => ({ id: e.id, score: e.score })) }
           : {}),
       };
 
@@ -694,7 +695,7 @@ export class DataAgentAgentService {
         querySpecs: finalState.querySpecs,
         stepResults: finalState.stepResults,
         dataLineage: explainerOutput?.dataLineage,
-        metrics: contextPack.metrics,
+        metrics: finalPack.metrics,
       });
       if (turnSummary) metadata.turnSummary = turnSummary;
 
@@ -702,7 +703,7 @@ export class DataAgentAgentService {
       if (agentSettings.suggestionsEnabled && explainerOutput?.evidence && !finalState.cannotAnswer) {
         const followUps = buildFollowUps({
           evidence: explainerOutput.evidence,
-          packDatasets: contextPack.datasets,
+          packDatasets: finalPack.datasets,
           resultData: finalState.resultData,
           denyPatterns: agentSettings.valueIndexDenyPatterns,
         });
@@ -862,6 +863,8 @@ export class DataAgentAgentService {
     withDiagnostics?: WithDiagnostics;
     /** DIAG2.2: collects safe descriptions of the run's SQL errors. */
     sqlErrors?: SqlErrorLog;
+    /** The second look for a missing concept (#852); null when it is off. */
+    coverageRetry?: CoverageRetry | null;
   }): Promise<void> {
     const { chatId, messageId, userQuestion, userId, onEvent, startedAt, agentSettings } = ctx;
     const withActivity = ctx.withActivity ?? (<M extends object>(m: M) => m);
@@ -927,6 +930,7 @@ export class DataAgentAgentService {
           evidenceInPrompt: agentSettings.evidenceInPrompt,
           sqlErrors: ctx.sqlErrors,
           ...(sourceChanges ? { sourceChanges } : {}),
+          coverageRetry: ctx.coverageRetry ?? null,
         },
         limits,
         business: {
@@ -1229,6 +1233,15 @@ export class DataAgentAgentService {
     };
   }
 
+  /** The second look for a missing concept (#852), with the grounding options of the answer; null when it is switched off. */
+  private coverageRetry(ontologyId: string, guards: GuardSettings, options: GroundingOptions): CoverageRetry | null {
+    if (!guards.conceptCoverage.enabled || guards.conceptCoverage.lookAgain?.enabled === false) return null;
+    return {
+      lookAgain: (phrases) => this.groundingService.buildContextPack(ontologyId, phrases.join(' '), [], [], options),
+      extendPack: (pack, addition) => this.groundingService.extendContextPack(pack, addition, options),
+    };
+  }
+
   /** The source changes guard of one answer (OD.17), or null when `dataAgent.guards.sourceChanges` is off: then nothing is read. */
   private sourceChangeGuard(ontologyId: string, guards: GuardSettings): SourceChangeGuard | null {
     if (!guards.sourceChanges?.enabled) return null;
@@ -1319,16 +1332,6 @@ export class DataAgentAgentService {
       );
       return [];
     }
-  }
-
-  /**
-   * Metrics and model context for the Planner and SQL Builder prompts, from
-   * the context pack. Only a version 2 graph has them; null otherwise (unless
-   * the value index has values for the pack), so the prompts stay as they
-   * were for older ontologies.
-   */
-  private semanticContextFromPack(pack: ContextPack): SemanticContext | null {
-    return semanticContextFromPack(pack);
   }
 
   /**

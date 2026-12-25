@@ -10,6 +10,9 @@ export const FULL_QUERY_ROW_CAP = 500;
 /** Rows of a result kept in state (and shown to later phases, including the Explainer) */
 export const STATE_ROW_LIMIT = 100;
 
+/** `routing.escalationReason` when a second look found the data the question lacked (#852). */
+export const COVERAGE_RETRY = 'coverage_retry';
+
 const truncate = (text: string, max: number): string => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 
 /**
@@ -63,7 +66,8 @@ export function buildResultCaveats(
   }
   // Ambiguous date or join answered at the clarification round limit (#147)
   caveats.push(...ambiguousDateCaveats(routing?.ambiguousDate));
-  if (routing?.escalated) {
+  // The second look for missing data (#852) has its own caveat (`conceptCoverageCaveats`)
+  if (routing?.escalated && routing.escalationReason !== COVERAGE_RETRY) {
     caveats.push(
       `The fast path could not answer this question with one checked query, so it was answered with the multi-step pipeline (${truncate(routing.escalationReason ?? 'reason not recorded', 300)}).`,
     );

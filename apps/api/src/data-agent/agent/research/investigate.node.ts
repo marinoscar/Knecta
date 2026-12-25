@@ -509,7 +509,7 @@ export function createResearchInvestigateNode(deps: ResearchInvestigateDeps) {
         tokensUsed: result.tokensUsed,
         truncated: answeringSteps(result.stepResults).some((s) => s.sqlResult?.truncated === true),
         // Graph state for corroboration (#346): the evidence and the checks read them
-        pack: loc.pack,
+        pack: result.pack ?? loc.pack,
         plan: result.plan,
         joinPlan: result.joinPlan,
         requirementsReport: result.requirementsReport,

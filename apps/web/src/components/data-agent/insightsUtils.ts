@@ -59,7 +59,16 @@ export interface RoutingData {
   violations?: string[];
   fanOut?: string;
   /** Question concepts the ontology has no match for (DA3.3); absent on older messages. */
-  conceptCoverage?: { checked: boolean; missing: string[] };
+  conceptCoverage?: {
+    checked: boolean;
+    missing: string[];
+    /** Counts of the check (#852); absent when zero or on older messages. */
+    unresolved?: number;
+    unresolvedFilters?: number;
+    reclassified?: number;
+    /** The second look for the missing concepts; absent when there was none. */
+    retried?: { phrases: number; recovered: number; failed?: true };
+  };
 }
 
 /** Routing from the router and validate artifacts (live) or message metadata (history). */
@@ -76,6 +85,11 @@ export function extractRouting(
     if (r) routing = r as RoutingData;
   }
   return routing;
+}
+
+/** Why the question was escalated: a sentence for a known code, else the text the API stored. */
+export function describeEscalationReason(reason: string): string {
+  return reason === 'coverage_retry' ? 'Data the question needs was found on a second search of the ontology.' : reason;
 }
 
 /** One-line description of a routing, for the Insights panel. */

@@ -53,6 +53,26 @@ describe('grounding decisions and versions in the bundle (DIAG2.1, #543)', () =>
     }
   });
 
+  it('the second look of concept coverage: its reason code and counts, at both levels and in the Markdown (#852)', () => {
+    const input = standard({ ...DECISIONS, datasets: [{ ...DECISIONS.datasets[0], reasons: ['coverage_retry'] }] });
+    const meta = input.message.metadata as any;
+    meta.routing = {
+      ...meta.routing,
+      escalated: true,
+      escalationReason: 'coverage_retry',
+      conceptCoverage: { checked: true, missing: [], unresolved: 2, reclassified: 1, retried: { phrases: 1, recovered: 1, words: [PLANTED] } },
+    };
+    for (const bundle of [buildBundle(input), share(input)]) {
+      expect(() => DiagnosticBundleSchema.parse(bundle)).not.toThrow();
+      expect(bundle.grounding.decisions!.datasets[0].reasons).toEqual(['coverage_retry']);
+      expect(bundle.checks.guards.conceptCoverage).toEqual({
+        checked: true, missing: [], noDataYet: [], unresolved: 2, reclassified: 1, retried: { phrases: 1, recovered: 1, failed: false },
+      });
+      expect(bundle.outcome.escalationReason).toBe('coverage_retry');
+      expect(renderBundleMarkdown(bundle)).toContain('second look: 1 of 1 found');
+    }
+  });
+
   it('a research bundle has them per sub-question, null where no pack was built', () => {
     for (const bundle of [buildBundle(research()), share(research())]) {
       expect(bundle.research!.subQuestions.map((s) => [s.id, s.decisions])).toEqual([['sq1', null], ['sq2', DECISIONS]]);

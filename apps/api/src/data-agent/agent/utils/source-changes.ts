@@ -103,7 +103,7 @@ export function mappedObjects(
   if (!pack || !Array.isArray(concepts)) return [];
   return checkConceptCoverage(concepts, pack, question)
     .covered.filter((c) => c.coveredBy === 'mapped')
-    .map((c) => c.object);
+    .map((c) => c.object!);
 }
 
 // ─── Matching ───

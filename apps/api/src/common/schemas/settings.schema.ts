@@ -524,6 +524,8 @@ export const fastPathSettingsSchema = z.object({
  * Answer-time guards (epic #166). Each guard has its own switch so the child
  * issues can each read theirs without editing the schema again:
  * - `conceptCoverage` (DA3.1, #168): every concept the question names is covered.
+ *   `lookAgain` (#852): grounding runs once more on the missing phrases alone
+ *   before a refusal; it can only remove a refusal.
  * - `ambiguousDate` (#147): ask which date field to use when several fit.
  * - `emptyResultProbe` (DA3.2, #169): probe up to `maxFilters` filters of an
  *   empty result to say which one removed every row.
@@ -541,7 +543,12 @@ export const fastPathSettingsSchema = z.object({
  *   whatever this says.
  */
 export const guardsSettingsSchema = z.object({
-  conceptCoverage: z.object({ enabled: z.boolean().default(true) }).default({}),
+  conceptCoverage: z
+    .object({
+      enabled: z.boolean().default(true),
+      lookAgain: z.object({ enabled: z.boolean().default(true) }).default({}),
+    })
+    .default({}),
   ambiguousDate: z.object({ enabled: z.boolean().default(true) }).default({}),
   emptyResultProbe: z
     .object({

@@ -21,12 +21,13 @@ import {
 } from '../utils/graph-v2.util';
 import { FusedHit, reciprocalRankFusion, RRF_K, rollUpToDatasets, selectCandidates } from './fusion';
 import { LexicalCandidate, questionTerms, rankLexical } from './lexical';
-import { trimToBudget } from './trim';
+import { shownFields, trimToBudget } from './trim';
 import { buildGroundingDecisions } from './decisions';
 import { BusinessTermsReader } from './business-terms.reader';
 import {
   BUSINESS_TERMS_BUDGET_SHARE,
   buildBusinessTermsPack,
+  businessTermsTokens,
   CONCEPT_VECTOR_TOP_K,
   conceptDatasets,
   matchBusinessTerms,
@@ -77,6 +78,16 @@ export interface SubQuestionPackInput {
   businessCatalog?: BusinessTermsCatalog;
   /** Fields each concept's mapping reads, per dataset; kept when a dataset is trimmed. */
   mappingFields?: ReadonlyMap<string, Array<{ dataset: string; fields: string[] }>>;
+}
+
+/** What a second look adds to a pack (`extendContextPack`, #852). */
+export interface PackAddition {
+  /** The pack grounded on the missing phrases alone. */
+  found: ContextPack;
+  /** The datasets of it that cover them. */
+  datasets: string[];
+  /** The metrics of it that cover them. */
+  metrics: string[];
 }
 
 /** The research part of `assemblePack`: absent for Standard mode. */
@@ -204,6 +215,134 @@ export class GroundingService {
       businessCatalog: input.businessCatalog,
       mappingFields: input.mappingFields,
     });
+  }
+
+  /**
+   * `pack` with the datasets a second look found (#852), for a question whose
+   * missing concept they hold: they become candidates with the reason
+   * `coverage_retry`, the joins are resolved again over all candidates, and
+   * bridges, metrics, value matches and the schema budget follow. What the
+   * pack held stays. No embedding and no model call.
+   */
+  async extendContextPack(pack: ContextPack, addition: PackAddition, options: GroundingOptions = {}): Promise<ContextPack> {
+    const { ontologyId } = pack;
+    const { found } = addition;
+    const { sources } = options;
+    const [settings, catalog, stored] = await Promise.all([
+      this.resolveSettings(options),
+      this.getCatalog(ontologyId),
+      this.joinPathResolver.getTopology(ontologyId),
+    ]);
+    const known = new Set(catalog.datasets.map((d) => d.name));
+    const added = new Set(addition.datasets.filter((d) => known.has(d)));
+
+    // ── Joins over the larger set of candidates ──
+    const held = new Map(pack.datasets.map((d) => [d.name, d]));
+    const foundDatasets = new Map(found.datasets.map((d) => [d.name, d]));
+    const candidateNames = [...new Set([...pack.datasets.filter((d) => d.role === 'candidate').map((d) => d.name), ...added])];
+    const topology = sources ? sources.markTopology(stored) : stored;
+    const { joins, bridges } = await this.resolveJoins(ontologyId, candidateNames, sources);
+    const packNames = [...new Set([...candidateNames, ...held.keys(), ...bridges])];
+    const relationships = relationshipsAmong(topology, new Set(packNames));
+
+    // ── Datasets: read in full again, then trimmed together; a field shown before stays ──
+    const details = new Map((await this.neoOntologyService.getDatasetsByNames(ontologyId, packNames)).map((d) => [d.name, d]));
+    const untrimmed = packNames.flatMap((name): ContextPackDataset[] => {
+      const before = held.get(name);
+      const detail = details.get(name);
+      if (!detail) return before ? [before] : [];
+      const match = added.has(name) ? foundDatasets.get(name) : undefined;
+      const reasons = [
+        ...(before?.reasons ?? []).filter((r) => r !== 'bridge' || !added.has(name)),
+        ...(added.has(name) ? ['coverage_retry' as const] : before ? [] : ['bridge' as const]),
+      ];
+      return [
+        {
+          name,
+          source: detail.source,
+          ...(detail.sourceKind === 'query' ? { sourceKind: detail.sourceKind, sourceTables: detail.sourceTables ?? [] } : {}),
+          description: detail.description,
+          yaml: detail.yaml,
+          role: added.has(name) ? 'candidate' : (before?.role ?? 'bridge'),
+          matchedFields: [...new Set([...(before?.matchedFields ?? []), ...(match?.matchedFields ?? [])])].slice(0, MAX_MATCHED_FIELDS),
+          score: Math.max(before?.score ?? 0, match?.score ?? 0),
+          reasons,
+          trimmed: false,
+          ...(sources ? { sourceKey: sources.sourceKeyOf(name) } : {}),
+        },
+      ];
+    });
+    const concepts = [
+      ...(pack.concepts ?? []),
+      ...(found.concepts ?? []).filter((c) => c.mapsTo.some((d) => added.has(d)) && !pack.concepts?.some((p) => p.name === c.name)),
+    ];
+    const conceptRelationships = pack.conceptRelationships ?? [];
+    const { yamlByName, trimming } = trimToBudget(
+      untrimmed.map((d) => ({
+        name: d.name,
+        yaml: d.yaml,
+        score: d.score,
+        role: d.role,
+        keepFields: [
+          ...d.matchedFields,
+          ...(foundDatasets.get(d.name)?.matchedFields ?? []),
+          ...joinColumns(relationships, d.name),
+          ...(held.get(d.name)?.trimmed ? shownFields(held.get(d.name)!.yaml) : []),
+        ],
+      })),
+      settings.schemaTokenBudget - businessTermsTokens(concepts, conceptRelationships),
+    );
+    trimming.budgetTokens = settings.schemaTokenBudget;
+    const datasets = untrimmed.map((d) => (yamlByName.has(d.name) ? { ...d, yaml: yamlByName.get(d.name)!, trimmed: true } : d));
+    const names = new Set(datasets.map((d) => d.name));
+
+    // ── Metrics: those the pack had, those found, and those whose datasets are now all there ──
+    const heldMetrics = new Set(pack.metrics.map((m) => m.name));
+    const metrics = [
+      ...pack.metrics,
+      ...catalog.metrics
+        .filter((m) => !heldMetrics.has(m.name))
+        .filter((m) => addition.metrics.includes(m.name) || (m.datasets.length > 0 && m.datasets.every((d) => names.has(d))))
+        .map((m) => packMetric(m, addition.metrics.includes(m.name), options)),
+    ];
+    const newTo = (dataset: string) => added.has(dataset) && !held.has(dataset);
+    const fieldValues = [...(pack.fieldValues ?? []), ...(found.fieldValues ?? []).filter((v) => newTo(v.dataset))];
+
+    this.logger.log(
+      `Context pack for ontology ${ontologyId} extended after a second look: ${added.size} datasets found, ` +
+        `${datasets.length} datasets, ${metrics.length} metrics, joins=${joins.status}`,
+    );
+    return {
+      ...pack,
+      datasets,
+      joins,
+      relationships,
+      metrics,
+      valueMatches: [...pack.valueMatches, ...found.valueMatches.filter((v) => newTo(v.dataset))],
+      ...(fieldValues.length > 0 ? { fieldValues } : {}),
+      ...(sources ? { connections: sources.describe([...names], relationships, metrics) } : {}),
+      ...(pack.concepts || concepts.length > 0 ? { concepts, conceptRelationships } : {}),
+      retrieval: [
+        ...pack.retrieval,
+        ...found.retrieval.filter(
+          (h) =>
+            (h.type === 'metric' ? addition.metrics.includes(h.node) : added.has(h.dataset ?? h.node)) &&
+            !pack.retrieval.some((p) => p.node === h.node && p.type === h.type && p.source === h.source),
+        ),
+      ],
+      trimming,
+      ...(pack.decisions
+        ? {
+            decisions: {
+              ...pack.decisions,
+              datasets: datasets.map(({ name, role, score, reasons, matchedFields }) => ({ name, role, score, reasons, matchedFields })),
+              omittedDatasets: pack.decisions.omittedDatasets.filter((d) => !names.has(d.name)),
+              trimming,
+            },
+          }
+        : {}),
+      warnings: [...pack.warnings.filter((w) => w !== 'schemas_trimmed'), ...(trimming.applied ? ['schemas_trimmed'] : [])],
+    };
   }
 
   /**
@@ -493,23 +632,13 @@ export class GroundingService {
     }
 
     // ── Metrics: matched ones, then those whose datasets are all in the pack ──
-    const dialect = osiDialectForDatabaseType(options.databaseType);
     const matchedNames = new Set(matchedMetrics.map((h) => h.key));
     const metrics: ContextPackMetric[] = [
       ...matchedMetrics.map((h) => metricByName.get(h.key)!).filter(Boolean),
       ...catalog.metrics.filter(
         (m) => !matchedNames.has(m.name) && m.datasets.length > 0 && m.datasets.every((d) => packSet.has(d)),
       ),
-    ].map((m) => {
-      const matched = matchedNames.has(m.name);
-      if (!sources) return { ...m, expression: pickExpression(m.expressions, dialect), matched };
-      // In the dialect of the metric's own connection: the one formula every prompt then shows
-      const at = sources.forDatasets(m.datasets);
-      const own = osiDialectForDatabaseType(at.status === 'source' ? at.source.databaseType : undefined);
-      const expression = pickExpression(m.expressions, own);
-      const crossSource = sources.isCrossSourceMetric(m.name, m.datasets);
-      return { ...m, expressions: { ANSI_SQL: expression }, expression, matched, ...(crossSource ? { crossSource: true as const } : {}) };
-    });
+    ].map((m) => packMetric(m, matchedNames.has(m.name), options));
 
     const retrievalMs = Date.now() - retrievalStart - resolveMs;
     const model = catalog.model && catalog.model.graphVersion >= ONTOLOGY_GRAPH_VERSION ? catalog.model : null;
@@ -855,6 +984,17 @@ export class GroundingService {
 }
 
 // ─── helpers ────────────────────────────────────────────────────────────────
+
+/** A metric as a pack holds it: with its formula for the connection it runs on. */
+function packMetric(m: OntologyMetric, matched: boolean, { databaseType, sources }: GroundingOptions): ContextPackMetric {
+  if (!sources) return { ...m, expression: pickExpression(m.expressions, osiDialectForDatabaseType(databaseType)), matched };
+  // In the dialect of the metric's own connection: the one formula every prompt then shows
+  const at = sources.forDatasets(m.datasets);
+  const own = osiDialectForDatabaseType(at.status === 'source' ? at.source.databaseType : undefined);
+  const expression = pickExpression(m.expressions, own);
+  const crossSource = sources.isCrossSourceMetric(m.name, m.datasets);
+  return { ...m, expressions: { ANSI_SQL: expression }, expression, matched, ...(crossSource ? { crossSource: true as const } : {}) };
+}
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);

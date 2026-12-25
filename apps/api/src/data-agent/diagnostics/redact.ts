@@ -410,6 +410,8 @@ export const KNOWN_CODES: ReadonlySet<string> = new Set<string>([
   'combine_failed',
   // A query dataset the statement names cannot be read (#674)
   'dataset_query_refused',
+  // `routing.escalationReason`: a second look found the missing data (#852)
+  'coverage_retry',
   // Source changes guard (OD.17): why the check did not run
   'no_diagnosis',
   'diagnosis_too_old',

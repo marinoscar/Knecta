@@ -13,6 +13,7 @@ import { queryDatasetView } from '../../../semantic-models/sources/dataset-state
 import { twoSourceDatasets } from '../../../semantic-models/sources/__tests__/two-sources.fixture';
 import { buildDataAgentGraph } from '../graph';
 import type { RouterOutput, RouterQuery } from '../types';
+import type { CoverageRetry } from '../utils/coverage-retry';
 import { DataAgentTracer } from '../utils/data-agent-tracer';
 import { semanticContextFromPack } from '../utils/semantic-context-from-pack';
 
@@ -202,6 +203,8 @@ export interface RunInput {
   result?: (connectionId: string, sql: string, cap: number) => { columns: string[]; rows: unknown[][]; truncated?: boolean };
   /** `dataAgent.research.intermediateRowCap`, as `agent.service.ts` passes it for several connections. */
   combineInputRowCap?: number;
+  /** The second look for a missing concept (#852); none by default. */
+  coverageRetry?: CoverageRetry;
 }
 
 export async function answer(input: RunInput) {
@@ -259,6 +262,7 @@ export async function answer(input: RunInput) {
     webSearchTool: null,
     fastPath: input.fastPath ?? true,
     ...(input.combineInputRowCap ? { combineInputRowCap: input.combineInputRowCap } : {}),
+    ...(input.coverageRetry ? { coverageRetry: input.coverageRetry } : {}),
   } as any);
   const { pack } = input;
   const state: any = await graph.invoke({

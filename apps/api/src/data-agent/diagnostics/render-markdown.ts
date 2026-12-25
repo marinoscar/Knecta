@@ -390,7 +390,7 @@ export function renderBundleMarkdown(bundle: DiagnosticBundle): string {
 
   const g = bundle.checks.guards;
   const guardRows: Array<Array<BundleText | number | boolean | null>> = [];
-  if (g.conceptCoverage) guardRows.push(['conceptCoverage', `checked: ${g.conceptCoverage.checked ?? dash}; missing: ${g.conceptCoverage.missing.map(t).join(', ') || dash}; no data yet: ${g.conceptCoverage.noDataYet.join(', ') || dash}`]);
+  if (g.conceptCoverage) guardRows.push(['conceptCoverage', `checked: ${g.conceptCoverage.checked ?? dash}; missing: ${g.conceptCoverage.missing.map(t).join(', ') || dash}; no data yet: ${g.conceptCoverage.noDataYet.join(', ') || dash}; unresolved: ${g.conceptCoverage.unresolved ?? dash}; reclassified: ${g.conceptCoverage.reclassified ?? dash}; second look: ${g.conceptCoverage.retried ? `${g.conceptCoverage.retried.recovered ?? dash} of ${g.conceptCoverage.retried.phrases ?? dash} found${g.conceptCoverage.retried.failed ? ' (failed)' : ''}` : dash}`]);
   if (g.ambiguousDate) guardRows.push(['ambiguousDate', `checked: ${g.ambiguousDate.checked ?? dash}; time intent: ${g.ambiguousDate.timeIntent ?? dash}; candidates: ${g.ambiguousDate.candidates.join(', ') || dash}; resolved by: ${g.ambiguousDate.resolvedBy ?? dash}; clarified: ${g.ambiguousDate.clarified ?? dash}`]);
   if (g.requirements) guardRows.push(['requirementsCheck', `extracted: ${g.requirements.extracted ?? dash}; dropped: ${g.requirements.dropped ?? dash}; sent back: ${g.requirements.sentBack ?? dash}`]);
   if (g.answerNumbers) guardRows.push(['answerNumbers', `${g.answerNumbers.outcome ?? dash}; cited: ${g.answerNumbers.cited ?? dash}; supported: ${g.answerNumbers.supported ?? dash}`]);

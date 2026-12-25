@@ -1,6 +1,7 @@
 import { buildSemanticContextSection, SemanticContext } from './metrics.prompt';
 import { buildValuesSection } from './values.prompt';
 import { buildClarificationSection, buildRequiredConceptsSection } from './clarification.prompt';
+import { COVERAGE_RETRY } from '../utils/result-caveats';
 import { buildPlannerFollowUpSection } from './follow-up.prompt';
 import { buildVerifiedExamplesSection } from './verified-examples.prompt';
 import { AMBIGUOUS_DATE_RULE } from './ambiguous-date.prompt';
@@ -126,6 +127,8 @@ export function buildPlannerEscalationSection(
   routing: { fastPath: boolean; escalated: boolean; escalationReason?: string | null; violations?: string[] } | null | undefined,
 ): string {
   if (!routing?.fastPath || !routing.escalated) return '';
+  // #852: no query failed; the second look added datasets, which the prompt lists like the others
+  if (routing.escalationReason === COVERAGE_RETRY) return '';
   const violations = routing.violations?.length
     ? `\nChecks that failed on the first attempt:\n${routing.violations.map((v) => `- ${v}`).join('\n')}\n`
     : '';

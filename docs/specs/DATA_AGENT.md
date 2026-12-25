@@ -83,7 +83,7 @@ Ten guards act at answer time. All but repair suggestions have a switch under `d
 
 | Guard | Switch, default | Where it runs | Extra LLM calls | Metadata | Caveat or answer text |
 |---|---|---|---|---|---|
-| Concept coverage (DA3.1, #168) | `conceptCoverage.enabled`, on | After the Router and after the Planner (code check on `requiredConcepts`) | 0 | `routing.conceptCoverage` `{ checked, missing }`; `cannotAnswer.missingConcepts` | Refusal in code: "I cannot answer this question: the data available to me has nothing for ..."; if the model gave no concepts: "The check that the ontology holds every concept of the question did not run; ..." |
+| Concept coverage (DA3.1, #168; #852) | `conceptCoverage.enabled`, on; `conceptCoverage.lookAgain.enabled`, on | After the Router and after the Planner (code check on `requiredConcepts`) | 0; with the fast path off, one more Planner call when the second look finds the data | `routing.conceptCoverage` `{ checked, missing }` and counts (`unresolved`, `unresolvedFilters`, `reclassified`, `retried`); `cannotAnswer.missingConcepts` | Refusal in code: "I cannot answer this question: the data available to me has nothing for ..."; if the model gave no concepts: "The check that the ontology holds every concept of the question did not run; ..." |
 | Ambiguous date (#147) | `ambiguousDate.enabled`, on | Router node, simple tier only | 0 | `routing.ambiguousDate` | Clarification "Which date should the time grouping or filter use: ...?"; at round 3: "The question did not say which date field to use (...); the answer uses ...." |
 | Empty-result probe (DA3.2, #169) | `emptyResultProbe.enabled`, on; `maxFilters` 4 | Executor, after a step with no rows or one 0/NULL aggregate row | 0 or 1 (`empty_result_repair`) | `stepResults[].emptyResultProbe`; Verifier check `empty_result_probe` | "Filter <col> <op> <from> matched no rows; used <to>."; "No rows: the filter on <cols> matches no rows on its own, ..." |
 | Requirements check (DA3.3, #170) | `requirementsCheck.enabled`, **off** | Validate (simple tier), SQL Builder (analytical) | 0 (reuses the one repair or regeneration) | `metadata.requirements` | "The question asks for 2024 (...); the query does not filter on that year." and one per requirement kind |
@@ -93,6 +93,17 @@ Ten guards act at answer time. All but repair suggestions have a switch under `d
 | Metric conformance (DA4.4, #337) | `metricConformance.enabled`, on; `metricConformance.repair` **off** | Verifier, on the SQL that ran (code check), reused by the Explainer; with `repair` on, the Executor sends a step's query back once through `runValidatedQuery` | 0; with `repair` on, at most 1 per step (the single repair) | `metadata.guards.metricConformance` `{ checked, verbatim, adapted }`; evidence check `metric_conformance` | "`<metric>` was not applied as defined: ..." |
 | Source changes (OD.17, #585) | `sourceChanges.enabled`, **off**; `maxAgeHours` 48 | Router (simple tier), after Grounding, after the SQL Builder, and when a query fails in Validate or `runValidatedQuery` | 0 | `metadata.guards.sourceChanges` `{ checked, matched, findingCodes, runId, ageHours, reason? }`; `cannotAnswer.changedElements` | Refusal in code, reason `source_changed`: "I cannot answer this now: amount on orders changed in the source (the column was removed). ..."; when the check could not run: "It was not checked whether the data this question needs changed in the source: ..." |
 | Datasets only (#736) | `datasetsOnly.enabled`, on | Every dry run and execution of both graphs, before anything is sent | 0; a refusal uses the one repair of the statement | `metadata.guards.datasetsOnly` `{ checked, statements, refusedStatements, refused, inconclusive }` | "A query was not run because it read something that is not a dataset of this ontology: hr.salaries."; when the names of a query were read one way only, that it was checked by name only |
+
+**Derived concepts (#852).** A concept of kind `derived` is computed from other things: a difference, variance, overrun, ratio, share, growth, rank or average. It names them in `derivedFrom` (phrases of other concepts of the list, or names from the context pack). It is never missing data: it is covered (`coveredBy: 'derived'`) when every input is, and an input that nothing holds is what the refusal names. The model may still call "overruns" a measure. So an uncovered measure or entity whose words only name a calculation (a fixed word list in `utils/concept-coverage.ts`, plus generic words such as "amount" and numbers) is taken as `derived` and counted in `reclassified`. Every word must qualify: "churn rate" and "injury rate" name something the data may lack and are still refused, also when the model calls them `derived` with no inputs. A calculation word that the business model defines and has no data for keeps its `no_data_yet` refusal.
+
+**The second look (#852).** The question's embedding can rank the dataset that holds a concept below the limits of the context pack. Before a refusal, code runs grounding once more on the missing phrases alone (`utils/coverage-retry.ts`) and applies the same coverage rules to what it finds. No model call, and no model sees or lists a dataset.
+
+- **All of them found:** the datasets (and metrics) that hold them join the run's pack with the reason `coverage_retry`. The join path resolver runs again for the larger set, and bridges, metrics, values and the schema budget follow (`GroundingService.extendContextPack`); what the pack held stays. After the Router the question goes to the Planner (`tier: 'analytical'`, `escalated: true`, `escalationReason: 'coverage_retry'`), because the Router's query was written without those datasets. After the Planner, the Planner plans once more with the larger pack. The answer has the caveat "Some of the data this question needs was found only on a second search of the ontology."
+- **Any still missing:** refused as before, after one extra grounding pass and no extra model call.
+- **Limits:** at most one second look per run (per sub-run in Deep research), and none for a concept with `no_data_yet`: that refusal is certain. One that fails is recorded (`retried.failed`) and the refusal stands.
+- **Recorded:** `routing.conceptCoverage.retried` `{ phrases, recovered, failed? }`, counts only.
+
+A filter value that matched nothing (`unresolvedFilters`) does not refuse the question; the answer has the caveat "A filter in the question could not be matched to stored data."
 
 **Business terms (BO.13, #215).** Concept coverage also knows the business layer (see "Business concepts" in section 3): a blocking concept that names a business concept with status `none` ends in `cannotAnswer` with reason `no_data_yet` ("The business model defines Supplier, but no data is mapped to it yet.", the concept's display name and definition, `cannotAnswer.concepts`, `routing.conceptCoverage.noDataYet`, and the caveat "The business model defines Supplier, but no data is mapped to it yet; no query was run." from `utils/result-caveats.ts`). A phrase that matches nothing keeps `no_matching_data`; when some missing concepts have no data yet and others match nothing, the reason is `no_matching_data` and the refusal still names the concepts that exist. A concept with data in the pack covers its synonyms (`coveredBy: 'concept'`). On the information route any matched concept covers its phrase, whatever its status, so "what does Supplier mean?" is answered from its definition.
 
@@ -151,11 +162,15 @@ metadata.routing?: {
   route: 'simple' | 'analytical' | 'conversational' | 'information' | 'clarify' | null;  // the router's answer; null: router failed or fast path off
   tier: 'simple' | 'analytical' | 'conversational' | 'information';  // where the question was answered
   escalated: boolean;
-  escalationReason?: string;
+  escalationReason?: string;   // 'coverage_retry': the second look found a missing concept (#852)
   repairs: number;             // 0 or 1
   violations?: string[];       // the first attempt's check failures
   fanOut?: string;             // classification of the simple query's join tree
-  conceptCoverage?: { checked: boolean; missing: string[] };  // DA3.1; absent when the guard is off
+  conceptCoverage?: {          // DA3.1; absent when the guard is off
+    checked: boolean; missing: string[]; noDataYet?: string[];
+    unresolved?: number; unresolvedFilters?: number; reclassified?: number;   // #852; counts, absent when 0
+    retried?: { phrases: number; recovered: number; failed?: true };          // #852; the second look, absent when there was none
+  };
   ambiguousDate?: {            // #147; absent when the guard or the fast path is off
     checked: boolean; skippedReason?: string; timeIntent: boolean;
     candidates: string[]; joinAlternatives: string[];   // "dataset.field"
@@ -305,7 +320,7 @@ interface ContextPackDataset {
   role: 'candidate' | 'bridge';
   matchedFields: string[];              // best first
   score: number;                        // rolled-up fused score
-  reasons: Array<'retrieved' | 'metric' | 'lineage' | 'value' | 'verified' | 'bridge' | `concept:${string}`>;
+  reasons: Array<'retrieved' | 'metric' | 'lineage' | 'value' | 'verified' | 'dependency' | 'coverage_retry' | 'bridge' | `concept:${string}`>;
   trimmed: boolean;
 }
 
@@ -373,6 +388,7 @@ A dataset in `datasets[]` can have several reasons:
 | `verified` | a verified example's SQL references it |
 | `concept:<name>` | the matched business concept `<name>` maps to it |
 | `dependency` | Deep research only: a finding the sub-question depends on used it |
+| `coverage_retry` | the second look for a missing concept of the question found it (#852) |
 | `bridge` | it is only there to join other datasets |
 
 A dataset in `omittedDatasets[]` matched but did not reach the pack:

@@ -24,12 +24,13 @@ import type {
   VerificationReport,
 } from '../types';
 import { buildResultCaveats, metricConformanceCaveats, noDataYetCaveats } from '../utils/result-caveats';
-import { semanticContextFromPack } from '../utils/semantic-context-from-pack';
+import { conceptCoverageCaveats } from '../utils/concept-coverage';
+import { packState } from '../utils/pack-state';
+import type { ContextPack } from '../../../ontologies/grounding/grounding.types';
 import { ResearchBudget, ResearchBudgetStopError, runInSubQuestion, type BudgetCounter } from './budget';
 import type { LocateResult } from './locate';
 import type { ResearchStop, ResearchSubQuestion } from './types';
 import type { ExecutedQuery } from '../executed-queries/types';
-import { queryDatasetFields } from '../utils/dataset-queries';
 
 /**
  * One research sub-run (DA4.11, #344; docs/specs/DATA_AGENT_RESEARCH.md
@@ -98,6 +99,8 @@ export interface SubRunResult {
   joinPlan: JoinPlanArtifact | null;
   /** The requirements check (on in every sub-run), read by corroboration (#346). */
   requirementsReport: RequirementsReport | null;
+  /** The pack the sub-run ended with: the located one, or a larger one after a second look for missing data (#852). */
+  pack: ContextPack | null;
   /** Rows by step id, up to `rowCap`. */
   resultData: Record<number, StepResultData>;
   /** The sub-run failed (a node error, or the graph threw). */
@@ -228,10 +231,7 @@ export async function runSubQuestion(
         ...(base.sources ? { sources: base.sources, carriedDatasets: deps.carriedDatasets ?? [] } : {}),
         conversationContext: [deps.conversationContext ?? '', deps.dependencyContext ?? ''].filter((t) => t.trim()).join('\n\n'),
         previousTurn: null,
-        relevantDatasets: pack.datasets.map((d) => d.name),
-        relevantDatasetDetails: pack.datasets.map((d) => ({ name: d.name, description: d.description, source: d.source, yaml: d.yaml, ...queryDatasetFields(d) })),
-        semanticContext: semanticContextFromPack(pack),
-        contextPack: pack,
+        ...packState(pack),
         ontologyDatasetNames: deps.run.ontologyDatasetNames,
         userPreferences: deps.run.userPreferences,
         clarificationRound: SUB_RUN_CLARIFICATION_ROUND,
@@ -278,7 +278,7 @@ function assemble(
   ];
   const caveats = [...buildResultCaveats(stepResults, verificationReport, routing, s.requirementsReport ?? null), ...metricConformanceCaveats(verificationReport?.metricConformance, stepResults)];
   for (const r of stepResults) if (r.error) caveats.push(`Step ${r.stepId} error: ${r.error}`);
-  caveats.push(...noDataYetCaveats(s.cannotAnswer ?? null));
+  caveats.push(...noDataYetCaveats(s.cannotAnswer ?? null), ...conceptCoverageCaveats(s.conceptCoverage));
   if (clarified) caveats.push('A clarifying question is not asked inside a research sub-question; its assumption was used.');
   return {
     querySpecs: s.querySpecs ?? [],
@@ -291,6 +291,7 @@ function assemble(
     plan,
     joinPlan: s.joinPlan ?? null,
     requirementsReport: s.requirementsReport ?? null,
+    pack: s.contextPack ?? null,
     resultData,
     error,
     stoppedBy,

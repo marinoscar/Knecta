@@ -189,6 +189,63 @@ describe('GroundingService', () => {
     expect(neoOntology.getDatasetsByNames).toHaveBeenCalledWith(ONTOLOGY, ['products', 'customers', 'order_items', 'orders']);
   });
 
+  describe('extendContextPack (#852)', () => {
+    const packs = async (question: string, missing: string, options = { maxDatasets: 1 }) => ({
+      pack: await service.buildContextPack(ONTOLOGY, question, [], [], options),
+      found: await service.buildContextPack(ONTOLOGY, missing, [], [], options),
+    });
+
+    it('adds the found dataset with its reason, resolves the joins again and keeps what the pack held', async () => {
+      const { pack, found } = await packs('customers by name', 'product list price');
+      expect(pack.datasets.map((d) => d.name)).toEqual(['customers']);
+      const embeddings = embedding.getProvider.mock.calls.length;
+
+      const larger = await service.extendContextPack(pack, { found, datasets: ['products'], metrics: [] }, { maxDatasets: 1 });
+
+      expect(larger.datasets.map((d) => [d.name, d.role, d.reasons])).toEqual([
+        ['customers', 'candidate', pack.datasets[0].reasons],
+        ['products', 'candidate', ['coverage_retry']],
+        ['order_items', 'bridge', ['bridge']],
+        ['orders', 'bridge', ['bridge']],
+      ]);
+      expect(larger.joins.status).toBe('ok');
+      expect(larger.joins.tree!.bridgeDatasets).toEqual(['order_items', 'orders']);
+      expect(larger.relationships).toHaveLength(3);
+      expect(larger.datasets.find((d) => d.name === 'products')!.yaml).toContain('list_price');
+      // The metrics whose datasets are now all in the pack come with them
+      expect(larger.metrics.map((m) => m.name).sort()).toEqual(['gross_revenue', 'order_count']);
+      expect(larger.decisions?.datasets.map((d) => d.name)).toEqual(larger.datasets.map((d) => d.name));
+      expect(larger.retrieval.some((h) => h.dataset === 'products' || h.node === 'products')).toBe(true);
+      // No embedding, and the pack given is not changed
+      expect(embedding.getProvider.mock.calls.length).toBe(embeddings);
+      expect(pack.datasets).toHaveLength(1);
+    });
+
+    it('takes a bridge that covers the concept as a candidate, once', async () => {
+      setVectorHits({ Dataset: [{ name: 'products' }, { name: 'customers' }] });
+      const { pack, found } = await packs('product names bought by clients', 'orders', { maxDatasets: 2 });
+      expect(pack.datasets.find((d) => d.name === 'orders')!.role).toBe('bridge');
+
+      const larger = await service.extendContextPack(pack, { found, datasets: ['orders'], metrics: [] }, { maxDatasets: 2 });
+      expect(larger.datasets.filter((d) => d.name === 'orders')).toEqual([expect.objectContaining({ role: 'candidate', reasons: ['coverage_retry'] })]);
+    });
+
+    it('stays within the schema budget and still shows the matched fields', async () => {
+      const extra = Array.from({ length: 40 }, (_, i) => ({ name: `extra_${i}`, description: `Extra column ${i}` }));
+      neoOntology.getDatasetsByNames.mockImplementation(async (_id: string, names: string[]) =>
+        names.map((n) => {
+          const doc: any = yaml.load(datasetYaml(n));
+          return { name: n, description: n, source: `shop.${n}`, yaml: yaml.dump({ ...doc, fields: [...doc.fields, ...extra] }) };
+        }),
+      );
+      const { pack, found } = await packs('customers by name', 'product list price');
+      const larger = await service.extendContextPack(pack, { found, datasets: ['products'], metrics: [] }, { schemaTokenBudget: 150 });
+      expect(larger.trimming).toMatchObject({ applied: true, budgetTokens: 150 });
+      expect(larger.warnings).toContain('schemas_trimmed');
+      expect(larger.datasets.find((d) => d.name === 'products')!.yaml).toContain('list_price');
+    });
+  });
+
   it('adds the datasets a matched metric uses, beyond the cap, and puts the metric with its dialect expression in the pack', async () => {
     setVectorHits({ Dataset: [{ name: 'regions' }] });
 

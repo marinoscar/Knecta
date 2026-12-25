@@ -13,6 +13,9 @@ import { RouterOutputSchema, RouterOutputWithConceptsSchema } from '../nodes/rou
 import { DEFAULT_GUARD_SETTINGS, GuardSettings } from '../../../common/schemas/settings.schema';
 import type { RequiredConcept, RouterOutput, RouterQuery } from '../types';
 import { routingMetadata } from '../agent.service';
+import { ResearchBudget } from '../research/budget';
+import { runSubQuestion } from '../research/sub-run';
+import { answer, buildPack, grounding, ONTOLOGY_ID, planOf, queriesOf, routerQuery, simple } from './shop-world.fixture';
 
 const EDGE = {
   relationshipName: 'orders_customer',
@@ -167,7 +170,7 @@ function guardsWith(enabled: boolean): GuardSettings {
   };
 }
 
-function buildDeps(llm: any, opts: { fastPath?: boolean; conceptCoverage?: boolean } = {}) {
+function buildDeps(llm: any, opts: { fastPath?: boolean; conceptCoverage?: boolean; coverageRetry?: any } = {}) {
   const emit = jest.fn();
   const tracer = new DataAgentTracer('msg-1', 'openai', 'test-model', undefined, emit);
   const discoveryService = {
@@ -184,7 +187,7 @@ function buildDeps(llm: any, opts: { fastPath?: boolean; conceptCoverage?: boole
       tree: { datasets: ['orders', 'customers'], bridgeDatasets: [], edges: [EDGE] },
     }),
   };
-  const graph = buildDataAgentGraph({
+  const graphDeps: any = {
     llm,
     structuredLlm: llm,
     neoOntologyService: { getDatasetsByNames: jest.fn().mockResolvedValue([]) },
@@ -200,8 +203,10 @@ function buildDeps(llm: any, opts: { fastPath?: boolean; conceptCoverage?: boole
     webSearchTool: null,
     fastPath: opts.fastPath ?? true,
     guards: guardsWith(opts.conceptCoverage ?? true),
-  });
-  return { graph, tracer, emit, discoveryService };
+    ...(opts.coverageRetry ? { coverageRetry: opts.coverageRetry } : {}),
+  };
+  const graph = buildDataAgentGraph(graphDeps);
+  return { graph, graphDeps, tracer, emit, discoveryService };
 }
 
 function input(userQuestion: string) {
@@ -425,6 +430,201 @@ describe('Concept coverage guard (DA3.1)', () => {
         repairs: 0,
       });
       expect(llm.prompts.create_plan).not.toContain('Required Concepts');
+    });
+  });
+
+  describe('the second look (#852)', () => {
+    const REFUNDS = { name: 'refunds', source: 'shop.refunds', description: 'Money given back', yaml: 'name: refunds\nfields:\n  - name: refund_id\n  - name: refund_value\n' };
+    const inPack = (d: typeof REFUNDS) => ({ ...d, role: 'candidate', matchedFields: [], score: 1, reasons: ['retrieved'], trimmed: false });
+    const REFUND_CONCEPTS: RequiredConcept[] = [
+      { phrase: 'state', kind: 'attribute', mappedTo: 'customers.state' },
+      { phrase: 'refunds', kind: 'measure', mappedTo: null },
+    ];
+    const QUESTION = 'Refunds by customer state';
+
+    /** A second look that finds `found`, and a pack extended with it. */
+    const retryFinding = (found: unknown[]) => ({
+      lookAgain: jest.fn(async () => ({ datasets: found, metrics: [], retrieval: [], valueMatches: [] })),
+      extendPack: jest.fn(async (pack: any, addition: any) => ({
+        ...pack,
+        datasets: [...pack.datasets, ...addition.found.datasets.map((d: any) => ({ ...d, reasons: ['coverage_retry'] }))],
+      })),
+    });
+
+    it('a concept found on it goes to the Planner with the larger pack', async () => {
+      const coverageRetry = retryFinding([inPack(REFUNDS)]);
+      const llm = buildLlm({ route: routerOutput({ requiredConcepts: REFUND_CONCEPTS }), plan: plan({ requiredConcepts: REFUND_CONCEPTS }) });
+      const { graph, tracer } = buildDeps(llm, { coverageRetry });
+      const state = await graph.invoke(input(QUESTION));
+
+      expect(coverageRetry.lookAgain).toHaveBeenCalledTimes(1);
+      expect(coverageRetry.lookAgain).toHaveBeenCalledWith(['refunds']);
+      expect(coverageRetry.extendPack).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ datasets: ['refunds'], metrics: [] }));
+      expect(purposes(tracer)).toEqual(['route', 'plan_generation', 'query_generation', 'narrative']);
+      expect(state.cannotAnswer).toBeNull();
+      expect(state.routing).toMatchObject({
+        route: 'simple',
+        tier: 'analytical',
+        escalated: true,
+        escalationReason: 'coverage_retry',
+        conceptCoverage: { checked: true, missing: [], retried: { phrases: 1, recovered: 1 } },
+      });
+      expect(state.conceptCoverage?.retried).toEqual({ phrases: 1, recovered: 1 });
+      // Every part of the state that comes from the pack is the larger one
+      expect(state.contextPack!.datasets.map((d) => d.name)).toEqual(['orders', 'customers', 'refunds']);
+      expect(state.relevantDatasets).toEqual(['orders', 'customers', 'refunds']);
+      expect(state.relevantDatasetDetails.map((d) => d.name)).toEqual(['orders', 'customers', 'refunds']);
+      expect(llm.prompts.route_question).not.toContain('refund_value');
+      expect(llm.prompts.create_plan).toContain('refund_value');
+      expect(llm.prompts.create_plan).not.toContain('did not pass its checks');
+      const caveats = state.explainerOutput!.caveats.join(' ');
+      expect(caveats).toContain('only on a second search');
+      expect(caveats).not.toContain('fast path');
+    });
+
+    it('fast path off: the Planner plans again once with the larger pack', async () => {
+      const coverageRetry = retryFinding([inPack(REFUNDS)]);
+      const llm = buildLlm({ plan: plan({ requiredConcepts: REFUND_CONCEPTS }) });
+      const { graph, tracer, emit } = buildDeps(llm, { fastPath: false, coverageRetry });
+      const state = await graph.invoke(input(QUESTION));
+
+      expect(coverageRetry.lookAgain).toHaveBeenCalledTimes(1);
+      expect(purposes(tracer)).toEqual(['plan_generation', 'plan_generation', 'query_generation', 'narrative']);
+      expect(llm.prompts.create_plan).toContain('refund_value');
+      expect(state.cannotAnswer).toBeNull();
+      expect(state.relevantDatasets).toContain('refunds');
+      expect(state.conceptCoverage).toEqual({ checked: true, missing: [], retried: { phrases: 1, recovered: 1 } });
+      expect(emit.mock.calls.filter(([e]) => e.type === 'phase_start' && e.phase === 'planner')).toHaveLength(1);
+      // Both plans are paid for: 15 tokens for each of the four calls
+      expect(state.tokensUsed.total).toBe(60);
+    });
+
+    it('the Planner of an escalated question gets no second one', async () => {
+      const coverageRetry = retryFinding([inPack(REFUNDS)]);
+      const llm = buildLlm({
+        route: routerOutput({ requiredConcepts: REFUND_CONCEPTS }),
+        plan: plan({ requiredConcepts: [{ phrase: 'loyalty program', kind: 'entity', mappedTo: null }] }),
+      });
+      const { graph } = buildDeps(llm, { coverageRetry });
+      const state = await graph.invoke(input('Refunds of our loyalty program by state'));
+
+      expect(coverageRetry.lookAgain).toHaveBeenCalledTimes(1);
+      expect(state.cannotAnswer).toMatchObject({ reason: 'no_matching_data', missingConcepts: ['loyalty program'] });
+    });
+
+    it.each(['proved reserves', 'safety incidents', 'working interest', 'churn rate', 'injury rate'])(
+      '"%s" is in no dataset: refused after one second look, with no extra model call',
+      async (phrase) => {
+        const coverageRetry = retryFinding([inPack(REFUNDS)]);
+        const llm = buildLlm({ route: routerOutput({ requiredConcepts: [{ phrase, kind: 'measure', mappedTo: null }] }) });
+        const { graph, tracer, discoveryService } = buildDeps(llm, { coverageRetry });
+        const state = await graph.invoke(input(`What is the ${phrase} by state?`));
+
+        expect(coverageRetry.lookAgain).toHaveBeenCalledTimes(1);
+        expect(coverageRetry.extendPack).not.toHaveBeenCalled();
+        expect(purposes(tracer)).toEqual(['route']);
+        expect(discoveryService.validateQuery).not.toHaveBeenCalled();
+        expect(state.cannotAnswer).toMatchObject({ reason: 'no_matching_data', missingConcepts: [phrase] });
+        expect(state.conceptCoverage).toEqual({ checked: true, missing: [phrase], retried: { phrases: 1, recovered: 0 } });
+      },
+    );
+
+    it('one of two concepts found: refused, and the count says so', async () => {
+      const coverageRetry = retryFinding([inPack(REFUNDS)]);
+      const llm = buildLlm({ route: routerOutput({ requiredConcepts: [...REFUND_CONCEPTS, { phrase: 'loyalty program', kind: 'entity', mappedTo: null }] }) });
+      const { graph, tracer } = buildDeps(llm, { coverageRetry });
+      const state = await graph.invoke(input('Refunds of our loyalty program by state'));
+
+      expect(purposes(tracer)).toEqual(['route']);
+      expect(coverageRetry.extendPack).not.toHaveBeenCalled();
+      expect(state.conceptCoverage?.retried).toEqual({ phrases: 2, recovered: 1 });
+      expect(state.cannotAnswer).toMatchObject({ reason: 'no_matching_data' });
+    });
+
+    it('a second look that fails refuses as before and is recorded', async () => {
+      const coverageRetry = { lookAgain: jest.fn().mockRejectedValue(new Error('neo4j down')), extendPack: jest.fn() };
+      const llm = buildLlm({ route: routerOutput({ requiredConcepts: REFUND_CONCEPTS }) });
+      const { graph, tracer } = buildDeps(llm, { coverageRetry });
+      const state = await graph.invoke(input(QUESTION));
+
+      expect(purposes(tracer)).toEqual(['route']);
+      expect(state.cannotAnswer).toMatchObject({ reason: 'no_matching_data', missingConcepts: ['refunds'] });
+      expect(state.conceptCoverage).toEqual({ checked: true, missing: ['refunds'], retried: { phrases: 1, recovered: 0, failed: true } });
+    });
+
+    it('with the real grounding service: the found dataset is planned, joined and queried', async () => {
+      const { service, resolver } = grounding();
+      const options = { databaseType: 'postgresql', maxDatasets: 1, maxVerifiedExamples: 0 };
+      const pack = await buildPack(service, 'customers', options);
+      // As in a large ontology: "orders" is below the end of the ranked list, so no name match covers it
+      pack.retrieval = pack.retrieval.filter((h) => h.node === 'customers');
+      expect(pack.datasets.map((d) => d.name)).not.toContain('orders');
+      const lookAgain = jest.fn((phrases: string[]) => service.buildContextPack(ONTOLOGY_ID, phrases.join(' '), [], [], options));
+      const sql = 'SELECT o.customer_id, SUM(o.amount) AS total FROM public.orders o JOIN public.customers c ON o.customer_id = c.id GROUP BY o.customer_id';
+
+      const run = await answer({
+        question: 'Total of the orders of each of the customers',
+        pack,
+        resolver,
+        coverageRetry: { lookAgain, extendPack: (p, addition) => service.extendContextPack(p, addition, options) },
+        replies: {
+          route: {
+            ...simple(routerQuery()),
+            requiredConcepts: [
+              { phrase: 'customers', kind: 'entity', mappedTo: 'customers' },
+              { phrase: 'orders', kind: 'entity', mappedTo: null },
+            ],
+          },
+          plan: { ...planOf(['orders', 'customers']), requiredConcepts: [{ phrase: 'orders', kind: 'entity', mappedTo: 'orders' }] },
+          queries: queriesOf({ sql, datasets: ['orders', 'customers'], relationships: ['orders_customers'] }),
+        },
+      });
+
+      expect(lookAgain).toHaveBeenCalledTimes(1);
+      expect(run.purposes).toEqual(['route', 'plan_generation', 'query_generation', 'narrative']);
+      expect(run.state.cannotAnswer).toBeNull();
+      expect(run.state.contextPack.datasets.find((d: any) => d.name === 'orders').reasons).toEqual(['coverage_retry']);
+      expect(run.state.contextPack.relationships.map((r: any) => r.relationshipName)).toContain('orders_customers');
+      expect(run.state.semanticContext.metrics.map((m: any) => m.name)).toContain('revenue');
+      expect(run.statements.map((s) => s.sql)).toContain(sql);
+    });
+
+    it('a Deep research sub-run looks again too, and returns the larger pack', async () => {
+      const coverageRetry = retryFinding([inPack(REFUNDS)]);
+      const llm = buildLlm({ route: routerOutput({ requiredConcepts: REFUND_CONCEPTS }), plan: plan({ requiredConcepts: REFUND_CONCEPTS }) });
+      const { graphDeps } = buildDeps(llm, { coverageRetry });
+      const limits = { maxSubQuestions: 8, maxQueries: 20, maxLlmCalls: 40, maxConceptToolCalls: 15, maxDurationSeconds: 300, maxParallel: 3, budgetUsd: 2, intermediateRowCap: 10000 };
+      const result = await runSubQuestion(
+        { id: 'sq1', text: QUESTION, purpose: 'the answer', dependsOn: [], concepts: [] },
+        { pack: input(QUESTION).contextPack } as any,
+        {
+          graph: graphDeps,
+          budget: new ResearchBudget(limits),
+          rowCap: 500,
+          run: { chatId: 'chat-1', messageId: 'msg-1', userId: 'user-1', userPreferences: [], ontologyDatasetNames: ['orders', 'customers'] },
+        },
+      );
+
+      expect(result.error).toBeNull();
+      expect(coverageRetry.lookAgain).toHaveBeenCalledTimes(1);
+      expect(result.cannotAnswer).toBeNull();
+      expect(result.pack!.datasets.map((d) => d.name)).toEqual(['orders', 'customers', 'refunds']);
+      expect(result.routing).toMatchObject({ escalationReason: 'coverage_retry' });
+      expect(result.caveats.join(' ')).toContain('only on a second search');
+    });
+
+    it('does not look again when nothing is missing, or for a concept the business model has no data for', async () => {
+      const coverageRetry = retryFinding([inPack(REFUNDS)]);
+      const covered = buildDeps(buildLlm({ route: routerOutput({ requiredConcepts: [{ phrase: 'sales', kind: 'measure', mappedTo: null }] }) }), { coverageRetry });
+      await covered.graph.invoke(input('Total sales by customer state'));
+
+      const noData = buildDeps(buildLlm({ route: routerOutput({ requiredConcepts: REFUND_CONCEPTS }) }), { coverageRetry });
+      const started = input(QUESTION);
+      started.contextPack.concepts = [{ name: 'Refunds', displayName: 'Refunds', description: 'Money back', synonyms: [], status: 'none', mapsTo: [] }];
+      const state = await noData.graph.invoke(started);
+
+      expect(state.cannotAnswer).toMatchObject({ reason: 'no_data_yet' });
+      expect(coverageRetry.lookAgain).not.toHaveBeenCalled();
     });
   });
 });

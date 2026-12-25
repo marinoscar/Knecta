@@ -129,6 +129,16 @@ describe('Fast path insights (DA2.13)', () => {
     expect(screen.getByText('the query failed its checks twice')).toBeInTheDocument();
   });
 
+  it('says in words that data was found on a second search (#852)', () => {
+    const escalated = message({
+      ...SIMPLE_METADATA,
+      routing: { ...ROUTING, tier: 'analytical', escalated: true, escalationReason: 'coverage_retry', conceptCoverage: { checked: true, missing: [], retried: { phrases: 1, recovered: 1 } } },
+    });
+    render(<AgentInsightsPanel messages={[escalated]} streamEvents={[]} isStreaming={false} onClose={() => {}} />);
+    expect(screen.getByTestId('routing-section')).toHaveTextContent('Data the question needs was found on a second search of the ontology.');
+    expect(screen.queryByText('coverage_retry')).not.toBeInTheDocument();
+  });
+
   it('reads the plan, join plan and routing from live router and validate artifacts', () => {
     const plan = SIMPLE_METADATA.plan;
     const events: DataAgentStreamEvent[] = [
