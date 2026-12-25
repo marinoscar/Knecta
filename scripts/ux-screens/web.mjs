@@ -2767,6 +2767,49 @@ const answersInsights = () => {
       .map(([topic, kind, questions, people]) => ({ topic, kind, questions, people })),
   };
 };
+// ANS.6 (#977): the first of those answers, opened, in the shape of `GET /api/ontologies/:id/answers/:messageId`;
+// `am-1-saved` is the same one after "Save as verified query".
+const storeRevenue = [['Centro', 48210], ['Escazú', 41975], ['Heredia', 33640], ['Cartago', 27105], ['Liberia', 19880]];
+const storeRevenueSql = "SELECT s.store_name, SUM(o.gross_amount) AS gross_revenue\nFROM sales.orders o\nJOIN sales.stores s ON s.store_id = o.store_id\nWHERE o.order_date >= DATE '2026-11-01'\n  AND o.order_date < DATE '2026-12-01'\nGROUP BY s.store_name\nORDER BY gross_revenue DESC";
+const answerDetail = (messageId) => {
+  const saved = messageId.endsWith('-saved');
+  const row = ANSWER_ROWS[0];
+  return {
+    summary: { ...row, messageId, llmCalls: 4, verified: saved ? 'saved' : null, verifiedQueryId: saved ? 'vq-1' : null },
+    question: row.question,
+    message: {
+      id: messageId, chatId: row.chatId, role: 'assistant', status: 'complete', createdAt: row.createdAt,
+      content: 'Gross revenue in November 2026 was **$170,810** across 5 stores. Centro had the most, with $48,210.',
+      metadata: {
+        durationMs: row.durationMs, tokensUsed: row.tokens, datasetsUsed: ['orders', 'stores'],
+        followUps: [{ kind: 'compare', text: 'How does that compare with October?' }],
+        stepResults: [{
+          stepId: 1, description: 'Gross revenue by store', strategy: 'sql',
+          sqlResult: { rowCount: 5, columns: ['store_name', 'gross_revenue'], data: '', truncated: false, rows: storeRevenue },
+          columns: [{ name: 'store_name', label: 'Store', type: 'string' }, { name: 'gross_revenue', label: 'Gross revenue', type: 'number' }],
+          chartSpec: { type: 'bar', title: 'Gross revenue by store', xAxisLabel: 'Store', yAxisLabel: 'Gross revenue', layout: 'horizontal', categories: storeRevenue.map((r) => r[0]), series: [{ label: 'Gross revenue', data: storeRevenue.map((r) => r[1]) }], alternatives: ['bar', 'line', 'pie'] },
+        }],
+        evidence: {
+          version: 1, mappings: [], metrics: [{ name: 'gross_revenue', expression: 'SUM(orders.gross_amount)', fingerprint: 'f1', usage: 'verbatim' }],
+          datasets: ['orders', 'stores'], columns: ['orders.gross_amount', 'orders.order_date', 'stores.store_name'],
+          joins: [{ relationship: 'order_store', from: 'orders', to: 'stores', on: 'orders.store_id = stores.store_id' }],
+          filters: [{ column: 'orders.order_date', operator: '>=', value: "DATE '2026-11-01'" }], timeWindow: 'November 2026', grain: 'store',
+          queries: [{ queryId: 'step-1', sql: storeRevenueSql, engine: 'warehouse', rowCount: 5, truncated: false, executedAt: row.createdAt }],
+          checks: [{ name: 'row_count', outcome: 'ok', detail: '5 rows' }], caveats: [], source: 'parsed_sql',
+        },
+      },
+    },
+    feedback: [{ userId: row.userId, userName: row.userName, rating: 'up', reason: null, comment: null, reviewRequested: false, reviewStatus: 'none', createdAt: ago(12) }],
+    review: null,
+    conversation: [
+      { messageId, question: row.question, outcome: 'answer', rating: 'up', current: true },
+      { messageId: 'am-1b', question: 'Show the same for October', outcome: 'answer', rating: 'up', current: false },
+      { messageId: 'am-1c', question: 'Which store grew the most between the two months?', outcome: 'answer', rating: null, current: false },
+    ],
+    verifiedQuery: saved ? { id: 'vq-1', status: 'active', createdAt: ago(0), createdByUserId: me.id, createdByUserName: me.displayName } : null,
+    canSaveVerified: { allowed: true, reason: null, sql: storeRevenueSql },
+  };
+};
 /** Open the Insights panel's "Download diagnostics" menu and choose "Full", so its warning shows. */
 const openDiagnosticsMenu = async (p) => {
   await openInsights(p);
@@ -2869,6 +2912,7 @@ function respond(method, path) {
     [/^\/ontologies\/([^/]+)\/answers$/, () => answersList(q)],
     [/^\/ontologies\/([^/]+)\/answers\/summary$/, () => ANSWERS_SUMMARY],
     [/^\/ontologies\/([^/]+)\/answers\/insights$/, answersInsights],
+    [/^\/ontologies\/([^/]+)\/answers\/([^/]+)$/, (m) => answerDetail(m[2])],
     [/^\/ontologies\/([^/]+)\/answer-feedback$/, () => page(answerFeedback.filter((f) => (!q.get('reviewStatus') || f.reviewStatus === q.get('reviewStatus')) && (!q.get('rating') || f.rating === q.get('rating'))))],
     [/^\/ontologies\/([^/]+)$/, (m) => ontologies.find((x) => x.id === m[1]) ?? ontologies[0]],
     [/^\/data-imports$/, () => page(imports)],
@@ -3741,6 +3785,9 @@ const SHOTS = [
   { name: 'admin-answers-download', path: '/admin/settings/answers?ontology=o-1', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, action: async (p) => { await p.getByRole('button', { name: 'Download' }).click(); await p.waitForTimeout(400); } },
   // ANS.8 (#979): the Insights tab.
   { name: 'admin-answers-insights', path: '/admin/settings/answers?ontology=o-1&tab=insights', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1500, tall: true },
+  // ANS.6 (#977): one answer, with "Save as verified query" and its warning, and after it was saved.
+  { name: 'admin-answer', path: '/admin/settings/answers/o-1/am-1', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1500, tall: true },
+  { name: 'admin-answer-saved', path: '/admin/settings/answers/o-1/am-1-saved', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1500, tall: true },
   // DIAG.6 (#520): the diagnostics switch and retention on the Agent configuration page.
   { name: 'admin-agents-diagnostics', path: '/admin/settings/agents', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, action: async (p) => { await p.getByRole('heading', { name: 'Diagnostics', exact: true }).evaluate((el) => { el.style.scrollMarginTop = '88px'; el.scrollIntoView({ block: 'start' }); }); await p.waitForTimeout(400); } },
   // The API reference switch (#808), on and off, and the tokens page that links to the reference.

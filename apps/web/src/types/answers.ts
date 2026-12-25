@@ -1,7 +1,7 @@
 // The answers people got from the Data Agent, as an administrator sees them
 // (epic #971, docs/specs/ANSWERS.md). Mirrors
 // apps/api/src/data-agent/answers/answers.types.ts.
-import type { AnswerFeedbackReason } from './index';
+import type { AnswerFeedbackReason, AnswerFeedbackReviewStatus, AnswerReview, DataChatMessage, VerifiedQueryStatus } from './index';
 import type { DiagnosticsFile, DiagnosticsFilters, DiagnosticsMode, DiagnosticsOutcome, DiagnosticsRating } from './diagnostics';
 
 /** `saved`: an active verified query was saved from this answer. `matched`: the answer used one. */
@@ -57,6 +57,60 @@ export interface AnswersListResponse {
   totalPages: number;
   /** Set when the history cuts the period: the first moment the list reaches back to (ANS.4). */
   historyFrom?: string | null;
+}
+
+/** One person's rating of an answer. */
+export interface AnswerFeedbackEntry {
+  userId: string;
+  userName: string | null;
+  rating: DiagnosticsRating;
+  reason: AnswerFeedbackReason | null;
+  comment: string | null;
+  reviewRequested: boolean;
+  reviewStatus: AnswerFeedbackReviewStatus;
+  createdAt: string;
+}
+
+/** One answer of the chat, oldest first. */
+export interface AnswerConversationItem {
+  messageId: string;
+  question: string | null;
+  outcome: DiagnosticsOutcome;
+  rating: DiagnosticsRating | null;
+  current: boolean;
+}
+
+export type CannotSaveReason = 'not_finished' | 'verification_failed' | 'cross_connection' | 'no_sql';
+
+/** Whether the answer has a query that may become a verified one. It says nothing about the viewer's permission. */
+export interface CanSaveVerified {
+  allowed: boolean;
+  reason: CannotSaveReason | null;
+  sql: string | null;
+}
+
+/** The verified query saved from an answer. */
+export interface AnswerVerifiedQuery {
+  id: string;
+  status: VerifiedQueryStatus;
+  createdAt: string;
+  createdByUserId: string | null;
+  createdByUserName: string | null;
+}
+
+/** One answer, opened. */
+export interface AnswerDetail {
+  summary: AnswerSummary;
+  question: string | null;
+  /** As the chat reads it; `metadata` can be null. */
+  message: DataChatMessage;
+  /** Newest first. */
+  feedback: AnswerFeedbackEntry[];
+  review: AnswerReview | null;
+  /** The answers of the chat; for a viewer without `data_agent:diagnostics` only those with feedback or a review. */
+  conversation: AnswerConversationItem[];
+  verifiedQuery: AnswerVerifiedQuery | null;
+  canSaveVerified: CanSaveVerified;
 }
 
 /** Counts of an ontology's answers in a period. */

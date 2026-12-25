@@ -62,6 +62,8 @@ const BenchmarkDetailPage = lazy(() => import('./pages/admin/BenchmarkDetailPage
 const NewBenchmarkPage = lazy(() => import('./pages/admin/NewBenchmarkPage'));
 const BenchmarkComparePage = lazy(() => import('./pages/admin/BenchmarkComparePage'));
 const BenchmarkTrialPage = lazy(() => import('./pages/admin/BenchmarkTrialPage'));
+const AnswerPage = lazy(() => import('./pages/admin/AnswerPage'));
+const OntologyAnswerPage = lazy(() => import('./pages/OntologyAnswerPage'));
 const AnswersPage = lazy(() => import('./pages/admin/AnswersPage'));
 const AdvancedSettingsPage = lazy(() => import('./pages/admin/AdvancedSettingsPage'));
 const AboutPage = lazy(() => import('./pages/admin/AboutPage'));
@@ -137,6 +139,7 @@ function AppRoutes() {
                 <Route path="/semantic-models/:id/:tab" element={<SemanticModelDetailPage />} />
                 <Route path="/ontologies" element={<OntologiesPage />} />
                 <Route path="/ontologies/:id" element={<OntologyDetailPage />} />
+                <Route path="/ontologies/:id/answers/:messageId" element={<OntologyAnswerPage />} />
                 <Route path="/agent" element={<DataAgentPage />} />
                 <Route path="/agent/:chatId" element={<DataAgentPage />} />
                 <Route path="/data-imports" element={<DataImportsPage />} />
@@ -167,6 +170,7 @@ function AppRoutes() {
                   <Route path="/admin/settings/semantic-models" element={<SemanticModelSettingsPage />} />
                   <Route path="/admin/settings/ontology-doctor" element={<OntologyDoctorSettingsPage />} />
                   <Route path="/admin/settings/answers" element={<AnswersPage />} />
+                  <Route path="/admin/settings/answers/:ontologyId/:messageId" element={<AnswerPage />} />
                   <Route path="/admin/settings/api-reference" element={<ApiReferenceSettingsPage />} />
                   <Route path="/admin/settings/advanced" element={<AdvancedSettingsPage />} />
                   <Route path="/admin/settings/about" element={<AboutPage />} />

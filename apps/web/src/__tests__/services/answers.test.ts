@@ -1,7 +1,7 @@
 // The Answers client (ANS.5, #976): the list, the figures and the spreadsheet.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { api } from '../../services/api';
-import { exportOntologyAnswers, getAnswersSummary, getOntologyAnswers } from '../../services/answers';
+import { exportOntologyAnswers, getAnswersSummary, getOntologyAnswer, getOntologyAnswers } from '../../services/answers';
 import { DiagnosticsRateLimitError } from '../../services/diagnostics';
 
 const fetchMock = vi.fn();
@@ -49,6 +49,12 @@ it('asks for the figures of a period only', async () => {
   fetchMock.mockImplementation(async () => json({}));
   await getAnswersSummary('o1', { from: '2026-12-01', rating: 'up' } as { from: string });
   expect(pathOf()).toBe('/ontologies/o1/answers/summary?from=2026-12-01T06%3A00%3A00.000Z');
+});
+
+it('opens one answer', async () => {
+  fetchMock.mockImplementation(async () => json({}));
+  await getOntologyAnswer('o/1', 'm/1');
+  expect(pathOf()).toBe('/ontologies/o%2F1/answers/m%2F1');
 });
 
 describe('the spreadsheet', () => {

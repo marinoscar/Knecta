@@ -1,10 +1,7 @@
 import 'reflect-metadata';
 import { HttpException } from '@nestjs/common';
-import {
-  ADMIN_DIAGNOSTICS_EXPORT_RATE_LIMIT,
-  ADMIN_DIAGNOSTICS_VIEW_RATE_LIMIT,
-  AdminDiagnosticsController,
-} from './admin-diagnostics.controller';
+import { ADMIN_DIAGNOSTICS_VIEW_RATE_LIMIT, AdminDiagnosticsController } from './admin-diagnostics.controller';
+import { ADMIN_DIAGNOSTICS_EXPORT_RATE_LIMIT, DiagnosticsExportLimiter } from './export-limiter';
 
 /**
  * DIAG.4 (#518): download headers, the two rate limits and the route order.
@@ -62,7 +59,7 @@ describe('AdminDiagnosticsController', () => {
         body: '{}',
       }),
     };
-    controller = new AdminDiagnosticsController(service as any);
+    controller = new AdminDiagnosticsController(service as any, new DiagnosticsExportLimiter());
   });
 
   afterEach(() => jest.useRealTimers());
@@ -113,7 +110,7 @@ describe('AdminDiagnosticsController', () => {
     it(`allows ${expected} a minute per user, then 429 with Retry-After, then again after the window`, async () => {
       jest.useFakeTimers({ now: 1_000_000 });
       // The limiter takes Date.now when it is built: build it under the fake clock
-      controller = new AdminDiagnosticsController(service as any);
+      controller = new AdminDiagnosticsController(service as any, new DiagnosticsExportLimiter());
       expect(limit).toBe(expected);
       for (let i = 0; i < expected; i++) await call('u1');
 

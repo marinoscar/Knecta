@@ -64,6 +64,8 @@ vi.mock('../pages/admin/InterfaceSettingsPage', () => stub('interface'));
 vi.mock('../pages/admin/FeatureFlagsPage', () => stub('feature-flags'));
 vi.mock('../pages/admin/ApiReferenceSettingsPage', () => stub('api-reference'));
 vi.mock('../pages/admin/AnswersPage', () => stub('answers'));
+vi.mock('../pages/admin/AnswerPage', () => stub('answer'));
+vi.mock('../components/answers/AnswerDetail', () => ({ AnswerDetail: (p: { ontologyId: string; messageId: string; back: { to: string } }) => <div data-testid="page">{`detail ${p.ontologyId} ${p.messageId} ${p.back.to}`}</div> }));
 vi.mock('../pages/admin/AdvancedSettingsPage', () => stub('advanced'));
 
 import App from '../App';
@@ -129,6 +131,7 @@ describe('settings routes', () => {
     ['/admin/settings/agents', 'agents'],
     ['/admin/settings/ai-clients', 'ai-clients'],
     ['/admin/settings/answers', 'answers'],
+    ['/admin/settings/answers/o1/m1', 'answer'],
     ['/admin/settings/interface', 'interface'],
     ['/admin/settings/feature-flags', 'feature-flags'],
     ['/admin/settings/api-reference', 'api-reference'],
@@ -148,6 +151,22 @@ describe('settings routes', () => {
     const page = await screen.findByTestId('page');
     expect(page).toHaveTextContent('answers /admin/settings/answers');
     expect(page).toHaveAttribute('data-search', '?ontology=o1&outcome=error&page=2');
+  });
+
+  it('guards the answer page in Administration with data_agent:diagnostics (#977)', async () => {
+    await visit('/admin/settings/answers/o1/m1', { ...mockUser, permissions: ['ontologies:read', 'ontologies:write'] });
+    expect(await screen.findByTestId('page')).toHaveTextContent('home /');
+  });
+
+  it('routes the answer page of an ontology for who may manage it, and refuses others (#977)', async () => {
+    await visit('/ontologies/o1/answers/m1', { ...mockUser, permissions: ['ontologies:read', 'ontologies:write'] });
+    expect(await screen.findByTestId('page')).toHaveTextContent('detail o1 m1 /ontologies/o1?section=review');
+  });
+
+  it('refuses the answer page of an ontology without ontologies:write (#977)', async () => {
+    await visit('/ontologies/o1/answers/m1', { ...mockUser, permissions: ['ontologies:read', 'data_agent:read'] });
+    expect(await screen.findByText('You need permission to manage this ontology.')).toBeInTheDocument();
+    expect(screen.queryByTestId('page')).not.toBeInTheDocument();
   });
 
   it('redirects /admin to the administration hub', async () => {

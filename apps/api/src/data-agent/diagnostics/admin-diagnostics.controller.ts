@@ -16,6 +16,7 @@ import {
   sendDiagnosticsFile,
   setDiagnosticsFileHeaders,
 } from './diagnostics-http';
+import { ADMIN_DIAGNOSTICS_EXPORT_RATE_LIMIT, ADMIN_DIAGNOSTICS_RATE_WINDOW_MS, DiagnosticsExportLimiter } from './export-limiter';
 import { DIAGNOSTIC_BUNDLE_LEVELS } from './bundle.types';
 import { DIAGNOSTIC_MODES, DIAGNOSTIC_OUTCOMES } from './outcome';
 import { DIAGNOSTIC_SIGNAL_CODES } from './types';
@@ -34,11 +35,8 @@ import { ApiData, ApiDownload } from '../../openapi/response-schema';
 import { DiagnosticBundleComponent, DiagnosticsSummaryPageSchema } from './diagnostics.responses';
 
 
-/** Exports of many answers per user per minute. */
-export const ADMIN_DIAGNOSTICS_EXPORT_RATE_LIMIT = 10;
 /** Single-bundle downloads per user per minute (the figure of the owner routes, counted separately). */
 export const ADMIN_DIAGNOSTICS_VIEW_RATE_LIMIT = 20;
-export const ADMIN_DIAGNOSTICS_RATE_WINDOW_MS = 60 * 1000;
 
 const FILTERS_NOTE =
   'Filters: from (inclusive) and to (exclusive), ISO 8601 with a time zone, on the time the answer was created; ' +
@@ -73,12 +71,14 @@ export function ApiDiagnosticsFilters(): MethodDecorator {
 @ApiTag('DIAGNOSTICS')
 @Controller('ontologies/:id/diagnostics')
 export class AdminDiagnosticsController {
-  /** 10 exports per user per minute. */
-  readonly exportLimiter = new InMemoryRateLimiter(ADMIN_DIAGNOSTICS_EXPORT_RATE_LIMIT, ADMIN_DIAGNOSTICS_RATE_WINDOW_MS);
   /** 20 single-bundle downloads per user per minute. */
   readonly viewLimiter = new InMemoryRateLimiter(ADMIN_DIAGNOSTICS_VIEW_RATE_LIMIT, ADMIN_DIAGNOSTICS_RATE_WINDOW_MS);
 
-  constructor(private readonly service: AdminDiagnosticsService) {}
+  constructor(
+    private readonly service: AdminDiagnosticsService,
+    /** 10 exports per user per minute, together with the Answers downloads. */
+    readonly exportLimiter: DiagnosticsExportLimiter,
+  ) {}
 
   @Get()
   @UseGuards(DiagnosticsEnabledGuard)
