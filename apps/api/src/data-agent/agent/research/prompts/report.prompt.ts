@@ -41,6 +41,12 @@ export interface ReportPromptFinding {
   rowCount: number | null;
   slots: FindingSlotTable | null;
   caveats: string[];
+  /**
+   * The statement that returned the rows has an ORDER BY of its own (#960):
+   * read in code from the parsed SQL, false when it could not be read. Only
+   * used for a result shown in part (`slots.head`). The SQL never reaches the prompt.
+   */
+  ordered?: boolean;
 }
 
 export interface ReportDefinition {
@@ -77,13 +83,35 @@ function dataBlock(body: string): string {
   return `${REPORT_DATA_PREAMBLE}\n${CONCEPT_DATA_OPEN}\n${scrub(body) || '(none)'}\n${CONCEPT_DATA_CLOSE}`;
 }
 
+/**
+ * The lines of a finding whose result is shown in part (#960): which rows
+ * are listed, how many are not, and whether their order means anything.
+ * Built in code; null for a result with a slot per cell or no result.
+ */
+export function headRowsNote(f: Pick<ReportPromptFinding, 'id' | 'slots' | 'ordered'>): string | null {
+  const head = f.slots?.head;
+  if (!head) return null;
+  const rows = head.truncated
+    ? `Rows shown in part: the cell values below (r1 to r${head.shown}) are the first ${head.shown} of the ${head.total} rows returned, in the statement's order. ` +
+      `The result was cut at its row cap, so more rows exist than were returned: say so. `
+    : `Rows shown in part: the cell values below (r1 to r${head.shown}) are the first ${head.shown} of ${head.total} rows, in the statement's order. `;
+  const rest = `The other ${head.notShown} rows are not shown: {{${f.id}.rows.not_shown}}.`;
+  const order = f.ordered
+    ? 'Row order: sorted. The statement sorts its rows, so r1 is first in that sort order.'
+    : 'Row order: not sorted. The statement does not sort its rows, so their order means nothing.';
+  return `${rows}${rest}
+${order}`;
+}
+
 function findingBlock(f: ReportPromptFinding): string {
+  const note = headRowsNote(f);
   const head =
     `### [${f.id}] ${f.text}\n` +
     `Purpose: ${f.purpose || 'not stated'}\n` +
     `Status: ${STATUS_WORDS[f.status]}${f.reason ? `; reason: ${f.reason}` : ''}\n` +
     (f.columns.length ? `Result columns: ${f.columns.join(', ')}\n` : '') +
-    (f.caveats.length ? `Caveats:\n${f.caveats.map((c) => `- ${c}`).join('\n')}\n` : '');
+    (f.caveats.length ? `Caveats:\n${f.caveats.map((c) => `- ${c}`).join('\n')}\n` : '') +
+    (note ? `${note}\n` : '');
   const slots = f.slots && f.slots.slots.length ? slotLines(f.slots).join('\n') : '(no values: this finding has no result)';
   return `${head}Values you may cite (write the id, never the value):\n${dataBlock(slots)}`;
 }
@@ -97,6 +125,22 @@ export function buildReportPrompt(input: ReportPromptInput, rewrite = false): st
   const unanswered = input.unanswered.length ? input.unanswered.map((u) => `- ${u.what}: ${u.reason}`).join('\n') : '- (nothing)';
   const assumptions = input.assumptions.length ? input.assumptions.map((a) => `- ${a}`).join('\n') : '- (none)';
   const caveats = input.caveats.length ? input.caveats.map((c) => `- ${c}`).join('\n') : '- (none)';
+  // Only when a finding's result is shown in part (#960): the prompt of every other report is as before
+  const inPart = input.findings.filter((f) => f.slots?.head);
+  const sortedRule = inPart.some((f) => f.ordered)
+    ? `\n- "Row order: sorted": you may rank the listed rows in the order given, and call r1 the largest, top or highest (or the smallest or lowest) when the listed values show that it is.`
+    : '';
+  const unsortedRule = inPart.some((f) => !f.ordered)
+    ? `\n- "Row order: not sorted": do not call any row the largest, top, highest, first, leading, smallest or lowest, and do not rank the rows. Name the listed rows as examples only, and say that they are in no particular order.`
+    : '';
+  const partRules = inPart.length
+    ? `
+
+## Rules for a result shown in part
+- A finding marked "Rows shown in part" lists only the first rows of its result. You may name or rank only the rows that are listed (r1, r2, ...). Never name, rank, count or describe a row that is not listed, and never say what the rows that are not listed hold.
+- In that finding's paragraph, say how many rows are not shown, with its rows.not_shown slot id (for example {{f1.rows.not_shown}}).${sortedRule}${unsortedRule}
+- A sum, minimum, maximum or average slot of such a finding covers all of its rows, not only the listed ones.`
+    : '';
   const rewriteNote = rewrite
     ? `\n## Rewrite\nYour previous report typed figures that are not slot ids and that the results do not support. Write the report again. Every figure must be a slot id from the lists below.\n`
     : '';
@@ -136,7 +180,7 @@ ${caveats}
 - Write every number, amount, percentage, count, difference or ratio as a slot id exactly as listed, braces included, for example {{f1.row_count}}. Code replaces each id with its value.
 - Never type a figure yourself, never round one, never compute one. If no slot holds the figure you want, describe it in words without a number.
 - Only use slot ids that are listed. Years and dates from the question may be written as words or digits.
-- Keep the text short. Do not add a caveats section: code lists the caveats.`;
+- Keep the text short. Do not add a caveats section: code lists the caveats.${partRules}`;
 }
 
 /** The system prompt of the separate outside-context call (web search on). Sees no finding and no value. */

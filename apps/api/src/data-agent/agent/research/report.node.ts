@@ -4,6 +4,8 @@ import type { Evidence } from '../evidence/types';
 import type { EmitFn } from '../graph';
 import type { AnswerCheckMetadata, CannotAnswerArtifact, CollectedTrace, StepResultData } from '../types';
 import { buildRowFallbackAnswer, extractNumbers, isSupported, supportedValues } from '../utils/answer-numbers';
+import { executedSqlByStep } from '../sql/sql-lineage';
+import { sqlDialectOf } from '../sql/sql-analysis';
 import { extractTextContent } from '../utils/content-extractor';
 import type { DataAgentTracer } from '../utils/data-agent-tracer';
 import { ANSWER_FALLBACK_CAVEAT, ANSWER_REWRITTEN_CAVEAT, outputLimitCaveats } from '../utils/result-caveats';
@@ -19,6 +21,7 @@ import {
   type ReportPromptInput,
 } from './prompts/report.prompt';
 import { SentenceBuffer } from './report/sentence-buffer';
+import { statementIsOrdered } from './report/statement-order';
 import {
   buildValueSlots,
   placeSlots,
@@ -180,6 +183,29 @@ export function findingData(raw: ResearchFindingRaw | undefined): StepResultData
     .filter((k) => Number.isFinite(k))
     .sort((a, b) => a - b);
   return keys.length ? raw.resultData[keys[keys.length - 1]] ?? null : null;
+}
+
+/**
+ * Whether the statement that returned a finding's rows sorts them (#960): its
+ * outermost statement has an ORDER BY. The statement is the DuckDB combine
+ * of a combined finding, else the one of the last step with rows (repaired
+ * when repaired). Read from the parsed SQL; false when there is no statement
+ * or no grammar reads it. The SQL is never logged and never reaches a prompt.
+ */
+export function findingIsOrdered(raw: ResearchFindingRaw | undefined): boolean {
+  if (!raw) return false;
+  try {
+    if (raw.engine === 'duckdb') return statementIsOrdered(raw.combine?.query?.sql, 'duckdb');
+    const last = (raw.stepResults ?? []).filter((s) => raw.resultData?.[s.stepId]).pop();
+    if (!last) return false;
+    const sql = executedSqlByStep([last], raw.querySpecs).find((s) => s.stepId === last.stepId)?.sql ?? '';
+    if (!sql.trim()) return false;
+    // The connection type of the statement, from its executed-queries entry; unknown: every grammar is tried
+    const ran = (raw.executedQueries ?? []).filter((q) => q.sql === sql).pop();
+    return statementIsOrdered(sql, ran ? sqlDialectOf(ran.dialect) : null);
+  } catch {
+    return false;
+  }
 }
 
 /** The SQL of a raw finding (numbers in it are not figures the report cites). A combine's statement and inputs are read if present. */
@@ -494,6 +520,7 @@ export function createResearchReportNode(deps: ResearchReportDeps) {
     // ─── The report call ───
     const promptFindings: ReportPromptFinding[] = findings.map((f) => {
       const raw = rawById.get(f.id);
+      const slots = tables.find((t) => t.findingId === f.id) ?? null;
       return {
         id: f.id,
         subQuestionId: f.subQuestionId,
@@ -503,8 +530,10 @@ export function createResearchReportNode(deps: ResearchReportDeps) {
         ...(f.reason ? { reason: f.reason } : {}),
         columns: f.columns,
         rowCount: f.rowCount,
-        slots: tables.find((t) => t.findingId === f.id) ?? null,
+        slots,
         caveats: f.evidence?.caveats ?? [],
+        // Only a result shown in part needs it (#960)
+        ...(slots?.head ? { ordered: findingIsOrdered(raw) } : {}),
       };
     });
     const promptInput: ReportPromptInput = {
@@ -662,6 +691,14 @@ export function createResearchReportNode(deps: ResearchReportDeps) {
       for (const f of findings) {
         const p = paragraphs.get(f.id);
         if (p) f.statement = p;
+      }
+      // Nothing is cut silently (#960): the writer saw only the first rows of a larger result
+      for (const t of tables) {
+        if (!t.head) continue;
+        reportCaveats.push(
+          `Finding ${t.findingId}: the report could name only the first ${t.head.shown} of the ${t.head.total} rows ${t.head.truncated ? 'returned' : 'of its result'}; ` +
+            `the other ${t.head.notShown} are not named.`,
+        );
       }
     }
 
