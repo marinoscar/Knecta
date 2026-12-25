@@ -7,6 +7,7 @@
 // the phase, step and research events), `current` is what the line names now.
 import type { DataAgentActivityRecord, DataAgentStreamEvent, LlmRetryReason, LlmStopKind, ResearchBudgetSnapshot } from '../../types';
 import { livePartsOf, type PartRead } from './answerSources';
+import { investigationStep } from './investigation';
 
 /**
  * Plain-language step of each phase key. Phases that share a label are one
@@ -27,6 +28,7 @@ export const PROGRESS_STEP_LABELS: Record<string, string> = {
   explainer: 'Writing the answer',
   // Deep research stages outside a sub-run (docs/specs/DATA_AGENT_RESEARCH.md §9)
   research_scope: 'Exploring the business concepts',
+  research_investigate: 'Investigating',
   research_reflect: 'Reviewing the findings so far',
   research_investigate: 'Investigating',
   research_corroborate: 'Cross-checking the findings',
@@ -402,6 +404,7 @@ const WORKING_TEXT: Record<string, string> = {
   verifier: 'Model is checking the result',
   explainer: 'Model is writing the answer',
   research_scope: 'Model is scoping the research',
+  research_investigate: 'Model is investigating',
   research_reflect: 'Model is reviewing the findings',
   research_investigate: 'Model is investigating',
   research_corroborate: 'Model is cross-checking the findings',
@@ -756,6 +759,15 @@ function buildActivity(events: DataAgentStreamEvent[], options: ActivityOptions)
             corroborated += 1;
             const of = Math.max(findings, corroborated);
             upsert(lane, `corroborate:${lane}`, at, 'Cross-checking the findings', `${corroborated} of ${of} checked`, 'normal', e.kind, null);
+            break;
+          }
+          case 'retrieve_done':
+          case 'probe_done':
+          case 'submit_checked': {
+            isResearch = true;
+            const step = investigationStep(e.kind, d)!;
+            // Two steps can end in the same millisecond, so the row's place is in its key; the step is over when it is told
+            add(lane, `${e.kind}:${lane}:${rowsOf(lane).length}:${at}`, at, step.main, step.detail, 'normal', e.kind).status = 'done';
             break;
           }
           default:
