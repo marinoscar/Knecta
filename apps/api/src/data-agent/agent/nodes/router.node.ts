@@ -1,5 +1,5 @@
 import { HumanMessage, SystemMessage } from '@langchain/core/messages';
-import { isLlmTimeoutError } from '../utils/activity';
+import { endsNodeRetries, isAbortError, isLlmTimeoutError } from '../utils/activity';
 import { z } from 'zod';
 import { DataAgentStateType } from '../state';
 import { PlanArtifact, RouterOutput, RouterQuery, RoutingInfo } from '../types';
@@ -9,7 +9,7 @@ import { promptDatabaseType } from '../prompts/connections.prompt';
 import { metricRefusal } from '../utils/source-routing';
 import { buildRouterPrompt, buildRouterRequiredConceptsSection } from '../prompts/router.prompt';
 import { extractTokenUsage, mergeTokenUsage } from '../utils/token-tracker';
-import { DataAgentTracer, traceStructured } from '../utils/data-agent-tracer';
+import { DataAgentTracer, emitInvalidOutputRetry, traceStructured } from '../utils/data-agent-tracer';
 import { ChartIntentSchema } from '../charts/build-chart-spec';
 import { checkConceptCoverage, conceptCoverageInfo, noMatchingDataArtifact } from '../utils/concept-coverage';
 import { AmbiguousDateOutcome, checkAmbiguousDate, hasTimeIntent } from '../utils/ambiguous-date';
@@ -308,16 +308,8 @@ export function createRouterNode(
     let output: RouterOutput | null = null;
     let lastFailure = 'structured output produced no route';
     for (let attempt = 1; attempt <= MAX_ROUTER_ATTEMPTS && !output; attempt++) {
-      if (attempt > 1) {
-        // DA5.1: the second try is visible (the first reply was not a usable route)
-        const last = tracer.getTraces().at(-1);
-        tracer.emitActivity('router', 'llm_retry', {
-          callIndex: last?.callIndex ?? null,
-          attempt,
-          maxAttempts: MAX_ROUTER_ATTEMPTS,
-          reason: 'invalid_output',
-        });
-      }
+      // DA5.1: the second try is visible (the first reply was not a usable route)
+      if (attempt > 1) emitInvalidOutputRetry(tracer, 'router', attempt, MAX_ROUTER_ATTEMPTS);
       try {
         // DA5.1: streamed for live activity; the result is what invoke returns
         const { response } = await traceStructured<any>(tracer, 
@@ -329,9 +321,11 @@ export function createRouterNode(
         const parsed = response.parsed as RouterOutput | null | undefined;
         if (parsed && typeof parsed.route === 'string') output = parsed;
       } catch (error) {
-        // A model call past its time limit ends the answer (DA5.1)
-        if (isLlmTimeoutError(error)) throw error;
+        // A model call past its time limit ends the answer (DA5.1); so does a run that is
+        // ending (DA6.2): an abort or a research budget stop is not a reason to escalate
+        if (isLlmTimeoutError(error) || isAbortError(error) || (error as Error | null)?.name === 'ResearchBudgetStopError') throw error;
         lastFailure = error instanceof Error ? error.message : String(error);
+        if (endsNodeRetries(error)) break;
       }
     }
     if (!output) return escalate(`router failed: ${lastFailure}`, tokens);

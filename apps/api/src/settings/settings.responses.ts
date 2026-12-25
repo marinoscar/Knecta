@@ -184,7 +184,9 @@ export const SystemSettingsSchema = component(
         }),
       }),
       llm: z.object({
-        callTimeoutSeconds: z.number(),
+        callTimeoutSeconds: z.number().describe('Time of one attempt; for a streamed call, time without a new fragment. 0 = no limit.'),
+        callMaxSeconds: z.number().describe('Total time of one request, streamed or not; 0 = no limit.'),
+        degenerateOutputChars: z.number().describe('Blank characters in a row after which a streamed reply is stopped; 0 = off.'),
         maxOutputTokens: z.number().describe('Most output tokens of one model call, reasoning included; 0 means no limit.'),
       }),
       diagnostics: z.object({

@@ -278,11 +278,15 @@ export interface ActivitySettings {
 }
 
 /**
- * `dataAgent.llm`: the limits of one model call: its time (0 = no limit, else
- * 10-1800 s) and its output tokens (#845; 0 = no limit, else 1,000 to 128,000).
+ * `dataAgent.llm`: the limits of one model call; 0 is no limit for each. The
+ * time without a new part of the reply (10-1800 s), the time of the whole
+ * reply (30-3600 s, #846), the blank characters in a row (500-100,000, #846)
+ * and the output tokens (1,000-128,000, #845).
  */
 export interface DataAgentLlmSettings {
   callTimeoutSeconds: number;
+  callMaxSeconds: number;
+  degenerateOutputChars: number;
   maxOutputTokens: number;
 }
 
@@ -2011,6 +2015,12 @@ export type DataAgentActivityKind =
   | 'retrieve_done'
   | 'probe_done'
   | 'submit_checked';
+
+/** Why a model call is asked for again: `llm_retry.reason` (#846). */
+export type LlmRetryReason = 'timeout' | 'total_timeout' | 'degenerate_output' | 'output_limit' | 'error' | 'invalid_output';
+
+/** Which limit stopped a model call: `llm_timeout.kind` (#846). */
+export type LlmStopKind = 'idle' | 'total' | 'degenerate';
 
 /** One stored activity event: `metadata.activity` of a finished answer (at most 200). */
 export interface DataAgentActivityRecord {

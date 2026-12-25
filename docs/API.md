@@ -3957,7 +3957,8 @@ The caller's own chats, paginated. Benchmark trial chats (`benchmark_id` set) an
 Specified in [`docs/specs/DATA_AGENT.md`](specs/DATA_AGENT.md) section 11.
 
 - **Stream.** The stream sends `activity` events: `{ "type": "activity", "phase": "router", "kind": "llm_field", "detail": { "callIndex": 0, "field": "route", "summary": "simple" }, "atMs": 812 }`, with `subQuestionId` inside a Deep research sub-question. Kinds: `context_read`, `datasets_found`, `joins_resolved`, `examples_matched`, `llm_sent`, `llm_first_token`, `llm_thinking`, `llm_field`, `llm_slow`, `llm_retry`, `llm_timeout`, and in Deep research `concept_lookup`, `data_located`, `combine_started`, `corroboration_checked`. `detail` holds names, counts, enum values and timings, never SQL text or a value. Off with `dataAgent.activity.enabled: false`.
-- **Time limit.** When a model call's last attempt passes `dataAgent.llm.callTimeoutSeconds`, the stream sends `activity` `llm_timeout`, then `message_error` `{ "code": "llm_timeout", "phase": "router", "message": "The model did not reply within 120 s while understanding the question. No answer was produced. Please try again." }`; the message is stored `failed` with `metadata.error` and `metadata.reason` `llm_timeout`, `failedPhase` and `limitSeconds`.
+- **Time limit.** When a model call's last attempt is stopped, the stream sends `activity` `llm_timeout` with `detail` `{ callIndex, limitMs, kind }`, then `message_error` `{ "code": "llm_timeout", "phase": "router", "message": "The model did not reply within 120 s while understanding the question. No answer was produced. Please try again." }`; the message is stored `failed` with `metadata.error` and `metadata.reason` `llm_timeout`, `failedPhase` and `limitSeconds`. `kind` is `idle` (nothing arrived for `dataAgent.llm.callTimeoutSeconds`), `total` (the attempt took `callMaxSeconds`) or `degenerate` (`degenerateOutputChars` blank characters in a row; `limitMs` is 0 and there is no `limitSeconds`); the message says which.
+- **Retries.** `llm_retry` has `reason`: `timeout`, `total_timeout`, `degenerate_output`, `output_limit` (a structured reply cut at the output limit), `error` or `invalid_output` (a reply that did not match its schema).
 - **Stored.** `metadata.activity` (at most 200 events) on a finished message, for the owner only: not on benchmark trials, not in `GET /data-agent/share/:shareToken`, not in the MCP `ask_question` result.
 
 #### Deep research (DA4.15)
@@ -4039,7 +4040,7 @@ Benchmark trial chats are excluded from all three. The list and the export also 
 | `outcome` | `answer`, `clarification`, `cannot_answer`, `error` |
 | `mode` | `standard`, `deep_research` |
 | `rating` | `up`, `down`, `none` (no feedback). An answer with any `down` feedback is `down`; else any `up` makes it `up` |
-| `signal` | one signal code: `repair_used`, `fallback_taken`, `stream_fallback`, `llm_retry`, `llm_timeout`, `slow_call`, `result_truncated`, `guard_fired`, `check_inconclusive`, `clarification_asked`, `cannot_answer`, `budget_exhausted` |
+| `signal` | one signal code: `repair_used`, `fallback_taken`, `stream_fallback`, `llm_retry`, `llm_timeout`, `degenerate_output`, `slow_call`, `result_truncated`, `guard_fired`, `check_inconclusive`, `clarification_asked`, `cannot_answer`, `budget_exhausted` |
 | `userId` | UUID of the chat's owner |
 
 **Other parameters:**

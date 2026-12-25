@@ -48,24 +48,29 @@ describe('summarizeTraces', () => {
     ]);
   });
 
-  it('marks a call timed out only when its error is exactly the time limit message of its phase', () => {
-    const timeoutMessage = (phase: string) => llmTimeoutMessage(phase, 120_000);
-    const out = summarizeTraces(
-      [
-        { phase: 'router', durationMs: 120_000, error: llmTimeoutMessage('router', 120_000) },
-        { phase: 'router', durationMs: 5, error: 'Connection reset' },
-        { phase: 'router', durationMs: 5 },
-      ],
-      { timeoutMessage },
-    );
-    expect(out.map((t) => t.timedOut === true)).toEqual([true, false, false]);
-    expect(out.map((t) => t.failed === true)).toEqual([true, true, false]);
+  // DA6.2 (#846): the tracer says why it stopped a call; the error text is no longer compared
+  it('marks a call timed out from the stop the trace records, whatever its kind', () => {
+    const out = summarizeTraces([
+      { phase: 'router', durationMs: 1, error: llmTimeoutMessage('router', 120_000), timeout: 'idle' },
+      { phase: 'router', durationMs: 1, error: llmTimeoutMessage('router', 300_000, 'total'), timeout: 'total' },
+      { phase: 'router', durationMs: 1, error: llmTimeoutMessage('router', 0, 'degenerate'), timeout: 'degenerate', degenerateOutput: 2 },
+      { phase: 'router', durationMs: 5, error: 'Connection reset' },
+      { phase: 'router', durationMs: 5 },
+    ]);
+    expect(out.map((t) => t.timedOut === true)).toEqual([true, true, true, false, false]);
+    expect(out.map((t) => t.failed === true)).toEqual([true, true, true, true, false]);
+    expect(out[2].degenerateOutput).toBe(2);
   });
 
-  it('marks no call timed out without a time limit message', () => {
-    const error = llmTimeoutMessage('router', 1000);
-    expect(summarizeTraces([{ phase: 'router', durationMs: 1, error }])[0].timedOut).toBeUndefined();
-    expect(summarizeTraces([{ phase: 'router', durationMs: 1, error }], { timeoutMessage: () => null })[0].timedOut).toBeUndefined();
+  it("marks a node's second try after an unusable reply, not a valid reply sent back by a check", () => {
+    const marked = (purpose: string) => summarizeTraces([{ phase: 'x', durationMs: 1, purpose }])[0].invalidOutputRetry === true;
+    for (const p of ['route_retry', 'plan_generation_retry', 'query_generation_retry', 'research_brief_retry', 'research_reflect_retry']) {
+      expect(marked(p)).toBe(true);
+      expect(marked(`${p} [attempts=2]`)).toBe(true);
+    }
+    for (const p of ['route', 'query_generation_join_check_retry', 'query_generation_requirements_retry', 'query_generation_placeholder_retry', 'query_generation_parts_retry']) {
+      expect(marked(p)).toBe(false);
+    }
   });
 
   it('gives a duration of 0 when it is missing or negative', () => {

@@ -239,7 +239,7 @@ export function createVerifierNode(
     const { response: codeResponse } = await tracer.trace<any>(
       { phase: 'verifier', purpose: 'verification_code', structuredOutput: false },
       messages,
-      () => invoker.invoke(messages),
+      (options) => invoker.invoke(messages, options),
     );
     const tokens = extractTokenUsage(codeResponse);
 

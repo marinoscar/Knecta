@@ -44,7 +44,7 @@ import { buildResearchGraph, type ResearchRunResult } from './research/graph';
 import { ResearchRunRegistry } from './research/run-registry';
 import { buildResearchTurnSummary } from './research/turn-summary';
 import { type AgentMode, type MessageResearchMetadata, type ResearchLimits } from './research/types';
-import { ActivityRecorder, ActivityOptions, createActivityEmitter, llmTimeoutMessage, namesSummary } from './utils/activity';
+import { ActivityRecorder, ActivityOptions, createActivityEmitter, llmTimeoutMessage, type LlmTimeoutFailure, namesSummary } from './utils/activity';
 import type { ChatClientOptions } from '../../llm/llm.service';
 import type { ActivitySettings, DataAgentSettings } from '../../common/schemas/settings.schema';
 import { parseCommit } from '../../about/about.service';
@@ -327,7 +327,6 @@ export class DataAgentAgentService {
         activity: activityLog.list(),
         traces: traces ?? [],
         sqlErrors: sqlErrors.list(),
-        callTimeoutMs: activityOptions.callTimeoutMs,
       });
     const conversation = buildConversationContext(
       previousMessages.map((m) => ({ role: m.role, content: m.content, status: m.status, metadata: m.metadata })),
@@ -1151,7 +1150,6 @@ export class DataAgentAgentService {
       activity: ReadonlyArray<{ phase: string; kind: string; detail: Record<string, unknown> }>;
       traces: CollectedTrace[];
       sqlErrors: DiagnosticSqlError[];
-      callTimeoutMs: number;
     },
   ): M & { diagnostics?: MessageDiagnostics } {
     try {
@@ -1169,9 +1167,7 @@ export class DataAgentAgentService {
           metadata,
           status,
           activity: run.activity,
-          traces: summarizeTraces(run.traces, {
-            timeoutMessage: (phase) => (run.callTimeoutMs > 0 ? llmTimeoutMessage(phase, run.callTimeoutMs) : null),
-          }),
+          traces: summarizeTraces(run.traces),
           slowCallSeconds: run.agentSettings.activity.slowCallSeconds,
         }),
         ...(run.sqlErrors.length > 0 ? { sqlErrors: run.sqlErrors } : {}),
@@ -1185,7 +1181,7 @@ export class DataAgentAgentService {
 
   /** The run's activity options (DA5.1) from `dataAgent.activity`, `dataAgent.llm` and `llm.maxRetries`. */
   private activityOptions(
-    settings: Pick<Awaited<ReturnType<DataAgentAgentService['agentSettings']>>, 'activity' | 'callTimeoutSeconds'>,
+    settings: Pick<Awaited<ReturnType<DataAgentAgentService['agentSettings']>>, 'activity' | 'callTimeoutSeconds' | 'callMaxSeconds' | 'degenerateOutputChars'>,
     startedAt: number,
   ): ActivityOptions {
     const maxRetries =
@@ -1195,6 +1191,8 @@ export class DataAgentAgentService {
       startedAt,
       slowCallMs: settings.activity.slowCallSeconds * 1000,
       callTimeoutMs: settings.callTimeoutSeconds * 1000,
+      callMaxMs: settings.callMaxSeconds * 1000,
+      degenerateOutputChars: settings.degenerateOutputChars,
       maxRetries,
       reasoningSummary: settings.activity.reasoningSummary.enabled,
     };
@@ -1202,36 +1200,39 @@ export class DataAgentAgentService {
 
   /**
    * Request options of the run's provider clients (DA5.1): the call time
-   * limit, the output-token limit (DA6.1), no client retries (the tracer retries with the same total
+   * limit (the total one when there is no idle one, so that a client's own
+   * default does not end the call first), the output-token limit (DA6.1), no client retries (the tracer retries with the same total
    * attempts, each one visible) and, when switched on, reasoning summaries.
    */
   private clientOptions(activity: ActivityOptions, maxOutputTokens: number): ChatClientOptions {
+    const timeoutMs = activity.callTimeoutMs > 0 ? activity.callTimeoutMs : activity.callMaxMs;
     return {
       maxRetries: 0,
-      ...(activity.callTimeoutMs > 0 ? { timeoutMs: activity.callTimeoutMs } : {}),
+      ...(timeoutMs > 0 ? { timeoutMs } : {}),
       ...(maxOutputTokens > 0 ? { maxOutputTokens } : {}),
       ...(activity.reasoningSummary ? { reasoningSummary: true } : {}),
     };
   }
 
   /**
-   * A model call's last attempt exceeded `dataAgent.llm.callTimeoutSeconds`
-   * (DA5.1): the message fails with a text naming the step and the limit, its
-   * metadata records the failed phase and `reason: "llm_timeout"`, and
-   * `message_error` carries the same text. Logs hold ids, phase and limit.
+   * A model call's last attempt was stopped: it passed `callTimeoutSeconds`
+   * (DA5.1) or `callMaxSeconds`, or stopped making progress (DA6.2). The
+   * message fails with a text naming the step and what happened, its metadata
+   * records the failed phase and `reason: "llm_timeout"`, and `message_error`
+   * carries the same text. Logs hold ids, phase, kind and limit.
    */
   private async failOnTimeout(
     messageId: string,
     onEvent: (event: AgentStreamEvent) => void,
-    timedOut: { phase: string; limitMs: number },
+    timedOut: LlmTimeoutFailure,
     tracer: DataAgentTracer,
     startedAt: number,
     withActivity: <M extends object>(metadata: M) => M,
     tokensUsed?: { prompt: number; completion: number; total: number },
     extra: Record<string, unknown> = {},
   ): Promise<void> {
-    const message = `${llmTimeoutMessage(timedOut.phase, timedOut.limitMs)} No answer was produced. Please try again.`;
-    this.logger.warn(`Data Agent model call timed out for message ${messageId}: phase=${timedOut.phase} limitMs=${timedOut.limitMs}`);
+    const message = `${llmTimeoutMessage(timedOut.phase, timedOut.limitMs, timedOut.kind)} No answer was produced. Please try again.`;
+    this.logger.warn(`Data Agent model call timed out for message ${messageId}: phase=${timedOut.phase} kind=${timedOut.kind} limitMs=${timedOut.limitMs}`);
     const traces = tracer.getTraces();
     if (traces.length > 0) {
       this.dataAgentService.persistTraces(messageId, traces)
@@ -1245,7 +1246,7 @@ export class DataAgentAgentService {
         error: 'llm_timeout',
         reason: 'llm_timeout',
         failedPhase: timedOut.phase,
-        limitSeconds: Math.round(timedOut.limitMs / 1000),
+        ...(timedOut.limitMs > 0 ? { limitSeconds: Math.round(timedOut.limitMs / 1000) } : {}),
         tokensUsed: tokensUsed ?? { prompt: 0, completion: 0, total: 0 },
         durationMs: Date.now() - startedAt,
         startedAt,
@@ -1313,6 +1314,9 @@ export class DataAgentAgentService {
     priceOverrides: PriceOverride[];
     activity: ActivitySettings;
     callTimeoutSeconds: number;
+    /** `dataAgent.llm.callMaxSeconds` and `degenerateOutputChars` (DA6.2, #846); 0 = off. */
+    callMaxSeconds: number;
+    degenerateOutputChars: number;
     /** `dataAgent.llm.maxOutputTokens` (DA6.1); 0 = no limit. */
     maxOutputTokens: number;
     /** The whole effective `dataAgent` block, for the diagnostics snapshot (DIAG.1). */
@@ -1330,6 +1334,8 @@ export class DataAgentAgentService {
       priceOverrides: [] as PriceOverride[],
       activity: defaults.activity,
       callTimeoutSeconds: defaults.llm.callTimeoutSeconds,
+      callMaxSeconds: defaults.llm.callMaxSeconds,
+      degenerateOutputChars: defaults.llm.degenerateOutputChars,
       maxOutputTokens: defaults.llm.maxOutputTokens,
       dataAgent: defaults,
     };
@@ -1352,6 +1358,8 @@ export class DataAgentAgentService {
         // DA5.1: live activity and the model call time limit
         activity: dataAgent.activity,
         callTimeoutSeconds: dataAgent.llm.callTimeoutSeconds,
+        callMaxSeconds: dataAgent.llm.callMaxSeconds,
+        degenerateOutputChars: dataAgent.llm.degenerateOutputChars,
         maxOutputTokens: dataAgent.llm.maxOutputTokens,
         dataAgent,
       };

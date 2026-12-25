@@ -28,7 +28,20 @@ export interface StubChatModelOptions {
   reasoning?: string[];
   /** Plain (non-structured) reply text. */
   text?: string;
+  /**
+   * DA6.2 (#846): stream this many characters of the reply, then blank text
+   * until aborted or the output maximum (`OUTPUT_MAX_CHARS`). Applies to the
+   * first `whitespaceCalls` requests, every request when absent.
+   */
+  whitespaceAfter?: number;
+  whitespaceCalls?: number;
+  /** `finish_reason` of the reply: `length` is a reply cut at the output limit. Applies to the first `finishReasonCalls` requests, every request when absent. */
+  finishReason?: string;
+  finishReasonCalls?: number;
 }
+
+/** What a model that never ends its reply sends before the provider stops it: 128,000 tokens. */
+export const OUTPUT_MAX_CHARS = 128_000 * 4;
 
 const USAGE = { input_tokens: 10, output_tokens: 5, total_tokens: 15 };
 
@@ -49,6 +62,10 @@ const never = (signal?: AbortSignal) =>
 
 export class StubChatModel extends BaseChatModel {
   readonly requests = { generate: 0, stream: 0 };
+  /** Requests whose abort signal fired. */
+  aborted = 0;
+  /** Characters of reply text streamed, by request. */
+  readonly streamedChars: number[] = [];
   private requestCount = 0;
 
   constructor(private readonly stub: StubChatModelOptions) {
@@ -69,6 +86,19 @@ export class StubChatModel extends BaseChatModel {
     return tool?.function?.name ?? tool?.name ?? null;
   }
 
+  private watch(signal?: AbortSignal): void {
+    signal?.addEventListener('abort', () => {
+      this.aborted += 1;
+    });
+  }
+
+  /** `response_metadata` of the current request's reply. */
+  private finish(): { response_metadata?: Record<string, unknown> } {
+    const { finishReason, finishReasonCalls } = this.stub;
+    if (!finishReason || (finishReasonCalls !== undefined && this.requestCount > finishReasonCalls)) return {};
+    return { response_metadata: { finish_reason: finishReason } };
+  }
+
   private hangs(): boolean {
     this.requestCount += 1;
     if (!this.stub.hang) return false;
@@ -77,6 +107,7 @@ export class StubChatModel extends BaseChatModel {
 
   async _generate(_messages: BaseMessage[], options: this['ParsedCallOptions']): Promise<ChatResult> {
     this.requests.generate += 1;
+    this.watch(options.signal);
     if (this.hangs()) await never(options.signal);
     await sleep(this.stub.firstDelayMs ?? 0, options.signal);
     const name = this.toolName(options);
@@ -86,8 +117,9 @@ export class StubChatModel extends BaseChatModel {
           content: '',
           tool_calls: [{ name, args: this.stub.replies[name] as Record<string, unknown>, id: 'call_1', type: 'tool_call' }],
           usage_metadata: USAGE,
+          ...this.finish(),
         })
-      : new AIMessage({ content: this.stub.text ?? 'ok', usage_metadata: USAGE });
+      : new AIMessage({ content: this.stub.text ?? 'ok', usage_metadata: USAGE, ...this.finish() });
     return { generations: [{ text: typeof message.content === 'string' ? message.content : '', message }] };
   }
 
@@ -97,6 +129,7 @@ export class StubChatModel extends BaseChatModel {
     runManager?: CallbackManagerForLLMRun,
   ): AsyncGenerator<ChatGenerationChunk> {
     this.requests.stream += 1;
+    this.watch(options.signal);
     if (this.hangs()) await never(options.signal);
     if (this.stub.streamError) throw this.stub.streamError;
     await sleep(this.stub.firstDelayMs ?? 0, options.signal);
@@ -112,19 +145,26 @@ export class StubChatModel extends BaseChatModel {
       yield yield_queue.shift()!;
     }
     const name = this.toolName(options);
-    const text = name ? JSON.stringify(this.stub.replies[name]) : this.stub.text ?? 'ok';
+    const reply = name ? JSON.stringify(this.stub.replies[name]) : this.stub.text ?? 'ok';
+    const { whitespaceAfter, whitespaceCalls } = this.stub;
+    const blank = whitespaceAfter !== undefined && (whitespaceCalls === undefined || this.requestCount <= whitespaceCalls);
+    const text = blank ? reply.slice(0, whitespaceAfter).padEnd(OUTPUT_MAX_CHARS, '\n') : reply;
+    const finish = blank ? { response_metadata: { finish_reason: 'length' } } : this.finish();
+    const request = this.streamedChars.push(0) - 1;
     const size = this.stub.pieceSize ?? 12;
     for (let i = 0; i < text.length; i += size) {
       await sleep(this.stub.chunkDelayMs ?? 0, options.signal);
+      if (options.signal?.aborted) throw new Error('AbortError: aborted');
       const piece = text.slice(i, i + size);
       const last = i + size >= text.length;
+      this.streamedChars[request] += piece.length;
       const message = name
         ? new AIMessageChunk({
             content: '',
             tool_call_chunks: [{ name: i === 0 ? name : undefined, args: piece, id: i === 0 ? 'call_1' : undefined, index: 0, type: 'tool_call_chunk' }],
-            ...(last ? { usage_metadata: USAGE } : {}),
+            ...(last ? { usage_metadata: USAGE, ...finish } : {}),
           })
-        : new AIMessageChunk({ content: piece, ...(last ? { usage_metadata: USAGE } : {}) });
+        : new AIMessageChunk({ content: piece, ...(last ? { usage_metadata: USAGE, ...finish } : {}) });
       await emit(message);
       yield yield_queue.shift()!;
     }
