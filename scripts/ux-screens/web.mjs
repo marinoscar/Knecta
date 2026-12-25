@@ -1673,7 +1673,14 @@ const allowlist = [
   { id: 'a-3', email: 'lena.fischer@example.com', addedBy: { id: 'u-1', email: 'maria.lopez@example.com' }, addedAt: ago(60 * 5), claimedBy: null, claimedAt: null, notes: 'Finance analyst' },
 ];
 const userSettings = { theme: 'light', profile: { displayName: 'Maria Lopez', useProviderImage: true, customImageUrl: null }, defaultProvider: 'p-1', updatedAt: ago(60), version: 3 };
+// Settings > Access tokens: one of each status.
+const accessTokens = [
+  { id: 't-1', name: 'Nightly report script', tokenPrefix: 'pat_9f2c', durationValue: 90, durationUnit: 'days', expiresAt: ago(-60 * 24 * 71), lastUsedAt: ago(60 * 7), createdAt: ago(60 * 24 * 19), revokedAt: null },
+  { id: 't-2', name: 'CI pipeline', tokenPrefix: 'pat_41be', durationValue: 1, durationUnit: 'months', expiresAt: ago(60 * 24 * 4), lastUsedAt: ago(60 * 24 * 5), createdAt: ago(60 * 24 * 34), revokedAt: null },
+  { id: 't-3', name: 'Old laptop', tokenPrefix: 'pat_c07d', durationValue: 180, durationUnit: 'days', expiresAt: ago(-60 * 24 * 100), lastUsedAt: null, createdAt: ago(60 * 24 * 80), revokedAt: ago(60 * 24 * 40) },
+];
 const systemSettings = {
+  apiDocs: { enabled: true },
   ui: { allowUserThemeOverride: true }, features: { dataImports: true, webSearch: false, sharing: true },
   auth: { password: { minLength: 12, blockCommon: true, lockoutThreshold: 5, lockoutMinutes: 15 } },
   agents: {},
@@ -2431,6 +2438,8 @@ function respond(method, path) {
     [/^\/auth\/me$/, () => me],
     [/^\/user-settings$/, () => userSettings],
     [/^\/system-settings$/, () => systemSettings],
+    [/^\/api-docs\/status$/, () => ({ enabled: true })],
+    [/^\/pat$/, () => accessTokens],
     [/^\/users$/, () => page(users)],
     [/^\/allowlist$/, () => page(allowlist)],
     [/^\/connections$/, () => page(connections)],
@@ -3252,6 +3261,10 @@ const SHOTS = [
   { name: 'admin-diagnostics-empty', path: '/admin/settings/diagnostics', viewports: ['desktop', 'phone'], modes: ['dark'] },
   { name: 'admin-diagnostics-export', path: '/admin/settings/diagnostics?ontology=o-1&outcome=answer', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, action: async (p) => { await p.getByRole('button', { name: 'Export' }).click(); await p.getByRole('menuitemradio', { name: /^Full/ }).click(); await p.waitForTimeout(400); } },
   { name: 'admin-agents-diagnostics', path: '/admin/settings/agents', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, action: async (p) => { await p.getByRole('heading', { name: 'Diagnostics', exact: true }).evaluate((el) => el.scrollIntoView({ block: 'start' })); await p.waitForTimeout(400); } },
+  // The API reference switch (#808), on and off, and the tokens page that links to the reference.
+  { name: 'admin-api-reference', path: '/admin/settings/api-reference', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
+  { name: 'admin-api-reference-off', path: '/admin/settings/api-reference', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true, respond: (method, path) => (/\/system-settings$/.test(path) ? { ...systemSettings, apiDocs: { enabled: false } } : undefined) },
+  { name: 'settings-access-tokens', path: '/settings/tokens', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
   { name: 'admin-about', path: '/admin/settings/about', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], fullPage: true },
   { name: 'rail-collapsed', path: '/semantic-models', viewports: ['tablet'], modes: ['light', 'dark'] },
   { name: 'phone-more-sheet', path: '/', viewports: ['phone'], modes: ['light', 'dark'], action: async (p) => { await p.getByRole('button', { name: /more destinations/i }).click(); await p.waitForTimeout(400); } },
