@@ -15,6 +15,7 @@ import { CsvConfigPanel } from '../components/data-imports/CsvConfigPanel';
 import { ExcelSheetSelector } from '../components/data-imports/ExcelSheetSelector';
 import { ImportPreview } from '../components/data-imports/ImportPreview';
 import { ImportProgressCard } from '../components/data-imports/ImportProgressCard';
+import { fileProblemText, runsWithoutPreview } from '../components/data-imports/importText';
 import { useDataImportRun } from '../hooks/useDataImportRun';
 import {
   uploadDataImportFile,
@@ -25,6 +26,7 @@ import type {
   DataImport,
   CsvParseResult,
   ExcelParseResult,
+  FailedParseResult,
   SheetConfig,
   SheetPreviewResult,
 } from '../types';
@@ -95,6 +97,8 @@ export default function NewDataImportPage() {
 
   const [activeStep, setActiveStep] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  /** The file has no preview, but its import can run. */
+  const [offersImport, setOffersImport] = useState(false);
 
   // Step 0: Upload
   const [isUploading, setIsUploading] = useState(false);
@@ -129,6 +133,7 @@ export default function NewDataImportPage() {
 
   const handleFileSelected = useCallback(async (file: File) => {
     setError(null);
+    setOffersImport(false);
     setIsUploading(true);
     setUploadProgress(null);
 
@@ -141,9 +146,10 @@ export default function NewDataImportPage() {
       setImportName(derivedName);
 
       // Fetch parse result
-      const preview = await getDataImportPreview(imp.id) as CsvParseResult | ExcelParseResult | { error: string };
+      const preview = await getDataImportPreview(imp.id) as CsvParseResult | ExcelParseResult | FailedParseResult;
       if ('error' in preview) {
-        setError('Knecta could not read this file. Check that it opens in a spreadsheet program, or save it as CSV, and upload it again.');
+        setError(fileProblemText(preview));
+        setOffersImport(runsWithoutPreview(preview));
         return;
       }
       setParseResult(preview);
@@ -236,7 +242,12 @@ export default function NewDataImportPage() {
         ))}
       </Stepper>
 
-      <ErrorBanner error={error} onClose={() => setError(null)} />
+      <ErrorBanner
+        error={error}
+        onRetry={offersImport && dataImport ? () => navigate(`/data-imports/${dataImport.id}`) : undefined}
+        retryLabel="Open the import"
+        onClose={() => setError(null)}
+      />
 
       {activeStep < 3 && (
         <Paper variant="outlined" sx={{ p: { xs: 2, sm: 3 } }}>

@@ -46,6 +46,7 @@ The Data Import feature provides a user-driven, deterministic pipeline for impor
 
 - **Formats**: CSV (`.csv`) and Excel (`.xlsx`, `.xls`) only; JSON, Parquet, ORC not supported in this feature
 - **100 MB Per File**: Maximum single file size, checked by the web and the API
+- **No Preview of Very Large Files**: a file that takes over 40 seconds to look into (a 100 MB workbook) has no preview; its import can still run with the detected settings
 - **No Formula Evaluation**: Excel formulas are read as their cached values, not re-evaluated
 - **S3 Only**: Azure Blob Storage not supported in the initial version
 - **No Incremental Updates**: A new run imports the whole file again. It deletes the earlier run records at once, and replaces the tables only when it ends well ([Re-import](#re-import))
@@ -182,9 +183,20 @@ SheetJS is synchronous, so every file is read in a child process (`child_process
 
 - **Memory:** the heap of one reader is 35% of the container's memory (the machine's, without a limit), at least 512 MB and at most 4096 MB. `NODE_OPTIONS` does not change it. When the container itself runs out of memory, the kernel ends the reader before the API (`oom_score_adj` 1000, Linux only).
 - **Concurrency:** per API process, one reader for runs and one for previews (upload included). Others wait, so a long import does not hold up an upload; a waiting run shows `parsing`.
-- **End:** the reader is killed (SIGKILL) when its work is done, the run is cancelled, the client of an upload or a preview leaves, or the API stops. Only when the API itself is killed does it finish what it is reading first, at most the current sheet of a run or the whole file of a preview.
-- **Client gone during an upload:** nothing is kept, neither the import nor the stored file.
-- **Failures:** out of memory is `file_too_complex`, whether V8 aborts (SIGABRT, exit code 134) or the kernel kills (SIGKILL, 137); any other end is `file_reader_stopped`. A sheet preview answers 422 `FILE_TOO_COMPLEX` or `FILE_READER_STOPPED`. An upload still creates the import, with `parseResult.error`.
+- **Time:** the look into a file at upload and a sheet preview take at most 40 seconds, waiting for their turn included, because the proxy ends a request after 60. Over it the reader is killed (`file_read_too_slow`). A run has no such limit.
+- **End:** the reader is killed (SIGKILL) when its work is done, its time is over, the run is cancelled, the client of a sheet preview leaves, or the API stops. Only when the API itself is killed does it finish what it is reading first, at most the current sheet of a run or the whole file of a preview.
+- **Client gone during an upload:** before the file is stored in S3, nothing is kept. From then on the import is recorded and stays: the look into the file goes on and its result is stored, whether the client is there or not. `parseResult` is `null` until then, and stays `null` when the API stops in between; the import can run without it.
+- **Failures:** out of memory is `file_too_complex`, whether V8 aborts (SIGABRT, exit code 134) or the kernel kills (SIGKILL, 137); any other end is `file_reader_stopped`. A sheet preview answers 422 `FILE_TOO_COMPLEX`, `FILE_READER_STOPPED` or `FILE_READ_TOO_SLOW`.
+- **An upload that cannot be read** still answers 201 with the import; its `parseResult` is `{ type, error, errorCode }` (older imports have no `errorCode`):
+
+| `errorCode` | Meaning | What the person can do |
+|---|---|---|
+| `file_read_too_slow` | The look took over 40 seconds | Run the import without a preview, or split the file |
+| `file_reader_stopped` | The reader ended unexpectedly | Run the import |
+| `file_too_complex` | Out of memory; a run fails the same way | Split the file and upload the parts |
+| `file_unreadable` | Not a readable CSV or Excel file | Check the file, or save it as CSV, and upload it again |
+
+The web says it in `importText.ts` (`fileProblemText`), on the new import page and on the page of a `draft` import. A run without a preview uses the detected delimiter, header and column types, and reads every sheet of an Excel file.
 
 ### Re-import
 
@@ -430,7 +442,7 @@ All endpoints require a valid JWT Bearer token. RBAC is enforced per endpoint. R
 
 ### POST /api/data-imports/upload
 
-Upload a CSV or Excel file to create a new import record. A file the reader cannot read still creates the import, with `parseResult.error`. The file is stored in S3 and the backend auto-detects CSV properties or enumerates Excel sheets to populate the initial `config` and `parseResult`.
+Upload a CSV or Excel file to create a new import record. Once the file is stored the import is kept, also when the client leaves or the file cannot be read within 40 seconds; then `parseResult` has `error` and `errorCode` ([Reading files](#reading-files-a-process-of-its-own)). The file is stored in S3 and the backend auto-detects CSV properties or enumerates Excel sheets to populate the initial `config` and `parseResult`.
 
 **Permission required**: `data_imports:write`
 
@@ -531,7 +543,7 @@ Parse one sheet and range of an Excel import and return a preview (400 for a CSV
 }
 ```
 
-`limit` is 1-200 (default 50). 422 `FILE_TOO_COMPLEX` or `FILE_READER_STOPPED` when the [reader process](#reading-files-a-process-of-its-own) fails.
+`limit` is 1-200 (default 50). 422 `FILE_TOO_COMPLEX` or `FILE_READER_STOPPED` when the [reader process](#reading-files-a-process-of-its-own) fails, `FILE_READ_TOO_SLOW` after 40 seconds.
 
 **Response**: `201 Created` with `columns` (`name`, `detectedType`), `rows`, `totalRows` and `detectedTypes`.
 

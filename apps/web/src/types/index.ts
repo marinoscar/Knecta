@@ -2100,7 +2100,7 @@ export interface DataImport {
   sourceStoragePath: string;
   status: DataImportStatus;
   config: DataImportConfig | null;
-  parseResult: CsvParseResult | ExcelParseResult | null;
+  parseResult: CsvParseResult | ExcelParseResult | FailedParseResult | null;
   outputTables: OutputTableInfo[] | null;
   totalRowCount: number | null;
   totalSizeBytes: number | null;
@@ -2151,6 +2151,13 @@ export interface CsvParseResult {
 export interface ExcelParseResult {
   type: 'excel';
   sheets: ExcelSheetInfo[];
+}
+
+/** A file that could not be read at upload. `errorCode` is absent on older imports. */
+export interface FailedParseResult {
+  type: 'csv' | 'excel';
+  error: string;
+  errorCode?: 'file_too_complex' | 'file_reader_stopped' | 'file_read_too_slow' | 'file_unreadable';
 }
 
 export interface ExcelSheetInfo {

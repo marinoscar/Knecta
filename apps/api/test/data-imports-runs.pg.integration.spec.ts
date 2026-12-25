@@ -31,7 +31,7 @@ import { HttpExceptionFilter } from '../src/common/filters/http-exception.filter
 import { DataImportsStreamController } from '../src/data-imports/data-imports-stream.controller';
 import { DataImportsController } from '../src/data-imports/data-imports.controller';
 import { DataImportsService } from '../src/data-imports/data-imports.service';
-import { ImportFileReader } from '../src/data-imports/import-file-reader.service';
+import { ImportFileReader, ImportFileReadError } from '../src/data-imports/import-file-reader.service';
 import { LiveImportRunsService } from '../src/data-imports/live-import-runs.service';
 import type { PrismaService } from '../src/prisma/prisma.service';
 
@@ -41,6 +41,8 @@ const describeIfDb = database ? describe : describe.skip;
 jest.setTimeout(60000);
 
 type Phase = 'parsing' | 'converting' | 'uploading' | 'connecting';
+
+const ventas = { buffer: Buffer.from('id,nombre\n1,Sofía\n'), filename: 'ventas.csv', mimetype: 'text/csv' };
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 function gate() {
@@ -589,23 +591,74 @@ describeIfDb('data import runs (PostgreSQL)', () => {
     await until(() => signal!.aborted);
   });
 
-  it('keeps nothing of an upload whose client left while it was read', async () => {
+  it('keeps nothing of an upload whose client left before the file was stored', async () => {
     const left = new AbortController();
     const [imports, stored] = [await prisma.dataImport.count({ where: { createdByUserId: userId } }), sources.size];
-    const preview = ImportFileReader.prototype.preview;
-    let path = '';
-    jest.spyOn(ImportFileReader.prototype, 'preview').mockImplementation(function (this: ImportFileReader, file, type, signal) {
-      path = file;
+    const store = storage.upload.getMockImplementation()!;
+    let key = '';
+    storage.upload.mockImplementationOnce(async (given, body) => {
+      key = given;
       left.abort(new Error('the client left'));
-      return preview.call(this, file, type, signal);
+      return store(given, body);
     });
 
-    const uploading = service.upload({ buffer: Buffer.from('id,nombre\n1,Sofía\n'), filename: 'ventas.csv', mimetype: 'text/csv' }, userId, left.signal);
+    await expect(service.upload(ventas, userId, left.signal)).rejects.toThrow('the client left');
 
-    await expect(uploading).rejects.toThrow('the client left');
     expect(await prisma.dataImport.count({ where: { createdByUserId: userId } })).toBe(imports);
     expect(sources.size).toBe(stored);
-    await expect(access(path)).rejects.toThrow('ENOENT');
+    await expect(access(join('/tmp', 'data-imports', key.split('/')[1]))).rejects.toThrow('ENOENT');
+  });
+
+  it('keeps the import of a client that left while the stored file was read, with what was found in it', async () => {
+    const left = new AbortController();
+    const preview = ImportFileReader.prototype.preview;
+    let recorded: unknown;
+    jest.spyOn(ImportFileReader.prototype, 'preview').mockImplementation(async function (this: ImportFileReader, file, ...rest) {
+      left.abort(new Error('the client left'));
+      recorded = await importRow(file.split('/')[3]);
+      return preview.call(this, file, ...rest);
+    });
+
+    const { id } = await service.upload(ventas, userId, left.signal);
+    importIds.push(id);
+
+    // On record before the look, so that a restart of the API in between loses nothing either
+    expect(recorded).toMatchObject({ status: 'draft', parseResult: null });
+    expect((await importRow(id)).parseResult).toMatchObject({ type: 'csv', columns: [{ name: 'id' }, { name: 'nombre' }] });
+  });
+
+  it('gives a look into a file 40 seconds, and keeps an import that runs without it', async () => {
+    const timeout = global.setTimeout;
+    // The limit, and nothing else, is over at once
+    const limits = jest.spyOn(global, 'setTimeout').mockImplementation(((run: () => void, ms?: number, ...rest: []) =>
+      timeout(run, ms === 40_000 ? 1 : ms, ...rest)) as typeof setTimeout);
+
+    const created = await service.upload(ventas, userId);
+    importIds.push(created.id);
+    const { id: workbook } = await newImport(['Ventas']);
+    const sheet = await call('POST', `/data-imports/${workbook}/preview`, { sheetName: 'Ventas' });
+    limits.mockRestore();
+
+    expect(created.parseResult).toEqual({ type: 'csv', error: expect.any(String), errorCode: 'file_read_too_slow' });
+    expect([sheet.status, sheet.body.code]).toEqual([422, 'FILE_READ_TOO_SLOW']);
+    for (const id of [created.id, workbook]) {
+      expect((await importRow(id)).parseResult).toMatchObject({ errorCode: 'file_read_too_slow' });
+      const run = await ended(await newRun(id));
+      expect(run.status).toBe('completed');
+      expect((await importRow(id)).outputTables).toMatchObject([{ rowCount: id === workbook ? 2 : 1 }]);
+    }
+  });
+
+  it.each([
+    ['file_too_complex', new ImportFileReadError('file_too_complex')],
+    ['file_unreadable', new Error('Unsupported ZIP encryption')],
+  ])('keeps an upload that could not be read, with the reason %s', async (errorCode, failure) => {
+    jest.spyOn(ImportFileReader.prototype, 'preview').mockRejectedValue(failure);
+
+    const created = await service.upload(ventas, userId);
+    importIds.push(created.id);
+
+    expect((await importRow(created.id)).parseResult).toEqual({ type: 'csv', error: new ImportFileReadError(errorCode as 'file_unreadable').message, errorCode });
   });
 
   it('answers 409 to a cancel of a run that ended', async () => {

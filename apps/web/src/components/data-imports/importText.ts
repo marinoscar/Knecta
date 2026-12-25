@@ -1,5 +1,5 @@
 // Every word about an import run (#823): its steps, how it ended, and its line in the list.
-import type { DataImport, DataImportProgress, DataImportRun, ImportStepKey } from '../../types';
+import type { DataImport, DataImportProgress, DataImportRun, FailedParseResult, ImportStepKey } from '../../types';
 import type { JobProgressStep } from '../../types/jobProgress';
 import { CATCHES_UP, type JobStatusCompactProps, type ProgressStep } from '../../ui';
 import { formatElapsed } from '../benchmarks/format';
@@ -23,6 +23,23 @@ export const IMPORT_TEXT = {
   keepsTables: 'The tables of the last import stay in use until a new one ends well.',
   waiting: 'Waiting to start',
 };
+
+const UNREADABLE = 'Knecta could not read this file. Check that it opens in a spreadsheet program, or save it as CSV, and upload it again.';
+
+const FILE_PROBLEM: Record<NonNullable<FailedParseResult['errorCode']>, string> = {
+  file_too_complex: 'This file is too large to read. Split it into smaller files and upload them.',
+  file_read_too_slow: 'This file is saved, but it took too long to show what is in it. Run the import without a preview, or split the file into smaller ones.',
+  file_reader_stopped: 'This file is saved, but reading it stopped unexpectedly. Run the import to try again.',
+  file_unreadable: UNREADABLE,
+};
+
+/** Why an uploaded file has no preview, and what to do. */
+export const fileProblemText = ({ errorCode }: Pick<FailedParseResult, 'errorCode'>): string =>
+  (errorCode && FILE_PROBLEM[errorCode]) ?? UNREADABLE;
+
+/** The import can still run: the file is not known to be the problem. */
+export const runsWithoutPreview = ({ errorCode }: Pick<FailedParseResult, 'errorCode'>): boolean =>
+  errorCode === 'file_read_too_slow' || errorCode === 'file_reader_stopped';
 
 /** "3 of 7"; null for a single one, or before it is counted. */
 const countOf = ({ done, total }: JobProgressStep): string | null =>

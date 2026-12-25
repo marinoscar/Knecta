@@ -23,7 +23,7 @@ import {
 } from '@mui/icons-material';
 import { DataImportStatusChip } from '../components/data-imports/DataImportStatusChip';
 import { ImportProgressCard } from '../components/data-imports/ImportProgressCard';
-import { importStartedText } from '../components/data-imports/importText';
+import { fileProblemText, importStartedText } from '../components/data-imports/importText';
 import { useDataImportRun } from '../hooks/useDataImportRun';
 import { usePolling } from '../hooks/usePolling';
 import { usePermissions } from '../hooks/usePermissions';
@@ -215,6 +215,12 @@ export default function DataImportDetailPage() {
 
       <ImportProgressCard following={runHook} canWrite={canWrite} onTryAgain={() => void handleStartRun()} hasEarlierTables={hasTables} />
       {firstImport && !runHook.run && <CardSkeleton rows={2} />}
+
+      {!runHook.run && dataImport.status === 'draft' && dataImport.parseResult && 'error' in dataImport.parseResult && (
+        <Alert severity="warning" sx={{ mb: 2 }}>
+          {fileProblemText(dataImport.parseResult)}
+        </Alert>
+      )}
 
       {/* It failed and there is no run to say how */}
       {!runHook.run && dataImport.status === 'failed' && (

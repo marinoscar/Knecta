@@ -39,7 +39,7 @@ import { ApiTag } from '../openapi/api-tags';
 import { ApiBareData } from '../openapi/response-schema';
 import { DataImportDetailSchema, DataImportPageSchema, DataImportRunPageSchema, DataImportRunSchema, DataImportSchema, ImportParseResultSchema, SheetPreviewSchema } from './data-imports.responses';
 
-/** Aborted when the client leaves before its answer: a file is not read for nobody. */
+/** Aborted when the client leaves before its answer. */
 function whileWaiting(reply: FastifyReply): AbortSignal {
   const left = new AbortController();
   reply.raw.once('close', () => {
@@ -71,7 +71,7 @@ export class DataImportsController {
       },
     },
   })
-  @ApiOperation({ summary: 'Upload a CSV or Excel file', description: 'Creates a data import from the file.' })
+  @ApiOperation({ summary: 'Upload a CSV or Excel file', description: 'Creates a data import from the file. Once the file is stored the import is kept, also when the client leaves or the file cannot be read: parseResult then has error and errorCode.' })
   @ApiBareData(DataImportSchema, { status: 201, description: 'Import created' })
   @ApiResponse({ status: 400, description: 'Invalid file type or size' })
   async upload(
@@ -229,7 +229,7 @@ export class DataImportsController {
   @ApiBareData(SheetPreviewSchema, { status: 201, description: 'Sheet preview data' })
   @ApiResponse({ status: 400, description: 'Not an Excel file or invalid request' })
   @ApiResponse({ status: 404, description: 'Import not found' })
-  @ApiResponse({ status: 422, description: 'FILE_TOO_COMPLEX: reading the file needs more memory than allowed. FILE_READER_STOPPED: the process that read the file stopped; try again' })
+  @ApiResponse({ status: 422, description: 'FILE_TOO_COMPLEX: reading the file needs more memory than allowed. FILE_READER_STOPPED: the process that read the file stopped; try again. FILE_READ_TOO_SLOW: over 40 seconds' })
   async getSheetPreview(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: PreviewRequestDto,

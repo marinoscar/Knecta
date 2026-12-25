@@ -15,9 +15,7 @@ export type DataImportEventType =
 export type ImportRunErrorCode =
   | 'import_failed'
   | 'no_table_converted'
-  /** The file needs more memory than its reader may use. */
-  | 'file_too_complex'
-  | 'file_reader_stopped'
+  | ImportFileErrorCode
   | 'cancelled'
   | LeftBehindCode;
 
@@ -108,6 +106,22 @@ export interface CsvParseResult {
 export interface ExcelParseResult {
   type: 'excel';
   sheets: ExcelSheetInfo[];
+}
+
+/** Why a file could not be read. */
+export type ImportFileErrorCode =
+  /** It needs more memory than its reader may use. */
+  | 'file_too_complex'
+  | 'file_reader_stopped'
+  /** Of an upload or a preview, while a person waits; a run has no such limit. */
+  | 'file_read_too_slow'
+  | 'file_unreadable';
+
+/** Of a file that could not be read at upload. `errorCode` is absent on older imports. */
+export interface FailedParseResult {
+  type: 'csv' | 'excel';
+  error: string;
+  errorCode?: ImportFileErrorCode;
 }
 
 /**

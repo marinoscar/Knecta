@@ -68,8 +68,12 @@ const DetectedColumns = z.array(z.object({ name: z.string(), detectedType: z.str
 export const ImportParseResultSchema = component('ImportParseResult', z.union([
   z.object({ type: z.literal('csv'), detectedDelimiter: z.string(), detectedEncoding: z.string(), hasHeader: z.boolean(), columns: DetectedColumns, sampleRows: z.array(z.array(z.unknown())), rowCountEstimate: z.number() }),
   z.object({ type: z.literal('excel'), sheets: z.array(z.object({ name: z.string(), rowCount: z.number(), colCount: z.number(), hasMergedCells: z.boolean() })) }),
-  z.object({ type: z.enum(['csv', 'excel']), error: z.string() }).describe('The file could not be read by itself.'),
-]).describe('What was found in the file at upload: a CSV file with its columns, an Excel file with its sheets, or an error.'));
+  z.object({
+    type: z.enum(['csv', 'excel']), error: z.string(),
+    errorCode: z.enum(['file_too_complex', 'file_reader_stopped', 'file_read_too_slow', 'file_unreadable']).optional()
+      .describe('file_read_too_slow: the look into the file took over 40 seconds; the import can still run. Absent on older imports.'),
+  }).describe('The file could not be read at upload. The import is kept.'),
+]).describe('What was found in the file at upload: a CSV file with its columns, an Excel file with its sheets, or why it could not be read.'));
 
 export const DataImportSchema = component('DataImport', z.object({
   id: z.string(), name: z.string(), sourceFileName: z.string(), sourceFileType: z.enum(['csv', 'excel']), sourceFileSizeBytes: z.number(),

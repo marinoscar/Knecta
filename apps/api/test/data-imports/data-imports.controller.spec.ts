@@ -412,6 +412,7 @@ describe('Data Imports — Controller Integration', () => {
     it.each([
       ['file_too_complex', 'FILE_TOO_COMPLEX'],
       ['file_reader_stopped', 'FILE_READER_STOPPED'],
+      ['file_read_too_slow', 'FILE_READ_TOO_SLOW'],
     ] as const)('answers 422 %s as %s', async (code, expected) => {
       const contributor = await createMockContributorUser(context);
       const excelImport = createMockExcelImport();

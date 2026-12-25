@@ -5,17 +5,21 @@ import { extname, join } from 'path';
 import { PARQUET_BATCH_SIZE } from '../common/utils/duckdb-writer';
 import { createConcurrencyLimiter } from '../semantic-models/agent/utils/concurrency';
 import type { SheetRange } from './data-imports.parser';
-import type { CsvParseResult, ExcelParseResult, RangeConfig } from './data-imports.types';
+import { orAborted } from '../semantic-models/catalog/catalog-listing';
+import type { CsvParseResult, ExcelParseResult, ImportFileErrorCode, RangeConfig } from './data-imports.types';
 import type { ImportFileReply, ImportFileRequest, ImportFileResults, ImportSource, ReadTable } from './import-file.worker';
 
-/** The reader process died: what the file needs is more than it may use, or it crashed. The API goes on. */
+const FILE_ERROR_MESSAGE: Record<ImportFileErrorCode, string> = {
+  file_too_complex: 'This file is too large to read. Split it into smaller files and try again.',
+  file_reader_stopped: 'Reading the file stopped unexpectedly. Try again.',
+  file_read_too_slow: 'Looking into this file took too long. Import it without a preview, or split it into smaller files.',
+  file_unreadable: 'This file could not be read. Check that it opens in a spreadsheet program, or save it as CSV, and upload it again.',
+};
+
+/** A file that could not be read, with a code to keep. */
 export class ImportFileReadError extends Error {
-  constructor(readonly code: 'file_too_complex' | 'file_reader_stopped') {
-    super(
-      code === 'file_too_complex'
-        ? 'This file needs more memory than Knecta may use to read it. Split it into smaller files and try again.'
-        : 'Reading the file stopped unexpectedly. Try again.',
-    );
+  constructor(readonly code: ImportFileErrorCode) {
+    super(FILE_ERROR_MESSAGE[code]);
   }
 }
 
@@ -40,6 +44,24 @@ export function readerHeapMb(total = totalmem(), container = process.constrained
   return Math.min(MAX_HEAP_MB, Math.max(MIN_HEAP_MB, Math.floor((available * SHARE_OF_MEMORY) / MB)));
 }
 
+/**
+ * How long a person waits for a look into a file, their turn included. The
+ * proxy ends a request after 60 seconds, and storing the file comes first.
+ */
+const LOOK_LIMIT_MS = 40_000;
+
+/** `look`, or `file_read_too_slow` after the limit; `signal` ends it earlier. */
+async function withinLimit<T>(signal: AbortSignal | undefined, look: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const limit = new AbortController();
+  const timer = setTimeout(() => limit.abort(new ImportFileReadError('file_read_too_slow')), LOOK_LIMIT_MS);
+  const either = signal ? AbortSignal.any([signal, limit.signal]) : limit.signal;
+  try {
+    return await orAborted(look(either), either);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** Compiled it is JavaScript; under jest and ts-node this file is TypeScript, and so is the worker. */
 const EXTENSION = extname(__filename);
 const WORKER_FILE = join(__dirname, `import-file.worker${EXTENSION}`);
@@ -55,7 +77,7 @@ const WORKER_ENVIRONMENT = ['TZ', 'LD_LIBRARY_PATH'];
  *
  * One reader for runs and one for previews at a time: others wait, so that
  * several large files do not add up, and a long import does not hold up an
- * upload.
+ * upload. An upload and a preview take 40 seconds at most.
  */
 @Injectable()
 export class ImportFileReader {
@@ -64,7 +86,9 @@ export class ImportFileReader {
 
   /** The structure of the file at `path`. */
   preview(path: string, fileType: 'csv' | 'excel', signal?: AbortSignal): Promise<CsvParseResult | ExcelParseResult> {
-    return this.previews(() => withReader(signal, (reader) => reader.ask({ type: 'preview', path, fileType })));
+    return withinLimit(signal, (within) =>
+      this.previews(() => withReader(within, (reader) => reader.ask({ type: 'preview', path, fileType }))),
+    );
   }
 
   /** The first rows of a sheet or of a range of it. `source` gives the path of the file once it is its turn. */
@@ -73,11 +97,13 @@ export class ImportFileReader {
     options: { sheetName: string; range?: RangeConfig; hasHeader?: boolean; limit?: number },
     signal?: AbortSignal,
   ): Promise<SheetRange> {
-    return this.previews(async () => {
-      signal?.throwIfAborted();
-      const path = await source();
-      return withReader(signal, (reader) => reader.ask({ type: 'range', path, ...options }));
-    });
+    return withinLimit(signal, (within) =>
+      this.previews(async () => {
+        within.throwIfAborted();
+        const path = await source();
+        return withReader(within, (reader) => reader.ask({ type: 'range', path, ...options }));
+      }),
+    );
   }
 
   /**
@@ -156,7 +182,7 @@ class ReaderProcess {
     running.add(this.child);
 
     this.gone = new Promise((resolve) => {
-      const onEnd = (how: string, code: ImportFileReadError['code']) => {
+      const onEnd = (how: string, code: ImportFileErrorCode) => {
         running.delete(this.child);
         if (running.size === 0) process.off('exit', killAll);
         if (!this.ended) logger.error(`The process that reads an import file ended (${how}): ${code}`);

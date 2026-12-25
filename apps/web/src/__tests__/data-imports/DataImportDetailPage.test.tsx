@@ -162,6 +162,32 @@ describe('DataImportDetailPage', () => {
   });
 
   // ================================================================
+  // A file without a preview
+  // ================================================================
+
+  describe('A file that could not be read at upload', () => {
+    const failed = { type: 'csv' as const, error: 'Said by the API', errorCode: 'file_read_too_slow' as const };
+    const show = (overrides: Partial<DataImport>) => {
+      server.use(http.get('*/api/data-imports/import-detail-1', () => HttpResponse.json({ data: buildImport(overrides) })));
+      renderPage();
+    };
+
+    it('says why, and still offers the run', async () => {
+      show({ status: 'draft', parseResult: failed });
+
+      expect(await screen.findByRole('alert')).toHaveTextContent('This file is saved, but it took too long to show what is in it. Run the import without a preview');
+      expect(screen.getByRole('button', { name: 'Run Import' })).toBeEnabled();
+    });
+
+    it('says nothing about it once the import has run', async () => {
+      show({ status: 'ready', parseResult: failed });
+
+      expect(await screen.findByRole('heading', { name: 'Sales Import' })).toBeInTheDocument();
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+  });
+
+  // ================================================================
   // Page header
   // ================================================================
 

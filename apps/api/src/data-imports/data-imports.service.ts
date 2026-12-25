@@ -44,7 +44,15 @@ import { ImportQueryDto } from './dto/import-query.dto';
 import { CreateImportRunDto } from './dto/create-run.dto';
 import { RunQueryDto } from './dto/run-query.dto';
 import { PreviewRequestDto } from './dto/preview-request.dto';
-import { DataImportStreamEvent, ImportConfig, ImportRunErrorCode, OutputTable } from './data-imports.types';
+import {
+  CsvParseResult,
+  DataImportStreamEvent,
+  ExcelParseResult,
+  FailedParseResult,
+  ImportConfig,
+  ImportRunErrorCode,
+  OutputTable,
+} from './data-imports.types';
 
 // ─── File type constants ─────────────────────────────────────────────────────
 
@@ -115,8 +123,8 @@ export class DataImportsService {
 
   /**
    * Upload a CSV or Excel file, auto-parse its structure, and create a
-   * DataImport record in draft status. When `signal` is aborted while the file
-   * is read, nothing is kept: nobody would learn the id.
+   * DataImport record in draft status. When `signal` is aborted before the file
+   * is stored, nothing is kept; after that the import stays, seen or not.
    */
   async upload(
     file: { buffer: Buffer; filename: string; mimetype: string },
@@ -146,56 +154,59 @@ export class DataImportsService {
     }
 
     const importId = randomUUID();
-
-    // Store locally in /tmp for fast subsequent parsing
-    const localDir = join('/tmp', 'data-imports', importId, 'source');
-    await mkdir(localDir, { recursive: true });
-    const localPath = join(localDir, filename);
-    await writeFile(localPath, buffer);
-
-    // Upload to S3
-    const s3Key = `data-imports/${importId}/source/${filename}`;
-    await this.storageProvider.upload(s3Key, Readable.from(buffer), {
-      mimeType: mimetype,
-    });
-
-    // Determine file type from extension
     const fileType = ext === '.csv' ? 'csv' : 'excel';
+    const localFolder = join('/tmp', 'data-imports', importId);
+    const localPath = join(localFolder, 'source', filename);
+    const s3Key = `data-imports/${importId}/source/${filename}`;
 
-    // Auto-parse
-    let parseResult: object;
     try {
-      parseResult = await this.reader.preview(localPath, fileType, signal);
-    } catch (err) {
-      if (signal?.aborted) {
-        await rm(join('/tmp', 'data-imports', importId), { recursive: true, force: true });
-        await this.storageProvider.delete(s3Key).catch((error) => this.logger.warn(`Failed to delete an upload that was left (${errorKind(error)})`));
-        throw signal.reason;
-      }
-      this.logger.error(`Failed to parse file '${filename}': ${String(err)}`);
-      parseResult = { type: fileType, error: 'Parse failed — review file manually' };
+      // Store locally in /tmp for fast subsequent parsing
+      await mkdir(join(localFolder, 'source'), { recursive: true });
+      await writeFile(localPath, buffer);
+      await this.storageProvider.upload(s3Key, Readable.from(buffer), {
+        mimeType: mimetype,
+      });
+      signal?.throwIfAborted();
+
+      // Recorded before the first look into it: from here on the file is not lost, whatever happens to the request
+      await this.prisma.dataImport.create({
+        data: {
+          id: importId,
+          // Auto-generate name from filename (strip extension)
+          name: filename.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim(),
+          sourceFileName: filename,
+          sourceFileType: fileType,
+          sourceFileSizeBytes: BigInt(buffer.length),
+          sourceStoragePath: s3Key,
+          status: DataImportStatus.draft,
+          createdByUserId: userId,
+        },
+      });
+    } catch (error) {
+      await rm(localFolder, { recursive: true, force: true });
+      await this.storageProvider.delete(s3Key).catch((cause) => this.logger.warn(`Failed to delete an upload that was not kept (${errorKind(cause)})`));
+      throw error;
     }
 
-    // Auto-generate name from filename (strip extension)
-    const autoName = filename.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
-
-    // Create DataImport record
-    const dataImport = await this.prisma.dataImport.create({
-      data: {
-        id: importId,
-        name: autoName,
-        sourceFileName: filename,
-        sourceFileType: fileType,
-        sourceFileSizeBytes: BigInt(buffer.length),
-        sourceStoragePath: s3Key,
-        status: DataImportStatus.draft,
-        parseResult: parseResult as object,
-        createdByUserId: userId,
-      },
+    const parseResult = await this.firstLook(importId, localPath, fileType);
+    const dataImport = await this.prisma.dataImport.update({
+      where: { id: importId },
+      data: { parseResult: parseResult as object },
     });
 
     this.logger.log(`Import ${importId} created from file '${filename}'`);
     return this.serializeImport(dataImport);
+  }
+
+  /** What is in an uploaded file, or why that is not known: the import can run without it. */
+  private async firstLook(importId: string, path: string, fileType: 'csv' | 'excel'): Promise<CsvParseResult | ExcelParseResult | FailedParseResult> {
+    try {
+      return await this.reader.preview(path, fileType);
+    } catch (error) {
+      const { code, message } = error instanceof ImportFileReadError ? error : new ImportFileReadError('file_unreadable');
+      this.logger.error(`The file of import ${importId} could not be read: ${code} (${errorKind(error)})`);
+      return { type: fileType, error: message, errorCode: code };
+    }
   }
 
   // ─── Retrieval ────────────────────────────────────────────────────────────

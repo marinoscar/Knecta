@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { act, screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { render } from '../utils/test-utils';
 import NewDataImportPage from '../../pages/NewDataImportPage';
@@ -228,6 +228,29 @@ describe('NewDataImportPage', () => {
 
       expect(await screen.findByRole('alert')).toHaveTextContent('Knecta could not read this file.');
       expect(document.querySelector('input[type="file"]')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Open the import' })).not.toBeInTheDocument();
+    });
+
+    it.each([
+      ['file_too_complex', 'This file is too large to read.', false],
+      ['file_read_too_slow', 'it took too long to show what is in it', true],
+      ['file_reader_stopped', 'reading it stopped unexpectedly', true],
+      ['file_unreadable', 'Knecta could not read this file.', false],
+      ['a_newer_code', 'Knecta could not read this file.', false],
+    ])('says why there is no preview (%s), and offers the import when it can still run', async (errorCode, words, canRun) => {
+      const { uploadDataImportFile, getDataImportPreview } = await import('../../services/api');
+      vi.mocked(uploadDataImportFile).mockResolvedValue(buildImport());
+      vi.mocked(getDataImportPreview).mockResolvedValue({ type: 'excel', error: 'Said by the API', errorCode });
+      render(<NewDataImportPage />);
+      await upload();
+
+      const alert = await screen.findByRole('alert');
+      expect(alert).toHaveTextContent(words);
+      expect(alert).not.toHaveTextContent(errorCode);
+      const open = within(alert).queryByRole('button', { name: 'Open the import' });
+      if (!canRun) return expect(open).not.toBeInTheDocument();
+      await userEvent.click(open!);
+      expect(mockNavigate).toHaveBeenCalledWith('/data-imports/import-new');
     });
   });
 
