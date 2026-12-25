@@ -500,6 +500,22 @@ jobs:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
 
+      # The stored progress and end of a value index refresh (#825): a second
+      # process, simultaneous starts, cancellation and a stopped process.
+      # `migrate deploy` creates the database.
+      - name: Run the value index refresh specs
+        run: |
+          npx prisma migrate deploy
+          npx jest --config ./test/jest.config.js -w 1 'value-refresh\.pg'
+        working-directory: apps/api
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/value_refresh
+          VALUE_REFRESH_IT_DATABASE: value_refresh
+          POSTGRES_HOST: 127.0.0.1
+          POSTGRES_PORT: '5432'
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+
       # Deleting an ontology on a real PostgreSQL and Neo4j (#744): the background
       # steps, a dead or slow worker, failures and races with every other writer,
       # the preview's counts and the semantic model that is in use.
