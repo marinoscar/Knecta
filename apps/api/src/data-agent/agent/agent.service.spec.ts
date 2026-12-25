@@ -207,6 +207,7 @@ describe('DataAgentAgentService', () => {
 
     mockDataAgentService = {
       updateAssistantMessage: jest.fn().mockResolvedValue(undefined),
+      failAnswer: jest.fn().mockResolvedValue(undefined),
       getEffectivePreferences: jest.fn().mockResolvedValue([]),
       createPreference: jest.fn().mockResolvedValue(undefined),
     } as any;

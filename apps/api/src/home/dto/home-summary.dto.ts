@@ -128,7 +128,7 @@ export const HOME_SUMMARY_SCHEMA = {
             type: 'object',
             nullable: true,
             properties: {
-              status: { type: 'string', enum: ['running', 'answered', 'cannot_answer', 'clarification', 'failed'] },
+              status: { type: 'string', enum: ['running', 'answered', 'cannot_answer', 'clarification', 'failed', 'stopped'] },
               mode: { type: 'string', enum: ['standard', 'deep_research'] },
               verified: { type: 'boolean' },
               caveatCount: { type: 'integer' },

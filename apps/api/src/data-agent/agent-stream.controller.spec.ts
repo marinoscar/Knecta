@@ -43,7 +43,7 @@ describe('AgentStreamController', () => {
       }),
     };
     const settings = { getSettings: jest.fn().mockResolvedValue({ features: {}, agentConfigs: {} }) };
-    const controller = new AgentStreamController(dataAgentService as any, agentService as any, settings as any);
+    const controller = new AgentStreamController(dataAgentService as any, agentService as any, settings as any, {} as any);
     const { reply, raw, writes } = fakeReply();
 
     await controller.streamResponse(chatId, messageId, 'user-1', reply);
@@ -76,7 +76,7 @@ describe('AgentStreamController', () => {
       }),
     };
     const settings = { getSettings: jest.fn().mockResolvedValue({ features: {}, agentConfigs: {} }) };
-    const controller = new AgentStreamController(dataAgentService as any, agentService as any, settings as any);
+    const controller = new AgentStreamController(dataAgentService as any, agentService as any, settings as any, {} as any);
     const { reply, writes } = fakeReply();
 
     await controller.streamResponse(chatId, messageId, 'user-1', reply);
@@ -95,12 +95,13 @@ describe('AgentStreamController', () => {
         claimMessage: jest.fn().mockResolvedValue(true),
         getLastUserMessage: jest.fn().mockResolvedValue({ content: 'Revenue by month?' }),
         getMessageMode: jest.fn().mockResolvedValue('standard'),
+        failAnswer: jest.fn().mockResolvedValue(undefined),
       };
       const agentService = { executeAgent: jest.fn().mockRejectedValue(error) };
       const settings = { getSettings: jest.fn().mockResolvedValue({ features: {}, agentConfigs: {} }) };
       const logged = jest.spyOn(Logger.prototype, 'log').mockImplementation();
       const errors = jest.spyOn(Logger.prototype, 'error').mockImplementation();
-      const controller = new AgentStreamController(dataAgentService as any, agentService as any, settings as any);
+      const controller = new AgentStreamController(dataAgentService as any, agentService as any, settings as any, {} as any);
       const { reply, raw, writes } = fakeReply();
       await controller.streamResponse(chatId, messageId, 'user-1', reply);
       const calls = { log: logged.mock.calls.slice(), error: errors.mock.calls.slice() };
@@ -134,7 +135,7 @@ describe('AgentStreamController', () => {
         auditAnswerNow: jest.fn().mockResolvedValue(undefined),
       };
       const agentService = { researchRuns: { answerNow: jest.fn().mockReturnValue(outcome) } };
-      const controller = new AgentStreamController(dataAgentService as any, agentService as any, {} as any);
+      const controller = new AgentStreamController(dataAgentService as any, agentService as any, {} as any, {} as any);
       return { controller, dataAgentService, agentService };
     }
 
@@ -171,12 +172,13 @@ describe('AgentStreamController', () => {
       assertOntologyAvailableForAgent: jest
         .fn()
         .mockRejectedValue(new OntologyNotAvailableException()),
-      claimMessage: jest.fn(),
+      claimMessage: jest.fn().mockResolvedValue(true),
+      failAnswer: jest.fn().mockResolvedValue(undefined),
       getLastUserMessage: jest.fn(),
     };
     const agentService = { executeAgent: jest.fn() };
     const settings = { getSettings: jest.fn() };
-    const controller = new AgentStreamController(dataAgentService as any, agentService as any, settings as any);
+    const controller = new AgentStreamController(dataAgentService as any, agentService as any, settings as any, {} as any);
     const { reply, raw } = fakeReply();
 
     await expect(controller.streamResponse(chatId, messageId, 'user-1', reply)).rejects.toBeInstanceOf(
@@ -185,7 +187,8 @@ describe('AgentStreamController', () => {
     expect(dataAgentService.assertOntologyAvailableForAgent).toHaveBeenCalledWith('ont-1');
     expect(reply.hijack).not.toHaveBeenCalled();
     expect(raw.writeHead).not.toHaveBeenCalled();
-    expect(dataAgentService.claimMessage).not.toHaveBeenCalled();
+    // #817: claimed only to end it, so it does not stay `generating`
+    expect(dataAgentService.failAnswer).toHaveBeenCalledWith(messageId, 'setup_failed');
     expect(agentService.executeAgent).not.toHaveBeenCalled();
   });
 });

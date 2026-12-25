@@ -15,7 +15,9 @@ import { ChatQueryDto } from './dto/chat-query.dto';
 import { deriveLastAnswer } from './utils/derive-last-answer';
 import { MESSAGES_OLDEST_FIRST } from './message-order';
 import { AnswerEndedError, ChatDeletedError, whenChatGone } from './chat-deleted';
+import { type AnswerEndStatus, SETUP_FAILURE_MESSAGE, type SetupFailureCode } from './answer-end';
 import { liveAnswer } from './live-answers.service';
+import { errorKind } from '../common/utils/error-kind';
 import { CreatePreferenceDto } from './dto/create-preference.dto';
 import { UpdatePreferenceDto } from './dto/update-preference.dto';
 import {
@@ -421,7 +423,7 @@ export class DataAgentService {
     messageId: string,
     content: string,
     metadata: any,
-    status: 'complete' | 'failed' | 'clarification_needed',
+    status: AnswerEndStatus,
   ): Promise<DataChatMessage> {
     const updated = await whenChatGone(
       () =>
@@ -443,6 +445,40 @@ export class DataAgentService {
     this.logger.log(`Assistant message ${messageId} updated with status ${status}`);
     await this.auditAnswerCompleted(messageId, status, metadata, message.chatId, chat ?? null);
     return message as DataChatMessage;
+  }
+
+  /**
+   * Marks an answer that ended before it could be written as `failed`, with a
+   * code (#817). Nothing is written over one that has ended. Never throws: the
+   * caller reports the failure that brought it here.
+   */
+  async failAnswer(messageId: string, code: SetupFailureCode): Promise<void> {
+    try {
+      const message = await this.prisma.dataChatMessage.findUnique({ where: { id: messageId }, select: { metadata: true } });
+      const { mode } = (message?.metadata ?? {}) as { mode?: string };
+      await this.updateAssistantMessage(messageId, SETUP_FAILURE_MESSAGE[code], { ...(mode ? { mode } : {}), error: code }, 'failed');
+    } catch (error) {
+      if (error instanceof ChatDeletedError || error instanceof AnswerEndedError) return;
+      this.logger.warn(`Could not store the failure of message ${messageId} (${errorKind(error)})`);
+    }
+  }
+
+  /**
+   * The activity of an answer that is being written (#817), only while it is:
+   * it never replaces what the end of the answer stored. `claimed` stays, so
+   * no second stream can start on it.
+   */
+  async storeActivity(messageId: string, mode: AgentMode, activity: readonly object[]): Promise<void> {
+    await this.prisma.dataChatMessage.updateMany({
+      where: liveAnswer(messageId),
+      data: {
+        metadata: {
+          claimed: true,
+          ...(mode === 'deep_research' ? { mode } : {}),
+          activity: activity as unknown as Prisma.InputJsonArray,
+        },
+      },
+    });
   }
 
   /**
@@ -501,10 +537,26 @@ export class DataAgentService {
     }
   }
 
+  /** `data_agent.answer_stopped` (#817): ids only. A failed audit write never fails the request. */
+  async auditAnswerStopped(userId: string, chatId: string, messageId: string): Promise<void> {
+    await this.prisma.auditEvent
+      .create({
+        data: {
+          actorUserId: userId,
+          action: 'data_agent.answer_stopped',
+          targetType: 'data_chat_message',
+          targetId: messageId,
+          meta: { chatId, messageId },
+        },
+      })
+      .catch((error) => this.logger.warn(`Audit data_agent.answer_stopped for message ${messageId} not written (${errorKind(error)})`));
+  }
+
   /**
-   * Claim a message for processing (atomic, prevents duplicate execution)
+   * Claim a message for processing (atomic, prevents duplicate execution).
+   * With `chatId`, only a message of that chat.
    */
-  async claimMessage(messageId: string): Promise<boolean> {
+  async claimMessage(messageId: string, chatId?: string): Promise<boolean> {
     try {
       // Atomic update: only claim if not already claimed.
       // The message is created with metadata={} (Standard) or {mode:'deep_research'}
@@ -515,6 +567,7 @@ export class DataAgentService {
       let result = await this.prisma.dataChatMessage.updateMany({
         where: {
           id: messageId,
+          ...(chatId ? { chatId } : {}),
           status: 'generating',
           metadata: {
             equals: {},
@@ -529,7 +582,7 @@ export class DataAgentService {
       });
       if (result.count === 0) {
         result = await this.prisma.dataChatMessage.updateMany({
-          where: { id: messageId, status: 'generating', metadata: { equals: { mode: 'deep_research' } } },
+          where: { id: messageId, ...(chatId ? { chatId } : {}), status: 'generating', metadata: { equals: { mode: 'deep_research' } } },
           data: { metadata: { claimed: true, mode: 'deep_research' }, heartbeatAt },
         });
       }
