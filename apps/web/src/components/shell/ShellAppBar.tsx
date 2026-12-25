@@ -6,6 +6,8 @@
 //   everywhere else                -> the brand (home), the theme toggle and
 //                                     the user menu
 //
+// Both show "N running" before the user menu while the person's work runs.
+//
 // No hamburger: navigation lives in the rail or the bottom bar.
 //
 // BREAKPOINT GATE: `isCompactWindow` is `down('sm')`, the exact complement of
@@ -21,6 +23,7 @@ import { useThemeContext } from '../../contexts/ThemeContext';
 import { BrandLogo } from '../navigation/BrandLogo';
 import { NAVIGATION, resolveDrillDown, type ShellNavigation } from './navigation';
 import { ShellUserMenu } from './ShellUserMenu';
+import { ShellWorkInProgress } from './ShellWorkInProgress';
 
 export interface ShellAppBarProps {
   navigation?: ShellNavigation;
@@ -68,6 +71,7 @@ export function ShellAppBar({ navigation = NAVIGATION }: ShellAppBarProps) {
             {isDarkMode ? <LightModeIcon /> : <DarkModeIcon />}
           </IconButton>
         )}
+        <ShellWorkInProgress />
         <Box sx={{ flexShrink: 0 }}>
           <ShellUserMenu navigation={navigation} />
         </Box>

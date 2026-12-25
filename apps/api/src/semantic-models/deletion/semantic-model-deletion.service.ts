@@ -13,6 +13,7 @@ import { JobClaimLostError } from '../../common/jobs/job-claim';
 import { JobRunner, type JobRun } from '../../common/jobs/job-runner';
 import { isFinished } from '../../common/jobs/job-steps';
 import { withRetries } from '../../common/jobs/step-retry';
+import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { errorKind } from '../../common/utils/error-kind';
 import { classifyDeletionError } from '../../ontologies/deletion/deletion-error-code';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -68,6 +69,7 @@ export class SemanticModelDeletionService implements OnApplicationBootstrap, OnM
       release: (claims) => Promise.all((claims as ModelDeletionJob[]).map((job) => this.release(job))),
       // Each one is logged when it goes on: a round ends with the last of them
       swept: () => undefined,
+      mine: { permission: PERMISSIONS.SEMANTIC_MODELS_READ, listMine: (query) => this.store.mine(query) },
     });
   }
 
@@ -134,7 +136,7 @@ export class SemanticModelDeletionService implements OnApplicationBootstrap, OnM
    * `SEMANTIC_MODEL_DELETION_STOPPED` when it stops.
    */
   async removeSemanticModelAndWait(id: string, userId: string): Promise<void> {
-    let claim = await this.store.claim(id, userId).catch((error) => {
+    let claim = await this.store.claim(id, userId, null).catch((error) => {
       if (isSemanticModelDeleting(error) || error instanceof NotFoundException) return null;
       throw error;
     });

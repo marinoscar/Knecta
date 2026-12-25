@@ -8,6 +8,7 @@ import { rowHooks } from '../../common/jobs/job-recorder';
 import { JobRunner } from '../../common/jobs/job-runner';
 import { interruptSteps, isFinished, JOB_STARTER_SELECT, resumeSteps, type JobOutcome, type JobProgressView } from '../../common/jobs/job-steps';
 import { ago } from '../../common/jobs/job-timing';
+import { LIVE_FIRST, type MyJobRow, type MyJobsQuery } from '../../common/jobs/my-jobs';
 import { errorKind } from '../../common/utils/error-kind';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ContextExceedsModelWindowError } from '../context/context-window';
@@ -100,7 +101,23 @@ export class SynonymJobsService {
           where: { status: 'running', claimToken: { in: claims.map(({ token }) => token) } },
           data: { claimToken: null },
         }),
+      mine: { permission: PERMISSIONS.SEMANTIC_MODELS_READ, listMine: (query) => this.mine(query) },
     });
+  }
+
+  private async mine({ userId, since, take }: MyJobsQuery): Promise<MyJobRow[]> {
+    const rows = await this.prisma.semanticModelSuggestionJob.findMany({
+      where: { userId, OR: [{ status: 'running' }, { finishedAt: { gte: since } }] },
+      orderBy: { finishedAt: LIVE_FIRST },
+      take,
+      select: { ...VIEW_SELECT, semanticModel: { select: { id: true, name: true } } },
+    });
+    return rows.map((row) => ({
+      id: row.id,
+      subject: { kind: 'semantic_model', ...row.semanticModel },
+      progress: toProgress(row),
+      href: `/semantic-models/${row.semanticModel.id}/datasets`,
+    }));
   }
 
   /**

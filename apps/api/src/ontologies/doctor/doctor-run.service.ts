@@ -32,6 +32,8 @@ import { JobCancelledError, JobClaimLostError } from '../../common/jobs/job-clai
 import { JobRecorder, rowHooks, type JobState } from '../../common/jobs/job-recorder';
 import { JobRunner } from '../../common/jobs/job-runner';
 import { interruptSteps, isFinished } from '../../common/jobs/job-steps';
+import { LIVE_FIRST, MY_JOBS_ENDED_MS, type MyJobRow, type MyJobsQuery } from '../../common/jobs/my-jobs';
+import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { ago, CLAIM_STALE_MS } from '../../common/jobs/job-timing';
 import type { OntologyDoctorSettings } from '../../common/schemas/settings.schema';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -42,7 +44,7 @@ import { ONTOLOGY_DELETION_STARTED_EVENT, type OntologyDeletionStartedEvent } fr
 import { DoctorAlertService } from './doctor-alert.service';
 import { DoctorPipeline, type DoctorRunContext } from './doctor-pipeline.service';
 import { DoctorRunStop, LIVE_RUN_STATUSES, isLiveRun, type DoctorProgress, type DoctorRunErrorCode, type DoctorRunStatus, type DoctorTrigger } from './doctor-run.types';
-import { DOCTOR_STEPS, storedProgress, storedSteps, type DoctorStep } from './doctor-steps';
+import { DOCTOR_STEPS, doctorProgressView, PROGRESS_STARTER, storedProgress, storedSteps, type DoctorStep } from './doctor-steps';
 import type { DoctorTier } from './doctor.types';
 import { prepareFindings, type PreparedFinding } from './prepare-findings';
 import { judgeRun, type DoctorJudgement } from './verdict';
@@ -135,7 +137,44 @@ export class DoctorRunService implements OnApplicationBootstrap, OnModuleDestroy
       // Nobody goes on with these, and a live row blocks the next check-up: they end now
       release: (claims) => Promise.all((claims as RunRecorder[]).map((run) => this.endReleased(run))),
       errorCode: () => 'internal_error' satisfies DoctorRunErrorCode,
+      mine: { permission: PERMISSIONS.ONTOLOGIES_READ, listMine: (query) => this.mine(query) },
     });
+  }
+
+  /** Not the scheduled and triggered ones, also when a change of this person triggered them. */
+  private async mine({ userId, since, take }: MyJobsQuery): Promise<MyJobRow[]> {
+    const rows = await this.prisma.ontologyDoctorRun.findMany({
+      where: {
+        startedByUserId: userId,
+        trigger: 'manual',
+        // No run lasts a day. It keeps the read to a recent part of the index on (ontology_id, created_at)
+        createdAt: { gte: new Date(since.getTime() - MY_JOBS_ENDED_MS) },
+        OR: [{ status: live }, { finishedAt: { gte: since } }],
+      },
+      orderBy: { finishedAt: LIVE_FIRST },
+      take,
+      select: {
+        id: true,
+        ontologyId: true,
+        tier: true,
+        trigger: true,
+        status: true,
+        progress: true,
+        errorCode: true,
+        createdAt: true,
+        startedAt: true,
+        finishedAt: true,
+        heartbeatAt: true,
+        ...PROGRESS_STARTER,
+        ontology: { select: { name: true } },
+      },
+    });
+    return rows.map((run) => ({
+      id: run.id,
+      subject: { kind: 'ontology', id: run.ontologyId, name: run.ontology.name },
+      progress: doctorProgressView(run),
+      href: `/ontologies/${run.ontologyId}?section=doctor`,
+    }));
   }
 
   // ─── Lifecycle ────────────────────────────────────────────────────────────

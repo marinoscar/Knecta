@@ -7,6 +7,7 @@ import { errorKind } from '../utils/error-kind';
 import { JobClaim } from './job-claim';
 import { JobRunner } from './job-runner';
 import { ago, CLAIM_STALE_MS } from './job-timing';
+import type { MyJobsReader } from './my-jobs';
 
 /** Why a row was ended by someone other than its worker. `abandoned`: it never started. */
 export type LeftBehindCode = 'interrupted' | 'abandoned';
@@ -66,11 +67,15 @@ export abstract class LiveRows<W> implements OnApplicationBootstrap, OnModuleDes
   ) {
     this.jobs = jobs ?? new JobRunner(host);
     const noun = () => this.noun;
+    const mine = () => this.mine;
     this.jobs.register<Found<W>>({
       name: this.type,
       // A field of the subclass, set after this constructor
       get noun() {
         return noun();
+      },
+      get mine() {
+        return mine();
       },
       findAbandoned: () => this.findLeftBehind(),
       onAbandoned: 'interrupt',
@@ -88,6 +93,10 @@ export abstract class LiveRows<W> implements OnApplicationBootstrap, OnModuleDes
 
   /** For log lines, in the plural: "semantic model runs". */
   protected abstract readonly noun: string;
+  /** For `GET /api/jobs/mine`; without it, these rows are not listed there. */
+  protected get mine(): MyJobsReader | undefined {
+    return undefined;
+  }
   /** The live rows that nobody works on, for this reason. */
   protected abstract leftBehind(code: LeftBehindCode): W;
   /** The live row that this process holds by `token`. */

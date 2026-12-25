@@ -47,6 +47,7 @@ import { GeneratedSemanticsService } from '../src/benchmarks/generated/generated
 import { ComponentChecksService } from '../src/benchmarks/checks/component-checks.service';
 import { scoreSemanticModel } from '../src/benchmarks/generated/semantic-model-score';
 import { suiteSchemaTypes } from '../src/benchmarks/generated/suite-column-types';
+import { MyJobsService } from '../src/jobs/my-jobs.service';
 import type { RequestUser } from '../src/auth/interfaces/authenticated-user.interface';
 import { useMemoryGraph } from './helpers/memory-graph';
 
@@ -130,6 +131,14 @@ describeIf('Generated semantics (PostgreSQL + Neo4j integration, fake chat model
   let neo: NeoOntologyService;
   let fake: FakeSemanticLlm;
   let user: RequestUser;
+  let watching: NodeJS.Timeout;
+  /** Every job type that `GET /api/jobs/mine` gave the person while this spec ran (#830). */
+  const listed = new Set<string>();
+  const myJobs = async () => {
+    const { items, unavailable } = await app.get(MyJobsService).list(user);
+    for (const type of [...items.map((job) => job.type), ...unavailable]) listed.add(type);
+    return items;
+  };
 
   const gold = () => app.get(SuiteRegistry).load(KEY).manifest.buildSemanticModel();
 
@@ -233,10 +242,11 @@ describeIf('Generated semantics (PostgreSQL + Neo4j integration, fake chat model
       id: u.id,
       email: u.email,
       roles: ['Admin'],
-      permissions: ['benchmarks:read', 'benchmarks:run', 'ontologies:write', 'ontologies:read'],
+      permissions: ['benchmarks:read', 'benchmarks:run', 'ontologies:write', 'ontologies:read', 'semantic_models:read'],
       isActive: true,
     };
     await cleanSuite();
+    watching = setInterval(() => void myJobs().catch(() => listed.add('read failed')), 50);
     await suites.install(KEY, user);
     await suites.waitForIdle(KEY);
     const row = await prisma.benchmarkSuiteInstall.findUniqueOrThrow({ where: { suiteKey: KEY } });
@@ -244,6 +254,7 @@ describeIf('Generated semantics (PostgreSQL + Neo4j integration, fake chat model
   });
 
   afterAll(async () => {
+    clearInterval(watching);
     if (!app || !prisma) return;
     await cleanSuite().catch(() => undefined);
     await prisma.auditEvent.deleteMany({ where: { actorUserId: user.id } });
@@ -337,6 +348,18 @@ describeIf('Generated semantics (PostgreSQL + Neo4j integration, fake chat model
     expect(audit?.meta).toMatchObject({ outcome: 'ready', ontologyId: first.ontologyId, llmCalls: fake.calls });
   });
 
+  it('is one job for the person: the run and the build inside it are in nobody\'s list, and the audit names the person', async () => {
+    const items = await myJobs();
+    expect(items.map(({ type, progress, subject }) => [type, progress.kind, progress.status, subject.id])).toEqual([
+      ['benchmark_generated', 'generate', 'completed', KEY],
+      ['benchmark_suite', 'install', 'completed', KEY],
+    ]);
+    const run = await prisma.semanticModelRun.findUniqueOrThrow({ where: { id: first.runId } });
+    const build = await prisma.ontologyBuild.findUniqueOrThrow({ where: { ontologyId: first.ontologyId } });
+    expect([run.createdByUserId, build.startedByUserId]).toEqual([null, null]);
+    expect(await prisma.auditEvent.count({ where: { action: 'semantic_models:run:create', targetId: first.runId, actorUserId: user.id } })).toBe(1);
+  });
+
   it('asking again reuses the cached variant and spends nothing', async () => {
     const calls = fake.calls;
     const models = await prisma.semanticModel.count();
@@ -417,5 +440,10 @@ describeIf('Generated semantics (PostgreSQL + Neo4j integration, fake chat model
     expect(await prisma.semanticModel.findUnique({ where: { id: modelId } })).toBeNull();
     expect((await neo.getGraph(ontologyId)).nodes).toHaveLength(0);
     expect(await prisma.benchmarkSuiteInstall.findUnique({ where: { suiteKey: KEY } })).toBeNull();
+  });
+
+  it('at no moment showed the work inside a suite operation as a job of its own (#830)', () => {
+    clearInterval(watching);
+    expect([...listed].sort()).toEqual(['benchmark_generated', 'benchmark_suite']);
   });
 });
