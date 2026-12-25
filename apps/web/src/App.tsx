@@ -1,6 +1,6 @@
 import { ThemeProvider } from '@mui/material/styles';
 import CssBaseline from '@mui/material/CssBaseline';
-import { Routes, Route, Navigate } from 'react-router-dom';
+import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { AuthProvider } from './contexts/AuthContext';
 import { ThemeContextProvider, useThemeContext } from './contexts/ThemeContext';
 import { NotificationProvider } from './contexts/NotificationContext';
@@ -62,7 +62,7 @@ const BenchmarkDetailPage = lazy(() => import('./pages/admin/BenchmarkDetailPage
 const NewBenchmarkPage = lazy(() => import('./pages/admin/NewBenchmarkPage'));
 const BenchmarkComparePage = lazy(() => import('./pages/admin/BenchmarkComparePage'));
 const BenchmarkTrialPage = lazy(() => import('./pages/admin/BenchmarkTrialPage'));
-const DiagnosticsPage = lazy(() => import('./pages/admin/DiagnosticsPage'));
+const AnswersPage = lazy(() => import('./pages/admin/AnswersPage'));
 const AdvancedSettingsPage = lazy(() => import('./pages/admin/AdvancedSettingsPage'));
 const AboutPage = lazy(() => import('./pages/admin/AboutPage'));
 const SharedChatPage = lazy(() => import('./pages/SharedChatPage'));
@@ -74,6 +74,12 @@ const DataImportDetailPage = lazy(() => import('./pages/DataImportDetailPage'));
 const TestLoginPage = import.meta.env.PROD
   ? null
   : lazy(() => import('./pages/TestLoginPage'));
+
+/** An old address whose filters live in the query string: `<Navigate to="…">` alone drops them. */
+function RedirectKeepingQuery({ to }: { to: string }) {
+  const { search, hash } = useLocation();
+  return <Navigate to={{ pathname: to, search, hash }} replace />;
+}
 
 function AppRoutes() {
   const { theme } = useThemeContext();
@@ -160,7 +166,7 @@ function AppRoutes() {
                   <Route path="/admin/settings/deep-research" element={<DeepResearchSettingsPage />} />
                   <Route path="/admin/settings/semantic-models" element={<SemanticModelSettingsPage />} />
                   <Route path="/admin/settings/ontology-doctor" element={<OntologyDoctorSettingsPage />} />
-                  <Route path="/admin/settings/diagnostics" element={<DiagnosticsPage />} />
+                  <Route path="/admin/settings/answers" element={<AnswersPage />} />
                   <Route path="/admin/settings/api-reference" element={<ApiReferenceSettingsPage />} />
                   <Route path="/admin/settings/advanced" element={<AdvancedSettingsPage />} />
                   <Route path="/admin/settings/about" element={<AboutPage />} />
@@ -168,6 +174,7 @@ function AppRoutes() {
                 {/* Old addresses */}
                 <Route path="/admin" element={<Navigate to={ADMIN_HUB_PATH} replace />} />
                 <Route path="/admin/users" element={<Navigate to="/admin/settings/users" replace />} />
+                <Route path="/admin/settings/diagnostics" element={<RedirectKeepingQuery to="/admin/settings/answers" />} />
               </Route>
             </Route>
 
