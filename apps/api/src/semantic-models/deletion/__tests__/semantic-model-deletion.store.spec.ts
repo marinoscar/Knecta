@@ -14,6 +14,7 @@ function prismaFake() {
     ontology: { findMany: jest.fn().mockResolvedValue([]) },
     semanticModelRun: { findFirst: jest.fn().mockResolvedValue(null) },
     semanticModelDeletion: { create: jest.fn(), updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+    semanticModelSuggestionJob: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
     auditEvent: { create: jest.fn() },
   };
   const prisma = {
@@ -56,6 +57,15 @@ describe('SemanticModelDeletionStore', () => {
       });
       expect(claim.steps.map((s) => s.state)).toEqual(['done', 'waiting', 'waiting', 'waiting']);
       expect(audits(tx)).toEqual([['semantic_model.deletion_started', {}]]);
+    });
+
+    it('asks the synonym suggestions that are being made to stop', async () => {
+      const { store, tx } = prismaFake();
+      await store.claim(ID, USER);
+      expect(tx.semanticModelSuggestionJob.updateMany).toHaveBeenCalledWith({
+        where: { semanticModelId: ID, status: 'running', cancelRequestedAt: null },
+        data: { cancelRequestedAt: expect.any(Date) },
+      });
     });
 
     it.each([

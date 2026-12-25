@@ -24,7 +24,7 @@ const matching = (pattern: RegExp) => files.filter((f) => pattern.test(f.text)).
 const textOf = (path: string) => files.find((f) => f.path === path)!.text;
 
 const VERB = '(create|createMany|createManyAndReturn|update|updateMany|upsert|delete|deleteMany)\\(';
-const WRITE = new RegExp(`\\bsemanticModel(Element|Source|ContextPart|Run)?\\s*\\.${VERB}|\\bontology\\s*\\.(create|createMany|upsert)\\(`, 'g');
+const WRITE = new RegExp(`\\bsemanticModel(Element|Source|ContextPart|Run|SuggestionJob)?\\s*\\.${VERB}|\\bontology\\s*\\.(create|createMany|upsert)\\(`, 'g');
 
 /** Their transactions begin with the lock, and they write nowhere else, except what is said here. */
 const LOCKING: Record<string, { outside?: string[] }> = {
@@ -57,6 +57,7 @@ const EXCEPTIONS: Record<string, string> = {
   'semantic-models/agent/run-cancellation.ts': 'changes the state of a live run, and a model with one is not deleted',
   'semantic-models/deletion/model-deletion-rows.ts': 'the deletion',
   'semantic-models/deletion/semantic-model-deletion.store.ts': 'the deletion',
+  'semantic-models/suggestions/synonym-jobs.service.ts': 'adds a job under the lock (below); its other writes end, stop or delete one',
   // Helpers that take the client of their caller's transaction
   'semantic-models/elements/element-sync.ts': 'helper',
   'semantic-models/elements/generation-elements.ts': 'helper',
@@ -110,6 +111,14 @@ describe('deletion of a semantic model (architecture)', () => {
   it('the document is stored with the lock, for the services that call it', () => {
     const text = textOf('semantic-models/elements/semantic-model-elements.service.ts');
     expect(text).toMatch(/async storeDocument\([^)]*\) \{\s*await lockModelUnlessDeleting\(tx, semanticModelId\);/);
+  });
+
+  it('a synonym job is added under the lock of its model', () => {
+    const text = textOf('semantic-models/suggestions/synonym-jobs.service.ts');
+    const adding = transactions(text).filter(({ body }) => body.includes('semanticModelSuggestionJob.create('));
+    expect([...text.matchAll(/semanticModelSuggestionJob\.create\(/g)]).toHaveLength(1);
+    expect(adding).toHaveLength(1);
+    expect(firstOf(adding[0].body)).toMatch(/^await holdModelUnlessDeleting\(tx, /);
   });
 
   it('the helpers that write rows run in a transaction', () => {

@@ -629,8 +629,10 @@ export class SuggestionsService {
     const call = await this.callModel(modelId, req.mode, BulkSynonymOutputSchema, 'suggest_synonyms_bulk', prompt, context, ask);
     const parsed = call.error ? null : BulkSynonymOutputSchema.safeParse(call.candidate);
     if (!parsed?.success) {
+      // A call that was stopped did not fail
+      const stopped = ask?.signal?.aborted && !ask.limit?.aborted;
       if (!call.error) this.logger.warn(`Suggestion call suggest_synonyms_bulk on model ${modelId} answered outside the schema (trace ${call.traceId ?? 'not stored'})`);
-      else this.logger.warn(`Suggestion call suggest_synonyms_bulk on model ${modelId} failed (trace ${call.traceId ?? 'not stored'})`);
+      else if (!stopped) this.logger.warn(`Suggestion call suggest_synonyms_bulk on model ${modelId} failed (trace ${call.traceId ?? 'not stored'})`);
       const outcome = !call.error ? 'invalid_response' : ask?.limit?.aborted ? 'llm_timeout' : 'llm_error';
       return { ok: false, outcome, call, contextUsed, fieldCount: fields.length };
     }
