@@ -50,10 +50,10 @@ const LlmProvidersPage = lazy(() => import('./pages/admin/LlmProvidersPage'));
 const AgentConfigPage = lazy(() => import('./pages/admin/AgentConfigPage'));
 const AiClientsPage = lazy(() => import('./pages/admin/AiClientsPage'));
 const InterfaceSettingsPage = lazy(() => import('./pages/admin/InterfaceSettingsPage'));
-const FeatureFlagsPage = lazy(() => import('./pages/admin/FeatureFlagsPage'));
 const ApiReferenceSettingsPage = lazy(() => import('./pages/admin/ApiReferenceSettingsPage'));
 const ValueIndexSettingsPage = lazy(() => import('./pages/admin/ValueIndexSettingsPage'));
 const DeepResearchSettingsPage = lazy(() => import('./pages/admin/DeepResearchSettingsPage'));
+const WebSearchSettingsPage = lazy(() => import('./pages/admin/WebSearchSettingsPage'));
 const OntologyDoctorSettingsPage = lazy(() => import('./pages/admin/OntologyDoctorSettingsPage'));
 const SemanticModelSettingsPage = lazy(() => import('./pages/admin/SemanticModelSettingsPage'));
 const BenchmarksPage = lazy(() => import('./pages/admin/BenchmarksPage'));
@@ -63,7 +63,6 @@ const NewBenchmarkPage = lazy(() => import('./pages/admin/NewBenchmarkPage'));
 const BenchmarkComparePage = lazy(() => import('./pages/admin/BenchmarkComparePage'));
 const BenchmarkTrialPage = lazy(() => import('./pages/admin/BenchmarkTrialPage'));
 const DiagnosticsPage = lazy(() => import('./pages/admin/DiagnosticsPage'));
-const AdvancedSettingsPage = lazy(() => import('./pages/admin/AdvancedSettingsPage'));
 const AboutPage = lazy(() => import('./pages/admin/AboutPage'));
 const SharedChatPage = lazy(() => import('./pages/SharedChatPage'));
 const DataImportsPage = lazy(() => import('./pages/DataImportsPage'));
@@ -155,19 +154,20 @@ function AppRoutes() {
                   <Route path="/admin/settings/benchmarks/:id/trials/:trialId" element={<BenchmarkTrialPage />} />
                   <Route path="/admin/settings/benchmarks/:id/compare/:baseline" element={<BenchmarkComparePage />} />
                   <Route path="/admin/settings/interface" element={<InterfaceSettingsPage />} />
-                  <Route path="/admin/settings/feature-flags" element={<FeatureFlagsPage />} />
                   <Route path="/admin/settings/value-index" element={<ValueIndexSettingsPage />} />
                   <Route path="/admin/settings/deep-research" element={<DeepResearchSettingsPage />} />
+                  <Route path="/admin/settings/web-search" element={<WebSearchSettingsPage />} />
                   <Route path="/admin/settings/semantic-models" element={<SemanticModelSettingsPage />} />
                   <Route path="/admin/settings/ontology-doctor" element={<OntologyDoctorSettingsPage />} />
                   <Route path="/admin/settings/diagnostics" element={<DiagnosticsPage />} />
                   <Route path="/admin/settings/api-reference" element={<ApiReferenceSettingsPage />} />
-                  <Route path="/admin/settings/advanced" element={<AdvancedSettingsPage />} />
                   <Route path="/admin/settings/about" element={<AboutPage />} />
                 </Route>
                 {/* Old addresses */}
                 <Route path="/admin" element={<Navigate to={ADMIN_HUB_PATH} replace />} />
                 <Route path="/admin/users" element={<Navigate to="/admin/settings/users" replace />} />
+                <Route path="/admin/settings/feature-flags" element={<Navigate to="/admin/settings/web-search" replace />} />
+                <Route path="/admin/settings/advanced" element={<Navigate to={ADMIN_HUB_PATH} replace />} />
               </Route>
             </Route>
 
