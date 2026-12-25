@@ -1,0 +1,301 @@
+import { ForbiddenException, Logger, NotFoundException } from '@nestjs/common';
+import { VerifiedQueryAnswersService } from '../../ontologies/verified-queries/verified-query-answers.service';
+import { AnswersService } from './answers.service';
+import { answersListQuerySchema } from './dto/answers-query.dto';
+
+/**
+ * ANS.2 (#973): the Answers service over a mocked database. What the SQL
+ * selects is proved on PostgreSQL by `test/data-agent-answers.pg.integration.spec.ts`.
+ */
+const ONTOLOGY = '11111111-1111-4111-8111-111111111111';
+const at = (minute: number) => new Date(Date.UTC(2026, 0, 1, 12, minute));
+
+const row = (messageId: string, minute: number, over: Record<string, unknown> = {}) => ({
+  messageId,
+  chatId: 'c1',
+  userId: 'u1',
+  createdAt: at(minute),
+  status: 'complete',
+  deepResearch: false,
+  hasCannotAnswer: false,
+  hasError: false,
+  tier: null,
+  durationMs: null,
+  llmCallCount: null,
+  signals: null,
+  tokensUsed: null,
+  provider: null,
+  modelsByPhase: null,
+  usedVerifiedQuery: false,
+  usedVerifiedQueryId: null,
+  ...over,
+});
+
+const user = (permissions: string[]) => ({ id: 'caller', email: 'caller@example.com', roles: [], permissions, isActive: true });
+const ADMIN = user(['data_agent:diagnostics', 'ontologies:write']);
+const DIAGNOSTICS_ONLY = user(['data_agent:diagnostics']);
+const REVIEWER = user(['ontologies:write']);
+const NOBODY = user(['data_agent:read']);
+
+describe('AnswersService', () => {
+  let prisma: any;
+  let enabled: boolean;
+  let service: AnswersService;
+  /** Newest first, as the statement returns them. */
+  let rows: any[];
+  let feedback: any[];
+  let reviews: any[];
+  let verifiedRows: any[];
+
+  const sqlText = (sql: any) => sql.strings.join('?');
+  const matching = (where: any) => feedback.filter((f) => !where.messageId || (where.messageId.in ?? [where.messageId]).includes(f.messageId));
+
+  beforeEach(() => {
+    enabled = true;
+    rows = [row('m2', 5), row('m1', 1)];
+    feedback = [];
+    reviews = [];
+    verifiedRows = [];
+    jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    prisma = {
+      ontology: { findUnique: jest.fn().mockResolvedValue({ id: ONTOLOGY }) },
+      $queryRaw: jest.fn(async (sql: any) => (sqlText(sql).includes('AS "total"') ? [{ total: 120 }] : rows)),
+      dataChatMessage: {
+        findFirst: jest.fn(async ({ where }: any) => {
+          const found = rows.find((r) => r.messageId === where.id);
+          return found
+            ? { id: found.messageId, chatId: 'c1', role: 'assistant', status: 'complete', content: 'Answer', metadata: null, createdAt: found.createdAt }
+            : null;
+        }),
+        findMany: jest.fn(async () => [
+          { chatId: 'c1', content: 'first question', createdAt: at(1) },
+          { chatId: 'c1', content: 'second question', createdAt: at(5) },
+        ]),
+      },
+      user: {
+        findMany: jest.fn(async () => [
+          { id: 'u1', displayName: null, providerDisplayName: 'Lucía Herrera' },
+          { id: 'u2', displayName: 'saver@example.com', providerDisplayName: null },
+        ]),
+      },
+      dataAgentAnswerFeedback: { findMany: jest.fn(async ({ where }: any) => matching(where)) },
+      dataAgentAnswerReview: {
+        findUnique: jest.fn(async ({ where }: any) => reviews.find((r) => r.messageId === where.messageId) ?? null),
+        findMany: jest.fn(async () => reviews),
+      },
+      dataAgentVerifiedQuery: { findMany: jest.fn(async () => verifiedRows) },
+      auditEvent: { create: jest.fn().mockResolvedValue({}) },
+    };
+    service = new AnswersService(prisma, { isEnabled: async () => enabled } as any, new VerifiedQueryAnswersService(prisma));
+  });
+
+  afterEach(() => jest.restoreAllMocks());
+
+  const listQuery = (q: Record<string, unknown> = {}) => answersListQuerySchema.parse(q);
+  const review = (messageId: string) => ({
+    messageId,
+    chatId: 'c1',
+    ontologyId: ONTOLOGY,
+    rootCause: 'other',
+    expectedOutcome: null,
+    expectedDatasets: [],
+    expectedConcepts: [],
+    correctedSql: null,
+    correctedSqlCheckedAt: null,
+    note: null,
+    keepTraces: false,
+    keepTracesSetAt: null,
+    createdBy: null,
+    updatedBy: null,
+    createdAt: at(6),
+    updatedAt: at(6),
+  });
+  const rating = (messageId: string, value: 'up' | 'down', over: Record<string, unknown> = {}) => ({
+    messageId,
+    userId: 'u1',
+    rating: value,
+    reason: null,
+    comment: null,
+    reviewRequested: false,
+    reviewStatus: 'none',
+    createdAt: at(7),
+    user: { displayName: 'Ana', providerDisplayName: null },
+    ...over,
+  });
+
+  describe('list', () => {
+    it('gives each answer its question, follow-up, name, rating and verified state; what was not recorded is null', async () => {
+      // Newest change first, so the first down is the newest one
+      feedback = [rating('m2', 'up'), rating('m2', 'down', { reason: 'wrong_number' }), rating('m2', 'down', { reason: 'other' })];
+      verifiedRows = [{ id: 'vq1', status: 'active', sourceMessageId: 'm1', createdByUserId: 'u2', createdAt: at(8) }];
+      const page = await service.list(ONTOLOGY, 'caller', listQuery({ page: 2 }));
+      expect(page).toMatchObject({ total: 120, page: 2, pageSize: 50, totalPages: 3 });
+      expect(page.items[0]).toMatchObject({
+        messageId: 'm2',
+        question: 'second question',
+        followUp: true,
+        userName: 'Lucía Herrera',
+        rating: 'down',
+        reason: 'wrong_number',
+        verified: null,
+        tokens: null,
+        model: null,
+        models: [],
+        durationMs: null,
+        llmCalls: null,
+      });
+      expect(page.items[1]).toMatchObject({ messageId: 'm1', question: 'first question', followUp: false, verified: 'saved', verifiedQueryId: 'vq1' });
+    });
+
+    it('audits ids, filters and counts, without the question or a comment', async () => {
+      feedback = [rating('m2', 'down', { comment: 'planted-comment' })];
+      await service.list(ONTOLOGY, 'caller', listQuery({ verified: 'no', model: 'gpt-5.5', from: '2026-01-01T00:00:00Z' }));
+      expect(prisma.auditEvent.create).toHaveBeenCalledWith({
+        data: {
+          actorUserId: 'caller',
+          action: 'data_agent.answers_listed',
+          targetType: 'ontology',
+          targetId: ONTOLOGY,
+          meta: {
+            ontologyId: ONTOLOGY,
+            filters: {
+              from: '2026-01-01T00:00:00.000Z',
+              to: null,
+              outcome: null,
+              mode: null,
+              rating: null,
+              signal: null,
+              userId: null,
+              verified: 'no',
+              model: 'gpt-5.5',
+            },
+            page: 1,
+            pageSize: 50,
+            count: 2,
+            total: 120,
+          },
+        },
+      });
+    });
+
+    it('still answers when the audit row cannot be written, and reads nothing more for an empty page', async () => {
+      jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      prisma.auditEvent.create.mockRejectedValue(new Error('down'));
+      rows = [];
+      await expect(service.list(ONTOLOGY, 'caller', listQuery())).resolves.toMatchObject({ items: [] });
+      expect(prisma.dataChatMessage.findMany).not.toHaveBeenCalled();
+    });
+
+    it('404 for an unknown ontology', async () => {
+      prisma.ontology.findUnique.mockResolvedValue(null);
+      await expect(service.list(ONTOLOGY, 'caller', listQuery())).rejects.toBeInstanceOf(NotFoundException);
+      await expect(service.summary(ONTOLOGY, {})).rejects.toBeInstanceOf(NotFoundException);
+      await expect(service.getAnswer(ONTOLOGY, 'm1', ADMIN)).rejects.toBeInstanceOf(NotFoundException);
+      expect(prisma.$queryRaw).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('summary', () => {
+    it('counts rated as helpful plus not right, and writes no audit row', async () => {
+      prisma.$queryRaw.mockResolvedValue([{ answers: 9, helpful: 4, notRight: 2, openReviews: 1, cannotAnswer: 3, toVerify: 2 }]);
+      feedback = [rating('a', 'up'), rating('a', 'down', { reviewStatus: 'open' }), rating('b', 'up')];
+      verifiedRows = [{ sourceMessageId: 'v' }];
+      expect(await service.summary(ONTOLOGY, {})).toEqual({
+        answers: 9,
+        rated: 6,
+        helpful: 4,
+        notRight: 2,
+        openReviews: 1,
+        cannotAnswer: 3,
+        toVerify: 2,
+      });
+      // `b` is helpful; `a` has a down, so it is not right and has an open review
+      const values = prisma.$queryRaw.mock.calls[0][0].values;
+      expect(values).toEqual(expect.arrayContaining([['b'], ['a'], ['v']]));
+      expect(prisma.auditEvent.create).not.toHaveBeenCalled();
+    });
+
+    it('is all zero without rows', async () => {
+      prisma.$queryRaw.mockResolvedValue([]);
+      expect(await service.summary(ONTOLOGY, {})).toEqual({
+        answers: 0,
+        rated: 0,
+        helpful: 0,
+        notRight: 0,
+        openReviews: 0,
+        cannotAnswer: 0,
+        toVerify: 0,
+      });
+    });
+  });
+
+  describe('getAnswer', () => {
+    it('gives an administrator an answer without feedback, with the whole conversation, oldest first', async () => {
+      const detail = await service.getAnswer(ONTOLOGY, 'm2', ADMIN);
+      expect(detail.question).toBe('second question');
+      expect(detail.conversation).toEqual([
+        { messageId: 'm1', question: 'first question', outcome: 'answer', rating: null, current: false },
+        { messageId: 'm2', question: 'second question', outcome: 'answer', rating: null, current: true },
+      ]);
+      expect(detail).toMatchObject({ feedback: [], review: null, verifiedQuery: null, canSaveVerified: { allowed: false, reason: 'no_sql' } });
+      expect(prisma.auditEvent.create.mock.calls[0][0].data).toEqual({
+        actorUserId: 'caller',
+        action: 'data_agent.answer_viewed',
+        targetType: 'data_chat_message',
+        targetId: 'm2',
+        meta: { ontologyId: ONTOLOGY, chatId: 'c1', messageId: 'm2' },
+      });
+    });
+
+    it('returns the feedback with names, the disabled verified query and never an email as a name', async () => {
+      feedback = [rating('m2', 'down', { comment: 'wrong', user: { displayName: 'ana@example.com', providerDisplayName: null } })];
+      verifiedRows = [{ id: 'vq1', status: 'disabled', sourceMessageId: 'm2', createdByUserId: 'u2', createdAt: at(8) }];
+      const detail = await service.getAnswer(ONTOLOGY, 'm2', ADMIN);
+      expect(detail.feedback).toEqual([expect.objectContaining({ userName: null, comment: 'wrong' })]);
+      expect(detail.summary).toMatchObject({ verified: null, verifiedQueryId: null });
+      expect(detail.verifiedQuery).toEqual({ id: 'vq1', status: 'disabled', createdByUserId: 'u2', createdByUserName: null, createdAt: at(8) });
+      expect(JSON.stringify(detail)).not.toContain('@example.com');
+    });
+
+    it('gives a reviewer a rated or reviewed answer and only such answers in the conversation, with the switch off too', async () => {
+      enabled = false;
+      feedback = [rating('m2', 'up')];
+      const detail = await service.getAnswer(ONTOLOGY, 'm2', REVIEWER);
+      expect(detail.conversation.map((c) => c.messageId)).toEqual(['m2']);
+
+      reviews = [review('m1')];
+      expect((await service.getAnswer(ONTOLOGY, 'm2', REVIEWER)).conversation.map((c) => c.messageId)).toEqual(['m1', 'm2']);
+      const reviewed = await service.getAnswer(ONTOLOGY, 'm1', REVIEWER);
+      expect(reviewed.review).toMatchObject({ messageId: 'm1', rootCause: 'other' });
+    });
+
+    it('403 for a reviewer on an answer without feedback or a review, and no audit', async () => {
+      await expect(service.getAnswer(ONTOLOGY, 'm2', REVIEWER)).rejects.toBeInstanceOf(ForbiddenException);
+      expect(prisma.auditEvent.create).not.toHaveBeenCalled();
+    });
+
+    it('403 without either permission, before anything is read', async () => {
+      await expect(service.getAnswer(ONTOLOGY, 'm2', NOBODY)).rejects.toBeInstanceOf(ForbiddenException);
+      expect(prisma.ontology.findUnique).not.toHaveBeenCalled();
+    });
+
+    it('with the switch off the administrator path is 404 and only the reviewer path remains', async () => {
+      enabled = false;
+      feedback = [rating('m2', 'up')];
+      await expect(service.getAnswer(ONTOLOGY, 'm2', DIAGNOSTICS_ONLY)).rejects.toBeInstanceOf(NotFoundException);
+      expect(prisma.ontology.findUnique).not.toHaveBeenCalled();
+      await expect(service.getAnswer(ONTOLOGY, 'm2', ADMIN)).resolves.toMatchObject({ summary: { messageId: 'm2' } });
+      await expect(service.getAnswer(ONTOLOGY, 'm1', ADMIN)).rejects.toBeInstanceOf(NotFoundException);
+    });
+
+    it('404 for a message the scoped read does not find', async () => {
+      await expect(service.getAnswer(ONTOLOGY, 'nope', ADMIN)).rejects.toBeInstanceOf(NotFoundException);
+      expect(prisma.dataChatMessage.findFirst.mock.calls[0][0].where).toEqual({
+        id: 'nope',
+        role: 'assistant',
+        status: { not: 'generating' },
+        chat: { ontologyId: ONTOLOGY, benchmarkId: null },
+      });
+    });
+  });
+});

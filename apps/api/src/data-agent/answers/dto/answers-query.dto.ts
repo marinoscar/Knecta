@@ -1,0 +1,47 @@
+import { createZodDto } from 'nestjs-zod';
+import { z } from 'zod';
+import {
+  ADMIN_DIAGNOSTICS_MAX_PAGE_SIZE,
+  ADMIN_DIAGNOSTICS_PAGE_SIZE,
+  diagnosticsFilterFields,
+  optional,
+  orderedPeriod,
+} from '../../diagnostics/dto/admin-diagnostics-query.dto';
+
+export const ANSWERS_PAGE_SIZE = ADMIN_DIAGNOSTICS_PAGE_SIZE;
+export const ANSWERS_MAX_PAGE_SIZE = ADMIN_DIAGNOSTICS_MAX_PAGE_SIZE;
+
+export const ANSWERS_VERIFIED = ['yes', 'no'] as const;
+
+/** A model or deployment name. No spaces: the filters are audited, so no free text gets in here. */
+const MODEL_NAME = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$/;
+
+/** The filters of the Answers list (ANS.2, #973): those of the diagnostics list, plus `verified` and `model`. */
+export const answersFilterFields = {
+  ...diagnosticsFilterFields,
+  /** `yes`: a verified query was saved from the answer and is active, or the answer used one. */
+  verified: optional(z.enum(ANSWERS_VERIFIED)),
+  /** The `model` of the answer, exactly. */
+  model: optional(z.string().regex(MODEL_NAME, 'Expected a model name')),
+};
+
+/** Query of `GET /ontologies/:id/answers`. */
+export const answersListQuerySchema = z
+  .object({
+    ...answersFilterFields,
+    page: z.coerce.number().int().min(1).default(1),
+    pageSize: z.coerce.number().int().min(1).max(ANSWERS_MAX_PAGE_SIZE).default(ANSWERS_PAGE_SIZE),
+  })
+  .superRefine(orderedPeriod);
+
+/** Query of `GET /ontologies/:id/answers/summary`. */
+export const answersSummaryQuerySchema = z
+  .object({ from: diagnosticsFilterFields.from, to: diagnosticsFilterFields.to })
+  .superRefine(orderedPeriod);
+
+export type AnswersListQuery = z.infer<typeof answersListQuerySchema>;
+export type AnswersFilters = Omit<AnswersListQuery, 'page' | 'pageSize'>;
+export type AnswersSummaryQuery = z.infer<typeof answersSummaryQuerySchema>;
+
+export class AnswersListQueryDto extends createZodDto(answersListQuerySchema) {}
+export class AnswersSummaryQueryDto extends createZodDto(answersSummaryQuerySchema) {}

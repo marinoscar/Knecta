@@ -1,0 +1,103 @@
+import { Prisma } from '@prisma/client';
+import {
+  diagnosticsScopeSql,
+  isSet,
+  NEWEST_FIRST_SQL,
+  OUTCOME_SQL,
+  SUMMARY_COLUMNS_SQL,
+  type DiagnosticsSummaryRow,
+  type RatingScope,
+} from '../diagnostics/admin-diagnostics.sql';
+import type { AnswersFilters } from './dto/answers-query.dto';
+
+/**
+ * The SQL of the Answers list and summary (ANS.2, #973), over the scope of
+ * the diagnostics list. Every value is a bound parameter. Ratings and verified
+ * queries are read through Prisma and arrive as message ids: no raw statement
+ * names their tables (`test/architecture/answer-feedback.spec.ts`,
+ * `verified-queries.spec.ts`).
+ */
+
+/** The answer ran the SQL of a verified query. */
+const USED_VERIFIED_QUERY_SQL = isSet(Prisma.sql`m.metadata -> 'verifiedQueryUsed'`);
+
+const isOneOf = (messageIds: readonly string[]): Prisma.Sql =>
+  messageIds.length > 0 ? Prisma.sql`m.id = ANY(${[...messageIds]}::uuid[])` : Prisma.sql`FALSE`;
+
+/** `AnswerSummary.verified` is not null. `verifiedMessageIds`: the answers with an active verified query. */
+const isVerifiedSql = (verifiedMessageIds: readonly string[]): Prisma.Sql =>
+  Prisma.sql`(${USED_VERIFIED_QUERY_SQL} OR ${isOneOf(verifiedMessageIds)})`;
+
+export interface AnswersScope {
+  /** Null means every ontology. */
+  ontologyId: string | null;
+  filters?: AnswersFilters;
+  /** Every answer of one chat. */
+  chatId?: string;
+  /** `filters.rating` as message ids. */
+  rating?: RatingScope;
+  /** The answers with an active verified query; needed with `filters.verified`. */
+  verifiedMessageIds?: readonly string[];
+}
+
+/** `FROM ... WHERE ...` of the finished answers in scope: never a benchmark chat or an answer still being written. */
+export function answersScopeSql({ ontologyId, filters = {}, chatId, rating, verifiedMessageIds = [] }: AnswersScope): Prisma.Sql {
+  const extra: Prisma.Sql[] = [];
+  if (chatId) extra.push(Prisma.sql`m.chat_id = ${chatId}::uuid`);
+  if (filters.verified) {
+    const verified = isVerifiedSql(verifiedMessageIds);
+    extra.push(filters.verified === 'yes' ? verified : Prisma.sql`NOT ${verified}`);
+  }
+  if (filters.model) {
+    extra.push(Prisma.sql`m.metadata #>> '{diagnostics,context,modelsByPhase,default,model}' = ${filters.model}`);
+  }
+  return diagnosticsScopeSql(ontologyId, filters, rating, extra);
+}
+
+/** One answer as the statement reads it: columns and small JSONB paths, never the whole metadata or the content. */
+export interface AnswerRow extends Omit<DiagnosticsSummaryRow, 'traceCount' | 'budget'> {
+  tokensUsed: unknown;
+  provider: string | null;
+  modelsByPhase: unknown;
+  usedVerifiedQuery: boolean;
+  usedVerifiedQueryId: string | null;
+}
+
+/** Newest first. Without `page`, every answer in scope. */
+export function answersListSql(scope: Prisma.Sql, page?: { take: number; skip: number }): Prisma.Sql {
+  return Prisma.sql`SELECT
+      ${SUMMARY_COLUMNS_SQL},
+      m.metadata -> 'tokensUsed' AS "tokensUsed",
+      m.metadata #>> '{diagnostics,context,provider}' AS "provider",
+      m.metadata #> '{diagnostics,context,modelsByPhase}' AS "modelsByPhase",
+      ${USED_VERIFIED_QUERY_SQL} AS "usedVerifiedQuery",
+      m.metadata #>> '{verifiedQueryUsed,id}' AS "usedVerifiedQueryId"
+    ${scope}
+    ${NEWEST_FIRST_SQL}
+    ${page ? Prisma.sql`LIMIT ${page.take} OFFSET ${page.skip}` : Prisma.empty}`;
+}
+
+/** The counts that need the database; the rest of `AnswersSummary` follows from them. */
+export interface AnswersCountRow {
+  answers: number;
+  helpful: number;
+  notRight: number;
+  openReviews: number;
+  cannotAnswer: number;
+  toVerify: number;
+}
+
+/** `toVerify` counts what the list shows for `outcome=answer&rating=up&verified=no`: the same conditions. */
+export function answersSummarySql(
+  scope: Prisma.Sql,
+  ids: { up: readonly string[]; down: readonly string[]; openReview: readonly string[]; verified: readonly string[] },
+): Prisma.Sql {
+  return Prisma.sql`SELECT
+      count(*)::int AS "answers",
+      (count(*) FILTER (WHERE ${isOneOf(ids.up)}))::int AS "helpful",
+      (count(*) FILTER (WHERE ${isOneOf(ids.down)}))::int AS "notRight",
+      (count(*) FILTER (WHERE ${isOneOf(ids.openReview)}))::int AS "openReviews",
+      (count(*) FILTER (WHERE ${OUTCOME_SQL} = 'cannot_answer'))::int AS "cannotAnswer",
+      (count(*) FILTER (WHERE ${OUTCOME_SQL} = 'answer' AND ${isOneOf(ids.up)} AND NOT ${isVerifiedSql(ids.verified)}))::int AS "toVerify"
+    ${scope}`;
+}
