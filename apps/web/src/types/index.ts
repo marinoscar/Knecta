@@ -284,8 +284,13 @@ export interface DataAgentSystemSettings {
   llm?: DataAgentLlmSettings;
   diagnostics?: DiagnosticsSettings;
   /** Answer-time guards; only those the web edits are typed. */
-  guards?: { sourceChanges?: SourceChangesGuardSettings; datasetsOnly?: DatasetsOnlyGuardSettings; [key: string]: unknown };
+  guards?: { sourceChanges?: SourceChangesGuardSettings; datasetsOnly?: DatasetsOnlyGuardSettings; competingMeasures?: CompetingMeasuresGuardSettings; [key: string]: unknown };
   [key: string]: unknown;
+}
+
+/** `dataAgent.guards.competingMeasures` (#853): ask which dataset to use when several hold the measure; default off. */
+export interface CompetingMeasuresGuardSettings {
+  enabled: boolean;
 }
 
 /** `dataAgent.guards.datasetsOnly` (#736): a query that reads anything but a dataset is not run; default on. */

@@ -1,12 +1,13 @@
 import { Divider } from '@mui/material';
 
 import { AgentConfigSettings } from '../../components/admin/AgentConfigSettings';
+import { CompetingMeasuresGuardForm } from '../../components/admin/CompetingMeasuresGuardForm';
 import { DatasetsOnlyGuardForm } from '../../components/admin/DatasetsOnlyGuardForm';
 import { DiagnosticsSettingsForm } from '../../components/admin/DiagnosticsSettingsForm';
 import { LiveActivitySettingsForm } from '../../components/admin/LiveActivitySettingsForm';
 import { SystemSettingsFrame } from './SystemSettingsFrame';
 
-/** `/admin/settings/agents`: per-provider parameters of the two agents, each under its own h6 title, and the Data Agent's live activity, datasets-only guard and diagnostics. */
+/** `/admin/settings/agents`: per-provider parameters of the two agents, each under its own h6 title, and the Data Agent's live activity, competing measures and datasets-only guards and diagnostics. */
 export default function AgentConfigPage() {
   return (
     <SystemSettingsFrame path="/admin/settings/agents">
@@ -25,6 +26,13 @@ export default function AgentConfigPage() {
             llm={settings.dataAgent?.llm}
             // Only these two blocks: the API merges them key by key over the stored Data Agent settings.
             onSave={(value) => save('dataAgent', value)}
+            disabled={disabled}
+          />
+          <Divider sx={{ my: 4 }} />
+          <CompetingMeasuresGuardForm
+            settings={settings.dataAgent?.guards?.competingMeasures}
+            // Only this guard: the API merges guards one by one over the stored ones.
+            onSave={(competingMeasures) => save('dataAgent', { guards: { competingMeasures } })}
             disabled={disabled}
           />
           <Divider sx={{ my: 4 }} />
