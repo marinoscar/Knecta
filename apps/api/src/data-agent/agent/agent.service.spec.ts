@@ -822,6 +822,7 @@ describe('DataAgentAgentService', () => {
         ontologyDatasetNames: ['Dataset1', 'Dataset2', 'Dataset3'],
         userPreferences: expect.any(Array),
         clarificationRound: 0,
+        today: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
       });
     });
 

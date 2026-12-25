@@ -50,6 +50,11 @@ describe('arm configuration (per-phase agentConfigs honoured)', () => {
 });
 
 describe('trial metrics from message metadata and traces', () => {
+  it.each([['none', true], ['partial', true], ['inconclusive', false], ['full', false]])('period coverage %s: fired %s, no date kept (#855)', (overlap, fired) => {
+    const metadata = { periodCoverage: { overlap, filters: [{ covered: { min: '2023-01-02', max: null } }] } };
+    expect(guardOutcomes(metadata)).toEqual({ periodCoverage: { fired, outcome: overlap } });
+  });
+
   it('records each guard that ran, with fired', () => {
     const guards = guardOutcomes({
       routing: {

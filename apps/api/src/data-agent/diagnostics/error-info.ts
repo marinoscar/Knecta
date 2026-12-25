@@ -167,7 +167,7 @@ const OWN_PATTERNS: ErrorPattern[] = [
   p('unknown_table', /^Datasets [^\n]{1,2000}? are not in the ontology\./),
   p('unknown_table', /^the statement reads (?:none of |[^\n]{1,2000}?; a combine statement may read only )/),
   p('read_only', /^the statement (?:calls \w+\(\), which|reads a file, which) a combine statement may not/),
-  p('timeout', /^The model did not reply within \d+ s while /),
+  p('timeout', /^The model (?:did not (?:reply|finish its reply) within \d+ s|stopped making progress) while /),
   p('timeout', /^Timed out waiting for a warehouse session/),
   // The time limit of a DuckDB statement (#686)
   p('timeout', /^(?:statement timeout$|the combine statement passed its time limit)/),

@@ -3,6 +3,7 @@
  * several. The snapshot was written by the code before #649: the context
  * pack, every prompt, the model calls and the statements sent to the
  * warehouse. A change of the snapshot is a change of what models are told.
+ * Written again for #855 only: the "Today" section of three prompts.
  */
 import { DuckDBSession } from '../../../connections/drivers/duckdb.util';
 import { ResearchBudget } from '../research/budget';

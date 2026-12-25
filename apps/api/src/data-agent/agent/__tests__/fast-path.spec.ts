@@ -123,13 +123,17 @@ const raw = { usage_metadata: { input_tokens: 10, output_tokens: 5, total_tokens
 function buildLlm(answers: {
   route?: RouterOutput | (() => RouterOutput | null) | null;
   repairs?: Array<RouterQuery | null>;
+  /** How many Router replies are cut at the output limit, from the first (DA6.2, #846). */
+  cutRoutes?: number;
 }) {
+  let cutRoutes = answers.cutRoutes ?? 0;
   const repairs = [...(answers.repairs ?? [])];
   const structured = (name: string) => ({
     invoke: jest.fn(async () => {
       switch (name) {
         case 'route_question': {
           const r = typeof answers.route === 'function' ? answers.route() : answers.route;
+          if (cutRoutes-- > 0) return { parsed: r ?? null, raw: { ...raw, response_metadata: { finish_reason: 'length' } } };
           return { parsed: r ?? null, raw };
         }
         case 'repair_query':
@@ -372,6 +376,24 @@ describe('Fast path (DA2.13)', () => {
     const state = await graph.invoke(INPUT);
 
     expect(purposes(tracer).slice(0, 3)).toEqual(['route', 'route_retry', 'plan_generation']);
+    expect(state.routing).toMatchObject({ route: null, tier: 'analytical', escalated: true });
+  });
+
+  it('a router reply cut at the output limit is asked for once more, and the second reply is used (DA6.2, #846)', async () => {
+    const { graph, tracer } = buildDeps(buildLlm({ route: routerOutput(), cutRoutes: 1 }));
+    const state = await graph.invoke(INPUT);
+
+    expect(purposes(tracer)).toEqual(['route', 'narrative']);
+    expect(tracer.getTraces()[0]).toMatchObject({ attempts: 2, promptTokens: 20, completionTokens: 10 });
+    expect(state.routing).toMatchObject({ route: 'simple', tier: 'simple', escalated: false });
+  });
+
+  it('a router reply cut twice escalates to the Planner, with no third request', async () => {
+    const { graph, tracer } = buildDeps(buildLlm({ route: routerOutput(), cutRoutes: 9 }));
+    const state = await graph.invoke(INPUT);
+
+    expect(purposes(tracer).slice(0, 2)).toEqual(['route', 'plan_generation']);
+    expect(tracer.getTraces()[0]).toMatchObject({ attempts: 2, outputLimit: true, error: expect.any(String) });
     expect(state.routing).toMatchObject({ route: null, tier: 'analytical', escalated: true });
   });
 

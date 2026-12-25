@@ -27,10 +27,12 @@ import { buildResultCaveats, metricConformanceCaveats, noDataYetCaveats } from '
 import { conceptCoverageCaveats } from '../utils/concept-coverage';
 import { packState } from '../utils/pack-state';
 import type { ContextPack } from '../../../ontologies/grounding/grounding.types';
+import { answerHasNoData, coverageOfSteps, periodCoverageCaveats } from '../utils/period-coverage';
 import { ResearchBudget, ResearchBudgetStopError, runInSubQuestion, type BudgetCounter } from './budget';
 import type { LocateResult } from './locate';
 import type { ResearchStop, ResearchSubQuestion } from './types';
 import type { ExecutedQuery } from '../executed-queries/types';
+import type { LlmTimeoutFailure } from '../utils/activity';
 
 /**
  * One research sub-run (DA4.11, #344; docs/specs/DATA_AGENT_RESEARCH.md
@@ -70,6 +72,8 @@ export interface SubRunDeps {
     userId: string;
     userPreferences: Array<{ key: string; value: string; source: string }>;
     ontologyDatasetNames: string[];
+    /** The UTC date of the run (#855). */
+    today?: string;
   };
   /** Context of the sub-run's prompts (the research question). Default empty. */
   conversationContext?: string;
@@ -110,7 +114,7 @@ export interface SubRunResult {
    * after its retries: the sub-question ends `not_answerable` with reason
    * `llm_timeout` and the run goes on. Absent otherwise.
    */
-  timedOut?: { phase: string; limitMs: number };
+  timedOut?: LlmTimeoutFailure;
   /** A cap or "Answer now" refused a statement or a model call inside the sub-run. */
   stoppedBy: ResearchStop | null;
   /** True when the clarify route ended the sub-run (its questions are in `assumptions`). */
@@ -235,6 +239,7 @@ export async function runSubQuestion(
         ontologyDatasetNames: deps.run.ontologyDatasetNames,
         userPreferences: deps.run.userPreferences,
         clarificationRound: SUB_RUN_CLARIFICATION_ROUND,
+        ...(deps.run.today ? { today: deps.run.today } : {}),
       }),
     )) as DataAgentStateType;
   } catch (err) {
@@ -251,7 +256,7 @@ export async function runSubQuestion(
 }
 
 /** Marks a sub-run whose model call timed out (DA5.1). */
-function withTimeout(result: SubRunResult, tracer: { timeoutFailure?: (id?: string | null) => { phase: string; limitMs: number } | null }, id: string): SubRunResult {
+function withTimeout(result: SubRunResult, tracer: { timeoutFailure?: (id?: string | null) => LlmTimeoutFailure | null }, id: string): SubRunResult {
   const timedOut = typeof tracer?.timeoutFailure === 'function' ? tracer.timeoutFailure(id) : null;
   return timedOut ? { ...result, timedOut } : result;
 }
@@ -278,6 +283,8 @@ function assemble(
   ];
   const caveats = [...buildResultCaveats(stepResults, verificationReport, routing, s.requirementsReport ?? null), ...metricConformanceCaveats(verificationReport?.metricConformance, stepResults)];
   for (const r of stepResults) if (r.error) caveats.push(`Step ${r.stepId} error: ${r.error}`);
+  // #855: no data, or a part, for the period of the sub-question. Its status does not change
+  caveats.push(...periodCoverageCaveats(coverageOfSteps(stepResults), answerHasNoData(stepResults, s.querySpecs)));
   caveats.push(...noDataYetCaveats(s.cannotAnswer ?? null), ...conceptCoverageCaveats(s.conceptCoverage));
   if (clarified) caveats.push('A clarifying question is not asked inside a research sub-question; its assumption was used.');
   return {

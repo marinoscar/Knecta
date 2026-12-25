@@ -482,9 +482,10 @@ describe('DataAgentTracer', () => {
     const input: LlmTraceInput = { phase: 'planner', purpose: 'plan', structuredOutput: true };
     const cut = new AIMessage({ content: '{"a":1', response_metadata: { finish_reason: 'length' } });
 
+    // DA6.2 (#846): a cut structured reply is asked for once more, then fails; a text is returned as it is
     it('trace: set on a cut reply, plain or structured; absent on a complete one', async () => {
-      await tracer.trace(input, [], async () => cut);
-      await tracer.trace(input, [], async () => ({ raw: cut, parsed: null }));
+      await tracer.trace({ ...input, structuredOutput: false }, [], async () => cut);
+      await expect(tracer.trace(input, [], async () => ({ raw: cut, parsed: null }))).rejects.toThrow('cut at the output limit');
       await tracer.trace(input, [], async () => new AIMessage({ content: 'ok', response_metadata: { finish_reason: 'stop' } }));
       expect(tracer.getTraces().map((t) => t.outputLimit)).toEqual([true, true, undefined]);
       expect(tracer.getTraces()[2]).not.toHaveProperty('outputLimit');
@@ -506,15 +507,17 @@ describe('DataAgentTracer', () => {
 
     it('traceStructuredStream: read from the raw reply', async () => {
       const on = new DataAgentTracer('m', 'openai', 'x', 0, emitMock, undefined, { enabled: true });
-      const { trace } = await on.traceStructuredStream(input, [], { invoke: async () => ({ raw: cut, parsed: null }) });
-      expect(trace.outputLimit).toBe(true);
+      const invoke = jest.fn(async () => ({ raw: cut, parsed: null }));
+      await expect(on.traceStructuredStream(input, [], { invoke })).rejects.toThrow('cut at the output limit');
+      expect(invoke).toHaveBeenCalledTimes(2);
+      expect(on.getTraces()[0].outputLimit).toBe(true);
     });
 
     it('set on the failed trace when the client refuses to parse a cut reply', async () => {
       const failing = async () => {
         throw new Error('Could not parse response content as the length limit was reached');
       };
-      await expect(tracer.trace(input, [], failing)).rejects.toThrow('length limit');
+      await expect(tracer.trace(input, [], failing)).rejects.toThrow('cut at the output limit');
       expect(tracer.getTraces()[0].outputLimit).toBe(true);
     });
   });

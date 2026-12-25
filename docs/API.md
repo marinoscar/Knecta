@@ -2167,7 +2167,7 @@ The LLM providers API allows administrators to configure and manage AI model pro
 
 #### GET /llm/providers
 
-**Requires:** `llm_providers:read` permission - List the **enabled** providers, oldest first. Not paginated; no credentials.
+**Requires:** `llm_providers:read` permission - List the **enabled** providers, oldest first. Not paginated; no credentials. A caller with `llm_providers:write` also gets `lastTestedAt`, `lastTestResult`, `lastTestMessage` and `lastTestChecks` of each provider.
 
 **Response:**
 ```json
@@ -2321,6 +2321,11 @@ The LLM providers API allows administrators to configure and manage AI model pro
   "lastTestedAt": "2026-03-01T10:00:00.000Z",
   "lastTestResult": true,
   "lastTestMessage": "Connection successful",
+  "lastTestChecks": {
+    "connection": { "status": "passed" },
+    "structuredOutput": { "status": "passed" },
+    "toolCalling": { "status": "passed" }
+  },
   "createdAt": "2026-02-01T00:00:00.000Z",
   "updatedAt": "2026-03-01T10:00:00.000Z"
 }
@@ -2385,43 +2390,43 @@ The LLM providers API allows administrators to configure and manage AI model pro
 
 #### POST /llm/providers/:id/test
 
-**Requires:** `llm_providers:write` permission (Admin) - Test connectivity to a configured LLM provider by sending a minimal request. Answers **201**, whether the test succeeds or fails.
+**Requires:** `llm_providers:write` permission (Admin) - Test a configured LLM provider with three checks: `connection` (a plain question to the provider's model), `structuredOutput` (a structured reply) and `toolCalling` (a function tool call). The last two use the model and effort the Data Agent would use (its `router` and `research_scope` phases). Each has 30 seconds; when the connection fails, the other two are `skipped`. Answers **201**, whether the test succeeds or fails.
 
 **Path Parameters:**
 | Parameter | Type | Description |
 |-----------|------|-------------|
 | `id` | UUID | Provider ID |
 
-**Response:**
+**Response:** `201`, whatever the outcome
 ```json
 {
   "data": {
     "success": true,
-    "message": "Connection successful"
+    "message": "Connection successful",
+    "checks": {
+      "connection": { "status": "passed" },
+      "structuredOutput": { "status": "passed" },
+      "toolCalling": {
+        "status": "failed",
+        "message": "400 Function tools with reasoning_effort are not supported in /v1/chat/completions."
+      }
+    }
   }
 }
 ```
 
-**Failure Response:**
-```json
-{
-  "data": {
-    "success": false,
-    "message": "Authentication failed: invalid API key"
-  }
-}
-```
+`success` and `message` are the result of `connection` alone. Each check has a `status` (`passed`, `failed` or `skipped`) and, except for a plain pass, a `message` of at most 500 characters that never holds a credential. `toolCalling` also passes when the model takes tools only without reasoning; its `message` then says so.
 
 **Side Effects:**
 - Updates `lastTestedAt` timestamp
-- Updates `lastTestResult` (true/false)
-- Updates `lastTestMessage` with result message
+- Updates `lastTestResult` (true/false) and `lastTestMessage`, the result of the connection
+- Updates `lastTestChecks` with the three checks
 
 **Error Cases:**
 - 404 Not Found - Provider not found
 - 403 Forbidden - Insufficient permissions
 
-**Use Case:** Verify that a stored provider configuration is working correctly after creation or after updating credentials.
+**Use Case:** Verify that a stored provider configuration works after creation or after updating credentials, and that its model can do what the agents need. While `toolCalling` fails, Deep research cannot explore the business concepts with that model.
 
 ---
 
@@ -3948,7 +3953,8 @@ The caller's own chats, paginated. Benchmark trial chats (`benchmark_id` set) an
 Specified in [`docs/specs/DATA_AGENT.md`](specs/DATA_AGENT.md) section 11.
 
 - **Stream.** The stream sends `activity` events: `{ "type": "activity", "phase": "router", "kind": "llm_field", "detail": { "callIndex": 0, "field": "route", "summary": "simple" }, "atMs": 812 }`, with `subQuestionId` inside a Deep research sub-question. Kinds: `context_read`, `datasets_found`, `joins_resolved`, `examples_matched`, `llm_sent`, `llm_first_token`, `llm_thinking`, `llm_field`, `llm_slow`, `llm_retry`, `llm_timeout`, and in Deep research `concept_lookup`, `data_located`, `combine_started`, `corroboration_checked`. `detail` holds names, counts, enum values and timings, never SQL text or a value. Off with `dataAgent.activity.enabled: false`.
-- **Time limit.** When a model call's last attempt passes `dataAgent.llm.callTimeoutSeconds`, the stream sends `activity` `llm_timeout`, then `message_error` `{ "code": "llm_timeout", "phase": "router", "message": "The model did not reply within 120 s while understanding the question. No answer was produced. Please try again." }`; the message is stored `failed` with `metadata.error` and `metadata.reason` `llm_timeout`, `failedPhase` and `limitSeconds`.
+- **Time limit.** When a model call's last attempt is stopped, the stream sends `activity` `llm_timeout` with `detail` `{ callIndex, limitMs, kind }`, then `message_error` `{ "code": "llm_timeout", "phase": "router", "message": "The model did not reply within 120 s while understanding the question. No answer was produced. Please try again." }`; the message is stored `failed` with `metadata.error` and `metadata.reason` `llm_timeout`, `failedPhase` and `limitSeconds`. `kind` is `idle` (nothing arrived for `dataAgent.llm.callTimeoutSeconds`), `total` (the attempt took `callMaxSeconds`) or `degenerate` (`degenerateOutputChars` blank characters in a row; `limitMs` is 0 and there is no `limitSeconds`); the message says which.
+- **Retries.** `llm_retry` has `reason`: `timeout`, `total_timeout`, `degenerate_output`, `output_limit` (a structured reply cut at the output limit), `error` or `invalid_output` (a reply that did not match its schema).
 - **Stored.** `metadata.activity` (at most 200 events) on a finished message, for the owner only: not on benchmark trials, not in `GET /data-agent/share/:shareToken`, not in the MCP `ask_question` result.
 
 #### Deep research (DA4.15)
@@ -4030,7 +4036,7 @@ Benchmark trial chats are excluded from all three. The list and the export also 
 | `outcome` | `answer`, `clarification`, `cannot_answer`, `error` |
 | `mode` | `standard`, `deep_research` |
 | `rating` | `up`, `down`, `none` (no feedback). An answer with any `down` feedback is `down`; else any `up` makes it `up` |
-| `signal` | one signal code: `repair_used`, `fallback_taken`, `stream_fallback`, `llm_retry`, `llm_timeout`, `slow_call`, `result_truncated`, `guard_fired`, `check_inconclusive`, `clarification_asked`, `cannot_answer`, `budget_exhausted` |
+| `signal` | one signal code: `repair_used`, `fallback_taken`, `stream_fallback`, `llm_retry`, `llm_timeout`, `degenerate_output`, `slow_call`, `result_truncated`, `guard_fired`, `check_inconclusive`, `clarification_asked`, `cannot_answer`, `budget_exhausted` |
 | `userId` | UUID of the chat's owner |
 
 **Other parameters:**
@@ -4164,6 +4170,7 @@ Behaviour of the agent is tuned through `PUT` and `PATCH /api/system-settings` (
 | `dataAgent.guards.sourceChanges.maxAgeHours` | 48 | 1 to 720 | Oldest check-up the guard uses; an older one is recorded as not checked |
 | `dataAgent.guards.competingMeasures.enabled` | **false** | boolean | Asks which dataset to use when several hold the measure of the question (#853); outcome in `metadata.routing.competingMeasures`. No model call |
 | `dataAgent.guards.datasetsOnly.enabled` | true | boolean | Refuses agent SQL that reads anything but the datasets of the semantic model (#736); outcome in `metadata.guards.datasetsOnly`. No model call. Person-written SQL and models with a query dataset are checked whatever it says |
+| `dataAgent.guards.periodCoverage.enabled` | true | boolean | Compares the period of a question with the dates the data has (#855): the answer says so when the data has nothing, or only a part, for it; outcome in `metadata.periodCoverage`. No model call, no change to the SQL |
 | `dataAgent.evidence.inPrompt` | **false** | boolean | Adds a "Definitions used" block (the metrics of the evidence receipt) to the Explainer prompt. Off, the prompt is unchanged |
 | `dataAgent.suggestions.enabled` | true | boolean | Starter questions (`GET /ontologies/:id/starter-questions`) and up to 3 `metadata.followUps` under a data answer, built in code (DA4.22). Off, the endpoint returns `[]` and no `followUps` is stored. No prompt change |
 | `agentConfigs.dataAgent.<provider>.phases.<phase>` | per phase | `model`, `reasoningLevel`, `temperature` | Model and effort per phase (`router`, `planner`, `sql`, `repair`, `verifier`, `explainer`); see `docs/specs/SETTINGS.md` |
@@ -4186,6 +4193,8 @@ Run the agent for a pending assistant message and stream its progress as Server-
 | `tool_end` (`name: "query_database"`) | `{ phase, stepId, name, result, warehouse, queryId?, executedQuery? }` | DA4.20: `queryId` and `executedQuery` (the `ExecutedQuery` above) of the statement that answered the step, so a client can list it before `message_complete`. A `tool_error` of a statement that reached the warehouse and failed carries them too. |
 
 **Answers across connections (#649).** A semantic model with several connections is answered in both modes. No new event type: the join step sends `tool_start`/`tool_end`/`tool_error` named `combine_findings`, then `tool_end` (`query_database`) and `step_result` for the joined result; the per-connection part steps send no `step_result`. `metadata` adds `sourcesUsed: [{ sourceKey, label }]` and `crossSource: true` (more than one), `sourceKey` on `stepResults[]` and `executedQueries[]` (a combine entry has `kind: "combine"`, engine `duckdb`, no `sourceKey`), and `partOf`/`combine` on steps. `metadata.cannotAnswer` is `{ reason, detail, sourceKeys? }` with `reason` one of `several_connections`, `connections_not_related`, `connection_link_not_checked`, `connection_unknown`, `cross_source_metric`, `input_truncated` or `combine_failed`. The absence of these fields means one connection. Details: `docs/specs/DATA_AGENT.md`, section 18.
+
+**Period coverage (#855).** When a query filters by time, `metadata.periodCoverage` is `{ overlap (full, partial, none, inconclusive), filters: [{ dataset, field, requested: { from, to }, covered: { min, max }, overlap, reason?, readOn?, subQuestionId? }], reason? }`: ISO days, both ends included, null for an open or unknown end. With `none` the answer starts with "There is no data for ...", and the message has no `cannotAnswer`: the query ran. Details: `docs/specs/DATA_AGENT.md`, "Period coverage".
 
 **Query datasets (#674).** `metadata.cannotAnswer.reason` can also be `dataset_query_refused`, with `missingDatasets`: a dataset built from a query cannot be read. Usually no query was sent; when the dataset's query fails on the database, a statement was sent. For a model with query datasets, database errors in events and metadata are reduced to a kind, a code and a place. An `executedQueries[]` entry has `queryDatasets: [name]` when its statement names such datasets; `sql` is the statement as written, without their queries. No event or metadata holds a dataset's query. When a query over several connections reads a table over the row cap, the reason is `input_truncated`, with `missingDatasets`, and no partial result is given. Details: `docs/specs/DATA_AGENT.md`, section 19.
 

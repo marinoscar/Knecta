@@ -6,16 +6,18 @@
  * The model is given the question and the frozen schema dump of the suite
  * database, nothing else: no ontology, semantic model, metrics, value index,
  * verified examples or tools. The rules that are not the ontology (dialect
- * notes, result shape, time groupings) are the router's own constants, so
+ * notes, result shape, time groupings, what today is) are the router's own constants, so
  * both arms are told the same thing apart from the ontology.
  */
-import { SQL_DIALECT_NOTES, SQL_OUTPUT_RULE } from '../../data-agent/agent/prompts/output-rules.prompt';
+import { SQL_DIALECT_NOTES, SQL_OUTPUT_RULE, todaySection } from '../../data-agent/agent/prompts/output-rules.prompt';
 import { routerDialect } from '../../data-agent/agent/prompts/router.prompt';
 
 export interface ControlPromptInput {
   databaseType: string;
   /** The stored schema dump of the suite (`files.schemaDump`). */
   schemaDump: string;
+  /** The UTC date of the trial (#855), as the agent's prompts state it. */
+  today?: string;
 }
 
 export function buildControlPrompt(input: ControlPromptInput): { system: string } {
@@ -36,7 +38,7 @@ Never invent a table or a column. Do not answer a different question than the on
 ${SQL_DIALECT_NOTES}
 2. ${SQL_OUTPUT_RULE}
 3. One statement only: SELECT or WITH ... SELECT. Never write to the database.
-
+${todaySection(input.today)}
 ## Database schema
 
 ${input.schemaDump.trim()}`;

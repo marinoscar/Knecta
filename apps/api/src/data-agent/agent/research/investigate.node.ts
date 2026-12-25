@@ -105,6 +105,8 @@ export interface ResearchInvestigateInput {
   ontologyDatasetNames: string[];
   /** Context for every sub-run's prompts; default empty (a dependent sub-run also gets its dependencies' SQL, #345). */
   conversationContext?: string;
+  /** The UTC date of the run (#855). */
+  today?: string;
 }
 
 /** What the stage hands to corroborate (#346) and report (#347); `research` goes into graph state. */
@@ -384,7 +386,7 @@ export function createResearchInvestigateNode(deps: ResearchInvestigateDeps) {
         const timedOut = deps.graph.tracer.timeoutFailure(sq.id)!;
         raw.outcome = 'not_answerable';
         raw.reason = 'llm_timeout';
-        raw.caveats = [...raw.caveats, `${llmTimeoutMessage(timedOut.phase, timedOut.limitMs)} This sub-question was not answered.`];
+        raw.caveats = [...raw.caveats, `${llmTimeoutMessage(timedOut.phase, timedOut.limitMs, timedOut.kind)} This sub-question was not answered.`];
       } else if (outcome.stoppedBy) {
         raw.outcome = 'abandoned';
         raw.reason = outcome.stoppedBy.cap;
@@ -489,6 +491,7 @@ export function createResearchInvestigateNode(deps: ResearchInvestigateDeps) {
           userId: input.userId,
           userPreferences: input.userPreferences,
           ontologyDatasetNames: input.ontologyDatasetNames,
+          ...(input.today ? { today: input.today } : {}),
         },
         conversationContext: input.conversationContext,
         ...(pushDown.length > 0 ? { dependencyContext: buildDependencyContext(pushDown) } : {}),
@@ -540,7 +543,7 @@ export function createResearchInvestigateNode(deps: ResearchInvestigateDeps) {
         // DA5.1: a model call of this sub-question passed its time limit; the run goes on
         raw.outcome = 'not_answerable';
         raw.reason = 'llm_timeout';
-        raw.caveats = [...raw.caveats, `${llmTimeoutMessage(result.timedOut.phase, result.timedOut.limitMs)} This sub-question was not answered.`];
+        raw.caveats = [...raw.caveats, `${llmTimeoutMessage(result.timedOut.phase, result.timedOut.limitMs, result.timedOut.kind)} This sub-question was not answered.`];
       } else if (result.stoppedBy) {
         // A cap or "Answer now" refused a statement or a model call before a result existed
         raw.outcome = 'abandoned';

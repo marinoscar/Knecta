@@ -251,7 +251,7 @@ describe('buildDataAgentGraph', () => {
         null,
         mockRegularLlm, // repair model (DA2.9): the regular llm without a phase map
         // Empty-result probe (DA3.2): the guard's defaults and the value index deny patterns
-        { ...DEFAULT_GUARD_SETTINGS.emptyResultProbe, denyPatterns: DEFAULT_VALUE_INDEX_DENY_PATTERNS },
+        { ...DEFAULT_GUARD_SETTINGS.emptyResultProbe, denyPatterns: DEFAULT_VALUE_INDEX_DENY_PATTERNS, periodCoverage: true },
         // DA4.4: the metric conformance repair is off by default
         false,
         undefined, // row cap: the node's own default

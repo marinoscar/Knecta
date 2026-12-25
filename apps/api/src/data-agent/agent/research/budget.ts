@@ -149,7 +149,10 @@ export class ResearchBudget {
   recordLlmCall(usage: BudgetCallUsage | null, counter?: BudgetCounter): void {
     this.llmCalls += 1;
     if (counter) counter.llmCalls += 1;
-    if (!usage) return;
+    if (usage) this.recordSpend(usage);
+  }
+
+  private recordSpend(usage: BudgetCallUsage): void {
     const cost = costOfCall(
       { provider: usage.provider, model: usage.model, promptTokens: usage.promptTokens, completionTokens: usage.completionTokens },
       this.options.priceOverrides ?? [],
@@ -160,10 +163,11 @@ export class ResearchBudget {
 
   /**
    * Calls made outside the wrappers (for example a scope stage run with the
-   * plain tracer): counted from their traces.
+   * plain tracer): counted from their traces. A failed call counts what it
+   * spent before it ended (DA6.2, #846).
    */
   recordTraces(traces: ReadonlyArray<Pick<CollectedTrace, 'provider' | 'model' | 'promptTokens' | 'completionTokens' | 'error'>>): void {
-    for (const t of traces) this.recordLlmCall(t.error ? null : t);
+    for (const t of traces) this.recordLlmCall(spendOf(t));
   }
 
   snapshot(): ResearchBudgetSnapshot {
@@ -221,16 +225,17 @@ export class ResearchBudget {
    */
   wrapTracer(tracer: DataAgentTracer, counter?: BudgetCounter): DataAgentTracer {
     const budget = this;
-    const count = (trace: CollectedTrace | undefined) =>
-      budget.recordLlmCall(trace && !trace.error ? trace : null, counter);
+    const count = (trace: CollectedTrace | undefined) => budget.recordLlmCall(trace ? spendOf(trace) : null, counter);
     // DA5.1: a retry (or the streaming fallback) is one more model request. The attempt that
     // came before it is counted then, and the new one must pass the caps; the last attempt is
-    // counted with the call's spend when it ends. A request the caps refuse is never counted.
+    // counted with the call's spend (all attempts, DA6.2) when it ends. A request the caps refuse
+    // is never counted, but what the attempts before it spent is.
     const run = async <R extends { trace?: CollectedTrace }>(
       call: (opts: (o?: TraceCallOptions) => TraceCallOptions) => Promise<R>,
     ): Promise<R> => {
       budget.require('llm_call');
       let refused = false;
+      let failed: CollectedTrace | undefined;
       const extraAttempt = (opts?: TraceCallOptions): TraceCallOptions => ({
         ...(opts ?? {}),
         beforeExtraAttempt: () => {
@@ -243,13 +248,18 @@ export class ResearchBudget {
             throw err;
           }
         },
+        onFailure: (trace) => {
+          opts?.onFailure?.(trace);
+          failed = trace;
+        },
       });
       try {
         const result = await call(extraAttempt);
         count(result.trace);
         return result;
       } catch (err) {
-        if (!refused) count(undefined);
+        if (!refused) count(failed);
+        else if (failed && spendOf(failed)) budget.recordSpend(failed);
         throw err;
       }
     };
@@ -276,6 +286,11 @@ export class ResearchBudget {
     };
     return wrapped as unknown as DataAgentTracer;
   }
+}
+
+/** What a trace spent; null for a failed call that spent nothing (or is not known to have). */
+function spendOf<T extends Pick<CollectedTrace, 'promptTokens' | 'completionTokens' | 'error'>>(trace: T): T | null {
+  return trace.error && !(trace.promptTokens + trace.completionTokens > 0) ? null : trace;
 }
 
 function capStop(cap: Exclude<ResearchCap, 'user'>, limit: number, used: number): ResearchStop {

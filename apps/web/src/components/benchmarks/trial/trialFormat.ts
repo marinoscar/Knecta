@@ -66,6 +66,7 @@ const GUARD_LABEL: Record<string, string> = {
   emptyResultProbe: 'Empty-result probe',
   sourceChanges: 'Source changes',
   datasetsOnly: 'Datasets only',
+  periodCoverage: 'Period coverage',
 };
 
 export interface GuardView {

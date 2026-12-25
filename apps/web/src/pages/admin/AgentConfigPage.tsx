@@ -5,9 +5,10 @@ import { CompetingMeasuresGuardForm } from '../../components/admin/CompetingMeas
 import { DatasetsOnlyGuardForm } from '../../components/admin/DatasetsOnlyGuardForm';
 import { DiagnosticsSettingsForm } from '../../components/admin/DiagnosticsSettingsForm';
 import { LiveActivitySettingsForm } from '../../components/admin/LiveActivitySettingsForm';
+import { PeriodCoverageGuardForm } from '../../components/admin/PeriodCoverageGuardForm';
 import { SystemSettingsFrame } from './SystemSettingsFrame';
 
-/** `/admin/settings/agents`: per-provider parameters of the two agents, each under its own h6 title, and the Data Agent's live activity, competing measures and datasets-only guards and diagnostics. */
+/** `/admin/settings/agents`: per-provider parameters of the two agents, each under its own h6 title, and the Data Agent's live activity, competing measures, datasets-only and period coverage guards and diagnostics. */
 export default function AgentConfigPage() {
   return (
     <SystemSettingsFrame path="/admin/settings/agents">
@@ -40,6 +41,12 @@ export default function AgentConfigPage() {
             settings={settings.dataAgent?.guards?.datasetsOnly}
             // Only this guard: the API merges guards one by one over the stored ones.
             onSave={(datasetsOnly) => save('dataAgent', { guards: { datasetsOnly } })}
+            disabled={disabled}
+          />
+          <Divider sx={{ my: 4 }} />
+          <PeriodCoverageGuardForm
+            settings={settings.dataAgent?.guards?.periodCoverage}
+            onSave={(periodCoverage) => save('dataAgent', { guards: { periodCoverage } })}
             disabled={disabled}
           />
           <Divider sx={{ my: 4 }} />

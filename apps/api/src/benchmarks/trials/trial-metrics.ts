@@ -21,7 +21,7 @@ const isObject = (v: unknown): v is Record<string, any> => !!v && typeof v === '
 /**
  * The guard outcomes of an answer, from its message metadata:
  * `routing.conceptCoverage`, `routing.ambiguousDate`, `routing.competingMeasures`, `requirements`,
- * `answerCheck`, `guards.sourceChanges`, `guards.datasetsOnly` and the empty-result probe of the step results. A guard that
+ * `answerCheck`, `periodCoverage`, `guards.sourceChanges`, `guards.datasetsOnly` and the empty-result probe of the step results. A guard that
  * is absent (switched off, or did not run on this path) is not recorded.
  */
 export function guardOutcomes(metadata: unknown): Record<string, TrialGuardOutcome> {
@@ -86,6 +86,14 @@ export function guardOutcomes(metadata: unknown): Record<string, TrialGuardOutco
   if (only) {
     const refused = typeof only.refusedStatements === 'number' ? only.refusedStatements : 0;
     guards.datasetsOnly = { fired: refused > 0, checked: only.checked === true, refused };
+  }
+
+  const period = isObject(metadata.periodCoverage) ? metadata.periodCoverage : null;
+  if (period) {
+    guards.periodCoverage = {
+      fired: period.overlap === 'none' || period.overlap === 'partial',
+      outcome: typeof period.overlap === 'string' ? period.overlap : null,
+    };
   }
 
   const probes = (Array.isArray(metadata.stepResults) ? metadata.stepResults : [])

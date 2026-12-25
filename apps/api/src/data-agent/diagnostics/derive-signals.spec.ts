@@ -38,11 +38,29 @@ const CASES: Record<DiagnosticSignalCode, [string, DeriveSignalsInput, Record<st
   llm_retry: [
     ['trace attempts', { metadata: {}, traces: [trace({ attempts: 3 })] as never }, { code: 'llm_retry', phase: 'router', count: 2 }],
     ['activity event', { metadata: {}, activity: [{ phase: 'planner', kind: 'llm_retry' }] }, { code: 'llm_retry', phase: 'planner' }],
+    // DA6.2 (#846): a node's second try after an unusable reply
+    ['invalid output', { metadata: {}, traces: [trace({ phase: 'planner' }), trace({ phase: 'planner', invalidOutputRetry: true })] as never }, { code: 'llm_retry', phase: 'planner' }],
+    ['invalid output and attempts', { metadata: {}, traces: [trace({ attempts: 2 }), trace({ attempts: 2, invalidOutputRetry: true })] as never }, { code: 'llm_retry', phase: 'router', count: 3 }],
   ],
   llm_timeout: [
     ['trace', { metadata: {}, traces: [trace({ timedOut: true, failed: true })] as never }, { code: 'llm_timeout', phase: 'router' }],
     ['activity event', { metadata: {}, activity: [{ phase: 'planner', kind: 'llm_timeout' }] }, { code: 'llm_timeout', phase: 'planner' }],
     ['failed message', { metadata: { error: 'llm_timeout', failedPhase: 'executor' } }, { code: 'llm_timeout', phase: 'executor' }],
+  ],
+  degenerate_output: [
+    ['trace', { metadata: {}, traces: [trace({ degenerateOutput: 2 })] as never }, { code: 'degenerate_output', phase: 'router', count: 2 }],
+    [
+      'activity events',
+      {
+        metadata: {},
+        activity: [
+          { phase: 'router', kind: 'llm_retry', detail: { reason: 'degenerate_output' } },
+          { phase: 'router', kind: 'llm_retry', detail: { reason: 'timeout' } },
+          { phase: 'router', kind: 'llm_timeout', detail: { kind: 'degenerate' } },
+        ],
+      },
+      { code: 'degenerate_output', phase: 'router', count: 2 },
+    ],
   ],
   slow_call: [
     ['trace over the limit', { metadata: {}, traces: [trace({ durationMs: 30000 })] as never, slowCallSeconds: 30 }, { code: 'slow_call', phase: 'router' }],
@@ -60,6 +78,8 @@ const CASES: Record<DiagnosticSignalCode, [string, DeriveSignalsInput, Record<st
     ['competing measures (#853)', { metadata: { routing: { tier: 'clarify', fastPath: true, competingMeasures: { checked: true, clarified: true } } } }, { code: 'guard_fired', phase: 'router', name: 'competingMeasures' }],
     ['competing measures, fast path off', { metadata: { routing: { tier: 'analytical', fastPath: false, competingMeasures: { checked: true, roundLimitReached: true } } } }, { code: 'guard_fired', phase: 'planner', name: 'competingMeasures' }],
     ['empty result probe', { metadata: { stepResults: [{ stepId: 1, emptyResultProbe: { outcome: 'genuine_empty' } }] } }, { code: 'guard_fired', phase: 'executor', stepId: 1, name: 'emptyResultProbe' }],
+    ['no data for the period', { metadata: { periodCoverage: { overlap: 'none', filters: [] } } }, { code: 'guard_fired', name: 'periodCoverage' }],
+    ['a part of the period', { metadata: { periodCoverage: { overlap: 'partial', filters: [] } } }, { code: 'guard_fired', name: 'periodCoverage' }],
     ['metric repair', { metadata: { stepResults: [{ stepId: 1, metricRepair: {} }] } }, { code: 'guard_fired', phase: 'executor', stepId: 1, name: 'metricConformance' }],
     ['unmet requirements', { metadata: { requirements: { checked: [{ outcome: 'unmet' }] } } }, { code: 'guard_fired', name: 'requirementsCheck' }],
     ['requirements sent back', { metadata: { requirements: { sentBack: true, checked: [] } } }, { code: 'guard_fired', name: 'requirementsCheck' }],
@@ -79,6 +99,7 @@ const CASES: Record<DiagnosticSignalCode, [string, DeriveSignalsInput, Record<st
     ['competing measures unchecked', { metadata: { routing: { competingMeasures: { checked: false } } } }, { code: 'check_inconclusive', name: 'competingMeasures' }],
     ['coverage unchecked', { metadata: { routing: { conceptCoverage: { checked: false } } } }, { code: 'check_inconclusive', name: 'conceptCoverage' }],
     ['requirements inconclusive', { metadata: { requirements: { checked: [{ outcome: 'inconclusive' }] } } }, { code: 'check_inconclusive', name: 'requirementsCheck' }],
+    ['period not checked', { metadata: { periodCoverage: { overlap: 'inconclusive', filters: [] } } }, { code: 'check_inconclusive', name: 'periodCoverage' }],
     ['probe inconclusive', { metadata: { stepResults: [{ stepId: 1, emptyResultProbe: { outcome: 'inconclusive' } }] } }, { code: 'check_inconclusive', phase: 'executor', stepId: 1, name: 'emptyResultProbe' }],
     ['declared join check', { metadata: { joinPlan: { steps: [{ stepId: 4, joinCheckSource: 'declared' }] } } }, { code: 'check_inconclusive', phase: 'sql_builder', stepId: 4, name: 'join_check' }],
     ['total check', { metadata: { research: { corroboration: [{ totalCheck: { outcome: 'inconclusive' } }] } } }, { code: 'check_inconclusive', name: 'total_check' }],

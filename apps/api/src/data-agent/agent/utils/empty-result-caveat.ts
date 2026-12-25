@@ -7,8 +7,8 @@ import type { EmptyResultProbeInfo } from '../types';
  *
  * Column names only, except for a kept repair: its caveat names the change
  * ("Filter status = 'Shipped' matched no rows; used 'shipped'"), which the
- * user must see. It lives in message metadata and the Explainer prompt only,
- * never in a log.
+ * user must see, and the dates a filtered date column holds (#855). It lives
+ * in message metadata and the Explainer prompt only, never in a log.
  */
 export function emptyResultProbeMessage(info: EmptyResultProbeInfo): string {
   switch (info.outcome) {
@@ -19,14 +19,24 @@ export function emptyResultProbeMessage(info: EmptyResultProbeInfo): string {
     case 'genuine_empty':
       return 'No rows: every filter matches rows on its own, the combination does not.';
     case 'unmatched':
+      if (info.ranges?.length && info.unmatched.every((column) => info.ranges!.some((r) => r.column === column))) {
+        return `No rows: the filter on ${info.unmatched.join(', ')} matches no rows on its own.${rangesText(info)}`;
+      }
       return (
         `No rows: the filter on ${info.unmatched.join(', ')} matches no rows on its own, so the empty result may come from ` +
-        `the filter value rather than missing data${info.reason ? ` (${info.reason})` : ''}.`
+        `the filter value rather than missing data${info.reason ? ` (${info.reason})` : ''}.${rangesText(info)}`
       );
     case 'inconclusive':
     default:
-      return `No rows; the filters could not all be checked one by one${info.reason ? ` (${info.reason})` : ''}.`;
+      return `No rows; the filters could not all be checked one by one${info.reason ? ` (${info.reason})` : ''}.${rangesText(info)}`;
   }
+}
+
+/** " order_date holds dates from 2023-01-02 to 2026-05-31." (#855); empty without a range. */
+function rangesText(info: EmptyResultProbeInfo): string {
+  return (info.ranges ?? [])
+    .map(({ column, min, max }) => ` ${column} holds dates${min ? ` from ${min}` : ''}${max ? `${min ? ' to' : ' up to'} ${max}` : ''}.`)
+    .join('');
 }
 
 /** The caveat line for a step (prefixed like the code check messages). */

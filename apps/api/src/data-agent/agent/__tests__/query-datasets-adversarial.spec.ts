@@ -354,6 +354,7 @@ describe('a stored query that is not read-only, on the other paths that send a s
         denyPatterns: [],
         datasets: DATASETS as any,
         maxRows: 100,
+        today: '2026-07-01',
         repair: async () => null,
       });
       nothingSent(inner);
@@ -372,6 +373,7 @@ describe('a stored query that is not read-only, on the other paths that send a s
       denyPatterns: [],
       datasets: DATASETS as any,
       maxRows: 100,
+      today: '2026-07-01',
       repair: async () => null,
     });
     expect(inner.executeQuery).toHaveBeenCalled();
