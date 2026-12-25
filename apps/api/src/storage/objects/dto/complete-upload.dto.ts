@@ -1,3 +1,4 @@
+import { createZodDto } from 'nestjs-zod';
 import { z } from 'zod';
 
 export const completeUploadSchema = z.object({
@@ -7,4 +8,4 @@ export const completeUploadSchema = z.object({
   })).min(1),
 });
 
-export type CompleteUploadDto = z.infer<typeof completeUploadSchema>;
+export class CompleteUploadDto extends createZodDto(completeUploadSchema) {}

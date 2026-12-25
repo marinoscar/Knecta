@@ -35,7 +35,6 @@ import {
 } from './dto/init-upload.dto';
 import {
   CompleteUploadDto,
-  completeUploadSchema,
 } from './dto/complete-upload.dto';
 import {
   ObjectResponseDto,
@@ -48,7 +47,6 @@ import {
 } from './dto/object-list-query.dto';
 import {
   UpdateMetadataDto,
-  updateMetadataSchema,
 } from './dto/update-metadata.dto';
 import {
   DownloadUrlResponseDto,
@@ -203,7 +201,7 @@ export class ObjectsController {
   })
   async updateMetadata(
     @Param('id', ParseUUIDPipe) id: string,
-    @Body(new ZodValidationPipe(updateMetadataSchema)) dto: UpdateMetadataDto,
+    @Body() dto: UpdateMetadataDto,
     @CurrentUser('id') userId: string,
   ): Promise<{ data: ObjectResponseDto }> {
     const result = await this.objectsService.updateMetadata(id, dto, userId);
@@ -309,7 +307,7 @@ export class ObjectsController {
   })
   async completeUpload(
     @Param('id') objectId: string,
-    @Body(new ZodValidationPipe(completeUploadSchema)) dto: CompleteUploadDto,
+    @Body() dto: CompleteUploadDto,
     @CurrentUser('id') userId: string,
   ): Promise<{ data: ObjectResponseDto }> {
     const result = await this.objectsService.completeUpload(
