@@ -36,7 +36,7 @@ import { syncElements } from './element-sync';
 import { bulkTimeout, chunked, groupByData, isTransactionTimeout, runBulkTransaction } from './element-batch';
 import { datasetLabel } from '../agent/osi/knecta-extensions';
 import { clearTimeFlagsInDocument } from '../agent/utils/time-flag-plan';
-import { assertModelNotDeleting, lockModelUnlessDeleting } from '../deletion/model-deletion-guard';
+import { assertModelNotDeleting, isSemanticModelDeleting, lockModelUnlessDeleting } from '../deletion/model-deletion-guard';
 
 type ReviewStatus = 'needs_review' | 'accepted' | 'rejected';
 
@@ -203,15 +203,16 @@ interface RowChange {
   proposal?: Prisma.InputJsonValue;
 }
 
+/** Ends well before the proxy gives up: any reader of the elements may be the first (#828). */
+const FIRST_ROWS_TX_OPTIONS = { maxWait: 10_000, timeout: 40_000 };
+const ROWS_MODEL_SELECT = { id: true, status: true, model: true, modelVersion: true } as const;
+
 /**
  * SMQ.5: review state of the datasets, fields, relationships and metrics of a
  * semantic model. The Ossie document stays the source of truth for content;
  * a rejected element leaves the document and keeps its fragment in
  * `proposal`, so accepting it puts it back where it was.
  */
-/** Ends well before the proxy gives up: any reader of the elements may be the first (#828). */
-const FIRST_ROWS_TX_OPTIONS = { maxWait: 10_000, timeout: 40_000 };
-
 @Injectable()
 export class SemanticModelElementsService {
   private readonly logger = new Logger(SemanticModelElementsService.name);
@@ -232,7 +233,7 @@ export class SemanticModelElementsService {
   async ensureRows(semanticModelId: string): Promise<{ id: string; status: string; model: unknown; modelVersion: number }> {
     const model = await this.prisma.semanticModel.findUnique({
       where: { id: semanticModelId },
-      select: { id: true, status: true, model: true, modelVersion: true },
+      select: ROWS_MODEL_SELECT,
     });
     if (!model) throw new NotFoundException(`Semantic model with ID ${semanticModelId} not found`);
     // Of a model that is being deleted, the rows that are left are listed and none comes back
@@ -243,19 +244,25 @@ export class SemanticModelElementsService {
       where: { semanticModelId, status: 'completed' },
       select: { id: true },
     });
-    const { counts } = await this.prisma
+    const first = await this.prisma
       .$transaction(async (tx) => {
         await lockModelUnlessDeleting(tx, semanticModelId);
-        return syncElements(tx, semanticModelId, null, model.model, {
+        // Read again: another first reader, or a write of the model, may have come before
+        const current = (await tx.semanticModel.findUnique({ where: { id: semanticModelId }, select: ROWS_MODEL_SELECT }))!;
+        if (!current.model || (await tx.semanticModelElement.count({ where: { semanticModelId } })) > 0) return { current, created: 0 };
+        const { counts } = await syncElements(tx, semanticModelId, null, current.model, {
           origin: run ? 'generated' : 'imported',
           runId: run?.id ?? null,
         });
+        return { current, created: counts.created };
       }, FIRST_ROWS_TX_OPTIONS)
       .catch((error: unknown) => {
+        // Its deletion began meanwhile: a read still answers, and a write is refused by its own lock
+        if (isSemanticModelDeleting(error)) return { current: { ...model, status: 'deleting' }, created: 0 };
         throw isTransactionTimeout(error) ? bulkTimeout() : error;
       });
-    this.logger.log(`Model ${semanticModelId}: ${counts.created} element rows created from the document`);
-    return model;
+    if (first.created > 0) this.logger.log(`Model ${semanticModelId}: ${first.created} element rows created from the document`);
+    return first.current;
   }
 
   async list(semanticModelId: string, query: ElementQuery) {

@@ -14,6 +14,7 @@
 import { randomUUID } from 'crypto';
 import { HttpException, Logger } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
+import type { JobRunner } from '../src/common/jobs/job-runner';
 import type { DiscoveryService } from '../src/discovery/discovery.service';
 import type { PrismaService } from '../src/prisma/prisma.service';
 import { checkOssieDocument } from '../src/semantic-models/agent/osi/ossie-document';
@@ -23,7 +24,11 @@ import { SemanticModelElementsService } from '../src/semantic-models/elements/se
 import { shopModel } from '../src/semantic-models/elements/__tests__/fixtures';
 import { SemanticModelInterchangeService } from '../src/semantic-models/interchange/semantic-model-interchange.service';
 import { SemanticModelRegenerationService } from '../src/semantic-models/regeneration/regeneration.service';
+import { SEMANTIC_MODEL_RUN, SemanticRunJobs } from '../src/semantic-models/runs/semantic-run-jobs.service';
 import { SemanticModelsService } from '../src/semantic-models/semantic-models.service';
+import { bulkPromptFields, grounded } from '../src/semantic-models/suggestions/__tests__/fake-suggest-llm';
+import { SuggestionsService } from '../src/semantic-models/suggestions/suggestions.service';
+import { SYNONYM_JOB, SynonymJobsService } from '../src/semantic-models/suggestions/synonym-jobs.service';
 import { tracedStructuredCall } from '../src/semantic-models/utils/traced-structured-call';
 
 const database = process.env.ONTOLOGY_DELETION_IT_DATABASE;
@@ -91,12 +96,72 @@ describeIfDb('Deleting a semantic model in the background (PostgreSQL integratio
     const elements = new SemanticModelElementsService(prisma);
     const listTables = async () => ({ data: ['customers', 'orders'].map((name) => ({ name, schema: 'public', database: 'db', type: 'TABLE' })) });
     const interchange = new SemanticModelInterchangeService(prisma, { listTables } as unknown as DiscoveryService);
-    const regeneration = new SemanticModelRegenerationService(prisma, {} as any, models, {} as any);
-    const process = { state, prisma, deletions, models, elements, interchange, regeneration };
+    const agent = heldAgent(prisma);
+    const runs = new SemanticRunJobs(prisma, agent as any);
+    const regeneration = new SemanticModelRegenerationService(prisma, {} as any, models, {} as any, runs);
+    /** Lets the runs of this process end, and waits until they have. */
+    const endRuns = async () => {
+      const live = [...runs.jobs.held(SEMANTIC_MODEL_RUN).values()].map(({ run }) => run?.done);
+      expect(live).toHaveLength(1);
+      agent.finish.open();
+      await Promise.all(live);
+      agent.finish = gate();
+    };
+    const chat = chatModel();
+    const suggestions = new SuggestionsService(
+      prisma,
+      { resolveSemanticModelPhaseConfig: async () => ({ config: {}, info: { model: 'm' } }), getChatModel: async () => chat.llm } as any,
+      { resolveAgentConfig: async () => ({ provider: 'openai' }) } as any,
+      { getSettings: async () => null } as any,
+    );
+    const synonyms = new SynonymJobsService(prisma, suggestions);
+    const synonymRunner = (synonyms as any).jobs as JobRunner;
+    const process = { state, prisma, deletions, models, elements, interchange, regeneration, runs, agent, endRuns, chat, synonyms, synonymRunner };
     processes.push(process);
     return process;
   }
   type Proc = ReturnType<typeof proc>;
+
+  /** An agent whose run stays live, with a trace already written, until `finish` opens. It ends without a model. */
+  function heldAgent(prisma: PrismaService) {
+    const agent = {
+      finish: gate(),
+      traceIds: [] as string[],
+      describeLlm: async () => null,
+      createAgentGraph: async (_selection: unknown, _userId: string, runId: string) => ({
+        initialState: {},
+        graph: {
+          invoke: async (_state: unknown, { signal }: { signal: AbortSignal }) => {
+            agent.traceIds.push((await prisma.llmTrace.create({ data: trace({ semanticModelRunId: runId }, 0), select: { id: true } })).id);
+            const stopped = new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(new Error('Aborted'))));
+            await Promise.race([agent.finish.opened, stopped]);
+            return { error: 'No model', datasets: ['orders'] };
+          },
+        },
+      }),
+    };
+    return agent;
+  }
+
+  /** The model of the synonym suggestions: it answers at once, or with `hold` when `answer` opens. */
+  function chatModel() {
+    const chat = {
+      hold: false,
+      answer: gate(),
+      calls: 0,
+      llm: {
+        withStructuredOutput: () => ({
+          invoke: async (messages: { content: string }[]) => {
+            chat.calls++;
+            if (chat.hold) await chat.answer.opened;
+            const fields = bulkPromptFields(String(messages[0].content)).map((name) => ({ name, suggestions: [grounded(`${SECRET} ${name}`)] }));
+            return { parsed: { fields }, raw: { content: `${SECRET} answer` } };
+          },
+        }),
+      },
+    };
+    return chat;
+  }
 
   /** Stops the process for good at the `nth` statement of this kind: it and every later one never return. */
   function killAt(p: Proc, table: string, method: string, nth = 1, when: () => Promise<boolean> = async () => true): Promise<void> {
@@ -120,6 +185,20 @@ describeIfDb('Deleting a semantic model in the background (PostgreSQL integratio
     validateAndFixModel(raw);
     return checkOssieDocument(raw).document as any;
   };
+
+  const trace = (owner: { semanticModelId: string } | { semanticModelRunId: string }, i: number) => ({
+    ...owner,
+    phase: 'describe',
+    callIndex: i,
+    purpose: 'describe',
+    provider: 'openai',
+    model: 'm',
+    promptMessages: [`${SECRET} prompt`],
+    responseContent: `${SECRET} response`,
+    startedAt: new Date(),
+    completedAt: new Date(),
+    durationMs: 1,
+  });
 
   /** A model with something in every table that hangs from one. */
   async function seed(size: typeof BIG = SMALL) {
@@ -156,19 +235,6 @@ describeIfDb('Deleting a semantic model in the background (PostgreSQL integratio
         instructions: `${SECRET} instructions`,
       })),
     });
-    const trace = (owner: { semanticModelId: string } | { semanticModelRunId: string }, i: number) => ({
-      ...owner,
-      phase: 'describe',
-      callIndex: i,
-      purpose: 'describe',
-      provider: 'openai',
-      model: 'm',
-      promptMessages: [`${SECRET} prompt`],
-      responseContent: `${SECRET} response`,
-      startedAt: new Date(),
-      completedAt: new Date(),
-      durationMs: 1,
-    });
     await db.llmTrace.createMany({
       data: [
         ...Array.from({ length: size.runTraces }, (_, i) => trace({ semanticModelRunId: runIds[i % runIds.length] }, i)),
@@ -191,9 +257,10 @@ describeIfDb('Deleting a semantic model in the background (PostgreSQL integratio
     runs: await db.semanticModelRun.count({ where: { OR: [{ semanticModelId: id }, { id: { in: runIds } }] } }),
     // The key of a run is SetNull: a run the deletion missed would stay here
     orphanRuns: await db.semanticModelRun.count({ where: { connectionId, semanticModelId: null } }),
+    jobs: await db.semanticModelSuggestionJob.count({ where: { semanticModelId: id } }),
     traces: await db.llmTrace.count({ where: { OR: [{ semanticModelId: id }, { id: { in: traceIds } }] } }),
   });
-  const NOTHING = { model: 0, deletion: 0, elements: 0, sources: 0, parts: 0, runs: 0, orphanRuns: 0, traces: 0 };
+  const NOTHING = { model: 0, deletion: 0, elements: 0, sources: 0, parts: 0, runs: 0, orphanRuns: 0, jobs: 0, traces: 0 };
   const expectNothingLeft = async (seeded: Seeded) => expect(await rowsOf(seeded)).toEqual(NOTHING);
 
   const gone = async (id: string) => {
@@ -217,7 +284,7 @@ describeIfDb('Deleting a semantic model in the background (PostgreSQL integratio
     userId = (await db.user.create({ data: { email: `del826-${randomUUID()}@example.test`, displayName: 'Lucía Herrera' } })).id;
     connectionId = (await db.dataConnection.create({ data: { name: `del826-${randomUUID()}`, dbType: 'postgresql', host: 'none', port: 1 } })).id;
     for (const level of ['log', 'warn', 'error'] as const) {
-      jest.spyOn(Logger.prototype, level).mockImplementation((...args: unknown[]) => void logged.push(args.join(' ')));
+      jest.spyOn(Logger.prototype, level).mockImplementation((...args: unknown[]) => void logged.push([level, ...args].join(' ')));
     }
   });
 
@@ -225,7 +292,8 @@ describeIfDb('Deleting a semantic model in the background (PostgreSQL integratio
     // Stops the timers of the processes, the dead ones too
     for (const p of processes.splice(0)) {
       p.state.off = true;
-      await p.deletions.onModuleDestroy();
+      p.chat.answer.open();
+      await Promise.all([p.deletions.onModuleDestroy(), p.runs.jobs.close(SEMANTIC_MODEL_RUN), p.synonymRunner.close(SYNONYM_JOB)]);
     }
   });
 
@@ -585,9 +653,10 @@ describeIfDb('Deleting a semantic model in the background (PostgreSQL integratio
           }),
       },
       { name: 'a new run', run: () => p.regeneration.createRun(id, { scope: 'datasets', datasets: ['orders'] } as any, userId) },
+      { name: 'a synonym job', run: () => p.synonyms.start(id, { mode: 'grounded' }, userId) },
     ];
   }
-  const NAMES = ['PATCH of the name', 'PATCH of the document', 'a bulk accept', 'an import', 'a suggestion trace', 'a new run'];
+  const NAMES = ['PATCH of the name', 'PATCH of the document', 'a bulk accept', 'an import', 'a suggestion trace', 'a new run', 'a synonym job'];
   const writerNamed = (p: Proc, id: string, name: string) => writers(p, id).find((w) => w.name === name)!;
 
   /** Both queue for the row of the model, held by a third, in this order. */
@@ -619,13 +688,15 @@ describeIfDb('Deleting a semantic model in the background (PostgreSQL integratio
       // The run is live: the model is not deleted
       expect(codeOf((deleted as PromiseRejectedResult).reason)).toBe('RUN_IN_PROGRESS');
       expect(await rowsOf(seeded)).toMatchObject({ model: 1, deletion: 0, runs: SMALL.runs + 1 });
-      await db.semanticModelRun.updateMany({ where: { semanticModelId: seeded.id }, data: { status: 'completed' } });
+      expect((await db.semanticModel.findUnique({ where: { id: seeded.id } }))!.status).toBe('ready');
+      await w.endRuns();
       await d.models.delete(seeded.id, userId);
     } else {
       expect(deleted.status).toBe('fulfilled');
     }
     await gone(seeded.id);
     await expectNothingLeft(seeded);
+    expect(await db.llmTrace.count({ where: { id: { in: w.agent.traceIds } } })).toBe(0);
   });
 
   it.each(NAMES)('%s behind the deletion leaves no row (a write is refused)', async (name) => {
@@ -642,6 +713,9 @@ describeIfDb('Deleting a semantic model in the background (PostgreSQL integratio
       expect(written.status).toBe('rejected');
       expect(codeOf((written as PromiseRejectedResult).reason)).toBe('SEMANTIC_MODEL_DELETING');
     }
+    // A refused run or job never started
+    expect(w.agent.traceIds).toEqual([]);
+    expect(w.chat.calls).toBe(0);
     await gone(seeded.id);
     await expectNothingLeft(seeded);
   });
@@ -660,16 +734,20 @@ describeIfDb('Deleting a semantic model in the background (PostgreSQL integratio
       ]);
 
       if (written.status === 'rejected') expect([404, 409]).toContain(statusOf(written.reason));
+      // A started run stays live: one side is refused, never both or neither
+      if (name === 'a new run') expect([deleted, written].filter((r) => r.status === 'rejected')).toHaveLength(1);
       if (deleted.status === 'rejected') {
         expect(name).toBe('a new run');
         expect(codeOf(deleted.reason)).toBe('RUN_IN_PROGRESS');
         expect(written.status).toBe('fulfilled');
-        await db.semanticModelRun.updateMany({ where: { semanticModelId: seeded.id }, data: { status: 'completed' } });
+        expect(await rowsOf(seeded)).toMatchObject({ model: 1, deletion: 0, runs: SMALL.runs + 1 });
+        await w.endRuns();
         await d.models.delete(seeded.id, userId);
       }
       await gone(seeded.id);
       // What the writer added has ids the seed does not know
       await expectNothingLeft(seeded);
+      expect(await db.llmTrace.count({ where: { id: { in: w.agent.traceIds } } })).toBe(0);
     }
   });
 
@@ -689,6 +767,70 @@ describeIfDb('Deleting a semantic model in the background (PostgreSQL integratio
     expect(await db.llmTrace.count({ where: { id: between.traceId } })).toBe(0);
     await expect(w.run()).resolves.toMatchObject({ traceId: null });
     await expectNothingLeft(seeded);
+    expect(logged.join('\n')).not.toContain(SECRET);
+  });
+
+  // ─── Synonym suggestions that are being made (#827) ─────────────────────
+
+  const suggestionAudits = async (id: string) => (await audits(id)).filter((a) => a.action === 'semantic_model.suggestions_requested').map((a) => (a.meta as any).outcome);
+  /** Three datasets are three model calls, two at a time: the first two wait for `answer`. */
+  async function runningSynonymJob(seeded: Seeded) {
+    const w = proc();
+    w.chat.hold = true;
+    const { jobId } = await w.synonyms.start(seeded.id, { mode: 'grounded' }, userId);
+    for (let i = 0; w.chat.calls < 2; i++) {
+      if (i > 1000) throw new Error('the model was not asked');
+      await pause(5);
+    }
+    const from = logged.length;
+    return { w, jobId, done: w.synonymRunner.held(SYNONYM_JOB).get(jobId)!.run!.done, noise: () => logged.slice(from).filter((line) => /^(warn|error)/.test(line)) };
+  }
+
+  it('a synonym job is asked to stop by the deletion: no further model call, one audit entry, nothing left', async () => {
+    const seeded = await seed();
+    const { w, jobId, done, noise } = await runningSynonymJob(seeded);
+    const d = proc(1);
+    const [held, release] = [gate(), gate()];
+    d.state.before = async (table, method) => {
+      if (table === 'semanticModelElement' && method === 'deleteMany') {
+        held.open();
+        await release.opened;
+      }
+    };
+
+    await d.models.delete(seeded.id, userId);
+    await held.opened;
+    w.chat.answer.open();
+    await done;
+
+    expect(w.chat.calls).toBe(2);
+    expect(await db.semanticModelSuggestionJob.findUnique({ where: { id: jobId } })).toMatchObject({ status: 'cancelled', errorCode: null });
+    release.open();
+    await gone(seeded.id);
+    await expectNothingLeft(seeded);
+    expect(await suggestionAudits(seeded.id)).toEqual(['cancelled']);
+    expect(noise()).toEqual([]);
+    expect(logged.join('\n')).not.toContain(SECRET);
+  });
+
+  it.each([
+    ['its model answers', (w: Proc) => w.chat.answer.open()],
+    ['its next sign of life', (w: Proc, jobId: string) => w.synonymRunner.held(SYNONYM_JOB).get(jobId)!.claim.isHeld()],
+  ])('a synonym job whose model is gone stops with %s, writes no trace and logs no warning', async (_when, wake) => {
+    const seeded = await seed();
+    const { w, jobId, done, noise } = await runningSynonymJob(seeded);
+
+    await proc(1).models.delete(seeded.id, userId);
+    await gone(seeded.id);
+    await wake(w, jobId);
+    await done;
+
+    expect(w.chat.calls).toBe(2);
+    await expectNothingLeft(seeded);
+    expect(await db.llmTrace.count({ where: { semanticModelId: null, semanticModelRunId: null, messageId: null } })).toBe(0);
+    expect(await suggestionAudits(seeded.id)).toEqual([]);
+    expect(w.synonymRunner.held(SYNONYM_JOB).size).toBe(0);
+    expect(noise()).toEqual([]);
     expect(logged.join('\n')).not.toContain(SECRET);
   });
 });

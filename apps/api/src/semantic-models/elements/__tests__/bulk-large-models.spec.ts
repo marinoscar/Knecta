@@ -316,6 +316,15 @@ describe('a transaction that times out (#533)', () => {
     await refused(prisma, () => service.bulk(id, { action: 'delete_rejected' } as any, 1, USER));
   });
 
+  it('the first rows of a model that has none, with limits of their own', async () => {
+    const { prisma, service, id } = await setup();
+    prisma.elements.splice(0);
+    timeOut(prisma);
+    await expectBulkTimeout(service.ensureRows(id));
+    expect(prisma.$transaction).toHaveBeenCalledWith(expect.any(Function), { maxWait: 10_000, timeout: 40_000 });
+    expect(prisma.elements).toHaveLength(0);
+  });
+
   it('single element review', async () => {
     const { prisma, service, id, row } = await setup();
     await refused(prisma, () => service.review(id, row('metric', 'order_count').id, 'rejected', 1, USER));

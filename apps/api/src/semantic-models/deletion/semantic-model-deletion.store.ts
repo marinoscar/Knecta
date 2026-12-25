@@ -67,7 +67,8 @@ export class SemanticModelDeletionStore {
    *
    * The lock waits for whoever is changing the model or adding an ontology or a
    * run to it, and the checks then see it; whoever comes later reads
-   * `deleting` (`model-deletion-guard.ts`).
+   * `deleting` (`model-deletion-guard.ts`). Synonym suggestions that are being
+   * made do not refuse it: they are asked to stop.
    */
   async claim(semanticModelId: string, userId: string): Promise<ModelDeletionClaim> {
     const steps = MODEL_DELETION_STEPS.initial().map((step): ModelDeletionStep => (step.key === 'take_out_of_use' ? { ...step, state: 'done' } : step));
@@ -83,6 +84,11 @@ export class SemanticModelDeletionStore {
       await tx.semanticModel.update({ where: { id: semanticModelId }, data: { status: 'deleting' }, select: { id: true } });
       await tx.semanticModelDeletion.create({
         data: { semanticModelId, status: 'running', steps: asJson(steps), claimToken: claim.token, heartbeatAt: now, startedByUserId: userId, startedAt: now },
+      });
+      // Nobody will use what they suggest: each stops before its next model call
+      await tx.semanticModelSuggestionJob.updateMany({
+        where: { semanticModelId, status: 'running', cancelRequestedAt: null },
+        data: { cancelRequestedAt: now },
       });
       await this.audit(tx, claim, 'semantic_model.deletion_started', {});
     }, CLAIM_TX_OPTIONS);
