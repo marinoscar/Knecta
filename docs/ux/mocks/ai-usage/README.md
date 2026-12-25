@@ -14,7 +14,7 @@ Design mocks for epic [#984](https://github.com/marinoscar/knecta/issues/984): t
 
 **No cap is the default.** Every "No limit" on these screens is the state Knecta starts in. No screen shows cost in money.
 
-Where a mock and an issue differ, the issue wins. Known differences: the mocks mark the two new cards with a "New" chip that the product does not show, and the "Mock · sample data" chip in the app bar is not part of the product.
+Where a mock and an issue differ, the issue wins. Known differences: the features and models listed are examples (the real list is in the spec, "Features"; Home and the Ontology Doctor call no model today); the mocks mark the two new cards with a "New" chip that the product does not show, and the "Mock · sample data" chip in the app bar is not part of the product.
 
 ## Regenerate
 
