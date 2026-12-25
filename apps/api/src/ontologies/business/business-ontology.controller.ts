@@ -15,7 +15,7 @@ import {
   Query,
   Res,
 } from '@nestjs/common';
-import { ApiBody, ApiHeader, ApiOperation, ApiParam, ApiProduces, ApiQuery, ApiResponse } from '@nestjs/swagger';
+import { ApiBody, ApiHeader, ApiOperation, ApiParam, ApiQuery, ApiResponse } from '@nestjs/swagger';
 import type { FastifyReply } from 'fastify';
 import { Auth } from '../../auth/decorators/auth.decorator';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
@@ -41,6 +41,9 @@ import {
   ValidateBusinessDto,
 } from './dto/business.dto';
 import { ApiTag } from '../../openapi/api-tags';
+import { ApiData, ApiDownload, openObject } from '../../openapi/response-schema';
+import { BusinessDomainsSchema, BusinessImportResultSchema, BusinessModelSummarySchema, BusinessNeighbourhoodSchema, BusinessOverviewSchema, BusinessSearchPageSchema, BusinessSeedResultSchema, BusinessSummarySchema, BusinessValidationSchema, ConceptAttributesListSchema, ConceptDetailSchema, ConceptListPageSchema, ConceptMappingDetailSchema, ConceptMappingWriteResultSchema, ConceptReplaceResultSchema, ConceptWriteResultSchema, DomainSuggestionResultSchema, DomainWriteResultSchema, HierarchyRowSchema } from './business.responses';
+
 
 const CONCEPT_BODY = {
   description:
@@ -86,7 +89,7 @@ export class BusinessOntologyController {
       'Name, description, ai_context, prefixes, rules, annotations, the layer version, counts (concepts, entity and value types, relationships, mappings) and projectionStale (a failed Neo4j projection refresh, retried by this read). Before the first write, exists is false, version 0 and every count 0.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiResponse({ status: 200, description: 'The business model record' })
+  @ApiData(BusinessModelSummarySchema, { description: 'The business model record' })
   @ApiResponse({ status: 404, description: 'Ontology not found' })
   async getModel(@Param('id', ParseUUIDPipe) id: string) {
     return this.reader.getModel(id);
@@ -101,7 +104,7 @@ export class BusinessOntologyController {
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiBody(CONCEPT_BODY)
-  @ApiResponse({ status: 201, description: '{ concept, warnings, layerVersion }; ETag is the concept version' })
+  @ApiData(ConceptWriteResultSchema, { status: 201, description: '{ concept, warnings, layerVersion }; ETag is the concept version' })
   @ApiResponse({ status: 409, description: 'A concept with this name exists' })
   @ApiResponse(PROBLEMS_422)
   @ApiResponse({ status: 404, description: 'Ontology not found' })
@@ -125,7 +128,7 @@ export class BusinessOntologyController {
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiParam({ name: 'name', type: String })
-  @ApiResponse({ status: 200, description: 'The concept' })
+  @ApiData(ConceptDetailSchema, { description: 'The concept' })
   @ApiResponse({ status: 404, description: 'Ontology or concept not found' })
   async getConcept(
     @Param('id', ParseUUIDPipe) id: string,
@@ -148,7 +151,7 @@ export class BusinessOntologyController {
   @ApiParam({ name: 'name', type: String })
   @ApiHeader({ name: 'If-Match', description: 'The concept version, e.g. "3"', required: true })
   @ApiBody(CONCEPT_BODY)
-  @ApiResponse({ status: 200, description: '{ concept, warnings, layerVersion, renamedFrom?, rewritten }' })
+  @ApiData(ConceptReplaceResultSchema, { description: '{ concept, warnings, layerVersion, renamedFrom?, rewritten }' })
   @ApiResponse({ status: 409, description: 'Stale version, or the new name exists' })
   @ApiResponse({ status: 428, description: 'If-Match missing' })
   @ApiResponse(PROBLEMS_422)
@@ -194,7 +197,7 @@ export class BusinessOntologyController {
   @ApiOperation({ summary: 'Get the mapping of a concept', description: 'In the Ossie shape.' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiParam({ name: 'name', type: String })
-  @ApiResponse({ status: 200, description: '{ concept, version, mapping } (mapping null when none)' })
+  @ApiData(ConceptMappingDetailSchema, { description: '{ concept, version, mapping } (mapping null when none)' })
   @ApiResponse({ status: 404, description: 'Ontology or concept not found' })
   async getConceptMapping(@Param('id', ParseUUIDPipe) id: string, @Param('name') name: string) {
     return this.reader.getConceptMapping(id, name);
@@ -211,7 +214,7 @@ export class BusinessOntologyController {
   @ApiParam({ name: 'name', type: String })
   @ApiHeader({ name: 'If-Match', description: 'The concept version', required: false })
   @ApiBody({ schema: { type: 'object', additionalProperties: true } })
-  @ApiResponse({ status: 200, description: '{ concept, version, mapping, warnings, layerVersion }' })
+  @ApiData(ConceptMappingWriteResultSchema, { description: '{ concept, version, mapping, warnings, layerVersion }' })
   @ApiResponse({ status: 409, description: 'Stale version' })
   @ApiResponse(PROBLEMS_422)
   @ApiResponse({ status: 404, description: 'Ontology or concept not found' })
@@ -235,7 +238,7 @@ export class BusinessOntologyController {
       'With ontology (and mapping), validates those documents alone; the ontology document needs version 0.3.0.dev0. Otherwise validates the stored model with a concept (replacing originalName or the same name, else added), a conceptMapping or a whole mapping document applied. Always 200 with { valid, problems }.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiResponse({ status: 200, description: '{ valid, problems }' })
+  @ApiData(BusinessValidationSchema, { description: '{ valid, problems }' })
   @ApiResponse({ status: 404, description: 'Ontology not found' })
   async validate(@Param('id', ParseUUIDPipe) id: string, @Body() dto: ValidateBusinessDto) {
     return this.service.validate(id, dto);
@@ -250,8 +253,7 @@ export class BusinessOntologyController {
       'part=ontology (default) or mapping; format=yaml (default) or json. Ossie draft 0.3.0.dev0, sent as an attachment named <ontology>.ontology.yaml or <ontology>.mapping.yaml. The mapping names the two documents it reads, each with a relative iri: the ontology export and the 0.3 export of the semantic model (GET /api/semantic-models/{id}/export with spec=0.3), in the same format. Save the three files in one folder under the names the downloads give.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiProduces('application/yaml', 'application/json')
-  @ApiResponse({ status: 200, description: 'The document' })
+  @ApiDownload({ 'application/yaml': null, 'application/json': openObject('An Ossie 0.3 ontology or mapping document: its schema is that of the Ossie specification.') }, { description: 'The document' })
   @ApiResponse({ status: 404, description: 'Ontology not found' })
   async export(
     @Param('id', ParseUUIDPipe) id: string,
@@ -278,8 +280,7 @@ export class BusinessOntologyController {
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiParam({ name: 'name', type: String })
-  @ApiProduces('application/yaml', 'application/json')
-  @ApiResponse({ status: 200, description: 'The concept document' })
+  @ApiDownload({ 'application/yaml': null, 'application/json': openObject('An Ossie 0.3 document of one concept: its schema is that of the Ossie specification.') }, { description: 'The concept document' })
   @ApiResponse({ status: 404, description: 'Ontology or concept not found' })
   async exportConcept(
     @Param('id', ParseUUIDPipe) id: string,
@@ -307,7 +308,7 @@ export class BusinessOntologyController {
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiHeader({ name: 'If-Match', description: 'The layer version', required: false })
-  @ApiResponse({ status: 200, description: '{ dryRun, diff: { added, changed, removed }, problems, valid, layerVersion }' })
+  @ApiData(BusinessImportResultSchema, { description: '{ dryRun, diff: { added, changed, removed }, problems, valid, layerVersion }' })
   @ApiResponse({ status: 409, description: 'The layer changed since it was read' })
   @ApiResponse(PROBLEMS_422)
   @ApiResponse({ status: 404, description: 'Ontology not found' })
@@ -329,9 +330,7 @@ export class BusinessOntologyController {
       'Deterministic, no model call: one EntityType per dataset, a ValueType and an attribute per field, a link per relationship, one concept mapping per dataset. The key of a concept (identify_by) is the primary key of the dataset, else one of its unique_keys (one that a relationship points at first), else the to_columns that most relationships into the dataset name; a dataset with none of these is mapped by row identity (every field, no identify_by), and only a dataset without fields is left unmapped. datasets[].keySource says which: primary_key, unique_key, relationship, row or none. Seeded concepts are drafts (origin seeded, review_status draft). mode=initial (default) answers 409 when the ontology already has a business model; mode=add_missing adds concepts only for datasets that no concept maps to and never changes a stored concept; a dataset whose concept (the one a first seed names for it) is stored as an entity concept without a concept mapping gets no second concept: datasets[] reports it as { dataset, concept, mapped: false, skipped: unmapped_concept }, and mode=map_unmapped gives that concept its mapping. datasets[].skipped is already_mapped or unmapped_concept; when nothing is added nothing is written and datasets[] is still returned. A dataset with a domain in the semantic model gives its entity concept knecta:domain. mode=fill_domains seeds nothing: each entity concept without a domain whose mapping reads exactly one dataset takes that dataset\'s domain, and answers { mode, dryRun, filled, alreadyAssigned, noDatasetDomain, layerVersion }; a concept that has a domain is never changed. mode=map_unmapped seeds nothing: each entity concept that has no concept mapping at all takes the mapping the seed gives the concept of the same name, when every relationship that mapping names still exists on it (identify_by is set only when the concept has none), and answers { mode, mapped: [{ concept, dataset, keySource }], skipped: [{ concept, reason }], layerVersion } with reason no_matching_dataset or relationships_changed; a concept that has a mapping is never changed, nothing else of a concept changes, and nothing is written when there is nothing to map. Audited as ontology.business_seeded or ontology.business_domains_filled (counts only).',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiResponse({ status: 201, description:
-      '{ mode, added, datasets: [{ dataset, concept?, mapped, keySource?, skipped? }], warnings, layerVersion }; mode=fill_domains: { mode, dryRun, filled, alreadyAssigned, noDatasetDomain, layerVersion }; mode=map_unmapped: { mode, mapped: [{ concept, dataset, keySource }], skipped: [{ concept, reason }], layerVersion }',
-  })
+  @ApiData(BusinessSeedResultSchema, { status: 201, description: '{ mode, added, datasets: [{ dataset, concept?, mapped, keySource?, skipped? }], warnings, layerVersion }; mode=fill_domains: { mode, dryRun, filled, alreadyAssigned, noDatasetDomain, layerVersion }; mode=map_unmapped: { mode, mapped: [{ concept, dataset, keySource }], skipped: [{ concept, reason }], layerVersion }' })
   @ApiResponse({ status: 400, description: 'The linked semantic model has no data' })
   @ApiResponse({ status: 409, description: 'A business model exists (mode initial)' })
   @ApiResponse(PROBLEMS_422)
@@ -359,7 +358,7 @@ export class BusinessOntologyController {
       '{ layerVersion, domains: [{ name, concepts }] (name order; concepts counts entity concepts), unassigned (entity concepts without a domain) }. Read from PostgreSQL, so it never lags a write. Send layerVersion as If-Match on the domain writes.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiResponse({ status: 200, description: 'The domains' })
+  @ApiData(BusinessDomainsSchema, { description: 'The domains' })
   @ApiResponse({ status: 404, description: 'Ontology not found' })
   async getDomains(@Param('id', ParseUUIDPipe) id: string) {
     return this.reader.getDomains(id);
@@ -376,7 +375,7 @@ export class BusinessOntologyController {
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiHeader({ name: 'If-Match', description: 'The layer version, e.g. "7"', required: true })
-  @ApiResponse({ status: 200, description: '{ layerVersion, changed, domains: [{ name, concepts }] }' })
+  @ApiData(DomainWriteResultSchema, { description: '{ layerVersion, changed, domains: [{ name, concepts }] }' })
   @ApiResponse({ status: 409, description: 'The layer changed since it was read' })
   @ApiResponse({ status: 422, description: 'CONCEPTS_NOT_FOUND, DOMAIN_NAME_INVALID, or the model has errors' })
   @ApiResponse({ status: 428, description: 'If-Match missing' })
@@ -401,7 +400,7 @@ export class BusinessOntologyController {
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiHeader({ name: 'If-Match', description: 'The layer version', required: true })
-  @ApiResponse({ status: 200, description: '{ layerVersion, changed, domains: [{ name, concepts }] }' })
+  @ApiData(DomainWriteResultSchema, { description: '{ layerVersion, changed, domains: [{ name, concepts }] }' })
   @ApiResponse({ status: 400, description: 'DOMAIN_UNCHANGED' })
   @ApiResponse({ status: 404, description: 'Ontology not found, or DOMAIN_NOT_FOUND' })
   @ApiResponse({ status: 409, description: 'The layer changed since it was read' })
@@ -427,7 +426,7 @@ export class BusinessOntologyController {
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiHeader({ name: 'If-Match', description: 'The layer version', required: true })
-  @ApiResponse({ status: 200, description: '{ layerVersion, changed, domains: [{ name, concepts }] }' })
+  @ApiData(DomainWriteResultSchema, { description: '{ layerVersion, changed, domains: [{ name, concepts }] }' })
   @ApiResponse({ status: 404, description: 'Ontology not found, or DOMAIN_NOT_FOUND' })
   @ApiResponse({ status: 409, description: 'The layer changed since it was read' })
   @ApiResponse({ status: 428, description: 'If-Match missing' })
@@ -453,7 +452,7 @@ export class BusinessOntologyController {
       '{ concepts (entity), valueTypes, attributes, links, domains: [{ name, concepts, attention: { none, partial, conflicting } }] (largest first; no domain is "Unassigned"), domainLinks: [{ from, to, count }] (links between two domains), status: { mapped, partial, conflicting, none } (entity concepts), notConnected (entity concepts with no link to another concept), calculated }. Cached per layer version. Above the safety limit (100,000 concepts or 250,000 relationships) also layerTruncated: true and layerTotals: { concepts, entityConcepts, relationships }.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiResponse({ status: 200, description: 'The summary' })
+  @ApiData(BusinessSummarySchema, { description: 'The summary' })
   @ApiResponse({ status: 404, description: 'Ontology not found' })
   @ApiResponse({ status: 503, description: 'The graph could not be read' })
   async getSummary(@Param('id', ParseUUIDPipe) id: string) {
@@ -468,7 +467,7 @@ export class BusinessOntologyController {
       'Entity concepts only, in name order, as parallel arrays: { names, domain (index into domains), degree, status (0 none, 1 partial, 2 conflicting, 3 mapped, -1 no status), domains, links (flat pairs of indices into names) }. Cached per layer version. linksTruncated and linkTotal are set when pairs were left out to stay within 300 KB. Above the safety limit (100,000 concepts or 250,000 relationships) also layerTruncated: true and layerTotals: { concepts, entityConcepts, relationships }.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiResponse({ status: 200, description: 'The overview' })
+  @ApiData(BusinessOverviewSchema, { description: 'The overview' })
   @ApiResponse({ status: 404, description: 'Ontology not found' })
   @ApiResponse({ status: 503, description: 'The graph could not be read' })
   async getOverview(@Param('id', ParseUUIDPipe) id: string) {
@@ -483,7 +482,7 @@ export class BusinessOntologyController {
       'page, pageSize (default 50, at most 100); filters q (prefix or contains on name, display name, synonyms; prefix matches first), domain ("Unassigned" for none), status (comma list), kindOf (transitive), calculated, connected (entity concepts with or without a link), type (entity | value); sort name (ascending) | degree | attributes (descending). { items: [{ name, type, displayName, domain, kindOf, summary (first 160 characters of the description), linkCount, attributeCount, degree, status, statusReason, calculated }], total, page, pageSize, totalPages }. Above the safety limit (100,000 concepts or 250,000 relationships) also layerTruncated: true and layerTotals: { concepts, entityConcepts, relationships }.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiResponse({ status: 200, description: 'One page of concepts' })
+  @ApiData(ConceptListPageSchema, { description: 'One page of concepts' })
   @ApiResponse({ status: 404, description: 'Ontology not found' })
   @ApiResponse({ status: 503, description: 'The graph could not be read' })
   async listConcepts(@Param('id', ParseUUIDPipe) id: string, @Query() query: ListConceptsQueryDto) {
@@ -499,7 +498,7 @@ export class BusinessOntologyController {
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiQuery({ name: 'concept', type: String, isArray: true, required: true, description: 'A concept name; repeat for several (at most 100)' })
-  @ApiResponse({ status: 200, description: 'The attributes per concept' })
+  @ApiData(ConceptAttributesListSchema, { description: 'The attributes per concept' })
   @ApiResponse({ status: 400, description: 'No concept, or more than 100' })
   @ApiResponse({ status: 404, description: 'Ontology not found' })
   @ApiResponse({ status: 503, description: 'The graph could not be read' })
@@ -516,7 +515,7 @@ export class BusinessOntologyController {
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiParam({ name: 'name', type: String })
-  @ApiResponse({ status: 200, description: 'The neighbourhood' })
+  @ApiData(BusinessNeighbourhoodSchema, { description: 'The neighbourhood' })
   @ApiResponse({ status: 404, description: 'Ontology or concept not found' })
   @ApiResponse({ status: 503, description: 'The graph could not be read' })
   async getNeighbourhood(
@@ -535,7 +534,7 @@ export class BusinessOntologyController {
       'parent omitted: entity concepts without a declared supertype. [{ name, displayName, children, descendants, parents }] in name order; a concept with several parents appears under each. At most limit rows (default 1000); X-Total-Count gives the full count. The answer is a list, so for a layer above the safety limit the notice of the other slices is in headers: X-Layer-Truncated: true and X-Layer-Totals (JSON).',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiResponse({ status: 200, description: 'The rows' })
+  @ApiData(HierarchyRowSchema.array(), { description: 'The rows' })
   @ApiResponse({ status: 404, description: 'Ontology or parent concept not found' })
   @ApiResponse({ status: 503, description: 'The graph could not be read' })
   async getHierarchy(
@@ -565,7 +564,7 @@ export class BusinessOntologyController {
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiBody({ type: SuggestBusinessDomainsDto, required: false })
-  @ApiResponse({ status: 200, description: 'The suggestion' })
+  @ApiData(DomainSuggestionResultSchema, { description: 'The suggestion' })
   @ApiResponse({ status: 400, description: 'Invalid request body' })
   @ApiResponse({ status: 404, description: 'Ontology not found' })
   @ApiResponse({ status: 409, description: 'LLM_NOT_CONFIGURED: a model call is needed and no provider is configured' })
@@ -595,8 +594,7 @@ export class BusinessOntologyController {
       'Hybrid search over concepts, relationship sentences, KPIs (metrics) and rules: one embedding call for q, cosine similarity against the ontology\'s concept, relationship and metric embeddings, and lexical matching on names, display names, synonyms, verbalizations and rule text, fused by reciprocal rank fusion. No chat-model call. Without an embedding provider, or when the embedding or graph read fails, mode is lexical. q is 2-200 characters, limit 1-50 (default 20), types a comma-separated subset of concept,relationship,kpi,rule (default all). conceptKind (entity or value) limits the concept results to entity concepts or value types; other types are not affected. 60 searches per user per minute. The query text is never logged or audited.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiResponse({
-    status: 200,
+  @ApiData(BusinessSearchPageSchema, {
     description:
       "{ results: [{ type, key, title, subtitle, snippet, score, matchedBy: 'meaning' | 'name' | 'synonym' | 'sentence', concept, conceptKind?, ownerConcept? }], tookMs, mode: 'hybrid' | 'lexical' }; concept is the concept to centre the graph on; conceptKind ('entity' | 'value') is set on concept results, ownerConcept (the entity concept whose attribute it is, or null) on value types",
   })

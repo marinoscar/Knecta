@@ -7,6 +7,8 @@ import { parseModelVersion } from './semantic-model-elements.service';
 import { RelationshipRecheckService } from './relationship-recheck.service';
 import { MetricRecheckService } from './metric-recheck.service';
 import { ApiTag } from '../../openapi/api-tags';
+import { ApiData } from '../../openapi/response-schema';
+import { RecheckResultSchema } from '../semantic-models.responses';
 
 /** SMQ.13 (#321): run the proof of one relationship again; #563: or the checks of one metric. */
 @ApiTag('MODEL_ELEMENTS')
@@ -34,7 +36,7 @@ export class RelationshipRecheckController {
     required: true,
     description: 'The model version (`modelVersion`) the request is based on. 409 MODEL_VERSION_STALE when it is no longer current, 428 when absent.',
   })
-  @ApiResponse({ status: 200, description: 'The element with its new evidence, and the new model version' })
+  @ApiData(RecheckResultSchema, { description: 'The element with its new evidence, and the new model version' })
   @ApiResponse({ status: 400, description: 'NOT_A_RELATIONSHIP: the element is a dataset or a field' })
   @ApiResponse({ status: 404, description: 'Model or element not found' })
   @ApiResponse({ status: 409, description: 'Stale model version, or the element is not in the document' })

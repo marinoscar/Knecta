@@ -27,6 +27,7 @@ jobs:
       scripts: ${{ steps.filter.outputs.scripts }}
       api: ${{ steps.filter.outputs.api }}
       web: ${{ steps.filter.outputs.web }}
+      cli: ${{ steps.filter.outputs.cli }}
       ossie: ${{ steps.filter.outputs.ossie }}
       docker-api: ${{ steps.filter.outputs.docker-api }}
       docker-web: ${{ steps.filter.outputs.docker-web }}
@@ -63,6 +64,13 @@ jobs:
               - *ci
               - *deps
               - 'apps/web/**'
+            # The CLI tests also read two files of the API (test/commands/doctor.spec.ts).
+            cli:
+              - *ci
+              - *deps
+              - 'tools/app/**'
+              - 'apps/api/src/ontologies/doctor/finding-text.ts'
+              - 'apps/api/src/ontologies/doctor/doctor.types.ts'
             ossie:
               - *ci
               - *deps
@@ -129,6 +137,25 @@ jobs:
       - name: Type check Web
         if: needs.changes.outputs.web == 'true'
         run: npm run typecheck --workspace=web
+
+  cli:
+    name: CLI Tests
+    needs: changes
+    if: needs.changes.outputs.cli == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node and dependencies
+        uses: ./.github/actions/setup-node-deps
+
+      - name: Type check CLI
+        run: npm run typecheck --workspace=@enterprise/app-cli
+
+      - name: Run tests
+        run: npm test --workspace=@enterprise/app-cli
 
   api:
     name: API Tests (${{ matrix.shard }}/2)
@@ -662,7 +689,7 @@ jobs:
     # Always reports, so it can be the single required check: a job skipped by
     # the path filter passes, a failed or cancelled one fails.
     if: always()
-    needs: [changes, scripts, typecheck, api, ossie-conformance, benchmarks-e2e, dataset-query-integration, ontology-doctor-e2e, password-e2e, web, docker-api, docker-web]
+    needs: [changes, scripts, typecheck, cli, api, ossie-conformance, benchmarks-e2e, dataset-query-integration, ontology-doctor-e2e, password-e2e, web, docker-api, docker-web]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
