@@ -112,6 +112,8 @@ export interface SystemSettings {
   ontologyDoctor?: OntologyDoctorSystemSettings;
   /** The API reference (#808); the API fills defaults. */
   apiDocs?: ApiDocsSystemSettings;
+  /** Token budgets and the retention of AI usage (epic #984); the API fills defaults. */
+  aiUsage?: AiUsageSystemSettings;
   updatedAt: string;
   updatedBy: { id: string; email: string } | null;
   version: number;
@@ -120,6 +122,16 @@ export interface SystemSettings {
 /** The API reference at `/api/docs` and `/api/openapi.json` (#808): both answer 404 while off. */
 export interface ApiDocsSystemSettings {
   enabled: boolean;
+}
+
+/** Token budgets and the retention of AI usage (epic #984). */
+export interface AiUsageSystemSettings {
+  /** Tokens a day for everyone without a cap of their own; null: no limit. */
+  defaultDailyTokenCap: number | null;
+  /** Percent of the cap at which a person is warned (50 to 95). */
+  warnAtPercent: number;
+  /** Days usage is kept; 0 keeps everything. */
+  retentionDays: number;
 }
 
 /** The value index (DA2.14): distinct values of low-cardinality text columns. */
