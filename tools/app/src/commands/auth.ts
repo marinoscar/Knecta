@@ -177,7 +177,8 @@ async function authTestLogin(email: string, options: { role?: string }): Promise
   }
 
   if (response.status !== 302) {
-    throw new Error(`Unexpected response: ${response.status}`);
+    const error = (await response.json().catch(() => null)) as { message?: string } | null;
+    throw new Error(error?.message || `Unexpected response: ${response.status}`);
   }
 
   // Extract token from redirect Location header
