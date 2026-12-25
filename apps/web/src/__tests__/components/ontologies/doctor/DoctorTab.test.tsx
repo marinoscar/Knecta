@@ -24,11 +24,12 @@ vi.mock('react-router-dom', async () => {
 vi.mock('../../../../hooks/usePermissions', () => ({
   usePermissions: () => ({ hasPermission: (perm: string) => !denied.includes(perm) }),
 }));
-/** The real polling, every 25 ms: no test waits for the two seconds of a live check-up. */
+/** The real polling, every 25 ms: no test waits for the two seconds of a live check-up. The idle value index keeps its 15 seconds. */
 const pollIntervals: (number | undefined)[] = [];
 vi.mock('../../../../hooks/usePolling', async (original) => {
   const actual = await original<typeof import('../../../../hooks/usePolling')>();
   const usePolling: typeof actual.usePolling = (fn, options) => {
+    if (options.intervalMs === 15_000) return actual.usePolling(fn, options);
     if (options.active) pollIntervals.push(options.intervalMs);
     return actual.usePolling(fn, { ...options, intervalMs: 25 });
   };
@@ -693,6 +694,33 @@ describe('Doctor tab: the tab, its badge and its addresses', () => {
     server.use(http.get('*/api/ontologies/:id/doctor/runs/:runId/findings/:findingId', () => HttpResponse.json({ message: 'Not found' }, { status: 404 })));
     renderTab('/ontologies/onto-1?section=doctor&finding=old');
     expect(await screen.findByText('This finding is not in the latest check-up')).toBeInTheDocument();
+  });
+
+  it.each([
+    ['started', 202, 'The stored values are being refreshed'],
+    ['found running (409)', 409, 'The stored values are already being refreshed'],
+  ])('shows in the header the refresh of the stored values that a treatment %s', async (_as, code, message) => {
+    let started = false;
+    const values = () => ({
+      ontologyId: 'onto-1', enabled: true, state: 'idle', progress: null, lastRefreshedAt: null, fieldsIndexed: 0, fieldsSkipped: 0, valuesStored: 0, fields: [],
+      refresh: started
+        ? { kind: 'value_refresh', status: 'running', percent: 15, stepIndex: 1, stepCount: 1, steps: [{ key: 'index_fields', state: 'running', done: 3, total: 20, errorCode: null }], startedAt: '2026-12-25T10:00:00Z', finishedAt: null, updatedAt: '2026-12-25T10:00:00Z', startedBy: null, errorCode: null, canCancel: false, canRetry: false }
+        : null,
+    });
+    server.use(
+      http.get('*/api/ontologies/:id/values', () => HttpResponse.json({ data: values() })),
+      http.post('*/api/ontologies/:id/values/refresh', () => {
+        started = true;
+        return code === 202
+          ? HttpResponse.json({ data: values() }, { status: 202 })
+          : HttpResponse.json({ code: 'VALUE_INDEX_REFRESHING', message: 'The value index of this ontology is already being refreshed' }, { status: 409 });
+      }),
+    );
+    serveFindings([finding({ id: 'v', treatment: { action: 'refresh_value_index', params: {}, alternatives: [] } })]);
+    const { user } = renderTab();
+    await user.click(await screen.findByRole('button', { name: 'Refresh stored values' }));
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(await screen.findByText('Indexing values · 3 of 20 fields')).toBeInTheDocument();
   });
 
   it('rebuilds through the page confirmation from a treatment', async () => {
