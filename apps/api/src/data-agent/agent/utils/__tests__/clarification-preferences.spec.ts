@@ -41,9 +41,97 @@ describe('parseClarificationReply', () => {
   it('treats an empty message as proceeded', () => {
     expect(parseClarificationReply('   ')).toEqual({ kind: 'proceeded', answer: '' });
   });
+
+  // #850
+  it('reads a marker with no question before it', () => {
+    expect(parseClarificationReply('Clarification: ship date')).toEqual({ kind: 'answered', answer: 'ship date' });
+    expect(parseClarificationReply('Proceed with these assumptions: x')).toEqual({ kind: 'proceeded', answer: '' });
+  });
+
+  it('the last of nested markers is the reply, whichever it is', () => {
+    expect(parseClarificationReply('Q\n\nProceed with these assumptions: x\n\nClarification: y')).toEqual({ kind: 'answered', answer: 'y' });
+    expect(parseClarificationReply('Q\n\nClarification: y\n\nProceed with these assumptions: x')).toEqual({ kind: 'proceeded', answer: '' });
+  });
+
+  it.each([
+    'Use your assumptions.',
+    'Q\n\nClarification: Use your assumptions.',
+    'use the assumptions',
+    'Go ahead!',
+    'proceed',
+    'Proceed with your assumptions',
+    'your call',
+    'Yes',
+    'yes, please',
+    'OK, go ahead',
+    'Sí',
+    'Sí, adelante',
+    'Usa tus supuestos.',
+    'continúa con esos supuestos, por favor',
+    'Tú decides',
+    'de acuerdo',
+  ])('a short reply with no content of its own proceeds: %s', (message) => {
+    expect(parseClarificationReply(message)).toEqual({ kind: 'proceeded', answer: '' });
+  });
+
+  it.each(['no', 'yes, the ship date', 'yes\nyes', '1. yes\n2. no', 'use your assumptions but in EUR', 'sites in Europe', 'sí, pero solo 2025', '2025'])(
+    'a reply that says something is an answer: %s',
+    (message) => {
+      expect(parseClarificationReply(message)).toEqual({ kind: 'answered', answer: message });
+    },
+  );
+});
+
+describe('a bare agreement and the pending questions (#850)', () => {
+  const ask = (...questions: string[]) => questions.map((question) => ({ question }));
+
+  it.each([
+    'Should cancelled orders be included?',
+    'For revenue, should cancelled orders count?',
+    'Do you mean gross revenue?',
+    'Is "last year" the fiscal year?',
+    '¿Debo incluir los pedidos cancelados?',
+    '¿Es el año fiscal?',
+    'Para los ingresos, ¿se deben incluir los pedidos cancelados?',
+    '¿Los incluyo?',
+  ])('answers a yes or no question: %s', (question) => {
+    for (const reply of ['Yes', 'sí', 'OK', 'sure', 'Q\n\nClarification: yes']) {
+      expect(parseClarificationReply(reply, ask(question)).kind).toBe('answered');
+    }
+    for (const reply of ['Use your assumptions.', 'go ahead', 'Yes, go ahead', 'Q\n\nProceed with these assumptions: x']) {
+      expect(parseClarificationReply(reply, ask(question)).kind).toBe('proceeded');
+    }
+  });
+
+  it.each(['Which date field?', 'What does "active" mean here?', '¿Qué fecha uso?', '¿Cuál es la moneda?', 'Issue date or due date?'])(
+    'proceeds when no question takes yes or no: %s',
+    (question) => {
+      expect(parseClarificationReply('yes', ask(question))).toEqual({ kind: 'proceeded', answer: '' });
+    },
+  );
+
+  it('one yes or no question among several is enough', () => {
+    expect(parseClarificationReply('yes', ask('Which date field?', 'Are returns included?'))).toEqual({ kind: 'answered', answer: 'yes' });
+  });
 });
 
 describe('preferencesFromClarification', () => {
+  it('stores "yes", not the opposite assumption, for a yes or no question (#850)', () => {
+    const questions = [{ question: 'Should cancelled orders be included?', assumption: 'They are left out' }];
+    expect(preferencesFromClarification(questions, 'Yes')).toEqual([
+      { key: 'Should cancelled orders be included?', value: 'Yes', source: 'auto_captured' },
+    ]);
+    expect(preferencesFromClarification(questions, 'Use your assumptions.')).toEqual([
+      { key: 'Should cancelled orders be included?', value: 'They are left out', source: 'auto_assumed' },
+    ]);
+  });
+
+  it('stores the assumptions for a bare "Use your assumptions." (#850)', () => {
+    expect(preferencesFromClarification([{ question: 'Which date field?', assumption: 'order date' }], 'Use your assumptions.')).toEqual([
+      { key: 'Which date field?', value: 'order date', source: 'auto_assumed' },
+    ]);
+  });
+
   const one = [{ question: 'Which date field?', assumption: 'order date' }];
   const many = [
     { question: 'Which date field?', assumption: 'order date' },
