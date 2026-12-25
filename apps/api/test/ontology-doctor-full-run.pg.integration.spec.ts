@@ -355,6 +355,15 @@ describeDoctorPg('The full examination end to end (OD.10, #578)', () => {
       seen.push(progress);
       return reportProgress(job, signal, progress);
     });
+    // The percent of every write of the run's row, which is what a reader can ever see
+    const { JobRecorder } = require('../src/common/jobs/job-recorder');
+    const { DOCTOR_STEPS } = require('../src/ontologies/doctor/doctor-steps');
+    const percents: number[] = [];
+    const renew = JobRecorder.prototype.renew;
+    spy(JobRecorder.prototype, 'renew').mockImplementation(function (this: unknown, ...args: any[]) {
+      if (args[0]) percents.push(DOCTOR_STEPS.percent('running', args[0].steps));
+      return renew.apply(this, args);
+    });
 
     const held = await heldInProofs();
     expect(held.run).toMatchObject({ status: 'running', tier: 'full', verdict: null });
@@ -366,6 +375,17 @@ describeDoctorPg('The full examination end to end (OD.10, #578)', () => {
 
     expect(full.run).toMatchObject({ status: 'completed', tier: 'full', verdict: 'needs_treatment', progress: { status: 'completed', percent: 100 } });
     expect(full.run.progress.steps.map((s: any) => s.state)).toEqual(Array(10).fill('done'));
+    const counted = ['proving_relationships', 'dry_running_metrics', 'dry_running_verified_queries'];
+    expect(full.run.progress.steps.map((s: any) => s.key)).toEqual([
+      'loading', 'catalog', 'warehouse', 'semantic_model', 'business_ontology', 'verified_queries', ...counted, 'saving',
+    ]);
+    for (const { key, done, total } of full.run.progress.steps) {
+      if (!counted.includes(key)) expect({ key, done, total }).toEqual({ key, done: null, total: null });
+      else expect({ key, done, counts: total > 0 }).toEqual({ key, done: total, counts: true });
+    }
+    expect(percents.length).toBeGreaterThan(10);
+    expect(percents).toEqual([...percents].sort((a, b) => a - b));
+    expect(percents[percents.length - 1]).toBeGreaterThan(percents[0]);
     for (const stage of FULL_STAGES) {
       const steps = seen.filter((p) => p.stage === stage);
       expect(steps.length).toBeGreaterThan(1);

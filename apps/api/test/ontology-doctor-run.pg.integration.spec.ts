@@ -363,6 +363,33 @@ describeDoctorPg('Ontology Doctor check-ups on PostgreSQL (OD.6, #574)', () => {
       expect((await runData(runId)).status).toBe('completed');
     });
 
+    it('serves no claim column, live or ended', async () => {
+      const bodies: unknown[] = [];
+      const seen = async (call: PromiseLike<{ status: number; body: any; text: string }>) => {
+        const res = await call;
+        expect(res.status).toBeLessThan(300);
+        bodies.push(res.text);
+        return res.body.data;
+      };
+      const read = async (runId: string) => {
+        for (const path of [doctor(), `${doctor()}/runs`, `${doctor()}/runs/${runId}`]) await seen(get(path));
+      };
+      const release = holdCatalog();
+      const { runId } = await seen(post(`${doctor()}/runs`));
+      await waitForStage(runId, 'catalog');
+      await read(runId);
+      await seen(post(`${doctor()}/runs/${runId}/cancel`));
+      await runs.waitForIdle(runId);
+      await read(runId);
+      await release();
+      const done = await check();
+      await read(done);
+      await seen(get(`${doctor()}/runs/${done}/findings`));
+      await seen(get(`${doctor()}/runs/${done}/export`));
+
+      expect(bodies.join('\n')).not.toMatch(/claimToken|heartbeatAt|cancelRequested|stopRequestedAt/i);
+    });
+
     it('needs attention, never healthy, when the model stores no type for a field', async () => {
       const untyped = structuredClone(model);
       const field = untyped.semantic_model[0].datasets
@@ -875,6 +902,9 @@ describeDoctorPg('Ontology Doctor check-ups on PostgreSQL (OD.6, #574)', () => {
 
       await prisma.ontologyDoctorRun.update({ where: { id: runId }, data: { heartbeatAt: new Date(Date.now() - 3 * 60_000) } });
       await otherProcess().sweepAbandoned();
+      const { progress } = await runData(runId);
+      expect(progress).toMatchObject({ status: 'failed', errorCode: 'interrupted', canCancel: false });
+      expect(progress.steps.find((s: any) => s.key === 'catalog')).toMatchObject({ state: 'failed', errorCode: 'interrupted' });
       await release();
       await runs.waitForIdle(runId);
 
@@ -882,14 +912,48 @@ describeDoctorPg('Ontology Doctor check-ups on PostgreSQL (OD.6, #574)', () => {
       expect(await prisma.ontologyDoctorFinding.count({ where: { runId } })).toBe(0);
     });
 
-    it('a shutdown ends the runs of the process as interrupted', async () => {
+    it('a shutdown ends the runs of the process at once, and each frees its ontology for the next', async () => {
+      // What `main.ts` calls on SIGTERM
+      const jobs = provider('../src/common/jobs/job-runner', 'JobRunner');
       holdCatalog();
-      const runId = await startOnly();
-      await waitForStage(runId, 'catalog');
 
-      await runs.onModuleDestroy();
+      // The second starts after a first shutdown, as one of a last request would
+      for (let i = 0; i < 2; i++) {
+        const runId = await startOnly();
+        await waitForStage(runId, 'catalog');
 
-      expect(await statusOf(runId)).toEqual(['failed', 'interrupted', true]);
+        await jobs.shutdown();
+
+        expect(await statusOf(runId)).toEqual(['failed', 'interrupted', true]);
+        expect(await prisma.ontologyDoctorRun.findUnique({ where: { id: runId } })).toMatchObject({ claimToken: null });
+      }
+    });
+
+    it('the sweep leaves a run with a recent sign of life alone', async () => {
+      const recent = await row('running', {
+        createdAt: new Date(Date.now() - 3_600_000),
+        claimToken: randomUUID(),
+        heartbeatAt: new Date(Date.now() - 60_000),
+      });
+
+      await otherProcess().sweepAbandoned();
+
+      expect(await statusOf(recent.id)).toEqual(['running', null, false]);
+      const res = await post(`${doctor()}/runs`);
+      expect([res.status, res.body.code]).toEqual([409, 'DOCTOR_RUNNING']);
+    });
+
+    it('the sweep ends a run that never gave a sign of life only 5 minutes past its time limit', async () => {
+      // The quick check-up has 120 seconds
+      const createdAt = (secondsAgo: number) => new Date(Date.now() - secondsAgo * 1000);
+      const old = await row('running', { createdAt: createdAt(400) });
+
+      await otherProcess().sweepAbandoned();
+      expect(await statusOf(old.id)).toEqual(['running', null, false]);
+
+      await prisma.ontologyDoctorRun.update({ where: { id: old.id }, data: { createdAt: createdAt(440) } });
+      await otherProcess().sweepAbandoned();
+      expect(await statusOf(old.id)).toEqual(['failed', 'interrupted', true]);
     });
 
     it('a start ends a run abandoned well past its time limit', async () => {
