@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import {
+  Alert,
   Box,
   Button,
   Table,
@@ -23,15 +24,15 @@ import {
   Delete as DeleteIcon,
   PlayArrow as TestIcon,
   Star as DefaultIcon,
-  CheckCircle as SuccessIcon,
-  Error as ErrorIcon,
 } from '@mui/icons-material';
 import { useLlmProvidersCrud } from '../../hooks/useLlmProvidersCrud';
 import { LlmProviderDialog } from './LlmProviderDialog';
+import { LlmProviderLastTest, LlmProviderTestChecks, testOutcome, type LlmTestOutcome } from './LlmProviderTestChecks';
 import type {
   LLMProviderDetail,
   CreateLlmProviderRequest,
   UpdateLlmProviderRequest,
+  LlmProviderTestResult,
 } from '../../types';
 import { getLlmProviderById } from '../../services/api';
 import { ErrorBanner, useConfirm } from '../../ui';
@@ -43,6 +44,12 @@ const TYPE_DISPLAY_NAMES: Record<string, string> = {
   snowflake_cortex: 'Snowflake Cortex',
 };
 
+const TEST_SEVERITY: Record<LlmTestOutcome, 'success' | 'warning' | 'error'> = {
+  passed: 'success',
+  partial: 'warning',
+  failed: 'error',
+};
+
 export function LlmProviderSettings() {
   const { providers, isLoading, error, addProvider, editProvider, removeProvider, testProviderConnection } =
     useLlmProvidersCrud();
@@ -51,6 +58,7 @@ export function LlmProviderSettings() {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingProvider, setEditingProvider] = useState<LLMProviderDetail | null>(null);
   const [testingId, setTestingId] = useState<string | null>(null);
+  const [testResult, setTestResult] = useState<LlmProviderTestResult | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [loadingEditId, setLoadingEditId] = useState<string | null>(null);
@@ -101,13 +109,9 @@ export function LlmProviderSettings() {
   const handleTest = async (id: string) => {
     setTestingId(id);
     setActionError(null);
+    setTestResult(null);
     try {
-      const result = await testProviderConnection(id);
-      if (result.success) {
-        setSuccessMessage(`Connection test passed: ${result.message}`);
-      } else {
-        setActionError(`Connection test failed: ${result.message}`);
-      }
+      setTestResult(await testProviderConnection(id));
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Test failed');
     } finally {
@@ -176,6 +180,17 @@ export function LlmProviderSettings() {
 
       <ErrorBanner error={actionError} onClose={() => setActionError(null)} />
 
+      {testResult && (
+        <Alert
+          severity={TEST_SEVERITY[testOutcome(testResult.success, testResult.checks)]}
+          onClose={() => setTestResult(null)}
+          sx={{ mb: 2, overflowWrap: 'anywhere' }}
+        >
+          Connection test {testResult.success ? 'passed' : 'failed'}: {testResult.message}
+          <LlmProviderTestChecks checks={testResult.checks} />
+        </Alert>
+      )}
+
       {providers.length === 0 ? (
         <Paper variant="outlined" sx={{ p: 4, textAlign: 'center' }}>
           <Typography color="text.secondary">
@@ -238,31 +253,7 @@ export function LlmProviderSettings() {
                   </TableCell>
 
                   <TableCell>
-                    {provider.lastTestedAt != null ? (
-                      <Tooltip
-                        title={
-                          <>
-                            <div>
-                              {provider.lastTestResult ? 'Passed' : 'Failed'}
-                              {provider.lastTestMessage ? `: ${provider.lastTestMessage}` : ''}
-                            </div>
-                            <div>{new Date(provider.lastTestedAt).toLocaleString()}</div>
-                          </>
-                        }
-                      >
-                        <Box display="inline-flex" alignItems="center">
-                          {provider.lastTestResult ? (
-                            <SuccessIcon fontSize="small" color="success" />
-                          ) : (
-                            <ErrorIcon fontSize="small" color="error" />
-                          )}
-                        </Box>
-                      </Tooltip>
-                    ) : (
-                      <Typography variant="body2" color="text.disabled">
-                        —
-                      </Typography>
-                    )}
+                    <LlmProviderLastTest provider={provider} />
                   </TableCell>
 
                   <TableCell align="right">

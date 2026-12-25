@@ -728,6 +728,29 @@ export interface LLMProviderInfo {
   lastTestedAt?: string;
   lastTestResult?: boolean;
   lastTestMessage?: string;
+  /** Null when never tested, or last tested before the checks existed (#849). */
+  lastTestChecks?: LlmProviderTestChecks | null;
+}
+
+export type LlmTestCheckStatus = 'passed' | 'failed' | 'skipped';
+
+export interface LlmTestCheck {
+  status: LlmTestCheckStatus;
+  message?: string;
+}
+
+/** What a provider test checks: a plain call, a structured reply and a function tool call. */
+export interface LlmProviderTestChecks {
+  connection: LlmTestCheck;
+  structuredOutput: LlmTestCheck;
+  toolCalling: LlmTestCheck;
+}
+
+/** `success` is the result of the connection check alone. */
+export interface LlmProviderTestResult {
+  success: boolean;
+  message: string;
+  checks: LlmProviderTestChecks;
 }
 
 export interface LLMProviderDetail extends LLMProviderInfo {

@@ -5,11 +5,13 @@ import {
   ConflictException,
   BadRequestException,
 } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { encrypt, decrypt, getEncryptionKey } from '../common/utils/encryption.util';
 import { CreateLlmProviderDto, CONFIG_SCHEMAS } from './dto/create-llm-provider.dto';
 import { UpdateLlmProviderDto } from './dto/update-llm-provider.dto';
 import { SENSITIVE_FIELDS, DEFAULT_MODELS, ProviderType, TYPE_ALIASES } from './types/provider-config.types';
+import { credentialRedactor, ProviderTestModels, ProviderTestResult, runProviderChecks } from './provider-test';
 
 @Injectable()
 export class LlmProviderService {
@@ -217,20 +219,23 @@ export class LlmProviderService {
   }
 
   /**
-   * Test a provider — returns decrypted config for the controller/LlmService to use.
-   * Updates test result metadata on the record.
+   * Test a provider with the models built from its decrypted config (#849,
+   * `provider-test.ts`) and store the result on the record. No message holds
+   * a credential of the provider.
    */
   async testProvider(
     id: string,
-    result: { success: boolean; message: string },
-  ) {
+    buildModels: (type: ProviderType, config: Record<string, unknown>) => ProviderTestModels,
+  ): Promise<ProviderTestResult> {
     const existing = await this.prisma.llmProvider.findUnique({ where: { id } });
 
     if (!existing) {
       throw new NotFoundException(`LLM provider with ID ${id} not found`);
     }
 
+    const type = existing.type as ProviderType;
     const config = this.decryptConfig(existing.encryptedConfig);
+    const result = await runProviderChecks(buildModels(type, config), credentialRedactor(type, config));
 
     await this.prisma.llmProvider.update({
       where: { id },
@@ -238,10 +243,15 @@ export class LlmProviderService {
         lastTestedAt: new Date(),
         lastTestResult: result.success,
         lastTestMessage: result.message,
+        lastTestChecks: result.checks as unknown as Prisma.InputJsonValue,
       },
     });
+    const { connection, structuredOutput, toolCalling } = result.checks;
+    this.logger.log(
+      `LLM provider ${id} tested: connection=${connection.status} structuredOutput=${structuredOutput.status} toolCalling=${toolCalling.status}`,
+    );
 
-    return { type: existing.type as ProviderType, config };
+    return result;
   }
 
   /**
@@ -314,6 +324,24 @@ export class LlmProviderService {
     this.providerListCache = { data, expiry: now + this.CACHE_TTL_MS };
 
     return data;
+  }
+
+  /**
+   * The last test of each enabled provider, by provider id. Read apart from
+   * `getEnabledProviders`: its messages are for those who manage providers,
+   * and its cache would show a test up to a minute late.
+   */
+  async getLastTests() {
+    const records = await this.prisma.llmProvider.findMany({
+      where: { enabled: true },
+      select: { id: true, lastTestedAt: true, lastTestResult: true, lastTestMessage: true, lastTestChecks: true },
+    });
+    return new Map(
+      records.map(({ id, lastTestedAt, lastTestResult, lastTestMessage, lastTestChecks }) => [
+        id,
+        { lastTestedAt, lastTestResult, lastTestMessage, lastTestChecks: lastTestChecks ?? null },
+      ]),
+    );
   }
 
   /**
@@ -392,6 +420,7 @@ export class LlmProviderService {
       lastTestedAt: record.lastTestedAt,
       lastTestResult: record.lastTestResult,
       lastTestMessage: record.lastTestMessage,
+      lastTestChecks: record.lastTestChecks ?? null,
       createdAt: record.createdAt,
       updatedAt: record.updatedAt,
     };

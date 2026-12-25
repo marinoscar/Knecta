@@ -612,12 +612,12 @@ Browse and search the tables of all connections (`connections:read`; read-only, 
 - `GET /api/catalog/tables/columns?connectionId=&database=&schema=&table=` - Columns of one table (503 `CATALOG_UNAVAILABLE`)
 
 ### LLM Providers
-- `GET /api/llm/providers` - List enabled LLM providers
+- `GET /api/llm/providers` - List enabled LLM providers (each with its last test, `lastTest*`, only for `llm_providers:write`)
 - `POST /api/llm/providers` - Create provider (Admin)
 - `GET /api/llm/providers/:id` - Get provider details (Admin)
 - `PATCH /api/llm/providers/:id` - Update provider (Admin)
 - `DELETE /api/llm/providers/:id` - Delete provider (Admin)
-- `POST /api/llm/providers/:id/test` - Test provider connection (Admin)
+- `POST /api/llm/providers/:id/test` - Test a provider (Admin): `{ success, message, checks: { connection, structuredOutput, toolCalling } }`, each check `{ status: passed|failed|skipped, message? }`, 30 s each; `success` is the connection alone, the other two use the Data Agent's `router` and `research_scope` models; a message never holds a credential
 
 ### Data Agent
 - `GET /api/data-agent/chats` - List chats (paginated; `?mode=deep_research` keeps the chats whose last answer is Deep research)
@@ -808,7 +808,7 @@ Spec: `docs/specs/BENCHMARKS.md`; API: `docs/API.md`, "Benchmarks".
 - `data_chat_shares` - Public chat share links (token, expiry, view count, revocation)
 - `data_imports` - Data import metadata (source file, config, output tables, status)
 - `data_import_runs` - Import execution tracking (status, progress, phases)
-- `llm_providers` - LLM provider configurations (type, encrypted credentials, test status)
+- `llm_providers` - LLM provider configurations (type, encrypted credentials, test status, `last_test_checks`: the three checks of the last test, status and message)
 - `oauth_clients` - OAuth clients for AI apps (admin, dynamic or metadata document; secret hash for confidential clients)
 - `oauth_pending_authorizations` - Authorization requests waiting for consent (10 minutes)
 - `oauth_authorization_codes` - Single-use codes (60 seconds), linked to a grant

@@ -14,6 +14,7 @@ import {
   authHeader,
 } from './helpers/auth-mock.helper';
 import { createMockLlmProvider } from './fixtures/test-data.factory';
+import { LlmProviderService } from '../src/llm/llm-provider.service';
 
 // ---------------------------------------------------------------------------
 // Stub out the encryption util so tests don't need a real 32-byte key and
@@ -26,7 +27,7 @@ jest.mock('../src/common/utils/encryption.util', () => ({
 }));
 
 // ---------------------------------------------------------------------------
-// Mock LlmService.getChatModelFromConfig so the /test endpoint doesn't try
+// Mock LlmService.getProviderTestModels so the /test endpoint doesn't try
 // to call a real LLM during integration tests.
 // ---------------------------------------------------------------------------
 jest.mock('../src/llm/llm.service', () => {
@@ -34,8 +35,15 @@ jest.mock('../src/llm/llm.service', () => {
   return {
     ...original,
     LlmService: jest.fn().mockImplementation(() => ({
-      getChatModelFromConfig: jest.fn(() => ({
-        invoke: jest.fn().mockResolvedValue({ content: 'hello' }),
+      getProviderTestModels: jest.fn(() => ({
+        connection: async () => ({ invoke: async () => ({ content: 'hello' }) }),
+        structuredOutput: async () => ({
+          withStructuredOutput: () => ({ invoke: async () => ({ raw: {}, parsed: { ok: true } }) }),
+        }),
+        toolCalling: async () => ({
+          model: { bindTools: () => ({ invoke: async () => { throw new Error('400 tools refused'); } }) },
+          withoutReasoning: null,
+        }),
       })),
       getEnabledProviders: jest.fn().mockResolvedValue([]),
       getDefaultProvider: jest.fn().mockResolvedValue('openai'),
@@ -124,6 +132,48 @@ describe('LLM Providers (Integration)', () => {
         expect(providers[0]).toHaveProperty('model');
         expect(providers[0]).toHaveProperty('type');
       }
+    });
+  });
+
+  describe('the last test in GET /api/llm/providers', () => {
+    const tested = {
+      lastTestedAt: new Date('2026-12-25T10:00:00Z'),
+      lastTestResult: true,
+      lastTestMessage: 'Connection successful',
+      lastTestChecks: { toolCalling: { status: 'failed', message: '400 tools refused' } },
+    };
+
+    async function listAs(user: { accessToken: string }) {
+      const service = context.module.get(LlmProviderService);
+      jest.spyOn(service, 'getEnabledProviders').mockResolvedValueOnce([
+        { id: 'p1', type: 'openai', name: 'OpenAI', enabled: true, isDefault: true, model: 'gpt-4o' },
+      ]);
+      context.prismaMock.llmProvider.findMany.mockResolvedValue([{ id: 'p1', ...tested }]);
+      const response = await request(context.app.getHttpServer())
+        .get('/api/llm/providers')
+        .set(authHeader(user.accessToken))
+        .expect(200);
+      return response.body.data.providers[0];
+    }
+
+    it('is included for an administrator', async () => {
+      expect(await listAs(await createMockAdminUser(context))).toMatchObject({
+        id: 'p1',
+        model: 'gpt-4o',
+        ...tested,
+        lastTestedAt: tested.lastTestedAt.toISOString(),
+      });
+    });
+
+    it('is left out for a caller who cannot manage providers', async () => {
+      expect(await listAs(await createMockViewerUser(context))).toEqual({
+        id: 'p1',
+        type: 'openai',
+        name: 'OpenAI',
+        enabled: true,
+        isDefault: true,
+        model: 'gpt-4o',
+      });
     });
   });
 
@@ -496,7 +546,6 @@ describe('LLM Providers (Integration)', () => {
         enabled: true,
       });
 
-      // testProvider calls findUnique twice (once before, once after invoke)
       context.prismaMock.llmProvider.findUnique.mockResolvedValue(mockRecord);
       context.prismaMock.llmProvider.update.mockResolvedValue({
         ...mockRecord,
@@ -511,8 +560,18 @@ describe('LLM Providers (Integration)', () => {
 
       // The /test endpoint returns 201 (NestJS default for POST)
       expect(response.status).toBe(201);
-      expect(response.body.data).toHaveProperty('success');
-      expect(response.body.data).toHaveProperty('message');
+      expect(response.body.data).toEqual({
+        success: true,
+        message: 'Connection successful',
+        checks: {
+          connection: { status: 'passed' },
+          structuredOutput: { status: 'passed' },
+          toolCalling: { status: 'failed', message: '400 tools refused' },
+        },
+      });
+      expect(context.prismaMock.llmProvider.update.mock.calls[0][0].data.lastTestChecks).toEqual(
+        response.body.data.checks,
+      );
     });
 
     it('returns 400 for invalid UUID format', async () => {
