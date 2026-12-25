@@ -322,18 +322,18 @@ Each Data Agent provider entry (`agentConfigs.dataAgent[provider]`) may carry a 
 
 ```typescript
 phases?: Partial<Record<
-  'router' | 'planner' | 'sql' | 'repair' | 'verifier' | 'explainer' | 'chart' | 'research_scope' | 'research_reflect',
+  'router' | 'planner' | 'sql' | 'repair' | 'verifier' | 'explainer' | 'chart' | 'research_scope' | 'research_reflect' | 'research_investigate',
   { model?: string /* max 100 */; reasoningLevel?: string /* max 50 */; temperature?: number /* 0–2 */ }
 >>
 ```
 
-- A phase without an entry, or a field left out, uses the provider-level value; with no provider-level effort the code default applies (lowest effort for `router`, `repair`, `explainer`, `chart`; provider-level or `medium` for `planner`, `sql` and `research_scope`; `low` for `verifier` and `research_reflect`). `research_scope` is the scope stage of Deep research and `research_reflect` its reflection between sub-questions (`docs/specs/DATA_AGENT_RESEARCH.md`); Standard mode calls neither, and both are structured-output phases (thinking off on Anthropic). See `docs/specs/LLM-PROVIDERS.md`, "Per-phase model and effort". In the web app both research phases are listed in **Agent configuration** > "Advanced: per phase", marked "Deep research only" (#447).
+- A phase without an entry, or a field left out, uses the provider-level value; with no provider-level effort the code default applies (lowest effort for `router`, `repair`, `explainer`, `chart`; provider-level or `medium` for `planner`, `sql`, `research_scope` and `research_investigate`; `low` for `verifier` and `research_reflect`). `research_scope` is the scope stage of Deep research and `research_reflect` its reflection between sub-questions (`docs/specs/DATA_AGENT_RESEARCH.md`); Standard mode calls neither, and both are structured-output phases (thinking off on Anthropic). `research_investigate` is its investigation loop, called only with `dataAgent.research.investigation.mode` `tools` (#859); it uses tools and may think. See `docs/specs/LLM-PROVIDERS.md`, "Per-phase model and effort". In the web app the three research phases are listed in **Agent configuration** > "Advanced: per phase", marked "Deep research only" (#447).
 - Unknown phase names are dropped. Settings saved before DA2.9 (no `phases`) keep working unchanged.
 - **PATCH replaces `phases` as a whole** for the provider it is sent for (the provider object is merged one level deep). Sending `"phases": {}` resets every phase to the defaults; leaving `phases` out keeps the stored value.
 - The admin page (Administration → Agent configuration) shows this as **Advanced: per phase** under each Data Agent provider, collapsed by default, with a model field and an effort list per phase and a **Reset to defaults** button.
 
 ![Agent configuration, per-phase model and effort fields](../ux/screenshots/web-admin-agents-research-phases-desktop-dark.png)
-*Advanced: per phase, ending with the two Deep research phases.*
+*Advanced: per phase, with the phases of Deep research at the end of the list. Sample data.*
 
 ```json
 {
@@ -392,10 +392,10 @@ Every LLM call of a generation run is stored in `llm_traces` (see `docs/specs/SE
 
 ### Semantic model generation (`semanticModel`, SMQ.6, #314)
 
-The optional `semanticModel` block of system settings (`semanticModelSettingsSchema` in `apps/api/src/common/schemas/settings.schema.ts`) tunes the profile, describe and metric steps of generation, and datasets from a query. Every key has a default, so stored settings without the block keep working; PATCH merges per sub-block. A run reads the block when it starts. Administration > Semantic models edits `domains`, `crossSource`, `traces` and `queryDatasets`. Not to be confused with `agentConfigs.semanticModel` (models per phase, above).
+The optional `semanticModel` block of system settings (`semanticModelSettingsSchema` in `apps/api/src/common/schemas/settings.schema.ts`) tunes the profile, describe and metric steps of generation, and datasets from a query. Every key has a default, so stored settings without the block keep working; PATCH merges per sub-block. A run reads the block when it starts. Administration > Semantic models edits `domains`, `crossSource`, `traces`, `llm` and `queryDatasets`. Not to be confused with `agentConfigs.semanticModel` (models per phase, above).
 
 ![Administration, Semantic models settings](../ux/screenshots/web-admin-semantic-models-desktop-dark.png)
-*Domain suggestions and relationships between connections.*
+*Domains, relationships between connections, trace retention, the output token limit and datasets from a query. Sample data.*
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
@@ -419,6 +419,7 @@ The optional `semanticModel` block of system settings (`semanticModelSettingsSch
 | `semanticModel.queryDatasets.ai.enabled` | Boolean | `true` | Read by the draft route (#671). Off: no AI draft of a query (403 `QUERY_DRAFT_DISABLED`); the test route is not affected. The web hides **Ask AI** for a user who may read system settings; for others the route's answer turns it off |
 
 | `semanticModel.traces.retentionDays` | Integer: `0`, or 7-3650 | `90` | #741: days the LLM traces of AI suggestions and drafts are kept; `0` keeps everything. See below. Editable at Administration > Semantic models |
+| `semanticModel.llm.maxOutputTokens` | Integer: `0`, or 1000-128000 | `16000` | DA6.1 (#845): most output tokens of one model call of generation, suggestions, drafts and domain suggestions (those of a business ontology included), reasoning tokens included; `0` means none is set. A run whose replies are cut (wide tables, many columns per call) needs a higher limit or a smaller `describe.columnsPerCall`. Editable at Administration > Semantic models |
 
 ```json
 { "semanticModel": { "profiling": { "sampleRows": 2000, "maxSampleValues": 5 }, "describe": { "columnsPerCall": 40 } } }
@@ -456,7 +457,7 @@ Up to 100 case-insensitive regular expressions (1-200 characters each) that say 
 | `dataAgent.fastPath.enabled` | `true` | boolean | Router and simple tier; off starts every question at the Planner |
 | `dataAgent.valueIndex.enabled` | `true` | boolean | The value index; turning it off deletes every stored value and field statistic |
 | `dataAgent.valueIndex.maxValuesPerField` | `1000` | integer 1-10000 | Most distinct values indexed for a field |
-| `dataAgent.valueIndex.maxFieldsPerOntology` | `200` | integer 1-2000 | Most fields indexed per ontology |
+| `dataAgent.valueIndex.maxFieldsPerOntology` | `200` | integer 1-2000 | Most text fields indexed per ontology, and most time fields whose date range is read |
 | `dataAgent.valueIndex.denyPatterns` | built-in list | up to 100 regular expressions | See [Sensitive-column patterns](#sensitive-column-patterns-dataagentvalueindexdenypatterns-738) |
 | `dataAgent.verifiedQueries.threshold` | `0.75` | 0-1 | Similarity a verified query needs to become a prompt example |
 | `dataAgent.verifiedQueries.maxExamples` | `3` | integer 0-10 | Most verified examples in a prompt |
@@ -485,7 +486,9 @@ The `dataAgent` block of system settings (`dataAgentSettingsSchema` in `apps/api
 | Key | Default | Issue | Effect |
 |-----|---------|-------|--------|
 | `guards.conceptCoverage.enabled` | `true` | DA3.1, #168 | Check that every concept the question names is covered before answering |
+| `guards.conceptCoverage.lookAgain.enabled` | `true` | #852 | Run grounding once more on the missing phrases before refusing |
 | `guards.ambiguousDate.enabled` | `true` | #147 | Ask which date field to use when several could apply |
+| `guards.competingMeasures.enabled` | `false` | #853 | Ask which dataset to use when several hold the measure of the question |
 | `guards.emptyResultProbe.enabled` | `true` | DA3.2, #169 | On an empty result, probe the filters to say which one removed every row |
 | `guards.emptyResultProbe.maxFilters` | `4` (1-10) | DA3.2, #169 | Most filters the probe checks |
 | `guards.requirementsCheck.enabled` | `false` | DA3.3, #170 | Check the answer meets the question's stated requirements |
@@ -496,13 +499,16 @@ The `dataAgent` block of system settings (`dataAgentSettingsSchema` in `apps/api
 | `guards.sourceChanges.enabled` | `false` | OD.17, #585 | Refuse, with the reason, a question that needs an element the Ontology Doctor reports as broken |
 | `guards.sourceChanges.maxAgeHours` | `48` (1-720) | OD.17, #585 | Oldest check-up the guard uses |
 | `guards.datasetsOnly.enabled` | `true` | #736 | Refuse agent SQL that reads anything but the datasets of the semantic model |
+| `guards.periodCoverage.enabled` | `true` | #855 | Compare the period of a question with the dates the data has, and say so when it has nothing for it |
 
 What each key does:
 
 | Key | When on | When off |
 |-----|---------|----------|
 | `conceptCoverage.enabled` | Router and Planner list the concepts of the question; a missing measure or entity ends in a code-written "cannot answer" with `missingConcepts`, and the model is told not to ask about missing data. No extra LLM call. Records `routing.conceptCoverage`. | Previous schemas and prompts, no check. |
-| `ambiguousDate.enabled` | A simple-tier question with a time grouping or filter and two or more candidate date fields (or two declared joins between the same datasets) gets one clarification. Records `routing.ambiguousDate`. | Today's behaviour, no `routing.ambiguousDate`. Also inactive when `fastPath.enabled` is off. |
+| `conceptCoverage.lookAgain.enabled` | When a measure or entity is missing, grounding runs once more on the missing phrases alone. If it finds them all, their datasets join the context pack and the Planner answers with it; if not, the refusal stands. One extra grounding pass, no extra LLM call unless the data is found. Records `routing.conceptCoverage.retried`. Has no effect while `conceptCoverage.enabled` is off. | A missing measure or entity is refused at once. |
+| `ambiguousDate.enabled` | A question with a time grouping or filter and two or more candidate date fields (or two declared joins between the same datasets) gets one clarification. Checked on the simple query, or on the plan before SQL is written (#853), also with `fastPath.enabled` off; the Planner prompt has the rule too. Records `routing.ambiguousDate`. | No check and no rule in the Planner prompt, no `routing.ambiguousDate`. |
+| `competingMeasures.enabled` | A measure that fields of two or more datasets match, and that no metric, word of the question, preference or previous answer decides, gets one clarification with a choice per dataset; at the clarification round limit, and in Deep research, the answer states its choice as an assumption. No LLM call, no prompt change. Needs `conceptCoverage.enabled`: without it the outcome is `checked: false` with a caveat. Records `routing.competingMeasures`. Edited in Administration, Agent configuration. | The model chooses a dataset; nothing read, nothing recorded. |
 | `emptyResultProbe.enabled` | After an empty result, each literal filter (up to `maxFilters`) is run alone; one repair call may fix a literal that matches nothing. Adds warehouse queries and at most one LLM call. Reads `dataAgent.valueIndex.denyPatterns`: a denied field shows no values. | No probe. |
 | `emptyResultProbe.maxFilters` | Most filters probed per step, 1 to 10. | n/a |
 | `requirementsCheck.enabled` | Explicit requirements (year, top N, order, ratio, ...) are extracted and checked in SQL; unmet ones feed the existing repair or regeneration and become caveats. No extra call. | Agent unchanged. |
@@ -513,8 +519,9 @@ What each key does:
 | `sourceChanges.enabled` | The latest completed Ontology Doctor check-up is read once per answer. A question whose plan or SQL needs an element of an open breaking finding (a source change, a broken model definition, or a relationship or metric that failed the full examination) ends in a code-written "cannot answer" with reason `source_changed`. Records `metadata.guards.sourceChanges`; no check-up, one that is too old, or a failed read is `checked: false` with a caveat, never a refusal. No LLM call, no prompt change. | Nothing read, nothing recorded. |
 | `sourceChanges.maxAgeHours` | A check-up older than this is not used (`diagnosis_too_old`). The age is that of the check-up, also for results it kept from an earlier full examination. Set it above the time between check-ups (`ontologyDoctor.schedule`, daily by default). | n/a |
 | `datasetsOnly.enabled` | Each statement of the agent is checked before it is sent: it may read the tables of the datasets, CTEs, derived tables and functions that only make rows. Another table, a system catalog or a function that reads data is refused by name and may be repaired once. Records `metadata.guards.datasetsOnly`; a statement whose names were read one way only is `checked: false` with a caveat. No LLM call, no prompt change. Edited in Administration, Agent configuration. | Agent SQL may read any table the login can read; nothing recorded. Verified queries, corrected SQL of answer reviews, own-ontology reference SQL and models with a query dataset stay checked ([DATA_AGENT.md](DATA_AGENT.md#20-datasets-only)). |
+| `periodCoverage.enabled` | The date conditions of the SQL that ran are compared with the dates the data has. With nothing for the period, the answer starts with a sentence written in code that says so and names the covered dates; with a part of it, a caveat does. Records `metadata.periodCoverage`; what cannot be told is `inconclusive`. No LLM call; no SQL or result is changed. Edited in Administration, Agent configuration. | Nothing compared, nothing recorded. The prompts still hold today's date. |
 
-`requirementsCheck`, `answerNumbers`, `metricConformance.repair` and `sourceChanges` are **off** and stay off until the benchmark has measured them (false alarms, rewrites and fallbacks; `answerNumbers` also needs a manual review of 20 answers; `metricConformance.repair` changes answers). `metricConformance.enabled` is on: it only detects and states. `datasetsOnly.enabled` is on because it is a safety rule, checked in code with no model call; it refused none of the 277 reference statements of the built-in suites. No run has been made yet (see [DATA_AGENT.md](DATA_AGENT.md#14-benchmark)), so the defaults of the other guards are proposals, not measured choices. A guard's behaviour is described in [DATA_AGENT.md](DATA_AGENT.md#answer-time-guards-epic-166). PATCH merges `guards` one guard at a time (`mergeGuardSettings`): `{ "dataAgent": { "guards": { "emptyResultProbe": { "maxFilters": 3 } } } }` changes `maxFilters` and keeps the stored `enabled` and every other guard.
+`competingMeasures`, `requirementsCheck`, `answerNumbers`, `metricConformance.repair` and `sourceChanges` are **off** and stay off until the benchmark has measured them (false alarms, rewrites and fallbacks; `answerNumbers` also needs a manual review of 20 answers; `metricConformance.repair` changes answers). `metricConformance.enabled` is on: it only detects and states. `datasetsOnly.enabled` is on because it is a safety rule, checked in code with no model call; it refused none of the 277 reference statements of the built-in suites. `periodCoverage.enabled` is on because it only detects and states facts, in code. No run has been made yet (see [DATA_AGENT.md](DATA_AGENT.md#14-benchmark)), so the defaults of the other guards are proposals, not measured choices. A guard's behaviour is described in [DATA_AGENT.md](DATA_AGENT.md#answer-time-guards-epic-166). PATCH merges `guards` one guard at a time (`mergeGuardSettings`): `{ "dataAgent": { "guards": { "emptyResultProbe": { "maxFilters": 3 } } } }` changes `maxFilters` and keeps the stored `enabled` and every other guard.
 
 ### Evidence in the Explainer prompt (`dataAgent.evidence`, DA4.4)
 
@@ -560,7 +567,7 @@ The caps of a Deep research run (`researchSettingsSchema`, added by DA4.8, #341)
 ![Administration, Deep research limits](../ux/screenshots/web-admin-deep-research-desktop-dark.png)
 *The Deep research card; the values shown are sample settings, not the defaults.*
 
-The **Deep research** card in Administration (`/admin/settings/deep-research`; DRD.1, #447) edits this block: a field per cap with its range (out-of-range values are refused in the form), and a save that sends `PATCH /api/system-settings` with `{ "dataAgent": { "research": { ... } } }` only. Viewing needs `system_settings:read`, saving `system_settings:write`.
+The **Deep research** card in Administration (`/admin/settings/deep-research`; DRD.1, #447) edits this block: a field per cap with its range (out-of-range values are refused in the form), a group "Investigation" with a switch for `investigation.mode` and its three limits, and a save that sends `PATCH /api/system-settings` with `{ "dataAgent": { "research": { ... } } }` only. Viewing needs `system_settings:read`, saving `system_settings:write`.
 
 | Key | Default | Range | Meaning |
 |-----|---------|-------|---------|
@@ -568,12 +575,16 @@ The **Deep research** card in Administration (`/admin/settings/deep-research`; D
 | `research.maxQueries` | `20` | 1-100 | Warehouse and DuckDB statements per run |
 | `research.maxLlmCalls` | `40` | 5-200 | Model calls per run, all phases |
 | `research.maxConceptToolCalls` | `15` | 0-50 | Concept tool calls of the scope stage, shared by the four tools; 0 means scope uses only the starting concepts. Over it a tool returns "limit reached; write the brief with what you have" |
-| `research.maxDurationSeconds` | `300` | 30-1800 | Wall time; reaching it ends the run with a partial report |
+| `research.maxDurationSeconds` | `300` | 30-1800 | Wall time of scope and investigate; reaching it stops the model calls and statements in flight and ends the run with a partial report (#847). Corroboration and the report come after it; the report has at most 120 s, or `llm.callMaxSeconds` when that is less |
 | `research.maxParallel` | `3` | 1-8 | Independent sub-questions run at once |
 | `research.budgetUsd` | `2` | 0.05-100 | Spend cap per run, priced with `apps/api/src/llm/pricing.ts` |
 | `research.intermediateRowCap` | `10000` | 100-50000 | Rows of a result that feeds another step (the warehouse aggregates first; it bounds what enters API memory). Over it the dependent step is refused with `input_truncated` and never combined (#345). For a semantic model with several connections it applies in **both** Standard and Deep research mode: each query read from one connection to be joined is cut at this cap, and a cut input refuses the answer ([DATA_AGENT.md](DATA_AGENT.md#18-answers-across-connections)). It is also the most rows one table of a dataset query over several connections may have, for every reader: the query test, checks, proofs, metric dry runs, the profile, the value index, the Ontology Doctor and the Data Agent. Over it nothing is joined and the outcome is `input_too_large`. The discovery service reads it and keeps it 30 seconds ([SEMANTIC-MODELS.md](SEMANTIC-MODELS.md#several-connections-676)) |
+| `research.investigation.mode` | `pipeline` | `pipeline`, `tools` | How a sub-question is investigated: in one pass, or with the agent searching again and probing ([DATA_AGENT_RESEARCH.md](DATA_AGENT_RESEARCH.md#11-investigation-loop-epic-844)). Experimental (#859) |
+| `research.investigation.maxToolCallsPerSubQuestion` | `24` | 4-60 | Tool calls of one sub-question together |
+| `research.investigation.maxProbesPerSubQuestion` | `10` | 0-30 | Probes of one sub-question; each also counts toward `maxQueries` |
+| `research.investigation.probeRowCap` | `100` | 10-500 | Rows one probe returns to the model |
 
-PATCH merges the block key by key: `{ "dataAgent": { "research": { "maxConceptToolCalls": 5 } } }` changes that cap and keeps the others. Every cap is read once at the start of a research run (`research/budget.ts`, #348) and recorded at `metadata.research.limits`; `maxConceptToolCalls` also bounds the concept tools of the scope stage (#341). Defaults, as decided in #352: **every switch stays at its current default because its effect on answers is unmeasured** (`guards.metricConformance.repair` `false`, `evidence.inPrompt` `false`; `metricConformance.enabled` and `suggestions.enabled` `true` because neither changes a prompt or the SQL), and the caps are the design values above, not tuned. No paid benchmark has run ([DATA_AGENT_RESEARCH.md](DATA_AGENT_RESEARCH.md#defaults-decided-in-352)).
+PATCH merges the block key by key, `investigation` too: `{ "dataAgent": { "research": { "maxConceptToolCalls": 5 } } }` changes that cap and keeps the others. Every cap is read once at the start of a research run (`research/budget.ts`, #348) and recorded at `metadata.research.limits`; `maxConceptToolCalls` also bounds the concept tools of the scope stage (#341). Defaults, as decided in #352: **every switch stays at its current default because its effect on answers is unmeasured** (`guards.metricConformance.repair` `false`, `evidence.inPrompt` `false`; `metricConformance.enabled` and `suggestions.enabled` `true` because neither changes a prompt or the SQL), and the caps are the design values above, not tuned. No paid benchmark has run ([DATA_AGENT_RESEARCH.md](DATA_AGENT_RESEARCH.md#defaults-decided-in-352)).
 
 ### Activity and model call time limit (`dataAgent.activity`, `dataAgent.llm`, DA5.1, #471)
 
@@ -584,7 +595,10 @@ What the Data Agent shows while it works, and how long one model call may take. 
 | `activity.enabled` | `true` | | `activity` events, streamed structured calls and `metadata.activity`. Off: no event, no streaming, calls made exactly as before |
 | `activity.slowCallSeconds` | `30` | 5-600 | Silence of a model call after which `llm_slow` is sent (then again every period) |
 | `activity.reasoningSummary.enabled` | `false` | | Ask the provider for a reasoning summary where it offers one ([LLM-PROVIDERS.md](LLM-PROVIDERS.md#reasoning-summaries-and-the-call-time-limit-da51)): `llm_thinking` events and the trace's `reasoningSummary`. Off until its cost and latency are measured |
-| `llm.callTimeoutSeconds` | `120` | 0, or 10-1800 | Time limit of one Data Agent model call, passed to the provider client and enforced between streamed fragments; 0 means none. The last attempt past it fails the step (`llm_timeout`) |
+| `llm.callTimeoutSeconds` | `120` | 0, or 10-1800 | Longest silence of one Data Agent model call: the time since the last streamed fragment, or since the start. Passed to the provider client too; 0 means none. The last attempt past it fails the step (`llm_timeout`) |
+| `llm.callMaxSeconds` | `300` | 0, or 30-3600 | DA6.2 (#846): longest time of one attempt of a model call in all, whether or not the reply keeps arriving; 0 means none. Then as above |
+| `llm.degenerateOutputChars` | `4000` | 0, or 500-100000 | DA6.2 (#846): blank characters (spaces, tabs, line breaks) in a row in a streamed reply after which the attempt is stopped: the model no longer makes progress. 0 turns the check off. It needs `activity.enabled` for structured replies, which are streamed only then |
+| `llm.maxOutputTokens` | `16000` | 0, or 1000-128000 | DA6.1 (#845): most output tokens of one Data Agent model call, the schema-only benchmark arm included. Reasoning tokens count as output tokens. 0 means none is set and the provider's maximum applies. A structured reply cut at it is asked for once more (`llm_retry`, `output_limit`). A model known to accept less gets its own maximum; an Anthropic thinking budget raises the limit to the budget plus 4,000 ([LLM-PROVIDERS.md](LLM-PROVIDERS.md#output-token-limit-da61)). An answer or report cut at it says "The answer was cut at the output limit." |
 
 ### Benchmarks settings (`benchmarks`, epic #237)
 

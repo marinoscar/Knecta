@@ -54,6 +54,9 @@ const OUTCOME_STATUS: Record<DiagnosticsOutcome, string> = {
   error: 'failed',
 };
 
+/** `write_request` -> "write request". */
+const tierLabel = (tier: string): string => tier.replace(/_/g, ' ');
+
 const RATING_LABELS: Record<DiagnosticsRating, string> = { up: 'Helpful', down: 'Not helpful' };
 
 const isOneOf = <T extends string>(value: string | null, allowed: readonly T[]): value is T =>
@@ -328,7 +331,7 @@ export default function DiagnosticsPage() {
     {
       key: 'mode',
       header: 'Mode',
-      render: (row) => <TwoLines primary={MODE_LABELS[row.mode] ?? row.mode} secondary={row.tier ? `Tier: ${row.tier}` : 'No tier'} />,
+      render: (row) => <TwoLines primary={MODE_LABELS[row.mode] ?? row.mode} secondary={row.tier ? `Tier: ${tierLabel(row.tier)}` : 'No tier'} />,
     },
     { key: 'outcome', header: 'Outcome', render: (row) => <OutcomeChip row={row} /> },
     {
@@ -381,7 +384,7 @@ export default function DiagnosticsPage() {
         <Fact label="Duration">{formatLatency(row.durationMs) ?? '—'}</Fact>
         <Fact label="Model calls">{row.llmCalls ?? '—'}</Fact>
         <Fact label="Cost">{formatUsdSmall(row.costUsd) ?? 'Not known'}</Fact>
-        <Fact label="Tier">{row.tier ?? '—'}</Fact>
+        <Fact label="Tier">{row.tier ? tierLabel(row.tier) : '—'}</Fact>
         <Fact label="Rating">
           <RatingText row={row} />
         </Fact>

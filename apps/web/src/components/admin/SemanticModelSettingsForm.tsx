@@ -1,13 +1,15 @@
 // Semantic model generation settings an administrator changes on a screen
 // (SMQ.21, #484): `semanticModel.domains`, `semanticModel.crossSource`
-// (SMC.10, #645) and `semanticModel.traces` (#741) in the system settings.
+// (SMC.10, #645), `semanticModel.traces` (#741) and `semanticModel.llm` (#845)
+// in the system settings.
 // Ranges and defaults follow `semanticModelDomainsSettingsSchema`,
 // `semanticModelCrossSourceSettingsSchema` and `semanticModelTracesSettingsSchema` in
 // apps/api/src/common/schemas/settings.schema.ts, which checks them on save.
 import { Box, Button, FormControlLabel, FormHelperText, Switch, TextField, Typography } from '@mui/material';
 import { useEffect, useState } from 'react';
-import type { SemanticModelCrossSourceSettings, SemanticModelDomainsSettings, SemanticModelQueryDatasetsSettings, SemanticModelSystemSettings, SemanticModelTracesSettings } from '../../types';
+import type { SemanticModelCrossSourceSettings, SemanticModelDomainsSettings, SemanticModelLlmSettings, SemanticModelQueryDatasetsSettings, SemanticModelSystemSettings, SemanticModelTracesSettings } from '../../types';
 import { retentionDaysError } from './DiagnosticsSettingsForm';
+import { maxOutputTokensError } from './LiveActivitySettingsForm';
 
 export const DOMAINS_DEFAULTS: SemanticModelDomainsSettings = { enabled: true, max: 12 };
 export const DOMAINS_MAX_RANGE = { min: 2, max: 30 } as const;
@@ -17,6 +19,7 @@ export const SAMPLE_KEYS_RANGE = { min: 100, max: 100000 } as const;
 export const MAX_CANDIDATES_RANGE = { min: 0, max: 200 } as const;
 
 export const TRACES_DEFAULTS: SemanticModelTracesSettings = { retentionDays: 90 };
+export const LLM_DEFAULTS: SemanticModelLlmSettings = { maxOutputTokens: 16000 };
 
 /** The error for a number's text, or null when it is a whole number in the range. */
 function wholeNumberError(text: string, { min, max }: { min: number; max: number }): string | null {
@@ -37,6 +40,7 @@ export interface SemanticModelSettingsChanges {
   domains?: SemanticModelDomainsSettings;
   crossSource?: Partial<SemanticModelCrossSourceSettings>;
   traces?: SemanticModelTracesSettings;
+  llm?: SemanticModelLlmSettings;
 }
 
 export interface SemanticModelSettingsFormProps {
@@ -46,6 +50,8 @@ export interface SemanticModelSettingsFormProps {
   crossSource?: SemanticModelCrossSourceSettings;
   /** `semanticModel.traces`; undefined on an API that does not return it (the default shows). */
   traces?: Partial<SemanticModelTracesSettings>;
+  /** `semanticModel.llm`; undefined on an API that does not return it (the default shows). */
+  llm?: Partial<SemanticModelLlmSettings>;
   onSave: (changes: SemanticModelSettingsChanges) => Promise<void>;
   /** Without `system_settings:write`, or while a save is in flight. */
   disabled?: boolean;
@@ -54,7 +60,7 @@ export interface SemanticModelSettingsFormProps {
   onSaveQueryDatasets?: (queryDatasets: SemanticModelQueryDatasetsSettings) => Promise<void>;
 }
 
-export function SemanticModelSettingsForm({ domains, crossSource, traces, onSave, disabled, queryDatasets, onSaveQueryDatasets }: SemanticModelSettingsFormProps) {
+export function SemanticModelSettingsForm({ domains, crossSource, traces, llm, onSave, disabled, queryDatasets, onSaveQueryDatasets }: SemanticModelSettingsFormProps) {
   const current = { ...DOMAINS_DEFAULTS, ...domains };
   const [enabled, setEnabled] = useState(current.enabled);
   const [max, setMax] = useState(String(current.max));
@@ -64,6 +70,8 @@ export function SemanticModelSettingsForm({ domains, crossSource, traces, onSave
   const [maxCandidates, setMaxCandidates] = useState(String(currentCross.maxCandidates));
   const currentTraces = { ...TRACES_DEFAULTS, ...traces };
   const [traceDays, setTraceDays] = useState(String(currentTraces.retentionDays));
+  const currentLlm = { ...LLM_DEFAULTS, ...llm };
+  const [maxTokens, setMaxTokens] = useState(String(currentLlm.maxOutputTokens));
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -73,14 +81,16 @@ export function SemanticModelSettingsForm({ domains, crossSource, traces, onSave
     setSampleKeys(String(currentCross.sampleKeys));
     setMaxCandidates(String(currentCross.maxCandidates));
     setTraceDays(String(currentTraces.retentionDays));
+    setMaxTokens(String(currentLlm.maxOutputTokens));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [domains, crossSource, traces]);
+  }, [domains, crossSource, traces, llm]);
 
   const maxError = maxDomainsError(max);
   const sampleError = sampleKeysError(sampleKeys);
   const candidatesError = maxCandidatesError(maxCandidates);
   const traceDaysError = retentionDaysError(traceDays);
-  const invalid = maxError !== null || sampleError !== null || candidatesError !== null || traceDaysError !== null;
+  const maxTokensError = maxOutputTokensError(maxTokens);
+  const invalid = maxError !== null || sampleError !== null || candidatesError !== null || traceDaysError !== null || maxTokensError !== null;
 
   const domainsChanged = enabled !== current.enabled || Number(max) !== current.max;
   const crossChanges: Partial<SemanticModelCrossSourceSettings> = {
@@ -90,6 +100,7 @@ export function SemanticModelSettingsForm({ domains, crossSource, traces, onSave
   };
   const crossChanged = Object.keys(crossChanges).length > 0;
   const tracesChanged = Number(traceDays) !== currentTraces.retentionDays;
+  const llmChanged = Number(maxTokens) !== currentLlm.maxOutputTokens;
 
   const switchCross = (on: boolean) => {
     setCrossEnabled(on);
@@ -104,6 +115,7 @@ export function SemanticModelSettingsForm({ domains, crossSource, traces, onSave
         ...(domainsChanged && { domains: { enabled, max: Number(max) } }),
         ...(crossChanged && { crossSource: crossChanges }),
         ...(tracesChanged && { traces: { retentionDays: Number(traceDays) } }),
+        ...(llmChanged && { llm: { maxOutputTokens: Number(maxTokens) } }),
       });
     } finally {
       setSaving(false);
@@ -207,8 +219,28 @@ export function SemanticModelSettingsForm({ domains, crossSource, traces, onSave
         />
       </Box>
 
+      <Box component="section" aria-labelledby="semantic-model-llm-heading" sx={{ mt: 4 }}>
+        <Typography variant="h6" component="h2" id="semantic-model-llm-heading" gutterBottom>
+          Model calls
+        </Typography>
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+          Applies to generation, AI suggestions and AI drafts.
+        </Typography>
+        <TextField
+          label="Maximum output tokens per model call"
+          type="number"
+          value={maxTokens}
+          onChange={(e) => setMaxTokens(e.target.value)}
+          disabled={disabled}
+          error={maxTokensError !== null}
+          helperText={maxTokensError ?? 'A call stops writing here; reasoning counts too (0 = no limit, else 1,000 to 128,000)'}
+          inputProps={{ min: 0, max: 128000, step: 1 }}
+          sx={{ width: { xs: '100%', sm: 360 } }}
+        />
+      </Box>
+
       <Box sx={{ mt: 3 }}>
-        <Button variant="contained" onClick={() => void handleSave()} disabled={disabled || !(domainsChanged || crossChanged || tracesChanged) || invalid || saving} sx={{ minHeight: 44 }}>
+        <Button variant="contained" onClick={() => void handleSave()} disabled={disabled || !(domainsChanged || crossChanged || tracesChanged || llmChanged) || invalid || saving} sx={{ minHeight: 44 }}>
           {saving ? 'Saving...' : 'Save Changes'}
         </Button>
       </Box>

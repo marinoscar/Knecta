@@ -13,14 +13,15 @@ This document describes the testing strategy, frameworks, and conventions used i
 7. [Continuous Integration](#continuous-integration)
 8. [Official Ossie Validator](#official-ossie-validator)
 9. [Benchmarks](#benchmarks)
-10. [Password Sign-In Tests](#password-sign-in-tests-epic-381)
-11. [Ontology Deletion Tests](#ontology-deletion-tests-epic-744)
-12. [Business Ontology Tests](#business-ontology-tests-epic-202)
-13. [Ontology Build Scale Check](#ontology-build-scale-check-epic-690)
-14. [Ontology Doctor Tests](#ontology-doctor-tests-epic-565)
-15. [Semantic Model Authoring Tests](#semantic-model-authoring-tests-epic-618)
-16. [Test Configuration](#test-configuration)
-17. [Best Practices](#best-practices)
+10. [Data Agent Field Test](#data-agent-field-test-861)
+11. [Password Sign-In Tests](#password-sign-in-tests-epic-381)
+12. [Ontology Deletion Tests](#ontology-deletion-tests-epic-744)
+13. [Business Ontology Tests](#business-ontology-tests-epic-202)
+14. [Ontology Build Scale Check](#ontology-build-scale-check-epic-690)
+15. [Ontology Doctor Tests](#ontology-doctor-tests-epic-565)
+16. [Semantic Model Authoring Tests](#semantic-model-authoring-tests-epic-618)
+17. [Test Configuration](#test-configuration)
+18. [Best Practices](#best-practices)
 
 ## Testing Framework Overview
 
@@ -933,9 +934,35 @@ All run offline with `npm test` in `apps/api`; the `*.spec.ts` files sit beside 
 | Answer numbers (DA3.4) | `utils/answer-numbers.ts`: cited and supported numbers, rewrite and fallback |
 | Name suggestions (DA3.5) | `utils/name-suggestions.ts`: error parsing per dialect, ranking |
 | Information route (DA3.6) | `utils/information.ts`: prompt, empty pack, routing off and on |
-| Ambiguous date (#147) | candidate dates, join alternatives, resolution order, round limit |
+| Ambiguous date (#147, #853) | candidate dates, join alternatives, resolution order, round limit; the check on the Planner's plan |
+| Competing measures (#853) | `utils/competing-measures.ts`: candidates, what chooses between them, the question, round limit; the graph with the switch on and off |
 
 The benchmark itself (accuracy, calls, latency) has not been run for these guards yet; see [DATA_AGENT.md](specs/DATA_AGENT.md#14-benchmark).
+
+## Data Agent Field Test (#861)
+
+`scripts/field-test.mjs` asks a set of questions to a running Knecta through the web API and records how each answer was made. The set is `apps/api/test/field-tests/oil-and-gas-2026-12.yaml`: the 36 questions of [the field test of December 2026](research/data-agent-field-test-2026-12.md), with the B2 follow-ups, the reply to a clarification question and the pass criterion of each group. It needs an ontology over the same data.
+
+**It spends the tokens of the deployment's model**: about 35,000 per Standard answer, more per Deep research answer. Without `--yes` it says what it would ask and runs nothing. It is not run in CI.
+
+```bash
+export KNECTA_URL=https://knecta.example.com
+export KNECTA_PAT=pat_...            # data_agent:read and data_agent:write; data_agent:delete for --cleanup
+node scripts/field-test.mjs --ontology <id>                                   # what would run; runs nothing
+node scripts/field-test.mjs --ontology <id> --out field-test-results/first --yes
+node scripts/field-test.mjs --ontology <id> --group F --question C3 --yes     # one group and one more question
+node scripts/field-test.mjs --cleanup --out field-test-results/first          # deletes the chats of that run
+```
+
+- **One chat per question**, named `Field test <id>`, `--parallel` at a time (default 3). Follow-ups go to the same chat. A clarification question gets the reply of the file, at most three times. `--timeout` (default 1,200 s) limits one question with its follow-ups and replies; an answer that passes it goes on running on the server.
+- **The stored message is the result.** When the stream drops, the script polls the message until it ends. When the drop came before the run started, it opens the stream again.
+- **Output:** `<out>/results.json`, written after every turn, and `<out>/results.md` with totals per group and one row per turn: status, seconds, model calls, the longest call and the largest reply (from the traces), tokens, queries, tier, signals, guard outcomes and the Deep research budget. A field the deployed version does not record yet is null. The default folder is `field-test-results/<time>`, which git ignores.
+- **No question, answer, SQL, row or date of the data** is in these files. `--keep-answers` adds `<out>/answers.json` with the stored messages, which hold all of them, and is refused for a folder that git would track.
+- **It grades nothing.** Read the chats, fill the Verdict column against the pass criterion of the group, then run `--cleanup`.
+- **Exit codes:** 0 every question was answered (or `--cleanup` left no chat behind); 1 a question failed, timed out or still asked for clarification (or a chat could not be deleted); 2 nothing was run.
+- The token is read from `KNECTA_PAT` only and is never printed.
+
+`--file` takes another set, in YAML or JSON. The options, the requests, the summary and the table are tested against a fake server in `scripts/lib/field-test.test.mjs` (`npm run test:scripts`); `apps/api/test/field-tests/field-test-set.spec.ts` checks the question file.
 
 ## Password Sign-In Tests (epic #381)
 

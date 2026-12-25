@@ -12,6 +12,7 @@ import type {
   LLMProviderDetail,
   CreateLlmProviderRequest,
   UpdateLlmProviderRequest,
+  LlmProviderTestResult,
 } from '../types';
 
 interface UseLlmProvidersCrudReturn {
@@ -23,7 +24,7 @@ interface UseLlmProvidersCrudReturn {
   addProvider: (data: CreateLlmProviderRequest) => Promise<LLMProviderDetail>;
   editProvider: (id: string, data: UpdateLlmProviderRequest) => Promise<LLMProviderDetail>;
   removeProvider: (id: string) => Promise<void>;
-  testProviderConnection: (id: string) => Promise<{ success: boolean; message: string }>;
+  testProviderConnection: (id: string) => Promise<LlmProviderTestResult>;
 }
 
 export function useLlmProvidersCrud(): UseLlmProvidersCrudReturn {

@@ -33,6 +33,8 @@ export interface GroundingDecisionsInput {
   conceptCatalog: ReadonlyArray<Pick<CatalogConcept, 'name' | 'status' | 'mapsTo'>>;
   /** Names of the concepts the pack carries. */
   packConcepts: readonly string[];
+  /** Time fields with a known date range (#854); undefined when none was looked up. */
+  timeRangeCount?: number;
   /** Matched metrics, best first. */
   metrics: readonly FusedHit[];
   caps: GroundingDecisions['caps'];
@@ -83,6 +85,7 @@ export function buildGroundingDecisions(input: GroundingDecisionsInput): Groundi
       };
     }),
     matchedConceptCount: input.concepts.length,
+    ...(input.timeRangeCount !== undefined ? { timeRangeCount: input.timeRangeCount } : {}),
     metrics: input.metrics.slice(0, MAX_DECISION_METRICS).map((h) => ({ name: h.key, score: round(h.score), source: h.source })),
     caps: { ...input.caps },
     trimming: { ...input.trimming, trimmedDatasets: [...input.trimming.trimmedDatasets] },

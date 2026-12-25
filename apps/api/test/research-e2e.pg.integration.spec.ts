@@ -18,7 +18,10 @@
  *  5. a second run is stopped with "Answer now" (202) and still yields a report
  *  6. MCP ask_question with mode deep_research returns the report
  *  7. the same with the old key stored again
- *  8. no question text, sub-question text or SQL reached a log line
+ *  8. the same question with `research.investigation.mode: tools` (#859): each
+ *     sub-question probes, submits a join the model invented (refused before the
+ *     warehouse), then submits the statement that answers
+ *  9. no question text, sub-question text or SQL reached a log line
  *
  * Opt-in: runs only when BENCHMARK_E2E_IT=1. Needs a migrated, throwaway
  * Knecta database (POSTGRES_*, a user that can create databases and roles),
@@ -83,6 +86,12 @@ const QUESTION_HTTP = 'Research e2e marker alpha: how many customers do we have 
 const QUESTION_STOP = 'Research e2e marker bravo: how many customers do we have and how many products are in each category?';
 const QUESTION_MCP = 'Research e2e marker charlie: how many customers do we have and how many products are in each category?';
 
+const QUESTION_TOOLS = 'Research e2e marker delta: how many customers do we have and how many products are in each category?';
+// A join no relationship declares
+const INVENTED_JOIN = 'SELECT COUNT(*) AS n FROM knecta_bench.customers c JOIN knecta_bench.products p ON p.id = c.id';
+const PROBE_SQL = 'SELECT COUNT(*) AS n FROM knecta_bench.customers';
+const PROBE_PURPOSE = 'Look at the size of the table marker';
+
 const fakeEmbeddings = {
   getDimensions: () => 1536,
   getProviderName: () => 'fake',
@@ -106,6 +115,8 @@ interface Gate {
  * A deterministic chat model that answers every stage of a Deep research run:
  * - the scope tool loop (`bindTools`): one turn that reads three concepts with
  *   `get_concept`, then a turn with no tool call;
+ * - the investigation loop (`bindTools` with `submit`): one probe, one submit
+ *   with an invented join, then the submit with the pack's reference SQL;
  * - the brief (structured, schema has `subQuestions`): two sub-questions whose
  *   texts are the pack's questions, so the sub-run SQL is the pack's reference SQL;
  * - the sub-run router (structured, schema has `route`): `simple` with that SQL;
@@ -119,6 +130,7 @@ class FakeResearchLlm extends BaseChatModel {
   /** Per stage: how many calls the model answered. */
   readonly stages: Record<string, number> = {};
   private reflectGate: { entered: () => void; wait: Promise<void> } | null = null;
+  private reportGate: { entered: () => void; wait: Promise<void> } | null = null;
 
   constructor(
     private readonly sqlFor: (subQuestion: string) => string | null,
@@ -134,12 +146,24 @@ class FakeResearchLlm extends BaseChatModel {
 
   /** The next reflection call waits until `release()`. */
   holdNextReflection(): Gate {
+    const { gate, held } = this.newGate();
+    this.reflectGate = held;
+    return gate;
+  }
+
+  /** The next report call waits until `release()`. */
+  holdNextReport(): Gate {
+    const { gate, held } = this.newGate();
+    this.reportGate = held;
+    return gate;
+  }
+
+  private newGate() {
     let entered!: () => void;
     let release!: () => void;
     const enteredPromise = new Promise<void>((r) => (entered = r));
     const wait = new Promise<void>((r) => (release = r));
-    this.reflectGate = { entered, wait };
-    return { entered: enteredPromise, release };
+    return { gate: { entered: enteredPromise, release }, held: { entered, wait } };
   }
 
   private count(stage: string) {
@@ -157,6 +181,12 @@ class FakeResearchLlm extends BaseChatModel {
     let text = 'Done.';
     if (systemText.includes('You write the final report of a research run')) {
       this.count('report');
+      const gate = this.reportGate;
+      if (gate) {
+        this.reportGate = null;
+        gate.entered();
+        await gate.wait;
+      }
       text = this.reportText(systemText);
     } else {
       this.count('text');
@@ -189,7 +219,19 @@ class FakeResearchLlm extends BaseChatModel {
     ].join('\n\n');
   }
 
-  bindTools(_tools: unknown): any {
+  bindTools(tools: any): any {
+    const names = tools.map((t: { name: string }) => t.name).sort();
+    if (names.includes('submit')) {
+      expect(names).toEqual(['probe_sql', 'retrieve', 'submit']);
+      return this.investigate();
+    }
+    // The scope stage binds its four concept tools, nothing else (#848)
+    expect(names).toEqual([
+      'concept_hierarchy',
+      'concept_neighbourhood',
+      'get_concept',
+      'search_concepts',
+    ]);
     return RunnableLambda.from(async (messages: BaseMessage[]) => {
       this.count('scope_tools');
       const done = messages.some((m) => m._getType() === 'tool');
@@ -200,6 +242,22 @@ class FakeResearchLlm extends BaseChatModel {
             .filter((c, i, all) => all.indexOf(c) === i)
             .map((name, i) => ({ name: 'get_concept', args: { name }, id: `call_${i}`, type: 'tool_call' as const }));
       return new AIMessage({ content: done ? 'Concepts read.' : '', tool_calls: toolCalls, usage_metadata: this.usage() });
+    });
+  }
+
+  private investigate() {
+    return RunnableLambda.from(async (messages: BaseMessage[]) => {
+      this.count('investigate');
+      const turn = messages.filter((m) => m._getType() === 'tool').length;
+      const prompt = messages.map(textOf).join('\n');
+      const subQuestion = this.subQuestions.find((sq) => prompt.includes(`## Your sub-question\n\n${sq.text}`))!;
+      const submit = (sql: string) => ({ name: 'submit', args: { sql, measures: [], assumptions: [] } });
+      const call = [
+        { name: 'probe_sql', args: { sql: PROBE_SQL, purpose: PROBE_PURPOSE } },
+        submit(INVENTED_JOIN),
+        submit(this.sqlFor(subQuestion.text)!.trim()),
+      ][turn];
+      return new AIMessage({ content: '', tool_calls: [{ ...call, id: `call_${turn}`, type: 'tool_call' as const }], usage_metadata: this.usage() });
     });
   }
 
@@ -468,7 +526,7 @@ describeIf('Deep research end to end (PostgreSQL + Neo4j, fake chat model, HTTP 
     jest.spyOn(llm, 'getDefaultProvider').mockResolvedValue('openai');
     jest.spyOn(llm, 'resolveModelName').mockResolvedValue('fake-model');
     jest.spyOn(llm, 'getPhaseModels').mockImplementation(async () => {
-      const keys = ['default', 'router', 'planner', 'sql', 'repair', 'verifier', 'explainer', 'chart', 'research_scope', 'research_reflect'];
+      const keys = ['default', 'router', 'planner', 'sql', 'repair', 'verifier', 'explainer', 'chart', 'research_scope', 'research_reflect', 'research_investigate'];
       const models: any = {};
       const info: any = {};
       for (const k of keys) {
@@ -477,6 +535,7 @@ describeIf('Deep research end to end (PostgreSQL + Neo4j, fake chat model, HTTP 
       }
       return { models, info };
     });
+    jest.spyOn(llm, 'getToolCallingModel').mockImplementation(async () => ({ model: fake, withoutReasoning: null }));
 
     // An admin user with the permissions of the path, signed in with a real JWT
     const permissions = [];
@@ -669,6 +728,7 @@ describeIf('Deep research end to end (PostgreSQL + Neo4j, fake chat model, HTTP 
     const messageId: string = sent.data.assistantMessage.id;
 
     const gate = fake.holdNextReflection();
+    const reportGate = fake.holdNextReport();
     const running = stream(chatId, messageId);
     await gate.entered; // sub-question 1 ended; the model waits in the reflection
 
@@ -677,9 +737,12 @@ describeIf('Deep research end to end (PostgreSQL + Neo4j, fake chat model, HTTP 
     const stopped = await api('POST', `/data-agent/chats/${chatId}/messages/${messageId}/answer-now`);
     expect(stopped.status).toBe(202);
     expect(stopped.data).toMatchObject({ messageId, status: 'stopping' });
+    // The stop ends the waiting reflection call itself (#847): the run goes on to its report without `gate.release()`
+    await reportGate.entered;
     const again = await api('POST', `/data-agent/chats/${chatId}/messages/${messageId}/answer-now`);
-    expect(again.status).toBe(202); // already stopping, still accepted
+    expect(again.status).toBe(202); // still writing the report: already stopping, still accepted
     gate.release();
+    reportGate.release();
 
     const events = await running;
     const types = events.map((e) => e.type);
@@ -792,7 +855,56 @@ describeIf('Deep research end to end (PostgreSQL + Neo4j, fake chat model, HTTP 
     }
   });
 
-  it('9. no question text, sub-question text or SQL reached a log line', async () => {
+  it('9. mode tools: probes, is refused an invented join, and answers from the accepted statement (#859)', async () => {
+    await setResearch({ investigation: { mode: 'tools' } });
+    try {
+      const chatId = await createChat('research e2e: tools');
+      const sent = await sendMessage(chatId, QUESTION_TOOLS, 'deep_research');
+      expect(sent.status).toBe(201);
+      const routed = fake.stages.sql;
+      const events = await stream(chatId, sent.data.assistantMessage.id);
+      expect(events.map((e) => e.type)).not.toContain('message_error');
+      expect(fake.stages.investigate).toBe(6);
+      expect(fake.stages.sql).toBe(routed); // no router and no SQL writer
+
+      const { metadata } = events.find((e) => e.type === 'message_complete');
+      const { research } = metadata;
+      expect(research.limits.investigation.mode).toBe('tools');
+      expect(research.subQuestions).toEqual(
+        ['sq1', 'sq2'].map((subQuestionId) => ({
+          subQuestionId,
+          investigation: { mode: 'tools', toolCalls: 3, retrieves: 0, probes: 1, submits: 2, rejected: [{ code: 'join_not_declared' }] },
+        })),
+      );
+      expect(research.report.findings).toHaveLength(2);
+      for (const f of research.report.findings) {
+        expect(['confirmed', 'inconclusive']).toContain(f.status);
+        expect(f.rowCount).toBeGreaterThan(0);
+      }
+      expect(research.report.unanswered).toEqual([]);
+
+      const queries: any[] = metadata.executedQueries;
+      const probes = queries.filter((q) => q.kind === 'exploration');
+      expect(probes).toHaveLength(2);
+      for (const q of probes) expect(q).toMatchObject({ sql: PROBE_SQL, purpose: PROBE_PURPOSE, rowCount: 1 });
+      // The refused statement never reached the warehouse
+      expect(queries.some((q) => q.sql.includes('p.id = c.id'))).toBe(false);
+      for (const sql of sqlTexts) expect(queries.some((q) => q.kind !== 'exploration' && q.sql.trim() === sql)).toBe(true);
+
+      const activity = events.filter((e) => e.type === 'activity' && ['probe_done', 'submit_checked'].includes(e.kind));
+      expect(activity.filter((e) => e.kind === 'submit_checked').map((e) => [e.detail.accepted, e.detail.code]).sort()).toEqual([
+        [false, 'join_not_declared'],
+        [false, 'join_not_declared'],
+        [true, undefined],
+        [true, undefined],
+      ]);
+      expect(JSON.stringify(activity)).not.toMatch(/SELECT|marker/);
+    } finally {
+      await setResearch({ investigation: { mode: 'pipeline' } });
+    }
+  });
+
+  it('10. no question text, sub-question text or SQL reached a log line', async () => {
     expect(logLines.length).toBeGreaterThan(0); // the capture saw the run
     const joined = logLines.join('');
     expect(joined).toContain('Research run'); // ...including the research graph's own lines
@@ -800,6 +912,8 @@ describeIf('Deep research end to end (PostgreSQL + Neo4j, fake chat model, HTTP 
       'marker alpha',
       'marker bravo',
       'marker charlie',
+      'marker delta',
+      PROBE_PURPOSE,
       QUESTION_HTTP,
       sq1Text,
       sq2Text,

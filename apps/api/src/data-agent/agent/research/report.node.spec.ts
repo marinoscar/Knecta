@@ -9,6 +9,7 @@ import { AIMessage, AIMessageChunk } from '@langchain/core/messages';
 import type { Evidence } from '../evidence/types';
 import { DataAgentTracer } from '../utils/data-agent-tracer';
 import { ANSWER_FALLBACK_CAVEAT, ANSWER_REWRITTEN_CAVEAT } from '../utils/result-caveats';
+import { StubChatModel } from '../utils/__tests__/stub-chat-model';
 import { ResearchBudget } from './budget';
 import { createResearchReportNode, type ResearchReportInput } from './report.node';
 import type { Finding, ResearchBrief, ResearchFindingRaw, ResearchLimits } from './types';
@@ -218,6 +219,27 @@ describe('research report node (DA4.14)', () => {
     expect(types[types.length - 1]).toBe('phase_complete');
   });
 
+  it('a report request that times out is aborted, and the report is written in code (DA6.2, #846)', async () => {
+    const model = new StubChatModel({ replies: {}, hang: true });
+    const limited = new DataAgentTracer('msg-1', 'openai', 'stub', 0, emit as any, undefined, { enabled: true, callTimeoutMs: 40 });
+    const out = await createResearchReportNode({ llm: model, emit, tracer: limited })(input());
+    const requests = model.requests.stream + model.requests.generate;
+    expect(requests).toBeGreaterThan(0);
+    expect(model.aborted).toBe(requests);
+    expect(out.report.writer).not.toBe('model');
+  });
+
+  it('its own limit ends the stage: the rows are shown, and it is no model time-out (#847)', async () => {
+    const model = new StubChatModel({ replies: {}, hang: true });
+    const own = new DataAgentTracer('msg-1', 'openai', 'stub', 0, emit as any, undefined, { enabled: true });
+    const out = await createResearchReportNode({ llm: model, emit, tracer: own, limitMs: 40 })(input());
+    expect(model.aborted).toBe(1);
+    expect(out.report.writer).toBe('rows');
+    expect(out.report.answer).toContain('segment = Corporate, revenue = 1500000');
+    expect(out.caveats).toContain('The report text could not be written, so the results are shown as rows.');
+    expect(own.timeoutFailure()).toBeNull();
+  });
+
   it('never sends a raw slot id in a streamed chunk', async () => {
     // One character at a time: every slot id is split over many deltas
     const llm = { stream: jest.fn(async () => streamOf(GOOD, 1)), invoke: jest.fn() };
@@ -393,5 +415,44 @@ describe('research report node (DA4.14)', () => {
     expect(out.report.answerCheck).toBeUndefined();
     expect(out.report.findings[0].status).toBe('confirmed');
     expect(out.caveats).toContain('The report text could not be written, so the results are shown as rows.');
+  });
+
+  const NO_DATA = 'There is no data for 2026-07-01 to 2026-09-30. The data for orders covers 2023-01-02 to 2026-05-31.';
+
+  it('writes that there is no data for the period first, streamed or not (#855)', async () => {
+    const llm = { stream: jest.fn(async () => streamOf(GOOD)), invoke: jest.fn() };
+    const out = await createResearchReportNode({ llm, emit, tracer })(input({ noDataText: NO_DATA }));
+    expect(chunks()[0]).toBe(`${NO_DATA}\n\n`);
+    expect(out.report.answer.startsWith(`${NO_DATA}\n\nCorporate`)).toBe(true);
+    const prompt = tracer.getTraces()[0].promptMessages[0].content;
+    expect(prompt).toContain(`do not repeat it: ${NO_DATA}`);
+    // The finding keeps the status corroboration gave it
+    expect(out.report.findings[0].status).toBe('confirmed');
+    expect(out.cannotAnswer).toBeNull();
+
+    const failing = { stream: jest.fn(async () => { throw new Error('down'); }), invoke: jest.fn() };
+    const rows = await createResearchReportNode({ llm: failing, emit, tracer })(input({ noDataText: NO_DATA }));
+    expect(rows.report.writer).toBe('rows');
+    expect(rows.report.answer.startsWith(NO_DATA)).toBe(true);
+  });
+
+  it('a report cut at the output limit says so (DA6.1); a complete one, and one replaced by the rows, does not', async () => {
+    const CUT = 'The answer was cut at the output limit.';
+    async function* cutAfter(text: string) {
+      yield* streamOf(text);
+      yield new AIMessageChunk({ content: '', response_metadata: { finish_reason: 'length' } });
+    }
+    const run = async (stream: () => AsyncIterable<AIMessageChunk>) =>
+      createResearchReportNode({
+        llm: { stream: jest.fn(async () => stream()), invoke: jest.fn().mockRejectedValue(new Error('down')), bindTools: jest.fn() },
+        emit,
+        tracer,
+        now: () => 1000,
+      })(input());
+    expect((await run(() => cutAfter(GOOD))).caveats).toContain(CUT);
+    expect((await run(() => streamOf(GOOD))).caveats).not.toContain(CUT);
+    const rows = await run(() => cutAfter('Revenue was 987,654 in total.'));
+    expect(rows.report.writer).toBe('rows');
+    expect(rows.caveats).not.toContain(CUT);
   });
 });

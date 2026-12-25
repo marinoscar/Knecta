@@ -27,6 +27,7 @@ import {
 } from '../../semantic-models/sources/dataset-relation-session';
 import { applyCardinality, looksNonText, selectFieldCandidates } from './field-selection';
 import { MAX_VALUE_LENGTH, normalizeValue, questionPhrases } from './normalize';
+import { toTimeRange, type TimeRange } from './time-range';
 import type {
   FieldValueList,
   SkippedField,
@@ -69,6 +70,22 @@ interface LocatedCandidate {
   connectionId: string;
 }
 
+/** What a build did. Counts only. */
+export interface ValueIndexBuildResult {
+  fieldsIndexed: number;
+  fieldsSkipped: number;
+  valuesStored: number;
+  /** #854: time fields whose range was read (a column without a date included), and those where it could not be. */
+  rangesRead: number;
+  rangesFailed: number;
+}
+
+/** A dated range as stored (#854): null for a field that has none, or whose read failed. */
+type StoredRange = TimeRange & { refreshedAt: Date };
+
+/** Records that a candidate is not read, with the reason. */
+type MissField = (candidate: ValueFieldCandidate, reason: SkippedField['reason']) => void;
+
 /** The fields of one query dataset, read through its query in one read-only session. */
 interface QueryDatasetFields {
   dataset: string;
@@ -97,6 +114,8 @@ interface MatchRow {
  * through its query, in a read-only session of its own and behind the
  * read-only validator; a stored query that no longer passes the rules of a
  * dataset query is skipped with a reason and reaches no warehouse (#673).
+ * A time field stores no value, but the earliest and latest date it covers
+ * (#854), read on the same path and under the same deny patterns.
  * Matching at question time
  * (`matchQuestion`, `fieldValueLists`) is plain SQL, no LLM.
  *
@@ -184,7 +203,7 @@ export class ValueIndexService {
    * Build the index of one ontology (awaitable; `refresh` runs it in the
    * background). Returns the number of indexed fields and stored values.
    */
-  async build(ontologyId: string): Promise<{ fieldsIndexed: number; fieldsSkipped: number; valuesStored: number }> {
+  async build(ontologyId: string): Promise<ValueIndexBuildResult> {
     const runStart = new Date();
     if (!this.jobs.has(ontologyId)) this.jobs.set(ontologyId, { fieldsDone: 0, fieldsTotal: 0, startedAt: runStart });
     const progress = this.jobs.get(ontologyId)!;
@@ -197,22 +216,42 @@ export class ValueIndexService {
     assertNotDeleting(ontology);
 
     const settings = await this.getSettings();
-    if (!settings.enabled) return { fieldsIndexed: 0, fieldsSkipped: 0, valuesStored: 0 };
+    if (!settings.enabled) return { fieldsIndexed: 0, fieldsSkipped: 0, valuesStored: 0, rangesRead: 0, rangesFailed: 0 };
 
     const { model } = ontology.semanticModel;
     const sources = toModelSources(ontology.semanticModel.sources);
     if (sources.length === 0) {
       throw new ConflictException({ code: 'MODEL_SOURCE_MISSING', message: 'The semantic model has no connection to read from' });
     }
-    const { candidates: found, skipped } = selectFieldCandidates(model, sources[0].databaseName ?? '', settings);
-    const candidates = await this.locate(found.filter((c) => !c.query), model, sources, skipped);
+    const { candidates: textFields, skipped, timeFields } = selectFieldCandidates(model, sources[0].databaseName ?? '', settings);
+    // Time fields (#854) come on top of the text fields, with the same cap of their own
+    const found = [...textFields, ...timeFields.slice(0, settings.maxFieldsPerOntology)];
+    const rangesOverCap = timeFields.length - Math.min(timeFields.length, settings.maxFieldsPerOntology);
+    const ranges = new Map<string, StoredRange>();
+    let rangesFailed = 0;
+    // A time field keeps its own skip reason: only its range is missing
+    const miss: MissField = (candidate, reason) => {
+      if (candidate.rangeOnly) rangesFailed++;
+      else skipped.push({ dataset: candidate.dataset, field: candidate.field, reason });
+    };
+    const addRange = (candidate: ValueFieldCandidate, min: unknown, max: unknown) => {
+      const range = toTimeRange(min, max);
+      if (range) ranges.set(fieldKey(candidate), { ...range, refreshedAt: new Date() });
+      else {
+        rangesFailed++;
+        this.logger.warn(`Value index: ${candidate.dataset}.${candidate.field} of ontology ${ontologyId} has no readable date range (not ISO dates)`);
+      }
+    };
+    const candidates = await this.locate(found.filter((c) => !c.query), model, sources, miss);
     // Query datasets: the rules first, in code; a refused query is skipped and nothing connects
-    const queryFields = this.prepareQueryDatasets(found.filter((c) => c.query), model, sources, skipped);
+    const queryFields = this.prepareQueryDatasets(found.filter((c) => c.query), model, sources, miss);
     const queryTimeoutMs = (await this.queryTimeoutSeconds()) * 1000;
     const relations = new Map(queryFields.map((q) => [q.dataset, q.relation]));
-    progress.fieldsTotal = (candidates.length + queryFields.reduce((n, q) => n + q.candidates.length, 0)) * 2;
+    // A text field is counted, then read; a time field is read once
+    const toRead = [...candidates.map((c) => c.candidate), ...queryFields.flatMap((q) => q.candidates)];
+    progress.fieldsTotal = toRead.reduce((n, c) => n + (c.rangeOnly ? 1 : 2), 0);
 
-    // ── Count the candidates' distinct values ──
+    // ── Count the text candidates' distinct values, read the range of the time fields ──
     const connections = new Map(candidates.map((c) => [c.candidate, c.connectionId]));
     const counted: Array<{ candidate: ValueFieldCandidate; distinctCount: number }> = [];
     for (const { candidate, connectionId } of candidates) {
@@ -221,10 +260,11 @@ export class ValueIndexService {
         const stats = await this.discoveryService.getColumnStats(
           connectionId, candidate.database, candidate.schema, candidate.table, candidate.column,
         );
-        counted.push({ candidate, distinctCount: Number(stats.data.distinctCount) });
+        if (candidate.rangeOnly) addRange(candidate, stats.data.min, stats.data.max);
+        else counted.push({ candidate, distinctCount: Number(stats.data.distinctCount) });
       } catch (error) {
-        skipped.push({ dataset: candidate.dataset, field: candidate.field, reason: 'stats_failed' });
-        this.logger.warn(`Value index: could not count ${candidate.dataset}.${candidate.field} of ontology ${ontologyId} (${errorName(error)})`);
+        miss(candidate, 'stats_failed');
+        this.logger.warn(`Value index: could not ${readVerb(candidate)} ${candidate.dataset}.${candidate.field} of ontology ${ontologyId} (${errorName(error)})`);
       }
       progress.fieldsDone++;
     }
@@ -235,11 +275,12 @@ export class ValueIndexService {
         await withDatasetRelation(this.discoveryService, relation, { statementTimeoutMs: queryTimeoutMs }, async (session) => {
           for (const candidate of fields) {
             try {
-              counted.push({ candidate, distinctCount: await countDistinct(session, candidate.column) });
+              if (candidate.rangeOnly) addRange(candidate, ...(await minMax(session, candidate.column)));
+              else counted.push({ candidate, distinctCount: await countDistinct(session, candidate.column) });
             } catch (error) {
-              skipped.push({ dataset, field: candidate.field, reason: 'stats_failed' });
+              miss(candidate, 'stats_failed');
               this.logger.warn(
-                `Value index: could not count ${dataset}.${candidate.field} of ontology ${ontologyId} (${relationFailureCode(error)})`,
+                `Value index: could not ${readVerb(candidate)} ${dataset}.${candidate.field} of ontology ${ontologyId} (${relationFailureCode(error)})`,
               );
             }
             done.add(candidate);
@@ -252,7 +293,7 @@ export class ValueIndexService {
         const code = relationFailureCode(error, true);
         const reason = code === INPUT_TOO_LARGE ? INPUT_TOO_LARGE : code === INPUT_TYPE_NOT_SUPPORTED ? INPUT_TYPE_NOT_SUPPORTED : 'source_unavailable';
         for (const candidate of fields.filter((c) => !done.has(c))) {
-          skipped.push({ dataset, field: candidate.field, reason });
+          miss(candidate, reason);
           progress.fieldsDone++;
         }
         this.logger.warn(`Value index: query dataset ${dataset} of ontology ${ontologyId} could not be read (${relationFailureCode(error, true)})`);
@@ -266,12 +307,15 @@ export class ValueIndexService {
     // ── Read and store the values of the selected fields ──
     let fieldsIndexed = 0;
     let valuesStored = 0;
+    const result = (): ValueIndexBuildResult => ({ fieldsIndexed, fieldsSkipped: skipped.length, valuesStored, rangesRead: ranges.size, rangesFailed });
+    const switchedOff = async (): Promise<boolean> => {
+      if ((await this.getSettings()).enabled) return false;
+      this.logger.log(`Value index switched off during the build of ontology ${ontologyId}: stopped`);
+      return true;
+    };
     for (const { candidate, distinctCount } of selected) {
       if (progress.stopped) throw ontologyDeleting();
-      if (!(await this.getSettings()).enabled) {
-        this.logger.log(`Value index switched off during the build of ontology ${ontologyId}: stopped`);
-        return { fieldsIndexed, fieldsSkipped: skipped.length, valuesStored };
-      }
+      if (await switchedOff()) return result();
       try {
         const limit = settings.maxValuesPerField + 1;
         const raw = candidate.query
@@ -307,9 +351,13 @@ export class ValueIndexService {
     }
 
     // ── Record skipped fields, drop what this run did not refresh ──
-    const written = new Set(selected.map((s) => `${s.candidate.dataset}\u0000${s.candidate.field}`));
+    const written = new Set(selected.map((s) => fieldKey(s.candidate)));
     for (const s of skipped) {
-      if (!written.has(`${s.dataset}\u0000${s.field}`)) await this.writeStat(ontologyId, s, runStart);
+      if (written.has(fieldKey(s))) continue;
+      const range = ranges.get(fieldKey(s));
+      // Dates are warehouse values: none is stored once the index is off
+      if (range && (await switchedOff())) return result();
+      await this.writeStat(ontologyId, s, runStart, range);
     }
     await this.prisma.$transaction([
       this.prisma.ontologyFieldValue.deleteMany({ where: { ontologyId, createdAt: { lt: runStart } } }),
@@ -317,9 +365,11 @@ export class ValueIndexService {
     ]);
 
     this.logger.log(
-      `Value index of ontology ${ontologyId}: ${fieldsIndexed} fields indexed, ${skipped.length} skipped, ${valuesStored} values stored in ${Date.now() - runStart.getTime()} ms`,
+      `Value index of ontology ${ontologyId}: ${fieldsIndexed} fields indexed, ${skipped.length} skipped, ${valuesStored} values stored, ` +
+        `date ranges: ${ranges.size} read, ${rangesFailed} failed${rangesOverCap > 0 ? `, ${rangesOverCap} over the field cap` : ''}, ` +
+        `in ${Date.now() - runStart.getTime()} ms`,
     );
-    return { fieldsIndexed, fieldsSkipped: skipped.length, valuesStored };
+    return result();
   }
 
   /**
@@ -332,7 +382,7 @@ export class ValueIndexService {
     candidates: readonly ValueFieldCandidate[],
     model: unknown,
     sources: readonly ModelSource[],
-    skipped: SkippedField[],
+    miss: MissField,
   ): Promise<LocatedCandidate[]> {
     if (sources.length === 1) return candidates.map((candidate) => ({ candidate, connectionId: sources[0].connectionId }));
     const datasets = new Map((definitionOf(model)?.datasets ?? []).map((d: { name: string }) => [d.name, d] as const));
@@ -341,13 +391,13 @@ export class ValueIndexService {
     for (const candidate of candidates) {
       const at = connectionOfDataset(datasets.get(candidate.dataset), sources);
       if (!at) {
-        skipped.push({ dataset: candidate.dataset, field: candidate.field, reason: 'source_unresolved' });
+        miss(candidate, 'source_unresolved');
         continue;
       }
       const key = JSON.stringify([at.connectionId, at.database]);
       if (!opened.has(key)) opened.set(key, await this.canOpen(at.connectionId, at.database));
       if (opened.get(key)) out.push({ candidate: { ...candidate, database: at.database }, connectionId: at.connectionId });
-      else skipped.push({ dataset: candidate.dataset, field: candidate.field, reason: 'source_unavailable' });
+      else miss(candidate, 'source_unavailable');
     }
     return out;
   }
@@ -361,7 +411,7 @@ export class ValueIndexService {
     candidates: readonly ValueFieldCandidate[],
     model: unknown,
     sources: readonly ModelSource[],
-    skipped: SkippedField[],
+    miss: MissField,
   ): QueryDatasetFields[] {
     const datasets: unknown[] = definitionOf(model)?.datasets ?? [];
     const out = new Map<string, QueryDatasetFields>();
@@ -383,7 +433,7 @@ export class ValueIndexService {
         }
       }
       const reason = refused.get(name);
-      if (reason) skipped.push({ dataset: name, field: candidate.field, reason });
+      if (reason) miss(candidate, reason);
       else out.get(name)!.candidates.push(candidate);
     }
     return [...out.values()];
@@ -429,13 +479,13 @@ export class ValueIndexService {
     }, WRITE_TX_OPTIONS);
   }
 
-  /** Record a field that is not indexed (and remove any values it had). */
-  private async writeStat(ontologyId: string, skipped: SkippedField, runStart: Date): Promise<void> {
+  /** Record a field that is not indexed (and remove any values it had), with the range of a time field (#854). */
+  private async writeStat(ontologyId: string, skipped: SkippedField, runStart: Date, range?: StoredRange): Promise<void> {
     const now = new Date(Math.max(Date.now(), runStart.getTime()));
     await this.prisma.$transaction(async (tx) => {
       await lockUnlessDeleting(tx, ontologyId);
       await tx.ontologyFieldValue.deleteMany({ where: { ontologyId, datasetName: skipped.dataset, fieldName: skipped.field } });
-      await this.statUpsert(tx, ontologyId, skipped, false, skipped.reason, now);
+      await this.statUpsert(tx, ontologyId, skipped, false, skipped.reason, now, range);
     }, WRITE_TX_OPTIONS);
   }
 
@@ -446,12 +496,17 @@ export class ValueIndexService {
     indexed: boolean,
     reasonSkipped: string | null,
     refreshedAt: Date,
+    range?: StoredRange,
   ) {
     const data = {
       distinctCount: Number.isFinite(f.distinctCount as number) ? (f.distinctCount as number) : null,
       indexed,
       reasonSkipped,
       refreshedAt,
+      // Always written: a range this build did not read is not kept from an earlier one
+      rangeMin: range?.min ?? null,
+      rangeMax: range?.max ?? null,
+      rangeRefreshedAt: range?.refreshedAt ?? null,
     };
     return tx.ontologyFieldValueStat.upsert({
       where: { ontologyId_datasetName_fieldName: { ontologyId, datasetName: f.dataset, fieldName: f.field } },
@@ -490,6 +545,8 @@ export class ValueIndexService {
         distinctCount: s.distinctCount,
         reasonSkipped: s.reasonSkipped,
         refreshedAt: s.refreshedAt.toISOString(),
+        hasRange: s.rangeMin != null,
+        rangeRefreshedAt: s.rangeRefreshedAt?.toISOString() ?? null,
       })),
     };
   }
@@ -607,6 +664,14 @@ export class ValueIndexService {
   }
 }
 
+function fieldKey(f: { dataset: string; field: string }): string {
+  return `${f.dataset}\u0000${f.field}`;
+}
+
+function readVerb(candidate: ValueFieldCandidate): string {
+  return candidate.rangeOnly ? 'read the date range of' : 'count';
+}
+
 /** The error's class: a driver's text can quote a value, a query or a host. */
 function errorName(error: unknown): string {
   return error instanceof Error ? error.name : 'unknown error';
@@ -662,6 +727,13 @@ function cmp(a: string, b: string): number {
 async function countDistinct(session: RelationSession, column: string): Promise<number> {
   const result = await session.query(`SELECT COUNT(DISTINCT ${quoteColumn(column)}) AS "n" FROM ${session.relation()}`, 1);
   return Number(result.rows[0]?.[0]);
+}
+
+/** Earliest and latest value of one column of a query dataset, as text (#854). Never logged. */
+async function minMax(session: RelationSession, column: string): Promise<[unknown, unknown]> {
+  const q = quoteColumn(column);
+  const result = await session.query(`SELECT CAST(MIN(${q}) AS VARCHAR) AS "min", CAST(MAX(${q}) AS VARCHAR) AS "max" FROM ${session.relation()}`, 1);
+  return [result.rows[0]?.[0], result.rows[0]?.[1]];
 }
 
 /** At most `limit` distinct values of one column of a query dataset, as text. Never logged. */

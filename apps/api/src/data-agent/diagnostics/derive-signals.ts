@@ -44,6 +44,8 @@ const CANNOT_ANSWER_CODES: ReadonlySet<string> = new Set([
   'no_matching_data',
   'no_data_yet',
   'source_changed',
+  // A request to change data (#856)
+  'read_only',
   // Data in several connections (#649)
   'several_connections',
   'connections_not_related',
@@ -121,28 +123,33 @@ const fallback = (name: DiagnosticFallbackName) => name;
  *   origin `repaired`.
  * - `fallback_taken`: `routing.escalated`, `discovery.retrievalMode ===
  *   'lexical'`, `answerCheck.outcome === 'fallback'`,
- *   `research.report.writer === 'rows'`, `research.reflections[].fallback`.
+ *   `research.report.writer === 'rows'`, `research.reflections[].fallback`,
+ *   `research.scope.toolsUnavailable`, `research.subQuestions[].investigation.fallback`.
  * - `stream_fallback`, `llm_retry`, `slow_call`: the trace summaries
- *   (`streamFallback`, `attempts`, `durationMs`); without traces, the
- *   `llm_retry` and `llm_slow` activity events.
+ *   (`streamFallback`, `attempts` and `invalidOutputRetry`, `durationMs`);
+ *   without traces, the `llm_retry` and `llm_slow` activity events.
  * - `llm_timeout`: trace summaries marked `timedOut`, `llm_timeout` activity
  *   events, and `error === 'llm_timeout'` with `failedPhase`.
+ * - `degenerate_output`: the trace summaries' `degenerateOutput`; without
+ *   traces, `llm_retry` with that reason and `llm_timeout` of kind `degenerate`.
  * - `result_truncated`: `stepResults[].sqlResult.truncated`; Deep research:
  *   `research.report.findings[].truncated`.
  * - `guard_fired`: `routing.conceptCoverage`, `routing.ambiguousDate`,
- *   `stepResults[].emptyResultProbe`, `requirements`, `answerCheck`,
+ *   `routing.competingMeasures`,
+ *   `stepResults[].emptyResultProbe`, `periodCoverage.overlap`, `requirements`, `answerCheck`,
  *   `guards.metricConformance` and `stepResults[].metricRepair`,
  *   `guards.sourceChanges.matched`, `guards.datasetsOnly.refusedStatements`, `fanOut[]`.
  * - `check_inconclusive`: `verificationReport.status`, `evidence.checks[]`
  *   (and each finding's), `guards.metricConformance.checked`,
  *   `guards.sourceChanges.checked`, `guards.datasetsOnly.checked`,
  *   `routing.conceptCoverage.checked`, `requirements.checked[]`,
- *   `stepResults[].emptyResultProbe.outcome`, `joinPlan.steps[].joinCheckSource`,
+ *   `stepResults[].emptyResultProbe.outcome`, `periodCoverage.overlap`, `joinPlan.steps[].joinCheckSource`,
  *   `research.corroboration[]`.
  * - `clarification_asked`: the `clarification_needed` status or
  *   `clarificationQuestions`.
  * - `cannot_answer`: `cannotAnswer`, `research.scopeOutcome`.
  * - `budget_exhausted`: `research.report.stoppedBy`.
+ * - `submit_rejected`: `research.subQuestions[].investigation.rejected[]` (#859).
  */
 export function deriveSignals(input: DeriveSignalsInput): DiagnosticSignal[] {
   const out = new SignalList();
@@ -181,11 +188,20 @@ export function deriveSignals(input: DeriveSignalsInput): DiagnosticSignal[] {
     out.add('fallback_taken', { phase: 'explainer', name: fallback('answer_rows') });
   }
   if (report?.writer === 'rows') out.add('fallback_taken', { phase: 'research_report', name: fallback('report_rows') });
+  if (rec(rec(research?.scope)?.toolsUnavailable)) {
+    out.add('fallback_taken', { phase: 'research_scope', name: fallback('concept_tools_unavailable') });
+  }
+  const investigations = list(research?.subQuestions).map((s) => rec(rec(s)?.investigation));
+  out.add(
+    'fallback_taken',
+    { phase: 'research_investigate', name: fallback('investigation_pipeline') },
+    investigations.filter((i) => i?.fallback === 'pipeline').length,
+  );
   for (const r of list(research?.reflections).map(rec)) {
     if (r?.fallback === true) out.add('fallback_taken', { phase: 'research_reflect', name: fallback('reflection') });
   }
 
-  // ── Model calls: stream_fallback, llm_retry, llm_timeout, slow_call ──
+  // ── Model calls: stream_fallback, llm_retry, llm_timeout, degenerate_output, slow_call ──
   const slowMs = typeof input.slowCallSeconds === 'number' && input.slowCallSeconds > 0 ? input.slowCallSeconds * 1000 : 0;
   for (const t of traces) {
     const phase = phaseOf(t.phase);
@@ -193,7 +209,9 @@ export function deriveSignals(input: DeriveSignalsInput): DiagnosticSignal[] {
       out.add('stream_fallback', { phase, name: t.streamFallback });
     }
     if (typeof t.attempts === 'number' && t.attempts > 1) out.add('llm_retry', { phase }, Math.floor(t.attempts) - 1);
+    if (t.invalidOutputRetry === true) out.add('llm_retry', { phase });
     if (t.timedOut === true) out.add('llm_timeout', { phase });
+    if (typeof t.degenerateOutput === 'number') out.add('degenerate_output', { phase }, Math.floor(t.degenerateOutput));
     if (slowMs > 0 && typeof t.durationMs === 'number' && t.durationMs >= slowMs) out.add('slow_call', { phase });
   }
   if (traces.length === 0) {
@@ -202,6 +220,12 @@ export function deriveSignals(input: DeriveSignalsInput): DiagnosticSignal[] {
     for (const e of activity) {
       const phase = phaseOf(e.phase);
       if (e.kind === 'llm_retry') out.add('llm_retry', { phase });
+      if (
+        (e.kind === 'llm_retry' && rec(e.detail)?.reason === 'degenerate_output') ||
+        (e.kind === 'llm_timeout' && rec(e.detail)?.kind === 'degenerate')
+      ) {
+        out.add('degenerate_output', { phase });
+      }
       if (e.kind === 'llm_slow') {
         const call = `${phase ?? ''}|${String(rec(e.detail)?.callIndex ?? slowCalls.size)}`;
         if (!slowCalls.has(call)) {
@@ -235,14 +259,20 @@ export function deriveSignals(input: DeriveSignalsInput): DiagnosticSignal[] {
     if (coverage.checked === true && missing > 0) out.add('guard_fired', { name: guard('conceptCoverage') }, missing);
   }
   const ambiguousDate = rec(routing?.ambiguousDate);
-  if (ambiguousDate && (ambiguousDate.clarified === true || ambiguousDate.roundLimitReached === true)) {
-    out.add('guard_fired', { phase: 'router', name: guard('ambiguousDate') });
+  const competingMeasures = rec(routing?.competingMeasures);
+  // #853: on the analytical tier the Planner runs both guards
+  const ambiguityPhase = routing?.tier === 'analytical' || routing?.fastPath === false ? 'planner' : 'router';
+  for (const [name, outcome] of [['ambiguousDate', ambiguousDate], ['competingMeasures', competingMeasures]] as const) {
+    if (outcome?.clarified === true || outcome?.roundLimitReached === true) out.add('guard_fired', { phase: ambiguityPhase, name: guard(name) });
   }
   for (const r of stepResults) {
     // The probe runs only when a query returned no rows
     if (rec(r.emptyResultProbe)) out.add('guard_fired', { phase: 'executor', stepId: stepIdOf(r.stepId), name: guard('emptyResultProbe') });
     if (rec(r.metricRepair)) out.add('guard_fired', { phase: 'executor', stepId: stepIdOf(r.stepId), name: guard('metricConformance') });
   }
+  // Period coverage (#855): the overlap only, never a date
+  const period = rec(m.periodCoverage);
+  if (period?.overlap === 'none' || period?.overlap === 'partial') out.add('guard_fired', { name: guard('periodCoverage') });
   const requirements = rec(m.requirements);
   const requirementChecks = list(requirements?.checked).map(rec);
   const unmet = requirementChecks.filter((c) => c?.outcome === 'unmet').length;
@@ -286,12 +316,14 @@ export function deriveSignals(input: DeriveSignalsInput): DiagnosticSignal[] {
   if (conformance && conformance.checked === false) out.add('check_inconclusive', { name: guard('metricConformance') });
   if (sourceChanges?.checked === false) out.add('check_inconclusive', { name: guard('sourceChanges') });
   if (datasetsOnly?.checked === false) out.add('check_inconclusive', { name: guard('datasetsOnly') }, Number(datasetsOnly.inconclusive) || 1);
+  if (competingMeasures?.checked === false) out.add('check_inconclusive', { name: guard('competingMeasures') });
   if (coverage && coverage.checked === false) out.add('check_inconclusive', { name: guard('conceptCoverage') });
   out.add(
     'check_inconclusive',
     { name: guard('requirementsCheck') },
     requirementChecks.filter((c) => c?.outcome === 'inconclusive').length,
   );
+  if (period?.overlap === 'inconclusive') out.add('check_inconclusive', { name: guard('periodCoverage') });
   for (const r of stepResults) {
     if (rec(r.emptyResultProbe)?.outcome === 'inconclusive') {
       out.add('check_inconclusive', { phase: 'executor', stepId: stepIdOf(r.stepId), name: guard('emptyResultProbe') });
@@ -310,7 +342,7 @@ export function deriveSignals(input: DeriveSignalsInput): DiagnosticSignal[] {
   // ── clarification_asked ──
   const questions = list(m.clarificationQuestions).length;
   if (input.status === 'clarification_needed' || questions > 0) {
-    const phase = deepResearch ? 'research_scope' : routing?.route === 'clarify' || ambiguousDate?.clarified === true ? 'router' : 'planner';
+    const phase = deepResearch ? 'research_scope' : routing?.route === 'clarify' || ((ambiguousDate?.clarified === true || competingMeasures?.clarified === true) && ambiguityPhase === 'router') ? 'router' : 'planner';
     out.add('clarification_asked', { phase }, Math.max(1, questions));
   }
 
@@ -325,6 +357,13 @@ export function deriveSignals(input: DeriveSignalsInput): DiagnosticSignal[] {
   if (typeof report?.stoppedBy === 'string' && RESEARCH_CAPS.has(report.stoppedBy)) {
     out.add('budget_exhausted', { name: report.stoppedBy });
   }
+
+  // ── submit_rejected (Deep research, investigation loop) ──
+  out.add(
+    'submit_rejected',
+    { phase: 'research_investigate' },
+    investigations.reduce((sum, i) => sum + list(i?.rejected).length, 0),
+  );
 
   return out.list();
 }

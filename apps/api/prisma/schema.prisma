@@ -1125,6 +1125,11 @@ model OntologyFieldValueStat {
   indexed       Boolean  @default(false)
   reasonSkipped String?  @map("reason_skipped") @db.VarChar(50)
   refreshedAt   DateTime @default(now()) @map("refreshed_at") @db.Timestamptz
+  // #854: earliest and latest value of a time field, ISO date or timestamp. Warehouse
+  // values: never logged, never returned by a route. Set time with both null: no date in the column
+  rangeMin         String?   @map("range_min")
+  rangeMax         String?   @map("range_max")
+  rangeRefreshedAt DateTime? @map("range_refreshed_at") @db.Timestamptz
 
   ontology Ontology @relation("OntologyFieldValueStats", fields: [ontologyId], references: [id], onDelete: Cascade)
 
@@ -1694,6 +1699,8 @@ model LlmProvider {
   lastTestedAt    DateTime? @map("last_tested_at") @db.Timestamptz
   lastTestResult  Boolean?  @map("last_test_result")
   lastTestMessage String?   @map("last_test_message")
+  /// The three checks of the last test (#849): `{ connection, structuredOutput, toolCalling }`, each `{ status, message? }`
+  lastTestChecks  Json?     @map("last_test_checks")
   createdByUserId String?   @map("created_by_user_id") @db.Uuid
   updatedByUserId String?   @map("updated_by_user_id") @db.Uuid
   createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz

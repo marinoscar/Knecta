@@ -10,7 +10,14 @@ import {
   ProviderType,
   DatabricksProviderConfig,
 } from './types/provider-config.types';
-import { createOpenAiChatModel } from './openai-chat-factory';
+import {
+  azureResponsesFields,
+  createOpenAiChatModel,
+  MaxCompletionTokensCompletions,
+  type ToolCallingMode,
+} from './openai-chat-factory';
+import { anthropicLimitFields, outputTokenLimit } from './output-limit';
+import type { ProviderTestModels } from './provider-test';
 import {
   getOpenAiCapability,
   lowestEffort,
@@ -61,13 +68,19 @@ export interface LlmModelConfig {
 /**
  * Request options of the provider clients built for one caller (DA5.1).
  * Absent: the client is built as before (`llm.maxRetries`, no time limit, no
- * reasoning summary).
+ * output limit, no reasoning summary).
  */
 export interface ChatClientOptions {
   /** Retries of the provider client; the Data Agent sets 0 and retries in its tracer (visible retries). */
   maxRetries?: number;
   /** Request time limit in ms (`dataAgent.llm.callTimeoutSeconds`); 0 or absent = none. */
   timeoutMs?: number;
+  /**
+   * Most output tokens of one call, reasoning tokens included
+   * (`dataAgent.llm.maxOutputTokens`, `semanticModel.llm.maxOutputTokens`;
+   * DA6.1); 0 or absent = none. Lowered to a known model maximum.
+   */
+  maxOutputTokens?: number;
   /**
    * `dataAgent.activity.reasoningSummary.enabled`: ask for the provider's
    * reasoning summary where the model offers one (OpenAI reasoning models:
@@ -76,6 +89,23 @@ export interface ChatClientOptions {
    * Cortex and Databricks: not requested.
    */
   reasoningSummary?: boolean;
+  /**
+   * #848: the client is for function tools. OpenAI and Azure OpenAI only
+   * (`openai-chat-factory.ts`); the other providers are built as without it.
+   * Set by `getToolCallingModel`.
+   */
+  toolCalling?: ToolCallingMode;
+}
+
+/** The clients of a phase that binds function tools (#848). */
+export interface ToolCallingModel {
+  model: BaseChatModel;
+  /**
+   * The same phase without a reasoning effort, tried once when the provider
+   * refuses the first call's shape (`isToolCallShapeError`). Null when `model`
+   * sends no effort: there is nothing to leave out.
+   */
+  withoutReasoning: BaseChatModel | null;
 }
 
 /** What a phase's model actually sends; recorded on each LLM trace. */
@@ -118,6 +148,22 @@ const SEMANTIC_MODEL_PHASE_RULES: PhaseRules = {
   effortDefaults: SEMANTIC_MODEL_PHASE_EFFORT_DEFAULTS,
   structuredOutputPhases: SEMANTIC_MODEL_STRUCTURED_OUTPUT_PHASES,
 };
+
+/**
+ * The installed clients read what a caller leaves out from environment
+ * variables: the key, the address (`OPENAI_BASE_URL`, `ANTHROPIC_BASE_URL`),
+ * the organisation and project of an OpenAI account, and a second Anthropic
+ * credential (`ANTHROPIC_AUTH_TOKEN`). A provider is called with its own
+ * settings only, so each one is stated (#879): null sends none.
+ */
+const OPENAI_BASE_URL = 'https://api.openai.com/v1';
+const ANTHROPIC_BASE_URL = 'https://api.anthropic.com';
+const NO_OPENAI_ACCOUNT = { organization: null, project: null };
+
+/** A missing, empty or blank credential. The clients take an empty string as set. */
+function isBlank(credential: unknown): boolean {
+  return typeof credential !== 'string' || credential.trim() === '';
+}
 
 @Injectable()
 export class LlmService {
@@ -170,9 +216,34 @@ export class LlmService {
    * Create a model from a raw (already decrypted) config object.
    * Used by the test endpoint which already holds the decrypted config.
    */
-  getChatModelFromConfig(type: string, config: any): BaseChatModel {
+  getChatModelFromConfig(type: string, config: any, client?: ChatClientOptions): BaseChatModel {
     const maxRetries = this.configService.get<number>('llm.maxRetries') ?? 3;
-    return this.createModelFromDbConfig(type, config, undefined, maxRetries);
+    return this.createModelFromDbConfig(type, config, undefined, maxRetries, client);
+  }
+
+  /**
+   * The models of the provider test (#849): the provider's own model, and the
+   * Data Agent's `router` and `research_scope` models as `agentConfig`
+   * (`agentConfigs.dataAgent[type]`) sets them. Built from the given config, so
+   * a disabled provider is tested itself, never the environment's fallback.
+   */
+  getProviderTestModels(
+    type: string,
+    config: any,
+    agentConfig: LlmModelConfig | undefined,
+    client: ChatClientOptions,
+  ): ProviderTestModels {
+    const tested = new LlmService(this.configService, {
+      getDecryptedConfig: async () => config,
+    } as unknown as LlmProviderService);
+    return {
+      connection: async () => this.getChatModelFromConfig(type, config, { ...client, reasoningSummary: false }),
+      structuredOutput: async () => {
+        const { config: resolved } = await tested.resolvePhaseConfig(type, agentConfig, 'router');
+        return tested.getChatModel(type, resolved, client);
+      },
+      toolCalling: () => tested.getToolCallingModel(type, agentConfig, 'research_scope', client),
+    };
   }
 
   async getDefaultProvider(): Promise<string> {
@@ -376,6 +447,32 @@ export class LlmService {
   }
 
   /**
+   * The model of one Data Agent phase for binding function tools (#848). With
+   * a reasoning effort, OpenAI and Azure OpenAI (where the API version has it)
+   * use the Responses API: Chat Completions refuses tools with an effort on
+   * newer models. Call it with `invoke`: a streamed reply does not carry the
+   * reasoning the next turn sends back. Structured calls keep the model of
+   * `getPhaseModels`.
+   */
+  async getToolCallingModel(
+    provider: string | undefined,
+    config: LlmModelConfig | undefined,
+    phase: PhaseModelKey,
+    client?: ChatClientOptions,
+  ): Promise<ToolCallingModel> {
+    const { config: resolved, info } = await this.resolvePhaseConfig(provider, config, phase);
+    const providerType = await this.resolveProviderType(provider);
+    const sendsEffort =
+      (providerType === 'openai' || providerType === 'azure_openai') && info.reasoningEffort !== null;
+    return {
+      model: await this.getChatModel(provider, resolved, { ...client, toolCalling: 'reasoning' }),
+      withoutReasoning: sendsEffort
+        ? await this.getChatModel(provider, resolved, { ...client, toolCalling: 'no_reasoning' })
+        : null,
+    };
+  }
+
+  /**
    * One model per Data Agent phase plus the provider-level `default` model.
    * Phases that resolve to the same settings share one model instance.
    */
@@ -397,9 +494,11 @@ export class LlmService {
   async getSemanticModelPhaseModels(
     provider: string | undefined,
     config: LlmModelConfig | undefined,
+    /** DA6.1: the output-token limit of `semanticModel.llm`. Absent: none. */
+    client?: ChatClientOptions,
   ): Promise<SemanticModelPhaseModels> {
     const keys: SemanticModelPhaseKey[] = ['default', ...SEMANTIC_MODEL_PHASES];
-    return this.buildPhaseModels(provider, config, keys, SEMANTIC_MODEL_PHASE_RULES);
+    return this.buildPhaseModels(provider, config, keys, SEMANTIC_MODEL_PHASE_RULES, client);
   }
 
   private async buildPhaseModels<K extends string>(
@@ -480,23 +579,24 @@ export class LlmService {
     switch (resolvedType) {
       case 'openai': {
         const { apiKey, model: defaultModel } = dbConfig;
-        if (!apiKey)
+        if (isBlank(apiKey))
           throw new BadRequestException('OpenAI API key not configured');
         const model =
           runtimeConfig?.model || defaultModel || DEFAULT_MODELS.openai;
         return createOpenAiChatModel({
-          fields: { openAIApiKey: apiKey, modelName: model, maxRetries, ...(timeout ? { timeout } : {}) },
+          fields: { apiKey, modelName: model, maxRetries, configuration: { baseURL: OPENAI_BASE_URL, ...NO_OPENAI_ACCOUNT }, ...(timeout ? { timeout } : {}), ...maxTokensField(model, client) },
           capabilityModel: model,
           reasoningLevel: runtimeConfig?.reasoningLevel,
           temperature: runtimeConfig?.temperature,
           effortIsDefault: runtimeConfig?.effortIsDefault,
           reasoningSummary: client?.reasoningSummary === true,
+          toolCalling: client?.toolCalling,
         }).model;
       }
 
       case 'anthropic': {
         const { apiKey, model: defaultModel } = dbConfig;
-        if (!apiKey)
+        if (isBlank(apiKey))
           throw new BadRequestException('Anthropic API key not configured');
         const model =
           runtimeConfig?.model ||
@@ -518,7 +618,7 @@ export class LlmService {
           anthropicApiKey: apiKey,
           modelName: model,
           maxRetries,
-          ...(timeout ? { clientOptions: { timeout } } : {}),
+          clientOptions: { baseURL: ANTHROPIC_BASE_URL, authToken: null, ...(timeout ? { timeout } : {}) },
         };
         // Only set temperature if thinking is NOT enabled
         if (!thinkingEnabled) opts.temperature = temperature;
@@ -536,6 +636,8 @@ export class LlmService {
             };
           }
         }
+        const limit = anthropicLimitFields(model, client?.maxOutputTokens, opts.thinking, timeout);
+        Object.assign(opts, limit, { clientOptions: { ...opts.clientOptions, ...limit.clientOptions } });
         return new ChatAnthropic(opts);
       }
 
@@ -547,7 +649,7 @@ export class LlmService {
           apiVersion,
           model: defaultModel,
         } = dbConfig;
-        if (!apiKey || !endpoint || !deployment) {
+        if (isBlank(apiKey) || !endpoint || !deployment) {
           throw new BadRequestException(
             'Azure OpenAI not fully configured',
           );
@@ -555,17 +657,24 @@ export class LlmService {
         const model = runtimeConfig?.model || defaultModel || deployment;
         const version = apiVersion || '2024-02-01';
 
-        return createOpenAiChatModel({
-          fields: {
-            openAIApiKey: apiKey,
-            maxRetries,
-            ...(timeout ? { timeout } : {}),
-            configuration: {
-              baseURL: `${endpoint}/openai/deployments/${deployment}`,
-              defaultQuery: { 'api-version': version },
-              defaultHeaders: { 'api-key': apiKey },
-            },
+        const fields = {
+          apiKey,
+          maxRetries,
+          ...(timeout ? { timeout } : {}),
+          ...maxTokensField(model, client),
+          configuration: {
+            ...NO_OPENAI_ACCOUNT,
+            baseURL: `${endpoint}/openai/deployments/${deployment}`,
+            defaultQuery: { 'api-version': version },
+            defaultHeaders: { 'api-key': apiKey },
           },
+        };
+        const responsesFields = azureResponsesFields(fields, { endpoint, deployment, apiVersion: version });
+
+        return createOpenAiChatModel({
+          fields,
+          // #848: without the Responses API a tool call starts on Chat Completions, as before
+          ...(client?.toolCalling === 'no_reasoning' || responsesFields ? { toolCalling: client?.toolCalling, responsesFields } : {}),
           capabilityModel: model,
           reasoningLevel: runtimeConfig?.reasoningLevel,
           temperature: runtimeConfig?.temperature,
@@ -575,7 +684,7 @@ export class LlmService {
 
       case 'snowflake_cortex': {
         const { account: rawAccount, pat, model: defaultModel } = dbConfig;
-        if (!rawAccount || !pat) {
+        if (!rawAccount || isBlank(pat)) {
           throw new BadRequestException(
             'Snowflake Cortex not fully configured',
           );
@@ -591,25 +700,31 @@ export class LlmService {
           DEFAULT_MODELS.snowflake_cortex;
         const temperature = runtimeConfig?.temperature ?? 0;
 
-        return new ChatOpenAI({
-          openAIApiKey: pat,
+        const fields = {
+          apiKey: pat,
           modelName: model,
           maxRetries,
           ...(timeout ? { timeout } : {}),
+          ...maxTokensField(model, client),
           temperature,
           configuration: {
+            ...NO_OPENAI_ACCOUNT,
             baseURL: `https://${account}.snowflakecomputing.com/api/v2/cortex/v1`,
             defaultHeaders: {
               'X-Snowflake-Authorization-Token-Type':
                 'PROGRAMMATIC_ACCESS_TOKEN',
             },
           },
-        });
+        };
+        // Cortex refuses `max_tokens`: the limit goes as `max_completion_tokens`
+        return new ChatOpenAI(
+          'maxTokens' in fields ? { ...fields, completions: new MaxCompletionTokensCompletions(fields) } : fields,
+        );
       }
 
       case 'databricks': {
         const { host, token, endpoint } = dbConfig as DatabricksProviderConfig;
-        if (!host || !token || !endpoint) {
+        if (!host || isBlank(token) || !endpoint) {
           throw new BadRequestException(
             'Databricks not fully configured',
           );
@@ -617,13 +732,15 @@ export class LlmService {
         const temperature = runtimeConfig?.temperature ?? 0;
 
         return new ChatOpenAI({
-          openAIApiKey: token,
+          apiKey: token,
           // A per-phase or agent-level model names another serving endpoint
           modelName: runtimeConfig?.model || endpoint,
           maxRetries,
           ...(timeout ? { timeout } : {}),
+          ...maxTokensField(runtimeConfig?.model || endpoint, client),
           temperature,
           configuration: {
+            ...NO_OPENAI_ACCOUNT,
             baseURL: `https://${host}/serving-endpoints`,
           },
         });
@@ -650,19 +767,20 @@ export class LlmService {
     switch (provider) {
       case 'openai': {
         const apiKey = this.configService.get<string>('llm.openai.apiKey');
-        if (!apiKey)
+        if (isBlank(apiKey))
           throw new BadRequestException('OpenAI API key not configured');
         const model =
           config?.model ||
           this.configService.get<string>('llm.openai.model') ||
           'gpt-4o';
         return createOpenAiChatModel({
-          fields: { openAIApiKey: apiKey, modelName: model, maxRetries, ...(timeout ? { timeout } : {}) },
+          fields: { apiKey, modelName: model, maxRetries, ...(timeout ? { timeout } : {}), ...maxTokensField(model, client) },
           capabilityModel: model,
           reasoningLevel: config?.reasoningLevel,
           temperature: config?.temperature,
           effortIsDefault: config?.effortIsDefault,
           reasoningSummary: client?.reasoningSummary === true,
+          toolCalling: client?.toolCalling,
         }).model;
       }
 
@@ -670,7 +788,7 @@ export class LlmService {
         const apiKey = this.configService.get<string>(
           'llm.anthropic.apiKey',
         );
-        if (!apiKey)
+        if (isBlank(apiKey))
           throw new BadRequestException('Anthropic API key not configured');
         const model =
           config?.model ||
@@ -692,7 +810,7 @@ export class LlmService {
           anthropicApiKey: apiKey,
           modelName: model,
           maxRetries,
-          ...(timeout ? { clientOptions: { timeout } } : {}),
+          clientOptions: { authToken: null, ...(timeout ? { timeout } : {}) },
         };
         if (!thinkingEnabled) opts.temperature = temperature;
         if (thinkingEnabled) {
@@ -706,6 +824,8 @@ export class LlmService {
             };
           }
         }
+        const limit = anthropicLimitFields(model, client?.maxOutputTokens, opts.thinking, timeout);
+        Object.assign(opts, limit, { clientOptions: { ...opts.clientOptions, ...limit.clientOptions } });
         return new ChatAnthropic(opts);
       }
 
@@ -721,21 +841,28 @@ export class LlmService {
           this.configService.get<string>('llm.azure.apiVersion') ||
           '2024-02-01';
 
-        if (!apiKey || !endpoint || !deployment) {
+        if (isBlank(apiKey) || !endpoint || !deployment) {
           throw new BadRequestException('Azure OpenAI not fully configured');
         }
 
-        return createOpenAiChatModel({
-          fields: {
-            openAIApiKey: apiKey,
-            maxRetries,
-            ...(timeout ? { timeout } : {}),
-            configuration: {
-              baseURL: `${endpoint}/openai/deployments/${deployment}`,
-              defaultQuery: { 'api-version': apiVersion },
-              defaultHeaders: { 'api-key': apiKey },
-            },
+        const fields = {
+          apiKey,
+          maxRetries,
+          ...(timeout ? { timeout } : {}),
+          ...maxTokensField(deployment, client),
+          configuration: {
+            ...NO_OPENAI_ACCOUNT,
+            baseURL: `${endpoint}/openai/deployments/${deployment}`,
+            defaultQuery: { 'api-version': apiVersion },
+            defaultHeaders: { 'api-key': apiKey },
           },
+        };
+        const responsesFields = azureResponsesFields(fields, { endpoint, deployment, apiVersion });
+
+        return createOpenAiChatModel({
+          fields,
+          // #848: without the Responses API a tool call starts on Chat Completions, as before
+          ...(client?.toolCalling === 'no_reasoning' || responsesFields ? { toolCalling: client?.toolCalling, responsesFields } : {}),
           capabilityModel: deployment,
           reasoningLevel: config?.reasoningLevel,
           temperature: config?.temperature,
@@ -813,4 +940,10 @@ export class LlmService {
  */
 function summarizedThinking(client?: ChatClientOptions): { display?: 'summarized' } {
   return client?.reasoningSummary ? { display: 'summarized' } : {};
+}
+
+/** The output-token limit as the `maxTokens` field of the OpenAI clients (DA6.1); nothing without a limit. */
+function maxTokensField(model: string | undefined, client?: ChatClientOptions): { maxTokens?: number } {
+  const maxTokens = outputTokenLimit(model, client?.maxOutputTokens);
+  return maxTokens === undefined ? {} : { maxTokens };
 }

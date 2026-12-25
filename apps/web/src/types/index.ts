@@ -54,7 +54,8 @@ export type DataAgentModelPhase =
   | 'explainer'
   | 'chart'
   | 'research_scope'
-  | 'research_reflect';
+  | 'research_reflect'
+  | 'research_investigate';
 
 export interface AgentPhaseConfig {
   model?: string;
@@ -206,6 +207,19 @@ export interface ResearchSettings {
   maxParallel: number;
   budgetUsd: number;
   intermediateRowCap: number;
+  /** Absent only in a response of an older API. */
+  investigation?: ResearchInvestigationSettings;
+}
+
+/**
+ * How a sub-question is investigated (#858): in one pass (`pipeline`), or with
+ * the agent searching again and probing (`tools`), and its limits per sub-question.
+ */
+export interface ResearchInvestigationSettings {
+  mode: 'pipeline' | 'tools';
+  maxToolCallsPerSubQuestion: number;
+  maxProbesPerSubQuestion: number;
+  probeRowCap: number;
 }
 
 /**
@@ -251,12 +265,18 @@ export interface SemanticModelTracesSettings {
   retentionDays: number;
 }
 
+/** `semanticModel.llm` (#845): the most output tokens one model call may write (0 = no limit, else 1,000 to 128,000). */
+export interface SemanticModelLlmSettings {
+  maxOutputTokens: number;
+}
+
 export interface SemanticModelSystemSettings {
   domains?: SemanticModelDomainsSettings;
   queryDatasets?: Partial<Omit<SemanticModelQueryDatasetsSettings, 'ai'>> & { ai?: { enabled?: boolean } };
   describe?: { columnsPerCall: number };
   crossSource?: SemanticModelCrossSourceSettings;
   traces?: SemanticModelTracesSettings;
+  llm?: SemanticModelLlmSettings;
   [key: string]: unknown;
 }
 
@@ -271,9 +291,17 @@ export interface ActivitySettings {
   reasoningSummary: { enabled: boolean };
 }
 
-/** `dataAgent.llm`: the time limit of one model call (0 = no limit, else 10-1800 s). */
+/**
+ * `dataAgent.llm`: the limits of one model call; 0 is no limit for each. The
+ * time without a new part of the reply (10-1800 s), the time of the whole
+ * reply (30-3600 s, #846), the blank characters in a row (500-100,000, #846)
+ * and the output tokens (1,000-128,000, #845).
+ */
 export interface DataAgentLlmSettings {
   callTimeoutSeconds: number;
+  callMaxSeconds: number;
+  degenerateOutputChars: number;
+  maxOutputTokens: number;
 }
 
 export interface DataAgentSystemSettings {
@@ -284,12 +312,39 @@ export interface DataAgentSystemSettings {
   llm?: DataAgentLlmSettings;
   diagnostics?: DiagnosticsSettings;
   /** Answer-time guards; only those the web edits are typed. */
-  guards?: { sourceChanges?: SourceChangesGuardSettings; datasetsOnly?: DatasetsOnlyGuardSettings; [key: string]: unknown };
+  guards?: { sourceChanges?: SourceChangesGuardSettings; datasetsOnly?: DatasetsOnlyGuardSettings; periodCoverage?: PeriodCoverageGuardSettings; competingMeasures?: CompetingMeasuresGuardSettings; [key: string]: unknown };
   [key: string]: unknown;
+}
+
+/** `dataAgent.guards.competingMeasures` (#853): ask which dataset to use when several hold the measure; default off. */
+export interface CompetingMeasuresGuardSettings {
+  enabled: boolean;
+}
+
+/** `metadata.periodCoverage` (#855). Dates are ISO days, both ends included; null is an open or unknown end. */
+export interface PeriodCoverage {
+  overlap: 'full' | 'partial' | 'none' | 'inconclusive';
+  filters: Array<{
+    dataset: string;
+    field: string;
+    requested: { from: string | null; to: string | null };
+    covered: { min: string | null; max: string | null };
+    overlap: 'full' | 'partial' | 'none' | 'inconclusive';
+    reason?: string;
+    /** The day the covered dates were read, when that was before the answer. */
+    readOn?: string;
+    subQuestionId?: string;
+  }>;
+  reason?: string;
 }
 
 /** `dataAgent.guards.datasetsOnly` (#736): a query that reads anything but a dataset is not run; default on. */
 export interface DatasetsOnlyGuardSettings {
+  enabled: boolean;
+}
+
+/** `dataAgent.guards.periodCoverage` (#855): compares the period of a question with the dates the data has; default on. */
+export interface PeriodCoverageGuardSettings {
   enabled: boolean;
 }
 
@@ -678,6 +733,29 @@ export interface LLMProviderInfo {
   lastTestedAt?: string;
   lastTestResult?: boolean;
   lastTestMessage?: string;
+  /** Null when never tested, or last tested before the checks existed (#849). */
+  lastTestChecks?: LlmProviderTestChecks | null;
+}
+
+export type LlmTestCheckStatus = 'passed' | 'failed' | 'skipped';
+
+export interface LlmTestCheck {
+  status: LlmTestCheckStatus;
+  message?: string;
+}
+
+/** What a provider test checks: a plain call, a structured reply and a function tool call. */
+export interface LlmProviderTestChecks {
+  connection: LlmTestCheck;
+  structuredOutput: LlmTestCheck;
+  toolCalling: LlmTestCheck;
+}
+
+/** `success` is the result of the connection check alone. */
+export interface LlmProviderTestResult {
+  success: boolean;
+  message: string;
+  checks: LlmProviderTestChecks;
 }
 
 export interface LLMProviderDetail extends LLMProviderInfo {
@@ -1191,7 +1269,7 @@ export type SharedEvidence = Omit<Evidence, 'queries' | 'verifiedQuery'> & {
 
 // ─── Executed queries (DA4.20, #353): mirrors apps/api/src/data-agent/agent/executed-queries/types.ts ───
 
-export type ExecutedQueryKind = 'answer' | 'reconcile' | 'probe' | 'corroboration' | 'combine';
+export type ExecutedQueryKind = 'answer' | 'reconcile' | 'probe' | 'corroboration' | 'combine' | 'exploration';
 export type ExecutedQueryOrigin = 'model' | 'compiled' | 'repaired' | 'code';
 
 /** One statement that ran for an answer, in run order (`metadata.executedQueries`). */
@@ -1222,10 +1300,12 @@ export interface ExecutedQuery {
   error?: string;
   /** The connection it ran on, in a model with several; absent on a combine query (#649). */
   sourceKey?: string;
+  /** What a probe of the investigation loop looked at (kind `exploration`, #860): text of a model, shown as plain text. */
+  purpose?: string;
 }
 
 /** An executed query of a shared message: no ids or timings. */
-export type SharedExecutedQuery = Pick<ExecutedQuery, 'sql' | 'kind' | 'origin' | 'rowCount' | 'queryDatasets'> & {
+export type SharedExecutedQuery = Pick<ExecutedQuery, 'sql' | 'kind' | 'origin' | 'rowCount' | 'queryDatasets' | 'purpose'> & {
   standaloneSql?: string;
   runnableOnSource?: boolean;
 };
@@ -1296,6 +1376,7 @@ export interface DataAgentFeatures {
 export type ResearchPhase =
   | 'research_scope'
   | 'research_reflect'
+  | 'research_investigate'
   | 'research_combine'
   | 'research_corroborate'
   | 'research_report'
@@ -1338,6 +1419,8 @@ export interface ResearchBrief {
   alternatives?: ResearchAlternative[];
   dropped: { concepts: number; subQuestions: number };
   toolCalls: number;
+  /** The concept tools ran without a reasoning effort (#848). */
+  toolsFallback?: 'no_reasoning';
 }
 
 /** Why data of several connections could not be brought together (#649): `cannotAnswer.reason`, or a sub-question's. */
@@ -1454,6 +1537,20 @@ export interface ResearchReflection {
   fallback?: boolean;
 }
 
+/** What the investigation loop did for one sub-question (docs/specs/DATA_AGENT_RESEARCH.md section 11). */
+export interface ResearchInvestigation {
+  mode: 'pipeline' | 'tools';
+  toolCalls: number;
+  retrieves: number;
+  probes: number;
+  submits: number;
+  rejected: Array<{ code: string }>;
+  /** The model could not call the tools: the sub-question was answered in one pass. */
+  fallback?: 'pipeline';
+  /** Its data is on several connections: it was answered in one pass. */
+  crossSource?: 'pipeline';
+}
+
 /** `metadata.research` of a Deep research message. */
 export interface MessageResearchMetadata {
   brief: ResearchBrief | null;
@@ -1468,6 +1565,8 @@ export interface MessageResearchMetadata {
     maxDurationSeconds: number;
     budgetUsd: number;
     intermediateRowCap: number;
+    /** Absent on messages stored before #858. */
+    investigation?: ResearchInvestigationSettings;
   };
   corroboration?: Array<{
     findingId: string;
@@ -1478,7 +1577,11 @@ export interface MessageResearchMetadata {
     secondRoute: ResearchCorroborationCheck;
   }>;
   droppedSubQuestions?: Array<{ subQuestionId: string; reason: string }>;
+  /** Per sub-question, what the investigation loop did (#859); absent on older messages. */
+  subQuestions?: Array<{ subQuestionId: string; investigation?: ResearchInvestigation }>;
   scopeOutcome: 'brief' | 'clarification' | 'cannot_answer' | 'failed';
+  /** Present when the concept tools could not run (#848). */
+  scope?: { toolsUnavailable: { code: 'tools_not_supported' | 'model_error' } };
   budget?: ResearchBudgetSnapshot;
 }
 
@@ -1547,6 +1650,8 @@ export interface DataChatMessage {
     mode?: AgentMode;
     /** What the agent did, for the activity log after a reload (DA5.1, #471); absent on older messages. */
     activity?: DataAgentActivityRecord[];
+    /** The message replied to a clarification (#850): `isReply`, and the rounds of its chain. */
+    resolvedQuestion?: { isReply: boolean; rounds: number };
     /** Deep research run (DA4.15): brief, located sub-questions, reflections, report, limits, budget. */
     research?: MessageResearchMetadata;
     /** The answer's SQL matched this verified query of the ontology (DA2.15). */
@@ -1554,18 +1659,29 @@ export interface DataChatMessage {
     /** How the fast path routed the question (DA2.13); absent on older messages. */
     routing?: {
       fastPath: boolean;
-      route: 'conversational' | 'clarify' | 'simple' | 'analytical' | 'information' | null;
-      tier: 'conversational' | 'clarify' | 'simple' | 'analytical' | 'information';
+      route: 'conversational' | 'clarify' | 'simple' | 'analytical' | 'information' | 'write_request' | null;
+      tier: 'conversational' | 'clarify' | 'simple' | 'analytical' | 'information' | 'write_request';
       escalated: boolean;
       escalationReason?: string | null;
       repairs: number;
       violations?: string[];
       fanOut?: string;
       /** Question concepts the ontology has no match for (DA3.3); absent on older messages. */
-      conceptCoverage?: { checked: boolean; missing: string[] };
+      conceptCoverage?: {
+        checked: boolean;
+        missing: string[];
+        /** Counts of the check (#852); absent when zero or on older messages. */
+        unresolved?: number;
+        unresolvedFilters?: number;
+        reclassified?: number;
+        /** The second look for the missing concepts; absent when there was none. */
+        retried?: { phrases: number; recovered: number; failed?: true };
+      };
     };
     /** Explicit requirements of the question checked against the SQL (DA3.3); absent when the guard is off. */
     requirements?: RequirementsCheck;
+    /** The period asked for and the dates the data covers (#855); absent when no query has a period or the guard is off. */
+    periodCoverage?: PeriodCoverage;
     /** Limitations of the answer, built in code (`utils/result-caveats.ts`); shown under the answer (DA4.5). */
     caveats?: string[];
     /** Evidence receipt of a data answer (DA4.4); absent on other messages and older ones. */
@@ -1924,7 +2040,17 @@ export type DataAgentActivityKind =
   | 'concept_lookup'
   | 'data_located'
   | 'combine_started'
-  | 'corroboration_checked';
+  | 'corroboration_checked'
+  // Investigation loop of a sub-question (#859)
+  | 'retrieve_done'
+  | 'probe_done'
+  | 'submit_checked';
+
+/** Why a model call is asked for again: `llm_retry.reason` (#846). */
+export type LlmRetryReason = 'timeout' | 'total_timeout' | 'degenerate_output' | 'output_limit' | 'error' | 'invalid_output';
+
+/** Which limit stopped a model call: `llm_timeout.kind` (#846). */
+export type LlmStopKind = 'idle' | 'total' | 'degenerate';
 
 /** One stored activity event: `metadata.activity` of a finished answer (at most 200). */
 export interface DataAgentActivityRecord {

@@ -29,7 +29,7 @@ The LLM Providers feature replaces the env-var-only approach to LLM configuratio
 - **Five provider types**: OpenAI, Anthropic, Azure OpenAI, Snowflake Cortex, Databricks.
 - **Env var fallback**: When no DB provider is configured for a given type, `LlmService` falls back to legacy env vars (OpenAI, Anthropic, Azure only).
 - **Default provider**: One provider can be flagged as the system default; switching default is atomic (transaction clears existing default before setting new one).
-- **Test connection**: Admins can test a provider by invoking the underlying LLM with a minimal prompt.
+- **Test**: Admins can test a provider: the connection, a structured reply and a function tool call, the last two with the model and effort the Data Agent would use.
 - **Per-agent tuning**: System settings store per-agent, per-provider overrides for model, temperature, and reasoning level (`agentConfigs`).
 - **Config masking**: Sensitive fields (API keys, tokens) are replaced with `********` in all API responses.
 - **In-memory caching**: Decrypted configs and the enabled-providers list are cached for 60 seconds; invalidated on any mutation.
@@ -132,6 +132,7 @@ model LlmProvider {
   lastTestedAt    DateTime? @map("last_tested_at") @db.Timestamptz
   lastTestResult  Boolean?  @map("last_test_result")
   lastTestMessage String?   @map("last_test_message")
+  lastTestChecks  Json?     @map("last_test_checks")
   createdByUserId String?   @map("created_by_user_id") @db.Uuid
   updatedByUserId String?   @map("updated_by_user_id") @db.Uuid
   createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz
@@ -155,9 +156,10 @@ model LlmProvider {
 | `enabled` | BOOLEAN | Whether this provider is available for use |
 | `isDefault` | BOOLEAN | Whether this is the system default provider |
 | `encryptedConfig` | TEXT | AES-256-GCM encrypted JSON config blob |
-| `lastTestedAt` | TIMESTAMPTZ | Timestamp of most recent connection test |
-| `lastTestResult` | BOOLEAN | `true` = last test passed, `false` = failed, `null` = never tested |
+| `lastTestedAt` | TIMESTAMPTZ | Timestamp of most recent test |
+| `lastTestResult` | BOOLEAN | Result of the last test's `connection` check: `true` = passed, `false` = failed, `null` = never tested |
 | `lastTestMessage` | TEXT | Message from the last test (success string or error excerpt, max 500 chars) |
+| `lastTestChecks` | JSONB | The three checks of the last test (see [the test endpoint](#post-apillmprovidersidtest)); `null` = never tested, or last tested before the checks existed |
 | `createdByUserId` | UUID | User who created this record (nullable, SetNull on user delete) |
 | `updatedByUserId` | UUID | User who last updated this record |
 | `createdAt` | TIMESTAMPTZ | Record creation timestamp |
@@ -311,7 +313,7 @@ List all enabled providers. Used by the frontend model selector and agent config
 }
 ```
 
-Note: This endpoint returns the `LLMProviderInfo` shape (no `config` field). Sensitive credentials are not exposed.
+Note: This endpoint returns the `LLMProviderInfo` shape (no `config` field). Sensitive credentials are not exposed. For a caller with `llm_providers:write`, each provider also has `lastTestedAt`, `lastTestResult`, `lastTestMessage` and `lastTestChecks`; other callers do not get them, because a provider's error text can name an account or a deployment.
 
 ---
 
@@ -359,6 +361,7 @@ Create a new LLM provider. Only one provider per type is allowed.
     "lastTestedAt": null,
     "lastTestResult": null,
     "lastTestMessage": null,
+    "lastTestChecks": null,
     "createdAt": "2026-03-06T00:00:00Z",
     "updatedAt": "2026-03-06T00:00:00Z"
   }
@@ -398,6 +401,11 @@ Get full provider details including masked config. Intended for the admin edit f
     "lastTestedAt": "2026-03-06T12:00:00Z",
     "lastTestResult": true,
     "lastTestMessage": "Connection successful",
+    "lastTestChecks": {
+      "connection": { "status": "passed" },
+      "structuredOutput": { "status": "passed" },
+      "toolCalling": { "status": "passed" }
+    },
     "createdAt": "2026-03-06T00:00:00Z",
     "updatedAt": "2026-03-06T00:00:00Z"
   }
@@ -455,7 +463,19 @@ Delete a provider record. There is no cascade effect on other tables. Agents pre
 
 ### POST /api/llm/providers/:id/test
 
-Test connectivity for an existing provider by invoking the LLM with a minimal prompt (`'Say "hello" in one word.'`). Records the test result and timestamp on the provider row regardless of outcome.
+Test an existing provider, enabled or not, with its own stored config. Records the result and timestamp on the provider row regardless of outcome. The checks (`apps/api/src/llm/provider-test.ts`) run in this order:
+
+| Check | Model | Passes when |
+|---|---|---|
+| `connection` | The provider's own model | It answers `'Say "hello" in one word.'` |
+| `structuredOutput` | The Data Agent's `router` phase (`agentConfigs.dataAgent[type]`) | It replies in a small schema (`withStructuredOutput`) |
+| `toolCalling` | The Data Agent's `research_scope` phase, as `getToolCallingModel` builds it | It calls the one function tool it is given |
+
+- Each check has 30 seconds, retries included, and 2,000 output tokens. nginx waits 120 seconds for this route.
+- When `connection` fails, the other two are `skipped`.
+- `toolCalling` is tried once without reasoning when the provider refuses tools together with a reasoning effort, as a Deep research answer does. It then passes, and its `message` says so.
+- A reply cut at the output limit and a check past its time limit are `failed`, with that as the message.
+- With `dataAgent.activity.reasoningSummary.enabled` on, the last two checks ask for a reasoning summary, as the Data Agent does.
 
 **Permission**: `llm_providers:write`
 
@@ -464,22 +484,35 @@ Test connectivity for an existing provider by invoking the LLM with a minimal pr
 {
   "data": {
     "success": true,
-    "message": "Connection successful"
+    "message": "Connection successful",
+    "checks": {
+      "connection": { "status": "passed" },
+      "structuredOutput": { "status": "passed" },
+      "toolCalling": {
+        "status": "failed",
+        "message": "400 Function tools with reasoning_effort are not supported in /v1/chat/completions."
+      }
+    }
   }
 }
 ```
 
-On failure:
+When the connection fails:
 ```json
 {
   "data": {
     "success": false,
-    "message": "Error: 401 Unauthorized - Invalid API key"
+    "message": "401 Unauthorized",
+    "checks": {
+      "connection": { "status": "failed", "message": "401 Unauthorized" },
+      "structuredOutput": { "status": "skipped", "message": "Not run: the connection failed." },
+      "toolCalling": { "status": "skipped", "message": "Not run: the connection failed." }
+    }
   }
 }
 ```
 
-The error message is truncated to 500 characters. The endpoint returns HTTP 201 regardless of test outcome; the `success` boolean in the response body indicates the test result.
+`success` and `message` are those of `connection` alone; `status` is `passed`, `failed` or `skipped`. A message is cut at 500 characters, after the provider's credentials (`SENSITIVE_FIELDS`), and a shortened key the provider quotes back, are replaced with `[hidden]`. The endpoint returns HTTP 201 regardless of test outcome.
 
 **Error Responses**:
 - `404 Not Found` — provider ID does not exist
@@ -499,6 +532,24 @@ interface LlmModelConfig {
   phases?: AgentPhasesConfig; // Data Agent per-phase overrides (read by the phase methods only)
 }
 ```
+
+### Credential and host of each client (#879)
+
+Every chat client is called with the credential and the address of its own provider, and with nothing else.
+
+| Provider | Credential of a saved provider | Credential from the environment | Host |
+|---|---|---|---|
+| OpenAI | `apiKey` | `OPENAI_API_KEY` | `api.openai.com` |
+| Anthropic | `apiKey` | `ANTHROPIC_API_KEY` | `api.anthropic.com` |
+| Azure OpenAI | `apiKey` | `AZURE_OPENAI_API_KEY` | the configured `endpoint` |
+| Snowflake Cortex | `pat` | none | `{account}.snowflakecomputing.com` |
+| Databricks | `token` | none | the configured `host` |
+
+- **`ChatOpenAI` takes the credential as `apiKey`.** It ignores `openAIApiKey` and then reads `OPENAI_API_KEY`. The embeddings client reads `openAIApiKey`.
+- **A missing, empty or blank credential is refused** before a client is built ("… not configured", "… not fully configured"). A saved provider never falls back to the environment, not even to the variable of its own type.
+- **The clients' other environment variables do not reach a saved provider.** The address (`OPENAI_BASE_URL`, `ANTHROPIC_BASE_URL`), the OpenAI organisation and project (`OPENAI_ORG_ID`, `OPENAI_ORGANIZATION`, `OPENAI_PROJECT_ID`) and a second Anthropic credential (`ANTHROPIC_AUTH_TOKEN`) are stated on each client. An OpenAI or Anthropic provider configured by the environment still uses the address variables, and OpenAI the organisation and project; no provider uses `ANTHROPIC_AUTH_TOKEN`.
+
+`apps/api/src/llm/llm.service.credentials.spec.ts` checks this on the requests of the installed clients.
 
 ### OpenAI capability table (model families)
 
@@ -535,14 +586,14 @@ Rules:
 ### OpenAI
 
 - **LangChain class**: `ChatOpenAI` (`@langchain/openai`)
-- **Authentication**: `openAIApiKey` parameter
+- **Authentication**: the provider's `apiKey`, sent as `Authorization: Bearer`
 - **Reasoning**: Built by `createOpenAiChatModel` from the capability table above: an explicit `reasoning: { effort }` on every request to a reasoning model, and `temperature` only where the model accepts it.
 - **Default model**: `gpt-4o`
 
 ### Anthropic
 
 - **LangChain class**: `ChatAnthropic` (`@langchain/anthropic`)
-- **Authentication**: `anthropicApiKey` parameter
+- **Authentication**: the provider's `apiKey`, sent as `x-api-key`
 - **Reasoning**: Enabled via `thinking` constructor parameter. Two modes:
   - `'adaptive'` → `{ type: 'adaptive' }`
   - numeric string `>= 1024` → `{ type: 'enabled', budget_tokens: N }`
@@ -553,8 +604,8 @@ Rules:
 ### Azure OpenAI
 
 - **LangChain class**: `ChatOpenAI` with custom `configuration`
-- **Authentication**: `api-key` request header (passed via `defaultHeaders`)
-- **Endpoint format**: `${endpoint}/openai/deployments/${deployment}`
+- **Authentication**: the provider's `apiKey`, sent as the `api-key` header (`defaultHeaders`) and as `Authorization: Bearer`
+- **Endpoint format**: `${endpoint}/openai/deployments/${deployment}`; tool-calling calls on an API version with the Responses API use `${endpoint}/openai/responses` with the deployment as `model` (below)
 - **API version**: Query param `api-version`, default `2024-02-01`
 - **Reasoning**: Same as OpenAI. Capabilities are looked up by the provider's `model` field, else the deployment name; set `model` when the deployment name does not name the model, or the unknown-model rule applies (no effort unless set explicitly, no temperature).
 - **Default model**: Uses deployment name (no separate default)
@@ -563,7 +614,7 @@ Rules:
 ### Snowflake Cortex
 
 - **LangChain class**: `ChatOpenAI` with custom `configuration.baseURL`
-- **Authentication**: Personal Access Token passed as `openAIApiKey` parameter
+- **Authentication**: the provider's `pat` (Personal Access Token), sent as `Authorization: Bearer`
 - **Endpoint**: `https://{account}.snowflakecomputing.com/api/v2/cortex/v1`
 - **Protocol**: OpenAI-compatible REST API; no custom headers required beyond Bearer auth
 - **No env var fallback**: Requires a DB record
@@ -573,7 +624,7 @@ Rules:
 ### Databricks
 
 - **LangChain class**: `ChatOpenAI` with custom `configuration.baseURL`
-- **Authentication**: Personal Access Token passed as `openAIApiKey` parameter
+- **Authentication**: the provider's `token` (Personal Access Token), sent as `Authorization: Bearer`
 - **Endpoint**: `https://{host}/serving-endpoints`
 - **Model name**: The `endpoint` config field is used as the `modelName` parameter (Databricks Foundation Model APIs use the serving endpoint name as the model identifier)
 - **Protocol**: OpenAI-compatible Foundation Model APIs
@@ -581,12 +632,28 @@ Rules:
 - **No default model**: Endpoint name is required and serves as the model identifier
 - **Model override**: an agent-level or per-phase `model` names another serving endpoint. No effort control is sent; `reasoningLevel` is ignored.
 
+### Tool-calling calls (#848)
+
+Newer OpenAI models refuse function tools together with a reasoning effort in Chat Completions (HTTP 400). `LlmService.getToolCallingModel(provider, config, phase, client)` builds the clients for a phase that binds function tools and returns `{ model, withoutReasoning }`. It has three callers today: the scope stage of Deep research (`research_scope`), the investigation loop of a sub-question (`research_investigate`, with `dataAgent.research.investigation.mode` `tools`) and the tool-calling check of the provider test. Structured output is not a function tool on these models, so structured calls keep the clients of `getPhaseModels`.
+
+| Provider | `model` | `withoutReasoning` |
+|---|---|---|
+| OpenAI, an effort is sent | Responses API (`/v1/responses`) with `tools` and `reasoning.effort` | Chat Completions with `reasoning_effort: none` |
+| OpenAI, no effort (such as `gpt-4o`) | Chat Completions | none |
+| Azure OpenAI, an effort is sent, API version `2025-03-01-preview` or later | Responses API at `${endpoint}/openai/responses?api-version=...`, the deployment as `model` | Chat Completions of the deployment with `reasoning_effort: none` |
+| Azure OpenAI, an earlier API version (the default `2024-02-01` too) | Chat Completions with the effort | Chat Completions of the deployment with `reasoning_effort: none` |
+| Anthropic, Snowflake Cortex, Databricks | as `getPhaseModels` | none |
+
+- The caller tries `withoutReasoning` once, when the first call fails with an error `isToolCallShapeError` (`apps/api/src/llm/tool-calling-errors.ts`) recognises. `none` is sent whatever the capability table says: leaving the effort out means the model's own default effort.
+- **Nothing is stored at the provider.** The Responses API stores responses unless told otherwise; Chat Completions does not. These calls send `store: false` and `include: ['reasoning.encrypted_content']`. The next turn sends back the encrypted reasoning, the function calls and their results, without item ids, so it also works for an organisation without storage. Use `invoke`: a streamed reply does not carry the encrypted reasoning.
+- An Azure OpenAI deployment gets reasoning in the tool loop only after its provider's API version is raised in Administration.
+
 ### Reasoning summaries and the call time limit (DA5.1)
 
-The Data Agent passes a third argument to `getChatModel` / `getPhaseModels`, `ChatClientOptions { maxRetries?, timeoutMs?, reasoningSummary? }`. Without it the clients are built exactly as before.
+The Data Agent passes a third argument to `getChatModel` / `getPhaseModels`, `ChatClientOptions { maxRetries?, timeoutMs?, maxOutputTokens?, reasoningSummary? }`. Without it the clients are built exactly as before.
 
 - **`maxRetries: 0`.** The Data Agent's tracer retries instead of the client, with the same total attempts (`1 + LLM_MAX_RETRIES`) and the same rule of what is retried (429, 5xx, network and time-outs), so each retry can be announced (`llm_retry`).
-- **`timeoutMs`** (`dataAgent.llm.callTimeoutSeconds`): OpenAI `timeout`, Anthropic `clientOptions.timeout`, Azure OpenAI `timeout`, Snowflake Cortex and Databricks `timeout`. The tracer also aborts a call that sends nothing for that long.
+- **`timeoutMs`** (`dataAgent.llm.callTimeoutSeconds`, or `callMaxSeconds` when that is 0): OpenAI `timeout`, Anthropic `clientOptions.timeout`, Azure OpenAI `timeout`, Snowflake Cortex and Databricks `timeout`. The tracer also aborts a call that sends nothing for that long, takes longer than `callMaxSeconds` in all, or sends only blank text ([DATA_AGENT.md](DATA_AGENT.md) section 11, "Model call time limit").
 - **`reasoningSummary`** (`dataAgent.activity.reasoningSummary.enabled`, default off):
 
 | Provider | Request | Notes |
@@ -597,6 +664,21 @@ The Data Agent passes a third argument to `getChatModel` / `getPhaseModels`, `Ch
 | Snowflake Cortex, Databricks | not requested | No reasoning summary parameter |
 
 The summary is shown as `llm_thinking` activity (throttled, latest 280 characters) and stored on the trace row (`llm_traces.reasoning_summary`). It is never logged or audited and never in a share. Its cost and latency effect has not been measured, which is why the switch defaults to off.
+
+### Output-token limit (DA6.1)
+
+`ChatClientOptions.maxOutputTokens` is the most output tokens of one call, reasoning tokens included. The Data Agent and the schema-only benchmark arm pass `dataAgent.llm.maxOutputTokens`; semantic model generation, suggestions, drafts and domain suggestions pass `semanticModel.llm.maxOutputTokens` (both 16,000 by default). The provider test sends 2,000. `0` or absent sends none, as do embeddings.
+
+| Provider | Field sent |
+|---|---|
+| OpenAI | `max_completion_tokens` (Chat Completions), `max_output_tokens` (Responses API) |
+| Azure OpenAI | `max_completion_tokens`; `max_tokens` for a model not known to reason on an API version before `2024-09-01`, which does not know the new name |
+| Anthropic | `max_tokens`. With a fixed thinking budget: at least the budget plus 4,000. Without a limit the client sends its own default, which is lower for several models. A call without a time limit of its own states the client's default of 10 minutes, because the client refuses a large non-streamed `max_tokens` otherwise |
+| Snowflake Cortex | `max_completion_tokens` (its Chat Completions API refuses `max_tokens`) |
+| Databricks | `max_tokens` |
+
+- **Model maximums.** A provider refuses a request above the model's own maximum, so the limit is lowered to it for the models listed in `apps/api/src/llm/output-limit.ts` (for example 4,096 for `gpt-4-turbo`, 16,384 for `gpt-4o`, 8,192 for `claude-3-5-*`). A model that is not listed gets the setting: lower the setting when a provider refuses it.
+- **A cut reply** is recognised by `outputLimitReached(message)`: `finish_reason: "length"`, `stop_reason: "max_tokens"` or `incomplete_details.reason: "max_output_tokens"`. `ExplicitReasoningResponses` passes on the last event of a cut streamed Responses reply, which the library drops together with the token usage.
 
 ### Type Aliases
 
@@ -685,7 +767,7 @@ interface AgentProviderConfig {
   phases?: Partial<Record<   // per-phase overrides
     // dataAgent phases; semanticModel has: describe, relationships, metrics,
     // verifier, repair, domains, suggest, queryDraft
-    'router' | 'planner' | 'sql' | 'repair' | 'verifier' | 'explainer' | 'chart' | 'research_scope' | 'research_reflect',
+    'router' | 'planner' | 'sql' | 'repair' | 'verifier' | 'explainer' | 'chart' | 'research_scope' | 'research_reflect' | 'research_investigate',
     { model?: string; reasoningLevel?: string; temperature?: number }
   >>;
 }
@@ -747,7 +829,7 @@ Resolution per phase: the phase's own entry, then the provider-level `model` / `
 | Phase | Default effort when the phase has no `reasoningLevel` |
 |---|---|
 | `router`, `repair`, `explainer`, `chart` | the provider's lowest supported effort (OpenAI: the model's lowest accepted value; Anthropic and others: thinking off) |
-| `planner`, `sql`, `research_scope` | the provider-level `reasoningLevel`, else `medium` on OpenAI |
+| `planner`, `sql`, `research_scope`, `research_investigate` | the provider-level `reasoningLevel`, else `medium` on OpenAI |
 | `verifier`, `research_reflect` | `low` (mapped to the nearest accepted value) |
 
 On a model the capability table does not know, an effort that came from these defaults is not sent; an explicit admin value is.
@@ -861,6 +943,7 @@ interface LLMProviderDetail extends LLMProviderInfo {
   lastTestedAt?: string | null;
   lastTestResult?: boolean | null;
   lastTestMessage?: string | null;
+  lastTestChecks?: LlmProviderTestChecks | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -916,7 +999,7 @@ interface UpdateLlmProviderRequest {
 | `create()` | Yes |
 | `update()` | Yes |
 | `delete()` | Yes |
-| `testProvider()` | No (test metadata update does not affect config or enabled list) |
+| `testProvider()` | No (test metadata is in neither cache; the list endpoint reads it with `getLastTests()`) |
 
 Cache invalidation is synchronous and in-process. In a multi-instance deployment, each instance maintains its own cache. A provider update on one instance takes up to 60 seconds to be reflected in other instances.
 
@@ -931,6 +1014,7 @@ Cache invalidation is synchronous and in-process. In a multi-instance deployment
 | `apps/api/src/llm/llm.module.ts` | NestJS module wiring `LlmService`, `LlmProviderService`, `LlmProvidersController` |
 | `apps/api/src/llm/llm.service.ts` | DB-first model creation, env var fallback, provider list |
 | `apps/api/src/llm/llm-provider.service.ts` | CRUD, encryption/decryption, caching, config masking |
+| `apps/api/src/llm/provider-test.ts` | The three checks of the provider test, their limits and the credential redaction |
 | `apps/api/src/llm/llm-providers.controller.ts` | REST endpoints for CRUD + test |
 | `apps/api/src/llm/model-capabilities.ts`, `openai-chat-factory.ts` | OpenAI capability table and client |
 | `apps/api/src/llm/phase-defaults.ts`, `model-windows.ts` | Per-phase effort defaults; context windows |
@@ -972,12 +1056,15 @@ Unit tests should cover:
   - `getEnabledProviders()`: cache hit path, returns `LLMProviderInfo` shape with resolved model
   - `maskConfig()`: replaces sensitive fields with `'********'`, passes through non-sensitive fields
   - `invalidateCache()`: clears both caches after each mutation
+  - `testProvider()`: all checks pass; connection fails and the others are skipped; tools refused while `success` stays true; the pass without reasoning; the time limit; no credential returned or stored
 
 - `pricing.ts` (`pricing.spec.ts`): known and unknown models, wildcard and exact precedence, overrides, cached tokens, long-context tier, effective-date selection, mixed known and unknown calls in `costOfAnswer`, override schema
 
 - `LlmService`:
   - `getChatModel()`: DB provider path constructs correct `ChatOpenAI`/`ChatAnthropic`, env fallback path activated when DB returns `null`
   - `getChatModel()` with `reasoningLevel`: OpenAI includes `reasoning` param and omits `temperature`; Anthropic includes `thinking` param; no reasoning when not set
+  - `getToolCallingModel()`: Responses API with an effort (OpenAI, Azure OpenAI by API version), the fallback without reasoning, other providers unchanged; the real request bodies are checked in `openai-chat-factory.spec.ts`
+  - `getProviderTestModels()`: the phase models of the test, built from the given config; the requests it sends (`llm.service.provider-test.spec.ts`)
   - `getDefaultProvider()`: returns DB default when available, falls back to `LLM_DEFAULT_PROVIDER` env var
   - Snowflake Cortex: `baseURL` constructed correctly from account identifier
   - Databricks: `modelName` set to endpoint name, `baseURL` to workspace serving-endpoints URL
@@ -990,7 +1077,7 @@ Integration tests (against test DB) should cover:
 - Full CRUD lifecycle: create → list → get by ID → update → delete
 - Conflict error when creating a second provider of the same type
 - `isDefault` exclusivity: setting a new default clears the previous default atomically
-- Test endpoint: records `lastTestResult` and `lastTestMessage` on the provider row
+- Test endpoint: records `lastTestResult`, `lastTestMessage` and `lastTestChecks` on the provider row; the list returns them only with `llm_providers:write`
 - Permission enforcement: contributor and viewer cannot POST/PATCH/DELETE; all roles can GET list
 
 ### Frontend Component Tests

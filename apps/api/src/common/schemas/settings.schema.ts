@@ -254,6 +254,19 @@ export const traceRetentionDaysSchema = z
   });
 
 /**
+ * Most output tokens of one model call (DA6.1, #845): 0 = no limit, else
+ * 1,000-128,000. Reasoning tokens count as output tokens, so it is not small.
+ */
+export const maxOutputTokensSchema = z
+  .number()
+  .int()
+  .min(0)
+  .max(128000)
+  .refine((v) => v === 0 || v >= 1000, { message: 'maxOutputTokens is 0 (no limit) or 1000-128000' });
+
+export const MAX_OUTPUT_TOKENS_DEFAULT = 16000;
+
+/**
  * Semantic model generation (epic #308, docs/research/semantic-model-quality.md
  * section 5.4). Optional block with defaults so settings rows written before
  * it existed still parse. Later SMQ issues add their own sub-blocks.
@@ -289,6 +302,8 @@ export const traceRetentionDaysSchema = z
  *   `semantic_model_id`) are deleted. 0 keeps everything; otherwise 7-3650,
  *   as `dataAgent.diagnostics.retentionDays`. Traces of generation runs are
  *   kept with their run.
+ * - `llm` (DA6.1, #845): `maxOutputTokens`, the most output tokens of one
+ *   model call, reasoning included. 0 = no limit; otherwise 1,000-128,000.
  */
 export const semanticModelProfilingSettingsSchema = z.object({
   sampleRows: z.number().int().min(10).max(100000).default(1000),
@@ -344,6 +359,11 @@ export const semanticModelTracesSettingsSchema = z.object({
   retentionDays: traceRetentionDaysSchema.default(SEMANTIC_MODEL_TRACE_RETENTION_DAYS_DEFAULT),
 });
 
+/** DA6.1 (#845): model calls of semantic model generation, suggestions and drafts. */
+export const semanticModelLlmSettingsSchema = z.object({
+  maxOutputTokens: maxOutputTokensSchema.default(MAX_OUTPUT_TOKENS_DEFAULT),
+});
+
 export const semanticModelSettingsSchema = z.object({
   profiling: semanticModelProfilingSettingsSchema.default({}),
   describe: semanticModelDescribeSettingsSchema.default({}),
@@ -354,6 +374,7 @@ export const semanticModelSettingsSchema = z.object({
   queryDatasets: semanticModelQueryDatasetsSettingsSchema.default({}),
   crossSource: semanticModelCrossSourceSettingsSchema.default({}),
   traces: semanticModelTracesSettingsSchema.default({}),
+  llm: semanticModelLlmSettingsSchema.default({}),
 });
 
 export type SemanticModelSettings = z.infer<typeof semanticModelSettingsSchema>;
@@ -398,6 +419,7 @@ export const semanticModelSettingsPatchSchema = z.object({
     })
     .optional(),
   traces: z.object({ retentionDays: traceRetentionDaysSchema.optional() }).optional(),
+  llm: z.object({ maxOutputTokens: maxOutputTokensSchema.optional() }).optional(),
 });
 
 export type SemanticModelSettingsPatch = z.infer<typeof semanticModelSettingsPatchSchema>;
@@ -524,7 +546,11 @@ export const fastPathSettingsSchema = z.object({
  * Answer-time guards (epic #166). Each guard has its own switch so the child
  * issues can each read theirs without editing the schema again:
  * - `conceptCoverage` (DA3.1, #168): every concept the question names is covered.
+ *   `lookAgain` (#852): grounding runs once more on the missing phrases alone
+ *   before a refusal; it can only remove a refusal.
  * - `ambiguousDate` (#147): ask which date field to use when several fit.
+ * - `competingMeasures` (#853): ask which dataset to use when several hold the
+ *   measure of the question. Off until a benchmark has measured its false alarms.
  * - `emptyResultProbe` (DA3.2, #169): probe up to `maxFilters` filters of an
  *   empty result to say which one removed every row.
  * - `requirementsCheck` (DA3.3, #170): check the answer meets the question's requirements.
@@ -539,10 +565,19 @@ export const fastPathSettingsSchema = z.object({
  *   the model is not sent. On by default: a safety rule in code, with no model
  *   call. A model with a query dataset, and the SQL a person saves, are checked
  *   whatever this says.
+ * - `periodCoverage` (#855): say when the data has nothing for the period a
+ *   query asks for, or a part of it. On by default: it adds a statement to
+ *   the answer and never changes SQL or a result.
  */
 export const guardsSettingsSchema = z.object({
-  conceptCoverage: z.object({ enabled: z.boolean().default(true) }).default({}),
+  conceptCoverage: z
+    .object({
+      enabled: z.boolean().default(true),
+      lookAgain: z.object({ enabled: z.boolean().default(true) }).default({}),
+    })
+    .default({}),
   ambiguousDate: z.object({ enabled: z.boolean().default(true) }).default({}),
+  competingMeasures: z.object({ enabled: z.boolean().default(false) }).default({}),
   emptyResultProbe: z
     .object({
       enabled: z.boolean().default(true),
@@ -565,6 +600,7 @@ export const guardsSettingsSchema = z.object({
     })
     .default({}),
   datasetsOnly: z.object({ enabled: z.boolean().default(true) }).default({}),
+  periodCoverage: z.object({ enabled: z.boolean().default(true) }).default({}),
 });
 
 export type GuardSettings = z.infer<typeof guardsSettingsSchema>;
@@ -576,6 +612,7 @@ export const DEFAULT_GUARD_SETTINGS: GuardSettings = guardsSettingsSchema.parse(
 export const guardsSettingsPatchSchema = z.object({
   conceptCoverage: guardsSettingsSchema.shape.conceptCoverage.removeDefault().partial().optional(),
   ambiguousDate: guardsSettingsSchema.shape.ambiguousDate.removeDefault().partial().optional(),
+  competingMeasures: guardsSettingsSchema.shape.competingMeasures.removeDefault().partial().optional(),
   emptyResultProbe: guardsSettingsSchema.shape.emptyResultProbe.removeDefault().partial().optional(),
   requirementsCheck: guardsSettingsSchema.shape.requirementsCheck.removeDefault().partial().optional(),
   answerNumbers: guardsSettingsSchema.shape.answerNumbers.removeDefault().partial().optional(),
@@ -583,6 +620,7 @@ export const guardsSettingsPatchSchema = z.object({
   metricConformance: guardsSettingsSchema.shape.metricConformance.removeDefault().partial().optional(),
   sourceChanges: guardsSettingsSchema.shape.sourceChanges.removeDefault().partial().optional(),
   datasetsOnly: guardsSettingsSchema.shape.datasetsOnly.removeDefault().partial().optional(),
+  periodCoverage: guardsSettingsSchema.shape.periodCoverage.removeDefault().partial().optional(),
 });
 
 export type GuardSettingsPatch = z.infer<typeof guardsSettingsPatchSchema>;
@@ -598,13 +636,29 @@ export function mergeGuardSettings(current: GuardSettings, patch?: GuardSettings
 }
 
 /**
+ * The investigation of a sub-question (epic #844, #858;
+ * docs/specs/DATA_AGENT_RESEARCH.md section 11). `mode`: `pipeline` answers it
+ * in one pass, `tools` lets the agent search again and probe. The limits are
+ * per sub-question: tool calls together, `probe_sql` calls, rows of one probe.
+ */
+export const investigationSettingsSchema = z.object({
+  mode: z.enum(['pipeline', 'tools']).default('pipeline'),
+  maxToolCallsPerSubQuestion: z.number().int().min(4).max(60).default(24),
+  maxProbesPerSubQuestion: z.number().int().min(0).max(30).default(10),
+  probeRowCap: z.number().int().min(10).max(500).default(100),
+});
+
+export type InvestigationSettings = z.infer<typeof investigationSettingsSchema>;
+
+/**
  * Deep research mode (epic #333; docs/specs/DATA_AGENT_RESEARCH.md section 6).
  * Always available, not a setting (#540): a leftover `enabled` key in stored
  * settings or a request is ignored and dropped on the next write. The caps are
  * read once at the start of a run and bound it:
  * sub-questions, warehouse and DuckDB statements, model calls, concept tool
  * calls of the scope stage (DA4.8, #341), wall time, parallel sub-runs, spend
- * and the rows of an intermediate result.
+ * and the rows of an intermediate result. `investigation`: how a sub-question
+ * is investigated.
  */
 export const researchSettingsSchema = z.object({
   maxSubQuestions: z.number().int().min(1).max(20).default(8),
@@ -615,6 +669,7 @@ export const researchSettingsSchema = z.object({
   maxParallel: z.number().int().min(1).max(8).default(3),
   budgetUsd: z.number().min(0.05).max(100).default(2),
   intermediateRowCap: z.number().int().min(100).max(50000).default(10000),
+  investigation: investigationSettingsSchema.default({}),
 });
 
 export type ResearchSettings = z.infer<typeof researchSettingsSchema>;
@@ -622,8 +677,13 @@ export type ResearchSettings = z.infer<typeof researchSettingsSchema>;
 /** Every research setting at its default. */
 export const DEFAULT_RESEARCH_SETTINGS: ResearchSettings = researchSettingsSchema.parse({});
 
-/** Partial form of the research block: each key optional, ranges still enforced. */
-export const researchSettingsPatchSchema = researchSettingsSchema.partial();
+/**
+ * Partial form of the research block: each key optional, ranges still enforced.
+ * `investigation` too, so a patch of one of its keys keeps the others.
+ */
+export const researchSettingsPatchSchema = researchSettingsSchema.partial().extend({
+  investigation: investigationSettingsSchema.partial().optional(),
+});
 
 /**
  * Live activity (DA5.1, #471; docs/specs/DATA_AGENT.md "Activity"): `activity`
@@ -654,7 +714,12 @@ export const activitySettingsPatchSchema = z.object({
  * time limit of one model request (0 = no limit, else 10-1800). A request
  * that times out is retried up to `llm.maxRetries` times, each retry visible
  * as an `llm_retry` activity event; the last one fails the answer with a
- * message naming the step and the limit.
+ * message naming the step and the limit. For a streamed call it is the time
+ * without a new fragment. `callMaxSeconds` (DA6.2, #846) is the total time of
+ * one request, streamed or not (0 = no limit, else 30-3600), and
+ * `degenerateOutputChars` the run of blank characters in a streamed reply after
+ * which the request is stopped (0 = off, else 500-100000). `maxOutputTokens`
+ * (DA6.1, #845) is the most output tokens of one call, reasoning included.
  */
 export const dataAgentLlmSettingsSchema = z.object({
   callTimeoutSeconds: z
@@ -664,6 +729,21 @@ export const dataAgentLlmSettingsSchema = z.object({
     .max(1800)
     .refine((v) => v === 0 || v >= 10, { message: 'callTimeoutSeconds is 0 (no limit) or 10-1800' })
     .default(120),
+  callMaxSeconds: z
+    .number()
+    .int()
+    .min(0)
+    .max(3600)
+    .refine((v) => v === 0 || v >= 30, { message: 'callMaxSeconds is 0 (no limit) or 30-3600' })
+    .default(300),
+  degenerateOutputChars: z
+    .number()
+    .int()
+    .min(0)
+    .max(100_000)
+    .refine((v) => v === 0 || v >= 500, { message: 'degenerateOutputChars is 0 (off) or 500-100000' })
+    .default(4000),
+  maxOutputTokens: maxOutputTokensSchema.default(MAX_OUTPUT_TOKENS_DEFAULT),
 });
 
 export type DataAgentLlmSettings = z.infer<typeof dataAgentLlmSettingsSchema>;
@@ -718,7 +798,14 @@ export const dataAgentSettingsPatchSchema = z.object({
   guards: guardsSettingsPatchSchema.optional(),
   research: researchSettingsPatchSchema.optional(),
   activity: activitySettingsPatchSchema.optional(),
-  llm: z.object({ callTimeoutSeconds: dataAgentLlmSettingsSchema.shape.callTimeoutSeconds.optional() }).optional(),
+  llm: z
+    .object({
+      callTimeoutSeconds: dataAgentLlmSettingsSchema.shape.callTimeoutSeconds.optional(),
+      callMaxSeconds: dataAgentLlmSettingsSchema.shape.callMaxSeconds.optional(),
+      degenerateOutputChars: dataAgentLlmSettingsSchema.shape.degenerateOutputChars.optional(),
+      maxOutputTokens: maxOutputTokensSchema.optional(),
+    })
+    .optional(),
   diagnostics: z
     .object({
       enabled: z.boolean().optional(),

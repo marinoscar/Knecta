@@ -147,6 +147,8 @@ export const MCP_TOOL_DEFINITIONS = {
       'Ask a natural-language question about the data in an ontology. The Knecta Data Agent plans and runs the queries ' +
       'and returns a narrative answer, chart specifications and data lineage. Creates a chat the user can open in Knecta. ' +
       'Long questions may return status "partial" with the chat id; the answer then appears in that chat. ' +
+      'Relative periods such as "last quarter" are counted from today (UTC); when the data has nothing for the period, ' +
+      'the status is "cannot_answer" with reason "no_data_for_period" and the dates the data covers in "details". ' +
       'mode "deep_research" investigates the question in several checked steps and ' +
       'returns a report with findings, their status and evidence, and what could not be answered; ' +
       'it takes minutes and costs more than the default mode "standard".',
@@ -210,8 +212,15 @@ const askQuestionOutput = {
   answer: z.string(),
   status: z.enum(['complete', 'partial', 'clarification_needed', 'cannot_answer']),
   missingConcepts: z.array(z.string()).optional(),
-  /** Why it cannot answer, with status cannot_answer: a code such as `no_matching_data`, `no_data_yet` (BO.13), `source_changed` (OD.17) or, for data in several connections (#649), `connection_link_not_checked` or `input_truncated`. */
+  /** Why it cannot answer, with status cannot_answer: a code such as `no_matching_data`, `no_data_yet` (BO.13), `source_changed` (OD.17), `read_only` (a request to change data, DA6.12) or, for data in several connections (#649), `connection_link_not_checked` or `input_truncated`. `no_data_for_period` (#855): the query ran, and the data has nothing for the period. */
   reason: z.string().optional(),
+  /** With reason `no_data_for_period`: the period asked for and the dates the data covers (ISO days, null for an open or unknown end). */
+  details: z
+    .object({
+      requested: z.object({ from: z.string().nullable(), to: z.string().nullable() }),
+      covered: z.object({ dataset: z.string(), min: z.string().nullable(), max: z.string().nullable() }),
+    })
+    .optional(),
   charts: z.array(z.record(z.unknown())).optional(),
   lineage: z.record(z.unknown()).optional(),
   /** Evidence receipt of a data answer (DA4.4): built in code from the SQL that ran; `lineage` stays for compatibility. */
@@ -1028,6 +1037,15 @@ export class McpToolsService {
     }
     if (cannotAnswer && Array.isArray(cannotAnswer.missingConcepts) && cannotAnswer.missingConcepts.length > 0) {
       structured.missingConcepts = cannotAnswer.missingConcepts.map((c) => String(c));
+    }
+    // #855: the query ran, but the data has nothing for the period. Never a zero to read as a result
+    const noPeriod = !cannotAnswer && metadata.periodCoverage?.overlap === 'none'
+      ? metadata.periodCoverage.filters.find((f) => f.overlap === 'none')
+      : undefined;
+    if (noPeriod) {
+      structured.status = 'cannot_answer';
+      structured.reason = 'no_data_for_period';
+      structured.details = { requested: noPeriod.requested, covered: { dataset: noPeriod.dataset, ...noPeriod.covered } };
     }
     if (charts.length) structured.charts = charts;
     if (metadata.dataLineage) {

@@ -1,4 +1,5 @@
 import type { DataChatMessage } from '../../types';
+import { askedQuestion } from './clarificationReply';
 import { verificationStatusOf } from './verificationStatus';
 
 /**
@@ -43,10 +44,7 @@ export function verifiedQueryLabelOf(message: DataChatMessage) {
   return message.metadata?.verifiedQueryUsed ?? null;
 }
 
-/** The user question an assistant message answers: the closest user message before it. */
+/** The user question an assistant message answers, whole when that message was a reply to a clarification. */
 export function questionFor(messages: DataChatMessage[], index: number): string {
-  for (let i = index - 1; i >= 0; i--) {
-    if (messages[i].role === 'user') return messages[i].content;
-  }
-  return '';
+  return askedQuestion(messages, index) ?? '';
 }

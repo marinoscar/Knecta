@@ -1027,14 +1027,15 @@ Returns the state of the ontology's value index, never its values:
     "fieldsSkipped": 40,
     "valuesStored": 830,
     "fields": [
-      { "dataset": "customers", "field": "state", "indexed": true, "distinctCount": 51, "reasonSkipped": null, "refreshedAt": "..." },
-      { "dataset": "customers", "field": "email", "indexed": false, "distinctCount": null, "reasonSkipped": "deny_pattern", "refreshedAt": "..." }
+      { "dataset": "customers", "field": "state", "indexed": true, "distinctCount": 51, "reasonSkipped": null, "refreshedAt": "...", "hasRange": false, "rangeRefreshedAt": null },
+      { "dataset": "customers", "field": "email", "indexed": false, "distinctCount": null, "reasonSkipped": "deny_pattern", "refreshedAt": "...", "hasRange": false, "rangeRefreshedAt": null },
+      { "dataset": "orders", "field": "order_date", "indexed": false, "distinctCount": null, "reasonSkipped": "time", "refreshedAt": "...", "hasRange": true, "rangeRefreshedAt": "..." }
     ]
   }
 }
 ```
 
-`state` is `running` while a build runs (then `progress` has `fieldsDone`, `fieldsTotal`, `startedAt`). `reasonSkipped` is one of `not_text`, `calculated`, `key`, `time`, `sensitive`, `deny_pattern`, `no_source`, `stats_failed`, `no_values`, `too_many_values`, `input_too_large`, `field_cap`, `values_failed`, with several connections `source_unavailable`, `source_unresolved`, and for a query dataset `query_not_read_only`, `query_not_supported`.
+`state` is `running` while a build runs (then `progress` has `fieldsDone`, `fieldsTotal`, `startedAt`). `reasonSkipped` is one of `not_text`, `calculated`, `key`, `time`, `sensitive`, `deny_pattern`, `no_source`, `stats_failed`, `no_values`, `too_many_values`, `input_too_large`, `field_cap`, `values_failed`, with several connections `source_unavailable`, `source_unresolved`, and for a query dataset `query_not_read_only`, `query_not_supported`. `hasRange` and `rangeRefreshedAt` tell whether and when the dates a time field covers were read (see "Date ranges of time fields"), never the dates.
 
 **Response (404):** ontology not found
 
@@ -1117,7 +1118,7 @@ The agent sees column names, types and descriptions, not values. If `state` stor
 ### Tables
 
 - `ontology_field_values`: `id`, `ontology_id` (cascade delete), `dataset_name`, `field_name`, `value` (max 200 characters, exactly as stored in the warehouse), `value_normalized` (lower-cased, accents removed, every run of non-letters/digits collapsed to one space, trimmed), `created_at`. Unique on (`ontology_id`, `dataset_name`, `field_name`, `value`); index on (`ontology_id`, `value_normalized`).
-- `ontology_field_value_stats`: one row per field of the last build: `distinct_count`, `indexed`, `reason_skipped`, `refreshed_at`. Unique on (`ontology_id`, `dataset_name`, `field_name`).
+- `ontology_field_value_stats`: one row per field of the last build: `distinct_count`, `indexed`, `reason_skipped`, `refreshed_at`, and for a time field `range_min`, `range_max` (ISO text) and `range_refreshed_at`. Unique on (`ontology_id`, `dataset_name`, `field_name`).
 
 The migration enables `pg_trgm` when the server allows it; without it, matching uses exact and prefix matches only.
 
@@ -1148,6 +1149,25 @@ With several sources (#648) each field is read on the connection of its dataset.
 | `source_unavailable` | The session did not open |
 | `stats_failed`, `values_failed` | The count or the read of one field failed |
 
+### Date ranges of time fields (#854)
+
+A question about a period can only be answered with "there is no data for those dates" when the agent knows which dates the data covers. So the same build reads the earliest and latest value of each time field (`dimension.is_time`).
+
+- **Which fields.** Plain columns only, on top of the text fields: at most `maxFieldsPerOntology` of them, in model order. A key is read too (the day of a calendar table); a sensitive, denied or calculated field is not. The field stays skipped for its values (`time`, or `key`).
+- **How.** `DiscoveryService.getColumnStats` on the connection of the dataset: the true `MIN` and `MAX` of the whole column, not of a sample. A field of a query dataset is read through the checked query, in the same read-only session as its text fields.
+- **What is stored** (`time-range.ts`):
+
+| In the warehouse | Stored |
+|---|---|
+| Date | `2024-01-31` |
+| Timestamp without a time zone | `2024-01-31T08:30:00`, as it is |
+| Timestamp with a time zone | the same instant in UTC, `2024-01-31T14:30:00Z` |
+| Timestamp at exactly midnight UTC, data lake connections only | `2024-01-31` |
+
+- **When there is none.** Only ISO dates are read. A value such as `31/12/2024`, `infinity` or a time of day gives no range, because the order of such a column is not known to be the order of its dates. A read that fails also stores nothing, and removes the range of an earlier build. Both are counted in the log line of the build (`date ranges: 12 read, 1 failed`) and never fail the refresh. A column with no value stores the time of the read and no dates.
+- **Limits.** The range is as old as the last refresh. A placeholder date such as `9999-12-31` is part of the data, so it is the end of the range.
+- **Who reads it.** `ValueIndexReadService.timeRanges(ontologyId, fields)`, used by grounding for the time fields of the pack's datasets (`timeRanges` in the [context pack](DATA_AGENT.md#the-context-pack)); nothing when the index is off. The Data Agent compares them with the period of a question ([period coverage](DATA_AGENT.md#period-coverage-855)).
+
 The ontology detail page shows the indexed field count, the build progress and the last refresh time next to the other counts, with a refresh button for `ontologies:write`.
 
 ### Settings
@@ -1170,13 +1190,13 @@ In `GroundingService.buildContextPack`, with no LLM call:
 - An **exact** match adds its dataset to the candidates (reason `value`, at most 3 datasets beyond the cap). Prefix and trigram matches never add a dataset.
 - `valueMatches: [{ phrase, dataset, field, value, matchType, similarity? }]` in the pack holds the matches of pack datasets.
 - `fieldValues: [{ dataset, field, values, distinctCount }]` (optional) lists every value of the indexed fields with at most 30 values of the pack datasets.
-- A matching error adds the warning `value_match_failed`; the pack is still built. `timings.valuesMs` reports the time spent.
+- A matching error adds the warning `value_match_failed`, a failed read of the date ranges `time_ranges_failed`; the pack is still built. `timings.valuesMs` reports the time spent.
 
 The Planner and SQL Builder prompts get a **Column Values** section (`apps/api/src/data-agent/agent/prompts/values.prompt.ts`; the SQL Builder only for its datasets) with the rule: a filter literal on one of these columns must be one of the listed values, written exactly; if the user's term matches none, say so in the assumptions (the plan's ambiguities, or the query notes) instead of guessing.
 
 ### Privacy
 
-Values are warehouse data copied into Knecta: read only through the ontology (`ontologies:read` for the status, which never includes values); never logged or audited; LLM traces store the prompts and therefore contain the values listed there; deleted with the ontology and when the switch is turned off. See `docs/SECURITY-ARCHITECTURE.md`, "Stored warehouse values".
+Values and date ranges are warehouse data copied into Knecta: read only through the ontology (`ontologies:read` for the status, which never includes values or dates); never logged or audited; LLM traces store the prompts and therefore contain the values listed there; deleted with the ontology and when the switch is turned off. See `docs/SECURITY-ARCHITECTURE.md`, "Stored warehouse values".
 
 ---
 
@@ -1432,10 +1452,12 @@ Tests: `business-slices.service.spec.ts` (small fixture `test/fixtures/small-bus
 
 ### Search (BO.8)
 
-`GET /api/ontologies/:id/business/search?q=&types=&limit=` (`ontologies:read`) is served by `BusinessSearchService` (`business/business-search.service.ts`); the ranking is pure (`business-search-ranking.ts`). Request and response: [`docs/API.md`](../API.md), "Search".
+`GET /api/ontologies/:id/business/search?q=&types=&limit=&conceptKind=` (`ontologies:read`) is served by `BusinessSearchService` (`business/business-search.service.ts`); the ranking is pure (`business-search-ranking.ts`). Request and response: [`docs/API.md`](../API.md), "Search".
 
 - **Candidates** come from Postgres in flat pages of 2,000 rows, concepts first, then relationships (concepts with display name, synonyms, description and rules; their relationships with verbalizations and rules; the ontology's rules), so words always match the current layer, and from Neo4j for KPIs (`Metric` name, description, synonyms, and the concept that `MAPS_TO` a dataset the metric `USES`).
 - **Meaning**: one `EmbeddingService` call for the query (none when only `rule` is asked). Concepts and relationships are read through the vector indexes `concept_embedding` and `concept_relationship_embedding` (500 candidates, filtered to the ontology); when that answer is full, above the score floor and still short of `topK` (`max(2 × limit, 20)`) for this ontology, or the index is missing, an exact ontology-scoped `vector.similarity.cosine` scan runs instead. Metrics are always scanned exactly. Hits below 0.6 (Neo4j's normalised score, cosine 0.2) are dropped. The reads run in parallel, one read transaction each, after `retryIfStale` when the projection is stale.
+- **Kind of concept** (#851): `conceptKind` (`entity` or `value`) limits the concept candidates, in the two concept queries (`type` of the `Concept` node, before `topK`) and in the rows from Postgres. A concept result carries its `conceptKind`; a value type also carries `ownerConcept`, the first entity in layer order with a relationship in which it plays a role, read in one query for the results only (`readValueTypeOwners`), and only when a value type is among them.
+- **One embedding for several searches** (#851): `embedQuery` returns the embedding of a text (it never throws), and `search` takes it as an optional third argument. The Deep research scope stage searches entities and value types this way.
 - **Words**: `scoreTerms` of `grounding/lexical.ts` over three groups per candidate: names (name, display name), synonyms (concept `synonyms`, relationship `knecta:synonyms`, metric synonyms) and sentences (verbalizations with display names substituted, rule text). `matchedBy` is the group with the best score (name, then synonym, then sentence on ties); a hit found only by meaning is `meaning`.
 - **Fusion**: `reciprocalRankFusion` of `grounding/fusion.ts` over one vector list and one lexical list across all types (ids `type:key`); `score` is the RRF score divided by its maximum (rank 1 in both).
 - **Memory** (#713): `BusinessSearchRanker` takes the candidates page by page. It keeps the id and score of every match by words, and the text of a candidate only when it is a vector hit or among the `limit` best matches by words; nothing else can be a result. Of the whole layer only the names and display names stay in memory. The results are those of ranking the whole layer at once.
@@ -1445,7 +1467,7 @@ Tests: `business-slices.service.spec.ts` (small fixture `test/fixtures/small-bus
 
 **Scale** (epic 4.9, target 500 ms on 3,000 concepts and 3,000 relationships). `business-search.service.spec.ts` generates that size in process (1,536-number embeddings, provider and graph stubbed) and asserts both the hybrid and the lexical search answer under 500 ms and under 300 KB. Measured once against Neo4j 5.26 in Docker (3,000 concepts, 3,000 relationships and 200 metrics in each of two ontologies, Postgres rows stubbed, embedding stubbed): about 110 ms warm for a hybrid search, of which about 60 ms per index query; an exact scan of 3,000 nodes took about 220 ms per label, which is why the indexes are used first. At 42,000 concepts and 42,000 relationships on a real PostgreSQL, a search by words takes about 3.0 s with a longest block of 0.17 s and about 40 MB more process memory, and a search by meaning 3.6 to 3.9 s with 0.15 to 0.19 s (exact scan of 84,000 nodes with 64-number vectors, provider stubbed); before #713 it failed at that size.
 
-Tests: `business-search.service.spec.ts` (meaning-only, synonym and sentence ranking; relationship centre concept; KPIs and rules with their owner; types and limit; index use, crowded index and missing index fallbacks; no provider, embedding failure and graph failure degrade to lexical; stale projection retry; rate limit; query validation; a log capture over every path; scale), `common/logger/redact-url.spec.ts`, and `test/business-search.integration.spec.ts` (HTTP: auth, 400, 404, 429, response shape, and a log capture through the interceptor and the exception filter).
+Tests: `business-search.service.spec.ts` (meaning-only, synonym and sentence ranking; relationship centre concept; KPIs and rules with their owner; types, limit and kind of concept; the owner of a value type; index use, crowded index and missing index fallbacks; no provider, embedding failure and graph failure degrade to lexical; stale projection retry; rate limit; query validation; a log capture over every path; scale), `common/logger/redact-url.spec.ts`, and `test/business-search.integration.spec.ts` (HTTP: auth, 400, 404, 429, response shape, and a log capture through the interceptor and the exception filter).
 
 ### Seed (BO.5)
 

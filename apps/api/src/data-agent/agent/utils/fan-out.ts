@@ -33,7 +33,7 @@ export interface FanOutResult {
 }
 
 /** Datasets reachable from `start` walking only many-to-one steps (start included). */
-function manyToOneReach(tree: GroundedJoinTree, start: string): Set<string> {
+export function manyToOneReach(tree: GroundedJoinTree, start: string): Set<string> {
   const reached = new Set<string>([start]);
   let frontier = [start];
   while (frontier.length > 0) {

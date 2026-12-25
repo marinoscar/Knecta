@@ -709,6 +709,43 @@ describe('DataAgentAgentService', () => {
       );
     });
 
+    it('the second look for a missing concept grounds on the phrases alone, with the options of the answer (#852)', async () => {
+      await service.executeAgent(mockChatId, mockMessageId, 'q', mockUserId, jest.fn(), undefined, undefined, false, {
+        excludeVerifiedQueryIds: ['vq-under-test'],
+      });
+      const { coverageRetry } = (buildDataAgentGraph as jest.Mock).mock.calls.at(-1)[0];
+      mockGroundingService.buildContextPack.mockClear();
+      await coverageRetry.lookAgain(['proved reserves', 'water cut']);
+
+      expect(mockGroundingService.buildContextPack).toHaveBeenCalledTimes(1);
+      expect(mockGroundingService.buildContextPack).toHaveBeenCalledWith(mockOntologyId, 'proved reserves water cut', [], [], {
+        databaseType: 'postgresql',
+        excludeVerifiedQueryIds: ['vq-under-test'],
+      });
+    });
+
+    it.each([{ lookAgain: { enabled: false } }, { enabled: false }])('no second look with conceptCoverage %j (#852)', async (conceptCoverage) => {
+      const settings = { getSettings: jest.fn().mockResolvedValue({ dataAgent: { guards: { conceptCoverage } } }) };
+      const withSettings = new DataAgentAgentService(
+        mockPrisma as any, mockLlmService, mockGroundingService as any, mockJoinPathResolver as any, mockNeoOntologyService,
+        mockDiscoveryService, mockSandboxService, mockDataAgentService, settings as any,
+      );
+      await withSettings.executeAgent(mockChatId, mockMessageId, 'q', mockUserId, jest.fn());
+      expect((buildDataAgentGraph as jest.Mock).mock.calls.at(-1)[0].coverageRetry).toBeNull();
+    });
+
+    it('a run that ended with a larger pack stores its datasets and grounding (#852)', async () => {
+      const larger = makePack();
+      larger.datasets = [...larger.datasets, { ...larger.datasets[0], name: 'Found', reasons: ['coverage_retry'] }] as any;
+      const state = await mockGraph.invoke({});
+      mockGraph.invoke.mockResolvedValueOnce({ ...state, contextPack: larger });
+      await service.executeAgent(mockChatId, mockMessageId, 'q', mockUserId, jest.fn());
+
+      const stored = JSON.stringify(mockDataAgentService.updateAssistantMessage.mock.calls.at(-1));
+      expect(stored).toContain('"Found"');
+      expect(stored).toMatch(/"datasetsUsed":\[[^\]]*"Found"/);
+    });
+
     it('should pass the default guards when the settings cannot be read (epic #166)', async () => {
       const settings = { getSettings: jest.fn().mockRejectedValue(new Error('db down')) };
       const withSettings = new DataAgentAgentService(
@@ -753,6 +790,9 @@ describe('DataAgentAgentService', () => {
         valueIndexDenyPatterns: DEFAULT_VALUE_INDEX_DENY_PATTERNS, // empty-result probe (DA3.2)
         evidenceInPrompt: false, // dataAgent.evidence.inPrompt defaults to off (DA4.4)
         sqlErrors: expect.any(SqlErrorLog), // DIAG2.2: for metadata.diagnostics.sqlErrors
+        // dataAgent.guards.conceptCoverage.lookAgain.enabled defaults to on (#852)
+        coverageRetry: { lookAgain: expect.any(Function), extendPack: expect.any(Function) },
+        measureCatalog: null, // dataAgent.guards.competingMeasures defaults to off (#853)
       });
 
       expect(mockGraph.invoke).toHaveBeenCalledWith({
@@ -782,6 +822,7 @@ describe('DataAgentAgentService', () => {
         ontologyDatasetNames: ['Dataset1', 'Dataset2', 'Dataset3'],
         userPreferences: expect.any(Array),
         clarificationRound: 0,
+        today: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
       });
     });
 
@@ -1212,6 +1253,30 @@ describe('DataAgentAgentService', () => {
       expect(metadata).not.toHaveProperty('answerCheck');
     });
 
+    it('stores metadata.periodCoverage from the steps of the answer, and omits it when no step has one (#855)', async () => {
+      const covered = { min: '2026-01-01', max: '2026-05-31' };
+      const filter = { dataset: 'orders', column: 'ordered_on', requested: { from: '2026-07-01', to: '2026-09-30' }, covered };
+      const state = (periodCoverage?: unknown) => ({
+        plan: { complexity: 'simple', steps: [] },
+        explainerOutput: { narrative: 'Answer', dataLineage: null, caveats: [], charts: [] },
+        stepResults: [{ stepId: 1, description: '', strategy: 'sql', sqlResult: { rowCount: 0, columns: ['n'], data: '' }, ...(periodCoverage ? { periodCoverage } : {}) }],
+        toolCalls: [],
+        tokensUsed: { prompt: 0, completion: 0, total: 0 },
+      });
+      const coverage = { overlap: 'none', filters: [filter] };
+
+      mockGraph.invoke.mockResolvedValue(state(coverage));
+      await service.executeAgent(mockChatId, mockMessageId, 'Orders last quarter?', mockUserId, jest.fn());
+      let metadata = mockDataAgentService.updateAssistantMessage.mock.calls[0][2] as any;
+      expect(metadata.periodCoverage).toEqual(coverage);
+
+      mockDataAgentService.updateAssistantMessage.mockClear();
+      mockGraph.invoke.mockResolvedValue(state());
+      await service.executeAgent(mockChatId, mockMessageId, 'Orders last quarter?', mockUserId, jest.fn());
+      metadata = mockDataAgentService.updateAssistantMessage.mock.calls[0][2] as any;
+      expect(metadata).not.toHaveProperty('periodCoverage');
+    });
+
     it('stores metadata.evidence and the metric conformance outcome of a data answer, and sends them in message_complete (DA4.4)', async () => {
       const evidence = {
         concepts: [], path: [], mappings: [], metrics: [], datasets: ['orders'], columns: ['orders.amount'], joins: [], filters: [],
@@ -1281,6 +1346,22 @@ describe('DataAgentAgentService', () => {
         ]);
         const complete = onEvent.mock.calls.map((c) => c[0]).find((e) => e.type === 'message_complete');
         expect(complete.metadata.followUps).toEqual(metadata.followUps);
+      });
+
+      it('names the fields as the business model does; the labels stand when it cannot be read (#856)', async () => {
+        const attributeDisplayNames = jest.fn().mockResolvedValueOnce(new Map([['dataset1.region_name', 'Sales area']])).mockRejectedValueOnce(new Error('down'));
+        const withBusiness = new DataAgentAgentService(
+          mockPrisma as any, mockLlmService, mockGroundingService as any, mockJoinPathResolver as any, mockNeoOntologyService,
+          mockDiscoveryService, mockSandboxService, mockDataAgentService, undefined, { attributeDisplayNames, getLayerVersion: jest.fn().mockResolvedValue(1) } as any,
+        );
+        const compare = async () => {
+          mockDataAgentService.updateAssistantMessage.mockClear();
+          await withBusiness.executeAgent(mockChatId, mockMessageId, 'Net revenue by region in 2024', mockUserId, jest.fn());
+          return (mockDataAgentService.updateAssistantMessage.mock.calls[0][2] as any).followUps.find((f: any) => f.kind === 'compare').text;
+        };
+        expect(await compare()).toBe('Net revenue by sales area for 2023');
+        expect(await compare()).toBe('Net revenue by region name for 2023');
+        expect(attributeDisplayNames).toHaveBeenCalledWith(expect.any(String), ['Dataset1']);
       });
 
       it('stores no followUps when dataAgent.suggestions.enabled is off', async () => {
@@ -1485,7 +1566,7 @@ describe('DataAgentAgentService', () => {
 
       expect(mockLlmService.getPhaseModels).toHaveBeenCalledTimes(1);
       // DA5.1: the clients get the call time limit and no client retries (the tracer retries, visibly)
-      expect(mockLlmService.getPhaseModels).toHaveBeenCalledWith('openai', providerConfig, { maxRetries: 0, timeoutMs: 120000 });
+      expect(mockLlmService.getPhaseModels).toHaveBeenCalledWith('openai', providerConfig, { maxRetries: 0, timeoutMs: 120000, maxOutputTokens: 16000 });
       // The old "structuredLlm without reasoning" second model is gone
       expect(mockLlmService.getChatModel).not.toHaveBeenCalled();
     });
@@ -1682,6 +1763,34 @@ describe('DataAgentAgentService', () => {
           clarificationRound: 0,
         }),
       );
+    });
+
+    it('#850: a clarification reply is grounded and answered as the original question plus the reply', async () => {
+      // Newest first, as stored: the reply itself, the clarification, the question, and an older exchange that is over
+      const row = (role: string, content: string, status = 'complete', metadata: object = {}) => ({ role, content, status, metadata });
+      mockPrisma.dataChatMessage.findMany.mockResolvedValueOnce([
+        row('user', 'ship date'),
+        row('assistant', 'Which date?', 'clarification_needed', { clarificationQuestions: [{ question: 'Which date field?', assumption: 'order date' }] }),
+        row('user', 'Sales by month'),
+        row('assistant', 'Answer 1'),
+        row('user', 'USD'),
+        row('assistant', 'Which currency?', 'clarification_needed'),
+        row('user', 'Sales by region'),
+      ] as any);
+      mockGraph.invoke.mockResolvedValueOnce({
+        ...(await mockGraph.invoke()),
+        plan: { complexity: 'simple', intent: 'x', metrics: [], dimensions: [], filters: [], grain: '', ambiguities: [], steps: [{ id: 1, description: 's', strategy: 'sql', datasets: ['orders'] }] },
+      });
+
+      await service.executeAgent(mockChatId, mockMessageId, 'ship date', mockUserId, jest.fn());
+
+      const question = 'Sales by month\n\nClarification: ship date';
+      expect(mockGroundingService.buildContextPack.mock.calls[0][1]).toBe(question);
+      // The round counts the current chain only, not the older clarification
+      expect(mockGraph.invoke).toHaveBeenLastCalledWith(expect.objectContaining({ userQuestion: question, clarificationRound: 1 }));
+      const metadata = mockDataAgentService.updateAssistantMessage.mock.calls.at(-1)![2];
+      expect(metadata.resolvedQuestion).toEqual({ isReply: true, rounds: 1 });
+      expect(metadata.turnSummary.question).toBe('Sales by month');
     });
 
     describe('Step 7: preference capture from a clarification reply', () => {

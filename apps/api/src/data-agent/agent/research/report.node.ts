@@ -2,11 +2,11 @@ import { Logger } from '@nestjs/common';
 import { HumanMessage, SystemMessage, type BaseMessage } from '@langchain/core/messages';
 import type { Evidence } from '../evidence/types';
 import type { EmitFn } from '../graph';
-import type { AnswerCheckMetadata, CannotAnswerArtifact, StepResultData } from '../types';
+import type { AnswerCheckMetadata, CannotAnswerArtifact, CollectedTrace, StepResultData } from '../types';
 import { buildRowFallbackAnswer, extractNumbers, isSupported, supportedValues } from '../utils/answer-numbers';
 import { extractTextContent } from '../utils/content-extractor';
 import type { DataAgentTracer } from '../utils/data-agent-tracer';
-import { ANSWER_FALLBACK_CAVEAT, ANSWER_REWRITTEN_CAVEAT } from '../utils/result-caveats';
+import { ANSWER_FALLBACK_CAVEAT, ANSWER_REWRITTEN_CAVEAT, outputLimitCaveats } from '../utils/result-caveats';
 import { extractTokenUsage } from '../utils/token-tracker';
 import type { ResearchBudget } from './budget';
 import { pickPrimaryFinding } from './corroborate';
@@ -68,6 +68,9 @@ import type {
 
 const logger = new Logger('ResearchReport');
 
+/** The report is written after the run's time is up, so it has a limit of its own (#847). */
+export const RESEARCH_REPORT_LIMIT_MS = 120_000;
+
 export interface ResearchReportDeps {
   /** The explainer phase model (`resolveGraphModels(deps).explainer`). */
   llm: any;
@@ -78,6 +81,8 @@ export interface ResearchReportDeps {
   budget?: ResearchBudget;
   /** The chat's web search tool, or null: only the separate outside-context call binds it. */
   webSearchTool?: Record<string, unknown> | null;
+  /** Longest time of the stage's model calls together (#847); past it the results are shown as rows. Default `RESEARCH_REPORT_LIMIT_MS`. */
+  limitMs?: number;
   /** Clock (tests). */
   now?: () => number;
 }
@@ -95,6 +100,8 @@ export interface ResearchReportInput {
   caveats?: string[];
   /** Start of the run (ms), for `totals.durationMs`. */
   startedAt?: number;
+  /** The sentence that says the data has nothing for the period (#855): code writes it first. */
+  noDataText?: string;
   /** Units of result columns by name, when known. */
   columnUnits?: Record<string, ColumnUnit>;
 }
@@ -121,6 +128,10 @@ const REASON_WORDS: Record<string, string> = {
   no_data_yet: 'the business model defines it, but no data is mapped to it yet',
   no_matching_data: 'the ontology has nothing that matches it',
   source_changed: 'a data element it needs changed in the source or no longer works',
+  read_only: 'it asks to change data, and data can only be read',
+  no_data_for_period: 'the data has nothing for the period it asks for',
+  tool_budget_exhausted: 'the agent used up its steps for it without an accepted query',
+  no_tool_call: 'the model did not finish its investigation',
   no_join_path: 'no declared relationship connects the data it needs',
   several_connections: 'it needs data of several connections, and their results cannot be joined with certainty',
   connections_not_related: 'it needs data of several connections, and no relationship connects them',
@@ -351,7 +362,7 @@ export function checkTypedFigures(text: string, steps: StepResultData[], ignoreT
 export function createResearchReportNode(deps: ResearchReportDeps) {
   const now = deps.now ?? Date.now;
 
-  return async (input: ResearchReportInput): Promise<ResearchReportResult> => {
+  const write = async (input: ResearchReportInput, signal: AbortSignal): Promise<ResearchReportResult> => {
     const started = now();
     const emit = deps.emit;
     const tokens = { prompt: 0, completion: 0, total: 0 };
@@ -362,10 +373,18 @@ export function createResearchReportNode(deps: ResearchReportDeps) {
       tokens.completion += u.completion;
       tokens.total += u.total;
     };
-    const recordCall = (trace: any | null) => {
+    // The trace of the last call that failed (DA6.2): what it spent counts too
+    let failed: CollectedTrace | null = null;
+    const onFailure = (trace: CollectedTrace) => {
+      failed = trace;
+    };
+    const recordCall = (trace: CollectedTrace | null) => {
+      // The stage's time was up before the call: it was never sent
+      if (!trace && signal.aborted) return;
       llmCalls += 1;
+      failed = null;
       if (!deps.budget) return;
-      if (trace && !trace.error) deps.budget.recordTraces([trace]);
+      if (trace) deps.budget.recordTraces([trace]);
       else deps.budget.recordLlmCall(null);
     };
 
@@ -457,6 +476,7 @@ export function createResearchReportNode(deps: ResearchReportDeps) {
         detail: `No part of the question could be answered: ${unanswered.length} item(s) are listed under "${REPORT_HEADINGS.unanswered}".`,
       };
       const answer = [
+        ...(input.noDataText ? [input.noDataText] : []),
         ...(stopLine ? [`> ${stopLine}`] : []),
         'The evidence so far does not answer the question.',
         unansweredSection(unanswered),
@@ -496,6 +516,7 @@ export function createResearchReportNode(deps: ResearchReportDeps) {
       caveats,
       definitions,
       stoppedLine: stopLine,
+      ...(input.noDataText ? { noDataText: input.noDataText } : {}),
     };
     const ignoreText = [
       input.question,
@@ -520,11 +541,13 @@ export function createResearchReportNode(deps: ResearchReportDeps) {
       new HumanMessage('Write the report.'),
     ];
 
-    // The stopped-by line comes first, written by code
-    const head = stopLine ? `> ${stopLine}\n\n` : '';
+    // Written by code, first: that there is no data for the period (#855), then the stopped-by line
+    const head = `${input.noDataText ? `${input.noDataText}\n\n` : ''}${stopLine ? `> ${stopLine}\n\n` : ''}`;
     if (head) emit({ type: 'message_chunk', content: head });
 
     let modelText: string | null = null;
+    // Of the call whose text is shown (DA6.1): the rows are never cut
+    let cutCaveats: string[] = [];
     try {
       const buffer = new SentenceBuffer((t) => place(t).text);
       const messages = messagesFor(false);
@@ -532,30 +555,35 @@ export function createResearchReportNode(deps: ResearchReportDeps) {
         const { response, text, trace } = await deps.tracer.traceStream(
           { phase: 'research_report', purpose: 'research_report', structuredOutput: false },
           messages,
-          () => deps.llm.stream(messages),
+          (options) => deps.llm.stream(messages, options),
           (delta) => {
             const ready = buffer.push(delta);
             if (ready) emit({ type: 'message_chunk', content: ready });
           },
+          { onFailure, signal },
         );
         recordCall(trace);
         addTokens(response);
         modelText = text;
+        cutCaveats = outputLimitCaveats(trace);
       } else {
         const { response, trace } = await deps.tracer.trace<any>(
           { phase: 'research_report', purpose: 'research_report', structuredOutput: false },
           messages,
-          () => deps.llm.invoke(messages),
+          (options) => deps.llm.invoke(messages, options),
+          undefined,
+          { onFailure, signal },
         );
         recordCall(trace);
         addTokens(response);
         modelText = extractTextContent(response?.content);
+        cutCaveats = outputLimitCaveats(trace);
       }
       const rest = buffer.flush();
       if (rest) emit({ type: 'message_chunk', content: rest });
     } catch {
       // Recorded as an error trace by the tracer; one attempt only (section 7): the rows are the report
-      recordCall(null);
+      recordCall(failed);
       modelText = null;
     }
 
@@ -579,13 +607,16 @@ export function createResearchReportNode(deps: ResearchReportDeps) {
           const { response, trace } = await deps.tracer.trace<any>(
             { phase: 'research_report', purpose: 'research_report_rewrite', structuredOutput: false },
             messages,
-            () => deps.llm.invoke(messages),
+            (options) => deps.llm.invoke(messages, options),
+            undefined,
+            { onFailure, signal },
           );
           recordCall(trace);
           addTokens(response);
           rewritten = extractTextContent(response?.content);
+          cutCaveats = outputLimitCaveats(trace);
         } catch {
-          recordCall(null);
+          recordCall(failed);
           rewritten = null;
         }
         const second = rewritten ? checkTypedFigures(rewritten, steps, ignoreText, allSlots) : null;
@@ -623,6 +654,7 @@ export function createResearchReportNode(deps: ResearchReportDeps) {
       parts.push(unansweredSection(unanswered), assumptionsSection(assumptions));
       body = parts.join('\n\n');
       writer = 'rows';
+      cutCaveats = [];
     } else {
       body = ensureUnansweredSection(body, unanswered, stop);
       // Each finding's statement: its paragraph in "What we found", numbers already placed
@@ -665,14 +697,17 @@ export function createResearchReportNode(deps: ResearchReportDeps) {
         const { response, trace } = await deps.tracer.trace<any>(
           { phase: 'research_outside_context', purpose: 'research_outside_context', structuredOutput: false },
           messages,
-          () => model.invoke(messages),
+          (options) => model.invoke(messages, options),
+          undefined,
+          { onFailure, signal },
         );
         recordCall(trace);
         addTokens(response);
         // Braces removed: nothing in this section can look like a slot id
         outsideContext = extractTextContent(response?.content).replace(/[{}]/g, '').trim() || null;
+        if (outsideContext) cutCaveats = [...cutCaveats, ...outputLimitCaveats(trace)];
       } catch {
-        recordCall(null);
+        recordCall(failed);
         reportCaveats.push('Outside context could not be fetched.');
       }
     }
@@ -686,9 +721,19 @@ export function createResearchReportNode(deps: ResearchReportDeps) {
       ...(answerCheck ? { answerCheck } : {}),
       slots: slotsUsed,
       outsideContext,
-      caveats: dedupe([...caveats, ...reportCaveats]),
+      caveats: dedupe([...caveats, ...reportCaveats, ...cutCaveats]),
       cannotAnswer: null,
       stoppedBy,
     });
+  };
+
+  return async (input: ResearchReportInput): Promise<ResearchReportResult> => {
+    const limit = new AbortController();
+    const timer = setTimeout(() => limit.abort(new Error('The report passed its time limit')), deps.limitMs ?? RESEARCH_REPORT_LIMIT_MS);
+    try {
+      return await write(input, limit.signal);
+    } finally {
+      clearTimeout(timer);
+    }
   };
 }

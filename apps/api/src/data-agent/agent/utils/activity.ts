@@ -31,6 +31,10 @@ export const ACTIVITY_KINDS = [
   'data_located',
   'combine_started',
   'corroboration_checked',
+  // Investigation loop of a sub-question (#859, section 11)
+  'retrieve_done',
+  'probe_done',
+  'submit_checked',
 ] as const;
 
 export type ActivityKind = (typeof ACTIVITY_KINDS)[number];
@@ -54,8 +58,12 @@ export interface ActivityOptions {
   startedAt: number;
   /** `dataAgent.activity.slowCallSeconds` in ms: the watchdog's period. */
   slowCallMs: number;
-  /** `dataAgent.llm.callTimeoutSeconds` in ms; 0 = no limit. */
+  /** `dataAgent.llm.callTimeoutSeconds` in ms: time without a fragment; 0 = no limit. */
   callTimeoutMs: number;
+  /** `dataAgent.llm.callMaxSeconds` in ms (DA6.2, #846): total time of one attempt; 0 = no limit. */
+  callMaxMs: number;
+  /** `dataAgent.llm.degenerateOutputChars` (DA6.2): consecutive blank characters of a streamed reply that stop the attempt; 0 = off. */
+  degenerateOutputChars: number;
   /**
    * Retries of a model call made by the tracer (`llm.maxRetries`). 0 leaves
    * retries to the provider client, as before DA5.1; the agent service sets
@@ -75,6 +83,8 @@ export const ACTIVITY_OFF: ActivityOptions = {
   startedAt: 0,
   slowCallMs: 30_000,
   callTimeoutMs: 0,
+  callMaxMs: 0,
+  degenerateOutputChars: 0,
   maxRetries: 0,
   reasoningSummary: false,
 };
@@ -101,7 +111,7 @@ export function sqlSummary(sql: unknown): { lines: number } | null {
 
 /** Fields whose value is a closed enum (or null), shown as the value. */
 const ENUM_FIELDS: Record<string, ReadonlySet<string>> = {
-  route: new Set(['conversational', 'clarify', 'simple', 'analytical', 'information']),
+  route: new Set(['conversational', 'clarify', 'simple', 'analytical', 'information', 'write_request']),
   complexity: new Set(['simple', 'analytical', 'conversational', 'information']),
   confidenceLevel: new Set(['high', 'medium', 'low']),
   followUpOf: new Set(['previous']),
@@ -315,6 +325,7 @@ const STEP_LABELS: Record<string, string> = {
   explainer: 'writing the answer',
   research_scope: 'scoping the research',
   research_reflect: 'reviewing the findings',
+  research_investigate: 'investigating a sub-question',
   research_combine: 'combining the findings',
   research_report: 'writing the report',
   research_outside_context: 'looking for outside context',
@@ -324,26 +335,73 @@ export function stepLabel(phase: string): string {
   return STEP_LABELS[phase] ?? `the ${phase} step`;
 }
 
-/** Thrown when a model call's last attempt exceeded `dataAgent.llm.callTimeoutSeconds`. */
+/**
+ * Why the tracer stopped a model request (DA6.2, #846): nothing arrived for
+ * `callTimeoutSeconds` (`idle`), the request passed `callMaxSeconds`
+ * (`total`), or the reply went on with blank characters only (`degenerate`).
+ */
+export type LlmStopKind = 'idle' | 'total' | 'degenerate';
+
+/** The stop that ended a scope: `limitMs` is the time limit passed, 0 for `degenerate`. */
+export interface LlmTimeoutFailure {
+  phase: string;
+  limitMs: number;
+  kind: LlmStopKind;
+}
+
+/** Thrown when the last attempt of a model call was stopped (see `LlmStopKind`). */
 export class LlmTimeoutError extends Error {
   readonly code = 'llm_timeout';
   constructor(
     readonly phase: string,
     readonly limitMs: number,
     readonly attempts: number,
+    readonly kind: LlmStopKind = 'idle',
   ) {
-    super(llmTimeoutMessage(phase, limitMs));
+    super(llmTimeoutMessage(phase, limitMs, kind));
     this.name = 'LlmTimeoutError';
   }
 }
 
 /** "The model did not reply within 120 s while understanding the question." */
-export function llmTimeoutMessage(phase: string, limitMs: number): string {
-  return `The model did not reply within ${Math.round(limitMs / 1000)} s while ${stepLabel(phase)}.`;
+export function llmTimeoutMessage(phase: string, limitMs: number, kind: LlmStopKind = 'idle'): string {
+  if (kind === 'degenerate') return `The model stopped making progress while ${stepLabel(phase)}: its reply went on with blank text only.`;
+  const seconds = Math.round(limitMs / 1000);
+  return kind === 'total'
+    ? `The model did not finish its reply within ${seconds} s while ${stepLabel(phase)}.`
+    : `The model did not reply within ${seconds} s while ${stepLabel(phase)}.`;
+}
+
+/** Thrown when a structured reply was cut at the output-token limit twice (DA6.2): a partial reply is never used. */
+export class LlmOutputLimitError extends Error {
+  readonly code = 'llm_output_limit';
+  constructor(readonly phase: string) {
+    super(`The model's reply was cut at the output limit while ${stepLabel(phase)}.`);
+    this.name = 'LlmOutputLimitError';
+  }
 }
 
 export function isLlmTimeoutError(error: unknown): error is LlmTimeoutError {
   return error instanceof LlmTimeoutError || (error as { code?: unknown })?.code === 'llm_timeout';
+}
+
+/** An abort, by the shapes the provider clients and `@langchain/core` throw. */
+export function isAbortError(error: unknown): boolean {
+  const e = error as { name?: unknown; message?: unknown } | null | undefined;
+  return (
+    e?.name === 'AbortError' ||
+    (typeof e?.message === 'string' && (e.message.startsWith('Cancel') || e.message.startsWith('AbortError')))
+  );
+}
+
+/**
+ * Whether the error of a call ends a node's own retries (DA6.2): the tracer
+ * already retried what could be retried (a stop, a reply cut at the output
+ * limit), or the run is ending (an abort, a research budget stop).
+ */
+export function endsNodeRetries(error: unknown): boolean {
+  const name = (error as { name?: unknown } | null | undefined)?.name;
+  return isLlmTimeoutError(error) || name === 'LlmOutputLimitError' || name === 'ResearchBudgetStopError' || isAbortError(error);
 }
 
 const STATUS_NO_RETRY = new Set([400, 401, 402, 403, 404, 405, 406, 407, 409]);
@@ -351,13 +409,13 @@ const STATUS_NO_RETRY = new Set([400, 401, 402, 403, 404, 405, 406, 407, 409]);
 /**
  * Whether a failed model request is worth another attempt: the same rules as
  * the provider clients' own retry (`@langchain/core` AsyncCaller): not on an
- * abort, a client error (4xx except 408 and 429) or an exhausted quota.
+ * abort, a client error (4xx except 408 and 429) or an exhausted quota. Never
+ * on a stop of the tracer itself (DA6.2).
  */
 export function isRetryableLlmError(error: unknown): boolean {
   if (typeof error !== 'object' || error === null) return true;
   const e = error as Record<string, any>;
-  if (typeof e.message === 'string' && (e.message.startsWith('Cancel') || e.message.startsWith('AbortError'))) return false;
-  if (e.name === 'AbortError' || e.code === 'ECONNABORTED') return false;
+  if (endsNodeRetries(error) || e.code === 'ECONNABORTED') return false;
   const status = typeof e.response?.status === 'number' ? e.response.status : typeof e.status === 'number' ? e.status : undefined;
   if (status !== undefined && STATUS_NO_RETRY.has(status)) return false;
   if (e.error?.code === 'insufficient_quota' || e.name === 'InsufficientQuotaError') return false;

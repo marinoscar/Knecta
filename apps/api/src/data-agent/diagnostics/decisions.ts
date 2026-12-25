@@ -1,7 +1,7 @@
 import type { DiagnosticDecisions } from './bundle.types';
 
 /** Reason codes of a pack dataset (`ContextPackDataset.reasons`); `concept:<name>` is the only one with a name. */
-const DATASET_REASONS = new Set(['retrieved', 'metric', 'lineage', 'value', 'verified', 'dependency', 'bridge']);
+const DATASET_REASONS = new Set(['retrieved', 'metric', 'lineage', 'value', 'verified', 'dependency', 'coverage_retry', 'bridge']);
 const OMITTED_REASONS = new Set(['over_dataset_cap', 'over_concept_cap', 'not_found']);
 
 type Rec = Record<string, unknown>;
@@ -43,6 +43,8 @@ export function copyDecisions(value: unknown): DiagnosticDecisions | null {
       inPack: bool(x.inPack),
     })),
     matchedConceptCount: num(d.matchedConceptCount),
+    // #854: a count, never a date; absent on messages stored before it
+    ...(num(d.timeRangeCount) !== null ? { timeRangeCount: num(d.timeRangeCount) } : {}),
     metrics: named(d.metrics).map((x) => ({ name: x.name, score: num(x.score), source: str(x.source) })),
     caps: {
       maxDatasets: num(caps?.maxDatasets),

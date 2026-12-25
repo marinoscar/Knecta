@@ -92,6 +92,14 @@ describe('the time limit stops the statement', () => {
     await session.close();
   });
 
+  it('of a file connection, when one statement gets less time than its session (#847)', async () => {
+    const session = await new S3Driver().openSession(params, { statementTimeoutMs: 60_000 });
+    const from = Date.now();
+    await expect(session.query(LONG, 10, { timeoutMs: LIMIT_MS })).rejects.toThrow('statement timeout');
+    expect(Date.now() - from).toBeLessThan(20_000);
+    await session.close();
+  });
+
   it('of a query over several connections', async () => {
     let pid = 0;
     let failedAt = 0;

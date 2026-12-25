@@ -21,6 +21,9 @@ import { routeAfterPlanner, routeAfterSqlBuilder, routeAfterVerification } from 
 import { buildResultCaveats, verificationStatusOf } from '../../utils/result-caveats';
 import { buildExplainerPrompt } from '../../prompts/explainer.prompt';
 import { DataAgentStateType } from '../../state';
+import { DataAgentTracer } from '../../utils/data-agent-tracer';
+import type { ActivityOptions } from '../../utils/activity';
+import { StubChatModel } from '../../utils/__tests__/stub-chat-model';
 import { PlanArtifact, StepResult, VerificationReport } from '../../types';
 
 // ─── Helpers ───
@@ -65,6 +68,13 @@ function buildTracer() {
       response: await fn(),
     })),
   } as any;
+}
+
+/** The real tracer with activity on; `retries` reads the `llm_retry` details it sent. */
+function realTracer(options: Partial<ActivityOptions> = {}) {
+  const events: any[] = [];
+  const tracer = new DataAgentTracer('msg-1', 'openai', 'stub', 0, (e) => events.push(e), undefined, { enabled: true, ...options });
+  return { tracer, retries: () => events.filter((e) => e.kind === 'llm_retry').map((e) => ({ phase: e.phase, ...e.detail })) };
 }
 
 function buildPlan(overrides: Partial<PlanArtifact> = {}): PlanArtifact {
@@ -348,6 +358,67 @@ describe('Planner failure — no invented plan', () => {
 });
 
 // ─── D. Verifier statuses ───
+
+describe('Second tries of a node are visible, and a stopped request is aborted (DA6.2, #846)', () => {
+  it('the Planner shows its second try as llm_retry invalid_output', async () => {
+    const { tracer, retries } = realTracer();
+    const invoke = jest.fn().mockResolvedValue({ parsed: null, raw: {} });
+    const result = await createPlannerNode({ withStructuredOutput: () => ({ invoke }) }, jest.fn(), tracer, null)(buildBaseState());
+    expect(invoke).toHaveBeenCalledTimes(2);
+    expect(result.plan).toBeNull();
+    expect(retries()).toEqual([{ phase: 'planner', callIndex: 0, attempt: 2, maxAttempts: 2, reason: 'invalid_output' }]);
+  });
+
+  it('the SQL Builder shows its second try as llm_retry invalid_output', async () => {
+    const { tracer, retries } = realTracer();
+    const invoke = jest.fn().mockResolvedValue({ parsed: null, raw: {} });
+    const node = createSqlBuilderNode(
+      { withStructuredOutput: () => ({ invoke }) },
+      { getDatasetsByNames: jest.fn().mockResolvedValue([]) } as any,
+      'ont-1',
+      'postgresql',
+      jest.fn(),
+      tracer,
+      null,
+    );
+    const joinPlan = {
+      relevantDatasets: [{ name: 'orders', description: '', source: 'public.orders', yaml: 'name: orders' }],
+      joinPaths: [],
+      notes: '',
+    };
+    const result = await node(buildBaseState({ plan: buildPlan(), joinPlan }));
+    expect(invoke).toHaveBeenCalledTimes(2);
+    expect(result.cannotAnswer).toMatchObject({ reason: 'sql_generation_failed' });
+    expect(retries()).toEqual([{ phase: 'sql_builder', callIndex: 0, attempt: 2, maxAttempts: 2, reason: 'invalid_output' }]);
+  });
+
+  it('the Planner does not ask again after a timeout: the tracer already did', async () => {
+    const { tracer, retries } = realTracer({ callMaxMs: 40, maxRetries: 1 });
+    const model = new StubChatModel({ replies: {}, hang: true });
+    await createPlannerNode(model, jest.fn(), tracer, null)(buildBaseState());
+    expect(model.requests.generate + model.requests.stream).toBe(2);
+    expect(retries().map((r) => r.reason)).toEqual(['total_timeout']);
+  });
+
+  it("the Verifier's call, which used to ignore the signal, is aborted on timeout", async () => {
+    const { tracer } = realTracer({ callTimeoutMs: 40 });
+    const model = new StubChatModel({ replies: {}, hang: true });
+    const node = createVerifierNode(model, { executeCode: jest.fn() } as any, jest.fn(), tracer, null);
+    const result = await node(
+      buildBaseState({
+        plan: buildPlan({ acceptanceChecks: ['Revenue values are positive'] }),
+        stepResults: [
+          { stepId: 1, description: 'Revenue', strategy: 'sql', sqlResult: { rowCount: 1, columns: ['region', 'revenue'], data: '' } },
+        ],
+        querySpecs,
+        resultData: { 1: { columns: ['region', 'revenue'], rows: [['A', 1]], rowCount: 1, truncated: false } },
+      }),
+    );
+    expect(model.requests.generate).toBe(1);
+    expect(model.aborted).toBe(1);
+    expect(result.verificationReport!.status).toBe('inconclusive');
+  });
+});
 
 describe('Verifier — status and routing', () => {
   const stepResults: StepResult[] = [

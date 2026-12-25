@@ -16,6 +16,7 @@ import {
   QueryResult,
   QueryValidationResult,
   SessionOptions,
+  StatementOptions,
   WarehouseSession,
 } from './driver.interface';
 import { validateReadOnly } from './read-only-sql';
@@ -587,7 +588,7 @@ export class SnowflakeDriver implements DiscoveryDriver {
     params: ConnectionParams,
     sql: string,
     maxRows = 100,
-    options?: SessionOptions,
+    options?: SessionOptions & StatementOptions,
   ): Promise<QueryResult> {
     // Layer 1 (application): exactly one read-only statement, before connecting.
     // Snowflake has no read-only session or transaction mode, so this and the
@@ -595,7 +596,7 @@ export class SnowflakeDriver implements DiscoveryDriver {
     validateReadOnly(sql, { dialect: 'snowflake' });
     const session = await this.openSession(params, options);
     try {
-      return await session.query(sql, maxRows);
+      return await session.query(sql, maxRows, options);
     } finally {
       await session.close();
     }
@@ -677,9 +678,11 @@ export class SnowflakeSession implements WarehouseSession {
     });
   }
 
-  async query(sql: string, maxRows: number): Promise<QueryResult> {
+  async query(sql: string, maxRows: number, options?: StatementOptions): Promise<QueryResult> {
     validateReadOnly(sql, { dialect: 'snowflake' });
     const cap = Math.max(0, Math.floor(maxRows));
+    // A parameter of this statement only (#847); whole seconds, and 0 would mean no limit
+    const seconds = options?.timeoutMs === undefined ? Infinity : Math.max(1, Math.ceil(options.timeoutMs / 1000));
 
     const { stmt, buffered } = await new Promise<{
       stmt: SnowflakeStatement;
@@ -687,7 +690,7 @@ export class SnowflakeSession implements WarehouseSession {
     }>((resolve, reject) => {
       this.connection.execute({
         sqlText: sql,
-        parameters: { MULTI_STATEMENT_COUNT: 1 },
+        parameters: { MULTI_STATEMENT_COUNT: 1, ...(seconds < this.timeoutSeconds ? { STATEMENT_TIMEOUT_IN_SECONDS: seconds } : {}) },
         streamResult: true,
         complete: (err, statement, rows) => (err ? reject(err) : resolve({ stmt: statement, buffered: rows })),
       });

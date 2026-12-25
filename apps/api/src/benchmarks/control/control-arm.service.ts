@@ -35,6 +35,7 @@ import { runValidatedQuery } from '../../data-agent/agent/utils/validated-query'
 import type { EmitFn } from '../../data-agent/agent/graph';
 import { SuiteRegistry } from '../suites/suite-registry';
 import { buildControlPrompt, buildControlRepairPrompt, parseControlReply } from './control-prompt';
+import { utcDay } from '../../data-agent/agent/prompts/output-rules.prompt';
 
 /** The model settings the control arm uses: the arm's `sql` phase (code generation). */
 export const CONTROL_MODEL_PHASE = 'sql' as const;
@@ -47,6 +48,8 @@ export interface ControlRunInput {
   databaseName?: string | null;
   provider: string;
   providerConfig: LlmModelConfig;
+  /** `dataAgent.llm.maxOutputTokens` (DA6.1), the same limit as the agent's calls; 0 or absent = none. */
+  maxOutputTokens?: number;
   onEvent: EmitFn;
 }
 
@@ -85,7 +88,7 @@ export class ControlArmService {
     const databaseType = connection?.dbType ?? 'postgresql';
 
     const { config, info } = await this.llmService.resolvePhaseConfig(input.provider, input.providerConfig, CONTROL_MODEL_PHASE);
-    const model = await this.llmService.getChatModel(input.provider, config);
+    const model = await this.llmService.getChatModel(input.provider, config, { maxOutputTokens: input.maxOutputTokens });
     const tracer = new DataAgentTracer(messageId, input.provider, info.model, info.temperature, emit, { default: info });
 
     const finish = async (
@@ -119,7 +122,8 @@ export class ControlArmService {
     };
 
     // ── The one model call ──
-    const prompt = buildControlPrompt({ databaseType, schemaDump });
+    const today = utcDay();
+    const prompt = buildControlPrompt({ databaseType, schemaDump, today });
     const messages = [new SystemMessage(prompt.system), new HumanMessage(input.question)];
     let replyText: string;
     try {
@@ -165,7 +169,7 @@ export class ControlArmService {
       onValidationError: (error) =>
         emit({ type: 'tool_error', phase: 'control', stepId: 1, name: 'query_database', error }),
       repair: async (failedSql, error) => {
-        const repairPrompt = buildControlRepairPrompt({ databaseType, schemaDump, sql: failedSql, error });
+        const repairPrompt = buildControlRepairPrompt({ databaseType, schemaDump, today, sql: failedSql, error });
         const repairMessages = [new SystemMessage(repairPrompt.system), new HumanMessage(input.question)];
         const { trace } = await tracer.trace(
           { phase: 'control', purpose: 'control_sql_repair', structuredOutput: false },

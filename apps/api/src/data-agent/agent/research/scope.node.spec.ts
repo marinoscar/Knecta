@@ -21,6 +21,7 @@ import {
   type ResearchBriefOutput,
   type ResearchScopeDeps,
 } from './scope.node';
+import { ResearchBudgetStopError } from './budget';
 import { CONCEPT_TOOL_LIMIT_TEXT } from './tools';
 
 /**
@@ -61,20 +62,72 @@ function fixtureLayer(): BusinessLayer {
   };
 }
 
-const LAYER = fixtureLayer();
+const FIXTURE = fixtureLayer();
+
+/** 3 entities and 40 value types, one per attribute, all mapped (#851): the shape of a layer seeded from wide tables. */
+function wideLayer(): BusinessLayer {
+  const entities = ['Well', 'Production', 'Invoice'];
+  const attributes = Array.from({ length: 40 }, (_, i) => ({ owner: entities[i % 3], name: `Attribute${i}` }));
+  const documents: ConceptDocument[] = [
+    ...entities.map((name) => ({
+      name,
+      type: 'EntityType' as const,
+      description: `One ${name.toLowerCase()} of the business.`,
+      annotations: { 'knecta:domain': 'Operations' },
+      relationships: attributes.filter((a) => a.owner === name).map((a) => ({ name: `has_${a.name}`, roles: [{ concept: a.name }], verbalizes: [`{${name}} has {${a.name}}`] })),
+    })),
+    ...attributes.map((a) => ({ name: a.name, type: 'ValueType' as const, extends: ['Decimal'] })),
+  ];
+  const column = (owner: string, field: string) => `${owner.toLowerCase()}s.${field.toLowerCase()}`;
+  const mappings = entities.map((name) => ({
+    concept: name,
+    object_mappings: [{ concept: name, expression: column(name, 'id') }],
+    link_mappings: [
+      {
+        object_mapping: { concept: name, expression: column(name, 'id') },
+        children: attributes
+          .filter((a) => a.owner === name)
+          .map((a) => ({ relationship: `has_${a.name}`, object_mapping: { concept: a.name, expression: column(name, a.name) } })),
+      },
+    ],
+  })) as unknown as ConceptMapping[];
+  const concepts: StoredConcept[] = documents.map((document, position) => ({
+    id: `w-${position}`,
+    name: document.name,
+    version: 1,
+    origin: 'seeded',
+    reviewStatus: 'draft',
+    position,
+    updatedAt: new Date(0),
+    document,
+    mapping: mappings.find((m) => m.concept === document.name) ?? null,
+  }));
+  const datasets = entities.map((name) => ({
+    name: `${name.toLowerCase()}s`,
+    source: `db.s.${name.toLowerCase()}s`,
+    fields: ['id', ...attributes.filter((a) => a.owner === name).map((a) => a.name.toLowerCase())].map((field) => ({ name: field })),
+  }));
+  return {
+    ontology: { id: ONTOLOGY, name: 'wide', description: null, semanticModelName: 'wide', semanticModel: { semantic_model: [{ name: 'wide', datasets }] } as never },
+    model: null,
+    document: { version: '0.3.0.dev0', name: 'wide', concepts: documents } as BusinessLayer['document'],
+    concepts,
+    mappings,
+  };
+}
 const domainOf = (doc: ConceptDocument) => (doc.annotations?.['knecta:domain'] as string | undefined) ?? 'Unassigned';
 
-function makeServices(startingNames: string[]) {
-  const entities = LAYER.concepts.filter((c) => c.document.type === 'EntityType');
+function makeServices(startingNames: string[], layer: BusinessLayer = FIXTURE) {
+  const entities = layer.concepts.filter((c) => c.document.type === 'EntityType');
   const domains = [...new Set(entities.map((c) => domainOf(c.document)))];
   const readService = {
-    loadLayer: jest.fn(async () => LAYER),
-    getConcept: jest.fn(async (_ontologyId: string, name: string) => describeConcept(LAYER, findConcept(LAYER, name))),
+    loadLayer: jest.fn(async () => layer),
+    getConcept: jest.fn(async (_ontologyId: string, name: string) => describeConcept(layer, findConcept(layer, name))),
   };
   const slices = {
     summary: jest.fn(async () => ({
       concepts: entities.length,
-      valueTypes: LAYER.concepts.length - entities.length,
+      valueTypes: layer.concepts.length - entities.length,
       attributes: 0,
       links: 0,
       domains: domains.map((d) => ({
@@ -92,30 +145,32 @@ function makeServices(startingNames: string[]) {
       domain: entities.map((c) => domains.indexOf(domainOf(c.document))),
       degree: entities.map(() => 1),
       status: entities.map((c) => {
-        const s = deriveStatus(c.document, c.mapping, SEMANTIC_MODEL, LAYER.document.concepts).status;
+        const s = deriveStatus(c.document, c.mapping, SEMANTIC_MODEL, layer.document.concepts).status;
         return s ? OVERVIEW_STATUS_CODES[s] : OVERVIEW_NO_STATUS;
       }),
       domains,
       links: [],
     })),
     neighbourhood: jest.fn(async (_o: string, name: string) => {
-      if (!LAYER.concepts.some((c) => c.name === name)) throw new NotFoundException('not found');
+      if (!layer.concepts.some((c) => c.name === name)) throw new NotFoundException('not found');
       return { center: name, concepts: [{ name, displayName: null, status: 'mapped' }], relationships: [], groups: [], truncated: false, total: 1 };
     }),
     hierarchy: jest.fn(async () => ({ rows: [], total: 0 })),
   };
-  let searches = 0;
+  const isValue = (name: string) => layer.concepts.find((c) => c.name === name)?.document.type === 'ValueType';
+  const embedded = { vector: [1], degraded: null };
   const search = {
-    search: jest.fn(async (_o: string, query: { q: string; limit: number }) => ({
+    embedQuery: jest.fn(async () => embedded),
+    search: jest.fn(async (_o: string, query: { q: string; limit: number; conceptKind?: 'entity' | 'value' }, embedding?: unknown) => ({
       mode: 'hybrid' as const,
       tookMs: 1,
-      // The first (starting) search returns the names the test chooses; a tool search finds by name.
-      results: (++searches === 1
-        ? startingNames
-        : LAYER.concepts.filter((c) => c.name.toLowerCase() === query.q.toLowerCase()).map((c) => c.name)
+      // The starting searches (one embedding for both) return the names the test chooses, by kind; a tool search finds by name.
+      results: (embedding === embedded
+        ? startingNames.filter((n) => isValue(n) === (query.conceptKind === 'value'))
+        : layer.concepts.filter((c) => c.name.toLowerCase() === query.q.toLowerCase()).map((c) => c.name)
       )
         .slice(0, query.limit)
-        .map((key) => ({ type: 'concept' as const, key, title: key, subtitle: 'Entity · Sales', snippet: 'x', score: 1, matchedBy: 'meaning' as const, concept: key })),
+        .map((key) => ({ type: 'concept' as const, key, title: key, subtitle: 'Entity · Sales', snippet: 'x', score: 1, matchedBy: 'meaning' as const, concept: key, conceptKind: isValue(key) ? ('value' as const) : ('entity' as const) })),
     })),
   };
   return { readService, slices, search };
@@ -170,8 +225,11 @@ function setup(options: {
   maxSubQuestions?: number;
   /** DA5.1: activity on for the run's tracer. */
   activity?: boolean;
+  layer?: BusinessLayer;
+  /** #848: the tool loop's client and its fallback; default the stub model, no fallback. */
+  toolLlm?: { model: unknown; withoutReasoning: unknown };
 }) {
-  const services = makeServices(options.starting);
+  const services = makeServices(options.starting, options.layer);
   const model = stubModel(options.turns ?? [], options.brief);
   const events: Array<{ type: string; [key: string]: any }> = [];
   const emit = (e: { type: string; [key: string]: any }) => events.push(e);
@@ -186,6 +244,7 @@ function setup(options: {
   );
   const deps: ResearchScopeDeps = {
     llm: model.llm,
+    toolLlm: (options.toolLlm ?? { model: model.llm, withoutReasoning: null }) as never,
     emit,
     tracer,
     ontologyId: ONTOLOGY,
@@ -264,7 +323,8 @@ describe('research scope node (DA4.9)', () => {
 
     expect(result.outcome).toBe('brief');
     expect(result.brief!.dropped).toEqual({ concepts: 2, subQuestions: 1 });
-    expect(result.brief!.concepts.map((c) => c.name)).toEqual(['LineAmount']);
+    // The kept concept is a value type: its owner is added in code (#851)
+    expect(result.brief!.concepts.map((c) => c.name)).toEqual(['LineAmount', 'OrderLine']);
     expect(result.brief!.subQuestions.map((s) => [s.id, s.dependsOn])).toEqual([
       ['sq1', []],
       ['sq2', ['sq1']],
@@ -387,8 +447,7 @@ describe('research scope node (DA4.9)', () => {
       { id: 'sq1', text: 'How many stores do we have?', purpose: 'Answer the question as asked', dependsOn: [], concepts: ['Store'] },
     ]);
     const systemPrompt = (model.loopInvoke.mock.calls[0][0] as BaseMessage[])[0].content as string;
-    expect(systemPrompt).toContain('"name":"Store"');
-    expect(systemPrompt).toContain('A retail store.');
+    expect(systemPrompt).toMatch(/^- Store \(.*status full\): A retail store\./m);
 
     // With maxConceptToolCalls 0 the loop does not run at all
     const zero = setup({ starting: ['Store'], maxConceptToolCalls: 0, brief: brief({ concepts: [{ name: 'Store', role: 'entity' }] }) });
@@ -396,6 +455,98 @@ describe('research scope node (DA4.9)', () => {
     expect(zero.model.bindTools).not.toHaveBeenCalled();
     expect(r0.brief!.toolCalls).toBe(0);
     expect(r0.llmCalls).toBe(1);
+  });
+
+  it('F1 (#850): a clarification reply searches with the original question, and the brief starts with it', async () => {
+    const original = `${REVENUE_QUESTION} ${'Leave out cancelled orders. '.repeat(8)}`.trim();
+    const question = `${original}\n\nAssumptions to use: by order date`;
+    const run = (extra: object) => {
+      const s = setup({ starting: ['Region'], brief: brief({ concepts: [{ name: 'Region', role: 'entity' }] }) });
+      return s.node({ question, ...extra }).then(() => s);
+    };
+    const { model, services } = await run({ searchText: original, clarificationReply: 'use your assumptions; by order date' });
+
+    expect(services.search.search.mock.calls[0][1]).toMatchObject({ q: original.slice(0, 200) });
+    const loop = model.loopInvoke.mock.calls[0][0] as BaseMessage[];
+    const briefCall = model.briefInvoke.mock.calls[0][0] as BaseMessage[];
+    expect((loop[1].content as string).startsWith(original)).toBe(true);
+    expect((briefCall[1].content as string).startsWith(`Question: ${original}`)).toBe(true);
+    for (const system of [loop[0], briefCall[0]]) {
+      expect(system.content).toContain('## Conversation so far\n\nThe user answered a clarification: use your assumptions; by order date');
+      expect(system.content).toContain('- Scope the original question; the reply only settles the reading.');
+    }
+
+    // Any other message: no line, no rule
+    const other = await run({});
+    expect((other.model.briefInvoke.mock.calls[0][0] as BaseMessage[])[0].content).not.toMatch(/answered a clarification|only settles the reading/);
+  });
+
+  it('starts from the entities of the matched value types, with the attributes the question matched (#851)', async () => {
+    const { node, model, services } = setup({
+      layer: wideLayer(),
+      // Attribute0, 3, 6 and 9 belong to Well, Attribute1 to Production; no hit names an entity
+      starting: ['Attribute0', 'Attribute3', 'Attribute1', 'Attribute6', 'Attribute9'],
+      brief: brief({ concepts: [{ name: 'Well', role: 'entity' }, { name: 'Attribute1', role: 'measure' }, { name: 'Attribute9', role: 'attribute' }] }),
+    });
+    const result = await node({ question: 'What is the netback per barrel?' });
+
+    const prompt = (model.loopInvoke.mock.calls[0][0] as BaseMessage[])[0].content as string;
+    expect(prompt).toContain(
+      [
+        '- Well (Operations, status full): One well of the business.',
+        '  matched attributes: Attribute0, Attribute3, Attribute6',
+        '- Production (Operations, status full): One production of the business.',
+        '  matched attributes: Attribute1',
+      ].join('\n'),
+    );
+    expect(prompt).not.toMatch(/^- (Invoice|Attribute)/m);
+    // One embedding call for the two searches
+    expect(services.search.embedQuery).toHaveBeenCalledTimes(1);
+    expect(services.search.search.mock.calls.map((c) => c[1])).toEqual([
+      expect.objectContaining({ types: ['concept'], conceptKind: 'entity', limit: 8 }),
+      expect.objectContaining({ types: ['concept'], conceptKind: 'value', limit: 6 }),
+    ]);
+    // An attribute listed in the prompt can be named in the brief; the fourth of Well was not listed
+    expect(result.brief!.concepts.map((c) => c.name)).toEqual(['Well', 'Attribute1']);
+    expect(result.brief!.dropped.concepts).toBe(1);
+  });
+
+  it('lists at most 10 starting entities and leaves out a value type no entity uses (#851)', async () => {
+    const layer = wideLayer();
+    const extra = Array.from({ length: 9 }, (_, i) => ({ ...layer.concepts[0], id: `x-${i}`, name: `Extra${i}`, mapping: null, document: { name: `Extra${i}`, type: 'EntityType' as const } }));
+    const orphan = { ...layer.concepts[3], id: 'orphan', name: 'Orphan', document: { ...layer.concepts[3].document, name: 'Orphan' } };
+    layer.concepts.push(...extra, orphan);
+    const { node, model } = setup({
+      layer,
+      starting: [...extra.map((e) => e.name), 'Orphan', 'Attribute0', 'Attribute1', 'Attribute2'],
+      brief: brief({ concepts: [{ name: 'Well', role: 'entity' }] }),
+    });
+    await node({ question: 'What is the netback per barrel?' });
+    const prompt = (model.loopInvoke.mock.calls[0][0] as BaseMessage[])[0].content as string;
+    // 8 entity hits, then the owners of the value hits up to 10
+    expect([...prompt.matchAll(/^- (\w+) \(.*status/gm)].map((m) => m[1])).toEqual([...extra.slice(0, 8).map((e) => e.name), 'Well', 'Production']);
+    expect(prompt).not.toContain('Orphan');
+  });
+
+  it('adds the owner of a brief that names only value types, and not when their data is missing (#851)', async () => {
+    const run = (starting: string[], concepts: ResearchBriefOutput['concepts'], layer?: BusinessLayer) =>
+      setup({ layer, starting, brief: brief({ concepts }) }).node({ question: 'Netback per barrel?' });
+
+    const added = await run(['Attribute1', 'Attribute0'], [{ name: 'Attribute1', role: 'measure' }], wideLayer());
+    expect(added.outcome).toBe('brief');
+    expect(added.brief!.concepts.map((c) => [c.name, c.role, c.status])).toEqual([
+      ['Attribute1', 'measure', 'full'],
+      ['Production', 'entity', 'full'],
+    ]);
+
+    // With an entity in the brief, nothing is added
+    const kept = await run(['Attribute1', 'Attribute0'], [{ name: 'Attribute1', role: 'measure' }, { name: 'Well', role: 'entity' }], wideLayer());
+    expect(kept.brief!.concepts.map((c) => c.name)).toEqual(['Attribute1', 'Well']);
+
+    // The owner never turns a refusal into an answer
+    const refused = await run(['SatisfactionScore'], [{ name: 'SatisfactionScore', role: 'measure' }]);
+    expect(refused.outcome).toBe('cannot_answer');
+    expect(refused.brief!.concepts.map((c) => c.name)).toEqual(['SatisfactionScore']);
   });
 
   it('puts no table, column or SQL in the scope prompts', async () => {
@@ -484,6 +635,21 @@ describe('research scope node (DA4.9)', () => {
     expect(model.briefInvoke).toHaveBeenCalledTimes(2);
   });
 
+  it('shows the second try of the brief as llm_retry invalid_output (DA6.2, #846)', async () => {
+    const { node, model, events } = setup({
+      starting: ['Order'],
+      activity: true,
+      turns: [new AIMessage('ready')],
+      brief: brief({ concepts: [{ name: 'Order', role: 'entity' }] }),
+    });
+    model.briefInvoke.mockResolvedValueOnce({ parsed: null, raw: new AIMessage('') } as never);
+    await node({ question: 'How many orders?' });
+    expect(model.briefInvoke).toHaveBeenCalledTimes(2);
+    expect(events.filter((e) => e.kind === 'llm_retry').map((e) => [e.phase, e.detail.reason, e.detail.attempt])).toEqual([
+      ['research_scope', 'invalid_output', 2],
+    ]);
+  });
+
   it('emits concept_lookup per tool call with the tool, the concept looked at and counts only (DA5.1)', async () => {
     const { node, events } = setup({
       starting: ['Order'],
@@ -511,5 +677,110 @@ describe('research scope node (DA4.9)', () => {
       'research_scope',
       'research_scope',
     ]);
+  });
+
+  describe('when the provider refuses the tool call (#848)', () => {
+    const REFUSAL = Object.assign(
+      new Error(
+        "400 On this model, function tools conflict with the requested 'reasoning_effort' in Chat Completions. To disable reasoning in Chat, set 'reasoning_effort' to 'none'. For reasoning across tool turns, check whether /v1/responses supports your model and settings.",
+      ),
+      { status: 400 },
+    );
+    const failing = (...errors: Error[]) => {
+      const queue = [...errors];
+      const invoke = jest.fn(async () => {
+        throw queue.shift() ?? errors[errors.length - 1];
+      });
+      return { invoke, llm: { bindTools: jest.fn(() => ({ invoke })) } };
+    };
+    const storeBrief = () => brief({ concepts: [{ name: 'Store', role: 'entity' }] });
+    const unavailable = (code: string) =>
+      `The business concepts could not be explored (code: ${code}); the brief was written from the starting concepts only.`;
+
+    it('starts the loop again once without reasoning, and records it', async () => {
+      const first = failing(REFUSAL);
+      const retry = stubModel([callsTurn(toolCall('get_concept', { name: 'Store' }, 'c1'))], storeBrief());
+      const { node, tracer, events } = setup({ starting: [], brief: storeBrief(), toolLlm: { model: first.llm, withoutReasoning: retry.llm } });
+
+      const result = await node({ question: REVENUE_QUESTION });
+
+      expect(first.invoke).toHaveBeenCalledTimes(1);
+      expect(retry.loopInvoke).toHaveBeenCalledTimes(2);
+      expect(result.outcome).toBe('brief');
+      expect(result.brief).toMatchObject({ toolCalls: 1, toolsFallback: 'no_reasoning', dropped: { concepts: 0 } });
+      // The concept only the tool returned is allowed in the brief
+      expect(result.brief?.concepts.map((c) => c.name)).toEqual(['Store']);
+      expect(events.find((e) => e.type === 'research_brief')?.brief.toolsFallback).toBe('no_reasoning');
+      expect(result.toolsUnavailable).toBeUndefined();
+      expect(result.caveats).toEqual(['The model does not accept tools together with reasoning; the business concepts were explored without reasoning.']);
+      expect(result.llmCalls).toBe(4);
+      const loop = tracer.getTraces().filter((t) => t.purpose === 'research_scope');
+      expect(loop.map((t) => t.reasoningEffort)).toEqual([null, 'none', 'none']);
+    });
+
+    it('says tools_not_supported when the retry fails too, and still writes the brief', async () => {
+      const first = failing(REFUSAL);
+      const retry = failing(REFUSAL);
+      const { node, model } = setup({ starting: ['Store'], brief: storeBrief(), toolLlm: { model: first.llm, withoutReasoning: retry.llm } });
+
+      const result = await node({ question: REVENUE_QUESTION });
+
+      expect(first.invoke).toHaveBeenCalledTimes(1);
+      expect(retry.invoke).toHaveBeenCalledTimes(1);
+      expect(model.briefInvoke).toHaveBeenCalledTimes(1);
+      expect(result.outcome).toBe('brief');
+      expect(result.brief?.toolCalls).toBe(0);
+      expect(result.brief?.toolsFallback).toBeUndefined();
+      expect(result.toolsUnavailable).toEqual({ code: 'tools_not_supported' });
+      expect(result.caveats).toEqual([unavailable('tools_not_supported')]);
+    });
+
+    it('says tools_not_supported for a model that cannot bind tools', async () => {
+      const { node } = setup({ starting: ['Store'], brief: storeBrief(), toolLlm: { model: {}, withoutReasoning: null } });
+      const result = await node({ question: REVENUE_QUESTION });
+      expect(result.toolsUnavailable).toEqual({ code: 'tools_not_supported' });
+    });
+
+    it('says model_error for any other error, with no retry', async () => {
+      const first = failing(Object.assign(new Error('500 server error'), { status: 500 }));
+      const retry = failing(REFUSAL);
+      const { node } = setup({ starting: ['Store'], brief: storeBrief(), toolLlm: { model: first.llm, withoutReasoning: retry.llm } });
+
+      const result = await node({ question: REVENUE_QUESTION });
+
+      expect(retry.invoke).not.toHaveBeenCalled();
+      expect(result.outcome).toBe('brief');
+      expect(result.toolsUnavailable).toEqual({ code: 'model_error' });
+      expect(result.caveats).toEqual([unavailable('model_error')]);
+    });
+
+    it('does not say the concepts were not explored when a later turn fails', async () => {
+      const { node, model } = setup({
+        starting: [],
+        turns: [callsTurn(toolCall('get_concept', { name: 'Store' }, 'c1'))],
+        brief: storeBrief(),
+      });
+      const firstTurn = model.loopInvoke.getMockImplementation()!;
+      let calls = 0;
+      model.loopInvoke.mockImplementation(async (messages: BaseMessage[]) => {
+        if (++calls > 1) throw new Error('server error');
+        return firstTurn(messages);
+      });
+
+      const result = await node({ question: REVENUE_QUESTION });
+
+      expect(result.brief?.toolCalls).toBe(1);
+      expect(result.toolsUnavailable).toBeUndefined();
+      expect(result.caveats).toEqual(['Concept exploration stopped after a model error (code: model_error); the brief was written with what was found.']);
+    });
+
+    it('does not call a limit of the run a model error', async () => {
+      const stop = new ResearchBudgetStopError({ cap: 'maxDurationSeconds', limit: 1, used: 1, message: 'x' });
+      const { node } = setup({ starting: ['Store'], brief: storeBrief(), toolLlm: { model: failing(stop).llm, withoutReasoning: null } });
+      const result = await node({ question: REVENUE_QUESTION });
+      expect(result.toolsUnavailable).toBeUndefined();
+      // In a run the brief call then stops too, with its own caveat (#847)
+      expect(result.caveats).toEqual([]);
+    });
   });
 });

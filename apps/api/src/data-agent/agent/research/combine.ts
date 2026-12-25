@@ -275,6 +275,7 @@ export async function combineFindings(req: CombineRequest, deps: CombineDeps): P
             deps.budget.recordQuery(deps.counter);
           },
           remainingMs: () => deps.budget.remainingMs(),
+          signal: deps.budget.deadlineSignal(),
         },
         onQuery: (query) => {
           combine.query = query;
@@ -282,8 +283,8 @@ export async function combineFindings(req: CombineRequest, deps: CombineDeps): P
         call: async (kind, messages) => {
           const llm = kind === 'write' ? deps.writeLlm : deps.repairLlm;
           const purpose = kind === 'write' ? 'research_combine' : 'research_combine_repair';
-          const { response } = await deps.tracer.trace<any>({ phase: 'research_combine', purpose, structuredOutput: false }, messages, () =>
-            llm.invoke(messages),
+          const { response } = await deps.tracer.trace<any>({ phase: 'research_combine', purpose, structuredOutput: false }, messages, (options) =>
+            llm.invoke(messages, options),
           );
           const usage = extractTokenUsage(response);
           tokens.prompt += usage.prompt;

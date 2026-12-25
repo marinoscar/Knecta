@@ -1,5 +1,6 @@
 import { DATASET_NAME_REDEFINED, QueryDatasets, TABLE_NOT_A_DATASET, isDatasetStatementRefused } from './dataset-statement';
-import { sentDatasetsOf, withQueryDatasets } from './dataset-statement-discovery';
+import { compileDenyPatterns } from '../../ontologies/value-index/deny-patterns';
+import { sentDatasetsOf, statementGuardOf, withQueryDatasets } from './dataset-statement-discovery';
 
 const QUERY = 'SELECT c.id FROM public.customers c WHERE c.active';
 const SOURCES = [{ key: 'main', connectionId: 'c1', databaseName: 'shop', dbType: 'postgresql' }];
@@ -30,6 +31,14 @@ describe('withQueryDatasets (#674)', () => {
     expect(sentDatasetsOf(run)).toEqual(['active_customers']);
     expect(JSON.stringify([dry, run])).not.toContain('public.customers');
     expect(wrapped.other()).toBe('kept');
+  });
+
+  it('passes the limits of one execution on, and nothing when there are none (#847)', async () => {
+    const d = discovery();
+    const limits = { timeoutMs: 1_000 };
+    const wrapped = withQueryDatasets(d, new QueryDatasets(model(), SOURCES));
+    await wrapped.executeQuery('c1', 'SELECT * FROM public.orders', 5, 'shop', limits);
+    expect(d.executeQuery).toHaveBeenCalledWith('c1', 'SELECT * FROM public.orders', 5, 'shop', limits);
   });
 
   it('a statement over tables only is sent as written', async () => {
@@ -126,5 +135,44 @@ describe('withQueryDatasets for a model of tables only (#736)', () => {
     const wrapped = withQueryDatasets(d, new QueryDatasets(model(), SOURCES), { datasetsOnly: false });
     expect((await wrapped.validateQuery('c1', DECOY, 'shop')).data).toMatchObject({ ok: false, code: TABLE_NOT_A_DATASET });
     expect(d.validateQuery).not.toHaveBeenCalled();
+  });
+});
+
+describe('statementGuardOf (#858)', () => {
+  const AT = { connectionId: 'c1', databaseName: 'shop' };
+  const tables = { semantic_model: [{ datasets: [{ name: 'orders', source: 'shop.public.orders', fields: [{ name: 'tax', label: 'Tax ID', expression: { dialects: [{ dialect: 'ANSI_SQL', expression: 'c17' }] } }] }] }] };
+
+  it('is there for a wrapped service only, and sends nothing', () => {
+    const d = discovery();
+    expect(statementGuardOf(d)).toBeNull();
+    expect(statementGuardOf(null)).toBeNull();
+    for (const m of [model(), tables]) {
+      const guard = statementGuardOf(withQueryDatasets(d, new QueryDatasets(m, SOURCES)))!;
+      expect(guard.check('SELECT 1 FROM public.orders', AT).status).toBe('passed');
+      expect(guard.check('SELECT 1 FROM public.payroll', AT)).toMatchObject({ status: 'refused', code: TABLE_NOT_A_DATASET, relations: ['public.payroll'] });
+    }
+    expect(d.validateQuery).not.toHaveBeenCalled();
+    expect(d.executeQuery).not.toHaveBeenCalled();
+  });
+
+  it('a refusal is told as when the statement is sent, and a check that is off says so', () => {
+    const tell = jest.fn();
+    const guard = statementGuardOf(withQueryDatasets(discovery(), new QueryDatasets(tables, SOURCES), { onDatasetsOnly: tell }))!;
+    guard.check('SELECT 1 FROM public.payroll', AT);
+    expect(tell).toHaveBeenCalledTimes(1);
+    expect(tell.mock.calls[0][0]).toMatchObject({ status: 'refused', relations: ['public.payroll'] });
+    const off = statementGuardOf(withQueryDatasets(discovery(), new QueryDatasets(tables, SOURCES), { datasetsOnly: false }))!;
+    expect(off.check('SELECT 1 FROM public.payroll', AT)).toEqual({ status: 'off' });
+  });
+
+  it('knows whether the errors are reduced, and the columns behind the sensitive fields', () => {
+    const deny = compileDenyPatterns(['tax_?id']);
+    const guard = statementGuardOf(withQueryDatasets(discovery(), new QueryDatasets(tables, SOURCES)))!;
+    expect(guard.reducesErrors).toBe(false);
+    expect(statementGuardOf(withQueryDatasets(discovery(), new QueryDatasets(model(), SOURCES)))!.reducesErrors).toBe(true);
+    const read = guard.sensitiveColumns('SELECT c17 FROM public.orders', AT, deny);
+    expect([read.any, read.name('C17'), read.name('id')]).toEqual([true, true, false]);
+    // Relations that cannot be read: every dataset of the model counts
+    expect(guard.sensitiveColumns('SELECT c17 FROM (', AT, deny).any).toBe(true);
   });
 });

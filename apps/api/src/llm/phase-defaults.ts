@@ -25,6 +25,8 @@ export const PHASE_EFFORT_DEFAULTS: Record<DataAgentModelPhase, PhaseEffortDefau
   research_scope: 'provider',
   // Deep research reflection (DA4.11): a short structured decision.
   research_reflect: 'low',
+  // Deep research investigation loop (#859): it writes SQL, like `sql`; tools are never forced, so thinking may stay on.
+  research_investigate: 'provider',
 };
 
 /** Effort used for `provider` phases on OpenAI when nothing is configured. */

@@ -129,6 +129,16 @@ describe('Fast path insights (DA2.13)', () => {
     expect(screen.getByText('the query failed its checks twice')).toBeInTheDocument();
   });
 
+  it('says in words that data was found on a second search (#852)', () => {
+    const escalated = message({
+      ...SIMPLE_METADATA,
+      routing: { ...ROUTING, tier: 'analytical', escalated: true, escalationReason: 'coverage_retry', conceptCoverage: { checked: true, missing: [], retried: { phrases: 1, recovered: 1 } } },
+    });
+    render(<AgentInsightsPanel messages={[escalated]} streamEvents={[]} isStreaming={false} onClose={() => {}} />);
+    expect(screen.getByTestId('routing-section')).toHaveTextContent('Data the question needs was found on a second search of the ontology.');
+    expect(screen.queryByText('coverage_retry')).not.toBeInTheDocument();
+  });
+
   it('reads the plan, join plan and routing from live router and validate artifacts', () => {
     const plan = SIMPLE_METADATA.plan;
     const events: DataAgentStreamEvent[] = [
@@ -173,6 +183,26 @@ describe('Fast path insights (DA2.13)', () => {
     expect(describeRouting({ fastPath: true, route: null, tier: 'analytical', escalated: true, repairs: 0 })).toBe(
       'Analytical (router unavailable)',
     );
+  });
+});
+
+describe('Write requests (DA6.12)', () => {
+  const routing = { fastPath: true, route: 'write_request', tier: 'write_request', escalated: false, repairs: 0 } as const;
+
+  it('shows a refused request to change data with its route and no steps', () => {
+    const msg = message({
+      plan: { complexity: 'conversational', intent: 'Delete events', steps: [] },
+      cannotAnswer: { reason: 'read_only' },
+      routing,
+    });
+    render(<AgentInsightsPanel messages={[msg]} streamEvents={[]} isStreaming={false} onClose={() => {}} />);
+    expect(screen.getByTestId('routing-section')).toHaveTextContent('Request to change data (refused)');
+    expect(screen.getByTestId('plan-no-steps')).toHaveTextContent('No query steps.');
+  });
+
+  it('reads the plan of a write request from the router trace', () => {
+    const trace = { phase: 'router', structuredOutput: true, responseContent: JSON.stringify({ route: 'write_request', intent: 'Delete events' }) };
+    expect(extractPlanFromTraces([trace as unknown as LlmTraceRecord])).toEqual({ complexity: 'conversational', intent: 'Delete events', steps: [] });
   });
 });
 

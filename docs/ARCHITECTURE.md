@@ -497,7 +497,7 @@ flowchart LR
 | Grounding service | `apps/api/src/ontologies/grounding/` | Builds the context pack for a question: retrieval, join resolution, value matches, verified examples |
 | Join path resolver | `apps/api/src/ontologies/join-paths/` | Pure algorithm over a cached topology, plus the service that loads and caches it per ontology |
 | Ontology graph | `apps/api/src/ontologies/neo-ontology.service.ts`, `apps/api/src/neo-graph/` | Writes and reads the Neo4j graph; scoped exact vector search |
-| Value index | `apps/api/src/ontologies/value-index/` | Distinct values of low-cardinality text columns, matched to filter words |
+| Value index | `apps/api/src/ontologies/value-index/` | Distinct values of low-cardinality text columns, matched to filter words; first and last date of time fields |
 | Verified queries | `apps/api/src/ontologies/verified-queries/` | Approved question and SQL pairs, retrieved as examples |
 | Warehouse access | `apps/api/src/discovery/`, `apps/api/src/connections/drivers/`, `apps/api/src/connections/pool/` | Read-only validation, dry run, pooled sessions, row cap (section 5.5) |
 | Benchmark | `apps/api/src/benchmarks/`, `apps/api/test/benchmark/` | The product feature and the developer runner: accuracy, latency and LLM calls ([BENCHMARKS](specs/BENCHMARKS.md)) |

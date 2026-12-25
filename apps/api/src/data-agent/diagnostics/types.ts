@@ -29,8 +29,10 @@ export const DIAGNOSTIC_SIGNAL_CODES = [
   'stream_fallback',
   /** A model call was requested again after a timeout or a retryable error (`count`: extra requests). */
   'llm_retry',
-  /** A model call's last attempt exceeded `dataAgent.llm.callTimeoutSeconds`. */
+  /** A model call's last attempt was stopped: idle or total time limit, or blank text only. */
   'llm_timeout',
+  /** A model request was stopped because its reply went on with blank text only (`count`: requests; DA6.2). */
+  'degenerate_output',
   /** A model call took at least `dataAgent.activity.slowCallSeconds`. */
   'slow_call',
   /** A result was cut at its row cap. */
@@ -45,6 +47,8 @@ export const DIAGNOSTIC_SIGNAL_CODES = [
   'cannot_answer',
   /** Deep research: a cap of `dataAgent.research` stopped the run (`name`: the cap). */
   'budget_exhausted',
+  /** Deep research: the checks did not accept a submitted statement of the investigation loop (`count`: submits; #859). */
+  'submit_rejected',
 ] as const;
 
 export type DiagnosticSignalCode = (typeof DIAGNOSTIC_SIGNAL_CODES)[number];
@@ -70,7 +74,9 @@ export interface DiagnosticSignal {
 export const DIAGNOSTIC_GUARD_NAMES = [
   'conceptCoverage',
   'ambiguousDate',
+  'competingMeasures',
   'emptyResultProbe',
+  'periodCoverage',
   'requirementsCheck',
   'answerNumbers',
   'metricConformance',
@@ -93,6 +99,10 @@ export const DIAGNOSTIC_FALLBACK_NAMES = [
   'report_rows',
   /** Deep research: a reflection call failed or was refused and the loop continued with the plan. */
   'reflection',
+  /** Deep research: the concept tools could not run; the brief was written from the starting concepts (#848). */
+  'concept_tools_unavailable',
+  /** Deep research: the investigation tools could not run; the sub-question was answered in one pass (#859). */
+  'investigation_pipeline',
 ] as const;
 
 export type DiagnosticFallbackName = (typeof DIAGNOSTIC_FALLBACK_NAMES)[number];
@@ -194,6 +204,10 @@ export interface DiagnosticTraceSummary {
   streamFallback?: 'not_streamed' | 'stream_error';
   /** The call ended with an error. */
   failed?: boolean;
-  /** The call's last attempt exceeded the call time limit. */
+  /** The call's last attempt was stopped (a time limit, or blank text only). */
   timedOut?: boolean;
+  /** Requests of the call stopped because the reply went on with blank text only (DA6.2). */
+  degenerateOutput?: number;
+  /** The call is a node's second try after a reply that did not match its schema (DA6.2). */
+  invalidOutputRetry?: boolean;
 }

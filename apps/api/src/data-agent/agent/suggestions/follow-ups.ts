@@ -3,14 +3,17 @@ import type { OSIDataset } from '../../../semantic-models/agent/osi/types';
 import {
   capitalize,
   dimensionFields,
-  fieldLabel,
+  type FieldNames,
   humanize,
+  metricDatasets,
   metricLabel,
+  questionLabel,
 } from '../../../ontologies/suggestions/dimensions';
 import type { DimensionField } from '../../../ontologies/suggestions/dimensions';
 import { compileDenyPatterns } from '../../../ontologies/value-index/deny-patterns';
 import type { Evidence } from '../evidence/types';
-import type { StepResultData } from '../types';
+import type { PeriodCoverage, StepResultData } from '../types';
+import { addDays, addMonths, endOf, startOf, type DateUnit } from '../utils/date-expression';
 
 /**
  * Follow-up questions under a data answer (DA4.22, #356). Pure: no I/O, no
@@ -26,6 +29,10 @@ import type { StepResultData } from '../types';
  *   the grouping field is not sensitive (value-index deny patterns); the
  *   value comes from the result row already shown.
  * A kind that cannot be built is omitted; an empty list is valid.
+ *
+ * When the data has nothing for the period (#855), the one follow-up is the
+ * same question for the latest full period the data has (`compare`): the
+ * person decides to look at another period, the agent never does.
  *
  * Spec: docs/specs/DATA_AGENT.md, "Suggested questions".
  */
@@ -50,6 +57,11 @@ export interface BuildFollowUpsInput {
   resultData?: Record<number, StepResultData> | null;
   /** Value-index deny patterns: a matching field is never a dimension or a `detail` filter. */
   denyPatterns?: ReadonlyArray<string>;
+  /** Period coverage of the answer, and the UTC date of the run (#855). */
+  periodCoverage?: PeriodCoverage | null;
+  today?: string;
+  /** Display names the business model gives to fields (#856). */
+  fieldNames?: FieldNames;
 }
 
 const lower = (s: string) => s.toLowerCase();
@@ -139,6 +151,40 @@ export function previousPeriod(timeWindow: string | null | undefined): string | 
   return null;
 }
 
+/**
+ * The latest period of the same length that the data has in full, named the
+ * way a person names it, or null when there is none (#855). `max` later than
+ * today counts as today.
+ */
+export function latestFullPeriod(coverage: PeriodCoverage | null | undefined, today: string): string | null {
+  for (const { overlap, requested, covered } of coverage?.filters ?? []) {
+    if (overlap !== 'none' || !requested.from || !requested.to || !covered.max) continue;
+    const { from, to } = requested;
+    const last = covered.max < today ? covered.max : today;
+    const from0 = startOf('month', from);
+    const wholeMonths = from === from0 && to === endOf('month', to);
+    const months = (Number(to.slice(0, 4)) - Number(from.slice(0, 4))) * 12 + Number(to.slice(5, 7)) - Number(from.slice(5, 7)) + 1;
+    let start: string;
+    let end: string;
+    let text: string;
+    if (wholeMonths) {
+      const unit: DateUnit = months === 12 && from === startOf('year', from) ? 'year' : months === 3 && from === startOf('quarter', from) ? 'quarter' : 'month';
+      // The unit that holds the last day counts only when the data reaches its end
+      end = endOf(unit, last) === last ? last : addDays(startOf(unit, last), -1);
+      start = addMonths(startOf('month', end), 1 - months) ?? end;
+      const [year, month] = [end.slice(0, 4), Number(end.slice(5, 7))];
+      text =
+        unit === 'year' ? year : unit === 'quarter' ? `Q${month / 3} ${year}` : months === 1 ? `${capitalize(MONTHS[month - 1])} ${year}` : `${start} to ${end}`;
+    } else {
+      end = last;
+      start = addDays(last, -Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000));
+      text = start === end ? end : `${start} to ${end}`;
+    }
+    if (!covered.min || start >= covered.min) return text;
+  }
+  return null;
+}
+
 /** The result rows of the answer's last statement (`step-<id>`), or null. */
 function lastResult(input: BuildFollowUpsInput): StepResultData | null {
   const queries = input.evidence?.queries ?? [];
@@ -159,6 +205,10 @@ function detailValue(value: unknown): string | null {
 export function buildFollowUps(input: BuildFollowUpsInput): FollowUp[] {
   const evidence = input.evidence;
   if (!evidence || evidence.queries.length === 0) return [];
+  if (input.periodCoverage?.overlap === 'none') {
+    const period = input.today ? latestFullPeriod(input.periodCoverage, input.today) : null;
+    return period ? [{ text: `Show the same for ${period}`, kind: 'compare' }] : [];
+  }
   // The measure: a pack metric the answer used (applied as defined first)
   const metric = [...evidence.metrics].sort((a, b) => (a.usage === b.usage ? 0 : a.usage === 'verbatim' ? -1 : 1))[0];
   if (!metric) return [];
@@ -172,8 +222,14 @@ export function buildFollowUps(input: BuildFollowUpsInput): FollowUp[] {
     const ds = text ? parseDataset(text) : null;
     if (ds) datasets.push(ds);
   }
-  const fieldOf = (dataset: string, field: string) =>
-    datasets.find((d) => lower(d.name) === lower(dataset))?.fields?.find((f) => lower(f.name) === lower(field));
+  // #856: a generic field, or one of another dataset than the measure's, is named with its dataset
+  const measured = metricDatasets(metric.expression ?? '', datasets.map((d) => d.name));
+  const labelOf = (dataset: string, field: string): string => {
+    const ds = datasets.find((d) => lower(d.name) === lower(dataset));
+    const f = ds?.fields?.find((x) => lower(x.name) === lower(field));
+    if (!ds || !f) return humanize(field);
+    return questionLabel(ds, f, { otherDataset: measured.length > 0 && !measured.includes(ds.name), names: input.fieldNames });
+  };
 
   const grain = grainColumns(evidence.grain);
   const inGrain = (d: DimensionField) => grain.some((g) => lower(g.field) === lower(d.field) && (!g.dataset || lower(g.dataset) === lower(d.dataset)));
@@ -183,10 +239,6 @@ export function buildFollowUps(input: BuildFollowUpsInput): FollowUp[] {
     .sort((a, b) => a.d.rank - b.d.rank || a.i - b.i)
     .map((x) => x.d)
     .filter((d) => !inGrain(d));
-  const grainLabel = (g: { dataset: string; field: string }) => {
-    const f = g.dataset ? fieldOf(g.dataset, g.field) : undefined;
-    return f ? fieldLabel(f) : humanize(g.field);
-  };
   const window = evidence.timeWindow?.trim() || null;
   const forWindow = window ? ` for ${window}` : '';
 
@@ -198,12 +250,13 @@ export function buildFollowUps(input: BuildFollowUpsInput): FollowUp[] {
 
   // drill: the same measure by another dimension of a dataset already used
   const drill = others[0];
-  if (drill) push(`${measure} by ${drill.label}${forWindow}`, 'drill');
+  const drillLabel = drill ? labelOf(drill.dataset, drill.field) : null;
+  if (drillLabel) push(`${measure} by ${drillLabel}${forWindow}`, 'drill');
 
   // compare: the same question for the previous period
   const previous = previousPeriod(window);
   if (previous) {
-    const by = grain.length > 0 ? ` by ${grain.map(grainLabel).join(' and ')}` : '';
+    const by = grain.length > 0 ? ` by ${grain.map((g) => labelOf(g.dataset, g.field)).join(' and ')}` : '';
     push(`${measure}${by} for ${previous}`, 'compare');
   }
 
@@ -213,8 +266,8 @@ export function buildFollowUps(input: BuildFollowUpsInput): FollowUp[] {
     const col = result ? result.columns.findIndex((c) => lower(c) === lower(grain[0].field)) : -1;
     const value = result && col >= 0 && result.rows.length > 0 ? detailValue(result.rows[0]?.[col]) : null;
     if (value) {
-      const by = drill ? ` by ${drill.label}` : '';
-      push(`${measure} for ${grainLabel(grain[0])} "${value}"${by}${forWindow}`, 'detail');
+      const by = drillLabel ? ` by ${drillLabel}` : '';
+      push(`${measure} for ${labelOf(grain[0].dataset, grain[0].field)} "${value}"${by}${forWindow}`, 'detail');
     }
   }
   return out;

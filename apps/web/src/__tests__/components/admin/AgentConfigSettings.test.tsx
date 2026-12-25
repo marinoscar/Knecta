@@ -266,7 +266,7 @@ describe('AgentConfigSettings', () => {
       );
 
       await waitFor(() => {
-        const modelInputs = screen.getAllByLabelText('Model');
+        const modelInputs = screen.getAllByRole('textbox', { name: 'Model' });
         expect(modelInputs[0]).toHaveAttribute('placeholder', 'gpt-4o');
         expect(modelInputs[1]).toHaveAttribute('placeholder', 'claude-3-5-sonnet-20241022');
       });
@@ -291,7 +291,7 @@ describe('AgentConfigSettings', () => {
       );
 
       await waitFor(() => {
-        const modelInput = screen.getAllByLabelText('Model')[0];
+        const modelInput = screen.getAllByRole('textbox', { name: 'Model' })[0];
         expect(modelInput).toHaveValue('gpt-4-turbo');
       });
     });
@@ -310,10 +310,10 @@ describe('AgentConfigSettings', () => {
       );
 
       await waitFor(() => {
-        expect(screen.getAllByLabelText('Model').length).toBeGreaterThan(0);
+        expect(screen.getAllByRole('textbox', { name: 'Model' }).length).toBeGreaterThan(0);
       });
 
-      const modelInput = screen.getAllByLabelText('Model')[0];
+      const modelInput = screen.getAllByRole('textbox', { name: 'Model' })[0];
       await user.clear(modelInput);
       await user.type(modelInput, 'gpt-4-turbo');
 
@@ -422,10 +422,10 @@ describe('AgentConfigSettings', () => {
       );
 
       await waitFor(() => {
-        expect(screen.getAllByLabelText('Model').length).toBeGreaterThan(0);
+        expect(screen.getAllByRole('textbox', { name: 'Model' }).length).toBeGreaterThan(0);
       });
 
-      const modelInput = screen.getAllByLabelText('Model')[0];
+      const modelInput = screen.getAllByRole('textbox', { name: 'Model' })[0];
       await user.type(modelInput, 'gpt-4-turbo');
 
       expect(screen.getByRole('button', { name: /save changes/i })).toBeEnabled();
@@ -445,10 +445,10 @@ describe('AgentConfigSettings', () => {
       );
 
       await waitFor(() => {
-        expect(screen.getAllByLabelText('Model').length).toBeGreaterThan(0);
+        expect(screen.getAllByRole('textbox', { name: 'Model' }).length).toBeGreaterThan(0);
       });
 
-      const modelInput = screen.getAllByLabelText('Model')[0];
+      const modelInput = screen.getAllByRole('textbox', { name: 'Model' })[0];
       await user.clear(modelInput);
       await user.type(modelInput, 'gpt-4-turbo');
 
@@ -479,10 +479,10 @@ describe('AgentConfigSettings', () => {
       );
 
       await waitFor(() => {
-        expect(screen.getAllByLabelText('Model').length).toBeGreaterThan(0);
+        expect(screen.getAllByRole('textbox', { name: 'Model' }).length).toBeGreaterThan(0);
       });
 
-      const modelInput = screen.getAllByLabelText('Model')[0];
+      const modelInput = screen.getAllByRole('textbox', { name: 'Model' })[0];
       await user.type(modelInput, 'test-model');
 
       const saveButton = screen.getByRole('button', { name: /save changes/i });
@@ -513,7 +513,7 @@ describe('AgentConfigSettings', () => {
         expect(screen.getByText('OpenAI')).toBeInTheDocument();
       });
 
-      const modelInput = screen.getByLabelText('Model');
+      const modelInput = screen.getByRole('textbox', { name: 'Model' });
       await user.type(modelInput, 'gpt-4-turbo');
 
       const saveButton = screen.getByRole('button', { name: /save changes/i });
@@ -546,7 +546,7 @@ describe('AgentConfigSettings', () => {
       );
 
       await waitFor(() => {
-        const modelInputs = screen.getAllByLabelText('Model');
+        const modelInputs = screen.getAllByRole('textbox', { name: 'Model' });
         expect(modelInputs[0]).toBeDisabled();
       });
     });
@@ -589,7 +589,7 @@ describe('AgentConfigSettings', () => {
       );
 
       await waitFor(() => {
-        const modelInput = screen.getAllByLabelText('Model')[0];
+        const modelInput = screen.getAllByRole('textbox', { name: 'Model' })[0];
         expect(modelInput).toHaveValue('gpt-4o-mini');
         expect(screen.getByText(/Temperature: 0\.5/)).toBeInTheDocument();
       });

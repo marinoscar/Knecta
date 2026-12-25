@@ -24,12 +24,16 @@ import type {
   VerificationReport,
 } from '../types';
 import { buildResultCaveats, metricConformanceCaveats, noDataYetCaveats } from '../utils/result-caveats';
-import { semanticContextFromPack } from '../utils/semantic-context-from-pack';
+import { conceptCoverageCaveats } from '../utils/concept-coverage';
+import { packState } from '../utils/pack-state';
+import type { ContextPack } from '../../../ontologies/grounding/grounding.types';
+import { answerHasNoData, coverageOfSteps, periodCoverageCaveats } from '../utils/period-coverage';
 import { ResearchBudget, ResearchBudgetStopError, runInSubQuestion, type BudgetCounter } from './budget';
 import type { LocateResult } from './locate';
-import type { ResearchStop, ResearchSubQuestion } from './types';
+import type { ResearchStop, ResearchSubQuestion, SubQuestionInvestigation } from './types';
+import type { ToolCallRecord } from './tools';
 import type { ExecutedQuery } from '../executed-queries/types';
-import { queryDatasetFields } from '../utils/dataset-queries';
+import type { LlmTimeoutFailure } from '../utils/activity';
 
 /**
  * One research sub-run (DA4.11, #344; docs/specs/DATA_AGENT_RESEARCH.md
@@ -69,6 +73,8 @@ export interface SubRunDeps {
     userId: string;
     userPreferences: Array<{ key: string; value: string; source: string }>;
     ontologyDatasetNames: string[];
+    /** The UTC date of the run (#855). */
+    today?: string;
   };
   /** Context of the sub-run's prompts (the research question). Default empty. */
   conversationContext?: string;
@@ -81,6 +87,8 @@ export interface SubRunDeps {
   dependencyContext?: string;
   /** Datasets of the results the sub-question builds on (#649): the sub-run reads their connections too. */
   carriedDatasets?: string[];
+  /** Ends the sub-run when it aborts: the budget's deadline signal (#847). The sub-question then has the result it had, or none. */
+  signal?: AbortSignal;
 }
 
 export interface SubRunResult {
@@ -98,6 +106,8 @@ export interface SubRunResult {
   joinPlan: JoinPlanArtifact | null;
   /** The requirements check (on in every sub-run), read by corroboration (#346). */
   requirementsReport: RequirementsReport | null;
+  /** The pack the sub-run ended with: the located one, or a larger one after a second look for missing data (#852) or after `retrieve` (#859). */
+  pack: ContextPack | null;
   /** Rows by step id, up to `rowCap`. */
   resultData: Record<number, StepResultData>;
   /** The sub-run failed (a node error, or the graph threw). */
@@ -107,7 +117,7 @@ export interface SubRunResult {
    * after its retries: the sub-question ends `not_answerable` with reason
    * `llm_timeout` and the run goes on. Absent otherwise.
    */
-  timedOut?: { phase: string; limitMs: number };
+  timedOut?: LlmTimeoutFailure;
   /** A cap or "Answer now" refused a statement or a model call inside the sub-run. */
   stoppedBy: ResearchStop | null;
   /** True when the clarify route ended the sub-run (its questions are in `assumptions`). */
@@ -122,7 +132,14 @@ export interface SubRunResult {
    * appends them to `metadata.executedQueries`. Never logged.
    */
   executedQueries: ExecutedQuery[];
+  /** What the investigation did (#859); absent for a run in mode `pipeline`. */
+  investigation?: SubQuestionInvestigation;
+  /** The tool calls of the loop in run order; those before the accepted submit are no part of the answer. In memory only. */
+  exploration?: ToolCallRecord[];
 }
+
+/** A sub-question whose rows were there when the run was stopped (#847); corroboration makes the finding `inconclusive`. */
+export const CHECKS_STOPPED_CAVEAT = 'The research was stopped before the checks of this result had finished.';
 
 const toEnd = <T extends string>(route: T): T | '__end__' => (route === 'explainer' ? '__end__' : route);
 
@@ -184,8 +201,11 @@ export async function runSubQuestion(
   const counter: BudgetCounter = { queries: 0, llmCalls: 0 };
   const id = subQuestion.id;
   const base = deps.graph;
-  const emit: DataAgentGraphDeps['emit'] = (event) =>
-    base.emit(event.subQuestionId === undefined ? { ...event, subQuestionId: id } : event);
+  // A node the signal stopped may still send an event after the sub-run ended: it belongs to nothing
+  let ended = false;
+  const emit: DataAgentGraphDeps['emit'] = (event) => {
+    if (!ended) base.emit(event.subQuestionId === undefined ? { ...event, subQuestionId: id } : event);
+  };
   const guards = resolveGraphGuards(base);
   const graphDeps: DataAgentGraphDeps = {
     ...base,
@@ -212,11 +232,11 @@ export async function runSubQuestion(
   const pack = located.pack;
   if (!pack) return empty('the sub-question has no context pack', null);
 
-  let finalState: DataAgentStateType;
+  let finalState: Partial<DataAgentStateType> = {};
   try {
     const graph = buildSubRunGraph(graphDeps, deps.rowCap);
-    finalState = (await runInSubQuestion(id, () =>
-      graph.invoke({
+    await runInSubQuestion(id, async () => {
+      const input = {
         userQuestion: subQuestion.text,
         chatId: deps.run.chatId,
         messageId: deps.run.messageId,
@@ -228,18 +248,24 @@ export async function runSubQuestion(
         ...(base.sources ? { sources: base.sources, carriedDatasets: deps.carriedDatasets ?? [] } : {}),
         conversationContext: [deps.conversationContext ?? '', deps.dependencyContext ?? ''].filter((t) => t.trim()).join('\n\n'),
         previousTurn: null,
-        relevantDatasets: pack.datasets.map((d) => d.name),
-        relevantDatasetDetails: pack.datasets.map((d) => ({ name: d.name, description: d.description, source: d.source, yaml: d.yaml, ...queryDatasetFields(d) })),
-        semanticContext: semanticContextFromPack(pack),
-        contextPack: pack,
+        ...packState(pack),
         ontologyDatasetNames: deps.run.ontologyDatasetNames,
         userPreferences: deps.run.userPreferences,
         clarificationRound: SUB_RUN_CLARIFICATION_ROUND,
-      }),
-    )) as DataAgentStateType;
+        ...(deps.run.today ? { today: deps.run.today } : {}),
+      };
+      // What `invoke` does, with the state after each node kept: a run stopped while the checks ran still has its rows
+      for await (const state of await graph.stream(input, { streamMode: 'values', ...(deps.signal ? { signal: deps.signal } : {}) })) {
+        finalState = state as DataAgentStateType;
+      }
+    });
   } catch (err) {
     const stop = err instanceof ResearchBudgetStopError ? err.stop : deps.budget.stopped;
-    return withTimeout(empty(err instanceof Error ? err.message : String(err), stop), base.tracer, id);
+    const result = empty(err instanceof Error ? err.message : String(err), stop, stop ? finalState : undefined);
+    if (stop && !result.verificationReport && result.stepResults.some((s) => s.sqlResult)) result.caveats.push(CHECKS_STOPPED_CAVEAT);
+    return withTimeout(result, base.tracer, id);
+  } finally {
+    ended = true;
   }
 
   const clarified = !!(finalState.plan?.shouldClarify && (finalState.plan.clarificationQuestions?.length ?? 0) > 0);
@@ -251,12 +277,13 @@ export async function runSubQuestion(
 }
 
 /** Marks a sub-run whose model call timed out (DA5.1). */
-function withTimeout(result: SubRunResult, tracer: { timeoutFailure?: (id?: string | null) => { phase: string; limitMs: number } | null }, id: string): SubRunResult {
+export function withTimeout(result: SubRunResult, tracer: { timeoutFailure?: (id?: string | null) => LlmTimeoutFailure | null }, id: string): SubRunResult {
   const timedOut = typeof tracer?.timeoutFailure === 'function' ? tracer.timeoutFailure(id) : null;
   return timedOut ? { ...result, timedOut } : result;
 }
 
-function assemble(
+/** The result of a sub-run from its state; the investigation loop (#859) hands over a state of the same shape. */
+export function assemble(
   s: Partial<DataAgentStateType>,
   error: string | null,
   stoppedBy: ResearchStop | null,
@@ -278,7 +305,9 @@ function assemble(
   ];
   const caveats = [...buildResultCaveats(stepResults, verificationReport, routing, s.requirementsReport ?? null), ...metricConformanceCaveats(verificationReport?.metricConformance, stepResults)];
   for (const r of stepResults) if (r.error) caveats.push(`Step ${r.stepId} error: ${r.error}`);
-  caveats.push(...noDataYetCaveats(s.cannotAnswer ?? null));
+  // #855: no data, or a part, for the period of the sub-question. Its status does not change
+  caveats.push(...periodCoverageCaveats(coverageOfSteps(stepResults), answerHasNoData(stepResults, s.querySpecs)));
+  caveats.push(...noDataYetCaveats(s.cannotAnswer ?? null), ...conceptCoverageCaveats(s.conceptCoverage));
   if (clarified) caveats.push('A clarifying question is not asked inside a research sub-question; its assumption was used.');
   return {
     querySpecs: s.querySpecs ?? [],
@@ -291,6 +320,7 @@ function assemble(
     plan,
     joinPlan: s.joinPlan ?? null,
     requirementsReport: s.requirementsReport ?? null,
+    pack: s.contextPack ?? null,
     resultData,
     error,
     stoppedBy,

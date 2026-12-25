@@ -142,6 +142,12 @@ export interface SessionOptions {
   statementTimeoutMs?: number;
 }
 
+/** Limits of one statement of a session (#847). */
+export interface StatementOptions {
+  /** The statement gets no more time than this, in milliseconds; never more than its session gives. */
+  timeoutMs?: number;
+}
+
 /**
  * A live warehouse session that the connection pool can keep and reuse
  * (connections/pool). It is set up read-only where the engine allows it and
@@ -150,7 +156,7 @@ export interface SessionOptions {
  */
 export interface WarehouseSession {
   /** Runs one read-only statement, reading at most `maxRows + 1` rows from the warehouse. */
-  query(sql: string, maxRows: number): Promise<QueryResult>;
+  query(sql: string, maxRows: number, options?: StatementOptions): Promise<QueryResult>;
   /** Dry run: compiles and plans the statement without running it. */
   validate(sql: string): Promise<QueryValidationResult>;
   /**
@@ -228,9 +234,9 @@ export interface DiscoveryDriver extends DatabaseDriver {
   canWriteTables?(params: ConnectionParams, database: string, tables: readonly { schema: string; table: string }[]): Promise<boolean>;
   /**
    * Opens a session, runs one read-only statement with the row cap, closes the
-   * session. `options` reaches `openSession`; absent, the driver's defaults apply.
+   * session. `options` reaches `openSession` and the statement; absent, the driver's defaults apply.
    */
-  executeReadOnlyQuery(params: ConnectionParams, sql: string, maxRows?: number, options?: SessionOptions): Promise<QueryResult>;
+  executeReadOnlyQuery(params: ConnectionParams, sql: string, maxRows?: number, options?: SessionOptions & StatementOptions): Promise<QueryResult>;
   /** Opens a session, dry-runs the statement, closes the session. */
   validateQuery(params: ConnectionParams, sql: string): Promise<QueryValidationResult>;
   /** Opens a reusable read-only session (used by the warehouse connection pool). */

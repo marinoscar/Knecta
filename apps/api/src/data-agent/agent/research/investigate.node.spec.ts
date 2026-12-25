@@ -18,6 +18,7 @@ import { createResearchInvestigateNode, type ResearchInvestigateDeps } from './i
 import { SourceChangeGuard } from '../utils/source-changes';
 import { buildSubRunGraph } from './sub-run';
 import type { LocateResult, LocateSubQuestionInput } from './locate';
+import { CHECKS_STOPPED_CAVEAT } from './sub-run';
 import type { ResearchBrief, ResearchBriefConcept, ResearchLimits, ResearchSubQuestion } from './types';
 
 const QUESTION = loadPack(KNECTA_FIXTURE_PACK).questions.find((q) => q.id === 'r_pop_orders_by_segment')!;
@@ -600,8 +601,54 @@ describe('research investigate loop (DA4.11)', () => {
       expect.objectContaining({ cap: 'user', limit: null, used: null, message: 'Stopped at your request.' }),
     ]);
     expect(out.research.stoppedBy?.cap).toBe('user');
-    // The statement in flight finished; its sub-question keeps its result
-    expect(out.research.findingsRaw.map((f) => `${f.subQuestionId}:${f.outcome}:${f.reason ?? ''}`)).toEqual(['sq1:answered:', 'sq2:not_run:user']);
+    // The statement in flight is not waited for (#847)
+    expect(out.research.findingsRaw.map((f) => `${f.subQuestionId}:${f.outcome}:${f.reason ?? ''}`)).toEqual(['sq1:abandoned:user', 'sq2:not_run:user']);
+  });
+
+  describe('what is in flight when the run ends (DA6.3, #847)', () => {
+    it('a sub-run whose Router call hangs past the deadline ends abandoned; the findings so far are kept', async () => {
+      const { run, tracer, events } = setup({ limits: { maxParallel: 1, maxDurationSeconds: 3 }, hangOn: SQ.orders_2024.text });
+      const out = await run(brief([sub('sq1', 'orders_2023'), sub('sq2', 'orders_2024'), sub('sq3', 'total')]));
+      expect(out.research.findingsRaw.map((f) => `${f.subQuestionId}:${f.outcome}:${f.reason ?? ''}`)).toEqual([
+        'sq1:answered:',
+        'sq2:abandoned:maxDurationSeconds',
+        'sq3:not_run:maxDurationSeconds',
+      ]);
+      expect(out.research.findingsRaw[0].resultData[1].rows).toHaveLength(3);
+      expect(out.research.stoppedBy?.cap).toBe('maxDurationSeconds');
+      expect(tracer.timeoutFailure()).toBeNull();
+      expect(JSON.stringify(events)).not.toContain('llm_timeout');
+    });
+
+    it('a Locate that hangs past the deadline is abandoned, not failed', async () => {
+      const { run } = setup({ limits: { maxDurationSeconds: 1 }, locate: () => new Promise(() => undefined) });
+      const out = await run(brief([sub('sq1', 'total')]));
+      expect(out.research.findingsRaw[0]).toMatchObject({ outcome: 'abandoned', reason: 'maxDurationSeconds' });
+    });
+
+    it('rows that were there when the run was stopped are kept, with a caveat that their checks did not finish', async () => {
+      const controller = new AbortController();
+      const { run, events } = setup({ signal: controller.signal });
+      const push = events.push.bind(events);
+      events.push = (e: any) => {
+        if (e.type === 'phase_start' && e.phase === 'verifier') controller.abort();
+        return push(e);
+      };
+      const out = await run(brief([sub('sq1', 'total')]));
+      const [f] = out.research.findingsRaw;
+      expect(f.outcome).toBe('answered');
+      expect(f.verificationReport).toBeNull();
+      expect(f.resultData[1].rows).toHaveLength(1);
+      expect(f.caveats).toContain(CHECKS_STOPPED_CAVEAT);
+    });
+
+    it('a statement that hangs is not waited for', async () => {
+      const discovery = buildDiscovery();
+      discovery.executeQuery.mockImplementation(() => new Promise(() => undefined) as any);
+      const { run } = setup({ limits: { maxDurationSeconds: 1 }, discovery });
+      const out = await run(brief([sub('sq1', 'total')]));
+      expect(out.research.findingsRaw[0]).toMatchObject({ outcome: 'abandoned', reason: 'maxDurationSeconds' });
+    });
   });
 
   it('abandons a sub-run whose model call the budget refuses mid-run', async () => {

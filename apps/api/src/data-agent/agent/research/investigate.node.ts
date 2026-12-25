@@ -6,7 +6,8 @@ import { FULL_QUERY_ROW_CAP } from '../utils/result-caveats';
 import { SOURCE_CHANGED } from '../utils/source-changes';
 import { answeringSteps } from '../utils/step-engine';
 import { isSourceRefusal, refusal, SEVERAL_CONNECTIONS, routeSteps, unknownConnection, type AnswerRoute } from '../utils/source-routing';
-import { ResearchBudget, emitResearchActivity, runInSubQuestion, type BudgetCounter } from './budget';
+import { orAborted } from '../../../semantic-models/catalog/catalog-listing';
+import { ResearchBudget, ResearchBudgetStopError, emitResearchActivity, runInSubQuestion, type BudgetCounter } from './budget';
 import {
   buildDependencyContext,
   buildDependencyTopics,
@@ -20,7 +21,9 @@ import {
 } from './combine';
 import type { LocateResult, LocateSubQuestionInput } from './locate';
 import { createResearchReflectNode } from './reflect.node';
-import { runSubQuestion, type SubRunResult } from './sub-run';
+import { runSubQuestion, type SubRunDeps, type SubRunResult } from './sub-run';
+import { pipelineInvestigation, runSubQuestionWithTools, type ToolModelState, type ToolSubRunDeps } from './tool-sub-run';
+import type { InvestigationConnection } from './tools';
 import type { CannotAnswerArtifact, StepResult } from '../types';
 import type {
   FindingStatus,
@@ -51,6 +54,9 @@ import type { ReflectFindingLine, ReflectLatestResult } from './prompts/reflect.
  *    combined in DuckDB (`combine.ts`) over the dependencies' complete rows
  *    when a dependency was itself produced by DuckDB (no sub-run), or when
  *    the push-down statement failed validation twice.
+ *    In mode `tools` (#859) the sub-run is the retrieve, probe and submit
+ *    loop (`runSubQuestionWithTools`), without the second reason to combine;
+ *    a sub-question over several connections still runs the pipeline.
  * 3. After the batch, one reflection call decides `continue`, `add`, `drop`
  *    or `stop`. An added sub-question names concepts of the brief, or a
  *    concept one more scope tool call fetches within `maxConceptToolCalls`.
@@ -92,6 +98,9 @@ export interface ResearchInvestigateDeps {
    * is refused.
    */
   fetchConcept?: (name: string) => Promise<ResearchBriefConcept | null>;
+  /** The grounding service, for the `retrieve` tool of mode `tools` (#859). Absent: the pipeline runs. */
+  grounding?: ToolSubRunDeps['grounding'];
+  groundingSettings?: ToolSubRunDeps['groundingSettings'];
   /** Opens the in-memory DuckDB session of a combine (#345); default `DuckDBSession.createInMemory`. Tests may stub it. */
   openCombineSession?: () => Promise<CombineSession>;
 }
@@ -105,6 +114,8 @@ export interface ResearchInvestigateInput {
   ontologyDatasetNames: string[];
   /** Context for every sub-run's prompts; default empty (a dependent sub-run also gets its dependencies' SQL, #345). */
   conversationContext?: string;
+  /** The UTC date of the run (#855). */
+  today?: string;
 }
 
 /** What the stage hands to corroborate (#346) and report (#347); `research` goes into graph state. */
@@ -175,6 +186,8 @@ export function createResearchInvestigateNode(deps: ResearchInvestigateDeps) {
     let reflectStop = false;
     /** Sub-questions a reflection wrote: it reads result rows. */
     const addedByReflection = new Set<string>();
+    /** What the run's sub-questions learned about its tool-calling model (#859). */
+    const toolModel: ToolModelState = {};
 
     const record = (raw: ResearchFindingRaw) => {
       findings.set(raw.subQuestionId, raw);
@@ -265,6 +278,19 @@ export function createResearchInvestigateNode(deps: ResearchInvestigateDeps) {
       const sources = deps.graph.sources;
       if (!sources) return null;
       return routeSteps(sources, [{ datasets: [...new Set([...datasetsBehind(sq), ...loc.mappings.map((m) => m.dataset)])] }]);
+    };
+
+    /**
+     * The one connection an investigation runs on (#859): that of the located
+     * datasets and of those behind its dependencies; of the whole pack when
+     * nothing was mapped. Null: several, or it cannot be told.
+     */
+    const investigationConnection = (sq: ResearchSubQuestion, loc: LocateResult): InvestigationConnection | null => {
+      const { sources, connectionId, databaseName, databaseType } = deps.graph;
+      if (!sources) return { connectionId, databaseName, databaseType };
+      const route = combineRoute(sq, loc.located);
+      const place = route?.status === 'none' ? sources.forDatasets((loc.pack?.datasets ?? []).map((d) => d.name)) : route;
+      return place?.status === 'source' ? place.source : null;
     };
 
     /**
@@ -384,7 +410,7 @@ export function createResearchInvestigateNode(deps: ResearchInvestigateDeps) {
         const timedOut = deps.graph.tracer.timeoutFailure(sq.id)!;
         raw.outcome = 'not_answerable';
         raw.reason = 'llm_timeout';
-        raw.caveats = [...raw.caveats, `${llmTimeoutMessage(timedOut.phase, timedOut.limitMs)} This sub-question was not answered.`];
+        raw.caveats = [...raw.caveats, `${llmTimeoutMessage(timedOut.phase, timedOut.limitMs, timedOut.kind)} This sub-question was not answered.`];
       } else if (outcome.stoppedBy) {
         raw.outcome = 'abandoned';
         raw.reason = outcome.stoppedBy.cap;
@@ -411,8 +437,14 @@ export function createResearchInvestigateNode(deps: ResearchInvestigateDeps) {
       const truncatedDeps = deps_.filter((f) => f.truncated).map((f) => f.subQuestionId);
       let loc: LocateResult;
       try {
-        loc = await deps.locate({ brief, subQuestion: sq, carryDatasets: carryDatasets(sq) });
+        loc = await orAborted(deps.locate({ brief, subQuestion: sq, carryDatasets: carryDatasets(sq) }), budget.deadlineSignal());
       } catch (err) {
+        if (err instanceof ResearchBudgetStopError) {
+          raw.outcome = 'abandoned';
+          raw.reason = err.stop.cap;
+          raw.durationMs = Date.now() - sqStarted;
+          return raw;
+        }
         raw.outcome = 'failed';
         raw.reason = `locate failed: ${err instanceof Error ? err.message : String(err)}`;
         raw.durationMs = Date.now() - sqStarted;
@@ -479,22 +511,42 @@ export function createResearchInvestigateNode(deps: ResearchInvestigateDeps) {
         emitResearchActivity(deps.graph.tracer, sq.id, 'research_investigate', 'combine_started', { inputs: pushDown.length, engine: 'warehouse' });
       }
 
-      const result: SubRunResult = await runSubQuestion(sq, loc, {
+      const subRunDeps: SubRunDeps = {
         graph: deps.graph,
         budget,
         rowCap,
+        signal: budget.deadlineSignal(),
         run: {
           chatId: input.chatId,
           messageId: input.messageId,
           userId: input.userId,
           userPreferences: input.userPreferences,
           ontologyDatasetNames: input.ontologyDatasetNames,
+          ...(input.today ? { today: input.today } : {}),
         },
         conversationContext: input.conversationContext,
         ...(pushDown.length > 0 ? { dependencyContext: buildDependencyContext(pushDown) } : {}),
         ...(readsAgain ? { dependencyContext: buildDependencyTopics(deps_.map((f) => ({ subQuestionId: f.subQuestionId, text: f.subQuestion.text }))) } : {}),
         ...(deps.graph.sources ? { carriedDatasets: datasetsBehind(sq) } : {}),
-      });
+      };
+      // #859: the loop on one connection; several are split in code, by the pipeline
+      const withTools = limits.investigation?.mode === 'tools' && !!deps.grounding;
+      const connection = withTools && !readsAgain ? investigationConnection(sq, loc) : null;
+      let result: SubRunResult;
+      if (connection) {
+        result = await runSubQuestionWithTools(sq, loc, {
+          ...subRunDeps,
+          grounding: deps.grounding!,
+          ...(deps.groundingSettings ? { groundingSettings: deps.groundingSettings } : {}),
+          brief,
+          connection,
+          modelState: toolModel,
+        });
+      } else {
+        result = await runSubQuestion(sq, loc, subRunDeps);
+        if (withTools) result = { ...result, investigation: pipelineInvestigation({ crossSource: 'pipeline' }) };
+      }
+      const investigated = result.investigation?.mode === 'tools';
       Object.assign(raw, {
         querySpecs: result.querySpecs,
         stepResults: result.stepResults,
@@ -509,12 +561,14 @@ export function createResearchInvestigateNode(deps: ResearchInvestigateDeps) {
         tokensUsed: result.tokensUsed,
         truncated: answeringSteps(result.stepResults).some((s) => s.sqlResult?.truncated === true),
         // Graph state for corroboration (#346): the evidence and the checks read them
-        pack: loc.pack,
+        pack: result.pack ?? loc.pack,
         plan: result.plan,
         joinPlan: result.joinPlan,
         requirementsReport: result.requirementsReport,
         // DA4.15: the statements that ran, for metadata.executedQueries
         executedQueries: result.executedQueries ?? [],
+        ...(result.investigation ? { investigation: result.investigation } : {}),
+        ...(result.exploration ? { exploration: result.exploration } : {}),
       });
       if (result.cannotAnswer?.reason === SOURCE_CHANGED) {
         // OD.17: it needs an element that changed in the source. An earlier step's rows are no answer, and nothing is combined instead
@@ -540,9 +594,9 @@ export function createResearchInvestigateNode(deps: ResearchInvestigateDeps) {
         // DA5.1: a model call of this sub-question passed its time limit; the run goes on
         raw.outcome = 'not_answerable';
         raw.reason = 'llm_timeout';
-        raw.caveats = [...raw.caveats, `${llmTimeoutMessage(result.timedOut.phase, result.timedOut.limitMs)} This sub-question was not answered.`];
+        raw.caveats = [...raw.caveats, `${llmTimeoutMessage(result.timedOut.phase, result.timedOut.limitMs, result.timedOut.kind)} This sub-question was not answered.`];
       } else if (result.stoppedBy) {
-        // A cap or "Answer now" refused a statement or a model call before a result existed
+        // A cap or "Answer now" refused or stopped a statement or a model call before a result existed
         raw.outcome = 'abandoned';
         raw.reason = result.stoppedBy.cap;
       } else if (stepError || result.error) {
@@ -556,7 +610,7 @@ export function createResearchInvestigateNode(deps: ResearchInvestigateDeps) {
         raw.reason = result.clarificationAsAssumption ? 'clarification_not_available' : 'no result';
       }
       // Rule 2: the push-down statement failed validation twice; combine the complete results in DuckDB
-      if (!hasResult && allInputs && pushDownFailedValidation(result)) {
+      if (!investigated && !hasResult && allInputs && pushDownFailedValidation(result)) {
         raw.caveats = [...raw.caveats, `One database statement over the results of ${inputs.map((d) => d.subQuestionId).join(', ')} failed validation twice.`];
         await runCombine(sq, raw, inputs, 'push_down_failed_validation', loc.located);
       }
