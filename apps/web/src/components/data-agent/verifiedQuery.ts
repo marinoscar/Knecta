@@ -26,6 +26,9 @@ export function executedSqlOf(message: DataChatMessage): string | null {
  * whose verification failed is never offered: its SQL is known to be suspect,
  * and a verified query guides later answers (#555). Neither is one that joined
  * several connections: no single statement gives its result (#649).
+ *
+ * `canSaveVerified` in apps/api/src/data-agent/answers/answers.types.ts is the
+ * server form of this function: keep the two in step.
  */
 export function savableSqlOf(message: DataChatMessage): string | null {
   if (message.role !== 'assistant' || message.status !== 'complete') return null;

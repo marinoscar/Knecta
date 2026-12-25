@@ -67,6 +67,7 @@ const TABLE = {
   CHAT_SHARING: tag('Data Agent', 'Sharing', 'Public links to a chat.'),
   AGENT_PREFERENCES: tag('Data Agent', 'Preferences', 'What the Data Agent remembers about how you like your answers.'),
   ANSWER_FEEDBACK: tag('Data Agent', 'Feedback and reviews', 'Ratings of answers, the review queue and the review of an answer.'),
+  ANSWERS: tag('Data Agent', 'Answers', 'What people asked on an ontology, how it was answered and rated, and which answers are verified.'),
   DIAGNOSTICS: tag('Data Agent', 'Diagnostics', 'What a run used and what happened in it, for your own answers or, for administrators, for every answer.'),
 
   BENCHMARKS: tag('Benchmarks', 'Benchmarks', 'Estimate, start, follow, compare and export benchmarks.'),

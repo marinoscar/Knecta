@@ -1,0 +1,104 @@
+import { z } from 'zod';
+import { component, dateTime, pageOf } from '../../openapi/response-schema';
+import { DataAgentMessageSchema } from '../data-agent.responses';
+import { DIAGNOSTIC_MODES, DIAGNOSTIC_OUTCOMES } from '../diagnostics/outcome';
+import { DIAGNOSTIC_SIGNAL_CODES } from '../diagnostics/types';
+import {
+  ANSWER_FEEDBACK_RATINGS,
+  ANSWER_FEEDBACK_REASONS,
+  ANSWER_FEEDBACK_REVIEW_STATUSES,
+} from '../feedback/answer-feedback.types';
+import { AnswerReviewSchema } from '../feedback/feedback.responses';
+
+export const AnswerSummarySchema = component(
+  'AnswerSummary',
+  z.object({
+    messageId: z.string(),
+    chatId: z.string(),
+    userId: z.string().describe('The owner of the chat.'),
+    userName: z.string().nullable().describe('Their display name, never an email; null when there is none.'),
+    createdAt: dateTime(),
+    question: z.string().nullable().describe('The last message of the user before the answer; null when there is none.'),
+    followUp: z.boolean().describe('The question is not the first of its chat.'),
+    mode: z.enum(DIAGNOSTIC_MODES),
+    outcome: z.enum(DIAGNOSTIC_OUTCOMES),
+    status: z.string(),
+    tier: z.string().nullable(),
+    durationMs: z.number().nullable(),
+    llmCalls: z.number().nullable(),
+    tokens: z.object({
+      prompt: z.number(),
+      completion: z.number(),
+      total: z.number(),
+    }).nullable().describe('Null when the answer recorded none.'),
+    provider: z.string().nullable(),
+    model: z.string().nullable().describe('The default model of the run; null when it was not recorded.'),
+    models: z.array(z.string()).describe('Every model the run used, sorted; empty when none was recorded.'),
+    rating: z.enum(ANSWER_FEEDBACK_RATINGS).nullable().describe('`down` when any feedback on the answer is down, else `up` when any is up, else null.'),
+    reason: z.enum(ANSWER_FEEDBACK_REASONS).nullable().describe('The reason of the newest `down` feedback.'),
+    reviewRequested: z.boolean(),
+    reviewOpen: z.boolean(),
+    verified: z.enum(['saved', 'matched']).nullable().describe('`saved`: an active verified query was saved from this answer; `matched`: the answer used a verified query.'),
+    verifiedQueryId: z.string().nullable(),
+    signals: z.array(z.enum(DIAGNOSTIC_SIGNAL_CODES)).describe('The distinct signal codes of the answer, in the stored order.'),
+  }).describe('One finished answer of the Data Agent. A value that was not recorded is null, never 0.'),
+);
+
+export const AnswerSummaryPageSchema = component(
+  'AnswerSummaryPage',
+  z.object({
+    ...pageOf(AnswerSummarySchema),
+  }),
+);
+
+export const AnswersSummarySchema = component(
+  'AnswersSummary',
+  z.object({
+    answers: z.number(),
+    rated: z.number(),
+    helpful: z.number(),
+    notRight: z.number(),
+    openReviews: z.number(),
+    cannotAnswer: z.number(),
+    toVerify: z.number().describe('What the list returns for `outcome=answer&rating=up&verified=no`.'),
+  }).describe('Counts of answers, not of ratings: an answer with any `down` counts as not right.'),
+);
+
+export const AnswerDetailSchema = component(
+  'AnswerDetail',
+  z.object({
+    summary: AnswerSummarySchema,
+    question: z.string().nullable(),
+    message: DataAgentMessageSchema,
+    feedback: z.array(z.object({
+      userId: z.string(),
+      userName: z.string().nullable(),
+      rating: z.enum(ANSWER_FEEDBACK_RATINGS),
+      reason: z.enum(ANSWER_FEEDBACK_REASONS).nullable(),
+      comment: z.string().nullable(),
+      reviewRequested: z.boolean(),
+      reviewStatus: z.enum(ANSWER_FEEDBACK_REVIEW_STATUSES),
+      createdAt: dateTime(),
+    })).describe('Newest first.'),
+    review: AnswerReviewSchema.nullable(),
+    conversation: z.array(z.object({
+      messageId: z.string(),
+      question: z.string().nullable(),
+      outcome: z.enum(DIAGNOSTIC_OUTCOMES),
+      rating: z.enum(ANSWER_FEEDBACK_RATINGS).nullable(),
+      current: z.boolean().describe('The answer that was opened.'),
+    })).describe('The finished answers of the chat, oldest first. A reviewer gets only those with feedback or a review.'),
+    verifiedQuery: z.object({
+      id: z.string(),
+      status: z.enum(['active', 'disabled']),
+      createdAt: dateTime(),
+      createdByUserId: z.string().nullable(),
+      createdByUserName: z.string().nullable(),
+    }).nullable().describe('The verified query saved from this answer. With status `disabled` the answer does not count as verified.'),
+    canSaveVerified: z.object({
+      allowed: z.boolean(),
+      reason: z.enum(['not_finished', 'verification_failed', 'cross_connection', 'no_sql']).nullable(),
+      sql: z.string().nullable(),
+    }).describe('Whether the answer has a query that can be saved as a verified query. It does not say whether you may save one.'),
+  }),
+);

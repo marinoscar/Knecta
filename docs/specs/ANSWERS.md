@@ -1,6 +1,6 @@
 # Answers
 
-**Status:** Planned. Epic [#971](https://github.com/marinoscar/knecta/issues/971). Nothing described here is built yet; today's behaviour is in [`DATA_AGENT.md`](DATA_AGENT.md#17-diagnostics) §17 and ["Answer feedback and audit"](DATA_AGENT.md#answer-feedback-and-audit-da418-351).
+**Status:** In progress. Epic [#971](https://github.com/marinoscar/knecta/issues/971). Built: the list, summary and one-answer routes (ANS.2, [#973](https://github.com/marinoscar/knecta/issues/973)). The rest, the screens included, is planned; today's behaviour of the screens is in [`DATA_AGENT.md`](DATA_AGENT.md#17-diagnostics) §17 and ["Answer feedback and audit"](DATA_AGENT.md#answer-feedback-and-audit-da418-351).
 
 The images are design mocks with invented people, questions and figures ([about the mocks](../ux/mocks/answers/README.md)).
 
@@ -126,20 +126,49 @@ A value that was not recorded is shown as "Not recorded", never as 0. The API re
 
 ## Routes
 
-Planned. All are tagged `Answers`. While Answers is off they answer 404, with one exception: the one-answer route still serves a caller with `ontologies:write` an answer that has feedback or a review, so the Review tab keeps working.
+All are tagged `Answers`. While Answers is off they answer 404, with one exception: the one-answer route still serves a caller with `ontologies:write` an answer that has feedback or a review, so the Review tab keeps working.
 
-| Route | Permission | Per user per minute | Audit action |
-|---|---|---|---|
-| `GET /api/ontologies/:id/answers` | `data_agent:diagnostics` | 120 | `data_agent.answers_listed` |
-| `GET /api/ontologies/:id/answers/summary?from=&to=` | `data_agent:diagnostics` | 120 | Not audited (counts only) |
-| `GET /api/ontologies/:id/answers/:messageId` | `data_agent:diagnostics`, or `ontologies:write` for an answer with feedback or a review | 20 | `data_agent.answer_viewed` |
-| `GET /api/ontologies/:id/answers/export?format=xlsx\|csv` (list filters) | `data_agent:diagnostics` | 10, one counter with the diagnostics export | `data_agent.answers_exported` |
-| `GET /api/data-agent/answers/export?format=xlsx\|csv&from=&to=` | `data_agent:diagnostics` | 10, the same counter | `data_agent.answers_exported` |
-| `GET /api/ontologies/:id/answers/insights?from=&to=` | `data_agent:diagnostics` | 30 | Not audited (counts and names only) |
+| Route | Permission | Per user per minute | Audit action | State |
+|---|---|---|---|---|
+| `GET /api/ontologies/:id/answers` | `data_agent:diagnostics` | 120 | `data_agent.answers_listed` | Built (ANS.2) |
+| `GET /api/ontologies/:id/answers/summary?from=&to=` | `data_agent:diagnostics` | 120 | Not audited (counts only) | Built (ANS.2) |
+| `GET /api/ontologies/:id/answers/:messageId` | `data_agent:diagnostics`, or `ontologies:write` for an answer with feedback or a review | 20 | `data_agent.answer_viewed` | Built (ANS.2) |
+| `GET /api/ontologies/:id/answers/export?format=xlsx\|csv` (list filters) | `data_agent:diagnostics` | 10, one counter with the diagnostics export | `data_agent.answers_exported` | Planned (ANS.3) |
+| `GET /api/data-agent/answers/export?format=xlsx\|csv&from=&to=` | `data_agent:diagnostics` | 10, the same counter | `data_agent.answers_exported` | Planned (ANS.3) |
+| `GET /api/ontologies/:id/answers/insights?from=&to=` | `data_agent:diagnostics` | 30 | Not audited (counts and names only) | Planned (ANS.7) |
 
-- The list is paged (50 per page, at most 100). Its filters are `from`, `to`, `outcome`, `mode`, `rating`, `signal`, `userId`, `verified=yes|no` and `model=<name>`.
-- A caller without `data_agent:diagnostics` gets in `conversation` only the answers with feedback or a review.
-- One answer returns the summary, question, message, feedback, review, conversation, saved verified query and whether it can be saved. It answers 404 for an unknown answer, another ontology, a benchmark chat or an answer still being written.
+The full contract of the built routes is in [`../API.md`](../API.md#answers-ans2). The code is in `apps/api/src/data-agent/answers/`.
+
+**List** (`.../answers`)
+
+- Paged (50 per page, at most 100), newest first. Filters: `from`, `to`, `outcome`, `mode`, `rating`, `signal`, `userId`, `verified=yes|no` and `model=<name>`. No free-text search.
+- `model` matches the answer's default model exactly. A value with spaces is refused (400), because filters are audited.
+- Each item has the question (null when the chat has no user message before the answer), `followUp`, `userName`, mode, outcome, status, tier, duration, model calls, tokens, provider, model, all models, rating, reason, review flags, `verified`, `verifiedQueryId` and signals.
+- `userName` is the chat owner's display name, never an email, or null.
+- `tokens` is null when none was recorded: absent, or a stored total of 0 (the provider reported no usage). Duration, model and provider are null when not recorded.
+- Audit meta: ontology id, filters, page, page size and counts.
+
+**Summary** (`.../answers/summary`)
+
+- `answers`, `rated`, `helpful`, `notRight`, `openReviews`, `cannotAnswer`, `toVerify`: counts of answers for `from` (inclusive) to `to` (exclusive).
+- `toVerify` is outcome `answer`, rating `up`, not verified.
+
+**One answer** (`.../answers/:messageId`)
+
+| Caller | Answers on | Answers off |
+|---|---|---|
+| `data_agent:diagnostics` and `ontologies:write` | Any answer, whole conversation | An answer with feedback or a review; else 404 |
+| `data_agent:diagnostics` only | Any answer, whole conversation | 404 |
+| `ontologies:write` only | An answer with feedback or a review, else 403; only such answers in `conversation` | The same |
+| Neither | 403 | 403 |
+
+- Returns `summary`, `question`, `message` (as the chat returns it), `feedback` (with `userName`), `review`, `conversation` (oldest first, the opened one `current`), `verifiedQuery` (with `createdByUserName`) and `canSaveVerified`.
+- `verifiedQuery` is the query saved from this answer. A disabled one is returned with `status: "disabled"` and does not count as verified.
+- `canSaveVerified` is `{ allowed, reason, sql }`, with `reason` `not_finished`, `verification_failed`, `cross_connection` or `no_sql`. It is the server form of the web's `savableSqlOf`; the two are kept in step.
+- 404 for an unknown answer, another ontology, a benchmark chat or an answer still being written.
+
+**Also**
+
 - Saving uses the existing `POST /api/ontologies/:id/verified-queries`.
 - The existing `/api/ontologies/:id/diagnostics` routes, the owner's diagnostics routes, the bundle format and the CLI (`app data-agent diagnostics`) do not change.
 

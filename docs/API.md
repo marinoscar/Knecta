@@ -3718,6 +3718,10 @@ A reviewer records what the right answer was and why the agent missed it: one re
 
 `GET /ontologies/:id/diagnostics`, `.../diagnostics/export` and `.../diagnostics/:messageId` list and export the diagnostics of every user's answers on an ontology. They need `data_agent:diagnostics` (Admin only). See [Administrator diagnostics](#administrator-diagnostics-diag4) under Data Agent.
 
+#### Answers on an ontology (ANS.2)
+
+`GET /ontologies/:id/answers`, `.../answers/summary` and `.../answers/:messageId` list, count and return the answers on an ontology with their questions. See [Answers](#answers-ans2) under Data Agent.
+
 #### Business layer (BO.4)
 
 Concepts, their relationships and mappings, in the [Apache Ossie](https://github.com/apache/ossie) ontology and mapping shapes (draft `0.3.0.dev0`; see [`docs/specs/ONTOLOGY.md`](specs/ONTOLOGY.md#business-layer)). All under `/ontologies/:id/business`, with a web JWT or a personal access token. Reads need `ontologies:read`, writes `ontologies:write`. They are changed only through these endpoints, by a signed-in user; no agent, MCP tool or job writes them (`apps/api/test/architecture/business-ontology.spec.ts`).
@@ -4402,6 +4406,91 @@ The bundles are built while the file is sent. An answer deleted in the meantime 
 |---|---|---|
 | `data_agent.diagnostics_exported` | each export, before the first bundle is built | `scope: "ontology"`, `ontologyId`, `level`, `format`, `count`, `truncated`, `filters` (every filter key; times in ISO form; null when not used) |
 | `data_agent.diagnostics_viewed` | each single-answer download | `ontologyId`, `messageId`, `chatId`, `level`, `format` |
+
+#### Answers (ANS.2)
+What people asked on one ontology, how it was answered and rated, and which answers are verified (tag **Answers**; design: [`specs/ANSWERS.md`](specs/ANSWERS.md)). Unlike the diagnostics list above, these routes return the question text and names. A web session or a personal access token works. Benchmark trial chats and answers still `generating` are never listed, counted or returned. No model call, no cost in money. No MCP tool, share view or public route reaches them.
+
+| Route | Permission | Per user per minute | Audit |
+|---|---|---|---|
+| `GET /ontologies/:id/answers` | `data_agent:diagnostics` | 120 | `data_agent.answers_listed` |
+| `GET /ontologies/:id/answers/summary?from=&to=` | `data_agent:diagnostics` | 120 (counted apart from the list) | not audited |
+| `GET /ontologies/:id/answers/:messageId` | `data_agent:diagnostics`, or `ontologies:write` for an answer with feedback or a review | 20 | `data_agent.answer_viewed` |
+
+Over a limit: 429 `TOO_MANY_REQUESTS` with `Retry-After` (in memory, per API process). An id that is not a UUID, or a parameter that is not valid, is 400. An unknown ontology is 404. The list and the summary answer 404 while `dataAgent.diagnostics.enabled` is off (401 and 403 come first); for one answer see its access table below.
+
+##### List
+
+`GET /ontologies/:id/answers` returns `{ items, total, page, pageSize, totalPages }`, newest first. `page` is 1 or more (default 1); `pageSize` 1 to 100 (default 50).
+
+Filters, all optional and combined with AND: `from`, `to`, `outcome`, `mode`, `rating`, `signal` and `userId` as in [the diagnostics list](#administrator-diagnostics-diag4), plus:
+
+| Parameter | Values |
+|---|---|
+| `verified` | `yes`: `verified` of the item is not null. `no`: it is null |
+| `model` | the `model` of the answer, matched exactly (the default model of the run, not the other models in `models`). Letters, digits and `. _ : / @ + -`, no spaces, at most 200 characters |
+
+There is no free-text search.
+
+| Item field | Meaning |
+|---|---|
+| `messageId`, `chatId`, `userId` | ids; `userId` is the chat's owner |
+| `userName` | the owner's display name, never an email; null when there is none |
+| `createdAt` | when the answer was created |
+| `question` | the last user message of the chat at or before the answer; null when there is none |
+| `followUp` | the question is not the first user message of its chat |
+| `mode`, `outcome`, `status`, `tier` | as in the diagnostics list |
+| `durationMs`, `llmCalls` | the stored duration and model call count; null when not recorded |
+| `tokens` | `{ prompt, completion, total }`; null when none was recorded (absent, or a total of 0) |
+| `provider`, `model` | from the run record of the answer; `model` is the default model of the run; null when not recorded |
+| `models` | every model of the run, sorted; `[]` when none was recorded |
+| `rating` | `down` when any feedback is down, else `up` when any is up, else null |
+| `reason` | the reason code of the newest `down` feedback, or null |
+| `reviewRequested`, `reviewOpen` | any feedback asked for a review; any feedback has review status `open` |
+| `verified` | `saved`: an **active** verified query was saved from this answer (a disabled one does not count); else `matched`: the answer used a verified query; else null |
+| `verifiedQueryId` | the id of that verified query, or null |
+| `signals` | distinct signal codes |
+
+Audit meta: `ontologyId`, `filters` (every filter key, times in ISO form, null when not used), `page`, `pageSize`, `count` and `total`.
+
+##### Summary
+
+`GET /ontologies/:id/answers/summary` takes `from` (inclusive) and `to` (exclusive) only. It returns counts of **answers**, not of ratings:
+
+| Field | Counts |
+|---|---|
+| `answers` | every finished answer of the period |
+| `rated` | `helpful` plus `notRight` |
+| `helpful` | answers whose rating is `up` |
+| `notRight` | answers whose rating is `down` |
+| `openReviews` | answers with any feedback whose review status is `open` |
+| `cannotAnswer` | answers with outcome `cannot_answer` |
+| `toVerify` | outcome `answer`, rating `up`, `verified` null: what the list returns for `outcome=answer&rating=up&verified=no` |
+
+##### One answer
+
+`GET /ontologies/:id/answers/:messageId`. Who gets it:
+
+| Caller | Answers on | Answers off (`dataAgent.diagnostics.enabled`) |
+|---|---|---|
+| `data_agent:diagnostics` and `ontologies:write` (Admin) | any answer, whole conversation | as a reviewer: an answer with feedback or a review; else 404 |
+| `data_agent:diagnostics` only | any answer, whole conversation | 404 |
+| `ontologies:write` only (reviewer) | an answer with feedback or a review; else 403. `conversation` holds only such answers | the same |
+| neither | 403 | 403 |
+
+404 for an unknown message, a message that is not an assistant message of a chat of this ontology, a benchmark trial chat or an answer still `generating` (these come before the feedback check).
+
+| Field | Meaning |
+|---|---|
+| `summary` | the item of the list |
+| `question` | the same as `summary.question` |
+| `message` | `{ id, chatId, role, content, metadata, status, createdAt }`, as `GET /data-agent/chats/:id` returns a message |
+| `feedback` | newest change first: `{ userId, userName, rating, reason, comment, reviewRequested, reviewStatus, createdAt }` |
+| `review` | the [answer review](#answer-reviews-diag23), or null |
+| `conversation` | finished answers of the chat, oldest first: `{ messageId, question, outcome, rating, current }` |
+| `verifiedQuery` | the verified query saved from this answer, or null: `{ id, status, createdAt, createdByUserId, createdByUserName }`. With several, the newest active one, else the newest. `status` can be `disabled`: the answer then does not count as `saved` |
+| `canSaveVerified` | `{ allowed, reason, sql }`. `reason` is `not_finished`, `verification_failed`, `cross_connection` or `no_sql` when not allowed, else null. It does not say whether you may save one (`ontologies:write`), and `POST /ontologies/:id/verified-queries` checks the SQL again |
+
+`userName` and `createdByUserName` are display names, never an email, or null. The audit meta is `ontologyId`, `chatId` and `messageId`. No route here writes a question, comment, SQL or value to a log or an audit row.
 
 #### GET /data-agent/ontologies/:id/starter-questions
 Questions a new chat on the ontology can start with (DA4.22). Built in code, no model call; never a value of a field.
@@ -5577,7 +5666,7 @@ The common codes; routes with their own codes list them in their sections.
 | `INVALID_BENCHMARK` | 400 | Invalid benchmark body, unknown question or category, duplicate arm label, too many arms |
 | `PROVIDER_NOT_CONFIGURED` | 400 | An arm's LLM provider is not configured or not enabled |
 | `BENCHMARKS_DISABLED` | 403 | `benchmarks.enabled` is off in the system settings |
-| `TOO_MANY_REQUESTS` | 429 | Rate limit reached (benchmark export, Ontology Doctor export, password sign-in, diagnostics download); see `Retry-After` |
+| `TOO_MANY_REQUESTS` | 429 | Rate limit reached (benchmark export, Ontology Doctor export, password sign-in, diagnostics download, the Answers routes); see `Retry-After` |
 | `INVALID_CREDENTIALS` | 401 | Password sign-in failed (unknown email, wrong password, disabled user, not on the allowlist, no password set; one answer for all) |
 | `INVALID_CURRENT_PASSWORD` | 401 | The current password in `POST /auth/password/change` is wrong |
 | `REAUTH_REQUIRED` | 401 | A password change without the current password, from a session that signed in more than 10 minutes ago |
@@ -5630,7 +5719,7 @@ A route that waits for a data source or a model has 50 seconds. After that it an
 
 > **Note:** There is no global rate limiter in the application; only the routes below (and those whose sections state a limit) are limited. Consider adding `@nestjs/throttler` or Nginx rate limiting before production deployment.
 
-Routes limited in the API process today include `POST /api/auth/login` (10 per client address per minute), `POST /api/oauth/register` (20 per IP per hour), `GET /api/benchmarks/:id/export` (20 per user per minute) the two owner diagnostics downloads (20 per user per minute, shared), the administrator diagnostics export (10 per user per minute) and the administrator single-answer download (20 per user per minute); these answer 429 with `Retry-After`. The catalog routes (120 per user per minute), the Ontology Doctor export (20), business search (60) and several semantic model AI, test, check, drift and catalog routes are limited too; see their sections. Password sign-in is also locked per email after repeated failures (423 `ACCOUNT_LOCKED`).
+Routes limited in the API process today include `POST /api/auth/login` (10 per client address per minute), `POST /api/oauth/register` (20 per IP per hour), `GET /api/benchmarks/:id/export` (20 per user per minute) the two owner diagnostics downloads (20 per user per minute, shared), the administrator diagnostics export (10 per user per minute), the administrator single-answer download (20 per user per minute), the Answers list and summary (120 per user per minute each) and one answer on the Answers routes (20 per user per minute); these answer 429 with `Retry-After`. The catalog routes (120 per user per minute), the Ontology Doctor export (20), business search (60) and several semantic model AI, test, check, drift and catalog routes are limited too; see their sections. Password sign-in is also locked per email after repeated failures (423 `ACCOUNT_LOCKED`).
 
 **Recommended limits:**
 

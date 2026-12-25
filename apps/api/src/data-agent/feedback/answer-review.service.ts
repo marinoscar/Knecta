@@ -18,8 +18,10 @@ import {
   AnswerReviewProblem,
   AnswerReviewView,
   BENCHMARK_CHAT_NO_REVIEW,
+  ANSWER_REVIEW_INCLUDE,
   REVIEW_INVALID,
   datasetNamesOf,
+  toAnswerReviewView,
 } from './answer-review.types';
 import { MODEL_SOURCES_INCLUDE, toModelSources, type ModelSource } from '../../semantic-models/sources/source-rows';
 import { QueryDatasets } from '../../semantic-models/sources/dataset-statement';
@@ -31,13 +33,6 @@ const MAX_MESSAGE_LENGTH = 1000;
 
 /** A review write waits for a retention batch that holds the message; the default 5 s may not be enough. */
 const WRITE_TRANSACTION = { maxWait: 5_000, timeout: 30_000 };
-
-const VIEW_INCLUDE = {
-  createdBy: { select: { id: true, displayName: true } },
-  updatedBy: { select: { id: true, displayName: true } },
-} satisfies Prisma.DataAgentAnswerReviewInclude;
-
-type ReviewRow = Prisma.DataAgentAnswerReviewGetPayload<{ include: typeof VIEW_INCLUDE }>;
 
 /** The part of the ontology the checks need. */
 interface ReviewOntology {
@@ -79,7 +74,7 @@ export class AnswerReviewService {
   async get(ontologyId: string, messageId: string): Promise<AnswerReviewView> {
     const row = await this.prisma.dataAgentAnswerReview.findFirst({
       where: { messageId, ontologyId, chat: { benchmarkId: null } },
-      include: VIEW_INCLUDE,
+      include: ANSWER_REVIEW_INCLUDE,
     });
     if (!row) throw new NotFoundException('Review not found');
     return toAnswerReviewView(row);
@@ -90,7 +85,7 @@ export class AnswerReviewService {
     if (messageIds.length === 0) return new Map();
     const rows = await this.prisma.dataAgentAnswerReview.findMany({
       where: { messageId: { in: messageIds } },
-      include: VIEW_INCLUDE,
+      include: ANSWER_REVIEW_INCLUDE,
     });
     return new Map((rows ?? []).map((r) => [r.messageId, toAnswerReviewView(r)]));
   }
@@ -135,7 +130,7 @@ export class AnswerReviewService {
         create: { messageId, chatId: message.chatId, ontologyId, createdById: userId, ...fields },
         update: fields,
       });
-      const saved = await tx.dataAgentAnswerReview.findUniqueOrThrow({ where: { messageId }, include: VIEW_INCLUDE });
+      const saved = await tx.dataAgentAnswerReview.findUniqueOrThrow({ where: { messageId }, include: ANSWER_REVIEW_INCLUDE });
       return { row: saved, keptBefore: current?.keepTraces === true };
     }, transactionLimits(WRITE_TRANSACTION)));
 
@@ -334,26 +329,4 @@ export class AnswerReviewService {
 
 function clip(text: string): string {
   return text.length > MAX_MESSAGE_LENGTH ? `${text.slice(0, MAX_MESSAGE_LENGTH)}…` : text;
-}
-
-function toAnswerReviewView(row: ReviewRow): AnswerReviewView {
-  const person = (p: { id: string; displayName: string | null } | null) => (p ? { id: p.id, displayName: p.displayName ?? null } : null);
-  return {
-    messageId: row.messageId,
-    chatId: row.chatId,
-    ontologyId: row.ontologyId,
-    rootCause: row.rootCause,
-    expectedOutcome: row.expectedOutcome,
-    expectedDatasets: row.expectedDatasets,
-    expectedConcepts: row.expectedConcepts,
-    correctedSql: row.correctedSql,
-    correctedSqlCheckedAt: row.correctedSqlCheckedAt,
-    note: row.note,
-    keepTraces: row.keepTraces,
-    keepTracesSetAt: row.keepTracesSetAt,
-    createdBy: person(row.createdBy),
-    updatedBy: person(row.updatedBy),
-    createdAt: row.createdAt,
-    updatedAt: row.updatedAt,
-  };
 }

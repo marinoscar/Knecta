@@ -18,6 +18,7 @@ import {
 } from './answer-feedback.types';
 import { PutAnswerFeedbackDto } from './answer-feedback.dto';
 import { AnswerReviewService } from './answer-review.service';
+import { questionsOfAnswers } from '../answer-question';
 import { readTracesPurged } from '../diagnostics/types';
 import { totalPagesOf } from '../../common/utils/paging';
 
@@ -244,28 +245,17 @@ export class AnswerFeedbackService {
   }
 
   /**
-   * Adds the question each answer replied to (the last user message of the
-   * chat at or before the answer) and the answer's review.
+   * Adds the question each answer replied to (`questionsOfAnswers`) and the
+   * answer's review.
    */
   private async toQueueItems(rows: QueueRow[]): Promise<AnswerFeedbackQueueItem[]> {
     if (rows.length === 0) return [];
-    const chatIds = [...new Set(rows.map((r) => r.chatId))];
-    const latest = rows.reduce((max, r) => (r.message.createdAt > max ? r.message.createdAt : max), rows[0].message.createdAt);
-    const userMessages = await this.prisma.dataChatMessage.findMany({
-      where: { chatId: { in: chatIds }, role: 'user', createdAt: { lte: latest } },
-      select: { chatId: true, content: true, createdAt: true },
-      orderBy: { createdAt: 'asc' },
-    });
+    const questions = await questionsOfAnswers(
+      this.prisma,
+      rows.map((r) => ({ messageId: r.messageId, chatId: r.chatId, createdAt: r.message.createdAt })),
+    );
     const reviews = await this.answerReviews.forMessages([...new Set(rows.map((r) => r.messageId))]);
-    const byChat = new Map<string, Array<{ content: string; createdAt: Date }>>();
-    for (const m of userMessages ?? []) {
-      const list = byChat.get(m.chatId) ?? [];
-      list.push(m);
-      byChat.set(m.chatId, list);
-    }
     return rows.map((r) => {
-      const candidates = (byChat.get(r.chatId) ?? []).filter((m) => m.createdAt <= r.message.createdAt);
-      const question = candidates.length ? candidates[candidates.length - 1].content : null;
       return {
         id: r.id,
         chatId: r.chatId,
@@ -276,7 +266,7 @@ export class AnswerFeedbackService {
         comment: r.comment,
         reviewRequested: r.reviewRequested,
         reviewStatus: r.reviewStatus,
-        question,
+        question: questions.get(r.messageId)?.question ?? null,
         sql: finalSql(r.message.metadata),
         evidenceSummary: evidenceSummary(r.message.metadata),
         outcome: answerOutcome(r.message.status, r.message.metadata),

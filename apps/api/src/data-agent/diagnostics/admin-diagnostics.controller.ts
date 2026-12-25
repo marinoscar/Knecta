@@ -45,7 +45,7 @@ const FILTERS_NOTE =
   'outcome; mode; rating (none: no feedback); signal (a diagnostic signal code); userId (the owner of the chat).';
 
 /** The filter parameters shared by the list and the export. */
-function ApiDiagnosticsFilters(): MethodDecorator {
+export function ApiDiagnosticsFilters(): MethodDecorator {
   const decorators = [
     ApiQuery({ name: 'from', required: false, type: String, format: 'date-time' }),
     ApiQuery({ name: 'to', required: false, type: String, format: 'date-time' }),
