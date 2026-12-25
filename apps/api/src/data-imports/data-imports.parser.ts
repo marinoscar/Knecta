@@ -1,13 +1,12 @@
-import { Injectable, Logger } from '@nestjs/common';
 import * as XLSX from 'xlsx';
-import {
+import type {
   RangeConfig,
   ColumnDefinition,
   CsvParseResult,
   ExcelParseResult,
   ExcelSheetInfo,
 } from './data-imports.types';
-import { WriterColumn } from '../common/utils/duckdb-writer';
+import type { WriterColumn } from '../common/utils/duckdb-writer';
 
 // ─── Helpers ───────────────────────────────────────────────────────────────
 
@@ -17,6 +16,14 @@ const COMMON_DATE_RE = /^\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4}$/;
 const INTEGER_RE = /^-?\d+$/;
 const FLOAT_RE = /^-?\d+\.\d+$/;
 const BOOL_VALUES = new Set(['true', 'false', '1', '0', 'yes', 'no']);
+
+/** The rows of a sheet or of a range of it, at most `limit`. */
+export interface SheetRange {
+  columns: Array<{ name: string; detectedType: string }>;
+  rows: unknown[][];
+  totalRows: number;
+  detectedTypes: Array<{ name: string; type: string }>;
+}
 
 /**
  * Convert a numeric range config to an XLSX A1-style range string.
@@ -52,10 +59,12 @@ function detectEncoding(buffer: Buffer): string {
   return 'UTF-8';
 }
 
-@Injectable()
+/**
+ * Reads CSV and Excel files. Synchronous, and slow for a large file: the API
+ * uses it only inside the reader process of `ImportFileReader` (#823), so this
+ * file loads nothing of Nest.
+ */
 export class DataImportsParser {
-  private readonly logger = new Logger(DataImportsParser.name);
-
   // ─── CSV ────────────────────────────────────────────────────────────────
 
   /**
@@ -67,6 +76,14 @@ export class DataImportsParser {
     buffer: Buffer,
     config?: { delimiter?: string; hasHeader?: boolean; encoding?: string; skipRows?: number },
   ): CsvParseResult {
+    return this.readCsv(buffer, config).result;
+  }
+
+  /** `parseCsv`, with every data row. */
+  readCsv(
+    buffer: Buffer,
+    config?: { delimiter?: string; hasHeader?: boolean; encoding?: string; skipRows?: number },
+  ): { result: CsvParseResult; rows: unknown[][] } {
     const detectedEncoding = detectEncoding(buffer);
     const text = buffer.toString('utf8').replace(/^\ufeff/, ''); // strip BOM
 
@@ -101,8 +118,8 @@ export class DataImportsParser {
       headerRow = Array.from({ length: colCount }, (_, i) => `col_${i}`);
     }
 
-    const sampleRows = dataRows.slice(sampleStart, sampleStart + 100) as unknown[][];
-    const rowCountEstimate = Math.max(0, dataRows.length - sampleStart);
+    const rows = dataRows.slice(sampleStart);
+    const sampleRows = rows.slice(0, 100);
 
     // Detect types for each column
     const detectedTypes = this.detectColumnTypes(headerRow, sampleRows);
@@ -113,13 +130,16 @@ export class DataImportsParser {
     }));
 
     return {
-      type: 'csv',
-      detectedDelimiter,
-      detectedEncoding: config?.encoding ?? detectedEncoding,
-      hasHeader,
-      columns,
-      sampleRows,
-      rowCountEstimate,
+      rows,
+      result: {
+        type: 'csv',
+        detectedDelimiter,
+        detectedEncoding: config?.encoding ?? detectedEncoding,
+        hasHeader,
+        columns,
+        sampleRows,
+        rowCountEstimate: rows.length,
+      },
     };
   }
 
@@ -158,10 +178,9 @@ export class DataImportsParser {
    * Parse an Excel workbook and return sheet metadata without loading all data.
    */
   parseExcelSheets(buffer: Buffer): ExcelParseResult {
-    const wb = XLSX.read(buffer, { type: 'buffer', sheetStubs: true });
-
-    const sheets: ExcelSheetInfo[] = wb.SheetNames.map((name) => {
-      const sheet = wb.Sheets[name];
+    const open = this.sheetOpener(buffer, { sheetStubs: true });
+    const sheets: ExcelSheetInfo[] = this.sheetNames(buffer).map((name) => {
+      const sheet = open(name)!;
       const ref = sheet['!ref'];
       let rowCount = 0;
       let colCount = 0;
@@ -180,6 +199,25 @@ export class DataImportsParser {
     return { type: 'excel', sheets };
   }
 
+  sheetNames(buffer: Buffer): string[] {
+    return XLSX.read(buffer, { type: 'buffer', bookSheets: true }).SheetNames;
+  }
+
+  /**
+   * Opens one sheet at a time: all sheets of a large workbook together take
+   * several times the memory. Only the zip formats (.xlsx) can do that; an
+   * .xls file is read whole, once.
+   */
+  private sheetOpener(buffer: Buffer, options: XLSX.ParsingOptions = {}): (name: string) => XLSX.WorkSheet | undefined {
+    const isZip = buffer[0] === 0x50 && buffer[1] === 0x4b;
+    let whole: XLSX.WorkBook | undefined;
+    return (name) => {
+      if (isZip) return XLSX.read(buffer, { ...options, type: 'buffer', sheets: name }).Sheets[name];
+      whole ??= XLSX.read(buffer, { ...options, type: 'buffer' });
+      return whole.Sheets[name];
+    };
+  }
+
   /**
    * Parse a specific sheet and optional range from an Excel buffer.
    * Returns column names, sample rows and detected types.
@@ -190,15 +228,23 @@ export class DataImportsParser {
     range?: RangeConfig,
     hasHeader = true,
     limit = 50,
-  ): {
-    columns: Array<{ name: string; detectedType: string }>;
-    rows: unknown[][];
-    totalRows: number;
-    detectedTypes: Array<{ name: string; type: string }>;
-  } {
-    const wb = XLSX.read(buffer, { type: 'buffer' });
-    const sheet = wb.Sheets[sheetName];
+  ): SheetRange {
+    return this.excelRangeReader(buffer)(sheetName, range, hasHeader, limit);
+  }
 
+  /** `parseExcelRange` for several sheets of one file. */
+  excelRangeReader(buffer: Buffer): (sheetName: string, range?: RangeConfig, hasHeader?: boolean, limit?: number) => SheetRange {
+    const open = this.sheetOpener(buffer);
+    return (sheetName, range, hasHeader = true, limit = 50) => this.readRange(open(sheetName), sheetName, range, hasHeader, limit);
+  }
+
+  private readRange(
+    sheet: XLSX.WorkSheet | undefined,
+    sheetName: string,
+    range: RangeConfig | undefined,
+    hasHeader: boolean,
+    limit: number,
+  ): SheetRange {
     if (!sheet) {
       throw new Error(`Sheet '${sheetName}' not found in workbook`);
     }
@@ -352,4 +398,17 @@ export class DataImportsParser {
 
     return { columns: writerColumns, rows: outputRows };
   }
+}
+
+/**
+ * A human-readable name as a safe SQL identifier: letters, digits and
+ * underscores, with underscores for spaces.
+ */
+export function toSafeIdentifier(name: string): string {
+  return name
+    .toLowerCase()
+    .replace(/\s+/g, '_')
+    .replace(/[^a-z0-9_]/g, '')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 63);
 }

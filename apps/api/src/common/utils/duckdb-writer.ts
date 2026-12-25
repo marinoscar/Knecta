@@ -7,7 +7,8 @@
  * `apps/api/src/connections/drivers/duckdb.util.ts`) so the API can start
  * normally when the module is absent.
  *
- * Only `writeParquet` is exported. All other symbols are internal helpers.
+ * `writeParquet` and `writeParquetBatches` are exported. All other functions are
+ * internal helpers.
  */
 
 import { mkdirSync } from 'fs';
@@ -181,7 +182,7 @@ function formatDuckDBValue(value: unknown, duckdbType: string): string {
 
 // ─── Batch size ────────────────────────────────────────────────────────────
 
-const BATCH_SIZE = 1000;
+export const PARQUET_BATCH_SIZE = 1000;
 
 // ─── Column descriptor ─────────────────────────────────────────────────────
 
@@ -218,6 +219,18 @@ export async function writeParquet(
   columns: WriterColumn[],
   outputPath: string,
 ): Promise<void> {
+  function* batches() {
+    for (let i = 0; i < rows.length; i += PARQUET_BATCH_SIZE) yield rows.slice(i, i + PARQUET_BATCH_SIZE);
+  }
+  return writeParquetBatches(batches(), columns, outputPath);
+}
+
+/** `writeParquet` for rows that come in batches of at most `PARQUET_BATCH_SIZE`, each asked for once the one before is written. */
+export async function writeParquetBatches(
+  batches: Iterable<Record<string, unknown>[]> | AsyncIterable<Record<string, unknown>[]>,
+  columns: WriterColumn[],
+  outputPath: string,
+): Promise<void> {
   // 1. Ensure the output directory exists
   mkdirSync(dirname(outputPath), { recursive: true });
 
@@ -241,9 +254,8 @@ export async function writeParquet(
     await execAsync(conn, `CREATE TABLE extract_data (${columnDefs});`);
 
     // 5. INSERT rows in batches
-    for (let i = 0; i < rows.length; i += BATCH_SIZE) {
-      const batch = rows.slice(i, i + BATCH_SIZE);
-
+    for await (const batch of batches) {
+      if (batch.length === 0) continue;
       const valuesList = batch
         .map((row) => {
           const rowLiterals = columns

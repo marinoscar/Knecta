@@ -493,17 +493,42 @@ describe('Real responses match the API reference', () => {
     });
 
     it('runs of a data import', async () => {
-      const importRun = () => heldRow('DataImportRun', { id: ID, importId: ID, progress: { phase: 'converting', tablesDone: 1, tablesTotal: 2, rowsDone: 10 } });
+      const steps = [
+        { key: 'parsing', state: 'done', done: 2, total: 2, errorCode: null },
+        { key: 'converting', state: 'running', done: 1, total: 2, errorCode: null },
+        { key: 'uploading', state: 'waiting', done: null, total: null, errorCode: null },
+        { key: 'connecting', state: 'waiting', done: null, total: null, errorCode: null },
+      ];
+      const importRun = (values = {}) =>
+        heldRow('DataImportRun', {
+          id: ID,
+          importId: ID,
+          status: 'converting',
+          progress: { steps, rowsDone: 10 },
+          createdByUser: { id: OTHER, displayName: 'Lucía Herrera', providerDisplayName: null },
+          ...values,
+        });
+      const progress = { kind: 'import', status: 'running', stepIndex: 2, stepCount: 4, rowsDone: 10, startedBy: { id: OTHER, name: 'Lucía Herrera' } };
       db.$transaction.mockImplementation((work: any) => work(db));
       db.dataImport.findUnique.mockResolvedValue({ ...dataImport(), runs: [importRun()] });
       const detail = await matches('get', '/api/data-imports/{id}', 200, { params: { id: ID } });
-      expect(detail.data.liveRun.id).toBe(ID);
+      expect(detail.data.liveRun).toMatchObject({ id: ID, progress });
+      db.dataImport.findMany.mockResolvedValue([{ ...dataImport(), runs: [importRun()] }]);
+      db.dataImport.count.mockResolvedValue(1);
+      expect((await matches('get', '/api/data-imports', 200)).data.items[0].liveRun).toEqual(detail.data.liveRun);
 
-      db.dataImportRun.findMany.mockResolvedValue([importRun()]);
-      db.dataImportRun.count.mockResolvedValue(1);
-      expect((await matches('get', '/api/data-imports/{id}/runs', 200, { params: { id: ID } })).data.items).toHaveLength(1);
+      // One that runs, one that failed, and one from before runs had steps
+      const failed = importRun({ status: 'failed', progress: { steps, rowsDone: 10, code: 'file_too_complex' } });
+      const old = importRun({ status: 'completed', progress: { phase: 'connecting', tablesDone: 2, tablesTotal: 2, rowsDone: 10 }, createdByUser: null });
+      db.dataImportRun.findMany.mockResolvedValue([importRun(), failed, old]);
+      db.dataImportRun.count.mockResolvedValue(3);
+      const { items } = (await matches('get', '/api/data-imports/{id}/runs', 200, { params: { id: ID } })).data;
+      expect(items.map((item: any) => [item.progress.status, item.progress.errorCode])).toEqual([['running', null], ['failed', 'file_too_complex'], ['completed', null]]);
       db.dataImportRun.findUnique.mockResolvedValue(importRun());
-      await matches('get', '/api/data-imports/runs/{runId}', 200, { params: { runId: ID } });
+      const run = await matches('get', '/api/data-imports/runs/{runId}', 200, { params: { runId: ID } });
+      expect(run.data.progress).toMatchObject(progress);
+      // The list says the same of a run as the run itself
+      expect(Object.keys(items[0].progress)).toEqual(Object.keys(run.data.progress));
       db.dataImportRun.update.mockResolvedValue(importRun());
       await matches('post', '/api/data-imports/runs/{runId}/cancel', 202, { params: { runId: ID } });
       db.dataImport.findUnique.mockResolvedValue(dataImport());

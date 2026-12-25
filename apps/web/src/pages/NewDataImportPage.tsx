@@ -14,7 +14,8 @@ import { DataImportFileUpload } from '../components/data-imports/DataImportFileU
 import { CsvConfigPanel } from '../components/data-imports/CsvConfigPanel';
 import { ExcelSheetSelector } from '../components/data-imports/ExcelSheetSelector';
 import { ImportPreview } from '../components/data-imports/ImportPreview';
-import { ImportRunPanel } from '../components/data-imports/ImportRunPanel';
+import { ImportProgressCard } from '../components/data-imports/ImportProgressCard';
+import { fileProblemText, runsWithoutPreview } from '../components/data-imports/importText';
 import { useDataImportRun } from '../hooks/useDataImportRun';
 import {
   uploadDataImportFile,
@@ -25,6 +26,7 @@ import type {
   DataImport,
   CsvParseResult,
   ExcelParseResult,
+  FailedParseResult,
   SheetConfig,
   SheetPreviewResult,
 } from '../types';
@@ -95,6 +97,8 @@ export default function NewDataImportPage() {
 
   const [activeStep, setActiveStep] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  /** The file has no preview, but its import can run. */
+  const [offersImport, setOffersImport] = useState(false);
 
   // Step 0: Upload
   const [isUploading, setIsUploading] = useState(false);
@@ -129,6 +133,7 @@ export default function NewDataImportPage() {
 
   const handleFileSelected = useCallback(async (file: File) => {
     setError(null);
+    setOffersImport(false);
     setIsUploading(true);
     setUploadProgress(null);
 
@@ -136,12 +141,17 @@ export default function NewDataImportPage() {
     const derivedName = file.name.replace(/\.[^.]+$/, '');
 
     try {
-      const imp = await uploadDataImportFile(file, derivedName);
+      const imp = await uploadDataImportFile(file, derivedName, setUploadProgress);
       setDataImport(imp);
       setImportName(derivedName);
 
       // Fetch parse result
-      const preview = await getDataImportPreview(imp.id) as CsvParseResult | ExcelParseResult;
+      const preview = await getDataImportPreview(imp.id) as CsvParseResult | ExcelParseResult | FailedParseResult;
+      if ('error' in preview) {
+        setError(fileProblemText(preview));
+        setOffersImport(runsWithoutPreview(preview));
+        return;
+      }
       setParseResult(preview);
 
       // Pre-populate config from detected values
@@ -232,129 +242,124 @@ export default function NewDataImportPage() {
         ))}
       </Stepper>
 
-      <ErrorBanner error={error} onClose={() => setError(null)} />
+      <ErrorBanner
+        error={error}
+        onRetry={offersImport && dataImport ? () => navigate(`/data-imports/${dataImport.id}`) : undefined}
+        retryLabel="Open the import"
+        onClose={() => setError(null)}
+      />
 
-      <Paper variant="outlined" sx={{ p: { xs: 2, sm: 3 } }}>
-        {/* Step 0: Upload File */}
-        {activeStep === 0 && (
-          <Box>
-            <Typography variant="h6" gutterBottom>
-              Upload File
-            </Typography>
-            <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
-              Upload a CSV or Excel file to begin. The file will be parsed automatically.
-            </Typography>
-            <DataImportFileUpload
-              onFileSelected={handleFileSelected}
-              uploadProgress={uploadProgress}
-              isUploading={isUploading}
-            />
-            <Box sx={ACTIONS_SX}>
-              <Button onClick={() => navigate('/data-imports')}>Cancel</Button>
-            </Box>
-          </Box>
-        )}
-
-        {/* Step 1: Configure */}
-        {activeStep === 1 && parseResult && dataImport && (
-          <Box>
-            {parseResult.type === 'csv' ? (
-              <CsvConfigPanel
-                parseResult={parseResult}
-                delimiter={csvDelimiter}
-                hasHeader={csvHasHeader}
-                encoding={csvEncoding}
-                onDelimiterChange={setCsvDelimiter}
-                onHasHeaderChange={setCsvHasHeader}
-                onEncodingChange={setCsvEncoding}
+      {activeStep < 3 && (
+        <Paper variant="outlined" sx={{ p: { xs: 2, sm: 3 } }}>
+          {/* Step 0: Upload File */}
+          {activeStep === 0 && (
+            <Box>
+              <Typography variant="h6" gutterBottom>
+                Upload File
+              </Typography>
+              <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
+                Upload a CSV or Excel file to begin. The file will be parsed automatically.
+              </Typography>
+              <DataImportFileUpload
+                onFileSelected={handleFileSelected}
+                uploadProgress={uploadProgress}
+                isUploading={isUploading}
               />
-            ) : (
-              <ExcelSheetSelector
-                importId={dataImport.id}
-                parseResult={parseResult as ExcelParseResult}
-                sheetConfigs={sheetConfigs}
-                onSheetConfigsChange={(configs) => {
-                  setSheetConfigs(configs);
-                }}
-              />
-            )}
-
-            <Box sx={ACTIONS_SX}>
-              <Button onClick={() => navigate('/data-imports')}>Cancel</Button>
-              <Button
-                variant="contained"
-                onClick={handleProceedToReview}
-                disabled={!canProceedStep1()}
-              >
-                Continue
-              </Button>
-            </Box>
-          </Box>
-        )}
-
-        {/* Step 2: Review & Name */}
-        {activeStep === 2 && dataImport && (
-          <Box>
-            <Typography variant="h6" gutterBottom>
-              Review & Name
-            </Typography>
-
-            <TextField
-              label="Import Name"
-              fullWidth
-              value={importName}
-              onChange={(e) => setImportName(e.target.value)}
-              sx={{ mb: 3 }}
-              required
-              helperText="Give this import a descriptive name"
-            />
-
-            {parseResult && (
-              <ImportPreview tables={getTablePreviews()} />
-            )}
-
-            <Box sx={ACTIONS_SX}>
-              <Button onClick={() => setActiveStep(1)}>Back</Button>
-              <Button
-                variant="contained"
-                onClick={handleStartImport}
-                disabled={!importName.trim()}
-              >
-                Start Import
-              </Button>
-            </Box>
-          </Box>
-        )}
-
-        {/* Step 3: Importing */}
-        {activeStep === 3 && (
-          <Box>
-            <Typography variant="h6" gutterBottom>
-              Importing
-            </Typography>
-
-            <ImportRunPanel following={runHook} canWrite onTryAgain={() => void handleStartImport()} />
-
-            {!runHook.isLive && (
               <Box sx={ACTIONS_SX}>
-                {runHook.run?.status !== 'completed' && (
-                  <Button onClick={() => navigate('/data-imports')}>
-                    Back to Imports
-                  </Button>
-                )}
-                {dataImport && (
-                  <Button
-                    variant="contained"
-                    onClick={() => navigate(`/data-imports/${dataImport.id}`)}
-                  >
-                    View Import
-                  </Button>
-                )}
+                <Button onClick={() => navigate('/data-imports')}>Cancel</Button>
               </Box>
-            )}
-          </Box>
-        )}
-      </Paper>
+            </Box>
+          )}
+
+          {/* Step 1: Configure */}
+          {activeStep === 1 && parseResult && dataImport && (
+            <Box>
+              {parseResult.type === 'csv' ? (
+                <CsvConfigPanel
+                  parseResult={parseResult}
+                  delimiter={csvDelimiter}
+                  hasHeader={csvHasHeader}
+                  encoding={csvEncoding}
+                  onDelimiterChange={setCsvDelimiter}
+                  onHasHeaderChange={setCsvHasHeader}
+                  onEncodingChange={setCsvEncoding}
+                />
+              ) : (
+                <ExcelSheetSelector
+                  importId={dataImport.id}
+                  parseResult={parseResult as ExcelParseResult}
+                  sheetConfigs={sheetConfigs}
+                  onSheetConfigsChange={(configs) => {
+                    setSheetConfigs(configs);
+                  }}
+                />
+              )}
+
+              <Box sx={ACTIONS_SX}>
+                <Button onClick={() => navigate('/data-imports')}>Cancel</Button>
+                <Button
+                  variant="contained"
+                  onClick={handleProceedToReview}
+                  disabled={!canProceedStep1()}
+                >
+                  Continue
+                </Button>
+              </Box>
+            </Box>
+          )}
+
+          {/* Step 2: Review & Name */}
+          {activeStep === 2 && dataImport && (
+            <Box>
+              <Typography variant="h6" gutterBottom>
+                Review & Name
+              </Typography>
+
+              <TextField
+                label="Import Name"
+                fullWidth
+                value={importName}
+                onChange={(e) => setImportName(e.target.value)}
+                sx={{ mb: 3 }}
+                required
+                helperText="Give this import a descriptive name"
+              />
+
+              {parseResult && (
+                <ImportPreview tables={getTablePreviews()} />
+              )}
+
+              <Box sx={ACTIONS_SX}>
+                <Button onClick={() => setActiveStep(1)}>Back</Button>
+                <Button
+                  variant="contained"
+                  onClick={handleStartImport}
+                  disabled={!importName.trim() || runHook.isStarting}
+                >
+                  Start Import
+                </Button>
+              </Box>
+            </Box>
+          )}
+        </Paper>
+      )}
+
+      {/* Step 3: Importing */}
+      {activeStep === 3 && dataImport && (
+        <ImportProgressCard
+          following={runHook}
+          canWrite
+          onTryAgain={() => void handleStartImport()}
+          actions={
+            <Button
+              variant={runHook.run?.progress.canRetry ? 'outlined' : 'contained'}
+              onClick={() => navigate(`/data-imports/${dataImport.id}`)}
+            >
+              View import
+            </Button>
+          }
+        />
+      )}
     </PageContainer>
   );
 }

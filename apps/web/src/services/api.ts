@@ -1,4 +1,4 @@
-import { ApiError, API_BASE_URL, UNAVAILABLE_ERROR_MESSAGE, errorFromResponse, fetchWithSession, gotNoAnswer, readJson, send } from './http';
+import { ApiError, API_BASE_URL, UNAVAILABLE_ERROR_MESSAGE, errorFromResponse, fetchWithSession, gotNoAnswer, readJson, send, uploadWithSession } from './http';
 import type { SessionRequestInit } from './http';
 
 export { ApiError } from './http';
@@ -861,12 +861,13 @@ export async function getDataImport(id: string): Promise<DataImport> {
   return api.get<DataImport>(`/data-imports/${id}`);
 }
 
-export async function uploadDataImportFile(file: File, name?: string): Promise<DataImport> {
+/** `onProgress`: how much of the file has been sent, 0 to 100. The answer comes once Knecta has also read it. */
+export async function uploadDataImportFile(file: File, name?: string, onProgress: (percent: number) => void = () => undefined): Promise<DataImport> {
   const formData = new FormData();
   formData.append('file', file);
   if (name) formData.append('name', name);
 
-  const response = await fetchWithSession(api, '/data-imports/upload', { method: 'POST', body: formData });
+  const response = await uploadWithSession(api, '/data-imports/upload', formData, onProgress);
   if (!response.ok) throw await errorFromResponse(response);
   return readJson<DataImport>(response);
 }

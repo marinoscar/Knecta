@@ -656,19 +656,19 @@ Every assistant message that ends (web chat and MCP `ask_question`, not benchmar
 - `DELETE /api/data-agent/preferences` - Clear all preferences
 
 ### Data Imports
-- `POST /api/data-imports/upload` - Upload CSV/Excel file
-- `GET /api/data-imports` - List imports (paginated)
-- `GET /api/data-imports/:id` - Get import by ID (with `liveRun`, its pending or running run, or null)
+- `POST /api/data-imports/upload` - Upload CSV/Excel file (kept once stored, also when the client leaves; a file not read within 40 seconds, or not at all, is still 201 with `parseResult.errorCode`) (each file is read in a process of its own with a memory limit; `docs/specs/DATA_IMPORT.md`)
+- `GET /api/data-imports` - List imports (paginated; each with `liveRun`)
+- `GET /api/data-imports/:id` - Get import by ID (with `liveRun`, its live run as the run route returns it, or null)
 - `GET /api/data-imports/:id/preview` - Get parse result
-- `POST /api/data-imports/:id/preview` - Excel sheet/range preview (no persist)
+- `POST /api/data-imports/:id/preview` - Excel sheet/range preview (no persist; 422 `FILE_TOO_COMPLEX`, `FILE_READER_STOPPED`, `FILE_READ_TOO_SLOW` after 40 seconds)
 - `PATCH /api/data-imports/:id` - Update import config
 - `DELETE /api/data-imports/:id` - Delete import
-- `POST /api/data-imports/runs` - Create import run (409 `IMPORT_RUN_IN_PROGRESS` while a run of the import is live)
+- `POST /api/data-imports/runs` - Create an import run and start it in the background (409 `IMPORT_RUN_IN_PROGRESS` while a run of the import is live; the old tables, connection and files stay until the new run ends well)
 - `GET /api/data-imports/:id/runs` - List runs for import
-- `GET /api/data-imports/runs/:runId` - Get run status (`progress`: `{ phase, tablesDone, tablesTotal, rowsDone }`, `code` when failed, e.g. `no_table_converted`)
-- `POST /api/data-imports/runs/:runId/cancel` - Cancel run (202; 409 `IMPORT_RUN_NOT_LIVE`)
+- `GET /api/data-imports/runs/:runId` - Get run status (`progress`: job view with steps `parsing|converting|uploading|connecting` and `rowsDone`; `phase`, `tablesDone`, `tablesTotal`, `code` deprecated)
+- `POST /api/data-imports/runs/:runId/cancel` - Cancel a live run (202; it stops at once; 409 `IMPORT_RUN_NOT_LIVE`)
 - `DELETE /api/data-imports/runs/:runId` - Delete run (failed/cancelled only)
-- `POST /api/data-imports/runs/:runId/stream` - SSE stream (execute import; closing it does not stop the import; a second stream is 409 `IMPORT_RUN_ALREADY_EXECUTING`)
+- `POST /api/data-imports/runs/:runId/stream` - Optional SSE view of a run (`data_imports:read`; starts nothing)
 
 ### OAuth and MCP (hosted AI clients)
 Discovery (Public; nginx maps `/.well-known/*` to `/api/oauth/.well-known/*`):
@@ -814,7 +814,7 @@ Spec: `docs/specs/BENCHMARKS.md`; API: `docs/API.md`, "Benchmarks".
 - `llm_traces` - One row per LLM call of an answer, of a semantic model generation run or of a suggestion or draft call on a semantic model (`message_id`, `semantic_model_run_id` or `semantic_model_id`, exactly one): phase, purpose, provider, model, reasoning effort, prompts, response, tokens, timing (prompts can hold value-index values; a dataset query draft's trace holds the request, history and query); traces of Data Agent messages are deleted after `dataAgent.diagnostics.retentionDays`, those of suggestions and drafts (`semantic_model_id`) after `semanticModel.traces.retentionDays`; those of generation runs are kept with their run
 - `data_chat_shares` - Public chat share links (token, expiry, view count, revocation)
 - `data_imports` - Data import metadata (source file, config, output tables, status)
-- `data_import_runs` - Import execution tracking (status, progress, phases; `heartbeat_at` and `claim_token` of the process running it, #819)
+- `data_import_runs` - Import execution tracking (status, progress with steps and counts; `heartbeat_at` and `claim_token` of the process running it, #819)
 - `llm_providers` - LLM provider configurations (type, encrypted credentials, test status)
 - `oauth_clients` - OAuth clients for AI apps (admin, dynamic or metadata document; secret hash for confidential clients)
 - `oauth_pending_authorizations` - Authorization requests waiting for consent (10 minutes)

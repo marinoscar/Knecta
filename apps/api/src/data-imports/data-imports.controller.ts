@@ -8,6 +8,7 @@ import {
   Query,
   Body,
   Req,
+  Res,
   BadRequestException,
   ParseUUIDPipe,
   HttpCode,
@@ -21,7 +22,7 @@ import {
   ApiConsumes,
   ApiBody,
 } from '@nestjs/swagger';
-import { FastifyRequest } from 'fastify';
+import { FastifyReply, FastifyRequest } from 'fastify';
 
 import { Auth } from '../auth/decorators/auth.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
@@ -37,6 +38,15 @@ import {
 import { ApiTag } from '../openapi/api-tags';
 import { ApiBareData } from '../openapi/response-schema';
 import { DataImportDetailSchema, DataImportPageSchema, DataImportRunPageSchema, DataImportRunSchema, DataImportSchema, ImportParseResultSchema, SheetPreviewSchema } from './data-imports.responses';
+
+/** Aborted when the client leaves before its answer. */
+function whileWaiting(reply: FastifyReply): AbortSignal {
+  const left = new AbortController();
+  reply.raw.once('close', () => {
+    if (!reply.raw.writableEnded) left.abort(new BadRequestException('The client closed the request'));
+  });
+  return left.signal;
+}
 
 @ApiTag('DATA_IMPORTS')
 @Controller('data-imports')
@@ -61,13 +71,15 @@ export class DataImportsController {
       },
     },
   })
-  @ApiOperation({ summary: 'Upload a CSV or Excel file', description: 'Creates a data import from the file.' })
+  @ApiOperation({ summary: 'Upload a CSV or Excel file', description: 'Creates a data import from the file. Once the file is stored the import is kept, also when the client leaves or the file cannot be read: parseResult then has error and errorCode.' })
   @ApiBareData(DataImportSchema, { status: 201, description: 'Import created' })
   @ApiResponse({ status: 400, description: 'Invalid file type or size' })
   async upload(
     @Req() req: FastifyRequest,
     @CurrentUser('id') userId: string,
+    @Res({ passthrough: true }) reply: FastifyReply,
   ) {
+    const signal = whileWaiting(reply);
     const data = await req.file();
 
     if (!data) {
@@ -86,6 +98,7 @@ export class DataImportsController {
     const result = await this.service.upload(
       { buffer, filename: data.filename, mimetype: data.mimetype },
       userId,
+      signal,
     );
 
     return { data: result };
@@ -97,8 +110,11 @@ export class DataImportsController {
 
   @Post('runs')
   @Auth({ permissions: [PERMISSIONS.DATA_IMPORTS_WRITE] })
-  @ApiOperation({ summary: 'Create an import run' })
-  @ApiBareData(DataImportRunSchema, { status: 201, description: 'Run created' })
+  @ApiOperation({
+    summary: 'Create an import run',
+    description: 'Starts the import in the background and answers at once; no other request is needed. Follow it with GET runs/{runId}.',
+  })
+  @ApiBareData(DataImportRunSchema, { status: 201, description: 'Run created and started' })
   @ApiResponse({ status: 400, description: 'Invalid request or import not in a runnable state' })
   @ApiResponse({ status: 404, description: 'Import not found' })
   @ApiResponse({ status: 409, description: 'IMPORT_RUN_IN_PROGRESS: a run of this import is live; its id is in details.runId' })
@@ -115,7 +131,7 @@ export class DataImportsController {
   @ApiOperation({
     summary: 'Get an import run',
     description:
-      'Poll it to follow a run. progress is { phase, tablesDone, tablesTotal, rowsDone }, with code when the run failed.',
+      'Poll it to follow a run. progress has its steps, percent and end; phase, tablesDone, tablesTotal and code in it are deprecated.',
   })
   @ApiParam({ name: 'runId', type: String, format: 'uuid' })
   @ApiBareData(DataImportRunSchema, { description: 'Run found' })
@@ -130,7 +146,7 @@ export class DataImportsController {
   @HttpCode(HttpStatus.ACCEPTED)
   @ApiOperation({
     summary: 'Cancel an import run',
-    description: 'Only a pending or active run. The work stops before its next table or phase.',
+    description: 'Only a live run. It ends at once, also while the file is being read.',
   })
   @ApiParam({ name: 'runId', type: String, format: 'uuid' })
   @ApiBareData(DataImportRunSchema, { status: 202, description: 'Run cancelled' })
@@ -159,7 +175,7 @@ export class DataImportsController {
 
   @Get()
   @Auth({ permissions: [PERMISSIONS.DATA_IMPORTS_READ] })
-  @ApiOperation({ summary: 'List data imports' })
+  @ApiOperation({ summary: 'List data imports', description: 'Each with liveRun: its live run, or null.' })
   @ApiQuery({ name: 'page', required: false, type: Number })
   @ApiQuery({ name: 'pageSize', required: false, type: Number })
   @ApiQuery({ name: 'search', required: false, type: String })
@@ -186,7 +202,7 @@ export class DataImportsController {
 
   @Get(':id')
   @Auth({ permissions: [PERMISSIONS.DATA_IMPORTS_READ] })
-  @ApiOperation({ summary: 'Get a data import', description: 'liveRun is its pending or active run, or null.' })
+  @ApiOperation({ summary: 'Get a data import', description: 'liveRun is its live run, as GET runs/{runId} returns it, or null.' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiBareData(DataImportDetailSchema, { description: 'Import found' })
   @ApiResponse({ status: 404, description: 'Import not found' })
@@ -213,11 +229,13 @@ export class DataImportsController {
   @ApiBareData(SheetPreviewSchema, { status: 201, description: 'Sheet preview data' })
   @ApiResponse({ status: 400, description: 'Not an Excel file or invalid request' })
   @ApiResponse({ status: 404, description: 'Import not found' })
+  @ApiResponse({ status: 422, description: 'FILE_TOO_COMPLEX: reading the file needs more memory than allowed. FILE_READER_STOPPED: the process that read the file stopped; try again. FILE_READ_TOO_SLOW: over 40 seconds' })
   async getSheetPreview(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: PreviewRequestDto,
+    @Res({ passthrough: true }) reply: FastifyReply,
   ) {
-    const result = await this.service.getSheetPreview(id, dto);
+    const result = await this.service.getSheetPreview(id, dto, whileWaiting(reply));
     return { data: result };
   }
 
@@ -249,7 +267,7 @@ export class DataImportsController {
 
   @Get(':id/runs')
   @Auth({ permissions: [PERMISSIONS.DATA_IMPORTS_READ] })
-  @ApiOperation({ summary: 'List the runs of a data import' })
+  @ApiOperation({ summary: 'List the runs of a data import', description: 'Newest first, each as GET runs/{runId} returns it.' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiQuery({ name: 'page', required: false, type: Number })
   @ApiQuery({ name: 'pageSize', required: false, type: Number })
