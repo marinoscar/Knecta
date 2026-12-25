@@ -115,6 +115,7 @@ function makeDeps() {
           score: 1,
           matchedBy: 'meaning' as const,
           concept: n,
+          conceptKind: 'entity' as const,
         })),
     })),
   };
@@ -160,11 +161,32 @@ describe('createConceptTools', () => {
       expect(search.search).toHaveBeenCalledWith(ONTOLOGY, { q: 'customers', types: ['concept'], limit: 3 });
       expect(out.mode).toBe('meaning');
       expect(out.results).toHaveLength(1);
-      expect(out.results[0]).toMatchObject({ name: 'Customer', displayName: 'Client', domain: 'Sales', status: 'mapped' });
+      expect(out.results[0]).toMatchObject({ name: 'Customer', displayName: 'Client', type: 'entity', ownerConcept: null, domain: 'Sales', status: 'mapped' });
       expect(out.results[0].summary.length).toBeLessThanOrEqual(160);
       expect(calls[0]).toMatchObject({ tool: 'search_concepts', outcome: 'ok', concepts: ['Customer'], used: 1, max: 15 });
       // The search text is never on the trace record
       expect(JSON.stringify(calls)).not.toContain('customers');
+    });
+
+    it('filters by kind and names the owner of a value type, which counts as returned (#851)', async () => {
+      const { tools, search, calls } = setup();
+      search.search.mockResolvedValueOnce({
+        mode: 'hybrid',
+        tookMs: 1,
+        results: [
+          { type: 'concept', key: 'Email', title: 'Email', subtitle: 'Value type', snippet: null, score: 1, matchedBy: 'name', concept: 'Email', conceptKind: 'value', ownerConcept: 'Customer' },
+          { type: 'concept', key: 'Unused', title: 'Unused', subtitle: 'Value type', snippet: null, score: 0.5, matchedBy: 'name', concept: 'Unused', conceptKind: 'value', ownerConcept: null },
+        ],
+      } as never);
+      const text = await tools.search_concepts.invoke({ query: 'mail address', kind: 'value' });
+      expect(search.search).toHaveBeenCalledWith(ONTOLOGY, { q: 'mail address', types: ['concept'], limit: 5, conceptKind: 'value' });
+      expect(data(text).results).toEqual([
+        { name: 'Email', displayName: null, type: 'value', ownerConcept: 'Customer', domain: null, summary: null, status: null },
+        { name: 'Unused', displayName: null, type: 'value', ownerConcept: null, domain: null, summary: null, status: null },
+      ]);
+      expect(text).not.toMatch(STRUCTURE);
+      expect(calls[0].concepts).toEqual(['Email', 'Customer', 'Unused']);
+      await expect(tools.search_concepts.invoke({ query: 'mail', kind: 'dataset' })).rejects.toThrow();
     });
 
     it('reports the lexical fallback', async () => {

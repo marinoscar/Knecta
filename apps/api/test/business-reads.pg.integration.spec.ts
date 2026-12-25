@@ -16,7 +16,7 @@ import { join } from 'path';
 import { load } from 'js-yaml';
 import { Logger } from '@nestjs/common';
 import { Prisma, PrismaClient } from '@prisma/client';
-import { readSemanticModelIndex } from '../src/ontologies/business/business-concept-reads';
+import { readSemanticModelIndex, readValueTypeOwners } from '../src/ontologies/business/business-concept-reads';
 import { indexSemanticModel } from '../src/ontologies/business/business-expressions';
 import { BusinessOntologyReadService, type BusinessLayer } from '../src/ontologies/business/business-ontology-read.service';
 import { BusinessSearchService, SEARCH_PAGE_SIZE } from '../src/ontologies/business/business-search.service';
@@ -107,6 +107,22 @@ describeIfDb('business reads without the whole layer on PostgreSQL (integration,
     }
   });
 
+  it('names the first entity in layer order whose attribute a value type is (#851)', async () => {
+    const rel = (name: string, ...roles: string[]) => ({ name, roles: roles.map((concept) => ({ concept })), verbalizes: [name] });
+    const layer = makeReferenceLayer(randomUUID());
+    const concepts = [
+      { name: 'Money', type: 'ValueType' as const, extends: ['Decimal'], relationships: [rel('in', 'Currency')] },
+      { name: 'Invoice', type: 'EntityType' as const, relationships: [rel('billed_to', 'Customer'), rel('charges', 'Customer', 'Money')] },
+      { name: 'Customer', type: 'EntityType' as const, relationships: [rel('owes', 'Money'), rel('named', 'Name')] },
+      { name: 'Currency', type: 'ValueType' as const, extends: ['String'] },
+      { name: 'Name', type: 'ValueType' as const, extends: ['String'] },
+    ];
+    const id = await store({ ...layer, document: { ...layer.document, concepts }, mappings: [] });
+    const owners = await readValueTypeOwners(db, id, ['Money', 'Name', 'Currency', 'Unknown', "O'Hara"]);
+    expect(Object.fromEntries(owners)).toEqual({ Money: 'Invoice', Name: 'Customer' });
+    expect((await readValueTypeOwners(db, id, [])).size).toBe(0);
+  });
+
   it('reads the display names of the attributes that fields are mapped to (#856)', async () => {
     const value = (name: string, display: string) => ({ name, type: 'ValueType' as const, extends: ['String'], annotations: { 'knecta:display_name': display } });
     const attribute = (name: string, concept: string, display?: string) => ({
@@ -185,7 +201,8 @@ describeIfDb('business reads without the whole layer on PostgreSQL (integration,
       for (const q of ['order', 'sales order placed by customer', 'line 3', 'order item 2048', 'nothing here']) {
         for (const limit of [1, 20, 50]) {
           const { results } = await service.search(id, { q, types, limit });
-          expect(results).toEqual(rankBusinessSearch(q, buildCandidates(new Set(types), nested, [], []), [], limit));
+          // The owner of a value type is read after the ranking (#851)
+          expect(results.map(({ ownerConcept: _owner, ...r }) => r)).toEqual(rankBusinessSearch(q, buildCandidates(new Set(types), nested, [], []), [], limit));
         }
       }
     }

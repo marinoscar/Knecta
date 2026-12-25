@@ -50,8 +50,9 @@ import type {
  * Research scope stage (DA4.9, #342; docs/specs/DATA_AGENT_RESEARCH.md
  * sections 2, 4 and 5). Stage 1 of a Deep research run:
  *
- * 0. Code proposes: one business search for the question (one embedding call,
- *    no chat model) gives the starting concepts, with definitions and status.
+ * 0. Code proposes: two business searches for the question (one embedding
+ *    call, no chat model), one for entity concepts and one for value types,
+ *    give the starting entities with their matched attributes (#851).
  * 1. The model expands: a bounded loop over the concept tools of #341 (at most
  *    `maxConceptToolCalls` tool calls and `MAX_SCOPE_MODEL_TURNS` model turns,
  *    purpose `research_scope`). A question the starting concepts cover needs
@@ -78,8 +79,15 @@ const logger = new Logger('ResearchScope');
 /** Model turns of the tool loop (the brief call is not one of them). */
 export const MAX_SCOPE_MODEL_TURNS = 6;
 
-/** Starting concepts the business search proposes. */
+/** Starting concepts (entities) the business search proposes. */
 export const MAX_STARTING_CONCEPTS = 10;
+
+/** Hits of the two starting searches (#851). */
+const STARTING_ENTITY_HITS = 8;
+const STARTING_VALUE_HITS = 6;
+
+/** Matched attributes listed under one starting concept. */
+const MAX_MATCHED_ATTRIBUTES = 3;
 
 /** Longest concept definition in the brief (characters). */
 export const BRIEF_DEFINITION_MAX_CHARS = 1200;
@@ -143,7 +151,7 @@ export interface ResearchScopeDeps {
   ontologyId: string;
   readService: Pick<BusinessOntologyReadService, 'getConcept' | 'loadLayer'>;
   slices: Pick<BusinessSlicesService, 'neighbourhood' | 'hierarchy' | 'overview' | 'summary'>;
-  search: Pick<BusinessSearchService, 'search'>;
+  search: Pick<BusinessSearchService, 'search' | 'embedQuery'>;
   /** From `dataAgent.research`, read once at the start of the run. */
   limits: { maxConceptToolCalls: number; maxSubQuestions: number };
 }
@@ -210,6 +218,8 @@ interface ConceptFacts {
   name: string;
   displayName: string;
   type: 'entity' | 'value';
+  /** Value types: the entities whose attribute it is, best mapped first, then layer order. */
+  owners: string[];
   domain: string | null;
   status: ConceptStatus;
   definition: string | null;
@@ -244,18 +254,20 @@ export function createConceptFacts(layer: BusinessLayer): (name: string) => Conc
   const docs = layer.document.concepts;
   const semanticModel = layer.ontology.semanticModel ?? null;
 
-  const valueTypeStatus = (name: string): ConceptStatus => {
-    let best: ConceptStatus = 'none';
+  const valueTypeOwners = (name: string): Array<{ name: string; status: ConceptStatus }> => {
+    const owners: Array<{ name: string; status: ConceptStatus }> = [];
     for (const owner of layer.concepts) {
       const rels = (owner.document.relationships ?? []).filter((r) => (r.roles ?? []).some((role) => role.concept === name));
       if (rels.length === 0 || owner.document.type === 'ValueType') continue;
+      let best: ConceptStatus = 'none';
       const derived = deriveStatus(owner.document, owner.mapping, semanticModel, docs);
       for (const rel of rels) {
         const s = toConceptStatus(derived.relationships.find((r) => r.name === rel.name)?.status ?? null);
         if (s && STATUS_RANK[s] > STATUS_RANK[best]) best = s;
       }
+      owners.push({ name: owner.name, status: best });
     }
-    return best;
+    return owners.sort((a, b) => STATUS_RANK[b.status] - STATUS_RANK[a.status]);
   };
 
   return (name: string) => {
@@ -265,11 +277,13 @@ export function createConceptFacts(layer: BusinessLayer): (name: string) => Conc
     if (stored) {
       const detail = describeConcept(layer, stored);
       const isValue = stored.document.type === 'ValueType';
-      const status = toConceptStatus(detail.status) ?? (isValue ? valueTypeStatus(name) : 'partial');
+      const owners = isValue ? valueTypeOwners(name) : [];
+      const status = toConceptStatus(detail.status) ?? (isValue ? (owners[0]?.status ?? 'none') : 'partial');
       facts = {
         name: detail.name,
         displayName: detail.displayName ?? detail.name,
         type: isValue ? 'value' : 'entity',
+        owners: owners.map((o) => o.name),
         domain: detail.domain,
         status,
         definition: cut(detail.document.description ?? null, BRIEF_DEFINITION_MAX_CHARS),
@@ -425,6 +439,15 @@ export function finalizeBrief(raw: ResearchBriefOutput, ctx: FinalizeBriefContex
     ];
   }
 
+  // Only value types: add the entities they belong to, so Locate has a mapping to follow (#851)
+  if (concepts.every((c) => ctx.facts(c.name)!.type === 'value')) {
+    for (const c of concepts.filter((k) => k.status !== 'none')) {
+      const { owners } = ctx.facts(c.name)!;
+      const owner = owners.find((o) => ctx.returned.has(o)) ?? owners[0];
+      if (owner && ctx.facts(owner)!.status !== 'none') addConcept(owner, 'entity');
+    }
+  }
+
   // Alternatives: two or more readings pause the run as a clarification.
   const alternatives = (raw.alternatives ?? []).filter((a) => a?.label?.trim() && a?.interpretation?.trim());
   if (alternatives.length >= 2) {
@@ -561,25 +584,42 @@ export function createResearchScopeNode(deps: ResearchScopeDeps) {
       caveats.push('The business model summary could not be read for scoping.');
     }
 
-    // 0. Code proposes: starting concepts from one business search.
+    // 0. Code proposes: starting entities from two business searches, with the attributes the question matched (#851).
     const startingConcepts: ScopeStartingConcept[] = [];
     const q = (input.searchText ?? input.question).trim().slice(0, SEARCH_MAX_CHARS);
     if (q.length >= SEARCH_MIN_CHARS) {
       try {
-        const response = await search.search(ontologyId, { q, types: ['concept'], limit: MAX_STARTING_CONCEPTS });
-        for (const hit of response.results) {
-          if (hit.type !== 'concept' || startingConcepts.length >= MAX_STARTING_CONCEPTS) continue;
-          const f = facts(hit.key);
-          if (!f || startingConcepts.some((s) => s.name === f.name)) continue;
+        const embedding = await search.embedQuery(ontologyId, q);
+        const [entityHits, valueHits] = await Promise.all([
+          search.search(ontologyId, { q, types: ['concept'], conceptKind: 'entity', limit: STARTING_ENTITY_HITS }, embedding),
+          search.search(ontologyId, { q, types: ['concept'], conceptKind: 'value', limit: STARTING_VALUE_HITS }, embedding),
+        ]);
+        const startWith = (name: string): ScopeStartingConcept | null => {
+          const listed = startingConcepts.find((s) => s.name === name);
+          if (listed) return listed;
+          const f = facts(name);
+          if (f?.type !== 'entity' || startingConcepts.length >= MAX_STARTING_CONCEPTS) return null;
           returned.add(f.name);
-          startingConcepts.push({
+          const added: ScopeStartingConcept = {
             name: f.name,
             displayName: f.displayName !== f.name ? f.displayName : null,
-            type: f.type,
             domain: f.domain,
             status: f.status,
             definition: cut(f.definition, STARTING_DEFINITION_MAX_CHARS),
-          });
+            attributes: [],
+          };
+          startingConcepts.push(added);
+          return added;
+        };
+        for (const hit of entityHits.results) startWith(hit.key);
+        for (const hit of valueHits.results) {
+          const value = facts(hit.key);
+          // A value type no entity uses has no data and no place in the list.
+          const owner = value?.owners.find((o) => startingConcepts.some((s) => s.name === o)) ?? value?.owners[0];
+          const entity = owner ? startWith(owner) : null;
+          if (!value || !entity || entity.attributes.length >= MAX_MATCHED_ATTRIBUTES) continue;
+          returned.add(value.name);
+          entity.attributes.push({ name: value.name, status: value.status });
         }
       } catch (error) {
         caveats.push('The business search for starting concepts failed; scope relied on the concept tools.');

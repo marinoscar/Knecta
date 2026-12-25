@@ -614,6 +614,8 @@ export const BusinessSearchResultSchema = component(
     score: z.number().describe('Fused score normalised to (0, 1]: 1 is rank 1 in both rankings.'),
     matchedBy: z.enum(['name', 'synonym', 'meaning', 'sentence']),
     concept: z.string().nullable(),
+    conceptKind: z.enum(['entity', 'value']).optional().describe('Set on a result of type `concept`.'),
+    ownerConcept: z.string().nullable().optional().describe('Set on a value type: the entity concept whose attribute it is, or null.'),
   }),
 );
 

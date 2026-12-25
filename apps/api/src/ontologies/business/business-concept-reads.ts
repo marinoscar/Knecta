@@ -127,6 +127,25 @@ export async function readSubtypes(db: BusinessDbClient, ontologyId: string, nam
 }
 
 /**
+ * The entity concept whose attribute each value type is: the first in layer
+ * order with a relationship in which the value type plays a role (#851). A
+ * value type no entity uses is not in the map.
+ */
+export async function readValueTypeOwners(db: BusinessDbClient, ontologyId: string, names: readonly string[]): Promise<Map<string, string>> {
+  const owners = new Map<string, string>();
+  if (names.length === 0) return owners;
+  const rows = await db.$queryRaw<Array<{ owner: string; valueType: string }>>`
+    SELECT c.name AS owner, role.concept #>> '{}' AS "valueType"
+    FROM ontology_concept_relationships r
+    JOIN ontology_concepts c ON c.id = r.concept_id
+    CROSS JOIN LATERAL jsonb_path_query(r.roles, '$[*].concept') AS role(concept)
+    WHERE r.ontology_id = ${ontologyId}::uuid AND c.type = 'entity' AND role.concept #>> '{}' = ANY(${[...names]}::text[])
+    ORDER BY c.position, c.name, r.position, r.name`;
+  for (const r of rows) if (!owners.has(r.valueType)) owners.set(r.valueType, r.owner);
+  return owners;
+}
+
+/**
  * Names of the other concepts whose document or mapping names this one,
  * sorted. The queries return the rows that may name it (the name as a role,
  * as a placeholder, or somewhere in an expression); `conceptReferences`
