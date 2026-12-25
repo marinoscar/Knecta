@@ -1,6 +1,6 @@
 # AI usage and token budgets
 
-**Status:** Planned. Epic [#984](https://github.com/marinoscar/knecta/issues/984). Built so far: the usage row of every chat model call (#989) and every embedding call (#990) ([How usage is counted](#how-usage-is-counted)), the daily caps in the API with every place they are checked (#991, [Daily caps](#daily-caps)), the retention (#994) and, in the web, the Token budgets page and the cap on Users (#995). A part not marked as built is planned.
+**Status:** Planned. Epic [#984](https://github.com/marinoscar/knecta/issues/984). Built so far: the usage row of every chat model call (#989) and every embedding call (#990) ([How usage is counted](#how-usage-is-counted)), the daily caps in the API with every place they are checked (#991, [Daily caps](#daily-caps)), the statistics routes (#992), the retention (#994) and, in the web, the Token budgets page and the cap on Users (#995). A part not marked as built is planned.
 
 The images are design mocks with invented people and figures ([about the mocks](../ux/mocks/ai-usage/README.md)).
 
@@ -300,19 +300,31 @@ Integer, null. Null means the person has no cap of their own. A CHECK allows 1,0
 
 ## API
 
-All under `/api/ai-usage`, tag "AI usage". `from` and `to` are UTC days (`YYYY-MM-DD`), both included, at most 366 days apart; left out, they are the last 30 days.
+All under `/api/ai-usage`, tag "AI usage". `from` and `to` are UTC days (`YYYY-MM-DD`), both included, at most 366 days in all; left out, they are the last 30 days.
 
 | Route | Needs | Answers |
 |---|---|---|
-| `GET /api/ai-usage/summary?from&to&userId&feature&model` | `ai_usage:read` | Totals, the previous period's total, calls, active people, people with an account, the five token types, per day, per feature, per model, and how many people are at their cap or past the warning today |
-| `GET /api/ai-usage/users?from&to&feature&model&page&pageSize` | `ai_usage:read` | A page of people: calls, token types, total, today's use, the effective cap and its state |
+| `GET /api/ai-usage/summary?from&to&userId&feature&model` | `ai_usage:read` | Totals, the previous period's total, calls, active people, people with an active account, the five token types, per day, per feature, per model, and how many people are at their cap or past the warning today. With `userId`, also `person`: who it is, their budget and `daysAtCap` |
+| `GET /api/ai-usage/users?from&to&feature&model&page&pageSize` | `ai_usage:read` | A page of people (25, at most 100), largest total first: calls, token types, total, today's use, the effective cap and its state. The calls without a person are one last item |
 | `GET /api/ai-usage/export?from&to&userId&feature&model&detail&format` | `ai_usage:read` | A file. `detail`: `daily`, `daily_feature_model` or `calls`. `format`: `csv` or `json` |
-| `GET /api/ai-usage/me?from&to` | signed in | The caller's own summary and budget |
+| `GET /api/ai-usage/me?from&to&feature&model` | signed in | The caller's own summary and budget |
 | `GET /api/ai-usage/users/:userId/budget` | `ai_usage:read` | One person's budget, in the same shape as `me/budget` |
 | `GET /api/ai-usage/me/budget` | signed in | The caller's budget only: `limit`, `source` (`user`, `default` or `none`), `used`, `remaining`, `resetsAt`, `warnAtPercent`, `state` (`none`, `ok`, `warning` or `reached`) |
 | `PATCH /api/users/:id` | `users:write` | Existing route; it gains `dailyTokenCap` (a whole number from 1,000 to 2,000,000,000, or null) |
 
 The three settings are read and saved through the existing system settings routes (`aiUsage` group, [`SETTINGS.md`](SETTINGS.md)).
+
+### The figures
+
+`AiUsageStatsService` (`apps/api/src/ai-usage/ai-usage-stats.service.ts`) reads the ledger only. No figure is stored.
+
+- The totals and the figures per day, feature and model come from one query, so they always agree. `byDay` has every day of the period, days without usage included.
+- The period before has the same number of days and the same filters.
+- `historyStartsOn` is the day of the oldest usage row in the ledger, when the period starts before it. It is the same day for everyone, in `me` too.
+- Active people are those with a call that matches the filters. People at their cap or past the warning today, `today` in the list of people, and `daysAtCap` are not narrowed by `feature` or `model`.
+- `daysAtCap` compares each day of the period with the cap of today.
+- A list of people reads the settings and today's counts once and applies the rules of `token-budget.ts` to each person, so it shows what `users/:userId/budget` shows.
+- `usageWhere` turns the filters into the condition on the rows, and `dto/ai-usage-query.dto.ts` holds the query rules. New routes over the ledger use both.
 
 ### The export file
 

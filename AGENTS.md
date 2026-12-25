@@ -750,6 +750,9 @@ Spec: `docs/specs/BENCHMARKS.md`; API: `docs/API.md`, "Benchmarks".
 
 ### AI usage
 Tokens only, never money; spec `docs/specs/AI-USAGE.md`. No MCP tool reaches it.
+- `GET /api/ai-usage/summary?from=&to=&userId=&feature=&model=` - Token statistics (`ai_usage:read`; UTC days, both included, default the last 30 days, at most 366): `totals`, `previousTotalTokens`, `byDay` (every day), `byFeature`, `byModel`, `activeUsers`, `totalUsers`, `capsToday` (never filtered), `historyStartsOn` (the first day kept, when `from` is before it), and with `userId` `person` (its budget and `daysAtCap`; 404 unknown)
+- `GET /api/ai-usage/users?from=&to=&feature=&model=&page=&pageSize=` - The same by person, most tokens first, with today's use, cap and state (`ai_usage:read`; 25 per page, at most 100; calls without a person are one last item with null ids)
+- `GET /api/ai-usage/me?from=&to=&feature=&model=` - The caller's own statistics and `budget` (any signed-in user; `userId` is ignored)
 - `GET /api/ai-usage/me/budget` - The caller's daily token budget: `{ limit, source: user|default|none, used, remaining, resetsAt, warnAtPercent, state: none|ok|warning|reached }` (any signed-in user; UTC day; no cap is the default)
 - `GET /api/ai-usage/users/:userId/budget` - The same for one user (`ai_usage:read`; 404 unknown)
 
