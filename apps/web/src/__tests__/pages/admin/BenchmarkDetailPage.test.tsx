@@ -3,7 +3,7 @@
 // arms; ontology lift; charts with their tables; cancel, delete, export; the
 // trials filters and the question grid.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Route, Routes, useLocation } from 'react-router-dom';
 import { render, mockAdminUser, type MockUser } from '../../utils/test-utils';
@@ -421,5 +421,63 @@ describe('BenchmarkDetailPage', () => {
     visit();
     expect(await screen.findByText('Benchmark b1 not found')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Retry/ })).toBeInTheDocument();
+  });
+});
+
+describe('BenchmarkDetailPage when a poll fails (#814)', () => {
+  const live = benchmarkOf(THREE_ARMS, { status: 'running', completedAt: null, progress: { total: 747, done: 212, byVerdict: { pass: 150, fail: 60, error: 2, skipped: 0 } } });
+  const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(getBenchmarkSuiteQuestions).mockRejectedValue(new Error('not needed'));
+    vi.mocked(getBenchmarks).mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 50, totalPages: 0 });
+    vi.mocked(getBenchmarkSuites).mockResolvedValue([]);
+    vi.mocked(getOntologyBenchmarkSuites).mockResolvedValue([]);
+    setup(live, scorecardOf(THREE_ARMS));
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const open = async () => {
+    visit();
+    await screen.findByText('Running · 212 of 747');
+    await advance(0);
+  };
+
+  it.each(['both', 'the scorecard only'])('keeps what is shown and shows the notice, not an error, when %s cannot be read', async (which) => {
+    await open();
+    if (which === 'both') vi.mocked(getBenchmark).mockRejectedValue(new Error('down'));
+    vi.mocked(getBenchmarkScorecard).mockRejectedValue(new Error('down'));
+
+    await advance(BENCHMARKS_POLL_MS);
+    await advance(BENCHMARKS_POLL_MS * 2);
+    expect(screen.queryByText('Connection lost.')).not.toBeInTheDocument();
+    await advance(15_000);
+
+    expect(screen.getByText('Connection lost.').closest('[role="status"]')).toHaveTextContent('This does not stop the benchmark.');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.queryByText('down')).not.toBeInTheDocument();
+    expect(screen.getByText('Running · 212 of 747')).toBeInTheDocument();
+
+    setup(live, scorecardOf(THREE_ARMS));
+    await advance(15_000);
+    expect(screen.queryByText('Connection lost.')).not.toBeInTheDocument();
+  });
+
+  it('a benchmark deleted meanwhile is told as an error, and is not asked for again', async () => {
+    await open();
+    vi.mocked(getBenchmark).mockRejectedValue(Object.assign(new Error('Benchmark not found'), { status: 404 }));
+    vi.mocked(getBenchmarkScorecard).mockRejectedValue(Object.assign(new Error('Benchmark not found'), { status: 404 }));
+    await advance(BENCHMARKS_POLL_MS);
+
+    expect(screen.getByRole('alert')).toHaveTextContent('Benchmark not found');
+    expect(screen.queryByText('Running · 212 of 747')).not.toBeInTheDocument();
+    const reads = vi.mocked(getBenchmark).mock.calls.length;
+    await advance(60_000);
+    expect(getBenchmark).toHaveBeenCalledTimes(reads);
+    expect(screen.queryByText('Connection lost.')).not.toBeInTheDocument();
   });
 });

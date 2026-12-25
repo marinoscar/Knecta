@@ -66,7 +66,7 @@ export function useConnections(): UseConnectionsResult {
         setTotalPages(response.totalPages);
       } catch (err) {
         const message =
-          err instanceof Error ? err.message : 'Failed to fetch connections';
+          err instanceof Error ? err.message : 'Failed to load connections';
         setError(message);
         setConnections([]);
       } finally {

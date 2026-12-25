@@ -44,6 +44,7 @@ function setup(options: { datasets?: unknown[]; sources?: unknown[]; valueIndex?
     },
     ontologyFieldValue: { deleteMany: jest.fn(), createMany: jest.fn(), findMany: jest.fn().mockResolvedValue([]), count: jest.fn().mockResolvedValue(0) },
     ontologyFieldValueStat: { deleteMany: jest.fn(), upsert: jest.fn(), findMany: jest.fn().mockResolvedValue([]) },
+    ontologyValueRefresh: { findUnique: jest.fn().mockResolvedValue(null) },
     $transaction: jest.fn(async (work: any) =>
       typeof work === 'function' ? work({ ...prisma, $queryRaw: jest.fn(async () => [{ status: 'ready' }]) }) : [],
     ),

@@ -520,7 +520,7 @@ The CLI draws the same mark in Unicode Braille (`tools/app/src/utils/brand-mark.
 Phone (< 600 px): no rail; fixed bottom bar (56 px) instead.
 ```
 
-Files: `components/shell/ShellLayout.tsx` (frame), `ShellAppBar.tsx`, `ShellNavigationRail.tsx`, `ShellBottomNav.tsx`, `ShellUserMenu.tsx`, `navigation.ts` (the table), `mainVariant.ts`, `railPreference.ts`, `useVisibleDestinations.ts`, `index.ts`.
+Files: `components/shell/ShellLayout.tsx` (frame), `ShellAppBar.tsx`, `ShellNavigationRail.tsx`, `ShellBottomNav.tsx`, `ShellUserMenu.tsx`, `ShellWorkInProgress.tsx`, `navigation.ts` (the table), `mainVariant.ts`, `railPreference.ts`, `useVisibleDestinations.ts`, `index.ts`.
 
 ### 6.2 Breakpoints: the coupled gates
 
@@ -601,9 +601,9 @@ Groups are drawn by `groupDestinations(destinations)`, which splits the visible 
 
 - Sticky, `color="default"`, surface background, `elevation 0`, divider hairline.
 - Left: the brand button (`aria-label="Knecta home"`, goes to `/`, focus outline 2 px primary, offset 2).
-- Right: theme toggle (`IconButton`, `aria-label="toggle theme"`), then the user menu.
+- Right: theme toggle (`IconButton`, `aria-label="toggle theme"`), then "N running" while the person's own work runs (§6.8a), then the user menu.
 - No hamburger: the rail is always there from `sm` up and the bottom bar below it.
-- **Compact drill-down** (below `sm`, on a settings route only): the brand is replaced by a **Back** arrow (`aria-label="Back"`) and the page title (`h6`, weight 600, `noWrap`). The theme toggle is hidden there; the avatar stays. See §7.7.
+- **Compact drill-down** (below `sm`, on a settings route only): the brand is replaced by a **Back** arrow (`aria-label="Back"`) and the page title (`h6`, weight 600, `noWrap`). The theme toggle is hidden there; "N running" and the avatar stay. See §7.7.
 
 ### 6.6 Rail
 
@@ -693,6 +693,23 @@ sx={{
   mb: -3, // take back <main>'s bottom padding
 }}
 ```
+
+### 6.8a Work in progress
+
+`ShellWorkInProgress.tsx`: the signed-in person's own background work, on every page (`GET /api/jobs/mine`; mock 9 in `docs/ux/mocks/long-running-work/`). It is part of the shell, not a destination: nothing in `NAVIGATION`.
+
+- **Button** before the avatar: outlined pill, "3 running"; below `sm` the icon and the number only, 44 px high. Its accessible name is "3 running, show work in progress". Hidden while nothing runs, also when something finished today; it stays while the panel is open, so the last job ends in front of the person.
+- **Panel:** a popover (400 px) under the button; below `sm` a full-width bottom sheet. It is a `dialog` named "Work in progress" that holds lists of links, not a `menu`: its rows have several lines and two headed lists. Tab moves through it; Escape or Close gives the focus back to the button.
+- **A running job:** what it does, the percentage, what it works on, a thin bar and the step line ("Step 2 of 6 · Describe tables and fields").
+- **Finished today:** what ended since midnight on the person's own clock, last ended first: an icon, the outcome and the name, and the time; or, for work that ended short, the next action ("Try again", "Continue", "See why").
+- **Every row is one link**, at least 44 px high, to the page that shows the job. The action is part of that link and starts nothing by itself.
+- **Reading it** (`hooks/useMyJobs.ts`): `usePolling` every 5 s while something runs or the panel is open, else every 60 s, and not in a hidden tab. It also asks when the panel opens and when a request answers 202, or 201 outside the Data Agent (`services/workStarted.ts`, called by the API client), so the button appears as soon as a page starts work.
+- **Failures are quiet.** The header never shows an error and keeps the last count. After 3 failed polls the open panel shows the connection notice (§9.9). Job types that the API could not read give one line at the foot: "Some work could not be listed right now."
+- **Words:** `components/shell/workInProgressText.ts`. A new kind of job gets its words there; one it does not know reads "Working".
+
+![The Work in progress panel under the header button, with three running jobs and what finished today, dark](ux/screenshots/web-work-in-progress-desktop-dark.png)
+
+Screenshots: `work-in-progress`, `work-in-progress-button` and `work-in-progress-incomplete` in `scripts/ux-screens/web.mjs`.
 
 ### 6.9 Do / Don't
 
@@ -1005,7 +1022,7 @@ Public routes: `/login`, `/auth/callback`, `/forgot-password`, `/share/:shareTok
 
 ## 8. Page kit components
 
-**What and why.** Seven small building blocks that every page composes. They keep every page's header, list, empty state, error and confirmation identical, and they make the phone layout automatic. Import everything from `src/ui/index.ts`.
+**What and why.** The small building blocks that pages compose. They keep every page's header, list, empty state, error and confirmation identical, and they make the phone layout automatic. Import everything from `src/ui/index.ts`.
 
 ```ts
 export { PageContainer, type PageWidth } from './PageContainer';
@@ -1014,6 +1031,9 @@ export { StatusChip, STATUS_COLOR, STATUS_ICON, isLive, isTerminal, statusLabel,
 export { ConfirmDialog, ConfirmProvider, useConfirm, type Confirm, type ConfirmOptions } from './ConfirmDialog';
 export { EmptyState } from './EmptyState';
 export { ErrorBanner } from './ErrorBanner';
+export { CATCHES_UP, ConnectionNotice } from './ConnectionNotice';
+export { JobStatusCompact } from './JobStatusCompact';
+export { StepProgressCard, type ProgressStep } from './StepProgressCard';
 export { CardSkeleton, ListSkeleton } from './Skeletons';
 export { ResponsiveList, WINDOW_CHUNK, type Column, type ListSelection, type ResponsiveListProps } from './ResponsiveList';
 export { useBreakpoint, type Breakpoint } from './useBreakpoint';
@@ -1137,6 +1157,19 @@ Never colour a status any other way. A new backend status is added to the table 
 
 `{ error: string | null; onRetry?: () => void; onClose?: () => void }`. An error `Alert` with `role="alert"`, bottom margin 16 px, and a **Retry** button when `onRetry` is given. Renders nothing for `null`. Every failed load or mutation uses it. No raw `Alert`s in pages.
 
+**What a failed request says** (`services/http.ts`). The banner shows the `ApiError`'s message, never the browser's own text:
+
+| Failure (`ApiError.kind`) | Sentence |
+|---|---|
+| No answer: the request was rejected or its body broke off (`network`) | "Knecta could not be reached. Check your connection and try again." |
+| 502, 503 or 504 with no JSON `code` (`unavailable`), or the request's time limit ran out (`timeout`) | "Knecta did not answer in time. It may still be working; try again in a moment." |
+| A success whose body is not JSON (`http`) | "Knecta sent an answer this page could not read. Reload the page and try again." |
+| Any other error answer that gives no message (`http`; a 401 says "Unauthorized") | "Knecta could not complete the request. Try again in a moment." |
+
+A JSON error answer keeps its own message and code. A `GET` that got no answer is sent once more after 500 ms; no other method is.
+
+A new request, including a stream, upload or download, goes through `api` or `fetchWithSession` (with `errorFromResponse` for a non-2xx response), never a raw `fetch`: they give these errors and refresh the session on a 401.
+
 ### 8.7 `ListSkeleton` / `CardSkeleton`
 
 `{ rows?: number }` (default 3). `role="status" aria-label="Loading" aria-busy="true"`. `ListSkeleton` draws 48 px rounded bars; `CardSkeleton` draws outlined cards with three text lines.
@@ -1193,6 +1226,10 @@ if (await confirm({ title: 'Delete this connection?', body: 'A connection that a
 - **A check the browser cannot make** (a common password, a rule only the server knows) reads "(checked when you save)", never a tick. A refusal from the server (400 `PASSWORD_POLICY`) marks that rule as not met.
 - **`AdminPasswordField`** (`components/account-security/`): the password an administrator sets for someone else (Add user, Set a new password). Typed or filled by **Generate** (the server's random source).
 - **A password shown once** is shown in clear with a copy button and a notice that it is visible only now. It lives in the dialog's component state only and is cleared on close; nothing stores, logs or re-displays it.
+
+### 8.13 `StepProgressCard`, `JobStatusCompact`, `ConnectionNotice`
+
+The progress of work that runs in the background: its card, its compact list form and the amber "Connection lost." notice. Rules in [§9.9](#99-long-running-work).
 
 ---
 
@@ -1268,20 +1305,17 @@ A new thing with a long form, such as a connection, has its own page (`/connecti
 </tr>
 </table>
 
-**Build progress card** (ontology detail, #695; `components/ontologies/build/OntologyBuildCard.tsx`; every word in `buildText.ts`). The pattern for a background job with named steps: an outlined card above the tabs with a title, "Step 2 of 5", the elapsed time, a large percentage and a bar, then the steps as an ordered list, and a line saying the person can leave the page.
+**Ontology build** (ontology detail, #695; `components/ontologies/build/OntologyBuildCard.tsx`; every word in `buildText.ts`). Its card sits above the tabs; the card, its list form and the polling are the shared ones of [§9.9](#99-long-running-work). Particular to a build:
 
-- Each step has an icon and a word for its state (never colour alone). The running step has its count and a thin bar.
-- Counts and percentages are only those the API reports. Elapsed time is counted from the recorded start. **No remaining time** is shown.
-- `role="status"` holds the step, or the outcome, so it is announced **when the step changes**, not on each count or second. Bars have accessible names. The spinning icon stops under reduced motion.
 - A completed build shows no card; if it skipped its search steps for lack of an embedding provider, the page shows one info line and the chip stays Ready. A `partial` or `failed` one keeps it, with a warning or error border, what is missing and one sentence with a next action per error code (never the raw code).
 - A partial build offers **Retry from step N** and **Open the graph**. A failed one offers **Try again** and **Delete**, and the header then hides **Rebuild** and **Delete**. Retry, try again and delete need their permission (`ontologies:write`, `ontologies:delete`). A build started on the page moves the focus to the card.
-- In a list, the status cell shows the chip and, for a running build, the percentage, a thin bar and the step; for a partial or failed one, one line. Delete is blocked while a build runs: the button stays focusable (`aria-disabled`) and its tooltip says "You can delete it when the build ends". An ontology that is not ready shows "–" for its counts.
+- In a list, a running build shows the percentage, a thin bar and the step under the chip; a partial or failed one, one line. Delete is blocked while a build runs: the button stays focusable (`aria-disabled`) and its tooltip says "You can delete it when the build ends". An ontology that is not ready shows "–" for its counts.
 - A failed ontology keeps its tabs; the Graph tab is an `EmptyState`, "No graph was built". Node and relationship chips show only when `ready`.
 
 ![The build progress card at step 2 of 5 with a percentage, a bar and the five named steps, dark](ux/screenshots/web-ontology-build-running-desktop-dark.png)
 *The build progress card while a first build runs.*
 
-**Step progress card** (`components/ontologies/StepProgressCard.tsx`, #751). The card of the build card above, shared with an ontology's deletion (`deletion/OntologyDeletionCard.tsx`): the caller gives the words, the steps, the percentage, an optional tone (error or warning border and bar), a foot and buttons. A deletion replaces the tabs: the header keeps the chip and who started it; a stopped one offers **Continue deleting** and **Back to Ontologies**. On the list, a row being deleted is highlighted, with chip, percentage, bar and step (`deletion/OntologyDeletionStatus.tsx`); words are in `deletion/deletionText.ts`. The confirmation (`deletion/DeleteOntologyBody.tsx`) opens at once with skeletons, then the counts, and works without them.
+**Ontology deletion** (#751; `components/ontologies/deletion/`; words in `deletionText.ts`). The same card ([§9.9](#99-long-running-work)) replaces the tabs: the header keeps the chip and who started it; a stopped one offers **Continue deleting** and **Back to Ontologies**. On the list, a row being deleted is highlighted, with chip, percentage, bar and step. The confirmation (`DeleteOntologyBody.tsx`) opens at once with skeletons, then the counts, and works without them.
 
 Screenshots (`web-<name>-<desktop|phone>-<light|dark>.png`): `ontology-delete-confirm`, `ontology-delete-confirm-no-counts`, `ontologies-deleting`, `ontology-delete-running`, `ontology-delete-stopped`, `ontologies-deleted`, `semantic-model-in-use`.
 
@@ -1292,7 +1326,7 @@ Screenshots (`web-<name>-<desktop|phone>-<light|dark>.png`): `ontology-delete-co
 
 **Doctor tab** (ontology detail, OD.8; `components/ontologies/doctor/`; see `docs/specs/ONTOLOGY-DOCTOR.md`, "Web"). A fifth tab after Graph, Glossary, Verified queries and Review, for `ontologies:read`; its badge counts the breaking findings of the last check-up and is absent at 0. Top to bottom: a pill bar (Diagnosis, History, Schedule, Export), the verdict card with the run buttons (`ontologies:write`), four cards "What was examined", severity filters, and the findings grouped by business concept ("Whole ontology" last). A finding card puts the recommended treatment, with one button, beside the finding from `md` and under it below. A severity is a `StatusChip`, so it always has its word.
 
-**Full examination** (OD.10) stands under **Run check-up** with a hint about its cost and time, and always asks through `useConfirm`, also when a treatment starts it. Its progress counts relationships, metrics or verified queries; the bar is indeterminate until the number is known. A quick check-up keeps its findings while the model is the same, and each says "Found by the full examination on" its date. When the model changed, the Semantic model card says that those results are older than the model.
+**Full examination** (OD.10) stands under **Run check-up** with a hint about its cost and time, and always asks through `useConfirm`, also when a treatment starts it. A running check-up of either tier shows the step card (`DoctorProgressCard`, words in `doctorProgressText.ts`), whose counted steps are relationships, metrics and verified queries; **Stop the check-up** asks first. A failed or cancelled one opened from History shows the step it stopped at. A quick check-up keeps its findings while the model is the same, and each says "Found by the full examination on" its date. When the model changed, the Semantic model card says that those results are older than the model. A failed poll: [§9.9](#99-long-running-work).
 
 <table>
 <tr>
@@ -1441,7 +1475,7 @@ A finding has a new id in every check-up. When one ends while the page is open, 
 
 `PageContainer default`, `PageHeader` with `back`. Stepper horizontal from `sm`, vertical or `alternativeLabel` on a phone. Step buttons: Back (text) + Next (contained). On a phone they stack full width, 44 px high, main action on top.
 
-**New semantic model** differs: `PageContainer wide`, and its first step is three screens inside one wizard step, the same on every size: sources (cards), databases (skipped when there is one), tables (groups per schema). One thing to do per screen, and the page scrolls: nothing inside it has its own vertical scroll, except a dialog and the selection sheet. A sticky bar at the bottom always shows the selection (which opens a bottom sheet, or a panel on the right from `lg`) and **Next**; **Cancel** stays reachable. See `docs/specs/SEMANTIC-MODELS.md`. A table picker is built of `components/semantic-models/tables` (`TableList`, `TablePager`, `TableSearchField`, `ColumnPreviewDrawer`), used by this wizard and the dataset editor. Its step 3 and the run page show a running run with the same view (`components/semantic-models/runs/RunOverview.tsx`): summary and phases, plus, over several connections, the relationships found so far (two columns from `lg`); the detailed log waits behind a button.
+**New semantic model** differs: `PageContainer wide`, and its first step is three screens inside one wizard step, the same on every size: sources (cards), databases (skipped when there is one), tables (groups per schema). One thing to do per screen, and the page scrolls: nothing inside it has its own vertical scroll, except a dialog and the selection sheet. A sticky bar at the bottom always shows the selection (which opens a bottom sheet, or a panel on the right from `lg`) and **Next**; **Cancel** stays reachable. See `docs/specs/SEMANTIC-MODELS.md`. A table picker is built of `components/semantic-models/tables` (`TableList`, `TablePager`, `TableSearchField`, `ColumnPreviewDrawer`), used by this wizard and the dataset editor. Its step 3, the run page and the regeneration dialog show a run with the same view (`components/semantic-models/runs/RunProgressView.tsx`): the step card ([§9.9](#99-long-running-work)), the collapsed **Activity** log and, on a page, what the run covers. Over several connections it adds the relationships found so far in a second column from `lg`.
 
 ![The Tables screen: a group per schema with checkboxes, the selected tables on the right and the bar with Next, dark](ux/screenshots/web-semantic-model-wizard-tables-desktop-dark.png)
 *Choosing tables on the Tables screen.*
@@ -1489,7 +1523,7 @@ Hubs and card pages: see §7. A card page is `SettingsPage` (narrow for user for
 </tr>
 </table>
 
-**While an answer is written** (DA2.10): the activity line stays under the message, the narrative appears as it streams in, and the first result table (up to 50 rows, with the full row count) shows under the phases until the answer is complete. The thread follows the text unless the person scrolled up. While streaming, the composer's send button becomes **Stop**; a stopped answer keeps its text and says "Stopped. This answer is incomplete." Screenshots at every width of §1: `docs/ux/screenshots/web-agent-streaming-{w360,phone,tablet,w900,w1024,desktop}-{light,dark}.png`.
+**While an answer is written** (DA2.10): the activity line stays under the message, the narrative appears as it streams in, and the first result table (up to 50 rows, with the full row count) shows under the phases until the answer is complete. The thread follows the text unless the person scrolled up. While streaming, the composer's send button becomes **Stop**, which stops the answer on the server; a stopped answer keeps its text and says "Stopped. This answer is incomplete." A dropped connection or a reload does not stop an answer ([§9.9](#99-long-running-work)). Screenshots at every width of §1: `docs/ux/screenshots/web-agent-streaming-{w360,phone,tablet,w900,w1024,desktop}-{light,dark}.png`.
 
 <table>
 <tr>
@@ -1741,10 +1775,10 @@ Contract:
 
 - **Component checks** (`components/benchmarks/ComponentChecksSection.tsx`): the last run line ("No chat model calls · last run 21 Dec 2026 on commit 1473ff3 · 48 s"), a **Run checks** button (hidden without `benchmarks:run`, disabled while a run is live), and four tiles in a grid (one column below `sm`, two to `lg`, four from `lg`): Context-pack recall, Join paths, Value index matches, Semantic model against gold. Each tile shows its figure and its outcome as a chip (Passed, Failed, Inconclusive, Skipped); a check that could not run shows `Inconclusive` and its reason, never a figure. A check missing from the run reads "Not run"; Semantic model against gold shows the relationships F1 (`relationshipsF1`, two decimals) and reads "Not part of these checks" until the API runs it. The checks are for the first installed suite (`GET /api/benchmarks/checks/latest` answers 404 when it never ran).
 - **Answer benchmarks** (`components/benchmarks/BenchmarksTable.tsx`): a `ResponsiveList` with name (a link to the benchmark, §9.7h; the row opens it too; at least 140 px wide and broken between words only, never letter by letter), status (a `StatusChip`; running reads "Running · 212 of 498" with a determinate progress bar; a completed but unhealthy run reads "Headline withheld" in the warning tone), suite and version (`suiteName` in `format.ts`: "Knecta fixture v3"; an ontology suite by its ontology's name with its shortened query hash, "Sales knowledge graph · vq:3f9a1c", never the raw `ontology:<id>` key and never "v" before a `vq:` version; the table reads the built-in and the ontology suite lists), arms (count, labels in a tooltip), top accuracy with its interval ("86.7% (81.7 to 90.5)"; "84.9% so far" while running; "Headline withheld" with the reason instead of a figure), ontology lift ("+31.3 pts" or "Not measured"), spend against budget ("at least" when a price was unknown) and start time. Started is hidden between `md` and `lg`, Ontology lift below `xl` (so Started fits beside the console rail at 1440 px); the suite and the top accuracy label wrap within their columns. Below `md` each benchmark is a card with the same facts.
-- **Suites** (`components/benchmarks/SuitesSection.tsx`): one outlined card per suite, its title linking to `/admin/settings/benchmarks/suites/:key` (§9.7f), "Built in · v3", a state chip (Not installed, Installing, Install failed, Installed · factory settings, Installed · modified) and **Install** or **Retry** (needs `benchmarks:run` and `ontologies:write`).
-- **Public packs** (`components/benchmarks/PublicPacksSection.tsx`, spec §4.6): one outlined card per downloadable pack with publisher, licence, size, a state chip and **Download and install** (or **Retry download and install**; needs `benchmarks:run`), which opens a dialog stating source, licence and size before anything downloads. A pack with a blocker (a supplied file missing, a checksum not pinned) lists it on the card under "Cannot be installed yet:" and its button is disabled and described by the list; the dialog repeats the blockers and its **Download and install** is disabled too.
+- **Suites** (`components/benchmarks/SuitesSection.tsx`): one outlined card per suite, its title linking to `/admin/settings/benchmarks/suites/:key` (§9.7f), "Built in · v3", a state chip (Not installed, Installing, Install failed, Installed · factory settings, Installed · modified) and **Install** or **Retry** (needs `benchmarks:run` and `ontologies:write`). While an operation runs on the suite, or after it failed, the card also shows the compact form ([§9.9](#99-long-running-work)).
+- **Public packs** (`components/benchmarks/PublicPacksSection.tsx`, spec §4.6): one outlined card per downloadable pack with publisher, licence, size, a state chip and **Download and install** (or **Retry download and install**; needs `benchmarks:run`), which opens a dialog stating source, licence and size before anything downloads. A pack with a blocker (a supplied file missing, a checksum not pinned) lists it on the card under "Cannot be installed yet:" and its button is disabled and described by the list; the dialog repeats the blockers and its **Download and install** is disabled too. A pack that is installing or uninstalling, or whose operation failed, shows its steps in `BenchmarkJobCard`.
 - **Empty states:** no suite installed (Component checks: "No suite installed" with **Install Knecta fixture**); no benchmark yet ("No benchmark yet" with **New benchmark** once a suite is installed).
-- **Live:** while a benchmark is queued or running, a check run is under way or a suite is installing, reloading or restoring, the page reloads every 5 seconds and says so under the title (`hooks/useBenchmarksOverview.ts`). Each section loads and fails on its own (`ErrorBanner` with Retry).
+- **Live:** while a benchmark is queued or running, a check run is under way or a suite is installing, reloading, restoring or uninstalling, the page reloads every 5 seconds and says so under the title (`hooks/useBenchmarksOverview.ts`). The public packs section polls on its own while a pack is installing or uninstalling. Each section loads and fails on its own (`ErrorBanner` with Retry). A failed poll: [§9.9](#99-long-running-work).
 - **API contract:** `types/benchmarks.ts` (shares as fractions 0..1, intervals as `[low, high]`); client `services/benchmarks.ts`.
 
 ![The Benchmarks page with component checks, answer benchmarks, suites and public packs, dark](ux/screenshots/web-benchmarks-list-desktop-dark.png)
@@ -1758,10 +1792,10 @@ Contract:
 - **Layers** (`components/benchmarks/suite/SuiteLayerCards.tsx`): four outlined cards in a grid, each titled with an `h2` (they are the first sections under the page's `h1`, so no heading level is skipped), (one column below `sm`, two to `lg`, four from `lg`). **Data**: tables and rows, database name, read-only role, **Reload data** (confirmed with `useConfirm`). **Semantic model**: `Factory` or `Modified · 3 changes`, counts, **Edit semantic model** linking to the existing editor `/semantic-models/:id` (needs `semantic_models:read`). **Ontology**: status chip, nodes, relationships, value index fields, built date, the **Available in the Data Agent** switch (`ontologies:write`), a warning `Alert` "Ontology out of date …" with **Rebuild** when the model changed after the last build, and **Open ontology**. **Questions**: count in categories, verified examples, **View questions** (a read-only dialog, full screen on a phone, filterable by category; each question expands to its reference SQL in a copyable code block, or its expected outcome).
 - **While the suite's ontology is built** (#696): the Ontology card shows the progress in place of its status chip. **Restore factory settings**, **Reload data**, **Run benchmark** and the generated semantics actions (**Generate**, **Regenerate**, **Delete**) wait. A partial or failed build stays on the card, with a line that says to open the ontology to see why and try again.
 - **Changes from factory** (`SuiteChangesTable.tsx`): a `ResponsiveList` with Element, Kind, Change (Added, Removed, Changed chips), Factory and Now; a changed element shows only the properties that differ; an added one reads "Not present" on the factory side. Empty: an `As shipped` chip.
-- **Generated semantics** (`components/benchmarks/suite/GeneratedSemanticsSection.tsx`, BM.28 #295, spec §4.3): an outlined section, shown once the suite is installed, for the second semantic model Knecta's own agent writes for the suite (`GET /api/benchmarks/suites/:key/generated`). A state chip: `Not generated` (draft), `Generating` (info, with an indeterminate progress bar in an info `Alert`; the section polls every 5 seconds), `Ready` (success), `Stale` (warning, with a warning `Alert` "Made with other settings, suite version or data. Benchmarks refuse it until you regenerate it."), `Failed` (error, the API's message in an error `Alert`). Facts in a two-column grid (four from `md`): Model ("openai · gpt-5.5"), Cost ("$0.412", "at least …" when a price is unknown), Usage ("15 model calls · 48,210 tokens"), Generated (date), the score against gold (Relationships, Metrics, Primary keys as "F1 91.4% (16 of 18 matched)"; Metrics "Inconclusive" when it could not be scored) and **Open generated ontology** (needs `ontologies:read`). Actions (hidden without `benchmarks:run`; 44 px): **Generate** (state none) or **Regenerate**: needs `ontologies:write` as well (disabled with "… needs the ontologies:write permission" otherwise); it first asks for the cost (the benchmark estimate's `generation` line, `estimateGeneratedSemantics` in `services/benchmarks.ts`) and shows it in a `useConfirm` dialog ("Estimated cost about $0.39, from the last generation at today's prices", "no cost estimate" when none has run, "the last generation cost …" when regenerating an up-to-date model); a reused variant says "nothing was spent". **Delete** (outlined, error colour) confirms with `useConfirm` (destructive). Both are disabled while a generation runs, the suite is busy or a benchmark on it is live, with the reason on a line under the text. A refused request (409) shows in an `ErrorBanner`.
+- **Generated semantics** (`components/benchmarks/suite/GeneratedSemanticsSection.tsx`, BM.28 #295, spec §4.3): an outlined section, shown once the suite is installed, for the second semantic model Knecta's own agent writes for the suite (`GET /api/benchmarks/suites/:key/generated`). A state chip: `Not generated` (draft), `Generating` (info, with the steps in a `BenchmarkJobCard`; the section polls every 5 seconds), `Ready` (success), `Stale` (warning, with a warning `Alert` "Made with other settings, suite version or data. Benchmarks refuse it until you regenerate it."), `Failed` (error, the API's message in an error `Alert`). Facts in a two-column grid (four from `md`): Model ("openai · gpt-5.5"), Cost ("$0.412", "at least …" when a price is unknown), Usage ("15 model calls · 48,210 tokens"), Generated (date), the score against gold (Relationships, Metrics, Primary keys as "F1 91.4% (16 of 18 matched)"; Metrics "Inconclusive" when it could not be scored) and **Open generated ontology** (needs `ontologies:read`). Actions (hidden without `benchmarks:run`; 44 px): **Generate** (state none) or **Regenerate**: needs `ontologies:write` as well (disabled with "… needs the ontologies:write permission" otherwise); it first asks for the cost (the benchmark estimate's `generation` line, `estimateGeneratedSemantics` in `services/benchmarks.ts`) and shows it in a `useConfirm` dialog ("Estimated cost about $0.39, from the last generation at today's prices", "no cost estimate" when none has run, "the last generation cost …" when regenerating an up-to-date model); a reused variant says "nothing was spent". **Delete** (outlined, error colour) confirms with `useConfirm` (destructive). Both are disabled while a generation runs, the suite is busy or a benchmark on it is live, with the reason on a line under the text. A refused request (409) shows in an `ErrorBanner`.
 - **Benchmarks on this suite** (`SuiteBenchmarksList.tsx`): name (a link to the benchmark, §9.7h), a semantics chip per run (`Factory`, `Modified`, `Generated` when every ontology arm ran on the generated variant, `Not recorded`), status, accuracy with its interval, start time. Empty state "No benchmark on this suite yet".
 - **Restore factory settings:** `useConfirm` (destructive), naming the number of changes discarded and saying past results are kept and other ontologies are not touched. Disabled while a benchmark on the suite is queued or running, or an operation is under way. A refused request (409) shows in an `ErrorBanner`.
-- **States** (`SuiteStatusPanels.tsx`): not installed shows an install panel listing what Install creates; installing, reloading and restoring show an info `Alert` with an indeterminate progress bar; a failure shows the message in an `ErrorBanner` and, when a PostgreSQL privilege is missing, the admin SQL in a copyable code block (`CodeBlock.tsx`, 44 px copy button) above **Retry**. The page polls every 5 seconds while the suite is busy or a benchmark on it is live, and says so.
+- **States** (`SuiteStatusPanels.tsx`): not installed shows an install panel listing what Install creates; installing, reloading, restoring and uninstalling show their steps in a `BenchmarkJobCard` ([§9.9](#99-long-running-work)); a failure shows on the same card the step where it stopped and why and, when a PostgreSQL privilege is missing, the admin SQL in a copyable code block (`CodeBlock.tsx`, 44 px copy button) above **Try again**. The page polls every 5 seconds while the suite is busy or a benchmark on it is live, and says so.
 - **Ontologies list** (`/ontologies`, BM.29 #300, spec §6): an ontology that a benchmark suite owns (its gold ontology or its generated variant; `benchmarkSuiteKey` from `GET /api/ontologies`) shows an outlined **Benchmark suite** chip with the speed icon (`components/ontologies/BenchmarkSuiteChip.tsx`; tooltip "Owned by the benchmark suite knecta-fixture"): beside the name in the table, beside the status chip on the phone card. A fact about the ontology, not a status, so no tone. No chip when no suite owns it or the API does not send the field.
 
 ### 9.7g New benchmark (admin form page)
@@ -1785,7 +1819,7 @@ Contract:
 `/admin/settings/benchmarks/:id` (`pages/admin/BenchmarkDetailPage.tsx`, spec `docs/specs/BENCHMARKS.md` §9, §11.3; mock `docs/benchmarks/mocks/03-benchmark-detail.html`) is a wide page under the Benchmarks card (same route guard; React Router ranks `/new` and `/suites/:key` before `:id`). It shows the API's figures only and computes no metric. Data: `hooks/useBenchmarkDetail.ts` (the benchmark and its scorecard, each failing on its own with an `ErrorBanner`; the suite's question texts and the comparable benchmarks as extras). Components: `components/benchmarks/detail/`.
 
 - **Header:** the benchmark's name, back link to **Benchmarks** (omitted below `sm`), its status chip ("Running · 212 of 909", Completed, Cancelled, Failed, "Headline withheld"), its semantics chip (Factory, Modified, Not recorded), "Provisional" while an arm has fewer than 30 judged trials, and a facts line "Suite Knecta fixture v4 · 101 questions · 3 arms · 3 trials each · commit 1473ff3 · started 21 Dec, 09:14 · 1 h 52 min" (a public pack adds "hints given to every arm" or "no hints" after the trials when the config records `hints`, BM.29). Primary **Run again** links to `/admin/settings/benchmarks/new?from=<id>` (hidden without `benchmarks:run`). Secondary: **Compare with…** (a menu of the ended benchmarks on the same suite and version, linking to `/…/:id/compare/:baseline`; disabled while live or when there is none), **Export** (menu JSON, CSV: the file the API sends; 429 reads "Too many exports; try again in a minute"), **Cancel** while queued or running and **Delete** once ended (both `benchmarks:run`, `color: 'error'`, `useConfirm` destructive; Delete has the checkbox "Also delete the chats its trials ran in" and returns to the list).
-- **States:** queued shows an info `Alert`; failed an error `Alert` with the API's message; cancelled an info `Alert` with the time. While queued or running the page reloads every 5 seconds and says so under the title; the trials list reloads with it.
+- **States:** queued shows an info `Alert`; failed an error `Alert` with the API's message; cancelled an info `Alert` with the time. While queued or running the page reloads every 5 seconds and says so under the title; the trials list reloads with it. A failed poll: [§9.9](#99-long-running-work).
 - **Summary strip** (`BenchmarkSummaryStrip.tsx`): four tiles (one column below `sm`, two to `lg`, four from `lg`). Trials "909 of 909" with "667 passed · 235 failed · 7 error" (and a progress bar while live); Run health "Healthy" (success tone) with the error rate against the limit, or "Headline withheld" (warning tone) with the API's reason; Spend against budget with a bar ("at least" when a price was unknown); Ontology lift "+31.3 points" with the questions fixed and broken, "Not measured" without a schema-only pair, "Not measured yet" before both arms have judged trials.
 - **Headline withheld** replaces every accuracy figure on the page: the cards' accuracy, all-trials-pass and reliability, the lift and both charts.
 - **Leaderboard** (`BenchmarkLeaderboard.tsx`): one outlined card per arm in the API's ranking order (one column below `md`, two to `lg`, up to three from `lg`): colour swatch, letter and label, chips Most accurate, Tied, Cheapest per correct, Provisional, Control; accuracy with its 95% interval ("86.7% accuracy · 81.7 to 90.5"); All k trials pass, Reliability score (+0.71), Cost per correct answer, Latency p50 · p90, Model calls (median), Context-pack recall ("Not applicable" for a schema-only arm).
@@ -1844,6 +1878,87 @@ Contract:
 - Do give icon-only buttons an `aria-label` that names the item.
 - Don't set side padding, `100vh` or your own `Container` in a page.
 - Don't show a blank page while loading: skeleton on first load, then content.
+
+### 9.9 Long-running work
+
+**What and why.** Work that runs on the server after the request that started it has answered. It looks and behaves the same everywhere: the person sees how far it is, a lost connection never reads as a failed job, and the page catches up by itself (epic #812). Mocks: `docs/ux/mocks/long-running-work/`.
+
+| Work | Card | Words |
+|---|---|---|
+| Ontology build | `OntologyBuildCard` | `buildText.ts` |
+| Deletion of an ontology, of a semantic model | `OntologyDeletionCard`, `SemanticModelDeletionCard` | `deletionText.ts` beside each |
+| Ontology Doctor's check-up | `DoctorProgressCard` | `doctorProgressText.ts` |
+| Semantic model run (generation, regeneration) | `RunProgressCard` | `runs/runText.ts` |
+| Synonym suggestions for many fields | `SynonymJobCard` | `synonymJob.ts` |
+| Data import | `ImportProgressCard` | `importText.ts` |
+| Benchmark suite operations, generated semantics, public packs, component checks | `BenchmarkJobCard` | `benchmarkJobText.ts` |
+
+The refresh of the value index has the compact form only. An answer benchmark is measured in trials, not steps: it keeps its own views (§9.7e, §9.7h) and follows the rules on the connection notice and polling. So does an answer in the Data Agent chat (#817).
+
+**The card** (`ui/StepProgressCard.tsx`), for a job with named steps: an outlined card with a title, a status line ("Step 2 of 5" or the outcome, then the elapsed time), a large percentage and a bar, the steps as an ordered list, a foot and buttons. The caller gives every word.
+
+- `percent` is what the API reported. `null` means it runs and the percentage is not known: the bar is indeterminate and no number shows. Left out means the job ended: no bar.
+- Each step has an icon and a word for its state (waiting, running, done, failed, skipped), never colour alone. A running step may show its count and a thin bar.
+- `tone` (`error` or `warning`) colours the border, the failed step and the bar.
+- `role="status"` holds the step or the outcome, so it is announced when the step changes, not on each count or second. Bars have accessible names. The spinning icon stops under reduced motion.
+- `notice` is the slot above the title for the connection notice. While it shows, the status line ends with "last update at HH:mm:ss" (`lastUpdateAt`) in place of the elapsed time.
+
+**The compact form** (`ui/JobStatusCompact.tsx`), for a list row or a header card: the status chip and, when there is something to say, the percentage, a thin bar and one line ("Step 2 of 5 · …"). `percent` works as on the card; `fullWidth` for a phone card. One function per process fills it:
+
+- `ontologyJobStatus` (`components/ontologies/ontologyJobStatus.ts`): an ontology's build or deletion, on the Ontologies list and the benchmark suite page.
+- `runJobStatus` (`components/semantic-models/runs/runText.ts`): a generation run, on the semantic models list and its Runs tab with **See progress**, and on a model's page for a regeneration whose dialog is closed (`RegenerationStatus`).
+- `modelJobStatus` (`components/semantic-models/deletion/deletionText.ts`): the deletion of a model, on the semantic models list. A row with a model that is being deleted shows the deletion, never a run.
+- `suiteJobStatus` (`components/benchmarks/jobs/benchmarkJobText.ts`): an operation on a benchmark suite, on the Benchmarks page.
+- `doctorJobStatus` (`doctorProgressText.ts`): a running check-up in the ontology page header: only the chip on the Doctor tab, where the card is, and the line and bar on the other tabs; the Doctor tab also carries a running mark. The ontologies list does not show a check-up.
+
+The Data imports list (a live import), the synonym banner of the Datasets tab and the value index (`ValueIndexStatus`) use it too. A list with several polls shows one connection notice.
+
+**The connection notice** (`ui/ConnectionNotice.tsx`): amber, outlined, with an icon and `role="status"`: "Connection lost." and one sentence from the caller, which says that the work goes on (for example "This does not stop the build.") and ends with `CATCHES_UP`, "This page tries again every few seconds and catches up by itself.". It shows after 3 failed polls in a row and clears on the next success. The Data Agent chat shows it at once when the stream of an answer drops (or the request for it gets no answer), between the messages and the question box, outside the scrolling thread, so it stays in view however long the answer is: "Your answer is still being written on Knecta. This page catches up by itself; nothing needs to be asked again." It stays until the answer has ended. A chat opened while its answer is written shows the activity line from the stored activity, and the notice only after 3 failed polls. A failed poll is never a red error and never removes what is on screen. It sits inside the card of the work; elsewhere it stands with the view that it concerns.
+
+**Polling** (`hooks/usePolling.ts`). Reading a `GET` is the source of truth for progress. `usePolling(fn, { active, intervalMs })` returns `{ failing, lastSuccessAt }`.
+
+| Rule | Value |
+|---|---|
+| Interval | 3 s (`POLL_MS`) unless the caller says otherwise: Ontology Doctor 2 s, benchmark screens 5 s (the suite page follows one ontology build at 3 s), a stopped deletion 15 s, a value index that is not being refreshed 15 s, the header's work in progress 5 s, or 60 s while nothing runs (§6.8a) |
+| Overlap | None: the next wait starts when the call before it has ended |
+| After a failure | The wait doubles, up to 15 s (`POLL_MAX_WAIT_MS`), or stays at the interval if that is longer; a success resets it |
+| `failing` | True after 3 failures in a row (`POLL_FAILING_AFTER`) |
+| Hidden tab | No calls; one call at once when the tab shows again |
+| End | `active: false` stops it and clears `failing` |
+
+`fn` keeps what is on screen and rejects when the poll failed. A 404 is the caller's to decide (a deleted ontology or model is finished): it handles it and resolves. A screen that follows a job uses this hook and builds no timer loop of its own. Home's first-run block still polls with its own timer (§9.6). The event stream of a semantic model run only adds the log, the collapsed **Activity** section under the card.
+
+**Words.** "Step x of n"; only the counts the API reports; **no remaining time**; elapsed time counted from the start the server recorded; "Started by {name} at {time}" where the API says who. "You can leave this page" says what goes on without the page, and "even if Knecta restarts" is added only where that is true (the deletion of an ontology or a semantic model, not a build, a run or an import). Step titles and error sentences live in the web, in one `…Text.ts` file per process; an error code is never shown raw.
+
+**Cancel.** Only where the process supports it: a button on its view that asks first through `useConfirm` and calls the process's cancel route; a refused or failed request is said on the page. Semantic model runs (**Stop the run**), synonym suggestions (**Stop**), data imports, answer benchmarks and the Ontology Doctor's check-up (**Stop the check-up**) ask. An ontology build, a deletion and the operations on a benchmark suite cannot be cancelled. The chat's **Stop** on an answer asks no confirmation.
+
+**Shared type.** `types/jobProgress.ts` holds `JobProgressView`, the one shape a job's API returns (`kind`, `status`, `percent`, `stepIndex`, `stepCount`, `steps[]` with `key`, `state`, `done`, `total` and `errorCode`, the times, `startedBy`, `errorCode`, `canCancel`, `canRetry`). Every job returns it except the ontology build and the ontology deletion, which still return their own shapes. The card takes its step states from it (`JobStepState`).
+
+<table>
+<tr>
+<td align="center"><b>Running</b><br><img src="ux/screenshots/web-semantic-model-run-running-desktop-dark.png" width="420" alt="The card of a generation run at step 2 of 6 with counts and Stop the run, dark"></td>
+<td align="center"><b>Connection lost</b><br><img src="ux/screenshots/web-semantic-model-run-connection-lost-desktop-dark.png" width="420" alt="The same card with the amber connection notice and the time of the last update, dark"></td>
+</tr>
+<tr>
+<td align="center"><b>Stopped</b><br><img src="ux/screenshots/web-semantic-model-run-stopped-desktop-dark.png" width="420" alt="The card of a run that stopped at step 3, with the reason and the next action, dark"></td>
+<td align="center"><b>Compact form on a list</b><br><img src="ux/screenshots/web-semantic-models-desktop-dark.png" width="420" alt="The semantic models list with the chip, percentage, bar and step of a live run, dark"></td>
+</tr>
+</table>
+
+Screenshots, in `scripts/ux-screens/web.mjs` (light and dark, desktop and phone). Each process has its states beside each other:
+
+| Work | Shots |
+|---|---|
+| Semantic model run | `semantic-model-run-running`, `-run-connection-lost`, `-run-stopped`, `semantic-model-runs`; done is the Run report, `semantic-model-run-report` |
+| Regeneration | `semantic-model-regeneration-status` (the model's page), `-running`, `-connection-lost`, `-stopped`, `-done` |
+| Synonym suggestions | `semantic-model-bulk-synonyms-running`, `-connection-lost`, `semantic-model-bulk-synonyms` (the result) |
+| Ontology build and deletion | `ontology-build-*`, `ontology-delete-*`, `ontologies-building`, `ontologies-deleting` |
+| Deletion of a semantic model | `semantic-model-delete-*`, `semantic-models-deleting`, `semantic-models-deleted` |
+| Ontology Doctor | `ontology-doctor-running`, `-running-full`, `-connection-lost`, `-run-cancelled`, `-run-failed` |
+| Value index | `ontology-values-*` |
+| Data import | `data-import-*`, `data-imports` |
+| Benchmark suites, packs and checks | `benchmarks-suite-*`, `benchmarks-jobs-*`, `benchmarks-list` |
+| Data Agent answer | `agent-connection-lost`, `agent-answer-in-progress`, `agent-answer-stopped` |
 
 ---
 
@@ -2148,7 +2263,7 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `home-research` | `/` (full height, with the mode control) | desktop, phone | light, dark |
 | `home-first-run` | `/` (first-run summary fixture) | desktop, phone | light, dark |
 | `connections` | `/connections` | desktop, phone | light, dark |
-| `semantic-models` | `/semantic-models` | desktop | light, dark |
+| `semantic-models` | `/semantic-models` (with live runs) | desktop, phone | light, dark |
 | `semantic-model-detail` | `/semantic-models/m-1` | desktop | light, dark |
 | `semantic-model-metrics` | `/semantic-models/m-1/metrics` | desktop, phone | light, dark |
 | `semantic-model-import` | `/semantic-models/m-1` | desktop, phone | light, dark |
@@ -2158,7 +2273,14 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `semantic-model-metrics-list` | `/semantic-models/m-1/metrics` | phone | light, dark |
 | `semantic-model-run-report` | `/semantic-models/m-1/run-report` | desktop, phone | light, dark |
 | `semantic-model-run-report-regeneration` | `/semantic-models/m-1/run-report?run=r-2` | desktop, phone | light, dark |
-| `semantic-model-run-live` | `/semantic-models/runs/r-live` | desktop, phone | light, dark |
+| `semantic-model-run-running` | `/semantic-models/runs/r-live` | desktop, phone | light, dark |
+| `semantic-model-run-connection-lost` | `/semantic-models/runs/r-live` (three polls failed) | desktop, phone | light, dark |
+| `semantic-model-run-stopped` | `/semantic-models/runs/r-stopped` | desktop, phone | light, dark |
+| `semantic-model-regeneration-running` | `/semantic-models/m-1` (a live regeneration, its dialog open) | desktop, phone | light, dark |
+| `semantic-model-regeneration-status` | `/semantic-models/m-1` (its status card on the page) | desktop, phone | light, dark |
+| `semantic-model-regeneration-connection-lost` | `/semantic-models/m-1` (three polls failed) | desktop, phone | light, dark |
+| `semantic-model-regeneration-stopped` | `/semantic-models/m-1` (it failed while its dialog is open) | desktop, phone | light, dark |
+| `semantic-model-regeneration-done` | `/semantic-models/m-1` (it ended while its dialog is open) | desktop, phone | light, dark |
 | `semantic-model-runs` | `/semantic-models` | desktop, phone | light, dark |
 | `semantic-model-wizard-sources` | `/semantic-models/new` (one card per connection) | desktop, tablet, phone | light, dark |
 | `semantic-model-wizard-databases` | `/semantic-models/new` (the databases of one connection) | desktop, tablet, phone | light, dark |
@@ -2174,9 +2296,7 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `semantic-model-wizard-context-empty` | `/semantic-models/new` (Name and context, nothing written) | desktop, phone | light, dark |
 | `semantic-model-wizard-context` | `/semantic-models/new` (Name and context) | desktop, phone | light, dark |
 | `semantic-model-wizard-context-over` | `/semantic-models/new` (a context over the model's window) | desktop, phone | light, dark |
-| `semantic-model-run-view` | `/semantic-models/new` | desktop, phone | light, dark |
 | `semantic-model-run-connections` | `/semantic-models/new` (a run over two connections) | desktop, phone | light, dark |
-| `semantic-model-run-page-connections` | `/semantic-models/runs/r-646` | desktop, phone | light, dark |
 | `semantic-model-runs-connections` | `/semantic-models` (the Runs tab) | desktop, phone | light, dark |
 | `semantic-model-run-report-connections` | `/semantic-models/m-1/run-report` | desktop, phone | light, dark |
 | `semantic-model-overview-connections` | `/semantic-models/m-1` | desktop, phone | light, dark |
@@ -2227,6 +2347,7 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `ontologies` | `/ontologies` | desktop, phone | light, dark |
 | `ontologies-building` | `/ontologies` (builds that run, lost a part or failed) | desktop, phone | light, dark |
 | `ontology-build-running` | `/ontologies/o-b1` (a first build) | desktop, phone | light, dark |
+| `ontology-build-connection-lost` | `/ontologies/o-b1` (three polls failed) | desktop, phone | light, dark |
 | `ontology-build-rebuilding` | `/ontologies/o-b2` (a rebuild) | desktop, phone | light, dark |
 | `ontology-build-partial` | `/ontologies/o-b3` (a partial build) | desktop, phone | light, dark |
 | `ontology-build-retrying` | `/ontologies/o-b3` (a retry from step 4) | desktop, phone | light, dark |
@@ -2307,10 +2428,15 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `ontology-doctor-healthy` | `/ontologies/o-1?section=doctor` (a healthy verdict) | desktop, phone | light, dark |
 | `ontology-doctor-partial` | `/ontologies/o-1?section=doctor` (nothing found, one layer partly examined, full results older than the model) | desktop, phone | dark |
 | `ontology-doctor-first-run` | `/ontologies/o-1?section=doctor` (no check-up yet) | desktop, phone | dark |
-| `ontology-doctor-running` | `/ontologies/o-1?section=doctor` (a check-up under way) | desktop, phone | dark |
-| `ontology-doctor-running-full` | `/ontologies/o-1?section=doctor` (a full examination under way) | desktop, phone | dark |
+| `ontology-doctor-running` | `/ontologies/o-1?section=doctor` (a check-up under way) | desktop, phone | light, dark |
+| `ontology-doctor-running-full` | `/ontologies/o-1?section=doctor` (a full examination under way) | desktop, phone | light, dark |
+| `ontology-doctor-stop-confirm` | `/ontologies/o-1?section=doctor` (the question before a check-up is stopped) | desktop, phone | dark |
+| `ontology-doctor-connection-lost` | `/ontologies/o-1?section=doctor` (three polls failed) | desktop, phone | light, dark |
+| `ontology-doctor-running-header` | `/ontologies/o-1?section=verified` (the header of another tab while a check-up runs) | desktop, phone | light, dark |
+| `ontology-doctor-run-failed` | `/ontologies/o-1?section=doctor&run=dr-failed` (the step a check-up failed at) | desktop, phone | light, dark |
+| `ontology-doctor-run-cancelled` | `/ontologies/o-1?section=doctor&run=dr-h7` (a check-up that was cancelled) | desktop, phone | light, dark |
 | `ontology-doctor-full-confirm` | `/ontologies/o-1?section=doctor` (the question before a full examination) | desktop, phone | dark |
-| `ontology-doctor-failed` | `/ontologies/o-1?section=doctor` (the last check-up failed) | desktop, phone | dark |
+| `ontology-doctor-failed` | `/ontologies/o-1?section=doctor` (the last check-up failed) | desktop, phone | light, dark |
 | `ontology-doctor-disabled` | `/ontologies/o-1?section=doctor` (the Doctor switched off) | desktop | dark |
 | `ontology-doctor-history` | `/ontologies/o-1?section=doctor&view=history` (the check-ups kept) | desktop, phone | light, dark |
 | `ontology-doctor-past-run` | `/ontologies/o-1?section=doctor&run=dr-past` (a past check-up) | desktop, phone | light, dark |
@@ -2325,7 +2451,14 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `agent-query-dataset` | `/agent/ch-677` (an answer over a query dataset) | desktop, phone | light, dark |
 | `agent-query-dataset-queries` | `/agent/ch-677` (its SQL) | desktop, phone | light, dark |
 | `agent-query-dataset-refusal` | `/agent/ch-677-no` (cannot answer: a query dataset cannot be read) | desktop, phone | light, dark |
-| `data-imports` | `/data-imports` | desktop | light, dark |
+| `data-imports` | `/data-imports` | desktop, phone | light, dark |
+| `data-import-running` | `/data-imports/i-2` (a run is live) | desktop, phone | light, dark |
+| `data-import-running-again` | `/data-imports/i-2` (it runs again) | desktop, phone | light, dark |
+| `data-import-connection-lost` | `/data-imports/i-2` (three polls failed) | desktop, phone | light, dark |
+| `data-import-done` | `/data-imports/i-2` (it ended while its page is open) | desktop, phone | light, dark |
+| `data-import-partial` | `/data-imports/i-2` (a sheet failed) | desktop, phone | light, dark |
+| `data-import-failed` | `/data-imports/i-2` (it failed) | desktop, phone | light, dark |
+| `data-import-cancelled` | `/data-imports/i-2` (it was cancelled) | desktop, phone | light, dark |
 | `settings-hub` | `/settings` | desktop, phone | light, dark |
 | `settings-appearance` | `/settings/appearance` | desktop, phone | light, dark |
 | `admin-hub` | `/admin/settings` | desktop, phone | light, dark |
@@ -2370,6 +2503,18 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `benchmarks-suite` | `/admin/settings/benchmarks/suites/knecta-fixture` | desktop, phone | light, dark |
 | `benchmarks-suite-rebuilding` | `/admin/settings/benchmarks/suites/knecta-fixture` (its ontology is being rebuilt) | desktop, phone | light, dark |
 | `benchmarks-suite-partial` | the same, with a partial build of its ontology | desktop, phone | light, dark |
+| `benchmarks-suite-installing` | `/admin/settings/benchmarks/suites/knecta-fixture` (it is being installed) | desktop, phone | light, dark |
+| `benchmarks-suite-connection-lost` | `/admin/settings/benchmarks/suites/knecta-fixture` (three polls failed) | desktop, phone | light, dark |
+| `benchmarks-suite-install-failed` | `/admin/settings/benchmarks/suites/knecta-fixture` (the installation failed) | desktop, phone | light, dark |
+| `benchmarks-suite-uninstalling` | `/admin/settings/benchmarks/suites/knecta-fixture` (it is being uninstalled) | desktop, phone | light, dark |
+| `benchmarks-suite-uninstall-failed` | `/admin/settings/benchmarks/suites/knecta-fixture` (the uninstallation failed) | desktop, phone | light, dark |
+| `benchmarks-suite-not-installed` | `/admin/settings/benchmarks/suites/knecta-fixture` (after it was uninstalled) | desktop, phone | light, dark |
+| `benchmarks-suite-generating` | `/admin/settings/benchmarks/suites/knecta-fixture` (its semantics are being generated) | desktop, phone | light, dark |
+| `benchmarks-suite-generating-connection-lost` | `/admin/settings/benchmarks/suites/knecta-fixture` (three polls failed) | desktop, phone | light, dark |
+| `benchmarks-suite-generation-failed` | `/admin/settings/benchmarks/suites/knecta-fixture` (the generation failed) | desktop, phone | light, dark |
+| `benchmarks-jobs-running` | `/admin/settings/benchmarks` (a suite, a public pack and the checks run) | desktop, phone | light, dark |
+| `benchmarks-jobs-connection-lost` | `/admin/settings/benchmarks` (three polls failed) | desktop, phone | light, dark |
+| `benchmarks-jobs-failed` | `/admin/settings/benchmarks` (each of them failed) | desktop, phone | light, dark |
 | `login` | `/login` (signed out) | desktop, phone | light, dark |
 | `login-password` | `/login` | desktop, phone | light, dark |
 | `login-password-only` | `/login` | desktop | dark |
@@ -2405,6 +2550,11 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `semantic-model-reopen` | `/semantic-models/m-1/datasets?dataset=orders&field=orders.customer_id` | desktop, phone | light, dark |
 | `semantic-model-synonyms-banner` | `/semantic-models/m-1/datasets?dataset=orders` | desktop, phone | light, dark |
 | `semantic-model-bulk-synonyms` | `/semantic-models/m-1/datasets?dataset=orders` | desktop, phone | light, dark |
+| `semantic-model-bulk-synonyms-running` | `/semantic-models/m-1/datasets?dataset=orders` (the job runs) | desktop, phone | light, dark |
+| `semantic-model-bulk-synonyms-connection-lost` | `/semantic-models/m-1/datasets?dataset=orders` (three polls failed) | desktop, phone | light, dark |
+| `semantic-model-bulk-synonyms-stopped` | `/semantic-models/m-1/datasets?dataset=orders` (it was stopped, with what was answered) | desktop, phone | light, dark |
+| `semantic-model-synonyms-banner-running` | `/semantic-models/m-1/datasets?dataset=orders` (the banner of a running job) | desktop, phone | light, dark |
+| `semantic-model-synonyms-banner-waiting` | `/semantic-models/m-1/datasets?dataset=orders` (suggestions wait for a person) | desktop, phone | light, dark |
 | `semantic-model-suggest-synonyms` | `/semantic-models/m-1/datasets?dataset=orders&field=orders.order_date` | desktop, phone | light, dark |
 | `semantic-model-suggest-description` | `/semantic-models/m-1/datasets?dataset=orders&field=orders.order_date` | desktop, phone | light, dark |
 | `semantic-model-context` | `/semantic-models/m-1` | desktop, phone | light, dark |
@@ -2413,11 +2563,21 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `semantic-model-regenerate-context` | `/semantic-models/m-1/datasets?dataset=orders` | desktop, phone | light, dark |
 | `semantic-model-regenerate-context-override` | `/semantic-models/m-1/datasets?dataset=orders` | desktop, phone | light, dark |
 | `semantic-model-in-use` | `/semantic-models/m-1` | desktop, phone | light, dark |
+| `semantic-models-deleting` | `/semantic-models` (models being deleted) | desktop, phone | light, dark |
+| `semantic-model-delete-running` | `/semantic-models/m-d1` (its deletion runs) | desktop, phone | light, dark |
+| `semantic-model-delete-connection-lost` | `/semantic-models/m-d1` (three polls failed) | desktop, phone | light, dark |
+| `semantic-model-delete-stopped` | `/semantic-models/m-d1` (its deletion stopped) | desktop, phone | light, dark |
+| `semantic-models-deleted` | `/semantic-models` (after the deletion) | desktop, phone | light, dark |
+| `ontology-values-running` | `/ontologies/o-1` (the value index is refreshed) | desktop, phone | light, dark |
+| `ontology-values-connection-lost` | `/ontologies/o-1` (three polls failed) | desktop, phone | light, dark |
+| `ontology-values-done` | `/ontologies/o-1` (the refresh ended) | desktop, phone | light, dark |
+| `ontology-values-failed` | `/ontologies/o-1` (the refresh failed) | desktop, phone | light, dark |
 | `ontologies-deleting` | `/ontologies` | desktop, phone | light, dark |
 | `ontologies-deleted` | `/ontologies` | desktop, phone | light, dark |
 | `ontology-delete-confirm` | `/ontologies` | desktop, phone | light, dark |
 | `ontology-delete-confirm-no-counts` | `/ontologies` | desktop, phone | light, dark |
 | `ontology-delete-running` | `/ontologies/o-d1` | desktop, phone | light, dark |
+| `ontology-delete-connection-lost` | `/ontologies/o-d1` (three polls failed) | desktop, phone | light, dark |
 | `ontology-delete-stopped` | `/ontologies/o-d1` | desktop, phone | light, dark |
 | `ontology-physical-large-fields` | `/ontologies/o-9?view=physical` | desktop, phone | dark |
 | `ontology-fullscreen-domains` | `/ontologies/o-2` | desktop, phone | light, dark |
@@ -2432,6 +2592,9 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `verified-query-source-choice` | `/ontologies/o-1?section=verified` | desktop, phone | dark |
 | `ontology-doctor-finding-connection` | `/ontologies/o-1?section=doctor&finding=f-6` | desktop, phone | dark |
 | `agent-list-hidden` | `/agent/ch-1` | desktop | light, dark |
+| `work-in-progress` | `/` (the panel open) | desktop, phone | light, dark |
+| `work-in-progress-button` | `/` | desktop, phone, w360 | light, dark |
+| `work-in-progress-incomplete` | `/` (a job type could not be read) | desktop, phone | dark |
 | `agent-cross-connection` | `/agent/ch-649` | desktop, phone | light, dark |
 | `agent-cross-connection-evidence` | `/agent/ch-649` | desktop, phone | light, dark |
 | `agent-cross-connection-queries` | `/agent/ch-649` | desktop, phone | light, dark |
@@ -2441,6 +2604,9 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `agent-activity-slow` | `/agent/ch-1` | desktop, phone | light, dark |
 | `agent-activity-done` | `/agent/ch-1` | desktop, phone | light, dark |
 | `agent-activity-research` | `/agent/ch-8` | desktop, phone | light, dark |
+| `agent-connection-lost` | `/agent/ch-8` | desktop, phone | light, dark |
+| `agent-answer-in-progress` | `/agent/ch-8` | desktop, phone | light, dark |
+| `agent-answer-stopped` | `/agent/ch-8` | desktop, phone | light, dark |
 | `admin-authentication-readonly` | `/admin/settings/authentication` | desktop, phone | light, dark |
 | `admin-authentication-turn-off` | `/admin/settings/authentication` | desktop, phone | light, dark |
 | `admin-agents-live-activity` | `/admin/settings/agents` | desktop, phone | light, dark |
@@ -2635,7 +2801,8 @@ Reference implementation paths (all verified to exist).
 | Settings pages | `apps/web/src/pages/settings/{UserSettingsHubPage,UserSettingsFrame,ProfileSettingsPage,AppearanceSettingsPage,SignInSecurityPage,AccessTokensPage,AiProviderSettingsPage,ConnectedAppsPage}.tsx` |
 | Admin pages | `apps/web/src/pages/admin/{AdminSettingsHubPage,AdminSettingsPage,SystemSettingsFrame,UsersPage,AllowlistPage,LlmProvidersPage,AgentConfigPage,InterfaceSettingsPage,FeatureFlagsPage,AdvancedSettingsPage,AuthenticationPage,SemanticModelSettingsPage,OntologyDoctorSettingsPage,ValueIndexSettingsPage,DeepResearchSettingsPage,AiClientsPage,DiagnosticsPage,AboutPage,BenchmarksPage,BenchmarkSuitePage,NewBenchmarkPage,BenchmarkDetailPage,BenchmarkTrialPage,BenchmarkComparePage}.tsx` |
 | Routes and redirects | `apps/web/src/App.tsx` |
-| Page kit | `apps/web/src/ui/{index.ts,PageContainer,PageHeader,ResponsiveList,StatusChip,EmptyState,ErrorBanner,Skeletons,ConfirmDialog}.tsx`, `useBreakpoint.ts`, `bottomBar.ts` |
+| Page kit | `apps/web/src/ui/{index.ts,PageContainer,PageHeader,ResponsiveList,StatusChip,EmptyState,ErrorBanner,Skeletons,ConfirmDialog,ConnectionNotice,JobStatusCompact,StepProgressCard}.tsx`, `useBreakpoint.ts`, `bottomBar.ts` |
+| Long-running work | `apps/web/src/hooks/usePolling.ts`, `apps/web/src/types/jobProgress.ts`, `apps/web/src/components/ontologies/ontologyJobStatus.ts` |
 | Auth frame | `apps/web/src/components/auth/AuthCard.tsx` |
 | Home | `apps/web/src/pages/HomePage.tsx`, `apps/web/src/components/home/`, `apps/web/src/hooks/useHomeSummary.ts` |
 | Ask composer | `apps/web/src/components/ask/AskComposer.tsx` |

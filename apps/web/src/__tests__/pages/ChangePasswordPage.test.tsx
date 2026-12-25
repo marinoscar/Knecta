@@ -7,7 +7,8 @@ import { server } from '../mocks/server';
 import { render, type MockUser } from '../utils/test-utils';
 import ChangePasswordPage, { buildPasswordRules } from '../../pages/ChangePasswordPage';
 import { ProtectedRoute } from '../../components/common/ProtectedRoute';
-import { api } from '../../services/api';
+import { api, ApiError } from '../../services/api';
+import { NETWORK_ERROR_MESSAGE, UNAVAILABLE_ERROR_MESSAGE } from '../../services/http';
 
 // The forced change (epic #381, issue #390, mock 04).
 
@@ -141,6 +142,18 @@ describe('ChangePasswordPage', () => {
     expect(refreshUser).toHaveBeenCalled();
   });
 
+  it('says the password may already be changed when the change got no answer (#815)', async () => {
+    server.use(http.post('*/api/auth/password/change', () => HttpResponse.error()));
+    const user = userEvent.setup();
+    renderPage();
+    await user.type(screen.getByLabelText('New password'), 'river-lantern-42');
+    await user.type(screen.getByLabelText('Confirm password'), 'river-lantern-42');
+    await user.click(screen.getByRole('button', { name: 'Save and continue' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(`${NETWORK_ERROR_MESSAGE} Your password may already be changed: sign out and try the new one first.`);
+    expect(alert).not.toHaveTextContent('could not be changed');
+  });
+
   it('signs out to the confirmation when the session cannot be refreshed', async () => {
     server.use(
       http.post('*/api/auth/password/change', () => new HttpResponse(null, { status: 204 })),
@@ -153,6 +166,46 @@ describe('ChangePasswordPage', () => {
     await user.type(screen.getByLabelText('Confirm password'), 'river-lantern-42');
     await user.click(screen.getByRole('button', { name: 'Save and continue' }));
     await waitFor(() => expect(logout).toHaveBeenCalledWith('/login?passwordChanged=1'));
+  });
+
+  it.each([
+    ['the refresh finds no connection', 'refresh', NETWORK_ERROR_MESSAGE],
+    ['the refresh is unavailable', 'refresh-503', UNAVAILABLE_ERROR_MESSAGE],
+    ['the user cannot be loaded', 'user', NETWORK_ERROR_MESSAGE],
+  ])('when %s after saving, Retry finishes without a second change (#815)', async (_name, failing, message) => {
+    let down = true;
+    let changes = 0;
+    server.use(
+      http.post('*/api/auth/password/change', () => {
+        changes += 1;
+        return new HttpResponse(null, { status: 204 });
+      }),
+      http.post('*/api/auth/refresh', () => {
+        if (down && failing === 'refresh') return HttpResponse.error();
+        if (down && failing === 'refresh-503') return new HttpResponse(null, { status: 503 });
+        return HttpResponse.json({ data: { accessToken: 'token-without-pcr' } });
+      }),
+    );
+    const refreshUser = vi.fn(async () => {
+      if (down && failing === 'user') throw new ApiError(NETWORK_ERROR_MESSAGE, 0, undefined, undefined, 'network');
+    });
+    const logout = vi.fn().mockResolvedValue(undefined);
+    sessionStorage.setItem('auth_return_url', '/ontologies/o-1');
+    const user = userEvent.setup();
+    renderPage({ refreshUser, logout });
+    await user.type(screen.getByLabelText('New password'), 'river-lantern-42');
+    await user.type(screen.getByLabelText('Confirm password'), 'river-lantern-42');
+    await user.click(screen.getByRole('button', { name: 'Save and continue' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(message);
+    expect(screen.getByRole('heading', { name: 'Your password was changed' })).toBeInTheDocument();
+    expect(logout).not.toHaveBeenCalled();
+
+    down = false;
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByTestId('where')).toHaveTextContent('/ontologies/o-1');
+    expect(changes).toBe(1);
+    expect(logout).not.toHaveBeenCalled();
   });
 
   it('Sign out signs out', async () => {

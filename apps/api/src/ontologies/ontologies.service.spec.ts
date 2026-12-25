@@ -110,6 +110,8 @@ describe('OntologiesService value index (DA2.14)', () => {
       },
       semanticModel: { findUnique: jest.fn().mockResolvedValue({ id: 'sm-1', status: 'ready', model }) },
       auditEvent: { create: jest.fn().mockResolvedValue({}) },
+      $queryRaw: jest.fn().mockResolvedValue([{ status: 'ready' }]),
+      $transaction: jest.fn((work: any) => work(prisma)),
     };
     const neo: any = { fence: fakeGraphFence(), deleteGraph: jest.fn().mockResolvedValue(undefined), loadGraph, embedGraph };
     const valueIndex: any = { scheduleRefresh: jest.fn().mockResolvedValue(undefined) };
@@ -148,6 +150,8 @@ describe('OntologiesService model hash (BM.6, "ontology out of date")', () => {
       },
       semanticModel: { findUnique: jest.fn().mockResolvedValue({ id: 'sm-1', status: 'ready', model }) },
       auditEvent: { create: jest.fn().mockResolvedValue({}) },
+      $queryRaw: jest.fn().mockResolvedValue([{ status: 'ready' }]),
+      $transaction: jest.fn((work: any) => work(prisma)),
     };
     const neo: any = { fence: fakeGraphFence(), deleteGraph: jest.fn().mockResolvedValue(undefined), loadGraph, embedGraph };
     return { prisma, service: new OntologiesService(prisma, neo, { invalidate: jest.fn() } as any) };
@@ -199,6 +203,8 @@ function creationSetup(options: { loadGraph?: jest.Mock; seed?: jest.Mock } = {}
     },
     semanticModel: { findUnique: jest.fn().mockResolvedValue({ id: 'sm-1', status: 'ready', model }) },
     auditEvent: { create: jest.fn().mockResolvedValue({}) },
+    $queryRaw: jest.fn().mockResolvedValue([{ status: 'ready' }]),
+    $transaction: jest.fn((work: any) => work(prisma)),
   };
   const loadGraph = options.loadGraph ?? jest.fn().mockResolvedValue({ nodeCount: 3, relationshipCount: 2 });
   const neo: any = { loadGraph, embedGraph, fence: fakeGraphFence(), deleteGraph: jest.fn().mockResolvedValue(undefined) };
@@ -476,6 +482,17 @@ describe('OntologiesService: an ontology that is being deleted (#747)', () => {
     }
     expect(deletions.start).toHaveBeenCalledWith('ont-1', 'user-1', expect.any(Function));
     await expect(service.deleteAndWait('ont-1', 'user-1')).resolves.toBeUndefined();
+  });
+
+  it('is read with its deletion while that runs or is stopped, and is gone without one (#928)', async () => {
+    const { prisma, service } = setup();
+    await expect(service.getById('ont-1')).resolves.toMatchObject({ status: 'deleting', deletion: { status: 'running' } });
+
+    prisma.ontology.findUnique.mockResolvedValue({ ...row, deletion: { ...deletion, status: 'stopped', errorCode: 'internal', stoppedAt: new Date() } });
+    await expect(service.getById('ont-1')).resolves.toMatchObject({ status: 'deleting', deletion: { status: 'stopped' } });
+
+    prisma.ontology.findUnique.mockResolvedValue({ ...row, deletion: null });
+    await expect(service.getById('ont-1')).rejects.toMatchObject({ status: 404, message: 'Ontology with ID ont-1 not found' });
   });
 
   it.each([

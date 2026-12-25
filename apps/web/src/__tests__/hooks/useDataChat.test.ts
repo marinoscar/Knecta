@@ -9,6 +9,7 @@ vi.mock('../../services/api', () => ({
   sendDataAgentMessage: vi.fn(),
   updateDataChat: vi.fn(),
   answerResearchNow: vi.fn(),
+  stopDataAgentAnswer: vi.fn(),
   api: { getAccessToken: vi.fn(() => 'token') },
 }));
 
@@ -129,7 +130,8 @@ describe('useDataChat — streaming answer text', () => {
     });
   });
 
-  it('Stop keeps the partial text and marks the message as interrupted', async () => {
+  it('Stop keeps the partial text, marks the message as stopped and stops the answer on the server', async () => {
+    vi.mocked(api.stopDataAgentAnswer).mockResolvedValue({ status: 'stopping' });
     const { hook, stream, assistant } = await setup();
 
     await act(async () => {
@@ -141,8 +143,9 @@ describe('useDataChat — streaming answer text', () => {
     });
 
     expect(assistant().content).toBe('Revenue grew ');
-    expect(assistant().status).toBe('failed');
+    expect(assistant().status).toBe('cancelled');
     expect(assistant().interrupted).toBe(true);
+    expect(api.stopDataAgentAnswer).toHaveBeenCalledWith('chat-1', 'a-1');
     expect(hook.result.current.isStreaming).toBe(false);
   });
 });

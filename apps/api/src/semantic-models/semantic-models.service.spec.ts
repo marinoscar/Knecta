@@ -65,6 +65,7 @@ function setup(stored: Record<string, unknown> = {}) {
       update: jest.fn(async () => ({})),
       updateMany: jest.fn(async () => ({ count: 0 })),
     },
+    $queryRaw: jest.fn(async () => [{ status: 'ready' }]),
     $transaction: jest.fn(async (fn: (tx: any) => unknown) => fn(prisma)),
   };
   return { service: new SemanticModelsService(prisma as any), prisma, row };
@@ -145,6 +146,20 @@ describe('SemanticModelsService: Ossie conformance on writes (SMQ.4)', () => {
     expect(parsed.version).toBe('0.1.1');
     expect(out.yaml.indexOf('version')).toBe(0);
     expect(parsed.semantic_model[0].datasets[0].fields[0].ai_context).toEqual({ synonyms: [] });
+  });
+});
+
+describe('SemanticModelsService: a model that is being deleted (#826)', () => {
+  const deletion = { status: 'running', steps: [], errorCode: null, startedAt: new Date(), updatedAt: new Date(), stoppedAt: null, startedByUser: null };
+
+  it('is read with its deletion while that runs or is stopped, and is gone without one (#928)', async () => {
+    const read = (row: unknown) => setup({ status: 'deleting', deletion: row }).service.getById('m-1');
+    await expect(read(deletion)).resolves.toMatchObject({ status: 'deleting', deletion: { status: 'running' } });
+    await expect(read({ ...deletion, status: 'stopped', errorCode: 'internal', stoppedAt: new Date() })).resolves.toMatchObject({
+      status: 'deleting',
+      deletion: { status: 'stopped' },
+    });
+    await expect(read(null)).rejects.toMatchObject({ status: 404, message: 'Semantic model with ID m-1 not found' });
   });
 });
 

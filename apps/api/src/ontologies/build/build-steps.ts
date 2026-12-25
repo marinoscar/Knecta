@@ -5,7 +5,21 @@
  * Steps hold keys, codes and counts only: never a description, an expression,
  * or a provider or database message.
  */
+import {
+  interruptSteps,
+  isFinished,
+  JOB_STEP_STATES,
+  readSteps,
+  stepIndexOf,
+  toStartedBy,
+  weightedPercent,
+  type JobProgressView,
+  type JobStarter,
+  type JobStepState,
+} from '../../common/jobs/job-steps';
 import { isBuildStepCode, type BuildStepCode } from './build-error-code';
+
+export { isFinished, toCount } from '../../common/jobs/job-steps';
 
 /** In build order. The weights add up to 100. */
 export const BUILD_STEPS = [
@@ -19,8 +33,8 @@ export const BUILD_STEPS = [
 export type BuildStepKey = (typeof BUILD_STEPS)[number]['key'];
 export const BUILD_STEP_KEYS: readonly BuildStepKey[] = BUILD_STEPS.map((step) => step.key);
 
-export const BUILD_STEP_STATES = ['waiting', 'running', 'done', 'failed', 'skipped'] as const;
-export type BuildStepState = (typeof BUILD_STEP_STATES)[number];
+export const BUILD_STEP_STATES = JOB_STEP_STATES;
+export type BuildStepState = JobStepState;
 
 export const BUILD_KINDS = ['create', 'rebuild', 'retry'] as const;
 export type BuildKind = (typeof BUILD_KINDS)[number];
@@ -62,6 +76,8 @@ export interface BuildRow {
   report?: unknown;
   startedAt: Date;
   finishedAt: Date | null;
+  updatedAt?: Date;
+  startedByUser?: JobStarter | null;
 }
 
 /** `build` in the ontology responses. */
@@ -76,33 +92,21 @@ export interface BuildView {
   finishedAt: Date | null;
   steps: BuildStep[];
   report: BuildReport | null;
+  /** This and the next three as in every job (`JobProgressView`); absent when the row was read without `updatedAt`. */
+  updatedAt?: Date;
+  startedBy?: { id: string; name: string } | null;
+  canCancel?: boolean;
+  canRetry?: boolean;
 }
+
+/** The view of a row read with `updatedAt`, as the routes do. */
+type FullBuildView = BuildView & Required<Pick<BuildView, 'updatedAt' | 'startedBy' | 'canCancel' | 'canRetry'>>;
 
 export const initialSteps = (): BuildStep[] =>
   BUILD_STEP_KEYS.map((key) => ({ key, state: 'waiting', done: 0, total: 0, errorCode: null }));
 
-export const isFinished = (step: Pick<BuildStep, 'state'>): boolean => step.state === 'done' || step.state === 'skipped';
-
-/** Whole, not negative; anything else is 0. */
-export const toCount = (value: unknown): number =>
-  typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
-
 /** The stored steps, always five and in order; an unknown state or code never leaves the API. */
-export function parseSteps(stored: unknown): BuildStep[] {
-  const entries: unknown[] = Array.isArray(stored) ? stored : [];
-  return initialSteps().map((step) => {
-    const entry = entries.find((e) => (e as BuildStep | null)?.key === step.key) as Record<string, unknown> | undefined;
-    if (!entry || !BUILD_STEP_STATES.includes(entry.state as BuildStepState)) return step;
-    const code = entry.errorCode;
-    return {
-      key: step.key,
-      state: entry.state as BuildStepState,
-      done: toCount(entry.done),
-      total: toCount(entry.total),
-      errorCode: code === null || code === undefined ? null : isBuildStepCode(code) ? code : 'internal',
-    };
-  });
-}
+export const parseSteps = (stored: unknown): BuildStep[] => readSteps(initialSteps(), stored, isBuildStepCode);
 
 /**
  * The steps a retry starts with: everything before the first step that failed
@@ -119,43 +123,21 @@ export function retrySteps(previous: BuildStep[]): BuildStep[] {
   });
 }
 
-function stepShare(step: BuildStep): number {
-  if (isFinished(step)) return 1;
-  // A failed step keeps the share it reached, so the percentage never goes down.
-  if (step.state === 'waiting' || step.total <= 0) return 0;
-  return Math.min(1, Math.max(0, step.done / step.total));
-}
+const WEIGHTS = Object.fromEntries(BUILD_STEPS.map(({ key, weight }) => [key, weight])) as Record<BuildStepKey, number>;
+
+/** Overall progress (D3), a whole number: 100 only for a completed build, else at most 99. */
+export const buildPercent = (status: BuildStatus, steps: BuildStep[]): number => weightedPercent(status, steps, ({ key }) => WEIGHTS[key]);
+
+export const buildStepIndex = (status: BuildStatus, steps: BuildStep[]): number => stepIndexOf(status, steps);
 
 /**
- * Overall progress, a whole number: finished step weights + weight × done/total
- * of a started step (D3). 100 only for a completed build, else at most 99.
+ * The API view of a stored build; null when the ontology has no build row. A
+ * build cannot be cancelled; one that ended short can be retried, unless its
+ * ontology is being deleted.
  */
-export function buildPercent(status: BuildStatus, steps: BuildStep[]): number {
-  if (status === 'completed') return 100;
-  const sum = BUILD_STEPS.reduce((acc, { key, weight }) => {
-    const step = steps.find((s) => s.key === key);
-    return step ? acc + weight * stepShare(step) : acc;
-  }, 0);
-  // The epsilon keeps a sum such as 28.999999999999996 at 29.
-  return Math.min(99, Math.floor(sum + 1e-9));
-}
-
-/**
- * 1-based: the running step, or the first failed one, or the last. While the
- * build runs between two steps, the step that starts next, so the number does
- * not jump to a failed or the last step and back.
- */
-export function buildStepIndex(status: BuildStatus, steps: BuildStep[]): number {
-  const states: BuildStepState[] = status === 'running' ? ['running', 'waiting', 'failed'] : ['running', 'failed'];
-  for (const state of states) {
-    const index = steps.findIndex((step) => step.state === state);
-    if (index >= 0) return index + 1;
-  }
-  return steps.length;
-}
-
-/** The API view of a stored build; null when the ontology has no build row. */
-export function toBuildView(row: BuildRow | null | undefined): BuildView | null {
+export function toBuildView(row: (BuildRow & { updatedAt: Date }) | null | undefined, ontologyStatus?: string): FullBuildView | null;
+export function toBuildView(row: BuildRow | null | undefined, ontologyStatus?: string): BuildView | null;
+export function toBuildView(row: BuildRow | null | undefined, ontologyStatus?: string): BuildView | null {
   if (!row) return null;
   const steps = parseSteps(row.steps);
   return {
@@ -168,6 +150,25 @@ export function toBuildView(row: BuildRow | null | undefined): BuildView | null 
     finishedAt: row.finishedAt,
     steps,
     report: (row.report as BuildReport | null | undefined) ?? null,
+    ...(row.updatedAt && {
+      updatedAt: row.updatedAt,
+      startedBy: toStartedBy(row.startedByUser),
+      canCancel: false,
+      canRetry: (row.status === 'failed' || row.status === 'partial') && ontologyStatus !== 'deleting',
+    }),
+  };
+}
+
+/** The same build as the view every job has. */
+export function buildProgressView(row: BuildRow & { updatedAt: Date }, ontologyStatus?: string): JobProgressView {
+  const { report: _, startedAt, finishedAt, updatedAt, ...view } = toBuildView(row, ontologyStatus)!;
+  return {
+    ...view,
+    startedAt: startedAt.toISOString(),
+    finishedAt: finishedAt?.toISOString() ?? null,
+    updatedAt: updatedAt.toISOString(),
+    // A build keeps no code of its own: the step that failed has it
+    errorCode: view.status === 'running' ? null : (view.steps.find((step) => step.state === 'failed')?.errorCode ?? null),
   };
 }
 
@@ -187,17 +188,5 @@ export function interruptedBuild(
 ): { status: BuildOutcome; steps: BuildStep[] } {
   const ready = ontologyStatus === 'ready';
   if (ready && stored.every(isFinished)) return { status: 'completed', steps: stored };
-
-  const running = stored.findIndex((step) => step.state === 'running');
-  const waiting = stored.findIndex((step) => step.state === 'waiting');
-  let index = running >= 0 ? running : waiting;
-  // Every step ended, yet the ontology was not marked ready.
-  if (index < 0 && stored.every(isFinished)) index = stored.length - 1;
-  // A partial build stopped after a failed step: the later steps wait on purpose.
-  if (running < 0 && stored.some((step) => step.state === 'failed')) index = -1;
-
-  return {
-    status: ready ? 'partial' : 'failed',
-    steps: stored.map((step, i) => (i === index ? { ...step, state: 'failed', errorCode: 'interrupted' } : step)),
-  };
+  return { status: ready ? 'partial' : 'failed', steps: interruptSteps(stored, 'interrupted') };
 }

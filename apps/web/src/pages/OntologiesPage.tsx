@@ -28,19 +28,22 @@ import {
   AccountTree as AccountTreeIcon,
 } from '@mui/icons-material';
 import { useOntologies } from '../hooks/useOntologies';
-import { ONTOLOGY_BUILD_POLL_MS, STOPPED_DELETION_POLL_MS, useOntologyBuildPolling } from '../hooks/useOntologyBuildPolling';
+import { POLL_MS, usePolling } from '../hooks/usePolling';
 import { useDeleteOntology } from '../hooks/useDeleteOntology';
 import { useFinishedDeletions } from '../hooks/useFinishedDeletions';
 import { usePermissions } from '../hooks/usePermissions';
-import { deletedText, isDeletionRunning, isDeletionStopped, isOntologyDeleting } from '../components/ontologies/deletion/deletionText';
-import { OntologyBuildStatus } from '../components/ontologies/build/OntologyBuildStatus';
+import { STOPPED_DELETION_POLL_MS, deletedText, isDeletionRunning, isDeletionStopped, isOntologyDeleting } from '../components/ontologies/deletion/deletionText';
+import { ontologyJobStatus } from '../components/ontologies/ontologyJobStatus';
 import { deleteBlockedReason, formatCount, isBuildRunning, isOntologyBuilding, listLine } from '../components/ontologies/build/buildText';
 import { BenchmarkSuiteChip } from '../components/ontologies/BenchmarkSuiteChip';
 import { CreateOntologyDialog } from '../components/ontologies/CreateOntologyDialog';
 import { AVAILABILITY_LABEL, OntologyAvailabilitySwitch } from '../components/ontologies/OntologyAvailabilitySwitch';
 import {
+  CATCHES_UP,
+  ConnectionNotice,
   EmptyState,
   ErrorBanner,
+  JobStatusCompact,
   ListSkeleton,
   PageContainer,
   PageHeader,
@@ -48,6 +51,7 @@ import {
   statusLabel,
   type Column,
 } from '../ui';
+import { getOntology } from '../services/api';
 import type { Ontology, OntologyStatus } from '../types';
 
 const STATUS_OPTIONS: OntologyStatus[] = ['creating', 'ready', 'failed', 'deleting'];
@@ -107,7 +111,7 @@ export default function OntologiesPage() {
   const refetch = () => fetchOntologies({ page, pageSize, ...filters() });
 
   // A deletion ended while the list showed it: say so. One that left through a filter or a page did not end.
-  const checkingDeletions = useFinishedDeletions(ontologies, (names) =>
+  const checkingDeletions = useFinishedDeletions(ontologies, getOntology, (names) =>
     setSnackbar({ open: true, message: deletedText(names), severity: 'success' }),
   );
 
@@ -130,11 +134,13 @@ export default function OntologiesPage() {
   // on this page is, the list is refreshed silently (the rows stay on screen).
   // Slowly when all there is is a deletion that stopped: someone else may continue it.
   const somethingRuns = checkingDeletions || ontologies.some((o) => isOntologyBuilding(o) || isDeletionRunning(o));
-  useOntologyBuildPolling(
-    somethingRuns || ontologies.some(isDeletionStopped),
-    () => fetchOntologies({ page, pageSize, ...filters() }, { silent: true }),
-    somethingRuns ? ONTOLOGY_BUILD_POLL_MS : STOPPED_DELETION_POLL_MS,
-  );
+  const poll = () => fetchOntologies({ page, pageSize, ...filters() }, { silent: true });
+  const { failing } = usePolling(poll, {
+    active: somethingRuns || ontologies.some(isDeletionStopped),
+    intervalMs: somethingRuns ? POLL_MS : STOPPED_DELETION_POLL_MS,
+  });
+  /** Once, after a change; a failure keeps the list as it is. */
+  const refreshQuietly = () => void poll().catch(() => undefined);
 
   const handlePageChange = (_: unknown, newPage: number) => {
     fetchOntologies({ page: newPage + 1, pageSize, ...filters() });
@@ -164,7 +170,7 @@ export default function OntologiesPage() {
       replaceOntology(deleting);
       setSnackbar({ open: true, message: `Deleting “${deleting.name}”. You can leave this page.`, severity: 'info' });
       // Newer than a refresh that was on its way and still shows it as it was.
-      void fetchOntologies({ page, pageSize, ...filters() }, { silent: true });
+      refreshQuietly();
     },
     onSwitchedOff: (updated) => {
       replaceOntology(updated);
@@ -172,7 +178,7 @@ export default function OntologiesPage() {
     },
     onError: (message, outOfDate) => {
       setSnackbar({ open: true, message, severity: 'error' });
-      if (outOfDate) void fetchOntologies({ page, pageSize, ...filters() }, { silent: true });
+      if (outOfDate) refreshQuietly();
     },
   });
 
@@ -261,7 +267,7 @@ export default function OntologiesPage() {
       ),
     },
     { key: 'model', header: 'Semantic Model', render: (o) => wrapped(o.semanticModel ? o.semanticModel.name : '-', 110) },
-    { key: 'status', header: 'Status', render: (o) => <OntologyBuildStatus ontology={o} /> },
+    { key: 'status', header: 'Status', render: (o) => <JobStatusCompact {...ontologyJobStatus(o)} /> },
     { key: 'nodes', header: 'Nodes', align: 'right', render: (o) => countOf(o, o.nodeCount) },
     { key: 'relationships', header: 'Relationships', align: 'right', render: (o) => countOf(o, o.relationshipCount) },
     { key: 'dataAgent', header: wrapped(AVAILABILITY_LABEL, 110), render: availability },
@@ -279,7 +285,7 @@ export default function OntologiesPage() {
             </Typography>
             <Stack direction="row" spacing={0.5} useFlexGap sx={{ flexWrap: 'wrap', justifyContent: 'flex-end' }}>
               <BenchmarkSuiteChip ontology={o} />
-              {!hasProgressLine(o) && <OntologyBuildStatus ontology={o} />}
+              {!hasProgressLine(o) && <JobStatusCompact {...ontologyJobStatus(o)} />}
             </Stack>
           </Stack>
           {o.description && (
@@ -289,7 +295,7 @@ export default function OntologiesPage() {
           )}
           {hasProgressLine(o) && (
             <Box sx={{ mt: 1.5 }}>
-              <OntologyBuildStatus ontology={o} fullWidth />
+              <JobStatusCompact {...ontologyJobStatus(o)} fullWidth />
             </Box>
           )}
           <Typography variant="caption" color="text.secondary" component="p" sx={{ mt: 1 }}>
@@ -359,6 +365,7 @@ export default function OntologiesPage() {
       </Stack>
 
       <ErrorBanner error={error} onRetry={() => void refetch()} />
+      {failing && <ConnectionNotice>This does not stop what runs. {CATCHES_UP}</ConnectionNotice>}
 
       {!firstLoadDone ? (
         <ListSkeleton rows={5} />

@@ -59,6 +59,8 @@ export function installConceptReads(prismaMock: any, store: BusinessStore): void
     const sql = strings.join('?');
     const names = new Map(store.concepts.map((c) => [c.id, c.name]));
     const of = (rows: Row[]) => rows.filter((r) => r.ontologyId === ontologyId);
+    // The lock of a model that is not being deleted (#826)
+    if (sql.includes('FROM semantic_models') && sql.includes('FOR KEY SHARE')) return [{ status: 'ready' }];
     if (sql.includes('semantic_models')) {
       const model = store.ontologies.get(ontologyId)?.semanticModel?.model;
       const lists = [...(model?.semantic_model ?? []).map((d: any) => d.datasets), model?.datasets].filter(Array.isArray);

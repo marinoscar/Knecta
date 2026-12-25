@@ -2,9 +2,8 @@ import { Box } from '@mui/material';
 import { useEffect, useState, type ReactNode } from 'react';
 
 import type { OntologyBuild, OntologyBuildStep } from '../../../types';
-import { useBreakpoint } from '../../../ui';
+import { StepProgressCard, useBreakpoint, type ProgressStep } from '../../../ui';
 import { formatElapsed } from '../../benchmarks/format';
-import { StepProgressCard, type ProgressStep } from '../StepProgressCard';
 import {
   cardTitle,
   countText,
@@ -24,6 +23,9 @@ export interface OntologyBuildCardProps {
   build: OntologyBuild;
   /** The page shows nothing else until the build ends (the ontology is `creating`). */
   opensWhenDone?: boolean;
+  /** The page cannot reach Knecta: the notice, and when it last could. */
+  notice?: ReactNode;
+  lastUpdateAt?: number | null;
   /** Buttons at the foot of the card (retry, open the graph). */
   actions?: ReactNode;
   /** Extra content between the steps and the foot (the result of a rebuild). */
@@ -31,18 +33,20 @@ export interface OntologyBuildCardProps {
 }
 
 /** The steps of an ontology build: how far it is while it runs, and what is missing when it failed or lost a part. */
-export function OntologyBuildCard({ build, opensWhenDone = false, actions, children }: OntologyBuildCardProps) {
+export function OntologyBuildCard({ build, opensWhenDone = false, notice, lastUpdateAt, actions, children }: OntologyBuildCardProps) {
   const { isPhone } = useBreakpoint();
   const running = isBuildRunning(build);
   return (
     <StepProgressCard
       label="Ontology build"
+      notice={notice}
+      lastUpdateAt={lastUpdateAt}
       title={cardTitle(build)}
       status={running ? stepOfText(build) : outcomeText(build)}
       statusDetail={running ? currentStepTitle(build) : null}
       statusExtra={running ? <Elapsed since={build.startedAt} /> : null}
       tone={build.status === 'failed' ? 'error' : build.status === 'partial' ? 'warning' : null}
-      percent={running ? build.percent : null}
+      percent={running ? build.percent : undefined}
       percentLabel="Progress of the build"
       steps={build.steps.map((step) => progressStep(step, build, running && !isPhone))}
       stepsLabel="Steps of the build"
@@ -77,7 +81,7 @@ function progressStep(step: OntologyBuildStep, build: OntologyBuild, wide: boole
 }
 
 /** " · Running for 1 min 20 s", counted from the start the API recorded, so a reload shows the same time. */
-function Elapsed({ since }: { since: string }) {
+export function Elapsed({ since }: { since: string }) {
   const { isPhone } = useBreakpoint();
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {

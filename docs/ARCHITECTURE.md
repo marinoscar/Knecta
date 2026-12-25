@@ -151,6 +151,13 @@ The diagram shows the application foundation. The API also uses **Neo4j** (ontol
                          Load User          Permissions         Response
 ```
 
+**Time budget (#828).** Nginx waits 65 seconds for `/api`. A route that reaches a warehouse or a model inside its request is marked `@RequestBudget()` and ends by itself after 50 seconds, with 504 `REQUEST_TIMED_OUT`: the caller gets a clear answer instead of the proxy's.
+
+- **How.** The budget follows the request (`AsyncLocalStorage`, `apps/api/src/common/request-budget.ts`). At its end, the statements are cancelled on the warehouse where the driver can, and the model calls are aborted. One statement has at most 45 seconds.
+- **Writes.** The 504 says that nothing was changed, so every write of such a route goes through `commitWithinBudget`. It does not start once the budget has ended; once it has started, no 504 is sent and the route answers with what it saved.
+- **Shared work.** Work that serves more than one request, such as a catalog listing being cached, runs `outsideRequestBudget` and goes on.
+- **Check.** `apps/api/test/architecture/request-budget-routes.spec.ts` fails for a route that reaches a warehouse or a model without a budget. Background work and event streams are listed there with the reason they need none.
+
 ---
 
 ## 3. Architecture Principles
@@ -521,19 +528,122 @@ flowchart LR
 - **Embeddings are optional at runtime.** If embedding fails or an ontology was built before field embeddings existed, grounding degrades to dataset-level or lexical retrieval and records a warning, instead of failing.
 - **PostgreSQL holds Knecta's own data**; the warehouse is never written to. Value index rows and verified queries are warehouse-derived or user-authored data stored in PostgreSQL, with the access rules in `docs/SECURITY-ARCHITECTURE.md`.
 
-### 5.7 Background Work
+### 5.7 Background Jobs
 
 Work runs inside the API process; there is no job queue or worker container.
 
 | Work | When | Location (`apps/api/src/`) |
 |---|---|---|
-| Ontology build, rebuild and value index | After the request returns | `ontologies/build/`, `ontologies/value-index/` |
+| Ontology build, rebuild and value index refresh (progress and outcome stored in PostgreSQL) | After the request returns | `ontologies/build/`, `ontologies/value-index/` |
+| Data Agent answers | Inside their stream request | `data-agent/` |
+| Data imports (the file is read in a process of its own) | After the request returns | `data-imports/` |
 | Ontology deletion (resumed after a restart) | After the request returns | `ontologies/deletion/` |
-| Ontology Doctor schedule | Every 15 minutes, plus after a rebuild or model change | `ontologies/doctor/` |
-| Benchmarks, suite installs and component checks | After the request returns | `benchmarks/` |
+| Semantic model deletion (resumed after a restart) | After the request returns | `semantic-models/deletion/` |
+| Bulk synonym suggestions (interrupted, not resumed, after a restart); their rows are deleted hourly, 24 hours after they ended | After the request returns | `semantic-models/suggestions/` |
+| Ontology Doctor check-ups (a background job with named steps; one without a sign of life for 2 minutes is ended by any process) | On request, on a schedule (every 15 minutes), after a rebuild or model change | `ontologies/doctor/`, `common/jobs/` |
+| Semantic model generation and regeneration runs | After the request returns; ended as `interrupted` after a restart | `semantic-models/runs/`, `common/jobs/` |
+| Answer benchmarks (resumed after a restart; ends `runner_gave_up` after repeated failures) | After the request returns | `benchmarks/runner/` |
+| Suite installs and uninstalls, generated semantics, public packs and component checks: jobs with steps; one whose process stopped is ended by any process | After the request returns | `benchmarks/`, `common/jobs/` |
 | Cleanup of device codes, refresh tokens, personal access tokens, OAuth rows and storage uploads | Daily | `*/tasks/`, `*-cleanup.task.ts` |
 | Expiry of idle MCP sessions | On a timer | `mcp/mcp-sessions.task.ts` |
 | LLM trace retention (Data Agent; semantic model suggestions and drafts) | Daily | `data-agent/diagnostics/`, `semantic-models/trace-retention/` |
+
+#### The job module
+
+`common/jobs/` holds what long-running work shares (#820, epic #812). It stores nothing: each process keeps its own table and its own step keys.
+
+| File | Does |
+|---|---|
+| `job-steps.ts` | Typed steps, the weighted percentage and the view `JobProgressView` |
+| `job-claim.ts` | The claim: a token in the row, a heartbeat every 20 s, stale after 2 minutes |
+| `job-recorder.ts` | Writes progress (at most once a second, and on every step change) and the end of the job |
+| `job-sweep.ts` | One timer, at start-up and every 30 s: asks each registered job type to end or resume its abandoned rows |
+| `job-runner.ts` | `JobRunner`: starts the work outside the request, cancels it, gives its rows back on shutdown |
+| `my-jobs.ts` | What a type gives as `mine` in its registration, so that `GET /api/jobs/mine` (`src/jobs/`, #830) lists a person's own jobs of it |
+
+In the table above, everything runs on it except Data Agent answers, answer benchmarks, and the cleanup, expiry and retention timers. Ontology builds and deletions, semantic model runs and deletions, data imports, synonym suggestions, value index refreshes, Ontology Doctor check-ups and the suite, pack and check operations of the benchmarks all start through `JobRunner.start`. A Data Agent answer is still written inside its stream request; answers and import runs register through `live-rows.ts` (#819) for the sign of life, the sweep and the shutdown. Answer benchmarks have their own runner.
+
+`test/architecture/background-jobs.spec.ts` lets background work start only through `JobRunner.start`. It lists the few small promises that are no job, each with its reason. It reads code without types, so it misses a promise that is neither awaited, marked `void` nor followed by `.then`, `.catch` or `.finally`.
+
+**The queue (#795)** replaces the inside of `JobRunner.start`. Job types, steps, the view and the web do not change.
+
+#### The life of a job
+
+1. The request writes the row (`running`, steps `waiting`, a claim token), calls `jobs.start(type, job, work)` and answers at once.
+2. The work calls `stepStarted`, `advance` and `stepEnded`, and `job.prove()` before each batch. A worker that lost its claim stops there and writes nothing more.
+3. The job ends. Work that returns is `completed`, or `partial` if a step never finished. Work that throws is `failed` with the code of `type.errorCode(error)`, else `internal`. A job cancelled before its last step is `cancelled`. A job that needs another outcome, or a write in the same transaction, calls `job.end(...)`. A process that can go on later uses `stopped`.
+4. Every client reads progress by polling a `GET`. A stream is optional and never the only record. The three stream routes share `common/sse/sse-stream.ts`.
+
+To cancel, the route writes a flag into the row (202) and calls `jobs.cancel(type, id)`, which stops a job of this process at once. Another process sees the flag at its next heartbeat or `prove()` (hook `isCancelRequested`). Ontology builds and deletions cannot be cancelled.
+
+#### Restart and shutdown
+
+- **Shutdown.** On SIGTERM or SIGINT, `main.ts` calls `JobRunner.shutdown()`: each held job stops and its type's `release` gives back or ends its rows, within 3 s (`common/shutdown.ts`).
+- **Crash.** A `running` row with no token, or no sign of life for 2 minutes, is abandoned. The sweep of any API process takes it, by a conditional write, so only one wins.
+- **Interrupt or resume.** `onAbandoned: 'interrupt'` ends the work with the code `interrupted` (ontology builds and the #819 rows). `'resume'` takes it over and goes on, for steps that can be repeated (ontology deletions).
+- A maintenance command without an HTTP server sweeps nothing.
+
+#### What an API reader gets
+
+`JobSteps.view(row, { cancel, retry })` returns `JobProgressView` (response schema: `JobProgressSchema` in `common/jobs/job-progress.responses.ts`): `kind`, `status` (`queued`, `running`, `completed`, `partial`, `failed`, `stopped`, `cancelled`), `percent`, `stepIndex`, `stepCount`, `steps[]` (`key`, `state`, `done`, `total`, `errorCode`), `startedAt`, `finishedAt`, `updatedAt`, `startedBy` (`{ id, name }`, never an email), `errorCode`, `canCancel` and `canRetry`. `canCancel` and `canRetry` say what the state of the job and its object allows, not what the reader may do: the route checks the permission, and so does the page before it shows a button. Steps hold keys, codes and counts only.
+
+`GET /api/jobs/mine` returns this shape for every type. The data import run routes return it as `progress`, with a few more fields. The [`build`](API.md#the-build-object-ob4) and [`deletion`](API.md#the-deletion-object-744) objects of an ontology keep their own shapes and add `updatedAt`, `canCancel`, `canRetry` and, for `build`, `startedBy`.
+
+#### Adding a job
+
+1. A table with `kind`, `status`, `steps` (JSONB), `error_code`, `claim_token`, `heartbeat_at`, `started_by_user_id`, `started_at`, `finished_at` and `updated_at`. Ids, codes, counts and times only.
+2. One `JobSteps` constant: the step keys, their weights and the codes.
+3. Register the type once, in the service's constructor. No line in `main.ts`.
+4. Start it from the request, and return `STEPS.view(row, ...)` from the `GET`.
+5. Give the registration a `mine`: the permission to read its subject, and one bounded query of a person's own jobs. `test/my-jobs.integration.spec.ts` fails for a type without it that is not on its list of exceptions.
+
+```ts
+const REFRESH = 'value_refresh'; // illustrative: `prisma.job` is not a real table
+const STEPS = new JobSteps([{ key: 'read_fields', weight: 80 }, { key: 'save', weight: 20 }], ['warehouse_unavailable']);
+const toRow = ({ steps, ...rest }: JobState) => ({ ...rest, steps: steps as unknown as Prisma.InputJsonValue, heartbeatAt: new Date() });
+
+// constructor(private readonly prisma: PrismaService, private readonly jobs: JobRunner)
+jobs.register({
+  name: REFRESH,
+  noun: 'value refreshes',
+  onAbandoned: 'interrupt',
+  findAbandoned: () => prisma.job.findMany({ where: abandoned(), select: { id: true, steps: true } }),
+  recover: async ({ id, steps }) => {
+    const ended = { status: 'failed' as const, steps: interruptSteps(STEPS.parse(steps), 'interrupted') };
+    const { count } = await prisma.job.updateMany({
+      where: { id, ...abandoned() }, // the condition again: another process may have been faster
+      data: { ...toRow(ended), finishedAt: new Date(), errorCode: 'interrupted', claimToken: null },
+    });
+    return count > 0;
+  },
+  release: (claims) =>
+    prisma.job.updateMany({ where: { status: 'running', claimToken: { in: claims.map((c) => c.token) } }, data: { claimToken: null } }),
+});
+
+// in the request
+const token = randomUUID();
+const state: JobState = { status: 'running', steps: STEPS.initial() };
+const { id } = await this.prisma.job.create({ data: { ...toRow(state), kind: 'refresh', claimToken: token, startedByUserId: userId } });
+const job = new JobRecorder(
+  { id, token },
+  state,
+  rowHooks({ prisma: this.prisma, token, toRow, update: (db, where, data) => db.job.updateMany({ where: { id, ...where }, data }) }),
+);
+this.jobs.start(REFRESH, job, async (job, signal) => {
+  await job.stepStarted('read_fields', tables.length);
+  for (const [i, table] of tables.entries()) {
+    await job.prove();
+    await this.read(table, signal);
+    job.advance('read_fields', i + 1);
+  }
+  await job.stepEnded('read_fields', 'done');
+  await job.stepStarted('save');
+  await this.save();
+  await job.stepEnded('save', 'done');
+});
+```
+
+A resumed job does the same from `recover`: it takes the row over with a new token (a conditional update on `abandoned()`), then `await jobs.start(...).done`.
 
 ---
 

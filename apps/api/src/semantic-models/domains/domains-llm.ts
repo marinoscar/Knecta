@@ -22,7 +22,9 @@ export const PROVIDER_ALIASES: Record<string, string> = { azure: 'azure_openai',
 /**
  * The provider a semantic model call answers on (the default provider when
  * none is given), its `agentConfigs.semanticModel` entry, and the client
- * options every such call is built with (`semanticModel.llm`, DA6.1).
+ * options of such a call (`semanticModel.llm`): the output-token limit
+ * (DA6.1) and, for a call made inside a request, the time limit of
+ * `callTimeoutSeconds` (#828; absent when there is none).
  */
 export async function resolveSemanticModelAgentConfig(
   llmService: Pick<LlmService, 'getDefaultProvider'>,
@@ -34,7 +36,8 @@ export async function resolveSemanticModelAgentConfig(
   const configs = systemSettings.agentConfigs?.semanticModel ?? {};
   const alias = PROVIDER_ALIASES[provider];
   const agentConfig = configs[provider] || (alias ? configs[alias] : undefined) || undefined;
-  const client: ChatClientOptions = { maxOutputTokens: resolveSemanticModelSettings(systemSettings.semanticModel).llm.maxOutputTokens };
+  const { callTimeoutSeconds, maxOutputTokens } = resolveSemanticModelSettings(systemSettings.semanticModel).llm;
+  const client: ChatClientOptions = { maxOutputTokens, ...(callTimeoutSeconds > 0 ? { timeoutMs: callTimeoutSeconds * 1000 } : {}) };
   return { provider, agentConfig, client };
 }
 

@@ -18,12 +18,12 @@ vi.mock('react-router-dom', async () => {
   return { ...actual, useNavigate: () => mockNavigate };
 });
 
-// The AgentLog streams over SSE; it has its own tests
-vi.mock('../../components/semantic-models/AgentLog', () => ({
-  AgentLog: ({ runId, onRetry }: { runId: string; onRetry: () => void }) => (
-    <div data-testid="agent-log">
-      Agent log for run {runId}
-      <button onClick={onRetry}>Retry run</button>
+// The view of the run has its own tests
+vi.mock('../../components/semantic-models/runs/RunProgressView', () => ({
+  RunProgressView: ({ runId, onStartAgain }: { runId: string; onStartAgain: () => void }) => (
+    <div data-testid="run-view">
+      Following run {runId}
+      <button onClick={onStartAgain}>Start again</button>
     </div>
   ),
 }));
@@ -118,14 +118,14 @@ describe('starting a run', () => {
   it('sends the trimmed name, the context and the selection, then follows the run', async () => {
     const log = await toGenerate('  My Sales Model  ', 'Amounts are in cents.');
     fireEvent.click(startButton());
-    expect(await screen.findByTestId('agent-log')).toHaveTextContent('Agent log for run run-new');
+    expect(await screen.findByTestId('run-view')).toHaveTextContent('Following run run-new');
     expect(log.runs).toStrictEqual([{ name: 'My Sales Model', contextParts: oneText('Amounts are in cents.'), selection: [ref('orders')] }]);
   });
 
   it('leaves out an empty context', async () => {
     const log = await toGenerate();
     fireEvent.click(startButton());
-    await screen.findByTestId('agent-log');
+    await screen.findByTestId('run-view');
     expect(log.runs).toStrictEqual([{ name: 'My Sales Model', selection: [ref('orders')] }]);
   });
 
@@ -144,7 +144,7 @@ describe('starting a run', () => {
     await goToGenerate();
     expect(screen.getByText('Connections')).toBeInTheDocument();
     fireEvent.click(startButton());
-    await screen.findByTestId('agent-log');
+    await screen.findByTestId('run-view');
     expect(log.runs).toStrictEqual([
       { name: 'Both', selection: [ref('orders'), ref('orders', { connectionId: 'lake', database: 'raw', schema: '_root' })] },
     ]);
@@ -160,7 +160,7 @@ describe('starting a run', () => {
     fireEvent.click(nextToName());
     await goToGenerate();
     fireEvent.click(startButton());
-    await screen.findByTestId('agent-log');
+    await screen.findByTestId('run-view');
     expect(log.runs).toStrictEqual([{ name: 'Retried', selection: [table], dataImportId: 'import-ready-1' }]);
   });
 
@@ -172,7 +172,7 @@ describe('starting a run', () => {
     fireEvent.click(nextToName());
     await goToGenerate();
     fireEvent.click(startButton());
-    await screen.findByTestId('agent-log');
+    await screen.findByTestId('run-view');
     expect(log.runs[0]).not.toHaveProperty('dataImportId');
   });
 
@@ -187,17 +187,17 @@ describe('starting a run', () => {
     fireEvent.click(startButton());
     expect(screen.getByRole('button', { name: 'Starting Agent...' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Back' })).toBeDisabled();
-    expect(await screen.findByTestId('agent-log')).toHaveTextContent('slow-run');
+    expect(await screen.findByTestId('run-view')).toHaveTextContent('slow-run');
   });
 
   it('returns to the review when the run page asks to retry', async () => {
     const log = await toGenerate();
     fireEvent.click(startButton());
-    await screen.findByTestId('agent-log');
-    click('Retry run');
-    expect(screen.queryByTestId('agent-log')).not.toBeInTheDocument();
+    await screen.findByTestId('run-view');
+    click('Start again');
+    expect(screen.queryByTestId('run-view')).not.toBeInTheDocument();
     fireEvent.click(startButton());
-    await screen.findByTestId('agent-log');
+    await screen.findByTestId('run-view');
     expect(log.runs).toHaveLength(2);
   });
 });
@@ -220,7 +220,7 @@ describe('a run that cannot be created', () => {
     await waitFor(() => expect(alert).toHaveTextContent('The connection works. Start the agent again.'));
     expect(log.tests).toEqual(['wh']);
     fireEvent.click(startButton());
-    expect(await screen.findByTestId('agent-log')).toBeInTheDocument();
+    expect(await screen.findByTestId('run-view')).toBeInTheDocument();
   });
 
   it('says why that test failed', async () => {
@@ -254,7 +254,7 @@ describe('a run that cannot be created', () => {
     expect(alert).toHaveTextContent('The server is busy');
     expect(startButton()).toBeEnabled();
     fireEvent.click(startButton());
-    expect(await screen.findByTestId('agent-log')).toBeInTheDocument();
+    expect(await screen.findByTestId('run-view')).toBeInTheDocument();
   });
 });
 
@@ -272,7 +272,7 @@ describe('a generation context without a length limit (#642)', () => {
     fireEvent.change(contextField(), { target: { value: long } });
     await goToGenerate();
     fireEvent.click(startButton());
-    await screen.findByTestId('agent-log');
+    await screen.findByTestId('run-view');
     expect(long.length).toBeGreaterThan(100_000);
     expect((log.runs[0] as { contextParts: unknown }).contextParts).toStrictEqual(oneText(long));
   });
@@ -294,7 +294,7 @@ describe('a generation context without a length limit (#642)', () => {
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent(words);
     expect(within(alert).getByRole('button', { name: 'Change the context' })).toBeInTheDocument();
-    expect(screen.queryByTestId('agent-log')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('run-view')).not.toBeInTheDocument();
   });
 });
 
@@ -324,7 +324,7 @@ describe('a retried run (SMQ.14)', () => {
     await goToGenerate();
     await waitFor(() => expect(screen.getByRole('list', { name: 'Selected tables by connection' })).toHaveTextContent('Warehouse2 tables'));
     fireEvent.click(startButton());
-    await screen.findByTestId('agent-log');
+    await screen.findByTestId('run-view');
     expect(log.runs).toStrictEqual([
       { name: 'Retail sales', contextParts: oneText('Amounts are in cents.'), selection: [ref('orders'), ref('order.items')] },
     ]);

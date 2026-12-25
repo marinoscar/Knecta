@@ -3,7 +3,7 @@
  * paging, permissions, the tab's badge and the address of its state.
  */
 import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest';
-import { configure, screen, waitFor, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { useLocation } from 'react-router-dom';
@@ -12,7 +12,7 @@ import { render } from '../../../utils/test-utils';
 import OntologyDetailPage from '../../../../pages/OntologyDetailPage';
 import { ConfirmProvider } from '../../../../ui';
 import type { DoctorFinding, DoctorOverview } from '../../../../services/ontologyDoctor';
-import { finding, overview, run } from './fixtures';
+import { finding, overview, progressAt, run } from './fixtures';
 import { DOCTOR_POLL_MS } from '../../../../hooks/useOntologyDoctor';
 
 let denied: string[] = [];
@@ -24,15 +24,16 @@ vi.mock('react-router-dom', async () => {
 vi.mock('../../../../hooks/usePermissions', () => ({
   usePermissions: () => ({ hasPermission: (perm: string) => !denied.includes(perm) }),
 }));
-/** The real polling, every 25 ms: no test waits for the two seconds of a live check-up. */
+/** The real polling, every 25 ms: no test waits for the two seconds of a live check-up. The idle value index keeps its 15 seconds. */
 const pollIntervals: (number | undefined)[] = [];
-vi.mock('../../../../hooks/useOntologyBuildPolling', async (original) => {
-  const actual = await original<typeof import('../../../../hooks/useOntologyBuildPolling')>();
-  const useOntologyBuildPolling: typeof actual.useOntologyBuildPolling = (active, refresh, intervalMs) => {
-    if (active) pollIntervals.push(intervalMs);
-    actual.useOntologyBuildPolling(active, refresh, 25);
+vi.mock('../../../../hooks/usePolling', async (original) => {
+  const actual = await original<typeof import('../../../../hooks/usePolling')>();
+  const usePolling: typeof actual.usePolling = (fn, options) => {
+    if (options.intervalMs === 15_000) return actual.usePolling(fn, options);
+    if (options.active) pollIntervals.push(options.intervalMs);
+    return actual.usePolling(fn, { ...options, intervalMs: 25 });
   };
-  return { ...actual, useOntologyBuildPolling };
+  return { ...actual, usePolling };
 });
 vi.mock('cytoscape', () => import('../../../helpers/cytoscapeMock').then((m) => m.cytoscapeModule()));
 vi.mock('cytoscape-dagre', () => import('../../../helpers/cytoscapeMock').then((m) => m.dagreModule()));
@@ -95,7 +96,7 @@ function prepare() {
     }),
     http.post('*/api/ontologies/:id/doctor/runs', async ({ request }) => {
       posted.push(await request.json());
-      state = overview({ live: { runId: 'run-2', tier: 'quick', trigger: 'manual', status: 'running', progress: { stage: 'catalog', done: 1, total: 4 }, startedAt: null } });
+      state = overview({ live: { runId: 'run-2', tier: 'quick', trigger: 'manual', status: 'running', progress: progressAt('catalog'), startedAt: null } });
       return HttpResponse.json({ data: { runId: 'run-2', status: 'queued' } }, { status: 202 });
     }),
   );
@@ -129,9 +130,6 @@ async function expectNoMoreReads() {
 }
 
 const verdict = () => screen.findByRole('region', { name: 'Verdict' });
-
-// These tests render the whole ontology page. A wait ends as soon as its element is there.
-configure({ asyncUtilTimeout: 5000 });
 
 // The first render of the page in a file costs seconds on a busy machine. It is
 // paid here, so that it does not fall into the wait of whichever test is first.
@@ -298,9 +296,9 @@ describe('Doctor tab: states', () => {
     await user.click(screen.getByRole('button', { name: 'Run check-up' }));
     const progress = await screen.findByRole('region', { name: 'Check-up in progress' });
     expect(posted).toEqual([{ tier: 'quick' }]);
-    expect(within(progress).getByRole('status')).toHaveTextContent('Reading the tables and columns of the source · 1 of 4');
-    expect(within(progress).getByRole('progressbar', { name: 'Progress of the check-up' })).toHaveAttribute('aria-valuenow', '25');
-    expect(within(progress).getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
+    expect(within(progress).getByRole('status')).toHaveTextContent('Step 2 of 7: Read the tables and columns');
+    expect(within(progress).getByRole('progressbar', { name: 'Progress of the check-up' })).toHaveAttribute('aria-valuenow', '44');
+    expect(within(progress).getByRole('button', { name: 'Stop the check-up' })).toBeInTheDocument();
   });
 
   it('polls while the run is live, shows the result when it ends and stops polling', async () => {
@@ -423,17 +421,19 @@ describe('Doctor tab: states', () => {
     await waitFor(() => expect(posted).toEqual([{ tier: 'full' }]));
   });
 
-  it('counts the items of a full stage once their number is known', async () => {
-    const live = (done: number, total: number) => ({ runId: 'run-2', tier: 'full' as const, trigger: 'manual' as const, status: 'running' as const, progress: { stage: 'proving_relationships', done, total }, startedAt: null });
-    state = overview({ live: live(0, 0) });
+  it('counts the items of a full step once their number is known', async () => {
+    const live = (counts?: { done: number; total: number }) => ({ runId: 'run-2', tier: 'full' as const, trigger: 'manual' as const, status: 'running' as const, progress: progressAt('proving_relationships', counts), startedAt: null });
+    state = overview({ live: live() });
     renderTab();
     const progress = await screen.findByRole('region', { name: 'Check-up in progress' });
-    expect(progress).toHaveTextContent('The full examination is running');
-    expect(progress).not.toHaveTextContent(/\d of \d/);
-    expect(within(progress).getByRole('progressbar')).not.toHaveAttribute('aria-valuenow');
-    state = overview({ live: live(12, 40) });
-    await waitFor(() => expect(progress).toHaveTextContent('12 of 40 relationships'), { timeout: 5000 });
-    expect(within(progress).getByRole('progressbar')).toHaveAttribute('aria-valuenow', '30');
+    expect(within(progress).getByRole('heading', { name: 'Examining this ontology' })).toBeInTheDocument();
+    expect(progress).toHaveTextContent('Prove relationshipsWorking');
+    expect(within(progress).queryByRole('progressbar', { name: 'Prove relationships' })).not.toBeInTheDocument();
+    state = overview({ live: live({ done: 12, total: 40 }) });
+    await waitFor(() => expect(progress).toHaveTextContent('Prove relationships12 of 40'), { timeout: 5000 });
+    expect(within(progress).getByRole('progressbar', { name: 'Prove relationships' })).toHaveAttribute('aria-valuenow', '30');
+    // The whole run has the percentage of the API, not that of the step.
+    expect(within(progress).getByRole('progressbar', { name: 'Progress of the check-up' })).toHaveAttribute('aria-valuenow', '44');
   }, 10_000);
 });
 
@@ -523,6 +523,43 @@ describe('Doctor tab: full examination', () => {
   });
 });
 
+describe('Doctor tab: stopping a check-up (#824)', () => {
+  let cancelled: string[];
+  beforeEach(() => {
+    cancelled = [];
+    state = overview({ live: { runId: 'run-2', tier: 'quick', trigger: 'manual', status: 'running', progress: progressAt('catalog'), startedAt: null } });
+    server.use(
+      http.post('*/api/ontologies/:id/doctor/runs/:runId/cancel', ({ params }) => {
+        cancelled.push(String(params.runId));
+        state = overview();
+        return HttpResponse.json({ data: { runId: params.runId, status: 'cancelled' } });
+      }),
+    );
+  });
+
+  it('asks first, and stops the run only when confirmed', async () => {
+    const { user } = renderTab();
+    await user.click(await screen.findByRole('button', { name: 'Stop the check-up' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Stop this check-up?' });
+    await user.click(within(dialog).getByRole('button', { name: 'Keep it running' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(cancelled).toEqual([]);
+
+    await user.click(screen.getByRole('button', { name: 'Stop the check-up' }));
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Stop the check-up' }));
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Check-up in progress' })).not.toBeInTheDocument());
+    expect(cancelled).toEqual(['run-2']);
+  });
+
+  it('says that the run had already ended', async () => {
+    server.use(http.post('*/api/ontologies/:id/doctor/runs/:runId/cancel', () => HttpResponse.json({ code: 'DOCTOR_NOT_LIVE', message: 'x' }, { status: 409 })));
+    const { user } = renderTab();
+    await user.click(await screen.findByRole('button', { name: 'Stop the check-up' }));
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Stop the check-up' }));
+    expect(await screen.findByText('This check-up has already ended.')).toBeInTheDocument();
+  });
+});
+
 describe('Doctor tab: permissions', () => {
   it('shows the diagnosis and no run button without ontologies:write', async () => {
     denied = ['ontologies:write'];
@@ -536,7 +573,7 @@ describe('Doctor tab: permissions', () => {
 
   it('offers no run and no cancel of a live run without ontologies:write', async () => {
     denied = ['ontologies:write'];
-    state = overview({ latest: null, live: { runId: 'run-2', tier: 'quick', trigger: 'manual', status: 'running', progress: null, startedAt: null } });
+    state = overview({ latest: null, live: { runId: 'run-2', tier: 'quick', trigger: 'manual', status: 'running', progress: progressAt('catalog'), startedAt: null } });
     renderTab();
     const progress = await screen.findByRole('region', { name: 'Check-up in progress' });
     expect(within(progress).queryByRole('button')).not.toBeInTheDocument();
@@ -568,6 +605,30 @@ describe('Doctor tab: the tab, its badge and its addresses', () => {
     await user.click(tab);
     expect(address().get('section')).toBe('doctor');
     expect(await verdict()).toBeInTheDocument();
+  });
+
+  const liveRun = { runId: 'run-2', tier: 'quick' as const, trigger: 'schedule' as const, status: 'running' as const, progress: progressAt('warehouse', {}, { startedBy: null }), startedAt: null };
+
+  it('marks the tab and shows the step on the header while a check-up runs, on every tab, until it ends', async () => {
+    state = overview({ live: liveRun });
+    renderTab('/ontologies/onto-1?section=verified');
+    const tab = await screen.findByRole('tab', { name: 'Doctor, check-up running, 2 breaking findings' });
+    expect(within(tab).getByTestId('tab-running-mark')).toBeInTheDocument();
+    expect(screen.getByText('Check-up running')).toBeInTheDocument();
+    expect(screen.getByText('Step 3 of 7 · Check the warehouse')).toBeInTheDocument();
+    expect(screen.getByRole('progressbar', { name: 'Progress of the check-up' })).toHaveAttribute('aria-valuenow', '44');
+    state = overview();
+    expect(await screen.findByRole('tab', { name: 'Doctor, 2 breaking findings' })).toBeInTheDocument();
+    expect(screen.queryByText('Check-up running')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('tab-running-mark')).not.toBeInTheDocument();
+  });
+
+  it('shows only the chip on the header of the Doctor tab, where the card is', async () => {
+    state = overview({ live: liveRun });
+    renderTab();
+    expect(await screen.findByRole('region', { name: 'Check-up in progress' })).toHaveTextContent('Step 3 of 7: Check the warehouse · Scheduled');
+    expect(screen.getByText('Check-up running')).toBeInTheDocument();
+    expect(screen.getAllByRole('progressbar', { name: 'Progress of the check-up' })).toHaveLength(1);
   });
 
   it('shows no badge without a breaking finding', async () => {
@@ -698,6 +759,33 @@ describe('Doctor tab: the tab, its badge and its addresses', () => {
     expect(await screen.findByText('This finding is not in the latest check-up')).toBeInTheDocument();
   });
 
+  it.each([
+    ['started', 202, 'The stored values are being refreshed'],
+    ['found running (409)', 409, 'The stored values are already being refreshed'],
+  ])('shows in the header the refresh of the stored values that a treatment %s', async (_as, code, message) => {
+    let started = false;
+    const values = () => ({
+      ontologyId: 'onto-1', enabled: true, state: 'idle', progress: null, lastRefreshedAt: null, fieldsIndexed: 0, fieldsSkipped: 0, valuesStored: 0, fields: [],
+      refresh: started
+        ? { kind: 'value_refresh', status: 'running', percent: 15, stepIndex: 1, stepCount: 1, steps: [{ key: 'index_fields', state: 'running', done: 3, total: 20, errorCode: null }], startedAt: '2026-12-25T10:00:00Z', finishedAt: null, updatedAt: '2026-12-25T10:00:00Z', startedBy: null, errorCode: null, canCancel: false, canRetry: false }
+        : null,
+    });
+    server.use(
+      http.get('*/api/ontologies/:id/values', () => HttpResponse.json({ data: values() })),
+      http.post('*/api/ontologies/:id/values/refresh', () => {
+        started = true;
+        return code === 202
+          ? HttpResponse.json({ data: values() }, { status: 202 })
+          : HttpResponse.json({ code: 'VALUE_INDEX_REFRESHING', message: 'The value index of this ontology is already being refreshed' }, { status: 409 });
+      }),
+    );
+    serveFindings([finding({ id: 'v', treatment: { action: 'refresh_value_index', params: {}, alternatives: [] } })]);
+    const { user } = renderTab();
+    await user.click(await screen.findByRole('button', { name: 'Refresh stored values' }));
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(await screen.findByText('Indexing values · 3 of 20 fields')).toBeInTheDocument();
+  });
+
   it('rebuilds through the page confirmation from a treatment', async () => {
     const { user } = renderTab();
     const whole = await screen.findByRole('region', { name: 'Whole ontology' });
@@ -773,5 +861,48 @@ describe('a check-up over several connections (#648)', () => {
     expect(await screen.findByRole('link', { name: 'Open connections' })).toHaveAttribute('href', '/connections');
     expect(screen.queryByText(/^Connection:/)).not.toBeInTheDocument();
     expect(modelReads).toBe(0);
+  });
+});
+
+describe('Doctor tab when a poll fails (#814)', () => {
+  const live = { runId: 'run-2', tier: 'quick' as const, trigger: 'manual' as const, status: 'running' as const, progress: progressAt('catalog'), startedAt: null };
+  let status: number;
+
+  beforeEach(() => {
+    status = 200;
+    state = overview({ live });
+    server.use(
+      http.get('*/api/ontologies/:id/doctor', () => {
+        overviewReads += 1;
+        return status === 200 ? HttpResponse.json({ data: state }) : HttpResponse.json({ message: status === 404 ? 'Ontology not found' : 'down' }, { status });
+      }),
+    );
+  });
+
+  it('keeps the check-up on screen and shows the notice, not an error, then clears it', async () => {
+    renderTab();
+    await verdict();
+    status = 500;
+
+    const lost = await screen.findByText('Connection lost.');
+    expect(lost.closest('[role="status"]')).toHaveTextContent('This does not stop the check-up.');
+    const card = screen.getByRole('region', { name: 'Check-up in progress' });
+    expect(card).toContainElement(lost);
+    expect(card).toHaveTextContent(/Step 2 of 7.* · last update at \d\d:\d\d:\d\d/);
+    expect(screen.queryByText('down')).not.toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Verdict' })).toBeInTheDocument();
+
+    status = 200;
+    await waitFor(() => expect(screen.queryByText('Connection lost.')).not.toBeInTheDocument());
+  });
+
+  it('tells a deleted ontology as an error and stops polling', async () => {
+    renderTab();
+    await verdict();
+    status = 404;
+
+    expect(await screen.findByText('Ontology not found')).toBeInTheDocument();
+    expect(screen.queryByText('Connection lost.')).not.toBeInTheDocument();
+    await expectNoMoreReads();
   });
 });

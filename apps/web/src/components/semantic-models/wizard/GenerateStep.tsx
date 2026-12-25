@@ -1,24 +1,25 @@
-/** Step 3: review and start the run, then follow it (`RunFollow`, #646). */
+/** Step 3: review and start the run, then follow it (`RunProgressView`, #822). */
 import { Alert, Box, Button, Card, CardContent, CircularProgress, Paper, Typography } from '@mui/material';
 import { ArrowBack as BackIcon, PlayArrow as PlayArrowIcon } from '@mui/icons-material';
-import type { ContextPartInput } from '../../../services/semanticModelSuggestions';
-import { sourcesOfSelection } from '../runs/runSources';
-import { RunFollow } from './RunFollow';
+import type { RunWithReport } from '../../../services/semanticModelRuns';
+import { RunProgressView } from '../runs/RunProgressView';
 import { runErrorMessage } from './runErrors';
 import type { TablePicker } from './useTablePicker';
 
 export interface GenerateStepProps {
   picker: TablePicker;
   modelName: string;
-  /** The context the run was given, for its size. */
-  context: () => readonly ContextPartInput[];
   runId: string | null;
+  /** The run as the reloaded page read it. */
+  run: RunWithReport | null;
   isStarting: boolean;
   /** Why the run could not be created. */
   error: unknown;
   onStart: () => void;
   onRetry: () => void;
   onExit: () => void;
+  /** The run saved its model. */
+  onReady: (semanticModelId: string) => void;
   onBack: () => void;
   onChangeTables: () => void;
 }
@@ -26,12 +27,29 @@ export interface GenerateStepProps {
 const n = (v: number) => v.toLocaleString('en-US');
 const tablesOf = (v: number) => `${n(v)} ${v === 1 ? 'table' : 'tables'}`;
 
-export function GenerateStep({ picker, modelName, context, runId, isStarting, error, onStart, onRetry, onExit, onBack, onChangeTables }: GenerateStepProps) {
+export function GenerateStep({ picker, modelName, runId, run, isStarting, error, onStart, onRetry, onExit, onReady, onBack, onChangeTables }: GenerateStepProps) {
   const { selection, nameOf } = picker;
   const names = selection.connectionIds.map(nameOf);
 
   if (runId) {
-    return <RunFollow key={runId} runId={runId} name={modelName.trim()} sources={sourcesOfSelection(selection.tables.values())} nameOf={nameOf} context={context()} onRetry={onRetry} onExit={onExit} />;
+    return (
+      <RunProgressView
+        key={runId}
+        runId={runId}
+        run={run}
+        nameOf={nameOf}
+        notifies
+        onEnded={({ outcome, semanticModelId }) => {
+          if (outcome === 'completed' && semanticModelId) onReady(semanticModelId);
+        }}
+        onStartAgain={onRetry}
+        endActions={
+          <Button key="back" variant="outlined" onClick={onExit}>
+            Back to Semantic models
+          </Button>
+        }
+      />
+    );
   }
 
   const problem = error ? runErrorMessage(error, nameOf) : null;

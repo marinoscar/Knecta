@@ -130,6 +130,7 @@ test('what a message does not hold is null', () => {
   for (const key of ['seconds', 'modelCalls', 'tokens', 'tier', 'signals', 'guards', 'resolvedQuestion', 'periodCoverage', 'research', 'clarificationQuestions', 'investigationMode']) assert.equal(s[key], null, key);
   assert.equal(s.queries, 0);
   assert.equal(summarizeMessage({ status: 'failed', metadata: { error: 'llm_timeout' } }).queries, null);
+  assert.equal(summarizeMessage({ status: 'cancelled', metadata: {} }).queries, null);
   assert.equal(summarizeMessage(undefined).queries, null);
   assert.deepEqual(summarizeMessage({ status: 'complete', metadata: { research: {} } }).research.budget, null);
 });
@@ -207,7 +208,7 @@ test('forEachLimit keeps to the limit and visits all', async () => {
 
 test('only answered questions give exit code 0', () => {
   assert.equal(exitCode([{ status: 'complete' }]), 0);
-  for (const status of ['failed', 'timed_out', 'clarification_needed', 'error']) assert.equal(exitCode([{ status: 'complete' }, { status }]), 1);
+  for (const status of ['failed', 'cancelled', 'timed_out', 'clarification_needed', 'error']) assert.equal(exitCode([{ status: 'complete' }, { status }]), 1);
 });
 
 test('chatIdsOf takes only chat ids from a results file', () => {
@@ -381,6 +382,17 @@ test('a failed answer skips its follow-ups; a refusal is recorded by its code on
   assert.equal(state.posts.filter((p) => p.chat === 'Field test A2').length, 1);
   assert.deepEqual(results(out).map((q) => q.status), ['complete', 'failed']);
   assert.equal(results(out)[1].turns[0].error, 'llm_timeout');
+});
+
+test('an answer that somebody stopped ends its question at once', async () => {
+  const { state, url } = await fakeKnecta(async ({ open, chat, end }) => {
+    open();
+    end(chat.name.endsWith('A2') ? 'cancelled' : 'complete');
+  });
+  const out = newOut();
+  assert.equal((await start(url, out, '--group', 'A')).status, 1);
+  assert.equal(state.posts.filter((p) => p.chat === 'Field test A2').length, 1);
+  assert.deepEqual(results(out).map((q) => q.status), ['complete', 'cancelled']);
 });
 
 test('nothing runs without --yes, a usable token, address and ontology, or into a used folder', async () => {

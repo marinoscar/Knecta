@@ -61,9 +61,18 @@ export const KEY_NOT_UNIQUE = 'key_not_unique';
 /** A key column holds a null. */
 export const KEY_HAS_NULLS = 'key_has_nulls';
 
+/** Only the datasets whose query ran with zero rows, with the columns it gave. */
+function datasetsToProve({ model, sources, reads }: Pick<QueryDatasetProofInput, 'model' | 'sources' | 'reads'>) {
+  const ran = new Map(reads.flatMap((r) => (r.dryRun.status === 'ok' ? [[r.dataset, r.dryRun.columns] as const] : [])));
+  return { ran, elements: queryDatasetsOf(model, sources).filter((d) => ran.has(d.name)) };
+}
+
+/** How many datasets `runQueryDatasetProofs` examines. */
+export const countQueryDatasetProofs = (input: Pick<QueryDatasetProofInput, 'model' | 'sources' | 'reads' | 'max'>): number =>
+  Math.min(input.max, datasetsToProve(input).elements.length);
+
 export async function runQueryDatasetProofs(ctx: FullCheckContext, input: QueryDatasetProofInput): Promise<FullCheckResult> {
-  const ran = new Map(input.reads.flatMap((r) => (r.dryRun.status === 'ok' ? [[r.dataset, r.dryRun.columns] as const] : [])));
-  const elements = queryDatasetsOf(input.model, input.sources).filter((d) => ran.has(d.name));
+  const { ran, elements } = datasetsToProve(input);
 
   const findingOf = (dataset: string, code: DoctorFindingCode, severity: DoctorSeverity, evidence: DoctorEvidence, cause?: string): RawFinding => {
     // The cause is part of the identity: another failure under the same dataset is another finding

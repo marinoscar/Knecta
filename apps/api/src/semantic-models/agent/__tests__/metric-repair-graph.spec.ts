@@ -2,9 +2,10 @@
  * #563: the portable rewrite and the one repair in the generation graph, with
  * a stubbed model and a stubbed warehouse that, like Snowflake, has no FILTER.
  */
+import { NO_PROGRESS } from '../run-progress';
 import { Logger } from '@nestjs/common';
 import { buildAgentGraph } from '../graph';
-import { service, stubDiscovery, stubLlm, stubPrisma, oneSource } from './helpers/generation-stubs';
+import { stubDiscovery, stubLlm, stubPrisma, oneSource } from './helpers/generation-stubs';
 
 /** Stands for a warehouse value quoted in an error. */
 const SENTINEL = 'SENTINEL_VALUE';
@@ -56,7 +57,7 @@ async function generate(metrics: unknown[], repairAnswer: unknown) {
   });
   const events: unknown[] = [];
   const graph = buildAgentGraph(
-    llm as any, discovery, prisma as any, service as any, 'run-1', (e) => void events.push(e),
+    llm as any, discovery, prisma as any, NO_PROGRESS, 'run-1', (e) => void events.push(e),
   );
   await graph.invoke({
     ...oneSource(['public.orders', 'public.customers'], { dbType: 'snowflake' }), userId: 'user-1', runId: 'run-1', modelName: 'Shop',
@@ -74,7 +75,6 @@ describe('metrics a warehouse without FILTER runs (#563)', () => {
   let logs: string[];
   beforeEach(() => {
     logs = [];
-    service.updateRunProgress.mockClear();
     for (const level of ['log', 'warn', 'error', 'debug', 'verbose'] as const) {
       jest.spyOn(Logger.prototype, level).mockImplementation(((...args: unknown[]) => void logs.push(args.map(String).join(' '))) as any);
     }
@@ -83,7 +83,7 @@ describe('metrics a warehouse without FILTER runs (#563)', () => {
 
   /** Everything a run leaves behind that may hold neither a formula nor an error. */
   const clean = (t: Awaited<ReturnType<typeof generate>>) => {
-    const out = JSON.stringify([logs, t.rows.map((r) => r.evidence), t.run.report, service.updateRunProgress.mock.calls, t.events]);
+    const out = JSON.stringify([logs, t.rows.map((r) => r.evidence), t.run.report, t.events]);
     expect(out).not.toMatch(new RegExp(`${SENTINEL}|syntax error`));
     expect(out).not.toMatch(/(SUM|COUNT)\(/i);
   };

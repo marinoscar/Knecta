@@ -631,6 +631,17 @@ Known false rejections: a bare column named like a write keyword (`update`, `int
 | S3 / Azure Blob (DuckDB) | In-memory session (no database file to open read-only). Before agent SQL runs: `disabled_filesystems = 'LocalFileSystem'` (no server files can be read or written), extension auto-install and auto-load off, `lock_configuration = true` (no statement can undo it). The lock is applied once when the session opens and lasts for the session's life, so a pooled session stays locked. A second statement is refused by the validator | 120 s (`LAKE_STATEMENT_TIMEOUT_MS`), or the caller's `statementTimeoutMs`. DuckDB has no statement timeout setting, so the session's process is killed at the limit ("DuckDB time limit" below). The row cap bounds what is read |
 | MySQL, SQL Server, Databricks | No agent SQL path: these drivers implement only the connection test, and schema discovery (`getDiscoveryDriver`) refuses them. When discovery is added, the driver must call `validateReadOnly` and add: MySQL `START TRANSACTION READ ONLY` and `max_execution_time`; SQL Server no session-level read-only mode (use a read-only login, `db_datareader`), a request timeout; Databricks no read-only session mode (grant `SELECT` only), `SET STATEMENT_TIMEOUT = 30` | n/a |
 
+**When a request runs out of time (#828).** At the end of the 50 s of a request ([ARCHITECTURE.md](../ARCHITECTURE.md#request-flow)) the driver stops the statement that is running:
+
+| Driver | What stops the statement |
+|---|---|
+| PostgreSQL | A cancel request on a connection of its own; the session is closed |
+| Snowflake | `statement.cancel()`; the connection is closed |
+| S3 / Azure Blob (DuckDB) | The process of the session is killed ("DuckDB time limit" below) |
+| SQL Server (connection test only) | `request.cancel()`. The connection and the statement also have 10 s each |
+| Databricks (connection test only) | `operation.cancel()`, once the server has given the handle of the statement; a session that opens too late sends none |
+| MySQL (connection test only) | Not cancelled: that takes `KILL QUERY` from a second login. The statement carries `MAX_EXECUTION_TIME(10000)`, so the server stops it after 10 s (MariaDB ignores the hint), and the connection is closed |
+
 The validator runs before every pooled execution and every dry run as well: `DiscoveryService` calls it before it takes a session from the pool, and each session method calls it again before sending the statement.
 
 `apps/api/src/connections/drivers/__tests__/read-only-drivers.spec.ts` checks that every driver returned by `getDiscoveryDriver` rejects a write before connecting, and that MySQL, SQL Server and Databricks have no agent SQL path.

@@ -27,6 +27,7 @@ jobs:
       scripts: ${{ steps.filter.outputs.scripts }}
       api: ${{ steps.filter.outputs.api }}
       web: ${{ steps.filter.outputs.web }}
+      long-running: ${{ steps.filter.outputs.long-running }}
       cli: ${{ steps.filter.outputs.cli }}
       ossie: ${{ steps.filter.outputs.ossie }}
       docker-api: ${{ steps.filter.outputs.docker-api }}
@@ -56,6 +57,8 @@ jobs:
               - 'AGENTS.md'
               - 'CLAUDE.md'
               - 'scripts/**'
+              - 'infra/nginx/nginx.conf'
+              - 'infra/deploy/knecta.conf'
             api:
               - *ci
               - *deps
@@ -64,6 +67,9 @@ jobs:
               - *ci
               - *deps
               - 'apps/web/**'
+            long-running:
+              - 'scripts/e2e/**'
+              - 'tests/e2e/**'
             # The CLI tests also read two files of the API (test/commands/doctor.spec.ts).
             cli:
               - *ci
@@ -104,6 +110,9 @@ jobs:
 
       - name: Check CLAUDE.md imports AGENTS.md without duplication
         run: node scripts/check-agent-sync.mjs
+
+      - name: Check that the links and images of the documents resolve
+        run: node scripts/check-doc-links.mjs
 
       - name: Unit tests of the repo scripts
         run: npm run test:scripts
@@ -289,20 +298,40 @@ jobs:
       # dataset-query-e2e: datasets from a query, over one connection and over
       # two, from the query to an answer and an Ontology Doctor finding (#677,
       # epic #666).
+      # benchmark-suite-jobs: suite, generated, pack and check operations that a
+      # stopped process left, ended by another one (#829). PostgreSQL only.
       - name: Run the benchmarks end-to-end test
         run: >-
           npx jest --config ./test/jest.config.js -w 1
           benchmarks-e2e.pg research-e2e.pg multi-connection-e2e.pg benchmark-generated-semantics.pg
-          dataset-query-e2e.pg
+          dataset-query-e2e.pg 'benchmark-suite-jobs\.pg'
         working-directory: apps/api
         env:
           BENCHMARK_SUITE_IT: '1'
+
+      # Every long-running process over real API processes: a dropped
+      # connection, a SIGKILL and a restart, and two processes at once (#832).
+      # It empties its database, so it has its own; `prisma migrate deploy`
+      # creates it.
+      - name: Apply migrations to the long-running database
+        run: npm run prisma:migrate
+        working-directory: apps/api
+        env:
+          POSTGRES_DB: long_running_it
+
+      - name: Run the long-running work test
+        run: npx jest --config ./test/jest.config.js -w 1 'long-running\.pg'
+        working-directory: apps/api
+        env:
+          LONG_RUNNING_IT_DATABASE: long_running_it
+          BENCHMARK_DB_NAME: knecta_benchmark_long_running
 
   # Datasets from a query (epic #666, #677) on a real PostgreSQL: authoring and
   # checks, the query test, proofs, the readers of a model, queries over two
   # connections (DuckDB), the Data Agent's executor and the datasets-only
   # rule of a model of tables (#736). Also the relationship proof over tables
-  # (#315, #759) and the top values and unique keys of a table profile (#756, #775).
+  # (#315, #759) and the top values and unique keys of a table profile (#756, #775),
+  # and the cancel and rollback of a request that ran out of time (#828).
   # Each spec is opt-in by its own variable, set here. The whole path through the HTTP API
   # (dataset-query-e2e.pg) runs in "Benchmarks End to End (fake model)".
   # No Neo4j, no provider key.
@@ -342,6 +371,7 @@ jobs:
       QUERY_CROSS_ADV_PG_PORT: '5432'
       QUERY_CROSS_ADV_PG_PASSWORD: postgres
       DRIVER_NAMES_IT_DATABASE: postgres
+      REQUEST_BUDGET_IT_DATABASE: postgres
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -366,6 +396,7 @@ jobs:
           'dataset-query-cross-source-fidelity\.adversarial\.pg'
           'semantic-model-relationship-proof\.pg'
           'semantic-model-profile-values\.pg'
+          'request-budget\.pg'
         working-directory: apps/api
 
       # A driver reads the table it is asked for, whatever its name (#740).
@@ -469,6 +500,21 @@ jobs:
         run: npx jest --config ./test/jest.config.js -w 1 'ontology-doctor.*\.(pg|e2e)'
         working-directory: apps/api
 
+      # A data import that outlives its connection, is cancelled and runs once
+      # at a time (#818), on the same PostgreSQL. `migrate deploy` creates the database.
+      - name: Run the data import run specs
+        run: |
+          npx prisma migrate deploy
+          npx jest --config ./test/jest.config.js -w 1 'data-imports-runs\.pg'
+        working-directory: apps/api
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/data_import_runs
+          DATA_IMPORT_RUNS_IT_DATABASE: data_import_runs
+          POSTGRES_HOST: 127.0.0.1
+          POSTGRES_PORT: '5432'
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+
       # Semantic model authoring (epic #618) on the same servers. The story of
       # test/semantic-model-authoring.e2e.spec.ts builds its ontology here:
       # with CI set it never skips the steps that need Neo4j. The other specs
@@ -510,17 +556,79 @@ jobs:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
 
+      # The stored progress and end of a value index refresh (#825): a second
+      # process, simultaneous starts, cancellation and a stopped process.
+      # `migrate deploy` creates the database.
+      - name: Run the value index refresh specs
+        run: |
+          npx prisma migrate deploy
+          npx jest --config ./test/jest.config.js -w 1 'value-refresh\.pg'
+        working-directory: apps/api
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/value_refresh
+          VALUE_REFRESH_IT_DATABASE: value_refresh
+          POSTGRES_HOST: 127.0.0.1
+          POSTGRES_PORT: '5432'
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+
       # Deleting an ontology on a real PostgreSQL and Neo4j (#744): the background
       # steps, a dead or slow worker, failures and races with every other writer,
       # the preview's counts and the semantic model that is in use.
+      # The same for the deletion of a semantic model (#826).
       - name: Run the ontology deletion specs
         run: |
           npx prisma migrate deploy
-          npx jest --config ./test/jest.config.js -w 1 'ontology-deletion\.pg' 'ontology-deletion-preview\.pg' 'semantic-model-in-use\.pg' 'ontology-build-claims\.pg'
+          npx jest --config ./test/jest.config.js -w 1 'ontology-deletion\.pg' 'ontology-deletion-preview\.pg' 'semantic-model-deletion\.pg' 'semantic-model-in-use\.pg' 'ontology-build-claims\.pg'
         working-directory: apps/api
         env:
           DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/ontology_deletion
           ONTOLOGY_DELETION_IT_DATABASE: ontology_deletion
+          POSTGRES_HOST: 127.0.0.1
+          POSTGRES_PORT: '5432'
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+
+      # Semantic runs, answers and imports left running by a stopped API (#819):
+      # the sweep, two processes and shutdown. `migrate deploy` creates the database.
+      - name: Run the interrupted work specs
+        run: |
+          npx prisma migrate deploy
+          npx jest --config ./test/jest.config.js -w 1 'interrupted-work\.pg'
+        working-directory: apps/api
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/interrupted_work
+          INTERRUPTED_WORK_IT_DATABASE: interrupted_work
+          POSTGRES_HOST: 127.0.0.1
+          POSTGRES_PORT: '5432'
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+
+      # Synonym suggestions as background jobs (#827): one live job, cancel,
+      # time limit, a stopped API, retention. `migrate deploy` creates the database.
+      - name: Run the synonym suggestion job specs
+        run: |
+          npx prisma migrate deploy
+          npx jest --config ./test/jest.config.js -w 1 'semantic-model-synonym-jobs\.pg'
+        working-directory: apps/api
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/synonym_jobs
+          SYNONYM_JOBS_IT_DATABASE: synonym_jobs
+          POSTGRES_HOST: 127.0.0.1
+          POSTGRES_PORT: '5432'
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+
+      # The work in progress of one person (#830): the query of each job type.
+      # `migrate deploy` creates the database.
+      - name: Run the work in progress spec
+        run: |
+          npx prisma migrate deploy
+          npx jest --config ./test/jest.config.js -w 1 'my-jobs\.pg'
+        working-directory: apps/api
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/my_jobs
+          MY_JOBS_IT_DATABASE: my_jobs
           POSTGRES_HOST: 127.0.0.1
           POSTGRES_PORT: '5432'
           POSTGRES_USER: postgres
@@ -586,6 +694,63 @@ jobs:
       - name: Browser end-to-end test (headful, virtual display)
         # Builds the API and the web app, starts a throwaway stack, drives Chromium.
         run: xvfb-run -a node scripts/e2e-password.mjs --build
+
+  # Long-running work in the browser (#832, epic #812): the network drops and
+  # the page is reloaded in the middle of five background processes, in a
+  # headful Chromium against the real API and web app. Stand-ins for the model
+  # and the bucket, no provider key.
+  long-running-e2e:
+    name: Long-running Work in the Browser
+    needs: changes
+    if: needs.changes.outputs.api == 'true' || needs.changes.outputs.web == 'true' || needs.changes.outputs.long-running == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+      neo4j:
+        image: neo4j:5
+        env:
+          NEO4J_AUTH: neo4j/knecta-neo4j
+        ports:
+          - 7687:7687
+        options: >-
+          --health-cmd "cypher-shell -u neo4j -p knecta-neo4j 'RETURN 1'"
+          --health-interval 10s
+          --health-timeout 10s
+          --health-retries 20
+          --health-start-period 20s
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node and dependencies
+        uses: ./.github/actions/setup-node-deps
+
+      - name: Generate Prisma Client
+        run: npx prisma generate
+        working-directory: apps/api
+
+      - name: Install the Playwright runner and Chromium
+        run: |
+          npm install --no-audit --no-fund
+          npx playwright install --with-deps chromium
+        working-directory: tests/e2e
+
+      - name: Browser end-to-end test (headful, virtual display)
+        # Builds the API and the web app, starts a throwaway stack, drives Chromium.
+        run: xvfb-run -a node scripts/e2e/long-running.mjs --build
 
   web:
     name: Web Tests (${{ matrix.shard }}/${{ strategy.job-total }})
@@ -689,7 +854,7 @@ jobs:
     # Always reports, so it can be the single required check: a job skipped by
     # the path filter passes, a failed or cancelled one fails.
     if: always()
-    needs: [changes, scripts, typecheck, cli, api, ossie-conformance, benchmarks-e2e, dataset-query-integration, ontology-doctor-e2e, password-e2e, web, docker-api, docker-web]
+    needs: [changes, scripts, typecheck, cli, api, ossie-conformance, benchmarks-e2e, dataset-query-integration, ontology-doctor-e2e, password-e2e, long-running-e2e, web, docker-api, docker-web]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

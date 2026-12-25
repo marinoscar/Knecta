@@ -272,6 +272,7 @@ export const SystemSettingsSchema = component(
         maxCandidates: z.number(),
       }),
       llm: z.object({
+        callTimeoutSeconds: z.number().describe('Time of one model request of a suggestion or a draft; 0 = no limit.'),
         maxOutputTokens: z.number().describe('Most output tokens of one model call, reasoning included; 0 means no limit.'),
       }),
       traces: z.object({

@@ -243,7 +243,7 @@ describe('useAllowlist', () => {
         expect(result.current.isLoading).toBe(false);
       });
 
-      expect(result.current.error).toBe('Failed to fetch allowlist');
+      expect(result.current.error).toBe('Failed to load allowlist');
       expect(result.current.entries).toEqual([]);
     });
 
@@ -966,7 +966,7 @@ describe('useAllowlist', () => {
       });
 
       await waitFor(() => {
-        expect(result.current.error).toBe('Failed to fetch allowlist');
+        expect(result.current.error).toBe('Failed to load allowlist');
       });
     });
   });

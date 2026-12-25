@@ -1,12 +1,23 @@
 import {
   BadRequestException,
   ConflictException,
+  HttpException,
   Injectable,
   Logger,
   NotFoundException,
   Optional,
 } from '@nestjs/common';
+import { HttpAdapterHost } from '@nestjs/core';
 import { Prisma } from '@prisma/client';
+import { randomUUID } from 'crypto';
+import { abandoned } from '../../common/jobs/job-claim';
+import { JobRecorder, rowHooks } from '../../common/jobs/job-recorder';
+import { JobRunner } from '../../common/jobs/job-runner';
+import { JOB_STARTER_SELECT } from '../../common/jobs/job-steps';
+import { LIVE_FIRST, type MyJobRow, type MyJobsQuery } from '../../common/jobs/my-jobs';
+import { PERMISSIONS } from '../../common/constants/roles.constants';
+import { errorKind } from '../../common/utils/error-kind';
+import { WriteRefusedError } from '../../common/utils/write-refused-error';
 import { PrismaService } from '../../prisma/prisma.service';
 import { DiscoveryService } from '../../discovery/discovery.service';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
@@ -36,7 +47,17 @@ import type {
   ValueMatch,
   ValueMatchType,
 } from './value-index.types';
-import { assertNotDeleting, isOntologyDeleting, lockUnlessDeleting, ontologyDeleting } from '../deletion/deletion-guard';
+import { assertNotDeleting, isOntologyDeleting, lockUnlessDeleting } from '../deletion/deletion-guard';
+import {
+  cancelValueRefreshes,
+  INDEX_FIELDS,
+  interruptedRefresh,
+  REFRESH_STEPS,
+  toRefreshRow,
+  VALUE_INDEX_REFRESHING,
+  VALUE_REFRESH,
+  type RefreshState,
+} from './value-refresh';
 import { definitionOf } from '../../semantic-models/elements/element-document';
 import { connectionOfDataset } from '../../semantic-models/sources/run-sources';
 import { MODEL_SOURCES_INCLUDE, toModelSources, type ModelSource } from '../../semantic-models/sources/source-rows';
@@ -56,13 +77,8 @@ const INSERT_CHUNK = 1000;
 const WRITE_TX_OPTIONS = { maxWait: 10_000, timeout: 60_000 };
 const MATCH_TYPE_ORDER: Record<ValueMatchType, number> = { exact: 0, prefix: 1, trigram: 2 };
 
-interface JobProgress {
-  fieldsDone: number;
-  fieldsTotal: number;
-  startedAt: Date;
-  /** The ontology is being deleted. */
-  stopped?: boolean;
-}
+/** A refresh this process holds: its progress, and the proof that it may go on. */
+type RefreshJob = JobRecorder<RefreshState>;
 
 /** A field to read, and the connection it is read on. */
 interface LocatedCandidate {
@@ -114,6 +130,7 @@ interface MatchRow {
  * through its query, in a read-only session of its own and behind the
  * read-only validator; a stored query that no longer passes the rules of a
  * dataset query is skipped with a reason and reaches no warehouse (#673).
+ * Its progress and outcome are a row of `ontology_value_refreshes` (#825).
  * A time field stores no value, but the earliest and latest date it covers
  * (#854), read on the same path and under the same deny patterns.
  * Matching at question time
@@ -125,14 +142,67 @@ interface MatchRow {
 @Injectable()
 export class ValueIndexService {
   private readonly logger = new Logger(ValueIndexService.name);
-  private readonly jobs = new Map<string, JobProgress>();
+  private readonly jobs: JobRunner;
   private trigramAvailable: Promise<boolean> | null = null;
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly discoveryService: DiscoveryService,
     @Optional() private readonly systemSettingsService?: SystemSettingsService,
-  ) {}
+    @Optional() host?: HttpAdapterHost,
+    @Optional() jobs?: JobRunner,
+  ) {
+    this.jobs = jobs ?? new JobRunner(host);
+    this.jobs.register({
+      name: VALUE_REFRESH,
+      noun: 'value index refreshes',
+      findAbandoned: async () => {
+        const rows = await this.prisma.ontologyValueRefresh.findMany({ where: abandoned(), select: { ontologyId: true, steps: true } });
+        return (rows ?? []).map(({ ontologyId, steps }) => ({ id: ontologyId, steps }));
+      },
+      onAbandoned: 'interrupt',
+      recover: async ({ id, steps }) => {
+        const { count } = await this.prisma.ontologyValueRefresh.updateMany({
+          where: { ontologyId: id, ...abandoned() },
+          data: interruptedRefresh(steps),
+        });
+        return count > 0;
+      },
+      release: (claims) =>
+        this.prisma.ontologyValueRefresh.updateMany({
+          where: { status: 'running', claimToken: { in: claims.map(({ token }) => token) } },
+          data: { claimToken: null },
+        }),
+      errorCode: (error) => (codeOf(error) === 'MODEL_SOURCE_MISSING' ? 'model_source_missing' : 'internal'),
+      mine: { permission: PERMISSIONS.ONTOLOGIES_READ, listMine: (query) => this.mine(query) },
+    });
+  }
+
+  private async mine({ userId, since, take }: MyJobsQuery): Promise<MyJobRow[]> {
+    const rows = await this.prisma.ontologyValueRefresh.findMany({
+      where: { startedByUserId: userId, OR: [{ status: 'running' }, { finishedAt: { gte: since } }] },
+      orderBy: { finishedAt: LIVE_FIRST },
+      take,
+      select: {
+        ontologyId: true,
+        status: true,
+        steps: true,
+        errorCode: true,
+        startedAt: true,
+        finishedAt: true,
+        updatedAt: true,
+        startedByUser: JOB_STARTER_SELECT,
+        ontology: { select: { name: true, status: true } },
+      },
+    });
+    const enabled = rows.length > 0 && (await this.getSettings()).enabled;
+    return rows.map(({ ontologyId: id, ontology, ...row }) => ({
+      id,
+      subject: { kind: 'ontology', id, name: ontology.name },
+      progress: REFRESH_STEPS.view({ ...row, kind: VALUE_REFRESH }, { retry: enabled && ontology.status === 'ready' }),
+      href: `/ontologies/${id}`,
+    }));
+  }
 
   /** Current value index settings (defaults when they cannot be read). */
   async getSettings(): Promise<ValueIndexSettings> {
@@ -147,66 +217,109 @@ export class ValueIndexService {
     return resolveDataAgentSettings({}).valueIndex;
   }
 
-  /** True while a build runs for the ontology (in this process). */
+  /** True while this process refreshes the values of the ontology. */
   isRunning(ontologyId: string): boolean {
-    return this.jobs.has(ontologyId);
+    return this.jobs.held(VALUE_REFRESH).has(ontologyId);
   }
 
   /**
-   * `POST /api/ontologies/:id/values/refresh`: start a build in the
+   * `POST /api/ontologies/:id/values/refresh`: start a refresh in the
    * background and return the status. 400 when the index is off or the
-   * ontology is not ready, 409 when a build already runs.
+   * ontology is not ready, 409 `VALUE_INDEX_REFRESHING` when one already runs.
    */
-  async refresh(ontologyId: string): Promise<ValueIndexStatus> {
+  async refresh(ontologyId: string, userId?: string): Promise<ValueIndexStatus> {
     const ontology = await this.prisma.ontology.findUnique({ where: { id: ontologyId } });
     if (!ontology) throw new NotFoundException(`Ontology with ID ${ontologyId} not found`);
     assertNotDeleting(ontology);
     if (ontology.status !== 'ready') throw new BadRequestException('Ontology must be in ready status');
     const settings = await this.getSettings();
     if (!settings.enabled) throw new BadRequestException('The value index is switched off (dataAgent.valueIndex.enabled)');
-    if (this.isRunning(ontologyId)) throw new ConflictException('The value index of this ontology is already being built');
-    this.start(ontologyId);
+    if (!(await this.start(ontologyId, userId))) {
+      throw new ConflictException({
+        code: VALUE_INDEX_REFRESHING,
+        message: 'The value index of this ontology is already being refreshed',
+      });
+    }
     return this.getStatus(ontologyId);
   }
 
   /**
-   * Start a build in the background after ontology create or rebuild. Does
-   * nothing when the index is off or a build already runs; never throws.
+   * Start a refresh in the background after ontology create or rebuild: a job
+   * of its own, because that build has ended. Does nothing when the index is
+   * off or a refresh already runs; never throws.
    */
   async scheduleRefresh(ontologyId: string): Promise<void> {
     try {
-      const settings = await this.getSettings();
-      if (!settings.enabled || this.isRunning(ontologyId)) return;
-      this.start(ontologyId);
+      if ((await this.getSettings()).enabled) await this.start(ontologyId);
     } catch (error) {
-      this.logger.warn(`Could not start the value index build for ontology ${ontologyId}: ${errorText(error)}`);
+      this.logger.warn(`Could not start the value index refresh of ontology ${ontologyId} (${errorKind(error)})`);
     }
   }
 
-  /** Ends the build of an ontology that is being deleted, at its next field: until then its writes are refused (`lockUnlessDeleting`). */
-  stop(ontologyId: string): void {
-    const job = this.jobs.get(ontologyId);
-    if (job) job.stopped = true;
+  /** Ends the refresh of an ontology that is being deleted, also when another API process runs it. */
+  async stop(ontologyId: string): Promise<void> {
+    await cancelValueRefreshes(this.prisma, ontologyId);
   }
 
-  private start(ontologyId: string): void {
-    this.jobs.set(ontologyId, { fieldsDone: 0, fieldsTotal: 0, startedAt: new Date() });
-    void this.build(ontologyId)
-      .catch((error) => {
-        if (isOntologyDeleting(error)) this.logger.log(`Value index build of ontology ${ontologyId} ended: the ontology is being deleted`);
-        else this.logger.error(`Value index build failed for ontology ${ontologyId}: ${errorText(error)}`);
-      })
-      .finally(() => this.jobs.delete(ontologyId));
+  /** Claims the ontology's row and refreshes in the background; false while another refresh runs, in any process. */
+  private async start(ontologyId: string, userId?: string): Promise<boolean> {
+    const token = randomUUID();
+    const state: RefreshState = { status: 'running', steps: REFRESH_STEPS.initial() };
+    const since = new Date();
+    const data = {
+      ...toRefreshRow(state),
+      errorCode: null,
+      fieldsIndexed: null,
+      fieldsSkipped: null,
+      valuesStored: null,
+      claimToken: token,
+      startedByUserId: userId ?? null,
+      startedAt: since,
+      finishedAt: null,
+    };
+    const claimed = await this.prisma.$transaction(async (tx) => {
+      await lockUnlessDeleting(tx, ontologyId);
+      const replaced = await tx.ontologyValueRefresh.updateMany({
+        where: { ontologyId, OR: [{ status: { not: 'running' } }, abandoned()] },
+        data,
+      });
+      if (replaced.count > 0) return true;
+      const created = await tx.ontologyValueRefresh.createMany({ data: { ontologyId, ...data }, skipDuplicates: true });
+      return created.count > 0;
+    });
+    if (!claimed) return false;
+
+    const job: RefreshJob = new JobRecorder({ id: ontologyId, token, since }, state, {
+      ...rowHooks<RefreshState, ReturnType<typeof toRefreshRow>>({
+        prisma: this.prisma,
+        token,
+        toRow: toRefreshRow,
+        update: (db, where, change) => db.ontologyValueRefresh.updateMany({ where: { ontologyId, ...where }, data: change }),
+      }),
+      onWriteError: (error) =>
+        this.logger.warn(`Could not record the value index refresh of ontology ${ontologyId} (${errorKind(error)})`),
+    });
+    this.jobs.start(VALUE_REFRESH, job, async () => {
+      await job.stepStarted(INDEX_FIELDS);
+      try {
+        const { fieldsIndexed, fieldsSkipped, valuesStored } = await this.build(ontologyId, job);
+        await job.stepEnded(INDEX_FIELDS, 'done');
+        // The row has these three counts only; those of the date ranges are in the log
+        await job.end('completed', { set: { fieldsIndexed, fieldsSkipped, valuesStored } });
+      } catch (error) {
+        if (!isOntologyDeleting(error)) throw error;
+        await job.end('cancelled');
+      }
+    });
+    return true;
   }
 
   /**
    * Build the index of one ontology (awaitable; `refresh` runs it in the
-   * background). Returns the number of indexed fields and stored values.
+   * background with `job`). Returns the number of indexed fields and stored values.
    */
-  async build(ontologyId: string): Promise<ValueIndexBuildResult> {
+  async build(ontologyId: string, job?: RefreshJob): Promise<ValueIndexBuildResult> {
     const runStart = new Date();
-    if (!this.jobs.has(ontologyId)) this.jobs.set(ontologyId, { fieldsDone: 0, fieldsTotal: 0, startedAt: runStart });
-    const progress = this.jobs.get(ontologyId)!;
 
     const ontology = await this.prisma.ontology.findUnique({
       where: { id: ontologyId },
@@ -216,7 +329,10 @@ export class ValueIndexService {
     assertNotDeleting(ontology);
 
     const settings = await this.getSettings();
-    if (!settings.enabled) return { fieldsIndexed: 0, fieldsSkipped: 0, valuesStored: 0, rangesRead: 0, rangesFailed: 0 };
+    if (!settings.enabled) {
+      await job?.end('cancelled');
+      return { fieldsIndexed: 0, fieldsSkipped: 0, valuesStored: 0, rangesRead: 0, rangesFailed: 0 };
+    }
 
     const { model } = ontology.semanticModel;
     const sources = toModelSources(ontology.semanticModel.sources);
@@ -247,15 +363,23 @@ export class ValueIndexService {
     const queryFields = this.prepareQueryDatasets(found.filter((c) => c.query), model, sources, miss);
     const queryTimeoutMs = (await this.queryTimeoutSeconds()) * 1000;
     const relations = new Map(queryFields.map((q) => [q.dataset, q.relation]));
-    // A text field is counted, then read; a time field is read once
-    const toRead = [...candidates.map((c) => c.candidate), ...queryFields.flatMap((q) => q.candidates)];
-    progress.fieldsTotal = toRead.reduce((n, c) => n + (c.rangeOnly ? 1 : 2), 0);
+    // Counted once. Counting the values of a text field and reading them is half of it each;
+    // one that is not read is done when all are counted, because the cap needs every count.
+    // A time field is read once, which is both halves of it.
+    const total = candidates.length + queryFields.reduce((n, q) => n + q.candidates.length, 0);
+    let halves = 0;
+    const advance = (by: number) => {
+      halves += by;
+      job?.advance(INDEX_FIELDS, Math.floor(halves / 2));
+    };
+    const seen = (candidate: ValueFieldCandidate) => advance(candidate.rangeOnly ? 2 : 1);
+    job?.advance(INDEX_FIELDS, 0, total);
 
     // ── Count the text candidates' distinct values, read the range of the time fields ──
     const connections = new Map(candidates.map((c) => [c.candidate, c.connectionId]));
     const counted: Array<{ candidate: ValueFieldCandidate; distinctCount: number }> = [];
     for (const { candidate, connectionId } of candidates) {
-      if (progress.stopped) throw ontologyDeleting();
+      await job?.prove();
       try {
         const stats = await this.discoveryService.getColumnStats(
           connectionId, candidate.database, candidate.schema, candidate.table, candidate.column,
@@ -266,10 +390,10 @@ export class ValueIndexService {
         miss(candidate, 'stats_failed');
         this.logger.warn(`Value index: could not ${readVerb(candidate)} ${candidate.dataset}.${candidate.field} of ontology ${ontologyId} (${errorName(error)})`);
       }
-      progress.fieldsDone++;
+      seen(candidate);
     }
     for (const { dataset, relation, candidates: fields } of queryFields) {
-      if (progress.stopped) throw ontologyDeleting();
+      await job?.prove();
       const done = new Set<ValueFieldCandidate>();
       try {
         await withDatasetRelation(this.discoveryService, relation, { statementTimeoutMs: queryTimeoutMs }, async (session) => {
@@ -284,7 +408,7 @@ export class ValueIndexService {
               );
             }
             done.add(candidate);
-            progress.fieldsDone++;
+            seen(candidate);
           }
         });
       } catch (error) {
@@ -294,7 +418,7 @@ export class ValueIndexService {
         const reason = code === INPUT_TOO_LARGE ? INPUT_TOO_LARGE : code === INPUT_TYPE_NOT_SUPPORTED ? INPUT_TYPE_NOT_SUPPORTED : 'source_unavailable';
         for (const candidate of fields.filter((c) => !done.has(c))) {
           miss(candidate, reason);
-          progress.fieldsDone++;
+          seen(candidate);
         }
         this.logger.warn(`Value index: query dataset ${dataset} of ontology ${ontologyId} could not be read (${relationFailureCode(error, true)})`);
       }
@@ -302,7 +426,7 @@ export class ValueIndexService {
 
     const { selected, skipped: cardinalitySkipped } = applyCardinality(counted, settings);
     skipped.push(...cardinalitySkipped);
-    progress.fieldsTotal = progress.fieldsDone + selected.length;
+    advance(2 * total - selected.length - halves);
 
     // ── Read and store the values of the selected fields ──
     let fieldsIndexed = 0;
@@ -311,10 +435,11 @@ export class ValueIndexService {
     const switchedOff = async (): Promise<boolean> => {
       if ((await this.getSettings()).enabled) return false;
       this.logger.log(`Value index switched off during the build of ontology ${ontologyId}: stopped`);
+      await job?.end('cancelled');
       return true;
     };
     for (const { candidate, distinctCount } of selected) {
-      if (progress.stopped) throw ontologyDeleting();
+      await job?.prove();
       if (await switchedOff()) return result();
       try {
         const limit = settings.maxValuesPerField + 1;
@@ -329,25 +454,25 @@ export class ValueIndexService {
         const values = [...new Set(raw.filter((v) => typeof v === 'string' && v.length > 0 && v.length <= MAX_VALUE_LENGTH))];
         if (raw.length > settings.maxValuesPerField) {
           skipped.push({ dataset: candidate.dataset, field: candidate.field, distinctCount, reason: 'too_many_values' });
-          await this.writeStat(ontologyId, { dataset: candidate.dataset, field: candidate.field, distinctCount, reason: 'too_many_values' }, runStart);
+          await this.writeStat(ontologyId, { dataset: candidate.dataset, field: candidate.field, distinctCount, reason: 'too_many_values' }, runStart, job);
         } else if (!candidate.typeKnown && looksNonText(values)) {
           skipped.push({ dataset: candidate.dataset, field: candidate.field, distinctCount, reason: 'not_text' });
-          await this.writeStat(ontologyId, { dataset: candidate.dataset, field: candidate.field, distinctCount, reason: 'not_text' }, runStart);
+          await this.writeStat(ontologyId, { dataset: candidate.dataset, field: candidate.field, distinctCount, reason: 'not_text' }, runStart, job);
         } else if (values.length === 0) {
           skipped.push({ dataset: candidate.dataset, field: candidate.field, distinctCount, reason: 'no_values' });
-          await this.writeStat(ontologyId, { dataset: candidate.dataset, field: candidate.field, distinctCount, reason: 'no_values' }, runStart);
+          await this.writeStat(ontologyId, { dataset: candidate.dataset, field: candidate.field, distinctCount, reason: 'no_values' }, runStart, job);
         } else {
-          await this.writeField(ontologyId, candidate, values, distinctCount, runStart);
+          await this.writeField(ontologyId, candidate, values, distinctCount, runStart, job);
           fieldsIndexed++;
           valuesStored += values.length;
         }
       } catch (error) {
-        if (isOntologyDeleting(error)) throw error;
+        if (isOntologyDeleting(error) || error instanceof WriteRefusedError) throw error;
         skipped.push({ dataset: candidate.dataset, field: candidate.field, distinctCount, reason: 'values_failed' });
-        await this.writeStat(ontologyId, { dataset: candidate.dataset, field: candidate.field, distinctCount, reason: 'values_failed' }, runStart);
+        await this.writeStat(ontologyId, { dataset: candidate.dataset, field: candidate.field, distinctCount, reason: 'values_failed' }, runStart, job);
         this.logger.warn(`Value index: could not read values of ${candidate.dataset}.${candidate.field} of ontology ${ontologyId} (${errorName(error)})`);
       }
-      progress.fieldsDone++;
+      advance(1);
     }
 
     // ── Record skipped fields, drop what this run did not refresh ──
@@ -355,10 +480,14 @@ export class ValueIndexService {
     for (const s of skipped) {
       if (written.has(fieldKey(s))) continue;
       const range = ranges.get(fieldKey(s));
-      // Dates are warehouse values: none is stored once the index is off
-      if (range && (await switchedOff())) return result();
-      await this.writeStat(ontologyId, s, runStart, range);
+      if (range) {
+        await job?.prove();
+        // Dates are warehouse values: none is stored once the index is off
+        if (await switchedOff()) return result();
+      }
+      await this.writeStat(ontologyId, s, runStart, job, range);
     }
+    await job?.prove();
     await this.prisma.$transaction([
       this.prisma.ontologyFieldValue.deleteMany({ where: { ontologyId, createdAt: { lt: runStart } } }),
       this.prisma.ontologyFieldValueStat.deleteMany({ where: { ontologyId, refreshedAt: { lt: runStart } } }),
@@ -465,12 +594,14 @@ export class ValueIndexService {
     values: string[],
     distinctCount: number,
     runStart: Date,
+    job?: RefreshJob,
   ): Promise<void> {
     const where = { ontologyId, datasetName: candidate.dataset, fieldName: candidate.field };
     const now = new Date(Math.max(Date.now(), runStart.getTime()));
     const rows = values.map((value) => ({ ...where, value, valueNormalized: normalizeValue(value), createdAt: now }));
     await this.prisma.$transaction(async (tx) => {
       await lockUnlessDeleting(tx, ontologyId);
+      await job?.proveIn(tx);
       await tx.ontologyFieldValue.deleteMany({ where });
       for (let i = 0; i < rows.length; i += INSERT_CHUNK) {
         await tx.ontologyFieldValue.createMany({ data: rows.slice(i, i + INSERT_CHUNK), skipDuplicates: true });
@@ -480,10 +611,11 @@ export class ValueIndexService {
   }
 
   /** Record a field that is not indexed (and remove any values it had), with the range of a time field (#854). */
-  private async writeStat(ontologyId: string, skipped: SkippedField, runStart: Date, range?: StoredRange): Promise<void> {
+  private async writeStat(ontologyId: string, skipped: SkippedField, runStart: Date, job?: RefreshJob, range?: StoredRange): Promise<void> {
     const now = new Date(Math.max(Date.now(), runStart.getTime()));
     await this.prisma.$transaction(async (tx) => {
       await lockUnlessDeleting(tx, ontologyId);
+      await job?.proveIn(tx);
       await tx.ontologyFieldValue.deleteMany({ where: { ontologyId, datasetName: skipped.dataset, fieldName: skipped.field } });
       await this.statUpsert(tx, ontologyId, skipped, false, skipped.reason, now, range);
     }, WRITE_TX_OPTIONS);
@@ -517,23 +649,28 @@ export class ValueIndexService {
 
   /** `GET /api/ontologies/:id/values`: state, progress and per-field outcome; never values. */
   async getStatus(ontologyId: string): Promise<ValueIndexStatus> {
-    const ontology = await this.prisma.ontology.findUnique({ where: { id: ontologyId }, select: { id: true } });
+    const ontology = await this.prisma.ontology.findUnique({ where: { id: ontologyId }, select: { id: true, status: true } });
     if (!ontology) throw new NotFoundException(`Ontology with ID ${ontologyId} not found`);
-    const [settings, stats, valuesStored] = await Promise.all([
+    const [settings, stats, valuesStored, row] = await Promise.all([
       this.getSettings(),
       this.prisma.ontologyFieldValueStat.findMany({
         where: { ontologyId },
         orderBy: [{ datasetName: 'asc' }, { fieldName: 'asc' }],
       }),
       this.prisma.ontologyFieldValue.count({ where: { ontologyId } }),
+      this.prisma.ontologyValueRefresh.findUnique({ where: { ontologyId }, include: { startedByUser: JOB_STARTER_SELECT } }),
     ]);
-    const job = this.jobs.get(ontologyId);
+    const refresh = REFRESH_STEPS.view(row && { ...row, kind: VALUE_REFRESH }, {
+      retry: settings.enabled && ontology.status === 'ready',
+    });
+    const running = refresh?.status === 'running' ? refresh : null;
     const last = stats.reduce<Date | null>((max, s) => (!max || s.refreshedAt > max ? s.refreshedAt : max), null);
     return {
       ontologyId,
       enabled: settings.enabled,
-      state: job ? 'running' : 'idle',
-      progress: job ? { fieldsDone: job.fieldsDone, fieldsTotal: job.fieldsTotal, startedAt: job.startedAt.toISOString() } : null,
+      state: running ? 'running' : 'idle',
+      progress: running && { fieldsDone: running.steps[0].done ?? 0, fieldsTotal: running.steps[0].total ?? 0, startedAt: running.startedAt },
+      refresh,
       lastRefreshedAt: last ? last.toISOString() : null,
       fieldsIndexed: stats.filter((s) => s.indexed).length,
       fieldsSkipped: stats.filter((s) => !s.indexed).length,
@@ -673,6 +810,10 @@ function readVerb(candidate: ValueFieldCandidate): string {
 }
 
 /** The error's class: a driver's text can quote a value, a query or a host. */
+/** The body code of an error of the API. */
+const codeOf = (error: unknown): unknown =>
+  error instanceof HttpException ? (error.getResponse() as { code?: unknown } | null)?.code : undefined;
+
 function errorName(error: unknown): string {
   return error instanceof Error ? error.name : 'unknown error';
 }

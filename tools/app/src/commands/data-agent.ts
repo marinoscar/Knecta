@@ -32,7 +32,7 @@ export const CHAT_FORMATS = ['json', 'jsonl', 'md'] as const;
 export const EXPORT_FORMATS = ['jsonl', 'md'] as const;
 export type FileFormat = (typeof CHAT_FORMATS)[number];
 
-export const OUTCOMES = ['answer', 'clarification', 'cannot_answer', 'error'] as const;
+export const OUTCOMES = ['answer', 'clarification', 'cannot_answer', 'error', 'stopped'] as const;
 export const MODES = ['standard', 'deep_research'] as const;
 export const RATINGS = ['up', 'down', 'none'] as const;
 export const SIGNALS = [

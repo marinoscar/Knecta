@@ -1,5 +1,8 @@
 import { Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
-import { CHAT_DELETED, ChatDeletedError } from '../chat-deleted';
+import { ANSWER_INTERRUPTED, AnswerEndedError, CHAT_DELETED, ChatDeletedError } from '../chat-deleted';
+import { type AnswerEndStatus, AnswerStoppedError, refuseWhenStopped, throwIfStopped, untilStopped } from '../answer-end';
+import { LiveAnswersService } from '../live-answers.service';
+import { ActivityProgress } from './utils/activity-progress';
 import { PrismaService } from '../../prisma/prisma.service';
 import { LlmService, LlmModelConfig } from '../../llm/llm.service';
 import { NeoOntologyService } from '../../ontologies/neo-ontology.service';
@@ -70,7 +73,7 @@ import { QueryDatasets } from '../../semantic-models/sources/dataset-statement';
 import { withQueryDatasets } from '../../semantic-models/sources/dataset-statement-discovery';
 
 /** Adds `diagnostics` to the metadata a run stores (DIAG.1, #515); returns the metadata unchanged when it cannot be built. */
-type WithDiagnostics = <M extends object>(metadata: M, status: 'complete' | 'failed' | 'clarification_needed', traces?: CollectedTrace[]) => M;
+type WithDiagnostics = <M extends object>(metadata: M, status: AnswerEndStatus, traces?: CollectedTrace[]) => M;
 
 /** The caps of a research run from `dataAgent.research`, read once at its start. */
 export function researchLimitsOf(settings: ResearchSettings): ResearchLimits {
@@ -97,6 +100,34 @@ export function sourcesMetadata(
   return {
     sourcesUsed: keys.map((sourceKey) => ({ sourceKey, label: sources!.label(sourceKey) ?? sourceKey })),
     ...(keys.length > 1 ? { crossSource: true } : {}),
+  };
+}
+
+/**
+ * One run of the agent as its end needs it when the owner stops the answer
+ * (#817): what was written so far, and what to store beside it.
+ */
+class AnswerRun {
+  readonly startedAt = Date.now();
+  /** The answer as the chat shows it: streamed text, replaced by a full one. */
+  written = '';
+  progress?: ActivityProgress;
+  tracer?: DataAgentTracer;
+  withActivity: <M extends object>(metadata: M) => M = (metadata) => metadata;
+  withDiagnostics: WithDiagnostics = (metadata) => metadata;
+
+  constructor(
+    readonly signal: AbortSignal,
+    private readonly send: (event: AgentStreamEvent) => void,
+  ) {}
+
+  /** Forwards an event. After a stop only the end of the answer passes, not what a step still under way reports. */
+  readonly emit = (event: AgentStreamEvent): void => {
+    if (this.signal.aborted && event.type !== 'message_complete' && event.type !== 'message_error') return;
+    if (event.type === 'message_chunk') this.written += event.content ?? '';
+    else if (event.type === 'text') this.written = event.content ?? '';
+    this.send(event);
+    this.progress?.note(event);
   };
 }
 
@@ -162,6 +193,8 @@ export class DataAgentAgentService {
     @Optional() researchRuns?: ResearchRunRegistry,
     // Source changes guard (OD.17): the only thing the agent reads of the Ontology Doctor
     @Optional() private readonly doctorReadService?: DoctorReadService,
+    // Signs of life of a running answer (#819)
+    @Optional() private readonly liveAnswers?: LiveAnswersService,
   ) {
     this.researchRuns = researchRuns ?? new ResearchRunRegistry();
     this.answerVersions = new AnswerVersionReader(prisma, businessReadService);
@@ -192,10 +225,40 @@ export class DataAgentAgentService {
     webSearchEnabled: boolean = false,
     options: ExecuteAgentOptions = {},
   ): Promise<void> {
+    const work = async (signal: AbortSignal) => {
+      const run = new AnswerRun(signal, onStreamEvent);
+      try {
+        // Stopped before it began: nothing is read and no model is called
+        throwIfStopped(signal);
+        await this.runAgent(chatId, messageId, userQuestion, userId, run, provider, providerConfig, webSearchEnabled, options);
+      } catch (error) {
+        if (this.endOnEndedAnswer(error, messageId, onStreamEvent)) return;
+        if (signal.aborted) return await this.endStopped(messageId, run, options.mode);
+        // It threw before it could store an end (an ontology that is not ready): without this the sweep would call it interrupted (#819)
+        await this.dataAgentService.failAnswer(messageId, 'setup_failed');
+        throw error;
+      } finally {
+        run.progress?.close();
+      }
+    };
+    return this.liveAnswers ? this.liveAnswers.whileAnswering(messageId, work) : work(new AbortController().signal);
+  }
+
+  private async runAgent(
+    chatId: string,
+    messageId: string,
+    userQuestion: string,
+    userId: string,
+    run: AnswerRun,
+    provider: string | undefined,
+    providerConfig: LlmModelConfig | undefined,
+    webSearchEnabled: boolean,
+    options: ExecuteAgentOptions,
+  ): Promise<void> {
     const deepResearch = options.mode === 'deep_research';
     // DA5.1: every activity event of the answer is also kept for metadata.activity
     const activityLog = new ActivityRecorder();
-    const onEvent = activityLog.wrap(onStreamEvent);
+    const onEvent = activityLog.wrap(run.emit);
     // ── Step 1: Load the chat and related data ──
     const chat = await this.prisma.dataChat.findFirst({
       where: { id: chatId, ownerId: userId },
@@ -242,7 +305,7 @@ export class DataAgentAgentService {
     // its tables is that of a cross-connection input (#649), known once the settings are read below
     const datasetsOnly = datasetsOnlyRecorder();
     const engineOptions: { rowCap?: number; datasetsOnly?: boolean; onDatasetsOnly?: typeof datasetsOnly.record } = { onDatasetsOnly: datasetsOnly.record };
-    const discoveryService = withQueryDatasets(this.discoveryService, queryDatasets, engineOptions);
+    const discoveryService = refuseWhenStopped(withQueryDatasets(this.discoveryService, queryDatasets, engineOptions), run.signal);
     const connectionId = sources ? '' : modelSources[0].connectionId;
     const databaseName = sources ? '' : (modelSources[0].databaseName ?? '');
     const databaseType = sources ? sources.commonDatabaseType : modelSources[0].dbType;
@@ -280,6 +343,11 @@ export class DataAgentAgentService {
       const list = keepActivity ? activityLog.list() : [];
       return list.length ? { ...metadata, activity: list } : metadata;
     };
+    run.withActivity = withActivity;
+    if (keepActivity) {
+      const mode = deepResearch ? 'deep_research' : 'standard';
+      run.progress = new ActivityProgress(async () => this.dataAgentService.storeActivity(messageId, mode, activityLog.latest()));
+    }
     // DIAG.1 (#515): the run context and derived signals, stored with every metadata this run writes
     // (benchmark trials included). The provider and the models are filled in once they are resolved.
     const diagnosticsRun: { provider: string | null; phaseInfo: PhaseModelInfoMap | null; versions: AnswerVersions | null } = {
@@ -302,6 +370,7 @@ export class DataAgentAgentService {
         traces: traces ?? [],
         sqlErrors: sqlErrors.list(),
       });
+    run.withDiagnostics = withDiagnostics;
     const conversation = buildConversationContext(
       previousMessages.map((m) => ({ role: m.role, content: m.content, status: m.status, metadata: m.metadata })),
       agentSettings.contextBudgetTokens,
@@ -336,13 +405,13 @@ export class DataAgentAgentService {
       ...(sources ? { sources } : {}),
       ...(options.excludeVerifiedQueryIds?.length ? { excludeVerifiedQueryIds: options.excludeVerifiedQueryIds } : {}),
     };
-    const contextPack = await this.groundingService.buildContextPack(
+    const contextPack = await untilStopped(run.signal, this.groundingService.buildContextPack(
       ontology.id,
       resolved.question,
       previousMessages.map((m) => ({ role: m.role, content: m.content, metadata: m.metadata })),
       effectivePreferences,
       groundingOptions,
-    );
+    ));
     const coverageRetry = this.coverageRetry(ontology.id, agentSettings.guards, groundingOptions);
     const measureCatalog = this.measureCatalog(ontology.id, agentSettings.guards);
 
@@ -402,13 +471,16 @@ export class DataAgentAgentService {
     // Create tracer for LLM interaction diagnostics
     const providerName = provider || 'default';
     const modelName = phaseInfo.default?.model || await this.llmService.resolveModelName(provider, providerConfig);
-    const tracer = new DataAgentTracer(messageId, providerName, modelName, providerConfig?.temperature, onEvent, phaseInfo, activityOptions);
+    const tracer = new DataAgentTracer(messageId, providerName, modelName, providerConfig?.temperature, onEvent, phaseInfo, activityOptions, run.signal);
+    run.tracer = tracer;
 
     // Create web search tool when enabled; resolve the effective provider name for tool config
     const resolvedProvider = provider || await this.llmService.getDefaultProvider();
     const webSearchTool = webSearchEnabled ? createWebSearchTool(resolvedProvider) : null;
     diagnosticsRun.provider = resolvedProvider || providerName;
     diagnosticsRun.phaseInfo = phaseInfo;
+
+    throwIfStopped(run.signal);
 
     // ── Deep research (DA4.15, #348): the research graph; Standard below is unchanged ──
     if (deepResearch) {
@@ -418,6 +490,7 @@ export class DataAgentAgentService {
         resolved,
         turnQuestion: resolved.original ?? userQuestion,
         userId,
+        run,
         onEvent,
         providerName,
         modelName,
@@ -502,7 +575,7 @@ export class DataAgentAgentService {
       withDiagnostics(withActivity(metadata), 'failed', tracer.getTraces());
 
     try {
-      const finalState = await graph.invoke({
+      const finalState = await untilStopped(run.signal, graph.invoke({
         userQuestion: resolved.question,
         chatId,
         messageId,
@@ -519,7 +592,7 @@ export class DataAgentAgentService {
         userPreferences: effectivePreferences,
         clarificationRound,
         today,
-      });
+      }));
 
       // The pack the run ended with: a second look for missing data may have made it larger (#852)
       const finalPack: ContextPack = finalState.contextPack ?? contextPack;
@@ -795,7 +868,8 @@ export class DataAgentAgentService {
       }
 
     } catch (error) {
-      if (this.endOnDeletedChat(error, messageId, onEvent)) return;
+      if (this.endOnEndedAnswer(error, messageId, onEvent)) return;
+      if (run.signal.aborted) throw error;
       // A model call timed out after its retries (DA5.1)
       const timedOut = tracer.timeoutFailure();
       if (timedOut) {
@@ -842,6 +916,7 @@ export class DataAgentAgentService {
     /** The user's question as the next turn's context keeps it. */
     turnQuestion: string;
     userId: string;
+    run: AnswerRun;
     onEvent: (event: AgentStreamEvent) => void;
     providerName: string;
     modelName: string;
@@ -884,7 +959,7 @@ export class DataAgentAgentService {
     /** The names the competing measures guard reads (#853); null when it is off. */
     measureCatalog?: MeasureCatalogReader | null;
   }): Promise<void> {
-    const { chatId, messageId, resolved, userId, onEvent, startedAt, agentSettings } = ctx;
+    const { chatId, messageId, resolved, userId, run, onEvent, startedAt, agentSettings } = ctx;
     const withActivity = ctx.withActivity ?? (<M extends object>(m: M) => m);
     const withDiagnostics: WithDiagnostics = ctx.withDiagnostics ?? ((m) => m);
     // llm_call_* of a sub-run carry its subQuestionId (section 5)
@@ -896,7 +971,9 @@ export class DataAgentAgentService {
       tagSubQuestionEvents(onEvent),
       ctx.phaseInfo,
       ctx.activityOptions,
+      run.signal,
     );
+    run.tracer = tracer;
     const persistTraces = () => {
       const traces = tracer.getTraces();
       if (traces.length > 0) {
@@ -923,7 +1000,8 @@ export class DataAgentAgentService {
     // A failed run's metadata: its activity, then its diagnostics
     const withFailure = <M extends object>(metadata: M): M =>
       withDiagnostics(withActivity(metadata), 'failed', tracer.getTraces());
-    const signal = this.researchRuns.register({ messageId, chatId, userId });
+    // A stop ends the loop as "Answer now" does; its report is then never written, since every model call is refused
+    const signal = AbortSignal.any([this.researchRuns.register({ messageId, chatId, userId }), run.signal]);
     try {
       const research = buildResearchGraph({
         graph: {
@@ -966,7 +1044,7 @@ export class DataAgentAgentService {
         priceOverrides: agentSettings.priceOverrides,
       });
 
-      const run = await research.invoke({
+      const result = await untilStopped(run.signal, research.invoke({
         question: resolved.question,
         searchText: resolved.original ?? resolved.question,
         ...(resolved.reply
@@ -980,21 +1058,21 @@ export class DataAgentAgentService {
         conversationContext: ctx.conversationContext,
         clarificationRound: ctx.clarificationRound,
         today: ctx.today,
-      });
+      }));
       // A model call of the run itself (scope, reflection, combine, report) timed out after its retries (DA5.1)
       const timedOut = tracer.timeoutFailure();
       if (timedOut) {
-        await this.failOnTimeout(messageId, onEvent, timedOut, tracer, startedAt, withFailure, run.tokensUsed, {
+        await this.failOnTimeout(messageId, onEvent, timedOut, tracer, startedAt, withFailure, result.tokensUsed, {
           mode: 'deep_research',
         });
         return;
       }
       const traces = persistTraces();
-      const researchMeta = this.researchMetadata(run, limits);
+      const researchMeta = this.researchMetadata(result, limits);
       const common = {
         mode: 'deep_research' as const,
-        toolCalls: researchToolCalls(run.scope.toolCalls),
-        tokensUsed: run.tokensUsed,
+        toolCalls: researchToolCalls(result.scope.toolCalls),
+        tokensUsed: result.tokensUsed,
         datasetsUsed: ctx.datasetNames,
         resolvedQuestion: { isReply: resolved.reply !== null, rounds: resolved.rounds },
         revisionsUsed: 0,
@@ -1004,12 +1082,12 @@ export class DataAgentAgentService {
         discovery: ctx.discoveryResult,
       };
 
-      if (run.outcome === 'failed') {
+      if (result.outcome === 'failed') {
         const message =
-          run.error === 'business_layer_unavailable'
+          result.error === 'business_layer_unavailable'
             ? 'The research could not start: the business model of this ontology could not be read. No data was queried.'
             : 'The research could not start: no usable research plan was written, even after a retry. No data was queried.';
-        this.logger.warn(`Research run failed at scope for message ${messageId}: ${run.error ?? 'unknown'}`);
+        this.logger.warn(`Research run failed at scope for message ${messageId}: ${result.error ?? 'unknown'}`);
         await this.dataAgentService.updateAssistantMessage(
           messageId,
           message,
@@ -1020,8 +1098,8 @@ export class DataAgentAgentService {
         return;
       }
 
-      if (run.outcome === 'clarification') {
-        const questions = run.clarificationQuestions ?? [];
+      if (result.outcome === 'clarification') {
+        const questions = result.clarificationQuestions ?? [];
         const content =
           'I have a question before I start the research:\n\n' +
           questions
@@ -1042,13 +1120,13 @@ export class DataAgentAgentService {
         return;
       }
 
-      const report = run.report;
-      const content = report?.report.answer ?? run.answer ?? '';
+      const report = result.report;
+      const content = report?.report.answer ?? result.answer ?? '';
       const sourceChangesOutcome = sourceChanges?.outcome() ?? null;
       const datasetsOnlyOutcome = ctx.datasetsOnly.outcome();
       const caveats = [
         ...new Set([
-          ...(report?.caveats.length ? report.caveats : run.scope.caveats),
+          ...(report?.caveats.length ? report.caveats : result.scope.caveats),
           ...sourceChangesCaveats(sourceChangesOutcome),
           ...datasetsOnlyCaveats(datasetsOnlyOutcome),
         ]),
@@ -1056,15 +1134,15 @@ export class DataAgentAgentService {
       const metadata: DataAgentMessageMetadata = {
         ...common,
         research: researchMeta,
-        ...(run.periodCoverage ? { periodCoverage: run.periodCoverage } : {}),
+        ...(result.periodCoverage ? { periodCoverage: result.periodCoverage } : {}),
         ...(report?.evidence ? { evidence: report.evidence } : {}),
         ...(caveats.length ? { caveats } : {}),
-        ...(run.cannotAnswer
+        ...(result.cannotAnswer
           ? {
               cannotAnswer:
-                sourceChanges && run.cannotAnswer.reason === SOURCE_CHANGED
-                  ? { ...run.cannotAnswer, changedElements: sourceChanges.changedElements() }
-                  : run.cannotAnswer,
+                sourceChanges && result.cannotAnswer.reason === SOURCE_CHANGED
+                  ? { ...result.cannotAnswer, changedElements: sourceChanges.changedElements() }
+                  : result.cannotAnswer,
             }
           : {}),
         ...(sourceChangesOutcome || datasetsOnlyOutcome
@@ -1075,8 +1153,8 @@ export class DataAgentAgentService {
               },
             }
           : {}),
-        ...(run.executedQueries.length ? { executedQueries: run.executedQueries } : {}),
-        ...sourcesMetadata(ctx.sources, run.executedQueries),
+        ...(result.executedQueries.length ? { executedQueries: result.executedQueries } : {}),
+        ...sourcesMetadata(ctx.sources, result.executedQueries),
         ...(report?.evidence?.datasets?.length ? { datasetsUsed: report.evidence.datasets } : {}),
       };
       // A Standard follow-up after a research answer keeps its context (section 1)
@@ -1090,7 +1168,8 @@ export class DataAgentAgentService {
       await this.dataAgentService.updateAssistantMessage(messageId, content, metadata, 'complete');
       onEvent({ type: 'message_complete', content, metadata });
     } catch (error) {
-      if (this.endOnDeletedChat(error, messageId, onEvent)) return;
+      if (this.endOnEndedAnswer(error, messageId, onEvent)) return;
+      if (run.signal.aborted) throw error;
       const timedOut = tracer.timeoutFailure();
       if (timedOut) {
         await this.failOnTimeout(messageId, onEvent, timedOut, tracer, startedAt, withFailure, undefined, { mode: 'deep_research' });
@@ -1111,12 +1190,53 @@ export class DataAgentAgentService {
     }
   }
 
-  /** The chat was deleted while the answer ran (#747): tells the browser, writes nothing. False for any other error. */
-  private endOnDeletedChat(error: unknown, messageId: string, onEvent: (event: AgentStreamEvent) => void): boolean {
+  /**
+   * The chat was deleted while the answer ran (#747), or the answer was ended
+   * as interrupted (#819): tells the browser, writes nothing. False for any other error.
+   */
+  private endOnEndedAnswer(error: unknown, messageId: string, onEvent: (event: AgentStreamEvent) => void): boolean {
+    if (error instanceof AnswerEndedError) {
+      this.logger.warn(`Message ${messageId} had already ended (${error.status}): nothing written over it`);
+      // Any other status is this run's own answer, already stored and sent
+      if (error.status === 'failed') onEvent({ type: 'message_error', message: error.message, code: ANSWER_INTERRUPTED });
+      return true;
+    }
     if (!(error instanceof ChatDeletedError)) return false;
     this.logger.log(`Answer ${messageId} ended: its chat was deleted`);
     onEvent({ type: 'message_error', message: error.message, code: CHAT_DELETED });
     return true;
+  }
+
+  /**
+   * The owner stopped the answer (#817): it ends `cancelled` with the text
+   * written so far, its activity and the traces of its model calls.
+   */
+  private async endStopped(messageId: string, run: AnswerRun, mode?: AgentMode): Promise<void> {
+    // The call that was cut off records its trace first
+    await new Promise((resolve) => setImmediate(resolve));
+    const traces = run.tracer?.getTraces() ?? [];
+    this.dataAgentService.persistTraces(messageId, traces)
+      .catch((err) => this.logger.error(`Failed to persist LLM traces: ${err.message}`));
+    const tokens = (of: 'promptTokens' | 'completionTokens' | 'totalTokens') => traces.reduce((sum, trace) => sum + trace[of], 0);
+    const metadata = run.withDiagnostics(
+      run.withActivity({
+        ...(mode === 'deep_research' ? { mode } : {}),
+        tokensUsed: { prompt: tokens('promptTokens'), completion: tokens('completionTokens'), total: tokens('totalTokens') },
+        durationMs: Date.now() - run.startedAt,
+        startedAt: run.startedAt,
+        llmCallCount: traces.length,
+      }),
+      'cancelled',
+      traces,
+    );
+    try {
+      await this.dataAgentService.updateAssistantMessage(messageId, run.written, metadata, 'cancelled');
+    } catch (error) {
+      if (this.endOnEndedAnswer(error, messageId, run.emit)) return;
+      throw error;
+    }
+    this.logger.log(`Answer ${messageId} was stopped by its owner`);
+    run.emit({ type: 'message_complete', content: run.written, metadata, status: 'cancelled' });
   }
 
   /**
@@ -1129,7 +1249,7 @@ export class DataAgentAgentService {
    */
   private attachDiagnostics<M extends object>(
     metadata: M,
-    status: 'complete' | 'failed' | 'clarification_needed',
+    status: AnswerEndStatus,
     run: {
       messageId: string;
       mode: AgentMode;

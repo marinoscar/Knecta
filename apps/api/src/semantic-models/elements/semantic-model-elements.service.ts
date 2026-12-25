@@ -33,9 +33,10 @@ import {
 } from './element-document';
 import { MAX_SYNONYMS, MAX_SYNONYM_LENGTH, synonymKey } from '../agent/describe/describe-output';
 import { syncElements } from './element-sync';
-import { chunked, groupByData, runBulkTransaction } from './element-batch';
+import { bulkTimeout, chunked, groupByData, isTransactionTimeout, runBulkTransaction } from './element-batch';
 import { datasetLabel } from '../agent/osi/knecta-extensions';
 import { clearTimeFlagsInDocument } from '../agent/utils/time-flag-plan';
+import { assertModelNotDeleting, isSemanticModelDeleting, lockModelUnlessDeleting } from '../deletion/model-deletion-guard';
 import { totalPagesOf } from '../../common/utils/paging';
 
 type ReviewStatus = 'needs_review' | 'accepted' | 'rejected';
@@ -203,6 +204,10 @@ interface RowChange {
   proposal?: Prisma.InputJsonValue;
 }
 
+/** Ends well before the proxy gives up: any reader of the elements may be the first (#828). */
+const FIRST_ROWS_TX_OPTIONS = { maxWait: 10_000, timeout: 40_000 };
+const ROWS_MODEL_SELECT = { id: true, status: true, model: true, modelVersion: true } as const;
+
 /**
  * SMQ.5: review state of the datasets, fields, relationships and metrics of a
  * semantic model. The Ossie document stays the source of truth for content;
@@ -226,25 +231,39 @@ export class SemanticModelElementsService {
    * document. Origin `generated` when a generation run produced the model,
    * `imported` otherwise.
    */
-  async ensureRows(semanticModelId: string): Promise<{ id: string; model: unknown; modelVersion: number }> {
+  async ensureRows(semanticModelId: string): Promise<{ id: string; status: string; model: unknown; modelVersion: number }> {
     const model = await this.prisma.semanticModel.findUnique({
       where: { id: semanticModelId },
-      select: { id: true, model: true, modelVersion: true },
+      select: ROWS_MODEL_SELECT,
     });
     if (!model) throw new NotFoundException(`Semantic model with ID ${semanticModelId} not found`);
-    if (!model.model) return model;
+    // Of a model that is being deleted, the rows that are left are listed and none comes back
+    if (!model.model || model.status === 'deleting') return model;
     const count = await this.prisma.semanticModelElement.count({ where: { semanticModelId } });
     if (count > 0) return model;
     const run = await this.prisma.semanticModelRun.findFirst({
       where: { semanticModelId, status: 'completed' },
       select: { id: true },
     });
-    const { counts } = await syncElements(this.prisma, semanticModelId, null, model.model, {
-      origin: run ? 'generated' : 'imported',
-      runId: run?.id ?? null,
-    });
-    this.logger.log(`Model ${semanticModelId}: ${counts.created} element rows created from the document`);
-    return model;
+    const first = await this.prisma
+      .$transaction(async (tx) => {
+        await lockModelUnlessDeleting(tx, semanticModelId);
+        // Read again: another first reader, or a write of the model, may have come before
+        const current = (await tx.semanticModel.findUnique({ where: { id: semanticModelId }, select: ROWS_MODEL_SELECT }))!;
+        if (!current.model || (await tx.semanticModelElement.count({ where: { semanticModelId } })) > 0) return { current, created: 0 };
+        const { counts } = await syncElements(tx, semanticModelId, null, current.model, {
+          origin: run ? 'generated' : 'imported',
+          runId: run?.id ?? null,
+        });
+        return { current, created: counts.created };
+      }, FIRST_ROWS_TX_OPTIONS)
+      .catch((error: unknown) => {
+        // Its deletion began meanwhile: a read still answers, and a write is refused by its own lock
+        if (isSemanticModelDeleting(error)) return { current: { ...model, status: 'deleting' }, created: 0 };
+        throw isTransactionTimeout(error) ? bulkTimeout() : error;
+      });
+    if (first.created > 0) this.logger.log(`Model ${semanticModelId}: ${first.created} element rows created from the document`);
+    return first.current;
   }
 
   async list(semanticModelId: string, query: ElementQuery) {
@@ -400,9 +419,10 @@ export class SemanticModelElementsService {
     if (!row) throw new NotFoundException(`Element ${elementId} not found in semantic model ${semanticModelId}`);
     const model = await this.prisma.semanticModel.findUnique({
       where: { id: semanticModelId },
-      select: { id: true, model: true, modelVersion: true },
+      select: { id: true, status: true, model: true, modelVersion: true },
     });
     if (!model) throw new NotFoundException(`Semantic model with ID ${semanticModelId} not found`);
+    assertModelNotDeleting(model);
     this.checkVersion(model.modelVersion, version);
     const proposal = regenerationProposalOf(row);
     if (!proposal) {
@@ -438,6 +458,7 @@ export class SemanticModelElementsService {
       }
     }
     const newVersion = await runBulkTransaction(this.prisma, async (tx) => {
+      await lockModelUnlessDeleting(tx, semanticModelId);
       const bumped = await tx.semanticModel.updateMany({
         where: { id: semanticModelId, modelVersion: version },
         data: {
@@ -592,9 +613,10 @@ export class SemanticModelElementsService {
     const version = this.requireVersion(expectedVersion);
     const model = await this.prisma.semanticModel.findUnique({
       where: { id: semanticModelId },
-      select: { id: true, model: true, modelVersion: true },
+      select: { id: true, status: true, model: true, modelVersion: true },
     });
     if (!model) throw new NotFoundException(`Semantic model with ID ${semanticModelId} not found`);
+    assertModelNotDeleting(model);
     this.checkVersion(model.modelVersion, version);
     if (!model.model) throw new ConflictException({ code: 'MODEL_EMPTY', message: 'The semantic model has no document' });
 
@@ -700,6 +722,7 @@ export class SemanticModelElementsService {
     }
 
     const newVersion = await runBulkTransaction(this.prisma, async (tx) => {
+      await lockModelUnlessDeleting(tx, semanticModelId);
       const bumped = await tx.semanticModel.updateMany({
         where: { id: semanticModelId, modelVersion: version },
         data: {
@@ -761,9 +784,10 @@ export class SemanticModelElementsService {
     const version = this.requireVersion(expectedVersion);
     const model = await this.prisma.semanticModel.findUnique({
       where: { id: semanticModelId },
-      select: { modelVersion: true },
+      select: { status: true, modelVersion: true },
     });
     if (!model) throw new NotFoundException(`Semantic model with ID ${semanticModelId} not found`);
+    assertModelNotDeleting(model);
     this.checkVersion(model.modelVersion, version);
 
     const kinds = body.kind ?? body.filter?.kind;
@@ -793,6 +817,7 @@ export class SemanticModelElementsService {
     if (ids.length === 0) return { deleted: 0, modelVersion: model.modelVersion, keys: [] as string[] };
 
     const newVersion = await runBulkTransaction(this.prisma, async (tx) => {
+      await lockModelUnlessDeleting(tx, semanticModelId);
       const bumped = await tx.semanticModel.updateMany({
         where: { id: semanticModelId, modelVersion: version },
         data: { modelVersion: { increment: 1 } },
@@ -839,9 +864,10 @@ export class SemanticModelElementsService {
     const version = this.requireVersion(expectedVersion);
     const model = await this.prisma.semanticModel.findUnique({
       where: { id: semanticModelId },
-      select: { id: true, model: true, modelVersion: true },
+      select: { id: true, status: true, model: true, modelVersion: true },
     });
     if (!model) throw new NotFoundException(`Semantic model with ID ${semanticModelId} not found`);
+    assertModelNotDeleting(model);
     this.checkVersion(model.modelVersion, version);
     if (!model.model) throw new ConflictException({ code: 'MODEL_EMPTY', message: 'The semantic model has no document' });
 
@@ -993,6 +1019,7 @@ export class SemanticModelElementsService {
     counts: { kept: number; left: number },
   ): Promise<{ cleared: number; modelVersion: number }> {
     const model = await this.ensureRows(semanticModelId);
+    assertModelNotDeleting(model);
     this.checkVersion(model.modelVersion, expectedVersion);
     const { document, cleared } = clearTimeFlagsInDocument(model.model, keys);
     if (cleared.length === 0) return { cleared: 0, modelVersion: model.modelVersion };
@@ -1031,10 +1058,12 @@ export class SemanticModelElementsService {
   // -------------------------------------------------------------- helpers
 
   /**
-   * Store a checked document: version bump, stats and spec columns. The
+   * Store a checked document: version bump, stats and spec columns. First in
+   * its transaction, so that it holds the model before a row is written. The
    * version check and the write are one statement; 409 when it matches no row.
    */
   async storeDocument(tx: Prisma.TransactionClient, semanticModelId: string, version: number, checked: CheckedOssieDocument) {
+    await lockModelUnlessDeleting(tx, semanticModelId);
     const bumped = await tx.semanticModel.updateMany({
       where: { id: semanticModelId, modelVersion: version },
       data: {

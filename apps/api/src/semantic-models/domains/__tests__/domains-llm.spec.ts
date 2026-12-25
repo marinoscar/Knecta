@@ -14,14 +14,22 @@ describe('domains-llm (shared by both domain suggestion endpoints)', () => {
     it('uses the default provider when none is given', async () => {
       const llm = { getDefaultProvider: jest.fn().mockResolvedValue('openai') };
       const r = await resolveSemanticModelAgentConfig(llm, settings({ openai: { phases: {} } }) as any);
-      expect(r).toEqual({ provider: 'openai', agentConfig: { phases: {} }, client: { maxOutputTokens: 16000 } });
+      expect(r).toEqual({ provider: 'openai', agentConfig: { phases: {} }, client: { timeoutMs: 120_000, maxOutputTokens: 16000 } });
     });
 
     it('uses the given provider and does not ask for the default', async () => {
       const llm = { getDefaultProvider: jest.fn() };
       const r = await resolveSemanticModelAgentConfig(llm, settings({ anthropic: { a: 1 } }) as any, 'anthropic');
-      expect(r).toEqual({ provider: 'anthropic', agentConfig: { a: 1 }, client: { maxOutputTokens: 16000 } });
+      expect(r).toEqual({ provider: 'anthropic', agentConfig: { a: 1 }, client: { timeoutMs: 120_000, maxOutputTokens: 16000 } });
       expect(llm.getDefaultProvider).not.toHaveBeenCalled();
+    });
+
+    it('gives the time limit of a model call, and none when it is off (#828)', async () => {
+      const llm = { getDefaultProvider: jest.fn() };
+      const of = async (callTimeoutSeconds: number) =>
+        (await resolveSemanticModelAgentConfig(llm, { getSettings: async () => ({ semanticModel: { llm: { callTimeoutSeconds } } }) } as any, 'openai')).client;
+      expect(await of(30)).toEqual({ timeoutMs: 30_000, maxOutputTokens: 16000 });
+      expect(await of(0)).toEqual({ maxOutputTokens: 16000 });
     });
 
     it('finds the entry of an aliased provider (azure and azure_openai share one)', async () => {
@@ -33,7 +41,7 @@ describe('domains-llm (shared by both domain suggestion endpoints)', () => {
     it('carries the output-token limit of semanticModel.llm (DA6.1)', async () => {
       const llm = { getDefaultProvider: jest.fn().mockResolvedValue('openai') };
       const get = { getSettings: async () => ({ semanticModel: { llm: { maxOutputTokens: 0 } } }) };
-      expect((await resolveSemanticModelAgentConfig(llm, get as any)).client).toEqual({ maxOutputTokens: 0 });
+      expect((await resolveSemanticModelAgentConfig(llm, get as any)).client).toEqual({ timeoutMs: 120_000, maxOutputTokens: 0 });
     });
 
     it('has no agent config when none is stored', async () => {

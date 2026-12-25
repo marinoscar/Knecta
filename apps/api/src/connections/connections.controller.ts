@@ -29,6 +29,7 @@ import { TestConnectionDto } from './dto/test-connection.dto';
 import { ApiTag } from '../openapi/api-tags';
 import { ApiData } from '../openapi/response-schema';
 import { ConnectionPageSchema, ConnectionSchema, ConnectionTestResultSchema } from './connections.responses';
+import { RequestBudget } from '../common/decorators/request-budget.decorator';
 
 @ApiTag('CONNECTIONS')
 @Controller('connections')
@@ -112,6 +113,7 @@ export class ConnectionsController {
   }
 
   @Post('test')
+  @RequestBudget()
   @Auth({ permissions: [PERMISSIONS.CONNECTIONS_TEST] })
   @ApiOperation({ summary: 'Test connection settings without saving them' })
   @ApiData(ConnectionTestResultSchema, { status: 201, description: 'Test result: `success`, `message`, `latencyMs` and, for PostgreSQL, the `database` it opened' })
@@ -121,6 +123,7 @@ export class ConnectionsController {
   }
 
   @Post(':id/test')
+  @RequestBudget()
   @Auth({ permissions: [PERMISSIONS.CONNECTIONS_TEST] })
   @ApiOperation({ summary: 'Test a saved connection' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })

@@ -431,6 +431,14 @@ sequenceDiagram
 2. **Limit Exposure**: Each token is single-use, limiting replay attack window
 3. **Audit Trail**: Each refresh creates a database record for security monitoring
 
+### What the web app does with a refresh
+
+The web app (`apps/web/src/services/api.ts`) tells a refused refresh from one it got no answer to:
+
+- **Refused** (for example 401 or 403): the access token is dropped and the person is signed out.
+- **No answer** (no connection, a time limit, a 5xx or 429): the access token is kept, nothing is signed out, and the request that needed the refresh fails as `network`, `timeout` or `unavailable`.
+- **At app start** with no answer, the page does not send the person to sign-in: it says the session could not be checked and offers **Retry**. After a password change it says the password was changed and offers **Retry** the same way.
+
 ### Token Reuse Detection
 
 The system implements refresh token reuse detection to identify potential token theft:
@@ -1149,7 +1157,7 @@ The `audit_events` table provides a comprehensive audit trail for compliance and
 - Allowlist entry claims (when user first logs in)
 - Authentication events (login, logout, token refresh)
 - Ontology deletion (`ontology.deletion_started`, `.deletion_stopped` with step and code, `.deletion_continued` with step, and `ontology.deleted` with the name and the items deleted per step; never a chat title, question, description, person's name or value)
-- Data Agent answers (`data_agent.answer_completed`) and answer feedback (`data_agent.feedback_recorded`, `.feedback_removed`, `.feedback_reviewed`), with ids, outcomes and ratings only (see "Answer feedback and the review queue")
+- Data Agent answers (`data_agent.answer_completed`, and `data_agent.answer_stopped` when the owner stops one) and answer feedback (`data_agent.feedback_recorded`, `.feedback_removed`, `.feedback_reviewed`), with ids, outcomes and ratings only (see "Answer feedback and the review queue")
 - Answer reviews (`data_agent.answer_reviewed`, `.answer_review_removed`) and keeping traces (`data_agent.traces_kept`, `.traces_keep_removed`), with ids, codes, counts and booleans only (see "Answer reviews")
 - Data Agent diagnostics downloads (`data_agent.diagnostics_exported`, and `data_agent.diagnostics_viewed` when an administrator downloads one answer), with ids, enumerated filter values, times, level, format, counts and scope only (see "Diagnostics downloads")
 - Trace retention (`data_agent.traces_purged`): system actor (no user), with counts, the cut-off, the period, the batch count and whether the run was complete (see "Trace retention"). The same for the traces of AI suggestions and drafts on a semantic model (`semantic_model.traces_purged`)
@@ -1701,7 +1709,7 @@ A reviewer can record the cause of a failed answer and what was right (DIAG2.3, 
 
 ### Answer audit
 
-Every assistant message that ends writes `data_agent.answer_completed` to `audit_events`, from the web chat and from the MCP `ask_question` tool alike (it is written where the message is finalised, `DataAgentService.updateAssistantMessage`). Meta: `chatId`, `messageId`, `ontologyId`, `mode`, `outcome` (`answer`, `clarification`, `cannot_answer`, `error`), routing `tier`, `llmCalls` and `durationMs`. Never the question, the answer, SQL or a value. Benchmark trial chats are not audited, and a failed audit write never fails the answer.
+Every assistant message that ends writes `data_agent.answer_completed` to `audit_events`, from the web chat and from the MCP `ask_question` tool alike (it is written by `data-agent/answer-completed-audit.ts`, called from `DataAgentService.updateAssistantMessage` and, for a stop before any process started on the answer, `LiveAnswersService.requestStop`). Meta: `chatId`, `messageId`, `ontologyId`, `mode`, `outcome` (`answer`, `clarification`, `cannot_answer`, `error`, `stopped`), routing `tier`, `llmCalls` and `durationMs`. Never the question, the answer, SQL or a value. Benchmark trial chats are not audited, and a failed audit write never fails the answer.
 
 ### Public share view
 

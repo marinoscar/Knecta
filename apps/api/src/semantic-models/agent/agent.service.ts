@@ -6,7 +6,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { LlmService } from '../../llm/llm.service';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
 import { announceModelChange } from '../semantic-model-events';
-import { SemanticModelsService } from '../semantic-models.service';
+import type { RunProgress } from './run-progress';
 import { buildAgentGraph } from './graph';
 import { OsiSpecService } from './osi/osi-spec.service';
 import { SemanticModelTracer } from './utils/semantic-model-tracer';
@@ -58,7 +58,7 @@ export class AgentService {
     selection: readonly TableReference[],
     userId: string,
     runId: string,
-    semanticModelsService: SemanticModelsService,
+    progress: RunProgress,
     emitProgress: (event: object) => void,
     llmProvider?: string,
     modelName?: string,
@@ -79,8 +79,9 @@ export class AgentService {
 
     // agentConfigs.semanticModel of the resolved provider; one model per
     // phase (SMQ.3): the phase entry wins over the provider-level values.
+    // `callTimeoutSeconds` is for a call inside a request (#828): a run in the background has none.
     const { provider, agentConfig, client } = await this.resolveAgentConfig(llmProvider);
-    const { models, info } = await this.llmService.getSemanticModelPhaseModels(provider, agentConfig, client);
+    const { models, info } = await this.llmService.getSemanticModelPhaseModels(provider, agentConfig, { ...client, timeoutMs: undefined });
 
     // One llm_traces row per LLM call of the run, written as each call ends.
     const tracer = new SemanticModelTracer(runId, provider, info, (row) =>
@@ -128,7 +129,7 @@ export class AgentService {
       models,
       this.discoveryService,
       this.prisma,
-      semanticModelsService,
+      progress,
       runId,
       emitProgress,
       generationSettings,

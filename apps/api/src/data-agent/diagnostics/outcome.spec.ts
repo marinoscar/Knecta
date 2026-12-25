@@ -5,13 +5,18 @@ import { deriveMode, deriveOutcome, DIAGNOSTIC_MODES, DIAGNOSTIC_OUTCOMES } from
  * mirrors these (`admin-diagnostics.sql.ts`); the PostgreSQL spec compares the two.
  */
 describe('deriveOutcome', () => {
-  it('has the four outcomes', () => {
-    expect([...DIAGNOSTIC_OUTCOMES]).toEqual(['answer', 'clarification', 'cannot_answer', 'error']);
+  it('has the five outcomes', () => {
+    expect([...DIAGNOSTIC_OUTCOMES]).toEqual(['answer', 'clarification', 'cannot_answer', 'error', 'stopped']);
   });
 
   it('a failed status is an error whatever the metadata says', () => {
     expect(deriveOutcome('failed', null)).toBe('error');
     expect(deriveOutcome('failed', { cannotAnswer: { reason: 'x' } })).toBe('error');
+  });
+
+  it('a cancelled answer is stopped whatever the metadata says (#817)', () => {
+    expect(deriveOutcome('cancelled', null)).toBe('stopped');
+    expect(deriveOutcome('cancelled', { error: 'boom' })).toBe('stopped');
   });
 
   it('clarification_needed is a clarification whatever the metadata says', () => {

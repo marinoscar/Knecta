@@ -11,6 +11,7 @@ import { DraftsService } from './drafts.service';
 import { ApiTag } from '../../openapi/api-tags';
 import { ApiData } from '../../openapi/response-schema';
 import { ElementDraftsSchema } from '../semantic-models.responses';
+import { RequestBudget } from '../../common/decorators/request-budget.decorator';
 
 /**
  * SMA.4 (#622): AI drafts for the semantic model editors. `elements/draft` is
@@ -23,6 +24,7 @@ export class DraftsController {
   constructor(private readonly service: DraftsService) {}
 
   @Post('elements/draft')
+  @RequestBudget()
   @AcceptsLargeBody()
   @HttpCode(HttpStatus.OK)
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })

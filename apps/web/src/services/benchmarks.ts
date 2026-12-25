@@ -2,6 +2,7 @@
 // Every call goes through the shared `api` client (the web JWT, envelope unwrapped).
 // Response shapes: `types/benchmarks.ts` and `types/benchmark-scorecard.ts`.
 import { api, ApiError } from './api';
+import { errorFromResponse, fetchWithSession, readBody } from './http';
 import type { BenchmarkScorecard } from '../types/benchmark-scorecard';
 import type { BenchmarkComparison } from '../types/benchmarks';
 import type {
@@ -67,9 +68,14 @@ export function reloadBenchmarkSuiteData(key: string): Promise<BenchmarkSuiteOpe
   return api.post<BenchmarkSuiteOperationResponse>(`/benchmarks/suites/${enc(key)}/reload-data`);
 }
 
-/** Restore factory settings (202; 409 `BENCHMARK_RUNNING` or `SUITE_BUSY`). Past results are kept. */
-export function restoreBenchmarkSuite(key: string): Promise<BenchmarkSuiteOperationResponse> {
-  return api.post<BenchmarkSuiteOperationResponse>(`/benchmarks/suites/${enc(key)}/restore`);
+/** Restore factory settings (202; 409 `BENCHMARK_RUNNING` or `SUITE_BUSY`). Past results are kept, and the generated semantics unless `removeGenerated`. */
+export function restoreBenchmarkSuite(key: string, options?: { removeGenerated?: boolean }): Promise<BenchmarkSuiteOperationResponse> {
+  return api.post<BenchmarkSuiteOperationResponse>(`/benchmarks/suites/${enc(key)}/restore`, options?.removeGenerated ? { removeGenerated: true } : undefined);
+}
+
+/** Uninstall in the background (202; `benchmarks:run`): database, connection, model and ontology. The suite is then `not_installed`. */
+export function uninstallBenchmarkSuite(key: string): Promise<BenchmarkSuiteOperationResponse> {
+  return api.delete<BenchmarkSuiteOperationResponse>(`/benchmarks/suites/${enc(key)}`);
 }
 
 // ─── Generated semantics (BM.19, #256; spec §4.3) ───────────────────────────
@@ -88,7 +94,7 @@ export function generateSemantics(key: string, options?: { regenerate?: boolean 
   return api.post<BenchmarkGenerateSemanticsResponse>(`/benchmarks/suites/${enc(key)}/generated`, options?.regenerate ? { regenerate: true } : {});
 }
 
-/** Remove the generated model and its ontology (`benchmarks:run`; 409 `SUITE_BUSY` while generating). */
+/** Remove the generated model and its ontology in the background (202; `benchmarks:run`; 409 `SUITE_BUSY` while generating). */
 export function removeGeneratedSemantics(key: string): Promise<BenchmarkRemoveGeneratedResponse> {
   return api.delete<BenchmarkRemoveGeneratedResponse>(`/benchmarks/suites/${enc(key)}/generated`);
 }
@@ -196,8 +202,6 @@ export interface BenchmarkExportFile {
   filename: string;
 }
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '/api';
-
 /** The filename of a `Content-Disposition: attachment; filename="…"` header. */
 function filenameOf(disposition: string | null, fallback: string): string {
   const match = disposition?.match(/filename="?([^";]+)"?/i);
@@ -210,19 +214,13 @@ function filenameOf(disposition: string | null, fallback: string): string {
  * raw body with the web token (refreshed once on a 401).
  */
 export async function exportBenchmark(id: string, format: BenchmarkExportFormat): Promise<BenchmarkExportFile> {
-  const url = `${API_BASE_URL}/benchmarks/${enc(id)}/export?format=${format}`;
-  const send = () => {
-    const token = api.getAccessToken();
-    return fetch(url, { method: 'GET', credentials: 'include', headers: token ? { Authorization: `Bearer ${token}` } : {} });
-  };
-  let response = await send();
-  if (response.status === 401 && (await api.refreshToken())) response = await send();
+  const response = await fetchWithSession(api, `/benchmarks/${enc(id)}/export?format=${format}`, { method: 'GET' });
   if (!response.ok) {
-    const error = (await response.json().catch(() => ({}))) as { message?: string; code?: string; details?: unknown };
-    const message = response.status === 429 ? 'Too many exports; try again in a minute' : error.message || 'Export failed';
-    throw new ApiError(message, response.status, error.code, error.details);
+    const error = await errorFromResponse(response, 'Export failed');
+    if (response.status === 429) error.message = 'Too many exports; try again in a minute';
+    throw error;
   }
-  return { blob: await response.blob(), filename: filenameOf(response.headers.get('Content-Disposition'), `benchmark-${id}.${format}`) };
+  return { blob: await readBody(() => response.blob()), filename: filenameOf(response.headers.get('Content-Disposition'), `benchmark-${id}.${format}`) };
 }
 
 // ─── Trial trace (BM.25, #281) ───────────────────────────────────────────────

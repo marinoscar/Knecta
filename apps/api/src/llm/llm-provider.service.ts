@@ -9,6 +9,7 @@ import { Prisma } from '@prisma/client';
 import { validate } from 'nestjs-zod';
 import { z } from 'zod';
 import { PrismaService } from '../prisma/prisma.service';
+import { commitWithinBudget } from '../common/request-budget';
 import { encrypt, decrypt, getEncryptionKey } from '../common/utils/encryption.util';
 import { CreateLlmProviderDto, CONFIG_SCHEMAS } from './dto/create-llm-provider.dto';
 import { UpdateLlmProviderDto } from './dto/update-llm-provider.dto';
@@ -232,15 +233,17 @@ export class LlmProviderService {
     const config = this.decryptConfig(existing.encryptedConfig);
     const result = await runProviderChecks(buildModels(type, config), credentialRedactor(type, config));
 
-    await this.prisma.llmProvider.update({
-      where: { id },
-      data: {
-        lastTestedAt: new Date(),
-        lastTestResult: result.success,
-        lastTestMessage: result.message,
-        lastTestChecks: result.checks as unknown as Prisma.InputJsonValue,
-      },
-    });
+    await commitWithinBudget(() =>
+      this.prisma.llmProvider.update({
+        where: { id },
+        data: {
+          lastTestedAt: new Date(),
+          lastTestResult: result.success,
+          lastTestMessage: result.message,
+          lastTestChecks: result.checks as unknown as Prisma.InputJsonValue,
+        },
+      }),
+    );
     const { connection, structuredOutput, toolCalling } = result.checks;
     this.logger.log(
       `LLM provider ${id} tested: connection=${connection.status} structuredOutput=${structuredOutput.status} toolCalling=${toolCalling.status}`,

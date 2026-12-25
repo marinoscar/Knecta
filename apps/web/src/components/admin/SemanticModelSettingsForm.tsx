@@ -1,15 +1,16 @@
 // Semantic model generation settings an administrator changes on a screen
 // (SMQ.21, #484): `semanticModel.domains`, `semanticModel.crossSource`
-// (SMC.10, #645), `semanticModel.traces` (#741) and `semanticModel.llm` (#845)
-// in the system settings.
+// (SMC.10, #645), `semanticModel.traces` (#741) and `semanticModel.llm` (the
+// time limit, #828, and the output token limit, #845) in the system settings.
 // Ranges and defaults follow `semanticModelDomainsSettingsSchema`,
-// `semanticModelCrossSourceSettingsSchema` and `semanticModelTracesSettingsSchema` in
+// `semanticModelCrossSourceSettingsSchema`, `semanticModelTracesSettingsSchema`
+// and `semanticModelLlmSettingsSchema` in
 // apps/api/src/common/schemas/settings.schema.ts, which checks them on save.
 import { Box, Button, FormControlLabel, FormHelperText, Switch, TextField, Typography } from '@mui/material';
 import { useEffect, useState } from 'react';
 import type { SemanticModelCrossSourceSettings, SemanticModelDomainsSettings, SemanticModelLlmSettings, SemanticModelQueryDatasetsSettings, SemanticModelSystemSettings, SemanticModelTracesSettings } from '../../types';
 import { retentionDaysError } from './DiagnosticsSettingsForm';
-import { maxOutputTokensError } from './LiveActivitySettingsForm';
+import { callTimeoutError, maxOutputTokensError } from './LiveActivitySettingsForm';
 
 export const DOMAINS_DEFAULTS: SemanticModelDomainsSettings = { enabled: true, max: 12 };
 export const DOMAINS_MAX_RANGE = { min: 2, max: 30 } as const;
@@ -19,7 +20,7 @@ export const SAMPLE_KEYS_RANGE = { min: 100, max: 100000 } as const;
 export const MAX_CANDIDATES_RANGE = { min: 0, max: 200 } as const;
 
 export const TRACES_DEFAULTS: SemanticModelTracesSettings = { retentionDays: 90 };
-export const LLM_DEFAULTS: SemanticModelLlmSettings = { maxOutputTokens: 16000 };
+export const SEMANTIC_LLM_DEFAULTS: SemanticModelLlmSettings = { callTimeoutSeconds: 120, maxOutputTokens: 16000 };
 
 /** The error for a number's text, or null when it is a whole number in the range. */
 function wholeNumberError(text: string, { min, max }: { min: number; max: number }): string | null {
@@ -35,12 +36,12 @@ export const sampleKeysError = (text: string) => wholeNumberError(text, SAMPLE_K
 /** The error for the "Most pairs checked per run" text, or null when it is in range. */
 export const maxCandidatesError = (text: string) => wholeNumberError(text, MAX_CANDIDATES_RANGE);
 
-/** What a save sends: only the blocks that changed, and of `crossSource` only the keys that changed. */
+/** What a save sends: only the blocks that changed, and of `crossSource` and `llm` only the keys that changed. */
 export interface SemanticModelSettingsChanges {
   domains?: SemanticModelDomainsSettings;
   crossSource?: Partial<SemanticModelCrossSourceSettings>;
   traces?: SemanticModelTracesSettings;
-  llm?: SemanticModelLlmSettings;
+  llm?: Partial<SemanticModelLlmSettings>;
 }
 
 export interface SemanticModelSettingsFormProps {
@@ -50,7 +51,7 @@ export interface SemanticModelSettingsFormProps {
   crossSource?: SemanticModelCrossSourceSettings;
   /** `semanticModel.traces`; undefined on an API that does not return it (the default shows). */
   traces?: Partial<SemanticModelTracesSettings>;
-  /** `semanticModel.llm`; undefined on an API that does not return it (the default shows). */
+  /** `semanticModel.llm`; undefined on an API that does not return it (the defaults show). */
   llm?: Partial<SemanticModelLlmSettings>;
   onSave: (changes: SemanticModelSettingsChanges) => Promise<void>;
   /** Without `system_settings:write`, or while a save is in flight. */
@@ -70,7 +71,8 @@ export function SemanticModelSettingsForm({ domains, crossSource, traces, llm, o
   const [maxCandidates, setMaxCandidates] = useState(String(currentCross.maxCandidates));
   const currentTraces = { ...TRACES_DEFAULTS, ...traces };
   const [traceDays, setTraceDays] = useState(String(currentTraces.retentionDays));
-  const currentLlm = { ...LLM_DEFAULTS, ...llm };
+  const currentLlm = { ...SEMANTIC_LLM_DEFAULTS, ...llm };
+  const [callTimeout, setCallTimeout] = useState(String(currentLlm.callTimeoutSeconds));
   const [maxTokens, setMaxTokens] = useState(String(currentLlm.maxOutputTokens));
   const [saving, setSaving] = useState(false);
 
@@ -81,6 +83,7 @@ export function SemanticModelSettingsForm({ domains, crossSource, traces, llm, o
     setSampleKeys(String(currentCross.sampleKeys));
     setMaxCandidates(String(currentCross.maxCandidates));
     setTraceDays(String(currentTraces.retentionDays));
+    setCallTimeout(String(currentLlm.callTimeoutSeconds));
     setMaxTokens(String(currentLlm.maxOutputTokens));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [domains, crossSource, traces, llm]);
@@ -89,8 +92,9 @@ export function SemanticModelSettingsForm({ domains, crossSource, traces, llm, o
   const sampleError = sampleKeysError(sampleKeys);
   const candidatesError = maxCandidatesError(maxCandidates);
   const traceDaysError = retentionDaysError(traceDays);
+  const timeoutError = callTimeoutError(callTimeout);
   const maxTokensError = maxOutputTokensError(maxTokens);
-  const invalid = maxError !== null || sampleError !== null || candidatesError !== null || traceDaysError !== null || maxTokensError !== null;
+  const invalid = [maxError, sampleError, candidatesError, traceDaysError, timeoutError, maxTokensError].some((e) => e !== null);
 
   const domainsChanged = enabled !== current.enabled || Number(max) !== current.max;
   const crossChanges: Partial<SemanticModelCrossSourceSettings> = {
@@ -100,7 +104,11 @@ export function SemanticModelSettingsForm({ domains, crossSource, traces, llm, o
   };
   const crossChanged = Object.keys(crossChanges).length > 0;
   const tracesChanged = Number(traceDays) !== currentTraces.retentionDays;
-  const llmChanged = Number(maxTokens) !== currentLlm.maxOutputTokens;
+  const llmChanges: Partial<SemanticModelLlmSettings> = {
+    ...(Number(callTimeout) !== currentLlm.callTimeoutSeconds && { callTimeoutSeconds: Number(callTimeout) }),
+    ...(Number(maxTokens) !== currentLlm.maxOutputTokens && { maxOutputTokens: Number(maxTokens) }),
+  };
+  const llmChanged = Object.keys(llmChanges).length > 0;
 
   const switchCross = (on: boolean) => {
     setCrossEnabled(on);
@@ -115,7 +123,7 @@ export function SemanticModelSettingsForm({ domains, crossSource, traces, llm, o
         ...(domainsChanged && { domains: { enabled, max: Number(max) } }),
         ...(crossChanged && { crossSource: crossChanges }),
         ...(tracesChanged && { traces: { retentionDays: Number(traceDays) } }),
-        ...(llmChanged && { llm: { maxOutputTokens: Number(maxTokens) } }),
+        ...(llmChanged && { llm: llmChanges }),
       });
     } finally {
       setSaving(false);
@@ -224,19 +232,32 @@ export function SemanticModelSettingsForm({ domains, crossSource, traces, llm, o
           Model calls
         </Typography>
         <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-          Applies to generation, AI suggestions and AI drafts.
+          The limits of one call to the AI model.
         </Typography>
-        <TextField
-          label="Maximum output tokens per model call"
-          type="number"
-          value={maxTokens}
-          onChange={(e) => setMaxTokens(e.target.value)}
-          disabled={disabled}
-          error={maxTokensError !== null}
-          helperText={maxTokensError ?? 'A call stops writing here; reasoning counts too (0 = no limit, else 1,000 to 128,000)'}
-          inputProps={{ min: 0, max: 128000, step: 1 }}
-          sx={{ width: { xs: '100%', sm: 360 } }}
-        />
+        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+          <TextField
+            label="Model call time limit (s)"
+            type="number"
+            value={callTimeout}
+            onChange={(e) => setCallTimeout(e.target.value)}
+            disabled={disabled}
+            error={timeoutError !== null}
+            helperText={timeoutError ?? 'For suggestions and drafts, not for generation runs (0 = no limit, else 10 to 1800). The whole request is stopped after 50 seconds in any case.'}
+            inputProps={{ min: 0, max: 1800, step: 1 }}
+            sx={{ width: { xs: '100%', sm: 360 } }}
+          />
+          <TextField
+            label="Maximum output tokens per model call"
+            type="number"
+            value={maxTokens}
+            onChange={(e) => setMaxTokens(e.target.value)}
+            disabled={disabled}
+            error={maxTokensError !== null}
+            helperText={maxTokensError ?? 'For generation, suggestions and drafts. A call stops writing here; reasoning counts too (0 = no limit, else 1,000 to 128,000)'}
+            inputProps={{ min: 0, max: 128000, step: 1 }}
+            sx={{ width: { xs: '100%', sm: 360 } }}
+          />
+        </Box>
       </Box>
 
       <Box sx={{ mt: 3 }}>
@@ -268,7 +289,7 @@ export function queryDatasetsError(key: QueryNumber, text: string): string | nul
 const QUERY_NUMBERS: { key: QueryNumber; label: string; help: string }[] = [
   { key: 'maxQueryLength', label: 'Longest query, in characters', help: 'A longer query is refused before it is read' },
   { key: 'testRowLimit', label: 'Rows a test shows', help: 'The first rows of the result, shown to the person who tests' },
-  { key: 'testTimeoutSeconds', label: 'Seconds a test may take', help: 'A test that takes longer is stopped and reported as not finished' },
+  { key: 'testTimeoutSeconds', label: 'Seconds a test may take', help: 'A test that takes longer is stopped and reported as not finished. While a person waits, never more than 45' },
 ];
 
 /** The "Datasets from a query" card: `semanticModel.queryDatasets` (QDS.2, #668). */

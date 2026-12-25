@@ -93,8 +93,23 @@ function run(over: Record<string, unknown> = {}) {
   };
 }
 
-const running = (stage = 'catalog', done = 1, total = 4) =>
-  run({ status: 'running', verdict: null, finishedAt: null, durationMs: null, progress: { stage, done, total } });
+const STEPS = ['loading', 'catalog', 'warehouse', 'semantic_model', 'business_ontology', 'verified_queries', 'proving_relationships', 'dry_running_metrics', 'dry_running_verified_queries', 'saving'];
+
+/** The progress of a full examination at one step; a total of 0 is not known yet. */
+const progress = (key: string, done: number, total: number) => {
+  const at = STEPS.indexOf(key);
+  const steps = STEPS.map((k, i) => ({
+    key: k,
+    state: i < at ? 'done' : i === at ? 'running' : 'waiting',
+    done: i === at && total > 0 ? done : null,
+    total: i === at && total > 0 ? total : null,
+    errorCode: null,
+  }));
+  return { kind: 'check_up_full', status: 'running', percent: 10, stepIndex: at + 1, stepCount: STEPS.length, steps };
+};
+
+const running = (key = 'catalog', done = 1, total = 4) =>
+  run({ status: 'running', verdict: null, finishedAt: null, durationMs: null, progress: progress(key, done, total) });
 
 const broken = (over: Record<string, unknown> = {}) =>
   run({ verdict: 'needs_treatment', counts: counts({ breaking: 1 }), affectedConcepts: 1, ...over });
@@ -307,7 +322,7 @@ describe('doctor commands', () => {
       expect(api.count('GET', RUN)).toBe(2);
       expect(api.calls[1].signal).toBeInstanceOf(AbortSignal);
       expect(api.count('GET', FINDINGS)).toBe(0);
-      expect(printed()).toContain('Running · Reading the tables and columns of the source 1/4');
+      expect(printed()).toContain('Step 2 of 10 · Read the tables and columns · 1 of 4');
       expect(printed()).toContain('Healthy');
       expect(printed()).toContain('0 breaking · 0 degraded · 0 inconclusive · 0 info');
       expect(printed()).toContain('2026-12-22 06:01 UTC (check-up, 1m 4s)');
@@ -463,12 +478,12 @@ describe('doctor commands', () => {
         ok(run({ tier: 'full' }))
       );
       expect((await wait({ full: true })).exitCode).toBe(0);
-      expect(logs.filter((l) => l.startsWith('Running'))).toEqual([
-        'Running · Proving the relationships on the warehouse',
-        'Running · Proving the relationships on the warehouse 2/18',
-        'Running · Testing the metrics on the warehouse',
-        'Running · Testing the metrics on the warehouse 1/7',
-        'Running · Testing the verified queries on the warehouse 1/2',
+      expect(logs.filter((l) => l.startsWith('Step '))).toEqual([
+        'Step 7 of 10 · Prove relationships',
+        'Step 7 of 10 · Prove relationships · 2 of 18',
+        'Step 8 of 10 · Dry-run metrics',
+        'Step 8 of 10 · Dry-run metrics · 1 of 7',
+        'Step 9 of 10 · Dry-run verified queries · 1 of 2',
       ]);
     });
 
@@ -625,8 +640,8 @@ describe('doctor commands', () => {
       started(ok(running('catalog', 1)), ok(running('catalog', 2)), ok(running('catalog', 3)), ok(running('saving', 0, 0)), ok(run()));
       // The second poll is 30 s after the first line, the third 60 s after it.
       await wait({ intervalMs: 30_000, sleep: async (ms) => void (now += ms) });
-      const lines = logs.filter((l) => l.startsWith('Running'));
-      expect(lines).toEqual(['Running · Reading the tables and columns of the source 1/4', 'Running · Reading the tables and columns of the source 3/4', 'Running · Saving the diagnosis']);
+      const lines = logs.filter((l) => l.startsWith('Step '));
+      expect(lines).toEqual(['Step 2 of 10 · Read the tables and columns · 1 of 4', 'Step 2 of 10 · Read the tables and columns · 3 of 4', 'Step 10 of 10 · Save the diagnosis']);
     });
 
     describe('when polls fail', () => {
@@ -768,7 +783,7 @@ describe('doctor commands', () => {
               tier: 'full',
               trigger: 'manual',
               status: 'running',
-              progress: { stage: 'proving_relationships', done: 2, total: 9 },
+              progress: progress('proving_relationships', 2, 9),
               startedAt: '2026-12-22T07:00:00Z',
             },
             previousFailure: { runId: 'r0', errorCode: 'interrupted', finishedAt: '2026-12-22T06:30:00Z' },
@@ -778,7 +793,7 @@ describe('doctor commands', () => {
       await cmd.showStatus({ ontology: 'o1' });
       expect(printed()).toContain('The Ontology Doctor is switched off.');
       expect(printed()).toContain('not scheduled');
-      expect(printed()).toContain('Full examination r2 · Running · Proving the relationships on the warehouse 2/9 · since 2026-12-22 07:00 UTC');
+      expect(printed()).toContain('Full examination r2 · Step 7 of 10 · Prove relationships · 2 of 9 · since 2026-12-22 07:00 UTC');
       expect(printed()).toContain('the last run failed (2026-12-22 06:30 UTC): the API restarted while it ran [interrupted].');
       expect(printed()).toContain('The verdict above is older.');
     });

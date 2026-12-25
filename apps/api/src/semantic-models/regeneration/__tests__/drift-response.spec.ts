@@ -69,7 +69,7 @@ describe('drift response', () => {
         return { data: [col('id', 'integer'), col('total', 'numeric'), col('channel')] };
       }),
     };
-    const service = new SemanticModelRegenerationService(prisma as never, discovery as never, {} as never, {} as never);
+    const service = new SemanticModelRegenerationService(prisma as never, discovery as never, {} as never, {} as never, {} as never);
 
     expect(await service.drift('m1')).toEqual({
       semanticModelId: 'm1',

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { JobProgressSchema } from '../common/jobs/job-progress.responses';
 import { component, dateTime, deprecated, jsonColumn, openObject, pageOf } from '../openapi/response-schema';
 
 export const OssieSchemaProblemSchema = component(
@@ -64,7 +65,8 @@ export const SemanticModelSchema = component(
     }).nullable(),
     databaseName: z.string().nullable().describe('Deprecated: the first of `sources`'),
     sources: z.array(ModelSourceSchema).describe('The connections and databases the model reads, first source first'),
-    status: z.enum(['draft', 'generating', 'ready', 'failed']),
+    status: z.enum(['draft', 'generating', 'ready', 'failed', 'deleting']),
+    deletion: JobProgressSchema.nullable().describe('Progress of the deletion; null unless the status is "deleting"'),
     model: openObject('The Ossie 0.1.1 document of the model: its schema is that of the Ossie specification.').nullable(),
     modelVersion: z.number(),
     tableCount: z.number(),
@@ -99,6 +101,41 @@ export const TableReferenceSchema = component(
   }).describe('A table of a run (`semantic_model_runs.selection`), names as the catalog gives them.'),
 );
 
+export const CheckedRelationshipSchema = component(
+  'CheckedRelationship',
+  z.object({
+    fromDataset: z.string(),
+    fromColumns: z.array(z.string()),
+    toDataset: z.string(),
+    toColumns: z.array(z.string()),
+    crossSource: z.boolean(),
+    outcome: z.enum(['passed', 'failed', 'inconclusive']),
+    reasonCode: z.string().optional(),
+    engine: z.enum(['duckdb', 'warehouse']).describe('Where the values were compared.'),
+    sampledKeys: z.number().optional().describe('Between two sources only: the distinct keys compared.'),
+    matchedKeys: z.number().optional().describe('Between two sources only: how many of them were found.'),
+    matchRate: z.number().optional().describe('The share of the distinct keys that were found; absent when they were not compared.'),
+  }).describe('A relationship a run has checked: names, counts and ratios only.'),
+);
+
+const DEPRECATED = 'Deprecated: read `steps`, `stepIndex` and `percent`.';
+
+export const SemanticModelRunProgressSchema = component(
+  'SemanticModelRunProgress',
+  JobProgressSchema.extend({
+    errorDetails: openObject('The numbers behind `context_exceeds_model_window`; null otherwise.').nullable(),
+    failedTables: z.array(z.string()).describe('Tables that could not be profiled or described.'),
+    tokensUsed: z.object({ prompt: z.number(), completion: z.number(), total: z.number() }),
+    relationships: z.array(CheckedRelationshipSchema).optional().describe('Relationships checked so far; only of a run over several connections.'),
+    currentStep: z.string().nullable().describe(DEPRECATED),
+    currentStepLabel: z.string().nullable().describe(DEPRECATED),
+    profiledTables: z.number().optional().describe(DEPRECATED),
+    completedTables: z.number().describe(DEPRECATED),
+    totalTables: z.number().describe(DEPRECATED),
+    percentComplete: z.number().describe(DEPRECATED),
+  }).describe('The progress of a run: that of every background job, and what only a run has.'),
+);
+
 export const SemanticModelRunSchema = component(
   'SemanticModelRun',
   z.object({
@@ -114,7 +151,7 @@ export const SemanticModelRunSchema = component(
     instructions: z.string().nullable(),
     status: z.enum(['pending', 'failed', 'planning', 'executing', 'completed', 'cancelled']),
     plan: z.unknown().nullable().describe('Recorded plan of the run. Its keys depend on the kind of run and the version that wrote it.'),
-    progress: openObject('Last recorded progress. Its keys depend on the phase of the run.').nullable(),
+    progress: SemanticModelRunProgressSchema,
     errorMessage: z.string().nullable(),
     promptTokens: z.number().nullable(),
     completionTokens: z.number().nullable(),
@@ -169,7 +206,7 @@ export const SemanticModelRunSummarySchema = component(
     instructions: z.string().nullable(),
     status: z.enum(['pending', 'failed', 'planning', 'executing', 'completed', 'cancelled']),
     plan: z.unknown().nullable().describe('Recorded plan of the run. Its keys depend on the kind of run and the version that wrote it.'),
-    progress: openObject('Last recorded progress. Its keys depend on the phase of the run.').nullable(),
+    progress: SemanticModelRunProgressSchema,
     errorMessage: z.string().nullable(),
     promptTokens: z.number().nullable(),
     completionTokens: z.number().nullable(),
@@ -214,7 +251,7 @@ export const SemanticModelRunDetailSchema = component(
     instructions: z.string().nullable(),
     status: z.enum(['pending', 'failed', 'planning', 'executing', 'completed', 'cancelled']),
     plan: z.unknown().nullable().describe('Recorded plan of the run. Its keys depend on the kind of run and the version that wrote it.'),
-    progress: openObject('Last recorded progress. Its keys depend on the phase of the run.').nullable(),
+    progress: SemanticModelRunProgressSchema,
     errorMessage: z.string().nullable(),
     promptTokens: z.number().nullable(),
     completionTokens: z.number().nullable(),
@@ -253,7 +290,7 @@ export const SemanticModelRunListItemSchema = component(
     instructions: z.string().nullable(),
     status: z.enum(['pending', 'failed', 'planning', 'executing', 'completed', 'cancelled']),
     plan: z.unknown().nullable().describe('Recorded plan of the run. Its keys depend on the kind of run and the version that wrote it.'),
-    progress: openObject('Last recorded progress. Its keys depend on the phase of the run.').nullable(),
+    progress: SemanticModelRunProgressSchema,
     errorMessage: z.string().nullable(),
     promptTokens: z.number().nullable(),
     completionTokens: z.number().nullable(),
@@ -358,7 +395,8 @@ export const SemanticModelDetailSchema = component(
   'SemanticModelDetail',
   z.object({
     lastRun: z.object({
-      outcome: z.enum(['failed', 'completed', 'completed_with_warnings']).nullable(),
+      outcome: z.enum(['failed', 'completed', 'completed_with_warnings', 'interrupted', 'abandoned']).nullable()
+        .describe('`interrupted`: the API stopped while the run worked. `abandoned`: nobody started the run in time. Null: no report.'),
       failedTables: z.array(FailedTableSchema),
       id: z.string(),
     }).nullable(),
@@ -373,7 +411,8 @@ export const SemanticModelDetailSchema = component(
     }).nullable(),
     databaseName: z.string().nullable().describe('Deprecated: the first of `sources`'),
     sources: z.array(ModelSourceSchema).describe('The connections and databases the model reads, first source first'),
-    status: z.enum(['draft', 'generating', 'ready', 'failed']),
+    status: z.enum(['draft', 'generating', 'ready', 'failed', 'deleting']),
+    deletion: JobProgressSchema.nullable().describe('Progress of the deletion; null unless the status is "deleting"'),
     model: openObject('The Ossie 0.1.1 document of the model: its schema is that of the Ossie specification.').nullable(),
     modelVersion: z.number(),
     tableCount: z.number(),
@@ -1255,7 +1294,7 @@ export const BulkSynonymItemSchema = component(
     dataset: z.string(),
     field: z.string(),
     suggestions: z.array(TextSuggestionSchema),
-  }).describe('One field of `POST /api/semantic-models/:id/suggestions/synonyms`.'),
+  }).describe('One field of the bulk synonym suggestions.'),
 );
 
 export const BulkSynonymSkippedSchema = component(
@@ -1264,7 +1303,7 @@ export const BulkSynonymSkippedSchema = component(
     elementId: z.string().optional(),
     dataset: z.string(),
     field: z.string().optional(),
-    reason: z.enum(['not_found', 'llm_error', 'invalid_response', 'not_a_field', 'not_in_model', 'dataset_not_found']),
+    reason: z.enum(['not_found', 'llm_error', 'llm_timeout', 'invalid_response', 'not_a_field', 'not_in_model', 'dataset_not_found']),
   }),
 );
 
@@ -1274,11 +1313,29 @@ export const BulkSynonymsSchema = component(
     items: z.array(BulkSynonymItemSchema),
     skipped: z.array(BulkSynonymSkippedSchema),
     contextUsed: z.enum(['model', 'override', 'none']),
-    traceIds: z.array(z.string().nullable()).describe('One `llm_traces` row per batch (null when it could not be stored).'),
+    traceIds: z.array(z.string().nullable()).describe('One `llm_traces` row per batch that ended (null when it could not be stored).'),
     truncated: z.boolean().describe('More fields matched than `MAX_BULK_SYNONYM_TARGETS`; the rest were left out.'),
-    batches: z.number().describe('Batches run (one model call each) and fields in the request.'),
-    fieldCount: z.number(),
-  }).describe('`POST /api/semantic-models/:id/suggestions/synonyms`.'),
+    batches: z.number().describe('Batches (one model call each) of the request.'),
+    fieldCount: z.number().describe('Fields of the request.'),
+  }).describe('The bulk synonym suggestions of a job. Of one that was cancelled or cut short: the batches answered until then; the fields of the others are in neither list.'),
+);
+
+export const SynonymJobStateSchema = component(
+  'SynonymJobState',
+  z.object({
+    jobId: z.string(),
+    progress: JobProgressSchema,
+  }),
+);
+
+export const SynonymJobSchema = component(
+  'SynonymJob',
+  z.object({
+    jobId: z.string(),
+    mode: z.enum(['grounded', 'creative']),
+    progress: JobProgressSchema,
+    result: BulkSynonymsSchema.nullable().describe('Null while the job runs, and when it ended before the fields were read'),
+  }).describe('A background job of the bulk synonym suggestions.'),
 );
 
 export const ElementDraftSchema = component(

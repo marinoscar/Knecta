@@ -7,6 +7,8 @@ import {
 import { randomBytes, randomUUID } from 'crypto';
 import { LlmProviderService } from './llm-provider.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { REQUEST_BUDGET_MS } from '../common/request-budget';
+import { PROVIDER_TEST_TIMEOUT_MS } from './provider-test';
 
 // ---------------------------------------------------------------------------
 // Mock the encryption utilities so tests don't need a real ENCRYPTION_KEY and
@@ -839,6 +841,45 @@ describe('LlmProviderService', () => {
 
         expect((await test).message).toBe('No reply within 30 seconds.');
         expect(invoke.mock.calls[0][1].signal.aborted).toBe(true);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it.each([
+      ['the last check is cut short', 25_000, 10_000, 'Not finished: the whole test may take 45 seconds, and no reply came in the 10 seconds left.'],
+      ['the last check has no time left', 20_000, null, 'Not run: the whole test may take 45 seconds.'],
+    ])('ends within the budget of the request, and says so when %s: skipped, neither passed nor failed (#828)', async (_when, connectionMs, structuredMs, message) => {
+      expect(PROVIDER_TEST_TIMEOUT_MS).toBeLessThan(REQUEST_BUDGET_MS);
+      const after = (ms: number | null, reply: unknown) => () => new Promise((resolve) => ms !== null && setTimeout(() => resolve(reply), ms));
+      const never = jest.fn((_input: string, _options: { signal: AbortSignal }) => new Promise(() => undefined));
+      jest.useFakeTimers();
+      try {
+        const test = service.testProvider('p1', () =>
+          models({
+            connection: async () => ({ invoke: after(connectionMs, { content: 'hello' }) }),
+            structuredOutput: async () => ({ withStructuredOutput: () => ({ invoke: after(structuredMs, { raw: {}, parsed: { ok: true } }) }) }),
+            toolCalling: async () => ({ model: { bindTools: () => ({ invoke: never }) }, withoutReasoning: null }),
+          }),
+        );
+        await jest.advanceTimersByTimeAsync(PROVIDER_TEST_TIMEOUT_MS - 1);
+        expect(prisma.llmProvider.update).not.toHaveBeenCalled();
+        await jest.advanceTimersByTimeAsync(1);
+
+        const result = await test;
+        expect(result.checks.connection).toEqual({ status: 'passed' });
+        expect(result.checks.toolCalling).toEqual({ status: 'skipped', message });
+        if (structuredMs === null) {
+          expect(result.checks.structuredOutput).toEqual({
+            status: 'skipped',
+            message: 'Not finished: the whole test may take 45 seconds, and no reply came in the 25 seconds left.',
+          });
+          expect(never).not.toHaveBeenCalled();
+        } else {
+          expect(result.checks.structuredOutput).toEqual({ status: 'passed' });
+          expect(never.mock.calls[0][1].signal.aborted).toBe(true);
+        }
+        expect(stored().lastTestChecks).toEqual(result.checks);
       } finally {
         jest.useRealTimers();
       }

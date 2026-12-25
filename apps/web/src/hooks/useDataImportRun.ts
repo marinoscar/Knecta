@@ -1,194 +1,143 @@
-import { useState, useCallback, useRef, useEffect } from 'react';
-import type { DataImportRun, DataImportStreamEvent, DataImportProgress } from '../types';
-import { getDataImportRun, cancelDataImportRun, api } from '../services/api';
+/**
+ * Follows one import run until it ends (#823). The run starts on the server
+ * when it is created; the page only asks `GET /data-imports/runs/:runId` again.
+ */
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { DataImportRun, DataImportRunStatus } from '../types';
+import { cancelDataImportRun, createDataImportRun, getDataImport, getDataImportRun } from '../services/api';
+import { hasErrorCode, hasErrorStatus } from '../services/errorCodes';
+import { gotNoAnswer } from '../services/http';
+import { usePolling } from './usePolling';
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '/api';
+const RUN_IN_PROGRESS = 'IMPORT_RUN_IN_PROGRESS';
+const RUN_NOT_LIVE = 'IMPORT_RUN_NOT_LIVE';
 
-interface UseDataImportRunResult {
+const LIVE: readonly DataImportRunStatus[] = ['pending', 'parsing', 'converting', 'uploading', 'connecting'];
+
+export interface UseDataImportRunOptions {
+  /** The run ended, or was deleted: read the import again. */
+  onEnded?: () => void;
+}
+
+export interface UseDataImportRunResult {
+  /** The run followed last, as last read; it stays after its end. */
   run: DataImportRun | null;
-  events: DataImportStreamEvent[];
-  progress: DataImportProgress | null;
-  isStreaming: boolean;
-  error: string | null;
-  streamStartTime: number | null;
-  fetchRun: (runId: string) => Promise<void>;
-  startStream: (runId: string) => void;
-  stopStream: () => void;
-  cancelRun: (runId: string) => Promise<void>;
+  isLive: boolean;
+  /** Several polls in a row failed. The import itself has not. */
+  connectionLost: boolean;
+  /** When `run` was last read, while it is live. */
+  lastSuccessAt: number | null;
+  /** The request to create a run is on its way. */
+  isStarting: boolean;
+  cancelError: string | null;
+  isCancelling: boolean;
+  /** Creates a run and follows it, or follows the one that is already live. Rejects when there is neither. */
+  start: (importId: string) => Promise<void>;
+  /** Shows a run, and follows it until it ends. */
+  follow: (run: DataImportRun) => void;
+  cancel: () => Promise<void>;
 }
 
-interface UseDataImportRunOptions {
-  onStreamEnd?: () => void;
-}
-
-export function useDataImportRun(opts?: UseDataImportRunOptions): UseDataImportRunResult {
+export function useDataImportRun({ onEnded }: UseDataImportRunOptions = {}): UseDataImportRunResult {
   const [run, setRun] = useState<DataImportRun | null>(null);
-  const [events, setEvents] = useState<DataImportStreamEvent[]>([]);
-  const [progress, setProgress] = useState<DataImportProgress | null>(null);
-  const [isStreaming, setIsStreaming] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [streamStartTime, setStreamStartTime] = useState<number | null>(null);
-  const abortRef = useRef<AbortController | null>(null);
+  const [isLive, setIsLive] = useState(false);
+  const [isStarting, setIsStarting] = useState(false);
+  const [cancelError, setCancelError] = useState<string | null>(null);
+  const [isCancelling, setIsCancelling] = useState(false);
 
-  const fetchRun = useCallback(async (runId: string) => {
-    setError(null);
-    try {
-      const result = await getDataImportRun(runId);
-      setRun(result);
-      if (result.progress) {
-        setProgress(result.progress as unknown as DataImportProgress);
-      }
-    } catch (err) {
-      const message = err instanceof Error ? err.message : 'Failed to fetch run';
-      setError(message);
-    }
-  }, []);
+  /** The live run being followed; an answer about any other one is late and ignored. */
+  const followed = useRef<string | null>(null);
+  const latestOnEnded = useRef(onEnded);
+  latestOnEnded.current = onEnded;
 
-  const stopStream = useCallback(() => {
-    if (abortRef.current) {
-      abortRef.current.abort();
-      abortRef.current = null;
-    }
-    setIsStreaming(false);
-  }, []);
-
-  const startStream = useCallback(
-    (runId: string) => {
-      // Abort any existing stream
-      stopStream();
-
-      const controller = new AbortController();
-      abortRef.current = controller;
-      setIsStreaming(true);
-      setEvents([]);
-      setError(null);
-      setStreamStartTime(Date.now());
-
-      const token = api.getAccessToken();
-
-      // Small delay to handle React StrictMode double-mount
-      const timeout = setTimeout(() => {
-        fetch(`${API_BASE_URL}/data-imports/runs/${runId}/stream`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            ...(token ? { Authorization: `Bearer ${token}` } : {}),
-          },
-          credentials: 'include',
-          signal: controller.signal,
-          body: JSON.stringify({}),
-        })
-          .then(async (response) => {
-            if (!response.ok) {
-              const errData = await response.json().catch(() => ({}));
-              throw new Error(
-                (errData as { message?: string }).message || `Stream failed: ${response.status}`,
-              );
-            }
-
-            const reader = response.body?.getReader();
-            if (!reader) throw new Error('No response body');
-
-            const decoder = new TextDecoder();
-            let buffer = '';
-
-            while (true) {
-              const { done, value } = await reader.read();
-              if (done) break;
-
-              buffer += decoder.decode(value, { stream: true });
-              const lines = buffer.split('\n');
-              buffer = lines.pop() || '';
-
-              for (const line of lines) {
-                if (line.startsWith('data: ')) {
-                  const jsonStr = line.slice(6).trim();
-                  if (!jsonStr || jsonStr === ':heartbeat') continue;
-                  try {
-                    const event: DataImportStreamEvent = JSON.parse(jsonStr);
-                    setEvents((prev) => [...prev, event]);
-
-                    if (event.type === 'progress') {
-                      const evData = event.data as unknown as DataImportProgress;
-                      setProgress({
-                        percentComplete: evData.percentComplete ?? 0,
-                        message: evData.message,
-                        currentTable: evData.currentTable,
-                        completedTables: evData.completedTables,
-                        totalTables: evData.totalTables,
-                      });
-                    }
-
-                    if (
-                      event.type === 'run_complete' ||
-                      event.type === 'run_error'
-                    ) {
-                      setIsStreaming(false);
-                      // Refresh the run to get final state
-                      fetchRun(runId);
-                      // Notify the consuming page so it can refetch related data
-                      opts?.onStreamEnd?.();
-                    }
-                  } catch {
-                    // Skip malformed JSON
-                  }
-                }
-              }
-            }
-            setIsStreaming(false);
-          })
-          .catch((err) => {
-            if ((err as Error).name === 'AbortError') return;
-            setError((err as Error).message || 'Stream connection failed');
-            setIsStreaming(false);
-          });
-      }, 100); // 100ms delay for StrictMode
-
-      // Store the timeout so abort can clear it
-      const originalAbort = controller.abort.bind(controller);
-      controller.abort = () => {
-        clearTimeout(timeout);
-        originalAbort();
-      };
+  useEffect(
+    () => () => {
+      followed.current = null;
     },
-    [stopStream, fetchRun, opts],
+    [],
   );
 
-  // Cleanup on unmount
-  useEffect(() => {
-    return () => {
-      if (abortRef.current) {
-        abortRef.current.abort();
-      }
-    };
+  const end = useCallback(() => {
+    followed.current = null;
+    setIsLive(false);
+    latestOnEnded.current?.();
   }, []);
 
-  const cancelRunFn = useCallback(
+  /** Shows what was read, and stops following a run that ended. */
+  const apply = useCallback(
+    (next: DataImportRun) => {
+      if (followed.current !== next.id) return;
+      setRun(next);
+      if (!LIVE.includes(next.status)) end();
+    },
+    [end],
+  );
+
+  /** Rejects when the run could not be read. */
+  const read = useCallback(
     async (runId: string) => {
-      setError(null);
       try {
-        const result = await cancelDataImportRun(runId);
-        setRun(result);
-        stopStream();
+        apply(await getDataImportRun(runId));
       } catch (err) {
-        const message = err instanceof Error ? err.message : 'Failed to cancel run';
-        setError(message);
-        throw err;
+        if (!hasErrorStatus(err, 404)) throw err;
+        // Deleted; a newer run of the import does that
+        if (followed.current === runId) {
+          setRun(null);
+          end();
+        }
       }
     },
-    [stopStream],
+    [apply, end],
   );
 
-  return {
-    run,
-    events,
-    progress,
-    isStreaming,
-    error,
-    streamStartTime,
-    fetchRun,
-    startStream,
-    stopStream,
-    cancelRun: cancelRunFn,
-  };
+  const { failing, lastSuccessAt } = usePolling(() => (followed.current ? read(followed.current) : undefined), { active: isLive });
+
+  const follow = useCallback((next: DataImportRun) => {
+    const live = LIVE.includes(next.status);
+    // An ended run read late never replaces the live one
+    if (followed.current === next.id || (followed.current && !live)) return;
+    followed.current = live ? next.id : null;
+    setRun(next);
+    setCancelError(null);
+    setIsLive(live);
+  }, []);
+
+  const start = useCallback(
+    async (importId: string) => {
+      setIsStarting(true);
+      try {
+        follow(await createDataImportRun(importId));
+      } catch (err) {
+        // With no answer the run may have been created all the same
+        if (!hasErrorCode(err, RUN_IN_PROGRESS) && !gotNoAnswer(err)) throw err;
+        const live = await getDataImport(importId).then(
+          (dataImport) => dataImport.liveRun,
+          () => null,
+        );
+        if (!live) throw err;
+        follow(live);
+      } finally {
+        setIsStarting(false);
+      }
+    },
+    [follow],
+  );
+
+  const cancel = useCallback(async () => {
+    const runId = followed.current;
+    if (!runId) return;
+    setIsCancelling(true);
+    setCancelError(null);
+    try {
+      apply(await cancelDataImportRun(runId));
+    } catch (err) {
+      // It ended before the click: show how
+      if (hasErrorCode(err, RUN_NOT_LIVE)) await read(runId).catch(() => undefined);
+      else setCancelError(err instanceof Error ? err.message : 'The import could not be cancelled.');
+    } finally {
+      setIsCancelling(false);
+    }
+  }, [apply, read]);
+
+  return { run, isLive, connectionLost: failing, lastSuccessAt, isStarting, cancelError, isCancelling, start, follow, cancel };
 }

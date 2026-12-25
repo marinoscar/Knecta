@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { http } from 'msw';
 import { readWizardDraft } from '../../../../components/semantic-models/wizard/wizardDraft';
+import { liveRun } from '../../../../components/semantic-models/runs/__tests__/fixtures';
 import { server } from '../../../mocks/server';
 import {
   ALL_PERMISSIONS, LAKE, WAREHOUSE, card, click, fail, findCard, findDatabase, goToGenerate, ok, openWarehouse, ref, renderRoutes, retryOf, selectedCount,
@@ -165,6 +166,21 @@ describe('the draft', () => {
     await act(() => router.navigate(-1));
     await findCard('Warehouse');
     expect(selectedCount()).toBe('3 tables');
+  });
+
+  it('goes on waiting while a run is opened by its address (#816)', async () => {
+    serve();
+    server.use(http.get('*/api/semantic-models/runs/run-9', () => ok(liveRun({ at: 'prove_relationships' }, { id: 'run-9', name: 'Another', selection: [ref('customers')] }))));
+    const { router } = await start();
+    await chooseOrders();
+    await act(() => router.navigate('/elsewhere'));
+    await act(() => router.navigate('/semantic-models/new?run=run-9'));
+    await screen.findByRole('list', { name: 'Steps of the run' });
+    expect([...(readWizardDraft()?.selection.values() ?? [])].map(({ table }) => table)).toEqual(['orders']);
+    await act(() => router.navigate('/elsewhere'));
+    await act(() => router.navigate('/semantic-models/new'));
+    await findCard('Warehouse');
+    expect(selectedCount()).toBe('1 table');
   });
 });
 

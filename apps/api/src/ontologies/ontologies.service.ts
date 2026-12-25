@@ -9,6 +9,8 @@ import {
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import type { Prisma } from '@prisma/client';
 import type { ManagedTransaction } from 'neo4j-driver';
+import { JobRunner } from '../common/jobs/job-runner';
+import { JOB_STARTER_SELECT, type JobStarter } from '../common/jobs/job-steps';
 import { PrismaService } from '../prisma/prisma.service';
 import { NeoOntologyService } from './neo-ontology.service';
 import { JoinPathResolverService } from './join-paths/join-path-resolver.service';
@@ -37,10 +39,13 @@ import { toDeletionView } from './deletion/deletion-steps';
 import { OntologyDeletionService } from './deletion/ontology-deletion.service';
 import { BuildClaimLostError, OntologyBuildRecorder, type BuildSnapshot } from './build/ontology-build-recorder';
 import {
+  ONTOLOGY_BUILD,
   ONTOLOGY_BUILDING,
   OntologyBuildService,
+  unrecordedJobs,
   type BuildClaim,
 } from './build/ontology-build.service';
+import { assertModelNotDeleting, holdModelUnlessDeleting } from '../semantic-models/deletion/model-deletion-guard';
 import { totalPagesOf } from '../common/utils/paging';
 
 /**
@@ -53,7 +58,18 @@ const ONTOLOGY_VIEW_INCLUDE = {
   semanticModel: { select: { name: true, status: true } },
   benchmarkSuiteInstalls: { select: { suiteKey: true }, take: 1 },
   benchmarkGeneratedInstalls: { select: { suiteKey: true }, take: 1 },
-  build: { select: { kind: true, status: true, steps: true, report: true, startedAt: true, finishedAt: true } },
+  build: {
+    select: {
+      kind: true,
+      status: true,
+      steps: true,
+      report: true,
+      startedAt: true,
+      finishedAt: true,
+      updatedAt: true,
+      startedByUser: JOB_STARTER_SELECT,
+    },
+  },
   deletion: {
     select: {
       status: true,
@@ -61,7 +77,8 @@ const ONTOLOGY_VIEW_INCLUDE = {
       errorCode: true,
       startedAt: true,
       stoppedAt: true,
-      startedByUser: { select: { id: true, displayName: true, providerDisplayName: true } },
+      updatedAt: true,
+      startedByUser: JOB_STARTER_SELECT,
     },
   },
 } as const;
@@ -113,6 +130,7 @@ export class OntologiesService {
   private readonly logger = new Logger(OntologiesService.name);
   /** Ontologies whose background build is running in this process (#535). Tests wait for it to be empty. */
   private readonly runningBuilds = new Set<string>();
+  private readonly jobs: JobRunner;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -126,7 +144,9 @@ export class OntologiesService {
     @Optional() private readonly events?: EventEmitter2,
     @Optional() private readonly builds?: OntologyBuildService,
     @Optional() private readonly deletions?: OntologyDeletionService,
-  ) {}
+  ) {
+    this.jobs = builds?.jobs ?? unrecordedJobs();
+  }
 
   /**
    * List ontologies with pagination and filtering
@@ -184,7 +204,8 @@ export class OntologiesService {
       include: ONTOLOGY_VIEW_INCLUDE,
     });
 
-    if (!ontology) {
+    // The deletion is read after the row and leaves with it: `deleting` without one is gone (#928)
+    if (!ontology || (ontology.status === 'deleting' && !ontology.deletion)) {
       throw new NotFoundException(`Ontology with ID ${id} not found`);
     }
 
@@ -198,7 +219,8 @@ export class OntologiesService {
    * `createInBackground`. Rejects when the claim of the build is lost.
    */
   async create(dto: CreateOntologyDto, userId: string) {
-    const { ontology, model, sources, recorder } = await this.createRecord(dto, userId);
+    // Part of the job of whoever waits: its build is in nobody's list of jobs (#830)
+    const { ontology, model, sources, recorder } = await this.createRecord(dto, userId, null);
     return this.whileHeld(recorder, ontology.id, () => this.build(ontology, model, sources, userId, recorder));
   }
 
@@ -212,7 +234,7 @@ export class OntologiesService {
    */
   async createInBackground(dto: CreateOntologyDto, userId: string) {
     const { ontology, model, sources, recorder } = await this.createRecord(dto, userId);
-    return this.inBackground(ontology, recorder, () => this.build(ontology, model, sources, userId, recorder));
+    return this.inBackground(ontology, recorder, ontology.build?.startedByUser, () => this.build(ontology, model, sources, userId, recorder));
   }
 
   /**
@@ -220,10 +242,15 @@ export class OntologiesService {
    * build as they are now. The build never rejects unhandled, and one that
    * throws leaves neither the row `creating` nor its record running.
    */
-  private inBackground(ontology: any, recorder: OntologyBuildRecorder, work: () => Promise<unknown>) {
+  private inBackground(
+    ontology: any,
+    recorder: OntologyBuildRecorder,
+    startedByUser: JobStarter | null | undefined,
+    work: () => Promise<unknown>,
+  ) {
     const id: string = ontology.id;
     this.runningBuilds.add(id);
-    const answer = this.mapOntology({ ...ontology, build: recorder.snapshot() });
+    const answer = this.mapOntology({ ...ontology, build: { ...recorder.snapshot(), updatedAt: new Date(), startedByUser } });
     const marked = async () => {
       try {
         await work();
@@ -240,12 +267,14 @@ export class OntologiesService {
         await recorder.finish(failed?.count ? 'failed' : 'partial');
       }
     };
-    void this.whileHeld(recorder, id, marked)
-      .catch((error) => {
-        if (error instanceof BuildClaimLostError) return;
-        this.logger.error(`Could not mark ontology ${id} failed (${errorClass(error)})`);
-      })
-      .finally(() => this.runningBuilds.delete(id));
+    this.jobs.start(ONTOLOGY_BUILD, recorder, () =>
+      this.whileHeld(recorder, id, marked)
+        .catch((error) => {
+          if (error instanceof BuildClaimLostError) return;
+          this.logger.error(`Could not mark ontology ${id} failed (${errorClass(error)})`);
+        })
+        .finally(() => this.runningBuilds.delete(id)),
+    );
     return answer;
   }
 
@@ -287,31 +316,36 @@ export class OntologiesService {
   }
 
   /** Check the semantic model and create the PG record with status 'creating', and its build with it. */
-  private async createRecord(dto: CreateOntologyDto, userId: string) {
+  private async createRecord(dto: CreateOntologyDto, userId: string, startedBy: string | null = userId) {
     const readModel = () =>
       this.modelToBuild(dto.semanticModelId, () =>
         new NotFoundException(`Semantic model with ID ${dto.semanticModelId} not found`),
       );
     const { model, sources } = await readModel();
-    const build = this.builds?.creation(userId);
+    const build = this.builds?.creation(startedBy);
 
-    const ontology = await this.prisma.ontology.create({
-      data: {
-        name: dto.name,
-        description: dto.description,
-        semanticModelId: dto.semanticModelId,
-        createdByUserId: userId,
-        status: 'creating',
-        ...(build ? { build: { create: build.row } } : {}),
-      },
-      include: {
-        semanticModel: {
-          select: {
-            name: true,
-            status: true,
-          },
+    const ontology = await this.prisma.$transaction(async (tx) => {
+      // A deletion of the model that starts now waits and then finds the ontology; one that came first stops this
+      await holdModelUnlessDeleting(tx, dto.semanticModelId);
+      return tx.ontology.create({
+        data: {
+          name: dto.name,
+          description: dto.description,
+          semanticModelId: dto.semanticModelId,
+          createdByUserId: userId,
+          status: 'creating',
+          ...(build ? { build: { create: build.row } } : {}),
         },
-      },
+        include: {
+          semanticModel: {
+            select: {
+              name: true,
+              status: true,
+            },
+          },
+          build: { select: { startedByUser: JOB_STARTER_SELECT } },
+        },
+      });
     }).catch(async (error: unknown) => {
       // The model was deleted since it was read (#746): 404, not the database's error
       if (isForeignKeyViolation(error)) await readModel();
@@ -329,6 +363,7 @@ export class OntologiesService {
       include: { sources: MODEL_SOURCES_INCLUDE },
     });
     if (!semanticModel) throw missing();
+    assertModelNotDeleting(semanticModel);
     if (semanticModel.status !== 'ready') throw new BadRequestException('Semantic model must be in ready status');
     if (!semanticModel.model) throw new BadRequestException('Semantic model has no data');
     return { model: semanticModel.model, sources: toModelSources(semanticModel.sources) };
@@ -381,8 +416,8 @@ export class OntologiesService {
       },
     );
 
-    // Value index (DA2.14): built in the background, never fails the ontology
-    if (ontology.status === 'ready') void this.valueIndexService?.scheduleRefresh(id);
+    // Value index (DA2.14): a background job of its own, never fails the ontology
+    if (ontology.status === 'ready') await this.valueIndexService?.scheduleRefresh(id);
 
     return businessSeed
       ? { ...this.mapOntology(ontology), businessSeed }
@@ -656,7 +691,8 @@ export class OntologiesService {
    * failed before that step, gets the one a creation seeds (#696).
    */
   async rebuild(id: string, userId: string) {
-    const job = await this.claimBuild(id, userId, 'rebuild');
+    // As in `create`: the person started the job this is part of
+    const job = await this.claimBuild(id, userId, 'rebuild', null);
     return this.mapOntology(await this.whileHeld(job.recorder, id, () => this.runFullBuild(job)));
   }
 
@@ -680,22 +716,22 @@ export class OntologiesService {
   private startJob(job: BuildJob) {
     const full = job.from === 'load_graph';
     const ontology = { ...job.ontology, status: full ? 'creating' : 'ready', errorMessage: null };
-    return this.inBackground(ontology, job.recorder, () => (full ? this.runFullBuild(job) : this.runRetry(job)));
+    return this.inBackground(ontology, job.recorder, job.startedByUser, () => (full ? this.runFullBuild(job) : this.runRetry(job)));
   }
 
   /** 404 without the ontology, 400 without a semantic model to build from, 409 when the claim is refused. */
-  private async claimBuild(id: string, userId: string, kind: 'rebuild' | 'retry'): Promise<BuildJob> {
+  private async claimBuild(id: string, userId: string, kind: 'rebuild' | 'retry', startedBy: string | null = userId): Promise<BuildJob> {
     const ontology = await this.prisma.ontology.findUnique({ where: { id }, include: ONTOLOGY_VIEW_INCLUDE });
     if (!ontology) throw new NotFoundException(`Ontology with ID ${id} not found`);
     assertNotDeleting(ontology);
     const { model, sources } = await this.modelToBuild(ontology.semanticModelId, () =>
       new BadRequestException('The linked semantic model no longer exists'),
     );
-    const claim = await this.claim(id, userId, kind);
+    const claim = await this.claim(id, startedBy, kind);
     return { ...claim, ontology, model, sources, userId };
   }
 
-  private async claim(id: string, userId: string, kind: 'rebuild' | 'retry'): Promise<BuildClaim> {
+  private async claim(id: string, userId: string | null, kind: 'rebuild' | 'retry'): Promise<BuildClaim> {
     if (this.builds) return kind === 'rebuild' ? this.builds.claimRebuild(id, userId) : this.builds.claimRetry(id, userId);
     // Without the build table the status of the ontology alone decides.
     const { count } = await this.prisma.ontology.updateMany({
@@ -703,7 +739,7 @@ export class OntologiesService {
       data: { status: 'creating', errorMessage: null },
     });
     if (count === 0) throw new ConflictException({ code: ONTOLOGY_BUILDING, message: 'Ontology graph is already being built' });
-    return { recorder: OntologyBuildRecorder.unrecorded(id, kind, this.prisma), from: 'load_graph' };
+    return { recorder: OntologyBuildRecorder.unrecorded(id, kind, this.prisma), from: 'load_graph', startedByUser: null };
   }
 
   /** All five steps of a rebuild or a retry, and everything that follows a new graph. */
@@ -755,9 +791,9 @@ export class OntologiesService {
     });
     if (ontology.build.kind === 'retry') await this.auditRetry(id, userId, 'load_graph', ontology.build);
 
-    // Value index (DA2.14): rebuilt in the background, never fails the ontology
+    // Value index (DA2.14): a background job of its own, never fails the ontology
     if (ontology.status === 'ready') {
-      void this.valueIndexService?.scheduleRefresh(id);
+      await this.valueIndexService?.scheduleRefresh(id);
       announceRebuild(this.events, id, userId);
     }
     return ontology;
@@ -859,7 +895,7 @@ export class OntologiesService {
       nodeCount: ontology.nodeCount,
       relationshipCount: ontology.relationshipCount,
       errorMessage: ontology.errorMessage,
-      build: toBuildView(ontology.build),
+      build: toBuildView(ontology.build, ontology.status),
       deletion: toDeletionView(ontology.deletion),
       createdByUserId: ontology.createdByUserId,
       createdAt: ontology.createdAt,

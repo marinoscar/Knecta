@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { JobProgressSchema, JobStartedBySchema } from '../common/jobs/job-progress.responses';
 import { component, dateTime, pageOf } from '../openapi/response-schema';
 import { OntologyDeletionSchema } from './deletion/deletion.responses';
 
@@ -40,6 +41,10 @@ export const OntologyBuildSchema = component(
     finishedAt: dateTime().nullable(),
     steps: z.array(OntologyBuildStepSchema),
     report: OntologyRebuildReportSchema.nullable().describe('Result of a rebuild, written when it ends; a retry keeps it. Null for a creation and while a rebuild runs'),
+    updatedAt: dateTime().describe('Last progress or sign of life of the build'),
+    startedBy: JobStartedBySchema.nullable().describe('Null when nobody is recorded or their name is not known'),
+    canCancel: z.boolean().describe('Always false: a build cannot be cancelled'),
+    canRetry: z.boolean().describe('True when the build failed or is partial and the ontology is not being deleted: POST /ontologies/{id}/build/retry, which still needs its permission'),
   }).describe('`build` in the ontology responses.'),
 );
 
@@ -149,7 +154,8 @@ export const ValueIndexStatusSchema = component(
       fieldsDone: z.number(),
       fieldsTotal: z.number(),
       startedAt: z.string(),
-    }).nullable().describe('Progress of the running build.'),
+    }).nullable().describe('Progress of the running refresh, whose total is 0 until the fields are counted; `refresh` has the same and its outcome.'),
+    refresh: JobProgressSchema.nullable().describe('The last refresh, running or ended (completed, failed or cancelled), whichever API process runs it; null when there was none. Its kind is value_refresh, with one step, index_fields, counted in fields. errorCode of a failed one: interrupted, model_source_missing or internal.'),
     lastRefreshedAt: z.string().nullable(),
     fieldsIndexed: z.number(),
     fieldsSkipped: z.number(),
@@ -163,7 +169,7 @@ export const ValueIndexStatusSchema = component(
       refreshedAt: z.string(),
       hasRange: z.boolean().describe('True when the earliest and latest date of a time field are stored; never the dates.'),
       rangeRefreshedAt: z.string().nullable(),
-    })).describe("The last build's outcome per field."),
+    })).describe("The last refresh's outcome per field."),
   }).describe("`GET /api/ontologies/:id/values`: the index's state, never its values."),
 );
 

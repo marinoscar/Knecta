@@ -23,8 +23,7 @@ import {
 } from './dto/doctor.dto';
 import { ApiTag } from '../../openapi/api-tags';
 import { ApiData, ApiDownload, openObject } from '../../openapi/response-schema';
-import { DoctorAcknowledgementSchema, DoctorFindingDetailSchema, DoctorFindingPageSchema, DoctorOverviewSchema, DoctorRunCancellingSchema, DoctorRunDetailSchema, DoctorRunPageSchema, DoctorRunStartedSchema, DoctorScheduleSchema } from './doctor.responses';
-
+import { DoctorAcknowledgementSchema, DoctorFindingDetailSchema, DoctorFindingPageSchema, DoctorOverviewSchema, DoctorRunCancellingSchema, DoctorRunPageSchema, DoctorRunStartedSchema, DoctorRunSummarySchema, DoctorScheduleSchema } from './doctor.responses';
 
 /** Exports per user per window (in memory, per process). */
 export const DOCTOR_EXPORT_RATE_LIMIT = 20;
@@ -56,7 +55,7 @@ export class DoctorController {
   @ApiOperation({
     summary: 'Get the latest check-up and the one in progress',
     description:
-      '`{ enabled, latest, previousFailure, live, nextRunAt }`. `latest` is the latest completed run; `previousFailure` (`{ runId, tier, errorCode, finishedAt }`) is set when the newest ended run failed after it; `live` is the queued or running one; `nextRunAt` is the next scheduled check-up, or null. The verdict and counts of `latest` leave out the findings acknowledged now. Requires ontologies:read.',
+      '`{ enabled, latest, previousFailure, live, nextRunAt }`. `latest` is the latest completed run; `previousFailure` (`{ runId, tier, errorCode, finishedAt }`) is set when the newest ended run failed after it; `live` (`{ runId, tier, trigger, status, progress, startedAt }`) is the queued or running one, and `latest` and `live` have `progress`; `nextRunAt` is the next scheduled check-up, or null. The verdict and counts of `latest` leave out the findings acknowledged now. Requires ontologies:read.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiData(DoctorOverviewSchema, { description: 'The overview' })
@@ -139,7 +138,7 @@ export class DoctorController {
   @ApiOperation({ summary: 'Get a check-up', description: 'Requires ontologies:read.' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiParam({ name: 'runId', type: String, format: 'uuid' })
-  @ApiData(DoctorRunDetailSchema, { description: 'The run; `progress` is null once it has ended' })
+  @ApiData(DoctorRunSummarySchema, { description: 'The run; `progress` has its steps, also once it has ended' })
   @ApiResponse({ status: 403, description: 'Missing ontologies:read' })
   @ApiResponse({ status: 404, description: 'Run not found' })
   async getRun(@Param('id', ParseUUIDPipe) id: string, @Param('runId', ParseUUIDPipe) runId: string) {

@@ -163,7 +163,7 @@ describeIfDb('The readers of a model and a dataset from a query (PostgreSQL inte
     });
 
     const settings: any = { getSettings: async () => ({ semanticModel: { queryDatasets: {} }, dataAgent: {} }) };
-    const regeneration = new SemanticModelRegenerationService(prisma, discovery, {} as any, {} as any, settings);
+    const regeneration = new SemanticModelRegenerationService(prisma, discovery, {} as any, {} as any, {} as any, settings);
     const interchange = new SemanticModelInterchangeService(prisma, discovery, { emit: jest.fn() } as any, settings);
     const tables = new AuthoringTablesService(prisma, discovery, new SourceChoiceService(prisma, {} as never));
 

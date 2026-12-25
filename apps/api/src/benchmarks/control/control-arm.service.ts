@@ -24,12 +24,13 @@
  *
  * Logs hold ids, counts and outcomes only: never the question, SQL or a value.
  */
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { HumanMessage, SystemMessage } from '@langchain/core/messages';
 import { PrismaService } from '../../prisma/prisma.service';
 import { LlmService, type LlmModelConfig } from '../../llm/llm.service';
 import { DiscoveryService } from '../../discovery/discovery.service';
 import { DataAgentService } from '../../data-agent/data-agent.service';
+import { LiveAnswersService } from '../../data-agent/live-answers.service';
 import { DataAgentTracer } from '../../data-agent/agent/utils/data-agent-tracer';
 import { runValidatedQuery } from '../../data-agent/agent/utils/validated-query';
 import type { EmitFn } from '../../data-agent/agent/graph';
@@ -73,9 +74,16 @@ export class ControlArmService {
     private readonly discoveryService: DiscoveryService,
     private readonly dataAgentService: DataAgentService,
     private readonly suiteRegistry: SuiteRegistry,
+    @Optional() private readonly liveAnswers?: LiveAnswersService,
   ) {}
 
+  /** With signs of life, as any answer: a long trial is not taken for one its process left behind (#819). */
   async run(input: ControlRunInput): Promise<ControlRunResult> {
+    const work = () => this.answer(input);
+    return this.liveAnswers ? this.liveAnswers.whileAnswering(input.messageId, work) : work();
+  }
+
+  private async answer(input: ControlRunInput): Promise<ControlRunResult> {
     const { messageId, onEvent: emit } = input;
     const startedAt = Date.now();
     emit({ type: 'message_start', startedAt });

@@ -19,7 +19,6 @@ import { Logger } from '@nestjs/common';
 import { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import { fallbackModelName } from '../../sources/run-sources';
 import { AgentStateType } from '../state';
-import { SemanticModelsService } from '../../semantic-models.service';
 import type { RunDomainsReport } from '../report/run-report';
 import { domainDatasets, domainRelationshipPairs, readDomains } from '../../domains/domain-document';
 import type { DomainAssignments, DomainEntry } from '../../domains/domain-document';
@@ -65,7 +64,6 @@ function skipped(reason: string): DomainProposal {
 
 export function createSuggestDomainsNode(
   llm: BaseChatModel,
-  semanticModelsService: SemanticModelsService,
   runId: string,
   emitProgress: (event: object) => void,
   settings: SuggestDomainsSettings,
@@ -119,19 +117,6 @@ export function createSuggestDomainsNode(
       total: state.tokensUsed.total + result.usage.total,
     };
     emitProgress({ type: 'token_update', tokensUsed });
-
-    await semanticModelsService
-      .updateRunProgress(runId, {
-        currentStep: 'suggest_domains',
-        currentStepLabel: 'Suggesting Domains',
-        completedTables: state.datasets.length,
-        totalTables: state.selectedTables.length,
-        failedTables: state.failedTables,
-        percentComplete: 88,
-        tokensUsed,
-        steps: [],
-      })
-      .catch(() => {});
 
     const r = result.report;
     logger.log(

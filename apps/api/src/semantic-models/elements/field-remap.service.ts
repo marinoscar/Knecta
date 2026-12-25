@@ -29,6 +29,7 @@ import { syncElements } from './element-sync';
 import { fieldsOnColumn, planFieldRemap } from './field-remap';
 import { SemanticModelElementsService, requireModelVersion, throwStaleModelVersion } from './semantic-model-elements.service';
 import { sourceColumnOf } from './source-columns';
+import { assertModelNotDeleting, lockModelUnlessDeleting } from '../deletion/model-deletion-guard';
 
 /** A dependent element of the model. `elementId` is null when it has no review row yet. */
 export interface RemapElementRef {
@@ -96,9 +97,10 @@ export class FieldRemapService {
     if (!body.dryRun) requireModelVersion(expectedVersion);
     const model = await this.prisma.semanticModel.findUnique({
       where: { id: semanticModelId },
-      select: { id: true, model: true, modelVersion: true, sources: MODEL_SOURCES_INCLUDE },
+      select: { id: true, status: true, model: true, modelVersion: true, sources: MODEL_SOURCES_INCLUDE },
     });
     if (!model) throw new NotFoundException(`Semantic model with ID ${semanticModelId} not found`);
+    assertModelNotDeleting(model);
     const row = await this.prisma.semanticModelElement.findFirst({ where: { id: elementId, semanticModelId } });
     if (!row) throw new NotFoundException({ code: 'ELEMENT_NOT_FOUND', message: 'The element is not in this semantic model' });
     if (row.kind !== 'field') throw new BadRequestException({ code: 'NOT_A_FIELD', message: 'Only a field can be pointed at another column' });
@@ -172,6 +174,7 @@ export class FieldRemapService {
       const version = requireModelVersion(expectedVersion);
       modelVersion = version + 1;
       await runBulkTransaction(this.prisma, async (tx) => {
+        await lockModelUnlessDeleting(tx, semanticModelId);
         const bumped = await tx.semanticModel.updateMany({
           where: { id: semanticModelId, modelVersion: version },
           data: {

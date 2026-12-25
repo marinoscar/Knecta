@@ -1,11 +1,13 @@
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import type { Prisma } from '@prisma/client';
+import { JOB_STARTER_SELECT } from '../../common/jobs/job-steps';
+import { LIVE_FIRST, type MyJobRow, type MyJobsQuery } from '../../common/jobs/my-jobs';
 import { PrismaService } from '../../prisma/prisma.service';
 import { OntologyBuildService } from '../build/ontology-build.service';
 import { abandoned } from '../worker-claim';
 import type { DeletionErrorCode } from './deletion-error-code';
-import { initialDeletionSteps, parseDeletionSteps, resumeSteps, type DeletionStep, type DeletionStepKey } from './deletion-steps';
+import { deletionProgressView, initialDeletionSteps, parseDeletionSteps, resumeSteps, type DeletionStep, type DeletionStepKey } from './deletion-steps';
 
 /** Body code of the 409 of a continuation while the deletion runs. */
 export const DELETION_RUNNING = 'DELETION_RUNNING';
@@ -38,8 +40,8 @@ export class OntologyDeletionStore {
     private readonly builds: OntologyBuildService,
   ) {}
 
-  /** Starts a deletion. 404, 409 `ONTOLOGY_BUILDING` while a build runs, 409 `ONTOLOGY_DELETING` when there is a deletion already. */
-  async claim(ontologyId: string, userId: string): Promise<DeletionClaim> {
+  /** Starts a deletion. 404, 409 `ONTOLOGY_BUILDING` while a build runs, 409 `ONTOLOGY_DELETING` when there is a deletion already. `startedBy` null: part of another job, so in nobody's list of jobs (#830). */
+  async claim(ontologyId: string, userId: string, startedBy: string | null = userId): Promise<DeletionClaim> {
     const claim: DeletionClaim = { ontologyId, token: randomUUID(), steps: initialDeletionSteps(), userId };
     await this.builds.claimDeletion(ontologyId, async (tx) => {
       const now = new Date();
@@ -50,7 +52,7 @@ export class OntologyDeletionStore {
           steps: asJson(claim.steps),
           claimToken: claim.token,
           heartbeatAt: now,
-          startedByUserId: userId,
+          startedByUserId: startedBy,
           startedAt: now,
         },
       });
@@ -88,6 +90,32 @@ export class OntologyDeletionStore {
   /** The stored deletion; null when the ontology is gone or is not being deleted. */
   async read(ontologyId: string) {
     return this.prisma.ontologyDeletion.findUnique({ where: { ontologyId }, select: { status: true, steps: true, errorCode: true } });
+  }
+
+  /** Those this person started that run, or stopped since. One that ended has no row: it went with its ontology. */
+  async mine({ userId, since, take }: MyJobsQuery): Promise<MyJobRow[]> {
+    const rows = await this.prisma.ontologyDeletion.findMany({
+      where: { startedByUserId: userId, OR: [{ status: 'running' }, { stoppedAt: { gte: since } }] },
+      orderBy: { stoppedAt: LIVE_FIRST },
+      take,
+      select: {
+        ontologyId: true,
+        status: true,
+        steps: true,
+        errorCode: true,
+        startedAt: true,
+        stoppedAt: true,
+        updatedAt: true,
+        startedByUser: JOB_STARTER_SELECT,
+        ontology: { select: { name: true } },
+      },
+    });
+    return rows.map(({ ontologyId: id, ontology, ...row }) => ({
+      id,
+      subject: { kind: 'ontology', id, name: ontology.name },
+      progress: deletionProgressView(row),
+      href: `/ontologies/${id}`,
+    }));
   }
 
   /** Running deletions nobody works on: released by a shutdown, or without a sign of life. Oldest first. */

@@ -1,5 +1,7 @@
+import type { JobProgressView } from './jobProgress';
 import type { McpSystemSettings } from './oauth';
 import type { UserSignInMethod } from './account-security';
+import type { RunProgress } from '../services/semanticModelRunProgress';
 import type { ContextPartInput } from '../services/semanticModelSuggestions';
 
 export interface Role {
@@ -265,8 +267,12 @@ export interface SemanticModelTracesSettings {
   retentionDays: number;
 }
 
-/** `semanticModel.llm` (#845): the most output tokens one model call may write (0 = no limit, else 1,000 to 128,000). */
+/**
+ * `semanticModel.llm`: the limits of one model call; 0 is no limit for each. The time of a call of a
+ * suggestion or draft (10-1800 s, #828), and the output tokens of every call (1,000-128,000, #845).
+ */
 export interface SemanticModelLlmSettings {
+  callTimeoutSeconds: number;
   maxOutputTokens: number;
 }
 
@@ -276,7 +282,8 @@ export interface SemanticModelSystemSettings {
   describe?: { columnsPerCall: number };
   crossSource?: SemanticModelCrossSourceSettings;
   traces?: SemanticModelTracesSettings;
-  llm?: SemanticModelLlmSettings;
+  /** A limit an older API does not know is absent. */
+  llm?: Partial<SemanticModelLlmSettings>;
   [key: string]: unknown;
 }
 
@@ -532,7 +539,7 @@ export interface ConnectionTestResult {
 // Semantic Models
 // ==========================================
 
-export type SemanticModelStatus = 'draft' | 'generating' | 'ready' | 'failed';
+export type SemanticModelStatus = 'draft' | 'generating' | 'ready' | 'failed' | 'deleting';
 
 export type RunStatus = 'pending' | 'planning' | 'executing' | 'completed' | 'failed' | 'cancelled';
 
@@ -609,6 +616,8 @@ export interface SemanticModel {
   failedTables?: { table: string; sourceKey?: string; database?: string; reasonCode: string; message: string; runId: string; sourceKind?: 'query'; dataset?: string }[];
   /** SMS.1: the model has a saved generation context (the text is read from `GET .../context`). */
   hasGenerationContext?: boolean;
+  /** The deletion that runs or stopped (#826), while `status` is `deleting`; else null. Absent on older APIs. */
+  deletion?: JobProgressView | null;
 }
 
 /** One Ossie JSON Schema problem: where (a JSON Pointer) and what. */
@@ -619,7 +628,7 @@ export interface OssieSchemaProblem {
 
 export interface SemanticModelLastRun {
   id: string;
-  outcome: 'completed' | 'completed_with_warnings' | 'failed' | null;
+  outcome: 'completed' | 'completed_with_warnings' | 'failed' | 'interrupted' | 'abandoned' | null;
   failedTables: { table: string; sourceKey?: string; database?: string; reasonCode: string; message: string; sourceKind?: 'query'; dataset?: string }[];
 }
 
@@ -664,6 +673,7 @@ export interface SemanticModelRun {
   contextParts?: ContextPartInput[] | null;
   status: RunStatus;
   plan: Record<string, unknown> | null;
+  /** Null only from an API before #821. */
   progress: RunProgress | null;
   /** The run report once the run ended (SMQ.2); a regeneration adds `regeneration` (SMQ.16). */
   report?: Record<string, unknown> | null;
@@ -672,13 +682,6 @@ export interface SemanticModelRun {
   completedAt: string | null;
   createdAt: string;
   updatedAt: string;
-}
-
-export interface RunProgress {
-  currentStep: number;
-  totalSteps: number;
-  currentTable: string;
-  message: string;
 }
 
 /** A table of any connection, its names as the catalog gives them (they may hold dots). */
@@ -942,8 +945,8 @@ export type VerifiedQueryValidation =
 export interface OntologyValueIndexStatus {
   ontologyId: string;
   enabled: boolean;
-  state: 'idle' | 'running';
-  progress: { fieldsDone: number; fieldsTotal: number; startedAt: string } | null;
+  /** The last refresh, running or ended (#825); null when there was none. One step, counted in fields. */
+  refresh: JobProgressView | null;
   lastRefreshedAt: string | null;
   fieldsIndexed: number;
   fieldsSkipped: number;
@@ -1610,6 +1613,11 @@ export interface AnswerNowResponse {
   status: 'stopping';
 }
 
+/** `POST /api/data-agent/chats/:chatId/messages/:messageId/stop` (202, #817). */
+export interface StopAnswerResponse {
+  status: 'stopping';
+}
+
 export interface DataChatMessage {
   id: string;
   chatId: string;
@@ -1735,7 +1743,8 @@ export interface DataChatMessage {
       retrieval?: Array<{ node: string; type: string; score: number; source: string }>;
     };
   };
-  status: 'generating' | 'complete' | 'failed' | 'clarification_needed';
+  /** `cancelled`: the person stopped it (#817); the content is what was written until then. */
+  status: 'generating' | 'complete' | 'failed' | 'clarification_needed' | 'cancelled';
   /** Client only: the person pressed Stop while the answer was being written. */
   interrupted?: boolean;
   /**
@@ -1816,7 +1825,7 @@ export interface AnswerFeedbackQueueItem {
   sql: string | null;
   evidenceSummary: AnswerEvidenceSummary | null;
   /** The assistant message's outcome. */
-  outcome: 'answer' | 'clarification' | 'cannot_answer' | 'error';
+  outcome: 'answer' | 'clarification' | 'cannot_answer' | 'error' | 'stopped';
   user: { id: string; displayName: string | null } | null;
   resolvedBy: { id: string; displayName: string | null } | null;
   resolvedAt: string | null;
@@ -2219,7 +2228,7 @@ export interface DataImport {
   sourceStoragePath: string;
   status: DataImportStatus;
   config: DataImportConfig | null;
-  parseResult: CsvParseResult | ExcelParseResult | null;
+  parseResult: CsvParseResult | ExcelParseResult | FailedParseResult | null;
   outputTables: OutputTableInfo[] | null;
   totalRowCount: number | null;
   totalSizeBytes: number | null;
@@ -2229,6 +2238,8 @@ export interface DataImport {
   createdByUserId: string | null;
   createdAt: string;
   updatedAt: string;
+  /** Its live run, or null; absent from the answer of a change. */
+  liveRun?: DataImportRun | null;
 }
 
 export interface DataImportConfig {
@@ -2270,6 +2281,13 @@ export interface ExcelParseResult {
   sheets: ExcelSheetInfo[];
 }
 
+/** A file that could not be read at upload. `errorCode` is absent on older imports. */
+export interface FailedParseResult {
+  type: 'csv' | 'excel';
+  error: string;
+  errorCode?: 'file_too_complex' | 'file_reader_stopped' | 'file_read_too_slow' | 'file_unreadable';
+}
+
 export interface ExcelSheetInfo {
   name: string;
   rowCount: number;
@@ -2286,11 +2304,11 @@ export interface SheetPreviewResult {
 
 export interface OutputTableInfo {
   tableName: string;
-  outputPath: string;
+  sheetName?: string;
+  s3Key: string;
   rowCount: number;
-  columnCount: number;
-  outputSizeBytes: number;
-  connectionId: string;
+  sizeBytes: number;
+  connectionId?: string;
   columns: Array<{ name: string; type: string }>;
 }
 
@@ -2299,7 +2317,7 @@ export interface DataImportRun {
   importId: string;
   status: DataImportRunStatus;
   currentPhase: string | null;
-  progress: DataImportProgress | null;
+  progress: DataImportProgress;
   config: DataImportConfig | null;
   errorMessage: string | null;
   startedAt: string | null;
@@ -2309,19 +2327,12 @@ export interface DataImportRun {
   updatedAt: string;
 }
 
-export interface DataImportProgress {
-  percentComplete: number;
-  currentTable?: string;
-  completedTables?: number;
-  totalTables?: number;
-  message?: string;
-}
+export type ImportStepKey = 'parsing' | 'converting' | 'uploading' | 'connecting';
 
-export interface DataImportStreamEvent {
-  type: 'run_start' | 'phase_start' | 'phase_complete' | 'table_start' | 'table_complete' | 'table_error' | 'progress' | 'run_complete' | 'run_error';
-  data: Record<string, unknown>;
-  timestamp: string;
-  [key: string]: unknown;
+/** The job view of an import run (#823). Its steps have the keys of `ImportStepKey`. */
+export interface DataImportProgress extends JobProgressView {
+  /** Rows converted so far, of all tables. */
+  rowsDone: number;
 }
 
 export interface DataImportsResponse {
@@ -2390,7 +2401,7 @@ export interface HomeOntology {
   outOfDate: boolean;
 }
 
-export type LastAnswerStatus = 'running' | 'answered' | 'cannot_answer' | 'clarification' | 'failed';
+export type LastAnswerStatus = 'running' | 'answered' | 'cannot_answer' | 'clarification' | 'failed' | 'stopped';
 
 export interface LastAnswer {
   status: LastAnswerStatus;

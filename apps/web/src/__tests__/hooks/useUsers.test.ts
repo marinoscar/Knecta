@@ -226,7 +226,7 @@ describe('useUsers', () => {
 
       expect(result.current.isLoading).toBe(false);
       expect(result.current.users).toEqual([]);
-      expect(result.current.error).toBe('Failed to fetch');
+      expect(result.current.error).toBe('Knecta could not be reached. Check your connection and try again.');
     });
 
     it('should handle 403 permission error', async () => {

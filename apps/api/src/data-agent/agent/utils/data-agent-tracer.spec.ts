@@ -1,5 +1,6 @@
 import { SystemMessage, HumanMessage, AIMessage, AIMessageChunk } from '@langchain/core/messages';
 import { DataAgentTracer } from './data-agent-tracer';
+import { AnswerStoppedError } from '../../answer-end';
 import type { LlmTraceInput } from '../types';
 import type { EmitFn } from '../graph';
 
@@ -475,6 +476,105 @@ describe('DataAgentTracer', () => {
       expect(emitMock).toHaveBeenCalledWith(
         expect.objectContaining({ type: 'llm_call_start', model: 'gpt-5.2-mini', reasoningEffort: 'low', streaming: true }),
       );
+    });
+  });
+
+  describe('stop signal (#817)', () => {
+    const input: LlmTraceInput = { phase: 'explainer', purpose: 'narrative', structuredOutput: false };
+    const messages = [new HumanMessage('Question')];
+    const stoppable = (stop: AbortSignal) =>
+      new DataAgentTracer(mockMessageId, mockProvider, mockModel, mockTemperature, emitMock, undefined, undefined, stop);
+
+    it('ends the call under way and aborts its signal', async () => {
+      const stop = new AbortController();
+      let callSignal: AbortSignal | undefined;
+      const invoke = jest.fn((o?: { signal?: AbortSignal }) => {
+        callSignal = o?.signal;
+        return new Promise<never>(() => undefined);
+      });
+      const traced = stoppable(stop.signal);
+      const call = traced.trace(input, messages, invoke as any);
+      await new Promise((r) => setImmediate(r));
+
+      stop.abort();
+
+      await expect(call).rejects.toBeInstanceOf(AnswerStoppedError);
+      expect(callSignal?.aborted).toBe(true);
+      expect(invoke).toHaveBeenCalledTimes(1);
+      // The cut call still has its trace
+      expect(traced.getTraces()).toHaveLength(1);
+    });
+
+    it('starts no call after the stop', async () => {
+      const stop = new AbortController();
+      stop.abort();
+      const invoke = jest.fn();
+      const stream = jest.fn();
+      const traced = stoppable(stop.signal);
+
+      await expect(traced.trace(input, messages, invoke)).rejects.toBeInstanceOf(AnswerStoppedError);
+      await expect(traced.traceStream(input, messages, stream, () => undefined)).rejects.toBeInstanceOf(AnswerStoppedError);
+
+      expect(invoke).not.toHaveBeenCalled();
+      expect(stream).not.toHaveBeenCalled();
+    });
+
+    it('takes no further text from a stream, also of a caller that passes no signal on', async () => {
+      const stop = new AbortController();
+      const text: string[] = [];
+      let closed = false;
+      async function* chunks() {
+        try {
+          yield new AIMessageChunk({ content: 'Half' });
+          yield new AIMessageChunk({ content: ' more' });
+        } finally {
+          closed = true;
+        }
+      }
+
+      const call = stoppable(stop.signal).traceStream(input, messages, async () => chunks(), (delta) => {
+        text.push(delta);
+        stop.abort();
+      });
+
+      await expect(call).rejects.toBeInstanceOf(AnswerStoppedError);
+      await new Promise((r) => setImmediate(r));
+      expect(text).toEqual(['Half']);
+      expect(closed).toBe(true);
+    });
+
+    it('goes before the end of the caller\'s own signal, also when that one follows the stop', async () => {
+      const stop = new AbortController();
+      const caller = AbortSignal.any([stop.signal]);
+      const traced = stoppable(stop.signal);
+      const call = traced.trace(input, messages, () => new Promise<never>(() => undefined), undefined, { signal: caller });
+      await new Promise((r) => setImmediate(r));
+      stop.abort();
+      await expect(call).rejects.toBeInstanceOf(AnswerStoppedError);
+    });
+
+    it('leaves the caller\'s own signal its reason while nobody stopped the answer', async () => {
+      const caller = new AbortController();
+      const reason = new Error('budget');
+      const call = stoppable(new AbortController().signal).trace(input, messages, () => new Promise<never>(() => undefined), undefined, {
+        signal: caller.signal,
+      });
+      await new Promise((r) => setImmediate(r));
+      caller.abort(reason);
+      await expect(call).rejects.toBe(reason);
+    });
+
+    it('ends the wait before a retry', async () => {
+      const stop = new AbortController();
+      const invoke = jest.fn(async () => {
+        throw new Error('overloaded');
+      });
+      const traced = new DataAgentTracer('m', 'openai', 'x', 0, emitMock, undefined, { maxRetries: 2, retryBackoffMs: 60_000 }, stop.signal);
+      const call = traced.trace(input, messages, invoke);
+      await new Promise((r) => setImmediate(r));
+      stop.abort();
+      await expect(call).rejects.toBeInstanceOf(AnswerStoppedError);
+      expect(invoke).toHaveBeenCalledTimes(1);
     });
   });
 

@@ -36,7 +36,7 @@ const TABLE = {
   MODEL_RUNS: tag(
     'Semantic models',
     'Generation runs',
-    'Generate a semantic model from tables, or part of one again. A run is executed by ' +
+    'Generate a semantic model from tables, or part of one again. A run starts with the request that creates it. It can be followed with ' +
       '`POST /api/semantic-models/runs/{runId}/stream`, which answers with Server-Sent Events and is not listed here: see ' +
       '`docs/API.md`, "Semantic Models".',
   ),
@@ -92,6 +92,7 @@ const TABLE = {
   ABOUT: tag('Administration', 'About', 'The deployed version.'),
 
   HOME: tag('Account and platform', 'Home', 'Everything the home page shows, in one call.'),
+  JOBS: tag('Account and platform', 'Work in progress', 'Your own background work: what runs, and what ended in the last 24 hours.'),
   USER_SETTINGS: tag('Account and platform', 'User settings', 'Your own settings.'),
   HEALTH: tag('Account and platform', 'Health', 'Liveness and readiness, for monitoring.'),
 };

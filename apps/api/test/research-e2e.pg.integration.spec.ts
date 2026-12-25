@@ -18,10 +18,16 @@
  *  5. a second run is stopped with "Answer now" (202) and still yields a report
  *  6. MCP ask_question with mode deep_research returns the report
  *  7. the same with the old key stored again
- *  8. the same question with `research.investigation.mode: tools` (#859): each
+ *  8. a Standard answer is stopped (#817): 202, the message is `cancelled` with
+ *     the text written so far; while it ran, a second stream got 409 and its
+ *     activity was stored
+ *  9. a stop that only the database holds (another API process got it) ends
+ *     the answer, and no model call or warehouse statement follows
+ * 10. a Deep research answer is stopped through the route, with the same end
+ * 11. a question with `research.investigation.mode: tools` (#859): each
  *     sub-question probes, submits a join the model invented (refused before the
  *     warehouse), then submits the statement that answers
- *  9. no question text, sub-question text or SQL reached a log line
+ * 12. no question text, sub-question text or SQL reached a log line
  *
  * Opt-in: runs only when BENCHMARK_E2E_IT=1. Needs a migrated, throwaway
  * Knecta database (POSTGRES_*, a user that can create databases and roles),
@@ -38,10 +44,6 @@ import { Logger } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { JwtService } from '@nestjs/jwt';
 import { FastifyAdapter, NestFastifyApplication } from '@nestjs/platform-fastify';
-import { BaseChatModel } from '@langchain/core/language_models/chat_models';
-import { AIMessage, type BaseMessage } from '@langchain/core/messages';
-import type { ChatResult } from '@langchain/core/outputs';
-import { RunnableLambda } from '@langchain/core/runnables';
 import { Client as McpClient } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { AppModule } from '../src/app.module';
@@ -52,6 +54,8 @@ import { SuiteRegistry } from '../src/benchmarks/suites/suite-registry';
 import { SuiteInstallService } from '../src/benchmarks/suites/suite-install.service';
 import { DataAgentAgentService } from '../src/data-agent/agent/agent.service';
 import { McpServerService } from '../src/mcp/mcp-server.service';
+import { DiscoveryService } from '../src/discovery/discovery.service';
+import { FakeResearchLlm, PARTIAL_ANSWER, PROBE_PURPOSE, PROBE_SQL } from './helpers/fake-research-llm';
 
 const enabled = process.env.BENCHMARK_E2E_IT === '1';
 const describeIf = enabled ? describe : describe.skip;
@@ -87,10 +91,6 @@ const QUESTION_STOP = 'Research e2e marker bravo: how many customers do we have 
 const QUESTION_MCP = 'Research e2e marker charlie: how many customers do we have and how many products are in each category?';
 
 const QUESTION_TOOLS = 'Research e2e marker delta: how many customers do we have and how many products are in each category?';
-// A join no relationship declares
-const INVENTED_JOIN = 'SELECT COUNT(*) AS n FROM knecta_bench.customers c JOIN knecta_bench.products p ON p.id = c.id';
-const PROBE_SQL = 'SELECT COUNT(*) AS n FROM knecta_bench.customers';
-const PROBE_PURPOSE = 'Look at the size of the table marker';
 
 const fakeEmbeddings = {
   getDimensions: () => 1536,
@@ -101,243 +101,6 @@ const fakeEmbeddings = {
 function vector(text: string): number[] {
   const seed = createHash('sha256').update(text).digest();
   return Array.from({ length: 1536 }, (_, i) => (seed[i % 32] - 128) / 128 + (i % 7) / 100);
-}
-
-const textOf = (m: BaseMessage) => (typeof m.content === 'string' ? m.content : JSON.stringify(m.content));
-
-/** A one-shot gate: `entered` resolves when the model reaches it, `release()` lets the call go on. */
-interface Gate {
-  entered: Promise<void>;
-  release: () => void;
-}
-
-/**
- * A deterministic chat model that answers every stage of a Deep research run:
- * - the scope tool loop (`bindTools`): one turn that reads three concepts with
- *   `get_concept`, then a turn with no tool call;
- * - the investigation loop (`bindTools` with `submit`): one probe, one submit
- *   with an invented join, then the submit with the pack's reference SQL;
- * - the brief (structured, schema has `subQuestions`): two sub-questions whose
- *   texts are the pack's questions, so the sub-run SQL is the pack's reference SQL;
- * - the sub-run router (structured, schema has `route`): `simple` with that SQL;
- * - the reflection (structured, schema has `decision`): `continue`, optionally
- *   held at a gate (the "Answer now" test trips the abort signal while it waits);
- * - the report (plain text, streamed): the slot ids of every answered finding.
- * It counts calls and spends no token.
- */
-class FakeResearchLlm extends BaseChatModel {
-  calls = 0;
-  /** Per stage: how many calls the model answered. */
-  readonly stages: Record<string, number> = {};
-  private reflectGate: { entered: () => void; wait: Promise<void> } | null = null;
-  private reportGate: { entered: () => void; wait: Promise<void> } | null = null;
-
-  constructor(
-    private readonly sqlFor: (subQuestion: string) => string | null,
-    private readonly subQuestions: Array<{ id: string; text: string; concepts: string[] }>,
-    private readonly usedBy: (sql: string) => { datasets: string[]; relationships: string[] },
-  ) {
-    super({});
-  }
-
-  _llmType(): string {
-    return 'fake-research';
-  }
-
-  /** The next reflection call waits until `release()`. */
-  holdNextReflection(): Gate {
-    const { gate, held } = this.newGate();
-    this.reflectGate = held;
-    return gate;
-  }
-
-  /** The next report call waits until `release()`. */
-  holdNextReport(): Gate {
-    const { gate, held } = this.newGate();
-    this.reportGate = held;
-    return gate;
-  }
-
-  private newGate() {
-    let entered!: () => void;
-    let release!: () => void;
-    const enteredPromise = new Promise<void>((r) => (entered = r));
-    const wait = new Promise<void>((r) => (release = r));
-    return { gate: { entered: enteredPromise, release }, held: { entered, wait } };
-  }
-
-  private count(stage: string) {
-    this.calls += 1;
-    this.stages[stage] = (this.stages[stage] ?? 0) + 1;
-  }
-
-  private usage() {
-    return { input_tokens: 500, output_tokens: 100, total_tokens: 600 };
-  }
-
-  async _generate(messages: BaseMessage[]): Promise<ChatResult> {
-    const system = messages.find((m) => m._getType() === 'system');
-    const systemText = system ? textOf(system) : '';
-    let text = 'Done.';
-    if (systemText.includes('You write the final report of a research run')) {
-      this.count('report');
-      const gate = this.reportGate;
-      if (gate) {
-        this.reportGate = null;
-        gate.entered();
-        await gate.wait;
-      }
-      text = this.reportText(systemText);
-    } else {
-      this.count('text');
-    }
-    const message = new AIMessage({ content: text, usage_metadata: this.usage() });
-    return { generations: [{ text, message }], llmOutput: {} };
-  }
-
-  /**
-   * The report: a paragraph for each finding the prompt marks as having a
-   * result, citing the finding's slot id. No figure is typed by the model.
-   */
-  private reportText(prompt: string): string {
-    const answered: string[] = [];
-    for (const m of prompt.matchAll(/### \[(f\d+)\][^\n]*\nPurpose:[^\n]*\nStatus: ([^\n]*)/g)) {
-      if (!m[2].startsWith('not answerable')) answered.push(m[1]);
-    }
-    const unansweredLeft = !prompt.includes('## Not answered\n- (nothing)');
-    const paragraphs = answered.map(
-      (id) => `[${id}] The query for this finding returned {{${id}.row_count}} row(s), and the checks on it are reported with the finding.`,
-    );
-    return [
-      answered.length ? 'The fixture warehouse answers the question; each finding below comes from one checked query.' : 'The research found nothing it could answer.',
-      '## What we found',
-      paragraphs.join('\n\n') || 'No result.',
-      '## What we could not answer',
-      unansweredLeft ? 'The parts listed above as not answered were not researched.' : 'Nothing.',
-      '## Assumptions',
-      '- None beyond the ones listed with each finding.',
-    ].join('\n\n');
-  }
-
-  bindTools(tools: any): any {
-    const names = tools.map((t: { name: string }) => t.name).sort();
-    if (names.includes('submit')) {
-      expect(names).toEqual(['probe_sql', 'retrieve', 'submit']);
-      return this.investigate();
-    }
-    // The scope stage binds its four concept tools, nothing else (#848)
-    expect(names).toEqual([
-      'concept_hierarchy',
-      'concept_neighbourhood',
-      'get_concept',
-      'search_concepts',
-    ]);
-    return RunnableLambda.from(async (messages: BaseMessage[]) => {
-      this.count('scope_tools');
-      const done = messages.some((m) => m._getType() === 'tool');
-      const toolCalls = done
-        ? []
-        : this.subQuestions
-            .flatMap((sq) => sq.concepts)
-            .filter((c, i, all) => all.indexOf(c) === i)
-            .map((name, i) => ({ name: 'get_concept', args: { name }, id: `call_${i}`, type: 'tool_call' as const }));
-      return new AIMessage({ content: done ? 'Concepts read.' : '', tool_calls: toolCalls, usage_metadata: this.usage() });
-    });
-  }
-
-  private investigate() {
-    return RunnableLambda.from(async (messages: BaseMessage[]) => {
-      this.count('investigate');
-      const turn = messages.filter((m) => m._getType() === 'tool').length;
-      const prompt = messages.map(textOf).join('\n');
-      const subQuestion = this.subQuestions.find((sq) => prompt.includes(`## Your sub-question\n\n${sq.text}`))!;
-      const submit = (sql: string) => ({ name: 'submit', args: { sql, measures: [], assumptions: [] } });
-      const call = [
-        { name: 'probe_sql', args: { sql: PROBE_SQL, purpose: PROBE_PURPOSE } },
-        submit(INVENTED_JOIN),
-        submit(this.sqlFor(subQuestion.text)!.trim()),
-      ][turn];
-      return new AIMessage({ content: '', tool_calls: [{ ...call, id: `call_${turn}`, type: 'tool_call' as const }], usage_metadata: this.usage() });
-    });
-  }
-
-  withStructuredOutput(schema: any): any {
-    const shape = schema?.shape ?? {};
-    return RunnableLambda.from(async (messages: BaseMessage[]) => {
-      const human = [...messages].reverse().find((m) => m._getType() === 'human');
-      const raw = new AIMessage({ content: '', usage_metadata: this.usage() });
-
-      if ('subQuestions' in shape) {
-        this.count('brief');
-        const concepts = [...new Set(this.subQuestions.flatMap((sq) => sq.concepts))];
-        return {
-          raw,
-          parsed: {
-            interpretation: 'Count the customers and the products of each category',
-            concepts: concepts.map((name) => ({ name, role: 'entity' })),
-            population: null,
-            timeScope: null,
-            subQuestions: this.subQuestions.map((sq) => ({
-              id: sq.id,
-              text: sq.text,
-              purpose: 'Answer one part of the question',
-              dependsOn: [],
-              concepts: sq.concepts,
-            })),
-            noData: [],
-            assumptions: [],
-            alternatives: [],
-          },
-        };
-      }
-
-      if ('decision' in shape) {
-        this.count('reflect');
-        const gate = this.reflectGate;
-        if (gate) {
-          this.reflectGate = null;
-          gate.entered();
-          await gate.wait;
-        }
-        return { raw, parsed: { decision: 'continue', reason: 'The plan answers the question', add: [], drop: [] } };
-      }
-
-      this.count('sql');
-      const sql = this.sqlFor(human ? textOf(human).trim() : '');
-      const used = this.usedBy(sql ?? 'SELECT 0');
-      const query = {
-        sql: sql ?? 'SELECT 0 AS unknown_question',
-        description: 'Answer from the reference query',
-        datasetsUsed: used.datasets,
-        relationshipsUsed: used.relationships,
-        measureDatasets: [],
-        groupByColumns: [],
-        expectedColumns: [],
-        reconcileSql: null,
-        chart: null,
-        assumptions: [],
-        timeWindow: null,
-        filters: [],
-      };
-      if ('route' in shape) {
-        return {
-          raw,
-          parsed: {
-            route: 'simple',
-            intent: 'Answer the sub-question',
-            ambiguities: [],
-            confidenceLevel: 'high',
-            clarificationQuestions: [],
-            followUpOf: null,
-            query,
-            requiredConcepts: [],
-            requirements: [],
-          },
-        };
-      }
-      return { raw, parsed: query };
-    });
-  }
 }
 
 /** Parses an SSE body into its JSON events. */
@@ -419,6 +182,7 @@ describeIf('Deep research end to end (PostgreSQL + Neo4j, fake chat model, HTTP 
       await suites
         .uninstall(KEY, { id: userId, email: 'e2e', roles: ['Admin'], permissions: PERMISSIONS, isActive: true } as any)
         .catch(() => prisma.benchmarkSuiteInstall.deleteMany({ where: { suiteKey: KEY } }));
+      await suites.waitForIdle(KEY);
     }
     await dropBenchDb();
   }
@@ -855,7 +619,117 @@ describeIf('Deep research end to end (PostgreSQL + Neo4j, fake chat model, HTTP 
     }
   });
 
-  it('9. mode tools: probes, is refused an invented join, and answers from the accepted statement (#859)', async () => {
+  /** Calls of the warehouse from now on: dry runs and statements. */
+  function watchWarehouse() {
+    const discovery = app.get(DiscoveryService, { strict: false });
+    const spies = [jest.spyOn(discovery, 'validateQuery'), jest.spyOn(discovery, 'executeQuery')];
+    return { calls: () => spies.reduce((n, s) => n + s.mock.calls.length, 0), restore: () => spies.forEach((s) => s.mockRestore()) };
+  }
+
+  const settle = () => new Promise((r) => setTimeout(r, 500));
+  const storedMessage = (id: string) => prisma.dataChatMessage.findUniqueOrThrow({ where: { id } });
+
+  async function pending(name: string, content: string, mode: 'standard' | 'deep_research') {
+    const chatId = await createChat(name);
+    const sent = await sendMessage(chatId, content, mode);
+    expect(sent.status).toBe(201);
+    return { chatId, messageId: sent.data.assistantMessage.id as string };
+  }
+
+  it('9a. Stop ends a Standard answer and keeps its partial text; meanwhile its activity is stored and a second stream is 409 (#817)', async () => {
+    const { chatId, messageId } = await pending('research e2e: stop standard', sq1Text, 'standard');
+    const url = `/data-agent/chats/${chatId}/messages/${messageId}`;
+    const gate = fake.holdNextStream();
+    const running = stream(chatId, messageId);
+    await gate.entered; // the data ran and the explainer wrote its first piece
+
+    const during = await until(
+      'the stored activity',
+      () => storedMessage(messageId),
+      (m) => Array.isArray((m.metadata as any).activity),
+      10_000,
+    );
+    expect(during.status).toBe('generating');
+    expect(during.metadata).toMatchObject({ claimed: true });
+    const second = await api('POST', `${url}/stream`);
+    expect(second.status).toBe(409);
+    expect(second.body.code).toBe('ANSWER_IN_PROGRESS');
+
+    const calls = fake.calls;
+    const warehouse = watchWarehouse();
+    try {
+      const stopped = await api('POST', `${url}/stop`);
+      expect(stopped.status).toBe(202);
+      expect(stopped.data).toEqual({ status: 'stopping' });
+
+      const events = await running;
+      expect(events[events.length - 1]).toMatchObject({ type: 'message_complete', status: 'cancelled', content: PARTIAL_ANSWER });
+      expect(events.map((e) => e.type)).not.toContain('message_error');
+      gate.release();
+      await settle();
+      expect(fake.calls).toBe(calls);
+      expect(warehouse.calls()).toBe(0);
+    } finally {
+      warehouse.restore();
+    }
+
+    const after = await storedMessage(messageId);
+    expect(after.status).toBe('cancelled');
+    expect(after.content).toBe(PARTIAL_ANSWER);
+    // The end of the answer is what stays: no later activity write replaced it
+    expect(after.metadata).not.toHaveProperty('claimed');
+    expect((after.metadata as any).llmCallCount).toBeGreaterThan(0);
+    expect((await prisma.llmTrace.count({ where: { messageId } }))).toBeGreaterThan(0);
+    const audit = await prisma.auditEvent.findFirstOrThrow({ where: { action: 'data_agent.answer_stopped', targetId: messageId } });
+    expect(audit.meta).toEqual({ chatId, messageId });
+    const completed = await prisma.auditEvent.findFirstOrThrow({ where: { action: 'data_agent.answer_completed', targetId: messageId } });
+    expect((completed.meta as any).outcome).toBe('stopped');
+
+    const late = await api('POST', `${url}/stop`);
+    expect(late.status).toBe(409);
+    expect(late.body.code).toBe('ANSWER_NOT_RUNNING');
+  });
+
+  it.each([
+    // As another API process writes it: nothing in this one is told
+    ['9b. Standard, a stop that only the database holds', 'standard' as const, () => fake.holdNextRouter()],
+    ['10. Deep research, the stop route', 'deep_research' as const, () => fake.holdNextReflection()],
+  ])('%s: the answer ends, and nothing more is asked of the model or the warehouse (#817)', async (_n, mode, hold) => {
+    if (mode === 'deep_research') await setResearch({ maxParallel: 1 });
+    const { chatId, messageId } = await pending(`research e2e: stored stop ${mode}`, mode === 'standard' ? sq1Text : QUESTION_STOP, mode);
+    const gate = hold();
+    const running = stream(chatId, messageId);
+    await gate.entered;
+    const calls = fake.calls;
+    const warehouse = watchWarehouse();
+    try {
+      if (mode === 'standard') {
+        await prisma.dataChatMessage.update({ where: { id: messageId }, data: { stopRequestedAt: new Date() } });
+      } else {
+        expect((await api('POST', `/data-agent/chats/${chatId}/messages/${messageId}/stop`)).status).toBe(202);
+      }
+      const events = await running;
+      expect(events[events.length - 1]).toMatchObject({ type: 'message_complete', status: 'cancelled' });
+      expect(events.map((e) => e.type)).not.toContain('message_error');
+
+      // The step under way goes on and finds itself refused
+      gate.release();
+      await settle();
+      expect(fake.calls).toBe(calls);
+      expect(warehouse.calls()).toBe(0);
+    } finally {
+      warehouse.restore();
+    }
+    const after = await storedMessage(messageId);
+    expect(after.status).toBe('cancelled');
+    if (mode === 'deep_research') {
+      expect(after.metadata).toMatchObject({ mode: 'deep_research' });
+      expect(app.get(DataAgentAgentService).researchRuns.isRunning(messageId, chatId, userId)).toBe(false);
+      await setResearch({ maxParallel: 3 });
+    }
+  });
+
+  it('11. mode tools: probes, is refused an invented join, and answers from the accepted statement (#859)', async () => {
     await setResearch({ investigation: { mode: 'tools' } });
     try {
       const chatId = await createChat('research e2e: tools');
@@ -904,7 +778,7 @@ describeIf('Deep research end to end (PostgreSQL + Neo4j, fake chat model, HTTP 
     }
   });
 
-  it('10. no question text, sub-question text or SQL reached a log line', async () => {
+  it('12. no question text, sub-question text or SQL reached a log line', async () => {
     expect(logLines.length).toBeGreaterThan(0); // the capture saw the run
     const joined = logLines.join('');
     expect(joined).toContain('Research run'); // ...including the research graph's own lines
@@ -915,6 +789,7 @@ describeIf('Deep research end to end (PostgreSQL + Neo4j, fake chat model, HTTP 
       'marker delta',
       PROBE_PURPOSE,
       QUESTION_HTTP,
+      PARTIAL_ANSWER,
       sq1Text,
       sq2Text,
       'knecta_bench.',

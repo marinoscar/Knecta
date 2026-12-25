@@ -8,6 +8,7 @@
  * the API answers 409 `MODEL_VERSION_STALE` when it is no longer current.
  */
 import { api } from './api';
+import { readBody } from './http';
 import type { ElementKind } from './semanticModelElements';
 
 export type InterchangeFormat = 'yaml' | 'json';
@@ -168,7 +169,7 @@ export async function exportSemanticModel(modelId: string, format: InterchangeFo
   const lossy = h.get('X-Ossie-Lossy-Mappings');
   const status = h.get('X-Ossie-Spec-Status');
   return {
-    text: await response.text(),
+    text: await readBody(() => response.text()),
     fileName: attachmentName(h.get('Content-Disposition'), `semantic_model.${format}`),
     contentType: h.get('Content-Type') ?? (format === 'json' ? 'application/json' : 'application/yaml'),
     specVersion: h.get('X-Ossie-Spec-Version'),

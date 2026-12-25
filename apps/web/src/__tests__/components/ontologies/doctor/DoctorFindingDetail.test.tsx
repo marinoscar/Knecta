@@ -4,7 +4,7 @@
  * check-up ends while the page is open.
  */
 import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest';
-import { configure, screen, waitFor, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { useLocation } from 'react-router-dom';
@@ -25,10 +25,10 @@ vi.mock('../../../../hooks/usePermissions', () => ({
   usePermissions: () => ({ hasPermission: (perm: string) => !denied.includes(perm) }),
 }));
 /** The real polling, every 25 ms: no test waits for the two seconds of a live check-up. */
-vi.mock('../../../../hooks/useOntologyBuildPolling', async (original) => {
-  const actual = await original<typeof import('../../../../hooks/useOntologyBuildPolling')>();
-  const useOntologyBuildPolling: typeof actual.useOntologyBuildPolling = (active, refresh) => actual.useOntologyBuildPolling(active, refresh, 25);
-  return { ...actual, useOntologyBuildPolling };
+vi.mock('../../../../hooks/usePolling', async (original) => {
+  const actual = await original<typeof import('../../../../hooks/usePolling')>();
+  const usePolling: typeof actual.usePolling = (fn, options) => actual.usePolling(fn, { ...options, intervalMs: 25 });
+  return { ...actual, usePolling };
 });
 vi.mock('cytoscape', () => import('../../../helpers/cytoscapeMock').then((m) => m.cytoscapeModule()));
 vi.mock('cytoscape-dagre', () => import('../../../helpers/cytoscapeMock').then((m) => m.dagreModule()));
@@ -120,9 +120,6 @@ function show(f: DoctorFindingDetailResponse) {
 const article = () => screen.findByRole('article');
 const region = (name: string) => screen.getByRole('region', { name });
 const steps = (container: HTMLElement) => [...container.querySelectorAll<HTMLElement>('li[data-step]')];
-
-// These tests render the whole ontology page. A wait ends as soon as its element is there.
-configure({ asyncUtilTimeout: 5000 });
 
 // The first render of the page in a file costs seconds on a busy machine. It is
 // paid here, so that it does not fall into the wait of whichever test is first.

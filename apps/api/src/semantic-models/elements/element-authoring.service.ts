@@ -39,6 +39,7 @@ import { addModelSources } from '../sources/source-rows';
 import { RunSource, formulaEngineOfDataset, keyRejectedDatasets } from '../sources/run-sources';
 import { SemanticModelSourcesService } from '../sources/semantic-model-sources.service';
 import { takeSourceChoiceOfQuery, ChosenSource, SourceChoiceService, assertKnownSource, placeDataset } from '../sources/source-choice';
+import { assertModelNotDeleting } from '../deletion/model-deletion-guard';
 
 type Obj = Record<string, any>;
 type Tx = Prisma.TransactionClient;
@@ -449,6 +450,7 @@ export class ElementAuthoringService {
 
   private async currentDocument(semanticModelId: string, version: number): Promise<Obj> {
     const model = await this.elements.ensureRows(semanticModelId);
+    assertModelNotDeleting(model);
     if (model.modelVersion !== version) throwStaleModelVersion(model.modelVersion);
     if (!model.model) throw new ConflictException({ code: 'MODEL_EMPTY', message: 'The semantic model has no document' });
     return model.model as Obj;

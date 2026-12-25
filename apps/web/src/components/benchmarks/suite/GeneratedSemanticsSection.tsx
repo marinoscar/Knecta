@@ -5,22 +5,27 @@
 // what it cost and its score against gold, with Generate / Regenerate (needs
 // `benchmarks:run` and `ontologies:write`; the cost estimate is shown in the
 // confirm dialog first) and Delete (`benchmarks:run`; confirmed with `useConfirm`).
-// Polls every 5 s while a generation runs. Never a warehouse value.
+// Polls every 5 s while a generation or a deletion runs, and shows its steps
+// (#829); one that failed too, also when the variant before it is still in use.
+// Never a warehouse value.
 import AutoAwesomeOutlinedIcon from '@mui/icons-material/AutoAwesomeOutlined';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import RefreshIcon from '@mui/icons-material/Refresh';
-import { Alert, Box, Button, CircularProgress, LinearProgress, Link, Paper, Stack, Typography } from '@mui/material';
+import { Alert, Box, Button, CircularProgress, Link, Paper, Stack, Typography } from '@mui/material';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 
 import { BENCHMARKS_POLL_MS } from '../../../hooks/useBenchmarksOverview';
+import { usePolling } from '../../../hooks/usePolling';
 import { estimateGeneratedSemantics, generateSemantics, getGeneratedSemantics, removeGeneratedSemantics } from '../../../services/benchmarks';
 import type { BenchmarkGeneratedElementScore, BenchmarkGeneratedSemantics, BenchmarkGenerationEstimate } from '../../../types/benchmarks';
-import { ErrorBanner, ListSkeleton, StatusChip, statusLabel, useConfirm } from '../../../ui';
+import { CATCHES_UP, ConnectionNotice, ErrorBanner, JobStatusCompact, ListSkeleton, StatusChip, statusLabel, useConfirm } from '../../../ui';
 import { formatShare, formatStarted, formatUsdSmall } from '../format';
+import { BenchmarkJobCard } from '../jobs/BenchmarkJobCard';
+import { isJobRunning } from '../jobs/benchmarkJobText';
 
 /** The variant's state as one word: `stale` is a ready variant made with other settings. */
-export type GeneratedVariantState = 'none' | 'generating' | 'ready' | 'stale' | 'failed';
+export type GeneratedVariantState = 'none' | 'generating' | 'uninstalling' | 'ready' | 'stale' | 'failed';
 
 export function generatedVariantState(g: Pick<BenchmarkGeneratedSemantics, 'status' | 'stale'>): GeneratedVariantState {
   if (g.status === 'ready') return g.stale ? 'stale' : 'ready';
@@ -30,6 +35,7 @@ export function generatedVariantState(g: Pick<BenchmarkGeneratedSemantics, 'stat
 const CHIP: Record<GeneratedVariantState, { status: string; label: string }> = {
   none: { status: 'draft', label: 'Not generated' },
   generating: { status: 'generating', label: 'Generating' },
+  uninstalling: { status: 'running', label: 'Deleting' },
   ready: { status: 'ready', label: 'Ready' },
   stale: { status: 'partial', label: 'Stale' },
   failed: { status: 'failed', label: 'Failed' },
@@ -124,13 +130,15 @@ export function GeneratedSemanticsSection({ suiteKey, canRun, canWriteOntology, 
     };
   }, []);
 
-  const load = useCallback(async () => {
+  /** With `silent`, a failure keeps what is on screen and rejects. */
+  const load = useCallback(async (silent = false) => {
     try {
       const g = await getGeneratedSemantics(suiteKey);
       if (!mounted.current) return;
       setData(g);
       setLoadError(null);
     } catch (err) {
+      if (silent) throw err;
       if (mounted.current) setLoadError(err instanceof Error && err.message ? err.message : 'Could not load the generated semantics');
     }
   }, [suiteKey]);
@@ -142,11 +150,7 @@ export function GeneratedSemanticsSection({ suiteKey, canRun, canWriteOntology, 
 
   const state = data ? generatedVariantState(data) : null;
 
-  useEffect(() => {
-    if (state !== 'generating') return;
-    const timer = window.setInterval(() => void load(), BENCHMARKS_POLL_MS);
-    return () => window.clearInterval(timer);
-  }, [state, load]);
+  const { failing, lastSuccessAt } = usePolling(() => load(true), { active: state === 'generating' || state === 'uninstalling', intervalMs: BENCHMARKS_POLL_MS });
 
   const errorText = (err: unknown, fallback: string) => (err instanceof Error && err.message ? err.message : fallback);
 
@@ -201,13 +205,16 @@ export function GeneratedSemanticsSection({ suiteKey, canRun, canWriteOntology, 
       confirmLabel: 'Delete generated semantics',
       destructive: true,
     });
-    if (!ok) return;
+    if (ok) await startRemoval();
+  };
+
+  const startRemoval = async () => {
     setActionError(null);
     setNotice(null);
     setWorking('delete');
     try {
       await removeGeneratedSemantics(suiteKey);
-      if (mounted.current) setNotice('Generated semantics deleted.');
+      if (mounted.current) setNotice('Deleting the generated semantics.');
       onChanged?.();
     } catch (err) {
       if (mounted.current) setActionError(errorText(err, 'Could not delete the generated semantics'));
@@ -219,17 +226,42 @@ export function GeneratedSemanticsSection({ suiteKey, canRun, canWriteOntology, 
 
   // ─── Actions ──────────────────────────────────────────────────────────────
   const generating = state === 'generating';
+  const deleting = state === 'uninstalling';
   const generateLabel = state === 'none' ? 'Generate' : 'Regenerate';
   /** Why Generate cannot run now; null when it can. */
   const generateBlocked = !canWriteOntology
     ? 'Generating builds an ontology as you: it needs the ontologies:write permission.'
     : generating
       ? 'A generation is under way.'
-      : blocked;
-  const deleteBlocked = generating ? 'Wait for the generation to end.' : blocked;
+      : deleting
+        ? 'Wait for the deletion to end.'
+        : blocked;
+  const deleteBlocked = generating ? 'Wait for the generation to end.' : deleting ? 'The deletion is under way.' : blocked;
   const showDelete = canRun && !!state && state !== 'none';
 
   const chip = state ? CHIP[state] : null;
+
+  // ─── Progress ─────────────────────────────────────────────────────────────
+  const busy = generating || deleting;
+  const progress = data?.progress ?? null;
+  /** What the state speaks of: a stored job that does not run is not the one of a busy variant. */
+  const job = progress && (busy ? isJobRunning(progress) : progress.status === 'failed') ? progress : null;
+  const removalFailed = job?.kind === 'remove_generated' && !busy;
+  const generationFailed = job?.kind === 'generate' && !busy;
+  /** It failed, and the variant is still in place. */
+  const kept = !busy && (state === 'ready' || state === 'stale');
+  const retry = !job?.canRetry || !canRun
+    ? undefined
+    : removalFailed
+      ? deleteBlocked === null ? () => void startRemoval() : undefined
+      : generateBlocked === null ? () => void generate() : undefined;
+  /** Of the generation that runs over a ready variant. */
+  const replaces = generating && data?.ontology ? 'You can leave this page: it goes on in the background. The current generated model stays until the new one is ready.' : null;
+  const lost = failing ? (
+    <ConnectionNotice>
+      This does not stop the {deleting ? 'deletion' : 'generation'}. {CATCHES_UP}
+    </ConnectionNotice>
+  ) : null;
 
   return (
     <Paper variant="outlined" component="section" aria-label="Generated semantics" sx={{ p: { xs: 2, sm: 3 }, minWidth: 0 }}>
@@ -243,7 +275,7 @@ export function GeneratedSemanticsSection({ suiteKey, canRun, canWriteOntology, 
         {canRun && state && (
           <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap' }}>
             <Button
-              variant={state === 'none' || state === 'stale' || state === 'failed' ? 'contained' : 'outlined'}
+              variant={!retry && (state === 'none' || state === 'stale' || state === 'failed') ? 'contained' : 'outlined'}
               startIcon={
                 working === 'estimate' || working === 'generate' ? (
                   <CircularProgress size={18} color="inherit" />
@@ -300,21 +332,39 @@ export function GeneratedSemanticsSection({ suiteKey, canRun, canWriteOntology, 
         )
       ) : (
         <Stack spacing={2}>
+          {!job && lost}
+          {job && (
+            <BenchmarkJobCard
+              progress={job}
+              notice={lost}
+              lastUpdateAt={lastSuccessAt}
+              message={data.errorMessage}
+              failedTone={kept ? 'warning' : 'error'}
+              onRetry={retry}
+              retrying={working !== null}
+              footer={kept ? (generationFailed ? 'The generated model from before is still in place.' : 'The generated model is still in place.') : replaces}
+            />
+          )}
+          {busy && !job && (
+            // A version before #829 started it
+            <JobStatusCompact
+              status={deleting ? 'deleting' : 'generating'}
+              statusLabel={deleting ? 'Deleting…' : 'Generating…'}
+              line="Its steps were not recorded"
+              percent={null}
+              percentLabel={deleting ? 'Deleting the generated semantics' : 'Generating the semantic model'}
+              fullWidth
+            />
+          )}
           {state === 'none' && (
             <Typography variant="body2">Not generated yet. Generate it to add Generated semantics arms to a benchmark on this suite.</Typography>
-          )}
-          {state === 'generating' && (
-            <Alert severity="info" role="status">
-              Generating the semantic model and its ontology. This section updates every 5 seconds.
-              <LinearProgress aria-label="Generating the semantic model" sx={{ mt: 1 }} />
-            </Alert>
           )}
           {state === 'stale' && (
             <Alert severity="warning">
               Made with other settings, suite version or data. Benchmarks refuse it until you regenerate it.
             </Alert>
           )}
-          {state === 'failed' && (
+          {state === 'failed' && !job && (
             <Alert severity="error" sx={{ overflowWrap: 'anywhere' }}>
               The last generation failed{data.errorMessage ? `: ${data.errorMessage}` : '.'} Generate it again; benchmarks cannot use it until it is ready.
             </Alert>

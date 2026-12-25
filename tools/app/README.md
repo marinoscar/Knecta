@@ -256,6 +256,7 @@ Answer benchmarks and component checks (docs/specs/BENCHMARKS.md). Reading needs
 | `app benchmarks suites` | List suites with their install state |
 | `app benchmarks install [suite]` | Install a suite (default `knecta-fixture`) |
 | `app benchmarks restore [suite]` | Restore factory settings (`--remove-generated` also deletes the generated variant) |
+| `app benchmarks uninstall <suite>` | Uninstall a suite: database, connection, semantic model and ontology (benchmark results stay; needs `benchmarks:run`) |
 | `app benchmarks checks [suite]` | Run the component checks (no chat-model call); `--latest` shows the last run |
 | `app benchmarks list` | List benchmarks with their headline |
 | `app benchmarks run --arm <spec>` | Start a benchmark (spends LLM budget); `--estimate` only prints trials, spend and time |
@@ -264,9 +265,11 @@ Answer benchmarks and component checks (docs/specs/BENCHMARKS.md). Reading needs
 | `app benchmarks export <id>` | Download the scorecard (`--format json\|csv`, `-o <file>` or `-o -` for stdout) |
 | `app benchmarks cancel <id>` | Cancel a queued or running benchmark |
 
+`install`, `restore`, `uninstall` and `checks` return once the work has started; with `--wait` they print one line per change, such as `Step 2 of 6: load data (12%)`, until it ends (not with `--json`). `checks --latest` shows the step of a running check.
+
 **`run` options:** `--suite <key>`, `--name`, `--arm <spec>` (repeatable: `provider[:model]`, or `provider=…,model=…,mode=ontology|schema_only,semantics=gold|generated,label=…`), `--control` (a schema-only twin per ontology arm, for the ontology lift), `--agent-mode standard|deep_research` (Data Agent mode of every ontology arm; control arms stay schema-only), `--category`, `--question`, `--trials`, `--budget`, `--timeout`, `--baseline`, `--wait` (poll every `--interval` seconds; exit 1 when the benchmark ends failed or cancelled).
 
-`install`, `restore` and `checks` also take `--wait` (exit 1 when the operation fails). Every command except `export` takes `--json`.
+`install`, `restore`, `uninstall` and `checks` also take `--wait` (exit 1 when the operation fails). Every command except `export` takes `--json`.
 
 ### Data Agent diagnostics
 
@@ -296,7 +299,7 @@ The record of what an answer ran with and what happened, from the terminal (`doc
 | `--out <file>` | `export` | File to write. Default: the name the API gives, in the current directory. `-` writes to stdout |
 | `--force` | `show`, `chat`, `export` | Overwrite an existing file |
 | `--from <when>`, `--to <when>` | `list`, `export` | Answers created at or after `--from` and before `--to` (exclusive) |
-| `--outcome <outcome>` | `list`, `export` | `answer`, `clarification`, `cannot_answer`, `error` |
+| `--outcome <outcome>` | `list`, `export` | `answer`, `clarification`, `cannot_answer`, `error`, `stopped` |
 | `--mode <mode>` | `list`, `export` | `standard`, `deep_research` |
 | `--rating <rating>` | `list`, `export` | `up`, `down`, `none` (no feedback) |
 | `--signal <code>` | `list`, `export` | `repair_used`, `fallback_taken`, `stream_fallback`, `llm_retry`, `llm_timeout`, `degenerate_output`, `slow_call`, `result_truncated`, `guard_fired`, `check_inconclusive`, `clarification_asked`, `cannot_answer`, `budget_exhausted`, `submit_rejected` |
@@ -392,6 +395,14 @@ Every command needs `--ontology <id>`.
 | 130 | Ctrl-C while waiting. The CLI stops waiting; the run goes on on the server |
 
 `status`, `history` and `report` exit 0 or 2: the verdict does not change their exit code. Errors go to stderr. When `report` is refused, for example because the run is not completed or after more than 20 reports in a minute, no file is written and an existing one stays as it was. An empty `--ontology` or `--run` is an error, so an unset variable never reports another run.
+
+**Progress.** While it waits, `run --wait` prints where the run is, when the step changes and at most once a minute within a step, and `status` shows the same for a live run:
+
+```
+Step 7 of 10 · Prove relationships · 86 of 200
+```
+
+A check-up has 7 steps and a full examination 10. The counts appear only in the steps that count items (relationships, metrics, verified queries).
 
 **Waiting.** A failed poll (network, API restart, rate limit) is tried again, up to 30 in a row. The wait also gives up after 3 hours. In both cases the exit code is 2 and the run is not touched.
 

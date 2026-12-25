@@ -6,6 +6,7 @@ import { EmitFn } from '../graph';
 import { LlmTraceInput, CollectedTrace } from '../types';
 import { extractTextContent } from './content-extractor';
 import { PhaseModelInfoMap, phaseForTrace } from '../phase-models';
+import { AnswerStoppedError, throwIfStopped } from '../../answer-end';
 import {
   ACTIVITY_OFF,
   createActivityEmitter,
@@ -120,6 +121,8 @@ export class DataAgentTracer {
     private readonly phaseInfo?: PhaseModelInfoMap,
     /** DA5.1: activity events, time limit and visible retries. Absent: off, as before. */
     activity?: Partial<ActivityOptions>,
+    /** #817: aborts when the owner stops the answer. The call under way ends and no other starts. */
+    private readonly stopSignal?: AbortSignal,
   ) {
     this.activity = { ...ACTIVITY_OFF, startedAt: Date.now(), ...(activity ?? {}) };
   }
@@ -173,12 +176,24 @@ export class DataAgentTracer {
 
   // ─── Shared call machinery (DA5.1) ───
 
+  /** What ends a call from outside: the caller's `signal`, the owner's stop (#817), or either. */
+  private signalOf(opts: TraceCallOptions | undefined): AbortSignal | undefined {
+    if (!this.stopSignal || !opts?.signal) return this.stopSignal ?? opts?.signal;
+    return AbortSignal.any([this.stopSignal, opts.signal]);
+  }
+
+  /** What a call that `signal` ended throws. The stop of the answer goes first: a caller's signal may follow it. */
+  private endReason(signal: AbortSignal): unknown {
+    return this.stopSignal?.aborted ? new AnswerStoppedError() : signal.reason;
+  }
+
   private begin(
     input: LlmTraceInput,
     messages: BaseMessage[],
     streaming: boolean,
     signal: AbortSignal | undefined,
   ): { call: CallState; settings: ReturnType<DataAgentTracer['callSettings']>; promptMessages: Array<{ role: string; content: string }> } {
+    if (this.stopSignal) throwIfStopped(this.stopSignal);
     this.assertNotTimedOut();
     // Nothing is sent, and no trace is written, for a call whose caller has already ended
     signal?.throwIfAborted();
@@ -329,7 +344,7 @@ export class DataAgentTracer {
    * start) up to `callTimeoutMs`, total time up to `callMaxMs` (never started
    * again by a fragment), and `call.abort` for `trackOutput`. A stop aborts the
    * request's signal and rejects at once, whether or not the client reacts.
-   * So does the caller's `signal`, with its reason (DA6.3, #847).
+   * So does `signal`: the caller's own end (DA6.3, #847), or the owner's stop (#817).
    */
   private runAttempt<R>(call: CallState, signal: AbortSignal | undefined, run: (options: TracedCallOptions) => Promise<R>): Promise<R> {
     call.blankRun = 0;
@@ -359,7 +374,7 @@ export class DataAgentTracer {
         controller.abort();
         reject(reason);
       };
-      const onAbort = () => end(signal!.reason);
+      const onAbort = () => end(this.endReason(signal!));
       const stop = (kind: LlmStopKind) => end(new AttemptTimeout(kind));
       const arm = () => {
         if (settled || !(callTimeoutMs > 0)) return;
@@ -399,7 +414,8 @@ export class DataAgentTracer {
    *
    * Once the caller's `signal` has aborted, the call ends with its reason,
    * whatever the attempt ended with, a wait between attempts included
-   * (DA6.3, #847).
+   * (DA6.3, #847). The owner's stop ends it the same way, with
+   * `AnswerStoppedError` (#817).
    */
   private async attempts<R>(
     call: CallState,
@@ -409,6 +425,7 @@ export class DataAgentTracer {
   ): Promise<R> {
     let maxAttempts = 1 + Math.max(0, this.activity.maxRetries);
     let cutBefore = false;
+    const signal = this.signalOf(opts);
     for (let attempt = 1; ; attempt++) {
       if (attempt > 1) opts?.beforeExtraAttempt?.();
       call.attempts = attempt;
@@ -416,7 +433,7 @@ export class DataAgentTracer {
       let reason: string | null = null;
       let failure: unknown;
       try {
-        const result = await this.runAttempt(call, opts?.signal, (o) => run(o, attempt));
+        const result = await this.runAttempt(call, signal, (o) => run(o, attempt));
         cut = cutReply?.(result) ?? null;
         if (!cut) return result;
         failure = new LlmOutputLimitError(call.phase);
@@ -424,7 +441,7 @@ export class DataAgentTracer {
         failure = isOutputLimitError(error) ? new LlmOutputLimitError(call.phase) : error;
       }
       this.addSpent(call, cut);
-      opts?.signal?.throwIfAborted();
+      if (signal?.aborted) throw this.endReason(signal);
 
       if (failure instanceof LlmOutputLimitError) {
         if (!cutBefore) {
@@ -440,7 +457,7 @@ export class DataAgentTracer {
       }
       if (reason && canRetry()) {
         this.emitActivity(call.phase, 'llm_retry', { callIndex: call.callIndex, attempt: attempt + 1, maxAttempts, reason });
-        if (reason !== 'output_limit') await this.backoff(attempt, opts?.signal);
+        if (reason !== 'output_limit') await this.backoff(attempt, signal);
         continue;
       }
       if (!(failure instanceof AttemptTimeout)) throw failure;
@@ -498,7 +515,7 @@ export class DataAgentTracer {
     return new Promise((resolve, reject) => {
       const onAbort = () => {
         clearTimeout(timer);
-        reject(signal!.reason);
+        reject(this.endReason(signal!));
       };
       const timer = setTimeout(() => {
         signal?.removeEventListener('abort', onAbort);

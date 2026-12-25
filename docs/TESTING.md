@@ -11,17 +11,19 @@ This document describes the testing strategy, frameworks, and conventions used i
 5. [Mocking Strategies](#mocking-strategies)
 6. [Writing New Tests](#writing-new-tests)
 7. [Continuous Integration](#continuous-integration)
-8. [Official Ossie Validator](#official-ossie-validator)
-9. [Benchmarks](#benchmarks)
-10. [Data Agent Field Test](#data-agent-field-test-861)
-11. [Password Sign-In Tests](#password-sign-in-tests-epic-381)
-12. [Ontology Deletion Tests](#ontology-deletion-tests-epic-744)
-13. [Business Ontology Tests](#business-ontology-tests-epic-202)
-14. [Ontology Build Scale Check](#ontology-build-scale-check-epic-690)
-15. [Ontology Doctor Tests](#ontology-doctor-tests-epic-565)
-16. [Semantic Model Authoring Tests](#semantic-model-authoring-tests-epic-618)
-17. [Test Configuration](#test-configuration)
-18. [Best Practices](#best-practices)
+8. [Documentation Links](#documentation-links)
+9. [Official Ossie Validator](#official-ossie-validator)
+10. [Benchmarks](#benchmarks)
+11. [Data Agent Field Test](#data-agent-field-test-861)
+12. [Password Sign-In Tests](#password-sign-in-tests-epic-381)
+13. [Ontology Deletion Tests](#ontology-deletion-tests-epic-744)
+14. [Business Ontology Tests](#business-ontology-tests-epic-202)
+15. [Ontology Build Scale Check](#ontology-build-scale-check-epic-690)
+16. [Ontology Doctor Tests](#ontology-doctor-tests-epic-565)
+17. [Semantic Model Authoring Tests](#semantic-model-authoring-tests-epic-618)
+18. [Long-running Work](#long-running-work)
+19. [Test Configuration](#test-configuration)
+20. [Best Practices](#best-practices)
 
 ## Testing Framework Overview
 
@@ -49,6 +51,8 @@ This document describes the testing strategy, frameworks, and conventions used i
 - **React Testing Library**: Encourages testing components from the user's perspective rather than implementation details, promoting maintainable tests
 - **MSW (Mock Service Worker)**: Intercepts network requests at the network level, providing realistic API mocking without changing application code
 - **@testing-library/user-event**: Simulates real user interactions more accurately than fireEvent
+
+**Wait limit:** `findBy…` and `waitFor` give up after 5 s, not Testing Library's 1 s, so a heavy dialog on a loaded machine is not reported as missing. It is set once, as `asyncUtilTimeout` in `apps/web/src/__tests__/setup.ts`, and stays below the test time limit (`testTimeout`, 10 s, in `apps/web/vitest.config.ts`). Do not set it again in a test file.
 
 **Key Features:**
 - Component tests render UI in jsdom environment
@@ -613,6 +617,7 @@ render(
 | Dataset Query Integration | `apps/api/**` and the same root files | Opt-in PostgreSQL specs: datasets from a query, the datasets-only rule, relationship proofs, profile values, driver name quoting and the S3 and Azure credential specs |
 | Ontology Doctor End to End | `apps/api/**` and the same root files | The Doctor, semantic model authoring, business reads, ontology build and ontology deletion specs on PostgreSQL and Neo4j |
 | Password Sign-in End to End | `apps/api/**`, `apps/web/**` and the same root files | The password API lifecycle and trace retention tests on PostgreSQL, then the browser end-to-end test, headful under a virtual display |
+| Long-running Work in the Browser | `apps/api/**`, `apps/web/**`, `scripts/e2e/**`, `tests/e2e/**` and the same root files | A dropped network and a reload in the middle of five processes, headful under a virtual display (see "Long-running Work") |
 | Web Tests (1/6 to 6/6) | `apps/web/**` and the same root files | Vitest in 6 shards |
 | Docker Build (API) | `apps/api/**` | Builds the API image (`nest build`) |
 | Docker Build (Web) | `apps/web/**` | Builds the web image (`tsc && vite build`) |
@@ -645,6 +650,14 @@ To add a job:
 1. Add a filter for its paths in "Detect Changes" and an output for it.
 2. Add the job with `needs: changes` and `if: needs.changes.outputs.<name> == 'true'`.
 3. Add the job to the `needs` list of "CI Result".
+
+## Documentation Links
+
+```bash
+node scripts/check-doc-links.mjs
+```
+
+Reads every Markdown file of the repository. Each embedded image (Markdown or `<img>`) must exist, and each relative link must resolve, anchors included (GitHub's heading slugs, with `-1`, `-2` for repeated headings). A `raw.githubusercontent.com` address of this repository's `main` branch counts as a path. Other web addresses are not checked: the script makes no network call. It prints `file:line: message` for each miss and exits 1. Its tests are in `scripts/lib/doc-links.test.mjs` (`npm run test:scripts`).
 
 ## Official Ossie Validator
 
@@ -695,6 +708,7 @@ From the command line (log in first with `app auth login`; the CLI prints the AP
 app benchmarks suites                                   # suites and their state
 app benchmarks install --wait                           # install knecta-fixture (or: install <key>)
 app benchmarks restore --wait [--remove-generated]      # factory settings
+app benchmarks uninstall <key> --wait                   # database, connection, model, ontology; results stay
 app benchmarks checks --wait                            # component checks; --latest shows the last run
 app benchmarks run --arm openai --control --estimate    # trials, spend, time; starts nothing
 app benchmarks run --arm openai:gpt-5.5 --control --category join_2 --trials 1 --budget 5 --wait
@@ -707,7 +721,7 @@ app benchmarks cancel <id>
 
 - `--arm` is `provider[:model]` (an ontology arm) or `key=value` pairs: `provider`, `providerId`, `model`, `mode` (`ontology`, `schema_only`), `semantics` (`gold`, `generated`), `label`, `ref`. Repeat it for more arms. `--control` adds a `schema_only` twin for each ontology arm, so the scorecard shows the ontology lift.
 - `--agent-mode <standard|deep_research>` sets the Data Agent mode of every ontology arm, also with `--estimate` (DRD.2, #448). Control arms stay schema-only: `deep_research` never goes on them, and `--agent-mode deep_research` with only control arms is refused. A research arm's trial timeout is `max(--timeout, research.maxDurationSeconds + 60)`, recorded on the arm.
-- `run --wait` polls (`--interval`, default 5 seconds) and exits **1** when the benchmark ends `failed` or `cancelled`, 0 when it `completed`. `install`, `restore` and `checks` with `--wait` exit 1 when the operation fails.
+- `run --wait` polls (`--interval`, default 5 seconds) and exits **1** when the benchmark ends `failed` or `cancelled`, 0 when it `completed`. `install`, `restore`, `uninstall` and `checks` with `--wait` exit 1 when the operation fails.
 - Every command takes `--json` for the raw API object. Errors print the API's message and code (for example `[BENCHMARK_RUNNING]`) and exit 1.
 - Code: `tools/app/src/commands/benchmarks.ts`; tests against a fake API: `tools/app/test/commands/benchmarks.spec.ts` (`cd tools/app && npm test`).
 
@@ -728,6 +742,14 @@ CI runs it as the job "Benchmarks End to End (fake model)" (PostgreSQL 16 and Ne
 `apps/api/test/research-e2e.pg.integration.spec.ts` (DRD.4, #450) proves a Deep research answer the same way, with the same gate and the same job: a streamed run on the fixture warehouse (report, findings, evidence, executed queries with rows, budget, caveats), `GET /chats/:id`, the `data_agent.answer_completed` audit with the mode, "Answer now" (202, report still written), MCP `ask_question` with `mode: deep_research`, and no question or SQL text in any log line. Run it with `research-e2e.pg` in place of `benchmarks-e2e.pg` in the command above.
 
 `apps/api/test/benchmark-generated-semantics.pg.integration.spec.ts` (BM.19, [#709](https://github.com/marinoscar/Knecta/issues/709)) runs in the same job: it installs the fixture suite, generates its semantic model with the semantic-model agent (only the chat model and embeddings are fake), scores it against gold and checks reuse, staleness, restore and uninstall. Its gate is `BENCHMARK_SUITE_IT=1`, not `BENCHMARK_E2E_IT`; `E2E_MEMORY_GRAPH=1` works as above for a local run.
+
+`apps/api/test/benchmark-suite-jobs.pg.integration.spec.ts` ([#829](https://github.com/marinoscar/Knecta/issues/829)) runs in the same job, with the gate `BENCHMARK_E2E_IT=1`: the background operations of suites, generated variants, public packs and component checks across API processes. The sweep of any process ends an operation whose process died and leaves a live one alone. It needs a migrated PostgreSQL database that nothing else uses meanwhile, and no Neo4j or model:
+
+```bash
+cd apps/api
+BENCHMARK_E2E_IT=1 POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 POSTGRES_DB=appdb_e2e \
+  npx jest --config ./test/jest.config.js 'benchmark-suite-jobs\.pg' -w 1
+```
 
 ### Generation replay (semantic model quality)
 
@@ -997,7 +1019,7 @@ npm test -- password-login.integration.spec.ts
 
 ### Password sign-in end to end
 
-Two layers run the whole password feature (AUTH.11, #392, epic #381) against a real PostgreSQL server: four opt-in API specs, and a browser test that drives the real web app. CI runs both in the `password-e2e` job of `.github/workflows/ci.yml`, on pull requests that touch the API or the web app.
+Two layers run the whole password feature (AUTH.11, #392, epic #381) against a real PostgreSQL server: four opt-in API specs, and a browser test that drives the real web app. CI runs both in the `password-e2e` job of `.github/workflows/ci.yml`, on pull requests that touch the API, the web app or these files.
 
 #### API specs on PostgreSQL (opt-in)
 
@@ -1358,6 +1380,81 @@ DRIVER_NAMES_IT_DATABASE=it740 POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 \
   POSTGRES_USER=postgres POSTGRES_PASSWORD=postgres \
   npx jest --config ./test/jest.config.js driver-names.pg
 ```
+
+## Long-running Work
+
+`apps/api/test/long-running/` proves that work that takes a while does not depend on the request or the browser that started it, and that a restart leaves nothing "running" for ever (#832, epic #812). One table of processes (`processes.ts`) and the same cases over every row (`long-running.pg.integration.spec.ts`).
+
+The API processes are real (`src/main.ts`, over HTTP) on a real PostgreSQL and Neo4j. The chat model, the embeddings and the object storage are fakes (`api-process.ts`); the warehouse is a database the test creates on the same PostgreSQL. No provider is called and no token is spent. Each process has one place where the fake can hold the work in its middle.
+
+| Case | What it does | What it proves |
+|------|--------------|----------------|
+| Dropped connection | Starts the work, destroys the client socket (and the progress stream, where there is one), lets the work go on | The work runs to its normal end, and polling `GET` reports it |
+| Restart | Holds the work, sends `SIGKILL` (no shutdown code runs, no claim is released), moves the stored heartbeats 3 minutes back, starts a new process and runs its sweep | A deletion and a benchmark run are resumed and completed; all other work ends `interrupted` |
+| Start again | Starts the same work after the restart | Nothing stale refuses it |
+| Two processes | A second process starts on the same database and sweeps while the work is live | A live job is never ended by another process |
+
+| Process | After a restart | Held at |
+|---------|-----------------|---------|
+| Ontology create, rebuild, build retry | interrupted | embeddings |
+| Ontology deletion | resumed | graph deletion |
+| Ontology Doctor check-up | interrupted | first stage |
+| Value index refresh | interrupted | column statistics |
+| Semantic model generation and regeneration | interrupted | model call |
+| Bulk synonym suggestions | interrupted | model call |
+| Semantic model deletion | resumed | last step |
+| Data import | interrupted | upload of a table |
+| Data Agent answer, Standard and Deep research | interrupted | model call |
+| Benchmark run | resumed (the trial in flight is an error, `interrupted`) | model call |
+| Benchmark suite install and uninstall | interrupted | loading or dropping the data |
+| Benchmark generated semantics, component checks, public pack install | interrupted | model call, embeddings, gold SQL check |
+
+Cases that do not apply are listed as skipped tests with their reason: a deletion is not started again (it finishes and its object is gone); the benchmark runner has no two-process case (it assumes one API process, see `docs/specs/BENCHMARKS.md`, "One at a time"; several replicas are #801); semantic model validate and import, schema drift, relationship and metric recheck and the dataset query test are one request that stores no running state.
+
+```bash
+# A database of its own: the test EMPTIES it. migrate deploy creates it.
+cd apps/api
+POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 POSTGRES_DB=long_running_it npm run prisma:migrate
+LONG_RUNNING_IT_DATABASE=long_running_it POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 \
+  NEO4J_PASSWORD=... BENCHMARK_DB_NAME=knecta_benchmark_long_running \
+  npx jest --config ./test/jest.config.js -w 1 'long-running\.pg'
+```
+
+The PostgreSQL user must be able to create databases and roles. It takes about 3 minutes. CI runs it in "Benchmarks End to End (fake model)". The output ends with one line per process and the result of each case. The logs of every API process are in `knecta-long-running-*` in the temporary directory.
+
+A new long-running process gets a row in `processes.ts`: how it is started and read, the gate that holds it, and how it ends after a restart.
+
+### In the browser: a dropped network and a reload (#832, epic #812)
+
+A real browser drives the web app against a throwaway stack and, in the middle of a background process, loses the network or reloads the page. Five processes: semantic model generation, a data import, an ontology build, an Ontology Doctor check-up and a Deep research answer.
+
+```bash
+xvfb-run -a node scripts/e2e/long-running.mjs            # build what is missing, then run
+xvfb-run -a node scripts/e2e/long-running.mjs --build    # rebuild the API and the web app first
+xvfb-run -a node scripts/e2e/long-running.mjs -- -g "data import"   # arguments after -- go to Playwright
+xvfb-run -a node scripts/e2e/long-running.mjs --serve    # no test: keep the stack up, until Ctrl+C
+```
+
+Headful only (`AGENTS.md`, "Never a headless browser"); no trace is recorded.
+
+| Case | Asserted |
+|---|---|
+| Network away at least 20 s, the job ending meanwhile | The amber "Connection lost" notice appears, whole and in the viewport; no error element appears at any moment (the alert role, or MUI's error colour on an alert, field, chip, progress bar or badge; a red Delete or Stop button is not one); the result shows with no reload |
+| Reload in the middle | The progress view comes back and the job reaches its end |
+
+- **Timing.** The notice needs three failed polls (3, 6 and 12 seconds apart at the longest), so it can take about 23 s. A test stays offline until the notice shows, and never less than 20 s; the time is printed per test.
+- **The cut.** The browser's offline mode refuses new requests only: an open event stream keeps delivering. The script's web server therefore also drops its open `/api` connections (`POST /__e2e/cut`), as a lost network does.
+- **The middle.** `scripts/e2e/long-running-stubs.mjs` stands in for the model (chat and embeddings), the S3 bucket and, as a TCP proxy, the warehouse. A test holds one of them at a gate, so no test sleeps to reach the middle and no job ends early. No provider key is used.
+- **Reaching the model.** A stored provider is called at its own address whatever the environment says, so the script preloads `scripts/e2e/api-outbound-guard.cjs` into the API: it sends requests for `https://api.openai.com/v1` to the stand-in and answers the OSI specification download on GitHub with a 404 (the API then uses its bundled copy). Any other host that is not this machine or the stack's PostgreSQL and Neo4j is refused, and the run fails and names it.
+- **Data.** The built-in sample suite, installed through the API, and a three-row CSV.
+- **Data import.** It is started from `/data-imports/new`, which a reload turns into the page of the import; a reload of the import's own page is tested too.
+- **Known limit, asserted as it is.** A Deep research answer reloaded while it runs shows its activity line and "Answer now", not its brief and findings, which are stored only when it ends.
+
+**Needs:** PostgreSQL that can create databases and roles (`E2E_PG_HOST`, `_PORT`, `_USER`, `_PASSWORD`; default `127.0.0.1:5432`, `postgres`/`postgres`), Neo4j (`NEO4J_HOST`, `_PORT`, `_PASSWORD`; default `127.0.0.1:7687`, `neo4j`/`knecta-neo4j`), and the Playwright runner with Chromium (one time: `cd tests/e2e && npm install && npx playwright install chromium`; a preinstalled `playwright` on the `PATH` works too). The script creates and drops `knecta_e2e_long` (`E2E_DB_NAME`) with its sample warehouse, and deletes the graphs it made. Ports: API 3183, web 4383, stand-ins 4384 to 4386 (`E2E_API_PORT`, `E2E_WEB_PORT`, `E2E_MODEL_PORT`, `E2E_S3_PORT`, `E2E_PROXY_PORT`). When a run fails, the API log is kept in the work directory (`E2E_WORK_DIR`).
+
+**Files:** `scripts/e2e/long-running.mjs` (stack and run), `scripts/e2e/long-running-stubs.mjs`, `scripts/e2e/api-outbound-guard.cjs`, `tests/e2e/playwright.long-running.config.ts`, `tests/e2e/specs/long-running.spec.ts`.
+
+**CI:** the `long-running-e2e` job of `.github/workflows/ci.yml`, on pull requests that touch the API, the web app or these files. The run takes about 5 minutes with both builds.
 
 ## Test Configuration
 

@@ -14,7 +14,10 @@ import { UpdateChatDto } from './dto/update-chat.dto';
 import { ChatQueryDto } from './dto/chat-query.dto';
 import { deriveLastAnswer } from './utils/derive-last-answer';
 import { MESSAGES_OLDEST_FIRST } from './message-order';
-import { ChatDeletedError, whenChatGone } from './chat-deleted';
+import { AnswerEndedError, ChatDeletedError, whenChatGone } from './chat-deleted';
+import { type AnswerEndStatus, SETUP_FAILURE_MESSAGE, type SetupFailureCode } from './answer-end';
+import { liveAnswer } from './live-answers.service';
+import { errorKind } from '../common/utils/error-kind';
 import { CreatePreferenceDto } from './dto/create-preference.dto';
 import { UpdatePreferenceDto } from './dto/update-preference.dto';
 import {
@@ -25,13 +28,14 @@ import {
   Prisma,
 } from '@prisma/client';
 import { CollectedTrace } from './agent/types';
-import { answerCompletedAuditMeta } from './feedback/answer-feedback.types';
+import { auditAnswerCompleted } from './answer-completed-audit';
 import {
   OntologyAvailabilityOptions,
   OntologyNotAvailableException,
   isOntologyAvailableForAgent,
 } from './ontology-availability';
 import { shareExecutedQueries } from './agent/executed-queries/recorder';
+import { withoutJobColumns, type WithoutJobColumns } from '../common/jobs/job-columns';
 import { SystemSettingsService } from '../settings/system-settings/system-settings.service';
 import { resolveDataAgentSettings } from '../common/schemas/settings.schema';
 import { type AgentMode } from './agent/research/types';
@@ -253,7 +257,7 @@ export class DataAgentService {
   async findChatById(
     id: string,
     userId: string,
-  ): Promise<DataChat & { messages: DataChatMessage[]; ontology: Pick<Ontology, 'name' | 'status' | 'dataAgentEnabled'> }> {
+  ): Promise<DataChat & { messages: WithoutJobColumns<DataChatMessage>[]; ontology: Pick<Ontology, 'name' | 'status' | 'dataAgentEnabled'> }> {
     const chat = await this.prisma.dataChat.findFirst({
       where: {
         id,
@@ -277,7 +281,7 @@ export class DataAgentService {
       throw new NotFoundException(`Chat with ID ${id} not found`);
     }
 
-    return chat;
+    return { ...chat, messages: chat.messages.map(withoutJobColumns) };
   }
 
   /**
@@ -359,7 +363,7 @@ export class DataAgentService {
     content: string,
     userId: string,
     options: CreateMessageOptions = {},
-  ): Promise<{ userMessage: DataChatMessage; assistantMessage: DataChatMessage }> {
+  ): Promise<Record<'userMessage' | 'assistantMessage', WithoutJobColumns<DataChatMessage>>> {
     // Verify chat ownership
     const chat = await this.prisma.dataChat.findFirst({
       where: {
@@ -406,7 +410,7 @@ export class DataAgentService {
     await whenChatGone(() => this.prisma.dataChat.update({ where: { id: chatId }, data: { updatedAt: new Date() } }), gone);
 
     this.logger.log(`Message pair created in chat ${chatId}`);
-    return { userMessage, assistantMessage };
+    return { userMessage: withoutJobColumns(userMessage), assistantMessage: withoutJobColumns(assistantMessage) };
   }
 
   /**
@@ -414,68 +418,69 @@ export class DataAgentService {
    * so it also writes the `data_agent.answer_completed` audit event (DA4.18)
    * for chats that are not benchmark trial chats: this one place covers the
    * web stream and the MCP ask_question tool. `ChatDeletedError` when the chat
-   * was deleted while the answer ran: nothing is written.
+   * was deleted while the answer ran, `AnswerEndedError` when the answer has
+   * ended already (#819): nothing is written.
    */
   async updateAssistantMessage(
     messageId: string,
     content: string,
     metadata: any,
-    status: 'complete' | 'failed' | 'clarification_needed',
+    status: AnswerEndStatus,
   ): Promise<DataChatMessage> {
     const updated = await whenChatGone(
       () =>
         this.prisma.dataChatMessage.update({
-          where: { id: messageId },
+          where: liveAnswer(messageId),
           data: { content, metadata, status },
           include: { chat: { select: { ownerId: true, ontologyId: true, benchmarkId: true } } },
         }),
-      () => {
-        throw new ChatDeletedError();
-      },
+      () => null,
     );
+    if (updated === null) {
+      const ended = await this.prisma.dataChatMessage.findUnique({ where: { id: messageId }, select: { status: true } });
+      throw ended ? new AnswerEndedError(ended.status) : new ChatDeletedError();
+    }
     const { chat, ...message } = (updated ?? {}) as DataChatMessage & {
       chat?: { ownerId: string; ontologyId: string; benchmarkId: string | null } | null;
     };
 
     this.logger.log(`Assistant message ${messageId} updated with status ${status}`);
-    await this.auditAnswerCompleted(messageId, status, metadata, message.chatId, chat ?? null);
+    await auditAnswerCompleted(this.prisma, { messageId, status, metadata, chatId: message.chatId, chat: chat ?? null });
     return message as DataChatMessage;
   }
 
   /**
-   * `data_agent.answer_completed`: ids, mode, outcome, tier, LLM calls and
-   * duration only (never the question, the answer, SQL or a value). Benchmark
-   * trial chats are not audited. A failed audit write never fails the answer.
+   * Marks an answer that ended before it could be written as `failed`, with a
+   * code (#817). Nothing is written over one that has ended. Never throws: the
+   * caller reports the failure that brought it here.
    */
-  private async auditAnswerCompleted(
-    messageId: string,
-    status: string,
-    metadata: unknown,
-    chatId: string | undefined,
-    chat: { ownerId: string; ontologyId: string; benchmarkId: string | null } | null,
-  ): Promise<void> {
-    if (!chat || !chatId || chat.benchmarkId) return;
+  async failAnswer(messageId: string, code: SetupFailureCode): Promise<void> {
     try {
-      await this.prisma.auditEvent.create({
-        data: {
-          actorUserId: chat.ownerId,
-          action: 'data_agent.answer_completed',
-          targetType: 'data_chat_message',
-          targetId: messageId,
-          meta: answerCompletedAuditMeta({
-            chatId,
-            messageId,
-            ontologyId: chat.ontologyId,
-            status,
-            metadata,
-          }) as unknown as Prisma.InputJsonValue,
-        },
-      });
-    } catch (err) {
-      this.logger.warn(
-        `Audit data_agent.answer_completed for message ${messageId} not written: ${err instanceof Error ? err.message : String(err)}`,
-      );
+      const message = await this.prisma.dataChatMessage.findUnique({ where: { id: messageId }, select: { metadata: true } });
+      const { mode } = (message?.metadata ?? {}) as { mode?: string };
+      await this.updateAssistantMessage(messageId, SETUP_FAILURE_MESSAGE[code], { ...(mode ? { mode } : {}), error: code }, 'failed');
+    } catch (error) {
+      if (error instanceof ChatDeletedError || error instanceof AnswerEndedError) return;
+      this.logger.warn(`Could not store the failure of message ${messageId} (${errorKind(error)})`);
     }
+  }
+
+  /**
+   * The activity of an answer that is being written (#817), only while it is:
+   * it never replaces what the end of the answer stored. `claimed` stays, so
+   * no second stream can start on it.
+   */
+  async storeActivity(messageId: string, mode: AgentMode, activity: readonly object[]): Promise<void> {
+    await this.prisma.dataChatMessage.updateMany({
+      where: liveAnswer(messageId),
+      data: {
+        metadata: {
+          claimed: true,
+          ...(mode === 'deep_research' ? { mode } : {}),
+          activity: activity as unknown as Prisma.InputJsonArray,
+        },
+      },
+    });
   }
 
   /**
@@ -498,18 +503,37 @@ export class DataAgentService {
     }
   }
 
+  /** `data_agent.answer_stopped` (#817): ids only. A failed audit write never fails the request. */
+  async auditAnswerStopped(userId: string, chatId: string, messageId: string): Promise<void> {
+    await this.prisma.auditEvent
+      .create({
+        data: {
+          actorUserId: userId,
+          action: 'data_agent.answer_stopped',
+          targetType: 'data_chat_message',
+          targetId: messageId,
+          meta: { chatId, messageId },
+        },
+      })
+      .catch((error) => this.logger.warn(`Audit data_agent.answer_stopped for message ${messageId} not written (${errorKind(error)})`));
+  }
+
   /**
-   * Claim a message for processing (atomic, prevents duplicate execution)
+   * Claim a message for processing (atomic, prevents duplicate execution).
+   * With `chatId`, only a message of that chat.
    */
-  async claimMessage(messageId: string): Promise<boolean> {
+  async claimMessage(messageId: string, chatId?: string): Promise<boolean> {
     try {
       // Atomic update: only claim if not already claimed.
       // The message is created with metadata={} (Standard) or {mode:'deep_research'}
       // (DA4.15), so we check for those exact values. After claiming, metadata
       // gains claimed:true, so a second attempt won't match.
+      // The first sign of life (#819); `LiveAnswersService` gives the next ones while the agent runs.
+      const heartbeatAt = new Date();
       let result = await this.prisma.dataChatMessage.updateMany({
         where: {
           id: messageId,
+          ...(chatId ? { chatId } : {}),
           status: 'generating',
           metadata: {
             equals: {},
@@ -519,12 +543,13 @@ export class DataAgentService {
           metadata: {
             claimed: true,
           },
+          heartbeatAt,
         },
       });
       if (result.count === 0) {
         result = await this.prisma.dataChatMessage.updateMany({
-          where: { id: messageId, status: 'generating', metadata: { equals: { mode: 'deep_research' } } },
-          data: { metadata: { claimed: true, mode: 'deep_research' } },
+          where: { id: messageId, ...(chatId ? { chatId } : {}), status: 'generating', metadata: { equals: { mode: 'deep_research' } } },
+          data: { metadata: { claimed: true, mode: 'deep_research' }, heartbeatAt },
         });
       }
 

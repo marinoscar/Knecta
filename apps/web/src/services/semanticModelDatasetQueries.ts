@@ -228,7 +228,7 @@ export function queryDraftErrorMessage(err: unknown): string {
   if (err.code === 'LLM_NOT_CONFIGURED') return 'No AI provider is set up, so a query cannot be drafted.';
   if (err.code === 'DRAFT_INVALID_RESPONSE') return 'The AI answered in a form Knecta could not read. Ask again to retry.';
   if (err.code === 'CATALOG_UNAVAILABLE') return 'The tables of the connection could not be read, so the AI has nothing to write a query from. Try again.';
-  if (err.status === 502 || err.code === 'DRAFT_FAILED') return 'The AI could not be reached. Ask again to retry.';
+  if ((err.status === 502 && err.kind !== 'unavailable') || err.code === 'DRAFT_FAILED') return 'The AI could not be reached. Ask again to retry.';
   return sharedMessage(err) ?? (err.message || 'The AI could not be asked');
 }
 

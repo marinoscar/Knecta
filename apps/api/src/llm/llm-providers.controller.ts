@@ -25,6 +25,7 @@ import { SystemSettingsService } from '../settings/system-settings/system-settin
 import { PROVIDER_CHECK_MAX_OUTPUT_TOKENS, PROVIDER_CHECK_TIMEOUT_MS } from './provider-test';
 import { ApiBareData } from '../openapi/response-schema';
 import { LlmProviderListSchema, LlmProviderSchema, LlmProviderTestResultSchema } from './llm.responses';
+import { RequestBudget } from '../common/decorators/request-budget.decorator';
 
 @ApiTag('LLM_PROVIDERS')
 @Controller('llm/providers')
@@ -105,11 +106,13 @@ export class LlmProvidersController {
   }
 
   @Post(':id/test')
+  @RequestBudget()
   @Auth({ permissions: [PERMISSIONS.LLM_PROVIDERS_WRITE] })
   @ApiOperation({
     summary: 'Test an LLM provider',
     description:
-      'Checks the connection, a structured reply and a function tool call, at most 30 seconds each. ' +
+      'Checks the connection, a structured reply and a function tool call, at most 30 seconds each and 45 seconds in all. ' +
+      'A check for which the 45 seconds were not enough is `skipped`, never `passed`. ' +
       '`success` is the result of the connection alone. The other two use the model and effort the Data Agent would use.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })

@@ -457,6 +457,12 @@ export class ActivityRecorder {
     };
   }
 
+  /** `list()` of a run that goes on: its last event is always there, since it says what the run does now. */
+  latest(): ActivityEvent[] {
+    if (this.events.length <= MAX_STORED_ACTIVITY) return [...this.events];
+    return [...this.events.slice(0, MAX_STORED_ACTIVITY - 1), this.events[this.events.length - 1]];
+  }
+
   list(): ActivityEvent[] {
     if (this.events.length <= MAX_STORED_ACTIVITY) return [...this.events];
     const last = this.events[this.events.length - 1];

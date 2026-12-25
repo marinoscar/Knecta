@@ -33,6 +33,7 @@ export const OUTCOME_LABELS: Record<DiagnosticsOutcome, string> = {
   clarification: 'Asked for clarification',
   cannot_answer: 'Could not answer',
   error: 'Failed',
+  stopped: 'Stopped',
 };
 
 export const MODE_LABELS: Record<DiagnosticsMode, string> = {

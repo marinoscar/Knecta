@@ -992,6 +992,7 @@ describe('Ontologies (Integration)', () => {
         },
       ]);
       context.prismaMock.ontologyFieldValue.count.mockResolvedValue(3);
+      context.prismaMock.ontologyValueRefresh.updateMany.mockResolvedValue({ count: 1 });
     });
 
     afterEach(() => build.mockRestore());
@@ -1059,7 +1060,7 @@ describe('Ontologies (Integration)', () => {
         .set(authHeader(contributor.accessToken))
         .expect(202);
       expect(response.body.data.ontologyId).toBe(ontologyId);
-      expect(build).toHaveBeenCalledWith(ontologyId);
+      expect(build).toHaveBeenCalledWith(ontologyId, expect.objectContaining({ id: ontologyId }));
     });
 
     it('POST refresh returns 400 when the ontology is not ready', async () => {

@@ -496,14 +496,15 @@ describe('ApiService', () => {
     it('should handle network errors during refresh', async () => {
       server.use(
         http.post('*/api/auth/refresh', () => {
-          throw new Error('Network error');
+          return HttpResponse.error();
         }),
       );
 
-      const result = await api.refreshToken();
+      api.setAccessToken('old-token');
 
-      expect(result).toBe(false);
-      expect(api.getAccessToken()).toBeNull();
+      // The session may still be good: the token is kept
+      await expect(api.refreshToken()).rejects.toMatchObject({ kind: 'network' });
+      expect(api.getAccessToken()).toBe('old-token');
     });
 
     it('should unwrap wrapped refresh response (TransformInterceptor)', async () => {

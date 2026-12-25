@@ -25,6 +25,7 @@ vi.mock('../../../services/benchmarks', () => ({
   installBenchmarkSuite: vi.fn(),
   reloadBenchmarkSuiteData: vi.fn(),
   restoreBenchmarkSuite: vi.fn(),
+  uninstallBenchmarkSuite: vi.fn(),
   getGeneratedSemantics: vi.fn(),
   generateSemantics: vi.fn(),
   removeGeneratedSemantics: vi.fn(),
@@ -48,11 +49,13 @@ import {
   installBenchmarkSuite,
   reloadBenchmarkSuiteData,
   restoreBenchmarkSuite,
+  uninstallBenchmarkSuite,
 } from '../../../services/benchmarks';
 import { ApiError, getOntology, getSemanticModel, rebuildOntology, updateOntology } from '../../../services/api';
 import { failedBuild, ontologyBuild, partialBuild } from '../../helpers/ontologyBuild';
+import { failedJob, runningJob } from '../../helpers/benchmarkJob';
 import { ontologyDeletion } from '../../helpers/ontologyDeletion';
-import { ONTOLOGY_BUILD_POLL_MS } from '../../../hooks/useOntologyBuildPolling';
+import { POLL_MS } from '../../../hooks/usePolling';
 import type { Ontology } from '../../../types';
 import BenchmarkSuitePage from '../../../pages/admin/BenchmarkSuitePage';
 import { BENCHMARKS_POLL_MS } from '../../../hooks/useBenchmarksOverview';
@@ -100,6 +103,7 @@ function detail(state: BenchmarkSuiteState, over: Partial<BenchmarkSuiteDetail> 
     state,
     install: installed ? { ...installRow, status: state === 'factory' || state === 'modified' ? 'ready' : (state as BenchmarkSuiteInstall['status']) } : null,
     versionMismatch: false,
+    progress: null,
     semantics: installed
       ? { state: modified ? 'modified' : 'factory', factoryModelHash: 'f1', currentModelHash: modified ? 'x' : 'f1', factoryExamplesHash: 'e1', currentExamplesHash: 'e1', changeCount: modified ? 3 : 0 }
       : null,
@@ -191,6 +195,7 @@ describe('BenchmarkSuitePage', () => {
     vi.mocked(getGeneratedSemantics).mockResolvedValue({
       key: 'knecta-fixture',
       status: 'none',
+      progress: null,
       semanticModelId: null,
       ontology: null,
       run: null,
@@ -244,7 +249,7 @@ describe('BenchmarkSuitePage', () => {
 
   it('not installed: says what install creates and starts it', async () => {
     setup('not_installed', { benchmarks: [] });
-    vi.mocked(installBenchmarkSuite).mockResolvedValue({ key: 'knecta-fixture', status: 'installing', install: { ...installRow, status: 'installing' } });
+    vi.mocked(installBenchmarkSuite).mockResolvedValue({ key: 'knecta-fixture', status: 'installing', progress: null, install: { ...installRow, status: 'installing' } });
     visit();
     expect(await screen.findByRole('heading', { level: 1, name: 'Knecta fixture' })).toBeInTheDocument();
     const panel = screen.getByRole('region', { name: 'Install this suite' });
@@ -282,6 +287,31 @@ describe('BenchmarkSuitePage', () => {
     await waitFor(() => expect(getBenchmarkSuite).toHaveBeenCalledTimes(2));
   });
 
+  it('a failed poll keeps the page as it is and shows the notice, not an error, after 3 (#814)', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    setup('installing', { detail: { semantics: null, ontology: null, layers: { ...detail('factory').layers, semanticModel: { editable: true, id: null }, ontology: { editable: true, id: null } } }, benchmarks: [] });
+    visit();
+    await screen.findByText('Installing…');
+    const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    await advance(0);
+    vi.mocked(getBenchmarkSuite).mockRejectedValue(new Error('down'));
+    vi.mocked(getBenchmarks).mockRejectedValue(new Error('down'));
+
+    await advance(BENCHMARKS_POLL_MS);
+    await advance(BENCHMARKS_POLL_MS * 2);
+    expect(screen.queryByText('Connection lost.')).not.toBeInTheDocument();
+    await advance(15_000);
+
+    expect(screen.getByText('Connection lost.').closest('[role="status"]')).toHaveTextContent('This does not stop what runs.');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.queryByText('down')).not.toBeInTheDocument();
+    expect(screen.getByText('Installing…')).toBeInTheDocument();
+
+    setup('installing', { detail: { semantics: null, ontology: null }, benchmarks: [] });
+    await advance(15_000);
+    expect(screen.queryByText('Connection lost.')).not.toBeInTheDocument();
+  });
+
   it('failed with SQL: shows the error, the admin SQL with a copy button, and Retry', async () => {
     const adminSql = 'ALTER ROLE knecta CREATEDB CREATEROLE;';
     setup('failed', {
@@ -293,7 +323,7 @@ describe('BenchmarkSuitePage', () => {
       },
       benchmarks: [],
     });
-    vi.mocked(installBenchmarkSuite).mockResolvedValue({ key: 'knecta-fixture', status: 'installing', install: { ...installRow, status: 'installing' } });
+    vi.mocked(installBenchmarkSuite).mockResolvedValue({ key: 'knecta-fixture', status: 'installing', progress: null, install: { ...installRow, status: 'installing' } });
     visit();
     const panel = await screen.findByRole('region', { name: 'Suite operation failed' });
     expect(within(panel).getByRole('alert')).toHaveTextContent('The Knecta login cannot create databases');
@@ -365,7 +395,7 @@ describe('BenchmarkSuitePage', () => {
 
   it('ready, modified: lists the changes and restore names how many are discarded', async () => {
     setup('modified');
-    vi.mocked(restoreBenchmarkSuite).mockResolvedValue({ key: 'knecta-fixture', status: 'restoring', install: { ...installRow, status: 'restoring' } });
+    vi.mocked(restoreBenchmarkSuite).mockResolvedValue({ key: 'knecta-fixture', status: 'restoring', progress: null, install: { ...installRow, status: 'restoring' } });
     visit();
     expect(await screen.findByText('Modified from factory')).toBeInTheDocument();
     expect(screen.getByRole('region', { name: 'Semantic model layer' })).toHaveTextContent('Modified · 3 changes');
@@ -416,7 +446,7 @@ describe('BenchmarkSuitePage', () => {
 
     const poll = () =>
       act(async () => {
-        await vi.advanceTimersByTimeAsync(ONTOLOGY_BUILD_POLL_MS);
+        await vi.advanceTimersByTimeAsync(POLL_MS);
       });
     const layer = () => screen.getByRole('region', { name: 'Ontology layer' });
     const open = async () => {
@@ -453,6 +483,7 @@ describe('BenchmarkSuitePage', () => {
       const suiteReads = vi.mocked(getBenchmarkSuite).mock.calls.length;
       vi.mocked(getOntology).mockRejectedValueOnce(new Error('Network error'));
       await poll();
+      await poll(); // the wait doubles after a failure
       await poll();
       expect(getOntology).toHaveBeenCalledTimes(2);
       expect(getBenchmarkSuite).toHaveBeenCalledTimes(suiteReads);
@@ -570,9 +601,10 @@ describe('BenchmarkSuitePage', () => {
   });
 
   it('restoring: shows progress and keeps Restore disabled', async () => {
-    setup('restoring');
+    setup('restoring', { detail: { progress: runningJob('restore', 'create_model') } });
     visit();
-    expect(await screen.findByText('Restoring factory settings…')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Restoring factory settings' })).toBeInTheDocument();
+    expect(screen.getByText('Step 4 of 6')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Restore factory settings' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Reload data' })).toBeDisabled();
   });
@@ -589,7 +621,7 @@ describe('BenchmarkSuitePage', () => {
 
   it('reload data asks first, then starts it', async () => {
     setup('factory');
-    vi.mocked(reloadBenchmarkSuiteData).mockResolvedValue({ key: 'knecta-fixture', status: 'reloading', install: { ...installRow, status: 'reloading' } });
+    vi.mocked(reloadBenchmarkSuiteData).mockResolvedValue({ key: 'knecta-fixture', status: 'reloading', progress: null, install: { ...installRow, status: 'reloading' } });
     visit();
     await userEvent.click(await screen.findByRole('button', { name: 'Reload data' }));
     await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Reload data' }));
@@ -648,5 +680,103 @@ describe('describeChange', () => {
   it('shows only the properties that differ, "Not present" and "Removed"', () => {
     expect(describeChange(threeChanges[2])).toEqual({ factory: 'Synonyms: none', current: 'Synonyms: ["client","account"]' });
     expect(describeChange({ kind: 'dataset', name: 'x', change: 'removed', factory: { description: 'Old' }, current: null })).toEqual({ factory: 'Old', current: 'Removed' });
+  });
+});
+
+describe('BenchmarkSuitePage steps (#829)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(getGeneratedSemantics).mockRejectedValue(new Error('not installed'));
+    vi.mocked(getOntology).mockRejectedValue(new Error('not found'));
+    vi.mocked(getSemanticModel).mockRejectedValue(new Error('not found'));
+  });
+  afterEach(() => {
+    restoreViewport?.();
+    restoreViewport = null;
+  });
+
+  it.each([1440, 390])('shows how far an install is, at %i px', async (width) => {
+    restoreViewport = mockViewportWidth(width);
+    setup('installing', { detail: { progress: runningJob('install', 'load_data', { done: 8, total: 13 }) }, benchmarks: [] });
+    visit();
+    const card = await screen.findByRole('region', { name: 'Installing the suite' });
+    expect(within(card).getByText('Step 2 of 6')).toBeInTheDocument();
+    expect(within(card).getByText('8 of 13 tables')).toBeInTheDocument();
+    expect(within(card).getAllByText('Waiting')).toHaveLength(4);
+    expect(within(card).getByText(/You can leave this page/)).toBeInTheDocument();
+    expect(within(card).queryByRole('button')).not.toBeInTheDocument();
+    expect(screen.queryByText('Its steps were not recorded')).not.toBeInTheDocument();
+  });
+
+  it('a reload says which layers it leaves alone', async () => {
+    const progress = runningJob('reload_data', 'index_values', { done: 45, total: 100 });
+    for (const step of progress.steps.slice(2, 5)) Object.assign(step, { state: 'skipped', errorCode: 'unchanged' });
+    setup('reloading', { detail: { progress }, benchmarks: [] });
+    visit();
+    const card = await screen.findByRole('region', { name: 'Reloading the data' });
+    expect(within(card).getAllByText('Not needed')).toHaveLength(3);
+    expect(within(card).getByText('45%')).toBeInTheDocument();
+  });
+
+  it('a failed install shows the step, the sentence and the SQL for the administrator', async () => {
+    const adminSql = 'ALTER ROLE knecta CREATEDB CREATEROLE;';
+    setup('failed', {
+      detail: { install: { ...installRow, status: 'failed', errorMessage: 'permission denied to create database', adminSql, retryable: true }, progress: failedJob('install', 'create_database', 'insufficient_privilege') },
+      benchmarks: [],
+    });
+    vi.mocked(installBenchmarkSuite).mockResolvedValue({ key: 'knecta-fixture', status: 'installing', progress: null, install: { ...installRow, status: 'installing' } });
+    visit();
+    const card = await screen.findByRole('region', { name: 'Installing the suite' });
+    expect(within(card).getByRole('heading', { name: 'The install stopped at step 1' })).toBeInTheDocument();
+    expect(within(card).getByText(/lacks a PostgreSQL privilege: ask a PostgreSQL administrator/)).toBeInTheDocument();
+    expect(within(card).getByText('Details: permission denied to create database')).toBeInTheDocument();
+    expect(within(card).getByLabelText('SQL for a PostgreSQL administrator')).toHaveTextContent(adminSql);
+    await userEvent.click(within(card).getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(installBenchmarkSuite).toHaveBeenCalledWith('knecta-fixture'));
+  });
+
+  const failed = (kind: string, step: string) => setup('failed', { detail: { progress: failedJob(kind, step, 'internal') }, benchmarks: [] });
+  const tryAgain = async () => userEvent.click(await screen.findByRole('button', { name: 'Try again' }));
+
+  it('Try again on a failed uninstall uninstalls, never installs', async () => {
+    failed('uninstall', 'drop_database');
+    vi.mocked(uninstallBenchmarkSuite).mockResolvedValue({ key: 'knecta-fixture', status: 'uninstalling', progress: null, install: { ...installRow, status: 'uninstalling' } });
+    visit();
+    expect(await screen.findByText('Uninstall failed')).toBeInTheDocument();
+    await tryAgain();
+    await waitFor(() => expect(uninstallBenchmarkSuite).toHaveBeenCalledWith('knecta-fixture'));
+    expect(installBenchmarkSuite).not.toHaveBeenCalled();
+    expect(await screen.findByText('Uninstall started')).toBeInTheDocument();
+  });
+
+  it('Try again on a failed reload reloads the data', async () => {
+    failed('reload_data', 'load_data');
+    visit();
+    await tryAgain();
+    await waitFor(() => expect(reloadBenchmarkSuiteData).toHaveBeenCalledWith('knecta-fixture'));
+  });
+
+  it.each([
+    ['keeps the generated semantics', false],
+    ['removes them when the restore was to', true],
+  ])('Try again on a failed restore %s', async (_name, removeGenerated) => {
+    const progress = failedJob('restore', 'build_ontology', 'ontology_failed');
+    if (removeGenerated) progress.steps.push({ key: 'delete_generated', state: 'waiting', done: null, total: null, errorCode: null });
+    setup('failed', { detail: { progress }, benchmarks: [] });
+    visit();
+    await tryAgain();
+    await waitFor(() => expect(restoreBenchmarkSuite).toHaveBeenCalledWith('knecta-fixture', { removeGenerated }));
+  });
+
+  it('with benchmarks:run only, an uninstall can be tried again and an install cannot', async () => {
+    const operator: MockUser = { ...reader, permissions: [...reader.permissions, 'benchmarks:run'] };
+    failed('uninstall', 'drop_database');
+    const { unmount } = visit(operator);
+    expect(await screen.findByRole('button', { name: 'Try again' })).toBeEnabled();
+    unmount();
+    failed('install', 'load_data');
+    visit(operator);
+    expect(await screen.findByRole('heading', { name: 'The install stopped at step 2' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
   });
 });

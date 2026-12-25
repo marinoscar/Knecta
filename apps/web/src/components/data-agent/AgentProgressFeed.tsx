@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Box, Button, ButtonBase, CircularProgress, Collapse, Typography } from '@mui/material';
 import {
+  Block as StoppedIcon,
   CheckCircle as DoneIcon,
   ErrorOutline as FailedIcon,
   ExpandMore as ExpandMoreIcon,
@@ -30,8 +31,10 @@ interface AgentProgressFeedProps {
   messageStatus: DataChatMessage['status'];
   /** `metadata.durationMs` of the finished answer; else the events' own span. */
   totalMs?: number | null;
-  /** `metadata.activity` of a finished answer: the log after a reload, when there are no events. */
+  /** `metadata.activity`: the log after a reload, when there are no events; it grows while the answer is written. */
   storedActivity?: DataAgentActivityRecord[] | null;
+  /** When the running answer started, for the elapsed time of a stored activity (ms). */
+  startedAt?: number;
   /** Sub-question texts by id, for a research log rebuilt from `metadata.activity`. */
   subQuestionText?: Record<string, string>;
   /** `metadata.error` of a failed answer, when no `message_error` event is at hand. */
@@ -106,8 +109,12 @@ const reducedMotion = {
   },
 } as const;
 
-function LineIcon({ state, tone }: { state: 'running' | 'done' | 'failed'; tone: ActivityTone }) {
+type LineState = 'running' | 'done' | 'failed' | 'stopped';
+
+function LineIcon({ state, tone }: { state: LineState; tone: ActivityTone }) {
   if (state === 'failed' || tone === 'error') return <FailedIcon sx={{ fontSize: 22, color: 'error.main' }} aria-hidden />;
+  // The person stopped it: the kit's icon for cancelled work, neither success nor failure
+  if (state === 'stopped') return <StoppedIcon sx={{ fontSize: 22, color: 'text.secondary' }} aria-hidden />;
   if (state === 'done') {
     return tone === 'warning' ? (
       <WarningIcon sx={{ fontSize: 22, color: 'warning.main' }} aria-hidden />
@@ -235,6 +242,7 @@ export function AgentProgressFeed({
   messageStatus,
   totalMs,
   storedActivity,
+  startedAt,
   subQuestionText,
   errorMessage,
   onStop,
@@ -249,7 +257,7 @@ export function AgentProgressFeed({
   const feed = useMemo(
     () =>
       useStored
-        ? buildProgressFeed(activityEventsFromMetadata(storedActivity), { ended: true, subQuestionText, connectionName })
+        ? buildProgressFeed(activityEventsFromMetadata(storedActivity), { ended: finished, subQuestionText, connectionName })
         : buildProgressFeed(events, { ended: finished, subQuestionText, connectionName }),
     [useStored, storedActivity, events, finished, subQuestionText, connectionName],
   );
@@ -280,7 +288,9 @@ export function AgentProgressFeed({
       ? 'failed'
       : messageStatus === 'clarification_needed'
         ? 'clarification'
-        : 'answered';
+        : messageStatus === 'cancelled'
+          ? 'stopped'
+          : 'answered';
   const spanMs = totalMs ?? feed.line.spanMs;
   const lineText = activityLineText(
     outcome === 'failed' && !feed.line.error && errorMessage ? { ...feed, line: { ...feed.line, error: errorMessage } } : feed,
@@ -303,10 +313,10 @@ export function AgentProgressFeed({
 
   if (!text || (feed.activity.length === 0 && !(onAnswerNow && !finished))) return null;
 
-  const state: 'running' | 'done' | 'failed' = outcome === 'running' ? 'running' : outcome === 'failed' ? 'failed' : 'done';
+  const state: LineState = outcome === 'running' || outcome === 'failed' || outcome === 'stopped' ? outcome : 'done';
   const tone: ActivityTone = text.tone;
-  const elapsedMs =
-    outcome === 'running' ? (feed.line.startedAt !== undefined ? Math.max(0, now - feed.line.startedAt) : null) : null;
+  const runningSince = feed.line.startedAt ?? startedAt;
+  const elapsedMs = outcome === 'running' && runningSince !== undefined ? Math.max(0, now - runningSince) : null;
   const elapsed = elapsedMs !== null ? formatStepDuration(Math.floor(elapsedMs / 1000) * 1000) : null;
   const currentId = outcome === 'running' ? feed.current?.id : undefined;
 

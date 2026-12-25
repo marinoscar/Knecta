@@ -1,7 +1,8 @@
 // Public packs on the Benchmarks page (BM.21, #258; docs/specs/BENCHMARKS.md §4.6).
 // Each downloadable pack is listed as an available suite. Nothing is
 // downloaded until an administrator opens "Download and install", reads the
-// source, the licence and the size, and confirms.
+// source, the licence and the size, and confirms. A pack that installs or
+// uninstalls, or failed to, takes the whole row and shows its steps (#829).
 import CloudDownloadOutlinedIcon from '@mui/icons-material/CloudDownloadOutlined';
 import ReplayIcon from '@mui/icons-material/Replay';
 import {
@@ -23,19 +24,16 @@ import { useId, useState } from 'react';
 
 import type { PublicPack, PublicPackState } from '../../types/benchmark-public-packs';
 import { StatusChip, useBreakpoint } from '../../ui';
-
-/** 800943648 → "801 MB"; 177458 → "177 kB" (decimal units, as publishers state them). */
-export function formatDownloadSize(bytes: number): string {
-  if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(1)} GB`;
-  if (bytes >= 1e6) return `${Math.round(bytes / 1e6)} MB`;
-  if (bytes >= 1e3) return `${Math.round(bytes / 1e3)} kB`;
-  return `${bytes} B`;
-}
+import { formatDownloadSize } from './format';
+import { BenchmarkJobCard } from './jobs/BenchmarkJobCard';
+import { jobOfState } from './jobs/benchmarkJobText';
 
 function stateChip(state: PublicPackState): { status: string; label: string } {
   switch (state) {
     case 'installing':
       return { status: 'running', label: 'Installing' };
+    case 'uninstalling':
+      return { status: 'running', label: 'Uninstalling' };
     case 'ready':
       return { status: 'ready', label: 'Installed' };
     case 'failed':
@@ -51,14 +49,17 @@ function hosts(pack: PublicPack): string {
 
 export interface PublicPacksSectionProps {
   packs: readonly PublicPack[];
+  /** `benchmarks:run`: what an uninstall needs. */
+  canRun: boolean;
   /** The viewer may install (`benchmarks:run` and `ontologies:write`). */
   canInstall: boolean;
-  /** The key of a pack whose install request is in flight. */
+  /** The key of a pack whose request is in flight. */
   installing: string | null;
   onInstall: (key: string, sampleSize: number | null) => void;
+  onRetryUninstall: (key: string) => void;
 }
 
-export function PublicPacksSection({ packs, canInstall, installing, onInstall }: PublicPacksSectionProps) {
+export function PublicPacksSection({ packs, canRun, canInstall, installing, onInstall, onRetryUninstall }: PublicPacksSectionProps) {
   const [confirming, setConfirming] = useState<PublicPack | null>(null);
   return (
     <>
@@ -68,14 +69,16 @@ export function PublicPacksSection({ packs, canInstall, installing, onInstall }:
         sx={{ m: 0, p: 0, display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))' } }}
       >
         {packs.map((pack) => {
-          const chip = stateChip(pack.state);
-          const installable = pack.state === 'not_installed' || pack.state === 'failed';
+          const job = jobOfState(pack.progress, pack.state);
+          const uninstallFailed = pack.state === 'failed' && job?.kind === 'pack_uninstall';
+          const chip = uninstallFailed ? { status: 'failed', label: 'Uninstall failed' } : stateChip(pack.state);
+          const installable = pack.state === 'not_installed' || (pack.state === 'failed' && !uninstallFailed);
           // A blocker (a supplied file not yet in the pack folder, a checksum not pinned) stops the install: §4.6.
           const blocked = pack.blockers.length > 0;
           const action = pack.state === 'failed' ? 'Retry download and install' : 'Download and install';
           const blockersId = `pack-${pack.key}-blockers`;
           return (
-            <Paper key={pack.key} variant="outlined" component="li" aria-label={pack.title} sx={{ p: 2, minWidth: 0, listStyle: 'none', display: 'flex', flexDirection: 'column', gap: 1 }}>
+            <Paper key={pack.key} variant="outlined" component="li" aria-label={pack.title} sx={{ p: 2, minWidth: 0, listStyle: 'none', display: 'flex', flexDirection: 'column', gap: 1, ...(job && { gridColumn: '1 / -1' }) }}>
               <Typography variant="subtitle1" component="h3" sx={{ fontWeight: 600, overflowWrap: 'anywhere' }}>
                 {pack.title}
               </Typography>
@@ -91,7 +94,17 @@ export function PublicPacksSection({ packs, canInstall, installing, onInstall }:
                   : `${pack.expected.usableQuestions} usable questions on ${pack.expected.tables} tables. `}
                 {pack.description}
               </Typography>
-              {pack.state === 'failed' && pack.install?.errorMessage && (
+              {job && (
+                <BenchmarkJobCard
+                  progress={job}
+                  subject={pack.title}
+                  message={pack.install?.errorMessage}
+                  // An install is tried again below, where the licence is shown first
+                  onRetry={uninstallFailed && canRun && job.canRetry ? () => onRetryUninstall(pack.key) : undefined}
+                  retrying={installing !== null}
+                />
+              )}
+              {!job && pack.state === 'failed' && pack.install?.errorMessage && (
                 <Typography variant="body2" color="error" sx={{ overflowWrap: 'anywhere' }}>
                   {pack.install.errorMessage}
                 </Typography>

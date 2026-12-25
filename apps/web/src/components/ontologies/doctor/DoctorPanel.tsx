@@ -17,11 +17,12 @@ import { Alert, Box, LinearProgress, Typography } from '@mui/material';
 import { MonitorHeartOutlined as DoctorIcon } from '@mui/icons-material';
 import { useSearchParams } from 'react-router-dom';
 import { refreshOntologyValueIndex } from '../../../services/api';
+import { hasErrorCode } from '../../../services/errorCodes';
 import type { OntologyDoctorState } from '../../../hooks/useOntologyDoctor';
 import { useDoctorFindings } from '../../../hooks/useDoctorFindings';
 import { useModelSources } from '../../../hooks/useModelSources';
 import { DOCTOR_SEVERITIES, type DoctorCounts, type DoctorRunSummary, type DoctorTier } from '../../../services/ontologyDoctor';
-import { CardSkeleton, EmptyState, ErrorBanner, useConfirm } from '../../../ui';
+import { CATCHES_UP, CardSkeleton, ConnectionNotice, EmptyState, ErrorBanner, useConfirm } from '../../../ui';
 import { RemapFieldDialog } from '../../semantic-models/RemapFieldDialog';
 import { DoctorAcknowledgedGroup } from './DoctorAcknowledgedGroup';
 import { DoctorExportButton } from './DoctorExportButton';
@@ -37,6 +38,7 @@ import { DoctorScheduleSection } from './DoctorScheduleSection';
 import { DoctorSectionBar, parseDoctorView } from './DoctorSectionBar';
 import type { DoctorTreatmentHandlers } from './DoctorTreatmentButton';
 import { DoctorVerdictCard } from './DoctorVerdictCard';
+import { CONNECTION_LOST, STOP_CONFIRM } from './doctorProgressText';
 import { runErrorText } from './findingText';
 import { doctorPath, type DoctorAction } from './treatmentLinks';
 import { useRemapTreatment } from './useRemapTreatment';
@@ -49,6 +51,8 @@ export interface DoctorPanelProps {
   /** The page's own rebuild, with its confirmation. */
   onRebuild: () => void;
   rebuilding: boolean;
+  /** A refresh of the stored values started here, or was found running: the page shows it. */
+  onValuesRefreshing?: () => void;
   onNotify: (message: string, severity: 'success' | 'error') => void;
 }
 
@@ -159,7 +163,7 @@ function Diagnosis({
 
 const countsTotal = (counts: DoctorCounts) => DOCTOR_SEVERITIES.reduce((sum, s) => sum + counts[s], 0);
 
-export function DoctorPanel({ ontologyId, semanticModelId, doctor, hasPermission, onRebuild, rebuilding, onNotify }: DoctorPanelProps) {
+export function DoctorPanel({ ontologyId, semanticModelId, doctor, hasPermission, onRebuild, rebuilding, onValuesRefreshing, onNotify }: DoctorPanelProps) {
   const [params] = useSearchParams();
   const view = parseDoctorView(params.get('view'));
   const findingId = params.get('finding');
@@ -174,12 +178,16 @@ export function DoctorPanel({ ontologyId, semanticModelId, doctor, hasPermission
   const startFull = async () => {
     const ok = await confirm({
       title: 'Run a full examination?',
-      body: 'Runs read-only queries on your warehouse and uses its compute. It can take several minutes, and you can cancel it. Nothing is changed.',
+      body: 'Runs read-only queries on your warehouse and uses its compute. It can take several minutes, and you can stop it. Nothing is changed.',
       confirmLabel: 'Run examination',
     });
     if (ok) await doctor.start('full');
   };
   const run = (tier: DoctorTier) => void (tier === 'full' ? startFull() : doctor.start(tier));
+
+  const stop = async () => {
+    if (await confirm(STOP_CONFIRM)) await doctor.cancel();
+  };
 
   const [refreshingValues, setRefreshingValues] = useState(false);
   const refreshValues = async () => {
@@ -187,8 +195,12 @@ export function DoctorPanel({ ontologyId, semanticModelId, doctor, hasPermission
     try {
       await refreshOntologyValueIndex(ontologyId);
       onNotify('The stored values are being refreshed', 'success');
+      onValuesRefreshing?.();
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Failed to refresh the values', 'error');
+      if (hasErrorCode(err, 'VALUE_INDEX_REFRESHING')) {
+        onNotify('The stored values are already being refreshed', 'success');
+        onValuesRefreshing?.();
+      } else onNotify(err instanceof Error ? err.message : 'Failed to refresh the values', 'error');
     } finally {
       setRefreshingValues(false);
     }
@@ -223,7 +235,19 @@ export function DoctorPanel({ ontologyId, semanticModelId, doctor, hasPermission
         </Alert>
       )}
       {/* A finding of a past check-up: running, cancelling and failures belong to the latest diagnosis. */}
-      {live && !pastRunId && <DoctorProgressCard live={live} canCancel={canWrite} cancelling={busy} onCancel={() => void doctor.cancel()} />}
+      {live && !pastRunId && (
+        // The column has its own gap
+        <Box sx={{ '& > .MuiCard-root': { mb: 0 } }}>
+          <DoctorProgressCard
+            live={live}
+            canStop={canWrite}
+            stopping={busy}
+            onStop={() => void stop()}
+            notice={doctor.failing && <ConnectionNotice>{CONNECTION_LOST} {CATCHES_UP}</ConnectionNotice>}
+            lastUpdateAt={doctor.lastSuccessAt}
+          />
+        </Box>
+      )}
       {!live && !pastRunId && overview.previousFailure && (
         <Box sx={{ '& > .MuiAlert-root': { mb: 0 } }}>
           <ErrorBanner

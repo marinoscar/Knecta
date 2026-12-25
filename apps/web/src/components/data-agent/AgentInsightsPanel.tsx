@@ -290,7 +290,7 @@ function InsightsPanelBody({
 
   // Live timer
   const startedAt = isLiveMode
-    ? streamEvents.find((e) => e.type === 'message_start')?.startedAt || null
+    ? streamEvents.find((e) => e.type === 'message_start')?.startedAt || Date.parse(targetMessage?.createdAt ?? '') || null
     : targetMessage?.metadata?.startedAt || null;
   const liveElapsed = useElapsedTimer(startedAt, isLiveMode);
 
@@ -349,9 +349,10 @@ function InsightsPanelBody({
   const theme = useTheme();
   const isPhone = useMediaQuery(theme.breakpoints.down('sm'));
 
-  // Queries run: the executed statements (#353); "--" before any is known
+  // Queries run: the executed statements (#353); "--" before any is known, as for
+  // an answer whose stream this page never had (#817)
   const queriesRun =
-    sqlEntries.entries.length > 0 || isLiveMode || executedQueries ? String(sqlEntries.entries.length) : '--';
+    sqlEntries.entries.length > 0 || (isLiveMode && streamEvents.length > 0) || (!isLiveMode && executedQueries) ? String(sqlEntries.entries.length) : '--';
 
   // Data used: datasets and joins in words
   const joinSentences = useMemo(() => describeJoins(joinPlan, dataLineage, combines.map((c) => c.combine)), [joinPlan, dataLineage, combines]);

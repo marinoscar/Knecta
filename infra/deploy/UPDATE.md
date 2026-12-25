@@ -43,6 +43,12 @@ The server runs its own copies of `update.sh`, `rollback.sh` and `compose.yml`, 
 
 ---
 
+## Updating to the release where data imports survive a disconnect
+
+`knecta.conf` changed (#818): re-apply it to the proxy. `./update.sh` does this by itself only when `/opt/infra/apps/knecta` is not tracked by git; see [DEPLOY.md](DEPLOY.md#data-import-streaming-location-818).
+
+---
+
 ## Updating to the Deep research release
 
 Deep research (epic #333) is **always available** (#540). After the update, users can choose it per question in the question box, and connected AI clients can ask for it; Standard stays the default. A run can take minutes and spend up to `dataAgent.research.budgetUsd` (default USD 2), so review the limits on the **Deep research** card in Administration.
@@ -253,6 +259,8 @@ The file in the repository is not proof of what the container runs with. Check:
 docker inspect knecta-api --format '{{.HostConfig.Memory}}'
 # expect 1610612736 (1536M); 536870912 is the old 512M limit
 ```
+
+**Large data imports:** an import file is read in a process of its own, with its own heap, 35% of the container limit (at least 512 MB, at most 4096 MB), one for a running import and one for a preview, besides the Node heap. A very large workbook can fail with `file_too_complex`, and the API goes on: raise the memory limit of `api` in `compose.yml`, or split the file.
 
 **Symptom of the old limit:** building a large ontology fails, the API log shows `JavaScript heap out of memory`, and the container restarts. Within a few minutes the ontology is marked `failed`; after the fix, open it and choose **Try again**.
 

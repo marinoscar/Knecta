@@ -4,6 +4,8 @@ import {
   ConflictException,
   Logger,
 } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import { SETUP_FAILURE_MESSAGE } from './answer-end';
 import { ConfigService } from '@nestjs/config';
 import { DataAgentService, shareEvidence } from './data-agent.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -803,6 +805,7 @@ describe('DataAgentService', () => {
           metadata: {
             claimed: true,
           },
+          heartbeatAt: expect.any(Date),
         },
       });
     });
@@ -823,6 +826,110 @@ describe('DataAgentService', () => {
       const result = await service.claimMessage('msg-123');
 
       expect(result).toBe(false);
+    });
+  });
+
+  describe('claimMessage with a chat (#817)', () => {
+    it('claims only a message of that chat', async () => {
+      mockPrisma.dataChatMessage.updateMany.mockResolvedValue({ count: 0 } as any);
+
+      await expect(service.claimMessage('msg-123', mockChatId)).resolves.toBe(false);
+
+      const calls = mockPrisma.dataChatMessage.updateMany.mock.calls.map((c: any) => c[0].where);
+      expect(calls).toHaveLength(2);
+      for (const where of calls) expect(where).toMatchObject({ id: 'msg-123', chatId: mockChatId, status: 'generating' });
+    });
+  });
+
+  describe('failAnswer (#817)', () => {
+    const update = () => mockPrisma.dataChatMessage.update.mock.calls[0][0] as any;
+
+    it.each(['setup_failed', 'no_user_message'] as const)('ends the message failed with code %s', async (code) => {
+      mockPrisma.dataChatMessage.findUnique.mockResolvedValue({ metadata: { claimed: true } } as any);
+      mockPrisma.dataChatMessage.update.mockResolvedValue({ chatId: mockChatId } as any);
+
+      await service.failAnswer('msg-123', code);
+
+      // Only while it is still being written
+      expect(update().where).toEqual({ id: 'msg-123', status: 'generating' });
+      expect(update().data).toEqual({ status: 'failed', content: SETUP_FAILURE_MESSAGE[code], metadata: { error: code } });
+    });
+
+    it('keeps the mode of a Deep research message', async () => {
+      mockPrisma.dataChatMessage.findUnique.mockResolvedValue({ metadata: { claimed: true, mode: 'deep_research' } } as any);
+      mockPrisma.dataChatMessage.update.mockResolvedValue({ chatId: mockChatId } as any);
+
+      await service.failAnswer('msg-123', 'setup_failed');
+
+      expect(update().data.metadata).toEqual({ mode: 'deep_research', error: 'setup_failed' });
+    });
+
+    it.each([
+      ['an answer that has ended', { status: 'complete' }],
+      ['a deleted chat', null],
+    ])('writes nothing over %s and does not throw', async (_what, row) => {
+      mockPrisma.dataChatMessage.findUnique.mockResolvedValueOnce({ metadata: {} } as any).mockResolvedValueOnce(row as any);
+      mockPrisma.dataChatMessage.update.mockRejectedValue(
+        new Prisma.PrismaClientKnownRequestError('gone', { code: 'P2025', clientVersion: 'test' }),
+      );
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+
+      await expect(service.failAnswer('msg-123', 'setup_failed')).resolves.toBeUndefined();
+
+      expect(mockPrisma.dataChatMessage.update).toHaveBeenCalledTimes(1);
+      expect(mockPrisma.auditEvent.create).not.toHaveBeenCalled();
+      expect(warn).not.toHaveBeenCalled();
+      warn.mockRestore();
+    });
+
+    it('does not throw when the database fails, and logs no message', async () => {
+      mockPrisma.dataChatMessage.findUnique.mockRejectedValue(new Error('secret detail'));
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+
+      await expect(service.failAnswer('msg-123', 'setup_failed')).resolves.toBeUndefined();
+
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(String(warn.mock.calls[0][0])).not.toContain('secret detail');
+      warn.mockRestore();
+    });
+  });
+
+  describe('storeActivity (#817)', () => {
+    const activity = [{ type: 'activity', phase: 'router' }];
+
+    it.each([
+      ['standard', { claimed: true, activity }],
+      ['deep_research', { claimed: true, mode: 'deep_research', activity }],
+    ] as const)('keeps the claim of a %s answer and writes only while it is generating', async (mode, metadata) => {
+      mockPrisma.dataChatMessage.updateMany.mockResolvedValue({ count: 1 } as any);
+
+      await service.storeActivity('msg-123', mode, activity);
+
+      expect(mockPrisma.dataChatMessage.updateMany).toHaveBeenCalledWith({
+        where: { id: 'msg-123', status: 'generating' },
+        data: { metadata },
+      });
+    });
+  });
+
+  describe('auditAnswerStopped (#817)', () => {
+    it('audits ids only, and a failed write fails nothing', async () => {
+      mockPrisma.auditEvent.create.mockResolvedValue({} as any);
+      await service.auditAnswerStopped(mockUserId, mockChatId, 'msg-123');
+      expect(mockPrisma.auditEvent.create).toHaveBeenCalledWith({
+        data: {
+          actorUserId: mockUserId,
+          action: 'data_agent.answer_stopped',
+          targetType: 'data_chat_message',
+          targetId: 'msg-123',
+          meta: { chatId: mockChatId, messageId: 'msg-123' },
+        },
+      });
+
+      mockPrisma.auditEvent.create.mockRejectedValue(new Error('down'));
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+      await expect(service.auditAnswerStopped(mockUserId, mockChatId, 'msg-123')).resolves.toBeUndefined();
+      warn.mockRestore();
     });
   });
 

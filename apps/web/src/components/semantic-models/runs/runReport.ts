@@ -10,6 +10,8 @@ export const OUTCOME_CHIP: Record<string, { status: string; label: string }> = {
   completed: { status: 'completed', label: 'Completed' },
   completed_with_warnings: { status: 'partial', label: 'Finished with warnings' },
   failed: { status: 'failed', label: 'Failed' },
+  interrupted: { status: 'failed', label: 'Interrupted' },
+  abandoned: { status: 'failed', label: 'Never started' },
 };
 
 /** "21 December, 09:14". */

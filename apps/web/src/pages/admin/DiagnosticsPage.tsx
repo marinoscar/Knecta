@@ -52,6 +52,7 @@ const OUTCOME_STATUS: Record<DiagnosticsOutcome, string> = {
   clarification: 'pending',
   cannot_answer: 'partial',
   error: 'failed',
+  stopped: 'cancelled',
 };
 
 /** `write_request` -> "write request". */

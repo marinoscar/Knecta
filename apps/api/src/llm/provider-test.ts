@@ -16,6 +16,8 @@ import { ProviderType, SENSITIVE_FIELDS } from './types/provider-config.types';
 
 /** Time limit of one check, its retries included. */
 export const PROVIDER_CHECK_TIMEOUT_MS = 30_000;
+/** Time limit of the whole test: it is stored and answered before the budget of the request ends (#828). */
+export const PROVIDER_TEST_TIMEOUT_MS = 45_000;
 /** Most output tokens of one check call: small, but room for a model that reasons first. */
 export const PROVIDER_CHECK_MAX_OUTPUT_TOKENS = 2_000;
 /** Longest message stored and returned. */
@@ -51,6 +53,8 @@ class CheckFailure extends Error {}
 
 const CUT_MESSAGE = `The reply was cut at ${PROVIDER_CHECK_MAX_OUTPUT_TOKENS} output tokens before it was complete.`;
 
+const TEST_ENDED = `the whole test may take ${PROVIDER_TEST_TIMEOUT_MS / 1000} seconds`;
+
 const structuredReplySchema = z.object({ ok: z.boolean() });
 
 const echoTool = new DynamicStructuredTool({
@@ -61,12 +65,16 @@ const echoTool = new DynamicStructuredTool({
   // Erased config, as in concept-tools.ts: the inferred type is too deep for the compiler
 } as never) as unknown as StructuredToolInterface;
 
-/** Runs the checks in order. Without a connection the other two are not run. */
+/**
+ * Runs the checks in order, all within the time limit of the test. Without a
+ * connection the other two are not run.
+ */
 export async function runProviderChecks(
   models: ProviderTestModels,
   redact: (text: string) => string,
 ): Promise<ProviderTestResult> {
-  const connection = await runCheck(redact, async (signal) => {
+  const endsAt = Date.now() + PROVIDER_TEST_TIMEOUT_MS;
+  const connection = await runCheck(redact, endsAt, async (signal) => {
     const model = await models.connection();
     await model.invoke('Say "hello" in one word.', { signal });
   });
@@ -78,7 +86,7 @@ export async function runProviderChecks(
       checks: { connection, structuredOutput: skipped, toolCalling: { ...skipped } },
     };
   }
-  const structuredOutput = await runCheck(redact, async (signal) => {
+  const structuredOutput = await runCheck(redact, endsAt, async (signal) => {
     const model = await models.structuredOutput();
     const reply = await model
       .withStructuredOutput(structuredReplySchema, { name: 'provider_test', includeRaw: true })
@@ -87,7 +95,7 @@ export async function runProviderChecks(
       throw new CheckFailure(outputLimitReached(reply.raw) ? CUT_MESSAGE : 'The model did not reply in the requested structure.');
     }
   });
-  const toolCalling = await runCheck(redact, async (signal) => {
+  const toolCalling = await runCheck(redact, endsAt, async (signal) => {
     const { model, withoutReasoning } = await models.toolCalling();
     try {
       await callEcho(model, signal);
@@ -111,24 +119,37 @@ async function callEcho(model: BaseChatModel, signal: AbortSignal): Promise<void
   throw new CheckFailure(outputLimitReached(reply) ? CUT_MESSAGE : 'The model did not call the tool it was asked to call.');
 }
 
-/** One check within its time limit. `check` returns a note for a pass, or nothing. */
+/**
+ * One check within its time limit, or within what the test has left when that
+ * is less. `check` returns a note for a pass, or nothing. A check that the end
+ * of the test cut short says nothing about the provider: `skipped`, not `failed`.
+ */
 async function runCheck(
   redact: (text: string) => string,
+  endsAt: number,
   check: (signal: AbortSignal) => Promise<string | void>,
 ): Promise<ProviderCheck> {
   const controller = new AbortController();
+  const limitMs = Math.min(PROVIDER_CHECK_TIMEOUT_MS, endsAt - Date.now());
+  if (limitMs <= 0) return { status: 'skipped', message: `Not run: ${TEST_ENDED}.` };
+  const cutShort = limitMs < PROVIDER_CHECK_TIMEOUT_MS;
+  let outOfTime = false;
   let timer: NodeJS.Timeout | undefined;
   // Raced as well as aborted: the limit holds for a client that does not stop on the signal
   const timeLimit = new Promise<never>((_resolve, reject) => {
     timer = setTimeout(() => {
+      outOfTime = true;
       reject(new CheckFailure(`No reply within ${PROVIDER_CHECK_TIMEOUT_MS / 1000} seconds.`));
       controller.abort();
-    }, PROVIDER_CHECK_TIMEOUT_MS);
+    }, limitMs);
   });
   try {
     const message = await Promise.race([check(controller.signal), timeLimit]);
     return message ? { status: 'passed', message } : { status: 'passed' };
   } catch (error) {
+    if (outOfTime && cutShort) {
+      return { status: 'skipped', message: `Not finished: ${TEST_ENDED}, and no reply came in the ${Math.ceil(limitMs / 1000)} seconds left.` };
+    }
     return { status: 'failed', message: failureMessage(error, redact) };
   } finally {
     clearTimeout(timer);

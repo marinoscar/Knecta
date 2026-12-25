@@ -26,7 +26,7 @@ The Semantic Models feature enables users to automatically generate semantic mod
 
 - **AI-Powered Discovery**: LangGraph-based agent explores database schemas, tables, columns, and relationships
 - **Data-Driven Relationship Discovery**: Three-tier discovery pipeline: (1) explicit FK constraints from database catalogs, (2) programmatic naming heuristic analysis with type compatibility checking, and (3) value overlap validation via sample-based SQL queries. Includes automatic many-to-many junction table detection. The LLM reviews pre-validated candidates rather than discovering relationships from scratch.
-- **Real-Time Progress**: Direct SSE streaming provides log-style progress view with per-table status
+- **Background runs**: a run starts with the request that creates it and works on the server; the screens poll its steps and counts, and an optional stream adds a live log ([Background runs](#background-runs-821))
 - **Multi-Provider LLM Support**: OpenAI, Anthropic, Azure OpenAI, Snowflake Cortex and Databricks, configured as [LLM providers](#llm-provider-configuration)
 - **OSI Compliance**: Generated models follow the Open Semantic Interface specification
 - **Import, export and validate**: Ossie 0.1.1 and 0.3.0.dev0 documents are imported (replace or merge, with a dry run), exported as YAML or JSON, and validated against Ossie and Knecta's checks on demand (SMQ.15)
@@ -49,7 +49,7 @@ The Semantic Models feature enables users to automatically generate semantic mod
 
 ## Architecture
 
-The feature follows a sophisticated agent-based architecture with real-time SSE streaming:
+A run is a background job of the API. The web app polls it; the stream only shows it.
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
@@ -58,7 +58,7 @@ The feature follows a sophisticated agent-based architecture with real-time SSE 
 │                                                               │
 │  NewSemanticModelPage (3-step wizard)                       │
 │         ↓                                                    │
-│  AgentLog (log-style progress view)                         │
+│  RunProgressView (progress card, polled)                    │
 │         ↓                                                    │
 │  SemanticModelDetailPage (7 tabs)                           │
 └────────────────────────────┬────────────────────────────────┘
@@ -68,15 +68,17 @@ The feature follows a sophisticated agent-based architecture with real-time SSE 
 │                       Backend Layer                         │
 │  NestJS + Fastify + TypeScript                              │
 │                                                               │
-│  AgentStreamController (SSE via Fastify hijack)             │
-│         ↓                                                    │
+│  SemanticModelsController (starts the run, serves polls)    │
+│         ↓                                                   │
+│  SemanticRunJobs (background job, common/jobs/)             │
+│         ↓                                                   │
 │  LangGraph StateGraph (see Agent Graph Flow)                │
 │    ├─ Programmatic Discovery (DiscoveryService)            │
 │    └─ OSI Model Generation                                  │
 │         ↓                                                    │
 │  Discovery Service (schema introspection)                   │
 │         ↓                                                    │
-│  Database Drivers (PostgreSQL, Snowflake, S3, Azure)                        │
+│  Database Drivers (PostgreSQL, Snowflake, S3, Azure)        │
 └────────────────────────────┬────────────────────────────────┘
                              │ Prisma ORM
                              ▼
@@ -109,13 +111,14 @@ Before each run the agent fetches the OSI specification of a pinned release from
 
 #### Frontend
 - **NewSemanticModelPage**: wizard of 3 steps (Choose tables → Name and context → Generate) over tables of any connection, see [NewSemanticModelPage](#2-newsemanticmodelpage)
-- **AgentLog**: Log-style progress view with per-table status, markdown rendering, and elapsed timer
+- **RunProgressView**: The one view of a run, a progress card fed by polling, with a collapsed Activity log (`AgentLog`) fed by the stream
 - **SemanticModelDetailPage**: tabbed view (Overview, Datasets, Domains, Relationships, Metrics, Run report, YAML)
 - **Review screens** (`components/semantic-models/review/`): metrics (SMQ.11), datasets and fields (SMQ.12)
 - **Hooks**: `useSemanticModels`; the wizard's state is in `components/semantic-models/wizard/`
 
 #### Backend
-- **AgentStreamController**: SSE streaming endpoint via Fastify hijack (POST /api/semantic-models/runs/:runId/stream)
+- **SemanticRunJobs** (`runs/`): runs a generation or regeneration as a background job, see [Background runs](#background-runs-821)
+- **AgentStreamController**: SSE view of a run that is already running (POST /api/semantic-models/runs/:runId/stream)
 - **SemanticModelsController**: CRUD operations for semantic models
 - **DiscoveryController**: Schema introspection endpoints (databases, schemas, tables, columns)
 - **LangGraph Agent**: Linear StateGraph (no tool-calling loop)
@@ -163,6 +166,7 @@ enum SemanticModelStatus {
   generating
   ready
   failed
+  deleting
 }
 
 model SemanticModel {
@@ -271,6 +275,8 @@ model SemanticModelRun {
   createdByUserId String?                   @map("created_by_user_id") @db.Uuid
   createdAt       DateTime                  @default(now()) @map("created_at") @db.Timestamptz
   updatedAt       DateTime                  @updatedAt @map("updated_at") @db.Timestamptz
+  heartbeatAt     DateTime?                 @map("heartbeat_at") @db.Timestamptz
+  claimToken      String?                   @map("claim_token") @db.Uuid
 
   // Relations
   semanticModel SemanticModel? @relation("SemanticModelRuns", fields: [semanticModelId], references: [id], onDelete: SetNull)
@@ -297,7 +303,7 @@ model SemanticModelRun {
 | `selection` | JSONB | No | `[{ connectionId, database, schema, table }]`, the tables of the run. Null on older runs; the API then derives it from the columns above |
 | `status` | Enum | Yes | Run status (pending, planning, executing, completed, failed, cancelled) |
 | `plan` | JSONB | No | What the run was asked to do beyond its tables: the scope of a regeneration run, or `{ kind: "generation", description }` when the creator gave a model description. Null otherwise |
-| `progress` | JSONB | No | Per-table progress: `{ completedTables, totalTables, percentComplete, partialModel, tableStatus[], tokensUsed, elapsedMs }`. While the tables are profiled: `{ currentStep: "profile_tables", currentStepLabel, profiledTables, totalTables, failedTables[], completedTables: 0, percentComplete (0-20), tokensUsed, steps }`, written when the step starts and as tables end; `profiledTables` counts the tables that ended, failed ones included (#755) |
+| `progress` | JSONB | No | The run's steps (`{ key, state, done, total, errorCode }`), `errorCode`, `errorDetails`, `currentStep`, `failedTables[]`, `tokensUsed`, `relationships[]` (several connections) and, for one release, `profiledTables`, `completedTables`, `totalTables`. Written by the job recorder only. Routes answer it as the [progress view](#progress-of-a-run). Older rows may hold other keys, such as `partialModel` |
 | `errorMessage` | String | No | Error details if status is failed |
 | `report` | JSONB | No | Run report (SMQ.2), see "Run report". Written when the run ends, whatever the outcome; null on runs recorded before SMQ.2 |
 | `promptTokens` | Int | No | Prompt tokens of every LLM call of the run (BM.19). Null on runs recorded before the column existed |
@@ -625,7 +631,7 @@ A position is given for a database error only when the engine reports one inside
 2. `SELECT * FROM (<query>) AS q LIMIT <testRowLimit + 1>` (at most `testRowLimit` rows are returned)
 3. `SELECT COUNT(*) AS n FROM (<query>) AS q` (no count: `rowCount: null` and `rowCountReason` `timeout` or `unavailable`)
 
-They run in one session of their own, outside the warehouse pool, each with a time limit of `semanticModel.queryDatasets.testTimeoutSeconds`. The catalog lookups and the login check are separate calls without that limit.
+They run in one session of their own, outside the warehouse pool, each with a time limit of `semanticModel.queryDatasets.testTimeoutSeconds`. In a request the limit is at most 45 s, whatever the setting says ([Time budget of a request](#time-budget-of-a-request-828)). The catalog lookups and the login check are separate calls without that limit; the budget of the request ends them.
 
 **Per engine.**
 
@@ -795,7 +801,7 @@ The measures and reason codes are those of a table. The rules are checked twice:
 - Only a successful answer is cached. Only a run counts toward the 20 query tests per user per minute.
 - `queryDatasets.enabled` is looked at before the cache: while it is off, the columns route, the remap of a field and the check of a field of a query dataset answer 403 `QUERY_DATASETS_DISABLED`, a cached answer included.
 
-**Read-only session.** Drift, the profile of a regeneration and the value index read a stored query in a session of their own (`withDatasetRelation`), with `testTimeoutSeconds` for each statement. Each statement passes `validateReadOnly`. They work while `queryDatasets.enabled` is off.
+**Read-only session.** Drift, the profile of a regeneration and the value index read a stored query in a session of their own (`withDatasetRelation`), with `testTimeoutSeconds` for each statement (drift runs inside a request, so at most 45 s there). Each statement passes `validateReadOnly`. They work while `queryDatasets.enabled` is off.
 
 **Import.** `POST import` checks each query dataset in code: the rules for the source or sources it names, a `primary_key`, `enabled`, and the tables it reads by catalog listing. No query is run. A failure is a problem in `IMPORT_INVALID`, on a dry run too (codes in [API.md](../API.md#post-semantic-modelsidimport)). Imported query datasets get `source_kind` and `source_keys`. A `source` that is neither a table nor a query and has a space outside quotes is refused unless the model already stores it.
 
@@ -910,6 +916,16 @@ Also:
 ---
 ## API Endpoints
 
+### Time budget of a request (#828)
+
+A route of a semantic model that reaches a data source or a model inside its request has 50 seconds (`@RequestBudget()`, [ARCHITECTURE.md](../ARCHITECTURE.md#request-flow)). Then it answers 504 `REQUEST_TIMED_OUT`, the statements and model calls are stopped, and nothing was changed.
+
+- One statement of a query test, a check, a metric recheck or drift has at most 45 s, so it normally ends first, with its own reason (`timeout`, `inconclusive`).
+- One model call of a suggestion or a draft has `semanticModel.llm.callTimeoutSeconds` (120), but never longer than the request.
+- A write that has started is finished and answered as usual (`commitWithinBudget`).
+- `PATCH .../elements/:elementId`, `POST .../elements/bulk`, `POST .../elements/:elementId/proposal`, `PUT .../context` and `POST .../runs` (with `saveContext`) also answer 503 `BULK_TIMEOUT` when the write itself takes too long ([Review](#review)). Nothing is changed then, and `POST .../runs` creates no run, as after a 504.
+- Generation runs work in the background and have no such budget.
+
 All endpoints require authentication. Base path: `/api/semantic-models`
 
 ### Semantic Model CRUD
@@ -977,7 +993,7 @@ GET /api/semantic-models/:id
 
 **Permission:** `semantic_models:read`
 
-**Response (200):** Single semantic model object including full OSI model JSON and `lastRun: { id, outcome, failedTables } | null` (SMQ.2): the newest run of the model, its report `outcome` (`completed`, `completed_with_warnings`, `failed`, or `null` for a run with no report) and `failedTables` (`[{ table, reasonCode, message }]`, empty when none). `null` when the model has no run. Also `failedTables: [{ table, reasonCode, message, runId }]` (SMQ.16): the outstanding failed tables of every completed run, see [Regenerating part of a model](#regenerating-part-of-a-model-smq16).
+**Response (200):** Single semantic model object including full OSI model JSON and `lastRun: { id, outcome, failedTables } | null` (SMQ.2): the newest run of the model, its report `outcome` (`completed`, `completed_with_warnings`, `failed`, `interrupted`, `abandoned`, or `null` for a run with no report) and `failedTables` (`[{ table, reasonCode, message }]`, empty when none). `null` when the model has no run. Also `failedTables: [{ table, reasonCode, message, runId }]` (SMQ.16): the outstanding failed tables of every completed run, see [Regenerating part of a model](#regenerating-part-of-a-model-smq16).
 
 **Response (404):** Model not found
 
@@ -1013,19 +1029,39 @@ PATCH /api/semantic-models/:id
 
 ```http
 DELETE /api/semantic-models/:id
+POST   /api/semantic-models/:id/deletion/continue
 ```
 
 **Permission:** `semantic_models:delete`
 
-**Response (204):** No content (success)
+A model is deleted in the background (`semantic-models/deletion/`, #826). The request sets the status to `deleting`, records the deletion in `semantic_model_deletions` and answers **202** with the model and its `deletion`. The list and detail carry `deletion` (null unless `deleting`); `GET /:id` answers 404 once the model is gone. It cannot be cancelled or undone.
 
-**Response (404):** Model not found
+**Refused, nothing deleted:** 404 unknown model; 409 `SEMANTIC_MODEL_IN_USE` while an ontology of any status uses it (`details.ontologies: [{ id, name }]`; `ontologies.semantic_model_id` is `ON DELETE RESTRICT`, #746); 409 `RUN_IN_PROGRESS` while a run of it is pending or running (`details.runId`); 409 `SEMANTIC_MODEL_DELETING`.
 
-**Response (409):** code `SEMANTIC_MODEL_IN_USE` while an ontology of any status uses the model, with `details.ontologies: [{ id, name }]`. Nothing is deleted. The check and the delete hold the lock of the model's row, and `ontologies.semantic_model_id` is `ON DELETE RESTRICT` (#746). Delete the ontologies first (the web lists them as links).
+**Steps**, in order. Each deletes what is there now, in batches, one transaction per batch, so it can run again safely.
 
-**Side Effects:**
-- Its runs stay, without a model (`SetNull`); its review state and generation context go with it
-- Creates audit event
+| Step | Deletes |
+|---|---|
+| `take_out_of_use` | Nothing: the model becomes `deleting` (done by the request) |
+| `delete_review` | Element review state (`semantic_model_elements`) |
+| `delete_runs` | The traces of its runs, the runs, and the traces of suggestions and drafts |
+| `delete_model` | Context parts, then the model row, with its sources, its synonym suggestion jobs and the deletion record |
+
+Unlike before, **the runs of a model and their traces are deleted with it**.
+
+**Locks.** Every write of a model, its elements, context or runs, and the creation of an ontology on it, first locks the model's row and refuses a `deleting` model (`deletion/model-deletion-guard.ts`), and the request takes the same row before its checks, so a write either commits first and is deleted, or is refused.
+
+**Synonym suggestions that are being made** (#827) do not refuse a deletion. The request asks their jobs to stop: each ends as `cancelled` before its next model call, or simply goes with the model when that is gone first. No new job starts on a `deleting` model.
+
+**Other writers** answer 409 `SEMANTIC_MODEL_DELETING`: update, import, validating the stored model, context, elements and their checks, domains, suggestions, drafts, dataset query test and draft, regeneration, and `POST /api/ontologies` on the model. Reads still answer, and the model's name is free for a new model. The `backfill-extensions` and `fix-time-flags` maintenance runs skip it, and Home does not count it. Its connections stay in use until it is gone.
+
+**Stopped and continue.** A step that fails for a passing reason is tried 3 times (waits of 2 s and 8 s). After that, or on another failure, the deletion is `stopped` (`errorCode` `database_error` or `internal`) and the model stays `deleting`. `POST .../deletion/continue` (202, the model with its `deletion`) goes on at the first step that is not done; 404 without a deletion, 409 `DELETION_RUNNING` while it runs.
+
+**Take-over.** A deletion whose API process ended is resumed by any API process: at once after a clean shutdown, else after 2 minutes without a heartbeat, checked at start-up and every 30 seconds. A stopped one waits for a person.
+
+**Benchmark suites** delete their own models through the same service and wait for the end (`removeSemanticModelAndWait`); 503 `SEMANTIC_MODEL_DELETION_STOPPED` when it stops.
+
+**Audit:** `semantic_model.deletion_started`, `_stopped` (step and code), `_continued` (step) and `semantic_model.deleted` (name and counts per step).
 
 ---
 
@@ -1274,13 +1310,12 @@ POST /api/semantic-models/runs
 
 The older body (`connectionId`, `databaseName`, `selectedSchemas`, `selectedTables` as `schema.table`, all four required) is deprecated, still accepted and converted to a `selection`. Each table name splits at its first dot. A body with `selection` and any of the four is 400.
 
-**Response (201):** the run, with `selection`, `description` (null when none was given), `status: "pending"` and the deprecated `connectionId` and `databaseName` of its first source.
+**Response (201):** the run, already started, with `selection`, `description` (null when none was given), `status: "executing"`, `progress` ([progress view](#progress-of-a-run)) and the deprecated `connectionId` and `databaseName` of its first source.
 
-**Errors:** 400 invalid body; 403 missing permission; 404 connection or data import not found; 409 `SEMANTIC_MODEL_NAME_TAKEN` (no run is created); 413 `PAYLOAD_TOO_LARGE` over 20 MB; 422 `SELECTION_TOO_LARGE` or `SOURCE_NOT_DISCOVERABLE`.
+**Errors:** 400 invalid body; 403 missing permission; 404 connection or data import not found; 409 `SEMANTIC_MODEL_NAME_TAKEN` or `RUN_IN_PROGRESS` (`details.runId`, see [One live run per new model](#background-runs-821); no run is created); 413 `PAYLOAD_TOO_LARGE` over 20 MB; 422 `SELECTION_TOO_LARGE` or `SOURCE_NOT_DISCOVERABLE`.
 
 **Side Effects:**
-- Creates `SemanticModelRun` record with status "pending"
-- Agent execution happens asynchronously via SSE streaming endpoint
+- Creates a `SemanticModelRun` record and starts it as a [background job](#background-runs-821). No stream request is needed
 - The model the run creates stores the run's context (`contextParts`, `context` or `instructions`) as its generation context (see [Generation context](#generation-context-sms1))
 
 ---
@@ -1301,15 +1336,19 @@ GET /api/semantic-models/runs/:runId
     "status": "executing",
     "plan": null,
     "progress": {
-      "completedTables": 2,
-      "totalTables": 4,
-      "percentComplete": 50,
-      "tableStatus": []
+      "kind": "generate",
+      "status": "running",
+      "percent": 41,
+      "stepIndex": 2,
+      "stepCount": 6,
+      "steps": [{ "key": "profile_tables", "state": "done", "done": 4, "total": 4, "errorCode": null }]
     },
-    "startedAt": "2024-01-15T10:00:00Z"
+    "startedAt": "2026-01-15T10:00:00Z"
   }
 }
 ```
+
+`progress` is shortened here; see [Progress of a run](#progress-of-a-run).
 
 Every run response carries `selection` (derived for runs that stored none) and `description`.
 
@@ -1344,24 +1383,13 @@ POST /api/semantic-models/runs/:runId/cancel
 
 **Permission:** `semantic_models:generate`
 
-**Response (201):** the run (two fields shown)
-```json
-{
-  "data": {
-    "id": "uuid",
-    "status": "cancelled"
-  },
-  "meta": {
-    "timestamp": "2024-01-01T00:00:00.000Z"
-  }
-}
-```
+**Response (202):** the run as `GET /runs/:runId` answers it, with `status: "cancelled"`.
 
 **Response (404):** Run not found
 
-**Response (400):** Run already completed or failed
+**Response (409 `RUN_ENDED`):** The run has already ended (completed, failed or cancelled); it stays as it is
 
-**What cancel does (SMQ.14).** The run becomes `cancelled` at once. The SSE controller reads the run status every 2 seconds while the graph runs (`CANCEL_POLL_MS`, `agent/run-cancellation.ts`) and aborts the graph through its `AbortSignal` (in-flight model calls stop too); the stream then sends `run_cancelled` and ends. The end nodes check again: `persist_model` reads the status inside its transaction and saves no model when the run is cancelled (`RunCancelledError` rolls it back), `fail_run` does not overwrite it, and `updateRunStatus(..., 'failed')` keeps a cancelled run cancelled. Token usage is still recorded. A cancelled run has no report.
+**What cancel does (SMQ.14).** The row becomes `cancelled` at once, by an update conditional on the run being live, so a run that has just completed is not overwritten. The API process that runs it aborts the graph (in-flight model calls stop too); a process that does not learns it from its next write or sign of life (20 s). The end nodes check again: `persist_model` reads the status inside its transaction and saves no model when the run is cancelled (`RunCancelledError` rolls it back), and `fail_run` does not overwrite it. Token usage is still recorded. A cancelled run has no report.
 
 #### Other run and check routes
 
@@ -1560,13 +1588,13 @@ POST /api/semantic-models/runs/:runId/stream
 **Parameters:**
 - `runId` (UUID, path) - Run ID from POST /api/semantic-models/runs
 
+**It starts nothing.** The run works whether or not anyone follows it; any number of clients may attach and leave.
+
 **Mechanism:**
-- SSE streaming via Fastify `res.hijack()` (prevents automatic res.end())
-- Atomic `claimRun()` prevents duplicate concurrent execution of same run
-- Keep-alive heartbeat every 30 seconds
-- Uses `BaseCallbackHandler` for step tracking via LLM invocations
-- Uses `streamMode: 'updates'` for graph state updates
-- LLM `streaming: false` (full text emitted via `text` events after node completion)
+- Sends `run_start`, then `run_progress` with the progress view as it is now, and again whenever it changes (the row is read every 2 seconds)
+- The events of the nodes (the rest of the table below) are sent only by the API process that runs the run, from the moment of attaching; nothing is replayed
+- Ends with one of `run_complete`, `run_error` or `run_cancelled`, built from the stored run. A run that has already ended gets `run_start`, `run_progress` and its final event, and the stream closes
+- SSE over a hijacked Fastify reply (`common/sse/sse-stream.ts`), with a keep-alive every 30 seconds from the first byte
 
 **Response:** Server-Sent Events (SSE) stream
 
@@ -1576,7 +1604,8 @@ POST /api/semantic-models/runs/:runId/stream
 
 | Event | Payload | Description |
 |-------|---------|-------------|
-| `run_start` | `{}` | Agent execution started |
+| `run_start` | `{}` | The stream is open |
+| `run_progress` | `{ status, progress }` | The run's status and [progress view](#progress-of-a-run): on attaching and on every change |
 | `step_start` | `{ step, label }` | Node execution started |
 | `step_end` | `{ step }` | Node execution completed |
 | `progress` | `{ currentTable, totalTables, tableName, sourceKey?, phase, percentComplete }` | Per-table progress update (`sourceKey` on this and the next three: several sources only) |
@@ -1585,19 +1614,65 @@ POST /api/semantic-models/runs/:runId/stream
 | `table_error` | `{ tableName, sourceKey?, error }` | Table processing failed |
 | `text` | `{ content }` | Step description or LLM-generated text |
 | `relationship_checked` | `{ relationship }` | Several sources only: a relationship was checked ([Relationships between connections](#relationships-between-connections-645)) |
-| `token_update` | `{ tokensUsed: { prompt, completion, total } }` | Cumulative token usage update |
-| `run_complete` | `{ semanticModelId, tokensUsed, failedTables, report, duration }` | Agent execution completed (with or without warnings); `failedTables` lists table names, `report` is the run report |
-| `run_error` | `{ message, report?, code?, details? }` | Agent execution failed; `report` (outcome `failed`) is present when the generated model failed validation and was not saved; `code` `CONTEXT_EXCEEDS_MODEL_WINDOW` with `details` when the context does not fit the model (see [Context size and the model window](#context-size-and-the-model-window)) |
+| `token_update` | `{ tokensUsed: { prompt, completion, total } }` | Cumulative token usage, after each model call |
+| `run_complete` | `{ semanticModelId, tokensUsed, failedTables, report, duration }` | The run completed (with or without warnings); `failedTables` lists table names, `report` is the run report |
+| `run_error` | `{ message, report, code, details? }` | The run failed; `code` is `progress.errorCode` (see [codes](#progress-of-a-run)) and `details` goes with `context_exceeds_model_window` (see [Context size and the model window](#context-size-and-the-model-window)) |
 | `run_cancelled` | `{ message }` | The run was cancelled (SMQ.14); no model was saved |
 
 **Error Responses:**
-- **409 Conflict** - Run already executing (claimRun failed)
+- **401 / 403** - Not signed in, or without `semantic_models:generate`
 - **404 Not Found** - Run not found
-- **500 Internal Server Error** - Stream setup failed
 
 **Note:** No `tool_start` or `tool_result` events — discovery is programmatic via DiscoveryService methods, not LLM-driven tool calls.
 
 ---
+
+### Background runs (#821)
+
+`POST /api/semantic-models/runs` and `POST /api/semantic-models/:id/runs` create the run **and start it**. It works in the API process that took the request, on the shared job module (`common/jobs/`), and needs no reader. `SemanticRunJobs` (`runs/semantic-run-jobs.service.ts`) starts it; one writer, the job recorder, writes its progress; nodes report counts and events to it. A run is `executing` from the start; `pending` and `planning` are only on runs of earlier versions.
+
+**One live run.** A regeneration is refused while the model has a live run. A new model is refused while the same person has a live run with the same name, compared trimmed and without case. Both are 409 `RUN_IN_PROGRESS` with `details.runId`, checked under an advisory lock, so a request whose answer was lost can be sent again and the client follows the run it names. The benchmark's generated semantics are exempt from the name rule.
+
+#### Progress of a run
+
+`progress` of a run is the progress view every background job has (`kind` `generate` or `regenerate`, `status`, `percent`, `stepIndex`, `stepCount`, `steps[]`, `startedAt`, `finishedAt`, `updatedAt`, `startedBy`, `errorCode`, `canCancel`, `canRetry`), plus `errorDetails`, `failedTables`, `tokensUsed` and, with several connections, `relationships` (checked so far). `status` is `queued`, `running`, `completed`, `partial` (the model was saved, but a step failed; the run's own `status` is `completed`), `failed` or `cancelled`. `percent` is weighted, never goes down, and is 100 only when the run completed. `canRetry` is false.
+
+| Step `key` | `done` of `total` | Weight |
+|---|---|---|
+| `profile_tables` | tables profiled, failed ones included | 15 |
+| `describe_datasets` | tables described | 45 |
+| `prove_relationships` | relationships checked of candidates | 12 |
+| `cross_source_relationships` | pairs proven of candidates; absent with one connection | 10 |
+| `suggest_domains` | none | 3 |
+| `check_metrics` | metrics checked of proposed | 7 |
+| `verify_and_save` | none | 8 |
+
+A step's `state` is `waiting`, `running`, `done`, `failed` or `skipped`. Its `errorCode` says why:
+
+| Code | Meaning |
+|---|---|
+| `switched_off` | Skipped: a setting switches the step off |
+| `nothing_to_do` | Skipped: nothing for it in these tables |
+| `not_requested` | Skipped: a regeneration without metrics |
+| `no_tables_read`, `no_tables_described` | No table could be profiled, or described |
+| `llm_error` | The model call failed |
+| `model_invalid` | The generated model failed validation and was not saved |
+| `merge_failed` | The regenerated part no longer fits the model, which is unchanged |
+| `model_not_found` | The model being regenerated is gone |
+| `context_exceeds_model_window` | The generation context does not fit; the numbers are in `errorDetails` |
+| `interrupted`, `abandoned` | Ended by the API, see below |
+| `internal` | Anything else |
+
+The fields `currentStep`, `currentStepLabel`, `profiledTables`, `completedTables`, `totalTables` and `percentComplete` are deprecated, derived from the steps and kept for one release.
+
+#### Interrupted and abandoned runs (#819)
+
+While a run works, its process renews `heartbeat_at` every 20 s. Every API process sweeps at start-up and every 30 s:
+
+- A `planning` or `executing` run without a heartbeat for 2 minutes ends `failed` with `report.outcome: "interrupted"`. A run with no heartbeat at all (started by an earlier version) ends the same way after 60 minutes without an update.
+- A `pending` run, left by an earlier version that waited for a stream to start it, ends `failed` with `report.outcome: "abandoned"` 10 minutes after creation.
+
+On SIGTERM or SIGINT a process ends its own runs as `interrupted` at once, so a run does not survive a restart. A maintenance command, which has no server, sweeps nothing. The code is also `progress.errorCode`. A stream open on an ended run sends `run_error`; no model is saved or changed, and the model can be regenerated again. The work is not resumed: start a new run (scope `failed_tables` continues the tables of a completed one). Each ended run is audited as `semantic_model.run_interrupted` with no actor (`runId`, `semanticModelId`, `code`).
 
 ### Run report (SMQ.2)
 
@@ -1606,7 +1681,7 @@ Every ended run stores a report in `semantic_model_runs.report` (version 1; `app
 ```json
 {
   "version": 1,
-  "outcome": "completed | completed_with_warnings | failed",
+  "outcome": "completed | completed_with_warnings | failed | interrupted | abandoned",
   "datasets": { "selected": 12, "generated": 11, "failed": [{ "table": "public.orders", "reasonCode": "llm_error", "message": "..." }] },
   "relationships": { "kept": 14, "rejected": 1, "proofEnabled": true, "candidates": 31, "declared": 9, "picked": 8, "modelProposed": 1, "unknownIds": 0, "droppedNames": 0, "notPicked": 22, "retried": false, "selectionFailed": false, "checks": { "passed": 12, "inconclusive": 2, "failed": 1, "notChecked": 0 }, "reasons": { "no_better_than_chance": 1, "timeout": 2 }, "junctionDatasets": 1 },
   "metrics": { "kept": 5, "rejected": 2, "proposed": 7, "answer": "proposed", "dropped": 0, "truncated": 0, "inconclusive": 0, "dryRunEnabled": true, "repairAttempted": 2, "repaired": 1, "rejectedByReason": { "plain_aggregate": 1, "no_join_path": 1 }, "defaultAggregations": ["order_items.quantity"], "items": [{ "name": "net_revenue", "status": "kept", "checkStatus": "passed" }] },
@@ -1620,7 +1695,7 @@ Every ended run stores a report in `semantic_model_runs.report` (version 1; `app
 }
 ```
 
-- **outcome**: `failed` when validation found a fatal issue or no model was produced (the run is `failed`, no `ready` model is saved); `completed_with_warnings` when the model was saved but a table failed, a check warned or the review did not run; otherwise `completed`.
+- **outcome**: `failed` when validation found a fatal issue or no model was produced (the run is `failed`, no `ready` model is saved); `completed_with_warnings` when the model was saved but a table failed, a check warned or the review did not run; otherwise `completed`. `interrupted` and `abandoned` are written by the [sweep](#interrupted-and-abandoned-runs-819) on a `failed` run.
 - **failed table reason codes**: `discovery_failed` (a warehouse query failed), `llm_error` (provider error or timeout, after one retry), `invalid_response` (the answer did not match the output schema, after one retry with the error fed back), `unknown_error`.
 - **profile** (SMQ.6): present when tables were profiled. Counts, flags and column names only, never a sample value. Table `status` is `profiled`, `inconclusive` or `failed`; `reasonCode` is `query_failed`, `no_rows` or `timeout` (#756: a statement on the table ran out of time and nothing more was read of it). `uniqueKeys` gives each key its basis, and `uniqueKeysLeftOut` (absent when empty) names the columns that were unique in the sample and are no key, with a reason ([unique keys](#unique-keys-775)); neither changes the table `status`. Phases are named `profile_tables` and `describe_datasets` (the latter maps to the `describe` model phase).
 - **describe** (SMQ.6): `calls`, `batches`, `retries`, `droppedNames` (invented names removed), `needsReview` (`all_empty` or `not_described`), capped like the validation lists, and `fieldsWithoutSynonyms` (fields of the described datasets left with no synonym after sanitizing; SMS.5, absent in older reports).
@@ -1639,9 +1714,9 @@ Every ended run stores a report in `semantic_model_runs.report` (version 1; `app
 Every run records the tokens it spent on its `semantic_model_runs` row, so its cost is real rather than estimated.
 
 - `RunUsageCounter` (`apps/api/src/semantic-models/utils/run-usage.ts`) is a LangChain callback passed in the graph's `callbacks`. It sees every chat-model call of the run (per-table generation, relationship generation with its structured-output path and retry, and the quality review) and keeps one entry per call: prompt and completion tokens and the time. It reads `usage_metadata` of each generation first, then `llmOutput.tokenUsage` (OpenAI) or `llmOutput.usage` (Anthropic).
-- `SemanticModelsService.recordRunUsage(runId, usage)` writes the totals, the call count, and the provider type and model of the run (`AgentService.describeLlm()`, which resolves them as `createAgentGraph` does: the default provider and its configured model unless one is given). It is called when the run ends, whether it completed or failed.
-- The SSE endpoint (`POST /api/semantic-models/runs/:runId/stream`) records the usage this way; so does the benchmark's generated-semantics mode (`apps/api/src/benchmarks/generated/`, `docs/specs/BENCHMARKS.md` §4.3), which runs the same agent in process and prices the run call by call with `costOfAnswer`.
-- The agent itself (graph, nodes, prompts) is unchanged. The `tokensUsed` the nodes keep in graph state and send as `token_update` events is unchanged too; the run row's columns are the figures to price.
+- `SemanticRunJobs` writes the totals, the call count, and the provider type and model of the run (`AgentService.describeLlm()`, which resolves them as `createAgentGraph` does: the default provider and its configured model unless one is given) with the end of the run, whether it completed, failed or was cancelled.
+- The benchmark's generated-semantics mode (`apps/api/src/benchmarks/generated/`, `docs/specs/BENCHMARKS.md` §4.3) starts the same job, so its runs record usage the same way; it prices the run call by call with `costOfAnswer`.
+- The agent's prompts and steps are unchanged. The `tokensUsed` sent as `token_update` events come from the same counter; the run row's columns are the figures to price.
 
 ### Per-phase models and LLM traces (SMQ.3, #311)
 
@@ -1651,7 +1726,7 @@ Every run records the tokens it spent on its `semantic_model_runs` row, so its c
 
 ### Use by the benchmark (generated semantics)
 
-The benchmark can measure the whole pipeline: it runs this agent on a suite's read-only connection (`SemanticModelsService.createRun`, `claimRun`, `AgentService.createAgentGraph`, then `graph.invoke`), builds an ontology from the resulting model (switched off in the Data Agent), and scores the model against the suite's hand-written gold model. The generated model is an ordinary `semantic_models` row named `Benchmark (generated): <suite>`, and its run an ordinary `semantic_model_runs` row with its tokens. The suite manages both: regenerating replaces them, and removing the variant, restoring with `removeGenerated` or uninstalling the suite deletes the model and its ontology (the run row stays, with its tokens). See `docs/specs/BENCHMARKS.md` §4.3.
+The benchmark can measure the whole pipeline: it starts an ordinary run on a suite's read-only connection (`SemanticModelsService.startRun`), waits for its end, builds an ontology from the resulting model (switched off in the Data Agent), and scores the model against the suite's hand-written gold model. The generated model is an ordinary `semantic_models` row named `Benchmark (generated): <suite>`, and its run an ordinary `semantic_model_runs` row with its tokens. The suite manages both: regenerating replaces them, and removing the variant, restoring with `removeGenerated` or uninstalling the suite deletes the model and its ontology (the run row stays, with its tokens). See `docs/specs/BENCHMARKS.md` §4.3.
 
 ## Security
 
@@ -1672,7 +1747,7 @@ The agent has read-only access to databases with multiple safety layers:
 3. **Row Limit**: profiling reads at most `semanticModel.profiling.sampleRows` rows per table (default 1,000)
 4. **Connection Validation**: Agent validates connection exists and is accessible
 5. **Error Handling**: All discovery errors are caught and logged without exposing sensitive info
-6. **Atomic Run Claiming**: `claimRun()` prevents duplicate concurrent execution of the same run
+6. **Run claims**: a run is started once, by the request that creates it, and the row holds the claim of the process that works on it
 
 ### LLM API Key Security
 
@@ -1691,7 +1766,7 @@ The agent executes autonomously with read-only access and safety guardrails:
 1. User chooses tables, then a name and context, in the 3-step wizard and starts the run
 2. Agent executes table-by-table discovery and generation automatically
 3. All queries are read-only with timeouts, row limits, and keyword blocking
-4. Real-time progress is streamed via SSE to the AgentLog component
+4. The web polls the run for its progress; the event stream only feeds the activity log
 
 This prevents unexpected database modifications while allowing autonomous discovery.
 
@@ -2166,7 +2241,7 @@ Result: `passed` is stored `accepted` only when the relationship is declared, fu
 - When types differ, one `from` key can equal several distinct `to` keys (the number 1 and the texts `1` and `01` in Snowflake). The join is grouped by the `from` key again, so each key counts once.
 - The statements hold no `WITH` of their own: the one of a query dataset goes in front.
 
-**Time limit.** The engine stops a statement of the proof, or a key read of the proof across sources, after 60 s (`PROOF_STATEMENT_TIMEOUT_MS`, passed to the driver as `statementTimeoutMs`). The caller waits 20 s longer (`DEFAULT_PROOF_TIMEOUT_MS`, 80 s), because its wait includes connecting (at most 15 s in Snowflake). So the engine stops the statement itself, and it does not keep running next to the following ones. Both give `timeout`. In DuckDB [the process of the session is killed](DATABASE-CONNECTIONS.md#optional-driver-capabilities-for-a-dataset-query-669) at the limit. The comparison of the keys of two sources in memory has 60 s per statement and gives `timeout` too. Profiling, metric dry runs and agent SQL keep the driver's default (30 s; 120 s in DuckDB).
+**Time limit.** The engine stops a statement of the proof, or a key read of the proof across sources, after 60 s (`PROOF_STATEMENT_TIMEOUT_MS`, passed to the driver as `statementTimeoutMs`). The caller waits 20 s longer (`DEFAULT_PROOF_TIMEOUT_MS`, 80 s), because its wait includes connecting (at most 15 s in Snowflake). So the engine stops the statement itself, and it does not keep running next to the following ones. Both give `timeout`. A recheck runs inside a request, so [its budget](#time-budget-of-a-request-828) stops the proof after 50 s: 504 `REQUEST_TIMED_OUT`, and the stored check stays as it was. In DuckDB [the process of the session is killed](DATABASE-CONNECTIONS.md#optional-driver-capabilities-for-a-dataset-query-669) at the limit. The comparison of the keys of two sources in memory has 60 s per statement and gives `timeout` too. Profiling, metric dry runs and agent SQL keep the driver's default (30 s; 120 s in DuckDB).
 
 Evidence on the fixture: all 18 gold relationships passed and the planted wrong join failed `no_better_than_chance`; F1 of what enters the model was 0.947.
 
@@ -2516,7 +2591,7 @@ Generation persists the model, the spec columns, the element rows and the run re
 #### Large models
 
 - **Batching.** Rows that take the same data are written in one statement. Id lists are split into sets of 5,000 (`elements/element-batch.ts`).
-- **Time limit.** A bulk transaction has 60 s, and 10 s to start. A timeout rolls back the whole write and answers 503 `{ code: "BULK_TIMEOUT" }`: nothing is changed. This applies to `elements/bulk`, `PATCH .../elements/:elementId`, `POST .../elements/:elementId/proposal`, `PATCH /semantic-models/:id` with a `model`, and import.
+- **Time limit.** A bulk transaction has 60 s, and 10 s to start. A timeout rolls back the whole write and answers 503 `{ code: "BULK_TIMEOUT" }`: nothing is changed. This applies to `elements/bulk`, `PATCH .../elements/:elementId`, `POST .../elements/:elementId/proposal`, `PATCH /semantic-models/:id` with a `model`, and import. In a route with a [time budget](#time-budget-of-a-request-828) the transaction gets less when the request already took long: it ends at most 62 s after the request started, so that its answer still passes the proxy.
 - **`ids` cap.** `ids` takes at most 1,000. A filter with no `ids` has no such cap. **Accept all** in the web app sends a filter.
 - **Reject.** A bulk reject still writes one row for each rejected element in the model, because each keeps its own `proposal`. These writes must finish within the 60 s.
 
@@ -2872,7 +2947,7 @@ A run records `cachedTokens`, the prompt tokens the provider reports as read fro
 
 ### Context size and the model window
 
-Knecta never cuts the context. When it does not fit, the step fails with `CONTEXT_EXCEEDS_MODEL_WINDOW` (422 on a request; `run_error` with `code` and `details` on a run). `details`: `{ phase, model, contextTokens, promptTokens, modelWindowTokens, refusedByProvider }`. Tokens are an estimate, characters divided by 4 (Knecta ships no tokenizer).
+Knecta never cuts the context. When it does not fit, the step fails with `CONTEXT_EXCEEDS_MODEL_WINDOW` (422 on a request; on a run, `progress.errorCode` `context_exceeds_model_window` with `progress.errorDetails`, also in `run_error`). `details`: `{ phase, model, contextTokens, promptTokens, modelWindowTokens, refusedByProvider }`. Tokens are an estimate, characters divided by 4 (Knecta ships no tokenizer).
 
 **Windows** are listed in `llm/model-windows.ts`, only for models of the Anthropic API (200,000 or 1,000,000 tokens) and the OpenAI API (128,000 to 1,050,000 tokens), by name, with or without a snapshot date. Every other model, including any Azure OpenAI, Snowflake Cortex or Databricks deployment, has an unknown window. An unknown window is never checked or blocked in advance.
 
@@ -2925,22 +3000,36 @@ A reviewer can ask the AI for **synonyms** or **description** alternatives for o
 
 ### Bulk synonyms (SMS.4)
 
-The Datasets tab offers synonyms for every field that has none, in one review dialog. Two routes: one suggests (never writes), one saves what the reviewer ticked (one write).
+The Datasets tab offers synonyms for every field that has none, in one review dialog. Suggesting runs as a background job (#827) and never writes the model; saving what the reviewer ticked is one separate write.
 
 | Method | Path | Permission | Notes |
 |---|---|---|---|
-| POST | `/api/semantic-models/:id/suggestions/synonyms` | `semantic_models:write` | Body `{ elementIds?: uuid[] (1-200), datasets?: string[] (1-200), mode?: grounded\|creative (default grounded), context? (any length), countPerField? (1-8, default 5) }`. 200 `{ items: [{ elementId, dataset, field, suggestions[] }], skipped: [{ elementId?, dataset, field?, reason }], contextUsed, traceIds, truncated, batches, fieldCount }` |
+| POST | `/api/semantic-models/:id/suggestions/synonyms` | `semantic_models:write` | Body `{ elementIds?: uuid[] (1-200), datasets?: string[] (1-200), mode?: grounded\|creative (default grounded), context? (any length), countPerField? (1-8, default 5) }`. 202 `{ jobId, progress }` |
+| GET | `/api/semantic-models/:id/suggestions/synonyms/:jobId` | `semantic_models:read`; own job, or `semantic_models:write` | `{ jobId, mode, progress, result }` |
+| GET | `/api/semantic-models/:id/suggestions/synonyms/latest` | `semantic_models:read` | The caller's latest job on the model, same shape |
+| POST | `/api/semantic-models/:id/suggestions/synonyms/:jobId/cancel` | `semantic_models:read`; own job, or `semantic_models:write` | 202 `{ jobId, progress }` |
 | POST | `/api/semantic-models/:id/elements/bulk` | `semantic_models:write` | Action `add_synonyms`: `{ action: "add_synonyms", items: [{ elementId, synonyms: string[] }] }` with `If-Match` |
 
-**Suggesting** (`SuggestionsService.suggestSynonymsBulk`):
+**The job** (`SynonymJobsService`, table `semantic_model_suggestion_jobs`, on the shared job module `common/jobs`). `POST` checks what can be refused at once (400, 404, 409 `MODEL_EMPTY`, 422 `CONTEXT_EXCEEDS_MODEL_WINDOW`), then answers 202. The job goes on when the client leaves; the client polls it.
+
+- **Steps:** `read_fields`, `ask_model` (`done` of `total` fields, those of failed batches included), `check_suggestions`. The last reads the model as it is then: a field that left it meanwhile is skipped (`not_in_model`), a synonym the field got meanwhile is dropped and conflicts are recomputed.
+- **Result** (`result`, null while the job runs): `{ items: [{ elementId, dataset, field, suggestions: [{ text, kind, reason, conflict? }] }], skipped: [{ elementId?, dataset, field?, reason }], contextUsed, traceIds, truncated, batches, fieldCount }`. Each answered batch is stored at once, so a job that fails, is cancelled or is interrupted keeps what was answered.
+- **One live job per person and model:** a second `POST` is 409 `SUGGESTIONS_RUNNING` with `details.jobId`.
+- **Cancel:** the job ends as `cancelled`; answered batches stay in `result`, and the fields of the others are in neither list. 409 `SUGGESTIONS_NOT_RUNNING` once ended.
+- **Restart:** a job whose process stopped is ended as `failed` with `interrupted` (`cancelled` when a cancel was waiting), with its answered batches. It is not resumed: asking again would spend the tokens again.
+- **Failures:** `suggestions_failed` (every batch failed), `llm_timeout` (every batch took too long), `context_exceeds_model_window` (the provider refused the prompt), `internal`, `interrupted`.
+- **Kept 24 hours** after it ends: an hourly task (`synonym-job-retention`) then deletes the job and its suggestions. Deleting the model or the user deletes their jobs; the deletion of a model asks a running one to stop first.
+- **Errors of the job routes:** 404 `SUGGESTIONS_NOT_FOUND` for no such job, or one that is not the caller's to read.
+
+**Suggesting** (`SuggestionsService.runBulk`):
 
 - **Targets.** With `elementIds`: those field elements, whether or not they have synonyms. Without: every field element that is in the model, not rejected and whose synonym list is empty. `datasets` narrows either to fields of those datasets. Ordered as in the document. At most 200 fields (`MAX_BULK_SYNONYM_TARGETS`); when more match, the first 200 are covered and `truncated` is true (the rest are not listed). An older model without element rows gets them first (`ensureRows`), so every item has an `elementId`.
-- **Skipped, not refused.** An unknown id (`not_found`), a dataset, relationship or metric id (`not_a_field`), a rejected or out-of-model field (`not_in_model`) and an unknown dataset name (`dataset_not_found`) are listed in `skipped`; the request goes on. Only a bad body is 400, an unknown model 404, a model with no document 409 `MODEL_EMPTY`.
-- **Batches.** Fields are grouped by dataset and sent in batches of at most min(40, `semanticModel.describe.columnsPerCall`) fields, one `suggestFieldSynonyms`-style call each (same prompt, dedupe and conflict rules as SMS.2; one `llm_traces` row each, purpose `suggest_synonyms_bulk`, ids in `traceIds` in batch order). At most two batches run at a time (`BULK_SYNONYM_CONCURRENCY`).
-- **Failures.** A batch whose call fails or answers outside the schema puts each of its fields in `skipped` with reason `llm_error` or `invalid_response`; the other batches go on and the answer is 200. A context that does not fit the model is not a batch failure: the request is 422 `CONTEXT_EXCEEDS_MODEL_WINDOW` and no further batch starts. When every batch fails: 502 `SUGGESTIONS_FAILED` with `details.traceIds` and `details.batches`. No target at all: 200 with empty lists and no model call.
+- **Skipped, not refused.** An unknown id (`not_found`), a dataset, relationship or metric id (`not_a_field`), a rejected or out-of-model field (`not_in_model`) and an unknown dataset name (`dataset_not_found`) are listed in `skipped`; the job goes on. Only a bad body is 400, an unknown model 404, a model with no document 409 `MODEL_EMPTY`.
+- **Batches.** Fields are grouped by dataset and sent in batches of at most min(40, `semanticModel.describe.columnsPerCall`) fields, one `suggestFieldSynonyms`-style call each (same prompt, dedupe and conflict rules as SMS.2; one `llm_traces` row each, purpose `suggest_synonyms_bulk`, ids in `traceIds` in batch order). At most two batches run at a time (`BULK_SYNONYM_CONCURRENCY`). Each call has `semanticModel.llm.callTimeoutSeconds` (default 120, 0 = none) as its time limit.
+- **Failed batches.** A batch whose call fails, takes too long or answers outside the schema puts each of its fields in `skipped` with reason `llm_error`, `llm_timeout` or `invalid_response`; the other batches go on and the job is `completed`. A context that does not fit the model is not a batch failure: no further batch starts. When every batch fails, the job is `failed`. No target at all: a completed job with empty lists and no model call.
 - **Never writes** the model, an element or the saved context; `context` overrides the saved one for this request only.
 - **Rate limit.** 5 bulk requests per user per minute (`BULK_SUGGESTIONS_RATE_LIMIT`, in memory, per API process), separate from the 30 of the one-element route: a bulk request can run up to five model calls per 200 fields, so counting it as one of the 30 would under-count, and counting each batch would let one dialog exhaust the single-element budget. 429 with `details.retryAfterSeconds`.
-- **Audit.** One `semantic_model.suggestions_requested` entry per request: `{ semanticModelId, target: synonyms, mode, bulk: true, contextUsed, outcome (ok, partial, failed), fieldCount, datasetCount, batches, failedBatches, skippedCount, truncated, count, conflicts, traceIds (at most 20) }`. The batches add no entries of their own (the service's internal batch call does not audit), so one request is one entry. Never a prompt, context, suggestion or sample value; logs hold ids and counts.
+- **Audit.** One `semantic_model.suggestions_requested` entry per job, written when it ends: `{ semanticModelId, jobId, target: synonyms, mode, bulk: true, contextUsed, outcome (ok, partial, failed, cancelled, interrupted), fieldCount, datasetCount, batches, failedBatches, skippedCount, truncated, count, conflicts, traceIds (at most 20), errorCode? }`. The batches add no entries of their own. Never a prompt, context, suggestion or sample value; logs hold ids, codes and counts, and `result` stays in the job row only.
 
 **Saving** (`add_synonyms`, `SemanticModelElementsService.bulk`):
 
@@ -2951,7 +3040,7 @@ The Datasets tab offers synonyms for every field that has none, in one review di
 - **Write.** The changed document passes the structural validator and the Ossie schema check, like every element write (422 `MODEL_INVALID`, `OSSIE_SCHEMA_INVALID`), and is stored normalized with its spec columns and stats, the model version raised once, in one transaction with the element rows. Rows are reconciled as after a PATCH (`syncElements` with `markEdits`), and every changed field's row is set `edited_by_user = true`, so a later regeneration keeps the field and offers its own version as a proposal. **The review status does not change** (an accepted field stays accepted, a field to review stays to review). Nothing new to add: 200 with `changed: 0`, no write, no version change, no audit.
 - **Response.** `{ action: "add_synonyms", changed, modelVersion, keys, counts: { dataset: 0, field, relationship: 0, metric: 0, total }, synonyms: { requested, added, duplicates, overCap }, fields: [{ elementId, key, added, synonyms }] }` (`synonyms` per field is the whole list after the change).
 - **Audit.** `semantic_model.element_reviewed` with `{ action: add_synonyms, count, elementIds, keys (at most 50), requested, added, duplicates, overCap, documentChanged: true, modelVersion }`; never a synonym. Logs hold counts only.
-- Code: `suggestions/suggestions.service.ts` (`suggestSynonymsBulk`), `suggestions/suggestions.controller.ts`, `dto/suggestions.dto.ts`, `elements/semantic-model-elements.service.ts` (`addSynonyms`), `dto/elements.dto.ts`. Tests: `suggestions/__tests__/suggestions-bulk.service.spec.ts`, `elements/__tests__/add-synonyms.service.spec.ts`, `apps/api/test/semantic-model-bulk-synonyms.integration.spec.ts`, and the PostgreSQL case in `apps/api/test/semantic-model-elements.pg.integration.spec.ts`.
+- Code: `suggestions/suggestions.service.ts` (`prepareBulk`, `runBulk`), `suggestions/synonym-jobs.service.ts`, `synonym-job.ts`, `synonym-job-retention.task.ts`, `suggestions/suggestions.controller.ts`, `dto/suggestions.dto.ts`, `elements/semantic-model-elements.service.ts` (`addSynonyms`), `dto/elements.dto.ts`. Tests: `suggestions/__tests__/suggestions-bulk.service.spec.ts`, `elements/__tests__/add-synonyms.service.spec.ts`, `apps/api/test/semantic-model-bulk-synonyms.integration.spec.ts`, and the PostgreSQL case in `apps/api/test/semantic-model-elements.pg.integration.spec.ts`.
 
 ## Regenerating part of a model (SMQ.16)
 
@@ -2959,7 +3048,7 @@ A person can regenerate one or more datasets of a stored model, retry the tables
 
 ### Starting a run
 
-`POST /api/semantic-models/:id/runs` (`semantic_models:generate`) creates a `pending` run; `POST /api/semantic-models/runs/:runId/stream` executes it, exactly like a new model (same SSE events, provider choice, per-phase models, traces and settings). Body:
+`POST /api/semantic-models/:id/runs` (`semantic_models:generate`) creates the run and [starts it](#background-runs-821), exactly like a new model (same progress, provider choice, per-phase models, traces and settings; `POST /api/semantic-models/runs/:runId/stream` follows it). Body:
 
 | Field | Type | Notes |
 |---|---|---|
@@ -2979,7 +3068,7 @@ A person can regenerate one or more datasets of a stored model, retry the tables
 
 A table of a connection or database the model does not have adds a source. The connection is checked as for a new run: 404 when it does not exist, 422 `SOURCE_NOT_DISCOVERABLE` when it cannot list tables or was never tested. 422 `SELECTION_TOO_LARGE` applies the run limits. The source is stored at merge, not before; if the model's sources changed while the run worked, the merge fails and the model is unchanged. A failed table keeps its source for the retry.
 
-The scope is stored in the run's `plan` column: `{ kind: "regeneration", scope, datasets, tables, includeMetrics, baseModelVersion }`; `selection` says where each table is and `selectedTables` holds their names. An optional `If-Match: <modelVersion>` is checked (409 `MODEL_VERSION_STALE`). Errors: 404 unknown model; 409 `MODEL_EMPTY` (no document), `RUN_IN_PROGRESS` (`details.runId`: a run of this model is `pending`, `planning` or `executing`), `NO_FAILED_TABLES`, `TABLES_IN_MODEL` (`details.keys`); 400 `UNKNOWN_DATASETS`, `DATASET_WITHOUT_TABLE`, `NOT_FAILED_TABLES` (`details.keys`), or a body that fails validation, and the source errors below. Audited `semantic_models:run:create` with `{ semanticModelId, scope, datasets, tables, includeMetrics, baseModelVersion }` (counts, not names).
+The scope is stored in the run's `plan` column: `{ kind: "regeneration", scope, datasets, tables, includeMetrics, baseModelVersion }`; `selection` says where each table is and `selectedTables` holds their names. An optional `If-Match: <modelVersion>` is checked (409 `MODEL_VERSION_STALE`). Errors: 404 unknown model; 409 `MODEL_EMPTY` (no document), `RUN_IN_PROGRESS` (`details.runId`: the live run of this model), `NO_FAILED_TABLES`, `TABLES_IN_MODEL` (`details.keys`); 400 `UNKNOWN_DATASETS`, `DATASET_WITHOUT_TABLE`, `NOT_FAILED_TABLES` (`details.keys`), or a body that fails validation, and the source errors below. Audited `semantic_models:run:create` with `{ semanticModelId, scope, datasets, tables, includeMetrics, baseModelVersion }` (counts, not names).
 
 **Generation context (SMS.1).** Three more fields choose the context the run reads:
 
@@ -3080,7 +3169,7 @@ File: `apps/web/src/pages/SemanticModelsPage.tsx`
 - Models columns: Name (with description), Connection, Database, Status, Tables, Fields, Updated, Actions
 - Search by name or description, and a status filter
 - Pagination
-- Action buttons: View, Export YAML (ready models), Delete (needs `semantic_models:delete`)
+- Action buttons: View, Export YAML (ready models), Delete (needs `semantic_models:delete`; see [Deleting a semantic model in the web](#deleting-a-semantic-model-in-the-web-826))
 - "New semantic model" button (permission-aware)
 
 **State Management:**
@@ -3093,7 +3182,7 @@ const {
   isLoading,
   error,
   fetchModels,
-  deleteModel,
+  replaceModel,
   exportYaml,
 } = useSemanticModels(); // also totalPages
 ```
@@ -3145,34 +3234,35 @@ Going back and forth keeps the name, description and context.
 
 #### Step 3: Generate
 
-The model name and the number of tables per connection, then **Start Agent**, which creates the run from the `selection`, the name, the description and the context as `contextParts` (with `dataImportId` when the whole selection is the connection of one data import) and opens the [run view](#run-view-over-connections-646) (`RunFollow`: the stream of `AgentLog` feeding `RunOverview`). If the run cannot be created, the step says why and offers **Test the connection**, **Change the name** (409 `SEMANTIC_MODEL_NAME_TAKEN`), **Change the context** (413 or `CONTEXT_EXCEEDS_MODEL_WINDOW`) or **Change tables** where they help.
+The model name and the number of tables per connection, then **Start Agent**, which creates the run from the `selection`, the name, the description and the context as `contextParts` (with `dataImportId` when the whole selection is the connection of one data import) and opens the [run view](#run-view-over-connections-646) (`RunProgressView`, fed by the [polled run](#following-a-run-816)), which says that the page can be left.
+
+**The address holds the run** (`?run=<id>`, #816). A reload, or coming back to that address, reads the run and shows the same one at step 3; no new run is created. A completed run with a model goes to that model's **Run report** tab instead. A run that cannot be read shows the error with **Try again**. **Retry** in the run view is offered only for a run that ended `failed` or `cancelled`; it goes back to the start button and clears `?run`.
+
+If the run cannot be created, the step says why and offers **Test the connection**, **Change the name** (409 `SEMANTIC_MODEL_NAME_TAKEN`), **Change the context** (413 or `CONTEXT_EXCEEDS_MODEL_WINDOW`) or **Change tables** where they help. A 409 `RUN_IN_PROGRESS` is not an error: the wizard follows the run named in `details.runId`, as the regeneration dialog does.
 
 **Retry (SMQ.14).** Retry on the Runs list or on a run page opens the wizard with router state `retryRun` (`retryRunState` in `services/semanticModelRuns.ts`): the run's `selection` (for an older run, its connection, database and `schema.table` names), the model name, the description and the context. Both read the run with `GET /semantic-models/runs/:runId`, so its `contextParts` come back as parts and files stay files (the list itself carries no parts). It opens at step 2, or at step 1 if a connection of the selection is gone or cannot list its tables.
 
 **Shared table parts** (`components/semantic-models/tables/`): `TableList`, `TablePager`, `TableSearchField` and `ColumnPreviewDrawer`. The wizard and the dataset editor's table picker (`authoring/dataset/TablePicker.tsx`) use them; the editor's picker chooses one table of one [chosen connection](#adding-and-editing-datasets-web-sma5-623).
 
-**Screenshots** (dark and light, from `scripts/ux-screens/web.mjs`), `docs/ux/screenshots/web-semantic-model-wizard-*.png`: `sources`, `databases`, `tables`, `search`, `selection`, `find`, `problems`, `problems-tables` and `columns` (step 1) on desktop, tablet and phone; `context`, `context-empty` and `context-over` (step 2) on desktop and phone. `web-connection-new-*.png` and `web-connection-new-from-wizard-*.png` are the New connection page; `web-semantic-model-run-view-*.png` is the run view. Tests: `src/__tests__/components/semantic-models/wizard/` and `src/__tests__/pages/NewSemanticModelPage.test.tsx`.
+**Screenshots** (dark and light, from `scripts/ux-screens/web.mjs`), `docs/ux/screenshots/web-semantic-model-wizard-*.png`: `sources`, `databases`, `tables`, `search`, `selection`, `find`, `problems`, `problems-tables` and `columns` (step 1) on desktop, tablet and phone; `context`, `context-empty` and `context-over` (step 2) on desktop and phone. `web-connection-new-*.png` and `web-connection-new-from-wizard-*.png` are the New connection page; `web-semantic-model-run-connections-*.png` is the run view. Tests: `src/__tests__/components/semantic-models/wizard/` and `src/__tests__/pages/NewSemanticModelPage.test.tsx`.
 
 #### Run view over connections (#646)
 
-`RunOverview` (`components/semantic-models/runs/`) is the live view of a run, the same in step 3 of the wizard (fed by the stream) and on the [run page](#reopening-a-run-smq14) (fed by polling).
+`RunProgressView` (`components/semantic-models/runs/`, #822) is the one view of a run: the same in step 3 of the wizard, on the [run page](#reopening-a-run-smq14) and Run report tab, and in the dialog of a [regeneration](#regenerating-part-of-a-model-web-smq16-324). It reads the run's `progress`; every word is in `runs/runText.ts`.
 
-- **Summary**: the model name; tables (and in how many connections or databases); the context size in estimated tokens (characters ÷ 4) and files, never its text; who started it (the run page names only the signed-in user); elapsed time; tokens; and the tables of each connection.
-- **Progress**: percent, the current step, the failed tables, **Cancel run**, and the phases as Done, In progress, Waiting or Stopped. With several sources they include **Relationships inside each connection** and the separate step **Relationships across connections**, each with what was checked (proved, not proven, not added).
+- **Status line** (`RunStatusLine`; in the page header on the run page): the chip, "Started by … at …" and "Running for …" (`Elapsed`, on a phone the time only), counted from the start the server recorded.
+- **Card** (`RunProgressCard`, the `StepProgressCard` of `docs/UX-DESIGN-SYSTEM.md`, "Long-running work"): "Step 2 of 6", the percentage, and the steps with their counts ("46 of 120, 2 failed") as Done, Working, Waiting, Skipped, Stopped or Failed. With several sources the steps are seven: **Relationships inside each connection** and the separate step **Relationships across connections**. The foot says that the page can be left and the browser closed; it promises nothing about a restart of Knecta.
+- **Stop the run** while the API says it can be cancelled (needs `semantic_models:generate`): asks first, then `POST /semantic-models/runs/:runId/cancel`; the polls go on until the run has ended, and a 409 `RUN_ENDED` reads how it ended.
+- **A run that failed or was cancelled**: the step where it stopped, the reason in words (never a code) and what is kept, with **Start again** (wizard and run page; not for a regeneration, which starts from the model's page).
+- **Activity**: collapsed under the card, only while the stream has something to say (`AgentLog`).
+- **What the run covers** (`RunOverview`; not in the dialog): the tables (and in how many connections or databases), the context size in estimated tokens (characters ÷ 4) and files, never its text, the tokens, and the tables of each connection.
 - **With several sources** also **Relationships found so far** (from, to, kind **Across connections** or **Same connection**, and the proof or why it was not added; the ones across come first, and more than 3 inside a connection wait behind a button), and three steps that explain how links across connections are found.
 
-In the wizard the log waits behind **Show the detailed log**; how the run ended is shown above the phases.
+When the run saved its model, the wizard and the run page go to the model's **Run report** tab (`/semantic-models/:id/run-report`).
 
-![Run view with the run summary, progress by phase and the steps that find relationships across connections](../ux/screenshots/web-semantic-model-run-view-desktop-dark.png)
+![A generation run over two connections: the card with its steps, what the run covers, and the relationships found so far](../ux/screenshots/web-semantic-model-run-connections-desktop-dark.png)
 
 *A generation run over two connections.*
-
-**Agent UI** (`AgentLog` on its own, as in the regeneration run view):
-- Linear progress bar showing percentage completion
-- Elapsed timer (mm:ss format) and tokens split into prompt and completion (`1,500 in · 800 out`)
-- Per-table status list (discovering → generating → complete/failed)
-- **Cancel run** while the run is running (needs `semantic_models:generate`): asks first, then `POST /semantic-models/runs/:runId/cancel`; the view shows "The run was cancelled. No model was saved." (also on the `run_cancelled` event)
-- On completion with a model it goes to the model's **Run report** tab (`/semantic-models/:id/run-report`) instead of a success line
 
 ---
 
@@ -3180,28 +3270,30 @@ In the wizard the log waits behind **Show the detailed log**; how the run ended 
 
 File: `apps/web/src/components/semantic-models/AgentLog.tsx`
 
-**Purpose:** Log-style progress view for agent execution
+**Purpose:** The collapsed "Activity" section under the card of a run (#822)
 
 **Key Features:**
-- Linear progress bar (0-100% based on completed tables)
-- Elapsed time display (mm:ss format)
-- Per-table status list with phases:
-  - Discovering (blue)
-  - Generating (blue)
-  - Complete (green)
-  - Failed (red)
-- Log entries with markdown rendering (react-markdown)
-- Syntax-highlighted code blocks (react-syntax-highlighter)
-- Auto-scroll to latest entry
-- Success/error final state
-- Failed tables summary
+- One section per step the stream tells, with the time it began; a view opened in the middle of a step names it from the first `run_progress`
+- One line per table: Discovering, Generating, Complete, or Failed with the reason
+- The text of the AI model as markdown, code blocks highlighted
+- Keeps the newest line in view, inside the section only
+- Not shown while the stream is not connected and said nothing. It never shows progress, an error or the end of a run: the card does
+
+#### Following a run (#816)
+
+The polled run (`GET /semantic-models/runs/:runId`, `useFollowRun`) decides whether a run is live and how it ended. A run starts with its `POST`, so nothing depends on the stream: it adds log lines, and when it ends the run is read at once. The end is told once.
+
+- **Interval:** every 3 seconds (`RUN_POLL_MS`).
+- **Not an error:** a failed or refused stream request, and a stream that ends with no `run_complete`, `run_error` or `run_cancelled`, leave the run shown from the polls, and show nothing. After 3 failed polls in a row the connection notice shows (`docs/UX-DESIGN-SYSTEM.md`, "Long-running work").
+- **The end:** `completed`, `failed` or `cancelled` from the run; a 404 says the run was deleted.
+- **Start again** shows only for a `failed` or `cancelled` run, where the caller offers one.
 
 **SSE Connection:**
 ```typescript
-// Use fetch() + ReadableStream for SSE with POST + auth
-const response = await fetch(`/api/semantic-models/runs/${runId}/stream`, {
+// fetch() + ReadableStream for SSE with POST; fetchWithSession adds auth and refreshes on 401
+const response = await fetchWithSession(api, `/semantic-models/runs/${runId}/stream`, {
   method: 'POST',
-  headers: { Authorization: `Bearer ${token}` },
+  signal: abortController.signal,
 });
 
 const reader = response.body.getReader();
@@ -3218,7 +3310,7 @@ File: `apps/web/src/pages/SemanticModelDetailPage.tsx`; review components in `ap
 
 **Route.** `/semantic-models/:id/:tab` with `tab` one of `overview` (the bare address `/semantic-models/:id`), `datasets`, `domains`, `relationships`, `metrics`, `run-report`, `yaml`. Tabs are route segments, so a link opens one; an unknown segment shows Overview.
 
-**Header.** Model name and description, then chips: status, Ossie version (`specVersion`), schema validity and the model version, and under them a **Source:** or **Sources:** line with each connection's name and type. Actions: **Validate against Ossie**, **Import**, **Schema changes** (SMQ.16, opens the drift dialog), **Export** (a menu), **Delete** (Validate and Import need `semantic_models:write`, Delete `semantic_models:delete`). See [Import, export and validate (SMQ.15)](#import-export-and-validate-smq15), "Web".
+**Header.** Model name and description, then chips: status, Ossie version (`specVersion`), schema validity and the model version, and under them a **Source:** or **Sources:** line with each connection's name and type. Actions: **Validate against Ossie**, **Import**, **Schema changes** (SMQ.16, opens the drift dialog), **Export** (a menu), **Delete** (Validate and Import need `semantic_models:write`, Delete `semantic_models:delete`). While the model is being deleted the page shows only its [deletion card](#deleting-a-semantic-model-in-the-web-826). See [Import, export and validate (SMQ.15)](#import-export-and-validate-smq15), "Web".
 
 **Review progress card** (`ReviewProgressCard`). Counts from `GET /semantic-models/:id/elements/summary`: elements accepted, needing review and rejected, and the check totals.
 
@@ -3250,7 +3342,7 @@ Files: `apps/web/src/components/semantic-models/domains/` (`DomainsTab`, `Domain
 - **Empty state.** With no domains: "No domains yet", with **Suggest domains** and **New domain** where permitted. With no datasets, neither is offered.
 - **Datasets tab.** Each dataset in the list shows a small chip with its domain. The detail panel shows a **Domain: <name>** chip that links to the Domains tab on that domain; the domain is changed there, not in the dataset editor.
 - **Run report.** A **Domains** section lists the counts of the run (suggested, from the database schema, suggested by AI, left unassigned) and a link **Open domains** on the latest run. When the schemas were used because the AI failed, a banner above the report says so with an **Open domains** button.
-- **Settings.** Administration > Semantic models (`/admin/settings/semantic-models`) has the switch "Suggest domains with AI" (`semanticModel.domains.enabled`) and "Most domains per model" (`.max`, 2 to 30). "Keep AI suggestion and draft traces for (days)" sets `semanticModel.traces.retentionDays` (0, or 7-3650; #741).
+- **Settings.** Administration > Semantic models (`/admin/settings/semantic-models`) has the switch "Suggest domains with AI" (`semanticModel.domains.enabled`) and "Most domains per model" (`.max`, 2 to 30). "Keep AI suggestion and draft traces for (days)" sets `semanticModel.traces.retentionDays` (0, or 7-3650; #741). "Model call time limit (s)" sets `semanticModel.llm.callTimeoutSeconds` (0, or 10-1800; #828). "Maximum output tokens per model call" sets `semanticModel.llm.maxOutputTokens` (0, or 1000-128000; #845).
 
 #### Run report tab (`RunReportTab`, SMQ.14, #322)
 
@@ -3273,13 +3365,13 @@ Components in `apps/web/src/components/semantic-models/runs/`. It reads the mode
 
 #### Reopening a run (SMQ.14)
 
-- **Runs list** (`SemanticModelsPage`, Runs tab): the **Connections** column and **Tables** count come from the run's own `sources` and `selection` (names are looked up in the catalog, with `connections:read`, only for a response without `sources`). Every run has an open action (and a row click on desktop). A completed run with a model opens `/semantic-models/:id/run-report?run=<runId>`; any other run opens the run page `/semantic-models/runs/:runId` (`SemanticModelRunPage`).
-- **Run page**: a run that is still going shows `RunProgressView`, which renders the [run view](#run-view-over-connections-646). It polls `GET /semantic-models/runs/:runId` every 3 seconds (`RUN_POLL_MS`) and never calls the SSE stream, which starts the run. When the run completes with a model the page moves to that model's Run report tab; a failed or cancelled run shows its report here with **Retry**.
-- **Cancel** (run view, run page): `POST /semantic-models/runs/:runId/cancel` after a confirmation ("Cancel this run?"); needs `semantic_models:generate`.
+- **Runs list** (`SemanticModelsPage`, Runs tab): the **Connections** column and **Tables** count come from the run's own `sources` and `selection` (names are looked up in the catalog, with `connections:read`, only for a response without `sources`). A live run shows how far it is (`JobStatusCompact`: chip, percentage, step) with **See progress**; a failed one shows the step where it stopped. While the tab is open and a listed run is live, the list is read again every 3 seconds, without a loading state; repeated failures show the connection notice. Every run has an open action (and a row click on desktop). A completed run with a model opens `/semantic-models/:id/run-report?run=<runId>`; any other run opens the run page `/semantic-models/runs/:runId` (`SemanticModelRunPage`).
+- **Models list** (Models tab): the row of a model with a live regeneration shows its progress in place of the status, and a first run, which has no model yet, has a row of its own above the models; both have **See progress**. The live runs are read once (`?status=executing`) and again every 3 seconds while there is one; when one ends, the models are read again, silently, until an answer comes. A model that is being deleted shows its deletion, never a run. One connection notice covers both reads.
+- **Run page**: shows `RunProgressView`, the [run view](#run-view-over-connections-646), with the chip and the times in the page header. A failed poll keeps the last state and, after 3 in a row, shows the connection notice (`docs/UX-DESIGN-SYSTEM.md`, "Long-running work"); a run deleted meanwhile (404) ends the polling with a message. When the run completes with a model the page moves to that model's Run report tab; a failed or cancelled run keeps its card, with **Start again**, and its report below when there is one.
 
 **Endpoints used:** `GET /semantic-models/:id/runs`, `GET /semantic-models/runs/:runId`, `POST /semantic-models/runs/:runId/cancel`, `GET /semantic-models/runs/:runId/traces`, `GET /semantic-models/:id/elements` (rejected and unproven elements of the newest run).
 
-**Screenshots** (dark and light, desktop and phone, from `scripts/ux-screens/web.mjs`): `docs/ux/screenshots/web-semantic-model-run-report-*.png` (the tab, mock 4), `web-semantic-model-run-live-*.png` (a reopened run still going), `web-semantic-model-runs-*.png` (the Runs list), `web-semantic-model-wizard-tables-*.png` (the wizard's Choose tables step) and `web-semantic-model-run-view-*.png` (the run view with **Cancel run**). Over two connections (dark): `web-semantic-model-run-connections-*.png`, `run-page-connections`, `runs-connections`, `run-report-connections` and `overview-connections`.
+**Screenshots** (dark and light, desktop and phone, from `scripts/ux-screens/web.mjs`): `docs/ux/screenshots/web-semantic-model-run-report-*.png` (the tab, mock 4), `web-semantic-model-run-running-*.png`, `run-connection-lost` and `run-stopped` (the run page), `web-semantic-model-regeneration-running-*.png` (the dialog of a regeneration), `web-semantic-model-runs-*.png` (the Runs list), `web-semantic-model-wizard-tables-*.png` (the wizard's Choose tables step). Over two connections (dark): `web-semantic-model-run-connections-*.png`, `runs-connections`, `run-report-connections` and `overview-connections`.
 
 #### Metrics review screen (`MetricsReviewTab`)
 
@@ -3339,7 +3431,8 @@ Components in `apps/web/src/components/semantic-models/regeneration/`; API calls
 - **Confirm dialog** (`RegenerateDialog`; full screen on a phone): what the run covers, and what happens to the review: accepted or edited elements are kept and a different new version waits as a proposal; unedited elements still waiting for review are replaced; rejected elements stay rejected; nothing is deleted (an element no longer generated, or a field whose column is gone, stays flagged). Optional instructions (no length limit) and **Propose metrics again** (`includeMetrics`, off by default). For failed tables, each outstanding table with its reason sentence and a checkbox (all ticked). It sends `POST /semantic-models/:id/runs` with `If-Match: <modelVersion>`; a refusal is shown in words by code (`RUN_IN_PROGRESS`, `MODEL_VERSION_STALE`, `NO_FAILED_TABLES`, `TABLES_IN_MODEL`, `UNKNOWN_DATASETS`, `DATASET_WITHOUT_TABLE`, `NOT_FAILED_TABLES`, `MODEL_EMPTY`) and the dialog stays open.
 - **Tables by source** (#647, `modelSources.ts`). With one source a table is sent as `"schema.table"`; with several as `{ sourceKey, schema, table }`, and the dialog names each table with its connection. A table of a source that covers every database, with a database reported for it, is sent as `{ connectionId, database, schema, table }`, which the API allows only with `connections:read`. **Keep the model up to date** and the failed tables of the dialog say which connection each one is on.
 - **Links that add tables** (`?addTables=<schema.table>`, used by the Ontology Doctor; #648). With several sources the link also has `&source=<key>`, and `&database=<name>` when that source covers several databases. When the source or database cannot be told, the page opens **Schema changes** instead.
-- **Run view** (`RegenerationRunDialog`): the existing `AgentLog` streams `POST /semantic-models/runs/:runId/stream` (new optional props `onFinished`, called with `completed`, `error` or `cancelled`, `onViewModel` and `viewModelLabel`; with `onViewModel` it stays on the model page instead of moving to the Run report tab, and a cancelled run says the model was not changed). When the run ends, `GET /semantic-models/runs/:runId` gives the report and its `regeneration` block is shown as `RegenerationSummary`. Closing before the end says the run keeps working on the server; closing reloads the model and the counts.
+- **Run view** (`RegenerationRunDialog`): the same [`RunProgressView`](#run-view-over-connections-646) as the wizard, without what the run covers; the dialog stays on the model page. When the run ends, the `regeneration` block of its report is shown as `RegenerationSummary`. Before the end the button is **Hide**, after it **Close**. Closing after the end reloads the model and the counts.
+- **Status card** (`RegenerationStatus`, #816): after the dialog is closed while the run works, the model page shows a card with the status, the title and current step, the percentage and **See progress** (opens the dialog again); it polls the run every 3 seconds. When the run ends, the card goes, the model is reloaded and a snackbar says how it ended. When the page opens it reads the model's runs once, and a regeneration that is still live shows this card again (#822), also one that somebody else started.
 - **Merge report** (`RegenerationSummary`): scope and version (`base → new`), counts per outcome (added, replaced, unchanged, new versions to compare, kept rejected, no longer generated, column missing, not regenerated), a "Needs your attention" list for the outcomes that ask for it, renamed datasets, the ontologies now out of date (links), and the element ids of each outcome on demand. The Run report tab renders the same component for a regeneration run.
 - **Schema changes** (`SchemaDriftDialog`, from the header and the Overview card): `GET /semantic-models/:id/drift`. A headline that never says "No changes found" unless `status` is `checked`; `inconclusive` reads "Could not check the database", `partial` says the changes cover only what was read; a **Not checked** list names each schema or table that could not be read with its reason sentence. Then new tables (checkboxes, "Failed in an earlier run" chip, **Add the new tables** → scope `new_tables`), tables no longer in the database, column changes (new, removed, changed type) with **Regenerate** for the datasets they touch (scope `datasets`), and the count of computed fields not compared. Add and Regenerate need `semantic_models:generate`.
   - **Several sources** (#647). One group per connection, each with its own verdict and lists; **Add the new tables** and **Regenerate** stand above the groups, because one run can take tables and datasets of all of them. A group whose source is `unavailable` reads "This connection could not be checked, so its changes are not known." and a `partial` one "Only part of this connection was checked."; only a `checked` group reads "No changes found.". The headline reads "Could not check any of the connections" or "part of the model was not checked". Datasets whose source cannot be told are under **Connection not known**. With one source the dialog is as above.
@@ -3349,13 +3442,27 @@ Components in `apps/web/src/components/semantic-models/regeneration/`; API calls
 
 *Schema changes after a partial check.*
 
-**Screenshots** (dark and light, desktop and phone): `docs/ux/screenshots/web-semantic-model-regenerate-*.png` (the confirm dialog), `web-semantic-model-drift-*.png` (a partial drift check; `drift-connections` has two sources) and `web-semantic-model-proposal-*.png` (the compare view).
+**Screenshots** (dark and light, desktop and phone): `docs/ux/screenshots/web-semantic-model-regenerate-*.png` (the confirm dialog), `web-semantic-model-drift-*.png` (a partial drift check; `drift-connections` has two sources) and `web-semantic-model-proposal-*.png` (the compare view); a running one in `web-semantic-model-regeneration-*.png` (`status` on the model's page, `running`, `connection-lost`, `stopped`, `done`).
 
 **Permissions.** Reading needs `semantic_models:read`. Accept, Reject, Reopen, Edit, Run the proof again, the bulk buttons, Delete and the YAML save need `semantic_models:write`; without it those controls are not shown (YAML is read-only) and the API answers 403.
 
 **Endpoints used:** `GET /semantic-models/:id`, `GET /semantic-models/:id/elements`, `GET /semantic-models/:id/elements/summary`, `PATCH /semantic-models/:id/elements/:elementId` (`{ reviewStatus }`), `POST /semantic-models/:id/elements/bulk`, `GET /semantic-models/:id/elements/:elementId`, `POST /semantic-models/:id/elements`, `PUT /semantic-models/:id/elements/:elementId`, `POST /semantic-models/:id/elements/check`, `POST /semantic-models/:id/elements/draft`, `POST /semantic-models/:id/elements/:elementId/suggestions`, `GET /semantic-models/:id/tables/available`, `POST /semantic-models/:id/elements/from-table`, `POST /semantic-models/:id/elements/:elementId/recheck`, `PATCH /semantic-models/:id`, `GET /semantic-models/:id/yaml`. Every change sends `If-Match` (see "Element review state"). Spec of the endpoints: `docs/API.md`, "Element review".
 
 **Screenshots** (dark and light, from `scripts/ux-screens/web.mjs`): `docs/ux/screenshots/web-semantic-model-metrics-desktop-dark.png`, `web-semantic-model-metrics-desktop-light.png`, `web-semantic-model-metrics-list-phone-*.png` (list on a phone) and `web-semantic-model-metrics-phone-*.png` (the panel full screen).
+
+#### Deleting a semantic model in the web (#826)
+
+`useDeleteSemanticModel` (`apps/web/src/hooks/`) holds the confirmation, the request (`deleteSemanticModel`) and the refusals for both the list and the model's page; the words are in `components/semantic-models/deletion/deletionText.ts`.
+
+- **Start.** **Delete** (`semantic_models:delete`) asks first. The API answers with the model in `deleting`, which the screen shows at once.
+- **Refused.** `SEMANTIC_MODEL_IN_USE` opens a dialog that names the ontologies (links with `ontologies:read`). A live run, a deletion that runs already and a model that is gone each have their own message, and the screen reads the API again.
+- **List.** The status column shows the step and the percentage, or that the deletion stopped; the only action of the row is **See progress**. The list is refreshed silently every 3 seconds, every 15 when all that is left is a stopped deletion. A row that is missing afterwards is asked for by its id (`useFinishedDeletions`): only a 404 counts as deleted and gives the message.
+- **Model's page.** Only `SemanticModelDeletionCard`: the four steps, who started it and when, and `ConnectionNotice` while Knecta cannot be reached. The page can be left. When the model is gone, the page goes back to the list, which says that it was deleted.
+- **Stopped.** The card gives the reason in words. **Continue deleting** needs `semantic_models:delete`; others are told to ask someone who has it. If someone else continued it first, the page says so and follows it.
+
+![A semantic model being deleted: step 2 of 4 with the percentage, the four steps and who started it](../ux/screenshots/web-semantic-model-delete-running-desktop-dark.png)
+
+**Screenshots** (dark and light, desktop and phone): `docs/ux/screenshots/web-semantic-model-delete-*.png` (`running`, `connection-lost`, `stopped`), `web-semantic-models-deleting-*.png` and `web-semantic-models-deleted-*.png`.
 
 ### Web: suggestions, context, bulk synonyms and Accept all (SMS.3, SMS.4, #466)
 
@@ -3366,7 +3473,12 @@ How a reviewer uses these is in [docs/guides/SEMANTIC-MODEL-REVIEW.md](../guides
 - **Size meter** (`ContextSizeMeter`, `useContextMeasure`): calls `POST /semantic-models/context/measure` when typing rests, and shows the estimated tokens, the share of the model's window as a bar and, when the tables are known (the wizard), the calls and context tokens of a run. Over the window it shows an error banner with the numbers. An unknown window or a failed check blocks nothing.
 - **Context dialog** (`ContextButton`, `GenerationContextDialog`): in the model header (`ModelContextButton`), the suggestion panel, the regenerate dialog and the bulk dialog. It opens read-only with the text (parts joined), its authors and the character count; **Edit** shows the editor and meter. In the header, **Save** sends `PUT .../context` with `{ parts }` and `If-Match`; a context over the window can still be saved. In a request it offers **Use for this request only** (the parts, files included, are joined into one text) or **Save as the model's context**. Suggestions (single and bulk) save at once with `{ parts }`. A regeneration sends `contextMode: override`, `context` and `saveContext` with the run, which carries one text, so it offers the save only when neither the saved context nor the edit has files or several parts. A copper dot marks an override. A context write raises the model version without reloading the document, so unsaved form edits are kept (`modelContextInfo.tsx`).
 - **Regenerate dialog**: one line names the context the run reads (`contextSummary`), next to the Context button.
-- **Bulk synonyms** (`DatasetsReviewTab` banner, `BulkSynonymsDialog`): with write access, a banner counts the fields with no synonym from the model document (`review/synonymCoverage.ts`; **Hide for now** lasts for the visit). Grounded suggestions start ticked, creative ones unticked; choices are kept when asking again. **Save N synonyms** sends one `add_synonyms` request (at most 10 per field). Full screen on a phone.
+- **Bulk synonyms** (`SynonymBanner`, `BulkSynonymsDialog`, `SynonymJobCard`; the job is held by `DatasetsReviewTab` through `review/useSynonymJob.ts`; words and rules in `review/synonymJob.ts`), with write access:
+  - **Banner** on the Datasets tab, from the person's latest job (`latest`, read when the tab opens). While a job runs: its step and percentage, with **See progress**. Suggestions waiting: "Synonyms for N fields are waiting for your review", with **Review suggestions**; N counts the fields with a usable suggestion that are in the model document and still have no synonym. A job that failed with nothing: the reason, with **Open**. Otherwise the number of fields with no synonym (`review/synonymCoverage.ts`), with **Suggest synonyms**. **Hide for now** (not offered while a job runs) lasts for the visit; for a job, this browser also remembers its id, so its banner stays away while the suggestions stay available.
+  - **Opening the dialog** reads `latest` and shows the job that runs, the suggestions that wait, or why it failed. It asks for new suggestions only when there is none of these, or the suggestions were saved. A 409 `SUGGESTIONS_RUNNING` follows the running job and never cancels it. After a request that got no answer, **Retry** looks for its job before asking again.
+  - **While it runs** the dialog shows the step card, polled with `usePolling`, and `ConnectionNotice` after three failed polls. Closing the window leaves the job running. **Stop** asks first (`useConfirm`), then cancels.
+  - **Suggestions.** Grounded ones start ticked unless the field got a synonym meanwhile, creative ones unticked. **Ask again**, Grounded/Creative and another context start a new job and keep the choices; if the request is refused, the suggestions on screen stay. A job that failed or was stopped shows the suggestions of the answered batches, the reason and how many fields were not asked about. A field no longer in the document under its name is listed as not covered and is not saved.
+  - **Save N synonyms** sends one `add_synonyms` request (at most 10 per field). Full screen on a phone.
 - **Accept all** (`AcceptAllDialog`): **Accept all (N)** above the dataset list and **Accept all in this dataset (N)** on a dataset, both asking for unsaved changes first. The dialog shows the counts of a `dryRun`, with **Include elements whose checks failed** off by default, then applies with `If-Match`. It covers datasets and fields only.
 - **Reopen** (SMS.7, `ReopenButton` in `review/ReviewParts.tsx`): an accepted or rejected dataset (`DatasetDetail`), field (`FieldPanel`), relationship (`RelationshipPanel`) or metric (`MetricPanel`) shows **Reopen** next to its decision, for writers only. It sends `PATCH .../elements/:elementId` with `{ reviewStatus: 'needs_review' }` and `If-Match`; a rejected element goes back into the document. A 409 `MODEL_VERSION_STALE` shows the stale message with **Reload**, `ELEMENT_REFERENCED` and `ELEMENT_NOT_IN_MODEL` the usual messages (`writeErrorMessage`); after success the counts and lists reload (`onChanged`). The Accept all dialog points to it for undo.
 
@@ -3392,12 +3504,12 @@ const [error, setError] = useState<string | null>(null);
 
 **Methods:**
 ```typescript
-fetchModels({ page?, pageSize?, search?, status?, connectionId?, sortBy?, sortOrder? })
-deleteModel(id: string)
+fetchModels({ page?, pageSize?, search?, status?, connectionId?, sortBy?, sortOrder? }, { silent? })
+replaceModel(updated: SemanticModel)
 exportYaml(id: string) → string
 ```
 
-`deleteModel` refreshes the list. Runs are read and cancelled through `services/semanticModelRuns.ts` and `services/api.ts`, not through this hook.
+`fetchModels` with `silent` keeps the rows on screen and rejects when it fails; the list uses it to follow a deletion. `replaceModel` puts a model the API returned in place in the list. A model is deleted through `useDeleteSemanticModel`, not through this hook. Runs are read and cancelled through `services/semanticModelRuns.ts` and `services/api.ts`, not through this hook.
 
 ---
 
@@ -3487,120 +3599,45 @@ for await (const update of stream) {
 
 **Pattern:** Direct SSE streaming via Fastify hijack + fetch() + ReadableStream
 
-**Backend Setup:**
+**Backend Setup:** the run already works as a [background job](#background-runs-821), so the handler only shows it. `openSseStream` (`common/sse/sse-stream.ts`) hijacks the reply, writes the headers and sends the keep-alive; the handler follows the run and reads its row until it has ended (`agent-stream.controller.ts`).
 
 ```typescript
-import { FastifyRequest, FastifyReply } from 'fastify';
-
-@Post('runs/:runId/stream')
-@Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_GENERATE] })
-async streamAgentRun(
-  @Param('runId') runId: string,
-  @CurrentUser('id') userId: string,
-  @Res() res: FastifyReply,
-) {
-  // CRITICAL: hijack() prevents Fastify from calling res.end()
-  res.hijack();
-  const raw = res.raw;
-
-  // Write SSE headers
-  raw.writeHead(200, {
-    'Content-Type': 'text/event-stream',
-    'Cache-Control': 'no-cache',
-    Connection: 'keep-alive',
-    'X-Accel-Buffering': 'no',
-  });
-
-  // Emit helper
-  const emit = (event: object) => {
-    if (!raw.writableEnded) {
-      raw.write(`data: ${JSON.stringify(event)}\n\n`);
-    }
-  };
-
-  // Keep-alive heartbeat every 30s
-  const keepAlive = setInterval(() => {
-    if (!raw.writableEnded) {
-      raw.write(': keep-alive\n\n');
-    }
-  }, 30_000);
-
-  // Stream graph execution
-  const stream = await graph.stream(initialState, {
-    streamMode: 'updates',
-    callbacks: [sseHandler],
-  });
-
-  for await (const data of stream) {
-    // Process updates and emit events
-  }
-
-  clearInterval(keepAlive);
-  raw.end();
-}
+const { emit, end } = openSseStream(res);
+const unfollow = this.runs.follow(runId, { event: emit, ended: wakeUp });
+// emit run_start, then run_progress on every change, then the final event
+// finally: unfollow(); end();
 ```
 
-**Frontend Setup:**
+**Frontend Setup** (`AgentLog.tsx`): the request goes through `fetchWithSession`, never raw `fetch`, so a 401 refreshes the session. What goes wrong with the stream is not shown: the run works without it, and the polls follow it.
 
 ```typescript
-import { useEffect, useState } from 'react';
-import { api } from '../../services/api';
-
-function AgentLog({ runId }: { runId: string }) {
-  useEffect(() => {
-    const abortController = new AbortController();
-
-    const connectToStream = async () => {
-      // 100ms delay for React StrictMode — cleanup aborts before fetch starts
+useEffect(() => {
+  if (!live) return undefined;
+  const abort = new AbortController();
+  const follow = async () => {
+    try {
+      // React StrictMode mounts twice: the first mount is gone before it asks
       await new Promise((resolve) => setTimeout(resolve, 100));
-      if (abortController.signal.aborted) return;
-
-      const token = api.getAccessToken();
-      const response = await fetch(`/api/semantic-models/runs/${runId}/stream`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
-        signal: abortController.signal,
-      });
-
-      const reader = response.body!.getReader();
-      const decoder = new TextDecoder();
-      let buffer = '';
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-
-        buffer += decoder.decode(value, { stream: true });
-
-        // Parse data: <json>\n\n format manually
-        const parts = buffer.split('\n\n');
-        buffer = parts.pop() || '';
-
-        for (const part of parts) {
-          if (part.startsWith('data: ')) {
-            const event = JSON.parse(part.slice(6));
-            handleEvent(event);
-          }
-        }
-      }
-    };
-
-    connectToStream();
-
-    return () => {
-      abortController.abort();
-    };
-  }, [runId]);
-
-  // Render log entries
-}
+      if (abort.signal.aborted) return;
+      const response = await fetchWithSession(api, `/semantic-models/runs/${runId}/stream`, { method: 'POST', signal: abort.signal });
+      if (!response.ok || !response.body) throw await errorFromResponse(response);
+      const reader = response.body.getReader();
+      // readBody(() => reader.read()) until done; split at '\n\n', parse each `data: <json>`, stop at the final event
+    } catch {
+      // The run works without its log
+    }
+    if (!abort.signal.aborted) onStreamEnded(); // reads the run now
+  };
+  void follow();
+  return () => abort.abort();
+}, [runId, live]);
 ```
 
 **Key Points:**
 - `res.hijack()` is **mandatory** for Fastify — prevents automatic `res.end()` when controller returns
 - 100ms delay before fetch handles React StrictMode double-firing (cleanup aborts before request starts)
 - Keep-alive heartbeat every 30s prevents proxy/CDN timeouts
-- Use `fetch()` + `ReadableStream` (not EventSource) for POST method + auth headers
+- Use `fetchWithSession` + `ReadableStream` (not EventSource) for POST method + auth headers
 
 ---
 
@@ -3963,7 +4000,8 @@ apps/web/
 └── src/
     ├── components/
     │   └── semantic-models/
-    │       ├── AgentLog.tsx                    # Log-style SSE progress viewer
+    │       ├── AgentLog.tsx                    # The Activity section under a run, fed by the stream
+    │       ├── runs/                           # The view of a run (RunProgressView, RunProgressCard, runText) and the run report
     │       ├── wizard/                         # New semantic model: the three steps and their state
     │       ├── tables/                         # Table list, search, pager, column preview (shared)
     │       ├── authoring/                      # Editors of one element: shared shell, relationship, metric, dataset and field editors
@@ -4040,9 +4078,9 @@ File: `apps/api/test/semantic-models.integration.spec.ts`
 **DELETE /api/semantic-models/:id**
 - ✅ 401 if not authenticated
 - ✅ 403 for viewer
-- ✅ 204 on success
+- ✅ 202 with the model in `deleting`
 - ✅ 404 for non-existent
-- ✅ Cascades to runs (sets semanticModelId to null)
+- ✅ The deletion removes the model's runs and their traces
 
 **GET /api/semantic-models/:id/yaml**
 - ✅ 401 if not authenticated
@@ -4059,6 +4097,7 @@ File: `apps/api/test/semantic-models.integration.spec.ts`
 - ✅ 401 if not authenticated
 - ✅ 403 for viewer
 - ✅ 201 with created run
+- ✅ 409 `RUN_IN_PROGRESS`
 - ✅ Validation errors (400)
 
 **GET /api/semantic-models/runs/:runId**
@@ -4068,8 +4107,8 @@ File: `apps/api/test/semantic-models.integration.spec.ts`
 
 **POST /api/semantic-models/runs/:runId/cancel**
 - ✅ 401 if not authenticated
-- ✅ 201 with cancelled status
-- ✅ 400 if already completed
+- ✅ 202 with cancelled status
+- ✅ 409 `RUN_ENDED` if already ended
 
 **Run:**
 ```bash
@@ -4246,7 +4285,7 @@ File: `apps/web/src/__tests__/pages/SemanticModelsPage.test.tsx`
 - ✅ Opens detail page on View click
 - ✅ Downloads YAML on Export click
 - ✅ Shows confirmation dialog on Delete click
-- ✅ Calls deleteModel API on confirm
+- ✅ Calls `deleteSemanticModel` on confirm
 
 **Error Handling**
 - ✅ Displays error message when fetch fails

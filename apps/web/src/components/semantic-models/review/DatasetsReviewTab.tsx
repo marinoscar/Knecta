@@ -20,7 +20,9 @@
  *
  * SMS.4 (#463): with `semantic_models:write`, a banner "N fields in M datasets
  * have no synonyms" opens the bulk suggestion dialog. N is counted from the
- * model document (`synonymCoverage`), so it is current after every write.
+ * model document (`synonymCoverage`), so it is current after every write. The
+ * suggestions are made in a background job (`useSynonymJob`); while one runs or
+ * waits for review, the banner says so.
  *
  * OD.16 (#584): with `semantic_models:write`, the row of a field that reads a
  * plain column has "Change source column", which opens `RemapFieldDialog`.
@@ -61,8 +63,6 @@ import { visuallyHidden } from '@mui/utils';
 import {
   Add as AddIcon,
   ArrowBack as BackIcon,
-  AutoAwesome as SuggestIcon,
-  Close as CloseIcon,
   DoneAll as AcceptAllIcon,
   CheckCircleOutline as ReviewedIcon,
   ErrorOutline as FailedIcon,
@@ -97,6 +97,8 @@ import { ContextButton } from '../context/ContextButton';
 import { GenerationContextDialog } from '../context/GenerationContextDialog';
 import { useModelContextInfo } from '../context/modelContextInfo';
 import { synonymCoverage } from './synonymCoverage';
+import { SynonymBanner } from './SynonymBanner';
+import { useSynonymJob } from './useSynonymJob';
 import { MAX_BULK_SYNONYM_FIELDS } from '../../../services/semanticModelBulkSynonyms';
 import { listElementsWhere } from './filterElements';
 import { FieldPanel } from './FieldPanel';
@@ -245,6 +247,8 @@ export function DatasetsReviewTab({
   const fieldRequest = useRef(0);
 
   const coverage = useMemo(() => synonymCoverage(document), [document]);
+  /** #827: this person's bulk synonym job, followed here so that it outlives the dialog. */
+  const synonymJobs = useSynonymJob(modelId, canWrite);
 
   const failedTables: FailedTable[] = useMemo(() => outstanding ?? lastRun?.failedTables ?? [], [outstanding, lastRun]);
   const several = severalSources(sources);
@@ -606,36 +610,17 @@ export function DatasetsReviewTab({
     setBulkSynonyms(true);
   };
 
-  const synonymBanner = canWrite && coverage.fields > 0 && !synonymBannerHidden && (
-    <Paper
-      variant="outlined"
-      component="section"
-      aria-label="Fields without synonyms"
-      sx={{ mb: 2, p: 2, display: 'flex', flexDirection: { xs: 'column', sm: 'row' }, alignItems: { xs: 'stretch', sm: 'center' }, gap: 2, borderColor: 'primary.main', bgcolor: 'action.hover', position: 'relative' }}
-    >
-      <Box sx={{ display: 'flex', gap: 1.5, alignItems: 'flex-start', flex: 1, minWidth: 0, pr: { xs: 5, sm: 0 } }}>
-        <SuggestIcon color="secondary" aria-hidden sx={{ mt: 0.25 }} />
-        <Box sx={{ minWidth: 0 }}>
-          <Typography variant="subtitle1" component="h3" sx={{ fontWeight: 600 }}>
-            {coverage.fields.toLocaleString('en-US')} {coverage.fields === 1 ? 'field' : 'fields'} in {coverage.datasets.toLocaleString('en-US')}{' '}
-            {coverage.datasets === 1 ? 'dataset' : 'datasets'} {coverage.fields === 1 ? 'has' : 'have'} no synonyms
-          </Typography>
-          <Typography variant="body2" color="text.secondary">
-            The Data Agent finds a field by its name, description and synonyms. Get suggestions for all of them, then keep the ones you want.
-          </Typography>
-        </Box>
-      </Box>
-      <Button variant="contained" startIcon={<SuggestIcon aria-hidden />} onClick={() => void openBulkSynonyms()} sx={{ minHeight: 44, flexShrink: 0 }}>
-        Suggest synonyms
-      </Button>
-      <IconButton
-        aria-label="Hide for now"
-        onClick={() => setSynonymBannerHidden(true)}
-        sx={{ width: 44, height: 44, flexShrink: 0, position: { xs: 'absolute', sm: 'static' }, top: 8, right: 8 }}
-      >
-        <CloseIcon />
-      </IconButton>
-    </Paper>
+  const synonymBanner = canWrite && !synonymBannerHidden && (
+    <SynonymBanner
+      coverage={coverage}
+      document={document}
+      jobs={synonymJobs}
+      onOpen={() => void openBulkSynonyms()}
+      onHide={() => {
+        synonymJobs.remember(false);
+        setSynonymBannerHidden(true);
+      }}
+    />
   );
 
   /** #623: the editors open over the tab, so an unsaved field is asked about first. */
@@ -1067,6 +1052,7 @@ export function DatasetsReviewTab({
           modelId={modelId}
           modelVersion={modelVersion}
           document={document}
+          jobs={synonymJobs}
           fieldCount={Math.min(coverage.fields, MAX_BULK_SYNONYM_FIELDS)}
           contextControl={<ContextButton overridden={synonymContext !== null} onClick={() => setSynonymContextOpen(true)} />}
           context={synonymContext ?? undefined}

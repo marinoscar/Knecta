@@ -19,6 +19,7 @@ import {
   StatementOptions,
   WarehouseSession,
 } from './driver.interface';
+import { onBudgetEnd, throwIfBudgetEnded } from '../../common/request-budget';
 import { validateReadOnly } from './read-only-sql';
 import { validationFailure, isDryRunnable, quoteAddress, quoteIdentifier } from './query-helpers';
 
@@ -30,7 +31,7 @@ export type SnowflakeConnection = {
     parameters?: Record<string, unknown>;
     streamResult?: boolean;
     complete: (err: Error | null, stmt: SnowflakeStatement, rows: Record<string, unknown>[] | undefined) => void;
-  }): void;
+  }): SnowflakeStatement | void;
   destroy(callback: (err: Error | null) => void): void;
   isUp?(): boolean;
   isValidAsync?(): Promise<boolean>;
@@ -42,7 +43,54 @@ export type SnowflakeStatement = {
   streamRows?(options?: { start?: number; end?: number }): NodeJS.ReadableStream & {
     destroy?(error?: Error): void;
   };
+  cancel?(callback: (err: Error | null) => void): void;
 };
+
+/** The last statement of each connection, to cancel it; null once the connection is stopped. */
+const lastStatement = new WeakMap<SnowflakeConnection, SnowflakeStatement | null>();
+
+/** Takes the stop at the end of the request's budget off again, once a connection is closed. */
+const budgetStops = new WeakMap<SnowflakeConnection, () => void>();
+
+/** Sends a statement and remembers it. A stopped connection takes none. */
+function execute(connection: SnowflakeConnection, options: Parameters<SnowflakeConnection['execute']>[0]): void {
+  if (lastStatement.get(connection) === null) throw new Error('connection closed: the session was closed');
+  const statement = connection.execute(options);
+  if (statement) lastStatement.set(connection, statement);
+}
+
+/** How long Snowflake may take to confirm that a statement was cancelled. */
+const SNOWFLAKE_CANCEL_TIMEOUT_MS = 5000;
+
+/**
+ * Cancels the statement that runs and closes the connection. Closing alone
+ * leaves the statement running, and spending, until its time limit. Never throws.
+ */
+async function stopConnection(connection: SnowflakeConnection): Promise<void> {
+  const statement = lastStatement.get(connection);
+  lastStatement.set(connection, null);
+  await new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, SNOWFLAKE_CANCEL_TIMEOUT_MS);
+    const done = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    try {
+      // A statement that is already done answers with an error, which changes nothing
+      if (statement?.cancel) statement.cancel(done);
+      else done();
+    } catch {
+      done();
+    }
+  });
+  await new Promise<void>((resolve) => {
+    try {
+      connection.destroy(() => resolve());
+    } catch {
+      resolve();
+    }
+  });
+}
 
 /** Statement timeout for agent SQL, in seconds. */
 export const SNOWFLAKE_STATEMENT_TIMEOUT_SECONDS = 30;
@@ -138,11 +186,12 @@ export class SnowflakeDriver implements DiscoveryDriver {
   }
 
   private async createConnection(params: ConnectionParams, database?: string): Promise<SnowflakeConnection> {
+    throwIfBudgetEnded();
     const snowflake = await this.getSnowflake();
     const config = this.buildConnectionConfig(params, database);
     const connection = snowflake.createConnection(config) as unknown as SnowflakeConnection;
 
-    return new Promise<SnowflakeConnection>((resolve, reject) => {
+    const opened = await new Promise<SnowflakeConnection>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.destroyConnection(connection);
         reject(new Error('Connection timed out'));
@@ -157,6 +206,11 @@ export class SnowflakeDriver implements DiscoveryDriver {
         }
       });
     });
+    // A statement of a request that ran out of time is cancelled in Snowflake too (#828)
+    const keep = onBudgetEnd(() => void stopConnection(opened));
+    if (keep) budgetStops.set(opened, keep);
+    throwIfBudgetEnded();
+    return opened;
   }
 
   private async exec(
@@ -166,7 +220,7 @@ export class SnowflakeDriver implements DiscoveryDriver {
     parameters?: Record<string, unknown>,
   ): Promise<{ columns: string[]; rows: Record<string, unknown>[] }> {
     return new Promise((resolve, reject) => {
-      connection.execute({
+      execute(connection, {
         sqlText,
         binds,
         ...(parameters ? { parameters } : {}),
@@ -183,6 +237,7 @@ export class SnowflakeDriver implements DiscoveryDriver {
   }
 
   private destroyConnection(connection: SnowflakeConnection): void {
+    budgetStops.get(connection)?.();
     try {
       connection.destroy(() => {});
     } catch {
@@ -665,7 +720,7 @@ export class SnowflakeSession implements WarehouseSession {
   async describe(sql: string): Promise<QueryColumn[]> {
     validateReadOnly(sql, { dialect: 'snowflake' });
     const stmt = await new Promise<SnowflakeStatement>((resolve, reject) => {
-      this.connection.execute({
+      execute(this.connection, {
         sqlText: sql,
         parameters: { MULTI_STATEMENT_COUNT: 1 },
         streamResult: true,
@@ -688,7 +743,7 @@ export class SnowflakeSession implements WarehouseSession {
       stmt: SnowflakeStatement;
       buffered: Record<string, unknown>[] | undefined;
     }>((resolve, reject) => {
-      this.connection.execute({
+      execute(this.connection, {
         sqlText: sql,
         parameters: { MULTI_STATEMENT_COUNT: 1, ...(seconds < this.timeoutSeconds ? { STATEMENT_TIMEOUT_IN_SECONDS: seconds } : {}) },
         streamResult: true,
@@ -741,6 +796,7 @@ export class SnowflakeSession implements WarehouseSession {
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
+    budgetStops.get(this.connection)?.();
     await new Promise<void>((resolve) => {
       try {
         this.connection.destroy(() => resolve());
@@ -750,9 +806,15 @@ export class SnowflakeSession implements WarehouseSession {
     });
   }
 
+  async cancel(): Promise<void> {
+    if (this.closed) return;
+    this.closed = true;
+    await stopConnection(this.connection);
+  }
+
   private run(sqlText: string, parameters?: Record<string, unknown>): Promise<void> {
     return new Promise((resolve, reject) => {
-      this.connection.execute({
+      execute(this.connection, {
         sqlText,
         ...(parameters ? { parameters } : {}),
         complete: (err) => (err ? reject(err) : resolve()),

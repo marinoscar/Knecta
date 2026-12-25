@@ -10,7 +10,8 @@ import type { CheckedRelationship } from './semanticModelRunProgress';
 import type { DomainsReport } from './semanticModelDomains';
 import type { ContextPartInput } from './semanticModelSuggestions';
 
-export type RunReportOutcome = 'completed' | 'completed_with_warnings' | 'failed';
+/** `interrupted`: Knecta stopped while the run worked; `abandoned`: the run never started. */
+export type RunReportOutcome = 'completed' | 'completed_with_warnings' | 'failed' | 'interrupted' | 'abandoned';
 export type RunPhaseStatus = 'done' | 'partial' | 'skipped' | 'failed';
 
 export interface RunPhaseReport {
@@ -110,22 +111,8 @@ export interface SemanticModelRunReport {
   domains?: DomainsReport;
 }
 
-/** What the run row carries while it runs (written by the agent as it goes). */
-export interface RunLiveProgress {
-  currentStep?: string | null;
-  currentStepLabel?: string | null;
-  /** Tables whose profiling ended, failed ones included; only while `profile_tables` runs (#755). */
-  profiledTables?: number;
-  completedTables?: number;
-  totalTables?: number;
-  failedTables?: string[];
-  percentComplete?: number;
-  tokensUsed?: { prompt: number; completion: number; total: number };
-}
-
 /** A run as `GET /semantic-models/runs/:runId` and `GET /semantic-models/:id/runs` return it. */
-export interface RunWithReport extends Omit<SemanticModelRun, 'progress' | 'report'> {
-  progress: RunLiveProgress | null;
+export interface RunWithReport extends Omit<SemanticModelRun, 'report'> {
   report?: SemanticModelRunReport | null;
   promptTokens?: number | null;
   completionTokens?: number | null;
@@ -139,6 +126,11 @@ export function isRunLive(status: string): boolean {
   return (LIVE_RUN_STATUSES as readonly string[]).includes(status);
 }
 
+/** Where a run with a model ends: the model's Run report tab (SMQ.14). */
+export function runReportPathOf(semanticModelId: string): string {
+  return `/semantic-models/${semanticModelId}/run-report`;
+}
+
 /** Every run of one model, newest first (a model has few runs; the API lists them in one answer). */
 export function listModelRuns(modelId: string): Promise<RunWithReport[]> {
   return api.get<RunWithReport[]>(`/semantic-models/${modelId}/runs`);
@@ -148,7 +140,7 @@ export function getRun(runId: string): Promise<RunWithReport> {
   return api.get<RunWithReport>(`/semantic-models/runs/${runId}`);
 }
 
-/** `POST /semantic-models/runs/:runId/cancel`: the run becomes `cancelled` and its graph stops; no model is saved. */
+/** `POST /semantic-models/runs/:runId/cancel`: the run becomes `cancelled` and nothing is saved; 409 `RUN_ENDED` once it has ended. */
 export function cancelRun(runId: string): Promise<RunWithReport> {
   return api.post<RunWithReport>(`/semantic-models/runs/${runId}/cancel`);
 }

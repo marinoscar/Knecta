@@ -471,10 +471,12 @@ Test an existing provider, enabled or not, with its own stored config. Records t
 | `structuredOutput` | The Data Agent's `router` phase (`agentConfigs.dataAgent[type]`) | It replies in a small schema (`withStructuredOutput`) |
 | `toolCalling` | The Data Agent's `research_scope` phase, as `getToolCallingModel` builds it | It calls the one function tool it is given |
 
-- Each check has 30 seconds, retries included, and 2,000 output tokens. nginx waits 120 seconds for this route.
+- Each check has at most 30 seconds, retries included, and 2,000 output tokens.
+- The whole test has at most 45 seconds, so it is stored and answered before the 50 seconds of a request (`@RequestBudget()`). nginx waits 120 seconds for this route (`infra/nginx/nginx.conf`); the VPS configuration (`infra/deploy/knecta.conf`) has no location of its own for it and waits 65 seconds.
 - When `connection` fails, the other two are `skipped`.
 - `toolCalling` is tried once without reasoning when the provider refuses tools together with a reasoning effort, as a Deep research answer does. It then passes, and its `message` says so.
-- A reply cut at the output limit and a check past its time limit are `failed`, with that as the message.
+- A reply cut at the output limit and a check that had its full 30 seconds are `failed`, with that as the message.
+- A check cut short by the limit of the whole test, or not started because of it, is `skipped` with a message, never `failed` or `passed`: it says nothing about the provider.
 - With `dataAgent.activity.reasoningSummary.enabled` on, the last two checks ask for a reasoning summary, as the Data Agent does.
 
 **Permission**: `llm_providers:write`

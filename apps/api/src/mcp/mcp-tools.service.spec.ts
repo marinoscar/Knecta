@@ -752,6 +752,17 @@ describe('McpToolsService', () => {
       });
     });
 
+    it('says that the answer was stopped in Knecta, without the partial text (#817)', async () => {
+      agent.executeAgent.mockImplementation(async (_c: any, _m: any, _q: any, _u: any, onEvent: any) => {
+        onEvent({ type: 'message_complete', status: 'cancelled', content: 'PARTIAL_ANSWER', metadata: {} });
+      });
+      const result = await register().ask_question.cb({ ontologyId: ONTOLOGY_ID, question: 'Sales?' }, {});
+      expect(result.isError).toBe(true);
+      expect(JSON.stringify(result)).toContain('stopped');
+      expect(JSON.stringify(result)).toContain('chat-1');
+      expect(JSON.stringify(result)).not.toContain('PARTIAL_ANSWER');
+    });
+
     it('reports clarification questions', async () => {
       agent.executeAgent.mockImplementation(async (_c: any, _m: any, _q: any, _u: any, onEvent: any) => {
         onEvent({

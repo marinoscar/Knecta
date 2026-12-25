@@ -312,6 +312,8 @@ describe('Remap a field (Integration, OD.16)', () => {
   describe('dry run and apply', () => {
     it('the dry run answers the preview and writes nothing, also without If-Match', async () => {
       const user = await contributor();
+      // The first read stored the review rows
+      (context.prismaMock.$transaction as jest.Mock).mockClear();
       const before = snapshot();
 
       const res = await remap(user, fieldId(), { toColumn: 'amount_total', dryRun: true }).expect(200);

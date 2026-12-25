@@ -1,7 +1,9 @@
 // Every word about deleting an ontology (#750, #751): the confirmation's lines,
 // the steps, the reasons it stopped, and the message at the end.
 import { ONTOLOGY_DELETING, hasErrorCode, hasErrorStatus } from '../../../services/errorCodes';
-import type { Ontology, OntologyDeletion, OntologyDeletionErrorCode, OntologyDeletionPreview, OntologyDeletionStep, OntologyDeletionStepKey } from '../../../types';
+import type { Ontology, OntologyDeletion, OntologyDeletionErrorCode, OntologyDeletionPreview, OntologyDeletionStepKey } from '../../../types';
+import type { JobProgressStep } from '../../../types/jobProgress';
+import { CATCHES_UP } from '../../../ui';
 import { formatCount } from '../build/buildText';
 
 // ─── State ───────────────────────────────────────────────────────────────────
@@ -17,7 +19,7 @@ export const isDeletionStopped = (ontology: Pick<Ontology, 'status' | 'deletion'
   isOntologyDeleting(ontology) && !isDeletionRunning(ontology);
 
 /** The chip: "Deleting" or "Deletion stopped". */
-export const deletionDisplayStatus = (ontology: Pick<Ontology, 'deletion'>): string => (ontology.deletion?.status === 'stopped' ? 'deletion_stopped' : 'deleting');
+export const deletionDisplayStatus = (ontology: { deletion?: { status: string } | null }): string => (ontology.deletion?.status === 'stopped' ? 'deletion_stopped' : 'deleting');
 
 // ─── Steps ───────────────────────────────────────────────────────────────────
 
@@ -33,10 +35,10 @@ export const deletionStepTitle = (key: OntologyDeletionStepKey): string => STEP[
 export const deletionStepDetail = (key: OntologyDeletionStepKey): string => STEP[key]?.detail ?? '';
 
 /** "8,412 of 14,380"; null for a step with nothing counted. */
-export const deletionCountText = (step: Pick<OntologyDeletionStep, 'done' | 'total'>): string | null =>
-  step.total !== null && step.total > 0 ? `${formatCount(step.done)} of ${formatCount(step.total)}` : null;
+export const deletionCountText = (step: Pick<JobProgressStep, 'done' | 'total'>): string | null =>
+  step.total !== null && step.total > 0 ? `${formatCount(step.done ?? 0)} of ${formatCount(step.total)}` : null;
 
-export function deletionStepStateText(step: OntologyDeletionStep): string {
+export function deletionStepStateText(step: Pick<JobProgressStep, 'state' | 'done' | 'total'>): string {
   const count = deletionCountText(step);
   switch (step.state) {
     case 'done':
@@ -74,7 +76,13 @@ const ERROR_SENTENCE: Record<OntologyDeletionErrorCode, string> = {
 export const deletionErrorText = (code: string | null | undefined): string =>
   code && Object.prototype.hasOwnProperty.call(ERROR_SENTENCE, code) ? ERROR_SENTENCE[code as OntologyDeletionErrorCode] : ERROR_SENTENCE.internal;
 
+/** How often a page asks again while all it shows is a deletion that stopped: another person may continue it. */
+export const STOPPED_DELETION_POLL_MS = 15_000;
+
 export const DELETION_TEXT = {
+  /** After "Connection lost." while a deletion is followed. */
+  connectionLost: `This does not stop the deletion. ${CATCHES_UP}`,
+  stoppedConnectionLost: CATCHES_UP,
   title: 'Deleting this ontology',
   stoppedTitle: 'The deletion stopped before the end',
   footer:

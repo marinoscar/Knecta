@@ -8,6 +8,7 @@
  */
 import { selectionOfLegacyBody } from '../../../src/semantic-models/sources/run-selection';
 import { runScope } from '../../../src/semantic-models/sources/run-sources';
+import { NO_PROGRESS } from '../../../src/semantic-models/agent/run-progress';
 import { buildAgentGraph } from '../../../src/semantic-models/agent/graph';
 import { FIXTURE_SCHEMA, TABLE_ORDER } from '../../../src/benchmarks/packs/knecta-fixture/data';
 import type { FixtureDiscovery } from './fixture-warehouse';
@@ -55,13 +56,12 @@ export function fixtureScope(connectionId: string, selectedTables: string[]) {
 
 export async function runReplay(llm: unknown, discovery: FixtureDiscovery): Promise<ReplayResult> {
   const prisma = capturePrisma();
-  const service = { updateRunProgress: async () => undefined };
   const tables = TABLE_ORDER.map((t) => `${FIXTURE_SCHEMA}.${t}`);
   const graph = buildAgentGraph(
     llm as any,
     discovery as any,
     prisma as any,
-    service as any,
+    NO_PROGRESS,
     'replay-run',
     () => undefined,
   );

@@ -176,11 +176,11 @@ describe('failures', () => {
     expect(err).toMatchObject({ status: 404, message: 'Diagnostics are not available here.' });
   });
 
-  it('keeps the message of another failure, or says the download failed', async () => {
+  it('keeps the message of another failure, or says that Knecta did not answer', async () => {
     fetchMock.mockImplementationOnce(async () => failure(403, { code: 'FORBIDDEN', message: 'Not allowed' }));
     await expect(download()).rejects.toMatchObject({ status: 403, message: 'Not allowed', code: 'FORBIDDEN' });
     fetchMock.mockImplementationOnce(async () => new Response('<html>', { status: 502 }));
-    await expect(download()).rejects.toMatchObject({ status: 502, message: 'Download failed' });
+    await expect(download()).rejects.toMatchObject({ status: 502, message: 'Knecta did not answer in time. It may still be working; try again in a moment.' });
   });
 });
 

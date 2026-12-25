@@ -980,6 +980,11 @@ export class McpToolsService {
 
     const metadata = (completeEvent.metadata || {}) as Partial<DataAgentMessageMetadata>;
 
+    // #817: the chat of a question asked here can be opened in Knecta, and its answer stopped there
+    if (completeEvent.status === 'cancelled') {
+      return errorResult('stopped', `The answer was stopped in Knecta before it was finished. See chat ${chatId} in Knecta.`);
+    }
+
     if (completeEvent.status === 'clarification_needed') {
       const questions = (metadata.clarificationQuestions || []).map((q) => ({
         question: String(q.question ?? ''),

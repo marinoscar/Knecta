@@ -1,7 +1,11 @@
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '/api';
+import { ApiError, API_BASE_URL, UNAVAILABLE_ERROR_MESSAGE, errorFromResponse, fetchWithSession, gotNoAnswer, readJson, send, uploadWithSession } from './http';
+import { announceWork } from './workStarted';
+import type { SessionRequestInit } from './http';
 
-interface RequestOptions extends RequestInit {
-  skipAuth?: boolean;
+export { ApiError } from './http';
+export type { ApiErrorKind } from './http';
+
+interface RequestOptions extends SessionRequestInit {
   /** Sees the final successful response before its body is read (response headers such as X-Total-Count). */
   onResponse?: (response: Response) => void;
 }
@@ -22,85 +26,25 @@ class ApiService {
     endpoint: string,
     options: RequestOptions = {},
   ): Promise<T> {
-    const { skipAuth = false, onResponse, ...fetchOptions } = options;
+    const { onResponse, ...init } = options;
+    const response = await fetchWithSession(this, endpoint, init);
+    if (!response.ok) throw await errorFromResponse(response);
 
-    const headers: HeadersInit = {
-      ...fetchOptions.headers,
-    };
-
-    // Only set Content-Type for requests with a body (Fastify 5 is strict about this)
-    if (fetchOptions.body) {
-      (headers as Record<string, string>)['Content-Type'] = 'application/json';
-    }
-
-    if (!skipAuth && this.accessToken) {
-      (headers as Record<string, string>)['Authorization'] = `Bearer ${this.accessToken}`;
-    }
-
-    const response = await fetch(`${API_BASE_URL}${endpoint}`, {
-      ...fetchOptions,
-      headers,
-      credentials: 'include', // Include cookies for refresh token
-    });
-
-    if (response.status === 401 && !skipAuth) {
-      // Try to refresh token (only once, avoid infinite loops)
-      const refreshed = await this.refreshToken();
-      if (refreshed) {
-        // Update authorization header with new token and retry ONCE
-        const retryHeaders: HeadersInit = {
-          'Content-Type': 'application/json',
-          ...fetchOptions.headers,
-          'Authorization': `Bearer ${this.accessToken}`,
-        };
-
-        const retryResponse = await fetch(`${API_BASE_URL}${endpoint}`, {
-          ...fetchOptions,
-          headers: retryHeaders,
-          credentials: 'include',
-        });
-
-        if (!retryResponse.ok) {
-          const error = await retryResponse.json().catch(() => ({}));
-          throw new ApiError(
-            error.message || 'Request failed',
-            retryResponse.status,
-            error.code,
-            error.details,
-          );
-        }
-
-        onResponse?.(retryResponse);
-        if (retryResponse.status === 204) {
-          return undefined as T;
-        }
-
-        const data = await retryResponse.json();
-        return data.data ?? data;
-      }
-      throw new ApiError('Unauthorized', 401);
-    }
-
-    if (!response.ok) {
-      const error = await response.json().catch(() => ({}));
-      throw new ApiError(
-        error.message || 'Request failed',
-        response.status,
-        error.code,
-        error.details,
-      );
-    }
-
+    announceWork(endpoint, response.status);
     onResponse?.(response);
     // Handle 204 No Content
     if (response.status === 204) {
       return undefined as T;
     }
-
-    const data = await response.json();
-    return data.data ?? data;
+    return readJson<T>(response);
   }
 
+  /**
+   * True with a new token, false when the server refused the session (the
+   * token is dropped: signed out). Throws an ApiError of kind `network` or
+   * `unavailable` when the server could not say: the session may still be
+   * good, so the token is kept.
+   */
   async refreshToken(): Promise<boolean> {
     // If a refresh is already in progress, wait for it
     if (this.refreshPromise) {
@@ -118,33 +62,28 @@ class ApiService {
   }
 
   private async doRefreshToken(): Promise<boolean> {
-    try {
-      const response = await fetch(`${API_BASE_URL}/auth/refresh`, {
-        method: 'POST',
-        credentials: 'include',
-      });
+    const response = await send(`${API_BASE_URL}/auth/refresh`, {
+      method: 'POST',
+      credentials: 'include',
+    });
 
-      if (!response.ok) {
-        this.accessToken = null;
-        return false;
+    const unavailable = () => new ApiError(UNAVAILABLE_ERROR_MESSAGE, response.status, undefined, undefined, 'unavailable');
+    // 5xx, or too many requests: not an answer about the session
+    if (response.status >= 500 || response.status === 429) throw unavailable();
+
+    // Validate that we actually got a token
+    let tokenData: { accessToken?: unknown } | null = null;
+    if (response.ok) {
+      try {
+        tokenData = await readJson<{ accessToken?: unknown } | null>(response);
+      } catch (err) {
+        // Not JSON (the page of a captive portal): not an answer about the session either
+        throw gotNoAnswer(err) ? err : unavailable();
       }
-
-      const responseData = await response.json();
-      // Unwrap the { data: { accessToken } } structure from TransformInterceptor
-      const tokenData = responseData.data ?? responseData;
-
-      // Validate that we actually got a token
-      if (!tokenData.accessToken || typeof tokenData.accessToken !== 'string') {
-        this.accessToken = null;
-        return false;
-      }
-
-      this.accessToken = tokenData.accessToken;
-      return true;
-    } catch {
-      this.accessToken = null;
-      return false;
     }
+    const token = tokenData?.accessToken;
+    this.accessToken = token && typeof token === 'string' ? token : null;
+    return this.accessToken !== null;
   }
 
   /**
@@ -153,18 +92,8 @@ class ApiService {
    * Throws an ApiError on a non-2xx status.
    */
   async getRaw(endpoint: string): Promise<Response> {
-    const send = () =>
-      fetch(`${API_BASE_URL}${endpoint}`, {
-        method: 'GET',
-        headers: this.accessToken ? { Authorization: `Bearer ${this.accessToken}` } : {},
-        credentials: 'include',
-      });
-    let response = await send();
-    if (response.status === 401 && (await this.refreshToken())) response = await send();
-    if (!response.ok) {
-      const error = await response.json().catch(() => ({}));
-      throw new ApiError(error.message || 'Request failed', response.status, error.code, error.details);
-    }
+    const response = await fetchWithSession(this, endpoint, { method: 'GET' });
+    if (!response.ok) throw await errorFromResponse(response);
     return response;
   }
 
@@ -199,18 +128,6 @@ class ApiService {
 
   delete<T>(endpoint: string, options?: RequestOptions) {
     return this.request<T>(endpoint, { ...options, method: 'DELETE' });
-  }
-}
-
-export class ApiError extends Error {
-  constructor(
-    message: string,
-    public status: number,
-    public code?: string,
-    public details?: unknown,
-  ) {
-    super(message);
-    this.name = 'ApiError';
   }
 }
 
@@ -278,6 +195,7 @@ import type {
   HomeSummary,
   AgentMode,
   AnswerNowResponse,
+  StopAnswerResponse,
   DataAgentFeatures,
 } from '../types';
 
@@ -466,8 +384,14 @@ export async function updateSemanticModel(
   );
 }
 
-export async function deleteSemanticModel(id: string): Promise<void> {
-  await api.delete<void>(`/semantic-models/${id}`);
+/** Starts the deletion in the background (202): the model comes back `deleting`, with its `deletion`. */
+export async function deleteSemanticModel(id: string): Promise<SemanticModel> {
+  return api.delete<SemanticModel>(`/semantic-models/${id}`);
+}
+
+/** Continues a deletion that stopped (202; 409 `DELETION_RUNNING`). */
+export async function continueSemanticModelDeletion(id: string): Promise<SemanticModel> {
+  return api.post<SemanticModel>(`/semantic-models/${id}/deletion/continue`);
 }
 
 export async function validateSemanticModel(model: Record<string, unknown>): Promise<SemanticModelValidation> {
@@ -800,6 +724,14 @@ export async function answerResearchNow(chatId: string, messageId: string): Prom
   return api.post<AnswerNowResponse>(`/data-agent/chats/${chatId}/messages/${messageId}/answer-now`, {});
 }
 
+/**
+ * Stop an answer that is being written (#817); it keeps what was written and
+ * ends as `cancelled`. 409 `ANSWER_NOT_RUNNING` when nothing writes it.
+ */
+export async function stopDataAgentAnswer(chatId: string, messageId: string): Promise<StopAnswerResponse> {
+  return api.post<StopAnswerResponse>(`/data-agent/chats/${chatId}/messages/${messageId}/stop`, {});
+}
+
 /** Data Agent switches for the chat (DA4.15): Deep research, web search, suggestions. */
 export async function getDataAgentFeatures(): Promise<DataAgentFeatures> {
   return api.get<DataAgentFeatures>('/data-agent/features');
@@ -932,28 +864,15 @@ export async function getDataImport(id: string): Promise<DataImport> {
   return api.get<DataImport>(`/data-imports/${id}`);
 }
 
-export async function uploadDataImportFile(file: File, name?: string): Promise<DataImport> {
+/** `onProgress`: how much of the file has been sent, 0 to 100. The answer comes once Knecta has also read it. */
+export async function uploadDataImportFile(file: File, name?: string, onProgress: (percent: number) => void = () => undefined): Promise<DataImport> {
   const formData = new FormData();
   formData.append('file', file);
   if (name) formData.append('name', name);
 
-  const token = api.getAccessToken();
-  const response = await fetch(`${API_BASE_URL}/data-imports/upload`, {
-    method: 'POST',
-    headers: {
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    },
-    credentials: 'include',
-    body: formData,
-  });
-
-  if (!response.ok) {
-    const error = await response.json().catch(() => ({}));
-    throw new Error((error as { message?: string }).message || `Upload failed: ${response.status}`);
-  }
-
-  const data = await response.json();
-  return data.data ?? data;
+  const response = await uploadWithSession(api, '/data-imports/upload', formData, onProgress);
+  if (!response.ok) throw await errorFromResponse(response);
+  return readJson<DataImport>(response);
 }
 
 export async function getDataImportPreview(id: string): Promise<unknown> {

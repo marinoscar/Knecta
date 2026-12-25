@@ -1,13 +1,19 @@
-import { useState, useCallback, useRef } from 'react';
-import { answerResearchNow, getDataChat, sendDataAgentMessage, updateDataChat } from '../services/api';
-import { ONTOLOGY_DELETING, ONTOLOGY_NOT_AVAILABLE, hasErrorCode } from '../services/errorCodes';
-import { api } from '../services/api';
-import type { AgentMode, DataChat, DataChatMessage, DataAgentStreamEvent } from '../types';
+import { useState, useCallback, useEffect, useRef } from 'react';
+import { api, answerResearchNow, getDataChat, sendDataAgentMessage, stopDataAgentAnswer, updateDataChat } from '../services/api';
+import { ANSWER_IN_PROGRESS, ANSWER_NOT_RUNNING, ONTOLOGY_DELETING, ONTOLOGY_NOT_AVAILABLE, hasErrorCode, hasErrorStatus } from '../services/errorCodes';
+import { errorFromResponse, fetchWithSession, gotNoAnswer, readBody } from '../services/http';
+import type { AgentMode, DataAgentActivityRecord, DataChat, DataChatMessage, DataAgentStreamEvent } from '../types';
 import type { AnswerNowState } from '../components/data-agent/ResearchRunPanel';
+import { answerErrorText } from '../components/data-agent/answerError';
+import { activityEventsFromMetadata } from '../components/data-agent/progressFeed';
 import { useNotifications } from '../contexts/NotificationContext';
+import { usePolling } from './usePolling';
 
 /** Streamed answer text is flushed to state at most this often (ms), not per token. */
 export const CHUNK_FLUSH_MS = 50;
+
+/** Stop did not reach the answer. */
+export const STOP_FAILED_MESSAGE = 'This answer could not be stopped. It is still being written.';
 
 export interface PreferenceSuggestion {
   key: string;
@@ -17,14 +23,19 @@ export interface PreferenceSuggestion {
   source?: 'auto_captured' | 'auto_assumed';
 }
 
+type AutoSavedPreference = { key: string; value: string; source?: 'auto_captured' | 'auto_assumed' };
+
 interface UseDataChatResult {
   chat: DataChat | null;
   messages: DataChatMessage[];
   isLoading: boolean;
+  /** An answer of this chat is being written, on the stream or while the page catches up with it. */
   isStreaming: boolean;
+  /** The page lost the answer being written and asks for it again every few seconds (#817). */
+  connectionLost: boolean;
   streamEvents: DataAgentStreamEvent[];
   preferenceSuggestions: PreferenceSuggestion[];
-  autoSavedPreferences: Array<{ key: string; value: string; source?: 'auto_captured' | 'auto_assumed' }>;
+  autoSavedPreferences: AutoSavedPreference[];
   error: string | null;
   /**
    * The chat's ontology is switched off for the Data Agent: the chat stays
@@ -34,6 +45,7 @@ interface UseDataChatResult {
   ontologyUnavailable: boolean;
   /** Why it is unavailable: the ontology is being deleted, and this chat with it (#751). */
   ontologyDeleting: boolean;
+  /** Opens a chat: from here on the state above is that chat's. */
   loadChat: (id: string) => Promise<void>;
   /** `mode` defaults to Standard; `deep_research` runs Deep research (DA4.16). */
   sendMessage: (content: string, mode?: AgentMode) => Promise<void>;
@@ -42,397 +54,590 @@ interface UseDataChatResult {
   answerNowState: AnswerNowState;
   changeProvider: (provider: string) => Promise<void>;
   toggleWebSearch: () => Promise<void>;
+  /** Stops the answer on the server and keeps what was written. */
   cancelStream: () => void;
   clearError: () => void;
   clearPreferenceSuggestions: () => void;
   clearAutoSavedPreferences: () => void;
 }
 
+/** An answer that is written with no stream open here: the chat is read again until it ends. */
+interface CatchUp {
+  messageId: string;
+  /** The stream dropped, was refused or never opened; false for a chat opened during its answer. */
+  lost: boolean;
+  /** The stream request got no answer, so it may never have reached Knecta. */
+  unreached: boolean;
+}
+
+/** What the page holds about one chat; kept while another chat is open (#817). */
+interface ChatState {
+  chat: DataChat | null;
+  messages: DataChatMessage[];
+  isLoading: boolean;
+  isStreaming: boolean;
+  catchUp: CatchUp | null;
+  streamEvents: DataAgentStreamEvent[];
+  preferenceSuggestions: PreferenceSuggestion[];
+  autoSavedPreferences: AutoSavedPreference[];
+  loadError: string | null;
+  error: string | null;
+  refusedAsUnavailable: boolean;
+  refusedAsDeleting: boolean;
+  answerNowState: AnswerNowState;
+}
+
+const EMPTY: ChatState = {
+  chat: null,
+  messages: [],
+  isLoading: false,
+  isStreaming: false,
+  catchUp: null,
+  streamEvents: [],
+  preferenceSuggestions: [],
+  autoSavedPreferences: [],
+  loadError: null,
+  error: null,
+  refusedAsUnavailable: false,
+  refusedAsDeleting: false,
+  answerNowState: 'idle',
+};
+
+/** One stream request and the text it has not shown yet. */
+interface StreamRun {
+  messageId: string;
+  controller: AbortController;
+  /** The server answered the request, so the answer is written with or without this page. */
+  answered: boolean;
+  /** Stop was pressed: nothing that still arrives counts. */
+  stopped: boolean;
+  /** `message_complete` or `message_error` arrived. */
+  ended: boolean;
+  /** Deltas are buffered and flushed in batches. */
+  pending: string;
+  timer: ReturnType<typeof setTimeout> | null;
+}
+
+type Patch = Partial<ChatState> | ((state: ChatState) => Partial<ChatState>);
+
+const errorText = (err: unknown, fallback: string): string => (err instanceof Error && err.message ? err.message : fallback);
+
+/** The stored message as the API creates it: no stream request has claimed it. */
+const isUnclaimed = (message: DataChatMessage): boolean =>
+  message.metadata !== undefined && message.metadata !== null && Object.keys(message.metadata).every((key) => key === 'mode');
+
+/** The events of a dropped stream, followed by the stored activity that is newer than them. */
+function withStoredActivity(events: DataAgentStreamEvent[], stored: DataAgentActivityRecord[] | undefined): DataAgentStreamEvent[] {
+  if (events.length === 0 || !stored?.length) return events;
+  let last = -1;
+  let startedAt = events[0].receivedAt ?? Date.now();
+  for (const e of events) {
+    if (e.type !== 'activity' || typeof e.atMs !== 'number') continue;
+    last = Math.max(last, e.atMs);
+    if (e.receivedAt !== undefined) startedAt = Math.min(startedAt, e.receivedAt - e.atMs);
+  }
+  const { clientMessageId } = events[0];
+  const newer = activityEventsFromMetadata(stored)
+    .filter((e) => (e.atMs ?? 0) > last)
+    .map((e) => ({ ...e, receivedAt: startedAt + (e.atMs ?? 0), clientMessageId }));
+  return newer.length ? [...events, ...newer] : events;
+}
+
+/**
+ * The open chat of the Data Agent. State is kept per chat, so an answer goes
+ * on in one chat while another one is read or asked. An answer whose stream
+ * is lost, or that was already being written when the chat was opened, is
+ * followed by reading the chat again until it ends (#817).
+ */
 export function useDataChat(): UseDataChatResult {
   const { notify } = useNotifications();
   const notifyRef = useRef(notify);
   notifyRef.current = notify;
 
-  const [chat, setChat] = useState<DataChat | null>(null);
-  const [messages, setMessages] = useState<DataChatMessage[]>([]);
-  const [isLoading, setIsLoading] = useState(false);
-  const [isStreaming, setIsStreaming] = useState(false);
-  const [streamEvents, setStreamEvents] = useState<DataAgentStreamEvent[]>([]);
-  const [preferenceSuggestions, setPreferenceSuggestions] = useState<PreferenceSuggestion[]>([]);
-  const [autoSavedPreferences, setAutoSavedPreferences] = useState<
-    Array<{ key: string; value: string; source?: 'auto_captured' | 'auto_assumed' }>
-  >([]);
-  const [error, setError] = useState<string | null>(null);
-  const [refusedAsUnavailable, setRefusedAsUnavailable] = useState(false);
-  const [refusedAsDeleting, setRefusedAsDeleting] = useState(false);
-  const [answerNowState, setAnswerNowState] = useState<AnswerNowState>('idle');
-  const abortControllerRef = useRef<AbortController | null>(null);
-  const chatRef = useRef<DataChat | null>(null);
-  // Streamed answer text: deltas are buffered and flushed in batches
-  const assistantIdRef = useRef<string | null>(null);
-  const pendingChunkRef = useRef('');
-  const flushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [chats, setChats] = useState<Record<string, ChatState>>({});
+  // The same value, ahead of the render, for code that runs between two of them
+  const chatsRef = useRef(chats);
+  const [openId, setOpenId] = useState<string | null>(null);
+  const openIdRef = useRef<string | null>(null);
 
-  /** Append buffered `message_chunk` text to the assistant message (one state update). */
-  const flushChunks = useCallback(() => {
-    if (flushTimerRef.current) {
-      clearTimeout(flushTimerRef.current);
-      flushTimerRef.current = null;
-    }
-    const pending = pendingChunkRef.current;
-    const id = assistantIdRef.current;
-    pendingChunkRef.current = '';
-    if (!pending || !id) return;
-    setMessages((prev) =>
-      prev.map((m) => (m.id === id ? { ...m, content: m.content + pending } : m)),
-    );
+  const runs = useRef(new Map<string, StreamRun>());
+  /** Chats whose question is on its way to the API. */
+  const sending = useRef(new Set<string>());
+  const mounted = useRef(true);
+
+  const stateOf = useCallback((chatId: string): ChatState => chatsRef.current[chatId] ?? EMPTY, []);
+
+  const patch = useCallback((chatId: string, change: Patch) => {
+    const before = chatsRef.current[chatId] ?? EMPTY;
+    const next = { ...before, ...(typeof change === 'function' ? change(before) : change) };
+    chatsRef.current = { ...chatsRef.current, [chatId]: next };
+    if (mounted.current) setChats(chatsRef.current);
+  }, []);
+
+  /** Changes the open chat's state. */
+  const patchOpen = useCallback(
+    (change: Patch) => {
+      if (openIdRef.current) patch(openIdRef.current, change);
+    },
+    [patch],
+  );
+
+  const patchMessage = useCallback(
+    (chatId: string, messageId: string, change: (message: DataChatMessage) => DataChatMessage) =>
+      patch(chatId, (s) => ({ messages: s.messages.map((m) => (m.id === messageId ? change(m) : m)) })),
+    [patch],
+  );
+
+  // A stream belongs to the page: leaving it closes them all. The server goes on writing.
+  useEffect(() => {
+    mounted.current = true;
+    const open = runs.current;
+    return () => {
+      mounted.current = false;
+      for (const run of open.values()) {
+        if (run.timer) clearTimeout(run.timer);
+        // One that has no answer yet is closed when it gets one: the server must hear of the question
+        if (run.answered) run.controller.abort();
+      }
+    };
   }, []);
 
   /** Drop buffered text: the full text that just arrived replaces it. */
-  const discardChunks = useCallback(() => {
-    if (flushTimerRef.current) {
-      clearTimeout(flushTimerRef.current);
-      flushTimerRef.current = null;
-    }
-    pendingChunkRef.current = '';
+  const discardChunks = useCallback((run: StreamRun) => {
+    if (run.timer) clearTimeout(run.timer);
+    run.timer = null;
+    run.pending = '';
   }, []);
 
-  // Keep chatRef in sync with chat state
-  chatRef.current = chat;
+  /** Append buffered `message_chunk` text to the assistant message (one state update). */
+  const flushChunks = useCallback(
+    (chatId: string, run: StreamRun) => {
+      const { pending } = run;
+      discardChunks(run);
+      if (pending) patchMessage(chatId, run.messageId, (m) => ({ ...m, content: m.content + pending }));
+    },
+    [discardChunks, patchMessage],
+  );
 
-  const loadChat = useCallback(async (id: string) => {
-    setIsLoading(true);
-    setError(null);
-    setRefusedAsUnavailable(false);
-    setRefusedAsDeleting(false);
-    try {
-      const data = await getDataChat(id);
-      setChat(data);
-      setMessages(data.messages || []);
-    } catch (err) {
-      const message =
-        err instanceof Error ? err.message : 'Failed to load chat';
-      setError(message);
-    } finally {
-      setIsLoading(false);
-    }
+  /** Tells the person that an answer ended; nothing for a question back or a stopped answer. */
+  const announceEnd = useCallback((chatId: string, status: DataChatMessage['status'], text: string | null | undefined) => {
+    if (status !== 'complete' && status !== 'failed') return;
+    const failed = status === 'failed';
+    void notifyRef.current({
+      title: failed ? 'Analysis Failed' : 'Analysis Complete',
+      body: failed ? text || 'An error occurred.' : (text || 'Your query has been answered.').slice(0, 120),
+      module: 'data-agent',
+      severity: failed ? 'error' : 'success',
+      clickUrl: `/agent/${chatId}`,
+    });
   }, []);
 
-  const sendMessage = useCallback(
-    async (content: string, mode: AgentMode = 'standard') => {
-      if (!chat || isStreaming) return;
+  const handleEvent = useCallback(
+    (chatId: string, run: StreamRun, event: DataAgentStreamEvent) => {
+      const { messageId } = run;
+      // Answer text deltas: buffer and flush in batches. They are not kept in
+      // streamEvents, so a token never re-renders the phases.
+      if (event.type === 'message_chunk') {
+        run.pending += event.content || '';
+        if (!run.timer) run.timer = setTimeout(() => flushChunks(chatId, run), CHUNK_FLUSH_MS);
+        return;
+      }
 
-      setError(null);
-      setAnswerNowState('idle');
-      setStreamEvents([]);
-      setPreferenceSuggestions([]);
-      setAutoSavedPreferences([]);
+      patch(chatId, (s) => ({ streamEvents: [...s.streamEvents, event] }));
 
-      try {
-        // Step 1: Send message to backend (creates user + assistant placeholder)
-        const { userMessage, assistantMessage } = await sendDataAgentMessage(
-          chat.id,
-          content,
-          mode,
-        );
+      switch (event.type) {
+        case 'text':
+          // The full answer replaces any streamed (or partial) text
+          discardChunks(run);
+          patchMessage(chatId, messageId, (m) => ({ ...m, content: event.content || '' }));
+          break;
 
-        // Step 2: Add user message to local state immediately
-        const newUserMessage: DataChatMessage = {
-          id: userMessage.id,
-          chatId: chat.id,
-          role: 'user',
-          content,
-          status: 'complete',
-          createdAt: new Date().toISOString(),
-        };
+        case 'clarification_requested':
+          patchMessage(chatId, messageId, (m) => ({
+            ...m,
+            status: 'clarification_needed',
+            metadata: { ...m.metadata, clarificationQuestions: event.questions },
+          }));
+          break;
 
-        const placeholderAssistant: DataChatMessage = {
-          id: assistantMessage.id,
-          chatId: chat.id,
-          role: 'assistant',
-          content: '',
-          status: 'generating',
-          // The research view shows from the first event; the stored message says the same (DA4.15)
-          ...(mode === 'deep_research' ? { metadata: { mode } } : {}),
-          createdAt: new Date().toISOString(),
-        };
-
-        setMessages((prev) => [...prev, newUserMessage, placeholderAssistant]);
-        assistantIdRef.current = assistantMessage.id;
-        discardChunks();
-        setIsStreaming(true);
-
-        // Step 3: Start SSE stream (with StrictMode delay)
-        const abortController = new AbortController();
-        abortControllerRef.current = abortController;
-
-        // Small delay for React StrictMode double-fire prevention
-        await new Promise((resolve) => setTimeout(resolve, 100));
-        if (abortController.signal.aborted) return;
-
-        const token = api.getAccessToken();
-        const response = await fetch(
-          `/api/data-agent/chats/${chat.id}/messages/${assistantMessage.id}/stream`,
-          {
-            method: 'POST',
-            headers: {
-              Authorization: `Bearer ${token}`,
-            },
-            signal: abortController.signal,
-          },
-        );
-
-        if (!response.ok) {
-          const body = await response.json().catch(() => ({}));
-          throw Object.assign(new Error(body?.message || `Stream failed: ${response.status}`), { code: body?.code });
+        case 'message_complete': {
+          run.ended = true;
+          discardChunks(run);
+          const status = (event.status || 'complete') as DataChatMessage['status'];
+          patchMessage(chatId, messageId, (m) => ({
+            ...m,
+            content: event.content || m.content,
+            status,
+            metadata: event.metadata as DataChatMessage['metadata'],
+          }));
+          announceEnd(chatId, status, event.content);
+          break;
         }
 
-        // Step 4: Parse SSE stream
+        case 'message_error': {
+          run.ended = true;
+          discardChunks(run);
+          const text = event.message || 'An error occurred';
+          patchMessage(chatId, messageId, (m) => ({ ...m, content: text, status: 'failed' }));
+          patch(chatId, { error: event.message || 'Agent error' });
+          announceEnd(chatId, 'failed', event.message);
+          break;
+        }
+
+        case 'preference_suggested':
+          if (Array.isArray(event.suggestions)) patch(chatId, { preferenceSuggestions: event.suggestions });
+          break;
+
+        case 'preference_auto_saved':
+          if (Array.isArray(event.preferences)) patch(chatId, { autoSavedPreferences: event.preferences });
+          break;
+      }
+    },
+    [patch, patchMessage, flushChunks, discardChunks, announceEnd],
+  );
+
+  /** A send or a stream that the ontology's state refused; false for any other error. */
+  const refusedByOntology = useCallback(
+    (chatId: string, err: unknown): boolean => {
+      if (hasErrorCode(err, ONTOLOGY_DELETING)) {
+        patch(chatId, { refusedAsDeleting: true });
+        return true;
+      }
+      if (!hasErrorCode(err, ONTOLOGY_NOT_AVAILABLE)) return false;
+      // The chat shows a notice and a disabled composer instead of an error banner.
+      patch(chatId, { refusedAsUnavailable: true });
+      // Switched off or being deleted: the chat was opened before, so ask what its ontology is now.
+      getDataChat(chatId).then(
+        (now) => {
+          if (now) patch(chatId, (s) => (s.chat ? { chat: { ...s.chat, ontology: now.ontology } } : {}));
+        },
+        () => undefined,
+      );
+      return true;
+    },
+    [patch],
+  );
+
+  /** Runs the agent for a pending message and follows it to its end, or to the loss of the stream. */
+  const followStream = useCallback(
+    async (chatId: string, messageId: string) => {
+      const run: StreamRun = { messageId, controller: new AbortController(), answered: false, stopped: false, ended: false, pending: '', timer: null };
+      runs.current.set(chatId, run);
+      const { signal } = run.controller;
+      let lost: { unreached: boolean } | null = null;
+      try {
+        const response = await fetchWithSession(api, `/data-agent/chats/${chatId}/messages/${messageId}/stream`, { method: 'POST', signal });
+        run.answered = true;
+        if (!mounted.current) {
+          run.controller.abort();
+          return;
+        }
+        if (!response.ok) throw await errorFromResponse(response);
+        patch(chatId, { catchUp: null });
+
         const reader = response.body!.getReader();
         const decoder = new TextDecoder();
         let buffer = '';
-
         while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-
+          const { done, value } = await readBody(() => reader.read());
+          if (done || run.stopped) break;
           buffer += decoder.decode(value, { stream: true });
-
-          // Parse SSE events (separated by \n\n)
+          // SSE events are separated by an empty line
           const parts = buffer.split('\n\n');
           buffer = parts.pop() || '';
-
           for (const part of parts) {
-            // Skip keep-alive comments
-            if (part.startsWith(':')) continue;
-
-            if (part.startsWith('data: ')) {
-              try {
-                const event: DataAgentStreamEvent = {
-                  ...JSON.parse(part.slice(6)),
-                  // Arrival time and answer, for the progress feed's step timings (#357)
-                  receivedAt: Date.now(),
-                  clientMessageId: assistantMessage.id,
-                };
-
-                // Answer text deltas: buffer and flush in batches. They are not
-                // kept in streamEvents, so a token never re-renders the phases.
-                if (event.type === 'message_chunk') {
-                  pendingChunkRef.current += event.content || '';
-                  if (!flushTimerRef.current) {
-                    flushTimerRef.current = setTimeout(flushChunks, CHUNK_FLUSH_MS);
-                  }
-                  continue;
-                }
-
-                setStreamEvents((prev) => [...prev, event]);
-
-                // Handle specific events
-                switch (event.type) {
-                  case 'text':
-                    // The full answer replaces any streamed (or partial) text
-                    discardChunks();
-                    // Update assistant message content
-                    setMessages((prev) =>
-                      prev.map((m) =>
-                        m.id === assistantMessage.id
-                          ? { ...m, content: event.content || '' }
-                          : m,
-                      ),
-                    );
-                    break;
-
-                  case 'clarification_requested':
-                    setMessages((prev) =>
-                      prev.map((m) =>
-                        m.id === assistantMessage.id
-                          ? {
-                              ...m,
-                              status: 'clarification_needed' as const,
-                              metadata: {
-                                ...m.metadata,
-                                clarificationQuestions: event.questions,
-                              },
-                            }
-                          : m,
-                      ),
-                    );
-                    break;
-
-                  case 'message_complete':
-                    discardChunks();
-                    setMessages((prev) =>
-                      prev.map((m) =>
-                        m.id === assistantMessage.id
-                          ? {
-                              ...m,
-                              content: event.content || m.content,
-                              status: ((event.status as any) || 'complete') as DataChatMessage['status'],
-                              metadata: event.metadata as any,
-                            }
-                          : m,
-                      ),
-                    );
-                    // Send browser notification (skip for clarification requests)
-                    if ((event as any).status !== 'clarification_needed') {
-                      notifyRef.current({
-                        title: 'Analysis Complete',
-                        body: ((event as any).content || 'Your query has been answered.').slice(0, 120),
-                        module: 'data-agent',
-                        severity: 'success',
-                        clickUrl: chatRef.current ? `/agent/${chatRef.current.id}` : undefined,
-                      });
-                    }
-                    break;
-
-                  case 'message_error':
-                    discardChunks();
-                    setMessages((prev) =>
-                      prev.map((m) =>
-                        m.id === assistantMessage.id
-                          ? {
-                              ...m,
-                              content: event.message || 'An error occurred',
-                              status: 'failed' as const,
-                            }
-                          : m,
-                      ),
-                    );
-                    setError(event.message || 'Agent error');
-                    notifyRef.current({
-                      title: 'Analysis Failed',
-                      body: (event as any).message || 'An error occurred.',
-                      module: 'data-agent',
-                      severity: 'error',
-                      clickUrl: chatRef.current ? `/agent/${chatRef.current.id}` : undefined,
-                    });
-                    break;
-
-                  case 'preference_suggested':
-                    if (event.suggestions && Array.isArray(event.suggestions)) {
-                      setPreferenceSuggestions(event.suggestions as PreferenceSuggestion[]);
-                    }
-                    break;
-
-                  case 'preference_auto_saved':
-                    if (event.preferences && Array.isArray(event.preferences)) {
-                      setAutoSavedPreferences(
-                        event.preferences as Array<{
-                          key: string;
-                          value: string;
-                          source?: 'auto_captured' | 'auto_assumed';
-                        }>,
-                      );
-                    }
-                    break;
-                }
-              } catch {
-                // Ignore malformed SSE data
-              }
+            // Anything else is a keep-alive comment
+            if (!part.startsWith('data: ')) continue;
+            let event: DataAgentStreamEvent;
+            try {
+              event = JSON.parse(part.slice(6));
+            } catch {
+              continue;
             }
+            // Arrival time and answer, for the progress feed's step timings (#357)
+            handleEvent(chatId, run, { ...event, receivedAt: Date.now(), clientMessageId: messageId });
           }
         }
-      } catch (err: any) {
-        if (hasErrorCode(err, ONTOLOGY_DELETING)) {
-          setRefusedAsDeleting(true);
-        } else if (hasErrorCode(err, ONTOLOGY_NOT_AVAILABLE)) {
-          // The chat shows a notice and a disabled composer instead of an error banner.
-          setRefusedAsUnavailable(true);
-          // Switched off or being deleted: the chat was opened before, so ask what its ontology is now.
-          getDataChat(chat.id).then(
-            (now) => setChat((prev) => (prev && now && prev.id === now.id ? { ...prev, ontology: now.ontology } : prev)),
-            () => undefined,
-          );
-        } else if (err.name !== 'AbortError') {
-          setError(err.message || 'Failed to send message');
+        if (!run.ended) lost = { unreached: false };
+      } catch (err) {
+        if (hasErrorCode(err, ANSWER_IN_PROGRESS)) lost = { unreached: false };
+        // Also a connection that broke off after the answer ended: nothing is missing then
+        else if (gotNoAnswer(err)) lost = run.ended ? null : { unreached: !run.answered };
+        else if (!run.stopped) {
+          const text = errorText(err, 'The answer could not be started');
+          const refused = refusedByOntology(chatId, err);
+          patchMessage(chatId, messageId, (m) => (m.status === 'generating' ? { ...m, content: m.content || text, status: 'failed' } : m));
+          patch(chatId, { catchUp: null, ...(refused ? {} : { error: text }) });
         }
       } finally {
-        // Text still buffered when the stream ends (a dropped connection) is kept
-        flushChunks();
-        setIsStreaming(false);
-        abortControllerRef.current = null;
+        // After Stop the state is `cancelStream`'s, and maybe already that of a new question
+        if (runs.current.get(chatId) === run) {
+          runs.current.delete(chatId);
+          // Text still buffered when the stream breaks off is kept
+          flushChunks(chatId, run);
+          if (!lost) patch(chatId, { isStreaming: false });
+          else if (mounted.current) patch(chatId, { catchUp: { messageId, lost: true, unreached: lost.unreached } });
+        }
       }
     },
-    [chat, isStreaming, flushChunks, discardChunks],
+    [patch, patchMessage, flushChunks, handleEvent, refusedByOntology],
+  );
+
+  /** Takes the chat as the API has it while the page catches up with an answer; ends when the answer has. */
+  const applyStored = useCallback(
+    (chatId: string, catchUp: CatchUp, stored: DataChat) => {
+      const messages = stored.messages ?? [];
+      const answer = messages.find((m) => m.id === catchUp.messageId);
+      if (answer?.status === 'generating') {
+        // The stream request never arrived: send it again, or nobody writes this answer
+        if (catchUp.unreached && isUnclaimed(answer)) {
+          void followStream(chatId, answer.id);
+          return;
+        }
+        patch(chatId, (s) => ({
+          chat: stored,
+          messages: messages.map((m) =>
+            m.id === answer.id ? { ...m, content: m.content || (s.messages.find((shown) => shown.id === m.id)?.content ?? '') } : m,
+          ),
+          streamEvents: withStoredActivity(s.streamEvents, answer.metadata?.activity),
+        }));
+        return;
+      }
+      const failure = answer?.status === 'failed' ? answerErrorText(answer.metadata?.error) ?? answer.content : null;
+      patch(chatId, (s) => ({
+        chat: stored,
+        messages,
+        isStreaming: false,
+        catchUp: null,
+        // The stored activity covers what the dropped stream did not bring
+        streamEvents: answer?.metadata?.activity?.length ? [] : s.streamEvents,
+        ...(failure ? { error: failure } : {}),
+      }));
+      if (answer) announceEnd(chatId, answer.status, failure ?? answer.content);
+    },
+    [patch, followStream, announceEnd],
+  );
+
+  /** Reads a chat whose answer the page catches up with; rejects when Knecta did not answer. */
+  const readAnswer = useCallback(
+    async (chatId: string) => {
+      const { catchUp } = stateOf(chatId);
+      if (!catchUp || runs.current.has(chatId)) return;
+      let stored: DataChat;
+      try {
+        stored = await getDataChat(chatId);
+      } catch (err) {
+        // The chat was deleted: nothing is left to wait for
+        if (!hasErrorStatus(err, 404)) throw err;
+        if (stateOf(chatId).catchUp !== catchUp) return;
+        const text = errorText(err, 'This chat no longer exists');
+        patchMessage(chatId, catchUp.messageId, (m) => ({ ...m, content: text, status: 'failed' }));
+        patch(chatId, { isStreaming: false, catchUp: null, error: text });
+        return;
+      }
+      // Stopped, asked again or found meanwhile
+      if (!mounted.current || stateOf(chatId).catchUp !== catchUp || runs.current.has(chatId)) return;
+      applyStored(chatId, catchUp, stored);
+    },
+    [stateOf, patch, patchMessage, applyStored],
+  );
+
+  const behind = Object.keys(chats).filter((id) => chats[id].catchUp);
+  const { failing } = usePolling(() => Promise.all(behind.map(readAnswer)), { active: behind.length > 0 });
+
+  const loadChat = useCallback(
+    async (id: string) => {
+      openIdRef.current = id;
+      setOpenId(id);
+      const before = stateOf(id).messages;
+      patch(id, { isLoading: true, loadError: null, refusedAsUnavailable: false, refusedAsDeleting: false });
+      try {
+        const data = await getDataChat(id);
+        const now = stateOf(id);
+        if (now.catchUp && !runs.current.has(id)) {
+          applyStored(id, now.catchUp, data);
+        } else if (runs.current.has(id) || sending.current.has(id) || now.messages !== before) {
+          // Asked, written or stopped here since: this page knows more than the answer to this request
+          patch(id, { chat: data });
+        } else {
+          const messages = data.messages || [];
+          const last = messages[messages.length - 1];
+          const writing = last?.role === 'assistant' && last.status === 'generating';
+          patch(id, {
+            chat: data,
+            messages,
+            isStreaming: writing,
+            catchUp: writing ? { messageId: last.id, lost: false, unreached: false } : null,
+          });
+        }
+      } catch (err) {
+        patch(id, { loadError: errorText(err, 'Failed to load chat') });
+      } finally {
+        patch(id, { isLoading: false });
+      }
+    },
+    [stateOf, patch, applyStored],
+  );
+
+  const sendMessage = useCallback(
+    async (content: string, mode: AgentMode = 'standard') => {
+      const chatId = openIdRef.current;
+      if (!chatId || sending.current.has(chatId)) return;
+      const { chat, isStreaming } = stateOf(chatId);
+      if (!chat || isStreaming) return;
+
+      sending.current.add(chatId);
+      patch(chatId, {
+        loadError: null,
+        error: null,
+        answerNowState: 'idle',
+        streamEvents: [],
+        preferenceSuggestions: [],
+        autoSavedPreferences: [],
+      });
+
+      let messageId: string;
+      try {
+        // Creates the question and the pending answer
+        const { userMessage, assistantMessage } = await sendDataAgentMessage(chatId, content, mode);
+        messageId = assistantMessage.id;
+        const createdAt = new Date().toISOString();
+        patch(chatId, (s) => ({
+          isStreaming: true,
+          messages: [
+            ...s.messages,
+            { id: userMessage.id, chatId, role: 'user', content, status: 'complete', createdAt },
+            {
+              id: messageId,
+              chatId,
+              role: 'assistant',
+              content: '',
+              status: 'generating',
+              // The research view shows from the first event; the stored message says the same (DA4.15)
+              ...(mode === 'deep_research' ? { metadata: { mode } } : {}),
+              createdAt,
+            },
+          ],
+        }));
+      } catch (err) {
+        if (!refusedByOntology(chatId, err)) patch(chatId, { error: errorText(err, 'Failed to send message') });
+        return;
+      } finally {
+        sending.current.delete(chatId);
+      }
+      await followStream(chatId, messageId);
+    },
+    [stateOf, patch, refusedByOntology, followStream],
   );
 
   const changeProvider = useCallback(
     async (provider: string) => {
-      if (!chat) return;
+      const chatId = openIdRef.current;
+      if (!chatId || !stateOf(chatId).chat) return;
       try {
-        const updated = await updateDataChat(chat.id, { llmProvider: provider });
-        setChat((prev) => prev ? { ...prev, llmProvider: updated.llmProvider } : prev);
+        const updated = await updateDataChat(chatId, { llmProvider: provider });
+        patch(chatId, (s) => (s.chat ? { chat: { ...s.chat, llmProvider: updated.llmProvider } } : {}));
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Failed to update provider');
+        patch(chatId, { error: errorText(err, 'Failed to update provider') });
       }
     },
-    [chat],
+    [stateOf, patch],
   );
 
   const toggleWebSearch = useCallback(async () => {
-    if (!chat) return;
-    const newValue = chat.webSearchEnabled === true ? false : true;
+    const chatId = openIdRef.current;
+    const chat = chatId ? stateOf(chatId).chat : null;
+    if (!chatId || !chat) return;
+    const webSearchEnabled = chat.webSearchEnabled !== true;
     try {
-      await updateDataChat(chat.id, { webSearchEnabled: newValue });
-      setChat((prev) => prev ? { ...prev, webSearchEnabled: newValue } : prev);
+      await updateDataChat(chatId, { webSearchEnabled });
+      patch(chatId, (s) => (s.chat ? { chat: { ...s.chat, webSearchEnabled } } : {}));
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to update web search setting');
+      patch(chatId, { error: errorText(err, 'Failed to update web search setting') });
     }
-  }, [chat]);
+  }, [stateOf, patch]);
+
+  /** Stop did not work: what is stored now, and the page goes on following an answer that is still written. */
+  const resumeAfterStop = useCallback(
+    async (chatId: string, messageId: string, err: unknown) => {
+      const notRunning = hasErrorCode(err, ANSWER_NOT_RUNNING);
+      const stored = notRunning ? await getDataChat(chatId).catch(() => null) : null;
+      const now = stateOf(chatId);
+      // Another question was asked since: this answer is found with the next load
+      if (!mounted.current || now.isStreaming || now.messages[now.messages.length - 1]?.id !== messageId) return;
+      const answer = stored?.messages?.find((m) => m.id === messageId);
+      // Stopped before the server had started it: nobody writes it
+      if (answer?.status === 'generating' && isUnclaimed(answer)) return;
+      const catchUp: CatchUp = { messageId, lost: !notRunning, unreached: false };
+      patchMessage(chatId, messageId, (m) => ({ ...m, status: 'generating', interrupted: undefined }));
+      patch(chatId, { isStreaming: true, catchUp });
+      if (stored) applyStored(chatId, catchUp, stored);
+      if (stateOf(chatId).catchUp) patch(chatId, { error: STOP_FAILED_MESSAGE });
+    },
+    [stateOf, patch, patchMessage, applyStored],
+  );
 
   const cancelStream = useCallback(() => {
-    abortControllerRef.current?.abort();
-    // Keep what was written so far, marked as interrupted
-    flushChunks();
-    const id = assistantIdRef.current;
-    if (id) {
-      setMessages((prev) =>
-        prev.map((m) =>
-          m.id === id && m.status === 'generating'
-            ? { ...m, status: 'failed' as const, interrupted: true }
-            : m,
-        ),
-      );
+    const chatId = openIdRef.current;
+    if (!chatId) return;
+    const run = runs.current.get(chatId);
+    const messageId = run?.messageId ?? stateOf(chatId).catchUp?.messageId;
+    if (!messageId) return;
+    if (run) {
+      run.stopped = true;
+      runs.current.delete(chatId);
+      flushChunks(chatId, run);
     }
-    setIsStreaming(false);
-  }, [flushChunks]);
+    // Keep what was written so far
+    patchMessage(chatId, messageId, (m) => (m.status === 'generating' ? { ...m, status: 'cancelled', interrupted: true } : m));
+    patch(chatId, { isStreaming: false, catchUp: null });
+    // Closing the request alone does not stop the server
+    void stopDataAgentAnswer(chatId, messageId)
+      .catch((err: unknown) => (run?.ended ? undefined : resumeAfterStop(chatId, messageId, err)))
+      .finally(() => run?.controller.abort());
+  }, [stateOf, patch, patchMessage, flushChunks, resumeAfterStop]);
 
   const answerNow = useCallback(async () => {
-    const id = assistantIdRef.current;
-    if (!chat || !id || answerNowState !== 'idle') return;
-    setAnswerNowState('pending');
+    const chatId = openIdRef.current;
+    if (!chatId) return;
+    const { answerNowState, catchUp } = stateOf(chatId);
+    const messageId = runs.current.get(chatId)?.messageId ?? catchUp?.messageId;
+    if (!messageId || answerNowState !== 'idle') return;
+    patch(chatId, { answerNowState: 'pending' });
     try {
-      await answerResearchNow(chat.id, id);
-      setAnswerNowState('stopping');
+      await answerResearchNow(chatId, messageId);
+      patch(chatId, { answerNowState: 'stopping' });
     } catch (err) {
-      setAnswerNowState(hasErrorCode(err, 'RESEARCH_NOT_RUNNING') ? 'not_running' : 'error');
+      patch(chatId, { answerNowState: hasErrorCode(err, 'RESEARCH_NOT_RUNNING') ? 'not_running' : 'error' });
     }
-  }, [chat, answerNowState]);
+  }, [stateOf, patch]);
 
-  const clearError = useCallback(() => setError(null), []);
+  const clearError = useCallback(() => patchOpen({ error: null, loadError: null }), [patchOpen]);
 
-  const clearPreferenceSuggestions = useCallback(() => setPreferenceSuggestions([]), []);
+  const clearPreferenceSuggestions = useCallback(() => patchOpen({ preferenceSuggestions: [] }), [patchOpen]);
 
-  const clearAutoSavedPreferences = useCallback(() => setAutoSavedPreferences([]), []);
+  const clearAutoSavedPreferences = useCallback(() => patchOpen({ autoSavedPreferences: [] }), [patchOpen]);
 
-  const ontologyDeleting = refusedAsDeleting || chat?.ontology?.status === 'deleting';
-  const ontologyUnavailable = ontologyDeleting || refusedAsUnavailable || chat?.ontology?.dataAgentEnabled === false;
+  const open = (openId && chats[openId]) || EMPTY;
+  const ontologyDeleting = open.refusedAsDeleting || open.chat?.ontology?.status === 'deleting';
+  const ontologyUnavailable = ontologyDeleting || open.refusedAsUnavailable || open.chat?.ontology?.dataAgentEnabled === false;
 
   return {
-    chat,
-    messages,
-    isLoading,
-    isStreaming,
-    streamEvents,
-    preferenceSuggestions,
-    autoSavedPreferences,
-    error,
+    chat: open.chat,
+    messages: open.messages,
+    isLoading: open.isLoading,
+    isStreaming: open.isStreaming,
+    connectionLost: open.catchUp !== null && (open.catchUp.lost || failing),
+    streamEvents: open.streamEvents,
+    preferenceSuggestions: open.preferenceSuggestions,
+    autoSavedPreferences: open.autoSavedPreferences,
+    error: open.loadError ?? open.error,
     ontologyUnavailable,
     ontologyDeleting,
     loadChat,
     sendMessage,
     answerNow,
-    answerNowState,
+    answerNowState: open.answerNowState,
     changeProvider,
     toggleWebSearch,
     cancelStream,

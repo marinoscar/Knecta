@@ -3,7 +3,6 @@ import { validateAndFixModel } from '../validation/structural-validator';
 import { extractJson, extractTokenUsage } from '../utils';
 import { buildGenerateRelationshipsPrompt } from '../prompts/generate-relationships-prompt';
 import { createAssembleModelNode } from '../nodes/assemble-model';
-import { SemanticModelsService } from '../../semantic-models.service';
 import { OSIDialect } from '../osi/types';
 
 // Test Data Helpers
@@ -353,18 +352,14 @@ describe('buildGenerateRelationshipsPrompt', () => {
 
 // Assemble Model Node Tests
 describe('createAssembleModelNode', () => {
-  let mockService: any;
   let mockEmit: any;
 
   beforeEach(() => {
-    mockService = {
-      updateRunProgress: jest.fn().mockResolvedValue(undefined),
-    };
     mockEmit = jest.fn();
   });
 
   it('should assemble a valid OSI model from state', async () => {
-    const node = createAssembleModelNode(mockService, 'run-1', mockEmit);
+    const node = createAssembleModelNode(mockEmit);
 
     const state = {
       ...oneSource(['public.orders'], { database: 'mydb' }),
@@ -421,7 +416,7 @@ describe('createAssembleModelNode', () => {
   });
 
   it('should use default model name when not provided', async () => {
-    const node = createAssembleModelNode(mockService, 'run-1', mockEmit);
+    const node = createAssembleModelNode(mockEmit);
 
     const state = {
       ...oneSource(['public.orders'], { database: 'mydb' }),
@@ -474,7 +469,7 @@ describe('createAssembleModelNode', () => {
   });
 
   it('should flatten table metrics and model metrics', async () => {
-    const node = createAssembleModelNode(mockService, 'run-1', mockEmit);
+    const node = createAssembleModelNode(mockEmit);
 
     const tableMetric1 = createValidMetric();
     const tableMetric2 = { ...createValidMetric(), name: 'table_metric_2' };
@@ -535,120 +530,6 @@ describe('createAssembleModelNode', () => {
     ]);
   });
 
-  it('should call updateRunProgress with correct parameters', async () => {
-    const node = createAssembleModelNode(mockService, 'run-123', mockEmit);
-
-    const state = {
-      ...oneSource(['public.orders', 'public.customers', 'public.products'], { database: 'mydb' }),
-      sourceDurations: {},
-      userId: 'test-user-id',
-      runId: 'run-123',
-      modelName: 'My Model',
-      instructions: null,
-      datasets: [createValidDataset(), createValidDataset()],
-      foreignKeys: [],
-      tableMetrics: [],
-      failedTables: ['public.failed_table'],
-      relationshipCandidates: [],
-      failedTableDetails: [],
-      tableProfiles: [],
-      describeReport: null,
-      proposedMetrics: [],
-      metricsProposal: null,
-      metricOutcomes: [],
-      verifyFindings: [],
-      verifyPasses: 0,
-      repairAttempted: false,
-      repairs: null,
-      domainProposal: null,
-      regeneration: null,
-      regenerationGenerated: null,
-      regenerationOwned: [],
-      rejectedRelationshipCandidates: 0,
-      junctionTables: [],
-      relationshipProposals: [],
-      relationshipOutcomes: [],
-      relationshipDetail: null,
-      validation: null,
-      review: null,
-      phases: [],
-      relationships: [],
-      modelMetrics: [],
-      modelAiContext: { synonyms: [], instructions: '' },
-      semanticModel: null,
-      tokensUsed: { prompt: 100, completion: 50, total: 150 },
-      semanticModelId: null,
-      specValidation: null,
-      osiSpecText: '',
-      error: null,
-    };
-
-    await node(state);
-
-    expect(mockService.updateRunProgress).toHaveBeenCalledWith('run-123', {
-      currentStep: 'assemble_model',
-      currentStepLabel: 'Assembling Model',
-      completedTables: 2,
-      totalTables: 3,
-      failedTables: ['public.failed_table'],
-      percentComplete: 90,
-      tokensUsed: { prompt: 100, completion: 50, total: 150 },
-      steps: [],
-    });
-  });
-
-  it('should handle updateRunProgress failure gracefully', async () => {
-    mockService.updateRunProgress.mockRejectedValue(new Error('Update failed'));
-    const node = createAssembleModelNode(mockService, 'run-1', mockEmit);
-
-    const state = {
-      ...oneSource(['public.orders'], { database: 'mydb' }),
-      sourceDurations: {},
-      userId: 'test-user-id',
-      runId: 'run-1',
-      modelName: 'My Model',
-      instructions: null,
-      datasets: [createValidDataset()],
-      foreignKeys: [],
-      tableMetrics: [],
-      failedTables: [],
-      relationshipCandidates: [],
-      failedTableDetails: [],
-      tableProfiles: [],
-      describeReport: null,
-      proposedMetrics: [],
-      metricsProposal: null,
-      metricOutcomes: [],
-      verifyFindings: [],
-      verifyPasses: 0,
-      repairAttempted: false,
-      repairs: null,
-      domainProposal: null,
-      regeneration: null,
-      regenerationGenerated: null,
-      regenerationOwned: [],
-      rejectedRelationshipCandidates: 0,
-      junctionTables: [],
-      relationshipProposals: [],
-      relationshipOutcomes: [],
-      relationshipDetail: null,
-      validation: null,
-      review: null,
-      phases: [],
-      relationships: [],
-      modelMetrics: [],
-      modelAiContext: { synonyms: [], instructions: '' },
-      semanticModel: null,
-      tokensUsed: { prompt: 0, completion: 0, total: 0 },
-      semanticModelId: null,
-      specValidation: null,
-      osiSpecText: '',
-      error: null,
-    };
-
-    // Should not throw
-    await expect(node(state)).resolves.toBeDefined();
-  });
 });
 
 // Parallel Discover and Generate Tests

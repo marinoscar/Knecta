@@ -17,6 +17,7 @@ import { SemanticModelElementsService, parseModelVersion } from './semantic-mode
 import { ApiTag } from '../../openapi/api-tags';
 import { ApiData } from '../../openapi/response-schema';
 import { ElementDetailSchema, ElementPageSchema, ElementReviewResultSchema, ElementsBulkResultSchema, ElementsSummarySchema, ProposalResultSchema } from '../semantic-models.responses';
+import { RequestBudget } from '../../common/decorators/request-budget.decorator';
 
 const IF_MATCH = {
   name: 'If-Match',
@@ -64,6 +65,7 @@ export class SemanticModelElementsController {
   }
 
   @Post('bulk')
+  @RequestBudget()
   @HttpCode(HttpStatus.OK)
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
   @ApiOperation({
@@ -79,6 +81,7 @@ export class SemanticModelElementsController {
   @ApiResponse({ status: 409, description: 'Stale model version, a reference or parent conflict, METRIC_DOES_NOT_RUN or RELATIONSHIP_NOT_PROVEN' })
   @ApiResponse({ status: 422, description: 'The document would not be valid' })
   @ApiResponse({ status: 428, description: 'If-Match missing' })
+  @ApiResponse({ status: 503, description: 'BULK_TIMEOUT: the write took too long and nothing was changed' })
   async bulk(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() body: BulkElementsDto,
@@ -89,6 +92,7 @@ export class SemanticModelElementsController {
   }
 
   @Patch(':elementId')
+  @RequestBudget()
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
   @ApiOperation({
     summary: 'Accept or reject one element',
@@ -103,6 +107,7 @@ export class SemanticModelElementsController {
   @ApiResponse({ status: 409, description: 'Stale model version, a reference or parent conflict, METRIC_DOES_NOT_RUN or RELATIONSHIP_NOT_PROVEN' })
   @ApiResponse({ status: 422, description: 'The document would not be valid' })
   @ApiResponse({ status: 428, description: 'If-Match missing' })
+  @ApiResponse({ status: 503, description: 'BULK_TIMEOUT: the write took too long and nothing was changed' })
   async review(
     @Param('id', ParseUUIDPipe) id: string,
     @Param('elementId', ParseUUIDPipe) elementId: string,
@@ -130,6 +135,7 @@ export class SemanticModelElementsController {
   }
 
   @Post(':elementId/proposal')
+  @RequestBudget()
   @HttpCode(HttpStatus.OK)
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
   @ApiOperation({
@@ -148,6 +154,7 @@ export class SemanticModelElementsController {
   @ApiResponse({ status: 409, description: 'Stale model version, NO_PROPOSAL or ELEMENT_CONFLICT' })
   @ApiResponse({ status: 422, description: 'The document would not be valid' })
   @ApiResponse({ status: 428, description: 'If-Match missing' })
+  @ApiResponse({ status: 503, description: 'BULK_TIMEOUT: the write took too long and nothing was changed' })
   async resolveProposal(
     @Param('id', ParseUUIDPipe) id: string,
     @Param('elementId', ParseUUIDPipe) elementId: string,

@@ -21,6 +21,7 @@ import {
   createMockViewerUser,
   authHeader,
 } from '../helpers/auth-mock.helper';
+import { ImportFileReader, ImportFileReadError } from '../../src/data-imports/import-file-reader.service';
 
 // ---------------------------------------------------------------------------
 // Factories
@@ -381,10 +382,10 @@ describe('Data Imports — Controller Integration', () => {
     it('should return 200 for a viewer (has data_imports:read)', async () => {
       const viewer = await createMockViewerUser(context);
       const excelImport = createMockExcelImport();
-      // findUnique called twice: once by getById (for the import), once during readSourceFile path
+      // findUnique called twice: once by getById (for the import), once during localSourceFile path
       context.prismaMock.dataImport.findUnique.mockResolvedValue(excelImport);
 
-      // The service calls readSourceFile which tries to read from /tmp, then falls back to S3.
+      // The service calls localSourceFile which tries to read from /tmp, then falls back to S3.
       // We mock the storageProvider.download to return a buffer that the parser can handle.
       // However, since we are testing the HTTP layer's validation, a 400 (bad request due to
       // wrong sourceFileType) path is already covered by the CSV test above.
@@ -402,6 +403,29 @@ describe('Data Imports — Controller Integration', () => {
         .expect(400); // 400 not 403 — auth guard passed, business logic rejected
 
       expect(res.status).toBe(400);
+    });
+  });
+
+  describe('POST /data-imports/:id/preview — a file the reader cannot read', () => {
+    afterEach(() => jest.restoreAllMocks());
+
+    it.each([
+      ['file_too_complex', 'FILE_TOO_COMPLEX'],
+      ['file_reader_stopped', 'FILE_READER_STOPPED'],
+      ['file_read_too_slow', 'FILE_READ_TOO_SLOW'],
+    ] as const)('answers 422 %s as %s', async (code, expected) => {
+      const contributor = await createMockContributorUser(context);
+      const excelImport = createMockExcelImport();
+      context.prismaMock.dataImport.findUnique.mockResolvedValue(excelImport);
+      jest.spyOn(ImportFileReader.prototype, 'previewRange').mockRejectedValue(new ImportFileReadError(code));
+
+      const response = await request(context.app.getHttpServer())
+        .post(`/api/data-imports/${excelImport.id}/preview`)
+        .set(authHeader(contributor.accessToken))
+        .send({ sheetName: 'Sheet1' })
+        .expect(422);
+
+      expect(response.body).toMatchObject({ code: expected, message: expect.any(String) });
     });
   });
 
@@ -705,7 +729,7 @@ describe('Data Imports — Controller Integration', () => {
   // ── CANCEL RUN ──────────────────────────────────────────────────────────────
 
   describe('POST /data-imports/runs/:runId/cancel', () => {
-    it('should return 2xx when a pending run is cancelled', async () => {
+    it('should return 202 when a pending run is cancelled', async () => {
       const contributor = await createMockContributorUser(context);
       const mockRun = createMockRun({ status: 'pending' });
       const cancelledRun = { ...mockRun, status: 'cancelled' };
@@ -716,9 +740,7 @@ describe('Data Imports — Controller Integration', () => {
         .post(`/api/data-imports/runs/${mockRun.id}/cancel`)
         .set(authHeader(contributor.accessToken));
 
-      // NestJS returns 201 for POST by default (no @HttpCode decorator on this endpoint)
-      expect(res.status).toBeGreaterThanOrEqual(200);
-      expect(res.status).toBeLessThan(300);
+      expect(res.status).toBe(202);
       expect(res.body.data.status).toBe('cancelled');
     });
 
@@ -738,7 +760,7 @@ describe('Data Imports — Controller Integration', () => {
       expect(res.body.data.status).toBe('cancelled');
     });
 
-    it('should return 400 when cancelling a completed run', async () => {
+    it('should return 409 when cancelling a completed run', async () => {
       const contributor = await createMockContributorUser(context);
       const mockRun = createMockRun({ status: 'completed' });
       context.prismaMock.dataImportRun.findUnique.mockResolvedValue(mockRun);
@@ -746,10 +768,11 @@ describe('Data Imports — Controller Integration', () => {
       await request(context.app.getHttpServer())
         .post(`/api/data-imports/runs/${mockRun.id}/cancel`)
         .set(authHeader(contributor.accessToken))
-        .expect(400);
+        .expect(409)
+        .expect((res) => expect(res.body.code).toBe('IMPORT_RUN_NOT_LIVE'));
     });
 
-    it('should return 400 when cancelling a failed run', async () => {
+    it('should return 409 when cancelling a failed run', async () => {
       const contributor = await createMockContributorUser(context);
       const mockRun = createMockRun({ status: 'failed' });
       context.prismaMock.dataImportRun.findUnique.mockResolvedValue(mockRun);
@@ -757,7 +780,8 @@ describe('Data Imports — Controller Integration', () => {
       await request(context.app.getHttpServer())
         .post(`/api/data-imports/runs/${mockRun.id}/cancel`)
         .set(authHeader(contributor.accessToken))
-        .expect(400);
+        .expect(409)
+        .expect((res) => expect(res.body.code).toBe('IMPORT_RUN_NOT_LIVE'));
     });
 
     it('should return 404 when run does not exist', async () => {

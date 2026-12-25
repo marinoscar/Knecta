@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { server } from '../mocks/server';
 import { render } from '../utils/test-utils';
+import { mockViewportWidth } from '../utils/viewport';
 import DataImportDetailPage from '../../pages/DataImportDetailPage';
 import { ConfirmProvider } from '../../ui';
 import type { DataImport } from '../../types';
@@ -42,23 +43,25 @@ vi.mock('../../hooks/usePermissions', () => ({
 }));
 
 // ------------------------------------------------------------------
-// SSE hook mock — not relevant for these tests
+// Run hook mock — not relevant for these tests
 // ------------------------------------------------------------------
 
-vi.mock('../../hooks/useDataImportRun', () => ({
-  useDataImportRun: () => ({
+vi.mock('../../hooks/useDataImportRun', async () => {
+  // One object: the functions of the hook are the same on every render
+  const following = {
     run: null,
-    events: [],
-    progress: null,
-    isStreaming: false,
-    error: null,
-    streamStartTime: null,
-    fetchRun: vi.fn(),
-    startStream: vi.fn(),
-    stopStream: vi.fn(),
-    cancelRun: vi.fn(),
-  }),
-}));
+    isLive: false,
+    connectionLost: false,
+    lastSuccessAt: null,
+    isStarting: false,
+    cancelError: null,
+    isCancelling: false,
+    start: vi.fn(),
+    follow: vi.fn(),
+    cancel: vi.fn(),
+  };
+  return { ...(await vi.importActual('../../hooks/useDataImportRun')), useDataImportRun: () => following };
+});
 
 // ------------------------------------------------------------------
 // Data builders
@@ -92,10 +95,9 @@ const importWithOutputTables: DataImport = buildImport({
   outputTables: [
     {
       tableName: 'sales_data',
-      outputPath: 's3://bucket/sales_data.parquet',
+      s3Key: 'data-imports/import-detail-1/tables/run-1/sales_data.parquet',
       rowCount: 5000,
-      columnCount: 4,
-      outputSizeBytes: 1024 * 256,
+      sizeBytes: 1024 * 300,
       connectionId: 'conn-s3-1',
       columns: [
         { name: 'id', type: 'BIGINT' },
@@ -130,6 +132,9 @@ describe('DataImportDetailPage', () => {
       http.get('*/api/data-imports/import-detail-1', () =>
         HttpResponse.json({ data: buildImport() }),
       ),
+      http.get('*/api/data-imports/import-detail-1/runs', () =>
+        HttpResponse.json({ data: { items: [], total: 0, page: 1, pageSize: 20 } }),
+      ),
     );
   });
 
@@ -153,6 +158,32 @@ describe('DataImportDetailPage', () => {
       await waitFor(() => {
         expect(screen.queryByRole('status', { name: 'Loading' })).not.toBeInTheDocument();
       });
+    });
+  });
+
+  // ================================================================
+  // A file without a preview
+  // ================================================================
+
+  describe('A file that could not be read at upload', () => {
+    const failed = { type: 'csv' as const, error: 'Said by the API', errorCode: 'file_read_too_slow' as const };
+    const show = (overrides: Partial<DataImport>) => {
+      server.use(http.get('*/api/data-imports/import-detail-1', () => HttpResponse.json({ data: buildImport(overrides) })));
+      renderPage();
+    };
+
+    it('says why, and still offers the run', async () => {
+      show({ status: 'draft', parseResult: failed });
+
+      expect(await screen.findByRole('alert')).toHaveTextContent('This file is saved, but it took too long to show what is in it. Run the import without a preview');
+      expect(screen.getByRole('button', { name: 'Run Import' })).toBeEnabled();
+    });
+
+    it('says nothing about it once the import has run', async () => {
+      show({ status: 'ready', parseResult: failed });
+
+      expect(await screen.findByRole('heading', { name: 'Sales Import' })).toBeInTheDocument();
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     });
   });
 
@@ -382,9 +413,40 @@ describe('DataImportDetailPage', () => {
       const tableEl = screen.getByRole('table');
       expect(within(tableEl).getByRole('columnheader', { name: 'Table Name' })).toBeInTheDocument();
       expect(within(tableEl).getByRole('columnheader', { name: 'Rows' })).toBeInTheDocument();
-      // The table has two "Columns" headers (count + chip list), so use getAllBy
-      const colHeaders = within(tableEl).getAllByRole('columnheader', { name: 'Columns' });
-      expect(colHeaders.length).toBeGreaterThanOrEqual(1);
+      expect(within(tableEl).getByRole('columnheader', { name: 'Columns' })).toBeInTheDocument();
+      expect(within(tableEl).getByRole('columnheader', { name: 'Fields' })).toBeInTheDocument();
+
+      const cells = within(within(tableEl).getAllByRole('row')[1]).getAllByRole('cell').map((cell) => cell.textContent);
+      expect(cells.slice(0, 5)).toEqual([
+        'sales_data',
+        (5000).toLocaleString(),
+        '4',
+        '300.0 KB',
+        'data-imports/import-detail-1/tables/run-1/sales_data.parquet',
+      ]);
+    });
+
+    it('shows a card per output table on a phone, with the same values and no table', async () => {
+      const restoreViewport = mockViewportWidth(360);
+      try {
+        server.use(
+          http.get('*/api/data-imports/import-detail-1', () =>
+            HttpResponse.json({ data: importWithOutputTables }),
+          ),
+        );
+
+        renderPage();
+
+        const list = await screen.findByRole('list', { name: 'Output tables' });
+        expect(screen.queryByRole('table')).not.toBeInTheDocument();
+        const card = within(list).getByRole('listitem');
+        expect(within(card).getByText('sales_data')).toBeInTheDocument();
+        expect(card).toHaveTextContent(`${(5000).toLocaleString()} rows · 4 columns · 300.0 KB`);
+        expect(within(card).getByText('data-imports/import-detail-1/tables/run-1/sales_data.parquet')).toBeInTheDocument();
+        expect(within(card).getByText('id: BIGINT')).toBeInTheDocument();
+      } finally {
+        restoreViewport();
+      }
     });
 
     it('renders column chips for output table', async () => {
@@ -423,8 +485,8 @@ describe('DataImportDetailPage', () => {
       renderPage();
 
       await waitFor(() => {
-        expect(screen.getByText(/import failed/i)).toBeInTheDocument();
-        expect(screen.getByText('DuckDB conversion error')).toBeInTheDocument();
+        expect(screen.getByRole('alert')).toHaveTextContent('Import failed: DuckDB conversion error');
+        expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
       });
     });
 

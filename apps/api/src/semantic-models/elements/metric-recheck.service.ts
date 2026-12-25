@@ -13,6 +13,8 @@ import { fragmentAfterMetricCheck, metricProposalFromFragment, otherFormulas, ro
 import { recheckedElement } from './recheck-response';
 import { requireModelVersion, throwStaleModelVersion } from './semantic-model-elements.service';
 import { MODEL_SOURCES_INCLUDE, sourcesToRead } from '../sources/source-rows';
+import { commitWithinBudget, statementTimeoutSeconds } from '../../common/request-budget';
+import { assertModelNotDeleting, lockModelUnlessDeleting } from '../deletion/model-deletion-guard';
 
 type Obj = Record<string, any>;
 
@@ -53,9 +55,10 @@ export class MetricRecheckService {
     const version = requireModelVersion(expectedVersion);
     const model = await this.prisma.semanticModel.findUnique({
       where: { id: semanticModelId },
-      select: { id: true, model: true, modelVersion: true, sources: MODEL_SOURCES_INCLUDE },
+      select: { id: true, status: true, model: true, modelVersion: true, sources: MODEL_SOURCES_INCLUDE },
     });
     if (!model) throw new NotFoundException(`Semantic model with ID ${semanticModelId} not found`);
+    assertModelNotDeleting(model);
     const row = await this.prisma.semanticModelElement.findFirst({ where: { id: elementId, semanticModelId, kind: 'metric' } });
     if (!row) throw new NotFoundException(`Metric ${elementId} not found in semantic model ${semanticModelId}`);
     if (model.modelVersion !== version) throwStaleModelVersion(model.modelVersion);
@@ -70,7 +73,7 @@ export class MetricRecheckService {
 
     const settings = resolveSemanticModelSettings((await this.systemSettings.getSettings())?.semanticModel);
     const { dryRun } = settings.metrics;
-    const engineOptions = { statementTimeoutMs: settings.queryDatasets.testTimeoutSeconds * 1000 };
+    const engineOptions = { statementTimeoutMs: statementTimeoutSeconds(settings.queryDatasets.testTimeoutSeconds) * 1000 };
     const { dataset: owner, name } = splitChildKey('metric', row.key);
     const dataset = owner || undefined;
     const source = metricSource(this.discovery, model.model, { name, fragment, dataset }, sourcesToRead(model), engineOptions);
@@ -94,7 +97,9 @@ export class MetricRecheckService {
     const nextDocument = nextFragment && row.inModel ? replaceElementFragment(model.model, 'metric', row.key, nextFragment) : null;
     const nextProposal = nextFragment && !row.inModel && proposal ? { ...proposal, fragment: nextFragment } : null;
 
-    await this.prisma.$transaction(async (tx) => {
+    // Not once the budget of the request has ended: the 504 said that nothing was changed (#828)
+    await commitWithinBudget(() => this.prisma.$transaction(async (tx) => {
+      await lockModelUnlessDeleting(tx, semanticModelId);
       const bumped = await tx.semanticModel.updateMany({
         where: { id: semanticModelId, modelVersion: version },
         data: { modelVersion: { increment: 1 }, ...(nextDocument ? { model: nextDocument as Prisma.InputJsonValue } : {}) },
@@ -109,7 +114,7 @@ export class MetricRecheckService {
           ...(nextProposal ? { proposal: nextProposal as unknown as Prisma.InputJsonValue } : {}),
         },
       });
-    });
+    }));
     const newVersion = version + 1;
     announceModelChange(this.events, semanticModelId, userId);
 

@@ -1,12 +1,17 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
+import { Link } from 'react-router-dom';
 import { server } from '../mocks/server';
 import { render as baseRender } from '../utils/test-utils';
 import { mockViewportWidth } from '../utils/viewport';
 import { ConfirmProvider } from '../../ui';
 import SemanticModelsPage from '../../pages/SemanticModelsPage';
+import { STOPPED_DELETION_POLL_MS } from '../../components/ontologies/deletion/deletionText';
+import { POLL_MS } from '../../hooks/usePolling';
+import { modelDeletion, stoppedModelDeletion } from '../helpers/modelDeletion';
+import { liveRun } from '../../components/semantic-models/runs/__tests__/fixtures';
 
 // The page asks through useConfirm(), so it needs a ConfirmProvider above it.
 const render = (ui: React.ReactElement) => baseRender(<ConfirmProvider>{ui}</ConfirmProvider>);
@@ -648,7 +653,7 @@ describe('SemanticModelsPage', () => {
       server.use(
         http.delete('*/api/semantic-models/:id', () => {
           deleteEndpointCalled = true;
-          return new HttpResponse(null, { status: 204 });
+          return HttpResponse.json({ data: { id: 'model-1', name: 'Test Model', status: 'deleting', deletion: modelDeletion() } }, { status: 202 });
         }),
       );
 
@@ -676,6 +681,7 @@ describe('SemanticModelsPage', () => {
       await waitFor(() => {
         expect(deleteEndpointCalled).toBe(true);
       });
+      expect(await screen.findByText('Deleting “Test Model”. You can leave this page.')).toBeInTheDocument();
     });
 
     it('exports YAML on export click', async () => {
@@ -719,6 +725,226 @@ describe('SemanticModelsPage', () => {
       // Restore mocks
       createObjectURLSpy.mockRestore();
       revokeObjectURLSpy.mockRestore();
+    });
+  });
+
+  describe('Deletion (#826)', () => {
+    let restoreViewport: () => void = () => undefined;
+    beforeEach(() => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+      restoreViewport();
+      restoreViewport = () => undefined;
+    });
+
+    const row = (over: object = {}) => ({
+      id: 'model-d', name: 'Upstream operations', description: null, connectionId: 'c-1', databaseName: 'erp', status: 'ready', model: null, modelVersion: 1,
+      tableCount: 120, fieldCount: 1842, relationshipCount: 3, metricCount: 1, createdByUserId: 'u-1', createdAt: '2026-12-21T00:00:00Z', updatedAt: '2026-12-21T00:00:00Z',
+      connection: { name: 'Operaciones', dbType: 'postgresql' }, deletion: null, ...over,
+    });
+    const deleting = row({ status: 'deleting', deletion: modelDeletion() });
+    const stopped = row({ status: 'deleting', deletion: stoppedModelDeletion() });
+    const other = row({ id: 'model-e', name: 'Ventas' });
+    const list = (...items: object[]) => HttpResponse.json({ data: { items, total: items.length, page: 1, pageSize: 20, totalPages: 1 } });
+    const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    const gone = () => HttpResponse.json({ message: 'Not found' }, { status: 404 });
+    const DONE = '“Upstream operations” was deleted.';
+
+    it.each([1440, 390])('shows how far it is, with no other action, at %i px', async (width) => {
+      restoreViewport = mockViewportWidth(width);
+      server.use(http.get('*/api/semantic-models', () => list(deleting)));
+      render(<SemanticModelsPage />);
+      expect(await screen.findByText('Deleting')).toBeInTheDocument();
+      expect(screen.getByRole('progressbar', { name: 'Progress of the deletion of Upstream operations' })).toHaveAttribute('aria-valuenow', '58');
+      expect(screen.getByText('Step 2 of 4 · Delete the review history')).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: 'See progress of Upstream operations' })).toHaveAttribute('href', '/semantic-models/model-d');
+      expect(screen.queryByRole('button', { name: /^(Delete|View|Export) / })).not.toBeInTheDocument();
+    });
+
+    it('from the confirmation to the end: the row stays, then leaves with the message', async () => {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      let state: 'ready' | 'deleting' | 'gone' = 'ready';
+      server.use(
+        http.get('*/api/semantic-models/model-d', gone),
+        http.get('*/api/semantic-models', () => (state === 'gone' ? list(other) : list(state === 'ready' ? row() : deleting, other))),
+        http.delete('*/api/semantic-models/model-d', () => { state = 'deleting'; return HttpResponse.json({ data: deleting }, { status: 202 }); }),
+      );
+      render(<SemanticModelsPage />);
+      await user.click(await screen.findByRole('button', { name: 'Delete Upstream operations' }));
+      await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete' }));
+      expect(await screen.findByText('Deleting')).toBeInTheDocument();
+      await wait(POLL_MS);
+      expect(screen.getByText('Deleting')).toBeInTheDocument();
+      expect(screen.queryByText(DONE)).not.toBeInTheDocument();
+      state = 'gone';
+      await wait(POLL_MS);
+      expect(await screen.findByText(DONE)).toBeInTheDocument();
+      expect(screen.queryByText('Upstream operations')).not.toBeInTheDocument();
+      expect(screen.getByText('Ventas')).toBeInTheDocument();
+    });
+
+    it('a refusal shows one message, and the list stays', async () => {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      server.use(
+        http.get('*/api/semantic-models', () => list(row())),
+        http.delete('*/api/semantic-models/model-d', () => HttpResponse.json({ code: 'RUN_IN_PROGRESS', message: 'x', details: { runId: 'r-1' } }, { status: 409 })),
+      );
+      render(<SemanticModelsPage />);
+      await user.click(await screen.findByRole('button', { name: 'Delete Upstream operations' }));
+      await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete' }));
+      expect(await screen.findByText('A run of this semantic model is in progress. You can delete it when the run ends.')).toBeInTheDocument();
+      // The page is hidden from assistive technology until the question has closed.
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      expect(screen.getAllByRole('alert')).toHaveLength(1);
+      expect(screen.getByText('Upstream operations')).toBeInTheDocument();
+    });
+
+    it('asks slowly about a stopped one, and at 3 s again once someone else continued it', async () => {
+      let calls = 0;
+      let item = stopped;
+      server.use(http.get('*/api/semantic-models', () => { calls += 1; return list(item); }));
+      render(<SemanticModelsPage />);
+      expect(await screen.findByText('Deletion stopped')).toBeInTheDocument();
+      expect(screen.getByText('Stopped at step 2 of 4 · Delete the review history')).toBeInTheDocument();
+      await wait(POLL_MS);
+      expect(calls).toBe(1);
+      item = deleting;
+      await wait(STOPPED_DELETION_POLL_MS);
+      expect(await screen.findByText('Deleting')).toBeInTheDocument();
+      const before = calls;
+      await wait(POLL_MS);
+      await waitFor(() => expect(calls).toBeGreaterThan(before));
+    });
+
+    it('says nothing when the row left the list but the model is still there', async () => {
+      let asked = 0;
+      let listed = true;
+      server.use(
+        http.get('*/api/semantic-models/model-d', () => { asked += 1; return HttpResponse.json({ data: deleting }); }),
+        http.get('*/api/semantic-models', () => (listed ? list(deleting) : list(other))),
+      );
+      render(<SemanticModelsPage />);
+      await screen.findByText('Deleting');
+      listed = false;
+      await wait(POLL_MS);
+      await waitFor(() => expect(asked).toBe(1));
+      expect(screen.queryByText(DONE)).not.toBeInTheDocument();
+    });
+
+    it('keeps the last progress when refreshes fail, and says that the connection is lost', async () => {
+      let calls = 0;
+      server.use(http.get('*/api/semantic-models', () => { calls += 1; return calls === 1 ? list(deleting) : new HttpResponse(null, { status: 503 }); }));
+      render(<SemanticModelsPage />);
+      await screen.findByText('58%');
+      for (const failed of [2, 3, 4]) {
+        await wait(POLL_MS * 4);
+        await waitFor(() => expect(calls).toBeGreaterThanOrEqual(failed));
+      }
+      expect(await screen.findByText('Connection lost.')).toBeInTheDocument();
+      expect(screen.getByText('58%')).toBeInTheDocument();
+    });
+
+    it('says the end to a person who comes from the page of the model, once', async () => {
+      server.use(http.get('*/api/semantic-models', () => list(other)));
+      render(
+        <>
+          <Link to="/semantic-models" state={{ deletedSemanticModel: 'Upstream operations' }}>Arrive</Link>
+          <SemanticModelsPage />
+        </>,
+      );
+      await screen.findByText('Ventas');
+      fireEvent.click(screen.getByRole('link', { name: 'Arrive' }));
+      expect(await screen.findByText(DONE)).toBeInTheDocument();
+      // Not kept in the history: a reload or "back" does not say it again.
+      expect(mockNavigate).toHaveBeenCalledWith('/semantic-models', { replace: true, state: null });
+    });
+
+    it('filters by the status', async () => {
+      const asked: (string | null)[] = [];
+      server.use(http.get('*/api/semantic-models', ({ request }) => { asked.push(new URL(request.url).searchParams.get('status')); return list(row()); }));
+      render(<SemanticModelsPage />);
+      await screen.findByText('Upstream operations');
+      fireEvent.mouseDown(screen.getAllByRole('combobox')[0]);
+      fireEvent.click(await screen.findByRole('option', { name: 'Deleting' }));
+      await waitFor(() => expect(asked).toContain('deleting'));
+    });
+
+    describe('beside the generation runs (#822)', () => {
+      const starting = liveRun({}, { id: 'r-new', name: 'Compras' });
+      const ofDeleted = liveRun({}, { id: 'r-old', name: 'Upstream operations', semanticModelId: 'model-d' });
+      let live: object[];
+      let runsDown: boolean;
+      beforeEach(() => {
+        live = [starting, ofDeleted];
+        runsDown = false;
+        server.use(
+          http.get('*/api/semantic-models/runs', () => (runsDown ? new HttpResponse(null, { status: 503 }) : HttpResponse.json({ data: { items: live, total: live.length, page: 1, pageSize: 50, totalPages: 1 } }))),
+        );
+      });
+
+      it.each([1440, 390])('a run has its row; a model being deleted shows the deletion, never a run, at %i px', async (width) => {
+        restoreViewport = mockViewportWidth(width);
+        server.use(http.get('*/api/semantic-models', () => list(deleting, other)));
+        render(<SemanticModelsPage />);
+        expect(await screen.findByRole('button', { name: 'See progress of Compras' })).toBeInTheDocument();
+        expect(screen.getByText('Step 2 of 6 · Describe tables and fields')).toBeInTheDocument();
+        expect(screen.getByText('Step 2 of 4 · Delete the review history')).toBeInTheDocument();
+        expect(screen.getAllByRole('progressbar')).toHaveLength(2);
+        expect(screen.getByRole('link', { name: 'See progress of Upstream operations' })).toHaveAttribute('href', '/semantic-models/model-d');
+        expect(screen.queryByRole('button', { name: 'See progress of Upstream operations' })).not.toBeInTheDocument();
+        expect(screen.getAllByText('Upstream operations')).toHaveLength(1);
+        // The progress beside it does not squeeze a name to a few letters
+        expect(screen.getByText('Compras').parentElement).toHaveStyle({ 'min-width': '170px' });
+      });
+
+      it('says once that the connection is lost when neither can be read, and keeps both rows', async () => {
+        let down = false;
+        server.use(http.get('*/api/semantic-models', () => (down ? new HttpResponse(null, { status: 503 }) : list(deleting))));
+        render(<SemanticModelsPage />);
+        await screen.findByRole('button', { name: 'See progress of Compras' });
+        await screen.findByText('58%');
+        down = runsDown = true;
+        for (let i = 0; i < 4; i += 1) await wait(POLL_MS * 3);
+        expect(await screen.findAllByText('Connection lost.')).toHaveLength(1);
+        expect(screen.getByText('Compras')).toBeInTheDocument();
+        expect(screen.getByText('Upstream operations')).toBeInTheDocument();
+      });
+
+      it('with only the row of a run, it stays on the first page and asks for no other', async () => {
+        const pages: (string | null)[] = [];
+        live = [starting];
+        server.use(
+          http.get('*/api/semantic-models', ({ request }) => {
+            pages.push(new URL(request.url).searchParams.get('page'));
+            return list();
+          }),
+        );
+        render(<SemanticModelsPage />);
+        expect(await screen.findByText('Compras')).toBeInTheDocument();
+        await wait(POLL_MS * 3);
+        expect(new Set(pages)).toEqual(new Set(['1']));
+        expect(screen.queryByText('No semantic models found')).not.toBeInTheDocument();
+      });
+
+      it('reads the models again until it can, once a run has ended, and keeps the rows meanwhile', async () => {
+        let down = false;
+        let items: object[] = [other];
+        live = [starting];
+        server.use(http.get('*/api/semantic-models', () => (down ? new HttpResponse(null, { status: 503 }) : list(...items))));
+        render(<SemanticModelsPage />);
+        await screen.findByRole('button', { name: 'See progress of Compras' });
+        live = [];
+        down = true;
+        await wait(POLL_MS);
+        await waitFor(() => expect(screen.queryByText('Compras')).not.toBeInTheDocument());
+        expect(screen.getByText('Ventas')).toBeInTheDocument();
+        down = false;
+        items = [row({ id: 'model-n', name: 'Compras' }), other];
+        await wait(POLL_MS * 3);
+        expect(await screen.findByText('Compras')).toBeInTheDocument();
+      });
     });
   });
 
@@ -885,13 +1111,13 @@ describe('SemanticModelsPage', () => {
       const user = userEvent.setup();
       render(<SemanticModelsPage />);
       await user.click(screen.getByRole('tab', { name: 'Runs' }));
-      await screen.findByRole('button', { name: 'Follow progress' });
+      await screen.findByRole('button', { name: 'See progress of Retail sales' });
       return user;
     }
 
     it('opens a running run to follow its progress and a completed run on its model report', async () => {
       const user = await openRunsTab();
-      await user.click(screen.getByRole('button', { name: 'Follow progress' }));
+      await user.click(screen.getByRole('button', { name: 'See progress of Retail sales' }));
       expect(mockNavigate).toHaveBeenCalledWith('/semantic-models/runs/run-live');
       const reports = screen.getAllByRole('button', { name: 'Open the run report' });
       await user.click(reports[0]);

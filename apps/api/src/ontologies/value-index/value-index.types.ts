@@ -7,6 +7,8 @@
  * values the context pack put there.
  */
 
+import type { JobProgressView } from '../../common/jobs/job-steps';
+
 export type ValueMatchType = 'exact' | 'prefix' | 'trigram';
 
 /** A phrase of the question that matched a stored value. */
@@ -101,8 +103,10 @@ export interface ValueIndexStatus {
   ontologyId: string;
   enabled: boolean;
   state: ValueIndexJobState;
-  /** Progress of the running build. */
+  /** Progress of the running refresh. */
   progress: { fieldsDone: number; fieldsTotal: number; startedAt: string } | null;
+  /** The last refresh, running or ended, whichever process runs it (#825); null when there was none. */
+  refresh: JobProgressView | null;
   lastRefreshedAt: string | null;
   fieldsIndexed: number;
   fieldsSkipped: number;

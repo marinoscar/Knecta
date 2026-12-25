@@ -1,11 +1,19 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useRef } from 'react';
 import type { SemanticModel, SemanticModelsResponse } from '../types';
 import {
   getSemanticModels,
-  deleteSemanticModel,
   exportSemanticModelYaml,
 } from '../services/api';
-import { hasErrorCode } from '../services/errorCodes';
+
+interface SemanticModelListParams {
+  page?: number;
+  pageSize?: number;
+  search?: string;
+  status?: string;
+  connectionId?: string;
+  sortBy?: string;
+  sortOrder?: 'asc' | 'desc';
+}
 
 interface UseSemanticModelsResult {
   models: SemanticModel[];
@@ -15,16 +23,14 @@ interface UseSemanticModelsResult {
   totalPages: number;
   isLoading: boolean;
   error: string | null;
-  fetchModels: (params?: {
-    page?: number;
-    pageSize?: number;
-    search?: string;
-    status?: string;
-    connectionId?: string;
-    sortBy?: string;
-    sortOrder?: 'asc' | 'desc';
-  }) => Promise<void>;
-  deleteModel: (id: string) => Promise<void>;
+  /**
+   * Loads a page of the list. With `silent`, the rows stay on screen: no
+   * loading state, and a failure keeps the list and the error as they are and
+   * rejects (the poll while a model is being deleted).
+   */
+  fetchModels: (params?: SemanticModelListParams, options?: { silent?: boolean }) => Promise<void>;
+  /** Put a model the API returned (after a DELETE) in place in the list. */
+  replaceModel: (updated: SemanticModel) => void;
   exportYaml: (id: string) => Promise<string>;
 }
 
@@ -37,55 +43,42 @@ export function useSemanticModels(): UseSemanticModelsResult {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const fetchModels = useCallback(
-    async (params?: {
-      page?: number;
-      pageSize?: number;
-      search?: string;
-      status?: string;
-      connectionId?: string;
-      sortBy?: string;
-      sortOrder?: 'asc' | 'desc';
-    }) => {
+  // Only the answer to the latest request is applied: a slow silent refresh
+  // never overwrites the page or filter the user moved to meanwhile.
+  const requestSeq = useRef(0);
+  // The loading state follows the latest request that is not silent.
+  const loadingSeq = useRef(0);
+
+  const fetchModels = useCallback(async (params?: SemanticModelListParams, options?: { silent?: boolean }) => {
+    const silent = options?.silent === true;
+    const seq = ++requestSeq.current;
+    const loadSeq = silent ? 0 : ++loadingSeq.current;
+    if (!silent) {
       setIsLoading(true);
       setError(null);
-      try {
-        const response: SemanticModelsResponse = await getSemanticModels(params);
-        setModels(response.items);
-        setTotal(response.total);
-        setPage(response.page);
-        setPageSize(response.pageSize);
-        setTotalPages(response.totalPages);
-      } catch (err) {
-        const message =
-          err instanceof Error ? err.message : 'Failed to fetch semantic models';
-        setError(message);
-        setModels([]);
-      } finally {
-        setIsLoading(false);
-      }
-    },
-    [],
-  );
+    }
+    try {
+      const response: SemanticModelsResponse = await getSemanticModels(params);
+      if (seq !== requestSeq.current) return;
+      setModels(response.items);
+      setTotal(response.total);
+      setPage(response.page);
+      setPageSize(response.pageSize);
+      setTotalPages(response.totalPages);
+      if (silent) setError(null);
+    } catch (err) {
+      if (seq !== requestSeq.current) return;
+      if (silent) throw err;
+      setError(err instanceof Error ? err.message : 'Failed to load semantic models');
+      setModels([]);
+    } finally {
+      if (!silent && loadSeq === loadingSeq.current) setIsLoading(false);
+    }
+  }, []);
 
-  const deleteModel = useCallback(
-    async (id: string) => {
-      setError(null);
-      try {
-        await deleteSemanticModel(id);
-        // Refresh the list
-        await fetchModels({ page, pageSize });
-      } catch (err) {
-        // In use: the page explains it in a dialog; it is not a failure of the list.
-        if (hasErrorCode(err, 'SEMANTIC_MODEL_IN_USE')) throw err;
-        const message =
-          err instanceof Error ? err.message : 'Failed to delete semantic model';
-        setError(message);
-        throw err;
-      }
-    },
-    [fetchModels, page, pageSize],
-  );
+  const replaceModel = useCallback((updated: SemanticModel) => {
+    setModels((prev) => prev.map((m) => (m.id === updated.id ? { ...m, ...updated } : m)));
+  }, []);
 
   const exportYaml = useCallback(async (id: string) => {
     try {
@@ -108,7 +101,7 @@ export function useSemanticModels(): UseSemanticModelsResult {
     isLoading,
     error,
     fetchModels,
-    deleteModel,
+    replaceModel,
     exportYaml,
   };
 }

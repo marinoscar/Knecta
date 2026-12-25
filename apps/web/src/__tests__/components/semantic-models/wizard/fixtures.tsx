@@ -9,6 +9,7 @@ import { server } from '../../../mocks/server';
 import { render, mockUser, type MockUser } from '../../../utils/test-utils';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { AuthContext } from '../../../../contexts/AuthContext';
+import { ConfirmProvider } from '../../../../ui';
 import { NotificationProvider } from '../../../../contexts/NotificationContext';
 import { clearWizardDraft } from '../../../../components/semantic-models/wizard/wizardDraft';
 import NewConnectionPage from '../../../../pages/NewConnectionPage';
@@ -272,7 +273,9 @@ export function renderRoutes({ permissions, state = null }: RenderWizardOptions 
   const view = renderBare(
     <AuthContext.Provider value={{ user: userWith(permissions), isAuthenticated: true, isLoading: false } as never}>
       <NotificationProvider>
-        <RouterProvider router={router} />
+        <ConfirmProvider>
+          <RouterProvider router={router} />
+        </ConfirmProvider>
       </NotificationProvider>
     </AuthContext.Provider>,
   );

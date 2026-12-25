@@ -3,8 +3,9 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { announceModelChange } from '../semantic-model-events';
-import { BULK_TRANSACTION_OPTIONS } from '../elements/element-batch';
+import { runBulkTransaction } from '../elements/element-batch';
 import { ContextPartContent, joinContextParts, readableParts, sameParts, textAsParts } from './context-parts';
+import { assertModelNotDeleting, lockModelUnlessDeleting } from '../deletion/model-deletion-guard';
 
 /** A user as the context response shows them. */
 export interface ContextUser {
@@ -43,6 +44,7 @@ export type ContextWriteSource = 'context_route' | 'regeneration_run';
 
 const CONTEXT_SELECT = {
   id: true,
+  status: true,
   modelVersion: true,
   generationContext: true,
   generationContextCreatedById: true,
@@ -58,6 +60,7 @@ type StoredPart = ContextPartContent & { id: string; addedById: string | null; a
 
 type ContextRow = {
   id: string;
+  status: string;
   modelVersion: number;
   generationContext: string | null;
   generationContextCreatedById: string | null;
@@ -103,6 +106,7 @@ export class GenerationContextService {
       );
     }
     const row = await this.load(modelId);
+    assertModelNotDeleting(row);
     if (row.modelVersion !== expectedVersion) this.stale(row.modelVersion);
     const changed = await this.write(row, input, userId, 'context_route', { expectedVersion });
     if (changed) announceModelChange(this.events, modelId, userId);
@@ -151,7 +155,8 @@ export class GenerationContextService {
         addedAt: stored ? stored.addedAt : now,
       };
     });
-    await this.prisma.$transaction(async (tx) => {
+    await runBulkTransaction(this.prisma, async (tx) => {
+      await lockModelUnlessDeleting(tx, row.id);
       const updated = await tx.semanticModel.updateMany({
         where: { id: row.id, modelVersion: opts.expectedVersion },
         data: {
@@ -185,7 +190,7 @@ export class GenerationContextService {
           } as Prisma.InputJsonValue,
         },
       });
-    }, BULK_TRANSACTION_OPTIONS);
+    });
     this.logger.log(
       `Generation context of model ${row.id} ${next === null ? 'cleared' : `set (${rows.length} part(s), ${next.length} characters)`} by user ${userId} (${source})`,
     );

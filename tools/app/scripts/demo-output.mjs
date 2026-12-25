@@ -119,7 +119,12 @@ if (screenAt !== -1 && argv[screenAt + 1] === 'doctor') {
       tier: 'full',
       trigger: 'manual',
       status: 'running',
-      progress: { stage: 'proving_relationships', done: 18, total: 64 },
+      progress: {
+        status: 'running',
+        stepIndex: 7,
+        stepCount: 10,
+        steps: [...Array.from({ length: 6 }, () => ({})), { key: 'proving_relationships', state: 'running', done: 18, total: 64 }],
+      },
       startedAt: '2026-12-23T09:30:00.000Z',
     },
     nextRunAt: '2026-12-24T06:12:00.000Z',

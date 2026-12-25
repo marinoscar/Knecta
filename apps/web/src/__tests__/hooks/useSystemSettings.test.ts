@@ -106,7 +106,7 @@ describe('useSystemSettings', () => {
       });
 
       expect(result.current.settings).toBeNull();
-      expect(result.current.error).toBe('Failed to load settings');
+      expect(result.current.error).toBe('Knecta could not be reached. Check your connection and try again.');
     });
 
     it('should handle 403 permission error with specific message', async () => {

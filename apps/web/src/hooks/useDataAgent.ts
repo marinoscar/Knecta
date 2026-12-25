@@ -60,7 +60,7 @@ export function useDataAgent(): UseDataAgentResult {
       setTotalPages(response.totalPages);
     } catch (err) {
       const message =
-        err instanceof Error ? err.message : 'Failed to fetch data chats';
+        err instanceof Error ? err.message : 'Failed to load data chats';
       setError(message);
       setChats([]);
     } finally {

@@ -7,6 +7,7 @@
 // BO.5 (#207) `POST /business/seed`; BO.6 (#208) status on concepts and
 // relationships; BO.7 (#209) the slice endpoints; BO.8 (#210) search.
 import { api, ApiError } from './api';
+import { readBody } from './http';
 
 const enc = encodeURIComponent;
 
@@ -819,7 +820,7 @@ export function attachmentName(header: string | null, fallback: string): string 
 async function exported(endpoint: string, fallbackName: string, format: ExportFormat): Promise<ExportedFile> {
   const response = await api.getRaw(endpoint);
   return {
-    text: await response.text(),
+    text: await readBody(() => response.text()),
     fileName: attachmentName(response.headers.get('Content-Disposition'), fallbackName),
     contentType: response.headers.get('Content-Type') ?? (format === 'json' ? 'application/json' : 'application/yaml'),
   };

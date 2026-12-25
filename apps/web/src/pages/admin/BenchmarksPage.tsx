@@ -12,6 +12,7 @@ import { BenchmarksTable } from '../../components/benchmarks/BenchmarksTable';
 import { ComponentChecksSection } from '../../components/benchmarks/ComponentChecksSection';
 import { PublicPacksPanel } from '../../components/benchmarks/PublicPacksPanel';
 import { SuitesSection } from '../../components/benchmarks/SuitesSection';
+import { suiteRetry, type SuiteRetry } from '../../components/benchmarks/jobs/retrySuiteJob';
 import { OntologySuitesSection } from '../../components/benchmarks/OntologySuitesSection';
 import { SettingsPage } from '../../components/settings/SettingsPage';
 import { settingsCard } from '../../components/settings/registry';
@@ -20,7 +21,7 @@ import { ADMIN_SECTIONS } from '../../config/adminSections';
 import { useBenchmarksOverview } from '../../hooks/useBenchmarksOverview';
 import { usePermissions } from '../../hooks/usePermissions';
 import { installBenchmarkSuite, startBenchmarkChecks } from '../../services/benchmarks';
-import { EmptyState, ErrorBanner, ListSkeleton, type PageAction } from '../../ui';
+import { CATCHES_UP, ConnectionNotice, EmptyState, ErrorBanner, ListSkeleton, type PageAction } from '../../ui';
 import { ADMIN_BACK } from './AdminSettingsPage';
 
 export const BENCHMARKS_PATH = '/admin/settings/benchmarks';
@@ -41,23 +42,24 @@ export default function BenchmarksPage() {
   const { hasPermission } = usePermissions();
   const canRun = hasPermission('benchmarks:run');
   const canInstall = canRun && hasPermission('ontologies:write');
-  const { suites, ontologySuites, benchmarks, checks, checksSuite, live, reload, setChecks } = useBenchmarksOverview();
+  const { suites, ontologySuites, benchmarks, checks, checksSuite, live, failing, reload, setChecks } = useBenchmarksOverview();
   const { succeed, fail, feedback } = useSaveFeedback();
   const [installing, setInstalling] = useState<string | null>(null);
   const [startingChecks, setStartingChecks] = useState(false);
 
-  const install = async (key: string) => {
+  const start = async (key: string, { noun, started, run }: SuiteRetry) => {
     setInstalling(key);
     try {
-      await installBenchmarkSuite(key);
-      succeed('Install started');
+      await run();
+      succeed(started);
       await reload();
     } catch (err) {
-      fail(err, 'Could not start the install');
+      fail(err, `Could not start the ${noun}`);
     } finally {
       setInstalling(null);
     }
   };
+  const install = (key: string) => start(key, { noun: 'install', started: 'Install started', run: () => installBenchmarkSuite(key) });
 
   const runChecks = async () => {
     if (!checksSuite) return;
@@ -75,8 +77,9 @@ export default function BenchmarksPage() {
   const suitesLoaded = suites.data !== undefined;
   const firstSuite = suites.data?.[0] ?? null;
   const noSuiteInstalled = suitesLoaded && checksSuite === null;
+  const installs = firstSuite?.state === 'not_installed' || (firstSuite ? suiteRetry(firstSuite, { run: canRun, writeOntology: canInstall })?.noun === 'install' : false);
   const installFirst: PageAction | undefined =
-    firstSuite && canInstall && (firstSuite.state === 'not_installed' || firstSuite.state === 'failed')
+    firstSuite && canInstall && installs
       ? {
           key: 'install',
           label: `Install ${firstSuite.title}`,
@@ -100,6 +103,7 @@ export default function BenchmarksPage() {
         </Typography>
       }
     >
+      {failing && <ConnectionNotice>This does not stop what runs. {CATCHES_UP}</ConnectionNotice>}
       <Stack spacing={{ xs: 2, sm: 3 }}>
         <Section title="Component checks">
           {!suitesLoaded && suites.error ? (
@@ -168,13 +172,20 @@ export default function BenchmarksPage() {
           ) : (suites.data ?? []).length === 0 ? (
             <EmptyState Icon={InsightsOutlinedIcon} title="No suites" body="This server ships no benchmark suite." />
           ) : (
-            <SuitesSection suites={suites.data ?? []} canInstall={canInstall} installing={installing} onInstall={(key) => void install(key)} />
+            <SuitesSection
+              suites={suites.data ?? []}
+              canRun={canRun}
+              canInstall={canInstall}
+              installing={installing}
+              onInstall={(key) => void install(key)}
+              onRetry={(key, retry) => void start(key, retry)}
+            />
           )}
           <OntologySuitesSection suites={ontologySuites.data ?? []} />
         </Section>
 
         <Section title="Public packs">
-          <PublicPacksPanel canInstall={canInstall} succeed={succeed} fail={fail} onInstalled={() => void reload()} />
+          <PublicPacksPanel canRun={canRun} canInstall={canInstall} succeed={succeed} fail={fail} onInstalled={() => void reload()} />
         </Section>
       </Stack>
       {feedback}

@@ -6,7 +6,10 @@
 export const MODES = ['standard', 'deep_research'];
 /** The agent stops asking after its third clarification round. */
 export const MAX_REPLIES = 3;
-const ENDED = ['complete', 'failed', 'clarification_needed'];
+/** `cancelled`: somebody stopped the answer (#817). */
+const ENDED = ['complete', 'failed', 'clarification_needed', 'cancelled'];
+/** An answer that ended without its result: it may hold no record of its queries, and nothing follows it. */
+const CUT_SHORT = ['failed', 'cancelled'];
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
 // ─── Options ───
@@ -334,7 +337,7 @@ export function summarizeMessage(message) {
     modelCalls: num(m.llmCallCount),
     tokens: isObject(m.tokensUsed) ? { prompt: num(m.tokensUsed.prompt), completion: num(m.tokensUsed.completion), total: num(m.tokensUsed.total) } : null,
     // Absent on an answer that ran no query
-    queries: queries ? queries.length : ended && message.status !== 'failed' ? 0 : null,
+    queries: queries ? queries.length : ended && !CUT_SHORT.includes(message.status) ? 0 : null,
     queriesByKind: queries ? countBy(queries.map((q) => reasonCode(q?.kind) ?? 'unknown')) : null,
     route: code(routing.route),
     tier: code(routing.tier),
@@ -469,7 +472,7 @@ export async function runQuestion(client, question, { ontologyId, clarificationR
         onAnswer(result.id, turn, message);
         onChange(result);
         if (message.status === 'complete') break;
-        if (message.status === 'failed' || reply >= MAX_REPLIES) return end(message.status);
+        if (CUT_SHORT.includes(message.status) || reply >= MAX_REPLIES) return end(message.status);
         content = clarificationReply;
       }
     }

@@ -220,7 +220,43 @@ cd /opt/infra/apps/knecta
 
 This pulls latest code, rebuilds only changed images, runs migrations, restarts services, and updates the proxy config if it changed. It exits early if already up to date and shows rollback instructions if something fails.
 
+**Proxy time limit (#828).** `knecta.conf` waits 65 seconds for `/api`; it was 60. The API ends a request after 50 seconds, but a write that started before that may take until just under 65. An existing deployment must take over the new file. `update.sh` does it, except when you use `--skip-proxy`, have your own proxy config, or keep the deployment directory in Git (it then uses the `knecta.conf` of that directory). In those cases copy the file yourself, or set `proxy_read_timeout` and `proxy_send_timeout` of `location /api` to `65s`, then reload:
+
+```bash
+cp /opt/infra/apps/knecta/repo/infra/deploy/knecta.conf /opt/infra/proxy/nginx/conf.d/
+docker exec proxy-nginx nginx -t && docker exec proxy-nginx nginx -s reload
+```
+
+Another proxy or load balancer in front needs at least the same limit.
+
 See [UPDATE.md](UPDATE.md) for full details, options (`--no-cache`, `--skip-proxy`), rollback procedures, and troubleshooting.
+
+### Data import streaming location (#818)
+
+`knecta.conf` now serves `/api/data-imports/runs/.../stream` from the same long-timeout, unbuffered location as the semantic model stream:
+
+```nginx
+location ~ ^/api/(semantic-models|data-imports)/runs/.+/stream$ {
+```
+
+An installation made before this change must re-apply `knecta.conf` to the proxy. How depends on the deploy directory:
+
+- **`/opt/infra/apps/knecta` is not tracked by git:** run `./update.sh` (without `--skip-proxy`). It copies `repo/infra/deploy/knecta.conf` to the proxy, tests it and reloads nginx.
+- **It is tracked by git (an infrastructure repository):** `update.sh` does not take the new file from the Knecta repo, it only warns. Copy `infra/deploy/knecta.conf` from the Knecta repo over `apps/knecta/knecta.conf` in the infrastructure repository (keep your local changes), `git pull` that checkout, then run `./update.sh`, with `--force` if it says it is already up to date.
+- **You manage the proxy by hand, or use `--skip-proxy`:**
+
+  ```bash
+  cp /opt/infra/apps/knecta/repo/infra/deploy/knecta.conf /opt/infra/proxy/nginx/conf.d/knecta.conf
+  docker exec proxy-nginx nginx -t && docker exec proxy-nginx nginx -s reload
+  ```
+
+  The copy replaces local changes to the proxy's file; merge them by hand if you have any.
+
+Check the result:
+
+```bash
+grep -n 'data-imports' /opt/infra/proxy/nginx/conf.d/knecta.conf
+```
 
 ---
 
@@ -311,7 +347,7 @@ Neo4j requires passwords of at least 8 characters. Check `NEO4J_PASSWORD` in `.e
 ### SSE streaming not working (agent timeouts)
 
 Verify that the VPS proxy config (`knecta.conf`) has:
-* Dedicated SSE location blocks for `/api/semantic-models/runs/.../stream` and `/api/data-agent/chats/.../messages/.../stream`
+* Dedicated SSE location blocks for `/api/semantic-models/runs/.../stream`, `/api/data-imports/runs/.../stream` ([re-apply the file](#data-import-streaming-location-818) if it is missing) and `/api/data-agent/chats/.../messages/.../stream`
 * `proxy_buffering off` on those locations
 * 300s timeouts
 

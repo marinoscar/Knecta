@@ -8,6 +8,8 @@ import { ZodValidationPipe } from 'nestjs-zod';
 import { PrismaModule } from './prisma/prisma.module';
 import { NeoGraphModule } from './neo-graph/neo-graph.module';
 import { CommonModule } from './common/common.module';
+import { JobsModule } from './common/jobs/jobs.module';
+import { MyJobsModule } from './jobs/my-jobs.module';
 import { AuthModule } from './auth/auth.module';
 import { UsersModule } from './users/users.module';
 import { SettingsModule } from './settings/settings.module';
@@ -68,6 +70,7 @@ import configuration from './config/configuration';
 
     // Feature modules
     CommonModule,
+    JobsModule,
     AuthModule,
     UsersModule,
     SettingsModule,
@@ -94,6 +97,7 @@ import configuration from './config/configuration';
     PatModule,
     BenchmarksModule,
     HomeModule,
+    MyJobsModule,
     ApiDocsModule,
 
     // Test modules (non-production only)

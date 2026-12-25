@@ -417,6 +417,25 @@ describeIfDb('Administrator diagnostics on PostgreSQL (integration)', () => {
     }
   });
 
+  it('lists a stopped answer with outcome stopped, and filters by it (#817)', async () => {
+    const messageId = randomUUID();
+    await prisma.dataChatMessage.create({
+      data: { id: messageId, chatId: chat1, role: 'assistant', status: 'cancelled', content: 'Half', metadata: { durationMs: 5 }, createdAt: at(20) },
+    });
+    try {
+      const stopped = await service.list(ontologyA, listQuery({ outcome: 'stopped' }));
+      expect(stopped.items.map((i) => [i.messageId, i.outcome, i.status])).toEqual([[messageId, 'stopped', 'cancelled']]);
+      expect(deriveOutcome('cancelled', { durationMs: 5 } as any)).toBe('stopped');
+      // It is in no other outcome, and in the unfiltered list
+      for (const outcome of ['answer', 'error']) {
+        expect((await service.list(ontologyA, listQuery({ outcome }))).items.map((i) => i.messageId)).not.toContain(messageId);
+      }
+      expect((await service.list(ontologyA, listQuery())).total).toBe(9);
+    } finally {
+      await prisma.dataChatMessage.delete({ where: { id: messageId } });
+    }
+  });
+
   it('keeps the newest 500 answers of 501 and says that more match', async () => {
     const ids = Array.from({ length: 501 }, () => randomUUID());
     await prisma.dataChatMessage.createMany({

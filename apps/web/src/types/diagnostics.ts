@@ -25,7 +25,7 @@ export type DiagnosticsSignalCode =
   | 'budget_exhausted'
   | 'submit_rejected';
 
-export type DiagnosticsOutcome = 'answer' | 'clarification' | 'cannot_answer' | 'error';
+export type DiagnosticsOutcome = 'answer' | 'clarification' | 'cannot_answer' | 'error' | 'stopped';
 export type DiagnosticsMode = 'standard' | 'deep_research';
 export type DiagnosticsRating = 'up' | 'down';
 

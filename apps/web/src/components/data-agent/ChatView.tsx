@@ -6,6 +6,7 @@ import { ChatMessage } from './ChatMessage';
 import { ChatHeader, ShowChatListButton } from './ChatHeader';
 import { CHAT_COLUMN_MAX_WIDTH, CHAT_COLUMN_PX } from './layout';
 import { AgentProgressFeed } from './AgentProgressFeed';
+import { answerErrorText } from './answerError';
 import { StepResultPreview } from './StepResultPreview';
 import { FollowUpSuggestions } from './FollowUpSuggestions';
 import { ResearchRunPanel, type AnswerNowState } from './ResearchRunPanel';
@@ -13,6 +14,7 @@ import { canInvestigateFurther, isResearchMessage, questionBefore } from './rese
 import type { AgentMode, DataChat, DataChatMessage, DataAgentStreamEvent } from '../../types';
 import { usePermissions } from '../../hooks/usePermissions';
 import { createVerifiedQuery } from '../../services/api';
+import { ConnectionNotice } from '../../ui';
 import { VerifiedQueryDialog, type VerifiedQueryFormValues } from '../ontologies/VerifiedQueryDialog';
 import { savableSqlOf, questionFor } from './verifiedQuery';
 import { clarifiedQuestion } from './clarificationReply';
@@ -22,6 +24,8 @@ interface ChatViewProps {
   messages: DataChatMessage[];
   streamEvents: DataAgentStreamEvent[];
   isStreaming: boolean;
+  /** The page lost the answer being written and catches up with it (#817). */
+  connectionLost?: boolean;
   onRename: (name: string) => Promise<void>;
   onDelete: () => Promise<void>;
   insightsPanelOpen: boolean;
@@ -69,6 +73,7 @@ export function ChatView({
   messages,
   streamEvents,
   isStreaming,
+  connectionLost = false,
   onRename,
   onDelete,
   insightsPanelOpen,
@@ -110,6 +115,8 @@ export function ChatView({
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const [userScrolled, setUserScrolled] = useState(false);
+  const last = messages[messages.length - 1];
+  const showConnectionLost = connectionLost && last?.role === 'assistant' && last.status === 'generating';
 
   // Auto-scroll to bottom on new messages (unless user has scrolled up).
   // While the answer streams in, jump instead of animating: a smooth scroll
@@ -118,7 +125,8 @@ export function ChatView({
     if (!userScrolled && messagesEndRef.current) {
       messagesEndRef.current.scrollIntoView({ behavior: isStreaming ? 'auto' : 'smooth' });
     }
-  }, [messages, streamEvents, userScrolled, isStreaming]);
+    // The connection notice takes height from the thread: stay at its end
+  }, [messages, streamEvents, userScrolled, isStreaming, showConnectionLost]);
 
   // Track user scrolling
   const handleScroll = () => {
@@ -180,6 +188,7 @@ export function ChatView({
       <Box sx={{ position: 'relative', flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
         <Box
           ref={containerRef}
+          data-testid="chat-thread"
           onScroll={handleScroll}
           sx={{
             flex: 1,
@@ -226,6 +235,7 @@ export function ChatView({
                   feedEvents !== null &&
                   (isResearchMessage(message) || feedEvents.some((e) => e.type === 'research_brief' || e.type === 'sub_question_start'));
                 const researchLive = researchRun && message.status === 'generating';
+                const writing = message.role === 'assistant' && message.status === 'generating';
                 const investigateQuestion =
                   onInvestigateFurther && !isStreaming && canInvestigateFurther(message) ? questionBefore(messages, index) : null;
 
@@ -264,25 +274,30 @@ export function ChatView({
                         isStreaming={isStreaming}
                         messageStatus={message.status}
                         totalMs={message.metadata?.durationMs ?? null}
-                        errorMessage={message.metadata?.error ?? null}
+                        errorMessage={answerErrorText(message.metadata?.error)}
                         onStop={message.status === 'generating' && isStreaming ? onStop : undefined}
                         logOpen={activityLogOpen}
                         onLogOpenChange={onActivityLogOpenChange}
                       />
                     )}
-                    {/* After a reload, a finished answer's line and log come from its stored activity */}
+                    {/* After a reload, an answer's line and log come from its stored activity, also while it is written */}
                     {!feedEvents &&
                       message.role === 'assistant' &&
-                      message.status !== 'generating' &&
                       (message.metadata?.activity?.length ?? 0) > 0 && (
                         <AgentProgressFeed
                           events={[]}
                           storedActivity={message.metadata?.activity}
                           subQuestionText={subQuestionTexts(message)}
-                          isStreaming={false}
+                          isStreaming={writing && isStreaming}
                           messageStatus={message.status}
+                          startedAt={Date.parse(message.createdAt) || undefined}
                           totalMs={message.metadata?.durationMs ?? null}
-                          errorMessage={message.metadata?.error ?? null}
+                          errorMessage={answerErrorText(message.metadata?.error)}
+                          onStop={writing && isStreaming ? onStop : undefined}
+                          onAnswerNow={writing && isStreaming && isResearchMessage(message) ? onAnswerNow : undefined}
+                          answerNowState={answerNowState}
+                          logOpen={activityLogOpen}
+                          onLogOpenChange={onActivityLogOpenChange}
                         />
                       )}
                     {/* While research runs, the panel above stands in for the typing dots */}
@@ -355,7 +370,6 @@ export function ChatView({
               })}
               {(() => {
                 // Next questions under the latest completed answer, just above the question box.
-                const last = messages[messages.length - 1];
                 const followUps = last?.metadata?.followUps;
                 if (!onFollowUp || isStreaming || last?.role !== 'assistant' || last.status !== 'complete' || !followUps?.length) {
                   return null;
@@ -418,6 +432,15 @@ export function ChatView({
           </IconButton>
         </Fade>
       </Box>
+
+      {/* Outside the scrolling thread, which follows the end of the answer: always in view */}
+      {showConnectionLost && (
+        <Box sx={{ flex: 'none', px: CHAT_COLUMN_PX, pt: 1 }}>
+          <ConnectionNotice sx={{ mb: 0, maxWidth: CHAT_COLUMN_MAX_WIDTH, mx: 'auto' }}>
+            Your answer is still being written on Knecta. This page catches up by itself; nothing needs to be asked again.
+          </ConnectionNotice>
+        </Box>
+      )}
 
       {chat && (
         <VerifiedQueryDialog

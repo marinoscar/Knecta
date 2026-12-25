@@ -749,6 +749,8 @@ GET /api/ontologies/:id/deletion/preview
 
 **Deletion record.** Table `ontology_deletions` (model `OntologyDeletion`), one row per ontology, removed with it: `ontology_id` (key, cascade), `status` (`running` \| `stopped`), `steps` (JSONB `{ key, state, done, total, errorCode }`), `attempt`, `error_code`, `heartbeat_at`, `claim_token`, `started_by_user_id` (set null), `started_at`, `stopped_at`, `updated_at`.
 
+**Progress in responses.** `deletion` also has `updatedAt` (last progress or sign of life), `canCancel` (always `false`) and `canRetry` (`true` when `stopped`): [API.md](../API.md#the-deletion-object-744). The deletion is a `resume` job of the [job module](../ARCHITECTURE.md#57-background-jobs); its percentage counts items, not step weights.
+
 **Preview.** Counts of what would go (chats, people, shared links, concepts, verified queries, graph, check-ups), the semantic model that stays and what blocks a deletion now. It changes nothing, is not audited, and `graph` is `null` when Neo4j does not answer within 3 seconds.
 
 **Graphs left by earlier versions.** Before #744 a failed Neo4j deletion only logged a warning, and deleting a semantic model cascaded to its ontologies without cleaning Neo4j. `node scripts/clean-orphan-graphs.mjs --dry-run` lists graphs whose `ontologyId` has no row in PostgreSQL (a build fence left alone counts too); `--yes` deletes them (`--allow-empty` when the `ontologies` table is empty). It never touches a node with another label or a foreign id. **Warning:** if another deployment shares the Neo4j with its own PostgreSQL, its graphs are listed as orphans and `--yes` deletes them.
@@ -1022,6 +1024,7 @@ Returns the state of the ontology's value index, never its values:
     "enabled": true,
     "state": "idle",
     "progress": null,
+    "refresh": null,
     "lastRefreshedAt": "2026-12-14T10:05:00.000Z",
     "fieldsIndexed": 12,
     "fieldsSkipped": 40,
@@ -1035,7 +1038,7 @@ Returns the state of the ontology's value index, never its values:
 }
 ```
 
-`state` is `running` while a build runs (then `progress` has `fieldsDone`, `fieldsTotal`, `startedAt`). `reasonSkipped` is one of `not_text`, `calculated`, `key`, `time`, `sensitive`, `deny_pattern`, `no_source`, `stats_failed`, `no_values`, `too_many_values`, `input_too_large`, `field_cap`, `values_failed`, with several connections `source_unavailable`, `source_unresolved`, and for a query dataset `query_not_read_only`, `query_not_supported`. `hasRange` and `rangeRefreshedAt` tell whether and when the dates a time field covers were read (see "Date ranges of time fields"), never the dates.
+`refresh` is the [stored refresh](#stored-refresh-825), running or ended, or `null` when there was none. `state` is `running` while a refresh runs, in any API process (then `progress` has `fieldsDone`, `fieldsTotal`, `startedAt`). `reasonSkipped` is one of `not_text`, `calculated`, `key`, `time`, `sensitive`, `deny_pattern`, `no_source`, `stats_failed`, `no_values`, `too_many_values`, `input_too_large`, `field_cap`, `values_failed`, with several connections `source_unavailable`, `source_unresolved`, and for a query dataset `query_not_read_only`, `query_not_supported`. `hasRange` and `rangeRefreshedAt` tell whether and when the dates a time field covers were read (see "Date ranges of time fields"), never the dates.
 
 **Response (404):** ontology not found
 
@@ -1047,7 +1050,7 @@ POST /api/ontologies/:id/values/refresh
 
 **Permission:** `ontologies:write`
 
-Starts a background build and answers **202** with the status (`state: "running"`); poll the status endpoint. **(400)** the value index is switched off, or the ontology is not `ready` · **(404)** not found · **(409)** a build already runs.
+Starts a background refresh and answers **202** with the status (`state: "running"`); poll the status endpoint. **(400)** the value index is switched off, or the ontology is not `ready` · **(404)** not found · **(409)** `VALUE_INDEX_REFRESHING`: a refresh already runs, in any API process; or `ONTOLOGY_DELETING`.
 
 ---
 
@@ -1070,6 +1073,8 @@ A build is what `POST /api/ontologies` and a rebuild run. The API records which 
 ![Build card at step 2 of 5 with a percentage and the five steps](../ux/screenshots/web-ontology-build-running-desktop-dark.png)
 
 *A creation in progress on the ontology page (sample data).*
+
+Besides the progress, `build` in a response has `updatedAt` (last progress or sign of life), `startedBy` (`{ id, name }` or `null`), `canCancel` (always `false`) and `canRetry` (`true` when the build is `failed` or `partial` and the ontology is not being deleted).
 
 ### How a failure ends
 
@@ -1096,7 +1101,7 @@ Table `ontology_builds` (model `OntologyBuild`): one row per ontology, replaced 
 
 ### Restart
 
-A build is held by one worker (#772, `build/ontology-build.service.ts`, `worker-claim.ts`).
+A build is held by one worker (#772, `build/ontology-build.service.ts`). Claim, heartbeat, sweep and shutdown are those of the [job module](../ARCHITECTURE.md#57-background-jobs) (`common/jobs/`, #820); a build is an `interrupt` job.
 
 - **Claim.** Each build has a claim token in its row. A creation writes the row together with the ontology. The worker gives a sign of life (`heartbeat_at`) every 20 s, also in a maintenance command.
 - **Abandoned.** A `running` build with no token, or with no sign of life for 2 minutes.
@@ -1122,6 +1127,17 @@ The agent sees column names, types and descriptions, not values. If `state` stor
 
 The migration enables `pg_trgm` when the server allows it; without it, matching uses exact and prefix matches only.
 
+### Stored refresh (#825)
+
+The progress and the end of the last refresh are one row per ontology in `ontology_value_refreshes`, so they survive a restart and every API process reads the same. Each new refresh replaces the row, and it is deleted with the ontology. It holds the status, the step, counts, an error code, the claim token, the heartbeat, who started it and the times: **never a value, a field name, a sample or a database message.** The refresh that follows a create or rebuild is a job of its own and writes the row too (with no starter).
+
+- **One step**, `index_fields`, `done` of `total` fields. `total` is counted once, at the start: the text fields and the time fields to be read, each one field (fields skipped before any read are not counted). How many date ranges were read or failed is in the log line of the build, not in this row.
+- **Status:** `running`, `completed`, `failed` or `cancelled`. A field that fails is recorded in the statistics and does not fail the refresh.
+- **Error codes** of a `failed` refresh: `interrupted` (no process works on it any more: no claim, or no sign of life for 2 minutes), `model_source_missing` or `internal`.
+- **One at a time.** A second start while one runs, in any process, is 409 `VALUE_INDEX_REFRESHING`. An abandoned one can be replaced.
+- **Cancelled** when the ontology is being deleted or `dataAgent.valueIndex.enabled` is turned off, also when another API process runs it. After that it stores no value. No route cancels a refresh.
+- **Interrupted refreshes** are ended by any API process, at start-up and every 30 s. A shutdown gives its refreshes back, so the next check ends them. They are not resumed: start a new one.
+
 ### Which fields
 
 From the semantic model (`field-selection.ts`):
@@ -1134,9 +1150,9 @@ From the semantic model (`field-selection.ts`):
 
 ### Build
 
-A background job runs after a successful ontology create and rebuild, and on `POST /api/ontologies/:id/values/refresh`. It reads each selected field's distinct values with `DiscoveryService.getDistinctColumnValues(..., sampleRows: null)` (the whole column, read-only path), replaces that field's rows and statistics in one transaction, and at the end removes rows of fields the run did not refresh. A field that fails (count or read) is recorded (`stats_failed`, `values_failed`) and the others go on; the ontology's own status never changes. The job checks the switch before each field and stops when the index is turned off. The running job is tracked in memory per API process.
+A background job runs after a successful ontology create and rebuild, and on `POST /api/ontologies/:id/values/refresh`. It reads each selected field's distinct values with `DiscoveryService.getDistinctColumnValues(..., sampleRows: null)` (the whole column, read-only path), and the [date range of each time field](#date-ranges-of-time-fields-854). It replaces that field's rows and statistics in one transaction, and at the end removes rows of fields the run did not refresh. A field that fails (count or read) is recorded (`stats_failed`, `values_failed`) and the others go on; the ontology's own status never changes. The job checks the switch before each field and stops when the index is turned off.
 
-With several sources (#648) each field is read on the connection of its dataset. Each connection and database is opened once first: the fields of one that does not open are skipped with `source_unavailable`, those of a dataset whose source the model does not tell with `source_unresolved`, and the rest are indexed. Values stored for a skipped field by an earlier build are removed, as for any field a run did not refresh. A model with no connection fails the build (`MODEL_SOURCE_MISSING`). The log names the class of a warehouse error, not its text.
+With several sources (#648) each field is read on the connection of its dataset. Each connection and database is opened once first: the fields of one that does not open are skipped with `source_unavailable`, those of a dataset whose source the model does not tell with `source_unresolved`, and the rest are indexed. Values stored for a skipped field by an earlier build are removed, as for any field a run did not refresh. A model with no connection fails the refresh (`model_source_missing`). The log names the class of a warehouse error, not its text.
 
 **Query datasets (#673).** A field of a dataset whose source is a [query](SEMANTIC-MODELS.md#reading-a-query-dataset-673) is a candidate under the same rules, deny patterns and caps; its column is a column of the query result. The stored query is checked against the read-only rules first, then read in a read-only session with `semanticModel.queryDatasets.testTimeoutSeconds` for each statement (`COUNT(DISTINCT)`, then `SELECT DISTINCT` up to the cap). This works while `semanticModel.queryDatasets.enabled` is off. Skip reasons:
 
@@ -1151,7 +1167,7 @@ With several sources (#648) each field is read on the connection of its dataset.
 
 ### Date ranges of time fields (#854)
 
-A question about a period can only be answered with "there is no data for those dates" when the agent knows which dates the data covers. So the same build reads the earliest and latest value of each time field (`dimension.is_time`).
+A question about a period can only be answered with "there is no data for those dates" when the agent knows which dates the data covers. So the same refresh reads the earliest and latest value of each time field (`dimension.is_time`).
 
 - **Which fields.** Plain columns only, on top of the text fields: at most `maxFieldsPerOntology` of them, in model order. A key is read too (the day of a calendar table); a sensitive, denied or calculated field is not. The field stays skipped for its values (`time`, or `key`).
 - **How.** `DiscoveryService.getColumnStats` on the connection of the dataset: the true `MIN` and `MAX` of the whole column, not of a sample. A field of a query dataset is read through the checked query, in the same read-only session as its text fields.
@@ -2001,12 +2017,13 @@ replaceOntology(updated: Ontology)
 
 Deletion goes through `apps/web/src/hooks/useDeleteOntology.tsx`.
 
-**Auto-Refresh** (`apps/web/src/hooks/useOntologyBuildPolling.ts`):
+**Auto-Refresh** (`apps/web/src/hooks/usePolling.ts`; rules in `docs/UX-DESIGN-SYSTEM.md`, "Long-running work"):
 - After create, the dialog closes and the ontology is listed as "creating"
 - The list and the detail page re-fetch silently every 3 s while an ontology they show is "creating"
 - Polling stops when the status becomes "ready" or "failed"
 - A running deletion is polled the same way; a 404 on it means it ended
 - While all they show is a deletion that stopped, they re-fetch every 15 s (`STOPPED_DELETION_POLL_MS`), because another person may continue it
+- A failed poll keeps what is on screen; after 3 in a row the page shows the connection notice and, on the build or deletion card, when it last read the state
 
 ---
 

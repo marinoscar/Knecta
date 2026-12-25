@@ -1,5 +1,12 @@
+import { requestBudgetSignal, throwIfBudgetEnded } from '../../common/request-budget';
 import { DatabaseDriver, ConnectionParams, ConnectionTestResult } from './driver.interface';
 
+/**
+ * Connection test only: no schema discovery and no agent SQL. The server gives
+ * the handle of a statement before its result, and a statement can be
+ * cancelled from then on: when the budget of the request has ended, no
+ * statement is sent, and one that was sent is cancelled.
+ */
 export class DatabricksDriver implements DatabaseDriver {
   async testConnection(params: ConnectionParams): Promise<ConnectionTestResult> {
     const start = Date.now();
@@ -40,11 +47,17 @@ export class DatabricksDriver implements DatabaseDriver {
         });
       }
 
-      const session = await client.openSession();
-      const queryOperation = await session.executeStatement('SELECT 1');
-      await queryOperation.close();
-      await session.close();
-      await client.close();
+      try {
+        const session = await client.openSession();
+        throwIfBudgetEnded();
+        const queryOperation = await session.executeStatement('SELECT 1');
+        if (requestBudgetSignal()?.aborted) await queryOperation.cancel();
+        else await queryOperation.close();
+        await session.close();
+      } finally {
+        // Closes a session that is still open too
+        await client.close().catch(() => undefined);
+      }
 
       const latencyMs = Date.now() - start;
       return { success: true, message: 'Connection successful', latencyMs };

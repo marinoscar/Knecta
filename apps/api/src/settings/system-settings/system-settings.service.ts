@@ -24,6 +24,7 @@ import {
   mergeOntologyDoctorSettings,
   mergeSemanticModelSettings,
 } from '../../common/schemas/settings.schema';
+import { cancelValueRefreshes } from '../../ontologies/value-index/value-refresh';
 
 const SETTINGS_KEY = 'global';
 
@@ -478,10 +479,13 @@ export class SystemSettingsService {
 
   /**
    * Turning the value index off deletes every stored value and field
-   * statistic (DA2.14): values are warehouse data copied into Knecta.
+   * statistic (DA2.14): values are warehouse data copied into Knecta. It
+   * also ends the live refreshes (#825).
    */
   private async purgeValueIndexIfSwitchedOff(wasEnabled: boolean, dataAgent: unknown): Promise<void> {
     if (!wasEnabled || resolveDataAgentSettings(dataAgent).valueIndex.enabled) return;
+    // First: afterwards no refresh, in any process, stores another value
+    await cancelValueRefreshes(this.prisma);
     const [values, stats] = await this.prisma.$transaction([
       this.prisma.ontologyFieldValue.deleteMany({}),
       this.prisma.ontologyFieldValueStat.deleteMany({}),

@@ -67,6 +67,7 @@ describeIf('Benchmark component checks (PostgreSQL + Neo4j integration)', () => 
     if (row) {
       await prisma.benchmarkSuiteInstall.update({ where: { id: row.id }, data: { status: 'failed' } });
       await suites.uninstall(KEY, user).catch(() => prisma.benchmarkSuiteInstall.deleteMany({ where: { suiteKey: KEY } }));
+      await suites.waitForIdle(KEY);
     }
     const c = new Client(pg);
     await c.connect();

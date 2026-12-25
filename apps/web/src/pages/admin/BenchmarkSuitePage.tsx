@@ -4,7 +4,7 @@
 // card's gate); Restore, Reload data and Install need `benchmarks:run` and
 // `ontologies:write`; Run benchmark needs `benchmarks:run`. Restore and Reload
 // are disabled while a benchmark on the suite is queued or running. Polls every
-// 5 s while the suite is installing, reloading or restoring, or a benchmark is live.
+// 5 s while an operation on the suite runs, whose steps it shows (#829), or a benchmark is live.
 // Rebuild (#696) runs in the background: the page follows the build until it ends.
 // Generated semantics (BM.28, #295): the suite's generated variant with Generate,
 // Regenerate and Delete (`GeneratedSemanticsSection`, spec §4.3).
@@ -25,14 +25,16 @@ import { SuiteFailurePanel, SuiteInstallPanel, SuiteOperationProgress } from '..
 import { buildDoneText, buildStartError, cardTitle, disabledQueriesText, rebuildReport, uncheckedQueriesText } from '../../components/ontologies/build/buildText';
 import { isOntologyDeleting } from '../../components/ontologies/deletion/deletionText';
 import { suiteStateChip } from '../../components/benchmarks/format';
+import { jobOfState } from '../../components/benchmarks/jobs/benchmarkJobText';
+import { suiteRetry } from '../../components/benchmarks/jobs/retrySuiteJob';
 import { useSaveFeedback } from '../../components/settings/useSaveFeedback';
 import { useBenchmarkSuite } from '../../hooks/useBenchmarkSuite';
 import { isSuiteInstalled } from '../../hooks/useBenchmarksOverview';
 import { usePermissions } from '../../hooks/usePermissions';
 import { rebuildOntology, updateOntology } from '../../services/api';
 import { installBenchmarkSuite, reloadBenchmarkSuiteData, restoreBenchmarkSuite } from '../../services/benchmarks';
-import type { BenchmarkSuiteState } from '../../types/benchmarks';
-import { CardSkeleton, EmptyState, ErrorBanner, ListSkeleton, PageContainer, PageHeader, StatusChip, useBreakpoint, useConfirm, type PageAction } from '../../ui';
+import type { BenchmarkSuiteDetail } from '../../types/benchmarks';
+import { CATCHES_UP, CardSkeleton, ConnectionNotice, EmptyState, ErrorBanner, ListSkeleton, PageContainer, PageHeader, StatusChip, useBreakpoint, useConfirm, type PageAction } from '../../ui';
 import { BENCHMARKS_PATH, NEW_BENCHMARK_PATH } from './BenchmarksPage';
 
 const BACK = { to: BENCHMARKS_PATH, label: 'Benchmarks' };
@@ -54,10 +56,10 @@ function Section({ title, subtitle, children }: { title: string; subtitle?: stri
 }
 
 /** The header chip: "Factory", "Modified from factory", or the operation under way. */
-function headerChip(state: BenchmarkSuiteState): { status: string; label: string } {
+function headerChip({ state, progress }: BenchmarkSuiteDetail): { status: string; label: string } {
   if (state === 'factory' || state === 'ready') return { status: 'ready', label: 'Factory' };
   if (state === 'modified') return { status: 'partial', label: 'Modified from factory' };
-  return suiteStateChip(state);
+  return suiteStateChip(state, jobOfState(progress, state)?.kind);
 }
 
 /** "3 changes", "1 change". */
@@ -70,7 +72,7 @@ export default function BenchmarkSuitePage() {
   const { hasPermission } = usePermissions();
   const confirm = useConfirm();
   const { isPhone } = useBreakpoint();
-  const { suite, changes, benchmarks, model, ontology, busy, benchmarkLive, polling, ontologyBuilding, followOntology, reload } = useBenchmarkSuite(key);
+  const { suite, changes, benchmarks, model, ontology, busy, benchmarkLive, polling, failing, lastSuccessAt, ontologyBuilding, followOntology, reload } = useBenchmarkSuite(key);
   const { succeed, fail, feedback } = useSaveFeedback();
   const [actionError, setActionError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
@@ -115,6 +117,7 @@ export default function BenchmarkSuitePage() {
     }
   };
 
+  const retry = detail ? suiteRetry(detail, { run: canRun, writeOntology: canWriteOntology }) : null;
   const install = () => void run(() => installBenchmarkSuite(key), 'Install started', 'Could not start the install');
 
   const reloadData = async () => {
@@ -219,7 +222,10 @@ export default function BenchmarkSuitePage() {
   ];
 
   const title = detail?.title ?? (suite.error ? 'Suite' : 'Loading suite…');
-  const chip = detail ? headerChip(detail.state) : null;
+  const chip = detail ? headerChip(detail) : null;
+
+  /** On the card of the operation while one runs, else at the top of the page. */
+  const notice = failing ? <ConnectionNotice>This does not stop what runs. {CATCHES_UP}</ConnectionNotice> : null;
 
   return (
     <PageContainer width="wide">
@@ -249,6 +255,7 @@ export default function BenchmarkSuitePage() {
       </PageHeader>
 
       <ErrorBanner error={actionError} onClose={() => setActionError(null)} />
+      {!busy && notice}
       {detail && suite.error && <ErrorBanner error={suite.error} onRetry={() => void reload()} />}
 
       {!detail ? (
@@ -262,8 +269,10 @@ export default function BenchmarkSuitePage() {
         )
       ) : (
         <Stack spacing={{ xs: 2, sm: 3 }}>
-          {busy && <SuiteOperationProgress state={detail.state} />}
-          {detail.state === 'failed' && <SuiteFailurePanel suite={detail} canRetry={canOperate} starting={starting} onRetry={install} />}
+          {busy && <SuiteOperationProgress suite={detail} notice={notice} lastUpdateAt={lastSuccessAt} />}
+          {detail.state === 'failed' && (
+            <SuiteFailurePanel suite={detail} starting={starting} onRetry={retry ? () => void run(retry.run, retry.started, `Could not start the ${retry.noun}`) : undefined} />
+          )}
           {detail.state === 'not_installed' && <SuiteInstallPanel suite={detail} canInstall={canOperate} starting={starting} onInstall={install} />}
 
           {detail.semantics && (

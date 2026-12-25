@@ -166,6 +166,18 @@ describe('benchmarks commands', () => {
       expect(process.exitCode).toBe(1);
     });
 
+    it('uninstalls and, with --wait, prints each step until nothing is left', async () => {
+      const progress = { percent: 40, stepIndex: 2, stepCount: 5, steps: [{ key: 'delete_generated', state: 'skipped' }, { key: 'delete_ontology', state: 'running' }] };
+      const busy = ok({ key: 'knecta-fixture', version: 3, title: 't', state: 'uninstalling', progress });
+      api
+        .on('DELETE', '/benchmarks/suites/knecta-fixture', ok({ key: 'knecta-fixture', status: 'uninstalling' }, 202))
+        .on('GET', '/benchmarks/suites/knecta-fixture', [busy, busy, ok({ key: 'knecta-fixture', version: 3, title: 't', state: 'not_installed' })]);
+      await cmd.uninstallSuite('knecta-fixture', { wait: true, sleep: noSleep });
+      expect(logs.filter((line) => line.includes('Step 2 of 5: delete ontology (40%)'))).toHaveLength(1);
+      expect(printed()).toContain('Suite knecta-fixture is uninstalled');
+      expect(process.exitCode).toBeUndefined();
+    });
+
     it('restores with removeGenerated only when asked', async () => {
       api.on('POST', '/benchmarks/suites/knecta-fixture/restore', ok({ key: 'knecta-fixture', status: 'restoring' }, 202));
       await cmd.restoreSuite('knecta-fixture');
@@ -510,7 +522,7 @@ describe('benchmarks commands', () => {
       cmd.registerBenchmarkCommands(program);
       const group = program.commands.find((c) => c.name() === 'benchmarks')!;
       expect(group.commands.map((c) => c.name())).toEqual([
-        'suites', 'install', 'restore', 'checks', 'list', 'run', 'show', 'compare', 'export', 'cancel',
+        'suites', 'install', 'restore', 'uninstall', 'checks', 'list', 'run', 'show', 'compare', 'export', 'cancel',
       ]);
     });
   });

@@ -1,14 +1,16 @@
 import { z } from 'zod';
+import { JobProgressSchema } from '../common/jobs/job-progress.responses';
 import { component, dateTime, pageOf } from '../openapi/response-schema';
 
 export const SuiteInstallStatusSchema = component(
   'SuiteInstallStatus',
   z.object({
     key: z.string(),
-    status: z.enum(['ready', 'failed', 'installing', 'restoring', 'reloading']),
+    status: z.enum(['ready', 'failed', 'installing', 'restoring', 'reloading', 'uninstalling']),
+    progress: JobProgressSchema.nullable().describe('The steps of the latest operation on the suite; null when none was recorded.'),
     install: z.object({
       id: z.string(),
-      status: z.enum(['ready', 'failed', 'installing', 'restoring', 'reloading']),
+      status: z.enum(['ready', 'failed', 'installing', 'restoring', 'reloading', 'uninstalling']),
       suiteVersion: z.string(),
       connectionId: z.string().nullable(),
       semanticModelId: z.string().nullable(),
@@ -24,7 +26,7 @@ export const SuiteInstallStatusSchema = component(
       restoredAt: dateTime().nullable(),
       updatedAt: dateTime(),
       generated: z.object({
-        status: z.enum(['generating', 'ready', 'failed', 'none']),
+        status: z.enum(['generating', 'ready', 'failed', 'none', 'uninstalling']),
         semanticModelId: z.string().nullable(),
         ontologyId: z.string().nullable(),
         generatedAt: dateTime().nullable(),
@@ -81,7 +83,7 @@ export const BenchmarkSuiteSchema = component(
   z.union([z.object({
     install: z.object({
       id: z.string(),
-      status: z.enum(['ready', 'failed', 'installing', 'restoring', 'reloading']),
+      status: z.enum(['ready', 'failed', 'installing', 'restoring', 'reloading', 'uninstalling']),
       suiteVersion: z.string(),
       connectionId: z.string().nullable(),
       semanticModelId: z.string().nullable(),
@@ -97,14 +99,15 @@ export const BenchmarkSuiteSchema = component(
       restoredAt: dateTime().nullable(),
       updatedAt: dateTime(),
       generated: z.object({
-        status: z.enum(['generating', 'ready', 'failed', 'none']),
+        status: z.enum(['generating', 'ready', 'failed', 'none', 'uninstalling']),
         semanticModelId: z.string().nullable(),
         ontologyId: z.string().nullable(),
         generatedAt: dateTime().nullable(),
         errorMessage: z.string().nullable(),
       }),
     }).nullable(),
-    state: z.enum(['ready', 'failed', 'installing', 'restoring', 'reloading', 'factory', 'modified', 'not_installed']),
+    progress: JobProgressSchema.nullable().describe('The steps of the latest operation on the suite; null when none was recorded.'),
+    state: z.enum(['ready', 'failed', 'installing', 'restoring', 'reloading', 'uninstalling', 'factory', 'modified', 'not_installed']),
     key: z.string(),
     version: z.number(),
     title: z.string(),
@@ -165,10 +168,11 @@ export const BenchmarkSuiteDetailSchema = component(
       difficulty_challenging: z.number(),
     }),
     changelog: z.array(PackChangelogEntrySchema),
-    state: z.enum(['ready', 'failed', 'installing', 'restoring', 'reloading', 'factory', 'modified', 'not_installed']),
+    progress: JobProgressSchema.nullable().describe('The steps of the latest operation on the suite; null when none was recorded.'),
+    state: z.enum(['ready', 'failed', 'installing', 'restoring', 'reloading', 'uninstalling', 'factory', 'modified', 'not_installed']),
     install: z.object({
       id: z.string(),
-      status: z.enum(['ready', 'failed', 'installing', 'restoring', 'reloading']),
+      status: z.enum(['ready', 'failed', 'installing', 'restoring', 'reloading', 'uninstalling']),
       suiteVersion: z.string(),
       connectionId: z.string().nullable(),
       semanticModelId: z.string().nullable(),
@@ -184,7 +188,7 @@ export const BenchmarkSuiteDetailSchema = component(
       restoredAt: dateTime().nullable(),
       updatedAt: dateTime(),
       generated: z.object({
-        status: z.enum(['generating', 'ready', 'failed', 'none']),
+        status: z.enum(['generating', 'ready', 'failed', 'none', 'uninstalling']),
         semanticModelId: z.string().nullable(),
         ontologyId: z.string().nullable(),
         generatedAt: dateTime().nullable(),
@@ -387,7 +391,8 @@ export const GeneratedSemanticsSchema = component(
   'GeneratedSemantics',
   z.object({
     key: z.string(),
-    status: z.enum(['generating', 'ready', 'failed', 'none']),
+    status: z.enum(['generating', 'ready', 'failed', 'none', 'uninstalling']),
+    progress: JobProgressSchema.nullable().describe('The steps of the latest generation or removal of the variant; null when none was recorded.'),
     semanticModelId: z.string().nullable(),
     ontology: z.object({
       id: z.string(),
@@ -438,7 +443,8 @@ export const GeneratedSemanticsStartedSchema = component(
   z.object({
     reused: z.boolean(),
     key: z.string(),
-    status: z.enum(['generating', 'ready', 'failed', 'none']),
+    status: z.enum(['generating', 'ready', 'failed', 'none', 'uninstalling']),
+    progress: JobProgressSchema.nullable().describe('The steps of the latest generation or removal of the variant; null when none was recorded.'),
     semanticModelId: z.string().nullable(),
     ontology: z.object({
       id: z.string(),
@@ -484,22 +490,6 @@ export const GeneratedSemanticsStartedSchema = component(
   }),
 );
 
-export const GeneratedSemanticsRemovedSchema = component(
-  'GeneratedSemanticsRemoved',
-  z.object({
-    key: z.string(),
-    removed: z.boolean(),
-  }),
-);
-
-export const SuiteUninstalledSchema = component(
-  'SuiteUninstalled',
-  z.object({
-    key: z.string(),
-    uninstalled: z.boolean(),
-  }),
-);
-
 export const BenchmarkCheckRunSchema = component(
   'BenchmarkCheckRun',
   z.object({
@@ -511,6 +501,7 @@ export const BenchmarkCheckRunSchema = component(
     commit: z.string().nullable(),
     startedAt: dateTime(),
     completedAt: dateTime().nullable(),
+    progress: JobProgressSchema.nullable().describe('The steps of the run, one per check; null for a run from before steps were recorded.'),
     results: z.object({
       checks: z.array(z.object({
         name: z.string(),

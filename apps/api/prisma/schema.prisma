@@ -44,6 +44,7 @@ model User {
   semanticModelContextsUpdated SemanticModel[] @relation("UserSemanticModelContextUpdated")
   semanticModelRuns         SemanticModelRun[] @relation("UserSemanticModelRuns")
   semanticModelContextPartsAdded SemanticModelContextPart[] @relation("UserSemanticModelContextParts")
+  semanticModelSuggestionJobs SemanticModelSuggestionJob[] @relation("UserSemanticModelSuggestionJobs")
   decidedSemanticModelElements SemanticModelElement[] @relation("UserDecidedSemanticModelElements")
   ontologies                Ontology[]       @relation("UserOntologies")
   benchmarks                Benchmark[]      @relation("UserBenchmarks")
@@ -78,7 +79,11 @@ model User {
   doctorAcknowledgements      OntologyDoctorAcknowledgement[] @relation("UserDoctorAcknowledgements")
   doctorSchedulesUpdated      OntologyDoctorSchedule[]        @relation("UserDoctorSchedules")
   startedOntologyBuilds       OntologyBuild[]               @relation("UserOntologyBuilds")
+  benchmarkSuiteJobs BenchmarkSuiteJob[] @relation("UserBenchmarkSuiteJobs")
+  benchmarkCheckRuns BenchmarkCheckRun[] @relation("UserBenchmarkCheckRuns")
   startedOntologyDeletions    OntologyDeletion[]            @relation("UserOntologyDeletions")
+  startedSemanticModelDeletions SemanticModelDeletion[]     @relation("UserSemanticModelDeletions")
+  startedValueRefreshes       OntologyValueRefresh[]        @relation("UserValueRefreshes")
 
   @@map("users")
 }
@@ -502,6 +507,7 @@ enum SemanticModelStatus {
   generating
   ready
   failed
+  deleting
 }
 
 enum SemanticContextPartKind {
@@ -677,6 +683,8 @@ model SemanticModel {
   sources       SemanticModelSource[]
   llmTraces     LlmTrace[]       @relation("SemanticModelTraces")
   contextParts  SemanticModelContextPart[]
+  deletion      SemanticModelDeletion?
+  suggestionJobs SemanticModelSuggestionJob[]
   ontologies    Ontology[]       @relation("SemanticModelOntologies")
   benchmarkSuiteInstalls BenchmarkSuiteInstall[] @relation("SuiteInstallSemanticModel")
   benchmarkGeneratedInstalls BenchmarkSuiteInstall[] @relation("SuiteInstallGeneratedSemanticModel")
@@ -687,6 +695,34 @@ model SemanticModel {
   @@index([generationContextCreatedById])
   @@index([generationContextUpdatedById])
   @@map("semantic_models")
+}
+
+enum SemanticModelDeletionStatus {
+  running
+  stopped
+}
+
+// #826: the deletion of a model in progress; the row goes with the model
+model SemanticModelDeletion {
+  semanticModelId String                      @id @map("semantic_model_id") @db.Uuid
+  status          SemanticModelDeletionStatus @default(running)
+  // Four entries { key, state, done, total, errorCode }: codes and counts only
+  steps           Json                        @db.JsonB
+  attempt         Int                         @default(1)
+  // Code of the failure that stopped it
+  errorCode       String?                     @map("error_code") @db.VarChar(40)
+  heartbeatAt     DateTime                    @default(now()) @map("heartbeat_at") @db.Timestamptz
+  // The worker that holds the deletion; a takeover is a conditional update
+  claimToken      String?                     @map("claim_token") @db.Uuid
+  startedByUserId String?                     @map("started_by_user_id") @db.Uuid
+  startedAt       DateTime                    @default(now()) @map("started_at") @db.Timestamptz
+  stoppedAt       DateTime?                   @map("stopped_at") @db.Timestamptz
+  updatedAt       DateTime                    @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  semanticModel SemanticModel @relation(fields: [semanticModelId], references: [id], onDelete: Cascade)
+  startedByUser User?         @relation("UserSemanticModelDeletions", fields: [startedByUserId], references: [id], onDelete: SetNull)
+
+  @@map("semantic_model_deletions")
 }
 
 // SMC.7: the generation context of a model as ordered parts, with no length limit.
@@ -707,6 +743,48 @@ model SemanticModelContextPart {
   @@unique([semanticModelId, position])
   @@index([addedById])
   @@map("semantic_model_context_parts")
+}
+
+// #827: synonym suggestions for many fields, asked for by a person and made in
+// the background. `result` is model output: never logged or audited, and deleted
+// with its row 24 hours after the job ended.
+enum SemanticModelSuggestionJobStatus {
+  running
+  completed
+  failed
+  cancelled
+}
+
+// One running job per model and user: the migration adds, by hand (Prisma
+// cannot declare a partial index), the unique index
+// semantic_model_suggestion_jobs_one_live on (semantic_model_id, user_id)
+// WHERE status = 'running'.
+model SemanticModelSuggestionJob {
+  id                String                           @id @default(uuid()) @db.Uuid
+  semanticModelId   String                           @map("semantic_model_id") @db.Uuid
+  userId            String                           @map("user_id") @db.Uuid
+  status            SemanticModelSuggestionJobStatus @default(running)
+  // { key, state, done, total, errorCode } each: codes and counts only
+  steps             Json                             @db.JsonB
+  // Mode, context origin and counts, for the audit entry at the end
+  counts            Json                             @default("{}") @db.JsonB
+  // The suggestions of the batches answered so far
+  result            Json?                            @db.JsonB
+  errorCode         String?                          @map("error_code") @db.VarChar(40)
+  cancelRequestedAt DateTime?                        @map("cancel_requested_at") @db.Timestamptz
+  heartbeatAt       DateTime                         @default(now()) @map("heartbeat_at") @db.Timestamptz
+  // The worker that holds the job; a running row without a token is abandoned
+  claimToken        String?                          @map("claim_token") @db.Uuid
+  startedAt         DateTime                         @default(now()) @map("started_at") @db.Timestamptz
+  finishedAt        DateTime?                        @map("finished_at") @db.Timestamptz
+  updatedAt         DateTime                         @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  semanticModel SemanticModel @relation(fields: [semanticModelId], references: [id], onDelete: Cascade)
+  user          User          @relation("UserSemanticModelSuggestionJobs", fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([semanticModelId, userId, startedAt(sort: Desc)])
+  @@index([finishedAt])
+  @@map("semantic_model_suggestion_jobs")
 }
 
 // #638: the sources (connection and database) a semantic model reads.
@@ -811,6 +889,10 @@ model SemanticModelRun {
   createdByUserId String?    @map("created_by_user_id") @db.Uuid
   createdAt       DateTime   @default(now()) @map("created_at") @db.Timestamptz
   updatedAt       DateTime   @updatedAt @map("updated_at") @db.Timestamptz
+  // Sign of life of the process that runs it (#819)
+  heartbeatAt     DateTime?  @map("heartbeat_at") @db.Timestamptz
+  // The worker that holds the run (#819)
+  claimToken      String?    @map("claim_token") @db.Uuid
 
   // Relations
   createdByUser User?          @relation("UserSemanticModelRuns", fields: [createdByUserId], references: [id], onDelete: SetNull)
@@ -873,6 +955,7 @@ model Ontology {
   doctorSchedule         OntologyDoctorSchedule?         @relation("OntologyDoctorSchedule")
   build                  OntologyBuild?                  @relation("OntologyBuild")
   deletion               OntologyDeletion?               @relation("OntologyDeletion")
+  valueRefresh           OntologyValueRefresh?           @relation("OntologyValueRefresh")
 
   @@index([createdByUserId])
   @@index([semanticModelId])
@@ -1002,6 +1085,7 @@ model OntologyDoctorRun {
   verdict         OntologyDoctorVerdict?
   counts          Json                    @default("{}") @db.JsonB
   layers          Json                    @default("[]") @db.JsonB
+  // { steps }: the steps of the run, kept when it ends. Null on a run that ended before #824
   progress        Json?                   @db.JsonB
   errorCode       String?                 @map("error_code") @db.VarChar(60)
   // The semantic model the run checked
@@ -1012,6 +1096,11 @@ model OntologyDoctorRun {
   startedAt       DateTime?               @map("started_at") @db.Timestamptz
   finishedAt      DateTime?               @map("finished_at") @db.Timestamptz
   durationMs      Int?                    @map("duration_ms")
+  // The process that holds the live run, and its last sign of life
+  claimToken        String?   @map("claim_token") @db.Uuid
+  heartbeatAt       DateTime? @map("heartbeat_at") @db.Timestamptz
+  // A person asked to stop the run
+  cancelRequestedAt DateTime? @map("cancel_requested_at") @db.Timestamptz
 
   // Relations
   ontology        Ontology                @relation("OntologyDoctorRuns", fields: [ontologyId], references: [id], onDelete: Cascade)
@@ -1135,6 +1224,40 @@ model OntologyFieldValueStat {
 
   @@unique([ontologyId, datasetName, fieldName])
   @@map("ontology_field_value_stats")
+}
+
+enum OntologyValueRefreshStatus {
+  running
+  completed
+  failed
+  cancelled
+}
+
+// The last refresh of the value index, one row per ontology (#825). Counts and
+// codes only: never a value, a field name or a database message.
+model OntologyValueRefresh {
+  ontologyId      String                     @id @map("ontology_id") @db.Uuid
+  status          OntologyValueRefreshStatus @default(running)
+  // One entry { key, state, done, total, errorCode }
+  steps           Json                       @db.JsonB
+  // What it did; null until it completed
+  fieldsIndexed   Int?                       @map("fields_indexed")
+  fieldsSkipped   Int?                       @map("fields_skipped")
+  valuesStored    Int?                       @map("values_stored")
+  errorCode       String?                    @map("error_code") @db.VarChar(40)
+  // The worker that holds the refresh; a running row without a token is abandoned
+  claimToken      String?                    @map("claim_token") @db.Uuid
+  heartbeatAt     DateTime                   @default(now()) @map("heartbeat_at") @db.Timestamptz
+  // Null for the refresh after a build, which nobody asked for
+  startedByUserId String?                    @map("started_by_user_id") @db.Uuid
+  startedAt       DateTime                   @default(now()) @map("started_at") @db.Timestamptz
+  finishedAt      DateTime?                  @map("finished_at") @db.Timestamptz
+  updatedAt       DateTime                   @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  ontology      Ontology @relation("OntologyValueRefresh", fields: [ontologyId], references: [id], onDelete: Cascade)
+  startedByUser User?    @relation("UserValueRefreshes", fields: [startedByUserId], references: [id], onDelete: SetNull)
+
+  @@map("ontology_value_refreshes")
 }
 
 // =============================================================================
@@ -1329,6 +1452,10 @@ model DataChatMessage {
   metadata  Json?
   status    String   @default("complete") @db.VarChar(20)
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+  // Sign of life of the process that writes the answer (#819)
+  heartbeatAt DateTime? @map("heartbeat_at") @db.Timestamptz
+  // The owner asked to stop the answer; the process that writes it reads this (#817)
+  stopRequestedAt DateTime? @map("stop_requested_at") @db.Timestamptz
 
   // Relations
   chat      DataChat   @relation(fields: [chatId], references: [id], onDelete: Cascade)
@@ -1340,6 +1467,9 @@ model DataChatMessage {
   @@index([chatId])
   // Administrator diagnostics list: assistant messages of an ontology's chats in a time range
   @@index([chatId, role, createdAt])
+  // The sweep of interrupted answers reads only live rows: the migration adds, by
+  // hand (Prisma cannot declare a partial index), data_chat_messages_live on
+  // (heartbeat_at) WHERE status = 'generating' (#819)
   @@map("data_chat_messages")
 }
 
@@ -1675,6 +1805,10 @@ model DataImportRun {
   createdByUserId String?             @map("created_by_user_id") @db.Uuid
   createdAt       DateTime            @default(now()) @map("created_at") @db.Timestamptz
   updatedAt       DateTime            @updatedAt @map("updated_at") @db.Timestamptz
+  // Sign of life of the process that runs it (#819)
+  heartbeatAt     DateTime?           @map("heartbeat_at") @db.Timestamptz
+  // The worker that holds the run (#819)
+  claimToken      String?             @map("claim_token") @db.Uuid
 
   // Relations
   import        DataImport @relation(fields: [importId], references: [id], onDelete: Cascade)
@@ -1722,7 +1856,7 @@ model BenchmarkSuiteInstall {
   id                   String    @id @default(uuid()) @db.Uuid
   suiteKey             String    @unique @map("suite_key") @db.VarChar(100)
   suiteVersion         String    @map("suite_version") @db.VarChar(50)
-  /// installing | ready | failed | restoring | reloading
+  /// installing | ready | failed | restoring | reloading | uninstalling
   status               String    @default("installing") @db.VarChar(20)
   connectionId         String?   @map("connection_id") @db.Uuid
   semanticModelId      String?   @map("semantic_model_id") @db.Uuid
@@ -1739,7 +1873,7 @@ model BenchmarkSuiteInstall {
   // suite connection, and an ontology built from its model (switched off in
   // the Data Agent). Cached per suite version, data and settings
   // (`generated_cache_key`) until regenerated on request.
-  /// none | generating | ready | failed
+  /// none | generating | ready | failed | uninstalling
   generatedStatus          String    @default("none") @map("generated_status") @db.VarChar(20)
   generatedSemanticModelId String?   @map("generated_semantic_model_id") @db.Uuid
   generatedOntologyId      String?   @map("generated_ontology_id") @db.Uuid
@@ -1761,11 +1895,42 @@ model BenchmarkSuiteInstall {
   generatedSemanticModel SemanticModel?    @relation("SuiteInstallGeneratedSemanticModel", fields: [generatedSemanticModelId], references: [id], onDelete: SetNull)
   generatedOntology      Ontology?         @relation("SuiteInstallGeneratedOntology", fields: [generatedOntologyId], references: [id], onDelete: SetNull)
   generatedRun           SemanticModelRun? @relation("SuiteInstallGeneratedRun", fields: [generatedRunId], references: [id], onDelete: SetNull)
+  jobs                   BenchmarkSuiteJob[]
 
   @@index([status])
   @@index([ontologyId])
   @@index([generatedOntologyId])
   @@map("benchmark_suite_installs")
+}
+
+// The latest background operation on a suite install (#829): one row per slot,
+// replaced by the next operation and removed with the install.
+model BenchmarkSuiteJob {
+  id              String    @id @default(uuid()) @db.Uuid
+  installId       String    @map("install_id") @db.Uuid
+  /// suite (the install itself) | generated (its generated variant)
+  slot            String    @db.VarChar(20)
+  /// install | reload_data | restore | uninstall | pack_install | pack_uninstall | generate | remove_generated
+  kind            String    @db.VarChar(30)
+  /// running | completed | partial | failed
+  status          String    @default("running") @db.VarChar(20)
+  // Entries { key, state, done, total, errorCode }: codes and counts only
+  steps           Json      @db.JsonB
+  errorCode       String?   @map("error_code") @db.VarChar(50)
+  startedByUserId String?   @map("started_by_user_id") @db.Uuid
+  startedAt       DateTime  @default(now()) @map("started_at") @db.Timestamptz
+  finishedAt      DateTime? @map("finished_at") @db.Timestamptz
+  updatedAt       DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+  // Sign of life and claim of the process that runs it
+  heartbeatAt     DateTime  @default(now()) @map("heartbeat_at") @db.Timestamptz
+  claimToken      String?   @map("claim_token") @db.Uuid
+
+  install       BenchmarkSuiteInstall @relation(fields: [installId], references: [id], onDelete: Cascade)
+  startedByUser User?                 @relation("UserBenchmarkSuiteJobs", fields: [startedByUserId], references: [id], onDelete: SetNull)
+
+  @@unique([installId, slot])
+  @@index([status])
+  @@map("benchmark_suite_jobs")
 }
 
 model Benchmark {
@@ -1873,6 +2038,15 @@ model BenchmarkCheckRun {
   commit               String?   @db.VarChar(64)
   startedAt            DateTime  @default(now()) @map("started_at") @db.Timestamptz
   completedAt          DateTime? @map("completed_at") @db.Timestamptz
+  // The background job (#829): one step per check; null for runs before it
+  steps                Json?     @db.JsonB
+  errorCode            String?   @map("error_code") @db.VarChar(50)
+  startedByUserId      String?   @map("started_by_user_id") @db.Uuid
+  updatedAt            DateTime? @updatedAt @map("updated_at") @db.Timestamptz
+  heartbeatAt          DateTime? @map("heartbeat_at") @db.Timestamptz
+  claimToken           String?   @map("claim_token") @db.Uuid
+
+  startedByUser User? @relation("UserBenchmarkCheckRuns", fields: [startedByUserId], references: [id], onDelete: SetNull)
 
   @@index([suiteKey, startedAt])
   @@map("benchmark_check_runs")

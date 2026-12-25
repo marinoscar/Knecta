@@ -1,17 +1,28 @@
 import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext';
 import { peekReturnPath, storeReturnPath } from '../../utils/returnUrl';
+import { ErrorBanner } from '../../ui';
+import { AuthCard } from '../auth/AuthCard';
 import { LoadingSpinner } from './LoadingSpinner';
 
 /** The page a user with a temporary password must use before anything else (epic #381). */
 export const CHANGE_PASSWORD_PATH = '/change-password';
 
 export function ProtectedRoute() {
-  const { user, isLoading, passwordChangeRequired } = useAuth();
+  const { user, isLoading, passwordChangeRequired, sessionError, retrySession } = useAuth();
   const location = useLocation();
 
   if (isLoading) {
     return <LoadingSpinner fullScreen />;
+  }
+
+  // Knecta did not answer: the person may still be signed in, so do not send them to the sign-in page
+  if (!user && sessionError) {
+    return (
+      <AuthCard title="Your session could not be checked">
+        <ErrorBanner error={sessionError} onRetry={() => void retrySession?.()} />
+      </AuthCard>
+    );
   }
 
   if (!user) {

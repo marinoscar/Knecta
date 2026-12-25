@@ -422,12 +422,12 @@ describe('useOntologies', () => {
       expect(result.current.ontologies[0].status).toBe('ready');
     });
 
-    it('keeps the rows and sets no error when it fails', async () => {
+    it('keeps the rows, sets no error and rejects when it fails', async () => {
       answers(ok(row('Compras de Javier', 'creating')), fail);
       const { result } = renderHook(() => useOntologies());
       await act(() => result.current.fetchOntologies());
 
-      await act(() => result.current.fetchOntologies(undefined, { silent: true }));
+      await act(() => expect(result.current.fetchOntologies(undefined, { silent: true })).rejects.toThrow());
 
       expect(names(result.current.ontologies)).toEqual(['Compras de Javier']);
       expect(result.current.error).toBeNull();
@@ -441,7 +441,7 @@ describe('useOntologies', () => {
       const error = result.current.error;
       expect(error).toBeTruthy();
 
-      await act(() => result.current.fetchOntologies(undefined, { silent: true }));
+      await act(() => expect(result.current.fetchOntologies(undefined, { silent: true })).rejects.toThrow());
 
       expect(result.current.error).toBe(error);
     });

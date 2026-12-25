@@ -51,7 +51,7 @@ export function serveDoctor(): DoctorApi {
     }),
     http.get(`${base}/runs/:runId`, ({ params }) => {
       const found = api.runs.find((r) => r.id === params.runId);
-      return found ? HttpResponse.json({ data: { ...found, progress: null } }) : HttpResponse.json({ message: 'Not found' }, { status: 404 });
+      return found ? HttpResponse.json({ data: { progress: null, ...found } }) : HttpResponse.json({ message: 'Not found' }, { status: 404 });
     }),
     http.get(`${base}/runs/:runId/findings`, ({ request, params }) => {
       const q = new URL(request.url).searchParams;

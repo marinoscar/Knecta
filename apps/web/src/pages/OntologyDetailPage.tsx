@@ -24,15 +24,16 @@ import { ValueIndexStatus } from '../components/ontologies/ValueIndexStatus';
 import { AVAILABILITY_LABEL, OntologyAvailabilitySwitch } from '../components/ontologies/OntologyAvailabilitySwitch';
 import { OntologyBuildCard } from '../components/ontologies/build/OntologyBuildCard';
 import { BuildReportAlert } from '../components/ontologies/build/BuildReportAlert';
-import { NO_GRAPH, buildStartError, deleteBlockedReason, isBuildRunning, isOntologyBuilding, ontologyDisplayStatus, rebuildLabel, retryStepNumber, skippedSearchText } from '../components/ontologies/build/buildText';
+import { BUILD_CONNECTION_LOST, NO_GRAPH, buildStartError, deleteBlockedReason, isBuildRunning, isOntologyBuilding, ontologyDisplayStatus, rebuildLabel, retryStepNumber, skippedSearchText } from '../components/ontologies/build/buildText';
 import { OntologyDeletionCard } from '../components/ontologies/deletion/OntologyDeletionCard';
-import { deletionDisplayStatus, isDeletionRunning, isDeletionStopped, isOntologyDeleting, startedText } from '../components/ontologies/deletion/deletionText';
+import { DELETION_TEXT, STOPPED_DELETION_POLL_MS, deletionDisplayStatus, isDeletionRunning, isDeletionStopped, isOntologyDeleting, startedText } from '../components/ontologies/deletion/deletionText';
 import { useDeleteOntology } from '../hooks/useDeleteOntology';
 import { usePermissions } from '../hooks/usePermissions';
-import { ONTOLOGY_BUILD_POLL_MS, STOPPED_DELETION_POLL_MS, useOntologyBuildPolling } from '../hooks/useOntologyBuildPolling';
+import { POLL_MS, usePolling } from '../hooks/usePolling';
 import { OntologyGraphPanel } from '../components/ontologies/business/OntologyGraphPanel';
 import { ImportBusinessDialog } from '../components/ontologies/business/ImportBusinessDialog';
 import { DoctorPanel } from '../components/ontologies/doctor/DoctorPanel';
+import { doctorJobStatus } from '../components/ontologies/doctor/doctorProgressText';
 import { plural } from '../components/ontologies/doctor/findingText';
 import { useOntologyDoctor } from '../hooks/useOntologyDoctor';
 import { useDatasetConnections } from '../hooks/useDatasetConnections';
@@ -43,7 +44,7 @@ const GlossaryPanel = lazy(() => import('../components/ontologies/business/Gloss
 /** Page sections; the URL's `?section=` (the Graph tab when absent). */
 type Section = 'graph' | 'glossary' | 'verified' | 'review' | 'doctor';
 const SECTIONS: Section[] = ['graph', 'glossary', 'verified', 'review', 'doctor'];
-import { APP_BAR_HEIGHT, CardSkeleton, EmptyState, ErrorBanner, PageHeader, StatusChip, useConfirm, type PageAction } from '../ui';
+import { APP_BAR_HEIGHT, CardSkeleton, ConnectionNotice, EmptyState, ErrorBanner, JobStatusCompact, PageHeader, StatusChip, useConfirm, type PageAction } from '../ui';
 
 /** The smallest graph canvas worth drawing; below it the page scrolls instead of squashing the graph. */
 const GRAPH_MIN_HEIGHT = 360;
@@ -58,6 +59,24 @@ const PHONE_GRAPH_MIN_HEIGHT = 720;
 const REPORT_SHOWN_MS = 24 * 60 * 60 * 1000;
 
 const BACK = { to: '/ontologies', label: 'Ontologies' };
+
+/** Beside the name of a tab whose work runs; the tab's accessible name says it in words. */
+function RunningMark() {
+  return (
+    <RebuildIcon
+      aria-hidden
+      data-testid="tab-running-mark"
+      color="primary"
+      sx={{
+        ml: 0.75,
+        fontSize: 18,
+        animation: 'tab-running-spin 2s linear infinite',
+        '@keyframes tab-running-spin': { to: { transform: 'rotate(360deg)' } },
+        '@media (prefers-reduced-motion: reduce)': { animation: 'none' },
+      }}
+    />
+  );
+}
 
 // No PageContainer: the graph is a canvas and uses every pixel of width the
 // shell gives it (the shell's <main> already pads 24 px). The page fills the
@@ -108,6 +127,8 @@ export default function OntologyDetailPage() {
   // Read with the page, not with the tab: the tab's badge shows the breaking findings.
   const doctor = useOntologyDoctor(id, canRead && !!ontology && ontology.status !== 'creating' && ontology.status !== 'deleting');
   const breaking = doctor.overview?.latest?.counts.breaking ?? 0;
+  const checkUp = doctor.overview?.live ?? null;
+  const doctorMarks = [checkUp && 'check-up running', breaking > 0 && plural(breaking, 'breaking finding')].filter(Boolean);
 
   /** Raised by every read and every change, so an answer that began before a newer one never undoes it. */
   const readSeq = useRef(0);
@@ -158,7 +179,8 @@ export default function OntologyDetailPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
-  const refresh = async () => {
+  /** Reads the ontology again behind what is on screen, and rejects when that failed. */
+  const poll = async () => {
     if (!id) return;
     const seq = ++readSeq.current;
     try {
@@ -171,23 +193,27 @@ export default function OntologyDetailPage() {
       // Ignore an answer for an ontology the page has since left.
       setOntology((prev) => (prev && prev.id === result.id ? result : prev));
     } catch (err) {
-      // Any other failure keeps the last state; the next poll or reload asks again.
-      leaveIfDeleted(err);
+      if (leaveIfDeleted(err) || seq !== readSeq.current) return;
+      if (!hasErrorStatus(err, 404)) throw err;
+      // Deleted while nobody looked, for example in a hidden tab: there is nothing left to follow.
+      setOntology(null);
+      setError(err instanceof Error && err.message ? err.message : 'Ontology not found');
     }
   };
+  /** Once, after a change; a failure keeps the last state. */
+  const refresh = () => poll().catch(() => undefined);
 
   // The ontology is built in the background (#535): while it is `creating`, or
   // a build of it runs (#695), ask again silently. Once it is `ready` the graph
   // panel loads its data; a failed or partial build keeps its card. A failed
-  // refresh is ignored and tried again. A deletion that runs is followed the
+  // poll keeps the last state and is tried again. A deletion that runs is followed the
   // same way (#751), until the API no longer has the ontology; one that stopped
   // slowly, because someone else may continue it.
   const somethingRuns = !!ontology && (isOntologyBuilding(ontology) || isDeletionRunning(ontology));
-  useOntologyBuildPolling(
-    Boolean(id) && !!ontology && (somethingRuns || isDeletionStopped(ontology)),
-    refresh,
-    somethingRuns ? ONTOLOGY_BUILD_POLL_MS : STOPPED_DELETION_POLL_MS,
-  );
+  const { failing, lastSuccessAt } = usePolling(poll, {
+    active: Boolean(id) && !!ontology && (somethingRuns || isDeletionStopped(ontology)),
+    intervalMs: somethingRuns ? POLL_MS : STOPPED_DELETION_POLL_MS,
+  });
 
   // A build ended behind the open tabs (seen running, or found with a new end
   // time): what they show is out of date. Not `updatedAt`: the Data Agent
@@ -225,6 +251,8 @@ export default function OntologyDetailPage() {
   // A build started here: show its card, also from far down a tab.
   const buildCardRef = useRef<HTMLDivElement>(null);
   const [buildsStarted, setBuildsStarted] = useState(0);
+  /** Raised when the Doctor starts a refresh of the stored values. */
+  const [valuesReloadKey, setValuesReloadKey] = useState(0);
   useEffect(() => {
     if (buildsStarted > 0) buildCardRef.current?.focus();
   }, [buildsStarted]);
@@ -400,6 +428,7 @@ export default function OntologyDetailPage() {
   // Nothing on it can be used any more: who deletes it, and how far that is.
   if (deletingNow) {
     const { deletion } = ontology;
+    const notice = failing ? <ConnectionNotice>{isDeletionStopped(ontology) ? DELETION_TEXT.stoppedConnectionLost : DELETION_TEXT.connectionLost}</ConnectionNotice> : null;
     return (
       <Box>
         <PageHeader back={BACK} title={ontology.name} subtitle={ontology.description ?? undefined}>
@@ -414,9 +443,19 @@ export default function OntologyDetailPage() {
         </PageHeader>
         <Box ref={buildCardRef} tabIndex={-1} sx={{ '&:focus': { outline: 'none' } }}>
           {deletion ? (
-            <OntologyDeletionCard deletion={deletion} canDelete={canDelete} continuing={continuing} onContinue={() => void handleContinueDeletion()} />
+            <OntologyDeletionCard
+              deletion={deletion}
+              canDelete={canDelete}
+              continuing={continuing}
+              onContinue={() => void handleContinueDeletion()}
+              notice={notice}
+              lastUpdateAt={lastSuccessAt}
+            />
           ) : (
-            <Alert severity="info">This ontology is being deleted. It leaves the list when the deletion ends.</Alert>
+            <>
+              {notice}
+              <Alert severity="info">This ontology is being deleted. It leaves the list when the deletion ends.</Alert>
+            </>
           )}
         </Box>
         {snackbarElement}
@@ -426,6 +465,7 @@ export default function OntologyDetailPage() {
 
   const build = ontology.build ?? null;
   const buildRunning = isBuildRunning(build);
+  const buildNotice = failing ? <ConnectionNotice>{BUILD_CONNECTION_LOST}</ConnectionNotice> : null;
   /** Its first build is running: no graph to count or to offer yet. */
   const firstBuild = buildRunning && build.kind === 'create';
 
@@ -503,6 +543,7 @@ export default function OntologyDetailPage() {
       <PageHeader back={BACK} title={ontology.name} subtitle={ontology.description ?? undefined} actions={actions}>
         <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap', alignItems: 'center' }}>
           <StatusChip status={ontologyDisplayStatus(ontology)} size="medium" />
+          {checkUp && <JobStatusCompact {...doctorJobStatus(checkUp, tab === 'doctor')} />}
           {ontology.status === 'ready' && <Chip label={`Nodes: ${ontology.nodeCount}`} variant="outlined" />}
           {ontology.status === 'ready' && <Chip label={`Relationships: ${ontology.relationshipCount}`} variant="outlined" />}
           <Chip label={`Model: ${ontology.semanticModel?.name || 'Unknown'}`} variant="outlined" sx={{ maxWidth: '100%' }} />
@@ -510,7 +551,7 @@ export default function OntologyDetailPage() {
             <ValueIndexStatus
               ontologyId={ontology.id}
               canRefresh={canWrite}
-              reloadKey={ontology.updatedAt}
+              reloadKey={`${ontology.updatedAt}:${valuesReloadKey}`}
               connectionOf={connections.connectionOf}
               onConnectionsNeeded={connections.load}
               onError={(message) => setSnackbar({ open: true, message, severity: 'error' })}
@@ -538,7 +579,7 @@ export default function OntologyDetailPage() {
       {build && build.status !== 'completed' && (
         // Takes the focus when a build starts here: the button that started it is gone.
         <Box ref={buildCardRef} tabIndex={-1} sx={{ flex: 'none', '&:focus': { outline: 'none' } }}>
-          <OntologyBuildCard build={build} opensWhenDone={ontology.status === 'creating'} actions={buildActions} />
+          <OntologyBuildCard build={build} opensWhenDone={ontology.status === 'creating'} actions={buildActions} notice={buildNotice} lastUpdateAt={lastSuccessAt} />
         </Box>
       )}
 
@@ -550,6 +591,7 @@ export default function OntologyDetailPage() {
         </Alert>
       )}
 
+      {!buildRunning && buildNotice}
       {ontology.status === 'creating' && !buildRunning && (
         <Alert severity="info" sx={{ mb: 2 }}>
           The ontology is being built. This can take a few minutes for a large model. This page updates when it is ready.
@@ -572,10 +614,11 @@ export default function OntologyDetailPage() {
           {canRead && (
             <Tab
               value="doctor"
-              aria-label={breaking > 0 ? `Doctor, ${plural(breaking, 'breaking finding')}` : undefined}
+              aria-label={doctorMarks.length > 0 ? ['Doctor', ...doctorMarks].join(', ') : undefined}
               label={
                 <Badge badgeContent={breaking} color="error" sx={{ pr: breaking > 0 ? 1.5 : 0 }}>
                   Doctor
+                  {checkUp && <RunningMark />}
                 </Badge>
               }
             />
@@ -635,6 +678,7 @@ export default function OntologyDetailPage() {
           hasPermission={hasPermission}
           onRebuild={() => void handleRebuild()}
           rebuilding={rebuilding || buildRunning}
+          onValuesRefreshing={() => setValuesReloadKey((k) => k + 1)}
           onNotify={(message, severity) => setSnackbar({ open: true, message, severity })}
         />
       )}

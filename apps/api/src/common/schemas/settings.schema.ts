@@ -302,8 +302,12 @@ export const MAX_OUTPUT_TOKENS_DEFAULT = 16000;
  *   `semantic_model_id`) are deleted. 0 keeps everything; otherwise 7-3650,
  *   as `dataAgent.diagnostics.retentionDays`. Traces of generation runs are
  *   kept with their run.
- * - `llm` (DA6.1, #845): `maxOutputTokens`, the most output tokens of one
- *   model call, reasoning included. 0 = no limit; otherwise 1,000-128,000.
+ * - `llm`: `callTimeoutSeconds` (#828), the time limit of one model request of
+ *   a suggestion or a draft (0 = no limit, else 10-1800), as
+ *   `dataAgent.llm.callTimeoutSeconds`; the budget of the request (50 s,
+ *   common/request-budget.ts) ends the call sooner when it is longer.
+ *   `maxOutputTokens` (DA6.1, #845), the most output tokens of one model call,
+ *   reasoning included. 0 = no limit; otherwise 1,000-128,000.
  */
 export const semanticModelProfilingSettingsSchema = z.object({
   sampleRows: z.number().int().min(10).max(100000).default(1000),
@@ -359,8 +363,21 @@ export const semanticModelTracesSettingsSchema = z.object({
   retentionDays: traceRetentionDaysSchema.default(SEMANTIC_MODEL_TRACE_RETENTION_DAYS_DEFAULT),
 });
 
-/** DA6.1 (#845): model calls of semantic model generation, suggestions and drafts. */
+/** #828: 0 (no limit) or 10-1800 seconds, for one model request. */
+const llmCallTimeoutSecondsSchema = z
+  .number()
+  .int()
+  .min(0)
+  .max(1800)
+  .refine((v) => v === 0 || v >= 10, { message: 'callTimeoutSeconds is 0 (no limit) or 10-1800' });
+
+/**
+ * Model calls of a semantic model: the time limit of one request of a
+ * suggestion or a draft (#828), and the output-token limit of every call,
+ * generation included (DA6.1, #845).
+ */
 export const semanticModelLlmSettingsSchema = z.object({
+  callTimeoutSeconds: llmCallTimeoutSecondsSchema.default(120),
   maxOutputTokens: maxOutputTokensSchema.default(MAX_OUTPUT_TOKENS_DEFAULT),
 });
 
@@ -419,7 +436,9 @@ export const semanticModelSettingsPatchSchema = z.object({
     })
     .optional(),
   traces: z.object({ retentionDays: traceRetentionDaysSchema.optional() }).optional(),
-  llm: z.object({ maxOutputTokens: maxOutputTokensSchema.optional() }).optional(),
+  llm: z
+    .object({ callTimeoutSeconds: llmCallTimeoutSecondsSchema.optional(), maxOutputTokens: maxOutputTokensSchema.optional() })
+    .optional(),
 });
 
 export type SemanticModelSettingsPatch = z.infer<typeof semanticModelSettingsPatchSchema>;
@@ -722,13 +741,7 @@ export const activitySettingsPatchSchema = z.object({
  * (DA6.1, #845) is the most output tokens of one call, reasoning included.
  */
 export const dataAgentLlmSettingsSchema = z.object({
-  callTimeoutSeconds: z
-    .number()
-    .int()
-    .min(0)
-    .max(1800)
-    .refine((v) => v === 0 || v >= 10, { message: 'callTimeoutSeconds is 0 (no limit) or 10-1800' })
-    .default(120),
+  callTimeoutSeconds: llmCallTimeoutSecondsSchema.default(120),
   callMaxSeconds: z
     .number()
     .int()

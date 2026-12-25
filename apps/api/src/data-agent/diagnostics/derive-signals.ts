@@ -19,7 +19,7 @@ export interface DeriveSignalsInput {
   /** The message metadata being stored (`DataAgentMessageMetadata`, or the smaller object of a failed run). */
   metadata: unknown;
   /** The status the message is stored with. */
-  status?: 'complete' | 'failed' | 'clarification_needed' | string | null;
+  status?: 'complete' | 'failed' | 'clarification_needed' | 'cancelled' | string | null;
   /** The run's `activity` events; may be empty (activity off) or capped. */
   activity?: readonly ActivityEventLike[] | null;
   /** One summary per model call of the run (`summarizeTraces`). */

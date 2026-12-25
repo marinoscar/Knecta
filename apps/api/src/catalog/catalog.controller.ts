@@ -17,6 +17,7 @@ import { ApiTag } from '../openapi/api-tags';
 import { ApiData } from '../openapi/response-schema';
 import { CatalogConnectionItemSchema, CatalogTablesPageSchema, CatalogTreeSchema, ResolvedTablesSchema } from './catalog.responses';
 import { ColumnInfoSchema } from '../connections/connections.responses';
+import { RequestBudget } from '../common/decorators/request-budget.decorator';
 
 const COMMON = 'Requires `connections:read`; 120 catalog requests per user per minute; not audited.';
 const TOO_MANY = { status: 429, description: 'TOO_MANY_REQUESTS (details.retryAfterSeconds)' };
@@ -48,6 +49,7 @@ export class CatalogController {
   }
 
   @Get('connections/:id/tree')
+  @RequestBudget()
   @Auth({ permissions: [PERMISSIONS.CONNECTIONS_READ] })
   @ApiOperation({
     summary: 'List the databases of a connection, or the schemas of one database',
@@ -69,6 +71,7 @@ export class CatalogController {
   }
 
   @Get('tables')
+  @RequestBudget()
   @Auth({ permissions: [PERMISSIONS.CONNECTIONS_READ] })
   @ApiOperation({
     summary: 'Search the tables of one or more connections',
@@ -97,6 +100,7 @@ export class CatalogController {
   }
 
   @Post('tables/resolve')
+  @RequestBudget()
   @HttpCode(HttpStatus.OK)
   @Auth({ permissions: [PERMISSIONS.CONNECTIONS_READ] })
   @ApiOperation({
@@ -116,6 +120,7 @@ export class CatalogController {
   }
 
   @Get('tables/columns')
+  @RequestBudget()
   @Auth({ permissions: [PERMISSIONS.CONNECTIONS_READ] })
   @ApiOperation({ summary: 'List the columns of a table', description: `The database is any the login can read, saved on the connection or not. Schema and table are matched exactly. ${COMMON}` })
   @ApiQuery({ name: 'connectionId', type: String, format: 'uuid', required: true })

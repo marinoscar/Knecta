@@ -98,6 +98,7 @@ describe('Semantic Models — Import-Based Run Validation', () => {
   beforeEach(() => {
     resetPrismaMock();
     setupBaseMocks();
+    context.prismaMock.semanticModelRun.findMany.mockResolvedValue([]);
   });
 
   // ── Success path with dataImportId ──────────────────────────────────────

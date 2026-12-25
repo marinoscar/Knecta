@@ -202,7 +202,7 @@ export function summarizeFeed(
     case 'clarification':
       return time ? `Asked for clarification after ${time}, ${count}` : `Asked for clarification, ${count}`;
     case 'stopped':
-      return time ? `Ended after ${time}, ${count}` : `Ended, ${count}`;
+      return time ? `Stopped after ${time}, ${count}` : `Stopped, ${count}`;
     default:
       return time ? `Answered in ${time}, ${count}` : `Answered, ${count}`;
   }
@@ -1011,6 +1011,9 @@ export function activityLineText(feed: ProgressFeed, outcome: LineOutcome, total
   if (outcome === 'clarification') {
     return { main: time ? `Asked for clarification after ${time}` : 'Asked for clarification', detail: [steps, calls].filter(Boolean).join(' · '), tone: 'normal' };
   }
+  if (outcome === 'stopped') {
+    return { main: time ? `Stopped after ${time}` : 'Stopped', detail: [steps, calls].filter(Boolean).join(' · '), tone: 'normal' };
+  }
   if (r) {
     const parts = [
       count(Math.max(r.started, r.done), 'sub-question'),
@@ -1018,9 +1021,6 @@ export function activityLineText(feed: ProgressFeed, outcome: LineOutcome, total
       r.costUsd !== null ? formatUsd(r.costUsd) : null,
     ].filter(Boolean);
     return { main: time ? `Researched in ${time}` : 'Researched', detail: parts.join(' · '), tone: 'normal' };
-  }
-  if (outcome === 'stopped') {
-    return { main: time ? `Ended after ${time}` : 'Ended', detail: [steps, calls].filter(Boolean).join(' · '), tone: 'normal' };
   }
   return { main: time ? `Answered in ${time}` : 'Answered', detail: [steps, calls].filter(Boolean).join(' · '), tone: 'normal' };
 }

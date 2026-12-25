@@ -71,7 +71,7 @@ describe('ontology availability: only the benchmark runner bypasses it (architec
     expect(stream).toContain('assertOntologyAvailableForAgent(');
     // The guard runs before the SSE stream opens, so the client gets a 409
     expect(stream.indexOf('assertOntologyAvailableForAgent(')).toBeLessThan(
-      stream.indexOf('res.hijack()'),
+      stream.indexOf('openSseStream(res)'),
     );
 
     const mcp = files.find((f) => f.path === 'mcp/mcp-tools.service.ts')!.text;

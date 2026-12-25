@@ -1,84 +1,68 @@
-/** #646: step 3 of the wizard while the run works, fed by the stream; and a retried run over several connections. */
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+/** #646, #822: step 3 of the wizard while the run works, by the polled run; and a retried run over several connections. */
+import { describe, it, expect, vi } from 'vitest';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { api } from '../../../../services/api';
-import { LAKE, WAREHOUSE, goToGenerate, last, ref, renderWizard, retryOf, serveCatalog } from './fixtures';
+import { http } from 'msw';
+import { server } from '../../../mocks/server';
+import { liveRun, stoppedRun } from '../../../../components/semantic-models/runs/__tests__/fixtures';
+import type { RunWithReport } from '../../../../services/semanticModelRuns';
+import { LAKE, WAREHOUSE, goToGenerate, last, ok, ref, renderWizard, retryOf, serveCatalog } from './fixtures';
 
 vi.mock('react-router-dom', async () => ({ ...(await vi.importActual('react-router-dom')), useNavigate: () => vi.fn() }));
 
 const LAKE_TABLE = ref('orders', { connectionId: 'lake', database: 'raw', schema: '_root' });
-const ACROSS = {
-  type: 'relationship_checked',
-  relationship: { fromDataset: 'lake_orders', fromColumns: ['id'], toDataset: 'orders', toColumns: ['id'], crossSource: true, outcome: 'passed', engine: 'duckdb', sampledKeys: 5000, matchRate: 0.987 },
-};
+const ACROSS = { fromDataset: 'lake_orders', fromColumns: ['id'], toDataset: 'orders', toColumns: ['id'], crossSource: true, outcome: 'passed' as const, engine: 'duckdb' as const, sampledKeys: 5000, matchRate: 0.987 };
 
-/** The stream answers these events and stays open unless `end`; everything else goes to MSW. */
-function stream(events: object[], end = false) {
-  const real = globalThis.fetch;
-  vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
-    if (!String(input instanceof Request ? input.url : input).endsWith('/stream')) return real(input, init);
-    const body = new ReadableStream({
-      start(c) {
-        for (const e of events) c.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(e)}\n\n`));
-        if (end) c.close();
-      },
-    });
-    return Promise.resolve(new Response(body));
-  });
-}
-
-beforeEach(() => {
-  vi.spyOn(api, 'getAccessToken').mockReturnValue('token');
-  Element.prototype.scrollIntoView = vi.fn();
-});
-afterEach(() => vi.restoreAllMocks());
+/** What the API says of the run the wizard starts; its log is not there. */
+let served: RunWithReport;
+const serveRun = () =>
+  server.use(
+    http.get('*/api/semantic-models/runs/run-new', () => ok(served)),
+    http.post('*/api/semantic-models/runs/run-new/stream', () => ok(null, 503)),
+  );
+const over = (selection = [ref('orders'), LAKE_TABLE]): Partial<RunWithReport> => ({ id: 'run-new', name: 'Retried', selection });
 
 async function startRun(selection = [ref('orders'), LAKE_TABLE]) {
   const log = serveCatalog({ connections: [WAREHOUSE, LAKE] });
+  serveRun();
   renderWizard({ state: retryOf(selection) });
   await goToGenerate();
   const start = screen.getByRole('button', { name: 'Start Agent' });
   await waitFor(() => expect(start).toBeEnabled());
   fireEvent.click(start);
-  await screen.findByRole('list', { name: 'Phases of the run' });
+  await screen.findByRole('list', { name: 'Steps of the run' });
   return log;
 }
 
 describe('step 3 while the run works', () => {
   it('sends the tables of both connections of a retried run, then follows it', async () => {
-    stream([{ type: 'run_start' }, { type: 'step_start', step: 'cross_source_relationships', label: 'Relationships Across Connections' }, { type: 'token_update', tokensUsed: { prompt: 1200, completion: 300, total: 1500 } }, ACROSS]);
+    served = liveRun({ at: 'cross_source_relationships', across: true, steps: { cross_source_relationships: { done: 1, total: 3 } }, relationships: [ACROSS] }, over());
     const log = await startRun();
     expect((last(log.runs) as { selection: unknown }).selection).toEqual([ref('orders'), LAKE_TABLE]);
     expect(await screen.findByText('Proved in DuckDB: 98.7% of 5,000 sampled keys match')).toBeInTheDocument();
     expect(screen.getByText('2 tables in 2 connections')).toBeInTheDocument();
-    expect(screen.getByText('Relationships across connections').closest('li')).toHaveTextContent('Comparing keys between Warehouse and Lake · 1 checked: 1 provedIn progress');
+    expect(screen.getByText('Relationships across connections').closest('li')).toHaveTextContent('1 of 3');
     expect(screen.getByText('The agent is building the model across its connections.')).toBeInTheDocument();
-    expect(screen.getAllByRole('button', { name: 'Cancel run' })).toHaveLength(1);
-    expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled();
-    // The log is one press away
-    expect(screen.queryByText('Overall Progress')).not.toBeInTheDocument();
-    const toggle = screen.getByRole('button', { name: 'Show the detailed log' });
-    fireEvent.click(toggle);
-    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getAllByRole('button', { name: 'Stop the run' })).toHaveLength(1);
   });
 
   it('shows no part about connections over one', async () => {
-    stream([{ type: 'step_start', step: 'prove_relationships', label: 'Proving Relationships' }]);
+    served = liveRun({ at: 'prove_relationships' }, over([ref('orders')]));
     await startRun([ref('orders')]);
-    expect(await screen.findByText('Proving Relationships')).toBeInTheDocument();
+    expect(await screen.findByText('Find and prove relationships')).toBeInTheDocument();
     expect(screen.queryByText(/across/i)).not.toBeInTheDocument();
     expect(screen.queryByText('Relationships found so far')).not.toBeInTheDocument();
   });
 
-  it('puts a failure before the phases it reached, and stops them', async () => {
-    stream([{ type: 'step_start', step: 'propose_metrics', label: 'Proposing Metrics' }, { type: 'run_error', message: 'The model could not be reached' }], true);
+  it('says why the run failed above its steps, and starts again with the same choices', async () => {
+    served = stoppedRun('failed', { at: 'check_metrics', errorCode: 'llm_error', steps: { check_metrics: { state: 'failed', errorCode: 'llm_error' } } }, over());
     await startRun();
-    const alert = (await screen.findByText('The model could not be reached')).closest('[role="alert"]')!;
-    const phases = screen.getByRole('list', { name: 'Phases of the run' });
-    expect(alert.compareDocumentPosition(phases) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(within(phases).getByText('Propose and check metrics').closest('li')).toHaveTextContent('Stopped');
-    expect(screen.queryByRole('button', { name: 'Cancel run' })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    const reason = await screen.findByText(/^The AI model did not answer as expected: check the AI provider, then start again\./);
+    const steps = screen.getByRole('list', { name: 'Steps of the run' });
+    expect(reason.compareDocumentPosition(steps) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(steps).getByText('Propose and check metrics').closest('li')).toHaveTextContent('Failed');
+    expect(screen.queryByRole('button', { name: 'Stop the run' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Back to Semantic models' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Start again' }));
     expect(await screen.findByRole('list', { name: 'Selected tables by connection' })).toHaveTextContent('Warehouse1 tableLake1 table');
   });
 });

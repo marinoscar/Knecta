@@ -1,22 +1,34 @@
-/**
- * SSE event types emitted during import execution.
- */
+import type { LeftBehindCode } from '../common/jobs/live-rows';
+
+/** Events of the live view of a run. `progress`: the run as `GET runs/:runId` returns it; it comes first, and again after each change. */
 export type DataImportEventType =
-  | 'run_start'
+  | 'progress'
   | 'phase_start'
   | 'phase_complete'
   | 'table_start'
   | 'table_complete'
   | 'table_error'
-  | 'progress'
   | 'run_complete'
   | 'run_error';
+
+/** Why a run ended without a result: `run_error.data.code`, and `errorCode` of a failed run's progress. */
+export type ImportRunErrorCode =
+  | 'import_failed'
+  | 'no_table_converted'
+  | ImportFileErrorCode
+  | 'cancelled'
+  | LeftBehindCode;
+
+/** `data` of a `run_error` event. */
+export interface ImportRunError {
+  code: ImportRunErrorCode;
+  message: string;
+}
 
 export interface DataImportStreamEvent {
   type: DataImportEventType;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   data?: any;
-  message?: string;
   timestamp: string;
 }
 
@@ -94,6 +106,22 @@ export interface CsvParseResult {
 export interface ExcelParseResult {
   type: 'excel';
   sheets: ExcelSheetInfo[];
+}
+
+/** Why a file could not be read. */
+export type ImportFileErrorCode =
+  /** It needs more memory than its reader may use. */
+  | 'file_too_complex'
+  | 'file_reader_stopped'
+  /** Of an upload or a preview, while a person waits; a run has no such limit. */
+  | 'file_read_too_slow'
+  | 'file_unreadable';
+
+/** Of a file that could not be read at upload. `errorCode` is absent on older imports. */
+export interface FailedParseResult {
+  type: 'csv' | 'excel';
+  error: string;
+  errorCode?: ImportFileErrorCode;
 }
 
 /**

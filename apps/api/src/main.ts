@@ -13,8 +13,7 @@ import { AppModule } from './app.module';
 import { buildCorsOptions } from './oauth/oauth-cors';
 import { FASTIFY_LOGGER_OPTIONS } from './common/logger/redact-url';
 import { beforeExit } from './common/shutdown';
-import { OntologyBuildService } from './ontologies/build/ontology-build.service';
-import { OntologyDeletionService } from './ontologies/deletion/ontology-deletion.service';
+import { JobRunner } from './common/jobs/job-runner';
 import { legacyPasswordVariableWarning } from './auth/sign-in-methods';
 import { setupApiDocs } from './openapi/setup-api-docs';
 
@@ -67,11 +66,9 @@ async function bootstrap() {
   // API reference and OpenAPI document, 404 while switched off (#808)
   setupApiDocs(app);
 
-  // Another process takes over at once what this one gives back (#748, #772)
-  const builds = app.get(OntologyBuildService, { strict: false });
-  const deletions = app.get(OntologyDeletionService, { strict: false });
-  beforeExit(() => builds.onModuleDestroy());
-  beforeExit(() => deletions.onModuleDestroy());
+  // Gives back or ends every background job of this process at once (#748, #772, #819)
+  const jobs = app.get(JobRunner, { strict: false });
+  beforeExit(() => jobs.shutdown());
 
   const port = process.env.PORT || 3000;
   await app.listen(port, '0.0.0.0');

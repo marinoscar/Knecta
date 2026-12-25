@@ -8,13 +8,12 @@ import { useRegenerationFlow } from '../useRegenerationFlow';
 import type { RegenerationTarget } from '../RegenerateDialog';
 import type { OutstandingFailedTable, RegenerationReport } from '../../../../services/semanticModelRegeneration';
 
-// The run view's log streams over SSE; a stub ends the run on a click.
-vi.mock('../../AgentLog', () => ({
-  AgentLog: ({ runId, onFinished, onViewModel }: { runId: string; onFinished?: (o: 'completed' | 'error') => void; onViewModel?: () => void }) => (
-    <div data-testid="agent-log">
-      Streaming {runId}
-      <button onClick={() => onFinished?.('completed')}>finish run</button>
-      <button onClick={() => onViewModel?.()}>Back to the model</button>
+// The view of the run has its own tests; a stub ends the run on a click.
+vi.mock('../../runs/RunProgressView', () => ({
+  RunProgressView: ({ runId, onEnded }: { runId: string; onEnded?: (end: unknown) => void }) => (
+    <div data-testid="run-view">
+      Following {runId}
+      <button onClick={() => onEnded?.({ outcome: 'completed', run: { id: runId, status: 'completed', report: { outcome: 'completed', regeneration: REPORT } } })}>finish run</button>
     </div>
   ),
 }));
@@ -58,7 +57,7 @@ function serve(create: () => Response = () => HttpResponse.json({ data: { id: 'r
       posted.push({ body: await request.json(), ifMatch: request.headers.get('if-match') });
       return create();
     }),
-    http.get('*/api/semantic-models/runs/:runId', () => HttpResponse.json({ data: { id: 'run-9', status: 'completed', report: { outcome: 'completed', regeneration: REPORT } } })),
+    http.get('*/api/semantic-models/:id/runs', () => HttpResponse.json({ data: [] })),
   );
 }
 
@@ -83,8 +82,8 @@ describe('regeneration flow', () => {
     expect(posted[0].ifMatch).toBe('"7"');
 
     const run = await screen.findByRole('dialog', { name: 'Regenerate orders' });
-    expect(within(run).getByTestId('agent-log')).toHaveTextContent('Streaming run-9');
-    expect(within(run).getByText(/the run keeps working on the server/)).toBeInTheDocument();
+    expect(within(run).getByTestId('run-view')).toHaveTextContent('Following run-9');
+    expect(within(run).getByRole('button', { name: 'Hide' })).toBeInTheDocument();
     await user.click(within(run).getByRole('button', { name: 'finish run' }));
 
     const summary = await within(run).findByRole('region', { name: 'Regenerated datasets' });
@@ -124,7 +123,7 @@ describe('regeneration flow', () => {
   });
 
   it('shows a refused run in words and keeps the dialog open', async () => {
-    serve(() => HttpResponse.json({ message: 'busy', code: 'RUN_IN_PROGRESS', details: { runId: 'r-5' } }, { status: 409 }));
+    serve(() => HttpResponse.json({ message: 'busy', code: 'RUN_IN_PROGRESS' }, { status: 409 }));
     const user = userEvent.setup();
     render(<Harness target={{ scope: 'new_tables', tables: ['public.returns', 'public.refunds'] }} onFinished={vi.fn()} />);
     await user.click(screen.getByRole('button', { name: 'open' }));
@@ -132,7 +131,17 @@ describe('regeneration flow', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Add tables' }));
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('Another run of this model is still working');
     expect(posted[0].body).toEqual({ scope: 'new_tables', tables: ['public.returns', 'public.refunds'], includeMetrics: false });
-    expect(screen.queryByTestId('agent-log')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('run-view')).not.toBeInTheDocument();
+  });
+
+  it('follows the run that is already working when the API names it (#821)', async () => {
+    serve(() => HttpResponse.json({ message: 'busy', code: 'RUN_IN_PROGRESS', details: { runId: 'r-5' } }, { status: 409 }));
+    const user = userEvent.setup();
+    render(<Harness target={{ scope: 'new_tables', tables: ['public.returns'] }} onFinished={vi.fn()} />);
+    await user.click(screen.getByRole('button', { name: 'open' }));
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Add tables' }));
+    expect(await screen.findByRole('dialog', { name: 'A regeneration that was already running' })).toBeInTheDocument();
+    expect(screen.getByTestId('run-view')).toHaveTextContent('r-5');
   });
 
   it('accepts long instructions and sends them whole', async () => {
@@ -158,7 +167,7 @@ describe('regeneration flow', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Regenerate orders' });
     await user.click(within(dialog).getByRole('button', { name: 'Regenerate' }));
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('The context does not fit the AI model. Knecta never cuts it, so nothing was sent.');
-    expect(screen.queryByTestId('agent-log')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('run-view')).not.toBeInTheDocument();
   });
 });
 

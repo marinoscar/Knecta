@@ -18,6 +18,9 @@ import { SystemSettingsService } from '../../settings/system-settings/system-set
 import { resolveDataAgentSettings, resolveSemanticModelSettings } from '../../common/schemas/settings.schema';
 import { InMemoryRateLimiter } from '../../oauth/rate-limiter';
 import { AgentService } from '../agent/agent.service';
+import { modelWindowTokens } from '../../llm/model-windows';
+import { assertContextFits } from '../context/context-window';
+import { SuggestionsFailedError, type SynonymJob } from './synonym-job';
 import { splitChildKey } from '../elements/element-document';
 import { resolveRequestContext } from '../context/generation-context';
 import { StructuredCallResult, tracedStructuredCall } from '../utils/traced-structured-call';
@@ -46,7 +49,6 @@ import {
   BulkSynonymItem,
   BulkSynonymSkipped,
   BulkSynonymSuggestionsResult,
-  BulkSynonymsResponse,
   ContextUsed,
   MAX_BULK_SYNONYM_TARGETS,
   MAX_DESCRIPTION_SUGGESTIONS,
@@ -57,6 +59,7 @@ import {
   SuggestionTarget,
   SuggestionsResponse,
 } from './suggestion-types';
+import { assertModelNotDeleting } from '../deletion/model-deletion-guard';
 
 /** Most fields one bulk synonym call covers (SMS.4 batches above it). */
 export const MAX_BULK_FIELDS = 40;
@@ -90,8 +93,9 @@ export interface BulkSynonymRequest {
   countPerField?: number;
 }
 
-interface LoadedModel {
+export interface LoadedModel {
   id: string;
+  status: string;
   model: unknown;
   generationContext: string | null;
 }
@@ -118,7 +122,39 @@ interface BulkTarget {
 
 type BatchRun =
   | { ok: true; call: CallResult; contextUsed: ContextUsed; fieldCount: number; result: BulkSynonymSuggestionsResult }
-  | { ok: false; outcome: 'llm_error' | 'invalid_response'; call: CallResult; contextUsed: ContextUsed; fieldCount: number };
+  | { ok: false; outcome: 'llm_error' | 'llm_timeout' | 'invalid_response'; call: CallResult; contextUsed: ContextUsed; fieldCount: number };
+
+type PhaseModel = { llm: BaseChatModel; provider: string; info: PhaseModelInfo };
+
+/** What the calls of one bulk job share, and what ends one of them: `signal` holds `limit`, the time limit of the call. */
+interface BatchCall {
+  phase: PhaseModel;
+  signal: AbortSignal;
+  limit?: AbortSignal;
+}
+
+/** A bulk request that was accepted (`prepareBulk`). */
+export interface BulkSynonymsWork {
+  model: LoadedModel;
+  contextUsed: ContextUsed;
+  phase: PhaseModel;
+}
+
+/** The fields of the batches that ended, in the order they were asked for. */
+function bulkAnswers(batches: BulkTarget[][], runs: Array<BatchRun | undefined>): { items: BulkSynonymItem[]; skipped: BulkSynonymSkipped[] } {
+  const items: BulkSynonymItem[] = [];
+  const skipped: BulkSynonymSkipped[] = [];
+  runs.forEach((run, i) => {
+    if (!run) return;
+    const fields = batches[i].map(({ elementId, dataset, field }) => ({ elementId, dataset, field }));
+    if (!run.ok) skipped.push(...fields.map((f) => ({ ...f, reason: run.outcome })));
+    else {
+      const byField = new Map(run.result.fields.map((f) => [f.field, f.suggestions]));
+      items.push(...fields.map((f) => ({ ...f, suggestions: byField.get(f.field) ?? [] })));
+    }
+  });
+  return { items, skipped };
+}
 
 /**
  * SMS.2 (#461): AI suggestions of synonyms and descriptions for a dataset or
@@ -331,103 +367,165 @@ export class SuggestionsService {
   }
 
   /**
-   * `POST /api/semantic-models/:id/suggestions/synonyms` (SMS.4, #463).
-   * Targets: the given field elements (with or without synonyms), else every
-   * field of the model (of `datasets` when given) that is in the model, not
-   * rejected and has no synonym; at most `MAX_BULK_SYNONYM_TARGETS`
-   * (`truncated` beyond). Fields are grouped by dataset and sent in batches
-   * of at most min(40, `semanticModel.describe.columnsPerCall`), two at a
-   * time. A failed batch puts its fields in `skipped` and the rest go on;
-   * 502 only when every batch failed. Never writes the model or an element.
-   * One audit entry for the whole request (the batches audit nothing).
+   * What a bulk request can be refused for before its job starts: 404 without
+   * the model, 409 without a document, 422 when the context alone is over the
+   * known window of the model.
    */
-  async suggestSynonymsBulk(modelId: string, req: BulkSynonymsRequest, userId: string): Promise<BulkSynonymsResponse> {
+  async prepareBulk(modelId: string, req: BulkSynonymsRequest): Promise<BulkSynonymsWork> {
     const model = await this.loadModel(modelId);
-    const { contextUsed } = resolveRequestContext(model.generationContext, req.context);
-    const skipped: BulkSynonymSkipped[] = [];
-    const targets = await this.bulkTargets(modelId, model.model, req, skipped);
+    const { context, contextUsed } = resolveRequestContext(model.generationContext, req.context);
+    const phase = await this.phaseModel(req.mode);
+    const window = { phase: 'suggest', model: phase.info?.model, windowTokens: modelWindowTokens(phase.provider, phase.info?.model) };
+    // What every batch sends besides its dataset and fields
+    const frame = buildBulkSynonymPrompt({
+      mode: req.mode,
+      count: this.countPerField(req),
+      dataset: { name: '', synonyms: [], primaryKey: [], fieldNames: [] },
+      fields: [],
+      context: null,
+    });
+    assertContextFits(window, context, frame.length);
+    return { model, contextUsed, phase };
+  }
+
+  /**
+   * The work of `POST /api/semantic-models/:id/suggestions/synonyms` (SMS.4,
+   * #463; a background job since #827, `SynonymJobsService`). Targets: the
+   * given field elements (with or without synonyms), else every field of the
+   * model (of `datasets` when given) that is in the model, not rejected and has
+   * no synonym; at most `MAX_BULK_SYNONYM_TARGETS` (`truncated` beyond). Fields
+   * are grouped by dataset and sent in batches of at most min(40,
+   * `semanticModel.describe.columnsPerCall`), two at a time, each within
+   * `semanticModel.llm.callTimeoutSeconds`. A failed batch puts its fields in
+   * `skipped` and the rest go on; `SuggestionsFailedError` when every one
+   * failed. The answers are recorded on the job as they come. Never writes the
+   * model or an element.
+   */
+  async runBulk({ model, contextUsed, phase }: BulkSynonymsWork, req: BulkSynonymsRequest, job: SynonymJob): Promise<void> {
+    await job.stepStarted('read_fields');
+    const unusable: BulkSynonymSkipped[] = [];
+    const targets = await this.bulkTargets(model.id, model.model, req, unusable);
     const truncated = targets.length > MAX_BULK_SYNONYM_TARGETS;
     const chosen = targets.slice(0, MAX_BULK_SYNONYM_TARGETS);
 
-    const settings = await this.systemSettingsService.getSettings();
-    const batchSize = Math.max(1, Math.min(MAX_BULK_FIELDS, resolveSemanticModelSettings(settings?.semanticModel).describe.columnsPerCall));
+    const settings = resolveSemanticModelSettings((await this.systemSettingsService.getSettings())?.semanticModel);
+    const batchSize = Math.max(1, Math.min(MAX_BULK_FIELDS, settings.describe.columnsPerCall));
     const batches: BulkTarget[][] = [];
     const byDataset = new Map<string, BulkTarget[]>();
     for (const t of chosen) byDataset.set(t.dataset, [...(byDataset.get(t.dataset) ?? []), t]);
     for (const list of byDataset.values()) {
       for (let i = 0; i < list.length; i += batchSize) batches.push(list.slice(i, i + batchSize));
     }
-
+    const runs: Array<BatchRun | undefined> = new Array(batches.length).fill(undefined);
+    const record = (items: BulkSynonymItem[], skipped: BulkSynonymSkipped[]) => {
+      const suggestions = items.flatMap((item) => item.suggestions);
+      job.record({
+        counts: {
+          fieldCount: chosen.length,
+          datasetCount: byDataset.size,
+          batches: batches.length,
+          failedBatches: runs.filter((run) => run && !run.ok).length,
+          count: suggestions.length,
+          conflicts: suggestions.filter((s) => s.conflict).length,
+        },
+        result: {
+          items,
+          skipped,
+          contextUsed,
+          traceIds: runs.flatMap((run) => (run ? [run.call.traceId] : [])),
+          truncated,
+          batches: batches.length,
+          fieldCount: chosen.length,
+        },
+      });
+    };
+    record([], unusable);
     const factsOpts = await this.factsOptions();
     const index = new ModelTermIndex(model.model);
-    const results: Array<{ batch: BulkTarget[]; run: BatchRun }> = new Array(batches.length);
+    await job.stepEnded('read_fields', 'done');
+
+    await job.stepStarted('ask_model', chosen.length);
+    const { callTimeoutSeconds } = settings.llm;
     let next = 0;
     const worker = async () => {
       while (next < batches.length) {
         const i = next++;
         const batch = batches[i];
-        const run = await this.runFieldSynonymBatch(
-          model,
-          batch[0].dataset,
-          { mode: req.mode, fields: batch.map((t) => t.field), context: req.context, countPerField: req.countPerField },
-          factsOpts,
-          index,
-        ).catch((err) => {
-          // Not a failed batch (a context that does not fit the model): start no other one
+        try {
+          await job.prove();
+          const limit = callTimeoutSeconds > 0 ? AbortSignal.timeout(callTimeoutSeconds * 1000) : undefined;
+          const run = await this.runFieldSynonymBatch(
+            model,
+            batch[0].dataset,
+            { mode: req.mode, fields: batch.map((t) => t.field), context: req.context, countPerField: req.countPerField },
+            factsOpts,
+            index,
+            { phase, limit, signal: limit ? AbortSignal.any([job.signal, limit]) : job.signal },
+          );
+          // The job was stopped, not the batch refused
+          if (!run.ok && job.stopReason) return;
+          runs[i] = run;
+        } catch (err) {
+          // Not a failed batch (a context that does not fit the model, a stop): start no other one
           next = batches.length;
           throw err;
-        });
-        results[i] = { batch, run };
+        }
+        const { items, skipped } = bulkAnswers(batches, runs);
+        record(items, [...unusable, ...skipped]);
+        job.advance('ask_model', runs.reduce((n, run, b) => n + (run ? batches[b].length : 0), 0));
+        // At once, not with the next progress write: the answer is paid for
+        await job.save();
       }
     };
-    await Promise.all(Array.from({ length: Math.min(BULK_SYNONYM_CONCURRENCY, batches.length) }, worker));
+    // Both are waited for: an answer that is already paid for is kept
+    const ended = await Promise.allSettled(Array.from({ length: Math.min(BULK_SYNONYM_CONCURRENCY, batches.length) }, worker));
+    if (job.stopReason) throw job.stopReason;
+    for (const e of ended) if (e.status === 'rejected') throw e.reason;
+    if (batches.length > 0 && runs.every((run) => run && !run.ok)) {
+      throw new SuggestionsFailedError(runs.every((run) => run && !run.ok && run.outcome === 'llm_timeout') ? 'llm_timeout' : 'suggestions_failed');
+    }
+    await job.stepEnded('ask_model', 'done');
 
-    const items: BulkSynonymItem[] = [];
-    const traceIds: Array<string | null> = [];
-    let failed = 0;
-    for (const { batch, run } of results) {
-      traceIds.push(run.call.traceId);
-      if (!run.ok) {
-        failed += 1;
-        for (const t of batch) skipped.push({ elementId: t.elementId, dataset: t.dataset, field: t.field, reason: run.outcome });
+    const { items, skipped } = bulkAnswers(batches, runs);
+    await job.stepStarted('check_suggestions', items.length);
+    const checked = await this.checkAgainstCurrentModel(model.id, items, req);
+    record(checked.items, [...unusable, ...skipped, ...checked.skipped]);
+    await job.stepEnded('check_suggestions', 'done');
+  }
+
+  /**
+   * The model can have changed while the job ran: a field that left it is
+   * skipped, a synonym the field got meanwhile is dropped, and conflicts are
+   * those of the model as it is now.
+   */
+  private async checkAgainstCurrentModel(modelId: string, items: BulkSynonymItem[], req: BulkSynonymsRequest) {
+    const { model: doc } = await this.loadModel(modelId);
+    const index = new ModelTermIndex(doc);
+    const kept: BulkSynonymItem[] = [];
+    const skipped: BulkSynonymSkipped[] = [];
+    for (const item of items) {
+      const { elementId, dataset, field } = item;
+      const ds = findDataset(doc, dataset);
+      const current = ds && fieldsOf(ds).find((f) => f.name === field);
+      if (!current) {
+        skipped.push({ elementId, dataset, field, reason: 'not_in_model' });
         continue;
       }
-      const byField = new Map(run.result.fields.map((f) => [f.field, f.suggestions]));
-      for (const t of batch) items.push({ elementId: t.elementId, dataset: t.dataset, field: t.field, suggestions: byField.get(t.field) ?? [] });
-    }
-
-    const count = items.reduce((n, f) => n + f.suggestions.length, 0);
-    const conflicts = items.reduce((n, f) => n + f.suggestions.filter((s) => s.conflict).length, 0);
-    const allFailed = batches.length > 0 && failed === batches.length;
-    await this.audit(userId, modelId, {
-      semanticModelId: modelId,
-      target: 'synonyms',
-      mode: req.mode,
-      bulk: true,
-      contextUsed,
-      outcome: allFailed ? 'failed' : failed > 0 ? 'partial' : 'ok',
-      fieldCount: chosen.length,
-      datasetCount: byDataset.size,
-      batches: batches.length,
-      failedBatches: failed,
-      skippedCount: skipped.length,
-      truncated,
-      count,
-      conflicts,
-      traceIds: traceIds.slice(0, 20),
-    });
-    this.logger.log(
-      `Bulk synonym suggestions on model ${modelId}: ${chosen.length} fields in ${batches.length} batches (${failed} failed), ` +
-        `${count} returned, ${skipped.length} skipped${truncated ? ', truncated' : ''}, ${req.mode}, context ${contextUsed}, by user ${userId}`,
-    );
-    if (allFailed) {
-      throw new BadGatewayException({
-        code: 'SUGGESTIONS_FAILED',
-        message: 'Every model call failed; try again',
-        details: { traceIds, batches: batches.length },
+      const suggestions = finalizeSynonymSuggestions(item.suggestions, {
+        mode: req.mode,
+        count: this.countPerField(req),
+        rawName: field,
+        existing: synonymsOf(current),
+        index,
+        own: { kind: 'field', key: `${dataset}.${field}` },
       });
+      kept.push({ ...item, suggestions });
     }
-    return { items, skipped, contextUsed, traceIds, truncated, batches: batches.length, fieldCount: chosen.length };
+    return { items: kept, skipped };
+  }
+
+  private countPerField(req: { countPerField?: number }): number {
+    return Math.min(MAX_SYNONYM_SUGGESTIONS, Math.max(1, Math.floor(req.countPerField ?? DEFAULT_BULK_SYNONYMS_PER_FIELD)));
   }
 
   /**
@@ -501,6 +599,7 @@ export class SuggestionsService {
     req: BulkSynonymRequest,
     factsOpts: FieldFactsOptions,
     index: ModelTermIndex,
+    ask?: BatchCall,
   ): Promise<BatchRun> {
     const modelId = model.id;
     const dataset = findDataset(model.model, datasetName);
@@ -524,15 +623,18 @@ export class SuggestionsService {
     const datasetFacts = buildDatasetFacts(dataset, evidenceOf('dataset', datasetName));
     const fields = wanted.map((n) => buildFieldFacts(datasetName, byName.get(n)!, evidenceOf('field', `${datasetName}.${n}`), factsOpts));
     const { context, contextUsed } = resolveRequestContext(model.generationContext, req.context);
-    const count = Math.min(MAX_SYNONYM_SUGGESTIONS, Math.max(1, Math.floor(req.countPerField ?? DEFAULT_BULK_SYNONYMS_PER_FIELD)));
+    const count = this.countPerField(req);
 
     const prompt = buildBulkSynonymPrompt({ mode: req.mode, count, dataset: datasetFacts, fields, context });
-    const call = await this.callModel(modelId, req.mode, BulkSynonymOutputSchema, 'suggest_synonyms_bulk', prompt, context);
+    const call = await this.callModel(modelId, req.mode, BulkSynonymOutputSchema, 'suggest_synonyms_bulk', prompt, context, ask);
     const parsed = call.error ? null : BulkSynonymOutputSchema.safeParse(call.candidate);
     if (!parsed?.success) {
+      // A call that was stopped did not fail
+      const stopped = ask?.signal?.aborted && !ask.limit?.aborted;
       if (!call.error) this.logger.warn(`Suggestion call suggest_synonyms_bulk on model ${modelId} answered outside the schema (trace ${call.traceId ?? 'not stored'})`);
-      else this.logger.warn(`Suggestion call suggest_synonyms_bulk on model ${modelId} failed (trace ${call.traceId ?? 'not stored'})`);
-      return { ok: false, outcome: call.error ? 'llm_error' : 'invalid_response', call, contextUsed, fieldCount: fields.length };
+      else if (!stopped) this.logger.warn(`Suggestion call suggest_synonyms_bulk on model ${modelId} failed (trace ${call.traceId ?? 'not stored'})`);
+      const outcome = !call.error ? 'invalid_response' : ask?.limit?.aborted ? 'llm_timeout' : 'llm_error';
+      return { ok: false, outcome, call, contextUsed, fieldCount: fields.length };
     }
 
     const answers = new Map<string, (typeof parsed.data.fields)[number]['suggestions']>();
@@ -566,9 +668,10 @@ export class SuggestionsService {
   private async loadModel(modelId: string): Promise<LoadedModel> {
     const model = (await this.prisma.semanticModel.findUnique({
       where: { id: modelId },
-      select: { id: true, model: true, generationContext: true },
+      select: { id: true, status: true, model: true, generationContext: true },
     })) as LoadedModel | null;
     if (!model) throw new NotFoundException(`Semantic model with ID ${modelId} not found`);
+    assertModelNotDeleting(model);
     if (!model.model) throw new ConflictException({ code: 'MODEL_EMPTY', message: 'The semantic model has no document' });
     return model;
   }
@@ -596,9 +699,9 @@ export class SuggestionsService {
   }
 
   /** One structured call, traced in one `llm_traces` row linked to the model. */
-  private async callModel(modelId: string, mode: SuggestionMode, schema: ZodTypeAny, purpose: string, prompt: string, context: string | null): Promise<CallResult> {
-    const { llm, provider, info } = await this.phaseModel(mode);
-    return tracedStructuredCall(this.prisma, this.logger, { modelId, llm, provider, info, phase: 'suggest', purpose, schema, prompt, context, what: 'suggestion' });
+  private async callModel(modelId: string, mode: SuggestionMode, schema: ZodTypeAny, purpose: string, prompt: string, context: string | null, ask?: BatchCall): Promise<CallResult> {
+    const { llm, provider, info } = ask?.phase ?? (await this.phaseModel(mode));
+    return tracedStructuredCall(this.prisma, this.logger, { modelId, llm, provider, info, phase: 'suggest', purpose, schema, prompt, context, signal: ask?.signal, what: 'suggestion' });
   }
 
   private fail(call: CallResult, modelId: string, purpose: string, log = true): never {

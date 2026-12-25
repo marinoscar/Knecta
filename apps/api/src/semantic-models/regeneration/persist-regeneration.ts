@@ -18,13 +18,14 @@
  *
  * Logs and audit meta hold ids, keys, counts and reason codes only.
  */
-import { Logger } from '@nestjs/common';
+import { Logger, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import type { AgentStateType } from '../agent/state';
 import type { PrismaService } from '../../prisma/prisma.service';
 import type { TableProfile } from '../agent/profile/table-profile';
 import { buildRunReport, capList, mergeRunReport, MAX_REPORT_LIST, SemanticModelRunReport } from '../agent/report/run-report';
 import { readStoredReport } from '../agent/nodes/persist-model';
+import { endLiveRun, RunEndedError } from '../agent/run-cancellation';
 import { validateAndFixModel } from '../agent/validation/structural-validator';
 import { checkOssieDocument, ossieSpecColumns } from '../agent/osi/ossie-document';
 import { inlineKnectaDocument } from '../agent/osi/knecta-extensions';
@@ -41,6 +42,7 @@ import { RunSource, keyRejectedDatasets, severalSources, sourceOfPair, withSourc
 import { ModelSource, addModelSources, readModelSources } from '../sources/source-rows';
 import { MergeResult, mergeCounts, mergeRegeneration, queryColumnsKey } from './merge-regeneration';
 import { MergeRow, RegenerationContext } from './regeneration-types';
+import { isSemanticModelDeleting, lockModelUnlessDeleting } from '../deletion/model-deletion-guard';
 
 const logger = new Logger('PersistRegeneration');
 
@@ -166,8 +168,8 @@ export function createRegenerationPersistNode(prisma: PrismaService, onMerged?: 
     if (!state.semanticModel) return { error: 'No semantic model was generated' };
 
     const run = await prisma.semanticModelRun.findUnique({ where: { id: runId }, select: { status: true } });
-    if (run?.status === 'cancelled') {
-      logger.warn(`Run ${runId} was cancelled; model ${modelId} left unchanged`);
+    if (run?.status === 'cancelled' || run?.status === 'failed') {
+      logger.warn(`Run ${runId} had already ended; model ${modelId} left unchanged`);
       return { semanticModelId: modelId };
     }
 
@@ -177,6 +179,7 @@ export function createRegenerationPersistNode(prisma: PrismaService, onMerged?: 
     for (let attempt = 1; ; attempt++) {
       try {
         const out = await prisma.$transaction(async (tx) => {
+          await lockModelUnlessDeleting(tx, modelId);
           const model = await tx.semanticModel.findUnique({ where: { id: modelId }, select: { model: true, modelVersion: true } });
           if (!model || !model.model) throw new MergeInvalidError(['The semantic model no longer exists or has no document']);
           if ((await tx.semanticModelElement.count({ where: { semanticModelId: modelId } })) === 0) {
@@ -293,10 +296,14 @@ export function createRegenerationPersistNode(prisma: PrismaService, onMerged?: 
 
           const modelVersion = model.modelVersion + 1;
           const report = finalReport(state, merge, modelVersion, outOfDate);
-          await tx.semanticModelRun.update({
-            where: { id: runId },
-            data: { status: 'completed', semanticModelId: modelId, completedAt: new Date(), report: mergeRunReport(stored, report) as any },
+          const ended = await endLiveRun(tx, runId, {
+            status: 'completed',
+            semanticModelId: modelId,
+            completedAt: new Date(),
+            report: mergeRunReport(stored, report) as any,
           });
+          // Cancelled or interrupted meanwhile: the merge rolls back
+          if (!ended) throw new RunEndedError(runId);
           if (state.userId) {
             await tx.auditEvent.create({
               data: {
@@ -327,6 +334,11 @@ export function createRegenerationPersistNode(prisma: PrismaService, onMerged?: 
         onMerged?.(modelId);
         return { semanticModelId: modelId };
       } catch (err) {
+        // A model is deleted only when it has no live run: this one had ended
+        if (err instanceof RunEndedError || isSemanticModelDeleting(err) || err instanceof NotFoundException) {
+          logger.warn(`Run ${runId} had already ended; model ${modelId} left unchanged`);
+          return { semanticModelId: modelId };
+        }
         if (err instanceof StaleModelError && attempt < 3) {
           logger.warn(`Model ${modelId} changed while run ${runId} merged; merging again (attempt ${attempt + 1})`);
           continue;
@@ -334,14 +346,11 @@ export function createRegenerationPersistNode(prisma: PrismaService, onMerged?: 
         if (err instanceof MergeInvalidError || err instanceof StaleModelError) {
           const fatal = err instanceof MergeInvalidError ? err.fatal : ['The semantic model kept changing while the run merged; try again'];
           const report = buildRunReport({ ...state, validation: { fatal, warnings: [], autoFixes: [] } } as AgentStateType, { failed: true });
-          await prisma.semanticModelRun.update({
-            where: { id: runId },
-            data: {
-              status: 'failed',
-              errorMessage: 'The regenerated elements could not be merged into the model; the model was not changed',
-              completedAt: new Date(),
-              report: mergeRunReport(stored, report) as any,
-            },
+          await endLiveRun(prisma, runId, {
+            status: 'failed',
+            errorMessage: 'The regenerated elements could not be merged into the model; the model was not changed',
+            completedAt: new Date(),
+            report: mergeRunReport(stored, report) as any,
           });
           logger.warn(`Run ${runId} not merged into model ${modelId}: ${fatal.length} fatal issue(s)`);
           return { semanticModelId: null, error: 'The regenerated elements could not be merged into the model' };

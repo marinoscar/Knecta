@@ -10,10 +10,12 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma, type OntologyDoctorFinding } from '@prisma/client';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
+import type { JobProgressView } from '../../common/jobs/job-steps';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
 import { DoctorAcknowledgementService, type AcknowledgementsInForce } from './doctor-acknowledgement.service';
-import { LIVE_RUN_STATUSES, isLiveRun, type DoctorProgress, type DoctorRunErrorCode, type DoctorRunStatus, type DoctorTrigger } from './doctor-run.types';
+import { LIVE_RUN_STATUSES, type DoctorRunErrorCode, type DoctorRunStatus, type DoctorTrigger } from './doctor-run.types';
+import { PROGRESS_STARTER, doctorProgressView } from './doctor-steps';
 import type {
   Affects,
   DoctorEvidence,
@@ -50,6 +52,12 @@ export interface DoctorRunSummary {
   affectedConcepts: number;
 }
 
+/** A run as the routes return it. */
+export interface DoctorRunView extends DoctorRunSummary {
+  /** Its steps, kept when it ends; null for a run recorded before runs kept them. */
+  progress: JobProgressView | null;
+}
+
 /**
  * An element of the semantic model that an open breaking finding names, as its
  * subject or in what it affects (OD.17, #585). `column` is a source column.
@@ -78,7 +86,7 @@ export interface OpenBreakingSubjects {
 export interface DoctorOverview {
   enabled: boolean;
   /** The latest completed run. */
-  latest: DoctorRunSummary | null;
+  latest: DoctorRunView | null;
   /** The newest ended run, when it failed after `latest`. */
   previousFailure: { runId: string; tier: DoctorTier; errorCode: DoctorRunErrorCode | null; finishedAt: string | null } | null;
   live: {
@@ -86,7 +94,7 @@ export interface DoctorOverview {
     tier: DoctorTier;
     trigger: DoctorTrigger;
     status: DoctorRunStatus;
-    progress: DoctorProgress | null;
+    progress: JobProgressView | null;
     startedAt: string | null;
   } | null;
 }
@@ -157,13 +165,6 @@ function countsView(stored: Prisma.JsonValue): DoctorCounts {
   return counts;
 }
 
-/** Null before the first stage, and on a run that has ended. */
-function progressView(run: { status: string; progress: Prisma.JsonValue }): DoctorProgress | null {
-  const p = run.progress as Partial<DoctorProgress> | null;
-  if (!isLiveRun(run.status) || !p?.stage) return null;
-  return { stage: p.stage, done: p.done ?? 0, total: p.total ?? 0 };
-}
-
 /** What a verdict is worked out from. */
 const JUDGED_COLUMNS = { fingerprint: true, severity: true, layer: true, concepts: true, causedBy: true } as const;
 
@@ -216,6 +217,11 @@ function runView(run: RunRow, judgement = storedJudgement(run)): DoctorRunSummar
     affectedConcepts: judgement.affectedConcepts,
   };
 }
+
+const runWithProgress = (run: RunRow, judgement?: ReturnType<typeof storedJudgement>): DoctorRunView => ({
+  ...runView(run, judgement),
+  progress: doctorProgressView(run),
+});
 
 /**
  * The stored treatment as the reader may see it: a grant statement keeps its
@@ -335,17 +341,17 @@ export class DoctorReadService {
       this.systemSettings.getSettings(),
       this.prisma.ontologyDoctorRun.findFirst({ where: { ontologyId, status: 'completed' }, orderBy: newest, include: RUN_INCLUDE }),
       this.prisma.ontologyDoctorRun.findFirst({ where: { ontologyId, status: { notIn: [...LIVE_RUN_STATUSES] } }, orderBy: newest }),
-      this.prisma.ontologyDoctorRun.findFirst({ where: { ontologyId, status: { in: [...LIVE_RUN_STATUSES] } }, orderBy: newest }),
+      this.prisma.ontologyDoctorRun.findFirst({ where: { ontologyId, status: { in: [...LIVE_RUN_STATUSES] } }, orderBy: newest, include: PROGRESS_STARTER }),
     ]);
     return {
       enabled: settings.ontologyDoctor.enabled,
-      latest: latest ? runView(latest, await this.judgementNow(latest, await this.acknowledgements.inForce(ontologyId))) : null,
+      latest: latest ? runWithProgress(latest, await this.judgementNow(latest, await this.acknowledgements.inForce(ontologyId))) : null,
       previousFailure:
         ended?.status === 'failed'
           ? { runId: ended.id, tier: ended.tier, errorCode: ended.errorCode as DoctorRunErrorCode | null, finishedAt: iso(ended.finishedAt) }
           : null,
       live: live
-        ? { runId: live.id, tier: live.tier, trigger: live.trigger, status: live.status, progress: progressView(live), startedAt: iso(live.startedAt) }
+        ? { runId: live.id, tier: live.tier, trigger: live.trigger, status: live.status, progress: doctorProgressView(live), startedAt: iso(live.startedAt) }
         : null,
     };
   }
@@ -425,11 +431,11 @@ export class DoctorReadService {
     return { items: await this.runViews(ontologyId, rows), total, page, pageSize, totalPages: totalPagesOf(total, pageSize) };
   }
 
-  async getRun(ontologyId: string, runId: string): Promise<DoctorRunSummary & { progress: DoctorProgress | null }> {
+  async getRun(ontologyId: string, runId: string): Promise<DoctorRunView> {
     const run = await this.prisma.ontologyDoctorRun.findFirst({ where: { id: runId, ontologyId }, include: RUN_INCLUDE });
     if (!run) throw new NotFoundException(`Doctor run with ID ${runId} not found`);
     const [view] = await this.runViews(ontologyId, [run]);
-    return { ...view, progress: progressView(run) };
+    return view;
   }
 
   /** The findings that stand on their own, a page at a time. */
@@ -515,12 +521,12 @@ export class DoctorReadService {
   }
 
   /** The latest completed run as it stands now, the others as recorded. */
-  private async runViews(ontologyId: string, runs: RunRow[]): Promise<DoctorRunSummary[]> {
+  private async runViews(ontologyId: string, runs: RunRow[]): Promise<DoctorRunView[]> {
     const latestId = runs.some((run) => run.status === 'completed') ? await this.acknowledgements.latestCompletedRunId(ontologyId) : null;
     const latest = runs.find((run) => run.id === latestId);
-    if (!latest) return runs.map((run) => runView(run));
+    if (!latest) return runs.map((run) => runWithProgress(run));
     const judgement = await this.judgementNow(latest, await this.acknowledgements.inForce(ontologyId));
-    return runs.map((run) => (run === latest ? runView(run, judgement) : runView(run)));
+    return runs.map((run) => runWithProgress(run, run === latest ? judgement : undefined));
   }
 
   /** The stored result without the acknowledged findings. */

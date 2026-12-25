@@ -87,7 +87,7 @@ export const DataAgentChatSchema = component(
 export const LastAnswerSchema = component(
   'LastAnswer',
   z.object({
-    status: z.enum(['failed', 'running', 'clarification', 'cannot_answer', 'answered']),
+    status: z.enum(['failed', 'running', 'clarification', 'cannot_answer', 'answered', 'stopped']).describe('`stopped`: the owner stopped the answer.'),
     mode: z.enum(['deep_research', 'standard']),
     verified: z.boolean().describe('True only when the metadata records that a verified query was used (`verifiedQueryUsed`).'),
     caveatCount: z.number().describe('Number of caveats recorded in the metadata (`caveats`).'),
@@ -176,6 +176,13 @@ export const ChatShareSchema = component(
     isActive: z.boolean(),
     viewCount: z.number(),
     createdAt: dateTime(),
+  }),
+);
+
+export const StopAnswerResultSchema = component(
+  'StopAnswerResult',
+  z.object({
+    status: z.literal('stopping').describe('The request is stored; the message ends with status `cancelled`.'),
   }),
 );
 

@@ -3,7 +3,6 @@ import { candidateEnds } from '../types/relationship-candidate';
 import { z } from 'zod';
 import { AgentStateType } from '../state';
 import { BaseChatModel } from '@langchain/core/language_models/chat_models';
-import { SemanticModelsService } from '../../semantic-models.service';
 import { databasesLabel, fallbackModelName, promptConnectionOfDataset } from '../../sources/run-sources';
 import { OSIAIContext, OSIDataset } from '../osi/types';
 import { buildGenerateRelationshipsPrompt } from '../prompts/generate-relationships-prompt';
@@ -29,8 +28,6 @@ function parseSelection(extracted: Record<string, any> | null): z.infer<typeof R
 
 export function createGenerateRelationshipsNode(
   llm: BaseChatModel,
-  semanticModelsService: SemanticModelsService,
-  runId: string,
   emitProgress: (event: object) => void,
   /** The model of the `relationships` phase and its context window. */
   window?: PhaseWindow,
@@ -171,25 +168,6 @@ export function createGenerateRelationshipsNode(
         content: `Warning: no relationship was selected from ${numbered.length} candidates. The model will be saved without relationships.`,
       });
     }
-
-    // Update progress
-    await semanticModelsService.updateRunProgress(runId, {
-      currentStep: 'generate_relationships',
-      currentStepLabel: 'Generating Relationships',
-      completedTables: state.datasets.length,
-      totalTables: state.selectedTables.length,
-      failedTables: state.failedTables,
-      percentComplete: 85,
-      tokensUsed,
-      partialModel: {
-        datasets: state.datasets,
-        foreignKeys: state.foreignKeys,
-        tableMetrics: state.tableMetrics,
-        relationships: [],
-      },
-      tableStatus: [],
-      steps: [],
-    }).catch(() => {});
 
     logger.log(
       `Selected ${selection.relationships.length} relationships from ${numbered.length} candidates ` +
