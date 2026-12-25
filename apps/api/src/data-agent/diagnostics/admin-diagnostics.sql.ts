@@ -13,7 +13,7 @@ import type { AdminDiagnosticsFilters } from './dto/admin-diagnostics-query.dto'
  */
 
 /** JavaScript truthiness of a JSONB value: absent, `null`, `false`, `0` and `""` are not set. */
-const isSet = (value: Prisma.Sql): Prisma.Sql =>
+export const isSet = (value: Prisma.Sql): Prisma.Sql =>
   Prisma.sql`(COALESCE(${value}, 'null'::jsonb) NOT IN ('null'::jsonb, 'false'::jsonb, '0'::jsonb, '""'::jsonb))`;
 
 export const HAS_CANNOT_ANSWER_SQL = isSet(Prisma.sql`m.metadata -> 'cannotAnswer'`);
@@ -49,14 +49,18 @@ export interface RatingScope {
  * `FROM ... WHERE ...` of the finished assistant messages of the ontology's
  * chats that match the filters. Benchmark trial chats are always excluded and
  * a message still being generated is never listed.
+ *
+ * `ontologyId` null means every ontology. `extra` holds further conditions on
+ * `m` (the message) and `c` (its chat), for the Answers list (ANS.2, #973).
  */
 export function diagnosticsScopeSql(
-  ontologyId: string,
+  ontologyId: string | null,
   filters: Omit<AdminDiagnosticsFilters, 'rating'>,
   rating: RatingScope = {},
+  extra: readonly Prisma.Sql[] = [],
 ): Prisma.Sql {
   const conditions: Prisma.Sql[] = [
-    Prisma.sql`c.ontology_id = ${ontologyId}::uuid`,
+    ...(ontologyId === null ? [] : [Prisma.sql`c.ontology_id = ${ontologyId}::uuid`]),
     Prisma.sql`c.benchmark_id IS NULL`,
     Prisma.sql`m.role = 'assistant'`,
     Prisma.sql`m.status <> 'generating'`,
@@ -80,6 +84,7 @@ export function diagnosticsScopeSql(
       Prisma.sql`COALESCE(m.metadata #> '{diagnostics,signals}' @> ${JSON.stringify([{ code: filters.signal }])}::jsonb, false)`,
     );
   }
+  conditions.push(...extra);
   return Prisma.sql`FROM data_chat_messages m
     JOIN data_chats c ON c.id = m.chat_id
     WHERE ${Prisma.join(conditions, ' AND ')}`;
@@ -106,9 +111,8 @@ export interface DiagnosticsSummaryRow {
   signals: unknown;
 }
 
-export function diagnosticsListSql(scope: Prisma.Sql, take: number, skip: number): Prisma.Sql {
-  return Prisma.sql`SELECT
-      m.id AS "messageId",
+/** The columns the diagnostics list and the Answers list share. */
+export const SUMMARY_COLUMNS_SQL = Prisma.sql`m.id AS "messageId",
       m.chat_id AS "chatId",
       c.owner_id AS "userId",
       m.created_at AS "createdAt",
@@ -119,9 +123,13 @@ export function diagnosticsListSql(scope: Prisma.Sql, take: number, skip: number
       m.metadata #>> '{routing,tier}' AS "tier",
       m.metadata -> 'durationMs' AS "durationMs",
       m.metadata -> 'llmCallCount' AS "llmCallCount",
+      m.metadata #> '{diagnostics,signals}' AS "signals"`;
+
+export function diagnosticsListSql(scope: Prisma.Sql, take: number, skip: number): Prisma.Sql {
+  return Prisma.sql`SELECT
+      ${SUMMARY_COLUMNS_SQL},
       (SELECT count(*)::int FROM llm_traces t WHERE t.message_id = m.id) AS "traceCount",
-      m.metadata #> '{research,budget}' AS "budget",
-      m.metadata #> '{diagnostics,signals}' AS "signals"
+      m.metadata #> '{research,budget}' AS "budget"
     ${scope}
     ${NEWEST_FIRST_SQL}
     LIMIT ${take} OFFSET ${skip}`;

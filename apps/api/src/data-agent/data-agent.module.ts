@@ -25,6 +25,8 @@ import { TraceRetentionTask } from './diagnostics/trace-retention.task';
 import { AdminDiagnosticsService } from './diagnostics/admin-diagnostics.service';
 import { AdminDiagnosticsController } from './diagnostics/admin-diagnostics.controller';
 import { DiagnosticsEnabledGuard } from './diagnostics/diagnostics-enabled.guard';
+import { AnswersService } from './answers/answers.service';
+import { AnswersController } from './answers/answers.controller';
 import {
   AnswerFeedbackController,
   AnswerFeedbackReviewController,
@@ -51,12 +53,14 @@ import {
     AnswerReviewController,
     DiagnosticsController,
     AdminDiagnosticsController,
+    AnswersController,
   ],
   // ResearchRunRegistry (DA4.15): the in-process Deep research runs, for "Answer now"
   // DiagnosticsService (DIAG.2, #516): builds diagnostic bundles; its callers check access
   // DiagnosticsExportService (DIAG.3, #517): the owner's downloads (switch, ownership, audit)
   // TraceRetentionService and its daily task (DIAG.5, #519): delete message traces after the retention period
   // AdminDiagnosticsService (DIAG.4, #518): the administrator's list and export per ontology (data_agent:diagnostics)
+  // AnswersService (ANS.2, #973): the answers of an ontology with their questions, and one answer; not exported
   // AnswerReviewService (DIAG2.3, #545): the reviewers' diagnosis of an answer; not exported
   // LiveAnswersService (#819): signs of life of running answers, and the end of those a stopped process left behind
   providers: [
@@ -72,6 +76,7 @@ import {
     TraceRetentionTask,
     AdminDiagnosticsService,
     DiagnosticsEnabledGuard,
+    AnswersService,
   ],
   exports: [DataAgentService, LiveAnswersService, DataAgentAgentService, DiagnosticsService, TraceRetentionService],
 })

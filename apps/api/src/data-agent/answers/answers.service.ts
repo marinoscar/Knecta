@@ -1,0 +1,271 @@
+import { ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import { PrismaService } from '../../prisma/prisma.service';
+import type { RequestUser } from '../../auth/interfaces/authenticated-user.interface';
+import { PERMISSIONS } from '../../common/constants/roles.constants';
+import { withoutJobColumns } from '../../common/jobs/job-columns';
+import { totalPagesOf } from '../../common/utils/paging';
+import { VerifiedQueryAnswersService } from '../../ontologies/verified-queries/verified-query-answers.service';
+import { questionsOfAnswers } from '../answer-question';
+import { auditFilters } from '../diagnostics/admin-diagnostics.service';
+import { diagnosticsCountSql } from '../diagnostics/admin-diagnostics.sql';
+import { DiagnosticsExportService } from '../diagnostics/diagnostics-export.service';
+import { ratingScope, splitRatings } from '../diagnostics/rating-scope';
+import { ANSWER_REVIEW_INCLUDE, toAnswerReviewView } from '../feedback/answer-review.types';
+import {
+  answersListSql,
+  answersScopeSql,
+  answersSummarySql,
+  type AnswerRow,
+  type AnswersCountRow,
+} from './answers.sql';
+import {
+  canSaveVerified,
+  personName,
+  toAnswerSummary,
+  type AnswerDetail,
+  type AnswersSummary,
+  type AnswerSummary,
+  type AnswerSummaryPage,
+  type FeedbackFacts,
+} from './answers.types';
+import type { AnswersFilters, AnswersListQuery, AnswersSummaryQuery } from './dto/answers-query.dto';
+
+/** The newest change first, so the first `down` is the newest one. */
+const FEEDBACK_NEWEST_FIRST = [{ updatedAt: 'desc' }, { id: 'desc' }] satisfies Prisma.DataAgentAnswerFeedbackOrderByWithRelationInput[];
+
+/**
+ * Answers (ANS.2, #973; docs/specs/ANSWERS.md): what people asked on an
+ * ontology and how it was answered, for an administrator, and one answer
+ * whole, also for a reviewer.
+ *
+ * The routes check `data_agent:diagnostics` for the list and the summary;
+ * `getAnswer` decides for itself. Benchmark trial chats and answers still
+ * being written are never listed, counted or returned. It writes nothing but
+ * its audit rows. Not reachable through MCP.
+ *
+ * Audit and logs hold ids, filters, codes and counts: never a question, a
+ * comment, SQL, an answer or a value.
+ */
+@Injectable()
+export class AnswersService {
+  private readonly logger = new Logger(AnswersService.name);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly diagnosticsExport: DiagnosticsExportService,
+    private readonly verifiedQueries: VerifiedQueryAnswersService,
+  ) {}
+
+  async list(ontologyId: string, userId: string, query: AnswersListQuery): Promise<AnswerSummaryPage> {
+    await this.assertOntology(ontologyId);
+    const started = Date.now();
+    const { page, pageSize, ...filters } = query;
+    const scope = await this.scopeOf(ontologyId, filters);
+    const [items, counted] = await Promise.all([
+      this.readPage(scope, pageSize, (page - 1) * pageSize),
+      this.prisma.$queryRaw<Array<{ total: number }>>(diagnosticsCountSql(scope)),
+    ]);
+    const total = Number(counted?.[0]?.total ?? 0);
+    await this.audit(userId, 'data_agent.answers_listed', 'ontology', ontologyId, {
+      ontologyId,
+      filters: { ...auditFilters(filters), verified: filters.verified ?? null, model: filters.model ?? null },
+      page,
+      pageSize,
+      count: items.length,
+      total,
+    });
+    this.logger.log(
+      `Answers listed: ontology=${ontologyId} page=${page} pageSize=${pageSize} items=${items.length} total=${total} ms=${Date.now() - started}`,
+    );
+    return { items, total, page, pageSize, totalPages: totalPagesOf(total, pageSize) };
+  }
+
+  /** Counts of the answers of a period. Not audited. */
+  async summary(ontologyId: string, query: AnswersSummaryQuery): Promise<AnswersSummary> {
+    await this.assertOntology(ontologyId);
+    const [feedback, verified] = await Promise.all([
+      this.prisma.dataAgentAnswerFeedback.findMany({
+        where: { ontologyId },
+        select: { messageId: true, rating: true, reviewStatus: true },
+      }),
+      this.verifiedQueries.verifiedMessageIds(ontologyId),
+    ]);
+    const openReview = [...new Set((feedback ?? []).filter((f) => f.reviewStatus === 'open').map((f) => f.messageId))];
+    const [counts] = await this.prisma.$queryRaw<AnswersCountRow[]>(
+      answersSummarySql(answersScopeSql({ ontologyId, filters: query }), { ...splitRatings(feedback ?? []), openReview, verified }),
+    );
+    const helpful = Number(counts?.helpful ?? 0);
+    const notRight = Number(counts?.notRight ?? 0);
+    return {
+      answers: Number(counts?.answers ?? 0),
+      rated: helpful + notRight,
+      helpful,
+      notRight,
+      openReviews: Number(counts?.openReviews ?? 0),
+      cannotAnswer: Number(counts?.cannotAnswer ?? 0),
+      toVerify: Number(counts?.toVerify ?? 0),
+    };
+  }
+
+  /**
+   * One answer with its conversation.
+   *
+   * - `data_agent:diagnostics`, while Answers is on
+   *   (`dataAgent.diagnostics.enabled`): any answer, the whole conversation.
+   * - `ontologies:write`, whatever the switch says: an answer that has
+   *   feedback or a review (the rule of the review queue), and of its
+   *   conversation only such answers.
+   */
+  async getAnswer(ontologyId: string, messageId: string, user: RequestUser): Promise<AnswerDetail> {
+    const holdsDiagnostics = user.permissions.includes(PERMISSIONS.DATA_AGENT_DIAGNOSTICS);
+    const canReview = user.permissions.includes(PERMISSIONS.ONTOLOGIES_WRITE);
+    if (!holdsDiagnostics && !canReview) throw this.forbidden();
+    const asAdministrator = holdsDiagnostics && (await this.diagnosticsExport.isEnabled());
+    // With the switch off the administrator's path does not exist
+    if (!asAdministrator && !canReview) throw new NotFoundException('Not found');
+
+    await this.assertOntology(ontologyId);
+    const message = await this.prisma.dataChatMessage.findFirst({
+      where: { id: messageId, role: 'assistant', status: { not: 'generating' }, chat: { ontologyId, benchmarkId: null } },
+    });
+    if (!message) throw new NotFoundException('Message not found');
+    const { chatId } = message;
+
+    const [feedback, reviewRow] = await Promise.all([
+      this.prisma.dataAgentAnswerFeedback.findMany({
+        where: { messageId },
+        select: {
+          userId: true,
+          rating: true,
+          reason: true,
+          comment: true,
+          reviewRequested: true,
+          reviewStatus: true,
+          createdAt: true,
+          user: { select: { displayName: true, providerDisplayName: true } },
+        },
+        orderBy: FEEDBACK_NEWEST_FIRST,
+      }),
+      this.prisma.dataAgentAnswerReview.findUnique({ where: { messageId }, include: ANSWER_REVIEW_INCLUDE }),
+    ]);
+    if (!asAdministrator && feedback.length === 0 && !reviewRow) {
+      throw holdsDiagnostics ? new NotFoundException('Not found') : this.forbidden();
+    }
+
+    const answers = (await this.readPage(answersScopeSql({ ontologyId, chatId }))).reverse();
+    const summary = answers.find((a) => a.messageId === messageId);
+    if (!summary) throw new NotFoundException('Message not found');
+    const reviewed = asAdministrator ? null : await this.reviewedMessageIds(chatId);
+    const conversation = answers.filter((a) => !reviewed || a.rating !== null || reviewed.has(a.messageId));
+
+    const saved = (await this.verifiedQueries.forMessages([messageId])).get(messageId) ?? null;
+    const savedBy = saved?.createdByUserId ? await this.namesOf([saved.createdByUserId]) : null;
+
+    await this.audit(user.id, 'data_agent.answer_viewed', 'data_chat_message', messageId, { ontologyId, chatId, messageId });
+    return {
+      summary,
+      question: summary.question,
+      message: withoutJobColumns(message),
+      feedback: feedback.map(({ user: author, ...f }) => ({ ...f, userName: personName(author) })),
+      review: reviewRow ? toAnswerReviewView(reviewRow) : null,
+      conversation: conversation.map((a) => ({
+        messageId: a.messageId,
+        question: a.question,
+        outcome: a.outcome,
+        rating: a.rating,
+        current: a.messageId === messageId,
+      })),
+      verifiedQuery: saved && { ...saved, createdByUserName: savedBy?.get(saved.createdByUserId ?? '') ?? null },
+      canSaveVerified: canSaveVerified(message),
+    };
+  }
+
+  // ─── Shared by the list, one answer and the downloads ───
+
+  /** The answers that match the filters, on one ontology or, with null, on every one. */
+  private async scopeOf(ontologyId: string | null, filters: AnswersFilters): Promise<Prisma.Sql> {
+    const [rating, verifiedMessageIds] = await Promise.all([
+      ratingScope(this.prisma, ontologyId, filters.rating),
+      filters.verified ? this.verifiedQueries.verifiedMessageIds(ontologyId) : [],
+    ]);
+    return answersScopeSql({ ontologyId, filters, rating, verifiedMessageIds });
+  }
+
+  /** Answers in scope, newest first: `take` of them, or all. */
+  private async readPage(scope: Prisma.Sql, take?: number, skip = 0): Promise<AnswerSummary[]> {
+    const rows = await this.prisma.$queryRaw<AnswerRow[]>(answersListSql(scope, take === undefined ? undefined : { take, skip }));
+    return this.summarise(rows ?? []);
+  }
+
+  /** One read each for the questions, names, feedback and verified queries of all rows. */
+  private async summarise(rows: AnswerRow[]): Promise<AnswerSummary[]> {
+    if (rows.length === 0) return [];
+    const messageIds = rows.map((r) => r.messageId);
+    const [questions, names, feedback, verifiedQueries] = await Promise.all([
+      questionsOfAnswers(this.prisma, rows),
+      this.namesOf(rows.map((r) => r.userId)),
+      this.feedbackOf(messageIds),
+      this.verifiedQueries.forMessages(messageIds),
+    ]);
+    return rows.map((row) =>
+      toAnswerSummary(row, {
+        question: questions.get(row.messageId),
+        userName: names.get(row.userId) ?? null,
+        feedback: feedback.get(row.messageId) ?? [],
+        verifiedQuery: verifiedQueries.get(row.messageId),
+      }),
+    );
+  }
+
+  /** The feedback of each answer, newest first, without the comment. */
+  private async feedbackOf(messageIds: string[]): Promise<Map<string, FeedbackFacts[]>> {
+    const rows = await this.prisma.dataAgentAnswerFeedback.findMany({
+      where: { messageId: { in: messageIds } },
+      select: { messageId: true, rating: true, reason: true, reviewRequested: true, reviewStatus: true },
+      orderBy: FEEDBACK_NEWEST_FIRST,
+    });
+    const out = new Map<string, FeedbackFacts[]>();
+    for (const { messageId, ...facts } of rows ?? []) out.set(messageId, [...(out.get(messageId) ?? []), facts]);
+    return out;
+  }
+
+  private async namesOf(userIds: string[]): Promise<Map<string, string | null>> {
+    const users = await this.prisma.user.findMany({
+      where: { id: { in: [...new Set(userIds)] } },
+      select: { id: true, displayName: true, providerDisplayName: true },
+    });
+    return new Map((users ?? []).map((u) => [u.id, personName(u)]));
+  }
+
+  private async reviewedMessageIds(chatId: string): Promise<Set<string>> {
+    const rows = await this.prisma.dataAgentAnswerReview.findMany({ where: { chatId }, select: { messageId: true } });
+    return new Set((rows ?? []).map((r) => r.messageId));
+  }
+
+  private async assertOntology(ontologyId: string): Promise<void> {
+    const ontology = await this.prisma.ontology.findUnique({ where: { id: ontologyId }, select: { id: true } });
+    if (!ontology) throw new NotFoundException(`Ontology with ID ${ontologyId} not found`);
+  }
+
+  private forbidden(): ForbiddenException {
+    return new ForbiddenException(
+      `Needs ${PERMISSIONS.DATA_AGENT_DIAGNOSTICS}, or ${PERMISSIONS.ONTOLOGIES_WRITE} for an answer with feedback or a review`,
+    );
+  }
+
+  /** Ids, filters and counts only. A failed audit write never fails the request. */
+  private async audit(
+    actorUserId: string,
+    action: 'data_agent.answers_listed' | 'data_agent.answer_viewed',
+    targetType: 'ontology' | 'data_chat_message',
+    targetId: string,
+    meta: Prisma.InputJsonObject,
+  ): Promise<void> {
+    try {
+      await this.prisma.auditEvent.create({ data: { actorUserId, action, targetType, targetId, meta } });
+    } catch (err) {
+      this.logger.warn(`Audit ${action} for ${targetType} ${targetId} not written (${err instanceof Error ? err.name : 'unknown error'})`);
+    }
+  }
+}
