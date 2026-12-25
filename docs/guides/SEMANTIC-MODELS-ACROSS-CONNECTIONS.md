@@ -15,21 +15,26 @@ If no question will ever need two of the connections together, separate models a
 ## Before you start
 
 - Generating needs the permissions `semantic_models:generate` and `connections:read`. Making a new connection needs `connections:write`.
-- Test each connection first. An untested connection shows a warning with **Test it**, and a run on it is refused.
-- Tables can be read from PostgreSQL, Snowflake, S3 and Azure Blob connections, and from data imports. MySQL, SQL Server and Databricks connections are listed but cannot be opened.
-- The database is optional on a connection. A connection with no database shows every database its login can read; a connection with one shows that database.
+- Test each connection first. An untested connection says so on its card, with **Test it**, and a run on it is refused.
+- Tables can be read from PostgreSQL, Snowflake, S3 and Azure Blob connections, and from data imports. MySQL, SQL Server and Databricks connections are greyed and cannot be opened.
+- The database is optional on a connection. It is a default, not a limit: every database the login can read is offered, and the saved one is marked **default**. To limit what Knecta reads, limit the login in the warehouse.
 - A model always reads at least one table. A model with no connection is not supported.
 
 ## 1. Choose tables
 
-Open **New semantic model**. The first step shows the connections on the left as a tree of connection, database and schema, with a **Filter** and the chips **All**, **Warehouses**, **Files** and **With selected**.
+Open **New semantic model**. The first step, **Choose tables**, has three screens, the same on phone, tablet and desktop:
+
+1. **Sources.** One card per connection. Pick one.
+2. **Databases.** The databases of that connection. This screen is skipped when there is only one.
+3. **Tables.** The schemas of the database as groups that open and close. Tick tables.
 
 <img src="../ux/screenshots/web-semantic-model-wizard-tables-desktop-dark.png" alt="Choose tables: connections on the left, a table list in the middle and the selected tables of several connections on the right" width="100%">
 
-- Pick a place in the tree, then tick tables. **Select all N matches** ticks everything that matches, up to 2,000.
-- **Search all connections** looks for a table name in every connection at once.
-- The **Selected** panel groups your tables by connection and shows **Connections used**, **Columns to profile** and **Estimated time**. **Remove all** and **Clear** start again.
-- On a phone the three areas are the tabs **Browse**, **Tables** and **Selected**.
+- **Select all** takes every table of a schema, or every match of a search, on every page.
+- To add tables from another source, go back to the sources (**Add from another source**). The selection is kept when you change source or database.
+- **Or find a table by name in every source**, under the cards, searches up to 20 sources at once. It reads each connection's default database (every database when none is saved).
+- The bar at the bottom shows the number of tables and sources and **Next**. Tap the number to review the selection, remove tables, and see **Columns to profile** and **Estimated time**. On a desktop the selection is a panel on the right.
+- A connection that is not there yet: the last card, **New connection**, opens the New connection page. **Save and choose tables** brings you back with your selection kept.
 
 A run takes at most 2,000 tables and 20 connections. Then press **Next: name and context** (**Next** on a phone).
 
