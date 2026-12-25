@@ -1,7 +1,6 @@
 import type { McpSystemSettings } from './oauth';
 import type { UserSignInMethod } from './account-security';
 import type { ContextPartInput } from '../services/semanticModelSuggestions';
-import type { JobProgressView } from './jobProgress';
 
 export interface Role {
   name: string;
