@@ -2124,17 +2124,19 @@ Upload a CSV or Excel file and turn it into queryable tables. Spec: [`docs/specs
 |---|---|---|---|
 | POST | `/data-imports/upload` | `data_imports:write` | `multipart/form-data` with `file` (`.csv`, `.xlsx`, `.xls`, at most 100 MB) and optional `name`. Creates a `draft` import; 400 unsupported type, too large or no file |
 | GET | `/data-imports` | `data_imports:read` | `page`, `pageSize` (20, at most 100), `search`, `status` (`draft`, `pending`, `importing`, `ready`, `partial`, `failed`), `sortBy` (`createdAt`, `name`, `status`, `sourceFileType`), `sortOrder` |
-| GET | `/data-imports/:id` | `data_imports:read` | 404 unknown |
+| GET | `/data-imports/:id` | `data_imports:read` | With `liveRun`: its `pending` or running run, or `null`; 404 unknown |
 | GET | `/data-imports/:id/preview` | `data_imports:read` | The parse result stored at upload |
 | POST | `/data-imports/:id/preview` | `data_imports:read` | Excel sheet or range preview, `{ sheetName, range?, hasHeader?, limit? }` (50, at most 200); stores nothing; 201; 400 for a CSV |
 | PATCH | `/data-imports/:id` | `data_imports:write` | `{ name?, config? }`: CSV options and columns, or `sheets[]` |
 | DELETE | `/data-imports/:id` | `data_imports:delete` | 204 |
 | GET | `/data-imports/:id/runs` | `data_imports:read` | Runs of an import, paged |
-| POST | `/data-imports/runs` | `data_imports:write` | `{ importId }`. 409 when the import's status does not allow a run |
-| GET | `/data-imports/runs/:runId` | `data_imports:read` | Run status; 404 |
-| POST | `/data-imports/runs/:runId/cancel` | `data_imports:write` | 201; 400 when the run has ended |
+| POST | `/data-imports/runs` | `data_imports:write` | `{ importId }`. 409 `IMPORT_RUN_IN_PROGRESS` while a run of the import is live (`details.runId`); 404 unknown import |
+| GET | `/data-imports/runs/:runId` | `data_imports:read` | Run status; `progress` is `{ phase, tablesDone, tablesTotal, rowsDone }`, with `code` on a failed run; 404 |
+| POST | `/data-imports/runs/:runId/cancel` | `data_imports:write` | 202 with the cancelled run; the work stops before its next table or phase. 409 `IMPORT_RUN_NOT_LIVE` when the run has ended |
 | DELETE | `/data-imports/runs/:runId` | `data_imports:delete` | 204; failed or cancelled runs only (400) |
-| POST | `/data-imports/runs/:runId/stream` | `data_imports:write` | Executes the run and streams SSE events. 400 for a `completed`, `failed` or `cancelled` run, 409 when another process already runs it |
+| POST | `/data-imports/runs/:runId/stream` | `data_imports:write` | Executes the run and streams SSE events. Closing the connection does not stop the import. 400 for a `completed`, `failed` or `cancelled` run, 409 `IMPORT_RUN_ALREADY_EXECUTING` when the run is already executing |
+
+The stream's `run_error` is `{ type, data: { code, message }, timestamp }` with `code` `import_failed`, `no_table_converted` (none of the tables could be converted), `cancelled` or `interrupted` ([details](specs/DATA_IMPORT.md#sse-streaming)).
 
 A run that the API stopped working on (restart or crash), or whose stream was not requested within 10 minutes, ends `failed` with its import; `progress.code` is `interrupted` or `abandoned` ([details](specs/DATA_IMPORT.md#interrupted-and-abandoned-runs-819)).
 

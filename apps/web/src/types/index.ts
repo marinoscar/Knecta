@@ -2183,12 +2183,14 @@ export interface DataImportRun {
   updatedAt: string;
 }
 
+/** Counts of the phase the run is in; a run from before #818 has none of these fields. */
 export interface DataImportProgress {
-  percentComplete: number;
-  currentTable?: string;
-  completedTables?: number;
-  totalTables?: number;
-  message?: string;
+  phase?: string;
+  tablesDone?: number;
+  tablesTotal?: number;
+  rowsDone?: number;
+  /** Why the run ended early. */
+  code?: string;
 }
 
 export interface DataImportStreamEvent {
