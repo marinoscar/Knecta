@@ -34,6 +34,7 @@ export const DATA_AGENT_PHASES: Array<{
   { key: 'chart', label: 'Chart', defaultEffort: 'lowest' },
   { key: 'research_scope', label: 'Research scope', defaultEffort: 'provider setting', deepResearchOnly: true },
   { key: 'research_reflect', label: 'Research reflection', defaultEffort: 'low', deepResearchOnly: true },
+  { key: 'research_investigate', label: 'Research investigation', defaultEffort: 'provider setting', deepResearchOnly: true },
 ];
 
 /**
@@ -55,7 +56,7 @@ export const SEMANTIC_MODEL_PHASES: Array<{ key: SemanticModelPhase; label: stri
 type PhaseRow = { key: AgentPhase; label: string; defaultEffort: string; deepResearchOnly?: boolean; note?: string };
 
 const ANTHROPIC_NOTE = {
-  dataAgent: ' Thinking stays off for the router, planner, SQL, chart and research phases, which need forced tool calls.',
+  dataAgent: ' Thinking stays off for the router, planner, SQL, chart, research scope and research reflection phases, which need forced tool calls.',
   semanticModel: ' Thinking stays off for the relationships, domains, suggestions and query draft phases, which need structured output.',
 } as const;
 
