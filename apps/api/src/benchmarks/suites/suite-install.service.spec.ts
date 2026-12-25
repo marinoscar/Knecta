@@ -2,6 +2,7 @@ import { ConflictException, ForbiddenException } from '@nestjs/common';
 import { fakeSuiteJobs } from '../../../test/helpers/suite-jobs.fake';
 import { JobRunner } from '../../common/jobs/job-runner';
 import { SuiteInstallService, suiteDatabaseName } from './suite-install.service';
+import { SUITE_JOB_STEPS, type SuiteJobKind } from './suite-job-steps';
 import { KNECTA_FIXTURE_PACK } from '../packs/knecta-fixture/pack';
 import { KNECTA_SCALE_PACK } from '../packs/knecta-scale/pack';
 import { readOnlyRoleName } from './suite-database';
@@ -348,7 +349,7 @@ describe('SuiteInstallService', () => {
       for (const step of ['assertOntologyEmbedded', 'importBusinessLayer', 'lastValueIndexRefresh', 'waitForValueIndex', 'syncExamples', 'audit']) {
         jest.spyOn(internals, step).mockResolvedValue(undefined);
       }
-      return { service, databases, connections, connectionsService, calls, sources, prisma, recheck, row: () => row };
+      return { service, databases, connections, connectionsService, calls, sources, prisma, jobs, recheck, row: () => row };
     }
     const MAIN = 'bench_two_sources';
     const EXTRA = 'bench_two_sources_support';
@@ -417,6 +418,33 @@ describe('SuiteInstallService', () => {
       expect(w.connectionsService.assertNotInUse).toHaveBeenCalledWith('conn-2', ['model']);
       expect(w.calls.slice(-2)).toEqual([`${MAIN}: dropAll`, `${EXTRA}: dropAll`]);
       expect(w.calls.indexOf('delete model')).toBeLessThan(w.calls.indexOf('delete conn-2'));
+    });
+
+    it('the percentage of install, reload and uninstall never goes down, and ends at 100 (#829)', async () => {
+      const w = world();
+      const writes = w.prisma.benchmarkSuiteJob.updateMany;
+      const record = writes.getMockImplementation();
+      const seen = new Map<string, number[]>();
+      writes.mockImplementation(async (args: any) => {
+        const result = await record(args);
+        const job = w.jobs.rows.find((r) => r.id === args.where.id);
+        if (job) {
+          const steps = SUITE_JOB_STEPS[job.kind as SuiteJobKind];
+          seen.set(job.kind, [...(seen.get(job.kind) ?? []), steps.percent(job.status, steps.parse(job.steps))]);
+        }
+        return result;
+      });
+      (w.service as any).valueIndex = { scheduleRefresh: jest.fn() };
+      for (const operation of ['install', 'reloadData', 'uninstall'] as const) {
+        await w.service[operation](KEY, admin);
+        await w.service.waitForIdle(KEY);
+      }
+
+      expect([...seen.keys()]).toEqual(['install', 'reload_data', 'uninstall']);
+      for (const percents of seen.values()) {
+        expect(percents).toEqual([...percents].sort((a, b) => a - b));
+        expect(percents[percents.length - 1]).toBe(100);
+      }
     });
 
     it('uninstall is refused before anything is deleted while another model reads the second connection', async () => {
