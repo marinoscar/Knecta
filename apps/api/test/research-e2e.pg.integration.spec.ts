@@ -130,6 +130,7 @@ class FakeResearchLlm extends BaseChatModel {
   /** Per stage: how many calls the model answered. */
   readonly stages: Record<string, number> = {};
   private reflectGate: { entered: () => void; wait: Promise<void> } | null = null;
+  private reportGate: { entered: () => void; wait: Promise<void> } | null = null;
 
   constructor(
     private readonly sqlFor: (subQuestion: string) => string | null,
@@ -145,12 +146,24 @@ class FakeResearchLlm extends BaseChatModel {
 
   /** The next reflection call waits until `release()`. */
   holdNextReflection(): Gate {
+    const { gate, held } = this.newGate();
+    this.reflectGate = held;
+    return gate;
+  }
+
+  /** The next report call waits until `release()`. */
+  holdNextReport(): Gate {
+    const { gate, held } = this.newGate();
+    this.reportGate = held;
+    return gate;
+  }
+
+  private newGate() {
     let entered!: () => void;
     let release!: () => void;
     const enteredPromise = new Promise<void>((r) => (entered = r));
     const wait = new Promise<void>((r) => (release = r));
-    this.reflectGate = { entered, wait };
-    return { entered: enteredPromise, release };
+    return { gate: { entered: enteredPromise, release }, held: { entered, wait } };
   }
 
   private count(stage: string) {
@@ -168,6 +181,12 @@ class FakeResearchLlm extends BaseChatModel {
     let text = 'Done.';
     if (systemText.includes('You write the final report of a research run')) {
       this.count('report');
+      const gate = this.reportGate;
+      if (gate) {
+        this.reportGate = null;
+        gate.entered();
+        await gate.wait;
+      }
       text = this.reportText(systemText);
     } else {
       this.count('text');
@@ -709,6 +728,7 @@ describeIf('Deep research end to end (PostgreSQL + Neo4j, fake chat model, HTTP 
     const messageId: string = sent.data.assistantMessage.id;
 
     const gate = fake.holdNextReflection();
+    const reportGate = fake.holdNextReport();
     const running = stream(chatId, messageId);
     await gate.entered; // sub-question 1 ended; the model waits in the reflection
 
@@ -717,9 +737,12 @@ describeIf('Deep research end to end (PostgreSQL + Neo4j, fake chat model, HTTP 
     const stopped = await api('POST', `/data-agent/chats/${chatId}/messages/${messageId}/answer-now`);
     expect(stopped.status).toBe(202);
     expect(stopped.data).toMatchObject({ messageId, status: 'stopping' });
+    // The stop ends the waiting reflection call itself (#847): the run goes on to its report without `gate.release()`
+    await reportGate.entered;
     const again = await api('POST', `/data-agent/chats/${chatId}/messages/${messageId}/answer-now`);
-    expect(again.status).toBe(202); // already stopping, still accepted
+    expect(again.status).toBe(202); // still writing the report: already stopping, still accepted
     gate.release();
+    reportGate.release();
 
     const events = await running;
     const types = events.map((e) => e.type);
