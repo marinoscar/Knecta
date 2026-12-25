@@ -21,6 +21,9 @@ import type {
 import type { KnownStatus } from '../../ui';
 import type { ReceiptEvidence } from './EvidenceReceipt';
 import { SOURCE_REFUSAL_TEXT } from './answerSources';
+import { askedQuestion } from './clarificationReply';
+import { entriesFromExecutedQueries, type SqlQueryEntry } from './executedQueries';
+import { INVESTIGATION_CODE_TEXT, investigationStep } from './investigation';
 
 // ─── Words and chips ───
 
@@ -93,6 +96,7 @@ export const UNANSWERED_REASON_TEXT: Record<string, string> = {
   source_changed: 'a data element it needs changed in the source or no longer works',
   read_only: 'it asks to change data, and data can only be read',
   no_join_path: 'no declared relationship connects the data it needs',
+  no_data_for_period: 'there is no data for the period it asks about',
   // Data of several connections (#649), `input_truncated` among them
   ...Object.fromEntries(Object.entries(SOURCE_REFUSAL_TEXT).map(([code, text]) => [code, text.words])),
   cannot_combine: 'the earlier results could not be combined',
@@ -100,6 +104,9 @@ export const UNANSWERED_REASON_TEXT: Record<string, string> = {
   dependency_not_run: 'a sub-question it depends on was not run',
   no_result: 'the query returned no result',
   not_run: 'it was not run',
+  // The investigation loop ended without an accepted statement (#859)
+  tool_budget_exhausted: INVESTIGATION_CODE_TEXT.tool_budget_exhausted,
+  no_tool_call: INVESTIGATION_CODE_TEXT.no_tool_call,
   llm_timeout: 'the model took too long to answer',
   clarification_not_available: 'it needs a clarification, which Deep research cannot ask for',
   enough_evidence: 'the research had enough evidence without it',
@@ -196,6 +203,8 @@ export interface LiveSubQuestion {
   status: FindingStatus | null;
   finding: ResearchFinding | null;
   queries: number | null;
+  /** The latest step of its investigation loop, in words (#860). */
+  step: string | null;
 }
 
 export interface ResearchRunState {
@@ -233,7 +242,7 @@ export function buildResearchRun(events: DataAgentStreamEvent[]): ResearchRunSta
   const sq = (id: string, text?: string): LiveSubQuestion => {
     let item = byId.get(id);
     if (!item) {
-      item = { id, text: text?.trim() || 'Sub-question', state: 'waiting', status: null, finding: null, queries: null };
+      item = { id, text: text?.trim() || 'Sub-question', state: 'waiting', status: null, finding: null, queries: null, step: null };
       byId.set(id, item);
       state.subQuestions.push(item);
     } else if (text?.trim()) {
@@ -290,6 +299,12 @@ export function buildResearchRun(events: DataAgentStreamEvent[]): ResearchRunSta
         if (e.phase === 'research_corroborate' || e.phase === 'research_report') state.writingReport = true;
         if (typeof e.phase === 'string' && e.phase.startsWith('research_')) state.isResearch = true;
         break;
+      case 'activity': {
+        const item = e.subQuestionId ? byId.get(e.subQuestionId) : undefined;
+        const step = item ? investigationStep(e.kind, e.detail) : null;
+        if (item && step) item.step = step.detail ? `${step.main}: ${step.detail}` : step.main;
+        break;
+      }
       case 'tool_end':
         if (e.queryId || e.executedQuery) toolQueries += 1;
         break;
@@ -338,6 +353,16 @@ export interface ReportFindingView {
   evidence?: ReceiptEvidence;
   /** Statements of this finding in `metadata.executedQueries`; 0 when unknown. */
   queryCount: number;
+  /** Statements that looked at the data and are not part of the answer (#860). */
+  exploration: SqlQueryEntry[];
+}
+
+/** Exploration of a sub-question that has no finding in the report. */
+export interface ExplorationGroup {
+  key: string;
+  /** The sub-question; null on the shared page, whose queries carry no ids. */
+  subQuestionText: string | null;
+  entries: SqlQueryEntry[];
 }
 
 export interface ResearchReportView {
@@ -346,6 +371,8 @@ export interface ResearchReportView {
   /** The "Outside context" section, when web search was on. */
   outsideContext: string | null;
   findings: ReportFindingView[];
+  /** Exploration that belongs to no finding shown (all of it on the shared page). */
+  otherExploration: ExplorationGroup[];
   unanswered: ResearchUnanswered[];
   assumptions: string[];
   stoppedBy: ResearchStopReason | null;
@@ -405,14 +432,20 @@ export function researchReportOf(
       ? (research.brief.subQuestions as Array<{ id?: string; text: string }>)
       : [];
   const queries = metadata?.executedQueries ?? [];
+  const exploration = entriesFromExecutedQueries(
+    queries.filter((q) => q?.kind === 'exploration' && typeof q.sql === 'string') as ExecutedQuery[],
+  );
+  const shown = new Set<SqlQueryEntry>();
 
   const findings: ReportFindingView[] = (report.findings ?? []).filter((f) => typeof f?.statement === 'string').map((f, i) => {
     const id = 'id' in f && typeof f.id === 'string' ? f.id : null;
     const subQuestionId = 'subQuestionId' in f && typeof f.subQuestionId === 'string' ? f.subQuestionId : null;
     const subQuestionText = subQuestionId ? subQuestions.find((s) => s.id === subQuestionId)?.text ?? null : null;
-    const queryCount = id
-      ? queries.filter((q) => q.findingId === id || (!q.findingId && subQuestionId && q.subQuestionId === subQuestionId)).length
-      : 0;
+    const isOfFinding = (q: { findingId?: string | null; subQuestionId?: string | null }) =>
+      id !== null && (q.findingId === id || (!q.findingId && subQuestionId !== null && q.subQuestionId === subQuestionId));
+    const queryCount = queries.filter(isOfFinding).length;
+    const ownExploration = exploration.filter(isOfFinding);
+    ownExploration.forEach((q) => shown.add(q));
     return {
       key: id ?? `finding-${i}`,
       id,
@@ -428,8 +461,21 @@ export function researchReportOf(
       chart: f.chart,
       evidence: f.evidence as ReceiptEvidence | undefined,
       queryCount,
+      exploration: ownExploration,
     };
   });
+
+  const otherExploration: ExplorationGroup[] = [];
+  for (const q of exploration) {
+    if (shown.has(q)) continue;
+    const key = q.subQuestionId ?? 'other';
+    let group = otherExploration.find((g) => g.key === key);
+    if (!group) {
+      group = { key, subQuestionText: subQuestions.find((s) => s.id && s.id === q.subQuestionId)?.text ?? null, entries: [] };
+      otherExploration.push(group);
+    }
+    group.entries.push(q);
+  }
 
   const totals =
     'totals' in report && report.totals
@@ -440,6 +486,7 @@ export function researchReportOf(
     lead,
     outsideContext: outsideContext ?? (report.outsideContext || null),
     findings,
+    otherExploration,
     unanswered: report.unanswered ?? [],
     assumptions: report.assumptions ?? [],
     stoppedBy: report.stoppedBy ?? null,
@@ -462,10 +509,7 @@ export function researchFacts(view: ResearchReportView, durationMs?: number | nu
 
 /** The question a Standard answer replied to, for "Investigate further". */
 export function questionBefore(messages: DataChatMessage[], index: number): string | null {
-  for (let i = index - 1; i >= 0; i--) {
-    if (messages[i].role === 'user') return messages[i].content;
-  }
-  return null;
+  return askedQuestion(messages, index);
 }
 
 /** A completed Standard data answer that "Investigate further" can resend in Deep research. */

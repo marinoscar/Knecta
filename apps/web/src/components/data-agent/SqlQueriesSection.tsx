@@ -31,6 +31,7 @@ import {
   type SqlQueriesView,
   type SqlQueryEntry,
 } from './executedQueries';
+import { EXPLORATION_NOTE } from './investigation';
 import { useConnectionName } from './ConnectionNames';
 
 SyntaxHighlighter.registerLanguage('sql', sql);
@@ -160,6 +161,11 @@ function QueryEntry({ entry, displayLabel }: { entry: SqlQueryEntry; displayLabe
         {origin && <Chip size="small" variant="outlined" color={entry.origin === 'repaired' ? 'warning' : 'info'} label={origin} />}
         {dialect && <Chip size="small" variant="outlined" label={dialect} />}
       </Box>
+      {entry.kind === 'exploration' && (
+        <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1 }}>
+          {EXPLORATION_NOTE}
+        </Typography>
+      )}
       {(entry.joinedOn ?? []).map((line) => (
         <Typography key={line} variant="body2" color="text.secondary" sx={{ mb: 1, overflowWrap: 'anywhere' }} data-testid="query-joined-on">
           Joined on {line}

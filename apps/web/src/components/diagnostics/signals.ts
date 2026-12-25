@@ -14,6 +14,7 @@ export const SIGNAL_LABELS: Record<DiagnosticsSignalCode, string> = {
   clarification_asked: 'Asked for clarification',
   cannot_answer: 'Could not answer',
   budget_exhausted: 'Budget used up',
+  submit_rejected: 'Statement not accepted',
 };
 
 export const SIGNAL_CODES = Object.keys(SIGNAL_LABELS) as DiagnosticsSignalCode[];

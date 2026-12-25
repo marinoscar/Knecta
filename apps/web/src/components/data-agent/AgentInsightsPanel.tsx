@@ -65,6 +65,7 @@ import { LlmTracesSection } from './LlmTracesSection';
 import type { PhaseDetailWithTiming } from './traceInsightsParser';
 import { verificationMessageDisplay } from './verificationStatus';
 import { VerificationChecks } from './VerificationChecks';
+import { INVESTIGATION_FALLBACK_NOTE, investigationView } from './investigation';
 import { useInsightsSections, type InsightsSectionKey } from './insightsPrefs';
 import { MessageDiagnosticsButton } from '../diagnostics/MessageDiagnosticsButton';
 
@@ -368,6 +369,9 @@ function InsightsPanelBody({
   // Requirements and grounding
   const hasGrounding = Boolean(metadata?.requirements) || Boolean(metadata?.periodCoverage) || Boolean(routing) || joinPlan?.version === 2 || Boolean(discovery);
 
+  // What the investigation loop of Deep research did, per sub-question (#860)
+  const investigation = investigationView(metadata?.research);
+
   const diagnosticsChatId = chatId ?? targetMessage?.chatId;
   // Set by the retention job once the model traces of the answer are deleted (DIAG.5)
   const purged = !isLiveMode ? targetMessage?.metadata?.diagnostics : undefined;
@@ -639,6 +643,31 @@ function InsightsPanelBody({
               </Box>
             </Box>
           )}
+        </InsightsGroup>
+      )}
+
+      {/* The steps of the investigation loop; absent when the run did not use it (#860) */}
+      {investigation && (
+        <InsightsGroup id="investigation" title="Investigation" sections={sections}>
+          <Box sx={{ px: 2, pb: 2 }} data-testid="insights-investigation">
+            {investigation.fallback && (
+              <Typography variant="body2" color="text.secondary" sx={{ mb: investigation.rows.length > 0 ? 1 : 0 }}>
+                {INVESTIGATION_FALLBACK_NOTE}
+              </Typography>
+            )}
+            {investigation.rows.length > 0 && (
+              <Box component="ol" sx={{ m: 0, pl: 2.5 }}>
+                {investigation.rows.map((row) => (
+                  <Typography key={row.key} component="li" variant="body2" sx={{ mb: 1, overflowWrap: 'anywhere' }}>
+                    {row.text}
+                    <Typography component="span" variant="caption" color="text.secondary" sx={{ display: 'block' }}>
+                      {row.summary}
+                    </Typography>
+                  </Typography>
+                ))}
+              </Box>
+            )}
+          </Box>
         </InsightsGroup>
       )}
 
