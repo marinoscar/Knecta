@@ -688,6 +688,7 @@ From the command line (log in first with `app auth login`; the CLI prints the AP
 app benchmarks suites                                   # suites and their state
 app benchmarks install --wait                           # install knecta-fixture (or: install <key>)
 app benchmarks restore --wait [--remove-generated]      # factory settings
+app benchmarks uninstall <key> --wait                   # database, connection, model, ontology; results stay
 app benchmarks checks --wait                            # component checks; --latest shows the last run
 app benchmarks run --arm openai --control --estimate    # trials, spend, time; starts nothing
 app benchmarks run --arm openai:gpt-5.5 --control --category join_2 --trials 1 --budget 5 --wait
