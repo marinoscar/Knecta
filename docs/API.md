@@ -3720,7 +3720,7 @@ A reviewer records what the right answer was and why the agent missed it: one re
 
 #### Answers on an ontology (ANS.2)
 
-`GET /ontologies/:id/answers`, `.../answers/summary` and `.../answers/:messageId` list, count and return the answers on an ontology with their questions. See [Answers](#answers-ans2) under Data Agent.
+`GET /ontologies/:id/answers`, `.../answers/summary` and `.../answers/:messageId` list, count and return the answers on an ontology with their questions; `.../answers/insights` returns counts of their quality, speed and use. See [Answers](#answers-ans2) under Data Agent.
 
 #### Business layer (BO.4)
 
@@ -4415,6 +4415,7 @@ What people asked on one ontology, how it was answered and rated, and which answ
 | `GET /ontologies/:id/answers` | `data_agent:diagnostics` | 120 | `data_agent.answers_listed` |
 | `GET /ontologies/:id/answers/summary?from=&to=` | `data_agent:diagnostics` | 120 (counted apart from the list) | not audited |
 | `GET /ontologies/:id/answers/:messageId` | `data_agent:diagnostics`, or `ontologies:write` for an answer with feedback or a review | 20 | `data_agent.answer_viewed` |
+| `GET /ontologies/:id/answers/insights?from=&to=` | `data_agent:diagnostics` | 30 (counted apart) | not audited |
 
 Over a limit: 429 `TOO_MANY_REQUESTS` with `Retry-After` (in memory, per API process). An id that is not a UUID, or a parameter that is not valid, is 400. An unknown ontology is 404. The list and the summary answer 404 while `dataAgent.diagnostics.enabled` is off (401 and 403 come first); for one answer see its access table below.
 
@@ -4491,6 +4492,25 @@ Audit meta: `ontologyId`, `filters` (every filter key, times in ISO form, null w
 | `canSaveVerified` | `{ allowed, reason, sql }`. `reason` is `not_finished`, `verification_failed`, `cross_connection` or `no_sql` when not allowed, else null. It does not say whether you may save one (`ontologies:write`), and `POST /ontologies/:id/verified-queries` checks the SQL again |
 
 `userName` and `createdByUserName` are display names, never an email, or null. The audit meta is `ontologyId`, `chatId` and `messageId`. No route here writes a question, comment, SQL or value to a log or an audit row.
+
+##### Insights
+
+`GET /ontologies/:id/answers/insights?from=&to=` returns counts for the answers of a period (ANS.7). It needs `data_agent:diagnostics`, allows 30 requests per user per minute (429 with `Retry-After`), is not audited, and answers 404 while `dataAgent.diagnostics.enabled` is off. Benchmark trial chats and answers still being written are excluded. It returns no question, SQL, comment or value, and no cost.
+
+**Period.** `from` is inclusive and `to` exclusive, on the time the answer was created. Both are ISO 8601 times with a time zone; a time without a zone, or a `to` that is not after `from`, is 400. The default is the last 30 days. With only `to`, the period is the 30 days before it; with only `from`, it runs until now. A `from` in the future gives an empty period. `period` in the response is the period that was used. Only the newest 50,000 answers of the period are read; `truncated` says there were more.
+
+**Counting.** `rated`, `helpful` and `notRight` count **answers**, not ratings: any `down` wins. The API returns no rates; the web divides. What was not recorded is left out of medians and means, and a token total of 0 counts as not recorded. `tokensPerAnswer` is a mean.
+
+| Field | Content |
+|---|---|
+| `period`, `truncated` | see above |
+| `totals` | `answers`, `rated`, `helpful`, `notRight`, `openReviews` (answers with an open review), `toVerify` (outcome `answer`, rated helpful, not verified), `verifiedQueries` (active verified queries of the ontology; ignores the period), `medianDurationMs`, `tokensPerAnswer` (both null when nothing was recorded), `tokensTotal` |
+| `outcomes` | `answer`, `clarification`, `cannot_answer`, `error`, `stopped` |
+| `weekly` | `{ weekStart, helpful, notRight }`: ISO weeks (Monday, UTC, `YYYY-MM-DD`), oldest first, by the time of the answer, not of the rating. A week with no rating has zeros. With `truncated`, the weeks start at the oldest answer read; for a period over 1,040 weeks, only the weeks from the first to the last rated answer are listed |
+| `reasons` | `{ reason, count }`: all five reason codes, most first. An answer has the reason of its most recently changed `down` |
+| `datasets` | `{ dataset, answers, rated, helpful, verifiedQueries }`: an answer counts under **each** dataset in its evidence, so the rows can add up to more than `totals.answers`. `verifiedQueries` is worked out on the server by tokenising the stored SQL of the active verified queries, which is sent nowhere; null when the semantic model lacks the dataset or cannot be read |
+| `models` | `{ provider, model, answers, rated, helpful, medianDurationMs, tokensPerAnswer }`, by provider and default model. Answers with no recorded model form one row with `provider` and `model` null |
+| `cannotAnswer` | `{ topic, kind, questions, people }` for answers with outcome `cannot_answer`. `kind: concept`: a missing concept name (matched without case; names over 80 characters are dropped), one row per name. Else `kind: reason`: `no_join_path`, `no_datasets`, `join_check_failed`, another known code, or `other`, never the stored sentence. `people` is the number of distinct chat owners |
 
 #### GET /data-agent/ontologies/:id/starter-questions
 Questions a new chat on the ontology can start with (DA4.22). Built in code, no model call; never a value of a field.
