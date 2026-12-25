@@ -10,10 +10,11 @@ import {
   CONCEPT_EMBEDDING_INDEX,
   CONCEPT_RELATIONSHIP_EMBEDDING_INDEX,
 } from './business-projection.service';
+import { readValueTypeOwners } from './business-concept-reads';
 import { relationshipEmbeddingText } from './business-projection-plan';
 import { knectaAnnotations } from './business-validator';
 import type { RelationshipDocument } from './business.types';
-import type { BusinessSearchQuery, BusinessSearchType } from './dto/business-search.dto';
+import type { BusinessConceptKind, BusinessSearchQuery, BusinessSearchType } from './dto/business-search.dto';
 import {
   candidateId,
   BusinessSearchRanker,
@@ -27,6 +28,12 @@ export interface BusinessSearchResponse {
   results: BusinessSearchResult[];
   tookMs: number;
   mode: BusinessSearchMode;
+}
+
+/** The embedding of a query text, or why there is none (the search then matches by words). */
+export interface QueryEmbedding {
+  vector: number[] | null;
+  degraded: string | null;
 }
 
 /** Searches per user per window (in memory, per process). */
@@ -58,17 +65,21 @@ export const ANN_CANDIDATES = 500;
  * by others), or the index is missing, the search falls back to an exact,
  * ontology-scoped cosine scan (the pattern of NeoVectorService.searchScoped).
  * Metrics (few per ontology, no index) are always scanned exactly.
- * Labels, index names and key properties are fixed strings, never input.
+ * `$conceptKind` limits concepts to entities or value types inside the query,
+ * so the other kind cannot use up topK (#851).
+ * Labels, index names, key properties and filters are fixed strings, never input.
  */
-const indexedCypher = (index: string, keyProp: string) => `
+const indexedCypher = (index: string, keyProp: string, filter = '') => `
     CALL db.index.vector.queryNodes('${index}', $candidates, $embedding) YIELD node, score
     WITH count(*) AS raw, min(score) AS lowest,
-         collect(CASE WHEN node.ontologyId = $ontologyId AND score >= $minScore THEN {key: node.${keyProp}, score: score} END) AS hits
+         collect(CASE WHEN node.ontologyId = $ontologyId AND score >= $minScore${filter} THEN {key: node.${keyProp}, score: score} END) AS hits
     RETURN raw, lowest, hits[0..$topK] AS hits`;
 
-const exactCypher = (label: string, keyProp: string) => `
+const CONCEPT_KIND_FILTER = (node: string) => ` AND ($conceptKind IS NULL OR ${node}.type = $conceptKind)`;
+
+const exactCypher = (label: string, keyProp: string, filter = '') => `
     MATCH (n:${label} {ontologyId: $ontologyId})
-    WHERE n.embedding IS NOT NULL AND size(n.embedding) = size($embedding)
+    WHERE n.embedding IS NOT NULL AND size(n.embedding) = size($embedding)${filter}
     WITH n, vector.similarity.cosine(n.embedding, $embedding) AS score
     WHERE score >= $minScore
     RETURN n.${keyProp} AS key, score
@@ -76,9 +87,9 @@ const exactCypher = (label: string, keyProp: string) => `
     LIMIT $topK`;
 
 export const SEARCH_CYPHER = {
-  conceptsIndexed: indexedCypher(CONCEPT_EMBEDDING_INDEX, 'name'),
+  conceptsIndexed: indexedCypher(CONCEPT_EMBEDDING_INDEX, 'name', CONCEPT_KIND_FILTER('node')),
   relationshipsIndexed: indexedCypher(CONCEPT_RELATIONSHIP_EMBEDDING_INDEX, 'key'),
-  conceptsExact: exactCypher('Concept', 'name'),
+  conceptsExact: exactCypher('Concept', 'name', CONCEPT_KIND_FILTER('n')),
   relationshipsExact: exactCypher('ConceptRelationship', 'key'),
   metricVectors: exactCypher('Metric', 'name'),
   metrics: `
@@ -157,7 +168,31 @@ export class BusinessSearchService {
     }
   }
 
-  async search(ontologyId: string, query: BusinessSearchQuery): Promise<BusinessSearchResponse> {
+  /**
+   * The embedding of a query text: one provider call. Never throws; a caller
+   * that searches the same text more than once passes the result to `search`.
+   */
+  async embedQuery(ontologyId: string, q: string): Promise<QueryEmbedding> {
+    if (this.embeddingService.getEnabledProviders().length === 0) return { vector: null, degraded: 'no_embedding_provider' };
+    try {
+      const vector = await this.embeddingService.getProvider().generateEmbedding(q);
+      if (!Array.isArray(vector) || vector.length === 0) return { vector: null, degraded: 'empty_embedding' };
+      return { vector, degraded: null };
+    } catch (error) {
+      // The error message is not logged: a provider may echo its input.
+      this.logger.warn(
+        `Business search embedding failed for ontology ${ontologyId} (${errorName(error)}); using lexical matching`
+      );
+      return { vector: null, degraded: 'embedding_failed' };
+    }
+  }
+
+  /** `queryEmbedding`: the embedding of `query.q` from `embedQuery`; without it the search makes its own call. */
+  async search(
+    ontologyId: string,
+    query: BusinessSearchQuery,
+    queryEmbedding?: QueryEmbedding
+  ): Promise<BusinessSearchResponse> {
     const started = performance.now();
     const types = new Set<BusinessSearchType>(query.types);
     const q = query.q;
@@ -179,23 +214,7 @@ export class BusinessSearchService {
     let embedding: number[] | null = null;
     let degraded: string | null = meaningTypes ? null : 'no_meaning_types';
     if (meaningTypes) {
-      if (this.embeddingService.getEnabledProviders().length === 0) {
-        degraded = 'no_embedding_provider';
-      } else {
-        try {
-          embedding = await this.embeddingService.getProvider().generateEmbedding(q);
-          if (!Array.isArray(embedding) || embedding.length === 0) {
-            embedding = null;
-            degraded = 'empty_embedding';
-          }
-        } catch (error) {
-          // The error message is not logged: a provider may echo its input.
-          degraded = 'embedding_failed';
-          this.logger.warn(
-            `Business search embedding failed for ontology ${ontologyId} (${errorName(error)}); using lexical matching`
-          );
-        }
-      }
+      ({ vector: embedding, degraded } = queryEmbedding ?? (await this.embedQuery(ontologyId, q)));
     }
     const embedMs = Math.round(performance.now() - embedStart);
 
@@ -205,7 +224,7 @@ export class BusinessSearchService {
     if (embedding || types.has('kpi')) {
       try {
         if (model?.projectionStale) await this.projection.retryIfStale(ontologyId, true);
-        graph = await this.readGraph(ontologyId, types, embedding, query.limit);
+        graph = await this.readGraph(ontologyId, types, embedding, query.limit, query.conceptKind);
       } catch (error) {
         if (embedding) degraded = 'graph_read_failed';
         embedding = null;
@@ -217,17 +236,25 @@ export class BusinessSearchService {
     const graphMs = Math.round(performance.now() - graphStart);
 
     const ranker = new BusinessSearchRanker(q, embedding ? graph.vector : [], query.limit);
-    await this.addCandidates(ranker, ontologyId, types, model?.requires ?? [], graph.metrics);
-    const results = ranker.results();
+    await this.addCandidates(ranker, ontologyId, types, model?.requires ?? [], graph.metrics, query.conceptKind);
+    const results = await this.withOwners(ontologyId, ranker.results());
     const mode: BusinessSearchMode = embedding ? 'hybrid' : 'lexical';
     const tookMs = Math.round(performance.now() - started);
 
     this.logger.log(
-      `Business search ontology=${ontologyId} qLength=${q.length} types=${[...types].join(',')} mode=${mode}` +
+      `Business search ontology=${ontologyId} qLength=${q.length} types=${[...types].join(',')}${query.conceptKind ? ` conceptKind=${query.conceptKind}` : ''} mode=${mode}` +
         `${degraded ? ` reason=${degraded}` : ''} candidates=${ranker.count} vectorHits=${graph.vector.length}` +
         ` results=${results.length} embedMs=${embedMs} graphMs=${graphMs} tookMs=${tookMs}`
     );
     return { results, tookMs, mode };
+  }
+
+  /** Value type results with the entity concept whose attribute each is (#851); no read when there is none. */
+  private async withOwners(ontologyId: string, results: BusinessSearchResult[]): Promise<BusinessSearchResult[]> {
+    const names = results.filter((r) => r.conceptKind === 'value').map((r) => r.key);
+    if (names.length === 0) return results;
+    const owners = await readValueTypeOwners(this.prisma, ontologyId, names);
+    return results.map((r) => (r.conceptKind === 'value' ? { ...r, ownerConcept: owners.get(r.key) ?? null } : r));
   }
 
   /**
@@ -241,6 +268,7 @@ export class BusinessSearchService {
     types: ReadonlySet<BusinessSearchType>,
     modelRequires: string[],
     metrics: GraphRead['metrics'],
+    conceptKind: BusinessConceptKind | undefined,
   ): Promise<void> {
     // Concepts are read for every type: a KPI's concept is kept only when it exists in Postgres.
     const owners = new Map<string, ConceptNames>();
@@ -250,7 +278,7 @@ export class BusinessSearchService {
       for (const c of page) {
         owners.set(c.id, { name: c.name, title: c.displayName ?? c.name });
         displayNames.set(c.name, c.displayName ?? c.name);
-        for (const candidate of conceptCandidates(types, c)) ranker.add(candidate);
+        for (const candidate of conceptCandidates(types, c, conceptKind)) ranker.add(candidate);
       }
     }
     if (types.has('relationship') || types.has('rule')) {
@@ -318,9 +346,10 @@ export class BusinessSearchService {
     types: Set<BusinessSearchType>,
     embedding: number[] | null,
     limit: number,
+    conceptKind: BusinessConceptKind | undefined,
   ): Promise<GraphRead> {
     const topK = Math.max(limit * 2, 20);
-    const params = { ontologyId, embedding, minScore: MIN_VECTOR_SCORE, topK: neo4j.int(topK) };
+    const params = { ontologyId, embedding, minScore: MIN_VECTOR_SCORE, topK: neo4j.int(topK), conceptKind: conceptKind ?? null };
     const toHits = (type: BusinessSearchType, rows: Array<{ key: unknown; score: unknown }>): VectorHit[] =>
       rows
         .filter((r) => typeof r.key === 'string')
@@ -425,11 +454,15 @@ async function* pagesById<T extends { id: string }>(
   }
 }
 
-/** The candidates of one concept: itself and its rules. */
-function conceptCandidates(types: ReadonlySet<BusinessSearchType>, c: ConceptRow): BusinessSearchCandidate[] {
+/** The candidates of one concept: itself (unless only the other kind is asked for) and its rules. */
+function conceptCandidates(
+  types: ReadonlySet<BusinessSearchType>,
+  c: ConceptRow,
+  conceptKind: BusinessConceptKind | undefined,
+): BusinessSearchCandidate[] {
   const out: BusinessSearchCandidate[] = [];
   const title = c.displayName ?? c.name;
-  if (types.has('concept')) {
+  if (types.has('concept') && (!conceptKind || c.type === conceptKind)) {
     out.push({
       type: 'concept',
       key: c.name,
@@ -437,6 +470,7 @@ function conceptCandidates(types: ReadonlySet<BusinessSearchType>, c: ConceptRow
       subtitle: [c.type === 'value' ? 'Value type' : 'Entity', c.domain].filter(Boolean).join(' · '),
       snippet: truncate(c.description, SNIPPET_CHARS),
       concept: c.name,
+      conceptKind: c.type,
       nameTerms: [c.name, ...(c.displayName ? [c.displayName] : [])],
       synonymTerms: c.synonyms ?? [],
       sentenceTerms: [],

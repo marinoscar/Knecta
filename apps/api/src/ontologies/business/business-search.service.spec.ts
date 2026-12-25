@@ -20,6 +20,8 @@ function vec(weights: Partial<Record<(typeof AXES)[number], number>>): number[] 
 
 interface GraphNode {
   key: string;
+  /** Concept nodes: default entity. */
+  type?: 'entity' | 'value';
   embedding?: number[];
   /** Defaults to the ontology under test; another id makes it noise in the shared index. */
   ontologyId?: string;
@@ -51,7 +53,7 @@ function cosine(a: number[], b: number[]): number {
 function fakeNeo(graph: FakeGraph, options: { fail?: boolean; indexMissing?: boolean } = {}) {
   const runs: string[] = [];
   // Cached per (node list, query vector): the scale test measures the service, not this fake.
-  const cache = new WeakMap<GraphNode[], WeakMap<number[], Array<{ key: string; ontologyId: string; score: number }>>>();
+  const cache = new WeakMap<GraphNode[], WeakMap<number[], Array<{ key: string; ontologyId: string; type: string; score: number }>>>();
   const scored = (nodes: GraphNode[], params: any) => {
     const byVector = cache.get(nodes) ?? new WeakMap();
     cache.set(nodes, byVector);
@@ -64,18 +66,18 @@ function fakeNeo(graph: FakeGraph, options: { fail?: boolean; indexMissing?: boo
   const score = (nodes: GraphNode[], params: any) =>
     nodes
       .filter((n) => n.embedding && n.embedding.length === params.embedding.length)
-      .map((n) => ({ key: n.key, ontologyId: n.ontologyId ?? ONTOLOGY_ID, score: (1 + cosine(n.embedding!, params.embedding)) / 2 }))
+      .map((n) => ({ key: n.key, ontologyId: n.ontologyId ?? ONTOLOGY_ID, type: n.type ?? 'entity', score: (1 + cosine(n.embedding!, params.embedding)) / 2 }))
       .sort((a, b) => b.score - a.score || (a.key < b.key ? -1 : 1));
   const exactRows = (nodes: GraphNode[], params: any) =>
     scored(nodes, params)
-      .filter((r) => r.ontologyId === params.ontologyId && r.score >= params.minScore)
+      .filter((r) => r.ontologyId === params.ontologyId && r.score >= params.minScore && (!params.conceptKind || r.type === params.conceptKind))
       .slice(0, params.topK.toNumber())
       .map((r) => ({ get: (k: string) => (r as any)[k] }));
   const indexedRows = (nodes: GraphNode[], params: any) => {
     if (options.indexMissing) throw new Error('There is no such vector schema index');
     const top = scored(nodes, params).slice(0, params.candidates.toNumber());
     const hits = top
-      .filter((r) => r.ontologyId === params.ontologyId && r.score >= params.minScore)
+      .filter((r) => r.ontologyId === params.ontologyId && r.score >= params.minScore && (!params.conceptKind || r.type === params.conceptKind))
       .slice(0, params.topK.toNumber())
       .map((r) => ({ key: r.key, score: r.score }));
     const row: Record<string, unknown> = { raw: top.length, lowest: top.length ? top[top.length - 1].score : null, hits };
@@ -190,6 +192,13 @@ function setup(opts: {
 } = {}) {
   const neo = fakeNeo(opts.graph ?? GRAPH, { fail: opts.neoFail, indexMissing: opts.indexMissing });
   const prisma = {
+    // The owners of value types (#851); the SQL itself runs in business-reads.pg.integration.spec.ts
+    $queryRaw: jest.fn(async (_sql: TemplateStringsArray, _ontologyId: string, names: string[]) =>
+      (opts.concepts ?? CONCEPTS)
+        .filter((c) => c.type === 'entity')
+        .flatMap((c) => c.relationships.flatMap((r: any) => (r.roles ?? []).map((x: any) => ({ owner: c.name, valueType: x.concept }))))
+        .filter((r) => names.includes(r.valueType)),
+    ),
     ontology: { findUnique: jest.fn().mockResolvedValue(opts.ontologyExists === false ? null : { id: ONTOLOGY_ID }) },
     ontologyBusinessModel: {
       findUnique: jest.fn().mockResolvedValue({ requires: opts.modelRequires ?? [], projectionStale: opts.stale ?? false }),
@@ -336,6 +345,67 @@ describe('BusinessSearchService (BO.8)', () => {
     const res = await service.search(ONTOLOGY_ID, query('well', { types: 'relationship', limit: '1' }));
     expect(res.results).toHaveLength(1);
     expect(res.results[0].type).toBe('relationship');
+  });
+
+  describe('entity concepts and value types (#851)', () => {
+    // One entity with a crowd of value types nearer to the query than it is
+    const values = Array.from({ length: 30 }, (_, i) => `NetbackPart${i}`);
+    const has = (v: string) => ({ name: `has_${v}`, description: null, verbalizes: [], requires: [], annotations: null, roles: [{ concept: v }] });
+    const rows = [
+      concept({ name: 'Production', relationships: values.slice(0, 29).map(has) }),
+      concept({ name: 'Sale', relationships: [has(values[0])] }),
+      ...values.map((name) => concept({ name, type: 'value' })),
+    ];
+    const graph: FakeGraph = {
+      concepts: [{ key: 'Production', embedding: vec({ output: 1, place: 0.5 }) }, ...values.map((key) => ({ key, type: 'value' as const, embedding: vec({ output: 1 }) }))],
+      relationships: [],
+      metricNodes: [],
+    };
+    const text = 'how much comes out of the ground';
+    const find = async (extra: Record<string, unknown>, opts: object = {}, q = text) => {
+      const s = setup({ concepts: rows, graph, ...opts });
+      return { ...s, res: await s.service.search(ONTOLOGY_ID, query(q, { types: 'concept', limit: '5', ...extra })) };
+    };
+
+    it('conceptKind filters inside the graph query, so the other kind cannot crowd it out', async () => {
+      const both = await find({});
+      expect(both.res.results.every((r) => r.conceptKind === 'value')).toBe(true);
+      for (const opts of [{}, { indexMissing: true }]) {
+        const { res, prisma } = await find({ conceptKind: 'entity' }, opts);
+        expect(res.results.map((r) => [r.key, r.conceptKind, r.matchedBy])).toEqual([['Production', 'entity', 'meaning']]);
+        expect(res.results[0]).not.toHaveProperty('ownerConcept');
+        expect(prisma.$queryRaw).not.toHaveBeenCalled();
+      }
+      for (const cypher of [SEARCH_CYPHER.conceptsIndexed, SEARCH_CYPHER.conceptsExact]) expect(cypher).toContain('$conceptKind IS NULL OR');
+      expect(SEARCH_CYPHER.relationshipsIndexed + SEARCH_CYPHER.relationshipsExact + SEARCH_CYPHER.metricVectors).not.toContain('$conceptKind');
+    });
+
+    it('conceptKind filters matches by words too', async () => {
+      const { res } = await find({ conceptKind: 'entity' }, { provider: 'off' }, 'production netback part');
+      expect(res.results.map((r) => r.key)).toEqual(['Production']);
+    });
+
+    it('a value type carries its owner entity: the first in layer order, null when no entity uses it', async () => {
+      const { res } = await find({ conceptKind: 'value', limit: '50' });
+      const owners = new Map(res.results.map((r) => [r.key, r.ownerConcept]));
+      expect(owners.size).toBe(30);
+      expect(owners.get('NetbackPart0')).toBe('Production');
+      expect(owners.get('NetbackPart29')).toBeNull();
+    });
+
+    it('two searches share one embedding call', async () => {
+      const { service, generateEmbedding } = setup({ concepts: rows, graph });
+      const embedding = await service.embedQuery(ONTOLOGY_ID, text);
+      const entity = await service.search(ONTOLOGY_ID, query(text, { conceptKind: 'entity' }), embedding);
+      const value = await service.search(ONTOLOGY_ID, query(text, { conceptKind: 'value' }), embedding);
+      expect(generateEmbedding).toHaveBeenCalledTimes(1);
+      expect([entity.mode, value.mode]).toEqual(['hybrid', 'hybrid']);
+    });
+
+    it('accepts only entity or value', () => {
+      expect(businessSearchQuerySchema.parse({ q: 'well', conceptKind: 'value' }).conceptKind).toBe('value');
+      expect(businessSearchQuerySchema.safeParse({ q: 'well', conceptKind: 'dataset' }).success).toBe(false);
+    });
   });
 
   it('retries a stale projection before reading the graph', async () => {

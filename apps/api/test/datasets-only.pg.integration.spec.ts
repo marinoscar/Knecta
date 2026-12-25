@@ -260,7 +260,7 @@ describeIfDb('Every statement reads datasets only (PostgreSQL integration, #736)
         neighbourhood: async () => ({ center: 'Customer', concepts: [], relationships: [], groups: [], truncated: false, total: 0 }),
         hierarchy: async () => ({ rows: [], total: 0 }),
       } as any,
-      { search: async () => ({ mode: 'hybrid', tookMs: 1, results: [{ type: 'concept', key: 'Customer', title: 'Customer', subtitle: '', snippet: '', score: 1, matchedBy: 'meaning', concept: 'Customer' }] }) } as any,
+      { embedQuery: async () => ({ vector: null, degraded: 'no_embedding_provider' }), search: async () => ({ mode: 'hybrid', tookMs: 1, results: [{ type: 'concept', key: 'Customer', title: 'Customer', subtitle: '', snippet: '', score: 1, matchedBy: 'meaning', concept: 'Customer' }] }) } as any,
     );
     const events: any[] = [];
     await service.executeAgent('chat-1', 'msg-1', 'Revenue by region', 'user-1', (e) => void events.push(e), undefined, undefined, false, mode === 'research' ? { mode: 'deep_research' } : {});
