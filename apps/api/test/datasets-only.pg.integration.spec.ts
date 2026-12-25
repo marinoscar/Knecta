@@ -235,7 +235,7 @@ describeIfDb('Every statement reads datasets only (PostgreSQL integration, #736)
     const stored: any[] = [];
     const service = new DataAgentAgentService(
       prisma as any,
-      { getChatModel: () => llm, getPhaseModels: async () => ({ models, info }), getDefaultProvider: async () => 'openai', resolveModelName: async () => 'm' } as any,
+      { getChatModel: () => llm, getPhaseModels: async () => ({ models, info }), getToolCallingModel: async () => ({ model: llm, withoutReasoning: null }), getDefaultProvider: async () => 'openai', resolveModelName: async () => 'm' } as any,
       {
         buildContextPack: async () => PACK,
         loadBusinessCatalog: async () => ({ concepts: [{ name: 'Customer', displayName: 'Customer', status: 'mapped', mapsTo: ['customers'] }], relationships: [] }),

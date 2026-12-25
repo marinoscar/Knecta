@@ -1353,7 +1353,7 @@ A signal holds a code, and at most a phase, a step id, a count and a name define
 | Code | Meaning | Source fields | `name` values |
 |---|---|---|---|
 | `repair_used` | a statement was repaired | `routing.repairs`, `stepResults[].repaired`; Deep research: `executedQueries[]` of kind `answer` or `combine` with origin `repaired` | none |
-| `fallback_taken` | a declared fallback answered | `routing.escalated`, `discovery.retrievalMode` `lexical`, `answerCheck.outcome` `fallback`, `research.report.writer` `rows`, `research.reflections[].fallback` | `route_escalated`, `lexical_retrieval`, `answer_rows`, `report_rows`, `reflection` |
+| `fallback_taken` | a declared fallback answered | `routing.escalated`, `discovery.retrievalMode` `lexical`, `answerCheck.outcome` `fallback`, `research.report.writer` `rows`, `research.reflections[].fallback`, `research.scope.toolsUnavailable` | `route_escalated`, `lexical_retrieval`, `answer_rows`, `report_rows`, `reflection`, `concept_tools_unavailable` |
 | `stream_fallback` | a call meant to stream did not | trace `streamFallback` (or the mark in a stored trace's purpose) | `not_streamed`, `stream_error` |
 | `llm_retry` | a model call was requested again; `count` is the extra requests | trace `attempts`, and a step's second call after a reply that did not match its schema (a `purpose` ending `_retry`, not a valid reply a check sent back); with no traces, `llm_retry` activity events | none |
 | `llm_timeout` | the last attempt of a call was stopped: a time limit, or blank text only | the trace's `timeout` (the kind), `llm_timeout` activity events, `error` or `reason` `llm_timeout` with `failedPhase` | none |

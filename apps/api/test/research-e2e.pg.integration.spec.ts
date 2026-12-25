@@ -189,7 +189,14 @@ class FakeResearchLlm extends BaseChatModel {
     ].join('\n\n');
   }
 
-  bindTools(_tools: unknown): any {
+  bindTools(tools: any): any {
+    // The scope stage binds its four concept tools, nothing else (#848)
+    expect(tools.map((t: { name: string }) => t.name).sort()).toEqual([
+      'concept_hierarchy',
+      'concept_neighbourhood',
+      'get_concept',
+      'search_concepts',
+    ]);
     return RunnableLambda.from(async (messages: BaseMessage[]) => {
       this.count('scope_tools');
       const done = messages.some((m) => m._getType() === 'tool');
@@ -477,6 +484,7 @@ describeIf('Deep research end to end (PostgreSQL + Neo4j, fake chat model, HTTP 
       }
       return { models, info };
     });
+    jest.spyOn(llm, 'getToolCallingModel').mockImplementation(async () => ({ model: fake, withoutReasoning: null }));
 
     // An admin user with the permissions of the path, signed in with a real JWT
     const permissions = [];
