@@ -16,6 +16,7 @@ describe('resolveActiveDestination', () => {
 
   it('owns nested routes by prefix', () => {
     expect(resolveActiveDestination('/agent')).toBe('agent');
+    expect(resolveActiveDestination('/connections/new')).toBe('connections');
     expect(resolveActiveDestination('/agent/chat-1')).toBe('agent');
     expect(resolveActiveDestination('/semantic-models/new')).toBe('semantic-models');
     expect(resolveActiveDestination('/data-imports/abc')).toBe('data-imports');
