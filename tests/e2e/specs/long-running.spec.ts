@@ -146,7 +146,9 @@ const generation: Process = {
   gate: 'llm:describe_dataset',
   start: async (page) => {
     await page.goto('/semantic-models/new');
-    await page.getByRole('tree', { name: 'Connections' }).getByRole('treeitem').first().click();
+    // The sample's source, then its database: the one saved on the connection is marked "default"
+    await page.getByRole('button', { name: /^Benchmark: Knecta fixture, / }).click();
+    await page.getByRole('list', { name: 'Databases' }).getByRole('button', { name: /, default$/ }).click();
     for (const table of ['customers', 'orders']) await page.getByRole('checkbox', { name: new RegExp(`^Select ${table},`) }).check();
     await page.getByRole('button', { name: 'Next: name and context' }).click();
     await page.getByRole('textbox', { name: 'Model name' }).fill(unique('Ventas y operaciones'));
