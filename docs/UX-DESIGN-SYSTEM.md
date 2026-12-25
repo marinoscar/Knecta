@@ -1889,7 +1889,7 @@ Contract:
 | Hidden tab | No calls; one call at once when the tab shows again |
 | End | `active: false` stops it and clears `failing` |
 
-`fn` keeps what is on screen and rejects when the poll failed. A 404 is the caller's to decide (a deleted ontology is finished): it handles it and resolves. A screen that follows a job uses this hook and builds no timer loop of its own. Home's first-run block still polls with its own timer (§9.6), and a data import follows its run over its event stream.
+`fn` keeps what is on screen and rejects when the poll failed. A 404 is the caller's to decide (a deleted ontology is finished): it handles it and resolves. A screen that follows a job uses this hook and builds no timer loop of its own. Home's first-run block still polls with its own timer (§9.6), and a data import uses the hook too: its event stream only adds the log.
 
 **Words.** "Step x of n"; only the counts the API reports; **no remaining time**; elapsed time counted from the start the server recorded; "Started by {name} at {time}" where the API says who. "You can leave this page" says what goes on without the page, and "even if Knecta restarts" is added only where that is true (an ontology deletion, not a build). Step titles and error sentences live in the web, in one `…Text.ts` file per process; an error code is never shown raw.
 

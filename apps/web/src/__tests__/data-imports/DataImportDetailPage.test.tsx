@@ -45,20 +45,23 @@ vi.mock('../../hooks/usePermissions', () => ({
 // SSE hook mock — not relevant for these tests
 // ------------------------------------------------------------------
 
-vi.mock('../../hooks/useDataImportRun', () => ({
-  useDataImportRun: () => ({
+vi.mock('../../hooks/useDataImportRun', async () => {
+  // One object: the functions of the hook are the same on every render
+  const following = {
     run: null,
     events: [],
-    progress: null,
-    isStreaming: false,
-    error: null,
-    streamStartTime: null,
-    fetchRun: vi.fn(),
-    startStream: vi.fn(),
-    stopStream: vi.fn(),
-    cancelRun: vi.fn(),
-  }),
-}));
+    isLive: false,
+    connectionLost: false,
+    startError: null,
+    cancelError: null,
+    isCancelling: false,
+    start: vi.fn(),
+    follow: vi.fn(),
+    retryStart: vi.fn(),
+    cancel: vi.fn(),
+  };
+  return { ...(await vi.importActual('../../hooks/useDataImportRun')), useDataImportRun: () => following };
+});
 
 // ------------------------------------------------------------------
 // Data builders
@@ -129,6 +132,9 @@ describe('DataImportDetailPage', () => {
     server.use(
       http.get('*/api/data-imports/import-detail-1', () =>
         HttpResponse.json({ data: buildImport() }),
+      ),
+      http.get('*/api/data-imports/import-detail-1/runs', () =>
+        HttpResponse.json({ data: { items: [], total: 0, page: 1, pageSize: 20 } }),
       ),
     );
   });
@@ -423,8 +429,8 @@ describe('DataImportDetailPage', () => {
       renderPage();
 
       await waitFor(() => {
-        expect(screen.getByText(/import failed/i)).toBeInTheDocument();
-        expect(screen.getByText('DuckDB conversion error')).toBeInTheDocument();
+        expect(screen.getByRole('alert')).toHaveTextContent('Import failed: DuckDB conversion error');
+        expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
       });
     });
 

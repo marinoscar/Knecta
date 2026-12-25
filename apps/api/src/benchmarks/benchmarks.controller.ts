@@ -12,7 +12,7 @@ import {
   Query,
   Res,
 } from '@nestjs/common';
-import { ApiOperation, ApiParam, ApiProduces, ApiQuery, ApiResponse } from '@nestjs/swagger';
+import { ApiOperation, ApiParam, ApiQuery, ApiResponse } from '@nestjs/swagger';
 import type { FastifyReply } from 'fastify';
 import { Auth } from '../auth/decorators/auth.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
@@ -34,6 +34,10 @@ import {
   UpdateBenchmarkDto,
 } from './api/dto/benchmarks.dto';
 import { ApiTag } from '../openapi/api-tags';
+import { ApiData, ApiDownload } from '../openapi/response-schema';
+import { BenchmarkComparisonSchema, BenchmarkDetailSchema, BenchmarkEstimateSchema, BenchmarkExportSchema, BenchmarkPageSchema, BenchmarkScorecardSchema, BenchmarkTrialDetailSchema, BenchmarkTrialPageSchema, TrialTracesMetaSchema } from './benchmarks.responses';
+import { LlmTraceSchema } from '../semantic-models/semantic-models.responses';
+
 
 /** Exports per user per window (in memory, per process). */
 export const EXPORT_RATE_LIMIT = 20;
@@ -66,11 +70,7 @@ export class BenchmarksController {
     description:
       'Body: the start body (name optional). trials = questions x arms x trialsPerQuestion. Spend: the median (low) and 90th percentile (high) tokens and model calls per trial of the last completed benchmark on the suite (or the pack defaults), priced per arm with the price table and benchmarks.prices; costKnown false when a model has no price (the range is a lower bound). durationSeconds: trials x median (low) and x p90 (high) duration; trials run one at a time. basis states where the figures came from. generation: null unless an arm has semantics generated; then the generated-semantics estimate (cached: 0; else the cost of the last generation, or usd null and known false), kept out of spendUsd and the budget because the variant is generated before the start (POST /api/benchmarks/suites/:key/generated). No model is called.',
   })
-  @ApiResponse({
-    status: 200,
-    description:
-      '{ trials, questions, trialsPerQuestion, spendUsd: { low, high }, costKnown, durationSeconds: { low, high }, budgetUsd, mayExceedBudget, perArm[] (with semantics), basis: { source: last_benchmark | pack_defaults, benchmarkId, description, profile }, generation: { cached, needsGeneration, usd, known, basis: cached | last_generation | none, lastCost, arms } | null }',
-  })
+  @ApiData(BenchmarkEstimateSchema, { description: '{ trials, questions, trialsPerQuestion, spendUsd: { low, high }, costKnown, durationSeconds: { low, high }, budgetUsd, mayExceedBudget, perArm[] (with semantics), basis: { source: last_benchmark | pack_defaults, benchmarkId, description, profile }, generation: { cached, needsGeneration, usd, known, basis: cached | last_generation | none, lastCost, arms } | null }' })
   @ApiResponse({ status: 400, description: 'Invalid body, unknown question id or category (INVALID_BENCHMARK)' })
   @ApiResponse({ status: 404, description: 'Unknown suite' })
   async estimate(@Body() body: EstimateBenchmarkDto, @CurrentUser() user: RequestUser) {
@@ -86,7 +86,7 @@ export class BenchmarksController {
   })
   @ApiQuery({ name: 'page', required: false, type: Number, example: 1 })
   @ApiQuery({ name: 'pageSize', required: false, type: Number, example: 20, description: '1 to 100' })
-  @ApiResponse({ status: 200, description: '{ items, total, page, pageSize, totalPages }' })
+  @ApiData(BenchmarkPageSchema, { description: '{ items, total, page, pageSize, totalPages }' })
   async list(@Query() query: ListBenchmarksQueryDto) {
     return this.service.list(query.page, query.pageSize);
   }
@@ -99,7 +99,7 @@ export class BenchmarksController {
     description:
       'suite is a built-in suite key or ontology:<ontologyId> (BM.20: the ontology\'s active verified queries are the questions, each held out of its own trial\'s verified examples; needs ontologies:read; schema_only and generated-semantics arms are refused). Body: { name, suite (or suiteKey), arms: [{ provider or providerId, model?, mode: ontology | schema_only, semantics?: gold | generated (ontology arms only, default gold), label?, ref?, phases? }], categories?, questionIds?, trialsPerQuestion?, budgetUsd?, trialTimeoutSeconds?, orderSeed?, baselineId? }. Omitted values take the benchmarks settings defaults. Creates the benchmark (status queued) and its trials, then runs them one at a time in the background. Audited as benchmark.started.',
   })
-  @ApiResponse({ status: 201, description: 'The benchmark (same shape as GET /api/benchmarks/:id), status queued' })
+  @ApiData(BenchmarkDetailSchema, { status: 201, description: 'The benchmark (same shape as GET /api/benchmarks/:id), status queued' })
   @ApiResponse({
     status: 400,
     description: 'INVALID_BENCHMARK (bad body, unknown question or category, duplicate arm label, too many arms) or PROVIDER_NOT_CONFIGURED',
@@ -125,7 +125,7 @@ export class BenchmarksController {
       'The list item plus trialsPerQuestion, questionFilter, errorMessage, cancelledAt, trialTimeoutSeconds, orderSeed, commit, semanticsFingerprint, baselineId and the settings snapshot taken at start.',
   })
   @ApiParam(ID_PARAM)
-  @ApiResponse({ status: 200, description: 'The benchmark' })
+  @ApiData(BenchmarkDetailSchema, { description: 'The benchmark' })
   @ApiResponse({ status: 404, description: 'Benchmark not found' })
   async get(@Param() params: BenchmarkIdParamDto) {
     return this.service.get(params.id);
@@ -139,7 +139,7 @@ export class BenchmarksController {
       'Body: { baselineId } (a benchmark id, or null to clear). The baseline must exist, be another benchmark, and have the same suite key and version. Audited as benchmark.baseline_set (ids only).',
   })
   @ApiParam(ID_PARAM)
-  @ApiResponse({ status: 200, description: 'The benchmark (same shape as GET /api/benchmarks/:id)' })
+  @ApiData(BenchmarkDetailSchema, { description: 'The benchmark (same shape as GET /api/benchmarks/:id)' })
   @ApiResponse({ status: 400, description: 'Invalid body, or INVALID_BASELINE (unknown, or the benchmark itself)' })
   @ApiResponse({ status: 404, description: 'Benchmark not found' })
   @ApiResponse({ status: 409, description: 'BENCHMARK_SUITE_MISMATCH: the baseline ran another suite or suite version' })
@@ -156,7 +156,7 @@ export class BenchmarksController {
   })
   @ApiParam(ID_PARAM)
   @ApiQuery({ name: 'baseline', required: false, type: String, description: 'Baseline benchmark id (uuid)' })
-  @ApiResponse({ status: 200, description: 'The comparison (format benchmark-compare)' })
+  @ApiData(BenchmarkComparisonSchema, { description: 'The comparison (format benchmark-compare)' })
   @ApiResponse({ status: 400, description: 'Malformed id, NO_BASELINE (none given or stored) or INVALID_BASELINE (itself)' })
   @ApiResponse({ status: 404, description: 'Benchmark or baseline not found' })
   @ApiResponse({ status: 409, description: 'BENCHMARK_SUITE_MISMATCH: different suite key or version' })
@@ -178,7 +178,7 @@ export class BenchmarksController {
   @ApiQuery({ name: 'arm', required: false, type: String, description: 'Arm ref' })
   @ApiQuery({ name: 'category', required: false, type: String })
   @ApiQuery({ name: 'question', required: false, type: String, description: 'Question id' })
-  @ApiResponse({ status: 200, description: '{ items, total, page, pageSize, totalPages }' })
+  @ApiData(BenchmarkTrialPageSchema, { description: '{ items, total, page, pageSize, totalPages }' })
   @ApiResponse({ status: 404, description: 'Benchmark not found' })
   async trials(@Param() params: BenchmarkIdParamDto, @Query() query: ListTrialsQueryDto) {
     return this.service.listTrials(params.id, query);
@@ -193,7 +193,7 @@ export class BenchmarksController {
   })
   @ApiParam(ID_PARAM)
   @ApiParam({ name: 'trialId', type: String, format: 'uuid' })
-  @ApiResponse({ status: 200, description: 'The trial' })
+  @ApiData(BenchmarkTrialDetailSchema, { description: 'The trial' })
   @ApiResponse({ status: 404, description: 'Benchmark or trial not found' })
   async trial(@Param() params: TrialIdParamDto, @CurrentUser() user: RequestUser) {
     return this.service.getTrial(params.id, params.trialId, user);
@@ -208,7 +208,7 @@ export class BenchmarksController {
   })
   @ApiParam(ID_PARAM)
   @ApiParam({ name: 'trialId', type: String, format: 'uuid' })
-  @ApiResponse({ status: 200, description: 'LLM traces in call order' })
+  @ApiData(LlmTraceSchema.array(), { description: 'LLM traces in call order', meta: TrialTracesMetaSchema })
   @ApiResponse({ status: 404, description: 'Trial not found, no chat, or not a chat of this benchmark' })
   async trialTraces(@Param() params: TrialIdParamDto, @CurrentUser() user: RequestUser) {
     return this.traceService.getTrialTraces(params.id, params.trialId, user.id);
@@ -221,7 +221,7 @@ export class BenchmarksController {
     description: 'Computed live while the benchmark runs, cached once it ends. Per arm and per arm x category (docs/specs/BENCHMARKS.md §9). Shares are fractions 0..1; intervals { low, high }.',
   })
   @ApiParam(ID_PARAM)
-  @ApiResponse({ status: 200, description: 'The scorecard (format benchmark-scorecard)' })
+  @ApiData(BenchmarkScorecardSchema, { description: 'The scorecard (format benchmark-scorecard)' })
   @ApiResponse({ status: 404, description: 'Benchmark not found' })
   async scorecard(@Param() params: BenchmarkIdParamDto) {
     return this.service.scorecard(params.id);
@@ -236,8 +236,7 @@ export class BenchmarksController {
   })
   @ApiParam(ID_PARAM)
   @ApiQuery({ name: 'format', required: false, enum: ['json', 'csv'] })
-  @ApiProduces('application/json', 'text/csv')
-  @ApiResponse({ status: 200, description: 'The file' })
+  @ApiDownload({ 'application/json': BenchmarkExportSchema, 'text/csv': null }, { description: 'The file' })
   @ApiResponse({ status: 404, description: 'Benchmark not found' })
   @ApiResponse({ status: 429, description: 'Too many exports (TOO_MANY_REQUESTS); Retry-After says when to try again' })
   async export(
@@ -271,7 +270,7 @@ export class BenchmarksController {
     description: 'Pending and running trials become skipped (cancelled); the scorecard is cached. Idempotent on a cancelled benchmark. Audited as benchmark.cancelled.',
   })
   @ApiParam(ID_PARAM)
-  @ApiResponse({ status: 200, description: 'The benchmark, status cancelled' })
+  @ApiData(BenchmarkDetailSchema, { description: 'The benchmark, status cancelled' })
   @ApiResponse({ status: 404, description: 'Benchmark not found' })
   @ApiResponse({ status: 409, description: 'BENCHMARK_NOT_LIVE: it already completed or failed' })
   async cancel(@Param() params: BenchmarkIdParamDto, @CurrentUser() user: RequestUser) {

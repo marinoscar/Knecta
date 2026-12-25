@@ -33,7 +33,7 @@ The Data Import feature provides a user-driven, deterministic pipeline for impor
 - **DuckDB Parquet writing**: Column types are detected in the API's own parser; DuckDB writes the Parquet files to a temporary directory
 - **S3 Output**: Parquet files stored in the application's storage bucket; the path includes the import ID
 - **Auto Connection Creation**: One Data Connection (type `s3`, named `Import: <name>`) is created per import, over the folder that holds its tables
-- **Run Tracking**: Each execution produces a run record with phase-by-phase progress and SSE streaming
+- **Run Tracking**: Each execution produces a run record with phase-by-phase progress, an SSE event stream and cancel. The import goes on when the browser leaves
 
 ### Use Cases
 
@@ -66,10 +66,11 @@ The Data Import feature provides a user-driven, deterministic pipeline for impor
 │    Step 1: Upload file                                               │
 │    Step 2: Configure (CSV options or Excel sheet selector)           │
 │    Step 3: Review & name                                             │
-│    Step 4: Importing (streamed progress)                             │
+│    Step 4: Importing (polled progress and event log)                 │
 │                                                                       │
 │  DataImportDetailPage (/data-imports/:id)                            │
 │    ├─ Header: name, status, source file info                         │
+│    ├─ Progress, Cancel and outcome of the followed run               │
 │    ├─ Tab: Tables (output Parquet tables)                            │
 │    └─ Tab: Config                                                    │
 └────────────────────────────┬─────────────────────────────────────────┘
@@ -144,7 +145,7 @@ The extension decides: anything other than `.csv`, `.xlsx` or `.xls` is rejected
 
 ## Processing Pipeline
 
-The import pipeline is a linear, deterministic 4-phase sequence. Each phase emits SSE events for real-time progress. If any phase fails, the run transitions to `failed` and the remaining phases are skipped.
+The import pipeline is a linear, deterministic 4-phase sequence. Each phase emits SSE events and is written to the run's `progress`. If any phase fails, the run transitions to `failed` and the remaining phases are skipped. Between phases and between tables the pipeline checks that the run is still live, and stops when it was cancelled or ended otherwise.
 
 ### Phase Diagram
 
@@ -160,10 +161,21 @@ The import pipeline is a linear, deterministic 4-phase sequence. Each phase emit
 run completed; import status ready, or partial when some tables failed to convert
 ```
 
+### Run Progress
+
+`progress` of a run is written when a phase starts and, inside a phase, after a table, at most once per second:
+
+```json
+{ "phase": "converting", "tablesDone": 3, "tablesTotal": 8, "rowsDone": 12000 }
+```
+
+`tablesDone` and `tablesTotal` count the current phase; `rowsDone` is the rows converted so far. A completed run has the uploaded and total tables of the import in them. A failed run also has `code`. A run from before #818 has none of these fields.
+
 ### Phase Error Handling
 
 - **Converting** is isolated per table: a failure emits `table_error` and the other tables continue.
-- A failure in any other step fails the run and the import (`run_error`).
+- When no table at all could be converted, the run and the import fail with `no_table_converted`.
+- A failure in any other step fails the run and the import (`import_failed`, `run_error`).
 
 ---
 
@@ -264,9 +276,18 @@ The `POST /api/data-imports/runs/:runId/stream` endpoint uses Fastify's `reply.h
 | `table_complete` | `tableName`, `rowCount`, `index`, `total`, `percentComplete` | Table converted |
 | `table_error` | `tableName`, `error` | Table failed; others continue |
 | `run_complete` | `importId`, `runId`, `status`, `totalTables`, `totalRows`, `totalBytes` | Pipeline finished |
-| `run_error` | `runId`, `error`, `cancelled` | Pipeline failed or was stopped |
+| `run_error` | `code`, `message` | Pipeline failed or was stopped |
 
-`progress` is declared in the event types but the pipeline does not emit it.
+`progress` is declared in the event types but the pipeline does not emit it as an event: read the run for it.
+
+`run_error` is `{ type: "run_error", data: { code, message }, timestamp }`. The codes:
+
+| `code` | Meaning |
+|--------|---------|
+| `import_failed` | A step of the pipeline failed; `message` says why |
+| `no_table_converted` | None of the tables could be converted |
+| `cancelled` | The run was cancelled |
+| `interrupted` | The run was ended because its process stopped working on it |
 
 ### Event Format
 
@@ -277,7 +298,15 @@ data: {"type":"phase_start","data":{"phase":"parsing"},"timestamp":"2026-02-23T1
 
 ### Heartbeat
 
-A comment line (`: keep-alive`) is sent every 30 seconds. Closing the stream aborts the pipeline at its next step.
+A comment line (`: keep-alive`) is sent every 30 seconds.
+
+### Disconnects and Cancel
+
+The stream request starts the work, but the work does not depend on it. Closing the connection (a reload, a sleeping phone, a network loss) only stops the writing of events: the import runs to its end. Follow it with `GET /api/data-imports/runs/:runId`. A second stream request for the run answers 409 `IMPORT_RUN_ALREADY_EXECUTING`; events already sent are not replayed.
+
+Only `POST /api/data-imports/runs/:runId/cancel` stops a run. It ends the run as `cancelled` and its waiting import as `failed` ("Cancelled") at once. The pipeline notices before its next table or phase (a table already being processed is finished first) and saves no connection. Parquet files uploaded before the cancel are removed by the next run or by deleting the import.
+
+The proxy needs a long-timeout, unbuffered location for the stream: `infra/nginx/nginx.conf` and, for the VPS deployment, `infra/deploy/knecta.conf` ([DEPLOY.md](../../infra/deploy/DEPLOY.md#data-import-streaming-location-818)).
 
 ---
 
@@ -371,6 +400,8 @@ enum DataImportRunStatus {
 
 A new run deletes the import's earlier run records, so an import keeps at most one run. The pipeline does not set the `importing` status on the import; it stays `pending` while a run executes.
 
+At most one run of an import is live (`pending` or in a phase). `POST /runs` locks the import row while it checks this and creates the run, so of two requests at once one gets 409.
+
 ---
 
 ## API Endpoints
@@ -453,11 +484,11 @@ The content of `data` is `{ items, total, page, pageSize, totalPages }`.
 
 ### GET /api/data-imports/:id
 
-Get a single import by ID including full config, parseResult, and outputTables.
+Get a single import by ID including full config, parseResult, outputTables and `liveRun`: its `pending` or running run, or `null`. The list does not carry `liveRun`.
 
 **Permission required**: `data_imports:read`
 
-**Response**: `200 OK` — same shape as the upload response, fully populated.
+**Response**: `200 OK` — same shape as the upload response, fully populated, plus `liveRun`.
 
 ---
 
@@ -490,7 +521,7 @@ Parse one sheet and range of an Excel import and return a preview (400 for a CSV
 
 `limit` is 1-200 (default 50).
 
-**Response**: `200 OK` with `columns` (`name`, `detectedType`), `rows`, `totalRows` and `detectedTypes`.
+**Response**: `201 Created` with `columns` (`name`, `detectedType`), `rows`, `totalRows` and `detectedTypes`.
 
 ---
 
@@ -533,7 +564,7 @@ Delete an import, its runs and its S3 files. Its connection is deleted too, unle
 
 ### POST /api/data-imports/runs
 
-Create a run (`pending`); the stream endpoint executes it. Allowed for an import in `draft`, `pending`, `ready`, `partial` or `failed` status (else 409). It first deletes the previous runs, Parquet output and connection (kept while a semantic model uses it). A run already in progress is not detected.
+Create a run (`pending`); the stream endpoint executes it. 409 `IMPORT_RUN_IN_PROGRESS` while a run of the import is `pending` or in a phase (`details.runId`), or while the import is `importing`; the live run is not touched. 404 for an unknown import. It deletes the previous runs, Parquet output and connection (kept while a semantic model uses it).
 
 **Permission required**: `data_imports:write`
 
@@ -577,7 +608,7 @@ List all runs for a specific import, ordered by creation date descending.
 
 ### GET /api/data-imports/runs/:runId
 
-Get a single run by ID including full progress detail.
+Get a single run by ID including full progress detail. Poll it to follow a run ([Run Progress](#run-progress)).
 
 **Permission required**: `data_imports:read`
 
@@ -589,7 +620,7 @@ Get a single run by ID including full progress detail.
   "importId": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
   "status": "completed",
   "currentPhase": null,
-  "progress": { "totalTables": 1, "completedTables": 1, "totalRows": 4821, "totalBytes": 524288 },
+  "progress": { "phase": "connecting", "tablesDone": 1, "tablesTotal": 1, "rowsDone": 4821 },
   "startedAt": "2026-02-23T10:02:05.000Z",
   "completedAt": "2026-02-23T10:02:13.000Z"
 }
@@ -599,11 +630,11 @@ Get a single run by ID including full progress detail.
 
 ### POST /api/data-imports/runs/:runId/cancel
 
-Mark a pending or running run `cancelled` (400 for an ended run). This changes the stored status; the running pipeline stops at its next phase change or when its stream closes, and saves no connection.
+Cancel a pending or running run. The run and its waiting import end at once; the pipeline stops before its next table or phase and saves no connection ([Disconnects and Cancel](#disconnects-and-cancel)). 404 for an unknown run, 409 `IMPORT_RUN_NOT_LIVE` for one that has ended.
 
 **Permission required**: `data_imports:write`
 
-**Response**: `200 OK`
+**Response**: `202 Accepted` with the run
 
 ```json
 {
@@ -628,7 +659,7 @@ Delete a run record. Only runs with status `failed` or `cancelled` can be delete
 
 ### POST /api/data-imports/runs/:runId/stream
 
-Open an SSE stream to receive real-time progress events for a run. Uses Fastify `reply.hijack()`. The frontend connects using `fetch()` with a `ReadableStream` reader. 400 for an ended run, 409 when the run is already executing.
+Open an SSE stream to receive real-time progress events for a run. Uses Fastify `reply.hijack()`. The frontend connects using `fetch()` with a `ReadableStream` reader. 400 for an ended run, 409 `IMPORT_RUN_ALREADY_EXECUTING` when the run is already executing. Closing the connection does not stop the import.
 
 **Permission required**: `data_imports:write`
 
@@ -731,14 +762,20 @@ The code is stored in `progress.code` and the sentence for it in `errorMessage`.
 
 ### Component Reference
 
-All in `apps/web/src/components/data-imports/`: `DataImportFileUpload` (drag and drop), `CsvConfigPanel`, `ExcelSheetSelector`, `ImportPreview`, `ImportProgressView`, `DataImportStatusChip`, `RunHistory`.
+All in `apps/web/src/components/data-imports/`: `DataImportFileUpload` (drag and drop), `CsvConfigPanel`, `ExcelSheetSelector`, `ImportPreview`, `ImportRunPanel` (progress, lost connection, Cancel and outcome of the followed run), `ImportProgressView`, `DataImportStatusChip`, `RunHistory`.
 
 ### Hooks
 
 | Hook | Description |
 |------|-------------|
 | `useDataImports` | List, get and delete imports |
-| `useDataImportRun` | Stream a run's progress with `fetch()` and `ReadableStream` |
+| `useDataImportRun` | Create or follow a run: polls it until it ends, reads the event stream, cancels |
+
+### Following a Run
+
+`useDataImportRun` polls `GET /api/data-imports/runs/:runId` (`usePolling`) for the whole life of a run; the stream starts a waiting run and adds the event log. A dropped stream, an end without a final event or 409 `IMPORT_RUN_ALREADY_EXECUTING` needs nothing from the person: polling follows the run, and `ConnectionNotice` shows when several polls fail. When the server refuses to start the run, the reason shows with "Try again". A 409 `IMPORT_RUN_IN_PROGRESS` on create (or no answer) makes the page follow the run that is already live.
+
+`DataImportDetailPage` follows the import's live run, whoever started it, so a reload shows its progress. A person without `data_imports:write` only watches. A failed run shows `ErrorBanner` with "Try again"; Cancel is on the progress view and asks first (`useConfirm`).
 
 ---
 
@@ -797,6 +834,7 @@ apps/api/src/data-imports/
   data-imports.controller.ts
   data-imports-stream.controller.ts
   data-imports.service.ts        # CRUD, runs and the pipeline
+  live-import-runs.service.ts    # claim, heartbeat and sweep of runs
   data-imports.parser.ts
   data-imports.types.ts
   dto/                           # create-import, update-import, import-query, preview-request, create-run, run-query
@@ -816,6 +854,7 @@ apps/web/src/
     CsvConfigPanel.tsx
     ExcelSheetSelector.tsx
     ImportPreview.tsx
+    ImportRunPanel.tsx
     ImportProgressView.tsx
     DataImportStatusChip.tsx
     RunHistory.tsx
