@@ -600,6 +600,9 @@ export function setupBaseMocks(): void {
   // Mock transactions
   mockPrismaTransaction();
 
+  // Every running answer writes its heartbeat (#819)
+  (prismaMock.dataChatMessage.updateMany as jest.Mock).mockResolvedValue({ count: 1 });
+
   // Mock userRole operations (used in transactions)
   (prismaMock.userRole.deleteMany as jest.Mock).mockResolvedValue({ count: 0 });
   (prismaMock.userRole.create as jest.Mock).mockImplementation(async ({ data }: any) => ({
