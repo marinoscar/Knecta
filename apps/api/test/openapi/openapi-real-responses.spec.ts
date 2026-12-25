@@ -932,6 +932,35 @@ describe('Real responses match the API reference', () => {
     });
   });
 
+  describe('users and AI usage', () => {
+    const user = () => ({ ...prismaRow('User', { id: ID, dailyTokenCap: 2_000_000 }), userRoles: [{ role: { name: 'viewer' } }], identities: [] });
+
+    it('users: list with an invitation, get and update', async () => {
+      db.user.findMany.mockResolvedValue([user()]);
+      db.user.count.mockResolvedValue(1);
+      db.allowedEmail.findMany.mockResolvedValue([prismaRow('AllowedEmail', { id: OTHER })]);
+      db.allowedEmail.count.mockResolvedValue(1);
+      const { items } = (await matches('get', '/api/users', 200)).data;
+      expect(items.map((item: any) => item.dailyTokenCap)).toEqual([2_000_000, null]);
+
+      const signedIn = db.user.findUnique.getMockImplementation();
+      db.user.findUnique.mockImplementation(async (args: any) => (args.where.id === ID ? user() : signedIn?.(args)));
+      db.user.update.mockResolvedValue(user());
+      await matches('get', '/api/users/{id}', 200, { params: { id: ID } });
+      await matches('patch', '/api/users/{id}', 200, { params: { id: ID }, body: { dailyTokenCap: 2_000_000 } });
+    });
+
+    it('token budgets: your own, one of a user and an unknown user', async () => {
+      const signedIn = db.user.findUnique.getMockImplementation();
+      db.user.findUnique.mockImplementation(async (args: any) => (args.where.id === ID ? user() : args.where.id === OTHER ? null : signedIn?.(args)));
+      db.aiUsageEvent.aggregate.mockResolvedValue({ _sum: { totalTokens: 5 } });
+      await matches('get', '/api/ai-usage/me/budget', 200);
+      const { data } = await matches('get', '/api/ai-usage/users/{userId}/budget', 200, { params: { userId: ID } });
+      expect(data).toMatchObject({ limit: 2_000_000, source: 'user', used: 5 });
+      await matches('get', '/api/ai-usage/users/{userId}/budget', 404, { params: { userId: OTHER } });
+    });
+  });
+
   describe('errors', () => {
     it('no credential', () => matches('get', '/api/connections', 401, { credential: {} }));
     it('a body that does not validate', () => matches('post', '/api/connections', 400, { body: {} }));
