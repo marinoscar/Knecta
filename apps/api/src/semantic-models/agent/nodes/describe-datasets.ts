@@ -30,7 +30,7 @@ import { countFieldsWithoutSynonyms } from '../describe/describe-output';
 import { tableConcurrency } from '../utils/source-reads';
 import type { ColumnInfo } from '../../../connections/drivers/driver.interface';
 import type { TableProfile } from '../profile/table-profile';
-import { ContextExceedsModelWindowError, PhaseWindow, usesMarkedCache } from '../../context/context-window';
+import { endsAllCalls, PhaseWindow, usesMarkedCache } from '../../context/context-window';
 
 const logger = new Logger('DescribeDatasets');
 
@@ -78,7 +78,7 @@ export function createDescribeDatasetsNode(
     // A table that could not be profiled counts as done here
     progress.counted('describe_datasets', completed, totalTables);
 
-    let tooLarge: ContextExceedsModelWindowError | null = null;
+    let refusal: Error | null = null;
     // The provider keeps the context for the next calls once the first one has
     // answered: describe one table, then the others at the same time
     const cacheContext = profiles.length > 1 && usesMarkedCache(llm, state.instructions);
@@ -90,8 +90,8 @@ export function createDescribeDatasetsNode(
         const before = cacheContext ? cacheWritten : null;
         const described = limit(async () => {
           await before;
-          // The context fits no other call either: the run fails
-          if (tooLarge) return;
+          // No other call would be answered either: the run fails
+          if (refusal) return;
           emitProgress({
             type: 'progress',
             currentTable: positions[i] + 1,
@@ -114,8 +114,8 @@ export function createDescribeDatasetsNode(
               cacheContext,
             });
           } catch (err) {
-            if (err instanceof ContextExceedsModelWindowError) {
-              tooLarge ??= err;
+            if (endsAllCalls(err)) {
+              refusal ??= err;
               return;
             }
             result = {
@@ -181,7 +181,7 @@ export function createDescribeDatasetsNode(
         return described;
       }),
     );
-    if (tooLarge) throw tooLarge;
+    if (refusal) throw refusal;
 
     return {
       datasets: results.filter((d): d is OSIDataset => d !== null),

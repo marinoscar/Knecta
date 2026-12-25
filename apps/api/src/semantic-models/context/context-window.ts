@@ -11,6 +11,7 @@
 import { HttpException, HttpStatus } from '@nestjs/common';
 import { HumanMessage } from '@langchain/core/messages';
 import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
+import { TokenBudgetExceededException } from '../../ai-usage/token-budget.exception';
 import { lengthWithoutContext, splitAfterContext } from './context-block';
 
 export const CONTEXT_EXCEEDS_MODEL_WINDOW = 'CONTEXT_EXCEEDS_MODEL_WINDOW';
@@ -144,6 +145,15 @@ export function promptMessage(llm: unknown, prompt: string, call?: ContextCall):
     ],
   });
 }
+
+/**
+ * A model call of a run or a job failed in a way every later call would too:
+ * the context does not fit the model, or the person reached their daily cap
+ * (#991). Rethrow it: the work ends with its code, with no other try and no
+ * result without the model's part.
+ */
+export const endsAllCalls = (err: unknown): err is ContextExceedsModelWindowError | TokenBudgetExceededException =>
+  err instanceof ContextExceedsModelWindowError || err instanceof TokenBudgetExceededException;
 
 /** Check, mark, send with `send`, and name the context when the provider refuses the size. */
 export async function runWithContext<T>(

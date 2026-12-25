@@ -15,7 +15,7 @@ import { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import { fallbackModelName } from '../../sources/run-sources';
 import { AgentStateType } from '../state';
 import { extractTokenUsage } from '../utils';
-import { ContextExceedsModelWindowError, PhaseWindow } from '../../context/context-window';
+import { PhaseWindow, endsAllCalls } from '../../context/context-window';
 import { invokeStructured } from './verify-model';
 import { buildRepairPrompt, RepairPromptElement } from '../prompts/verify-prompt';
 import { RepairOutputSchema, RepairRecord, applyRepairEdits, markRepaired } from '../verify/repair-edits';
@@ -115,7 +115,7 @@ export function createRepairModelNode(
         items: records,
       };
     } catch (err: any) {
-      if (err instanceof ContextExceedsModelWindowError) throw err;
+      if (endsAllCalls(err)) throw err;
       const reason = err?.name === 'InvalidResponse' ? 'invalid_response' : 'repair_error';
       logger.warn(`Repair call of run ${runId} failed (${err?.name ?? 'Error'}); findings stay open`);
       const records: RepairRecord[] = [

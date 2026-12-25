@@ -13,7 +13,7 @@
 import { Logger } from '@nestjs/common';
 import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import { RunSource, connectionOfDataset, fallbackModelName, promptConnection, severalSources } from '../../sources/run-sources';
-import { ContextExceedsModelWindowError, PhaseWindow } from '../../context/context-window';
+import { PhaseWindow, endsAllCalls } from '../../context/context-window';
 import type { RunProgress } from '../run-progress';
 import type { AgentStateType } from '../state';
 import { buildCrossSourceRelationshipsPrompt } from '../prompts/cross-source-relationships-prompt';
@@ -69,7 +69,7 @@ export function createCrossSourceRelationshipsNode(
       const parsed = CrossSourceSelectionSchema.safeParse(candidate);
       if (parsed.success) answer = parsed.data;
     } catch (err) {
-      if (err instanceof ContextExceedsModelWindowError) throw err;
+      if (endsAllCalls(err)) throw err;
       // The name only: the message can quote the prompt
       logger.warn(`The call for relationships between connections failed in run ${runId} (${(err as Error)?.name ?? 'error'})`);
     }

@@ -11,7 +11,7 @@
  */
 import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import { extractJson, extractTokenUsage } from '../utils';
-import { ContextCall, ContextExceedsModelWindowError, PhaseWindow, runWithContext } from '../../context/context-window';
+import { ContextCall, PhaseWindow, endsAllCalls, runWithContext } from '../../context/context-window';
 import type { OSIDataset } from '../osi/types';
 import type { TableProfile } from '../profile/table-profile';
 import { batchColumns, buildDescribeDatasetPrompt } from '../prompts/describe-dataset-prompt';
@@ -139,7 +139,7 @@ export async function describeTable(
         call = await invokeDescribe(llm, prompt, contextCall);
       } catch (err) {
         // Another try cannot make the context fit: the run fails with the numbers
-        if (err instanceof ContextExceedsModelWindowError) throw err;
+        if (endsAllCalls(err)) throw err;
         if (attempt === 2) {
           return { ok: false, reasonCode: 'llm_error', message: `The model call failed twice (${(err as Error)?.name ?? 'error'})`, ...stats };
         }

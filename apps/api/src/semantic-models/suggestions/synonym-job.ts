@@ -3,6 +3,7 @@
  * its row holds while it runs, and its audit entry. The result holds model
  * output: it stays in the row, never in a log line or the audit.
  */
+import { TOKEN_BUDGET_EXCEEDED } from '../../ai-usage/token-budget.exception';
 import { JobRecorder, type JobState } from '../../common/jobs/job-recorder';
 import { JobSteps, type JobOutcome, type JobProgressView } from '../../common/jobs/job-steps';
 import type { BulkSynonymsResponse, ContextUsed, SuggestionMode } from './suggestion-types';
@@ -17,9 +18,9 @@ export const SYNONYM_JOB_STEPS = new JobSteps(
     { key: 'ask_model', weight: 90 },
     { key: 'check_suggestions', weight: 5 },
   ],
-  ['suggestions_failed', 'llm_timeout', 'context_exceeds_model_window'],
+  ['suggestions_failed', 'llm_timeout', 'context_exceeds_model_window', TOKEN_BUDGET_EXCEEDED],
 );
-export type SynonymJobCode = 'suggestions_failed' | 'llm_timeout' | 'context_exceeds_model_window' | 'internal' | 'interrupted';
+export type SynonymJobCode = 'suggestions_failed' | 'llm_timeout' | 'context_exceeds_model_window' | typeof TOKEN_BUDGET_EXCEEDED | 'internal' | 'interrupted';
 
 /** What the audit entry needs, kept in the row so that a sweep can write it too. */
 export interface SynonymJobCounts {

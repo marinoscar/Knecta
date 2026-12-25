@@ -22,6 +22,7 @@ import {
   ApiHeader,
   ApiBody,
 } from '@nestjs/swagger';
+import { TOKEN_BUDGET_429 } from '../ai-usage/token-budget.exception';
 import { validate } from 'nestjs-zod';
 
 import { SemanticModelsService } from './semantic-models.service';
@@ -110,6 +111,7 @@ export class SemanticModelsController {
       'SOURCE_NOT_DISCOVERABLE (details: { connectionId, reason: not_tested|no_discovery }) or ' +
       'SELECTION_TOO_LARGE (details: { limit: tables|connections, max })',
   })
+  @ApiResponse({ status: 429, description: TOKEN_BUDGET_429 })
   async createRun(
     @Body() dto: CreateRunDto,
     @CurrentUser('id') userId: string,

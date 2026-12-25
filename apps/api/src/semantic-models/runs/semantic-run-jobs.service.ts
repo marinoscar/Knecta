@@ -10,7 +10,8 @@ import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { ago, NO_HEARTBEAT_STALE_MS, NOT_STARTED_STALE_MS } from '../../common/jobs/job-timing';
 import { heartbeatStopped, LEFT_BEHIND_MESSAGE, SWEEP_BATCH, type LeftBehindCode } from '../../common/jobs/live-rows';
 import { errorKind } from '../../common/utils/error-kind';
-import { startAiUsage, withAiUsageDefault, type AiUsageContext } from '../../ai-usage/ai-usage-context';
+import { assertAiBudget, startAiUsage, withAiUsageDefault, type AiUsageContext } from '../../ai-usage/ai-usage-context';
+import { TOKEN_BUDGET_EXCEEDED, TokenBudgetExceededException } from '../../ai-usage/token-budget.exception';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AgentService } from '../agent/agent.service';
 import { buildErrorRunReport, mergeRunReport } from '../agent/report/run-report';
@@ -128,9 +129,12 @@ export class SemanticRunJobs {
   /**
    * Creates a run and starts it. 409 `RUN_IN_PROGRESS` with its id when one is
    * live already: of the same model, or, for a new model, of the same person
-   * and name. So a request whose answer was lost can be sent again.
+   * and name. So a request whose answer was lost can be sent again. 429
+   * `TOKEN_BUDGET_EXCEEDED` at the daily cap of the person, unless the run is
+   * part of another job.
    */
   async start({ userId, data, severalConnections, auditMeta, allowSecond, partOfJob }: NewRun) {
+    if (!partOfJob) await assertAiBudget({ userId, feature: 'semantic_model_generation' });
     const now = new Date();
     const claimToken = randomUUID();
     const steps = newRunSteps(data.selectedTables.length, severalConnections);
@@ -387,6 +391,7 @@ function refusalCode(final: any): Exclude<RunCode, 'interrupted'> {
 }
 
 function failureOf(error: unknown): { errorCode: RunCode; errorDetails?: unknown } {
+  if (error instanceof TokenBudgetExceededException) return { errorCode: TOKEN_BUDGET_EXCEEDED };
   // Phase, model name and token numbers
   if (error instanceof ContextExceedsModelWindowError) return { errorCode: 'context_exceeds_model_window', errorDetails: error.details };
   if (error instanceof RegeneratedModelGoneError) return { errorCode: 'model_not_found' };
