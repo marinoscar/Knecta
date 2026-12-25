@@ -103,9 +103,11 @@ async function listObjects(options: ListOptions): Promise<void> {
   }
 
   output.blank();
-  output.dim(
-    `Page ${result.data.meta.page} of ${result.data.meta.totalPages} (${result.data.meta.totalItems} total)`
-  );
+  const { meta } = result.data;
+  const page = result.data.page ?? meta?.page;
+  const totalPages = result.data.totalPages ?? meta?.totalPages;
+  const total = result.data.total ?? meta?.totalItems;
+  output.dim(`Page ${page} of ${totalPages} (${total} total)`);
 }
 
 /**

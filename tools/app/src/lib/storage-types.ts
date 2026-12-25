@@ -20,6 +20,7 @@ export interface StorageObject {
   updatedAt: string;
 }
 
+/** Paging of an API from before the standard fields; deprecated there now. */
 export interface StorageObjectListMeta {
   page: number;
   pageSize: number;
@@ -30,7 +31,12 @@ export interface StorageObjectListMeta {
 export interface StorageObjectListResponse {
   data: {
     items: StorageObject[];
-    meta: StorageObjectListMeta;
+    /** The four standard paging fields; absent from an older API, which has only `meta`. */
+    total?: number;
+    page?: number;
+    pageSize?: number;
+    totalPages?: number;
+    meta?: StorageObjectListMeta;
   };
 }
 
