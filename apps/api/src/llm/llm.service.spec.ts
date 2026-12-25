@@ -59,7 +59,7 @@ describe('LlmService', () => {
         await service.getChatModel();
 
         expect(ChatOpenAI).toHaveBeenCalledWith({
-          openAIApiKey: 'test-openai-key',
+          apiKey: 'test-openai-key',
           modelName: 'gpt-4o',
           maxRetries: 3,
           temperature: 0,
@@ -79,6 +79,7 @@ describe('LlmService', () => {
 
         expect(ChatAnthropic).toHaveBeenCalledWith({
           anthropicApiKey: 'test-anthropic-key',
+          clientOptions: { authToken: null },
           modelName: 'claude-sonnet-4-5-20250929',
           maxRetries: 3,
           temperature: 0,
@@ -95,7 +96,7 @@ describe('LlmService', () => {
         await service.getChatModel('openai');
 
         expect(ChatOpenAI).toHaveBeenCalledWith({
-          openAIApiKey: 'test-openai-key',
+          apiKey: 'test-openai-key',
           modelName: 'gpt-4o',
           maxRetries: 3,
           temperature: 0,
@@ -114,9 +115,11 @@ describe('LlmService', () => {
         await service.getChatModel('azure');
 
         expect(ChatOpenAI).toHaveBeenCalledWith({
-          openAIApiKey: 'test-azure-key',
+          apiKey: 'test-azure-key',
           maxRetries: 3,
           configuration: {
+            organization: null,
+            project: null,
             baseURL: 'https://test.openai.azure.com/openai/deployments/gpt-4o',
             defaultQuery: { 'api-version': '2024-02-01' },
             defaultHeaders: { 'api-key': 'test-azure-key' },
@@ -137,7 +140,7 @@ describe('LlmService', () => {
         await service.getChatModel('openai', { temperature: 0.5 });
 
         expect(ChatOpenAI).toHaveBeenCalledWith({
-          openAIApiKey: 'test-openai-key',
+          apiKey: 'test-openai-key',
           modelName: 'gpt-4o',
           maxRetries: 3,
           temperature: 0.5,
@@ -155,6 +158,7 @@ describe('LlmService', () => {
 
         expect(ChatAnthropic).toHaveBeenCalledWith({
           anthropicApiKey: 'test-anthropic-key',
+          clientOptions: { authToken: null },
           modelName: 'claude-sonnet-4-5-20250929',
           maxRetries: 3,
           temperature: 1.0,
@@ -173,7 +177,7 @@ describe('LlmService', () => {
         await service.getChatModel('openai', { model: 'gpt-4o-mini' });
 
         expect(ChatOpenAI).toHaveBeenCalledWith({
-          openAIApiKey: 'test-openai-key',
+          apiKey: 'test-openai-key',
           modelName: 'gpt-4o-mini',
           maxRetries: 3,
           temperature: 0,
@@ -191,6 +195,7 @@ describe('LlmService', () => {
 
         expect(ChatAnthropic).toHaveBeenCalledWith({
           anthropicApiKey: 'test-anthropic-key',
+          clientOptions: { authToken: null },
           modelName: 'claude-opus-4-6',
           maxRetries: 3,
           temperature: 0,
@@ -209,9 +214,11 @@ describe('LlmService', () => {
         await service.getChatModel('azure', { model: 'gpt-4o-mini' });
 
         expect(ChatOpenAI).toHaveBeenCalledWith({
-          openAIApiKey: 'test-azure-key',
+          apiKey: 'test-azure-key',
           maxRetries: 3,
           configuration: {
+            organization: null,
+            project: null,
             baseURL: 'https://test.openai.azure.com/openai/deployments/gpt-4o-mini',
             defaultQuery: { 'api-version': '2024-02-01' },
             defaultHeaders: { 'api-key': 'test-azure-key' },
@@ -233,7 +240,7 @@ describe('LlmService', () => {
 
         expect(ChatOpenAI).toHaveBeenCalledWith(
           expect.objectContaining({
-          openAIApiKey: 'test-openai-key',
+          apiKey: 'test-openai-key',
           modelName: 'o1',
           maxRetries: 3,
           reasoning: { effort: 'high' },
@@ -252,7 +259,7 @@ describe('LlmService', () => {
 
         expect(ChatOpenAI).toHaveBeenCalledWith(
           expect.objectContaining({
-          openAIApiKey: 'test-openai-key',
+          apiKey: 'test-openai-key',
           modelName: 'o1',
           maxRetries: 3,
           reasoning: { effort: 'medium' },
@@ -271,7 +278,7 @@ describe('LlmService', () => {
 
         expect(ChatOpenAI).toHaveBeenCalledWith(
           expect.objectContaining({
-          openAIApiKey: 'test-openai-key',
+          apiKey: 'test-openai-key',
           modelName: 'o1',
           maxRetries: 3,
           reasoning: { effort: 'low' },
@@ -319,6 +326,7 @@ describe('LlmService', () => {
 
         expect(ChatAnthropic).toHaveBeenCalledWith({
           anthropicApiKey: 'test-anthropic-key',
+          clientOptions: { authToken: null },
           modelName: 'claude-opus-4-6',
           maxRetries: 3,
           thinking: { type: 'adaptive' },
@@ -338,6 +346,7 @@ describe('LlmService', () => {
 
         expect(ChatAnthropic).toHaveBeenCalledWith({
           anthropicApiKey: 'test-anthropic-key',
+          clientOptions: { authToken: null },
           modelName: 'claude-opus-4-6',
           maxRetries: 3,
           thinking: { type: 'enabled', budget_tokens: 10000 },
@@ -355,6 +364,7 @@ describe('LlmService', () => {
 
         expect(ChatAnthropic).toHaveBeenCalledWith({
           anthropicApiKey: 'test-anthropic-key',
+          clientOptions: { authToken: null },
           modelName: 'claude-opus-4-6',
           maxRetries: 3,
           temperature: 0,
@@ -372,6 +382,7 @@ describe('LlmService', () => {
 
         expect(ChatAnthropic).toHaveBeenCalledWith({
           anthropicApiKey: 'test-anthropic-key',
+          clientOptions: { authToken: null },
           modelName: 'claude-opus-4-6',
           maxRetries: 3,
           thinking: { type: 'enabled', budget_tokens: 1024 },
@@ -393,9 +404,11 @@ describe('LlmService', () => {
 
         expect(ChatOpenAI).toHaveBeenCalledWith(
           expect.objectContaining({
-          openAIApiKey: 'test-azure-key',
+          apiKey: 'test-azure-key',
           maxRetries: 3,
           configuration: {
+            organization: null,
+            project: null,
             baseURL: 'https://test.openai.azure.com/openai/deployments/o1',
             defaultQuery: { 'api-version': '2024-02-01' },
             defaultHeaders: { 'api-key': 'test-azure-key' },
@@ -615,7 +628,7 @@ describe('LlmService', () => {
         anthropicApiKey: 'k',
         modelName: 'claude-opus-4-6',
         maxRetries: 0,
-        clientOptions: { timeout: 90000 },
+        clientOptions: { authToken: null, timeout: 90000 },
         thinking: { type: 'adaptive', display: 'summarized' },
       });
       (ChatAnthropic as unknown as jest.Mock).mockClear();
