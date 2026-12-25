@@ -37,14 +37,15 @@ vi.mock('../../hooks/useDataImportRun', () => ({
   useDataImportRun: () => ({
     run: null,
     events: [],
-    progress: null,
-    isStreaming: false,
-    error: null,
-    streamStartTime: null,
-    fetchRun: vi.fn(),
-    startStream: vi.fn(),
-    stopStream: vi.fn(),
-    cancelRun: vi.fn(),
+    isLive: false,
+    connectionLost: false,
+    startError: null,
+    cancelError: null,
+    isCancelling: false,
+    start: vi.fn(),
+    follow: vi.fn(),
+    retryStart: vi.fn(),
+    cancel: vi.fn(),
   }),
 }));
 
