@@ -91,13 +91,13 @@ describe('RequireSettingsCard', () => {
       expect(screen.getByText('home at /')).toBeInTheDocument();
     });
 
-    it('opens Diagnostics with data_agent:diagnostics', () => {
-      renderAt('/admin/settings/diagnostics', withPermissions('data_agent:diagnostics'), ADMIN_SECTIONS, '/admin/settings');
-      expect(screen.getByText('page at /admin/settings/diagnostics')).toBeInTheDocument();
+    it('opens Answers with data_agent:diagnostics', () => {
+      renderAt('/admin/settings/answers', withPermissions('data_agent:diagnostics'), ADMIN_SECTIONS, '/admin/settings');
+      expect(screen.getByText('page at /admin/settings/answers')).toBeInTheDocument();
     });
 
-    it('sends an administrator without data_agent:diagnostics from Diagnostics to the hub', () => {
-      renderAt('/admin/settings/diagnostics', mockAdminUser, ADMIN_SECTIONS, '/admin/settings');
+    it('sends an administrator without data_agent:diagnostics from Answers to the hub', () => {
+      renderAt('/admin/settings/answers', mockAdminUser, ADMIN_SECTIONS, '/admin/settings');
       expect(screen.getByText('hub at /admin/settings')).toBeInTheDocument();
     });
 
