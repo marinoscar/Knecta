@@ -164,6 +164,7 @@ describe('architecture: the sources of a semantic model (#638)', () => {
     expect(creators.map(([path]) => path).sort()).toEqual([
       'benchmarks/suites/suite-install.service.ts',
       'semantic-models/agent/nodes/persist-model.ts',
+      'semantic-models/interchange/model-from-file.service.ts',
     ]);
     expect(creators.filter(([, f]) => f.createsWithoutSources > 0).map(([path]) => path)).toEqual([]);
   });
