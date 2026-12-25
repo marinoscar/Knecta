@@ -49,7 +49,7 @@ export function useDataImports(): UseDataImportsResult {
         setPageSize(response.pageSize);
         setTotalPages(response.totalPages);
       } catch (err) {
-        const message = err instanceof Error ? err.message : 'Failed to fetch imports';
+        const message = err instanceof Error ? err.message : 'Failed to load imports';
         setError(message);
         setImports([]);
       } finally {

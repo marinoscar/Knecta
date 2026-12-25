@@ -144,7 +144,7 @@ export function YamlEditor({
       if (err instanceof ApiError && err.status === 422 && problems.length > 0) {
         setParseProblems(problems);
       } else {
-        setSnackbar({ open: true, message: err.message || 'Validation request failed', severity: 'error' });
+        setSnackbar({ open: true, message: err.message || 'The document could not be checked', severity: 'error' });
       }
     } finally {
       setValidating(false);

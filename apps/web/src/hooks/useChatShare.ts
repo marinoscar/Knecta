@@ -22,7 +22,7 @@ export function useChatShare(chatId: string | undefined) {
       if (err?.status === 404) {
         setShare(null);
       } else {
-        setError(err?.message || 'Failed to fetch share status');
+        setError(err?.message || 'Failed to load share status');
       }
     } finally {
       setIsLoading(false);

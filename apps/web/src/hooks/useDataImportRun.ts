@@ -1,8 +1,7 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
 import type { DataImportRun, DataImportStreamEvent, DataImportProgress } from '../types';
 import { getDataImportRun, cancelDataImportRun, api } from '../services/api';
-
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '/api';
+import { errorFromResponse, fetchWithSession, readBody } from '../services/http';
 
 interface UseDataImportRunResult {
   run: DataImportRun | null;
@@ -39,7 +38,7 @@ export function useDataImportRun(opts?: UseDataImportRunOptions): UseDataImportR
         setProgress(result.progress as unknown as DataImportProgress);
       }
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Failed to fetch run';
+      const message = err instanceof Error ? err.message : 'Failed to load run';
       setError(message);
     }
   }, []);
@@ -64,27 +63,15 @@ export function useDataImportRun(opts?: UseDataImportRunOptions): UseDataImportR
       setError(null);
       setStreamStartTime(Date.now());
 
-      const token = api.getAccessToken();
-
       // Small delay to handle React StrictMode double-mount
       const timeout = setTimeout(() => {
-        fetch(`${API_BASE_URL}/data-imports/runs/${runId}/stream`, {
+        fetchWithSession(api, `/data-imports/runs/${runId}/stream`, {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            ...(token ? { Authorization: `Bearer ${token}` } : {}),
-          },
-          credentials: 'include',
           signal: controller.signal,
           body: JSON.stringify({}),
         })
           .then(async (response) => {
-            if (!response.ok) {
-              const errData = await response.json().catch(() => ({}));
-              throw new Error(
-                (errData as { message?: string }).message || `Stream failed: ${response.status}`,
-              );
-            }
+            if (!response.ok) throw await errorFromResponse(response);
 
             const reader = response.body?.getReader();
             if (!reader) throw new Error('No response body');
@@ -93,7 +80,7 @@ export function useDataImportRun(opts?: UseDataImportRunOptions): UseDataImportR
             let buffer = '';
 
             while (true) {
-              const { done, value } = await reader.read();
+              const { done, value } = await readBody(() => reader.read());
               if (done) break;
 
               buffer += decoder.decode(value, { stream: true });

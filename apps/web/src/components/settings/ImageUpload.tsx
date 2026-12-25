@@ -2,6 +2,7 @@ import { useState, useRef } from 'react';
 import { Button, Box, Typography, CircularProgress } from '@mui/material';
 import { CloudUpload as UploadIcon } from '@mui/icons-material';
 import { api } from '../../services/api';
+import { errorFromResponse, fetchWithSession, readJson } from '../../services/http';
 
 interface ImageUploadProps {
   onUpload: (url: string) => void;
@@ -41,19 +42,10 @@ export function ImageUpload({ onUpload, disabled = false }: ImageUploadProps) {
 
       // Note: This endpoint would need to be implemented in the API
       // For MVP, you could use a simple file storage or cloud service
-      const response = await fetch('/api/users/profile-image', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${api.getAccessToken()}`,
-        },
-        body: formData,
-      });
+      const response = await fetchWithSession(api, '/users/profile-image', { method: 'POST', body: formData });
+      if (!response.ok) throw await errorFromResponse(response);
 
-      if (!response.ok) {
-        throw new Error('Upload failed');
-      }
-
-      const data = await response.json();
+      const data = await readJson<{ url: string }>(response);
       onUpload(data.url);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to upload image');

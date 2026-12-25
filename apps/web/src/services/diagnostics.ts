@@ -7,7 +7,8 @@
 //
 // The downloads are attachments, not the `{ data }` envelope: `download` reads
 // the raw response with the web token (refreshed once on a 401).
-import { api, ApiError } from './api';
+import { api } from './api';
+import { errorFromResponse, fetchWithSession, readBody } from './http';
 import type {
   DiagnosticsFile,
   DiagnosticsFilters,
@@ -66,30 +67,20 @@ function retryAfterOf(value: string | null): number | null {
  * body and drops its headers, and the 429 message needs `Retry-After`.
  */
 async function download(endpoint: string, fallbackName: string): Promise<DiagnosticsFile> {
-  const base = import.meta.env.VITE_API_BASE_URL || '/api';
-  const send = () => {
-    const token = api.getAccessToken();
-    return fetch(`${base}${endpoint}`, {
-      method: 'GET',
-      credentials: 'include',
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-    });
-  };
-  let response = await send();
-  if (response.status === 401 && (await api.refreshToken())) response = await send();
+  const response = await fetchWithSession(api, endpoint, { method: 'GET' });
   if (response.status === 429) throw new DiagnosticsRateLimitError(retryAfterOf(response.headers.get('Retry-After')));
   if (!response.ok) {
-    const error = (await response.json().catch(() => ({}))) as { message?: string; code?: string; details?: unknown };
+    const error = await errorFromResponse(response, 'Download failed');
     // 404: the switch is off, or the answer or chat is unknown, not the caller's or a benchmark trial's.
-    const message = response.status === 404 ? 'Diagnostics are not available here.' : error.message || 'Download failed';
-    throw new ApiError(message, response.status, error.code, error.details);
+    if (response.status === 404) error.message = 'Diagnostics are not available here.';
+    throw error;
   }
   const numberOf = (name: string) => {
     const value = response.headers.get(name);
     return value !== null && value !== '' && Number.isFinite(Number(value)) ? Number(value) : null;
   };
   return {
-    blob: await response.blob(),
+    blob: await readBody(() => response.blob()),
     filename: filenameOf(response.headers.get('Content-Disposition'), fallbackName),
     truncated: response.headers.get(TRUNCATED_HEADER) === 'true',
     count: numberOf(COUNT_HEADER),

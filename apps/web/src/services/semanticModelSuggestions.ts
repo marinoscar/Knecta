@@ -165,7 +165,7 @@ export function suggestionErrorMessage(err: unknown): string {
     return s ? `Too many suggestion requests. Try again in ${s} ${s === 1 ? 'second' : 'seconds'}.` : 'Too many suggestion requests. Try again in a minute.';
   }
   if (err.code === 'SUGGESTIONS_INVALID_RESPONSE') return 'The AI answered in a form Knecta could not read. Suggest again to retry.';
-  if (err.status === 502 || err.code === 'SUGGESTIONS_FAILED') return 'The AI could not be reached for suggestions. Suggest again to retry.';
+  if ((err.status === 502 && err.kind !== 'unavailable') || err.code === 'SUGGESTIONS_FAILED') return 'The AI could not be reached for suggestions. Suggest again to retry.';
   if (err.code === 'ELEMENT_NOT_IN_MODEL') return 'This element is not in the model (it was rejected), so nothing can be suggested for it.';
   if (err.code === 'SUGGESTIONS_NOT_SUPPORTED') return 'Suggestions are offered for datasets and fields only.';
   return err.message || 'Suggestions could not be loaded';

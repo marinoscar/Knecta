@@ -159,7 +159,7 @@ describe('useAgentPreferences', () => {
       });
 
       await waitFor(() => {
-        expect(result.current.error).toBe('Failed to fetch preferences');
+        expect(result.current.error).toBe('Failed to load preferences');
       });
     });
 

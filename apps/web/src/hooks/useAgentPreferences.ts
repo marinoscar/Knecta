@@ -20,7 +20,7 @@ export function useAgentPreferences() {
       const data = await getAgentPreferences(ontologyId, 'all');
       setPreferences(data);
     } catch (err: any) {
-      setError(err.message || 'Failed to fetch preferences');
+      setError(err.message || 'Failed to load preferences');
     } finally {
       setIsLoading(false);
     }

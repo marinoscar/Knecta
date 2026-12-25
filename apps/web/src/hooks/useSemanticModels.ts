@@ -58,7 +58,7 @@ export function useSemanticModels(): UseSemanticModelsResult {
         setTotalPages(response.totalPages);
       } catch (err) {
         const message =
-          err instanceof Error ? err.message : 'Failed to fetch semantic models';
+          err instanceof Error ? err.message : 'Failed to load semantic models';
         setError(message);
         setModels([]);
       } finally {

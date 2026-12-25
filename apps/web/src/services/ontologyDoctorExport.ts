@@ -4,6 +4,7 @@
  * `{ data }` envelope: the `knecta.doctor.report/v1` document or its Markdown.
  */
 import { api, ApiError } from './api';
+import { readBody } from './http';
 
 export type DoctorExportFormat = 'json' | 'md';
 
@@ -15,7 +16,7 @@ export interface DoctorExportFile {
 export async function exportDoctorRun(ontologyId: string, runId: string, format: DoctorExportFormat): Promise<DoctorExportFile> {
   const response = await api.getRaw(`/ontologies/${ontologyId}/doctor/runs/${runId}/export?format=${format}`);
   const name = response.headers.get('Content-Disposition')?.match(/filename="?([^";]+)"?/i)?.[1];
-  return { blob: await response.blob(), filename: name ?? `ontology-doctor-${runId}.${format}` };
+  return { blob: await readBody(() => response.blob()), filename: name ?? `ontology-doctor-${runId}.${format}` };
 }
 
 /** Words for an export that failed, by the API's code. */

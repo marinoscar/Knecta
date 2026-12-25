@@ -25,6 +25,7 @@ import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import { oneDark } from 'react-syntax-highlighter/dist/esm/styles/prism';
 import type { CheckedRelationship } from '../../services/semanticModelRunProgress';
 import { api } from '../../services/api';
+import { errorFromResponse, fetchWithSession, readBody } from '../../services/http';
 import { useNotifications } from '../../contexts/NotificationContext';
 import { useCancelRun } from './runs/useCancelRun';
 import { RunTableName, failedCountWords, runTableName, runTableWords } from './queryEntries';
@@ -154,18 +155,11 @@ export function AgentLog({ runId, onRetry, onExit, onViewModel, viewModelLabel, 
         await new Promise((resolve) => setTimeout(resolve, 100));
         if (abortController.signal.aborted) return;
 
-        const token = api.getAccessToken();
-        const response = await fetch(`/api/semantic-models/runs/${runId}/stream`, {
+        const response = await fetchWithSession(api, `/semantic-models/runs/${runId}/stream`, {
           method: 'POST',
-          headers: {
-            'Authorization': `Bearer ${token}`,
-          },
           signal: abortController.signal,
         });
-
-        if (!response.ok) {
-          throw new Error(`Stream connection failed: ${response.statusText}`);
-        }
+        if (!response.ok) throw await errorFromResponse(response);
 
         const reader = response.body!.getReader();
         readerRef.current = reader;
@@ -175,7 +169,7 @@ export function AgentLog({ runId, onRetry, onExit, onViewModel, viewModelLabel, 
         setStatus('running');
 
         while (true) {
-          const { done, value } = await reader.read();
+          const { done, value } = await readBody(() => reader.read());
           if (done) break;
           if (!isMounted) break;
 

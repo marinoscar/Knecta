@@ -1,7 +1,10 @@
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '/api';
+import { ApiError, API_BASE_URL, UNAVAILABLE_ERROR_MESSAGE, errorFromResponse, fetchWithSession, readJson, send } from './http';
+import type { SessionRequestInit } from './http';
 
-interface RequestOptions extends RequestInit {
-  skipAuth?: boolean;
+export { ApiError } from './http';
+export type { ApiErrorKind } from './http';
+
+interface RequestOptions extends SessionRequestInit {
   /** Sees the final successful response before its body is read (response headers such as X-Total-Count). */
   onResponse?: (response: Response) => void;
 }
@@ -22,85 +25,24 @@ class ApiService {
     endpoint: string,
     options: RequestOptions = {},
   ): Promise<T> {
-    const { skipAuth = false, onResponse, ...fetchOptions } = options;
-
-    const headers: HeadersInit = {
-      ...fetchOptions.headers,
-    };
-
-    // Only set Content-Type for requests with a body (Fastify 5 is strict about this)
-    if (fetchOptions.body) {
-      (headers as Record<string, string>)['Content-Type'] = 'application/json';
-    }
-
-    if (!skipAuth && this.accessToken) {
-      (headers as Record<string, string>)['Authorization'] = `Bearer ${this.accessToken}`;
-    }
-
-    const response = await fetch(`${API_BASE_URL}${endpoint}`, {
-      ...fetchOptions,
-      headers,
-      credentials: 'include', // Include cookies for refresh token
-    });
-
-    if (response.status === 401 && !skipAuth) {
-      // Try to refresh token (only once, avoid infinite loops)
-      const refreshed = await this.refreshToken();
-      if (refreshed) {
-        // Update authorization header with new token and retry ONCE
-        const retryHeaders: HeadersInit = {
-          'Content-Type': 'application/json',
-          ...fetchOptions.headers,
-          'Authorization': `Bearer ${this.accessToken}`,
-        };
-
-        const retryResponse = await fetch(`${API_BASE_URL}${endpoint}`, {
-          ...fetchOptions,
-          headers: retryHeaders,
-          credentials: 'include',
-        });
-
-        if (!retryResponse.ok) {
-          const error = await retryResponse.json().catch(() => ({}));
-          throw new ApiError(
-            error.message || 'Request failed',
-            retryResponse.status,
-            error.code,
-            error.details,
-          );
-        }
-
-        onResponse?.(retryResponse);
-        if (retryResponse.status === 204) {
-          return undefined as T;
-        }
-
-        const data = await retryResponse.json();
-        return data.data ?? data;
-      }
-      throw new ApiError('Unauthorized', 401);
-    }
-
-    if (!response.ok) {
-      const error = await response.json().catch(() => ({}));
-      throw new ApiError(
-        error.message || 'Request failed',
-        response.status,
-        error.code,
-        error.details,
-      );
-    }
+    const { onResponse, ...init } = options;
+    const response = await fetchWithSession(this, endpoint, init);
+    if (!response.ok) throw await errorFromResponse(response);
 
     onResponse?.(response);
     // Handle 204 No Content
     if (response.status === 204) {
       return undefined as T;
     }
-
-    const data = await response.json();
-    return data.data ?? data;
+    return readJson<T>(response);
   }
 
+  /**
+   * True with a new token, false when the server refused the session (the
+   * token is dropped: signed out). Throws an ApiError of kind `network` or
+   * `unavailable` when the server could not say: the session may still be
+   * good, so the token is kept.
+   */
   async refreshToken(): Promise<boolean> {
     // If a refresh is already in progress, wait for it
     if (this.refreshPromise) {
@@ -118,33 +60,21 @@ class ApiService {
   }
 
   private async doRefreshToken(): Promise<boolean> {
-    try {
-      const response = await fetch(`${API_BASE_URL}/auth/refresh`, {
-        method: 'POST',
-        credentials: 'include',
-      });
+    const response = await send(`${API_BASE_URL}/auth/refresh`, {
+      method: 'POST',
+      credentials: 'include',
+    });
 
-      if (!response.ok) {
-        this.accessToken = null;
-        return false;
-      }
-
-      const responseData = await response.json();
-      // Unwrap the { data: { accessToken } } structure from TransformInterceptor
-      const tokenData = responseData.data ?? responseData;
-
-      // Validate that we actually got a token
-      if (!tokenData.accessToken || typeof tokenData.accessToken !== 'string') {
-        this.accessToken = null;
-        return false;
-      }
-
-      this.accessToken = tokenData.accessToken;
-      return true;
-    } catch {
-      this.accessToken = null;
-      return false;
+    // 5xx, or too many requests: not an answer about the session
+    if (response.status >= 500 || response.status === 429) {
+      throw new ApiError(UNAVAILABLE_ERROR_MESSAGE, response.status, undefined, undefined, 'unavailable');
     }
+
+    // Validate that we actually got a token
+    const tokenData = response.ok ? await readJson<{ accessToken?: unknown } | null>(response) : null;
+    const token = tokenData?.accessToken;
+    this.accessToken = token && typeof token === 'string' ? token : null;
+    return this.accessToken !== null;
   }
 
   /**
@@ -153,18 +83,8 @@ class ApiService {
    * Throws an ApiError on a non-2xx status.
    */
   async getRaw(endpoint: string): Promise<Response> {
-    const send = () =>
-      fetch(`${API_BASE_URL}${endpoint}`, {
-        method: 'GET',
-        headers: this.accessToken ? { Authorization: `Bearer ${this.accessToken}` } : {},
-        credentials: 'include',
-      });
-    let response = await send();
-    if (response.status === 401 && (await this.refreshToken())) response = await send();
-    if (!response.ok) {
-      const error = await response.json().catch(() => ({}));
-      throw new ApiError(error.message || 'Request failed', response.status, error.code, error.details);
-    }
+    const response = await fetchWithSession(this, endpoint, { method: 'GET' });
+    if (!response.ok) throw await errorFromResponse(response);
     return response;
   }
 
@@ -199,18 +119,6 @@ class ApiService {
 
   delete<T>(endpoint: string, options?: RequestOptions) {
     return this.request<T>(endpoint, { ...options, method: 'DELETE' });
-  }
-}
-
-export class ApiError extends Error {
-  constructor(
-    message: string,
-    public status: number,
-    public code?: string,
-    public details?: unknown,
-  ) {
-    super(message);
-    this.name = 'ApiError';
   }
 }
 
@@ -936,23 +844,9 @@ export async function uploadDataImportFile(file: File, name?: string): Promise<D
   formData.append('file', file);
   if (name) formData.append('name', name);
 
-  const token = api.getAccessToken();
-  const response = await fetch(`${API_BASE_URL}/data-imports/upload`, {
-    method: 'POST',
-    headers: {
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    },
-    credentials: 'include',
-    body: formData,
-  });
-
-  if (!response.ok) {
-    const error = await response.json().catch(() => ({}));
-    throw new Error((error as { message?: string }).message || `Upload failed: ${response.status}`);
-  }
-
-  const data = await response.json();
-  return data.data ?? data;
+  const response = await fetchWithSession(api, '/data-imports/upload', { method: 'POST', body: formData });
+  if (!response.ok) throw await errorFromResponse(response);
+  return readJson<DataImport>(response);
 }
 
 export async function getDataImportPreview(id: string): Promise<unknown> {

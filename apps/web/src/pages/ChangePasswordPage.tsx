@@ -9,12 +9,14 @@ import { PasswordRuleChecklist, type PasswordRule } from '../components/auth/Pas
 import { LoadingSpinner } from '../components/common/LoadingSpinner';
 import { CHANGE_PASSWORD_PATH } from '../components/common/ProtectedRoute';
 import { api, ApiError } from '../services/api';
+import { isTemporaryFailure } from '../services/http';
 import { changePassword, passwordPolicyDetails } from '../services/passwordAuth';
 import {
   DEFAULT_PASSWORD_MIN_LENGTH,
   PASSWORD_MAX_LENGTH,
   type PasswordPolicyFailure,
 } from '../types/password-auth';
+import { ErrorBanner } from '../ui';
 import { takeReturnPath } from '../utils/returnUrl';
 
 export interface PasswordRuleInput {
@@ -78,13 +80,44 @@ export default function ChangePasswordPage() {
   // Set once the change is saved, so the page does not bounce home while the
   // new session loads.
   const [finishing, setFinishing] = useState(false);
+  // The change is saved, but Knecta did not answer when the session was renewed.
+  const [finishError, setFinishError] = useState<string | null>(null);
 
+  if (finishError) {
+    return (
+      <AuthCard title="Your password was changed">
+        <ErrorBanner error={finishError} onRetry={() => void finish()} />
+      </AuthCard>
+    );
+  }
   if (finishing) return <LoadingSpinner fullScreen />;
   if (!user) return <Navigate to="/login" replace />;
   if (!passwordChangeRequired) return <Navigate to="/" replace />;
 
   const rules = buildPasswordRules({ newPassword, confirm, email: user.email, minLength, serverFailures });
   const ready = rules.every((r) => r.state === 'met' || r.state === 'pending');
+
+  /** After the change is saved: a new session, then the page the person came for. */
+  async function finish() {
+    setFinishing(true);
+    setFinishError(null);
+    try {
+      // A new access token without the "must change" claim, then the user.
+      const refreshed = await api.refreshToken();
+      if (!refreshed) throw new Error('refresh failed');
+      await refreshUser();
+    } catch (err) {
+      if (isTemporaryFailure(err)) {
+        setFinishError((err as ApiError).message);
+        return;
+      }
+      // The password is changed but the session could not continue: sign in again.
+      await logout('/login?passwordChanged=1');
+      return;
+    }
+    const next = takeReturnPath();
+    navigate(next === CHANGE_PASSWORD_PATH ? '/' : next, { replace: true });
+  }
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
@@ -110,19 +143,7 @@ export default function ChangePasswordPage() {
       return;
     }
 
-    setFinishing(true);
-    try {
-      // A new access token without the "must change" claim, then the user.
-      const refreshed = await api.refreshToken();
-      if (!refreshed) throw new Error('refresh failed');
-      await refreshUser();
-    } catch {
-      // The password is changed but the session could not continue: sign in again.
-      await logout('/login?passwordChanged=1');
-      return;
-    }
-    const next = takeReturnPath();
-    navigate(next === CHANGE_PASSWORD_PATH ? '/' : next, { replace: true });
+    await finish();
   };
 
   return (

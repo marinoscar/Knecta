@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { ApiError } from '../services/api';
 import { getDeviceActivationInfo, authorizeDevice } from '../services/api';
+import { NETWORK_ERROR_MESSAGE } from '../services/http';
 import { DeviceCodeInput } from '../components/device-activation/DeviceCodeInput';
 import { DeviceInfoCard } from '../components/device-activation/DeviceInfoCard';
 import { ActivationSuccess } from '../components/device-activation/ActivationSuccess';
@@ -44,7 +45,7 @@ export default function ActivateDevicePage() {
           setError(err.message || 'Failed to verify code. Please try again.');
         }
       } else {
-        setError('Network error. Please check your connection and try again.');
+        setError(NETWORK_ERROR_MESSAGE);
       }
     }
   };
@@ -64,7 +65,7 @@ export default function ActivateDevicePage() {
       if (err instanceof ApiError) {
         setError(err.message || 'Failed to authorize device. Please try again.');
       } else {
-        setError('Network error. Please check your connection and try again.');
+        setError(NETWORK_ERROR_MESSAGE);
       }
     }
   };
@@ -84,7 +85,7 @@ export default function ActivateDevicePage() {
       if (err instanceof ApiError) {
         setError(err.message || 'Failed to process request. Please try again.');
       } else {
-        setError('Network error. Please check your connection and try again.');
+        setError(NETWORK_ERROR_MESSAGE);
       }
     }
   };

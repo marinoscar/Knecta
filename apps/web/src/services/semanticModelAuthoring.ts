@@ -264,7 +264,7 @@ export function draftErrorMessage(err: unknown): string {
     if (size) return size;
     if (err.code === 'LLM_NOT_CONFIGURED') return 'No AI provider is set up, so nothing can be drafted. An administrator can add one.';
     if (err.code === 'DRAFT_INVALID_RESPONSE') return 'The AI answered in a form Knecta could not read. Try again.';
-    if (err.status === 502 || err.code === 'DRAFT_FAILED') return 'The AI could not be reached for a draft. Try again.';
+    if ((err.status === 502 && err.kind !== 'unavailable') || err.code === 'DRAFT_FAILED') return 'The AI could not be reached for a draft. Try again.';
   }
   return err instanceof Error && err.message ? err.message : 'The draft could not be made';
 }

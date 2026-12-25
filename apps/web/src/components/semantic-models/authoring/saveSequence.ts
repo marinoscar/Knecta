@@ -8,7 +8,7 @@
  * element IS stored, so a later failure is part of the outcome and its
  * message says what was saved and what was not done.
  */
-import { ApiError } from '../../../services/api';
+import { gotNoAnswer } from '../../../services/http';
 import { bulkElements, isStaleVersion, recheckElement, reviewElement, writeErrorMessage, type CheckStatus, type ModelElement } from '../../../services/semanticModelElements';
 
 /** Most ids of one bulk accept. */
@@ -74,7 +74,7 @@ const NOT_ACCEPTED: Record<Exclude<CheckStatus, 'passed'>, string> = {
 /** Why a step after the write did not run, without the words "nothing was saved". */
 function stepError(err: unknown): string {
   if (isStaleVersion(err)) return 'someone else changed the model in the meantime';
-  if (!(err instanceof ApiError)) return 'the server did not answer';
+  if (gotNoAnswer(err)) return 'the server did not answer';
   return writeErrorMessage(err).replace(/\.$/, '');
 }
 
@@ -107,7 +107,7 @@ export async function runSaveSequence(o: SaveSequenceOptions): Promise<SaveOutco
     } catch (err) {
       notes.push(`The check result of ${e.name} could not be stored: ${stepError(err)}.`);
       // The version is no longer known, so no later step can be sent
-      if (isStaleVersion(err) || !(err instanceof ApiError)) broken = true;
+      if (isStaleVersion(err) || gotNoAnswer(err)) broken = true;
       return e;
     }
   };
