@@ -1,4 +1,4 @@
-import { ApiError, API_BASE_URL, UNAVAILABLE_ERROR_MESSAGE, errorFromResponse, fetchWithSession, readJson, send } from './http';
+import { ApiError, API_BASE_URL, UNAVAILABLE_ERROR_MESSAGE, errorFromResponse, fetchWithSession, gotNoAnswer, readJson, send } from './http';
 import type { SessionRequestInit } from './http';
 
 export { ApiError } from './http';
@@ -65,13 +65,20 @@ class ApiService {
       credentials: 'include',
     });
 
+    const unavailable = () => new ApiError(UNAVAILABLE_ERROR_MESSAGE, response.status, undefined, undefined, 'unavailable');
     // 5xx, or too many requests: not an answer about the session
-    if (response.status >= 500 || response.status === 429) {
-      throw new ApiError(UNAVAILABLE_ERROR_MESSAGE, response.status, undefined, undefined, 'unavailable');
-    }
+    if (response.status >= 500 || response.status === 429) throw unavailable();
 
     // Validate that we actually got a token
-    const tokenData = response.ok ? await readJson<{ accessToken?: unknown } | null>(response) : null;
+    let tokenData: { accessToken?: unknown } | null = null;
+    if (response.ok) {
+      try {
+        tokenData = await readJson<{ accessToken?: unknown } | null>(response);
+      } catch (err) {
+        // Not JSON (the page of a captive portal): not an answer about the session either
+        throw gotNoAnswer(err) ? err : unavailable();
+      }
+    }
     const token = tokenData?.accessToken;
     this.accessToken = token && typeof token === 'string' ? token : null;
     return this.accessToken !== null;

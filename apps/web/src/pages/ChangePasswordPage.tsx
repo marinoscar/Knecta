@@ -9,7 +9,7 @@ import { PasswordRuleChecklist, type PasswordRule } from '../components/auth/Pas
 import { LoadingSpinner } from '../components/common/LoadingSpinner';
 import { CHANGE_PASSWORD_PATH } from '../components/common/ProtectedRoute';
 import { api, ApiError } from '../services/api';
-import { isTemporaryFailure } from '../services/http';
+import { UNAVAILABLE_ERROR_MESSAGE, gotNoAnswer, isTemporaryFailure } from '../services/http';
 import { changePassword, passwordPolicyDetails } from '../services/passwordAuth';
 import {
   DEFAULT_PASSWORD_MIN_LENGTH,
@@ -136,6 +136,10 @@ export default function ChangePasswordPage() {
         setError('This password does not meet the rules below. Choose another one.');
       } else if (err instanceof ApiError && err.code === 'REAUTH_REQUIRED') {
         setError('Your sign-in is too old to change the password here. Sign out and sign in again.');
+      } else if (gotNoAnswer(err)) {
+        // The change may have been stored before the answer was lost
+        const why = err instanceof ApiError ? err.message : UNAVAILABLE_ERROR_MESSAGE;
+        setError(`${why} Your password may already be changed: sign out and try the new one first.`);
       } else {
         setError('The password could not be changed. Try again.');
       }
