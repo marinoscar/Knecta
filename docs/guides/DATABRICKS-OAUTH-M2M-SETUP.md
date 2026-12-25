@@ -147,7 +147,7 @@ GRANT SELECT ON DATABASE my_database TO `<service-principal-name>`;
 
 ## Step 4: Configure the Connection in Knecta
 
-1. Navigate to **Connections** in the Knecta sidebar and click **New connection**.
+1. Navigate to **Connections** in the Knecta sidebar and click **New connection**. It opens the New connection page.
 2. Select **Databricks** as the database type.
 3. Under **Authentication Method**, select **OAuth M2M (Recommended)**.
 4. Fill in the connection fields:
@@ -164,8 +164,8 @@ GRANT SELECT ON DATABASE my_database TO `<service-principal-name>`;
 
    > **Finding the Host:** The workspace hostname is the domain portion of your Databricks workspace URL, without `https://` and without any trailing path. On Windows, you can read it directly from the browser address bar when logged into your workspace. For Azure Databricks, it is also visible in the **Azure Portal** under the Databricks workspace resource on the **Overview** page, labelled **Workspace URL**.
 
-5. Click **Test Connection** to verify the credentials are valid. A successful test confirms the service principal can authenticate and reach the warehouse.
-6. Click **Create** to store the connection.
+5. Click **Test connection** to verify the credentials are valid. A successful test confirms the service principal can authenticate and reach the warehouse.
+6. Click **Save** to store the connection.
 
 The Client Secret is encrypted at rest using AES-256-GCM before being stored in the database.
 

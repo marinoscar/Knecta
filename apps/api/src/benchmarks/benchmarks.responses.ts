@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { JobProgressSchema } from '../common/jobs/job-progress.responses';
-import { component, dateTime } from '../openapi/response-schema';
+import { component, dateTime, pageOf } from '../openapi/response-schema';
 
 export const SuiteInstallStatusSchema = component(
   'SuiteInstallStatus',
@@ -583,11 +583,7 @@ export const BenchmarkListItemSchema = component(
 export const BenchmarkPageSchema = component(
   'BenchmarkPage',
   z.object({
-    items: z.array(BenchmarkListItemSchema),
-    total: z.number(),
-    page: z.number(),
-    pageSize: z.number(),
-    totalPages: z.number(),
+    ...pageOf(BenchmarkListItemSchema),
   }),
 );
 
@@ -620,11 +616,7 @@ export const BenchmarkTrialSchema = component(
 export const BenchmarkTrialPageSchema = component(
   'BenchmarkTrialPage',
   z.object({
-    items: z.array(BenchmarkTrialSchema),
-    total: z.number(),
-    page: z.number(),
-    pageSize: z.number(),
-    totalPages: z.number(),
+    ...pageOf(BenchmarkTrialSchema),
   }),
 );
 

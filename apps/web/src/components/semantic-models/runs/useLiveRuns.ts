@@ -17,7 +17,7 @@ export function useLiveRuns(active: boolean, onEnded: () => void): { runs: Seman
   latest.current.active = active;
 
   const read = useCallback(async () => {
-    const { runs: next } = await listAllRuns({ page: 1, pageSize: MOST, status: 'executing' });
+    const { items: next } = await listAllRuns({ page: 1, pageSize: MOST, status: 'executing' });
     if (!latest.current.active) return;
     const { ids } = latest.current;
     latest.current.ids = next.map((r) => r.id);

@@ -52,7 +52,31 @@ Some routes answer `{ "data": ... }` alone, without `meta`. An answer with no re
 }
 ```
 
-`code` is derived from the status (`BAD_REQUEST`, `UNAUTHORIZED`, `FORBIDDEN`, `NOT_FOUND`, `CONFLICT`, ...; `ERROR` for a status without one) unless the route sets its own (see [Error Codes](#error-codes)). `details` is present only when the error has some. A request that fails schema validation answers 400 `BAD_REQUEST` with the message `Validation failed`.
+`code` is derived from the status (`BAD_REQUEST`, `UNAUTHORIZED`, `FORBIDDEN`, `NOT_FOUND`, `CONFLICT`, ...; `ERROR` for a status without one) unless the route sets its own (see [Error Codes](#error-codes)). `details` is present only when the error has some.
+
+A request whose path, query or body fails schema validation answers 400 `BAD_REQUEST` and names each field:
+
+```json
+{
+  "statusCode": 400,
+  "code": "BAD_REQUEST",
+  "message": "Validation failed: name: Required; items.0.port: Expected number, received string",
+  "details": {
+    "fields": [
+      { "path": "name", "message": "Required", "code": "invalid_type" },
+      { "path": "items.0.port", "message": "Expected number, received string", "code": "invalid_type" }
+    ]
+  },
+  "timestamp": "2024-01-01T00:00:00.000Z",
+  "path": "/api/..."
+}
+```
+
+- `details.fields` holds at most 20 problems; `details.truncated: true` says there are more. `message` names the first three, then `and N more`.
+- `path` is the field in the request, an array position as a number; it is empty when the problem is the whole body. `code` is the kind of problem (`invalid_type`, `too_small`, `invalid_enum_value`, `unrecognized_keys`, `invalid_uuid`, `custom`, ...).
+- The value received is never repeated in `details` or `message`. Neither is written to a log: the log line says `Validation failed` only.
+- An id in the path that is not a UUID is named too: `Validation failed: id: uuid is expected`, with the code `invalid_uuid`.
+- A route with its own code for an invalid body (such as `VALIDATION_ERROR` or `INVALID_BENCHMARK`) has its own `details`.
 
 `POST /oauth/token`, `/oauth/revoke` and `/oauth/register` answer errors as `{ "error", "error_description" }`, as the OAuth standards ask. So does the 400 of [`POST /auth/device/token`](#post-authdevicetoken), unless the body does not validate. The MCP endpoint answers in the JSON-RPC format.
 
@@ -82,6 +106,16 @@ A route can have its own default and maximum, given in its section.
   }
 }
 ```
+
+Every route with a `page` parameter answers these five fields in `data`. A route can add its own fields next to them. `totalPages` is 0 for an empty list. The storage and device session routes send no `meta` beside `data`.
+
+**Deprecated fields.** Some routes had other names before. They still send them, with the same values, so older clients keep working. New clients read the five fields.
+
+| Route | Deprecated | Use |
+|-------|------------|-----|
+| `GET /storage/objects` | `meta` (`page`, `pageSize`, `totalItems`, `totalPages`) inside `data` | `page`, `pageSize`, `total`, `totalPages` |
+| `GET /auth/device/sessions` | `sessions`, `limit`, and the query parameter `limit` | `items`, `pageSize` |
+| `GET /semantic-models/runs` | `runs` | `items` |
 
 ---
 
@@ -125,15 +159,23 @@ A route can have its own default and maximum, given in its section.
 
 **Query Parameters:**
 - `code` (string) - Authorization code from Google
-- `state` (string, required) - Must match the state cookie set by `GET /auth/google` in the same browser (HttpOnly, 10 minutes, single use). A callback without it is refused with an error response, not a redirect.
+- `error` (string) - Sent by Google instead of `code` when the sign-in did not go ahead
+- `state` (string, required) - Must match the state cookie set by `GET /auth/google` in the same browser (HttpOnly, 10 minutes, single use). A callback without it is refused (`sign_in_expired` below).
 
-**Response:** HTTP 302 redirect to frontend with access token in query parameter
-- Sets HttpOnly refresh token cookie
-- Redirects to `/auth/callback?accessToken=<token>`
+**Response:** HTTP 302 to `<APP_URL>/auth/callback`, signed in or refused
+- Signed in: `#token=<accessToken>&expiresIn=<seconds>` in the fragment, no query, and sets the HttpOnly refresh token cookie. A browser never sends a fragment to a server, so the token reaches no access log.
 
-**Error Cases:**
-- Email not in allowlist → Redirects to `/auth/error?error=not_authorized`
-- OAuth failure → Redirects to `/auth/error?error=oauth_failed`
+**Refused (302 to `<APP_URL>/auth/callback?error=<code>`, no session, no refresh cookie):**
+
+| `error` | When |
+|---|---|
+| `sign_in_cancelled` | Google answered `access_denied`: the person cancelled or declined |
+| `sign_in_expired` | The state cookie is missing, expired, already used, or not the one of this callback |
+| `authentication_failed` | Anything else: another error from Google, the code exchange failed, no email in the profile |
+
+These codes are fixed: text from Google or the query is never copied into the address or the log. Google's `error` is read before the `state`: an answer with an error is reported by that error, whatever its `state`. A refusal after that, when the account is looked up (email not on the allowlist, account disabled), has a sentence in `error` instead of a code.
+
+**404** while Google sign-in is not configured.
 
 ---
 
@@ -149,15 +191,23 @@ A route can have its own default and maximum, given in its section.
 
 **Query Parameters:**
 - `code` (string) - Authorization code from Microsoft
-- `state` (string, required) - Must match the state cookie set by `GET /auth/microsoft` in the same browser (HttpOnly, 10 minutes, single use). A callback without it is refused with an error response, not a redirect. The ID token is also checked (nonce, issuer, object id, and, for a multi-tenant setting, a verified email).
+- `error` (string) - Sent by Microsoft instead of `code` when the sign-in did not go ahead
+- `state` (string, required) - Must match the state cookie set by `GET /auth/microsoft` in the same browser (HttpOnly, 10 minutes, single use). A callback without it is refused (`sign_in_expired` below). The ID token is also checked (nonce, issuer, object id, and, for a multi-tenant setting, a verified email).
 
-**Response:** HTTP 302 redirect to frontend with access token in query parameter
-- Sets HttpOnly refresh token cookie
-- Redirects to `/auth/callback?accessToken=<token>`
+**Response:** HTTP 302 to `<APP_URL>/auth/callback`, signed in or refused
+- Signed in: `#token=<accessToken>&expiresIn=<seconds>` in the fragment, no query, and sets the HttpOnly refresh token cookie. A browser never sends a fragment to a server, so the token reaches no access log.
 
-**Error Cases:**
-- Email not in allowlist → Redirects to `/auth/error?error=not_authorized`
-- OAuth failure → Redirects to `/auth/error?error=oauth_failed`
+**Refused (302 to `<APP_URL>/auth/callback?error=<code>`, no session, no refresh cookie):**
+
+| `error` | When |
+|---|---|
+| `sign_in_cancelled` | Microsoft answered `access_denied`: the person cancelled or declined |
+| `sign_in_expired` | The state cookie is missing, expired, already used, or not the one of this callback |
+| `authentication_failed` | Anything else: another error from Microsoft, the code exchange failed, the ID token or the email was not accepted |
+
+These codes are fixed: text from Microsoft or the query is never copied into the address or the log. Here the `state` is checked first: an answer with an error but without the right `state` is `sign_in_expired`. A refusal after that, when the account is looked up (email not on the allowlist, account disabled), has a sentence in `error` instead of a code.
+
+**404** while Microsoft sign-in is not configured.
 
 ---
 
@@ -599,13 +649,14 @@ Authorization: Bearer <token>
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
 | `page` | number | No | 1 | Page number |
-| `limit` | number | No | 10 | Items per page |
+| `pageSize` | number | No | 10 | Items per page |
+| `limit` | number | No | - | Deprecated: older name of `pageSize`, which wins when both are given |
 
 **Response:**
 ```json
 {
   "data": {
-    "sessions": [
+    "items": [
       {
         "id": "uuid-1234",
         "userCode": "ABCD-1234",
@@ -620,10 +671,15 @@ Authorization: Bearer <token>
     ],
     "total": 5,
     "page": 1,
+    "pageSize": 10,
+    "totalPages": 1,
+    "sessions": [...],
     "limit": 10
   }
 }
 ```
+
+**Deprecated:** `sessions` holds the same list as `items`, and `limit` the same number as `pageSize`. Both are still sent for older clients.
 
 **Use Case:** View all devices that have been authorized to access the account.
 
@@ -679,7 +735,7 @@ Authorization: Bearer <token>
 | `role` | enum | No | Role to assign: `admin`, `contributor`, `viewer` (default: `viewer`) |
 | `displayName` | string | No | Display name for the user |
 
-**Response:** HTTP 302 redirect to `/auth/callback?token=<accessToken>&expiresIn=900`
+**Response:** HTTP 302 redirect to `/auth/callback#token=<accessToken>&expiresIn=900` (in the fragment, as single sign-on does)
 - Sets HttpOnly refresh token cookie (same as OAuth flow)
 - Creates user if not exists, assigns specified role
 
@@ -1426,24 +1482,31 @@ The stored file is then checked: its size against `MAX_FILE_SIZE` and the declar
 **Response:**
 ```json
 {
-  "data": [
-    {
-      "id": "uuid",
-      "name": "document.pdf",
-      "size": 104857600,
-      "mimeType": "application/pdf",
-      "status": "ready",
-      "createdAt": "2024-01-01T00:00:00.000Z"
-    }
-  ],
-  "meta": {
+  "data": {
+    "items": [
+      {
+        "id": "uuid",
+        "name": "document.pdf",
+        "size": "104857600",
+        "mimeType": "application/pdf",
+        "status": "ready",
+        "metadata": null,
+        "createdAt": "2024-01-01T00:00:00.000Z",
+        "updatedAt": "2024-01-01T00:00:00.000Z"
+      }
+    ],
     "total": 50,
     "page": 1,
     "pageSize": 20,
-    "totalPages": 3
+    "totalPages": 3,
+    "meta": { "page": 1, "pageSize": 20, "totalItems": 50, "totalPages": 3 }
   }
 }
 ```
+
+`size` is a string, because a file can be larger than a JSON number holds exactly.
+
+**Deprecated:** `meta` repeats the paging fields. It is still sent for older clients.
 
 ---
 
@@ -1946,6 +2009,7 @@ Common to all five routes:
 | Status and code | When |
 |---|---|
 | 404 | A named connection does not exist |
+| 404 `DATABASE_NOT_FOUND` | Tree, columns, tables or resolve: a named database does not exist, or the login may not read it. Tables and resolve: when none of the connections has it |
 | 422 `SOURCE_NOT_DISCOVERABLE` | A named connection's type cannot list tables (`details`: `connectionId`, `reason: "no_discovery"`) |
 | 503 `CATALOG_UNAVAILABLE` | Tree or columns: the source could not be read (`details.reason`: `permission_denied`, `discovery_failed` or `timeout`) |
 
@@ -1977,7 +2041,7 @@ The connections tables can be picked from, by name. Reads no data source.
 }
 ```
 
-`tableCountEstimate` is present only when every listing of the connection (its databases when none is set, their schemas and tables) is in memory. It counts tables, views and file datasets.
+`tableCountEstimate` is present only when every listing of the connection (its databases when none is set, their schemas and tables) is in memory. It counts tables, views and file datasets, of the saved database only when the connection has one.
 
 #### GET /catalog/connections/:id/tree
 
@@ -1988,9 +2052,22 @@ One level of a connection.
 | `database` | string | - | List the schemas of this database |
 | `refresh` | `true` \| `false` | `false` | Read again what is in memory |
 
-**Without `database`:** `{ "databases": [{ "name": "sales" }] }`. A connection with a database set answers only that one. Otherwise it is every database the login may read.
+**Without `database`:** every database the login can read, in name order. The database saved on the connection (`databaseName`) is a default, not a limit: it has `default: true` and the others are listed too.
 
-**With `database`:** the name matches exactly, or else ignoring case. The response has the stored letter case.
+```json
+{
+  "data": {
+    "databases": [{ "name": "inventario" }, { "name": "produccion", "default": true }, { "name": "ventas" }],
+    "listing": { "status": "complete" }
+  }
+}
+```
+
+- `default` is present, and `true`, only on the saved database. A connection with none has no `default`.
+- `listing.status` is `complete`, or `saved_only` when the databases could not be listed. `databases` then holds the saved one alone, and `listing.reason` is `permission_denied`, `discovery_failed` or `timeout`. A connection with no saved database answers 503 `CATALOG_UNAVAILABLE` instead.
+- The saved database is in the answer also when the listing does not hold it.
+
+**With `database`:** any database the login can read, saved on the connection or not. The name matches exactly, or else ignoring case. The response has the stored letter case.
 
 ```json
 {
@@ -2006,7 +2083,7 @@ One level of a connection.
 
 `tableCount` is the number of tables and views. It is `null`, with `reason` (`timeout`, `permission_denied` or `discovery_failed`), for a schema that could not be listed. The counts have 8 seconds together. Listing the databases and schemas has 30 seconds.
 
-**Errors:** the common ones, and 404 `DATABASE_NOT_FOUND` (the connection has no such database, or its login may not read it).
+**Errors:** the common ones. The saved database is read also when the databases cannot be listed. Any other one is then 503 `CATALOG_UNAVAILABLE`, because it cannot be told whether it exists.
 
 #### GET /catalog/tables
 
@@ -2024,7 +2101,12 @@ One sorted, paged list of the tables of one or more connections.
 | `pageSize` | number | 50 | 100 | |
 | `refresh` | `true` \| `false` | `false` | - | Read again what is in memory |
 
-At least one of `q`, `database` and `schema` is required (400). There is no unbounded listing. A database or schema that a connection does not have gives no tables from it, and is no error.
+At least one of `q`, `database` and `schema` is required (400). There is no unbounded listing. A schema that a connection does not have gives no tables from it, and is no error.
+
+Which databases are read:
+
+- **Without `database`**, a connection with a saved database is searched in that one only. A connection with none is searched in every database its login can read.
+- **With `database`**, a connection is searched in that database, saved or not. A connection that does not have it gives no tables. When no connection has it, the answer is 404 `DATABASE_NOT_FOUND`. A connection whose databases could not be listed is in `partial`, and the answer is then 200.
 
 **Response:**
 
@@ -2048,6 +2130,7 @@ At least one of `q`, `database` and `schema` is required (400). There is no unbo
     "total": 1,
     "page": 1,
     "pageSize": 50,
+    "totalPages": 1,
     "partial": [{ "connectionId": "uuid", "reason": "timeout" }]
   }
 }
@@ -2095,7 +2178,7 @@ Every table a filter matches, for "Select all". Writes nothing and answers 200.
 
 #### GET /catalog/tables/columns
 
-The columns of one table. All four parameters are required: `connectionId`, `database`, `schema`, `table`. Names are passed to the source as given, so use the letter case the listings return.
+The columns of one table. All four parameters are required: `connectionId`, `database`, `schema`, `table`. `database` is any database the login can read, saved on the connection or not, and matches exactly or else ignoring case. `schema` and `table` are passed to the source as given, so use the letter case the listings return.
 
 **Response:** an array, as `GET /connections/:id/databases/:database/schemas/:schema/tables/:table/columns` gives it: `name`, `dataType`, `nativeType`, `isNullable`, `isPrimaryKey`, and where known `defaultValue`, `maxLength`, `numericPrecision`, `numericScale`, `comment`. Columns are not kept in memory. The request has 30 seconds.
 
@@ -2322,7 +2405,7 @@ The LLM providers API allows administrators to configure and manage AI model pro
 **Response:** `201 Created` — Returns the created provider object (credentials masked).
 
 **Error Cases:**
-- 400 Bad Request - Invalid config for the selected provider type
+- 400 Bad Request - Invalid config for the selected provider type (`details.fields`, such as `config.apiKey`)
 - 403 Forbidden - Insufficient permissions
 - 409 Conflict - A provider of this `type` already exists
 
@@ -2571,6 +2654,8 @@ The name check is made here only, against existing models. There is no database 
 
 `GET /semantic-models/runs/:runId` also returns `contextParts` (`[{ kind: text|file, title, text }]`, or `null` when the run stored none). The creation answer and the run lists do not.
 
+`GET /semantic-models/runs` (`semantic_models:read`) lists the runs of every model, newest first. Query: `page` (default 1), `pageSize` (default 20, no maximum) and `status` (`pending`, `planning`, `executing`, `completed`, `failed`, `cancelled`); another value is 400. It answers `{ items, total, page, pageSize, totalPages, runs }`; `runs` is deprecated and holds the same list as `items`. Each run also has its `semanticModel` (`id`, `name`, or `null`). `GET /semantic-models/:id/runs` is not paged: `data` is the array of the runs.
+
 `GET /semantic-models/runs/:runId`, `GET /semantic-models/runs` and `GET /semantic-models/:id/runs` (`semantic_models:read`) add to each run:
 
 - `sources: [{ key, connectionId, connectionName, dbType, databaseName }]`, one per connection and database, in the order of the run's tables; derived like `selection` for an older run. `key` is that of the source of the run's model that reads it, `null` when the run has no model or the model has no such source; two databases read through one source share its key. `connectionName` and `dbType` are `null` when the connection was deleted. Names only, as in the `sources` of a model.
@@ -2780,7 +2865,7 @@ Both read one source: `sourceKey` (a source of the model), or `connectionId` and
 
 | Method | Path | Permission | Notes |
 |--------|------|------------|-------|
-| GET | `/semantic-models/:id/tables/available?sourceKey=&connectionId=&database=&schema=&q=&page=&pageSize=` | `semantic_models:write` | 200 `{ database, databaseFixed, schemas: [{ name, inModel }], schema (string or null), items: [{ schema, table, type: TABLE\|VIEW, rowCountEstimate? }], total }`: the tables of `schema` that are no dataset's source in that source and database (a table read only by a dataset's query is listed). `database` is the database that was read and `databaseFixed` says whether the source names one. `schema` defaults to the first schema the model uses there; `q` matches the table name; 50 per page, at most 100. 400, 404 (model, or `SCHEMA_NOT_FOUND`), 409 `MODEL_EMPTY`, 503 `CATALOG_UNAVAILABLE` |
+| GET | `/semantic-models/:id/tables/available?sourceKey=&connectionId=&database=&schema=&q=&page=&pageSize=` | `semantic_models:write` | 200 `{ database, databaseFixed, schemas: [{ name, inModel }], schema (string or null), items: [{ schema, table, type: TABLE\|VIEW, rowCountEstimate? }], total, page, pageSize, totalPages }`: the tables of `schema` that are no dataset's source in that source and database (a table read only by a dataset's query is listed). `database` is the database that was read and `databaseFixed` says whether the source names one. `schema` defaults to the first schema the model uses there; `q` matches the table name; 50 per page, at most 100. 400, 404 (model, or `SCHEMA_NOT_FOUND`), 409 `MODEL_EMPTY`, 503 `CATALOG_UNAVAILABLE` |
 | POST | `/semantic-models/:id/elements/from-table` | `semantic_models:write` | Body `{ table: "schema.table", sourceKey? \| connectionId? + database? }`; 200 `{ fragment, warnings: [{ code, message }], relationships: [{ fragment, source: "foreign_key" }] }`. Warning codes `table_comment_unreadable`, `unique_keys_unreadable`, `foreign_keys_unreadable`. When the model has, or would get, several sources, the fragment names its `source_key`; send the same source as `datasetSource` when you save it. `relationships` can hold more than the 20 that `POST elements` takes with a dataset. 400, 404 (model, or `TABLE_NOT_FOUND`), 409 `TABLE_IN_MODEL` or `MODEL_EMPTY`, 503 `CATALOG_UNAVAILABLE` |
 
 #### Add a dataset from a query (QDS.4)
@@ -3784,7 +3869,7 @@ Remove:
 | Status | Code | When |
 |---|---|---|
 | 400 | `DOMAIN_UNCHANGED` | Rename with `from` equal to `to` |
-| 400 | `VALIDATION_ERROR` | Not 1 to 500 concept names; a body key that is not in the schema |
+| 400 | `BAD_REQUEST` | Not 1 to 500 concept names; a body key that is not in the schema (`details.fields`) |
 | 404 | `DOMAIN_NOT_FOUND` | Rename or remove of a domain no concept has (the old name is matched exactly) |
 | 404 | `NOT_FOUND` | Ontology not found |
 | 409 | `CONFLICT` | `details.reason: "stale"` with `currentVersion`: the layer changed since it was read; read it again |
@@ -3960,7 +4045,7 @@ Start a check-up in the background. **Permission:** `ontologies:write`
 #### GET /ontologies/{id}/doctor/runs
 **Permission:** `ontologies:read`. Query: `page` (default 1), `pageSize` (default 50, at most 100).
 
-**Response (200):** `{ items, total, page, pageSize }`, run summaries with [`progress`](#progress-of-a-check-up), newest first. 404 ontology not found.
+**Response (200):** `{ items, total, page, pageSize, totalPages }`, run summaries with [`progress`](#progress-of-a-check-up), newest first. 404 ontology not found.
 
 #### GET /ontologies/{id}/doctor/runs/{runId}
 **Permission:** `ontologies:read`. The run summary with [`progress`](#progress-of-a-check-up). 404 run not found.
@@ -4013,7 +4098,7 @@ Start a check-up in the background. **Permission:** `ontologies:write`
 | `acknowledged` | `true`: only the findings acknowledged now; `false`: only the others |
 | `page`, `pageSize` | Default 1 and 50, `pageSize` at most 100 |
 
-**Response (200):** `{ items, total, page, pageSize, counts, groups }`. `items` are the findings that no other finding explains, ordered by severity, first concept (none last) and subject key, each with `foldedCount`. `counts` is for the whole run, whatever the filters. `acknowledged` is `{ until, byUserId }` while an acknowledgement is in force, else `null` (always `null` in an older run; `byUserId` is `null` once the user was deleted). `isNew` is `true` when the previous completed run does not have the finding; it is `false` without a previous run and for a finding carried from a full examination. `groups` is `[{ concept, domain, count }]` for the concepts that the `items` of this page belong to, not for the whole run (`concept: null` is the whole ontology, present when a finding of the page belongs to no concept). `count` covers all pages under the `severity`, `layer` and `acknowledged` filters, whatever the `concept` filter; a finding of two concepts counts in both. A client that shows several pages merges their groups by `concept`.
+**Response (200):** `{ items, total, page, pageSize, totalPages, counts, groups }`. `items` are the findings that no other finding explains, ordered by severity, first concept (none last) and subject key, each with `foldedCount`. `counts` is for the whole run, whatever the filters. `acknowledged` is `{ until, byUserId }` while an acknowledgement is in force, else `null` (always `null` in an older run; `byUserId` is `null` once the user was deleted). `isNew` is `true` when the previous completed run does not have the finding; it is `false` without a previous run and for a finding carried from a full examination. `groups` is `[{ concept, domain, count }]` for the concepts that the `items` of this page belong to, not for the whole run (`concept: null` is the whole ontology, present when a finding of the page belongs to no concept). `count` covers all pages under the `severity`, `layer` and `acknowledged` filters, whatever the `concept` filter; a finding of two concepts counts in both. A client that shows several pages merges their groups by `concept`.
 
 ```json
 {
@@ -5435,8 +5520,8 @@ The common codes; routes with their own codes list them in their sections.
 | `UNAUTHORIZED` | 401 | No valid token (missing, invalid or expired) |
 | `FORBIDDEN` | 403 | Missing permission, or the user is disabled |
 | `NOT_FOUND` | 404 | Requested resource not found |
-| `BAD_REQUEST` | 400 | Invalid request, schema validation included |
-| `VALIDATION_ERROR` | 400 | Invalid body on some benchmark and domain routes |
+| `BAD_REQUEST` | 400 | Invalid request, schema validation included (`details.fields`, see [Error Response](#error-response)) |
+| `VALIDATION_ERROR` | 400 | Invalid body on some benchmark suite and public pack routes |
 | `ONTOLOGY_NOT_AVAILABLE` | 409 | The ontology is switched off for the Data Agent, or being deleted |
 | `PAYLOAD_TOO_LARGE` | 413 | Request body over the route's transport limit |
 | `FILE_TOO_LARGE` | 413 | A storage upload over the size limit |

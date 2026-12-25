@@ -10,7 +10,7 @@ import {
   Optional,
 } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
-import { Prisma } from '@prisma/client';
+import { Prisma, type RunStatus } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { ModelQueryDto } from './dto/model-query.dto';
 import { UpdateModelDto } from './dto/update-model.dto';
@@ -62,6 +62,7 @@ import {
   StoredRun,
 } from './sources/run-selection';
 import { commitWithinBudget } from '../common/request-budget';
+import { totalPagesOf } from '../common/utils/paging';
 
 /** Who started a run is part of its progress. */
 const RUN_INCLUDE = { createdByUser: JOB_STARTER_SELECT } as const;
@@ -230,7 +231,7 @@ export class SemanticModelsService {
       total,
       page,
       pageSize,
-      totalPages: Math.ceil(total / pageSize),
+      totalPages: totalPagesOf(total, pageSize),
     };
   }
 
@@ -819,7 +820,7 @@ export class SemanticModelsService {
    * List all runs (paginated)
    */
   async listAllRuns(
-    opts: { page?: number; pageSize?: number; status?: string },
+    opts: { page?: number; pageSize?: number; status?: RunStatus },
   ) {
     const { page = 1, pageSize = 20, status } = opts;
     const skip = (page - 1) * pageSize;
@@ -841,11 +842,15 @@ export class SemanticModelsService {
     ]);
 
     const mapped = await this.mapListedRuns(runs);
+    const items = mapped.map((run, i) => ({ ...run, semanticModel: runs[i].semanticModel }));
     return {
-      runs: mapped.map((run, i) => ({ ...run, semanticModel: runs[i].semanticModel })),
+      items,
       total,
       page,
       pageSize,
+      totalPages: totalPagesOf(total, pageSize),
+      /** @deprecated `items` */
+      runs: items,
     };
   }
 

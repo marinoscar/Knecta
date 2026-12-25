@@ -1,9 +1,10 @@
-import { Body, Controller, Get, Headers, Param, ParseUUIDPipe, Post } from '@nestjs/common';
+import { Body, Controller, Get, Headers, Param, Post } from '@nestjs/common';
 import { ApiHeader, ApiOperation, ApiParam, ApiResponse } from '@nestjs/swagger';
 import { Auth } from '../../auth/decorators/auth.decorator';
 import { AcceptsLargeBody, LARGE_BODY_413, LARGE_BODY_DESCRIPTION } from '../../common/body-limit/large-body';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
+import { ParseUUIDPipe } from '../../common/pipes/parse-uuid.pipe';
 import type { RequestUser } from '../../auth/interfaces/authenticated-user.interface';
 import { CreateRegenerationRunDto } from '../dto/create-regeneration-run.dto';
 import { parseModelVersion } from '../elements/semantic-model-elements.service';

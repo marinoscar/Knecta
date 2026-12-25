@@ -8,12 +8,12 @@ import {
   Body,
   HttpCode,
   HttpStatus,
-  ParseUUIDPipe,
 } from '@nestjs/common';
 import { ApiOperation, ApiResponse, ApiParam } from '@nestjs/swagger';
 import { Auth } from '../auth/decorators/auth.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { PERMISSIONS } from '../common/constants/roles.constants';
+import { ParseUUIDPipe } from '../common/pipes/parse-uuid.pipe';
 import { LlmProviderService } from './llm-provider.service';
 import { LlmService } from './llm.service';
 import { CreateLlmProviderDto } from './dto/create-llm-provider.dto';

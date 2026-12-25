@@ -2,7 +2,6 @@ import {
   Controller,
   Get,
   Param,
-  ParseUUIDPipe,
 } from '@nestjs/common';
 import {
   ApiOperation,
@@ -13,6 +12,7 @@ import {
 import { DiscoveryService } from './discovery.service';
 import { Auth } from '../auth/decorators/auth.decorator';
 import { PERMISSIONS } from '../common/constants/roles.constants';
+import { ParseUUIDPipe } from '../common/pipes/parse-uuid.pipe';
 import { ApiTag } from '../openapi/api-tags';
 import { ApiBareData } from '../openapi/response-schema';
 import { ColumnInfoSchema, DatabaseInfoSchema, SchemaInfoSchema, TableInfoSchema } from '../connections/connections.responses';

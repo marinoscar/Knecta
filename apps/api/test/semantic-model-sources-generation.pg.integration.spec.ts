@@ -243,6 +243,52 @@ describeSourcesPg('Generation over two PostgreSQL databases (integration, #644, 
     });
   });
 
+  describe('a database other than the one saved on the connection (#892)', () => {
+    /** Both databases have the tables; the number of orders tells which one was read. */
+    const ORDERS_IN_B = 9 + 11;
+
+    it('is the one the run lists, profiles, proves and dry-runs, and the source of the model', async () => {
+      const b = await openClient(DB_B);
+      await b.query(`INSERT INTO shop.orders SELECT i, 1 + i % 3, 'zq-status-b', 10 * i FROM generate_series(10, 20) i`);
+      const spy = spies();
+      const profile = jest.spyOn(discovery, 'profileColumnStats');
+      const columns = jest.spyOn(discovery, 'listColumns');
+      for (const s of [...Object.values(spy), profile, columns]) s.mockClear();
+      try {
+        // Alpha is saved on A
+        const result = await generate('Another database', selection(connA, DB_B));
+
+        expect(result.run.status).toBe('completed');
+        expect((result.run.report as any).datasets.failed).toEqual([]);
+        expect((await sourcesOf(result.model!.id)).map((s) => [s.connectionId, s.databaseName])).toEqual([[connA, DB_B]]);
+        expect(definition(result.model).datasets.map((d: any) => [d.name, d.source])).toEqual([
+          ['orders', `${DB_B}.shop.orders`],
+          ['customers', `${DB_B}.shop.customers`],
+        ]);
+
+        // Every read named B, and the rows profiled are those of B
+        const places = [...profile.mock.calls, ...columns.mock.calls, ...spy.proof.mock.calls].map(([connectionId, database]) => `${connectionId} ${database}`);
+        expect(new Set(places)).toEqual(new Set([`${connA} ${DB_B}`]));
+        const profiled = await Promise.all(profile.mock.results.map((r) => r.value));
+        const orders = profiled.filter((_, i) => profile.mock.calls[i][3] === 'orders').map((r) => r.data.sampledRows);
+        expect(new Set(orders)).toEqual(new Set([ORDERS_IN_B]));
+
+        const elements = await prisma.semanticModelElement.findMany({ where: { semanticModelId: result.model!.id } });
+        const proven = elements.filter((e) => e.kind === 'relationship');
+        expect(proven).toHaveLength(1);
+        expect(proven[0].checkStatus).toBe('passed');
+        expect(elements.find((e) => e.kind === 'metric' && e.key === 'first_ratio')).toMatchObject({ checkStatus: 'passed' });
+        expect(spy.validate.mock.calls.length).toBeGreaterThan(0);
+        expect(new Set(spy.validate.mock.calls.map(([connectionId, , database]) => `${connectionId} ${database}`))).toEqual(new Set([`${connA} ${DB_B}`]));
+      } finally {
+        await b.query('DELETE FROM shop.orders WHERE id > 9');
+        await b.end();
+        profile.mockRestore();
+        columns.mockRestore();
+      }
+    });
+  });
+
   describe('a database that cannot be reached', () => {
     it('fails only its tables with discovery_failed and names the source', async () => {
       const result = await generate('One down', [...selection(connA, DB_A), ...selection(connDown, DB_B)]);

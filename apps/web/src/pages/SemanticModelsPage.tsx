@@ -205,7 +205,7 @@ export default function SemanticModelsPage() {
       status: runsStatusFilter || undefined,
     });
     if (load !== runsLoad.current) return;
-    setRuns(result.runs);
+    setRuns(result.items);
     setRunsTotal(result.total);
   }, [runsPage, runsPageSize, runsStatusFilter]);
 

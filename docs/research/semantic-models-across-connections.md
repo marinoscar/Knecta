@@ -2,6 +2,8 @@
 
 **Date:** 2026-12-23. **Status:** design record of epic [#635](https://github.com/marinoscar/knecta/issues/635). Routes and changes are described as **planned**; how the product behaves today, including the parts already built, is in the specs.
 
+**Note (2026-12-25).** Epic [#890](https://github.com/marinoscar/knecta/issues/890) replaced part of section 10. Step 1 of the wizard is now three screens (sources, databases, tables) with a bar at the bottom, not the tree, chips and three panels. A new connection is created on its own page (`/connections/new`), not in a dialog. A connection's saved database is a default, not a limit. Mock 01 is replaced by [the table picker mocks](../ux/mocks/semantic-model-table-picker/README.md). The text below is kept as written; how the product behaves is in [SEMANTIC-MODELS.md](../specs/SEMANTIC-MODELS.md).
+
 This is the reference for child issues [#636](https://github.com/marinoscar/knecta/issues/636) to [#650](https://github.com/marinoscar/knecta/issues/650). It is binding: build from it. Where an issue or a mock differs from this document, this document wins; section 20 lists the points where it does. How the product behaves today is in [SEMANTIC-MODELS.md](../specs/SEMANTIC-MODELS.md).
 
 **Mocks:** [gallery](../ux/mocks/semantic-model-connections/README.md), three screens in the dark theme. The data in them is invented.

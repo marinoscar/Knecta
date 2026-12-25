@@ -14,8 +14,13 @@ export class DeviceSessionDto {
  * Paginated response DTO for device sessions
  */
 export class DeviceSessionsResponseDto {
-  sessions!: DeviceSessionDto[];
+  items!: DeviceSessionDto[];
   total!: number;
   page!: number;
+  pageSize!: number;
+  totalPages!: number;
+  /** @deprecated `items` */
+  sessions!: DeviceSessionDto[];
+  /** @deprecated `pageSize` */
   limit!: number;
 }

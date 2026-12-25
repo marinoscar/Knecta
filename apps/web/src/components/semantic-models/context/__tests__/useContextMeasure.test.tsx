@@ -124,7 +124,7 @@ describe('measuring a context', () => {
   it.each([
     ['a server failure', new ApiError('boom', 500), 'The size of the context could not be checked. You can go on: the run checks it before it starts.'],
     ['a network failure', new TypeError('failed to fetch'), 'The size of the context could not be checked. You can go on: the run checks it before it starts.'],
-    ['400', new ApiError('bad', 400), 'The context holds a character that cannot be stored (a NUL, or half of a character pair). Saving will be refused until it is removed.'],
+    ['a 400 without fields', new ApiError('Send either parts or text', 400), 'The size of the context could not be checked. Send either parts or text'],
   ])('does not block after %s, says so, and can ask again', async (_name, error, words) => {
     const { result } = hook(draftOfText('text'));
     await refuse(0, error);
@@ -134,6 +134,31 @@ describe('measuring a context', () => {
     await act(async () => void result.current.retry());
     await reply(1);
     expect(result.current).toMatchObject({ status: 'measured', error: null });
+  });
+
+  describe('a 400 that names fields', () => {
+    const unstorable = 'The text holds a character that cannot be stored.';
+    const refusal = (...fields: unknown[]) => new ApiError('Validation failed: the API words', 400, 'BAD_REQUEST', { fields });
+    const at = (path: string, message = unstorable) => ({ path, message, code: 'custom' });
+    const files = () =>
+      createContextDraft([
+        { kind: 'text', title: '', text: 'main' },
+        { kind: 'file', title: 'glossary.md', text: 'a' },
+        { kind: 'file', title: 'codes.csv', text: 'b' },
+      ]);
+
+    it.each([
+      ['the file', [at('parts.1.text')], `glossary.md: ${unstorable} Saving will be refused until this is corrected.`],
+      ['every file with the same problem once', [at('parts.1.text'), at('parts.1.title'), at('parts.2.text')], `glossary.md, codes.csv: ${unstorable} Saving will be refused until this is corrected.`],
+      ['a text that has no title', [at('parts.0.text')], `Text without a name: ${unstorable} Saving will be refused until this is corrected.`],
+      ['what the API says when it is not about a part', [at('parts.1.text'), at('columns', 'Too big')], 'The size of the context could not be checked. Validation failed: the API words'],
+      ['what the API says when the fields are of another shape', ['parts.1.text'], 'The size of the context could not be checked. Validation failed: the API words'],
+      ['what the API says when no field is listed', [], 'The size of the context could not be checked. Validation failed: the API words'],
+    ])('shows %s', async (_name, fields, words) => {
+      const { result } = hook(files());
+      await refuse(0, refusal(...fields));
+      expect(result.current).toMatchObject({ status: 'failed', error: words });
+    });
   });
 
   it.each([

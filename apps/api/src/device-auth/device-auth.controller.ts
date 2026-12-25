@@ -191,24 +191,31 @@ export class DeviceAuthController {
     example: 1,
   })
   @ApiQuery({
+    name: 'pageSize',
+    required: false,
+    description: 'Items per page (default 10)',
+    example: 10,
+  })
+  @ApiQuery({
     name: 'limit',
     required: false,
-    description: 'Page size',
-    example: 10,
+    deprecated: true,
+    description: 'Older name of `pageSize`, which wins when both are given',
   })
   @ApiBareData(DeviceSessionPageSchema, { description: 'List of device sessions' })
   async getSessions(
     @CurrentUser() user: RequestUser,
     @Query('page') page?: string,
+    @Query('pageSize') pageSize?: string,
     @Query('limit') limit?: string,
   ): Promise<{ data: DeviceSessionsResponseDto }> {
     const pageNum = page ? parseInt(page, 10) : 1;
-    const limitNum = limit ? parseInt(limit, 10) : 10;
+    const pageSizeNum = parseInt(pageSize || limit || '10', 10);
 
     const result = await this.deviceAuthService.getUserDeviceSessions(
       user.id,
       pageNum,
-      limitNum,
+      pageSizeNum,
     );
 
     return { data: result };

@@ -24,6 +24,16 @@ describe('redactUrl (BO.8)', () => {
     expect(redactUrl(undefined)).toBe('');
   });
 
+  it.each(['google', 'microsoft'])('redacts what %s sends back to the sign-in callback (#877)', (provider) => {
+    const callback = `/api/auth/${provider}/callback`;
+    expect(redactUrl(`${callback}?code=4%2F0Ab&state=s3cret&scope=email`)).toBe(
+      `${callback}?code=${REDACTED}&state=${REDACTED}&scope=email`,
+    );
+    expect(redactUrl(`${callback}?error=access_denied&error_description=typed&state=s`)).toBe(
+      `${callback}?error=${REDACTED}&error_description=${REDACTED}&state=${REDACTED}`,
+    );
+  });
+
   it('the Fastify request serializer redacts the URL', () => {
     const out = FASTIFY_LOGGER_OPTIONS.serializers.req({
       method: 'GET',

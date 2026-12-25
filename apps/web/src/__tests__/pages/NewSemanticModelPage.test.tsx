@@ -8,8 +8,8 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { delay, http } from 'msw';
 import { server } from '../mocks/server';
 import {
-  ALL_PERMISSIONS, LAKE, WAREHOUSE, click, fail, findTreeRow, ok, openWarehouse, ref, renderWizard,
-  goToGenerate, retryOf, serveCatalog, tableBox, treeRow, type, type FakeConnection,
+  ALL_PERMISSIONS, LAKE, WAREHOUSE, bar, card, click, closeReview, fail, findCard, findDatabase, ok, openWarehouse, ref, renderWizard,
+  goToGenerate, retryOf, review, serveCatalog, tableBox, type, type FakeConnection,
 } from '../components/semantic-models/wizard/fixtures';
 
 const mockNavigate = vi.fn();
@@ -70,7 +70,7 @@ describe('steps', () => {
     renderWizard();
     const steps = screen.getByLabelText('Steps');
     for (const label of ['Choose tables', 'Name and context', 'Generate']) expect(within(steps).getByText(label)).toBeInTheDocument();
-    expect(await findTreeRow('Warehouse')).toBeInTheDocument();
+    expect(await findCard('Warehouse')).toBeInTheDocument();
     expect(nextToName()).toBeDisabled();
     expect(screen.queryByRole('textbox', { name: /model name/i })).not.toBeInTheDocument();
   });
@@ -95,7 +95,8 @@ describe('steps', () => {
     type('Model name *', 'Sales');
     fireEvent.change(contextField(), { target: { value: 'Amounts are in cents.' } });
     click('Back to tables');
-    expect(await screen.findByRole('list', { name: 'Selected tables of Warehouse' })).toBeInTheDocument();
+    // The same screen, with the same selection
+    await waitFor(() => expect(tableBox('orders')).toBeChecked());
     fireEvent.click(nextToName());
     expect(nameField()).toHaveValue('Sales');
     expect(contextField()).toHaveValue('Amounts are in cents.');
@@ -128,16 +129,16 @@ describe('starting a run', () => {
     expect(log.runs).toStrictEqual([{ name: 'My Sales Model', selection: [ref('orders')] }]);
   });
 
-  it('sends the tables of two connections picked without choosing one first, both under "Selected"', async () => {
+  it('sends the tables of two sources, added one after the other', async () => {
     const log = serveCatalog({ connections: [WAREHOUSE, LAKE] });
     renderWizard();
-    await screen.findByRole('tree');
-    fireEvent.click(screen.getByLabelText('Search all connections'));
-    type('Search tables', 'orders');
-    fireEvent.click(await screen.findByLabelText('Select orders, Warehouse, sales / public', {}, { timeout: 3000 }));
-    fireEvent.click(screen.getByLabelText('Select orders, Lake, raw / Top folder'));
-    expect(screen.getByRole('list', { name: 'Selected tables of Warehouse' })).toBeInTheDocument();
-    expect(screen.getByRole('list', { name: 'Selected tables of Lake' })).toBeInTheDocument();
+    await openWarehouse();
+    fireEvent.click(tableBox('orders'));
+    click('Add from another source');
+    fireEvent.click(card('Lake'));
+    fireEvent.click(await findDatabase('raw'));
+    fireEvent.click(await screen.findByLabelText('Select orders, Lake, raw / Top folder'));
+    expect(bar()).toHaveTextContent('2 tables from 2 sources');
     fireEvent.click(nextToName());
     type('Model name *', 'Both');
     await goToGenerate();
@@ -153,9 +154,9 @@ describe('starting a run', () => {
     const log = serveCatalog({ connections: [LAKE], imports: [{ id: 'import-ready-1', connectionId: 'lake' }] });
     const table = ref('orders', { connectionId: 'lake', database: 'raw', schema: '_root' });
     renderWizard({ state: retryOf([table]) });
-    // The import list has answered once the tree labels the connection
+    // The import list has answered once the card labels the connection
     fireEvent.click(await screen.findByRole('button', { name: 'Back to tables' }));
-    await waitFor(() => expect(treeRow('Lake')).toHaveAccessibleName(/Data import/));
+    await waitFor(() => expect(card('Lake')).toHaveAccessibleName(/Data import/));
     fireEvent.click(nextToName());
     await goToGenerate();
     fireEvent.click(startButton());
@@ -167,7 +168,7 @@ describe('starting a run', () => {
     const log = serveCatalog({ connections: [LAKE, WAREHOUSE], imports: [{ id: 'import-ready-1', connectionId: 'lake' }] });
     renderWizard({ state: retryOf([ref('orders', { connectionId: 'lake', database: 'raw', schema: '_root' }), ref('orders')]) });
     fireEvent.click(await screen.findByRole('button', { name: 'Back to tables' }));
-    await waitFor(() => expect(treeRow('Lake')).toHaveAccessibleName(/Data import/));
+    await waitFor(() => expect(card('Lake')).toHaveAccessibleName(/Data import/));
     fireEvent.click(nextToName());
     await goToGenerate();
     fireEvent.click(startButton());
@@ -239,7 +240,7 @@ describe('a run that cannot be created', () => {
     expect(alert).toHaveTextContent(words);
     expect(within(alert).queryByRole('button', { name: 'Test the connection' })).not.toBeInTheDocument();
     fireEvent.click(within(alert).getByRole('button', { name: 'Change tables' }));
-    expect(await screen.findByRole('list', { name: 'Selected tables of Warehouse' })).toBeInTheDocument();
+    await waitFor(() => expect(bar()).toHaveTextContent('1 table from 1 source'));
   });
 
   it('says the user may not, without offering other tables', async () => {
@@ -332,7 +333,7 @@ describe('a retried run (SMQ.14)', () => {
   it('starts at the tables when it brings none', async () => {
     serveCatalog();
     renderWizard({ state: old({ selectedTables: [] }) });
-    await findTreeRow('Warehouse');
+    await findCard('Warehouse');
     expect(screen.queryByRole('textbox', { name: /model name/i })).not.toBeInTheDocument();
     expect(nextToName()).toBeDisabled();
   });
@@ -344,11 +345,16 @@ describe('a retried run (SMQ.14)', () => {
   ])('goes back to the tables when its connection %s', async (_label, connections, words) => {
     const log = serveCatalog({ connections });
     renderWizard({ state: old() });
-    expect(await screen.findByText(words)).toBeInTheDocument();
+    expect(await screen.findByText('Some tables come from a connection Knecta cannot read. Remove them to go on.')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Where are the tables?' })).toBeInTheDocument();
     expect(screen.queryByRole('textbox', { name: /model name/i })).not.toBeInTheDocument();
     expect(nextToName()).toBeDisabled();
     expect(log.tree).toEqual([]);
+    await review();
+    expect(screen.getByText(words)).toBeInTheDocument();
     click(/^Remove all tables of/);
     expect(screen.queryByText(words)).not.toBeInTheDocument();
+    await closeReview();
+    expect(screen.queryByText(/Remove them to go on/)).not.toBeInTheDocument();
   });
 });

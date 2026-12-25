@@ -6,6 +6,8 @@ import { server } from '../mocks/server';
 import { AuthProvider, useAuth } from '../../contexts/AuthContext';
 import { ReactNode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
+import { createContextDraft } from '../../components/semantic-models/context/contextDraft';
+import { readWizardDraft, writeWizardDraft } from '../../components/semantic-models/wizard/wizardDraft';
 
 // Wrapper for hooks that need AuthProvider
 function createAuthWrapper() {
@@ -155,6 +157,24 @@ describe('AuthContext', () => {
 
       expect(result.current.isAuthenticated).toBe(false);
       expect(result.current.user).toBeNull();
+    });
+
+    it('forgets the draft of the semantic model wizard on sign-out, not before', async () => {
+      server.use(http.post('*/api/auth/refresh', () => HttpResponse.json({ accessToken: 'test-token', expiresIn: 900 })));
+      const { result } = renderHook(() => useAuth(), { wrapper: createAuthWrapper() });
+      await waitFor(() => expect(result.current.isAuthenticated).toBe(true));
+      const draft = { selection: new Map(), place: { screen: 'sources' as const }, step: 1, name: 'Ventas', description: '', context: createContextDraft() };
+      writeWizardDraft(draft);
+
+      await act(async () => {
+        await result.current.refreshUser();
+      });
+      expect(readWizardDraft()).toBe(draft);
+
+      await act(async () => {
+        await result.current.logout();
+      });
+      expect(readWizardDraft()).toBeNull();
     });
   });
 

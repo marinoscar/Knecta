@@ -9,6 +9,7 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AddEmailDto } from './dto/add-email.dto';
 import { AllowlistQueryDto } from './dto/allowlist-query.dto';
+import { totalPagesOf } from '../common/utils/paging';
 
 @Injectable()
 export class AllowlistService {
@@ -66,7 +67,7 @@ export class AllowlistService {
       total,
       page,
       pageSize,
-      totalPages: Math.ceil(total / pageSize),
+      totalPages: totalPagesOf(total, pageSize),
     };
   }
 

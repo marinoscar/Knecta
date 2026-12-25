@@ -1,10 +1,11 @@
-import { Controller, Logger, Param, ParseUUIDPipe, Post, Res } from '@nestjs/common';
+import { Controller, Logger, Param, Post, Res } from '@nestjs/common';
 import { ApiExcludeController, ApiOperation, ApiParam, ApiResponse } from '@nestjs/swagger';
 import { FastifyReply } from 'fastify';
 import { Auth } from '../auth/decorators/auth.decorator';
 import { PERMISSIONS } from '../common/constants/roles.constants';
 import { openSseStream } from '../common/sse/sse-stream';
 import { errorKind } from '../common/utils/error-kind';
+import { ParseUUIDPipe } from '../common/pipes/parse-uuid.pipe';
 import { DataImportsService } from './data-imports.service';
 import { DataImportStreamEvent } from './data-imports.types';
 

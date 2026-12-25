@@ -46,6 +46,7 @@ import {
   type BuildClaim,
 } from './build/ontology-build.service';
 import { assertModelNotDeleting, holdModelUnlessDeleting } from '../semantic-models/deletion/model-deletion-guard';
+import { totalPagesOf } from '../common/utils/paging';
 
 /**
  * What the list, get and availability routes load with an ontology: its
@@ -190,7 +191,7 @@ export class OntologiesService {
       total,
       page,
       pageSize,
-      totalPages: Math.ceil(total / pageSize),
+      totalPages: totalPagesOf(total, pageSize),
     };
   }
 

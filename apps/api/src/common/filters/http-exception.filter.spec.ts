@@ -1,4 +1,6 @@
-import { ArgumentsHost, HttpException, HttpStatus } from '@nestjs/common';
+import { ArgumentsHost, HttpException, HttpStatus, Logger } from '@nestjs/common';
+import { ZodValidationException, validate } from 'nestjs-zod';
+import { z, ZodError } from 'zod';
 import { HttpExceptionFilter } from './http-exception.filter';
 
 describe('HttpExceptionFilter', () => {
@@ -166,6 +168,57 @@ describe('HttpExceptionFilter', () => {
           message: 'Internal error',
         }),
       );
+    });
+  });
+
+  describe('A request that does not validate', () => {
+    const schema = z.object({ role: z.enum(['admin', 'viewer']), flags: z.record(z.boolean()) }).strict();
+    const refused = (value: unknown): unknown => {
+      try {
+        validate(value, schema);
+      } catch (exception) {
+        return exception;
+      }
+      throw new Error('The value validates');
+    };
+
+    it('answers 400 and names the fields', () => {
+      filter.catch(refused({ flags: { a: 1 } }), mockHost);
+
+      expect(mockResponse.code).toHaveBeenCalledWith(400);
+      expect(mockResponse.send).toHaveBeenCalledWith({
+        statusCode: 400,
+        code: 'BAD_REQUEST',
+        message: 'Validation failed: role: Required; flags.a: Expected boolean, received number',
+        details: {
+          fields: [
+            { path: 'role', message: 'Required', code: 'invalid_type' },
+            { path: 'flags.a', message: 'Expected boolean, received number', code: 'invalid_type' },
+          ],
+        },
+        timestamp: expect.any(String),
+        path: '/api/test',
+      });
+    });
+
+    it('logs no value, problem text or path', () => {
+      const lines: unknown[] = [];
+      const spies = (['log', 'warn', 'error', 'debug', 'verbose'] as const).map((level) =>
+        jest.spyOn(Logger.prototype, level).mockImplementation((...args: unknown[]) => void lines.push(...args)),
+      );
+
+      const exception = refused({ role: 'VALUE', flags: { PATHKEY: 1 }, UNKNOWNKEY: 1 });
+      filter.catch(exception, mockHost);
+      spies.forEach((spy) => spy.mockRestore());
+
+      expect(exception).toBeInstanceOf(ZodValidationException);
+      expect(lines).toEqual(['GET /api/test - 400: Validation failed']);
+    });
+
+    it('does not turn a ZodError of internal data into a 400', () => {
+      filter.catch(new ZodError([]), mockHost);
+
+      expect(mockResponse.code).toHaveBeenCalledWith(500);
     });
   });
 

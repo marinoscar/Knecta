@@ -327,7 +327,7 @@ describe('the list of semantic models', () => {
       }),
       http.get('*/api/semantic-models/runs', ({ request }) => {
         expect(new URL(request.url).searchParams.get('status')).toBe('executing');
-        return HttpResponse.json({ data: { runs: live, total: live.length, page: 1, pageSize: 50 } });
+        return HttpResponse.json({ data: { items: live, total: live.length, page: 1, pageSize: 50, totalPages: 1 } });
       }),
     );
   });
@@ -374,9 +374,9 @@ describe('the Runs list', () => {
     serveCatalog();
     server.use(
       http.get('*/api/semantic-models/runs', ({ request }) => {
-        if (new URL(request.url).searchParams.get('status')) return HttpResponse.json({ data: { runs: [], total: 0, page: 1, pageSize: 50 } });
+        if (new URL(request.url).searchParams.get('status')) return HttpResponse.json({ data: { items: [], total: 0, page: 1, pageSize: 50, totalPages: 1 } });
         lists += 1;
-        return listStatus === 200 ? HttpResponse.json({ data: { runs: [run], total: 1, page: 1, pageSize: 20 } }) : HttpResponse.json({ message: 'no' }, { status: listStatus });
+        return listStatus === 200 ? HttpResponse.json({ data: { items: [run], total: 1, page: 1, pageSize: 20, totalPages: 1 } }) : HttpResponse.json({ message: 'no' }, { status: listStatus });
       }),
     );
   });

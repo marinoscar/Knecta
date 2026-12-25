@@ -6,7 +6,6 @@ import {
   HttpCode,
   HttpStatus,
   Param,
-  ParseUUIDPipe,
   Post,
 } from '@nestjs/common';
 import {
@@ -24,6 +23,7 @@ import { PatService } from './pat.service';
 import { ApiTag } from '../openapi/api-tags';
 import { ApiData } from '../openapi/response-schema';
 import { AccessTokenSchema, CreatedAccessTokenSchema } from './pat.responses';
+import { ParseUUIDPipe } from '../common/pipes/parse-uuid.pipe';
 
 /**
  * Personal Access Tokens: any signed-in user manages their own tokens.

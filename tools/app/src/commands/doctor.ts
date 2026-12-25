@@ -105,6 +105,8 @@ interface Page<T> {
   total: number;
   page: number;
   pageSize: number;
+  /** Absent from an older API. */
+  totalPages?: number;
 }
 
 export const FAIL_ON_LEVELS = ['breaking', 'degraded'] as const;
@@ -543,7 +545,7 @@ export const SAME_RESULT: Readonly<Record<string, readonly string[]>> = {
     'source_unresolved',
     'column_missing',
   ],
-  metric_dry_run_inconclusive: ['no_expression', 'parse_error', 'cross_source_metric', 'source_unresolved', 'dry_run_not_built', 'unsupported_engine'],
+  metric_dry_run_inconclusive: ['no_expression', 'parse_error', 'cross_source_metric', 'source_unresolved', 'dry_run_not_built', 'unsupported_engine', 'input_type_not_supported'],
   verified_query_dry_run_inconclusive: [
     'verified_query_cross_source',
     'verified_query_source_invalid',
@@ -551,14 +553,18 @@ export const SAME_RESULT: Readonly<Record<string, readonly string[]>> = {
     'dry_run_skipped',
     'unsupported_engine',
     'query_dataset_not_supported_yet',
+    'input_type_not_supported',
   ],
-  query_dry_run_inconclusive: ['query_dataset_not_supported_yet', 'unsupported_engine', 'not_supported'],
-  query_key_inconclusive: ['no_primary_key'],
+  query_dry_run_inconclusive: ['query_dataset_not_supported_yet', 'unsupported_engine', 'not_supported', 'input_type_not_supported'],
+  query_key_inconclusive: ['no_primary_key', 'input_type_not_supported'],
   examination_incomplete: ['over_limit'],
 };
 
+/** Only a `rerun_checkup` is replaced: another treatment, such as `change_query_input`, already says what to do. */
 const rerunCannotHelp = (f: DoctorFinding) =>
-  Object.prototype.hasOwnProperty.call(SAME_RESULT, f.code) && SAME_RESULT[f.code].includes(String(f.evidence?.reason));
+  f.treatment.action === 'rerun_checkup' &&
+  Object.prototype.hasOwnProperty.call(SAME_RESULT, f.code) &&
+  SAME_RESULT[f.code].includes(String(f.evidence?.reason));
 
 /** Reasons that only a model with several connections has, in the words of the API's `finding-text.ts`. */
 export const SOURCE_REASONS: Readonly<Record<string, string>> = {

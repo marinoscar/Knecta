@@ -1,8 +1,9 @@
-import { Controller, Headers, HttpCode, HttpStatus, Param, ParseUUIDPipe, Post } from '@nestjs/common';
+import { Controller, Headers, HttpCode, HttpStatus, Param, Post } from '@nestjs/common';
 import { ApiHeader, ApiOperation, ApiParam, ApiResponse } from '@nestjs/swagger';
 import { Auth } from '../../auth/decorators/auth.decorator';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
+import { ParseUUIDPipe } from '../../common/pipes/parse-uuid.pipe';
 import { parseModelVersion } from './semantic-model-elements.service';
 import { RelationshipRecheckService } from './relationship-recheck.service';
 import { MetricRecheckService } from './metric-recheck.service';

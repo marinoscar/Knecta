@@ -880,7 +880,7 @@ describe('SemanticModelsPage', () => {
         live = [starting, ofDeleted];
         runsDown = false;
         server.use(
-          http.get('*/api/semantic-models/runs', () => (runsDown ? new HttpResponse(null, { status: 503 }) : HttpResponse.json({ data: { runs: live, total: live.length, page: 1, pageSize: 50 } }))),
+          http.get('*/api/semantic-models/runs', () => (runsDown ? new HttpResponse(null, { status: 503 }) : HttpResponse.json({ data: { items: live, total: live.length, page: 1, pageSize: 50, totalPages: 1 } }))),
         );
       });
 
@@ -1092,7 +1092,7 @@ describe('SemanticModelsPage', () => {
         http.get('*/api/semantic-models/runs', () =>
           HttpResponse.json({
             data: {
-              runs: [
+              items: [
                 { ...baseRun, id: 'run-live', status: 'executing' },
                 { ...baseRun, id: 'run-done', status: 'completed', semanticModelId: 'model-1', completedAt: '2026-12-21T09:05:00Z' },
                 { ...baseRun, id: 'run-failed', status: 'failed', errorMessage: 'boom' },
@@ -1100,6 +1100,7 @@ describe('SemanticModelsPage', () => {
               total: 3,
               page: 1,
               pageSize: 20,
+              totalPages: 1,
             },
           }),
         ),
@@ -1181,7 +1182,7 @@ describe('SemanticModelsPage', () => {
         access.connections = true;
         server.use(
           http.get('*/api/catalog/connections', () => HttpResponse.json({ data: [{ id: 'conn-1', name: 'Sales warehouse' }, { id: 'conn-2', name: 'CRM lake' }] })),
-          http.get('*/api/semantic-models/runs', () => HttpResponse.json({ data: { runs: [several, { ...baseRun, id: 'run-old', status: 'cancelled' }], total: 2, page: 1, pageSize: 20 } })),
+          http.get('*/api/semantic-models/runs', () => HttpResponse.json({ data: { items: [several, { ...baseRun, id: 'run-old', status: 'cancelled' }], total: 2, page: 1, pageSize: 20, totalPages: 1 } })),
           http.get('*/api/semantic-models/runs/:runId', () => HttpResponse.json({ data: several })),
         );
       });
@@ -1218,7 +1219,7 @@ describe('SemanticModelsPage', () => {
             read += 1;
             return HttpResponse.json({ data: [] });
           }),
-          http.get('*/api/semantic-models/runs', () => HttpResponse.json({ data: { runs: [{ ...several, sources }], total: 1, page: 1, pageSize: 20 } })),
+          http.get('*/api/semantic-models/runs', () => HttpResponse.json({ data: { items: [{ ...several, sources }], total: 1, page: 1, pageSize: 20, totalPages: 1 } })),
         );
         const user = userEvent.setup();
         render(<SemanticModelsPage />);
@@ -1240,7 +1241,7 @@ describe('SemanticModelsPage', () => {
       server.use(
         http.get('*/api/semantic-models/runs', () =>
           HttpResponse.json({
-            data: { runs: [{ ...baseRun, id: 'run-live', status: 'executing' }, failedRun, { ...baseRun, id: 'run-cancelled', status: 'cancelled' }], total: 3, page: 1, pageSize: 20 },
+            data: { items: [{ ...baseRun, id: 'run-live', status: 'executing' }, failedRun, { ...baseRun, id: 'run-cancelled', status: 'cancelled' }], total: 3, page: 1, pageSize: 20, totalPages: 1 },
           }),
         ),
       );

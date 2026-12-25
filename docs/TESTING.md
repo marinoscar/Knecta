@@ -609,6 +609,7 @@ render(
 |-----|------------------------|--------------|
 | Agent Instructions Sync and Script Tests | `AGENTS.md`, `CLAUDE.md`, `scripts/**` | `node scripts/check-agent-sync.mjs`, `npm run test:scripts` |
 | Typecheck | `apps/api/**`, `apps/web/**`, `package.json`, `package-lock.json`, `tsconfig.base.json` | Prisma generate and the API typecheck when the API paths changed; the web typecheck when the web paths changed. No test shard runs a typecheck |
+| CLI Tests | `tools/app/**`, `apps/api/src/ontologies/doctor/finding-text.ts`, `apps/api/src/ontologies/doctor/doctor.types.ts` and the same root files | The CLI (`tools/app`) typecheck and Jest tests |
 | API Tests (1/2 and 2/2) | `apps/api/**` and the same root files | Prisma generate, API Jest tests in 2 shards |
 | Official Ossie Validator | `apps/api/src/semantic-models/**`, `apps/api/src/ontologies/business/**`, `apps/api/src/benchmarks/packs/**`, `apps/api/test/conformance/**`, the script and the same root files | `node scripts/ossie-conformance.mjs` (see "Official Ossie Validator") |
 | Benchmarks End to End (fake model) | `apps/api/**` and the same root files | The benchmarks end-to-end test on PostgreSQL 16 and Neo4j 5 service containers (see "End-to-end test (fake model)") |
@@ -634,6 +635,13 @@ Run one shard locally:
 ```bash
 npm run test:run --workspace=web -- --shard=1/6
 npm test --workspace=api -- --shard=1/2
+```
+
+The CLI tests read two files of the API, so the "CLI Tests" job also runs when one of them changes. If a CLI test reads another file outside `tools/app`, add that file to the `cli` path filter. Run the job locally:
+
+```bash
+npm run typecheck --workspace=@enterprise/app-cli
+npm test --workspace=@enterprise/app-cli
 ```
 
 To add a job:

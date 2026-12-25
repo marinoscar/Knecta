@@ -24,7 +24,7 @@ import {
   rowEstimateOf,
 } from '../semantic-models/catalog/catalog-listing';
 import type { CatalogRead } from '../semantic-models/regeneration/schema-drift';
-import { CachedDiscovery, CatalogConnection, databasesToRead } from './cached-discovery';
+import { CachedDiscovery, CatalogConnection, databasesToBrowse, databasesToRead, savedDatabase } from './cached-discovery';
 import { comparatorFor } from './sort-tables';
 import type {
   CatalogColumnsQuery,
@@ -34,6 +34,7 @@ import type {
   CatalogTableType,
   CatalogTreeQuery,
 } from './dto/catalog.dto';
+import { totalPagesOf } from '../common/utils/paging';
 
 /** Requests per user and minute, over all catalog routes. */
 export const CATALOG_RATE_LIMIT = 120;
@@ -61,8 +62,13 @@ export interface CatalogConnectionItem {
 
 export type CatalogPartialReason = CatalogReadReason | 'timeout';
 
+/** `saved_only`: the databases could not be listed, and the answer is the saved one alone. */
+export type CatalogListingStatus = { status: 'complete' } | { status: 'saved_only'; reason: CatalogPartialReason };
+
 export interface CatalogDatabases {
-  databases: { name: string }[];
+  /** `default` is there, and true, on the database saved on the connection only. */
+  databases: { name: string; default?: true }[];
+  listing: CatalogListingStatus;
 }
 
 export interface CatalogSchemas {
@@ -95,6 +101,7 @@ export interface CatalogTablesPage {
   total: number;
   page: number;
   pageSize: number;
+  totalPages: number;
   partial: CatalogPartial[];
 }
 
@@ -183,27 +190,17 @@ export class CatalogService {
   async tree(connectionId: string, query: CatalogTreeQuery): Promise<CatalogDatabases | CatalogSchemas> {
     const [connection] = await this.loadConnections([connectionId]);
     const started = Date.now();
-    const { databases, schemas } = await withTimeLimit(this.timeLimits.single, async (signal) => {
-      const discovery = this.discoveryOf(connection, { signal, refresh: query.refresh });
-      const names = itemsOf(await this.databasesOf(connection, discovery, signal));
-      if (query.database === undefined) return { databases: names, schemas: undefined };
-      const database = matchName(names, query.database);
-      if (database === undefined) {
-        throw new NotFoundException({
-          code: 'DATABASE_NOT_FOUND',
-          message: 'The connection has no such database, or its login may not read it',
-        });
-      }
-      const target = { connectionId, databaseName: database };
-      const read = await orTimedOut(signal, () => readSchemas(discovery, target, { signal }));
-      return { databases: [database], schemas: itemsOf(read).map((s) => s.name) };
-    });
-    if (!schemas) {
-      this.logger.log(`Catalog tree of connection ${connectionId}: ${databases.length} database(s) in ${Date.now() - started} ms`);
-      return { databases: databases.map((name) => ({ name })) };
-    }
+    const asked = query.database;
+    if (asked === undefined) return this.browseDatabases(connection, query.refresh);
 
-    const [database] = databases;
+    const { database, schemas } = await withTimeLimit(this.timeLimits.single, async (signal) => {
+      const discovery = this.discoveryOf(connection, { signal, refresh: query.refresh });
+      const name = await this.requireDatabase(connection, discovery, asked, signal);
+      const target = { connectionId, databaseName: name };
+      const read = await orTimedOut(signal, () => readSchemas(discovery, target, { signal }));
+      return { database: name, schemas: itemsOf(read).map((s) => s.name) };
+    });
+
     const target = { connectionId, databaseName: database };
     const counted = await withTimeLimit(this.timeLimits.perConnection, (signal) => {
       const discovery = this.discoveryOf(connection, { signal, refresh: query.refresh });
@@ -232,6 +229,7 @@ export class CatalogService {
       total: tables.length,
       page: query.page,
       pageSize: query.pageSize,
+      totalPages: totalPagesOf(tables.length, query.pageSize),
       partial,
     };
   }
@@ -265,16 +263,18 @@ export class CatalogService {
   async listColumns(query: CatalogColumnsQuery): Promise<ColumnInfo[]> {
     const [connection] = await this.loadConnections([query.connectionId]);
     const started = Date.now();
-    const read = await withTimeLimit(this.timeLimits.single, (signal) =>
-      orTimedOut(signal, () =>
+    const read = await withTimeLimit(this.timeLimits.single, async (signal) => {
+      const discovery = this.discoveryOf(connection, { signal });
+      const databaseName = await this.requireDatabase(connection, discovery, query.database, signal);
+      return orTimedOut(signal, () =>
         readTableColumns(
-          this.discoveryOf(connection, { signal }),
-          { connectionId: connection.id, databaseName: query.database },
+          discovery,
+          { connectionId: connection.id, databaseName },
           { schema: query.schema, table: query.table },
           { signal },
         ),
-      ),
-    );
+      );
+    });
     const columns = itemsOf(read);
     this.logger.log(`Catalog columns of connection ${connection.id}: ${columns.length} column(s) in ${Date.now() - started} ms`);
     return columns;
@@ -304,18 +304,72 @@ export class CatalogService {
     return new CachedDiscovery(this.discovery, this.cache, connection, options);
   }
 
-  /** The databases to read. Only Snowflake is asked for the listing when the connection has a database set (`databasesToRead`). */
-  private async databasesOf(connection: CatalogConnection, discovery: CachedDiscovery, signal: AbortSignal): Promise<CatalogRead<string>> {
-    let read: CatalogRead<string> = { status: 'checked', items: [] };
-    if (!connection.databaseName || connection.dbType === 'snowflake') {
-      const listed = await orTimedOut(signal, () => readDatabases(discovery, connection.id, { signal }));
-      read = listed.status === 'checked' ? { status: 'checked', items: listed.items.map((d) => d.name) } : listed;
-    }
+  /** Every database the login can read, with the saved one marked; the saved one alone when they cannot be listed. */
+  private async browseDatabases(connection: CatalogConnection, refresh: boolean): Promise<CatalogDatabases> {
+    const started = Date.now();
+    const read = await withTimeLimit(this.timeLimits.single, (signal) =>
+      this.listedDatabases(connection, this.discoveryOf(connection, { signal, refresh }), signal),
+    );
+    const saved = savedDatabase(connection, read.status === 'checked' ? read.items : []);
+    const names = read.status !== 'checked' && saved !== undefined ? [saved] : databasesToBrowse(connection, itemsOf(read));
+    const listing: CatalogListingStatus =
+      read.status === 'checked' ? { status: 'complete' } : { status: 'saved_only', reason: read.reasonCode as CatalogPartialReason };
+    this.logger.log(
+      `Catalog tree of connection ${connection.id}: ${names.length} database(s)` +
+        `${listing.status === 'saved_only' ? `, the saved one only (${listing.reason})` : ''} in ${Date.now() - started} ms`,
+    );
+    return { databases: names.map((name) => (name === saved ? { name, default: true as const } : { name })), listing };
+  }
+
+  /** The databases as the driver lists them: those the login can read. */
+  private async listedDatabases(connection: CatalogConnection, discovery: CachedDiscovery, signal: AbortSignal): Promise<CatalogRead<string>> {
+    const listed = await orTimedOut(signal, () => readDatabases(discovery, connection.id, { signal }));
+    return listed.status === 'checked' ? { status: 'checked', items: listed.items.map((d) => d.name) } : listed;
+  }
+
+  /** What a search that names no database reads. Only Snowflake is asked for the listing when the connection has one saved (`databasesToRead`). */
+  private async databasesToSearch(connection: CatalogConnection, discovery: CachedDiscovery, signal: AbortSignal): Promise<CatalogRead<string>> {
+    const read: CatalogRead<string> =
+      !connection.databaseName || connection.dbType === 'snowflake'
+        ? await this.listedDatabases(connection, discovery, signal)
+        : { status: 'checked', items: [] };
     const databases = databasesToRead(connection, read.status === 'checked' ? read.items : undefined);
     return databases ? { status: 'checked', items: databases } : read;
   }
 
-  /** Every match over the connections, unsorted, each connection within its own time limit. */
+  /**
+   * The database a request names, in its stored letter case: any the login can
+   * read, saved or not (#892). No item: there is none of that name. The saved
+   * one is accepted without the listing, so it is read also when the databases
+   * cannot be listed.
+   */
+  private async databaseNamed(
+    connection: CatalogConnection,
+    discovery: CachedDiscovery,
+    asked: string,
+    signal: AbortSignal,
+  ): Promise<CatalogRead<string>> {
+    if (connection.dbType !== 'snowflake' && connection.databaseName === asked) return { status: 'checked', items: [asked] };
+    const read = await this.listedDatabases(connection, discovery, signal);
+    const saved = savedDatabase(connection);
+    const known = read.status === 'checked' ? databasesToBrowse(connection, read.items) : saved === undefined ? [] : [saved];
+    const name = matchName(known, asked);
+    if (name !== undefined) return { status: 'checked', items: [name] };
+    return read.status === 'checked' ? { status: 'checked', items: [] } : read;
+  }
+
+  /** `databaseNamed`, or 404 `DATABASE_NOT_FOUND`; 503 when the databases could not be listed. */
+  private async requireDatabase(connection: CatalogConnection, discovery: CachedDiscovery, asked: string, signal: AbortSignal): Promise<string> {
+    const [name] = itemsOf(await this.databaseNamed(connection, discovery, asked, signal));
+    if (name === undefined) throw databaseNotFound();
+    return name;
+  }
+
+  /**
+   * Every match over the connections, unsorted, each connection within its own
+   * time limit. 404 `DATABASE_NOT_FOUND` when a database is named and none of
+   * the connections has it: one that has it, or could not say, is enough for a result.
+   */
   private async findTables(filter: CatalogTableFilter, refresh = false): Promise<{ tables: CatalogTableItem[]; partial: CatalogPartial[] }> {
     const connections = await this.loadConnections(filter.connectionIds);
     const started = Date.now();
@@ -327,6 +381,7 @@ export class CatalogService {
           ...(await withTimeLimit(this.timeLimits.perConnection, (signal) => this.findInConnection(connection, filter, signal, refresh))),
         })),
     );
+    if (results.length > 0 && results.every((r) => r.noSuchDatabase)) throw databaseNotFound();
     const tables = results.flatMap((r) => r.tables);
     const partial = results.flatMap(({ connectionId, reasons }) => {
       const reason = REASON_ORDER.find((r) => reasons.has(r));
@@ -343,7 +398,7 @@ export class CatalogService {
     filter: CatalogTableFilter,
     signal: AbortSignal,
     refresh: boolean,
-  ): Promise<{ tables: CatalogTableItem[]; reasons: Set<CatalogPartialReason> }> {
+  ): Promise<{ tables: CatalogTableItem[]; reasons: Set<CatalogPartialReason>; noSuchDatabase: boolean }> {
     const discovery = this.discoveryOf(connection, { signal, refresh });
     const reasons = new Set<CatalogPartialReason>();
     const itemsOrNone = <T>(read: CatalogRead<T>): T[] => {
@@ -353,7 +408,12 @@ export class CatalogService {
     };
     const q = filter.q?.toLowerCase();
 
-    const databases = wanted(itemsOrNone(await this.databasesOf(connection, discovery, signal)), filter.database);
+    const read =
+      filter.database === undefined
+        ? await this.databasesToSearch(connection, discovery, signal)
+        : await this.databaseNamed(connection, discovery, filter.database, signal);
+    const databases = itemsOrNone(read);
+    const noSuchDatabase = filter.database !== undefined && read.status === 'checked' && databases.length === 0;
     const perDatabase = await Promise.all(
       databases.map(async (databaseName) => {
         const target = { connectionId: connection.id, databaseName };
@@ -368,7 +428,7 @@ export class CatalogService {
         return perSchema.flat();
       }),
     );
-    return { tables: perDatabase.flat(), reasons };
+    return { tables: perDatabase.flat(), reasons, noSuchDatabase };
   }
 }
 
@@ -401,6 +461,13 @@ function wanted(names: string[], asked: string | undefined): string[] {
   if (asked === undefined) return names;
   const name = matchName(names, asked);
   return name === undefined ? [] : [name];
+}
+
+function databaseNotFound(): NotFoundException {
+  return new NotFoundException({
+    code: 'DATABASE_NOT_FOUND',
+    message: 'The connection has no such database, or its login may not read it',
+  });
 }
 
 /** The items of a read; 503 `CATALOG_UNAVAILABLE` when it failed. */

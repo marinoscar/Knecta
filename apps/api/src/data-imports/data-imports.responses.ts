@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { JobProgressSchema } from '../common/jobs/job-progress.responses';
-import { component, dateTime, openObject } from '../openapi/response-schema';
+import { component, dateTime, openObject, pageOf } from '../openapi/response-schema';
 
 export const DataImportProgressSchema = component(
   'DataImportProgress',
@@ -34,11 +34,7 @@ export const DataImportRunSchema = component(
 export const DataImportRunPageSchema = component(
   'DataImportRunPage',
   z.object({
-    items: z.array(DataImportRunSchema),
-    total: z.number(),
-    page: z.number(),
-    pageSize: z.number(),
-    totalPages: z.number(),
+    ...pageOf(DataImportRunSchema),
   }),
 );
 
@@ -91,4 +87,4 @@ export const DataImportDetailSchema = component('DataImportDetail', DataImportSc
   liveRun: DataImportRunSchema.nullable().describe('The pending or active run of the import, or null.'),
 }));
 
-export const DataImportPageSchema = component('DataImportPage', z.object({ items: z.array(DataImportDetailSchema), total: z.number(), page: z.number(), pageSize: z.number(), totalPages: z.number() }));
+export const DataImportPageSchema = component('DataImportPage', z.object({ ...pageOf(DataImportDetailSchema) }));

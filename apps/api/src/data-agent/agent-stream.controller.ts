@@ -6,7 +6,6 @@ import {
   Logger,
   HttpCode,
   HttpStatus,
-  ParseUUIDPipe,
   ConflictException,
 } from '@nestjs/common';
 import { ApiOperation, ApiParam, ApiExcludeEndpoint, ApiResponse } from '@nestjs/swagger';
@@ -15,6 +14,7 @@ import { Auth } from '../auth/decorators/auth.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { PERMISSIONS } from '../common/constants/roles.constants';
 import { openSseStream } from '../common/sse/sse-stream';
+import { ParseUUIDPipe } from '../common/pipes/parse-uuid.pipe';
 import { CHAT_DELETED, ChatDeletedError } from './chat-deleted';
 import { NoUserMessageError } from './answer-end';
 import { DataAgentService } from './data-agent.service';

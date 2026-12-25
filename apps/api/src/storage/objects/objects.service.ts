@@ -57,6 +57,7 @@ import {
   UploadPolicy,
   toUploadPolicy,
 } from './upload-policy';
+import { totalPagesOf } from '../../common/utils/paging';
 
 export interface MultipartFile {
   filename: string;
@@ -555,10 +556,14 @@ export class ObjectsService {
       this.prisma.storageObject.count({ where }),
     ]);
 
-    const totalPages = Math.ceil(totalItems / pageSize);
+    const totalPages = totalPagesOf(totalItems, pageSize);
 
     return {
       items: items.map((item) => this.mapToResponseDto(item)),
+      total: totalItems,
+      page,
+      pageSize,
+      totalPages,
       meta: {
         page,
         pageSize,

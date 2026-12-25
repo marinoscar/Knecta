@@ -1,9 +1,10 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, HttpStatus, Param, Post, Query } from '@nestjs/common';
 import { ApiOperation, ApiParam, ApiQuery, ApiResponse } from '@nestjs/swagger';
 import { Auth } from '../../auth/decorators/auth.decorator';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import type { RequestUser } from '../../auth/interfaces/authenticated-user.interface';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
+import { ParseUUIDPipe } from '../../common/pipes/parse-uuid.pipe';
 import { AvailableTablesQueryDto, DatasetFromTableDto } from '../dto/authoring-tables.dto';
 import { assertMayNameConnection } from '../sources/source-choice';
 import { AuthoringTablesService } from './authoring-tables.service';
@@ -35,7 +36,7 @@ export class AuthoringTablesController {
   @ApiQuery({ name: 'q', required: false, type: String, description: 'Text in the table name' })
   @ApiQuery({ name: 'page', required: false, type: Number })
   @ApiQuery({ name: 'pageSize', required: false, type: Number })
-  @ApiData(AvailableTablesSchema, { description: '{ schemas: [{ name, inModel }], schema, items: [{ schema, table, type: TABLE|VIEW, rowCountEstimate? }], total }' })
+  @ApiData(AvailableTablesSchema, { description: '{ schemas: [{ name, inModel }], schema, items: [{ schema, table, type: TABLE|VIEW, rowCountEstimate? }], total, page, pageSize, totalPages, database, databaseFixed }' })
   @ApiResponse({ status: 400, description: 'Invalid query, UNKNOWN_SOURCE (details.keys), or a connection type without schema discovery' })
   @ApiResponse({ status: 403, description: 'Missing semantic_models:write, or connections:read with connectionId' })
   @ApiResponse({ status: 422, description: 'SOURCE_NOT_DISCOVERABLE (details: { connectionId, reason }) for a connection the model does not have' })

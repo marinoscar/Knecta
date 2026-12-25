@@ -1,22 +1,76 @@
-import { useEffect, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useEffect, useRef, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { Box, Typography, CircularProgress, Alert, Button } from '@mui/material';
 import { api } from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 import { AuthCard } from '../components/auth/AuthCard';
 import { takeReturnPath } from '../utils/returnUrl';
 
+interface RefusedSignIn {
+  title: string;
+  message: string;
+  severity: 'error' | 'warning' | 'info';
+}
+
+/**
+ * The fixed codes the API sends when a Google or Microsoft sign-in is refused.
+ * A `Map`, because the code comes from the address: a name such as
+ * `constructor` must not match anything. Any other text is shown as it is.
+ */
+const REFUSED_SIGN_INS: ReadonlyMap<string, RefusedSignIn> = new Map<string, RefusedSignIn>([
+  [
+    'sign_in_cancelled',
+    {
+      title: 'Sign-in cancelled',
+      message: 'You cancelled the sign-in. Return to login when you want to try again.',
+      severity: 'info',
+    },
+  ],
+  [
+    'sign_in_expired',
+    {
+      title: 'Sign-in expired',
+      message:
+        'The sign-in took too long or was not started in this browser. Return to login and sign in again.',
+      severity: 'warning',
+    },
+  ],
+  [
+    'authentication_failed',
+    {
+      title: 'Sign-in failed',
+      message:
+        'Sign-in could not be completed. Return to login and try again. If it keeps failing, contact your system administrator.',
+      severity: 'error',
+    },
+  ],
+]);
+
 export default function AuthCallbackPage() {
-  const [searchParams] = useSearchParams();
+  const location = useLocation();
   const navigate = useNavigate();
   const { refreshUser } = useAuth();
   const [error, setError] = useState<string | null>(null);
+  const handled = useRef(false);
 
   useEffect(() => {
-    const handleCallback = async () => {
-      const token = searchParams.get('token');
-      const errorParam = searchParams.get('error');
+    // Once per sign-in: removing the fragment below changes the location, and
+    // StrictMode runs effects twice. Neither may handle the callback again.
+    if (handled.current) return;
+    handled.current = true;
 
+    // The API sends the access token in the fragment, which a browser never
+    // sends to a server; a token in the query is not read.
+    const token = new URLSearchParams(location.hash.slice(1)).get('token');
+    const errorParam = new URLSearchParams(location.search).get('error');
+
+    // Take the token out of the address, the history entry and the router's
+    // location before anything else, whatever the outcome of the sign-in.
+    if (location.hash) {
+      navigate({ pathname: location.pathname, search: location.search }, { replace: true });
+    }
+
+    const handleCallback = async () => {
       if (errorParam) {
         setError(errorParam);
         return;
@@ -47,16 +101,21 @@ export default function AuthCallbackPage() {
     };
 
     handleCallback();
-  }, [searchParams, navigate, refreshUser]);
+  }, [location, navigate, refreshUser]);
 
   if (error) {
     const isNotAuthorized = error.toLowerCase().includes('not authorized');
+    const { title, message, severity } = REFUSED_SIGN_INS.get(error) ?? {
+      title: 'Sign-in failed',
+      message: error,
+      severity: 'error' as const,
+    };
 
     return (
-      <AuthCard title="Sign-in failed">
-        <Alert severity="error" sx={{ mb: 3, overflowWrap: 'anywhere' }}>
+      <AuthCard title={title}>
+        <Alert severity={severity} sx={{ mb: 3, overflowWrap: 'anywhere' }}>
           <Typography variant="body1" gutterBottom>
-            {error}
+            {message}
           </Typography>
           {isNotAuthorized && (
             <Typography variant="body2" sx={{ mt: 1 }}>

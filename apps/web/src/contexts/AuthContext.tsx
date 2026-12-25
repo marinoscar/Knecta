@@ -13,6 +13,7 @@ import { isTemporaryFailure } from '../services/http';
 import { AuthProvider as AuthProviderType } from '../types';
 import type { AuthProvidersResponse, PasswordAwareUser } from '../types/password-auth';
 import { loginWithPassword } from '../services/passwordAuth';
+import { clearWizardDraft } from '../components/semantic-models/wizard/wizardDraft';
 import { AUTH_RETURN_URL_KEY, peekReturnPath, safeReturnPath } from '../utils/returnUrl';
 
 /** The outcome of a password sign-in that the server accepted. */
@@ -69,6 +70,10 @@ export function AuthProvider({ children }: AuthProviderProps) {
   const location = useLocation();
   const initRef = useRef(false);
 
+  // What a person wrote in a wizard goes with them: signed out, session ended, or somebody else signed in
+  const userId = user?.id;
+  useEffect(() => (userId ? clearWizardDraft : undefined), [userId]);
+
   const fetchProviders = useCallback(async () => {
     try {
       const response = await api.get<AuthProvidersResponse>('/auth/providers', {
@@ -122,7 +127,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
   // Check for existing session on mount (runs only once)
   useEffect(() => {
     // Skip if already initialized or on auth callback page
-    // (the callback page will set the token directly from URL params)
+    // (the callback page will set the token from the address)
     if (initRef.current || location.pathname === '/auth/callback') {
       setIsLoading(false);
       return;

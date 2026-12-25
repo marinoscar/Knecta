@@ -179,7 +179,7 @@ Look for the `RSA_PUBLIC_KEY_FP` property in the output. If it shows a SHA-256 f
 
    Select and copy the **entire block**, including the `-----BEGIN` and `-----END` lines.
 
-2. Navigate to **Connections** in the Knecta sidebar and click **New connection**.
+2. Navigate to **Connections** in the Knecta sidebar and click **New connection**. It opens the New connection page.
 3. Select **Snowflake** as the database type.
 4. Under **Authentication Method**, select **Key Pair (Recommended)**.
 5. Fill in the connection fields:
@@ -192,13 +192,13 @@ Look for the `RSA_PUBLIC_KEY_FP` property in the output. If it shows a SHA-256 f
    | Private Key Passphrase | The passphrase you set in Step 1 (leave blank if unencrypted) |
    | Warehouse | The virtual warehouse to use for queries |
    | Role | The role to assume for this connection |
-   | Database Name | The default database (optional) |
+   | Database Name | Optional. The database that opens by default; every database the role can read is offered either way |
    | Schema | The default schema (optional) |
 
    > **Private Key format:** Paste the entire contents of `rsa_key.p8`, including the `-----BEGIN ENCRYPTED PRIVATE KEY-----` (or `-----BEGIN PRIVATE KEY-----`) and the matching `-----END` lines. Knecta accepts the full PEM block.
 
-6. Click **Test Connection** to verify the credentials are valid. A successful test confirms the key pair is correctly configured end-to-end.
-7. Click **Create** to store the connection.
+6. Click **Test connection** to verify the credentials are valid. A successful test confirms the key pair is correctly configured end-to-end.
+7. Click **Save** to store the connection.
 
 The private key is encrypted at rest using AES-256-GCM before being stored in the database.
 

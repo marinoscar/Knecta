@@ -1,8 +1,9 @@
-import { Controller, Param, ParseUUIDPipe, Post, Res } from '@nestjs/common';
+import { Controller, Param, Post, Res } from '@nestjs/common';
 import { ApiExcludeEndpoint } from '@nestjs/swagger';
 import type { FastifyReply } from 'fastify';
 import { Auth } from '../auth/decorators/auth.decorator';
 import { PERMISSIONS } from '../common/constants/roles.constants';
+import { ParseUUIDPipe } from '../common/pipes/parse-uuid.pipe';
 import { openSseStream } from '../common/sse/sse-stream';
 import { isRunOver, runEndEvent } from './runs/run-events';
 import { SemanticRunJobs } from './runs/semantic-run-jobs.service';

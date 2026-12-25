@@ -3,24 +3,28 @@
  * listing (the same columns `listColumns` gives, for a full and for a
  * restricted login), and the catalog over a schema of 1,000 tables with the
  * number of discovery calls it makes. The timings it prints are evidence, not
- * a limit.
+ * a limit. And #892: a connection with a saved database browses the others its
+ * login can read, and what reads a table afterwards opens the one chosen.
  *
  * Opt-in: runs only when CATALOG_IT_DATABASE names a throwaway database on the
  * server given by POSTGRES_HOST / POSTGRES_PORT / POSTGRES_USER /
- * POSTGRES_PASSWORD. The login must be allowed to create roles. The test
- * creates and drops its own schemas and role.
+ * POSTGRES_PASSWORD. The login must be allowed to create roles and databases.
+ * The test creates and drops its own schemas, roles and databases.
  *   CATALOG_IT_DATABASE=smc640 POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 \
  *     npx jest --config ./test/jest.config.js catalog-listing.pg
  */
 import { randomBytes, randomUUID } from 'crypto';
 import { Logger } from '@nestjs/common';
 import { Client } from 'pg';
-import { CatalogService } from '../src/catalog/catalog.service';
+import { type CatalogDatabases, CatalogService } from '../src/catalog/catalog.service';
 import { catalogTablesQuerySchema } from '../src/catalog/dto/catalog.dto';
 import { encrypt, getEncryptionKey } from '../src/common/utils/encryption.util';
 import { CatalogListingCache } from '../src/connections/catalog-cache/catalog-listing-cache.service';
 import { PostgreSQLDriver } from '../src/connections/drivers/postgresql.driver';
+import { WarehouseConnectionPool } from '../src/connections/pool/warehouse-connection-pool.service';
+import { runValidatedQuery } from '../src/data-agent/agent/utils/validated-query';
 import { DiscoveryService } from '../src/discovery/discovery.service';
+import { createValidatedMetricDryRunner } from '../src/semantic-models/agent/metrics/metric-checks';
 
 const database = process.env.CATALOG_IT_DATABASE;
 const describeIfDb = database ? describe : describe.skip;
@@ -67,14 +71,35 @@ const SETUP = `
   CREATE SCHEMA ${BIG_SCHEMA};
 `;
 
-async function sql(text: string): Promise<void> {
-  const client = new Client({ ...pg, database });
+async function sql(text: string, at = database): Promise<void> {
+  const client = new Client({ ...pg, database: at });
   await client.connect();
   try {
     await client.query(text);
   } finally {
     await client.end();
   }
+}
+
+/** A service over one stored connection, and the prisma stand-in that holds it. */
+function catalogOver(databaseName: string, username = pg.user, password = pg.password) {
+  if (!process.env.ENCRYPTION_KEY) process.env.ENCRYPTION_KEY = randomBytes(32).toString('base64');
+  const connection = {
+    id: randomUUID(),
+    name: 'it',
+    dbType: 'postgresql',
+    host: pg.host,
+    port: pg.port,
+    databaseName,
+    username,
+    encryptedCredential: encrypt(password, getEncryptionKey()),
+    useSsl: false,
+    options: null,
+    updatedAt: new Date(),
+  };
+  const prisma = { dataConnection: { findUnique: async () => connection, findMany: async () => [connection] } };
+  const discovery = new DiscoveryService(prisma as any);
+  return { connection, discovery, service: new CatalogService(prisma as any, discovery, new CatalogListingCache()) };
 }
 
 describeIfDb('Catalog listings (PostgreSQL integration, #640)', () => {
@@ -153,30 +178,14 @@ describeIfDb('Catalog listings (PostgreSQL integration, #640)', () => {
   });
 
   it('serves a tree and a search over 1,000 tables with one read per listing', async () => {
-    if (!process.env.ENCRYPTION_KEY) process.env.ENCRYPTION_KEY = randomBytes(32).toString('base64');
     jest.spyOn(Logger.prototype, 'log').mockImplementation();
-    const connection = {
-      id: randomUUID(),
-      name: 'it',
-      dbType: 'postgresql',
-      host: pg.host,
-      port: pg.port,
-      databaseName: database,
-      username: pg.user,
-      encryptedCredential: encrypt(pg.password, getEncryptionKey()),
-      useSsl: false,
-      options: null,
-      updatedAt: new Date(),
-    };
-    const prisma = { dataConnection: { findUnique: async () => connection, findMany: async () => [connection] } };
-    const discovery = new DiscoveryService(prisma as any);
+    const { connection, discovery, service } = catalogOver(database!);
     const reads = [
       jest.spyOn(discovery, 'listDatabases'),
       jest.spyOn(discovery, 'listSchemas'),
       jest.spyOn(discovery, 'listTables'),
     ];
     const calls = () => reads.map((r) => r.mock.calls.length);
-    const service = new CatalogService(prisma as any, discovery, new CatalogListingCache());
     const timed = async <T>(label: string, fn: () => Promise<T>): Promise<T> => {
       const before = calls();
       const started = performance.now();
@@ -210,5 +219,134 @@ describeIfDb('Catalog listings (PostgreSQL integration, #640)', () => {
     expect(last.items[49].name).toBe('table_1000');
     expect(calls()).toEqual(after);
     jest.restoreAllMocks();
+  });
+});
+
+/**
+ * #892. Three databases on one server: the connection is saved on the first,
+ * the second has a table of the same name with other rows, and the login may
+ * not connect to the third.
+ */
+describeIfDb('A database other than the saved one (PostgreSQL integration, #892)', () => {
+  jest.setTimeout(180_000);
+
+  const suffix = randomBytes(4).toString('hex');
+  const SAVED = `knecta_it892_almacen_${suffix}`;
+  const OTHER = `knecta_it892_ventas_${suffix}`;
+  const CLOSED = `knecta_it892_nomina_${suffix}`;
+  const LOGIN = `knecta_it892_lector_${suffix}`;
+  const PASSWORD = randomUUID();
+  let id: string;
+  let service: CatalogService;
+  let discovery: DiscoveryService;
+
+  beforeAll(async () => {
+    jest.spyOn(Logger.prototype, 'log').mockImplementation();
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+    await sql(`CREATE ROLE ${LOGIN} LOGIN PASSWORD '${PASSWORD}'`);
+    for (const name of [SAVED, OTHER, CLOSED]) await sql(`CREATE DATABASE ${name}`);
+    await sql(`REVOKE CONNECT ON DATABASE ${CLOSED} FROM PUBLIC`);
+    const fill = (origin: string, rows: number, more = '') => `
+      CREATE SCHEMA tienda;
+      CREATE TABLE tienda.facturas (id int PRIMARY KEY, origen text NOT NULL ${more});
+      INSERT INTO tienda.facturas (id, origen) SELECT i, '${origin}' FROM generate_series(1, ${rows}) i;
+      CREATE TABLE tienda.lineas (id int PRIMARY KEY, factura_id int NOT NULL);
+      INSERT INTO tienda.lineas SELECT i, 1 + i % ${rows} FROM generate_series(1, 30) i;
+      GRANT USAGE ON SCHEMA tienda TO ${LOGIN};
+      GRANT SELECT ON ALL TABLES IN SCHEMA tienda TO ${LOGIN};`;
+    await sql(fill('almacen', 3), SAVED);
+    await sql(fill('ventas', 7, ', moneda text'), OTHER);
+    const over = catalogOver(SAVED, LOGIN, PASSWORD);
+    ({ service, discovery } = over);
+    id = over.connection.id;
+  });
+
+  afterAll(async () => {
+    for (const name of [SAVED, OTHER, CLOSED]) await sql(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
+    await sql(`DROP ROLE IF EXISTS ${LOGIN}`);
+    jest.restoreAllMocks();
+  });
+
+  const code = (promise: Promise<unknown>) => promise.then(() => 'no error', (e) => e.getResponse().code);
+
+  it('lists every database the login can read, the saved one as the default', async () => {
+    const { databases, listing } = (await service.tree(id, { refresh: false })) as CatalogDatabases;
+
+    expect(listing).toEqual({ status: 'complete' });
+    expect(databases.filter((d) => d.name.endsWith(suffix))).toEqual([{ name: SAVED, default: true }, { name: OTHER }]);
+    expect(databases.filter((d) => d.default)).toHaveLength(1);
+  });
+
+  it('reads the schemas, tables and columns of the other one', async () => {
+    await expect(service.tree(id, { database: OTHER, refresh: false })).resolves.toEqual({
+      database: OTHER,
+      schemas: expect.arrayContaining([{ name: 'tienda', tableCount: 2 }]),
+    });
+    const filter = { connectionIds: [id], database: OTHER, schema: 'tienda' };
+    expect((await service.listTables(catalogTablesQuerySchema.parse(filter))).items.map((t) => [t.database, t.name, t.columnCount])).toEqual([
+      [OTHER, 'facturas', 3],
+      [OTHER, 'lineas', 2],
+    ]);
+    expect((await service.resolveTables(filter)).items.map((t) => [t.database, t.table])).toEqual([[OTHER, 'facturas'], [OTHER, 'lineas']]);
+    const columns = await service.listColumns({ connectionId: id, database: OTHER, schema: 'tienda', table: 'facturas' });
+    expect(columns.map((c) => c.name)).toEqual(['id', 'origen', 'moneda']);
+  });
+
+  it('searches the saved one only when no database is named', async () => {
+    const page = await service.listTables(catalogTablesQuerySchema.parse({ connectionIds: [id], q: 'factura' }));
+
+    expect(page.items.map((t) => [t.database, t.name])).toEqual([[SAVED, 'facturas']]);
+  });
+
+  it('is DATABASE_NOT_FOUND for a database the login may not connect to, or that does not exist', async () => {
+    for (const database of [CLOSED, `${OTHER}_x`]) {
+      const answers = await Promise.all([
+        code(service.tree(id, { database, refresh: false })),
+        code(service.listTables(catalogTablesQuerySchema.parse({ connectionIds: [id], database }))),
+        code(service.resolveTables({ connectionIds: [id], database })),
+        code(service.listColumns({ connectionId: id, database, schema: 'tienda', table: 'facturas' })),
+      ]);
+      expect(answers).toEqual(Array(4).fill('DATABASE_NOT_FOUND'));
+    }
+  });
+
+  it('is read there by profiling, proofs, metric dry runs, the value index and the Data Agent', async () => {
+    const at = [id, OTHER, 'tienda', 'facturas'] as const;
+    const pool = new WarehouseConnectionPool();
+    try {
+      for (const pooled of [false, true]) {
+        Object.assign(discovery, { warehousePool: pooled ? pool : undefined });
+        // Profiling
+        expect((await discovery.profileColumnStats(...at, [{ name: 'id', kind: 'numeric' }], 100)).data.sampledRows).toBe(7);
+        expect((await discovery.getTopValuesOfColumns(...at, ['origen'], 100, 5)).data).toEqual([['ventas']]);
+        // Value index
+        expect((await discovery.getColumnStats(...at, 'origen')).data).toMatchObject({ totalCount: 7 });
+        expect(await discovery.getDistinctColumnValues(...at, 'origen', undefined, 5, null)).toEqual(['ventas']);
+        // Relationship proof
+        const unique = await discovery.runRelationshipProof(id, OTHER, { kind: 'uniqueness', schema: 'tienda', table: 'facturas', columns: ['id'] });
+        expect(unique.data).toMatchObject({ rows: 7, distinct: 7 });
+        // Metric dry run, with a column only the other database has, named with its database as a dataset source is
+        const metric = `SELECT COUNT(moneda) FROM ${OTHER}.tienda.facturas`;
+        await expect(createValidatedMetricDryRunner(discovery, id, OTHER)(metric)).resolves.toMatchObject({ ok: true });
+        expect((await discovery.validateQuery(id, metric)).data).toMatchObject({ ok: false });
+        // The query of a Data Agent step, and a session of its own (datasets from a query, the Doctor)
+        const answer = await runValidatedQuery({
+          discoveryService: discovery,
+          connectionId: id,
+          databaseName: OTHER,
+          databaseType: 'postgresql',
+          sql: `SELECT origen, COUNT(*)::int FROM ${OTHER}.tienda.facturas GROUP BY origen`,
+          maxRows: 10,
+        } as any);
+        expect(answer).toMatchObject({ result: { rows: [['ventas', 7]] } });
+        const session = await discovery.openReadOnlySession(id, OTHER, {});
+        expect((await session.query('SELECT current_database()::text', 1)).rows).toEqual([[OTHER]]);
+        await session.close();
+        // The saved one is still what a statement without a database opens
+        expect((await discovery.executeQuery(id, 'SELECT DISTINCT origen FROM tienda.facturas')).data.rows).toEqual([['almacen']]);
+      }
+    } finally {
+      await pool.onModuleDestroy();
+    }
   });
 });

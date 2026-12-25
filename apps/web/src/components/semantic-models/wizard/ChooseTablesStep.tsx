@@ -1,11 +1,18 @@
-/** Step 1 of "New semantic model" (#641): browse every connection, search across them, tick tables. */
-import { useState } from 'react';
-import { Box, Button, Paper, Tab, Tabs } from '@mui/material';
-import { ArrowForward as NextIcon } from '@mui/icons-material';
-import { aboveBottomBar, useBreakpoint } from '../../../ui';
-import { ConnectionsPanel } from './ConnectionsPanel';
+/**
+ * Step 1 of "New semantic model" (#893): pick a source, then a database, then
+ * tables, one screen at a time and the same on every size. The page scrolls,
+ * nothing inside it does; the bar at the bottom always shows the selection and Next.
+ * The selection opens as a sheet, and from `lg` it is a panel beside the screens (#894).
+ */
+import { useEffect, useRef, useState } from 'react';
+import { Alert, Box, Button, Drawer, Paper, useMediaQuery, useTheme } from '@mui/material';
+import { APP_BAR_HEIGHT } from '../../../ui';
+import { DatabasesScreen } from './DatabasesScreen';
 import { SelectedPanel } from './SelectedPanel';
-import { TablesPanel } from './TablesPanel';
+import { SelectionBar } from './SelectionBar';
+import { SelectionNotice } from './SelectionNotice';
+import { SourcesScreen } from './SourcesScreen';
+import { TablesScreen } from './TablesScreen';
 import type { TablePicker } from './useTablePicker';
 
 export interface ChooseTablesStepProps {
@@ -14,67 +21,75 @@ export interface ChooseTablesStepProps {
   onCancel: () => void;
 }
 
-const TABS = ['Browse', 'Tables', 'Selected'] as const;
-
 export function ChooseTablesStep({ picker, onNext, onCancel }: ChooseTablesStepProps) {
-  const { isPhone } = useBreakpoint();
-  const [tab, setTab] = useState(0);
-  const count = picker.selection.tables.size;
-  const next = (
-    <Button variant="contained" endIcon={<NextIcon />} disabled={!picker.canContinue} onClick={onNext} sx={{ minHeight: 44 }}>
-      {isPhone ? 'Next' : 'Next: name and context'}
-    </Button>
-  );
-  const panel = { p: { xs: 1.5, sm: 2 }, minWidth: 0 };
+  const { place, cancelOpening } = picker;
+  const beside = useMediaQuery(useTheme().breakpoints.up('lg'));
+  const [reviewing, setReviewing] = useState(false);
+  const review = beside ? undefined : () => setReviewing(true);
+  const screens = useRef<HTMLDivElement>(null);
 
-  if (isPhone) {
-    return (
-      <>
-        <Tabs value={tab} onChange={(_e, v: number) => setTab(v)} variant="fullWidth" aria-label="Choose tables" sx={{ mb: 1.5, borderBottom: 1, borderColor: 'divider' }}>
-          {TABS.map((label, i) => (
-            <Tab key={label} id={`wizard-tab-${i}`} aria-controls={i === tab ? `wizard-tabpanel-${i}` : undefined} label={i === 2 && count > 0 ? `${label} (${count.toLocaleString('en-US')})` : label} sx={{ minHeight: 48, px: 0.5, whiteSpace: 'nowrap', textTransform: 'none' }} />
-          ))}
-        </Tabs>
-        <Paper variant="outlined" role="tabpanel" id={`wizard-tabpanel-${tab}`} aria-labelledby={`wizard-tab-${tab}`} sx={{ ...panel, mb: 2 }}>
-          {tab === 0 ? <ConnectionsPanel picker={picker} /> : tab === 1 ? <TablesPanel picker={picker} /> : <SelectedPanel picker={picker} />}
-        </Paper>
-        <Paper
-          elevation={3}
-          role="region"
-          aria-label="Selection"
-          sx={{ position: 'sticky', bottom: aboveBottomBar(8), zIndex: 2, display: 'flex', alignItems: 'center', gap: 1, px: 1.5, py: 1 }}
-        >
-          <Button color="inherit" onClick={onCancel} sx={{ minHeight: 44 }}>
-            Cancel
-          </Button>
-          <Box role="status" sx={{ flex: '1 1 0', minWidth: 0, typography: 'body2', textAlign: 'right' }}>
-            {count.toLocaleString('en-US')} {count === 1 ? 'table' : 'tables'}
-          </Box>
-          {next}
-        </Paper>
-      </>
-    );
-  }
+  // A source still opening when the person leaves the step does not move it behind their back
+  useEffect(() => cancelOpening, [cancelOpening]);
+
+  // Another screen starts at its top, with the focus on its heading
+  const shown = useRef(place);
+  useEffect(() => {
+    if (shown.current === place) return;
+    shown.current = place;
+    window.scrollTo?.({ top: 0 });
+    screens.current?.querySelector<HTMLElement>('[data-screen-heading]')?.focus({ preventScroll: true });
+  }, [place]);
 
   return (
     <>
-      <Box sx={{ display: 'grid', gap: 2, alignItems: 'start', gridTemplateColumns: { sm: 'minmax(0, 1fr)', lg: '264px minmax(0, 1fr) 264px' } }}>
-        <Paper variant="outlined" sx={panel}>
-          <ConnectionsPanel picker={picker} />
-        </Paper>
-        <Paper variant="outlined" sx={panel}>
-          <TablesPanel picker={picker} />
-        </Paper>
-        <Paper variant="outlined" sx={panel}>
-          <SelectedPanel picker={picker} />
-        </Paper>
+      {picker.unusable.length > 0 && (
+        <Alert
+          severity="error"
+          role="alert"
+          sx={{ mb: 2 }}
+          action={
+            review && (
+              <Button color="inherit" size="small" onClick={review} sx={{ minHeight: 44 }}>
+                Review
+              </Button>
+            )
+          }
+        >
+          Some tables come from a connection Knecta cannot read. Remove them to go on.
+        </Alert>
+      )}
+      {picker.saved && (
+        <Alert severity="success" role="status" onClose={picker.dismissSaved} sx={{ mb: 2, overflowWrap: 'anywhere' }}>
+          {picker.saved.name} was saved{picker.saved.tested && ' and tested'}.{picker.saved.kept && ' Your earlier selection is kept.'}
+        </Alert>
+      )}
+      <Box sx={beside ? { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 340px', gap: 3, alignItems: 'start' } : undefined}>
+        {/* What takes the focus scrolls clear of the bar */}
+        <Box ref={screens} sx={{ minWidth: 0, '& button, & input': { scrollMarginBottom: 150 } }}>
+          {place.screen === 'sources' && <SourcesScreen picker={picker} onCancel={onCancel} />}
+          {place.screen === 'databases' && <DatabasesScreen key={place.connectionId} picker={picker} connectionId={place.connectionId} onCancel={onCancel} />}
+          {place.screen === 'tables' && (
+            <TablesScreen key={JSON.stringify([place.connectionId, place.database])} picker={picker} connectionId={place.connectionId} database={place.database} onCancel={onCancel} />
+          )}
+        </Box>
+        {beside && (
+          <Paper variant="outlined" sx={{ position: 'sticky', top: APP_BAR_HEIGHT + 16, px: 2, py: 1.5, '& button': { scrollMarginBottom: 150 } }}>
+            <SelectedPanel picker={picker} />
+          </Paper>
+        )}
       </Box>
-      <Box sx={{ display: 'flex', justifyContent: 'space-between', mt: 3 }}>
-        <Button onClick={onCancel} sx={{ minHeight: 44 }}>
-          Cancel
-        </Button>
-        {next}
-      </Box>
+      <SelectionBar picker={picker} onReview={review} onNext={onNext} />
+      <Drawer
+        anchor="bottom"
+        open={reviewing && !beside}
+        onClose={() => setReviewing(false)}
+        PaperProps={{ role: 'dialog', 'aria-modal': true, 'aria-labelledby': 'wizard-selected-title', sx: { maxHeight: '80%', overflow: 'hidden', borderTopLeftRadius: 16, borderTopRightRadius: 16 } }}
+      >
+        <Box sx={{ width: '100%', maxWidth: 'md', mx: 'auto', px: 2, pt: 1, pb: 'calc(16px + env(safe-area-inset-bottom, 0px))', display: 'flex', flexDirection: 'column', gap: 1.5, minHeight: 0 }}>
+          <SelectedPanel picker={picker} onClose={() => setReviewing(false)} />
+          <SelectionNotice picker={picker} />
+        </Box>
+      </Drawer>
     </>
   );
 }

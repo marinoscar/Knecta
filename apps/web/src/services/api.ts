@@ -421,7 +421,7 @@ export async function listAllRuns(opts?: {
   page?: number;
   pageSize?: number;
   status?: string;
-}): Promise<{ runs: SemanticModelRun[]; total: number; page: number; pageSize: number }> {
+}): Promise<{ items: SemanticModelRun[]; total: number; page: number; pageSize: number; totalPages: number }> {
   const params = new URLSearchParams();
   if (opts?.page) params.set('page', String(opts.page));
   if (opts?.pageSize) params.set('pageSize', String(opts.pageSize));

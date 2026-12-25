@@ -11,12 +11,15 @@ import { ErrorBoundary } from './components/common/ErrorBoundary';
 import { RequireSettingsCard } from './components/settings/RequireSettingsCard';
 import { ADMIN_HUB_PATH, ADMIN_SECTIONS } from './config/adminSections';
 
+// Not lazy: it takes the access token out of the address, so it must run before
+// any request goes out (its own chunk included) and even if a chunk fails to load.
+import AuthCallbackPage from './pages/AuthCallbackPage';
+
 // Pages (lazy loaded)
 import { Suspense, lazy } from 'react';
 import { LoadingSpinner } from './components/common/LoadingSpinner';
 
 const LoginPage = lazy(() => import('./pages/LoginPage'));
-const AuthCallbackPage = lazy(() => import('./pages/AuthCallbackPage'));
 const ForgotPasswordPage = lazy(() => import('./pages/ForgotPasswordPage'));
 const ChangePasswordPage = lazy(() => import('./pages/ChangePasswordPage'));
 const ActivateDevicePage = lazy(() => import('./pages/ActivateDevicePage'));
@@ -31,6 +34,7 @@ const ConnectedAppsPage = lazy(() => import('./pages/settings/ConnectedAppsPage'
 const AccessTokensPage = lazy(() => import('./pages/settings/AccessTokensPage'));
 const SignInSecurityPage = lazy(() => import('./pages/settings/SignInSecurityPage'));
 const ConnectionsPage = lazy(() => import('./pages/ConnectionsPage'));
+const NewConnectionPage = lazy(() => import('./pages/NewConnectionPage'));
 const SemanticModelsPage = lazy(() => import('./pages/SemanticModelsPage'));
 const NewSemanticModelPage = lazy(() => import('./pages/NewSemanticModelPage'));
 const SemanticModelDetailPage = lazy(() => import('./pages/SemanticModelDetailPage'));
@@ -119,6 +123,7 @@ function AppRoutes() {
                 <Route path="/settings/connected-apps" element={<ConnectedAppsPage />} />
                 <Route path="/settings/tokens" element={<AccessTokensPage />} />
                 <Route path="/connections" element={<ConnectionsPage />} />
+                <Route path="/connections/new" element={<NewConnectionPage />} />
                 <Route path="/semantic-models" element={<SemanticModelsPage />} />
                 <Route path="/semantic-models/new" element={<NewSemanticModelPage />} />
                 <Route path="/semantic-models/runs/:runId" element={<SemanticModelRunPage />} />

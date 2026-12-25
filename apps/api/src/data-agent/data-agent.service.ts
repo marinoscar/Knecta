@@ -39,6 +39,7 @@ import { withoutJobColumns, type WithoutJobColumns } from '../common/jobs/job-co
 import { SystemSettingsService } from '../settings/system-settings/system-settings.service';
 import { resolveDataAgentSettings } from '../common/schemas/settings.schema';
 import { type AgentMode } from './agent/research/types';
+import { totalPagesOf } from '../common/utils/paging';
 
 /** Options of `createMessagePair`: the availability bypass (benchmarks only) and the mode (DA4.15). */
 export interface CreateMessageOptions extends OntologyAvailabilityOptions {
@@ -221,7 +222,7 @@ export class DataAgentService {
       total,
       page,
       pageSize,
-      totalPages: Math.ceil(total / pageSize),
+      totalPages: totalPagesOf(total, pageSize),
     };
   }
 
