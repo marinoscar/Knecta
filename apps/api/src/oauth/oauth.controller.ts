@@ -20,6 +20,7 @@ import {
   ApiResponse,
   ApiQuery,
   ApiBody,
+  ApiConsumes,
   ApiParam,
   ApiNoContentResponse,
   ApiNotFoundResponse,
@@ -32,6 +33,7 @@ import { OAuthError } from './oauth-errors';
 import { Auth } from '../auth/decorators/auth.decorator';
 import { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { ConsentDecisionDto } from './dto/consent-decision.dto';
+import { REVOKE_BODY, TOKEN_BODY } from './oauth-openapi';
 
 type AuthedRequest = FastifyRequest & { user: AuthenticatedUser };
 
@@ -151,6 +153,8 @@ export class OAuthController {
       'Accepts application/x-www-form-urlencoded or JSON. Grants: authorization_code (PKCE) and refresh_token ' +
       '(rotated on every use; reuse revokes the grant). Client auth: none, client_secret_basic, client_secret_post.',
   })
+  @ApiConsumes('application/x-www-form-urlencoded', 'application/json')
+  @ApiBody(TOKEN_BODY)
   @ApiResponse({
     status: 200,
     description: 'Tokens (raw RFC 6749 JSON, Cache-Control: no-store)',
@@ -184,6 +188,8 @@ export class OAuthController {
     summary: 'Revoke a refresh token (RFC 7009)',
     description: 'token_type_hint=grant revokes the whole grant. Always answers 200 for a well-formed request.',
   })
+  @ApiConsumes('application/x-www-form-urlencoded', 'application/json')
+  @ApiBody(REVOKE_BODY)
   @ApiResponse({ status: 200, description: 'Revoked (or nothing to revoke)' })
   async revoke(@Req() req: FastifyRequest, @Res() res: FastifyReply) {
     res.header('Cache-Control', 'no-store');
