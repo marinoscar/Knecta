@@ -87,8 +87,8 @@ export function wrapAsData(payload: unknown): string {
 }
 
 /** `wrapAsData` for text that is not JSON. */
-export function wrapTextAsData(text: string, preamble: string = CONCEPT_DATA_PREAMBLE): string {
-  return `${preamble}\n${CONCEPT_DATA_OPEN}\n${sanitizeBlock(text)}\n${CONCEPT_DATA_CLOSE}`;
+export function wrapTextAsData(text: string): string {
+  return `${CONCEPT_DATA_PREAMBLE}\n${CONCEPT_DATA_OPEN}\n${sanitizeBlock(text)}\n${CONCEPT_DATA_CLOSE}`;
 }
 
 function sanitizeBlock(text: string): string {
