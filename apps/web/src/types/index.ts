@@ -557,7 +557,7 @@ export interface OssieSchemaProblem {
 
 export interface SemanticModelLastRun {
   id: string;
-  outcome: 'completed' | 'completed_with_warnings' | 'failed' | null;
+  outcome: 'completed' | 'completed_with_warnings' | 'failed' | 'interrupted' | 'abandoned' | null;
   failedTables: { table: string; sourceKey?: string; database?: string; reasonCode: string; message: string; sourceKind?: 'query'; dataset?: string }[];
 }
 

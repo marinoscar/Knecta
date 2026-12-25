@@ -17,6 +17,7 @@ import { listElements, type ModelElement } from '../../../services/semanticModel
 import { usePermissions } from '../../../hooks/usePermissions';
 import { EmptyState, StatusChip } from '../../../ui';
 import type { SemanticModelSource } from '../../../types';
+import { leftBehindText } from '../../../utils/leftBehind';
 import { keyLabel, scopeLabel, tableId, type TableScope } from '../modelSources';
 import { EntryName, failedCountWords, queryDatasetOf } from '../queryEntries';
 import { queryReasonSentence, reasonSentence } from '../review/reasonSentences';
@@ -217,6 +218,17 @@ export function RunReportView({ run, modelId, isLatest, spec, metricsWaiting, on
   }
   if (!report) {
     return <EmptyState Icon={ReportIcon} title="No report for this run" body="The run was recorded before run reports existed." />;
+  }
+
+  const leftBehind = leftBehindText(report.outcome);
+  if (leftBehind) {
+    return (
+      <EmptyState
+        Icon={CancelledIcon}
+        title={report.outcome === 'interrupted' ? 'This run was interrupted' : 'This run never started'}
+        body={leftBehind}
+      />
+    );
   }
 
   const outcome = OUTCOME_CHIP[report.outcome] ?? { status: 'completed', label: report.outcome };
