@@ -1,9 +1,10 @@
 import { Controller, Get } from '@nestjs/common';
-import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { Auth } from '../auth/decorators/auth.decorator';
 import { ApiDocsService } from './api-docs.service';
+import { ApiTag } from './api-tags';
 
-@ApiTags('System Settings')
+@ApiTag('SYSTEM_SETTINGS')
 @Controller('api-docs')
 export class ApiDocsController {
   constructor(private readonly apiDocs: ApiDocsService) {}
@@ -11,9 +12,9 @@ export class ApiDocsController {
   @Get('status')
   @Auth()
   @ApiOperation({
-    summary: 'Whether the API reference is switched on (any signed-in user)',
+    summary: 'Check whether the API reference is switched on',
     description:
-      'The web app shows a link to /api/docs only while this is true. ' +
+      'Any signed-in user. The web app shows a link to /api/docs only while this is true. ' +
       'An administrator switches it with the system setting apiDocs.enabled.',
   })
   @ApiResponse({
