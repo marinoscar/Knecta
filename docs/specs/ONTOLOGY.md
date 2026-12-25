@@ -749,6 +749,8 @@ GET /api/ontologies/:id/deletion/preview
 
 **Deletion record.** Table `ontology_deletions` (model `OntologyDeletion`), one row per ontology, removed with it: `ontology_id` (key, cascade), `status` (`running` \| `stopped`), `steps` (JSONB `{ key, state, done, total, errorCode }`), `attempt`, `error_code`, `heartbeat_at`, `claim_token`, `started_by_user_id` (set null), `started_at`, `stopped_at`, `updated_at`.
 
+**Progress in responses.** `deletion` also has `updatedAt` (last progress or sign of life), `canCancel` (always `false`) and `canRetry` (`true` when `stopped`): [API.md](../API.md#the-deletion-object-744). The deletion is a `resume` job of the [job module](../ARCHITECTURE.md#57-background-jobs); its percentage counts items, not step weights.
+
 **Preview.** Counts of what would go (chats, people, shared links, concepts, verified queries, graph, check-ups), the semantic model that stays and what blocks a deletion now. It changes nothing, is not audited, and `graph` is `null` when Neo4j does not answer within 3 seconds.
 
 **Graphs left by earlier versions.** Before #744 a failed Neo4j deletion only logged a warning, and deleting a semantic model cascaded to its ontologies without cleaning Neo4j. `node scripts/clean-orphan-graphs.mjs --dry-run` lists graphs whose `ontologyId` has no row in PostgreSQL (a build fence left alone counts too); `--yes` deletes them (`--allow-empty` when the `ontologies` table is empty). It never touches a node with another label or a foreign id. **Warning:** if another deployment shares the Neo4j with its own PostgreSQL, its graphs are listed as orphans and `--yes` deletes them.
@@ -1070,6 +1072,8 @@ A build is what `POST /api/ontologies` and a rebuild run. The API records which 
 
 *A creation in progress on the ontology page (sample data).*
 
+Besides the progress, `build` in a response has `updatedAt` (last progress or sign of life), `startedBy` (`{ id, name }` or `null`), `canCancel` (always `false`) and `canRetry` (`true` when the build is `failed` or `partial` and the ontology is not being deleted).
+
 ### How a failure ends
 
 | What failed | Next steps | Ontology | Build |
@@ -1095,7 +1099,7 @@ Table `ontology_builds` (model `OntologyBuild`): one row per ontology, replaced 
 
 ### Restart
 
-A build is held by one worker (#772, `build/ontology-build.service.ts`, `worker-claim.ts`).
+A build is held by one worker (#772, `build/ontology-build.service.ts`). Claim, heartbeat, sweep and shutdown are those of the [job module](../ARCHITECTURE.md#57-background-jobs) (`common/jobs/`, #820); a build is an `interrupt` job.
 
 - **Claim.** Each build has a claim token in its row. A creation writes the row together with the ontology. The worker gives a sign of life (`heartbeat_at`) every 20 s, also in a maintenance command.
 - **Abandoned.** A `running` build with no token, or with no sign of life for 2 minutes.

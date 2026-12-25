@@ -816,6 +816,15 @@ Read `docs/specs/SEMANTIC-MODELS.md` ("Authoring by hand") before changing `elem
 
 The generation context of a semantic model is never cut and has no length limit (`docs/specs/SEMANTIC-MODELS.md`, "Generation context"). Every AI step reads all of it, first in its prompt; it is never logged or audited. A route that carries one is marked `@AcceptsLargeBody()` and listed in `infra/nginx/nginx.conf`.
 
+## Background job rules
+
+Read `docs/ARCHITECTURE.md` ("Background Jobs") before adding or changing work that runs in the background (`apps/api/src/common/jobs/`, epic #812).
+
+- **Work that outlives a request starts only through `JobRunner.start`** (`apps/api/test/architecture/background-jobs.spec.ts`; its list of files still to move only gets shorter).
+- **A new job registers a type** (`jobs.register`) in its service and keeps its own table and step keys; no line in `main.ts`.
+- **Job rows hold ids, codes, counts and times only**, as do their logs and audit.
+- **Polling a `GET` is the source of truth** for progress; a stream is optional.
+
 ## MCP and OAuth rules
 
 Read `docs/specs/MCP.md` before changing anything under `apps/api/src/oauth/` or `apps/api/src/mcp/`.
