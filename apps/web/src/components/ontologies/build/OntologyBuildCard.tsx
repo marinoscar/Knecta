@@ -81,7 +81,7 @@ function progressStep(step: OntologyBuildStep, build: OntologyBuild, wide: boole
 }
 
 /** " · Running for 1 min 20 s", counted from the start the API recorded, so a reload shows the same time. */
-function Elapsed({ since }: { since: string }) {
+export function Elapsed({ since }: { since: string }) {
   const { isPhone } = useBreakpoint();
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {

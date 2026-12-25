@@ -1,5 +1,6 @@
 // Public packs (BM.21, #258; docs/specs/BENCHMARKS.md §4.6): downloadable
 // benchmark packs such as BIRD Mini-Dev. Shapes of `GET /api/benchmarks/public-packs`.
+import type { JobProgressView } from './jobProgress';
 
 export interface PublicPackLicence {
   /** SPDX-style name, e.g. `CC-BY-SA-4.0`. */
@@ -57,6 +58,8 @@ export interface PublicPack {
   /** Why an install cannot start yet (unknown checksum, missing supplied file). */
   blockers: string[];
   state: PublicPackState;
+  /** The steps of the latest install or uninstall (#829); null when none was recorded. */
+  progress: JobProgressView | null;
   install: {
     status: string;
     errorMessage: string | null;
@@ -84,4 +87,14 @@ export interface InstallPublicPackResponse {
   status: string;
   started: boolean;
   sampleSize?: number | null;
+  progress: JobProgressView | null;
+}
+
+/** `DELETE /api/benchmarks/public-packs/:key` (202). */
+export interface UninstallPublicPackResponse {
+  key: string;
+  status: string;
+  started: boolean;
+  deleteFiles: boolean;
+  progress: JobProgressView | null;
 }

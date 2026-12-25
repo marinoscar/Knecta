@@ -49,6 +49,14 @@ export function formatDay(iso: string | null | undefined): string | null {
   return new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', year: 'numeric' }).format(time);
 }
 
+/** 800943648 → "801 MB"; 177458 → "177 kB" (decimal units, as publishers state them). */
+export function formatDownloadSize(bytes: number): string {
+  if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(1)} GB`;
+  if (bytes >= 1e6) return `${Math.round(bytes / 1e6)} MB`;
+  if (bytes >= 1e3) return `${Math.round(bytes / 1e3)} kB`;
+  return `${bytes} B`;
+}
+
 /** 48000 → "48 s"; 125000 → "2 min 5 s". */
 export function formatDuration(ms: number): string {
   const s = Math.max(0, Math.round(ms / 1000));
@@ -58,11 +66,14 @@ export function formatDuration(ms: number): string {
   return rest ? `${m} min ${rest} s` : `${m} min`;
 }
 
+const FAILED_LABEL: Record<string, string> = { reload_data: 'Reload failed', restore: 'Restore failed', uninstall: 'Uninstall failed', pack_uninstall: 'Uninstall failed' };
+
 /**
  * A suite state as a StatusChip: the chip's tone comes from `status` (a known
- * status of the kit), the words from `label`. Never colour alone.
+ * status of the kit), the words from `label`. Never colour alone. `failedKind`:
+ * the operation that failed, an install unless given.
  */
-export function suiteStateChip(state: BenchmarkSuiteState): { status: string; label: string } {
+export function suiteStateChip(state: BenchmarkSuiteState, failedKind?: string): { status: string; label: string } {
   switch (state) {
     case 'not_installed':
       return { status: 'draft', label: 'Not installed' };
@@ -75,7 +86,7 @@ export function suiteStateChip(state: BenchmarkSuiteState): { status: string; la
     case 'uninstalling':
       return { status: 'running', label: 'Uninstalling' };
     case 'failed':
-      return { status: 'failed', label: 'Install failed' };
+      return { status: 'failed', label: FAILED_LABEL[failedKind ?? ''] ?? 'Install failed' };
     case 'modified':
       return { status: 'ready', label: 'Installed · modified' };
     case 'factory':

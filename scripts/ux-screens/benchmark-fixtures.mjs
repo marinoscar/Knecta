@@ -679,6 +679,7 @@ export function benchmarkFixtures({ root, ago, now }) {
     ],
     install: installRow,
     state: 'factory',
+    progress: null,
   };
   const scaleSuite = {
     key: 'knecta-scale',
@@ -690,6 +691,7 @@ export function benchmarkFixtures({ root, ago, now }) {
     changelog: [{ version: 1, date: '2026-12-21', changes: 'First release.' }],
     install: null,
     state: 'not_installed',
+    progress: null,
   };
   const ontologySuites = [
     { key: 'ontology:o-1', kind: 'ontology', ontologyId: 'o-1', title: 'Sales knowledge graph', description: 'Customers, orders, products and territories', version: 'vq:3f9a1c', category: 'verified', verifiedQueries: 12, minVerifiedQueries: 5, available: true, state: 'available', dataAgentEnabled: true },
@@ -724,6 +726,7 @@ export function benchmarkFixtures({ root, ago, now }) {
   const generated = {
     key: 'knecta-fixture',
     status: 'ready',
+    progress: null,
     semanticModelId: 'm-bench-gen',
     ontology: { id: 'o-bench-gen', status: 'ready', dataAgentEnabled: false, builtAt: ago(60 * 26) },
     run: { id: 'smr-1', status: 'completed', promptTokens: 412_880, completionTokens: 38_410, totalTokens: 451_290, llmCalls: 64, llmProvider: 'anthropic', llmModel: 'claude-sonnet', startedAt: ago(60 * 26 + 9), completedAt: ago(60 * 26) },
@@ -750,6 +753,7 @@ export function benchmarkFixtures({ root, ago, now }) {
     commit: release.commit,
     startedAt: ago(52),
     completedAt: ago(51),
+    progress: null,
     results: {
       ontologyId: 'o-bench',
       durationMs: 47_800,
@@ -823,6 +827,7 @@ export function benchmarkFixtures({ root, ago, now }) {
       databaseName: 'knecta_benchmark_bird',
       blockers: [],
       state: 'not_installed',
+      progress: null,
       install: null,
       installed: null,
     },
@@ -880,10 +885,58 @@ export function benchmarkFixtures({ root, ago, now }) {
       databaseName: 'knecta_benchmark_livesql',
       blockers: ['livesqlbench_gt.jsonl is missing from data/benchmark-packs/livesqlbench-base-lite: request it from the publisher by e-mail.'],
       state: 'not_installed',
+      progress: null,
       install: null,
       installed: null,
     },
   ];
+
+  // ─── Steps of the background work (#829) ───────────────────────────────────
+  // Shapes of `progress`: apps/api/src/benchmarks/suites/suite-job-steps.ts.
+  const JOB_STEPS = {
+    install: ['create_database', 'load_data', 'create_connection', 'create_model', 'build_ontology', 'index_values'],
+    uninstall: ['delete_generated', 'delete_ontology', 'delete_model', 'delete_connection', 'drop_database'],
+    generate: ['generate_model', 'build_ontology', 'score'],
+    pack_install: ['download', 'verify', 'load_data', 'check_reference_sql'],
+    component_checks: ['context_pack_recall', 'join_paths', 'value_index_matches', 'semantic_model_vs_gold'],
+  };
+  /** `states`: per step, its state with its counts and code; the steps after them wait. */
+  const job = (kind, percent, states, errorCode = null) => ({
+    kind, status: errorCode ? 'failed' : 'running', percent, stepIndex: states.length, stepCount: JOB_STEPS[kind].length,
+    steps: JOB_STEPS[kind].map((key, i) => { const [state = 'waiting', done = null, total = null, code = null] = states[i] ?? []; return { key, state, done, total, errorCode: code }; }),
+    startedAt: ago(4 / 3), finishedAt: errorCode ? ago(1) : null, updatedAt: ago(0), startedBy: null, errorCode, canCancel: false, canRetry: !!errorCode,
+  });
+  const DONE = ['done'];
+  const installing = job('install', 31, [DONE, ['running', 8, 13]]);
+  const uninstallFailed = job('uninstall', 80, [['skipped', null, null, 'nothing_to_delete'], DONE, DONE, DONE, ['failed', 0, 1, 'in_use']], 'in_use');
+  const withSuite = (state, progress, install) => ({
+    '/benchmarks/suites': [{ ...fixtureSuite, state, progress, install: { ...installRow, status: state, ...install } }, scaleSuite],
+    '/benchmarks/suites/knecta-fixture': { ...suiteDetail, state, progress, install: { ...installRow, status: state, ...install }, semantics: null, ontology: null, valueIndex: null },
+  });
+  const packWith = (state, progress, install = null) => ({ '/benchmarks/public-packs': [{ ...publicPacks[0], state, progress, install }, publicPacks[1]] });
+  const checksWith = (status, progress) => ({ '/benchmarks/checks/latest': { ...checksRun, status, completedAt: null, results: null, progress } });
+  /** The answers that change, by state of the page. */
+  const JOBS = {
+    installing: withSuite('installing', installing),
+    installFailed: withSuite('failed', job('install', 0, [['failed', null, null, 'insufficient_privilege']], 'insufficient_privilege'), {
+      errorMessage: 'permission denied to create database', adminSql: 'ALTER ROLE knecta CREATEDB CREATEROLE;', retryable: true,
+    }),
+    uninstallFailed: withSuite('failed', uninstallFailed),
+    generating: { '/benchmarks/suites/knecta-fixture/generated': { ...generated, status: 'generating', progress: job('generate', 29, [['running', 42, 100]]) } },
+    generationFailed: { '/benchmarks/suites/knecta-fixture/generated': { ...generated, progress: job('generate', 38, [['failed', 55, 100, 'agent_failed']], 'agent_failed'), errorMessage: 'The semantic-model agent failed: the provider did not answer in time' } },
+    packInstalling: packWith('installing', job('pack_install', 12, [['running', 312_000_000, 800_943_648]])),
+    packFailed: packWith('failed', job('pack_install', 30, [DONE, ['failed', null, null, 'checksum_mismatch']], 'checksum_mismatch')),
+    checksRunning: checksWith('running', job('component_checks', 62, [DONE, ['skipped', null, null, 'inconclusive'], ['running']])),
+    checksFailed: checksWith('failed', job('component_checks', 25, [DONE, ['failed', null, null, 'interrupted']], 'interrupted')),
+  };
+  /** `respond` of a shot: the named states over the usual answers. */
+  const respondJobs = (...names) => {
+    const answers = Object.assign({}, ...names.map((name) => JOBS[name]));
+    return (method, fullPath) => {
+      const [p, search = ''] = fullPath.replace(/^\/api/, '').split('?');
+      return method === 'GET' && !search.includes('kind=ontology') ? answers[p] : undefined;
+    };
+  };
 
   // ─── Estimate (new benchmark form) ─────────────────────────────────────────
   const estimate = {
@@ -980,6 +1033,7 @@ export function benchmarkFixtures({ root, ago, now }) {
 
   return {
     respond,
+    respondJobs,
     estimateForGeneration: generationEstimate,
     ids: { release: RELEASE_ID, baseline: BASELINE_ID, trial: trialDetail.id },
   };
