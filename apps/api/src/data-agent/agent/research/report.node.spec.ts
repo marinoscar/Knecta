@@ -413,4 +413,24 @@ describe('research report node (DA4.14)', () => {
     expect(rows.report.writer).toBe('rows');
     expect(rows.report.answer.startsWith(NO_DATA)).toBe(true);
   });
+
+  it('a report cut at the output limit says so (DA6.1); a complete one, and one replaced by the rows, does not', async () => {
+    const CUT = 'The answer was cut at the output limit.';
+    async function* cutAfter(text: string) {
+      yield* streamOf(text);
+      yield new AIMessageChunk({ content: '', response_metadata: { finish_reason: 'length' } });
+    }
+    const run = async (stream: () => AsyncIterable<AIMessageChunk>) =>
+      createResearchReportNode({
+        llm: { stream: jest.fn(async () => stream()), invoke: jest.fn().mockRejectedValue(new Error('down')), bindTools: jest.fn() },
+        emit,
+        tracer,
+        now: () => 1000,
+      })(input());
+    expect((await run(() => cutAfter(GOOD))).caveats).toContain(CUT);
+    expect((await run(() => streamOf(GOOD))).caveats).not.toContain(CUT);
+    const rows = await run(() => cutAfter('Revenue was 987,654 in total.'));
+    expect(rows.report.writer).toBe('rows');
+    expect(rows.caveats).not.toContain(CUT);
+  });
 });

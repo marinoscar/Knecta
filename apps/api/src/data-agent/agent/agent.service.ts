@@ -424,7 +424,7 @@ export class DataAgentAgentService {
     const { models: phaseModels, info: phaseInfo } = await this.llmService.getPhaseModels(
       provider,
       providerConfig,
-      this.clientOptions(activityOptions),
+      this.clientOptions(activityOptions, agentSettings.maxOutputTokens),
     );
 
     // Create tracer for LLM interaction diagnostics
@@ -1189,13 +1189,14 @@ export class DataAgentAgentService {
 
   /**
    * Request options of the run's provider clients (DA5.1): the call time
-   * limit, no client retries (the tracer retries with the same total
+   * limit, the output-token limit (DA6.1), no client retries (the tracer retries with the same total
    * attempts, each one visible) and, when switched on, reasoning summaries.
    */
-  private clientOptions(activity: ActivityOptions): ChatClientOptions {
+  private clientOptions(activity: ActivityOptions, maxOutputTokens: number): ChatClientOptions {
     return {
       maxRetries: 0,
       ...(activity.callTimeoutMs > 0 ? { timeoutMs: activity.callTimeoutMs } : {}),
+      ...(maxOutputTokens > 0 ? { maxOutputTokens } : {}),
       ...(activity.reasoningSummary ? { reasoningSummary: true } : {}),
     };
   }
@@ -1288,6 +1289,8 @@ export class DataAgentAgentService {
     priceOverrides: PriceOverride[];
     activity: ActivitySettings;
     callTimeoutSeconds: number;
+    /** `dataAgent.llm.maxOutputTokens` (DA6.1); 0 = no limit. */
+    maxOutputTokens: number;
     /** The whole effective `dataAgent` block, for the diagnostics snapshot (DIAG.1). */
     dataAgent: DataAgentSettings;
   }> {
@@ -1303,6 +1306,7 @@ export class DataAgentAgentService {
       priceOverrides: [] as PriceOverride[],
       activity: defaults.activity,
       callTimeoutSeconds: defaults.llm.callTimeoutSeconds,
+      maxOutputTokens: defaults.llm.maxOutputTokens,
       dataAgent: defaults,
     };
     if (!this.systemSettingsService) {
@@ -1324,6 +1328,7 @@ export class DataAgentAgentService {
         // DA5.1: live activity and the model call time limit
         activity: dataAgent.activity,
         callTimeoutSeconds: dataAgent.llm.callTimeoutSeconds,
+        maxOutputTokens: dataAgent.llm.maxOutputTokens,
         dataAgent,
       };
     } catch (error) {

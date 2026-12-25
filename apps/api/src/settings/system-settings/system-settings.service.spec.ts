@@ -283,6 +283,15 @@ describe('SystemSettingsService', () => {
       expect(written(3).diagnostics).toEqual({ enabled: false, retentionDays: 0 });
     });
 
+    it('a patch of dataAgent.llm.maxOutputTokens keeps callTimeoutSeconds (DA6.1)', async () => {
+      const stored = { ...mockSystemSettings, value: { ...DEFAULT_SYSTEM_SETTINGS, dataAgent: { llm: { callTimeoutSeconds: 60 } } } as any };
+      mockPrisma.systemSettings.findUnique.mockResolvedValue(stored as any);
+      (mockPrisma.systemSettings.update as jest.Mock).mockImplementation(async ({ data }: any) => ({ ...stored, value: data.value, version: 2 }));
+      mockPrisma.auditEvent.create.mockResolvedValue({} as any);
+      const out = await service.patchSettings({ dataAgent: { llm: { maxOutputTokens: 8000 } } } as any, mockUserId);
+      expect(out.dataAgent.llm).toEqual({ callTimeoutSeconds: 60, maxOutputTokens: 8000 });
+    });
+
     it('should return the retention period as stored, not resolved (DIAG.5, #519)', async () => {
       const stored = (dataAgent: unknown) =>
         mockPrisma.systemSettings.findUnique.mockResolvedValue({

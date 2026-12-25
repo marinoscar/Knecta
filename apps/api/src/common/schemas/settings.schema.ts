@@ -254,6 +254,19 @@ export const traceRetentionDaysSchema = z
   });
 
 /**
+ * Most output tokens of one model call (DA6.1, #845): 0 = no limit, else
+ * 1,000-128,000. Reasoning tokens count as output tokens, so it is not small.
+ */
+export const maxOutputTokensSchema = z
+  .number()
+  .int()
+  .min(0)
+  .max(128000)
+  .refine((v) => v === 0 || v >= 1000, { message: 'maxOutputTokens is 0 (no limit) or 1000-128000' });
+
+export const MAX_OUTPUT_TOKENS_DEFAULT = 16000;
+
+/**
  * Semantic model generation (epic #308, docs/research/semantic-model-quality.md
  * section 5.4). Optional block with defaults so settings rows written before
  * it existed still parse. Later SMQ issues add their own sub-blocks.
@@ -289,6 +302,8 @@ export const traceRetentionDaysSchema = z
  *   `semantic_model_id`) are deleted. 0 keeps everything; otherwise 7-3650,
  *   as `dataAgent.diagnostics.retentionDays`. Traces of generation runs are
  *   kept with their run.
+ * - `llm` (DA6.1, #845): `maxOutputTokens`, the most output tokens of one
+ *   model call, reasoning included. 0 = no limit; otherwise 1,000-128,000.
  */
 export const semanticModelProfilingSettingsSchema = z.object({
   sampleRows: z.number().int().min(10).max(100000).default(1000),
@@ -344,6 +359,11 @@ export const semanticModelTracesSettingsSchema = z.object({
   retentionDays: traceRetentionDaysSchema.default(SEMANTIC_MODEL_TRACE_RETENTION_DAYS_DEFAULT),
 });
 
+/** DA6.1 (#845): model calls of semantic model generation, suggestions and drafts. */
+export const semanticModelLlmSettingsSchema = z.object({
+  maxOutputTokens: maxOutputTokensSchema.default(MAX_OUTPUT_TOKENS_DEFAULT),
+});
+
 export const semanticModelSettingsSchema = z.object({
   profiling: semanticModelProfilingSettingsSchema.default({}),
   describe: semanticModelDescribeSettingsSchema.default({}),
@@ -354,6 +374,7 @@ export const semanticModelSettingsSchema = z.object({
   queryDatasets: semanticModelQueryDatasetsSettingsSchema.default({}),
   crossSource: semanticModelCrossSourceSettingsSchema.default({}),
   traces: semanticModelTracesSettingsSchema.default({}),
+  llm: semanticModelLlmSettingsSchema.default({}),
 });
 
 export type SemanticModelSettings = z.infer<typeof semanticModelSettingsSchema>;
@@ -398,6 +419,7 @@ export const semanticModelSettingsPatchSchema = z.object({
     })
     .optional(),
   traces: z.object({ retentionDays: traceRetentionDaysSchema.optional() }).optional(),
+  llm: z.object({ maxOutputTokens: maxOutputTokensSchema.optional() }).optional(),
 });
 
 export type SemanticModelSettingsPatch = z.infer<typeof semanticModelSettingsPatchSchema>;
@@ -659,7 +681,8 @@ export const activitySettingsPatchSchema = z.object({
  * time limit of one model request (0 = no limit, else 10-1800). A request
  * that times out is retried up to `llm.maxRetries` times, each retry visible
  * as an `llm_retry` activity event; the last one fails the answer with a
- * message naming the step and the limit.
+ * message naming the step and the limit. `maxOutputTokens` (DA6.1, #845) is
+ * the most output tokens of one call, reasoning included.
  */
 export const dataAgentLlmSettingsSchema = z.object({
   callTimeoutSeconds: z
@@ -669,6 +692,7 @@ export const dataAgentLlmSettingsSchema = z.object({
     .max(1800)
     .refine((v) => v === 0 || v >= 10, { message: 'callTimeoutSeconds is 0 (no limit) or 10-1800' })
     .default(120),
+  maxOutputTokens: maxOutputTokensSchema.default(MAX_OUTPUT_TOKENS_DEFAULT),
 });
 
 export type DataAgentLlmSettings = z.infer<typeof dataAgentLlmSettingsSchema>;
@@ -723,7 +747,12 @@ export const dataAgentSettingsPatchSchema = z.object({
   guards: guardsSettingsPatchSchema.optional(),
   research: researchSettingsPatchSchema.optional(),
   activity: activitySettingsPatchSchema.optional(),
-  llm: z.object({ callTimeoutSeconds: dataAgentLlmSettingsSchema.shape.callTimeoutSeconds.optional() }).optional(),
+  llm: z
+    .object({
+      callTimeoutSeconds: dataAgentLlmSettingsSchema.shape.callTimeoutSeconds.optional(),
+      maxOutputTokens: maxOutputTokensSchema.optional(),
+    })
+    .optional(),
   diagnostics: z
     .object({
       enabled: z.boolean().optional(),

@@ -48,6 +48,8 @@ export interface ControlRunInput {
   databaseName?: string | null;
   provider: string;
   providerConfig: LlmModelConfig;
+  /** `dataAgent.llm.maxOutputTokens` (DA6.1), the same limit as the agent's calls; 0 or absent = none. */
+  maxOutputTokens?: number;
   onEvent: EmitFn;
 }
 
@@ -86,7 +88,7 @@ export class ControlArmService {
     const databaseType = connection?.dbType ?? 'postgresql';
 
     const { config, info } = await this.llmService.resolvePhaseConfig(input.provider, input.providerConfig, CONTROL_MODEL_PHASE);
-    const model = await this.llmService.getChatModel(input.provider, config);
+    const model = await this.llmService.getChatModel(input.provider, config, { maxOutputTokens: input.maxOutputTokens });
     const tracer = new DataAgentTracer(messageId, input.provider, info.model, info.temperature, emit, { default: info });
 
     const finish = async (

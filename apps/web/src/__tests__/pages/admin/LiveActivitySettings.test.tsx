@@ -6,7 +6,7 @@ import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { render, mockAdminUser } from '../../utils/test-utils';
 import AgentConfigPage from '../../../pages/admin/AgentConfigPage';
-import { callTimeoutError, slowCallError } from '../../../components/admin/LiveActivitySettingsForm';
+import { callTimeoutError, maxOutputTokensError, slowCallError } from '../../../components/admin/LiveActivitySettingsForm';
 import type { SystemSettings } from '../../../types';
 
 vi.mock('../../../hooks/useSystemSettings', () => ({ useSystemSettings: vi.fn() }));
@@ -67,6 +67,7 @@ describe('Live activity settings', () => {
     expect(screen.getByLabelText('Ask the model for a reasoning summary')).not.toBeChecked();
     expect(screen.getByLabelText('Warn when a model call is slow after (s)')).toHaveValue(30);
     expect(screen.getByLabelText('Model call time limit (s)')).toHaveValue(120);
+    expect(screen.getByLabelText('Maximum output tokens per model call')).toHaveValue(16000);
     expect(screen.getByText(/costs more tokens/)).toBeInTheDocument();
     expect(saveButton()).toBeDisabled();
   });
@@ -91,7 +92,7 @@ describe('Live activity settings', () => {
     const user = userEvent.setup();
     const updateSettings = setup(WRITE, {
       activity: { enabled: true, slowCallSeconds: 45, reasoningSummary: { enabled: false } },
-      llm: { callTimeoutSeconds: 120 },
+      llm: { callTimeoutSeconds: 120, maxOutputTokens: 32000 },
       research: { maxQueries: 20 },
     });
     await user.click(screen.getByLabelText('Ask the model for a reasoning summary'));
@@ -103,7 +104,7 @@ describe('Live activity settings', () => {
     expect(updateSettings).toHaveBeenCalledWith({
       dataAgent: {
         activity: { enabled: true, slowCallSeconds: 45, reasoningSummary: { enabled: true } },
-        llm: { callTimeoutSeconds: 0 },
+        llm: { callTimeoutSeconds: 0, maxOutputTokens: 32000 },
       },
     });
   });
@@ -126,6 +127,21 @@ describe('Live activity settings', () => {
     expect(saveButton()).toBeDisabled();
   });
 
+  it('saves the output token limit, and refuses 500 (#845)', async () => {
+    const user = userEvent.setup();
+    const updateSettings = setup(WRITE, { llm: { callTimeoutSeconds: 60, maxOutputTokens: 16000 } });
+    const tokens = screen.getByLabelText('Maximum output tokens per model call');
+    await user.clear(tokens);
+    await user.type(tokens, '500');
+    expect(screen.getByText('0 for no limit, or a whole number from 1,000 to 128,000')).toBeInTheDocument();
+    expect(saveButton()).toBeDisabled();
+    await user.clear(tokens);
+    await user.type(tokens, '8000');
+    await user.click(saveButton());
+    await waitFor(() => expect(updateSettings).toHaveBeenCalledTimes(1));
+    expect(updateSettings.mock.calls[0][0].dataAgent.llm).toEqual({ callTimeoutSeconds: 60, maxOutputTokens: 8000 });
+  });
+
   it('checks the ranges of the API', () => {
     expect(slowCallError('5')).toBeNull();
     expect(slowCallError('600')).toBeNull();
@@ -137,12 +153,15 @@ describe('Live activity settings', () => {
     expect(callTimeoutError('5')).not.toBeNull();
     expect(callTimeoutError('1801')).not.toBeNull();
     expect(callTimeoutError('')).not.toBeNull();
+    for (const ok of ['0', '1000', '128000']) expect(maxOutputTokensError(ok)).toBeNull();
+    for (const bad of ['', '999', '128001', '1000.5', '-1']) expect(maxOutputTokensError(bad)).not.toBeNull();
   });
 
   it('is read-only without system_settings:write', () => {
     setup(['system_settings:read']);
     expect(screen.getByLabelText('Show what the agent is doing')).toBeDisabled();
     expect(screen.getByLabelText('Model call time limit (s)')).toBeDisabled();
+    expect(screen.getByLabelText('Maximum output tokens per model call')).toBeDisabled();
     expect(saveButton()).toBeDisabled();
   });
 });
