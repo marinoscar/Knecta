@@ -9,6 +9,7 @@ function setup(fail = false) {
   const semanticModelsService = {
     getRun: jest.fn().mockResolvedValue({ id: 'run-1', connectionId: 'c', databaseName: 'db', selectedSchemas: ['s'], selectedTables: ['s.t'], name: 'n', semanticModelId: 'm' }),
     claimRun: jest.fn().mockResolvedValue(true),
+    releaseRun: jest.fn(),
     getRunStatus: jest.fn().mockResolvedValue('executing'),
     updateRunProgress: jest.fn().mockResolvedValue(undefined),
     updateRunStatus: jest.fn().mockResolvedValue(undefined),

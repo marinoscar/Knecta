@@ -14,6 +14,10 @@ import { AppModule } from './app.module';
 import { buildCorsOptions } from './oauth/oauth-cors';
 import { FASTIFY_LOGGER_OPTIONS } from './common/logger/redact-url';
 import { beforeExit } from './common/shutdown';
+import type { LiveRows } from './common/jobs/live-rows';
+import { LiveAnswersService } from './data-agent/live-answers.service';
+import { LiveImportRunsService } from './data-imports/live-import-runs.service';
+import { LiveSemanticRunsService } from './semantic-models/runs/live-semantic-runs.service';
 import { OntologyBuildService } from './ontologies/build/ontology-build.service';
 import { OntologyDeletionService } from './ontologies/deletion/ontology-deletion.service';
 import { legacyPasswordVariableWarning } from './auth/sign-in-methods';
@@ -75,6 +79,11 @@ async function bootstrap() {
   const deletions = app.get(OntologyDeletionService, { strict: false });
   beforeExit(() => builds.onModuleDestroy());
   beforeExit(() => deletions.onModuleDestroy());
+  // Nobody goes on with these (#819): they end as interrupted now, not when their heartbeat is old
+  for (const type of [LiveSemanticRunsService, LiveAnswersService, LiveImportRunsService]) {
+    const rows = app.get<LiveRows<unknown>>(type, { strict: false });
+    beforeExit(() => rows.onModuleDestroy());
+  }
 
   const port = process.env.PORT || 3000;
   await app.listen(port, '0.0.0.0');

@@ -1,4 +1,5 @@
 import { Prisma } from '@prisma/client';
+import { LEFT_BEHIND_MESSAGE } from '../common/jobs/live-rows';
 
 /** Code of the `message_error` event of an answer whose chat was deleted while it ran. */
 export const CHAT_DELETED = 'chat_deleted';
@@ -8,6 +9,17 @@ export class ChatDeletedError extends Error {
   constructor() {
     super('This chat was deleted, so the answer was not kept.');
     this.name = 'ChatDeletedError';
+  }
+}
+
+/** Code of the `message_error` event of an answer that was ended for its worker while it ran (#819). */
+export const ANSWER_INTERRUPTED = 'interrupted';
+
+/** The answer has ended already: stored before, or ended as interrupted while its process gave no sign of life (#819). Nothing is written over it. */
+export class AnswerEndedError extends Error {
+  constructor(readonly status: string) {
+    super(LEFT_BEHIND_MESSAGE.interrupted);
+    this.name = 'AnswerEndedError';
   }
 }
 

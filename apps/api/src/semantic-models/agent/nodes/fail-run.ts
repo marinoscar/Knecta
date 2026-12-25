@@ -3,7 +3,7 @@ import { AgentStateType } from '../state';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { buildRunReport, mergeRunReport } from '../report/run-report';
 import { readStoredReport } from './persist-model';
-import { isRunCancelled } from '../run-cancellation';
+import { endLiveRun, isRunCancelled } from '../run-cancellation';
 
 const logger = new Logger('FailRun');
 
@@ -32,15 +32,16 @@ export function createFailRunNode(prisma: PrismaService) {
 
     if (state.runId) {
       const stored = await readStoredReport(prisma, state.runId);
-      await prisma.semanticModelRun.update({
-        where: { id: state.runId },
-        data: {
-          status: 'failed',
-          errorMessage: summary,
-          completedAt: new Date(),
-          report: mergeRunReport(stored, report) as any,
-        },
+      const ended = await endLiveRun(prisma, state.runId, {
+        status: 'failed',
+        errorMessage: summary,
+        completedAt: new Date(),
+        report: mergeRunReport(stored, report) as any,
       });
+      if (!ended) {
+        logger.warn(`Run ${state.runId} had already ended: not marked failed`);
+        return { semanticModelId: null, error: summary };
+      }
     }
 
     logger.warn(`Run ${state.runId} failed: ${fatalCount} fatal issue(s); no model saved`);

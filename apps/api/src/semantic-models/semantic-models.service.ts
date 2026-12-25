@@ -17,6 +17,8 @@ import { UpdateModelDto } from './dto/update-model.dto';
 import { CreateRunDto } from './dto/create-run.dto';
 import { validateAndFixModel } from './agent/validation/structural-validator';
 import { buildErrorRunReport, mergeRunReport, summarizeStoredReport } from './agent/report/run-report';
+import { endLiveRun } from './agent/run-cancellation';
+import { LiveSemanticRunsService } from './runs/live-semantic-runs.service';
 import { announceModelChange } from './semantic-model-events';
 import { removeSemanticModel } from './semantic-model-removal';
 import { semanticModelExportFileName } from './export-file-name';
@@ -110,6 +112,7 @@ export class SemanticModelsService {
     @Optional() private readonly events?: EventEmitter2,
     @Optional() private readonly systemSettings?: SystemSettingsService,
     @Optional() private readonly discovery?: DiscoveryService,
+    @Optional() private readonly liveRuns?: LiveSemanticRunsService,
   ) {}
 
   /**
@@ -757,7 +760,8 @@ export class SemanticModelsService {
   }
 
   /**
-   * Update a semantic model run status
+   * Update the status of a run that has not ended. One that has (cancelled,
+   * or interrupted for a worker that was only slow) stays as it is.
    */
   async updateRunStatus(
     runId: string,
@@ -799,12 +803,10 @@ export class SemanticModelsService {
       }
     }
 
-    const updatedRun = await this.prisma.semanticModelRun.update({
-      where: { id: runId },
-      data,
-    });
-
-    return this.mapRun(updatedRun);
+    const updated = await endLiveRun(this.prisma, runId, data);
+    if (updated) return this.mapRun(updated.run);
+    this.logger.warn(`Run ${runId} had already ended: not marked ${status}`);
+    return this.getRun(runId);
   }
 
   /** The status of a run, or null when it does not exist (SMQ.14: the SSE controller watches for `cancelled`). */
@@ -816,13 +818,16 @@ export class SemanticModelsService {
   /**
    * Atomically claim a run for execution (pending → executing).
    * Returns true if this request claimed it, false if another request already did.
+   * The run gives signs of life until `releaseRun` (#819).
    */
   async claimRun(runId: string): Promise<boolean> {
-    const result = await this.prisma.semanticModelRun.updateMany({
-      where: { id: runId, status: 'pending' },
-      data: { status: 'executing', startedAt: new Date(), updatedAt: new Date() },
-    });
-    return result.count > 0;
+    if (!this.liveRuns) throw new Error('LiveSemanticRunsService is not available');
+    return this.liveRuns.claim(runId);
+  }
+
+  /** The work on a claimed run is over, whatever its outcome. */
+  releaseRun(runId: string): void {
+    this.liveRuns?.release(runId);
   }
 
   /**
@@ -891,12 +896,8 @@ export class SemanticModelsService {
     }
 
     // Update status
-    const updatedRun = await this.prisma.semanticModelRun.update({
-      where: { id: runId },
-      data: {
-        status: 'cancelled',
-      },
-    });
+    const cancelled = await endLiveRun(this.prisma, runId, { status: 'cancelled' });
+    if (!cancelled) throw new BadRequestException('Cannot cancel a run that has already ended');
 
     // Create audit event
     await this.createAuditEvent(
@@ -909,7 +910,7 @@ export class SemanticModelsService {
 
     this.logger.log(`Semantic model run ${runId} cancelled by user ${userId}`);
 
-    return this.mapRun(updatedRun);
+    return this.mapRun(cancelled.run);
   }
 
   /**

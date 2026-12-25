@@ -25,6 +25,7 @@ import type { PrismaService } from '../../prisma/prisma.service';
 import type { TableProfile } from '../agent/profile/table-profile';
 import { buildRunReport, capList, mergeRunReport, MAX_REPORT_LIST, SemanticModelRunReport } from '../agent/report/run-report';
 import { readStoredReport } from '../agent/nodes/persist-model';
+import { endLiveRun, RunEndedError } from '../agent/run-cancellation';
 import { validateAndFixModel } from '../agent/validation/structural-validator';
 import { checkOssieDocument, ossieSpecColumns } from '../agent/osi/ossie-document';
 import { inlineKnectaDocument } from '../agent/osi/knecta-extensions';
@@ -166,8 +167,8 @@ export function createRegenerationPersistNode(prisma: PrismaService, onMerged?: 
     if (!state.semanticModel) return { error: 'No semantic model was generated' };
 
     const run = await prisma.semanticModelRun.findUnique({ where: { id: runId }, select: { status: true } });
-    if (run?.status === 'cancelled') {
-      logger.warn(`Run ${runId} was cancelled; model ${modelId} left unchanged`);
+    if (run?.status === 'cancelled' || run?.status === 'failed') {
+      logger.warn(`Run ${runId} had already ended; model ${modelId} left unchanged`);
       return { semanticModelId: modelId };
     }
 
@@ -293,10 +294,14 @@ export function createRegenerationPersistNode(prisma: PrismaService, onMerged?: 
 
           const modelVersion = model.modelVersion + 1;
           const report = finalReport(state, merge, modelVersion, outOfDate);
-          await tx.semanticModelRun.update({
-            where: { id: runId },
-            data: { status: 'completed', semanticModelId: modelId, completedAt: new Date(), report: mergeRunReport(stored, report) as any },
+          const ended = await endLiveRun(tx, runId, {
+            status: 'completed',
+            semanticModelId: modelId,
+            completedAt: new Date(),
+            report: mergeRunReport(stored, report) as any,
           });
+          // Cancelled or interrupted meanwhile: the merge rolls back
+          if (!ended) throw new RunEndedError(runId);
           if (state.userId) {
             await tx.auditEvent.create({
               data: {
@@ -327,6 +332,10 @@ export function createRegenerationPersistNode(prisma: PrismaService, onMerged?: 
         onMerged?.(modelId);
         return { semanticModelId: modelId };
       } catch (err) {
+        if (err instanceof RunEndedError) {
+          logger.warn(`Run ${runId} had already ended; model ${modelId} left unchanged`);
+          return { semanticModelId: modelId };
+        }
         if (err instanceof StaleModelError && attempt < 3) {
           logger.warn(`Model ${modelId} changed while run ${runId} merged; merging again (attempt ${attempt + 1})`);
           continue;
@@ -334,14 +343,11 @@ export function createRegenerationPersistNode(prisma: PrismaService, onMerged?: 
         if (err instanceof MergeInvalidError || err instanceof StaleModelError) {
           const fatal = err instanceof MergeInvalidError ? err.fatal : ['The semantic model kept changing while the run merged; try again'];
           const report = buildRunReport({ ...state, validation: { fatal, warnings: [], autoFixes: [] } } as AgentStateType, { failed: true });
-          await prisma.semanticModelRun.update({
-            where: { id: runId },
-            data: {
-              status: 'failed',
-              errorMessage: 'The regenerated elements could not be merged into the model; the model was not changed',
-              completedAt: new Date(),
-              report: mergeRunReport(stored, report) as any,
-            },
+          await endLiveRun(prisma, runId, {
+            status: 'failed',
+            errorMessage: 'The regenerated elements could not be merged into the model; the model was not changed',
+            completedAt: new Date(),
+            report: mergeRunReport(stored, report) as any,
           });
           logger.warn(`Run ${runId} not merged into model ${modelId}: ${fatal.length} fatal issue(s)`);
           return { semanticModelId: null, error: 'The regenerated elements could not be merged into the model' };

@@ -803,6 +803,7 @@ describe('DataAgentService', () => {
           metadata: {
             claimed: true,
           },
+          heartbeatAt: expect.any(Date),
         },
       });
     });

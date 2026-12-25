@@ -7,7 +7,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { DataImportStatus, DataImportRunStatus } from '@prisma/client';
+import { DataImportStatus, DataImportRunStatus, Prisma, type DataImportRun } from '@prisma/client';
 import { randomUUID } from 'crypto';
 import { mkdir, writeFile, readFile, access } from 'fs/promises';
 import { join } from 'path';
@@ -23,6 +23,8 @@ import { modelsOnConnection } from '../semantic-models/sources/source-rows';
 import { encrypt, getEncryptionKey } from '../common/utils/encryption.util';
 import { writeParquet } from '../common/utils/duckdb-writer';
 import { DataImportsParser } from './data-imports.parser';
+import { LEFT_BEHIND_MESSAGE } from '../common/jobs/live-rows';
+import { liveImportRun, LiveImportRunsService, waitingImport } from './live-import-runs.service';
 import { UpdateImportDto } from './dto/update-import.dto';
 import { ImportQueryDto } from './dto/import-query.dto';
 import { CreateImportRunDto } from './dto/create-run.dto';
@@ -47,6 +49,14 @@ const ALLOWED_MIME_TYPES = new Set([
 ]);
 const MAX_FILE_SIZE_BYTES = 100 * 1024 * 1024; // 100 MB
 
+/** The run ended while its worker ran (cancelled, interrupted, or deleted by a newer run): stop without writing over it. */
+class ImportRunEndedError extends Error {}
+
+/** A run without the columns of its worker (#819). */
+function publicRun({ claimToken: _claimToken, heartbeatAt: _heartbeatAt, ...run }: DataImportRun) {
+  return run;
+}
+
 @Injectable()
 export class DataImportsService {
   private readonly logger = new Logger(DataImportsService.name);
@@ -57,6 +67,7 @@ export class DataImportsService {
     private readonly configService: ConfigService,
     @Inject(STORAGE_PROVIDER) private readonly storageProvider: StorageProvider,
     private readonly parser: DataImportsParser,
+    private readonly liveRuns: LiveImportRunsService,
   ) {
     this.encryptionKey = getEncryptionKey();
   }
@@ -344,7 +355,7 @@ export class DataImportsService {
     });
 
     this.logger.log(`Run ${run.id} created for import ${dto.importId}`);
-    return run;
+    return publicRun(run);
   }
 
   async getRun(runId: string) {
@@ -352,7 +363,7 @@ export class DataImportsService {
     if (!run) {
       throw new NotFoundException(`DataImportRun '${runId}' not found`);
     }
-    return run;
+    return publicRun(run);
   }
 
   async listRuns(importId: string, query: RunQueryDto) {
@@ -376,7 +387,7 @@ export class DataImportsService {
     ]);
 
     return {
-      items,
+      items: items.map(publicRun),
       total,
       page,
       pageSize,
@@ -400,12 +411,17 @@ export class DataImportsService {
       );
     }
 
-    const updated = await this.prisma.dataImportRun.update({
-      where: { id: runId },
-      data: { status: DataImportRunStatus.cancelled },
-    });
-
-    return updated;
+    try {
+      return publicRun(
+        await this.prisma.dataImportRun.update({ where: liveImportRun(runId), data: { status: DataImportRunStatus.cancelled } }),
+      );
+    } catch (error) {
+      // It ended since it was read
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
+        throw new BadRequestException(`Run '${runId}' has already ended`);
+      }
+      throw error;
+    }
   }
 
   async deleteRun(runId: string) {
@@ -429,21 +445,39 @@ export class DataImportsService {
    * Returns true if this process successfully claimed the run.
    */
   async claimRun(runId: string): Promise<boolean> {
-    const result = await this.prisma.dataImportRun.updateMany({
-      where: { id: runId, status: DataImportRunStatus.pending },
-      data: { status: DataImportRunStatus.parsing, startedAt: new Date() },
-    });
+    return this.liveRuns.claim(runId);
+  }
 
-    return result.count === 1;
+  /** Every write of the worker is conditional on the run being live (#819). */
+  private async updateLiveRun(client: Prisma.TransactionClient, runId: string, data: Prisma.DataImportRunUpdateManyMutationInput): Promise<void> {
+    const { count } = await client.dataImportRun.updateMany({ where: liveImportRun(runId), data });
+    if (count === 0) throw new ImportRunEndedError();
+  }
+
+  private enterPhase(runId: string, phase: DataImportRunStatus): Promise<void> {
+    return this.updateLiveRun(this.prisma, runId, { currentPhase: phase, status: phase });
   }
 
   // ─── Execution pipeline ──────────────────────────────────────────────────
 
   /**
    * Execute the full import pipeline for a given run.
-   * Called from the stream controller after the run has been claimed.
+   * Called from the stream controller after the run has been claimed; the run
+   * gives signs of life until this returns (#819).
    */
   async executeImport(
+    runId: string,
+    emitEvent: (event: DataImportStreamEvent) => void,
+    signal: AbortSignal,
+  ): Promise<void> {
+    try {
+      await this.runImport(runId, emitEvent, signal);
+    } finally {
+      this.liveRuns.release(runId);
+    }
+  }
+
+  private async runImport(
     runId: string,
     emitEvent: (event: DataImportStreamEvent) => void,
     signal: AbortSignal,
@@ -465,10 +499,7 @@ export class DataImportsService {
       // ── Phase 1: Parsing ────────────────────────────────────────────────
       if (signal.aborted) throw new Error('Cancelled');
 
-      await this.prisma.dataImportRun.update({
-        where: { id: runId },
-        data: { currentPhase: 'parsing', status: DataImportRunStatus.parsing },
-      });
+      await this.enterPhase(runId, DataImportRunStatus.parsing);
       emit('phase_start', { phase: 'parsing' });
 
       const buffer = await this.readSourceFile(
@@ -567,10 +598,7 @@ export class DataImportsService {
       // ── Phase 2: Converting to Parquet ───────────────────────────────────
       if (signal.aborted) throw new Error('Cancelled');
 
-      await this.prisma.dataImportRun.update({
-        where: { id: runId },
-        data: { currentPhase: 'converting', status: DataImportRunStatus.converting },
-      });
+      await this.enterPhase(runId, DataImportRunStatus.converting);
       emit('phase_start', { phase: 'converting', tableCount: tables.length });
 
       const localParquetDir = join('/tmp', 'data-imports', dataImport.id, 'tables');
@@ -648,10 +676,7 @@ export class DataImportsService {
       // ── Phase 3: Uploading to S3 ──────────────────────────────────────────
       if (signal.aborted) throw new Error('Cancelled');
 
-      await this.prisma.dataImportRun.update({
-        where: { id: runId },
-        data: { currentPhase: 'uploading', status: DataImportRunStatus.uploading },
-      });
+      await this.enterPhase(runId, DataImportRunStatus.uploading);
       emit('phase_start', { phase: 'uploading', tableCount: convertedTables.length });
 
       const uploadedTables: Array<{
@@ -690,10 +715,7 @@ export class DataImportsService {
       // ── Phase 4: Creating S3 connections ─────────────────────────────────
       if (signal.aborted) throw new Error('Cancelled');
 
-      await this.prisma.dataImportRun.update({
-        where: { id: runId },
-        data: { currentPhase: 'connecting', status: DataImportRunStatus.connecting },
-      });
+      await this.enterPhase(runId, DataImportRunStatus.connecting);
       emit('phase_start', { phase: 'connecting', tableCount: uploadedTables.length });
 
       const bucket = this.configService.get<string>('storage.s3.bucket') ?? '';
@@ -707,86 +729,87 @@ export class DataImportsService {
         : null;
 
       // Phase 4: Create single import-level S3 connection
-      const importConnection = await this.prisma.dataConnection.create({
-        data: {
-          name: `Import: ${dataImport.name}`,
-          dbType: 's3',
-          host: `s3.${region}.amazonaws.com`,
-          port: 443,
-          username: accessKeyId || null,
-          encryptedCredential,
-          options: {
-            bucket,
-            pathPrefix: `data-imports/${dataImport.id}/tables`,
-            region,
-          },
-          createdByUserId: run.createdByUserId,
+      const connectionData: Prisma.DataConnectionUncheckedCreateInput = {
+        name: `Import: ${dataImport.name}`,
+        dbType: 's3',
+        host: `s3.${region}.amazonaws.com`,
+        port: 443,
+        username: accessKeyId || null,
+        encryptedCredential,
+        options: {
+          bucket,
+          pathPrefix: `data-imports/${dataImport.id}/tables`,
+          region,
         },
-      });
+        createdByUserId: run.createdByUserId,
+      };
 
-      const outputTables: OutputTable[] = uploadedTables.map((ut) => ({
-        tableName: ut.tableName,
-        sheetName: ut.sheetName,
-        s3Key: ut.s3Key,
-        rowCount: ut.rowCount,
-        sizeBytes: ut.sizeBytes,
-        connectionId: importConnection.id,
-        columns: ut.columns,
-      }));
-
-      emit('phase_complete', { phase: 'connecting', connectionCount: 1 });
+      const toOutputTables = (connectionId: string): OutputTable[] =>
+        uploadedTables.map((ut) => ({
+          tableName: ut.tableName,
+          sheetName: ut.sheetName,
+          s3Key: ut.s3Key,
+          rowCount: ut.rowCount,
+          sizeBytes: ut.sizeBytes,
+          connectionId,
+          columns: ut.columns,
+        }));
 
       // ── Finalize ──────────────────────────────────────────────────────────
-      const totalRowCount = outputTables.reduce((sum, t) => sum + t.rowCount, 0);
-      const totalSizeBytes = outputTables.reduce((sum, t) => sum + t.sizeBytes, 0);
+      const totalRowCount = uploadedTables.reduce((sum, t) => sum + t.rowCount, 0);
+      const totalSizeBytes = uploadedTables.reduce((sum, t) => sum + t.sizeBytes, 0);
 
       const finalStatus =
-        outputTables.length === tables.length
+        uploadedTables.length === tables.length
           ? DataImportStatus.ready
-          : outputTables.length > 0
+          : uploadedTables.length > 0
           ? DataImportStatus.partial
           : DataImportStatus.failed;
 
-      await this.prisma.dataImport.update({
-        where: { id: dataImport.id },
-        data: {
-          status: finalStatus,
-          outputTables: outputTables as unknown as object[],
-          totalRowCount: BigInt(totalRowCount),
-          totalSizeBytes: BigInt(totalSizeBytes),
-          connectionId: importConnection.id,
-          errorMessage: null,
-        },
-      });
-
-      await this.prisma.dataImportRun.update({
-        where: { id: runId },
-        data: {
+      // Together, and only while the run is live: a run that was ended meanwhile
+      // keeps its end, and leaves neither a connection nor a ready import
+      await this.prisma.$transaction(async (tx) => {
+        await this.updateLiveRun(tx, runId, {
           status: DataImportRunStatus.completed,
           currentPhase: null,
           completedAt: new Date(),
           progress: {
             totalTables: tables.length,
-            completedTables: outputTables.length,
+            completedTables: uploadedTables.length,
             totalRows: totalRowCount,
             totalBytes: totalSizeBytes,
           },
-        },
+        });
+        const connection = await tx.dataConnection.create({ data: connectionData });
+        await tx.dataImport.update({
+          where: { id: dataImport.id },
+          data: {
+            status: finalStatus,
+            outputTables: toOutputTables(connection.id) as unknown as object[],
+            totalRowCount: BigInt(totalRowCount),
+            totalSizeBytes: BigInt(totalSizeBytes),
+            connectionId: connection.id,
+            errorMessage: null,
+          },
+        });
       });
+
+      emit('phase_complete', { phase: 'connecting', connectionCount: 1 });
 
       emit('run_complete', {
         importId: dataImport.id,
         runId,
         status: finalStatus,
-        totalTables: outputTables.length,
+        totalTables: uploadedTables.length,
         totalRows: totalRowCount,
         totalBytes: totalSizeBytes,
       });
 
       this.logger.log(
-        `Import ${dataImport.id} run ${runId} completed: ${outputTables.length}/${tables.length} tables, ${totalRowCount} rows`,
+        `Import ${dataImport.id} run ${runId} completed: ${uploadedTables.length}/${tables.length} tables, ${totalRowCount} rows`,
       );
     } catch (err) {
+      if (err instanceof ImportRunEndedError) return this.stopEndedRun(runId, run.importId, emit);
       const message = err instanceof Error ? err.message : String(err);
       const isCancelled = message === 'Cancelled' || signal.aborted;
 
@@ -796,25 +819,40 @@ export class DataImportsService {
         ? DataImportRunStatus.cancelled
         : DataImportRunStatus.failed;
 
-      await this.prisma.dataImportRun.update({
-        where: { id: runId },
-        data: {
-          status: failedRunStatus,
-          errorMessage: message,
-          completedAt: new Date(),
-        },
-      });
-
-      await this.prisma.dataImport.update({
-        where: { id: run.importId },
-        data: {
-          status: DataImportStatus.failed,
-          errorMessage: message,
-        },
-      });
+      try {
+        await this.prisma.$transaction(async (tx) => {
+          await this.updateLiveRun(tx, runId, { status: failedRunStatus, errorMessage: message, completedAt: new Date() });
+          await tx.dataImport.update({
+            where: { id: run.importId },
+            data: { status: DataImportStatus.failed, errorMessage: message },
+          });
+        });
+      } catch (writeError) {
+        if (writeError instanceof ImportRunEndedError) return this.stopEndedRun(runId, run.importId, emit);
+        throw writeError;
+      }
 
       emit('run_error', { runId, error: message, cancelled: isCancelled });
     }
+  }
+
+  /** The run was ended by someone else while it worked: tells the browser, and gives an import whose run was cancelled its end. */
+  private async stopEndedRun(
+    runId: string,
+    importId: string,
+    emit: (type: DataImportStreamEvent['type'], data?: unknown) => void,
+  ): Promise<void> {
+    const ended = await this.prisma.dataImportRun.findUnique({ where: { id: runId }, select: { status: true, errorMessage: true } });
+    const cancelled = ended?.status === DataImportRunStatus.cancelled;
+    this.logger.warn(`Import run ${runId} had already ended (${ended?.status ?? 'deleted'}); stopped`);
+    if (cancelled) {
+      await this.prisma.dataImport.updateMany({
+        where: waitingImport(importId),
+        data: { status: DataImportStatus.failed, errorMessage: 'Cancelled' },
+      });
+    }
+    const error = cancelled ? 'Cancelled' : (ended?.errorMessage ?? LEFT_BEHIND_MESSAGE.interrupted);
+    emit('run_error', { runId, error, cancelled });
   }
 
   // ─── Private helpers ──────────────────────────────────────────────────────

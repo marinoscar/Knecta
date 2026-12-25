@@ -4,12 +4,9 @@
  * life. Work without either has no process behind it.
  */
 
-/** A sign of life while one batch, a count or a wait takes long. Well below `CLAIM_STALE_MS`. */
-export const HEARTBEAT_INTERVAL_MS = 20_000;
-/** A running row without a sign of life for this long has no process behind it. Several times the heartbeat interval. */
-export const CLAIM_STALE_MS = 2 * 60_000;
-/** How often an API process looks for work whose process died. */
-export const ABANDONED_CHECK_INTERVAL_MS = 30_000;
+import { CLAIM_STALE_MS } from '../common/jobs/job-timing';
+
+export { ABANDONED_CHECK_INTERVAL_MS, CLAIM_STALE_MS, HEARTBEAT_INTERVAL_MS } from '../common/jobs/job-timing';
 
 /** The rows nobody works on: given back by a shutdown, or without a sign of life. */
 export const abandoned = () => ({

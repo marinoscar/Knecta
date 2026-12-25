@@ -6,7 +6,7 @@ import { buildRunReport, mergeRunReport, SemanticModelRunReport } from '../repor
 import { buildGenerationRows, writeGenerationRows } from '../../elements/generation-elements';
 import { withMetricOutcomes } from '../../elements/metric-elements';
 import { BULK_TRANSACTION_OPTIONS } from '../../elements/element-batch';
-import { RunCancelledError } from '../run-cancellation';
+import { endLiveRun, RunEndedError } from '../run-cancellation';
 import { modelSourcesOf } from '../../sources/source-rows';
 import { fallbackModelName } from '../../sources/run-sources';
 import { plannedDescription } from '../../sources/generation-plan';
@@ -70,11 +70,11 @@ export function createPersistNode(prisma: PrismaService) {
     let persisted: { semanticModel: { id: string }; elements: { created: number } };
     try {
       persisted = await prisma.$transaction(async (tx) => {
-        // SMQ.14: a run cancelled meanwhile stores nothing and stays cancelled
+        // SMQ.14, #819: a run cancelled or interrupted meanwhile stores nothing and stays so
         let givenDescription: string | null = null;
         if (state.runId) {
           const current = await tx.semanticModelRun.findUnique({ where: { id: state.runId }, select: { status: true, plan: true } });
-          if (current?.status === 'cancelled') throw new RunCancelledError(state.runId);
+          if (current?.status === 'cancelled' || current?.status === 'failed') throw new RunEndedError(state.runId);
           givenDescription = plannedDescription(current?.plan);
         }
         const created = await tx.semanticModel.create({
@@ -118,21 +118,19 @@ export function createPersistNode(prisma: PrismaService) {
         const written = await writeGenerationRows(tx, created.id, state.runId ?? null, elementRows);
 
         if (state.runId && report) {
-          await tx.semanticModelRun.update({
-            where: { id: state.runId },
-            data: {
-              status: 'completed',
-              semanticModelId: created.id,
-              completedAt: new Date(),
-              report: mergeRunReport(stored, report) as any,
-            },
+          const ended = await endLiveRun(tx, state.runId, {
+            status: 'completed',
+            semanticModelId: created.id,
+            completedAt: new Date(),
+            report: mergeRunReport(stored, report) as any,
           });
+          if (!ended) throw new RunEndedError(state.runId);
         }
         return { semanticModel: created, elements: written };
       }, BULK_TRANSACTION_OPTIONS);
     } catch (err) {
-      if (err instanceof RunCancelledError) {
-        logger.warn(`Run ${state.runId} was cancelled: no model saved`);
+      if (err instanceof RunEndedError) {
+        logger.warn(`Run ${state.runId} had already ended: no model saved`);
         return { semanticModelId: null };
       }
       throw err;

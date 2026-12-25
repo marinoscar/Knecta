@@ -1,5 +1,7 @@
 import { Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
-import { CHAT_DELETED, ChatDeletedError } from '../chat-deleted';
+import { ANSWER_INTERRUPTED, AnswerEndedError, CHAT_DELETED, ChatDeletedError } from '../chat-deleted';
+import { LiveAnswersService } from '../live-answers.service';
+import { errorKind } from '../../common/utils/error-kind';
 import { PrismaService } from '../../prisma/prisma.service';
 import { LlmService, LlmModelConfig } from '../../llm/llm.service';
 import { NeoOntologyService } from '../../ontologies/neo-ontology.service';
@@ -184,6 +186,8 @@ export class DataAgentAgentService {
     @Optional() researchRuns?: ResearchRunRegistry,
     // Source changes guard (OD.17): the only thing the agent reads of the Ontology Doctor
     @Optional() private readonly doctorReadService?: DoctorReadService,
+    // Signs of life of a running answer (#819)
+    @Optional() private readonly liveAnswers?: LiveAnswersService,
   ) {
     this.researchRuns = researchRuns ?? new ResearchRunRegistry();
     this.answerVersions = new AnswerVersionReader(prisma, businessReadService);
@@ -213,6 +217,45 @@ export class DataAgentAgentService {
     providerConfig?: LlmModelConfig,
     webSearchEnabled: boolean = false,
     options: ExecuteAgentOptions = {},
+  ): Promise<void> {
+    const run = async () => {
+      try {
+        await this.runAgent(chatId, messageId, userQuestion, userId, onStreamEvent, provider, providerConfig, webSearchEnabled, options);
+      } catch (error) {
+        if (this.endOnEndedAnswer(error, messageId, onStreamEvent)) return;
+        await this.failUnended(messageId, error, options.mode);
+        throw error;
+      }
+    };
+    return this.liveAnswers ? this.liveAnswers.whileAnswering(messageId, run) : run();
+  }
+
+  /** A run that threw before it could store an end (an ontology that is not ready): without this the sweep would call it interrupted (#819). */
+  private async failUnended(messageId: string, error: unknown, mode?: AgentMode): Promise<void> {
+    try {
+      await this.dataAgentService.updateAssistantMessage(
+        messageId,
+        '',
+        { ...(mode === 'deep_research' ? { mode } : {}), error: error instanceof Error ? error.message : 'Agent execution failed' },
+        'failed',
+      );
+    } catch (writeError) {
+      // Its chat is gone, or it has ended
+      if (writeError instanceof ChatDeletedError || writeError instanceof AnswerEndedError) return;
+      this.logger.warn(`Could not store the failure of message ${messageId} (${errorKind(writeError)})`);
+    }
+  }
+
+  private async runAgent(
+    chatId: string,
+    messageId: string,
+    userQuestion: string,
+    userId: string,
+    onStreamEvent: (event: AgentStreamEvent) => void,
+    provider: string | undefined,
+    providerConfig: LlmModelConfig | undefined,
+    webSearchEnabled: boolean,
+    options: ExecuteAgentOptions,
   ): Promise<void> {
     const deepResearch = options.mode === 'deep_research';
     // DA5.1: every activity event of the answer is also kept for metadata.activity
@@ -785,7 +828,7 @@ export class DataAgentAgentService {
       }
 
     } catch (error) {
-      if (this.endOnDeletedChat(error, messageId, onEvent)) return;
+      if (this.endOnEndedAnswer(error, messageId, onEvent)) return;
       // A model call timed out after its retries (DA5.1)
       const timedOut = tracer.timeoutFailure();
       if (timedOut) {
@@ -1058,7 +1101,7 @@ export class DataAgentAgentService {
       await this.dataAgentService.updateAssistantMessage(messageId, content, metadata, 'complete');
       onEvent({ type: 'message_complete', content, metadata });
     } catch (error) {
-      if (this.endOnDeletedChat(error, messageId, onEvent)) return;
+      if (this.endOnEndedAnswer(error, messageId, onEvent)) return;
       const timedOut = tracer.timeoutFailure();
       if (timedOut) {
         await this.failOnTimeout(messageId, onEvent, timedOut, tracer, startedAt, withFailure, undefined, { mode: 'deep_research' });
@@ -1079,8 +1122,17 @@ export class DataAgentAgentService {
     }
   }
 
-  /** The chat was deleted while the answer ran (#747): tells the browser, writes nothing. False for any other error. */
-  private endOnDeletedChat(error: unknown, messageId: string, onEvent: (event: AgentStreamEvent) => void): boolean {
+  /**
+   * The chat was deleted while the answer ran (#747), or the answer was ended
+   * as interrupted (#819): tells the browser, writes nothing. False for any other error.
+   */
+  private endOnEndedAnswer(error: unknown, messageId: string, onEvent: (event: AgentStreamEvent) => void): boolean {
+    if (error instanceof AnswerEndedError) {
+      this.logger.warn(`Message ${messageId} had already ended (${error.status}): nothing written over it`);
+      // Any other status is this run's own answer, already stored and sent
+      if (error.status === 'failed') onEvent({ type: 'message_error', message: error.message, code: ANSWER_INTERRUPTED });
+      return true;
+    }
     if (!(error instanceof ChatDeletedError)) return false;
     this.logger.log(`Answer ${messageId} ended: its chat was deleted`);
     onEvent({ type: 'message_error', message: error.message, code: CHAT_DELETED });

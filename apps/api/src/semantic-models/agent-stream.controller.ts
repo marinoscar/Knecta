@@ -217,6 +217,7 @@ export class AgentStreamController {
     @Res() res: FastifyReply,
   ) {
     const startTime = Date.now();
+    let claimed = false;
 
     try {
       // 1. Validate run exists
@@ -225,7 +226,7 @@ export class AgentStreamController {
       const regeneration = await this.regenerationService.loadContext(run);
 
       // Atomically claim the run
-      const claimed = await this.semanticModelsService.claimRun(runId);
+      claimed = await this.semanticModelsService.claimRun(runId);
       if (!claimed) {
         throw { status: 409, code: 'RUN_ALREADY_EXECUTING', message: 'This run is already being executed' };
       }
@@ -252,13 +253,14 @@ export class AgentStreamController {
       };
 
       let keepAlive: ReturnType<typeof setInterval> | null = null;
-      // SMQ.14: Cancel sets the run to `cancelled`; watch for it and abort the graph
+      // SMQ.14: Cancel sets the run to `cancelled`; watch for it and abort the graph.
+      // #819: `failed` while the graph runs: the run was ended as interrupted, so more model calls are wasted
       const abort = new AbortController();
       const cancelWatch = setInterval(() => {
         this.semanticModelsService
           .getRunStatus(runId)
           .then((status) => {
-            if (status === 'cancelled' && !abort.signal.aborted) abort.abort();
+            if ((status === 'cancelled' || status === 'failed') && !abort.signal.aborted) abort.abort();
           })
           .catch(() => undefined);
       }, CANCEL_POLL_MS);
@@ -266,6 +268,12 @@ export class AgentStreamController {
       const emitCancelled = () => emit({ type: 'run_cancelled', message: 'The run was cancelled. No model was saved.' });
       // BM.19: every LLM call of the run, recorded on the run row when it ends
       const usage = new RunUsageCounter();
+      const emitFailed = (run: { errorMessage?: string | null; report?: unknown }) =>
+        emit({
+          type: 'run_error',
+          message: run.errorMessage || 'The generated model failed validation and was not saved',
+          report: run.report ?? null,
+        });
       const recordUsage = async () => {
         try {
           const llm = await this.agentService.describeLlm();
@@ -378,11 +386,7 @@ export class AgentStreamController {
         if (updatedRun.status === 'cancelled') {
           emitCancelled();
         } else if (updatedRun.status === 'failed') {
-          emit({
-            type: 'run_error',
-            message: updatedRun.errorMessage || 'The generated model failed validation and was not saved',
-            report,
-          });
+          emitFailed(updatedRun);
         } else {
           // Emit run_complete with failedTables and duration
           const reportFailed: { table: string }[] | undefined = report?.datasets?.failed;
@@ -407,10 +411,12 @@ export class AgentStreamController {
         clearInterval(cancelWatch);
 
         if (abort.signal.aborted) {
-          // Cancelled: the run stays `cancelled`, nothing is saved
-          this.logger.log(`Run ${runId} cancelled; graph stopped`);
+          // Cancelled or ended as interrupted: the run stays so, nothing is saved
           await recordUsage();
-          emitCancelled();
+          const ended = await this.semanticModelsService.getRun(runId).catch(() => null);
+          this.logger.log(`Run ${runId} ended while it worked (${ended?.status ?? 'unknown'}); graph stopped`);
+          if (ended?.status === 'failed') emitFailed(ended);
+          else emitCancelled();
           raw.end();
           return;
         }
@@ -450,6 +456,8 @@ export class AgentStreamController {
           }),
         );
       }
+    } finally {
+      if (claimed) this.semanticModelsService.releaseRun(runId);
     }
   }
 }
