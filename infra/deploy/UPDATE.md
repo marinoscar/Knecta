@@ -98,6 +98,17 @@ If you raise `DUCKDB_MEMORY_LIMIT`, raise the memory limit in `compose.yml` by t
 
 ---
 
+## Updating to the release where Deep research searches again by default (#970)
+
+Deep research now investigates each sub-question with the search-again loop (retrieve, probe, submit) by default: the system setting `dataAgent.research.investigation.mode` defaults to `tools`. See [The default mode](../../docs/specs/DATA_AGENT_RESEARCH.md#the-default-mode). No operator action is required.
+
+- **Migration.** The update runs `20261225190000_default_research_investigation_tools`, which changes a stored `pipeline` to `tools`, once. It does this even where an administrator chose `pipeline` on purpose, because a stored value that nobody chose cannot be told apart. Nothing else in the settings changes.
+- **To keep one pass per sub-question.** After the update, open Administration > Deep research and switch off **Let the agent search again and probe**.
+- **Rollback.** `rollback.sh` does not reverse this change. After a rollback the stored value stays `tools`.
+- **Also affected.** Deep research through MCP `ask_question` (`mode: "deep_research"`) and benchmark arms with `agentMode: deep_research` use the loop too. Standard mode is unchanged.
+
+---
+
 ## What the Update Script Does
 
 The `update.sh` script performs 6 steps:

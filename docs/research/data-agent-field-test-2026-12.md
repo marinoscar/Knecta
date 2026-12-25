@@ -15,6 +15,8 @@ The Data Agent has two modes:
 
 **Note (2026-12-25, third run).** A [third run](#13-third-run-2026-12-25-after-960-961-and-962) after #960, #961 and #962, in `tools` mode, passed 4 of 5 Deep research questions and met the target. One AFE question in group C returned no result because its statement timed out, and group D could not be compared because saved preferences changed it. The default in code is still `pipeline`; changing it is the owner's decision and has not been taken.
 
+**Note (2026-12-25, decision).** The owner then made `tools` the default ([#970](https://github.com/marinoscar/Knecta/issues/970)); see the [default-mode decision of the third run](#default-mode-decision-1).
+
 - **Standard mode is sound.** All 8 metric questions used the metric definition verbatim. Joins stayed on declared relationships. All 7 refusal questions passed. A typical answer took 9 to 30 seconds and 2 model calls.
 - **Deep research does not do what it was built for on this deployment.** 1 of 5 questions passed. The concept tools, which let the model explore the business ontology, never ran (a provider error on every first call).
 - **One defect in how model calls are bounded causes stalls of 10 to 19 minutes.** A model call wrote whitespace until the provider's output limit. No time limit, output limit or research cap stopped it.
@@ -408,7 +410,7 @@ Both have deterministic checks on the final query. The reference design checks f
 - How would the agent score on the paid answer benchmark? It was not run. The 36 questions are the regression set until one is.
 - Added after the second run: how should a Deep research question with heavy cost statements (F2) fit within the 30 s warehouse statement timeout and the 300 s research cap? No issue is filed.
 - Added after the [third run](#13-third-run-2026-12-25-after-960-961-and-962): the same joins of budget lines to actual cost lines also left the Standard question C3 with no result. Should the statement timeout or the research cap change, or the shape of the query? This reading of the cause is a diagnosis from the run outputs, not traced in code. No issue is filed.
-- Added after the third run: should `tools` become the default of `dataAgent.research.investigation.mode`? The target was met; the owner has not decided.
+- Added after the third run: should `tools` become the default of `dataAgent.research.investigation.mode`? The target was met; the owner has not decided. **Decided (2026-12-25):** yes ([#970](https://github.com/marinoscar/Knecta/issues/970)).
 - Added after the third run: what should happen to the preferences that a field run saves on the account that runs it? No issue is filed.
 
 ## 10. How to re-run the test
@@ -791,6 +793,8 @@ The target of [#861](https://github.com/marinoscar/Knecta/issues/861), at least 
 
 - `pipeline` mode was not run on commit `b5fab8d`. The run therefore does not show how much of the gain comes from the loop and how much from #960, #961 and #962. It also does not check the second target, that no question is worse than in `pipeline` mode, on this commit. In the second run both modes scored the same.
 - The default of `dataAgent.research.investigation.mode` in code is still `pipeline`. The deployment has `tools` switched on. Changing the default is the owner's decision and has **not been taken**.
+
+**Note (2026-12-25, after the decision).** The owner decided to make `tools` the default ([#970](https://github.com/marinoscar/Knecta/issues/970)), as part of every deployment, install and update. A new installation gets it from the default in code. An existing deployment gets it from a migration that changes a stored `pipeline` to `tools` once ([DATA_AGENT_RESEARCH.md](../specs/DATA_AGENT_RESEARCH.md#the-default-mode)). On this deployment the stored Data Agent and semantic model settings were compared with the code defaults on 2026-12-25; the only difference was this mode. The limits of the evidence stand as stated above, and the verdicts of this run were graded by the AI coding agent session, not confirmed by a person.
 
 ### Not tested
 
