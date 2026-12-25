@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { JobStartedBySchema } from '../common/jobs/job-progress.responses';
 import { component, dateTime } from '../openapi/response-schema';
 import { OntologyDeletionSchema } from './deletion/deletion.responses';
 
@@ -40,6 +41,10 @@ export const OntologyBuildSchema = component(
     finishedAt: dateTime().nullable(),
     steps: z.array(OntologyBuildStepSchema),
     report: OntologyRebuildReportSchema.nullable().describe('Result of a rebuild, written when it ends; a retry keeps it. Null for a creation and while a rebuild runs'),
+    updatedAt: dateTime().describe('Last progress or sign of life of the build'),
+    startedBy: JobStartedBySchema.nullable().describe('Null when nobody is recorded or their name is not known'),
+    canCancel: z.boolean().describe('Always false: a build cannot be cancelled'),
+    canRetry: z.boolean().describe('True when the build failed or is partial and the ontology is not being deleted: POST /ontologies/{id}/build/retry, which still needs its permission'),
   }).describe('`build` in the ontology responses.'),
 );
 

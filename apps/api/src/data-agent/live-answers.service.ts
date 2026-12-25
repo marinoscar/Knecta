@@ -1,6 +1,7 @@
 import { Injectable, Optional } from '@nestjs/common';
 import { HttpAdapterHost } from '@nestjs/core';
 import { Prisma } from '@prisma/client';
+import { JobRunner } from '../common/jobs/job-runner';
 import { ago, NO_HEARTBEAT_STALE_MS, NOT_STARTED_STALE_MS } from '../common/jobs/job-timing';
 import { heartbeatStopped, LEFT_BEHIND_MESSAGE, LiveRows, type LeftBehindCode } from '../common/jobs/live-rows';
 import { errorKind } from '../common/utils/error-kind';
@@ -29,8 +30,8 @@ export class LiveAnswersService extends LiveRows<Where> {
   /** Stops the answers this process writes, by message id. */
   private readonly stops = new Map<string, AbortController>();
 
-  constructor(prisma: PrismaService, @Optional() host?: HttpAdapterHost) {
-    super(prisma, host);
+  constructor(prisma: PrismaService, @Optional() host?: HttpAdapterHost, @Optional() jobs?: JobRunner) {
+    super(prisma, host, jobs);
   }
 
   /** Runs the work on an answer with signs of life. `signal` aborts when its owner stops it. */

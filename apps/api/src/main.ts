@@ -13,12 +13,7 @@ import { AppModule } from './app.module';
 import { buildCorsOptions } from './oauth/oauth-cors';
 import { FASTIFY_LOGGER_OPTIONS } from './common/logger/redact-url';
 import { beforeExit } from './common/shutdown';
-import type { LiveRows } from './common/jobs/live-rows';
-import { LiveAnswersService } from './data-agent/live-answers.service';
-import { LiveImportRunsService } from './data-imports/live-import-runs.service';
-import { LiveSemanticRunsService } from './semantic-models/runs/live-semantic-runs.service';
-import { OntologyBuildService } from './ontologies/build/ontology-build.service';
-import { OntologyDeletionService } from './ontologies/deletion/ontology-deletion.service';
+import { JobRunner } from './common/jobs/job-runner';
 import { legacyPasswordVariableWarning } from './auth/sign-in-methods';
 import { setupApiDocs } from './openapi/setup-api-docs';
 
@@ -71,16 +66,9 @@ async function bootstrap() {
   // API reference and OpenAPI document, 404 while switched off (#808)
   setupApiDocs(app);
 
-  // Another process takes over at once what this one gives back (#748, #772)
-  const builds = app.get(OntologyBuildService, { strict: false });
-  const deletions = app.get(OntologyDeletionService, { strict: false });
-  beforeExit(() => builds.onModuleDestroy());
-  beforeExit(() => deletions.onModuleDestroy());
-  // Nobody goes on with these (#819): they end as interrupted now, not when their heartbeat is old
-  for (const type of [LiveSemanticRunsService, LiveAnswersService, LiveImportRunsService]) {
-    const rows = app.get<LiveRows<unknown>>(type, { strict: false });
-    beforeExit(() => rows.onModuleDestroy());
-  }
+  // Gives back or ends every background job of this process at once (#748, #772, #819)
+  const jobs = app.get(JobRunner, { strict: false });
+  beforeExit(() => jobs.shutdown());
 
   const port = process.env.PORT || 3000;
   await app.listen(port, '0.0.0.0');

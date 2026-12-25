@@ -14,6 +14,7 @@ import { FastifyReply } from 'fastify';
 import { Auth } from '../auth/decorators/auth.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { PERMISSIONS } from '../common/constants/roles.constants';
+import { openSseStream } from '../common/sse/sse-stream';
 import { CHAT_DELETED, ChatDeletedError } from './chat-deleted';
 import { NoUserMessageError } from './answer-end';
 import { DataAgentService } from './data-agent.service';
@@ -97,31 +98,7 @@ export class AgentStreamController {
       });
     }
 
-    // CRITICAL: Hijack the response to prevent Fastify from closing it
-    res.hijack();
-    const raw = res.raw;
-
-    // Set SSE headers
-    raw.writeHead(200, {
-      'Content-Type': 'text/event-stream',
-      'Cache-Control': 'no-cache',
-      'Connection': 'keep-alive',
-      'X-Accel-Buffering': 'no', // Prevent Nginx buffering
-    });
-
-    // Helper to emit SSE events
-    const emit = (event: object) => {
-      if (!raw.writableEnded) {
-        raw.write(`data: ${JSON.stringify(event)}\n\n`);
-      }
-    };
-
-    // Keep-alive heartbeat
-    const keepAlive = setInterval(() => {
-      if (!raw.writableEnded) {
-        raw.write(': keep-alive\n\n');
-      }
-    }, 30_000);
+    const { emit, end } = openSseStream(res);
 
     try {
       // Get the user's question — the last user message in this chat
@@ -186,10 +163,7 @@ export class AgentStreamController {
       this.logger.error(`Stream error: ${errorMessage}`, errorStack);
       emit({ type: 'message_error', message: errorMessage });
     } finally {
-      clearInterval(keepAlive);
-      if (!raw.writableEnded) {
-        raw.end();
-      }
+      end();
     }
   }
 

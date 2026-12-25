@@ -252,6 +252,7 @@ Any change to an endpoint (a route added, changed or removed; a parameter, body,
 - **Errors:** state a route's own statuses and codes with `@ApiResponse({ status, description })`. Never write an error schema: `api-errors.ts` adds it.
 - **Credentials:** `@Auth()` gives the reference the permissions and whether a personal access token is accepted; never write those into a summary or description. A handler that refuses a token itself takes `@ApiWebSession()` above `@Auth()`; a route guarded by `JwtAuthGuard` alone takes `@ApiSignedIn()` or `@ApiWebSession()`.
 - **Add every new response field to the schema by hand:** `tsc` does not report an undocumented extra field. When a response changes, cover the route in `apps/api/test/openapi/openapi-real-responses.spec.ts`.
+- **A whole row of a job table** goes through `withoutJobColumns` (`apps/api/src/common/jobs/job-columns.ts`) before a service returns it.
 - **Run the tests:** `cd apps/api && npx jest --config ./test/jest.config.js test/openapi`. Never add an exception to a list in them to make a new endpoint pass (`WITHOUT_SCHEMA` in `openapi-responses.spec.ts` is empty and stays empty).
 - **The reference page is served by Knecta itself, with no CDN.** Update the vendored browser file only with `apps/api/scripts/update-api-reference.js`.
 
@@ -832,6 +833,15 @@ Read `docs/specs/SEMANTIC-MODELS.md` ("Authoring by hand") before changing `elem
 ## Generation context rules
 
 The generation context of a semantic model is never cut and has no length limit (`docs/specs/SEMANTIC-MODELS.md`, "Generation context"). Every AI step reads all of it, first in its prompt; it is never logged or audited. A route that carries one is marked `@AcceptsLargeBody()` and listed in `infra/nginx/nginx.conf`.
+
+## Background job rules
+
+Read `docs/ARCHITECTURE.md` ("Background Jobs") before adding or changing work that runs in the background (`apps/api/src/common/jobs/`, epic #812).
+
+- **Work that outlives a request starts only through `JobRunner.start`** (`apps/api/test/architecture/background-jobs.spec.ts`; its list of files still to move only gets shorter).
+- **A new job registers a type** (`jobs.register`) in its service and keeps its own table and step keys; no line in `main.ts`.
+- **Job rows hold ids, codes, counts and times only**, as do their logs and audit.
+- **Polling a `GET` is the source of truth** for progress; a stream is optional.
 
 ## MCP and OAuth rules
 
