@@ -32,7 +32,6 @@ import { ResearchBudget, ResearchBudgetStopError, runInSubQuestion, type BudgetC
 import type { LocateResult } from './locate';
 import type { ResearchStop, ResearchSubQuestion, SubQuestionInvestigation } from './types';
 import type { ToolCallRecord } from './tools';
-import type { ContextPack } from '../../../ontologies/grounding/grounding.types';
 import type { ExecutedQuery } from '../executed-queries/types';
 import type { LlmTimeoutFailure } from '../utils/activity';
 
@@ -107,7 +106,7 @@ export interface SubRunResult {
   joinPlan: JoinPlanArtifact | null;
   /** The requirements check (on in every sub-run), read by corroboration (#346). */
   requirementsReport: RequirementsReport | null;
-  /** The pack the sub-run ended with: the located one, or a larger one after a second look for missing data (#852). */
+  /** The pack the sub-run ended with: the located one, or a larger one after a second look for missing data (#852) or after `retrieve` (#859). */
   pack: ContextPack | null;
   /** Rows by step id, up to `rowCap`. */
   resultData: Record<number, StepResultData>;
@@ -135,8 +134,6 @@ export interface SubRunResult {
   executedQueries: ExecutedQuery[];
   /** What the investigation did (#859); absent for a run in mode `pipeline`. */
   investigation?: SubQuestionInvestigation;
-  /** The context pack the loop ended with (#859): the starting one and what `retrieve` added. */
-  pack?: ContextPack;
   /** The tool calls of the loop in run order; those before the accepted submit are no part of the answer. In memory only. */
   exploration?: ToolCallRecord[];
 }

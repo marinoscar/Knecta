@@ -15,7 +15,7 @@ const TOOLS = { mode: 'tools' as const, toolCalls: 3, retrieves: 1, probes: 1, s
 const result = (over: Partial<SubRunResult> = {}): SubRunResult => ({
   querySpecs: [{ stepId: 1, fullSql: 'SELECT 1 AS n', datasetsUsed: ['orders'] } as never],
   stepResults: [{ stepId: 1, description: '', strategy: 'sql', sqlResult: { rowCount: 1, columns: ['n'], data: '', truncated: false } }],
-  verificationReport: null, routing: null, caveats: [], cannotAnswer: null, assumptions: [], plan: null, joinPlan: null, requirementsReport: null,
+  verificationReport: null, routing: null, caveats: [], cannotAnswer: null, assumptions: [], plan: null, joinPlan: null, requirementsReport: null, pack: null,
   resultData: { 1: { columns: ['n'], rows: [[1]], rowCount: 1, truncated: false } },
   error: null, stoppedBy: null, clarificationAsAssumption: false, queries: 1, llmCalls: 1, tokensUsed: { prompt: 0, completion: 0, total: 0 }, durationMs: 1, executedQueries: [], ...over,
 });
