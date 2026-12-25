@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { component } from '../../openapi/response-schema';
+import { component, pageOf } from '../../openapi/response-schema';
 
 export const DoctorCountsSchema = component(
   'DoctorCounts',
@@ -88,10 +88,7 @@ export const DoctorRunStartedSchema = component(
 export const DoctorRunPageSchema = component(
   'DoctorRunPage',
   z.object({
-    items: z.array(DoctorRunSummarySchema),
-    total: z.number(),
-    page: z.number(),
-    pageSize: z.number(),
+    ...pageOf(DoctorRunSummarySchema),
   }),
 );
 
@@ -230,10 +227,7 @@ export const DoctorFindingSchema = component(
 export const DoctorFindingPageSchema = component(
   'DoctorFindingPage',
   z.object({
-    items: z.array(DoctorFindingSchema),
-    total: z.number(),
-    page: z.number(),
-    pageSize: z.number(),
+    ...pageOf(DoctorFindingSchema),
     counts: DoctorCountsSchema.describe('Of the whole run, whatever the filters.'),
     groups: z.array(z.object({
       concept: z.string().nullable(),

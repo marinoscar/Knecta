@@ -34,6 +34,7 @@ import type {
   CatalogTableType,
   CatalogTreeQuery,
 } from './dto/catalog.dto';
+import { totalPagesOf } from '../common/utils/paging';
 
 /** Requests per user and minute, over all catalog routes. */
 export const CATALOG_RATE_LIMIT = 120;
@@ -95,6 +96,7 @@ export interface CatalogTablesPage {
   total: number;
   page: number;
   pageSize: number;
+  totalPages: number;
   partial: CatalogPartial[];
 }
 
@@ -232,6 +234,7 @@ export class CatalogService {
       total: tables.length,
       page: query.page,
       pageSize: query.pageSize,
+      totalPages: totalPagesOf(tables.length, query.pageSize),
       partial,
     };
   }
