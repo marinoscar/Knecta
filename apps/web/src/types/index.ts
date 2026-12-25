@@ -1,3 +1,4 @@
+import type { JobProgressView } from './jobProgress';
 import type { McpSystemSettings } from './oauth';
 import type { UserSignInMethod } from './account-security';
 import type { ContextPartInput } from '../services/semanticModelSuggestions';
@@ -2109,6 +2110,8 @@ export interface DataImport {
   createdByUserId: string | null;
   createdAt: string;
   updatedAt: string;
+  /** Its live run, or null; absent from the answer of a change. */
+  liveRun?: DataImportRun | null;
 }
 
 export interface DataImportConfig {
@@ -2189,9 +2192,12 @@ export interface DataImportRun {
   updatedAt: string;
 }
 
-/** Counts of the phase the run is in; a run from before #818 has none of these fields. */
-export interface DataImportProgress {
-  phase?: string;
+/**
+ * The job view of the run (#823) with `rowsDone`. `phase`, `tablesDone`,
+ * `tablesTotal` and `code` are deprecated: `steps` and `errorCode` say the same.
+ */
+export interface DataImportProgress extends Partial<JobProgressView> {
+  phase?: string | null;
   tablesDone?: number;
   tablesTotal?: number;
   rowsDone?: number;
@@ -2200,7 +2206,7 @@ export interface DataImportProgress {
 }
 
 export interface DataImportStreamEvent {
-  type: 'run_start' | 'phase_start' | 'phase_complete' | 'table_start' | 'table_complete' | 'table_error' | 'progress' | 'run_complete' | 'run_error';
+  type: 'phase_start' | 'phase_complete' | 'table_start' | 'table_complete' | 'table_error' | 'progress' | 'run_complete' | 'run_error';
   data: Record<string, unknown>;
   timestamp: string;
   [key: string]: unknown;
