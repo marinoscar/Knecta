@@ -58,6 +58,11 @@ export function ChooseTablesStep({ picker, onNext, onCancel }: ChooseTablesStepP
           Some tables come from a connection Knecta cannot read. Remove them to go on.
         </Alert>
       )}
+      {picker.saved && (
+        <Alert severity="success" role="status" onClose={picker.dismissSaved} sx={{ mb: 2, overflowWrap: 'anywhere' }}>
+          {picker.saved.name} was saved{picker.saved.tested && ' and tested'}.{picker.saved.kept && ' Your earlier selection is kept.'}
+        </Alert>
+      )}
       <Box sx={beside ? { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 340px', gap: 3, alignItems: 'start' } : undefined}>
         {/* What takes the focus scrolls clear of the bar */}
         <Box ref={screens} sx={{ minWidth: 0, '& button, & input': { scrollMarginBottom: 150 } }}>

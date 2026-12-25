@@ -4,9 +4,14 @@
  * and helpers to render the wizard.
  */
 import { http, HttpResponse, type HttpHandler } from 'msw';
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render as renderBare, screen, waitFor, within } from '@testing-library/react';
 import { server } from '../../../mocks/server';
 import { render, mockUser, type MockUser } from '../../../utils/test-utils';
+import { createMemoryRouter, RouterProvider } from 'react-router-dom';
+import { AuthContext } from '../../../../contexts/AuthContext';
+import { NotificationProvider } from '../../../../contexts/NotificationContext';
+import { clearWizardDraft } from '../../../../components/semantic-models/wizard/wizardDraft';
+import NewConnectionPage from '../../../../pages/NewConnectionPage';
 import NewSemanticModelPage from '../../../../pages/NewSemanticModelPage';
 import type { TableReference } from '../../../../types';
 
@@ -243,12 +248,35 @@ export interface RenderWizardOptions {
 }
 
 export function renderWizard({ permissions, state = null }: RenderWizardOptions = {}) {
+  // A draft of the test before is not of this one
+  clearWizardDraft();
   return render(<NewSemanticModelPage />, {
     wrapperOptions: {
       user: userWith(permissions),
       route: { pathname: '/semantic-models/new', state } as unknown as string,
     },
   });
+}
+
+/** The wizard and the New connection page at their addresses, as in the app, for what goes from one to the other. */
+export function renderRoutes({ permissions, state = null }: RenderWizardOptions = {}) {
+  clearWizardDraft();
+  const router = createMemoryRouter(
+    [
+      { path: '/semantic-models/new', element: <NewSemanticModelPage /> },
+      { path: '/connections/new', element: <NewConnectionPage /> },
+      { path: '*', element: <p>Elsewhere</p> },
+    ],
+    { initialEntries: [{ pathname: '/semantic-models/new', state, key: 'first' }] },
+  );
+  const view = renderBare(
+    <AuthContext.Provider value={{ user: userWith(permissions), isAuthenticated: true, isLoading: false } as never}>
+      <NotificationProvider>
+        <RouterProvider router={router} />
+      </NotificationProvider>
+    </AuthContext.Provider>,
+  );
+  return { router, ...view };
 }
 
 export const ref = (table: string, over: Partial<TableReference> = {}): TableReference => ({

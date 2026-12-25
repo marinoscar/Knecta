@@ -161,16 +161,6 @@ describe('an answer that comes late', () => {
     click('Back to tables');
     expect(heading(SOURCES)).toBeInTheDocument();
   });
-
-  it('does not take the New connection dialog away', async () => {
-    serveCatalog({ connections: [WAREHOUSE, LAKE] });
-    const release = hold('lake', ['raw', 'curated']);
-    renderWizard();
-    fireEvent.click(await findCard('Lake'));
-    click('New connection');
-    await release();
-    expect(screen.getByRole('dialog')).toBeInTheDocument();
-  });
 });
 
 describe('what a card says', () => {
@@ -236,8 +226,7 @@ describe('no connections', () => {
     const { unmount } = renderWizard();
     expect(await screen.findByText('There are no connections yet')).toBeInTheDocument();
     expect(screen.getAllByRole('button', { name: 'New connection' })).toHaveLength(1);
-    click('New connection');
-    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: /find a table/ })).not.toBeInTheDocument();
     unmount();
 
     renderWizard({ permissions: without('connections:write') });

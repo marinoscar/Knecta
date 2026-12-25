@@ -1,24 +1,22 @@
 /** The state of the "Choose tables" step. It lives above the steps, so going on and back changes nothing. */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { usePermissions } from '../../../hooks/usePermissions';
-import { createConnection, getDataImports, testExistingConnection } from '../../../services/api';
+import { getDataImports, testExistingConnection } from '../../../services/api';
 import {
   catalogErrorMessage,
   dbTypeLabel,
   type CatalogConnection,
   type CatalogTable,
 } from '../../../services/catalog';
-import type { CreateConnectionPayload, TableReference } from '../../../types';
+import type { TableReference } from '../../../types';
 import { useDebounced } from '../tables';
 import { useCatalogTree, type DatabaseLevel } from './useCatalogTree';
 import { useSchemaChoice, type Notice } from './useSchemaChoice';
 import { tableKey, useTableSelection } from './useTableSelection';
+import type { TablePlace } from './wizardDraft';
 
 /** Longer than elsewhere: the catalog takes 120 requests a minute. */
 export const CATALOG_SEARCH_DELAY_MS = 500;
-
-/** The screen of the step, and what it shows. */
-export type Place = { screen: 'sources' } | { screen: 'databases'; connectionId: string } | { screen: 'tables'; connectionId: string; database: string };
 
 export type TestState = 'testing' | 'failed' | 'ok';
 
@@ -56,9 +54,17 @@ function useImportConnections(): { byConnection: ReadonlyMap<string, string>; co
   return state;
 }
 
-export function useTablePicker(initial: readonly TableReference[]) {
+/** What a picker starts with. */
+export interface PickerStart {
+  tables: readonly TableReference[];
+  place: TablePlace;
+  /** The id of a connection that was just saved: it is tested, then opened. */
+  added: string | null;
+}
+
+export function useTablePicker(start: PickerStart) {
   const tree = useCatalogTree();
-  const selection = useTableSelection(initial);
+  const selection = useTableSelection(start.tables);
   const imports = useImportConnections();
   const { hasPermission } = usePermissions();
 
@@ -95,20 +101,26 @@ export function useTablePicker(initial: readonly TableReference[]) {
   const canTest = hasPermission('connections:test');
 
   // ------------------------------------------------------------ the screen
-  const [place, setPlace] = useState<Place>({ screen: 'sources' });
+  const [place, setPlace] = useState<TablePlace>(start.place);
   /** The source that was tapped, while its databases are read. */
   const [opening, setOpening] = useState<string | null>(null);
   /** Raised by every move of the person: what was still on its way then no longer moves the screen. */
   const moves = useRef(0);
   const cancelOpening = useCallback(() => {
     moves.current += 1;
+    announcing.current = null;
     setOpening(null);
   }, []);
 
   const [typed, setTyped] = useState('');
   const [notice, setNotice] = useState<Notice | null>(null);
-  const go = (next: Place) => {
+  /** The connection that was just saved and opened, until the next move. */
+  const [saved, setSaved] = useState<{ name: string; tested: boolean; kept: boolean } | null>(null);
+  /** Set while the added connection opens: whether its test passed. */
+  const announcing = useRef<{ id: string; tested: boolean } | null>(null);
+  const go = (next: TablePlace) => {
     cancelOpening();
+    setSaved(null);
     setTyped('');
     setNotice(null);
     setPlace(next);
@@ -117,8 +129,10 @@ export function useTablePicker(initial: readonly TableReference[]) {
   /** Its tables when there is one database, else its databases. */
   const land = (connectionId: string, level: DatabaseLevel) => {
     const sole = soleDatabase(level);
+    const added = announcing.current;
     if (sole === undefined) go({ screen: 'databases', connectionId });
     else openDatabase(connectionId, sole);
+    if (added?.id === connectionId) setSaved({ name: nameOf(connectionId), tested: added.tested, kept: selection.tables.size > 0 });
   };
   const openSource = (id: string) => {
     const level = tree.databases[id];
@@ -148,15 +162,41 @@ export function useTablePicker(initial: readonly TableReference[]) {
   /** Whether the Databases screen of a connection has something to choose. */
   const hasOneDatabase = (id: string) => soleDatabase(tree.databases[id]) !== undefined;
 
-  const addConnection = async (data: CreateConnectionPayload) => {
-    const created = await createConnection(data);
-    const listed = (await tree.reload()).find((c) => c.id === created.id);
-    if (!listed?.capabilities.discovery) return;
-    // The dialog closes meanwhile; the card says how the test went
-    const move = moves.current;
-    if (canTest) void test(created.id).then((ok) => ok && move === moves.current && openSource(created.id));
-    else openSource(created.id);
+  // A draft can start inside a source: what its screens show is read as if the person had opened it
+  const { open } = tree;
+  const { place: startPlace } = start;
+  useEffect(() => {
+    if (startPlace.screen === 'sources') return;
+    open(startPlace.connectionId);
+    if (startPlace.screen === 'tables') open(startPlace.connectionId, startPlace.database);
+    // Where it started, once
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  /** The added connection, until the connections are listed. */
+  const added = useRef(start.added);
+  const arrival = useRef(0);
+  useEffect(() => {
+    arrival.current = moves.current;
+  }, []);
+  const openAdded = async (id: string) => {
+    // One Knecta cannot list stays on its greyed card
+    if (!connectionOf(id)?.capabilities.discovery) return;
+    // The test in the form is not recorded on the connection, and a run asks for one that is
+    const tested = canTest && (await test(id));
+    // A failure stays on its card, and a person who moved meanwhile stays where they are
+    if ((canTest && !tested) || arrival.current !== moves.current) return;
+    openSource(id);
+    announcing.current = { id, tested };
   };
+  useEffect(() => {
+    if (tree.status !== 'ready' || added.current === null) return;
+    const id = added.current;
+    added.current = null;
+    void openAdded(id);
+    // `openAdded` is new on every render and runs once
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tree.status]);
 
   // ------------------------------------------------------------ table list
   // An emptied box counts at once, so another database never starts with the search of the last one
@@ -201,8 +241,8 @@ export function useTablePicker(initial: readonly TableReference[]) {
 
   return {
     tree, selection, typeLabelOf, connectionOf, nameOf,
-    needsTest, tests, test, canTest, addConnection, canAddConnection: hasPermission('connections:write'),
-    place, opening, openSource, openDatabase, backToSources, backToDatabases, cancelOpening, hasOneDatabase,
+    needsTest, tests, test, canTest, canAddConnection: hasPermission('connections:write'),
+    place, opening, saved, openSource, openDatabase, backToSources, backToDatabases, cancelOpening, dismissSaved: () => setSaved(null), hasOneDatabase,
     typed, setTyped, q, settling,
     notice, setNotice, toggle, schemas, clear, undoClear,
     unusable, canContinue, dataImportId,

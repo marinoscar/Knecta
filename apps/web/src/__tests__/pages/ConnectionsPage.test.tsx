@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { Route, Routes } from 'react-router-dom';
 import { http, HttpResponse } from 'msw';
 import { server } from '../mocks/server';
 import { render as baseRender } from '../utils/test-utils';
@@ -33,9 +34,10 @@ vi.mock('../../hooks/usePermissions', () => ({
 
 // Mock ConnectionDialog component
 vi.mock('../../components/connections/ConnectionDialog', () => ({
-  ConnectionDialog: ({ open, onClose }: { open: boolean; onClose: () => void }) =>
+  ConnectionDialog: ({ open, onClose, connection }: { open: boolean; onClose: () => void; connection?: { name: string } | null }) =>
     open ? (
       <div data-testid="connection-dialog">
+        {connection?.name}
         <button onClick={onClose}>Close Dialog</button>
       </div>
     ) : null,
@@ -138,6 +140,10 @@ describe('ConnectionsPage', () => {
       await waitFor(() => {
         expect(screen.getByText('No connections found')).toBeInTheDocument();
       });
+      // The header's and the empty state's
+      const links = screen.getAllByRole('link', { name: 'New connection' });
+      expect(links).toHaveLength(2);
+      links.forEach((link) => expect(link).toHaveAttribute('href', '/connections/new'));
     });
 
     it('shows filtered empty state message', async () => {
@@ -172,7 +178,7 @@ describe('ConnectionsPage', () => {
       render(<ConnectionsPage />);
 
       await waitFor(() => {
-        expect(screen.getByRole('button', { name: 'New connection' })).toBeInTheDocument();
+        expect(screen.getByRole('link', { name: 'New connection' })).toHaveAttribute('href', '/connections/new');
       });
     });
 
@@ -228,19 +234,27 @@ describe('ConnectionsPage', () => {
       expect(actionButtons.length).toBeGreaterThan(0);
     });
 
-    it('opens dialog when New connection is clicked', async () => {
+    it('goes to the New connection page, with no dialog', async () => {
+      render(
+        <Routes>
+          <Route path="/" element={<ConnectionsPage />} />
+          <Route path="/connections/new" element={<p>The New connection page</p>} />
+        </Routes>,
+      );
+      await screen.findByText('Test PostgreSQL');
+
+      await userEvent.click(screen.getByRole('link', { name: 'New connection' }));
+
+      expect(screen.getByText('The New connection page')).toBeInTheDocument();
+      expect(screen.queryByTestId('connection-dialog')).not.toBeInTheDocument();
+    });
+
+    it('edits a connection in the dialog', async () => {
       render(<ConnectionsPage />);
 
-      await waitFor(() => {
-        expect(screen.getByText('Test PostgreSQL')).toBeInTheDocument();
-      });
+      await userEvent.click(await screen.findByRole('button', { name: 'Edit connection Test PostgreSQL' }));
 
-      const addButton = screen.getByRole('button', { name: 'New connection' });
-      await userEvent.click(addButton);
-
-      await waitFor(() => {
-        expect(screen.getByTestId('connection-dialog')).toBeInTheDocument();
-      });
+      expect(screen.getByTestId('connection-dialog')).toHaveTextContent('Test PostgreSQL');
     });
   });
 
