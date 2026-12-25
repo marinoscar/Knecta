@@ -500,6 +500,24 @@ interface LlmModelConfig {
 }
 ```
 
+### Credential and host of each client (#879)
+
+Every chat client is called with the credential and the address of its own provider, and with nothing else.
+
+| Provider | Credential of a saved provider | Credential from the environment | Host |
+|---|---|---|---|
+| OpenAI | `apiKey` | `OPENAI_API_KEY` | `api.openai.com` |
+| Anthropic | `apiKey` | `ANTHROPIC_API_KEY` | `api.anthropic.com` |
+| Azure OpenAI | `apiKey` | `AZURE_OPENAI_API_KEY` | the configured `endpoint` |
+| Snowflake Cortex | `pat` | none | `{account}.snowflakecomputing.com` |
+| Databricks | `token` | none | the configured `host` |
+
+- **`ChatOpenAI` takes the credential as `apiKey`.** It ignores `openAIApiKey` and then reads `OPENAI_API_KEY`. The embeddings client reads `openAIApiKey`.
+- **A missing, empty or blank credential is refused** before a client is built ("… not configured", "… not fully configured"). A saved provider never falls back to the environment, not even to the variable of its own type.
+- **The clients' other environment variables do not reach a saved provider.** The address (`OPENAI_BASE_URL`, `ANTHROPIC_BASE_URL`), the OpenAI organisation and project (`OPENAI_ORG_ID`, `OPENAI_ORGANIZATION`, `OPENAI_PROJECT_ID`) and a second Anthropic credential (`ANTHROPIC_AUTH_TOKEN`) are stated on each client. An OpenAI or Anthropic provider configured by the environment still uses the address variables, and OpenAI the organisation and project; no provider uses `ANTHROPIC_AUTH_TOKEN`.
+
+`apps/api/src/llm/llm.service.credentials.spec.ts` checks this on the requests of the installed clients.
+
 ### OpenAI capability table (model families)
 
 OpenAI and Azure OpenAI requests are shaped by one table, `OPENAI_MODEL_CAPABILITIES` in `apps/api/src/llm/model-capabilities.ts`, keyed by model family (first match wins on the lower-cased model name; `ft:` and `provider/` prefixes are stripped). Checked against OpenAI's documentation on 2026-12-13:
@@ -535,14 +553,14 @@ Rules:
 ### OpenAI
 
 - **LangChain class**: `ChatOpenAI` (`@langchain/openai`)
-- **Authentication**: `openAIApiKey` parameter
+- **Authentication**: the provider's `apiKey`, sent as `Authorization: Bearer`
 - **Reasoning**: Built by `createOpenAiChatModel` from the capability table above: an explicit `reasoning: { effort }` on every request to a reasoning model, and `temperature` only where the model accepts it.
 - **Default model**: `gpt-4o`
 
 ### Anthropic
 
 - **LangChain class**: `ChatAnthropic` (`@langchain/anthropic`)
-- **Authentication**: `anthropicApiKey` parameter
+- **Authentication**: the provider's `apiKey`, sent as `x-api-key`
 - **Reasoning**: Enabled via `thinking` constructor parameter. Two modes:
   - `'adaptive'` → `{ type: 'adaptive' }`
   - numeric string `>= 1024` → `{ type: 'enabled', budget_tokens: N }`
@@ -553,7 +571,7 @@ Rules:
 ### Azure OpenAI
 
 - **LangChain class**: `ChatOpenAI` with custom `configuration`
-- **Authentication**: `api-key` request header (passed via `defaultHeaders`)
+- **Authentication**: the provider's `apiKey`, sent as the `api-key` header (`defaultHeaders`) and as `Authorization: Bearer`
 - **Endpoint format**: `${endpoint}/openai/deployments/${deployment}`; tool-calling calls on an API version with the Responses API use `${endpoint}/openai/responses` with the deployment as `model` (below)
 - **API version**: Query param `api-version`, default `2024-02-01`
 - **Reasoning**: Same as OpenAI. Capabilities are looked up by the provider's `model` field, else the deployment name; set `model` when the deployment name does not name the model, or the unknown-model rule applies (no effort unless set explicitly, no temperature).
@@ -563,7 +581,7 @@ Rules:
 ### Snowflake Cortex
 
 - **LangChain class**: `ChatOpenAI` with custom `configuration.baseURL`
-- **Authentication**: Personal Access Token passed as `openAIApiKey` parameter
+- **Authentication**: the provider's `pat` (Personal Access Token), sent as `Authorization: Bearer`
 - **Endpoint**: `https://{account}.snowflakecomputing.com/api/v2/cortex/v1`
 - **Protocol**: OpenAI-compatible REST API; no custom headers required beyond Bearer auth
 - **No env var fallback**: Requires a DB record
@@ -573,7 +591,7 @@ Rules:
 ### Databricks
 
 - **LangChain class**: `ChatOpenAI` with custom `configuration.baseURL`
-- **Authentication**: Personal Access Token passed as `openAIApiKey` parameter
+- **Authentication**: the provider's `token` (Personal Access Token), sent as `Authorization: Bearer`
 - **Endpoint**: `https://{host}/serving-endpoints`
 - **Model name**: The `endpoint` config field is used as the `modelName` parameter (Databricks Foundation Model APIs use the serving endpoint name as the model identifier)
 - **Protocol**: OpenAI-compatible Foundation Model APIs
