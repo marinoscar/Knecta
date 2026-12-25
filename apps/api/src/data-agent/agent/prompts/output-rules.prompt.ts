@@ -19,3 +19,27 @@ export const SQL_DIALECT_NOTES = `   - PostgreSQL: double-quoted identifiers, \`
 export const SQL_OUTPUT_RULE =
   'Write the complete query without an artificial LIMIT unless the question asks for top N; the system applies a row cap and runs a dry run first. ' +
   'Handle NULLs explicitly, use DATE_TRUNC for time groupings, alias every output column, and order the rows as a reader expects (time ascending for trends, value descending for rankings).';
+
+/**
+ * What "today" is and how a relative period is counted (#855), stated once
+ * for every prompt that reads a date from the question. `today` is the UTC
+ * date of the run (`utcDay`), never read inside a prompt builder. It changes
+ * once a day, so it stands after the fixed instructions of a prompt.
+ */
+export function todayLine(today: string): string {
+  return (
+    `Today is ${today} (UTC). A relative period (last month, last quarter, this year, last 12 months) is counted from today. ` +
+    'A month or quarter named without a year is the most recent one that has ended, counted from today. ' +
+    'Never move a period to match the data.'
+  );
+}
+
+/** `todayLine` as a prompt section of its own; empty without a date. */
+export function todaySection(today: string | undefined): string {
+  return today ? `\n## Today\n\n${todayLine(today)}\n` : '';
+}
+
+/** The UTC date of an instant, `2026-12-25`. */
+export function utcDay(at: Date = new Date()): string {
+  return at.toISOString().slice(0, 10);
+}

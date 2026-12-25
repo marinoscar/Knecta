@@ -220,4 +220,12 @@ describe('literalsOfMessage', () => {
     expect(found).not.toContain('(expression)');
     expect(literalsOfMessage(null)).toEqual([]);
   });
+
+  it('collects the dates the data covers, not the period asked for (#855)', () => {
+    const found = literalsOfMessage({
+      periodCoverage: { filters: [{ requested: { from: '2026-07-01', to: '2026-09-30' }, covered: { min: '2023-01-02', max: null } }] },
+      stepResults: [{ emptyResultProbe: { ranges: [{ column: 'd', min: null, max: '2026-05-31' }] } }],
+    });
+    expect(found.sort()).toEqual(['2023-01-02', '2026-05-31']);
+  });
 });

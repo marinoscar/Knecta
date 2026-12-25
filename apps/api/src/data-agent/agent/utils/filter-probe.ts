@@ -143,7 +143,7 @@ export function tokenizeForProbe(sql: string): ProbeToken[] {
 }
 
 /** The tokens that carry meaning: comments dropped, trailing semicolons dropped. */
-function meaningfulTokens(sql: string): ProbeToken[] {
+export function meaningfulTokens(sql: string): ProbeToken[] {
   const tokens = tokenizeForProbe(sql).filter((t) => t.type !== 'comment');
   while (tokens.length > 0 && tokens[tokens.length - 1].text === ';') tokens.pop();
   return tokens;
@@ -212,11 +212,11 @@ const NOT_AN_ALIAS = new Set([
 const TYPED_LITERAL_PREFIX = new Set(['DATE', 'TIMESTAMP', 'TIME']);
 const COMPARISON_OPS = new Set(['=', '>=', '<=', '>', '<']);
 
-const unquote = (t: ProbeToken): string => (t.type === 'quoted' ? t.text.slice(1, -1).replace(/""/g, '"').replace(/``/g, '`') : t.text);
-const isName = (t: ProbeToken | undefined): boolean => !!t && (t.type === 'word' || t.type === 'quoted');
+export const unquote = (t: ProbeToken): string => (t.type === 'quoted' ? t.text.slice(1, -1).replace(/""/g, '"').replace(/``/g, '`') : t.text);
+export const isName = (t: ProbeToken | undefined): boolean => !!t && (t.type === 'word' || t.type === 'quoted');
 
 /** Depth of each token (parentheses), the depth before the token is read. */
-function depthsOf(tokens: ProbeToken[]): number[] {
+export function depthsOf(tokens: ProbeToken[]): number[] {
   const depths: number[] = [];
   let depth = 0;
   for (const t of tokens) {
@@ -228,7 +228,7 @@ function depthsOf(tokens: ProbeToken[]): number[] {
 }
 
 /** Index of the parenthesis that closes the one at `open`, or -1. */
-function closingParen(tokens: ProbeToken[], open: number): number {
+export function closingParen(tokens: ProbeToken[], open: number): number {
   let depth = 0;
   for (let i = open; i < tokens.length; i++) {
     if (tokens[i].text === '(') depth++;
@@ -352,7 +352,7 @@ function parseCondition(
  * a `BETWEEN` is not a separator). Returns null when the range holds an `OR`
  * at that depth.
  */
-function splitConjuncts(tokens: ProbeToken[], depths: number[], from: number, to: number, depth: number): Array<[number, number]> | null {
+export function splitConjuncts(tokens: ProbeToken[], depths: number[], from: number, to: number, depth: number): Array<[number, number]> | null {
   const parts: Array<[number, number]> = [];
   let start = from;
   let pendingBetween = false;
@@ -407,7 +407,7 @@ function collectFilters(
 }
 
 /** Tables of the depth-0 FROM and JOIN clauses. */
-function tableReferences(tokens: ProbeToken[], depths: number[], sql: string): TableReference[] {
+export function tableReferences(tokens: ProbeToken[], depths: number[], sql: string): TableReference[] {
   const tables: TableReference[] = [];
   let inFrom = false;
   const readTable = (i: number): number => {
@@ -612,6 +612,34 @@ function datasetForTable(table: TableReference, datasets: ProbeDataset[]): Probe
 }
 
 /**
+ * The one table of the query and the one field of a dataset a column names,
+ * or null when it cannot be told (never guessed).
+ */
+export function resolveColumn(
+  tables: TableReference[],
+  datasets: ProbeDataset[],
+  qualifier: string | null,
+  column: string,
+): (ResolvedField & { tableSql: string }) | null {
+  let candidates: TableReference[];
+  if (qualifier) {
+    const q = lower(qualifier);
+    const byAlias = tables.filter((t) => t.alias !== null && lower(t.alias) === q);
+    candidates = byAlias.length > 0 ? byAlias : tables.filter((t) => t.alias === null && t.parts.length > 0 && lower(t.parts[t.parts.length - 1]) === q);
+  } else {
+    candidates = tables.length === 1 ? tables : tables.filter((t) => {
+      const ds = datasetForTable(t, datasets);
+      return ds !== null && fieldFor(ds, column) !== null;
+    });
+  }
+  if (candidates.length !== 1) return null;
+  const table = candidates[0];
+  const dataset = datasetForTable(table, datasets);
+  const field = dataset ? fieldFor(dataset, column) : null;
+  return field ? { ...field, tableSql: table.sql } : null;
+}
+
+/**
  * Resolve each filter's column to exactly one table of the query and one
  * field of a dataset. A filter that cannot be resolved is returned in
  * `unresolved` (skipped, never guessed).
@@ -622,31 +650,10 @@ export function resolveFilters(
 ): { resolved: ResolvedFilter[]; unresolved: LiteralFilter[] } {
   const resolved: ResolvedFilter[] = [];
   const unresolved: LiteralFilter[] = [];
-  const tables = extraction.tables;
   for (const filter of extraction.filters) {
-    let candidates: TableReference[];
-    if (filter.qualifier) {
-      const q = lower(filter.qualifier);
-      const byAlias = tables.filter((t) => t.alias !== null && lower(t.alias) === q);
-      candidates = byAlias.length > 0 ? byAlias : tables.filter((t) => t.alias === null && t.parts.length > 0 && lower(t.parts[t.parts.length - 1]) === q);
-    } else {
-      candidates = tables.length === 1 ? tables : tables.filter((t) => {
-        const ds = datasetForTable(t, datasets);
-        return ds !== null && fieldFor(ds, filter.column) !== null;
-      });
-    }
-    if (candidates.length !== 1) {
-      unresolved.push(filter);
-      continue;
-    }
-    const table = candidates[0];
-    const dataset = datasetForTable(table, datasets);
-    const field = dataset ? fieldFor(dataset, filter.column) : null;
-    if (!field) {
-      unresolved.push(filter);
-      continue;
-    }
-    resolved.push({ ...field, filter, tableSql: table.sql });
+    const field = resolveColumn(extraction.tables, datasets, filter.qualifier, filter.column);
+    if (field) resolved.push({ ...field, filter });
+    else unresolved.push(filter);
   }
   return { resolved, unresolved };
 }
@@ -723,7 +730,7 @@ export function buildSampleSql(r: Pick<ResolvedFilter, 'filter' | 'tableSql'>, d
 }
 
 /** The stored range. */
-export function buildRangeSql(r: Pick<ResolvedFilter, 'filter' | 'tableSql'>): string {
+export function buildRangeSql(r: { filter: Pick<LiteralFilter, 'columnSql'>; tableSql: string }): string {
   return `SELECT MIN(${r.filter.columnSql}), MAX(${r.filter.columnSql}) FROM ${r.tableSql}`;
 }
 
@@ -747,6 +754,21 @@ export function evidenceKindFor(r: Pick<ResolvedFilter, 'filter' | 'dataType'>):
   if (lit.kind === 'number' || lit.kind === 'date') return 'range';
   if (lit.kind === 'string' && DATE_LIKE.test(lit.value)) return 'range';
   return 'values';
+}
+
+/** A year, or a month or quarter of one, as text or number: `2026`, `2026-11`, `202611`, `2026-Q3`. */
+const PERIOD_VALUE = /^(19|20|21)\d{2}([-/ ]?(0?[1-9]|1[0-2]|Q[1-4]))?$/i;
+const PERIOD_NAME = /year|yr|quarter|qtr|month|week|period|date|day/i;
+
+/**
+ * True when a filter asks for a period (#855): a date, or a year, month or
+ * quarter of a column named after one. Its literal is what the question asked
+ * for, so it is never offered for a change to what the data holds.
+ */
+export function isPeriodFilter(r: Pick<ResolvedFilter, 'filter' | 'dataType' | 'field'>): boolean {
+  if (/date|time/i.test(r.dataType ?? '')) return true;
+  if (r.filter.literals.some((l) => l.kind === 'date' || (l.kind === 'string' && DATE_LIKE.test(l.value)))) return true;
+  return (PERIOD_NAME.test(r.field) || PERIOD_NAME.test(r.filter.column)) && r.filter.literals.some((l) => PERIOD_VALUE.test(l.value));
 }
 
 // ─── Stored value matching ───────────────────────────────────────────────────

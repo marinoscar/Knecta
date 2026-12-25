@@ -563,6 +563,9 @@ export const fastPathSettingsSchema = z.object({
  *   the model is not sent. On by default: a safety rule in code, with no model
  *   call. A model with a query dataset, and the SQL a person saves, are checked
  *   whatever this says.
+ * - `periodCoverage` (#855): say when the data has nothing for the period a
+ *   query asks for, or a part of it. On by default: it adds a statement to
+ *   the answer and never changes SQL or a result.
  */
 export const guardsSettingsSchema = z.object({
   conceptCoverage: z
@@ -594,6 +597,7 @@ export const guardsSettingsSchema = z.object({
     })
     .default({}),
   datasetsOnly: z.object({ enabled: z.boolean().default(true) }).default({}),
+  periodCoverage: z.object({ enabled: z.boolean().default(true) }).default({}),
 });
 
 export type GuardSettings = z.infer<typeof guardsSettingsSchema>;
@@ -612,6 +616,7 @@ export const guardsSettingsPatchSchema = z.object({
   metricConformance: guardsSettingsSchema.shape.metricConformance.removeDefault().partial().optional(),
   sourceChanges: guardsSettingsSchema.shape.sourceChanges.removeDefault().partial().optional(),
   datasetsOnly: guardsSettingsSchema.shape.datasetsOnly.removeDefault().partial().optional(),
+  periodCoverage: guardsSettingsSchema.shape.periodCoverage.removeDefault().partial().optional(),
 });
 
 export type GuardSettingsPatch = z.infer<typeof guardsSettingsPatchSchema>;

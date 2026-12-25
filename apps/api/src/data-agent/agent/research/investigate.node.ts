@@ -105,6 +105,8 @@ export interface ResearchInvestigateInput {
   ontologyDatasetNames: string[];
   /** Context for every sub-run's prompts; default empty (a dependent sub-run also gets its dependencies' SQL, #345). */
   conversationContext?: string;
+  /** The UTC date of the run (#855). */
+  today?: string;
 }
 
 /** What the stage hands to corroborate (#346) and report (#347); `research` goes into graph state. */
@@ -489,6 +491,7 @@ export function createResearchInvestigateNode(deps: ResearchInvestigateDeps) {
           userId: input.userId,
           userPreferences: input.userPreferences,
           ontologyDatasetNames: input.ontologyDatasetNames,
+          ...(input.today ? { today: input.today } : {}),
         },
         conversationContext: input.conversationContext,
         ...(pushDown.length > 0 ? { dependencyContext: buildDependencyContext(pushDown) } : {}),

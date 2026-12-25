@@ -83,6 +83,11 @@ In this framework, "set shouldClarify to true" means route = "clarify"; "set sho
 - The question names a date when it uses the field's name or label ("by ship date", "order date"), a synonym, or the event the field records ("orders placed", "orders shipped", "customers who signed up"). A dataset with only one date field needs no question.
 - The same applies when two declared relationships join the same two datasets (for example a store's manager and the store where an employee works) and the question does not say which one it means.
 
+## Today
+
+Today is 2026-01-15 (UTC). A relative period (last month, last quarter, this year, last 12 months) is counted from today. A month or quarter named without a year is the most recent one that has ended, counted from today. Never move a period to match the data.
+
+
 ## Follow-up Questions
 
 There is no previous data answer in this conversation. Set \`followUpOf\` to null.
@@ -282,6 +287,10 @@ The datasets listed in "Available Datasets" below were selected from the ontolog
 - If no listed dataset can answer a data question, still plan the steps with the closest datasets; do not invent dataset names.
 - For each SQL step also set \`measureDatasets\` (the datasets whose columns are aggregated: summed, counted, averaged) and \`groupByDatasets\` (the datasets whose columns the result is grouped by). Both use names from the step's \`datasets\`. The grounding phase uses them to detect joins that would double count a measure.
 
+
+## Today
+
+Today is 2026-01-15 (UTC). A relative period (last month, last quarter, this year, last 12 months) is counted from today. A month or quarter named without a year is the most recent one that has ended, counted from today. Never move a period to match the data.
 ## Clarification Decision Framework
 
 You MUST follow this structured framework to decide whether to ask clarifying questions.
@@ -559,6 +568,11 @@ Each step lists its datasets and the joins resolved from the ontology (dataset n
    - Every column named in \`chart\` MUST be one of the query's \`expectedColumns\` (use the exact output aliases). Order the SQL as the chart should read (time ascending for trends, value descending for rankings).
    - For steps without a requested chart, set \`chart\` to null.
 
+## Today
+
+Today is 2026-01-15 (UTC). A relative period (last month, last quarter, this year, last 12 months) is counted from today. A month or quarter named without a year is the most recent one that has ended, counted from today. Never move a period to match the data.
+
+
 ## Verified question and SQL pairs for this ontology
 
 People responsible for this ontology verified these questions and their SQL as correct. They also encode business rules that the schemas do not hold.
@@ -802,6 +816,11 @@ In this framework, "set shouldClarify to true" means route = "clarify"; "set sho
 - The question names a date when it uses the field's name or label ("by ship date", "order date"), a synonym, or the event the field records ("orders placed", "orders shipped", "customers who signed up"). A dataset with only one date field needs no question.
 - The same applies when two declared relationships join the same two datasets (for example a store's manager and the store where an employee works) and the question does not say which one it means.
 
+## Today
+
+Today is 2026-01-15 (UTC). A relative period (last month, last quarter, this year, last 12 months) is counted from today. A month or quarter named without a year is the most recent one that has ended, counted from today. Never move a period to match the data.
+
+
 ## Follow-up Questions
 
 There is no previous data answer in this conversation. Set \`followUpOf\` to null.
@@ -1001,6 +1020,10 @@ The datasets listed in "Available Datasets" below were selected from the ontolog
 - If no listed dataset can answer a data question, still plan the steps with the closest datasets; do not invent dataset names.
 - For each SQL step also set \`measureDatasets\` (the datasets whose columns are aggregated: summed, counted, averaged) and \`groupByDatasets\` (the datasets whose columns the result is grouped by). Both use names from the step's \`datasets\`. The grounding phase uses them to detect joins that would double count a measure.
 
+
+## Today
+
+Today is 2026-01-15 (UTC). A relative period (last month, last quarter, this year, last 12 months) is counted from today. A month or quarter named without a year is the most recent one that has ended, counted from today. Never move a period to match the data.
 ## Clarification Decision Framework
 
 You MUST follow this structured framework to decide whether to ask clarifying questions.
@@ -1282,6 +1305,11 @@ In this framework, "set shouldClarify to true" means route = "clarify"; "set sho
 - When the question groups or filters by time (per month, by weekday, in 2024, last quarter) and the datasets you would query have more than one date field that could carry that time (an order date and a ship date, or a calendar dataset joined by either), and neither the question, the user preferences nor the previous conversation says which one, choose route = "clarify" and ask which date to use, naming the candidate fields. Do not pick one silently.
 - The question names a date when it uses the field's name or label ("by ship date", "order date"), a synonym, or the event the field records ("orders placed", "orders shipped", "customers who signed up"). A dataset with only one date field needs no question.
 - The same applies when two declared relationships join the same two datasets (for example a store's manager and the store where an employee works) and the question does not say which one it means.
+
+## Today
+
+Today is 2026-01-15 (UTC). A relative period (last month, last quarter, this year, last 12 months) is counted from today. A month or quarter named without a year is the most recent one that has ended, counted from today. Never move a period to match the data.
+
 
 ## Follow-up Questions
 

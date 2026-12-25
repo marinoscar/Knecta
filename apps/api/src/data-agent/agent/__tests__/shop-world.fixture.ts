@@ -11,7 +11,7 @@ import { JoinPathResolverService } from '../../../ontologies/join-paths/join-pat
 import type { OntologyTopology } from '../../../ontologies/join-paths/join-path-resolver';
 import { queryDatasetView } from '../../../semantic-models/sources/dataset-statement';
 import { twoSourceDatasets } from '../../../semantic-models/sources/__tests__/two-sources.fixture';
-import { buildDataAgentGraph } from '../graph';
+import { buildDataAgentGraph, type DataAgentGraphDeps } from '../graph';
 import type { RouterOutput, RouterQuery } from '../types';
 import type { CoverageRetry } from '../utils/coverage-retry';
 import { DataAgentTracer } from '../utils/data-agent-tracer';
@@ -205,6 +205,8 @@ export interface RunInput {
   combineInputRowCap?: number;
   /** The second look for a missing concept (#852); none by default. */
   coverageRetry?: CoverageRetry;
+  /** The answer-time guards; default: `DEFAULT_GUARD_SETTINGS`. */
+  guards?: DataAgentGraphDeps['guards'];
 }
 
 export async function answer(input: RunInput) {
@@ -261,6 +263,7 @@ export async function answer(input: RunInput) {
     tracer,
     webSearchTool: null,
     fastPath: input.fastPath ?? true,
+    ...(input.guards ? { guards: input.guards } : {}),
     ...(input.combineInputRowCap ? { combineInputRowCap: input.combineInputRowCap } : {}),
     ...(input.coverageRetry ? { coverageRetry: input.coverageRetry } : {}),
   } as any);
