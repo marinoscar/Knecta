@@ -95,6 +95,7 @@ describe('phaseForTrace', () => {
     ['research_scope', 'research_scope', 'research_scope'],
     ['research_scope', 'research_brief', 'research_scope'],
     ['research_reflect', 'research_reflect', 'research_reflect'],
+    ['research_investigate', 'research_investigate', 'research_investigate'],
     ['research_reflect', 'research_reflect_retry', 'research_reflect'],
   ])('%s / %s -> %s', (phase, purpose, expected) => {
     expect(phaseForTrace({ phase: phase as any, purpose })).toBe(expected);
@@ -117,6 +118,17 @@ describe('resolveGraphModels: research scope tools (#848)', () => {
     const phaseModels = { research_scope: scope } as any;
     expect(resolveGraphModels({ phaseModels, toolModels: { research_scope: tools as any } })).toMatchObject({ researchScope: scope, researchScopeTools: tools });
     expect(resolveGraphModels({ phaseModels }).researchScopeTools).toEqual({ model: scope, withoutReasoning: null });
+  });
+});
+
+describe('resolveGraphModels: research investigation (#859)', () => {
+  it('uses the tool-calling model, else the phase model, else the structured model, with no fallback', () => {
+    const tools = { model: { name: 'tools' }, withoutReasoning: null };
+    const phase = { name: 'investigate-model' };
+    const structured = { name: 'structured' };
+    expect(resolveGraphModels({ toolModels: { research_investigate: tools as any } }).researchInvestigateTools).toBe(tools);
+    expect(resolveGraphModels({ phaseModels: { research_investigate: phase } as any }).researchInvestigateTools).toEqual({ model: phase, withoutReasoning: null });
+    expect(resolveGraphModels({ structuredLlm: structured }).researchInvestigateTools).toEqual({ model: structured, withoutReasoning: null });
   });
 });
 
