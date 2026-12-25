@@ -31,6 +31,8 @@ import { GenerationContextController } from './context/generation-context.contro
 import { GenerationContextService } from './context/generation-context.service';
 import { SuggestionsController } from './suggestions/suggestions.controller';
 import { SuggestionsService } from './suggestions/suggestions.service';
+import { SynonymJobsService } from './suggestions/synonym-jobs.service';
+import { SynonymJobRetentionTask } from './suggestions/synonym-job-retention.task';
 import { DraftsController } from './drafts/drafts.controller';
 import { DraftsService } from './drafts/drafts.service';
 import { AuthoringTablesController } from './authoring-tables/authoring-tables.controller';
@@ -83,6 +85,8 @@ import { SemanticModelTraceRetentionTask } from './trace-retention/semantic-mode
     GenerationContextService,
     ContextMeasureService,
     SuggestionsService,
+    SynonymJobsService,
+    SynonymJobRetentionTask,
     DraftsService,
     AuthoringTablesService,
     DatasetQueryTestService,

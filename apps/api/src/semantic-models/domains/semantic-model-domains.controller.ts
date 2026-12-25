@@ -9,6 +9,7 @@ import { SemanticModelDomainsService } from './semantic-model-domains.service';
 import { ApiTag } from '../../openapi/api-tags';
 import { ApiData } from '../../openapi/response-schema';
 import { DomainSuggestionsSchema, ModelDomainsSchema } from '../semantic-models.responses';
+import { RequestBudget } from '../../common/decorators/request-budget.decorator';
 
 /**
  * SMQ.19 (#482): the business domains of a semantic model. A domain groups
@@ -68,6 +69,7 @@ export class SemanticModelDomainsController {
   }
 
   @Post('suggest')
+  @RequestBudget()
   @HttpCode(HttpStatus.OK)
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_GENERATE] })
   @ApiOperation({

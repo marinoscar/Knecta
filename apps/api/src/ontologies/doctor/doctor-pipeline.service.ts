@@ -28,8 +28,9 @@ import {
 } from './checks/full/examination';
 import { CrossSourceProver } from './checks/full/cross-source-prover';
 import { isCrossSourceQueryDataset } from '../../semantic-models/sources/dataset-relation';
+import { elementsToExamine } from './checks/full/model-elements';
 import { runMetricDryRuns } from './checks/full/metric-dry-runs';
-import { runQueryDatasetProofs } from './checks/full/query-dataset-proofs';
+import { countQueryDatasetProofs, runQueryDatasetProofs } from './checks/full/query-dataset-proofs';
 import { runRelationshipProofs } from './checks/full/relationship-proofs';
 import { runVerifiedQueryDryRuns } from './checks/full/verified-query-dry-runs';
 import { expectedPhysicalCounts, graphLayerResult } from './checks/graph-checks';
@@ -64,7 +65,7 @@ export interface DoctorRunContext {
   /** Aborts on cancel, on the time limit and at shutdown. Pass it to every read that takes one. */
   readonly signal: AbortSignal;
   readonly startedAt: Date;
-  /** Stores how far the run is. Rejects when the run must stop, so a stage may call it between items. */
+  /** Records how far the stage is, without waiting for the write. Rejects when the run must stop, so a stage may call it between items. */
   readonly progress: (progress: DoctorProgress) => Promise<void>;
   /** Set by `loading`. */
   source: DoctorRunSource | null;
@@ -84,7 +85,7 @@ export interface DoctorStage {
   name: DoctorStageName;
   /** The layer whose summary the stage sets. */
   layer?: DoctorLayer;
-  /** Its progress is `done` of its own items. */
+  /** It counts its own items; the others have no counts. */
   countsItems?: boolean;
   run(ctx: DoctorRunContext): Promise<void>;
 }
@@ -306,18 +307,21 @@ export class DoctorPipeline {
     const { inputs, index } = required(ctx.source, 'source');
     const { maxRelationships, orphanWarnPercent } = ctx.settings.full;
     const { model, sources } = inputs.semanticModel;
+    const datasets = { model, sources, reads: ctx.queryDatasets?.reads.datasets ?? [], max: ctx.settings.quick.maxQueryDatasets };
+    // The two parts are one step with one count, which therefore never starts again
+    const keyCount = countQueryDatasetProofs(datasets);
+    const relationships = elementsToExamine(model, inputs.elements, 'relationship', knownFailures(ctx.findings).relationships);
+    const total = keyCount + Math.min(maxRelationships, relationships.length);
+    if (total > 0) await ctx.progress({ stage: 'proving_relationships', done: 0, total });
     // #675: the keys of the query datasets first, on rows. What that finds (a query that writes) is
     // known to the proofs after it
-    const keys = await runQueryDatasetProofs(this.fullChecks(ctx, 'proving_relationships'), {
-      model,
-      sources,
-      reads: ctx.queryDatasets?.reads.datasets ?? [],
+    const keys = await runQueryDatasetProofs(this.fullChecks(ctx, 'proving_relationships', { before: 0, total }), {
+      ...datasets,
       index,
       discovery: this.discovery,
-      max: ctx.settings.quick.maxQueryDatasets,
     });
     this.addResult(ctx, 'semantic_model', keys);
-    const result = await runRelationshipProofs(this.fullChecks(ctx, 'proving_relationships'), {
+    const result = await runRelationshipProofs(this.fullChecks(ctx, 'proving_relationships', { before: keyCount, total }), {
       sources,
       model: inputs.semanticModel.model,
       elements: inputs.elements,
@@ -380,8 +384,12 @@ export class DoctorPipeline {
     ctx.layers.set('verified_queries', { ...layer, status, ...(kept.length > 0 ? { notes: kept } : {}) });
   }
 
-  /** What the checks take: one gate for the run, opened by the first, so that its limits hold for all of them. */
-  private fullChecks(ctx: DoctorRunContext, stage: DoctorStageName): FullCheckContext {
+  /**
+   * What the checks take: one gate for the run, opened by the first, so that its limits hold for all of them.
+   * `part`: the check is one of several of its stage, after `before` of all its `total` items.
+   */
+  private fullChecks(ctx: DoctorRunContext, stage: DoctorStageName, part?: { before: number; total: number }): FullCheckContext {
+    const onProgress = (done: number, total: number) => ctx.progress({ stage, done: done + (part?.before ?? 0), total: part?.total ?? total });
     const { sources } = required(ctx.source, 'source').inputs.semanticModel;
     const catalog = required(ctx.catalog, 'catalog');
     const [only] = catalog.parts;
@@ -404,7 +412,7 @@ export class DoctorPipeline {
       return {
         gate: ctx.gate,
         warehouse: { discovery, connectionId, databaseName, databaseType: dbType },
-        onProgress: (done, total) => ctx.progress({ stage, done, total }),
+        onProgress,
       };
     }
     const [first] = sources;
@@ -433,7 +441,7 @@ export class DoctorPipeline {
       },
       warehouseOf,
       engine: discovery,
-      onProgress: (done, total) => ctx.progress({ stage, done, total }),
+      onProgress,
     };
   }
 

@@ -1,22 +1,27 @@
 // The value index of an ontology (DA2.14): how many text fields have their
-// stored values indexed for filter literals, the build's progress and the
-// last refresh time, with a refresh button for `ontologies:write`. Shows
-// counts only, never the values.
+// stored values indexed for filter literals and the last refresh time, how far
+// a running refresh is or why the last one failed (#825), with a refresh
+// button for `ontologies:write`. Shows counts only, never the values.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Chip, CircularProgress, IconButton, Stack, Tooltip, Typography } from '@mui/material';
+import { Box, Button, Chip, IconButton, Stack, Tooltip, Typography } from '@mui/material';
 import { Refresh as RefreshIcon } from '@mui/icons-material';
 import { getOntologyValueIndex, refreshOntologyValueIndex } from '../../services/api';
+import { hasErrorCode } from '../../services/errorCodes';
 import type { OntologyValueIndexStatus } from '../../types';
 import { joinNames } from './doctor/findingText';
-import { usePolling } from '../../hooks/usePolling';
-import { CATCHES_UP, ConnectionNotice } from '../../ui';
+import { refreshErrorText, refreshLine, refreshPercent, VALUES_CONNECTION_LOST } from './valueRefreshText';
+import { POLL_MS, usePolling } from '../../hooks/usePolling';
+import { ConnectionNotice, JobStatusCompact } from '../../ui';
 import { formatRelativeTime } from '../../utils/formatRelativeTime';
+
+/** How often it asks while nothing runs: a build or another person may start a refresh. */
+export const IDLE_POLL_MS = 15_000;
 
 export interface ValueIndexStatusProps {
   ontologyId: string;
   /** `ontologies:write`: show the refresh button. */
   canRefresh: boolean;
-  /** Changes when the graph is rebuilt, so the status is read again. */
+  /** Changes when the graph is rebuilt or the Doctor starts a refresh, so the status is read again. */
   reloadKey?: string;
   onError?: (message: string) => void;
   /** The name of the connection a dataset is on; null when it is not known (#648). */
@@ -24,6 +29,8 @@ export interface ValueIndexStatusProps {
   /** A connection could not be opened: `connectionOf` is about to be asked for its name. */
   onConnectionsNeeded?: () => void;
 }
+
+const isRefreshing = (status: OntologyValueIndexStatus | null) => status?.refresh?.status === 'running';
 
 const fieldCount = (n: number) => `${n} ${n === 1 ? 'field' : 'fields'}`;
 
@@ -34,7 +41,7 @@ const fieldCount = (n: number) => `${n} ${n === 1 ? 'field' : 'fields'}`;
  * (`input_type_not_supported`). Only an ontology over several connections has these reasons.
  */
 export function connectionProblems(status: OntologyValueIndexStatus, connectionOf?: (dataset: string) => string | null): string[] {
-  if (!status.enabled || status.state === 'running') return [];
+  if (!status.enabled || isRefreshing(status)) return [];
   const skipped = (reason: string) => (status.fields ?? []).filter((f) => f.reasonSkipped === reason);
   const unavailable = new Map<string | null, number>();
   for (const f of skipped('source_unavailable')) {
@@ -73,10 +80,6 @@ export function connectionProblems(status: OntologyValueIndexStatus, connectionO
 
 function label(status: OntologyValueIndexStatus): string {
   if (!status.enabled) return 'Values: off';
-  if (status.state === 'running') {
-    const p = status.progress;
-    return p && p.fieldsTotal > 0 ? `Values: indexing ${p.fieldsDone}/${p.fieldsTotal}` : 'Values: indexing';
-  }
   if (!status.lastRefreshedAt) return 'Values: not indexed';
   return `Values: ${status.fieldsIndexed} ${status.fieldsIndexed === 1 ? 'field' : 'fields'} · ${formatRelativeTime(status.lastRefreshedAt)}`;
 }
@@ -93,6 +96,7 @@ function tooltip(status: OntologyValueIndexStatus): string {
 export function ValueIndexStatus({ ontologyId, canRefresh, reloadKey, onError, connectionOf, onConnectionsNeeded }: ValueIndexStatusProps) {
   const [status, setStatus] = useState<OntologyValueIndexStatus | null>(null);
   const [starting, setStarting] = useState(false);
+  const refreshRef = useRef<HTMLDivElement>(null);
   /** Raised by every read and change, so an answer that began before a newer one is dropped. */
   const request = useRef(0);
 
@@ -109,9 +113,10 @@ export function ValueIndexStatus({ ontologyId, canRefresh, reloadKey, onError, c
     load().catch(() => undefined);
   }, [load, reloadKey]);
 
-  const { failing } = usePolling(load, { active: status?.state === 'running' });
+  const running = isRefreshing(status);
+  const { failing } = usePolling(load, { active: status?.enabled !== false, intervalMs: running ? POLL_MS : IDLE_POLL_MS });
 
-  const unavailable = !!status?.enabled && status.state !== 'running' && (status.fields ?? []).some((f) => f.reasonSkipped === 'source_unavailable');
+  const unavailable = !!status?.enabled && !running && (status.fields ?? []).some((f) => f.reasonSkipped === 'source_unavailable');
   useEffect(() => {
     if (unavailable) onConnectionsNeeded?.();
   }, [status, unavailable, onConnectionsNeeded]);
@@ -124,57 +129,77 @@ export function ValueIndexStatus({ ontologyId, canRefresh, reloadKey, onError, c
       const next = await refreshOntologyValueIndex(ontologyId);
       request.current += 1;
       setStatus(next);
+      // "Try again" is about to go: keep the focus where it was
+      refreshRef.current?.focus();
     } catch (err) {
-      onError?.(err instanceof Error ? err.message : 'Failed to refresh the values');
+      // Someone else started one: follow it. Any other failure may have started one too, so read what is true.
+      if (!hasErrorCode(err, 'VALUE_INDEX_REFRESHING')) onError?.(err instanceof Error ? err.message : 'Failed to refresh the values');
+      await load().catch(() => undefined);
     } finally {
       setStarting(false);
     }
   };
 
-  const running = status.state === 'running';
+  const refresh = status.enabled && (running || status.refresh?.status === 'failed') ? status.refresh : null;
+  const canRetry = canRefresh && !running && !!refresh?.canRetry;
   const problems = connectionProblems(status, connectionOf);
-  const chip = (
-    <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center', maxWidth: '100%' }}>
-      <Tooltip title={tooltip(status)}>
-        <Chip
-          label={label(status)}
-          variant="outlined"
-          icon={running ? <CircularProgress size={14} aria-label="Indexing values" /> : undefined}
-          sx={{ maxWidth: '100%' }}
-        />
-      </Tooltip>
-      {canRefresh && status.enabled && (
-        <Tooltip title="Refresh the stored values">
-          <span>
-            <IconButton size="small" aria-label="Refresh values" onClick={() => void handleRefresh()} disabled={running || starting}>
-              <RefreshIcon fontSize="small" />
-            </IconButton>
-          </span>
-        </Tooltip>
-      )}
-    </Stack>
-  );
-  if (failing) {
-    return (
-      <>
-        {chip}
-        {/* A line of its own in the row of chips. */}
-        <ConnectionNotice sx={{ order: 1, width: '100%', mb: 0 }}>This does not stop the indexing of the values. {CATCHES_UP}</ConnectionNotice>
-      </>
-    );
-  }
-  if (problems.length === 0) return chip;
   return (
     <>
-      {chip}
-      {/* A line of its own in the row of chips: a tooltip would hide it on a phone. */}
-      <Stack component="ul" sx={{ order: 1, width: '100%', m: 0, p: 0, listStyle: 'none' }} aria-label="Values that are not indexed">
-        {problems.map((text) => (
-          <Typography key={text} component="li" variant="body2" color="warning.main" sx={{ overflowWrap: 'anywhere' }}>
-            {text}
-          </Typography>
-        ))}
+      <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center', maxWidth: '100%' }}>
+        <Tooltip title={tooltip(status)}>
+          <Chip label={label(status)} variant="outlined" sx={{ maxWidth: '100%' }} />
+        </Tooltip>
+        {canRefresh && status.enabled && !canRetry && (
+          <Tooltip title="Refresh the stored values">
+            <span>
+              <IconButton
+                size="small"
+                aria-label="Refresh values"
+                onClick={() => void handleRefresh()}
+                disabled={running || starting}
+                sx={{ minWidth: { xs: 44, sm: 0 }, minHeight: { xs: 44, sm: 0 } }}
+              >
+                <RefreshIcon fontSize="small" />
+              </IconButton>
+            </span>
+          </Tooltip>
+        )}
       </Stack>
+      {/* From here on, lines of their own in the row of chips: a tooltip would hide them on a phone. */}
+      {refresh && (
+        <Box
+          ref={refreshRef}
+          tabIndex={-1}
+          role="group"
+          aria-label="Refresh of the stored values"
+          sx={{ order: 1, width: '100%', display: 'flex', flexDirection: { xs: 'column', sm: 'row' }, alignItems: { xs: 'stretch', sm: 'center' }, gap: { xs: 1, sm: 2 }, '&:focus': { outline: 'none' } }}
+        >
+          <Box sx={{ width: '100%', maxWidth: { sm: 480 }, minWidth: 0, overflowWrap: 'anywhere' }}>
+            <JobStatusCompact
+              status={refresh.status}
+              line={running ? refreshLine(refresh) : `The values could not be indexed. ${refreshErrorText(refresh.errorCode)}`}
+              percent={running ? refreshPercent(refresh) : undefined}
+              percentLabel="Progress of the indexing of the values"
+              fullWidth
+            />
+          </Box>
+          {canRetry && (
+            <Button variant="outlined" startIcon={<RefreshIcon />} onClick={() => void handleRefresh()} disabled={starting} sx={{ minHeight: 44, flexShrink: 0 }}>
+              Try again
+            </Button>
+          )}
+        </Box>
+      )}
+      {running && failing && <ConnectionNotice sx={{ order: 1, width: '100%', mb: 0 }}>{VALUES_CONNECTION_LOST}</ConnectionNotice>}
+      {problems.length > 0 && (
+        <Stack component="ul" sx={{ order: 1, width: '100%', m: 0, p: 0, listStyle: 'none' }} aria-label="Values that are not indexed">
+          {problems.map((text) => (
+            <Typography key={text} component="li" variant="body2" color="warning.main" sx={{ overflowWrap: 'anywhere' }}>
+              {text}
+            </Typography>
+          ))}
+        </Stack>
+      )}
     </>
   );
 }

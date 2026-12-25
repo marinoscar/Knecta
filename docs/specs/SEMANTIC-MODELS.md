@@ -628,7 +628,7 @@ A position is given for a database error only when the engine reports one inside
 2. `SELECT * FROM (<query>) AS q LIMIT <testRowLimit + 1>` (at most `testRowLimit` rows are returned)
 3. `SELECT COUNT(*) AS n FROM (<query>) AS q` (no count: `rowCount: null` and `rowCountReason` `timeout` or `unavailable`)
 
-They run in one session of their own, outside the warehouse pool, each with a time limit of `semanticModel.queryDatasets.testTimeoutSeconds`. The catalog lookups and the login check are separate calls without that limit.
+They run in one session of their own, outside the warehouse pool, each with a time limit of `semanticModel.queryDatasets.testTimeoutSeconds`. In a request the limit is at most 45 s, whatever the setting says ([Time budget of a request](#time-budget-of-a-request-828)). The catalog lookups and the login check are separate calls without that limit; the budget of the request ends them.
 
 **Per engine.**
 
@@ -798,7 +798,7 @@ The measures and reason codes are those of a table. The rules are checked twice:
 - Only a successful answer is cached. Only a run counts toward the 20 query tests per user per minute.
 - `queryDatasets.enabled` is looked at before the cache: while it is off, the columns route, the remap of a field and the check of a field of a query dataset answer 403 `QUERY_DATASETS_DISABLED`, a cached answer included.
 
-**Read-only session.** Drift, the profile of a regeneration and the value index read a stored query in a session of their own (`withDatasetRelation`), with `testTimeoutSeconds` for each statement. Each statement passes `validateReadOnly`. They work while `queryDatasets.enabled` is off.
+**Read-only session.** Drift, the profile of a regeneration and the value index read a stored query in a session of their own (`withDatasetRelation`), with `testTimeoutSeconds` for each statement (drift runs inside a request, so at most 45 s there). Each statement passes `validateReadOnly`. They work while `queryDatasets.enabled` is off.
 
 **Import.** `POST import` checks each query dataset in code: the rules for the source or sources it names, a `primary_key`, `enabled`, and the tables it reads by catalog listing. No query is run. A failure is a problem in `IMPORT_INVALID`, on a dry run too (codes in [API.md](../API.md#post-semantic-modelsidimport)). Imported query datasets get `source_kind` and `source_keys`. A `source` that is neither a table nor a query and has a space outside quotes is refused unless the model already stores it.
 
@@ -912,6 +912,16 @@ Also:
 
 ---
 ## API Endpoints
+
+### Time budget of a request (#828)
+
+A route of a semantic model that reaches a data source or a model inside its request has 50 seconds (`@RequestBudget()`, [ARCHITECTURE.md](../ARCHITECTURE.md#request-flow)). Then it answers 504 `REQUEST_TIMED_OUT`, the statements and model calls are stopped, and nothing was changed.
+
+- One statement of a query test, a check, a metric recheck or drift has at most 45 s, so it normally ends first, with its own reason (`timeout`, `inconclusive`).
+- One model call of a suggestion or a draft has `semanticModel.llm.callTimeoutSeconds` (120), but never longer than the request.
+- A write that has started is finished and answered as usual (`commitWithinBudget`).
+- `PATCH .../elements/:elementId`, `POST .../elements/bulk`, `POST .../elements/:elementId/proposal`, `PUT .../context` and `POST .../runs` (with `saveContext`) also answer 503 `BULK_TIMEOUT` when the write itself takes too long ([Review](#review)). Nothing is changed then, and `POST .../runs` creates no run, as after a 504.
+- Generation runs work in the background and have no such budget.
 
 All endpoints require authentication. Base path: `/api/semantic-models`
 
@@ -2208,7 +2218,7 @@ Result: `passed` is stored `accepted` only when the relationship is declared, fu
 - When types differ, one `from` key can equal several distinct `to` keys (the number 1 and the texts `1` and `01` in Snowflake). The join is grouped by the `from` key again, so each key counts once.
 - The statements hold no `WITH` of their own: the one of a query dataset goes in front.
 
-**Time limit.** The engine stops a statement of the proof, or a key read of the proof across sources, after 60 s (`PROOF_STATEMENT_TIMEOUT_MS`, passed to the driver as `statementTimeoutMs`). The caller waits 20 s longer (`DEFAULT_PROOF_TIMEOUT_MS`, 80 s), because its wait includes connecting (at most 15 s in Snowflake). So the engine stops the statement itself, and it does not keep running next to the following ones. Both give `timeout`. In DuckDB [the process of the session is killed](DATABASE-CONNECTIONS.md#optional-driver-capabilities-for-a-dataset-query-669) at the limit. The comparison of the keys of two sources in memory has 60 s per statement and gives `timeout` too. Profiling, metric dry runs and agent SQL keep the driver's default (30 s; 120 s in DuckDB).
+**Time limit.** The engine stops a statement of the proof, or a key read of the proof across sources, after 60 s (`PROOF_STATEMENT_TIMEOUT_MS`, passed to the driver as `statementTimeoutMs`). The caller waits 20 s longer (`DEFAULT_PROOF_TIMEOUT_MS`, 80 s), because its wait includes connecting (at most 15 s in Snowflake). So the engine stops the statement itself, and it does not keep running next to the following ones. Both give `timeout`. A recheck runs inside a request, so [its budget](#time-budget-of-a-request-828) stops the proof after 50 s: 504 `REQUEST_TIMED_OUT`, and the stored check stays as it was. In DuckDB [the process of the session is killed](DATABASE-CONNECTIONS.md#optional-driver-capabilities-for-a-dataset-query-669) at the limit. The comparison of the keys of two sources in memory has 60 s per statement and gives `timeout` too. Profiling, metric dry runs and agent SQL keep the driver's default (30 s; 120 s in DuckDB).
 
 Evidence on the fixture: all 18 gold relationships passed and the planted wrong join failed `no_better_than_chance`; F1 of what enters the model was 0.947.
 
@@ -2558,7 +2568,7 @@ Generation persists the model, the spec columns, the element rows and the run re
 #### Large models
 
 - **Batching.** Rows that take the same data are written in one statement. Id lists are split into sets of 5,000 (`elements/element-batch.ts`).
-- **Time limit.** A bulk transaction has 60 s, and 10 s to start. A timeout rolls back the whole write and answers 503 `{ code: "BULK_TIMEOUT" }`: nothing is changed. This applies to `elements/bulk`, `PATCH .../elements/:elementId`, `POST .../elements/:elementId/proposal`, `PATCH /semantic-models/:id` with a `model`, and import.
+- **Time limit.** A bulk transaction has 60 s, and 10 s to start. A timeout rolls back the whole write and answers 503 `{ code: "BULK_TIMEOUT" }`: nothing is changed. This applies to `elements/bulk`, `PATCH .../elements/:elementId`, `POST .../elements/:elementId/proposal`, `PATCH /semantic-models/:id` with a `model`, and import. In a route with a [time budget](#time-budget-of-a-request-828) the transaction gets less when the request already took long: it ends at most 62 s after the request started, so that its answer still passes the proxy.
 - **`ids` cap.** `ids` takes at most 1,000. A filter with no `ids` has no such cap. **Accept all** in the web app sends a filter.
 - **Reject.** A bulk reject still writes one row for each rejected element in the model, because each keeps its own `proposal`. These writes must finish within the 60 s.
 
@@ -2967,22 +2977,36 @@ A reviewer can ask the AI for **synonyms** or **description** alternatives for o
 
 ### Bulk synonyms (SMS.4)
 
-The Datasets tab offers synonyms for every field that has none, in one review dialog. Two routes: one suggests (never writes), one saves what the reviewer ticked (one write).
+The Datasets tab offers synonyms for every field that has none, in one review dialog. Suggesting runs as a background job (#827) and never writes the model; saving what the reviewer ticked is one separate write.
 
 | Method | Path | Permission | Notes |
 |---|---|---|---|
-| POST | `/api/semantic-models/:id/suggestions/synonyms` | `semantic_models:write` | Body `{ elementIds?: uuid[] (1-200), datasets?: string[] (1-200), mode?: grounded\|creative (default grounded), context? (any length), countPerField? (1-8, default 5) }`. 200 `{ items: [{ elementId, dataset, field, suggestions[] }], skipped: [{ elementId?, dataset, field?, reason }], contextUsed, traceIds, truncated, batches, fieldCount }` |
+| POST | `/api/semantic-models/:id/suggestions/synonyms` | `semantic_models:write` | Body `{ elementIds?: uuid[] (1-200), datasets?: string[] (1-200), mode?: grounded\|creative (default grounded), context? (any length), countPerField? (1-8, default 5) }`. 202 `{ jobId, progress }` |
+| GET | `/api/semantic-models/:id/suggestions/synonyms/:jobId` | `semantic_models:read`; own job, or `semantic_models:write` | `{ jobId, mode, progress, result }` |
+| GET | `/api/semantic-models/:id/suggestions/synonyms/latest` | `semantic_models:read` | The caller's latest job on the model, same shape |
+| POST | `/api/semantic-models/:id/suggestions/synonyms/:jobId/cancel` | `semantic_models:read`; own job, or `semantic_models:write` | 202 `{ jobId, progress }` |
 | POST | `/api/semantic-models/:id/elements/bulk` | `semantic_models:write` | Action `add_synonyms`: `{ action: "add_synonyms", items: [{ elementId, synonyms: string[] }] }` with `If-Match` |
 
-**Suggesting** (`SuggestionsService.suggestSynonymsBulk`):
+**The job** (`SynonymJobsService`, table `semantic_model_suggestion_jobs`, on the shared job module `common/jobs`). `POST` checks what can be refused at once (400, 404, 409 `MODEL_EMPTY`, 422 `CONTEXT_EXCEEDS_MODEL_WINDOW`), then answers 202. The job goes on when the client leaves; the client polls it.
+
+- **Steps:** `read_fields`, `ask_model` (`done` of `total` fields, those of failed batches included), `check_suggestions`. The last reads the model as it is then: a field that left it meanwhile is skipped (`not_in_model`), a synonym the field got meanwhile is dropped and conflicts are recomputed.
+- **Result** (`result`, null while the job runs): `{ items: [{ elementId, dataset, field, suggestions: [{ text, kind, reason, conflict? }] }], skipped: [{ elementId?, dataset, field?, reason }], contextUsed, traceIds, truncated, batches, fieldCount }`. Each answered batch is stored at once, so a job that fails, is cancelled or is interrupted keeps what was answered.
+- **One live job per person and model:** a second `POST` is 409 `SUGGESTIONS_RUNNING` with `details.jobId`.
+- **Cancel:** the job ends as `cancelled`; answered batches stay in `result`, and the fields of the others are in neither list. 409 `SUGGESTIONS_NOT_RUNNING` once ended.
+- **Restart:** a job whose process stopped is ended as `failed` with `interrupted` (`cancelled` when a cancel was waiting), with its answered batches. It is not resumed: asking again would spend the tokens again.
+- **Failures:** `suggestions_failed` (every batch failed), `llm_timeout` (every batch took too long), `context_exceeds_model_window` (the provider refused the prompt), `internal`, `interrupted`.
+- **Kept 24 hours** after it ends: an hourly task (`synonym-job-retention`) then deletes the job and its suggestions. Deleting the model or the user deletes their jobs.
+- **Errors of the job routes:** 404 `SUGGESTIONS_NOT_FOUND` for no such job, or one that is not the caller's to read.
+
+**Suggesting** (`SuggestionsService.runBulk`):
 
 - **Targets.** With `elementIds`: those field elements, whether or not they have synonyms. Without: every field element that is in the model, not rejected and whose synonym list is empty. `datasets` narrows either to fields of those datasets. Ordered as in the document. At most 200 fields (`MAX_BULK_SYNONYM_TARGETS`); when more match, the first 200 are covered and `truncated` is true (the rest are not listed). An older model without element rows gets them first (`ensureRows`), so every item has an `elementId`.
-- **Skipped, not refused.** An unknown id (`not_found`), a dataset, relationship or metric id (`not_a_field`), a rejected or out-of-model field (`not_in_model`) and an unknown dataset name (`dataset_not_found`) are listed in `skipped`; the request goes on. Only a bad body is 400, an unknown model 404, a model with no document 409 `MODEL_EMPTY`.
-- **Batches.** Fields are grouped by dataset and sent in batches of at most min(40, `semanticModel.describe.columnsPerCall`) fields, one `suggestFieldSynonyms`-style call each (same prompt, dedupe and conflict rules as SMS.2; one `llm_traces` row each, purpose `suggest_synonyms_bulk`, ids in `traceIds` in batch order). At most two batches run at a time (`BULK_SYNONYM_CONCURRENCY`).
-- **Failures.** A batch whose call fails or answers outside the schema puts each of its fields in `skipped` with reason `llm_error` or `invalid_response`; the other batches go on and the answer is 200. A context that does not fit the model is not a batch failure: the request is 422 `CONTEXT_EXCEEDS_MODEL_WINDOW` and no further batch starts. When every batch fails: 502 `SUGGESTIONS_FAILED` with `details.traceIds` and `details.batches`. No target at all: 200 with empty lists and no model call.
+- **Skipped, not refused.** An unknown id (`not_found`), a dataset, relationship or metric id (`not_a_field`), a rejected or out-of-model field (`not_in_model`) and an unknown dataset name (`dataset_not_found`) are listed in `skipped`; the job goes on. Only a bad body is 400, an unknown model 404, a model with no document 409 `MODEL_EMPTY`.
+- **Batches.** Fields are grouped by dataset and sent in batches of at most min(40, `semanticModel.describe.columnsPerCall`) fields, one `suggestFieldSynonyms`-style call each (same prompt, dedupe and conflict rules as SMS.2; one `llm_traces` row each, purpose `suggest_synonyms_bulk`, ids in `traceIds` in batch order). At most two batches run at a time (`BULK_SYNONYM_CONCURRENCY`). Each call has `semanticModel.llm.callTimeoutSeconds` (default 120, 0 = none) as its time limit.
+- **Failed batches.** A batch whose call fails, takes too long or answers outside the schema puts each of its fields in `skipped` with reason `llm_error`, `llm_timeout` or `invalid_response`; the other batches go on and the job is `completed`. A context that does not fit the model is not a batch failure: no further batch starts. When every batch fails, the job is `failed`. No target at all: a completed job with empty lists and no model call.
 - **Never writes** the model, an element or the saved context; `context` overrides the saved one for this request only.
 - **Rate limit.** 5 bulk requests per user per minute (`BULK_SUGGESTIONS_RATE_LIMIT`, in memory, per API process), separate from the 30 of the one-element route: a bulk request can run up to five model calls per 200 fields, so counting it as one of the 30 would under-count, and counting each batch would let one dialog exhaust the single-element budget. 429 with `details.retryAfterSeconds`.
-- **Audit.** One `semantic_model.suggestions_requested` entry per request: `{ semanticModelId, target: synonyms, mode, bulk: true, contextUsed, outcome (ok, partial, failed), fieldCount, datasetCount, batches, failedBatches, skippedCount, truncated, count, conflicts, traceIds (at most 20) }`. The batches add no entries of their own (the service's internal batch call does not audit), so one request is one entry. Never a prompt, context, suggestion or sample value; logs hold ids and counts.
+- **Audit.** One `semantic_model.suggestions_requested` entry per job, written when it ends: `{ semanticModelId, jobId, target: synonyms, mode, bulk: true, contextUsed, outcome (ok, partial, failed, cancelled, interrupted), fieldCount, datasetCount, batches, failedBatches, skippedCount, truncated, count, conflicts, traceIds (at most 20), errorCode? }`. The batches add no entries of their own. Never a prompt, context, suggestion or sample value; logs hold ids, codes and counts, and `result` stays in the job row only.
 
 **Saving** (`add_synonyms`, `SemanticModelElementsService.bulk`):
 
@@ -2993,7 +3017,7 @@ The Datasets tab offers synonyms for every field that has none, in one review di
 - **Write.** The changed document passes the structural validator and the Ossie schema check, like every element write (422 `MODEL_INVALID`, `OSSIE_SCHEMA_INVALID`), and is stored normalized with its spec columns and stats, the model version raised once, in one transaction with the element rows. Rows are reconciled as after a PATCH (`syncElements` with `markEdits`), and every changed field's row is set `edited_by_user = true`, so a later regeneration keeps the field and offers its own version as a proposal. **The review status does not change** (an accepted field stays accepted, a field to review stays to review). Nothing new to add: 200 with `changed: 0`, no write, no version change, no audit.
 - **Response.** `{ action: "add_synonyms", changed, modelVersion, keys, counts: { dataset: 0, field, relationship: 0, metric: 0, total }, synonyms: { requested, added, duplicates, overCap }, fields: [{ elementId, key, added, synonyms }] }` (`synonyms` per field is the whole list after the change).
 - **Audit.** `semantic_model.element_reviewed` with `{ action: add_synonyms, count, elementIds, keys (at most 50), requested, added, duplicates, overCap, documentChanged: true, modelVersion }`; never a synonym. Logs hold counts only.
-- Code: `suggestions/suggestions.service.ts` (`suggestSynonymsBulk`), `suggestions/suggestions.controller.ts`, `dto/suggestions.dto.ts`, `elements/semantic-model-elements.service.ts` (`addSynonyms`), `dto/elements.dto.ts`. Tests: `suggestions/__tests__/suggestions-bulk.service.spec.ts`, `elements/__tests__/add-synonyms.service.spec.ts`, `apps/api/test/semantic-model-bulk-synonyms.integration.spec.ts`, and the PostgreSQL case in `apps/api/test/semantic-model-elements.pg.integration.spec.ts`.
+- Code: `suggestions/suggestions.service.ts` (`prepareBulk`, `runBulk`), `suggestions/synonym-jobs.service.ts`, `synonym-job.ts`, `synonym-job-retention.task.ts`, `suggestions/suggestions.controller.ts`, `dto/suggestions.dto.ts`, `elements/semantic-model-elements.service.ts` (`addSynonyms`), `dto/elements.dto.ts`. Tests: `suggestions/__tests__/suggestions-bulk.service.spec.ts`, `elements/__tests__/add-synonyms.service.spec.ts`, `apps/api/test/semantic-model-bulk-synonyms.integration.spec.ts`, and the PostgreSQL case in `apps/api/test/semantic-model-elements.pg.integration.spec.ts`.
 
 ## Regenerating part of a model (SMQ.16)
 
@@ -3303,7 +3327,7 @@ Files: `apps/web/src/components/semantic-models/domains/` (`DomainsTab`, `Domain
 - **Empty state.** With no domains: "No domains yet", with **Suggest domains** and **New domain** where permitted. With no datasets, neither is offered.
 - **Datasets tab.** Each dataset in the list shows a small chip with its domain. The detail panel shows a **Domain: <name>** chip that links to the Domains tab on that domain; the domain is changed there, not in the dataset editor.
 - **Run report.** A **Domains** section lists the counts of the run (suggested, from the database schema, suggested by AI, left unassigned) and a link **Open domains** on the latest run. When the schemas were used because the AI failed, a banner above the report says so with an **Open domains** button.
-- **Settings.** Administration > Semantic models (`/admin/settings/semantic-models`) has the switch "Suggest domains with AI" (`semanticModel.domains.enabled`) and "Most domains per model" (`.max`, 2 to 30). "Keep AI suggestion and draft traces for (days)" sets `semanticModel.traces.retentionDays` (0, or 7-3650; #741).
+- **Settings.** Administration > Semantic models (`/admin/settings/semantic-models`) has the switch "Suggest domains with AI" (`semanticModel.domains.enabled`) and "Most domains per model" (`.max`, 2 to 30). "Keep AI suggestion and draft traces for (days)" sets `semanticModel.traces.retentionDays` (0, or 7-3650; #741). "Model call time limit (s)" sets `semanticModel.llm.callTimeoutSeconds` (0, or 10-1800; #828).
 
 #### Run report tab (`RunReportTab`, SMQ.14, #322)
 
@@ -3420,7 +3444,12 @@ How a reviewer uses these is in [docs/guides/SEMANTIC-MODEL-REVIEW.md](../guides
 - **Size meter** (`ContextSizeMeter`, `useContextMeasure`): calls `POST /semantic-models/context/measure` when typing rests, and shows the estimated tokens, the share of the model's window as a bar and, when the tables are known (the wizard), the calls and context tokens of a run. Over the window it shows an error banner with the numbers. An unknown window or a failed check blocks nothing.
 - **Context dialog** (`ContextButton`, `GenerationContextDialog`): in the model header (`ModelContextButton`), the suggestion panel, the regenerate dialog and the bulk dialog. It opens read-only with the text (parts joined), its authors and the character count; **Edit** shows the editor and meter. In the header, **Save** sends `PUT .../context` with `{ parts }` and `If-Match`; a context over the window can still be saved. In a request it offers **Use for this request only** (the parts, files included, are joined into one text) or **Save as the model's context**. Suggestions (single and bulk) save at once with `{ parts }`. A regeneration sends `contextMode: override`, `context` and `saveContext` with the run, which carries one text, so it offers the save only when neither the saved context nor the edit has files or several parts. A copper dot marks an override. A context write raises the model version without reloading the document, so unsaved form edits are kept (`modelContextInfo.tsx`).
 - **Regenerate dialog**: one line names the context the run reads (`contextSummary`), next to the Context button.
-- **Bulk synonyms** (`DatasetsReviewTab` banner, `BulkSynonymsDialog`): with write access, a banner counts the fields with no synonym from the model document (`review/synonymCoverage.ts`; **Hide for now** lasts for the visit). Grounded suggestions start ticked, creative ones unticked; choices are kept when asking again. **Save N synonyms** sends one `add_synonyms` request (at most 10 per field). Full screen on a phone.
+- **Bulk synonyms** (`SynonymBanner`, `BulkSynonymsDialog`, `SynonymJobCard`; the job is held by `DatasetsReviewTab` through `review/useSynonymJob.ts`; words and rules in `review/synonymJob.ts`), with write access:
+  - **Banner** on the Datasets tab, from the person's latest job (`latest`, read when the tab opens). While a job runs: its step and percentage, with **See progress**. Suggestions waiting: "Synonyms for N fields are waiting for your review", with **Review suggestions**; N counts the fields with a usable suggestion that are in the model document and still have no synonym. A job that failed with nothing: the reason, with **Open**. Otherwise the number of fields with no synonym (`review/synonymCoverage.ts`), with **Suggest synonyms**. **Hide for now** (not offered while a job runs) lasts for the visit; for a job, this browser also remembers its id, so its banner stays away while the suggestions stay available.
+  - **Opening the dialog** reads `latest` and shows the job that runs, the suggestions that wait, or why it failed. It asks for new suggestions only when there is none of these, or the suggestions were saved. A 409 `SUGGESTIONS_RUNNING` follows the running job and never cancels it. After a request that got no answer, **Retry** looks for its job before asking again.
+  - **While it runs** the dialog shows the step card, polled with `usePolling`, and `ConnectionNotice` after three failed polls. Closing the window leaves the job running. **Stop** asks first (`useConfirm`), then cancels.
+  - **Suggestions.** Grounded ones start ticked unless the field got a synonym meanwhile, creative ones unticked. **Ask again**, Grounded/Creative and another context start a new job and keep the choices; if the request is refused, the suggestions on screen stay. A job that failed or was stopped shows the suggestions of the answered batches, the reason and how many fields were not asked about. A field no longer in the document under its name is listed as not covered and is not saved.
+  - **Save N synonyms** sends one `add_synonyms` request (at most 10 per field). Full screen on a phone.
 - **Accept all** (`AcceptAllDialog`): **Accept all (N)** above the dataset list and **Accept all in this dataset (N)** on a dataset, both asking for unsaved changes first. The dialog shows the counts of a `dryRun`, with **Include elements whose checks failed** off by default, then applies with `If-Match`. It covers datasets and fields only.
 - **Reopen** (SMS.7, `ReopenButton` in `review/ReviewParts.tsx`): an accepted or rejected dataset (`DatasetDetail`), field (`FieldPanel`), relationship (`RelationshipPanel`) or metric (`MetricPanel`) shows **Reopen** next to its decision, for writers only. It sends `PATCH .../elements/:elementId` with `{ reviewStatus: 'needs_review' }` and `If-Match`; a rejected element goes back into the document. A 409 `MODEL_VERSION_STALE` shows the stale message with **Reload**, `ELEMENT_REFERENCED` and `ELEMENT_NOT_IN_MODEL` the usual messages (`writeErrorMessage`); after success the counts and lists reload (`onChanged`). The Accept all dialog points to it for undo.
 

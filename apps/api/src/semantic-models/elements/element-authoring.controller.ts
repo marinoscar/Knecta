@@ -13,6 +13,7 @@ import { parseModelVersion } from './semantic-model-elements.service';
 import { ApiTag } from '../../openapi/api-tags';
 import { ApiData } from '../../openapi/response-schema';
 import { CreatedElementSchema, CreatedQueryDatasetSchema, ElementCheckResultSchema, ReplacedElementSchema } from '../semantic-models.responses';
+import { RequestBudget } from '../../common/decorators/request-budget.decorator';
 
 const namesConnection = (body: { datasetSource?: SourceChoice }) => !!body.datasetSource && 'connectionId' in body.datasetSource;
 
@@ -33,6 +34,7 @@ export class ElementAuthoringController {
   ) {}
 
   @Post()
+  @RequestBudget()
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
   @ApiOperation({
     summary: 'Add a dataset, field, relationship or metric',
@@ -72,6 +74,7 @@ export class ElementAuthoringController {
   }
 
   @Post('from-query')
+  @RequestBudget()
   @ApiTag('DATASET_QUERIES')
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
   @ApiOperation({
@@ -112,6 +115,7 @@ export class ElementAuthoringController {
   }
 
   @Post('check')
+  @RequestBudget()
   @HttpCode(HttpStatus.OK)
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
   @ApiOperation({
@@ -151,6 +155,7 @@ export class ElementAuthoringController {
   }
 
   @Put(':elementId')
+  @RequestBudget()
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
   @ApiOperation({
     summary: 'Replace one element, its name included',

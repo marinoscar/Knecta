@@ -21,6 +21,10 @@ import { UpdateLlmProviderDto } from './dto/update-llm-provider.dto';
 import { ApiTag } from '../openapi/api-tags';
 import { ApiBareData } from '../openapi/response-schema';
 import { LlmProviderListSchema, LlmProviderSchema, LlmProviderTestResultSchema } from './llm.responses';
+import { RequestBudget } from '../common/decorators/request-budget.decorator';
+
+/** How long a provider may take to answer its test. */
+const PROVIDER_TEST_TIMEOUT_MS = 40_000;
 
 @ApiTag('LLM_PROVIDERS')
 @Controller('llm/providers')
@@ -95,6 +99,7 @@ export class LlmProvidersController {
   }
 
   @Post(':id/test')
+  @RequestBudget()
   @Auth({ permissions: [PERMISSIONS.LLM_PROVIDERS_WRITE] })
   @ApiOperation({ summary: 'Test an LLM provider' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
@@ -113,7 +118,8 @@ export class LlmProvidersController {
     try {
       // Use LlmService to create a model from the raw decrypted config
       const model = this.llmService.getChatModelFromConfig(type, config);
-      await model.invoke('Say "hello" in one word.');
+      // A provider that does not answer failed its test: said and stored before the budget of the request ends (#828)
+      await model.invoke('Say "hello" in one word.', { signal: AbortSignal.timeout(PROVIDER_TEST_TIMEOUT_MS) });
 
       // Persist the successful result
       await this.llmProviderService.testProvider(id, {

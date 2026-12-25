@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, HttpException, HttpStatus, Inje
 import { InMemoryRateLimiter } from '../../oauth/rate-limiter';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import { commitWithinBudget } from '../../common/request-budget';
 import { resolveSemanticModelSettings } from '../../common/schemas/settings.schema';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
 import { DiscoveryService } from '../../discovery/discovery.service';
@@ -32,6 +33,7 @@ import {
   selectionOfLegacyBody,
   sourcesOfSelection,
 } from '../sources/run-selection';
+import { statementTimeoutSeconds } from '../../common/request-budget';
 
 type Obj = Record<string, any>;
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -159,7 +161,8 @@ export class SemanticModelRegenerationService {
       selection.length > 0
         ? runSelectionColumns(selection)
         : { connectionId: querySource.connectionId, databaseName: querySource.databaseName ?? '', selectedSchemas: [], selectedTables: [], selection: [] };
-    const { run } = await this.runs.start({
+    // No run starts once the request was answered with the 504
+    const { run } = await commitWithinBudget(() => this.runs.start({
       userId,
       severalConnections: sources.length + added.length > 1,
       data: {
@@ -183,7 +186,7 @@ export class SemanticModelRegenerationService {
         contextLength: normalizeGenerationContext(runContext)?.length ?? 0,
         contextSaved: contextMode === 'override' && !!body.saveContext,
       },
-    });
+    }));
     this.logger.log(
       `Regeneration run ${run.id} of model ${modelId} created by user ${userId}: scope ${plan.scope}, ${plan.tables.length} table(s)`,
     );
@@ -358,7 +361,7 @@ export class SemanticModelRegenerationService {
       queryDatasets: {
         discovery: this.discovery,
         sources,
-        statementTimeoutMs: (await this.queryDatasetLimits()).testTimeoutSeconds * 1000,
+        statementTimeoutMs: statementTimeoutSeconds((await this.queryDatasetLimits()).testTimeoutSeconds) * 1000,
         onReadFailed: (errorName, reason) => this.logger.warn(`Drift read of a query dataset failed (${errorName}, ${reason})`),
       },
     });

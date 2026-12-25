@@ -401,6 +401,11 @@ export const handlers = [
     });
   }),
 
+  // #827: nobody asked for bulk synonyms
+  http.get(`${API_BASE}/semantic-models/:id/suggestions/synonyms/latest`, () =>
+    HttpResponse.json({ code: 'SUGGESTIONS_NOT_FOUND', message: 'No synonym suggestions found' }, { status: 404 }),
+  ),
+
   // SMQ.5 element review: an empty model by default
   http.get(`${API_BASE}/semantic-models/:id/elements/summary`, () => {
     const empty = () => ({ total: 0, needs_review: 0, accepted: 0, rejected: 0, checks: { passed: 0, failed: 0, inconclusive: 0, not_checked: 0 } });

@@ -59,6 +59,7 @@ import {
   sourcesOfSelection,
   StoredRun,
 } from './sources/run-selection';
+import { commitWithinBudget } from '../common/request-budget';
 
 /** Who started a run is part of its progress. */
 const RUN_INCLUDE = { createdByUser: JOB_STARTER_SELECT } as const;
@@ -346,7 +347,7 @@ export class SemanticModelsService {
     const include = MODEL_INCLUDE;
     const model =
       data.model === undefined
-        ? await this.prisma.semanticModel.update({ where: { id }, data, include })
+        ? await commitWithinBudget(() => this.prisma.semanticModel.update({ where: { id }, data, include }))
         : await runBulkTransaction(this.prisma, async (tx) => {
             if (expectedVersion !== undefined) {
               const bumped = await tx.semanticModel.updateMany({

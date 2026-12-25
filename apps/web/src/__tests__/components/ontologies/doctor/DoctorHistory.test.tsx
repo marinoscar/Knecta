@@ -7,7 +7,7 @@ import { mockViewportWidth } from '../../../utils/viewport';
 import { formatRowTime } from '../../../../components/ontologies/doctor/doctorTime';
 import { saveBlob } from '../../../../utils/saveBlob';
 import type { DoctorRunSummary } from '../../../../services/ontologyDoctor';
-import { finding, overview, run } from './fixtures';
+import { finding, overview, run, progressAt } from './fixtures';
 import { address, openDoctor, serveDoctor, type DoctorApi } from './harness';
 
 let denied: string[] = [];
@@ -345,6 +345,17 @@ describe('A past check-up (?run=)', () => {
     expect(screen.queryByText(/Healthy|No problems/)).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /export report|download|copy/i })).not.toBeInTheDocument();
     expect(api.listReads).toEqual([]);
+  });
+
+  it('shows the step a failed check-up stopped at, when its steps are kept (#824)', async () => {
+    api.runs = [run(), old('x', 17, { tier: 'full', status: 'failed', errorCode: 'timeout', verdict: null, progress: progressAt('proving_relationships', { done: 86, total: 200 }, { errorCode: 'timeout' }) })];
+    openDoctor('run=x');
+    const card = await screen.findByRole('region', { name: 'Check-up that did not finish' });
+    expect(within(card).getByRole('heading', { name: 'The examination stopped at step 7' })).toBeInTheDocument();
+    expect(card).toHaveTextContent('It took longer than its time limit.');
+    expect(card).toHaveTextContent('Prove relationshipsStopped at 86 of 200');
+    expect(within(card).getByRole('link', { name: 'Go to the latest' })).toHaveAttribute('href', '/ontologies/onto-1?section=doctor');
+    expect(screen.queryByRole('region', { name: 'Verdict' })).not.toBeInTheDocument();
   });
 
   it('shows a load error with a retry', async () => {

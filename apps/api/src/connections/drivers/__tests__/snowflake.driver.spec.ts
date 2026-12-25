@@ -19,9 +19,17 @@ let failWith: ((sql: string) => Error | null) | null = null;
 let answer: ((sql: string) => Record<string, unknown>[] | undefined) | null = null;
 const mockDestroy = jest.fn((cb: (err: Error | null) => void) => cb(null));
 const mockIsValidAsync = jest.fn(async () => true);
+/** A statement whose text says so never ends by itself; cancelling it fails it, as Snowflake does. */
+const HANGS = /never_ends/;
+const running: Array<(err: Error) => void> = [];
+const mockCancel = jest.fn((cb: (err: Error | null) => void) => {
+  running.splice(0).forEach((fail) => fail(new Error('SQL execution canceled')));
+  cb(null);
+});
 
 function makeStatement() {
   return {
+    cancel: mockCancel,
     getColumns: () => (table[0] ? Object.keys(table[0]) : ['ID']).map((name) => ({ getName: () => name })),
     getNumRows: () => table.length,
     streamRows: (opts: { start?: number; end?: number } = {}) => {
@@ -49,20 +57,31 @@ const fakeConnection = {
   connect: (cb: (err: Error | null, conn: unknown) => void) => cb(null, fakeConnection),
   execute: (opts: Executed & { complete: (err: Error | null, stmt: unknown, rows?: unknown[]) => void }) => {
     executed.push({ sqlText: opts.sqlText, parameters: opts.parameters, streamResult: opts.streamResult });
+    const statement = makeStatement();
+    if (HANGS.test(opts.sqlText)) {
+      running.push((error) => opts.complete(error, statement));
+      return statement;
+    }
     const err = failWith?.(opts.sqlText) ?? null;
     if (err) {
-      opts.complete(err, makeStatement());
-      return;
+      opts.complete(err, statement);
+      return statement;
     }
-    opts.complete(null, makeStatement(), opts.streamResult ? undefined : (answer?.(opts.sqlText) ?? table));
+    opts.complete(null, statement, opts.streamResult ? undefined : (answer?.(opts.sqlText) ?? table));
+    return statement;
   },
   destroy: mockDestroy,
   isValidAsync: mockIsValidAsync,
 };
-const mockCreateConnection = jest.fn(() => fakeConnection);
+/** A new object each time, as the SDK gives: the driver remembers what it stopped per connection. */
+const mockCreateConnection = jest.fn(() => {
+  const connection: typeof fakeConnection = { ...fakeConnection, connect: (cb) => cb(null, connection) };
+  return connection;
+});
 
 jest.mock('snowflake-sdk', () => ({ createConnection: (...a: unknown[]) => mockCreateConnection(...(a as [])) }));
 
+import { RequestTimedOutException, runWithRequestBudget } from '../../../common/request-budget';
 import { SnowflakeDriver, SNOWFLAKE_STATEMENT_TIMEOUT_SECONDS } from '../snowflake.driver';
 
 const params: ConnectionParams = {
@@ -84,6 +103,7 @@ beforeEach(() => {
   table = rowsOf(3);
   failWith = null;
   answer = null;
+  running.length = 0;
 });
 
 describe('SnowflakeDriver.executeReadOnlyQuery', () => {
@@ -186,6 +206,41 @@ describe('SnowflakeSession', () => {
     expect(await session.isAlive()).toBe(false);
     await session.close();
     expect(await session.isAlive()).toBe(false);
+  });
+});
+
+describe('Snowflake statements that are given up (#828)', () => {
+  const SLOW = 'SELECT never_ends FROM t';
+  /** Lets the cancel and the close that follow the end of a budget run. */
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+  it('cancels the running statement and closes the connection when the budget of the request ends', async () => {
+    const outcome = runWithRequestBudget(50, () => new SnowflakeDriver().executeReadOnlyQuery(params, SLOW, 10));
+
+    await expect(outcome).rejects.toBeInstanceOf(RequestTimedOutException);
+    await settle();
+    expect(mockCancel).toHaveBeenCalledTimes(1);
+    expect(mockDestroy).toHaveBeenCalled();
+  });
+
+  it('cancels when the session is cancelled, and the session takes no further statement', async () => {
+    const session = await new SnowflakeDriver().openSession(params);
+    const query = session.query(SLOW, 10).catch((error: Error) => error.message);
+
+    await session.cancel!();
+
+    expect(mockCancel).toHaveBeenCalledTimes(1);
+    expect(mockDestroy).toHaveBeenCalledTimes(1);
+    expect(await query).toBe('SQL execution canceled');
+    const sent = executed.length;
+    await expect(session.query('SELECT 1', 10)).rejects.toThrow('the session was closed');
+    expect(executed).toHaveLength(sent);
+  });
+
+  it('cancels nothing for a request that ends in time', async () => {
+    await runWithRequestBudget(1_000, () => new SnowflakeDriver().executeReadOnlyQuery(params, 'SELECT 1', 10));
+
+    expect(mockCancel).not.toHaveBeenCalled();
   });
 });
 

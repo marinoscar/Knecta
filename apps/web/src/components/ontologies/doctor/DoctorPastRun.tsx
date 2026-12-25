@@ -9,6 +9,7 @@ import { Link as RouterLink } from 'react-router-dom';
 import { ApiError } from '../../../services/api';
 import { getDoctorRun, type DoctorRunSummary } from '../../../services/ontologyDoctor';
 import { CardSkeleton, EmptyState, ErrorBanner, isLive } from '../../../ui';
+import { DoctorEndedCard } from './DoctorProgressCard';
 import { runFailureReason } from './findingText';
 import { doctorPath } from './treatmentLinks';
 
@@ -64,6 +65,7 @@ export function DoctorPastRun({ ontologyId, runId, hasLatest, children }: Doctor
   if (error) return <ErrorBanner error={error} onRetry={() => void load()} />;
   if (!run) return <CardSkeleton rows={3} />;
   if (run.status !== 'completed') {
+    if (run.progress && !isLive(run.status)) return <DoctorEndedCard run={run} progress={run.progress} back={latestLink} />;
     return <EmptyState Icon={UnfinishedIcon} title="This check-up did not finish" body={unfinishedText(run)} action={latestLink} />;
   }
   return (

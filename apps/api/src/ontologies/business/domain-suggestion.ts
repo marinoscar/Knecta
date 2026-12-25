@@ -15,6 +15,7 @@ import { candidateFromRaw } from '../../semantic-models/agent/describe/describe-
 import { extractTokenUsage } from '../../semantic-models/agent/utils';
 import { MAX_DOMAIN_REASON } from '../../semantic-models/domains/domain-document';
 import { MAX_DOMAIN_NAME_LENGTH, cleanDomainName } from './business-domains';
+import { budgetCallOptions } from '../../common/request-budget';
 
 /** Most concepts one suggestion call places. */
 export const MAX_SUGGEST_CONCEPTS = 400;
@@ -200,17 +201,17 @@ export interface ConceptDomainCallResult {
 /** One call; the raw message is kept so a schema-invalid answer can be read and its error fed back. */
 async function invoke(llm: BaseChatModel, prompt: string): Promise<{ candidate: unknown; raw: any }> {
   const messages = [new SystemMessage(SUGGEST_CONCEPT_DOMAINS_SYSTEM_PROMPT), new HumanMessage(prompt)];
-  let structured: { invoke: (input: unknown) => Promise<any> } | null = null;
+  let structured: { invoke: (input: unknown, options?: { signal: AbortSignal }) => Promise<any> } | null = null;
   try {
     structured = llm.withStructuredOutput(SuggestConceptDomainsOutputSchema, { name: 'suggest_concept_domains', includeRaw: true }) as any;
   } catch {
     structured = null; // the model has no tool calling: plain text with JSON
   }
   if (structured) {
-    const result = await structured.invoke(messages);
+    const result = await structured.invoke(messages, ...budgetCallOptions());
     return { candidate: result?.parsed ?? candidateFromRaw(result?.raw), raw: result?.raw };
   }
-  const raw = await llm.invoke(messages);
+  const raw = await llm.invoke(messages, ...budgetCallOptions());
   return { candidate: candidateFromRaw(raw), raw };
 }
 

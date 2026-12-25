@@ -1,3 +1,4 @@
+import type { JobProgressStep, JobProgressView } from '../../../../types/jobProgress';
 import type {
   DoctorAffects,
   DoctorFinding,
@@ -53,6 +54,41 @@ export function run(over: Partial<DoctorRunSummary> = {}): DoctorRunSummary {
     finishedAt: '2026-12-20T06:00:41Z',
     durationMs: 41_000,
     affectedConcepts: 2,
+    ...over,
+  };
+}
+
+export const QUICK_STEPS = ['loading', 'catalog', 'warehouse', 'semantic_model', 'business_ontology', 'verified_queries', 'saving'];
+export const FULL_STEPS = [...QUICK_STEPS.slice(0, -1), 'proving_relationships', 'dry_running_metrics', 'dry_running_verified_queries', 'saving'];
+
+/** The steps of a check-up at `key`, the ones before it done, as the API reports them. */
+export function progressAt(key: string, counts: { done?: number; total?: number } = {}, over: Partial<JobProgressView> = {}): JobProgressView {
+  const full = !QUICK_STEPS.includes(key) || over.kind === 'check_up_full';
+  const keys = full ? FULL_STEPS : QUICK_STEPS;
+  const at = keys.indexOf(key);
+  const errorCode = over.errorCode ?? null;
+  const here = errorCode ? 'failed' : 'running';
+  const steps = keys.map((k, i): JobProgressStep => ({
+    key: k,
+    state: i < at ? 'done' : i === at ? here : 'waiting',
+    done: i === at ? (counts.done ?? null) : null,
+    total: i === at ? (counts.total ?? null) : null,
+    errorCode: i === at ? errorCode : null,
+  }));
+  return {
+    kind: full ? 'check_up_full' : 'check_up_quick',
+    status: errorCode ? 'failed' : 'running',
+    percent: 44,
+    stepIndex: at + 1,
+    stepCount: keys.length,
+    steps,
+    startedAt: '2026-12-22T06:00:01Z',
+    finishedAt: null,
+    updatedAt: '2026-12-22T06:00:02Z',
+    startedBy: { id: 'u-1', name: 'María López' },
+    errorCode,
+    canCancel: !errorCode,
+    canRetry: false,
     ...over,
   };
 }

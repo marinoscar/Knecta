@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, NotFoundException } from '@nest
 import { setSourceKey } from '../../semantic-models/sources/dataset-source';
 import { rankMatches, ValueIndexService } from './value-index.service';
 import type { ValueMatch } from './value-index.types';
+import { cancelValueRefreshes, REFRESH_STEPS } from './value-refresh';
 
 const ONTOLOGY = '11111111-1111-1111-1111-111111111111';
 
@@ -31,6 +32,25 @@ function settingsWith(valueIndex: Record<string, unknown> = {}) {
   return { getSettings: jest.fn().mockResolvedValue({ dataAgent: { valueIndex } }) };
 }
 
+/** The one row of `ontology_value_refreshes`, kept in memory. */
+function valueRefreshRow() {
+  let row: any = null;
+  return {
+    findMany: jest.fn(async () => (row?.status === 'running' ? [row] : [])),
+    findUnique: jest.fn(async () => row),
+    updateMany: jest.fn(async ({ where, data }: any) => {
+      const held = row && (where.claimToken ? where.claimToken === row.claimToken : row.status !== 'running');
+      if (held) row = { ...row, ...data, updatedAt: new Date() };
+      return { count: held ? 1 : 0 };
+    }),
+    createMany: jest.fn(async ({ data }: any) => {
+      if (row) return { count: 0 };
+      row = { ...data, updatedAt: new Date() };
+      return { count: 1 };
+    }),
+  };
+}
+
 function makePrisma() {
   const prisma: any = {
     ontology: { findUnique: jest.fn() },
@@ -45,6 +65,7 @@ function makePrisma() {
       upsert: jest.fn().mockReturnValue('stats.upsert'),
       findMany: jest.fn().mockResolvedValue([]),
     },
+    ontologyValueRefresh: valueRefreshRow(),
     $transaction: jest.fn(async (work: any) =>
       // The row lock of a write reads the status of the ontology
       typeof work === 'function' ? work({ ...prisma, $queryRaw: jest.fn(async () => [{ status: 'ready' }]) }) : [],
@@ -325,6 +346,115 @@ describe('ValueIndexService', () => {
 
       settings.getSettings.mockRejectedValue(new Error('db down'));
       await expect(service.scheduleRefresh(ONTOLOGY)).resolves.toBeUndefined();
+    });
+  });
+
+  describe('the stored refresh (#825)', () => {
+    const soon = () => new Promise<void>((resolve) => setImmediate(resolve));
+    const row = () => prisma.ontologyValueRefresh.findUnique();
+    const ended = async () => {
+      while (service.isRunning(ONTOLOGY)) await soon();
+    };
+
+    /** Holds the worker while it reads the values of the one selected field. */
+    function holdValueRead() {
+      let reached!: () => void;
+      let open!: () => void;
+      const atRead = new Promise<void>((resolve) => (reached = resolve));
+      const released = new Promise<void>((resolve) => (open = resolve));
+      discovery.getDistinctColumnValues.mockImplementation(async () => {
+        reached();
+        await released;
+        return ['CA', 'NY'];
+      });
+      return { atRead, open };
+    }
+
+    it('never lowers the percentage: the total is counted once', async () => {
+      discovery.getColumnStats.mockImplementation(async (...args: string[]) => {
+        await soon();
+        if (args[4] === 'city') throw new Error('permission denied');
+        return { data: { distinctCount: 3 } };
+      });
+      discovery.getDistinctColumnValues.mockImplementation(async (...args: string[]) => {
+        await soon();
+        if (args[4] === 'segment') throw new Error('timeout');
+        return ['CA'];
+      });
+      // Every progress write is due at once
+      let now = Date.now();
+      jest.spyOn(Date, 'now').mockImplementation(() => (now += 2000));
+
+      // As each write was sent: the recorder goes on changing the objects it passed
+      const written: any[] = [];
+      for (const write of [prisma.ontologyValueRefresh.updateMany, prisma.ontologyValueRefresh.createMany]) {
+        const real = write.getMockImplementation();
+        write.mockImplementation(async (args: any) => {
+          written.push(JSON.parse(JSON.stringify(args.data)));
+          return real(args);
+        });
+      }
+
+      await service.refresh(ONTOLOGY);
+      await ended();
+
+      written.splice(0, written.length, ...written.filter((data) => data.steps)); // not the bare signs of life
+      const steps = written.map((data) => REFRESH_STEPS.parse(data.steps));
+      const percents = written.map((data, i) => REFRESH_STEPS.percent(data.status, steps[i]));
+      expect(percents).toEqual([...percents].sort((a, b) => a - b));
+      expect(new Set(percents).size).toBeGreaterThan(2);
+      expect(percents.at(-1)).toBe(100);
+      expect(new Set(steps.map((s) => s[0].total).filter((t) => t !== null))).toEqual(new Set([3]));
+    });
+
+    it('answers 409 VALUE_INDEX_REFRESHING to a second start, also from another instance', async () => {
+      const held = holdValueRead();
+      await service.refresh(ONTOLOGY, 'user-1');
+      await held.atRead;
+      const other = new ValueIndexService(prisma, discovery, settings as any);
+      for (const s of [service, other]) {
+        await expect(s.refresh(ONTOLOGY)).rejects.toMatchObject({ status: 409, response: { code: 'VALUE_INDEX_REFRESHING' } });
+      }
+      // The starter of the running one stays
+      expect(await row()).toMatchObject({ status: 'running', startedByUserId: 'user-1' });
+      held.open();
+      await ended();
+    });
+
+    it('writes the refresh after a build with no starter', async () => {
+      await service.scheduleRefresh(ONTOLOGY);
+      await ended();
+      expect(await row()).toMatchObject({ status: 'completed', startedByUserId: null, fieldsIndexed: 1 });
+    });
+
+    it.each([
+      ['the value index is switched off in another process', () => cancelValueRefreshes(prisma)],
+      ['the ontology is deleted', () => service.stop(ONTOLOGY)],
+    ])('ends as cancelled, and stores no value afterwards, when %s', async (_name, end) => {
+      const held = holdValueRead();
+      await service.refresh(ONTOLOGY);
+      await held.atRead;
+
+      await end();
+      expect(await row()).toMatchObject({ status: 'cancelled', claimToken: null });
+      held.open();
+      await ended();
+
+      expect(await row()).toMatchObject({ status: 'cancelled' });
+      expect(prisma.ontologyFieldValue.createMany).not.toHaveBeenCalled();
+      expect(prisma.ontologyFieldValueStat.upsert).not.toHaveBeenCalled();
+    });
+
+    it('ends as cancelled when the switch is off before the values are read', async () => {
+      discovery.getColumnStats.mockImplementation(async () => {
+        settings.getSettings.mockResolvedValue({ dataAgent: { valueIndex: { enabled: false } } });
+        return { data: { distinctCount: 3 } };
+      });
+      await service.refresh(ONTOLOGY);
+      await ended();
+      expect(await row()).toMatchObject({ status: 'cancelled' });
+      expect(discovery.getDistinctColumnValues).not.toHaveBeenCalled();
+      expect(prisma.ontologyFieldValue.createMany).not.toHaveBeenCalled();
     });
   });
 

@@ -9,6 +9,7 @@ import { MetricRecheckService } from './metric-recheck.service';
 import { ApiTag } from '../../openapi/api-tags';
 import { ApiData } from '../../openapi/response-schema';
 import { RecheckResultSchema } from '../semantic-models.responses';
+import { RequestBudget } from '../../common/decorators/request-budget.decorator';
 
 /** SMQ.13 (#321): run the proof of one relationship again; #563: or the checks of one metric. */
 @ApiTag('MODEL_ELEMENTS')
@@ -20,6 +21,7 @@ export class RelationshipRecheckController {
   ) {}
 
   @Post(':elementId/recheck')
+  @RequestBudget()
   @HttpCode(HttpStatus.OK)
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
   @ApiOperation({

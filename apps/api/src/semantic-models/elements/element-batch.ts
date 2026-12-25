@@ -1,5 +1,6 @@
 import { HttpException, HttpStatus } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { commitWithinBudget, transactionLimits } from '../../common/request-budget';
 
 /**
  * #533: writes whose size grows with the model (a bulk accept of thousands of
@@ -11,9 +12,10 @@ import { Prisma } from '@prisma/client';
 /**
  * Options of every transaction whose work grows with the model size. Prisma's
  * defaults (5 s to finish, 2 s to get a connection) are too short for a model
- * with thousands of elements. 60 s is the read timeout of the `/api` proxy
- * (`infra/nginx/nginx.conf`): a transaction that ran longer would answer
- * nobody.
+ * with thousands of elements. 60 s stays under the read timeout of the `/api`
+ * proxy (65 s, `infra/nginx/nginx.conf`): a transaction that ran longer would
+ * answer nobody. In a route with a request budget, which has spent part of
+ * that time before it writes, the limits are what is left (#828).
  */
 export const BULK_TRANSACTION_OPTIONS = { timeout: 60_000, maxWait: 10_000 } as const;
 
@@ -71,11 +73,12 @@ interface TransactionRunner {
 /**
  * One all-or-nothing transaction with `BULK_TRANSACTION_OPTIONS`. A
  * transaction that runs out of time is rolled back by Prisma and answers 503
- * `BULK_TIMEOUT`, never a bare 500.
+ * `BULK_TIMEOUT`, never a bare 500. In a route with a request budget it does
+ * not start once the budget has ended.
  */
 export async function runBulkTransaction<T>(prisma: TransactionRunner, fn: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
   try {
-    return await prisma.$transaction(fn, BULK_TRANSACTION_OPTIONS);
+    return await commitWithinBudget(() => prisma.$transaction(fn, transactionLimits(BULK_TRANSACTION_OPTIONS)));
   } catch (error) {
     if (isTransactionTimeout(error)) throw bulkTimeout();
     throw error;

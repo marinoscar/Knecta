@@ -22,6 +22,20 @@ const SHIPMENT_FIELDS = ['id', 'order_id', 'carrier', 'shipped_at', 'delivered_a
 const option = (action, params = {}) => ({ action, params });
 const treatment = (action, params = {}, alternatives = []) => ({ ...option(action, params), alternatives });
 
+const QUICK_STEPS = ['loading', 'catalog', 'warehouse', 'semantic_model', 'business_ontology', 'verified_queries', 'saving'];
+const FULL_STEPS = [...QUICK_STEPS.slice(0, -1), 'proving_relationships', 'dry_running_metrics', 'dry_running_verified_queries', 'saving'];
+/** The steps of a check-up at `key` (#824), as `JobProgressView`; only the step it is at may have counts. */
+const progressAt = (tier, key, { percent, startedAt, done = null, total = null, errorCode = null, finishedAt = null, startedBy = null }) => {
+  const keys = tier === 'full' ? FULL_STEPS : QUICK_STEPS;
+  const at = keys.indexOf(key);
+  const here = errorCode ? 'failed' : 'running';
+  return {
+    kind: `check_up_${tier}`, status: here, percent, stepIndex: at + 1, stepCount: keys.length,
+    steps: keys.map((k, i) => ({ key: k, state: i < at ? 'done' : i === at ? here : 'waiting', done: i === at ? done : null, total: i === at ? total : null, errorCode: i === at ? errorCode : null })),
+    startedAt, finishedAt, updatedAt: finishedAt ?? startedAt, startedBy, errorCode, canCancel: !errorCode, canRetry: false,
+  };
+};
+
 export function doctorFixtures({ ago }) {
   const finding = (id, f) => ({
     id, fingerprint: `fp-${id}`, concepts: [], evidence: {}, causedBy: null, carriedFromRunId: null, carriedFromCheckedAt: null,
@@ -147,12 +161,19 @@ export function doctorFixtures({ ago }) {
     older('dr-h6', DAY * 3 + 400, { trigger: 'manual', startedBy: { id: 'u-1', name: 'María López' } }),
     older('dr-h7', DAY * 4, { ...noResult, status: 'cancelled', trigger: 'manual', startedBy: { id: 'u-3', name: 'Lucía Fernández' }, durationMs: 6_000 }),
     older('dr-h8', DAY * 5, attention(0, 1)),
+    older('dr-failed', DAY * 5 + 300, {
+      ...noResult, tier: 'full', status: 'failed', errorCode: 'timeout', trigger: 'manual', startedBy: { id: 'u-2', name: 'Javier Castillo' }, durationMs: 900_000,
+      progress: progressAt('full', 'proving_relationships', { percent: 52, startedAt: ago(DAY * 5 + 315), finishedAt: ago(DAY * 5 + 300), done: 86, total: 200, errorCode: 'timeout', startedBy: { id: 'u-2', name: 'Javier Castillo' } }),
+    }),
     older('dr-h9', DAY * 6, { trigger: 'rebuild', startedBy: { id: 'u-2', name: 'Javier Castillo' } }),
   ];
 
   const overview = (o = {}) => ({ enabled: true, latest: null, previousFailure: null, live: null, nextRunAt: null, ...o });
-  const live = { runId: 'dr-3', tier: 'quick', trigger: 'manual', status: 'running', progress: { stage: 'semantic_model', done: 3, total: 6 }, startedAt: ago(0) };
-  const liveFull = { ...live, runId: 'dr-5', tier: 'full', progress: { stage: 'proving_relationships', done: 12, total: 40 }, startedAt: ago(2) };
+  const live = { runId: 'dr-3', tier: 'quick', trigger: 'manual', status: 'running', startedAt: ago(0), progress: progressAt('quick', 'semantic_model', { percent: 60, startedAt: ago(0), startedBy: { id: 'u-1', name: 'María López' } }) };
+  const liveFull = {
+    ...live, runId: 'dr-5', tier: 'full', startedAt: ago(4),
+    progress: progressAt('full', 'proving_relationships', { percent: 46, startedAt: ago(4), done: 86, total: 200, startedBy: { id: 'u-2', name: 'Javier Castillo' } }),
+  };
   const never = overview();
 
   // OD.13: a tier's next time in the future, at the UTC time of the settings.
@@ -175,7 +196,7 @@ export function doctorFixtures({ ago }) {
     if (m[1] === '/schedule') return state.enabled ? schedule : { ...schedule, nextQuickAt: null, nextFullAt: null };
     if (m[1] === '/runs') return { items: history, total: 112, page: 1, pageSize: 50 };
     const past = history.find((r) => r.id !== run.id && m[1] === `/runs/${r.id}`);
-    if (past) return { ...past, progress: null };
+    if (past) return { progress: null, ...past };
     const list = m[1].startsWith(`/runs/${pastRun.id}/`) ? pastFindings : state.latest === acknowledgedRun ? someAcknowledged : state.latest?.id !== run.id ? [] : findings;
     const one = /\/findings\/([^/]+)$/.exec(m[1]);
     if (one) {

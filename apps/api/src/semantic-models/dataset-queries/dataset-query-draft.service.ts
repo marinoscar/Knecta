@@ -537,9 +537,9 @@ export class DatasetQueryDraftService {
   /** The chat model of the phase; 409 `LLM_NOT_CONFIGURED` when none can be built. */
   private async chatModel(): Promise<{ llm: BaseChatModel; provider: string; info: PhaseModelInfo }> {
     try {
-      const { provider, agentConfig } = await this.agentService.resolveAgentConfig();
+      const { provider, agentConfig, client } = await this.agentService.resolveAgentConfig();
       const { config, info } = await this.llmService.resolveSemanticModelPhaseConfig(provider, agentConfig, PHASE);
-      return { llm: await this.llmService.getChatModel(provider, config), provider, info };
+      return { llm: await this.llmService.getChatModel(provider, config, ...(client ? [client] : [])), provider, info };
     } catch (error) {
       this.logger.warn(`No chat model for the ${PHASE} phase (${(error as Error)?.name ?? 'Error'})`);
       throw new ConflictException({

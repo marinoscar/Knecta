@@ -54,6 +54,8 @@ import {
   withDomain,
   type DomainCount,
 } from './business-domains';
+import { RequestTimedOutException, commitWithinBudget, requestBudgetSignal, transactionLimits, waitWithinBudget } from '../../common/request-budget';
+import { isTransactionTimeout } from '../../semantic-models/elements/element-batch';
 
 type Origin = 'seeded' | 'user' | 'import';
 
@@ -820,7 +822,8 @@ export class BusinessOntologyService {
   private async write(ontologyId: string, options: WriteOptions, mutate: (layer: BusinessLayer) => Mutation): Promise<WriteResult> {
     for (let attempt = 0; ; attempt++) {
       try {
-        return await this.prisma.$transaction(async (tx) => {
+        // Also a dry run, whose work is as long: from here on the request is answered with its own result (#828)
+        return await commitWithinBudget(() => this.prisma.$transaction(async (tx) => {
           assertNotDeleting((await tx.ontology.findUnique({ where: { id: ontologyId }, select: { status: true } })) ?? {});
           const layer = await this.reader.loadLayer(ontologyId, { withSemanticModel: options.semanticModel === undefined, client: tx });
           const semanticModel = options.semanticModel ?? layer.ontology.semanticModel ?? undefined;
@@ -860,8 +863,10 @@ export class BusinessOntologyService {
           await lockUnlessDeleting(tx, ontologyId);
           await options.confirm?.(tx);
           return { dryRun: false, diff, problems: annotated, valid, layerVersion: nextVersion };
-        }, TX_OPTIONS);
+        }, transactionLimits(TX_OPTIONS)));
       } catch (error) {
+        // Rolled back because it ran out of time
+        if (requestBudgetSignal() && isTransactionTimeout(error)) throw new RequestTimedOutException();
         const conflict =
           error instanceof LayerConflict ||
           (error instanceof Prisma.PrismaClientKnownRequestError && (error.code === 'P2002' || error.code === 'P2034' || error.meta?.code === UNIQUE_VIOLATION));
@@ -1092,16 +1097,23 @@ export class BusinessOntologyService {
     await this.refreshProjection(ontologyId, [...diff.added, ...diff.changed, ...diff.removed, ...extra]);
   }
 
-  /** Re-project these concepts. Never throws: a failure is logged, and the layer stays as it was written. */
+  /**
+   * Re-project these concepts. Never throws: a failure is logged, and the layer
+   * stays as it was written. A request waits for it no longer than its budget
+   * (#828): the write is saved and flagged for a refresh, which goes on.
+   */
   async refreshProjection(ontologyId: string, touched: string[]): Promise<void> {
     const names = [...new Set(touched)];
     if (names.length === 0) return;
-    try {
-      await this.projection.refresh(ontologyId, names);
-    } catch (error) {
-      this.logger.error(
-        `Business projection refresh failed for ontology ${ontologyId} (${names.length} concepts): ${error instanceof Error ? error.message : String(error)}`,
-      );
-    }
+    const refreshed = (async () => {
+      try {
+        await this.projection.refresh(ontologyId, names);
+      } catch (error) {
+        this.logger.error(
+          `Business projection refresh failed for ontology ${ontologyId} (${names.length} concepts): ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    })();
+    await waitWithinBudget(refreshed);
   }
 }

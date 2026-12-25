@@ -40,6 +40,7 @@ import { SemanticModelInterchangeService } from './interchange/semantic-model-in
 import { ApiTag } from '../openapi/api-tags';
 import { ApiBareData, ApiData, ApiDownload, openObject } from '../openapi/response-schema';
 import { LlmTraceSchema, ModelImportResultSchema, ModelValidateResultSchema, ModelValidationSchema, SemanticModelDetailSchema, SemanticModelPageSchema, SemanticModelRunDetailSchema, SemanticModelRunPageSchema, SemanticModelRunSchema, SemanticModelRunSummarySchema, SemanticModelUpdatedSchema, SemanticModelYamlSchema } from './semantic-models.responses';
+import { RequestBudget } from '../common/decorators/request-budget.decorator';
 
 
 /** What the reads of runs add to the stored run. */
@@ -234,6 +235,7 @@ export class SemanticModelsController {
   }
 
   @Patch(':id')
+  @RequestBudget()
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
   @ApiOperation({ summary: 'Update a semantic model' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
@@ -334,6 +336,7 @@ export class SemanticModelsController {
   }
 
   @Post(':id/import')
+  @RequestBudget()
   @ApiTag('MODEL_DOCUMENTS')
   @HttpCode(HttpStatus.OK)
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
@@ -381,6 +384,7 @@ export class SemanticModelsController {
   }
 
   @Post(':id/validate')
+  @RequestBudget()
   @ApiTag('MODEL_DOCUMENTS')
   @HttpCode(HttpStatus.OK)
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })

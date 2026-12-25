@@ -1302,7 +1302,7 @@ export const BulkSynonymItemSchema = component(
     dataset: z.string(),
     field: z.string(),
     suggestions: z.array(TextSuggestionSchema),
-  }).describe('One field of `POST /api/semantic-models/:id/suggestions/synonyms`.'),
+  }).describe('One field of the bulk synonym suggestions.'),
 );
 
 export const BulkSynonymSkippedSchema = component(
@@ -1311,7 +1311,7 @@ export const BulkSynonymSkippedSchema = component(
     elementId: z.string().optional(),
     dataset: z.string(),
     field: z.string().optional(),
-    reason: z.enum(['not_found', 'llm_error', 'invalid_response', 'not_a_field', 'not_in_model', 'dataset_not_found']),
+    reason: z.enum(['not_found', 'llm_error', 'llm_timeout', 'invalid_response', 'not_a_field', 'not_in_model', 'dataset_not_found']),
   }),
 );
 
@@ -1321,11 +1321,29 @@ export const BulkSynonymsSchema = component(
     items: z.array(BulkSynonymItemSchema),
     skipped: z.array(BulkSynonymSkippedSchema),
     contextUsed: z.enum(['model', 'override', 'none']),
-    traceIds: z.array(z.string().nullable()).describe('One `llm_traces` row per batch (null when it could not be stored).'),
+    traceIds: z.array(z.string().nullable()).describe('One `llm_traces` row per batch that ended (null when it could not be stored).'),
     truncated: z.boolean().describe('More fields matched than `MAX_BULK_SYNONYM_TARGETS`; the rest were left out.'),
-    batches: z.number().describe('Batches run (one model call each) and fields in the request.'),
-    fieldCount: z.number(),
-  }).describe('`POST /api/semantic-models/:id/suggestions/synonyms`.'),
+    batches: z.number().describe('Batches (one model call each) of the request.'),
+    fieldCount: z.number().describe('Fields of the request.'),
+  }).describe('The bulk synonym suggestions of a job. Of one that was cancelled or cut short: the batches answered until then; the fields of the others are in neither list.'),
+);
+
+export const SynonymJobStateSchema = component(
+  'SynonymJobState',
+  z.object({
+    jobId: z.string(),
+    progress: JobProgressSchema,
+  }),
+);
+
+export const SynonymJobSchema = component(
+  'SynonymJob',
+  z.object({
+    jobId: z.string(),
+    mode: z.enum(['grounded', 'creative']),
+    progress: JobProgressSchema,
+    result: BulkSynonymsSchema.nullable().describe('Null while the job runs, and when it ended before the fields were read'),
+  }).describe('A background job of the bulk synonym suggestions.'),
 );
 
 export const ElementDraftSchema = component(

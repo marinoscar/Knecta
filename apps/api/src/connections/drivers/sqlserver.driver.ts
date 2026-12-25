@@ -1,10 +1,16 @@
 import * as mssql from 'mssql';
+import { onBudgetEnd } from '../../common/request-budget';
 import { DatabaseDriver, ConnectionParams, ConnectionTestResult } from './driver.interface';
 
+/**
+ * Connection test only: no schema discovery and no agent SQL. Its statement is
+ * cancelled on the server when the budget of the request ends.
+ */
 export class SQLServerDriver implements DatabaseDriver {
   async testConnection(params: ConnectionParams): Promise<ConnectionTestResult> {
     const start = Date.now();
     let pool: mssql.ConnectionPool | null = null;
+    let keep: (() => void) | undefined;
 
     try {
       const config: mssql.config = {
@@ -23,7 +29,9 @@ export class SQLServerDriver implements DatabaseDriver {
       };
 
       pool = await mssql.connect(config);
-      await pool.request().query('SELECT 1');
+      const request = pool.request();
+      keep = onBudgetEnd(() => request.cancel());
+      await request.query('SELECT 1');
       const latencyMs = Date.now() - start;
       return { success: true, message: 'Connection successful', latencyMs };
     } catch (error) {
@@ -31,6 +39,7 @@ export class SQLServerDriver implements DatabaseDriver {
       const message = error instanceof Error ? error.message : 'Unknown error';
       return { success: false, message, latencyMs };
     } finally {
+      keep?.();
       if (pool) {
         try {
           await pool.close();
