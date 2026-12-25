@@ -296,7 +296,7 @@ The record of what an answer ran with and what happened, from the terminal (`doc
 | `--out <file>` | `export` | File to write. Default: the name the API gives, in the current directory. `-` writes to stdout |
 | `--force` | `show`, `chat`, `export` | Overwrite an existing file |
 | `--from <when>`, `--to <when>` | `list`, `export` | Answers created at or after `--from` and before `--to` (exclusive) |
-| `--outcome <outcome>` | `list`, `export` | `answer`, `clarification`, `cannot_answer`, `error` |
+| `--outcome <outcome>` | `list`, `export` | `answer`, `clarification`, `cannot_answer`, `error`, `stopped` |
 | `--mode <mode>` | `list`, `export` | `standard`, `deep_research` |
 | `--rating <rating>` | `list`, `export` | `up`, `down`, `none` (no feedback) |
 | `--signal <code>` | `list`, `export` | `repair_used`, `fallback_taken`, `stream_fallback`, `llm_retry`, `llm_timeout`, `slow_call`, `result_truncated`, `guard_fired`, `check_inconclusive`, `clarification_asked`, `cannot_answer`, `budget_exhausted` |

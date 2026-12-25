@@ -131,7 +131,7 @@ function runResult(over: Record<string, unknown> = {}) {
 describe('DataAgentAgentService — Deep research (DA4.15)', () => {
   let service: DataAgentAgentService;
   let registry: ResearchRunRegistry;
-  let dataAgentService: { updateAssistantMessage: jest.Mock; getEffectivePreferences: jest.Mock; createPreference: jest.Mock; persistTraces: jest.Mock };
+  let dataAgentService: { updateAssistantMessage: jest.Mock; failAnswer: jest.Mock; getEffectivePreferences: jest.Mock; createPreference: jest.Mock; persistTraces: jest.Mock };
   let storedSettings: Record<string, unknown>;
   let researchDeps: any;
   let invoke: jest.Mock;
@@ -143,6 +143,7 @@ describe('DataAgentAgentService — Deep research (DA4.15)', () => {
     prisma.dataChatMessage.findMany.mockResolvedValue([] as any);
     dataAgentService = {
       updateAssistantMessage: jest.fn().mockResolvedValue(undefined),
+      failAnswer: jest.fn().mockResolvedValue(undefined),
       getEffectivePreferences: jest.fn().mockResolvedValue([]),
       createPreference: jest.fn(),
       persistTraces: jest.fn().mockResolvedValue(undefined),

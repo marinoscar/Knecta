@@ -33,7 +33,7 @@ export type AnswerFeedbackReviewStatus = (typeof ANSWER_FEEDBACK_REVIEW_STATUSES
 export const ANSWER_FEEDBACK_COMMENT_MAX = 1000;
 
 /** How an assistant message ended. */
-export type AnswerOutcome = 'answer' | 'clarification' | 'cannot_answer' | 'error';
+export type AnswerOutcome = 'answer' | 'clarification' | 'cannot_answer' | 'error' | 'stopped';
 
 /** The user's own feedback on a message, as `message.feedback` of GET /api/data-agent/chats/:id. */
 export interface MessageAnswerFeedback {
@@ -107,6 +107,7 @@ function strings(value: unknown): string[] {
 /** The outcome of a finished assistant message, from its status and metadata. */
 export function answerOutcome(status: string, metadata: unknown): AnswerOutcome {
   if (status === 'failed') return 'error';
+  if (status === 'cancelled') return 'stopped';
   if (status === 'clarification_needed') return 'clarification';
   const meta = asMeta(metadata);
   if (meta.cannotAnswer) return 'cannot_answer';

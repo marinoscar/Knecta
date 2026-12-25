@@ -9,10 +9,11 @@
  * - `complete`: an answer, a "cannot answer" (`metadata.cannotAnswer`), or the
  *   "no datasets" end (`metadata.error = 'no_datasets'`)
  * - `clarification_needed`: the agent asked questions (`metadata.clarificationQuestions`)
+ * - `cancelled`: the owner stopped it (#817)
  * - `failed`: planning failed or the run threw (`metadata.error`)
  */
 
-export type LastAnswerStatus = 'running' | 'answered' | 'cannot_answer' | 'clarification' | 'failed';
+export type LastAnswerStatus = 'running' | 'answered' | 'cannot_answer' | 'clarification' | 'failed' | 'stopped';
 export type LastAnswerMode = 'standard' | 'deep_research';
 
 export interface LastAnswer {
@@ -57,6 +58,7 @@ function modeOf(meta: Record<string, unknown>): LastAnswerMode {
 function statusOf(status: string, meta: Record<string, unknown>): LastAnswerStatus {
   if (RUNNING_STATUSES.has(status)) return 'running';
   if (status === 'failed') return 'failed';
+  if (status === 'cancelled') return 'stopped';
   if (status === 'clarification_needed') return 'clarification';
   if (status === 'complete') {
     if (meta.cannotAnswer && typeof meta.cannotAnswer === 'object') return 'cannot_answer';

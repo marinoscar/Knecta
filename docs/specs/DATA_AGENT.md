@@ -769,7 +769,7 @@ Deleting an ontology deletes its preferences (cascade). The endpoints are listed
 
 ### SSE events
 
-`POST /api/data-agent/chats/:chatId/messages/:messageId/stream` runs the agent for a pending assistant message and streams `data: <json>` lines (`text/event-stream`, `X-Accel-Buffering: no`, a keep-alive comment every 30 seconds). The message is claimed atomically, so a second request for the same message does not run the agent twice. "New" means added or first actually sent in Data Agent v2. A `deep_research` message (DA4.15) streams the research events and phases of [DATA_AGENT_RESEARCH.md](DATA_AGENT_RESEARCH.md) section 5 instead of the Planner to Explainer phases; `POST .../messages/:messageId/answer-now` stops it and the report is written from what it found.
+`POST /api/data-agent/chats/:chatId/messages/:messageId/stream` runs the agent for a pending assistant message and streams `data: <json>` lines (`text/event-stream`, `X-Accel-Buffering: no`, a keep-alive comment every 30 seconds). The message is claimed atomically before the stream opens: a second request for the same message answers 409 `ANSWER_IN_PROGRESS` as JSON and does not run the agent ([Ending, stopping and catching up](#ending-stopping-and-catching-up-817)). "New" means added or first actually sent in Data Agent v2. A `deep_research` message (DA4.15) streams the research events and phases of [DATA_AGENT_RESEARCH.md](DATA_AGENT_RESEARCH.md) section 5 instead of the Planner to Explainer phases; `POST .../messages/:messageId/answer-now` stops it and the report is written from what it found.
 
 | Event | Payload | Status |
 |---|---|---|
@@ -796,7 +796,7 @@ Deleting an ontology deletes its preferences (cascade). The endpoints are listed
 | `clarification_requested` | `questions[]` | kept |
 | `preference_suggested` | `suggestions[]` (`key`, `value`, `source`, `question`) | kept |
 | `preference_auto_saved` | `preferences[]` (`key`, `value`, `source`) | changed |
-| `message_complete` | `content`, `metadata` (with `evidence` and `guards` on a data answer, DA4.4), optional `status` (`clarification_needed`) | kept |
+| `message_complete` | `content`, `metadata` (with `evidence` and `guards` on a data answer, DA4.4), optional `status` (`clarification_needed`, or `cancelled` for a stopped answer) | kept |
 | `message_error` | `message`, optional `code` (`planning_failed`, `llm_timeout`, `chat_deleted`, `interrupted`; the last: [Interrupted answers](#interrupted-answers-819)) and, with `llm_timeout`, `phase`. `chat_deleted` (#744): the chat was deleted while the answer ran, nothing is written | changed (DA5.1) |
 | `activity` | `phase`, `kind`, `detail`, `atMs`, `subQuestionId` (research sub-runs): what the agent is doing (below) | new (DA5.1) |
 
@@ -826,7 +826,7 @@ Deep research adds `concept_lookup`, `data_located`, `combine_started` and `corr
 
 **Switch.** `dataAgent.activity.enabled` (default on). Off: no `activity` event, no streamed structured call, no `metadata.activity`; the calls are made exactly as before.
 
-**Stored.** A finished message stores the events in `metadata.activity` (at most 200, `llm_thinking` reduced to the last text per call). [Trace retention](#retention) removes it together with the message's traces. Benchmark trial chats store none. The share view and the MCP `ask_question` result never include it.
+**Stored.** A finished message stores the events in `metadata.activity` (at most 200, `llm_thinking` reduced to the last text per call), and a running one stores them so far ([Ending, stopping and catching up](#ending-stopping-and-catching-up-817)). [Trace retention](#retention) removes it together with the message's traces. Benchmark trial chats store none. The share view and the MCP `ask_question` result never include it.
 
 **Never logged.** Thinking text, reasoning summaries and field values are never logged or audited; log lines hold ids, phase, kind, counts and timings.
 
@@ -847,6 +847,29 @@ The process that writes an answer (web stream, MCP `ask_question`, benchmark tri
 - `abandoned`: no stream request claimed it within 10 minutes (not benchmark trials).
 
 The content is the sentence for the code, and the metadata holds `error` (the code) and `mode` when the message had one. On SIGTERM or SIGINT a process ends its own answers as `interrupted` at once. A maintenance command, which has no server, sweeps nothing. An answer that has ended is not overwritten: a worker that was only slow stores nothing, and its open stream sends `message_error` with `code: 'interrupted'`. Each one is audited as `data_agent.answer_interrupted` with no actor (`messageId`, `chatId`, `ontologyId`, `code`), not for benchmark trials. The user asks again; the work is not resumed.
+
+### Ending, stopping and catching up (#817)
+
+**Every request ends its message.** The stream route claims the message first. From there, a run that cannot store its own end leaves it `failed`, with the sentence for the code as content and `metadata.error`: `no_user_message` (the chat holds no question) or `setup_failed` (anything else, such as an ontology that is not ready). A switched-off ontology is refused with 409 `ONTOLOGY_NOT_AVAILABLE` before the stream opens, and the message ends `setup_failed` too. A message that has ended is never overwritten. An unknown chat, or another user's, is 404.
+
+**Stop.** `POST /api/data-agent/chats/:chatId/messages/:messageId/stop` (`data_agent:write`, chat owner) answers 202 `{ status: 'stopping' }`, or 409 `ANSWER_NOT_RUNNING` when the answer has ended, is not of this chat or is a benchmark trial. It is audited `data_agent.answer_stopped` (ids only). Code: `answer-end.ts`, `LiveAnswersService`, `AnswerRun` in `agent.service.ts`.
+
+- The request is stored in `data_chat_messages.stop_requested_at`, because another API process may write the answer. The process that received it aborts its own run at once; the writer otherwise looks every 2 s. A message no stream request has claimed ends `cancelled` at once and still writes `data_agent.answer_completed` (`stopped`, 0 LLM calls, no duration).
+- The run's abort signal ends the model call under way, refuses every later model call and discovery-service call (so no further warehouse statement starts), and stops waiting for the grounding and the graph. A statement already running on the warehouse is not cancelled. In Deep research the same signal also ends the research loop.
+- The message ends `cancelled` with the text written so far, `tokensUsed`, `durationMs`, `startedAt`, `llmCallCount`, `activity`, `diagnostics` (and `mode` for Deep research); the traces of its calls are stored. It has no plan, step results, evidence, executed queries or research report. The stream sends `message_complete` with `status: 'cancelled'`; other events of a step still under way are dropped.
+- A stop that arrives during the final write is too late: the answer ends `complete`.
+- A `cancelled` message is not context for a follow-up question (only `complete` answers are). Its outcome is `stopped` in the answer audit, the diagnostics and `lastAnswer`. The MCP `ask_question` tool returns the error `stopped` ([MCP.md](MCP.md#ask_question)).
+
+**Progress for a reader without the stream.** While an answer runs with `dataAgent.activity.enabled`, `metadata.activity` is written when the phase changes, at most once a second (`activity-progress.ts`); benchmark trials store none. It adds no question text, SQL or value to what a finished answer stores. A write that fails is left out.
+
+**The web chat** (`useDataChat`) keeps its state per chat, so one chat can be read or asked while another is answered. It reads `GET /chats/:id` every 3 s (`usePolling`) until the message is no longer `generating`, instead of showing an error, when:
+
+- the stream request gets no answer, the stream breaks off or ends without `message_complete` or `message_error`, or the request answers 409 `ANSWER_IN_PROGRESS`. A `ConnectionNotice` shows on the message at once. When the request got no answer and the message is still unclaimed, the request is sent again;
+- a chat whose last message is `generating` is opened (a reload, or another tab). The activity line shows from the stored `metadata.activity`; the notice shows only after 3 failed reads in a row.
+
+Stop calls the stop route, then closes the stream. If the stop fails and the answer is still running, the chat goes on following it and says so.
+
+**Not covered.** The stream cannot be resumed. A Deep research answer opened after a reload shows only its activity line until it ends: no brief, findings or run panel. Answer text is not stored while it is written, so a reader without the stream sees none of it until the end.
 
 Phases are `router`, `validate`, `planner`, `grounding`, `sql_builder`, `executor`, `verifier`, `explainer`. **`navigator`** is a phase name the web UI and stored traces still understand so that messages written before Data Agent v2 display; the agent never emits it. The MCP `ask_question` tool consumes the same events: it sends a progress notification on each `phase_start` and maps `message_error` with `code: 'planning_failed'` to an error.
 
@@ -880,7 +903,7 @@ Phases are `router`, `validate`, `planner`, `grounding`, `sql_builder`, `executo
 | `verifiedQueryUsed`, `verifiedExamples` | verified query shown in the answer; ids and scores offered | new |
 | `turnSummary` | structured summary for follow-ups (section 9) | new |
 | `clarificationQuestions` | on a `clarification_needed` message | kept |
-| `error` | `no_datasets`, `planning_failed`, `llm_timeout`, `interrupted`, `abandoned` on failed messages | changed |
+| `error` | `no_datasets`, `planning_failed`, `llm_timeout`, `interrupted`, `abandoned`, `setup_failed`, `no_user_message` on failed messages | changed |
 | `reason`, `failedPhase`, `limitSeconds` | on an `llm_timeout` message: `llm_timeout`, the phase of the call and the limit (DA5.1) | new |
 | `activity` | the answer's `activity` events (at most 200, `llm_thinking` reduced to the last text per call); not on benchmark trials, never in a share or MCP answer (DA5.1) | new |
 | `diagnostics` | the run context (with the semantic model and ontology `versions`, #543) and derived signals ([section 17](#17-diagnostics), DIAG.1); benchmark trials too; never in a share or MCP answer | new |
@@ -1143,13 +1166,13 @@ A user can mark an answer as right or wrong and ask for a review; reviewers see 
 - **Review of an answer (DIAG2.3, #545).** A user with `ontologies:write` records one diagnosis per assistant message in `data_agent_answer_reviews`, shared by every reviewer (last write wins): a root cause, and optionally the expected outcome, datasets and concepts, corrected SQL, a note and `keep_traces`. It is separate from the owner's rating, and only an answer with feedback (or already reviewed) can get one. Routes, values, checks, errors and audit events: [API.md](../API.md#answer-reviews-diag23). Queue items carry `review` and `tracesPurged`. A review never creates or changes a verified query, concept or model, calls no model and feeds nothing back into retrieval; no agent node or tool, MCP tool or job writes one (`apps/api/test/architecture/answer-review.spec.ts`).
 - **Corrected SQL** is checked read-only and dry-run with the same calls verified queries use (`validateReadOnly`, then `DiscoveryService.validateQuery`), not `runValidatedQuery`, which would execute it. `corrected_sql_checked_at` is null when the engine cannot dry-run; an unreachable warehouse gives `SQL_CHECK_FAILED`. Only changed names and SQL are checked again.
 - **Known limits of reviews.** Names and SQL that did not change are not rechecked, so a stored review can name a dataset or concept that was since renamed, or hold SQL that no longer runs. The queue is built from feedback: if the owner removes their rating, the review (and its `keep_traces`) stays but the queue no longer lists the answer. It can still be read, changed or removed through its route. Keeping traces cannot bring back traces already deleted (`tracesPurged`).
-- **Answer audit.** Every assistant message that ends writes `data_agent.answer_completed` with `{ chatId, messageId, ontologyId, mode, outcome, tier, llmCalls, durationMs }` (`outcome`: `answer`, `clarification`, `cannot_answer`, `error`). It is written in `DataAgentService.updateAssistantMessage`, so the web stream and the MCP `ask_question` tool both produce it; benchmark trial chats do not. An answer ended by the [sweep](#interrupted-answers-819) writes `data_agent.answer_interrupted` instead. Feedback writes `data_agent.feedback_recorded` (ids, rating, whether a review was asked), `data_agent.feedback_removed` and `data_agent.feedback_reviewed`. Never the question, the comment, SQL or a value; a failed audit write never fails the request.
+- **Answer audit.** Every assistant message that ends writes `data_agent.answer_completed` with `{ chatId, messageId, ontologyId, mode, outcome, tier, llmCalls, durationMs }` (`outcome`: `answer`, `clarification`, `cannot_answer`, `error`, `stopped`). It is written by `data-agent/answer-completed-audit.ts`, called from `DataAgentService.updateAssistantMessage` and, for a stop before any process started on the answer, `LiveAnswersService.requestStop`, so the web stream and the MCP `ask_question` tool both produce it; benchmark trial chats do not. An answer ended by the [sweep](#interrupted-answers-819) writes `data_agent.answer_interrupted` instead. Feedback writes `data_agent.feedback_recorded` (ids, rating, whether a review was asked), `data_agent.feedback_removed` and `data_agent.feedback_reviewed`. Never the question, the comment, SQL or a value; a failed audit write never fails the request.
 
 ### Security
 
 - All Data Agent routes require a JWT and the permissions in the next table, except the public share view. Chats belong to their owner: every chat, message, trace and share operation checks `ownerId`. Creating a chat requires a ready ontology.
 - Agent SQL is read-only by construction (section 6, [SECURITY-ARCHITECTURE.md](../SECURITY-ARCHITECTURE.md)). Neo4j access from the agent is read-only and scoped by `ontologyId`.
-- The stream endpoint claims a message atomically (`claimMessage`), so one assistant message is executed once.
+- The stream endpoint claims a message of that chat atomically (`claimMessage`), so one assistant message is executed once. Only the chat's owner can stop it.
 - Python steps and verification code run in the sandbox service (`apps/api/src/sandbox/`), over HTTP, with a 30 s timeout per call.
 
 ### Permissions
@@ -1647,7 +1670,7 @@ The downloads and the administrator page (DIAG.6, #520). The menu pattern, layou
 | `rating` | the feedback rows of the ontology, read through Prisma and passed to the query as message ids |
 | `signal` | `metadata.diagnostics.signals` |
 
-- **Outcome and mode** (`outcome.ts`, mirrored in SQL; change both together). Status `failed` is `error` and `clarification_needed` is `clarification`, whatever the metadata says. Then a recorded `cannotAnswer` is `cannot_answer`, a recorded `error` is `error`, and anything else is `answer`. The mode is `deep_research` when `metadata.mode` says so or `metadata.research` is an object, else `standard`.
+- **Outcome and mode** (`outcome.ts`, mirrored in SQL; change both together). Status `failed` is `error`, `cancelled` is `stopped` and `clarification_needed` is `clarification`, whatever the metadata says. Then a recorded `cannotAnswer` is `cannot_answer`, a recorded `error` is `error`, and anything else is `answer`. The mode is `deep_research` when `metadata.mode` says so or `metadata.research` is an object, else `standard`.
 - **Where the list values come from.** The list reads columns and a few metadata paths only, never the content, the whole metadata or a trace body. `tier` is `metadata.routing.tier` and `durationMs` is `metadata.durationMs`. `llmCalls` is `metadata.llmCallCount`, else the count of `llm_traces` rows, else null. `costUsd` is `metadata.research.budget.costUsd` when `costKnown` is true, else null: the list prices no trace. `rating` and `reviewRequested` come from the feedback rows of the listed messages (any `down` wins). `signals` is the distinct known codes of `metadata.diagnostics.signals`; an answer with no stored diagnostics has none.
 - **Export.** At most 500 ids are selected, then `streamOntologyBundles` builds them 20 at a time while the response is read, so memory does not grow with the export. Price overrides and, for `shareable`, the ontology's sensitive values are loaded once per export. Messages, traces, feedback and reviews are loaded per batch.
 - **Count header.** `X-Diagnostics-Count` is the number of answers selected when the request started. A message deleted while the file is sent is left out, so the file can hold fewer bundles. A failure part way ends the download short; the log holds ids and counts only.

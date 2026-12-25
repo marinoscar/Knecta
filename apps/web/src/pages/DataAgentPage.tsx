@@ -88,6 +88,7 @@ export default function DataAgentPage() {
     messages,
     isLoading: chatLoading,
     isStreaming,
+    connectionLost,
     streamEvents,
     preferenceSuggestions,
     autoSavedPreferences,
@@ -137,7 +138,7 @@ export default function DataAgentPage() {
   useEffect(() => {
     const state = location.state as { initialQuestion?: string; initialMode?: AgentMode } | null;
     const initialQuestion = state?.initialQuestion;
-    if (!initialQuestion || !chatId || !chat || messages.length > 0) return;
+    if (!initialQuestion || !chatId || chat?.id !== chatId || messages.length > 0) return;
     const initialMode: AgentMode | undefined = state?.initialMode === 'deep_research' ? 'deep_research' : undefined;
 
     const timer = setTimeout(() => {
@@ -456,6 +457,7 @@ export default function DataAgentPage() {
               messages={messages}
               streamEvents={streamEvents}
               isStreaming={isStreaming}
+              connectionLost={connectionLost}
               onRename={handleRenameCurrentChat}
               onDelete={handleDeleteCurrentChat}
               insightsPanelOpen={insightsPanelOpen}

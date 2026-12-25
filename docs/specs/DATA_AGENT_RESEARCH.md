@@ -472,6 +472,8 @@ The graph sends the stages' events; `executeAgent` sends `message_start`, `disco
 
 **"Answer now".** `ResearchRunRegistry` (a module provider) holds one `AbortController` per running research message, keyed by message id with its chat and owner; `executeResearch` registers before the graph runs and unregisters when it ends, whatever the outcome. `POST .../messages/:messageId/answer-now` checks the chat owner (404), then `answerNow`: `stopping` (aborted now, 202), `already_stopping` (202), `not_running` (409 `RESEARCH_NOT_RUNNING`: a Standard message, a finished one, or one running on another instance). The budget sees the signal at its next check, the loop emits `research_stopped` with `cap: 'user'`, corroboration and the report run on what exists. Audited `data_agent.answer_now` with ids and the outcome only.
 
+**Stop (#817).** `POST .../messages/:messageId/stop` also ends a research run, on any API instance, and writes no report: the message ends `cancelled` with what was written (usually nothing) and without `research` or evidence, because the same signal refuses every further model call ([DATA_AGENT.md](DATA_AGENT.md#ending-stopping-and-catching-up-817)). "Answer now" is unchanged.
+
 **API, MCP and benchmarks.**
 
 - `POST /api/data-agent/chats/:id/messages` takes `mode` (`standard` default, `deep_research`). The pending assistant message stores `metadata: { mode: 'deep_research' }` (a Standard one keeps `{}`); `claimMessage` claims either shape; the stream route reads the mode (`getMessageMode`) and passes it to `executeAgent`.
@@ -498,7 +500,7 @@ Code: `apps/web/src/components/data-agent/` (`ChatInput.tsx`, `ResearchBriefCard
 - **A clarification.** `clarification_requested` options are buttons; the reply is sent with `mode: deep_research` again when the question was a research question.
 - **The report.** A completed message with `metadata.research.report.answer` renders `ResearchReport` (`researchReportOf`): a "Deep research" label, "x of n findings confirmed", queries, model calls and time; the stop reason when `stoppedBy` is set; the direct answer; "What we found" with one collapsible item per finding (the primary one open), its status chip, the reason when not confirmed, its chart (built in code, #355's `ChartPanel`) or its row and column count, its evidence (`EvidenceReceipt`, #338) and **View queries (n)**; "What we could not answer", with each reason code in words (`no_data_yet` reads "not mapped to data yet"); when an item is `no_data_yet`, a note says these concepts have no dataset mapped, which says nothing about whether the tables hold data, with **Open the ontology** for a user with `ontologies:read` (the brief card carries the same note under its "No data yet" chips); "Assumptions"; "Outside context" when present; and the brief, collapsed. Result rows of a finding are not stored, so no finding table is shown. **View queries** opens the Insights panel on the finding's group of executed queries (`focusInsightsFinding`; the group carries `data-insights-finding=<finding id>`, else `sq:<sub-question id>`), where each query has its Copy action (#353). Limitations (`metadata.caveats`) follow the report.
 - **Investigate further.** Under a completed Standard data answer (not a clarification, `cannotAnswer`, conversational or information answer) a button sends the question before it again with `mode: deep_research`. The research run does not yet receive the Standard answer's evidence (section 10.2).
-- **Reload and share.** A reloaded chat renders the report from stored metadata, the same as at the end of the stream. The share page maps the share's `mode` and `research` into the message and renders the same report without Answer now, Investigate further or View queries. It lists the LLM steps without a detail view.
+- **Reload and share.** A reloaded chat renders the report from stored metadata, the same as at the end of the stream. While the run is still going, a reloaded chat shows only its activity line, from the stored `metadata.activity`, with Stop and Answer now (409 `RESEARCH_NOT_RUNNING` on another instance); the brief, the findings and the run panel are not stored until the end. A chat whose stream dropped keeps the panel with what it had received (#817). The share page maps the share's `mode` and `research` into the message and renders the same report without Answer now, Investigate further or View queries. It lists the LLM steps without a detail view.
 - **Phone.** Below `sm` the run panel, findings and report are one column, every button keeps 44 px, and nothing scrolls sideways.
 - Screenshots (`scripts/ux-screens/web.mjs`, fixtures `ch-8` running and `ch-9` report): `web-agent-research-toggle-*`, `web-agent-research-running-*`, `web-agent-research-report-*`, `web-agent-research-findings-*` (desktop and phone, light and dark) and `web-agent-research-queries-desktop-*`.
 
@@ -805,7 +807,7 @@ The model-call kinds (`llm_sent`, `llm_field`, `llm_slow`, `llm_retry`, `llm_tim
 
 ### Answer now
 
-`POST /api/data-agent/chats/:chatId/messages/:messageId/answer-now` (`data_agent:write`, chat owner; 202; 409 when the message is not running a research run) trips the run's abort signal and answers `{ messageId, status: 'stopping' }`. Runs are in-process, so it works on the instance that runs the message; elsewhere it is 409 `RESEARCH_NOT_RUNNING` (#348, section 2, "Research graph as built").
+`POST /api/data-agent/chats/:chatId/messages/:messageId/answer-now` (`data_agent:write`, chat owner; 202; 409 when the message is not running a research run) trips the run's abort signal and answers `{ messageId, status: 'stopping' }`. Runs are in-process, so it works on the instance that runs the message; elsewhere it is 409 `RESEARCH_NOT_RUNNING` (#348, section 2, "Research graph as built"). To end a run without a report, use the stop route (#817, same section).
 
 ---
 
@@ -976,6 +978,7 @@ Deep research adds a model-driven navigation step and more warehouse queries. It
 - The research caps are logged as the name of the cap that stopped a run and the counts used (`research_stopped cap=maxQueries used=20 messageId=...`).
 - Audit: no new event type is required. The answer audit event `data_agent.answer_completed` (#351) carries `mode`; it carries no question text.
 - The `answer-now` route is audited `data_agent.answer_now`: ids and outcome (`stopping`, `already_stopping`, `not_running`) only (#348).
+- The stop route is audited `data_agent.answer_stopped`: ids only (#817).
 
 ### Access and guards
 

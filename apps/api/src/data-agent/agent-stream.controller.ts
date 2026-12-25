@@ -7,7 +7,6 @@ import {
   HttpCode,
   HttpStatus,
   ParseUUIDPipe,
-  NotFoundException,
   ConflictException,
 } from '@nestjs/common';
 import { ApiOperation, ApiParam, ApiExcludeEndpoint, ApiResponse } from '@nestjs/swagger';
@@ -16,13 +15,15 @@ import { Auth } from '../auth/decorators/auth.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { PERMISSIONS } from '../common/constants/roles.constants';
 import { CHAT_DELETED, ChatDeletedError } from './chat-deleted';
+import { NoUserMessageError } from './answer-end';
 import { DataAgentService } from './data-agent.service';
+import { LiveAnswersService } from './live-answers.service';
 import { DataAgentAgentService } from './agent/agent.service';
 import { SystemSettingsService } from '../settings/system-settings/system-settings.service';
 import { LlmModelConfig } from '../llm/llm.service';
 import { ApiTag } from '../openapi/api-tags';
 import { ApiData } from '../openapi/response-schema';
-import { AnswerNowResultSchema } from './data-agent.responses';
+import { AnswerNowResultSchema, StopAnswerResultSchema } from './data-agent.responses';
 
 /**
  * Agent Stream Controller
@@ -38,7 +39,8 @@ import { AnswerNowResultSchema } from './data-agent.responses';
  * - tool_start: Tool execution started (with tool name and arguments)
  * - tool_end: Tool execution completed (with result)
  * - tool_error: Tool execution failed (with error message)
- * - message_complete: Agent execution completed (with full content and metadata)
+ * - message_complete: Agent execution completed (with full content and metadata);
+ *   status `cancelled` when the owner stopped it (#817), with what was written
  * - message_error: Agent execution failed (with error message); code
  *   `chat_deleted` when the chat was deleted while its answer ran
  *
@@ -56,6 +58,7 @@ export class AgentStreamController {
     private readonly dataAgentService: DataAgentService,
     private readonly agentService: DataAgentAgentService,
     private readonly systemSettingsService: SystemSettingsService,
+    private readonly liveAnswers: LiveAnswersService,
   ) {}
 
   @Post('chats/:chatId/messages/:messageId/stream')
@@ -71,19 +74,27 @@ export class AgentStreamController {
     @CurrentUser('id') userId: string,
     @Res() res: FastifyReply,
   ) {
-    // Verify chat ownership before the stream opens. An unknown chat is still
-    // reported as an SSE error below (unchanged behaviour).
-    const chat = await this.dataAgentService
-      .findChatById(chatId, userId)
-      .catch((error: unknown) => {
-        if (error instanceof NotFoundException) return null;
-        throw error;
-      });
+    // Chat ownership: 404 for a chat of another user, before the stream opens
+    const chat = await this.dataAgentService.findChatById(chatId, userId);
 
     // Availability guard: a switched-off ontology is refused with a plain
     // 409 ONTOLOGY_NOT_AVAILABLE response, before any SSE header is sent.
-    if (chat) {
+    // The message ends too, unless another request is already answering it.
+    try {
       await this.dataAgentService.assertOntologyAvailableForAgent(chat.ontologyId);
+    } catch (error) {
+      if (await this.dataAgentService.claimMessage(messageId, chatId)) {
+        await this.dataAgentService.failAnswer(messageId, 'setup_failed');
+      }
+      throw error;
+    }
+
+    // Claim the message (atomic lock). From here on, whatever ends this request also ends the message
+    if (!(await this.dataAgentService.claimMessage(messageId, chatId))) {
+      throw new ConflictException({
+        code: 'ANSWER_IN_PROGRESS',
+        message: 'This answer is already being written, or has ended. Read the chat to see it.',
+      });
     }
 
     // CRITICAL: Hijack the response to prevent Fastify from closing it
@@ -113,31 +124,9 @@ export class AgentStreamController {
     }, 30_000);
 
     try {
-      if (!chat) {
-        emit({ type: 'message_error', message: 'Chat not found' });
-        raw.end();
-        clearInterval(keepAlive);
-        return;
-      }
-
-      // Claim the message (atomic lock)
-      const claimed = await this.dataAgentService.claimMessage(messageId);
-      if (!claimed) {
-        emit({ type: 'message_error', message: 'Message is already being processed' });
-        raw.end();
-        clearInterval(keepAlive);
-        return;
-      }
-
       // Get the user's question — the last user message in this chat
       const userMessage = await this.dataAgentService.getLastUserMessage(chatId);
-
-      if (!userMessage) {
-        emit({ type: 'message_error', message: 'No user message found' });
-        raw.end();
-        clearInterval(keepAlive);
-        return;
-      }
+      if (!userMessage) throw new NoUserMessageError();
 
       // Resolve the provider: chat-level > system default
       const chatProvider = chat.llmProvider || null;
@@ -190,6 +179,8 @@ export class AgentStreamController {
         emit({ type: 'message_error', message: error.message, code: CHAT_DELETED });
         return;
       }
+      // No exit leaves the message `generating` (#817); one that has ended already is left as it is
+      await this.dataAgentService.failAnswer(messageId, error instanceof NoUserMessageError ? 'no_user_message' : 'setup_failed');
       const errorMessage = error instanceof Error ? error.message : 'An error occurred';
       const errorStack = error instanceof Error ? error.stack : undefined;
       this.logger.error(`Stream error: ${errorMessage}`, errorStack);
@@ -200,6 +191,39 @@ export class AgentStreamController {
         raw.end();
       }
     }
+  }
+
+  /**
+   * Stops an answer (#817): Standard or Deep research, on whichever API
+   * process writes it. The message ends `cancelled` and keeps what was written.
+   */
+  @Post('chats/:chatId/messages/:messageId/stop')
+  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_WRITE] })
+  @HttpCode(HttpStatus.ACCEPTED)
+  @ApiOperation({
+    summary: 'Stop an answer that is being written',
+    description:
+      'Chat owner only. Works for Standard and Deep research, on any API instance: the message ends with status ' +
+      '`cancelled` within a few seconds and keeps the text written so far. To get a report of what a Deep research ' +
+      'answer found, use answer-now instead.',
+  })
+  @ApiParam({ name: 'chatId', type: String, format: 'uuid' })
+  @ApiParam({ name: 'messageId', type: String, format: 'uuid' })
+  @ApiData(StopAnswerResultSchema, { status: 202, description: '{ status: "stopping" }' })
+  @ApiResponse({ status: 404, description: 'Chat not found' })
+  @ApiResponse({ status: 409, description: 'ANSWER_NOT_RUNNING: the answer has ended, or is not an answer of this chat' })
+  async stopAnswer(
+    @Param('chatId', ParseUUIDPipe) chatId: string,
+    @Param('messageId', ParseUUIDPipe) messageId: string,
+    @CurrentUser('id') userId: string,
+  ) {
+    // Chat ownership: 404 for a chat of another user
+    await this.dataAgentService.findChatById(chatId, userId);
+    if (!(await this.liveAnswers.requestStop(messageId, chatId))) {
+      throw new ConflictException({ code: 'ANSWER_NOT_RUNNING', message: 'This answer is not being written' });
+    }
+    await this.dataAgentService.auditAnswerStopped(userId, chatId, messageId);
+    return { status: 'stopping' as const };
   }
 
   /**

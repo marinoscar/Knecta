@@ -1513,6 +1513,11 @@ export interface AnswerNowResponse {
   status: 'stopping';
 }
 
+/** `POST /api/data-agent/chats/:chatId/messages/:messageId/stop` (202, #817). */
+export interface StopAnswerResponse {
+  status: 'stopping';
+}
+
 export interface DataChatMessage {
   id: string;
   chatId: string;
@@ -1625,7 +1630,8 @@ export interface DataChatMessage {
       retrieval?: Array<{ node: string; type: string; score: number; source: string }>;
     };
   };
-  status: 'generating' | 'complete' | 'failed' | 'clarification_needed';
+  /** `cancelled`: the person stopped it (#817); the content is what was written until then. */
+  status: 'generating' | 'complete' | 'failed' | 'clarification_needed' | 'cancelled';
   /** Client only: the person pressed Stop while the answer was being written. */
   interrupted?: boolean;
   /**
@@ -1706,7 +1712,7 @@ export interface AnswerFeedbackQueueItem {
   sql: string | null;
   evidenceSummary: AnswerEvidenceSummary | null;
   /** The assistant message's outcome. */
-  outcome: 'answer' | 'clarification' | 'cannot_answer' | 'error';
+  outcome: 'answer' | 'clarification' | 'cannot_answer' | 'error' | 'stopped';
   user: { id: string; displayName: string | null } | null;
   resolvedBy: { id: string; displayName: string | null } | null;
   resolvedAt: string | null;
@@ -2272,7 +2278,7 @@ export interface HomeOntology {
   outOfDate: boolean;
 }
 
-export type LastAnswerStatus = 'running' | 'answered' | 'cannot_answer' | 'clarification' | 'failed';
+export type LastAnswerStatus = 'running' | 'answered' | 'cannot_answer' | 'clarification' | 'failed' | 'stopped';
 
 export interface LastAnswer {
   status: LastAnswerStatus;

@@ -1902,6 +1902,7 @@ const STREAMS = {
   'activity-done': ACTIVITY_DONE,
   'activity-slow': ACTIVITY_SLOW,
   'research-activity': RESEARCH_ACTIVITY,
+  'research-dropped': RESEARCH_ACTIVITY,
   done: [
     ...STREAM_HEAD,
     { wait: 1200, e: { type: 'text', content: ANSWERED_TEXT } },
@@ -1927,7 +1928,9 @@ const streamServer = createServer(async (req, res) => {
           : e;
     res.write(`data: ${JSON.stringify(event)}\n\n`);
   }
+  // `research-dropped` breaks off with no end of the answer (#817)
   if (name === 'done' || name === 'activity-done') res.end();
+  else if (name === 'research-dropped') res.destroy();
   // `live` stays open: the page shows a running step until the shot is taken
 });
 const STREAM_PORT = PORT + 1;
@@ -1969,6 +1972,43 @@ const askResearchActivity = async (p) => {
   await p.waitForTimeout(700);
   await p.getByTestId('agent-progress-feed').evaluate((el) => el.scrollIntoView({ block: 'start' }));
   await p.waitForTimeout(300);
+};
+
+// #817 (mock 10 of docs/ux/mocks/long-running-work): the stream of a Deep research answer drops, and
+// the chat cannot be read until the shot is taken.
+let droppedAnswerAsked = false;
+const ANSWER_CONNECTION_LOST = {
+  mock: (method, p) => {
+    if (method === 'POST' && /\/chats\/ch-8\/messages$/.test(p)) droppedAnswerAsked = true;
+    if (method !== 'GET' || !droppedAnswerAsked || !/\/chats\/ch-8$/.test(p)) return undefined;
+    return { status: 503, json: { code: 'SERVICE_UNAVAILABLE', message: 'Service unavailable' } };
+  },
+  action: async (p) => {
+    await askResearchActivity(p);
+    const notice = p.getByText('Connection lost.');
+    await notice.waitFor({ timeout: 20_000 });
+    droppedAnswerAsked = false;
+    await notice.evaluate((el) => el.closest('[role="status"]').scrollIntoView({ block: 'start' }));
+    await p.waitForTimeout(400);
+  },
+};
+// The chat opened again while its answer is written: the line and log come from the stored activity.
+const answerBeingWritten = {
+  ...researchRunChatDetail,
+  messages: [
+    { id: 'msg-w1', chatId: 'ch-8', role: 'user', content: STREAMING_QUESTION, status: 'complete', createdAt: ago(1) },
+    {
+      id: 'msg-w2', chatId: 'ch-8', role: 'assistant', content: '', status: 'generating', createdAt: ago(1),
+      metadata: {
+        claimed: true,
+        activity: ACTIVITY_HEAD.map(({ e }) => e).filter((e) => e.type === 'activity').map((e, i) => ({ kind: e.kind, phase: e.phase, detail: e.detail, atMs: e.atMs ?? i * 1400 })),
+      },
+    },
+  ],
+};
+const showStoredActivity = async (p) => {
+  await p.getByTestId('activity-line').getByRole('button', { name: /Activity log$/ }).click();
+  await p.waitForTimeout(500);
 };
 
 // Asks the question and waits for the answer to end: the feed folds to one line.
@@ -3235,6 +3275,9 @@ const SHOTS = [
   { name: 'agent-activity-slow', path: '/agent/ch-1', stream: 'activity-slow', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: askForActivity('attempt 2 of 2', { open: true }) },
   { name: 'agent-activity-done', path: '/agent/ch-1', stream: 'activity-done', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: askForActivity('Answered in') },
   { name: 'agent-activity-research', path: '/agent/ch-8', stream: 'research-activity', settle: 1200, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: askResearchActivity },
+  // #817: an answer whose stream dropped, and one that was being written when its chat was opened.
+  { name: 'agent-connection-lost', path: '/agent/ch-8', stream: 'research-dropped', settle: 1200, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], ...ANSWER_CONNECTION_LOST },
+  { name: 'agent-answer-in-progress', path: '/agent/ch-8', settle: 1200, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], respond: (method, path) => (method === 'GET' && /\/chats\/ch-8$/.test(path) ? answerBeingWritten : undefined), action: showStoredActivity },
   // DA4.23 (#357): the answered message with its folded progress feed, and a result table that scrolls in its own box.
   { name: 'agent-answered', path: '/agent/ch-1', stream: 'done', viewports: ['w360', 'phone', 'tablet', 'desktop'], modes: ['light', 'dark'], action: askAndWaitForAnswer },
   // The Insights panel as a full-height sheet on a phone.
