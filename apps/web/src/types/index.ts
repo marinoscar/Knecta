@@ -1246,7 +1246,7 @@ export type SharedEvidence = Omit<Evidence, 'queries' | 'verifiedQuery'> & {
 
 // ─── Executed queries (DA4.20, #353): mirrors apps/api/src/data-agent/agent/executed-queries/types.ts ───
 
-export type ExecutedQueryKind = 'answer' | 'reconcile' | 'probe' | 'corroboration' | 'combine';
+export type ExecutedQueryKind = 'answer' | 'reconcile' | 'probe' | 'corroboration' | 'combine' | 'exploration';
 export type ExecutedQueryOrigin = 'model' | 'compiled' | 'repaired' | 'code';
 
 /** One statement that ran for an answer, in run order (`metadata.executedQueries`). */
@@ -1277,10 +1277,12 @@ export interface ExecutedQuery {
   error?: string;
   /** The connection it ran on, in a model with several; absent on a combine query (#649). */
   sourceKey?: string;
+  /** What a probe of the investigation loop looked at (kind `exploration`, #860): text of a model, shown as plain text. */
+  purpose?: string;
 }
 
 /** An executed query of a shared message: no ids or timings. */
-export type SharedExecutedQuery = Pick<ExecutedQuery, 'sql' | 'kind' | 'origin' | 'rowCount' | 'queryDatasets'> & {
+export type SharedExecutedQuery = Pick<ExecutedQuery, 'sql' | 'kind' | 'origin' | 'rowCount' | 'queryDatasets' | 'purpose'> & {
   standaloneSql?: string;
   runnableOnSource?: boolean;
 };
@@ -1351,6 +1353,7 @@ export interface DataAgentFeatures {
 export type ResearchPhase =
   | 'research_scope'
   | 'research_reflect'
+  | 'research_investigate'
   | 'research_combine'
   | 'research_corroborate'
   | 'research_report'
@@ -1511,6 +1514,20 @@ export interface ResearchReflection {
   fallback?: boolean;
 }
 
+/** What the investigation loop did for one sub-question (docs/specs/DATA_AGENT_RESEARCH.md section 11). */
+export interface ResearchInvestigation {
+  mode: 'pipeline' | 'tools';
+  toolCalls: number;
+  retrieves: number;
+  probes: number;
+  submits: number;
+  rejected: Array<{ code: string }>;
+  /** The model could not call the tools: the sub-question was answered in one pass. */
+  fallback?: 'pipeline';
+  /** Its data is on several connections: it was answered in one pass. */
+  crossSource?: 'pipeline';
+}
+
 /** `metadata.research` of a Deep research message. */
 export interface MessageResearchMetadata {
   brief: ResearchBrief | null;
@@ -1535,6 +1552,8 @@ export interface MessageResearchMetadata {
     secondRoute: ResearchCorroborationCheck;
   }>;
   droppedSubQuestions?: Array<{ subQuestionId: string; reason: string }>;
+  /** Per sub-question, what the investigation loop did (#859); absent on older messages. */
+  subQuestions?: Array<{ subQuestionId: string; investigation?: ResearchInvestigation }>;
   scopeOutcome: 'brief' | 'clarification' | 'cannot_answer' | 'failed';
   /** Present when the concept tools could not run (#848). */
   scope?: { toolsUnavailable: { code: 'tools_not_supported' | 'model_error' } };
@@ -1606,6 +1625,8 @@ export interface DataChatMessage {
     mode?: AgentMode;
     /** What the agent did, for the activity log after a reload (DA5.1, #471); absent on older messages. */
     activity?: DataAgentActivityRecord[];
+    /** The message replied to a clarification (#850): `isReply`, and the rounds of its chain. */
+    resolvedQuestion?: { isReply: boolean; rounds: number };
     /** Deep research run (DA4.15): brief, located sub-questions, reflections, report, limits, budget. */
     research?: MessageResearchMetadata;
     /** The answer's SQL matched this verified query of the ontology (DA2.15). */
@@ -1985,7 +2006,11 @@ export type DataAgentActivityKind =
   | 'concept_lookup'
   | 'data_located'
   | 'combine_started'
-  | 'corroboration_checked';
+  | 'corroboration_checked'
+  // Investigation loop of a sub-question (#859)
+  | 'retrieve_done'
+  | 'probe_done'
+  | 'submit_checked';
 
 /** One stored activity event: `metadata.activity` of a finished answer (at most 200). */
 export interface DataAgentActivityRecord {

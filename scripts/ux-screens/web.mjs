@@ -1488,6 +1488,32 @@ const researchMetadata = {
   evidence: researchFindings[0].evidence,
   executedQueries: researchChatDetail.messages[1].metadata.executedQueries.map((q) => ({ ...q, id: q.id.replace('sq', 'q-sq') })),
 };
+// DA6.16 (#860): the same report from a run that searched again and probed (docs/specs/DATA_AGENT_RESEARCH.md section 11).
+const loopCounts = (retrieves, probes, submits, codes = []) => ({ mode: 'tools', toolCalls: retrieves + probes + submits, retrieves, probes, submits, rejected: codes.map((code) => ({ code })) });
+const explored = (o) => xq({ stepId: null, kind: 'exploration', subQuestionId: 'sq2', findingId: 'f2', ...o });
+const investigatedMetadata = {
+  ...researchMetadata,
+  research: {
+    ...researchMetadata.research,
+    subQuestions: [
+      { subQuestionId: 'sq1', investigation: loopCounts(0, 0, 1) },
+      { subQuestionId: 'sq2', investigation: loopCounts(1, 2, 2, ['join_not_declared']) },
+      { subQuestionId: 'sq3', investigation: loopCounts(1, 1, 1) },
+    ],
+  },
+  executedQueries: [
+    ...researchMetadata.executedQueries.filter((q) => q.kind !== 'probe'),
+    explored({ id: 'q-sq2-look-1', purpose: 'Check how the regions are written', sql: 'SELECT region, COUNT(*) AS assets\nFROM maintenance.assets\nGROUP BY region\nORDER BY assets DESC', rowCount: 4, durationMs: 60 }),
+    explored({ id: 'q-sq2-look-2', purpose: 'See whether every work order of the two quarters has an asset with a region', sql: "SELECT COUNT(*) AS orders,\n  COUNT(a.region) AS with_region\nFROM maintenance.work_orders w\nJOIN maintenance.assets a ON a.id = w.asset_id\nWHERE w.completed_at >= DATE '2026-04-01'\n  AND w.completed_at < DATE '2026-10-01'", rowCount: 1, durationMs: 95 }),
+  ],
+};
+const investigatedChatDetail = {
+  id: 'ch-860', name: 'Why did maintenance cost rise in Q3?', ontologyId: 'o-2', ontology: chats[1].ontology, ownerId: 'u-1', createdAt: ago(20), updatedAt: ago(17),
+  messages: [
+    { id: 'msg-861', chatId: 'ch-860', role: 'user', content: RESEARCH_QUESTION, status: 'complete', createdAt: ago(20) },
+    { id: 'msg-862', chatId: 'ch-860', role: 'assistant', status: 'complete', createdAt: ago(17), content: researchReportText, metadata: investigatedMetadata, feedback: null },
+  ],
+};
 const researchRunChatDetail = {
   id: 'ch-8', name: 'Maintenance cost in Q3', ontologyId: 'o-2', ontology: chats[1].ontology, ownerId: 'u-1', createdAt: ago(2), updatedAt: ago(2), messages: [],
 };
@@ -1879,6 +1905,13 @@ const RESEARCH_ACTIVITY = [
   { wait: 400, e: ACT('llm_field', { callIndex: 1, field: 'sql', summary: { lines: 22 } }, 'sql_builder', { subQuestionId: 'sq2' }) },
   { wait: 300, e: { type: 'phase_start', subQuestionId: 'sq4', phase: 'executor' } },
 ];
+// DA6.16 (#860): a sub-question that searched again, looked at a sample and had a statement sent back.
+const RESEARCH_STEPS = [
+  ...RESEARCH_ACTIVITY.slice(0, RESEARCH_ACTIVITY.findIndex((x) => x.e.subQuestionId === 'sq2') + 1),
+  { wait: 200, e: ACT('retrieve_done', { datasetsAdded: 2 }, 'research_investigate', { subQuestionId: 'sq2' }) },
+  { wait: 300, e: ACT('probe_done', { rowCount: 37 }, 'research_investigate', { subQuestionId: 'sq2' }) },
+  { wait: 300, e: ACT('submit_checked', { accepted: false, code: 'join_not_declared' }, 'research_investigate', { subQuestionId: 'sq2' }) },
+];
 
 const STREAMS = {
   live: STREAM_HEAD,
@@ -1887,6 +1920,7 @@ const STREAMS = {
   'activity-done': ACTIVITY_DONE,
   'activity-slow': ACTIVITY_SLOW,
   'research-activity': RESEARCH_ACTIVITY,
+  'research-steps': RESEARCH_STEPS,
   done: [
     ...STREAM_HEAD,
     { wait: 1200, e: { type: 'text', content: ANSWERED_TEXT } },
@@ -1954,6 +1988,29 @@ const askResearchActivity = async (p) => {
   await p.waitForTimeout(700);
   await p.getByTestId('agent-progress-feed').evaluate((el) => el.scrollIntoView({ block: 'start' }));
   await p.waitForTimeout(300);
+};
+
+// DA6.16 (#860): a research run whose sub-question searched again, its log open over the running finding.
+const askResearchSteps = async (p) => {
+  await pickDeepResearch(p);
+  const input = p.getByLabel('Your question');
+  await input.fill(RESEARCH_QUESTION);
+  await input.press('Enter');
+  await p.getByTestId('research-finding-step').filter({ hasText: 'join not declared' }).waitFor({ timeout: 20_000 });
+  await p.getByRole('button', { name: /Activity log$/ }).click();
+  await p.waitForTimeout(700);
+  await p.getByTestId('agent-progress-feed').evaluate((el) => el.scrollIntoView({ block: 'start' }));
+  await p.waitForTimeout(300);
+};
+// DA6.16 (#860): the exploration of a finding, open under its evidence.
+const openExploration = async (p) => {
+  const finding = p.getByTestId('report-finding').nth(1);
+  await finding.getByText(/^Permian accounts for/).click();
+  await finding.getByRole('button', { name: /^Exploration \(/ }).click();
+  await finding.getByTestId('exploration-entry').first().waitFor();
+  await p.waitForTimeout(600);
+  await finding.getByTestId('evidence-receipt').evaluate((el) => el.scrollIntoView({ block: 'start' }));
+  await p.waitForTimeout(400);
 };
 
 // Asks the question and waits for the answer to end: the feed folds to one line.
@@ -2502,7 +2559,7 @@ function respond(method, path) {
     [/^\/data-agent\/chats$/, () => chatList(q)],
     [/^\/data-agent\/chats\/([^/]+)\/share$/, () => null],
     [/^\/data-agent\/chats\/[^/]+\/messages\/[^/]+\/traces$/, () => []],
-    [/^\/data-agent\/chats\/([^/]+)$/, (m) => ({ 'ch-2': feedbackChatDetail, 'ch-3': verifiedChatDetail, 'ch-4': evidenceChatDetail, 'ch-5': answerCardChatDetail, 'ch-6': insightsChatDetail, 'ch-7': researchChatDetail, 'ch-8': researchRunChatDetail, 'ch-9': researchReportChatDetail })[m[1]] ?? chatDetail],
+    [/^\/data-agent\/chats\/([^/]+)$/, (m) => ({ 'ch-2': feedbackChatDetail, 'ch-3': verifiedChatDetail, 'ch-4': evidenceChatDetail, 'ch-5': answerCardChatDetail, 'ch-6': insightsChatDetail, 'ch-7': researchChatDetail, 'ch-8': researchRunChatDetail, 'ch-9': researchReportChatDetail, 'ch-860': investigatedChatDetail })[m[1]] ?? chatDetail],
     [/^\/data-agent\/preferences$/, () => []],
     [/^\/llm\/providers$/, () => ({ providers: llmProviders })],
     [/^\/llm\/providers\/([^/]+)$/, (m) => llmProviders.find((x) => x.id === m[1]) ?? llmProviders[0]],
@@ -3158,6 +3215,9 @@ const SHOTS = [
   { name: 'agent-research-running', path: '/agent/ch-8', stream: 'research', settle: 1200, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: askResearchQuestion },
   { name: 'agent-research-report', path: '/agent/ch-9', settle: 1500, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: (p) => scrollAnswerTo(p, 'research-report-card') },
   { name: 'agent-research-findings', path: '/agent/ch-9', settle: 1500, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: (p) => scrollAnswerTo(p, 'report-findings') },
+  // DA6.16 (#860): the investigation loop, while it runs and in the report.
+  { name: 'agent-research-steps', path: '/agent/ch-8', stream: 'research-steps', settle: 1200, viewports: ['desktop'], modes: ['light', 'dark'], action: askResearchSteps },
+  { name: 'agent-research-exploration', path: '/agent/ch-860', settle: 1500, viewports: ['desktop', 'phone', 'w360'], modes: ['light', 'dark'], action: openExploration },
   { name: 'agent-research-queries', path: '/agent/ch-9', settle: 1500, viewports: ['desktop'], modes: ['light', 'dark'], action: viewFindingQueries },
   { name: 'agent-feedback', path: '/agent/ch-2', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: scrollToFeedback },
   { name: 'agent-feedback-form', path: '/agent/ch-2', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: fillFeedbackForm },

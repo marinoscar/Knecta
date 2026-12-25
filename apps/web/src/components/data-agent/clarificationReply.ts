@@ -30,3 +30,24 @@ export function clarificationAnswer(question: string, answer: string): string {
 export function assumptionsAnswer(question: string, assumptions: string): string {
   return `${question}\n\n${ASSUMPTIONS_MARKER} ${assumptions}`;
 }
+
+/**
+ * The question the answer at `index` answers (#860): the user message before
+ * it. When that message is a bare reply to a clarification ("ship date"),
+ * which means nothing alone, the question it replied to with every reply of
+ * the chain, in the form the card sends. Null without a user message; the
+ * message as it is when the clarified question is not in `messages`.
+ */
+export function askedQuestion(messages: DataChatMessage[], index: number): string | null {
+  let i = index - 1;
+  while (i >= 0 && messages[i].role !== 'user') i--;
+  if (i < 0) return null;
+  if (!messages[index]?.metadata?.resolvedQuestion?.isReply) return messages[i].content;
+  const replies: string[] = [];
+  // A message with a marker carries its question already
+  while (!REPLY_SUFFIX.test(messages[i].content) && messages[i - 1]?.status === 'clarification_needed' && messages[i - 2]?.role === 'user') {
+    replies.unshift(messages[i].content.trim());
+    i -= 2;
+  }
+  return replies.reduce(clarificationAnswer, messages[i].content);
+}

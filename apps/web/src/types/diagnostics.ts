@@ -21,7 +21,8 @@ export type DiagnosticsSignalCode =
   | 'check_inconclusive'
   | 'clarification_asked'
   | 'cannot_answer'
-  | 'budget_exhausted';
+  | 'budget_exhausted'
+  | 'submit_rejected';
 
 export type DiagnosticsOutcome = 'answer' | 'clarification' | 'cannot_answer' | 'error';
 export type DiagnosticsMode = 'standard' | 'deep_research';
