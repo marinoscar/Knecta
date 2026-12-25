@@ -15,7 +15,6 @@ import {
   ForbiddenException,
 } from '@nestjs/common';
 import {
-  ApiTags,
   ApiOperation,
   ApiResponse,
   ApiQuery,
@@ -31,9 +30,11 @@ import { OAuthService } from './oauth.service';
 import { OAuthGrantsService } from './oauth-grants.service';
 import { OAuthError } from './oauth-errors';
 import { Auth } from '../auth/decorators/auth.decorator';
+import { ApiWebSession } from '../openapi/api-credentials';
 import { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { ConsentDecisionDto } from './dto/consent-decision.dto';
 import { REVOKE_BODY, TOKEN_BODY } from './oauth-openapi';
+import { ApiTag } from '../openapi/api-tags';
 
 type AuthedRequest = FastifyRequest & { user: AuthenticatedUser };
 
@@ -44,7 +45,7 @@ type AuthedRequest = FastifyRequest & { user: AuthenticatedUser };
  * formats (raw JSON or redirects), not in the `{ data }` envelope. The web
  * endpoints (`requests`, `grants`, `mcp-info`) use the usual envelope.
  */
-@ApiTags('OAuth 2.1')
+@ApiTag('OAUTH')
 @Controller('oauth')
 export class OAuthController {
   private readonly logger = new Logger(OAuthController.name);
@@ -60,7 +61,7 @@ export class OAuthController {
 
   @Get('authorize')
   @ApiOperation({
-    summary: 'OAuth 2.1 authorization endpoint (PKCE S256)',
+    summary: 'Start an authorization (OAuth 2.1, PKCE S256)',
     description:
       'Validates the client and its exact return address, then redirects the browser to the consent page. ' +
       'An unknown client or return address never redirects to the client: it goes to /oauth/error.',
@@ -106,7 +107,7 @@ export class OAuthController {
 
   @Get('requests/:id')
   @Auth()
-  @ApiOperation({ summary: 'Get a pending authorization request for the consent page' })
+  @ApiOperation({ summary: 'Get an authorization request for the consent page' })
   @ApiParam({ name: 'id', description: 'Pending authorization id' })
   @ApiResponse({ status: 200, description: 'Client, account and scopes to show' })
   @ApiNotFoundResponse({ description: 'Unknown, expired or already used request' })
@@ -115,10 +116,11 @@ export class OAuthController {
   }
 
   @Post('requests/:id/decision')
+  @ApiWebSession()
   @Auth()
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
-    summary: 'Approve or deny a pending authorization request',
+    summary: 'Approve or deny an authorization request',
     description:
       'Approve issues a single-use code for the approved scopes only (a non-empty subset of the requested ones). ' +
       'Returns the address the browser must go to next.',
@@ -148,7 +150,7 @@ export class OAuthController {
 
   @Post('token')
   @ApiOperation({
-    summary: 'OAuth 2.1 token endpoint',
+    summary: 'Exchange a code or refresh token for tokens',
     description:
       'Accepts application/x-www-form-urlencoded or JSON. Grants: authorization_code (PKCE) and refresh_token ' +
       '(rotated on every use; reuse revokes the grant). Client auth: none, client_secret_basic, client_secret_post.',
@@ -212,16 +214,18 @@ export class OAuthController {
   // ===========================================================================
 
   @Get('grants')
+  @ApiTag('CONNECTED_APPS')
   @Auth()
-  @ApiOperation({ summary: "List the current user's connected apps (active grants)" })
+  @ApiOperation({ summary: 'List your connected apps', description: 'Your active grants, one per app.' })
   async listGrants(@Req() req: AuthedRequest) {
     return this.grantsService.listForUser(req.user.id);
   }
 
   @Delete('grants/:id')
+  @ApiTag('CONNECTED_APPS')
   @Auth()
   @HttpCode(HttpStatus.NO_CONTENT)
-  @ApiOperation({ summary: 'Disconnect an app: revoke the grant, its tokens and its MCP sessions' })
+  @ApiOperation({ summary: 'Disconnect an app', description: 'Revokes the grant, its tokens and its MCP sessions.' })
   @ApiParam({ name: 'id', description: 'Grant id' })
   @ApiNoContentResponse({ description: 'Revoked' })
   @ApiNotFoundResponse({ description: 'Not one of your active grants' })
@@ -230,8 +234,9 @@ export class OAuthController {
   }
 
   @Get('mcp-info')
+  @ApiTag('CONNECTED_APPS')
   @Auth()
-  @ApiOperation({ summary: 'MCP URL, scopes and registration settings for the settings pages' })
+  @ApiOperation({ summary: 'Get the MCP address, scopes and registration settings' })
   async mcpInfo() {
     return this.oauthService.mcpInfo();
   }

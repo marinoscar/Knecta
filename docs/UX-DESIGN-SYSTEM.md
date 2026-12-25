@@ -787,6 +787,7 @@ Administration (`ADMIN_SECTIONS`; hub `/admin/settings`, title "Administration",
 | AI | Diagnostics | Find and export what the Data Agent did for each answer. | `TroubleshootOutlined` | `/admin/settings/diagnostics` | `data_agent:diagnostics` |
 | Platform | Interface | Interface options for every user. | `DashboardCustomizeOutlined` | `/admin/settings/interface` | `system_settings:read` |
 | Platform | Feature flags | Switch features on or off for everyone. | `FlagOutlined` | `/admin/settings/feature-flags` | `system_settings:read` |
+| Platform | API reference | Show or hide the documentation of the API. | `ApiOutlined` | `/admin/settings/api-reference` | `system_settings:read` (saving needs `system_settings:write`) |
 | Platform | Advanced (JSON) | Edit the raw system settings object. | `CodeOutlined` | `/admin/settings/advanced` | `system_settings:read` |
 | Platform | About | Which commit of the source code is deployed here. | `InfoOutlined` | `/admin/settings/about` | `system_settings:read` |
 
@@ -970,6 +971,7 @@ All inside `<Route element={<ConfirmProvider><ProtectedRoute /></ConfirmProvider
 | `/admin/settings/diagnostics` | `DiagnosticsPage` | `RequireSettingsCard` | The answers of one ontology, row downloads and export (§9.7k); ontology, filters and page live in the address |
 | `/admin/settings/interface` | `InterfaceSettingsPage` | `RequireSettingsCard` | |
 | `/admin/settings/feature-flags` | `FeatureFlagsPage` | `RequireSettingsCard` | |
+| `/admin/settings/api-reference` | `ApiReferenceSettingsPage` | `RequireSettingsCard` | |
 | `/admin/settings/advanced` | `AdvancedSettingsPage` | `RequireSettingsCard` | |
 | `/admin/settings/about` | `AboutPage` | `RequireSettingsCard` | §9.7d |
 | `/admin` | redirect → `/admin/settings` | | old address (`replace`) |
@@ -1003,7 +1005,7 @@ Public routes: `/login`, `/auth/callback`, `/forgot-password`, `/share/:shareTok
 
 ## 8. Page kit components
 
-**What and why.** Seven small building blocks that every page composes. They keep every page's header, list, empty state, error and confirmation identical, and they make the phone layout automatic. Import everything from `src/ui/index.ts`.
+**What and why.** The small building blocks that pages compose. They keep every page's header, list, empty state, error and confirmation identical, and they make the phone layout automatic. Import everything from `src/ui/index.ts`.
 
 ```ts
 export { PageContainer, type PageWidth } from './PageContainer';
@@ -1012,6 +1014,9 @@ export { StatusChip, STATUS_COLOR, STATUS_ICON, isLive, isTerminal, statusLabel,
 export { ConfirmDialog, ConfirmProvider, useConfirm, type Confirm, type ConfirmOptions } from './ConfirmDialog';
 export { EmptyState } from './EmptyState';
 export { ErrorBanner } from './ErrorBanner';
+export { CATCHES_UP, ConnectionNotice } from './ConnectionNotice';
+export { JobStatusCompact } from './JobStatusCompact';
+export { StepProgressCard, type ProgressStep } from './StepProgressCard';
 export { CardSkeleton, ListSkeleton } from './Skeletons';
 export { ResponsiveList, WINDOW_CHUNK, type Column, type ListSelection, type ResponsiveListProps } from './ResponsiveList';
 export { useBreakpoint, type Breakpoint } from './useBreakpoint';
@@ -1205,6 +1210,10 @@ if (await confirm({ title: 'Delete this connection?', body: 'A connection that a
 - **`AdminPasswordField`** (`components/account-security/`): the password an administrator sets for someone else (Add user, Set a new password). Typed or filled by **Generate** (the server's random source).
 - **A password shown once** is shown in clear with a copy button and a notice that it is visible only now. It lives in the dialog's component state only and is cleared on close; nothing stores, logs or re-displays it.
 
+### 8.13 `StepProgressCard`, `JobStatusCompact`, `ConnectionNotice`
+
+The progress of work that runs in the background: its card, its compact list form and the amber "Connection lost." notice. Rules in [§9.9](#99-long-running-work).
+
 ---
 
 ## 9. Page patterns
@@ -1279,20 +1288,17 @@ Row actions (test, edit, delete) are icon buttons with `aria-label="Delete conne
 </tr>
 </table>
 
-**Build progress card** (ontology detail, #695; `components/ontologies/build/OntologyBuildCard.tsx`; every word in `buildText.ts`). The pattern for a background job with named steps: an outlined card above the tabs with a title, "Step 2 of 5", the elapsed time, a large percentage and a bar, then the steps as an ordered list, and a line saying the person can leave the page.
+**Ontology build** (ontology detail, #695; `components/ontologies/build/OntologyBuildCard.tsx`; every word in `buildText.ts`). Its card sits above the tabs; the card, its list form and the polling are the shared ones of [§9.9](#99-long-running-work). Particular to a build:
 
-- Each step has an icon and a word for its state (never colour alone). The running step has its count and a thin bar.
-- Counts and percentages are only those the API reports. Elapsed time is counted from the recorded start. **No remaining time** is shown.
-- `role="status"` holds the step, or the outcome, so it is announced **when the step changes**, not on each count or second. Bars have accessible names. The spinning icon stops under reduced motion.
 - A completed build shows no card; if it skipped its search steps for lack of an embedding provider, the page shows one info line and the chip stays Ready. A `partial` or `failed` one keeps it, with a warning or error border, what is missing and one sentence with a next action per error code (never the raw code).
 - A partial build offers **Retry from step N** and **Open the graph**. A failed one offers **Try again** and **Delete**, and the header then hides **Rebuild** and **Delete**. Retry, try again and delete need their permission (`ontologies:write`, `ontologies:delete`). A build started on the page moves the focus to the card.
-- In a list, the status cell shows the chip and, for a running build, the percentage, a thin bar and the step; for a partial or failed one, one line. Delete is blocked while a build runs: the button stays focusable (`aria-disabled`) and its tooltip says "You can delete it when the build ends". An ontology that is not ready shows "–" for its counts.
+- In a list, a running build shows the percentage, a thin bar and the step under the chip; a partial or failed one, one line. Delete is blocked while a build runs: the button stays focusable (`aria-disabled`) and its tooltip says "You can delete it when the build ends". An ontology that is not ready shows "–" for its counts.
 - A failed ontology keeps its tabs; the Graph tab is an `EmptyState`, "No graph was built". Node and relationship chips show only when `ready`.
 
 ![The build progress card at step 2 of 5 with a percentage, a bar and the five named steps, dark](ux/screenshots/web-ontology-build-running-desktop-dark.png)
 *The build progress card while a first build runs.*
 
-**Step progress card** (`components/ontologies/StepProgressCard.tsx`, #751). The card of the build card above, shared with an ontology's deletion (`deletion/OntologyDeletionCard.tsx`): the caller gives the words, the steps, the percentage, an optional tone (error or warning border and bar), a foot and buttons. A deletion replaces the tabs: the header keeps the chip and who started it; a stopped one offers **Continue deleting** and **Back to Ontologies**. On the list, a row being deleted is highlighted, with chip, percentage, bar and step (`deletion/OntologyDeletionStatus.tsx`); words are in `deletion/deletionText.ts`. The confirmation (`deletion/DeleteOntologyBody.tsx`) opens at once with skeletons, then the counts, and works without them.
+**Ontology deletion** (#751; `components/ontologies/deletion/`; words in `deletionText.ts`). The same card ([§9.9](#99-long-running-work)) replaces the tabs: the header keeps the chip and who started it; a stopped one offers **Continue deleting** and **Back to Ontologies**. On the list, a row being deleted is highlighted, with chip, percentage, bar and step. The confirmation (`DeleteOntologyBody.tsx`) opens at once with skeletons, then the counts, and works without them.
 
 Screenshots (`web-<name>-<desktop|phone>-<light|dark>.png`): `ontology-delete-confirm`, `ontology-delete-confirm-no-counts`, `ontologies-deleting`, `ontology-delete-running`, `ontology-delete-stopped`, `ontologies-deleted`, `semantic-model-in-use`.
 
@@ -1303,7 +1309,7 @@ Screenshots (`web-<name>-<desktop|phone>-<light|dark>.png`): `ontology-delete-co
 
 **Doctor tab** (ontology detail, OD.8; `components/ontologies/doctor/`; see `docs/specs/ONTOLOGY-DOCTOR.md`, "Web"). A fifth tab after Graph, Glossary, Verified queries and Review, for `ontologies:read`; its badge counts the breaking findings of the last check-up and is absent at 0. Top to bottom: a pill bar (Diagnosis, History, Schedule, Export), the verdict card with the run buttons (`ontologies:write`), four cards "What was examined", severity filters, and the findings grouped by business concept ("Whole ontology" last). A finding card puts the recommended treatment, with one button, beside the finding from `md` and under it below. A severity is a `StatusChip`, so it always has its word.
 
-**Full examination** (OD.10) stands under **Run check-up** with a hint about its cost and time, and always asks through `useConfirm`, also when a treatment starts it. Its progress counts relationships, metrics or verified queries; the bar is indeterminate until the number is known. A quick check-up keeps its findings while the model is the same, and each says "Found by the full examination on" its date. When the model changed, the Semantic model card says that those results are older than the model.
+**Full examination** (OD.10) stands under **Run check-up** with a hint about its cost and time, and always asks through `useConfirm`, also when a treatment starts it. Its progress counts relationships, metrics or verified queries; the bar is indeterminate until the number is known. A quick check-up keeps its findings while the model is the same, and each says "Found by the full examination on" its date. When the model changed, the Semantic model card says that those results are older than the model. A failed poll: [§9.9](#99-long-running-work).
 
 <table>
 <tr>
@@ -1755,7 +1761,7 @@ Contract:
 - **Suites** (`components/benchmarks/SuitesSection.tsx`): one outlined card per suite, its title linking to `/admin/settings/benchmarks/suites/:key` (§9.7f), "Built in · v3", a state chip (Not installed, Installing, Install failed, Installed · factory settings, Installed · modified) and **Install** or **Retry** (needs `benchmarks:run` and `ontologies:write`).
 - **Public packs** (`components/benchmarks/PublicPacksSection.tsx`, spec §4.6): one outlined card per downloadable pack with publisher, licence, size, a state chip and **Download and install** (or **Retry download and install**; needs `benchmarks:run`), which opens a dialog stating source, licence and size before anything downloads. A pack with a blocker (a supplied file missing, a checksum not pinned) lists it on the card under "Cannot be installed yet:" and its button is disabled and described by the list; the dialog repeats the blockers and its **Download and install** is disabled too.
 - **Empty states:** no suite installed (Component checks: "No suite installed" with **Install Knecta fixture**); no benchmark yet ("No benchmark yet" with **New benchmark** once a suite is installed).
-- **Live:** while a benchmark is queued or running, a check run is under way or a suite is installing, reloading or restoring, the page reloads every 5 seconds and says so under the title (`hooks/useBenchmarksOverview.ts`). Each section loads and fails on its own (`ErrorBanner` with Retry).
+- **Live:** while a benchmark is queued or running, a check run is under way or a suite is installing, reloading or restoring, the page reloads every 5 seconds and says so under the title (`hooks/useBenchmarksOverview.ts`). Each section loads and fails on its own (`ErrorBanner` with Retry). A failed poll: [§9.9](#99-long-running-work).
 - **API contract:** `types/benchmarks.ts` (shares as fractions 0..1, intervals as `[low, high]`); client `services/benchmarks.ts`.
 
 ![The Benchmarks page with component checks, answer benchmarks, suites and public packs, dark](ux/screenshots/web-benchmarks-list-desktop-dark.png)
@@ -1796,7 +1802,7 @@ Contract:
 `/admin/settings/benchmarks/:id` (`pages/admin/BenchmarkDetailPage.tsx`, spec `docs/specs/BENCHMARKS.md` §9, §11.3; mock `docs/benchmarks/mocks/03-benchmark-detail.html`) is a wide page under the Benchmarks card (same route guard; React Router ranks `/new` and `/suites/:key` before `:id`). It shows the API's figures only and computes no metric. Data: `hooks/useBenchmarkDetail.ts` (the benchmark and its scorecard, each failing on its own with an `ErrorBanner`; the suite's question texts and the comparable benchmarks as extras). Components: `components/benchmarks/detail/`.
 
 - **Header:** the benchmark's name, back link to **Benchmarks** (omitted below `sm`), its status chip ("Running · 212 of 909", Completed, Cancelled, Failed, "Headline withheld"), its semantics chip (Factory, Modified, Not recorded), "Provisional" while an arm has fewer than 30 judged trials, and a facts line "Suite Knecta fixture v4 · 101 questions · 3 arms · 3 trials each · commit 1473ff3 · started 21 Dec, 09:14 · 1 h 52 min" (a public pack adds "hints given to every arm" or "no hints" after the trials when the config records `hints`, BM.29). Primary **Run again** links to `/admin/settings/benchmarks/new?from=<id>` (hidden without `benchmarks:run`). Secondary: **Compare with…** (a menu of the ended benchmarks on the same suite and version, linking to `/…/:id/compare/:baseline`; disabled while live or when there is none), **Export** (menu JSON, CSV: the file the API sends; 429 reads "Too many exports; try again in a minute"), **Cancel** while queued or running and **Delete** once ended (both `benchmarks:run`, `color: 'error'`, `useConfirm` destructive; Delete has the checkbox "Also delete the chats its trials ran in" and returns to the list).
-- **States:** queued shows an info `Alert`; failed an error `Alert` with the API's message; cancelled an info `Alert` with the time. While queued or running the page reloads every 5 seconds and says so under the title; the trials list reloads with it.
+- **States:** queued shows an info `Alert`; failed an error `Alert` with the API's message; cancelled an info `Alert` with the time. While queued or running the page reloads every 5 seconds and says so under the title; the trials list reloads with it. A failed poll: [§9.9](#99-long-running-work).
 - **Summary strip** (`BenchmarkSummaryStrip.tsx`): four tiles (one column below `sm`, two to `lg`, four from `lg`). Trials "909 of 909" with "667 passed · 235 failed · 7 error" (and a progress bar while live); Run health "Healthy" (success tone) with the error rate against the limit, or "Headline withheld" (warning tone) with the API's reason; Spend against budget with a bar ("at least" when a price was unknown); Ontology lift "+31.3 points" with the questions fixed and broken, "Not measured" without a schema-only pair, "Not measured yet" before both arms have judged trials.
 - **Headline withheld** replaces every accuracy figure on the page: the cards' accuracy, all-trials-pass and reliability, the lift and both charts.
 - **Leaderboard** (`BenchmarkLeaderboard.tsx`): one outlined card per arm in the API's ranking order (one column below `md`, two to `lg`, up to three from `lg`): colour swatch, letter and label, chips Most accurate, Tied, Cheapest per correct, Provisional, Control; accuracy with its 95% interval ("86.7% accuracy · 81.7 to 90.5"); All k trials pass, Reliability score (+0.71), Cost per correct answer, Latency p50 · p90, Model calls (median), Context-pack recall ("Not applicable" for a schema-only arm).
@@ -1855,6 +1861,43 @@ Contract:
 - Do give icon-only buttons an `aria-label` that names the item.
 - Don't set side padding, `100vh` or your own `Container` in a page.
 - Don't show a blank page while loading: skeleton on first load, then content.
+
+### 9.9 Long-running work
+
+**What and why.** Work that runs on the server after the request that started it has answered. It looks and behaves the same everywhere: the person sees how far it is, a lost connection never reads as a failed job, and the page catches up by itself (epic #812). Mocks: `docs/ux/mocks/long-running-work/`. The ontology build and the ontology deletion use the card today; the other processes keep their own progress views until the later issues of the epic move them.
+
+**The card** (`ui/StepProgressCard.tsx`), for a job with named steps: an outlined card with a title, a status line ("Step 2 of 5" or the outcome, then the elapsed time), a large percentage and a bar, the steps as an ordered list, a foot and buttons. The caller gives every word.
+
+- `percent` is what the API reported. `null` means it runs and the percentage is not known: the bar is indeterminate and no number shows. Left out means the job ended: no bar.
+- Each step has an icon and a word for its state (waiting, running, done, failed, skipped), never colour alone. A running step may show its count and a thin bar.
+- `tone` (`error` or `warning`) colours the border, the failed step and the bar.
+- `role="status"` holds the step or the outcome, so it is announced when the step changes, not on each count or second. Bars have accessible names. The spinning icon stops under reduced motion.
+- `notice` is the slot above the title for the connection notice. While it shows, the status line ends with "last update at HH:mm:ss" (`lastUpdateAt`) in place of the elapsed time.
+
+**The compact form** (`ui/JobStatusCompact.tsx`), for a list row or a header card: the status chip and, when there is something to say, the percentage, a thin bar and one line ("Step 2 of 5 · …"). `percent` works as on the card; `fullWidth` for a phone card. `components/ontologies/ontologyJobStatus.ts` fills it for an ontology's build or deletion (Ontologies list, benchmark suite page).
+
+**The connection notice** (`ui/ConnectionNotice.tsx`): amber, outlined, with an icon and `role="status"`: "Connection lost." and one sentence from the caller, which says that the work goes on (for example "This does not stop the build.") and ends with `CATCHES_UP`, "This page tries again every few seconds and catches up by itself.". It shows after 3 failed polls in a row and clears on the next success. A failed poll is never a red error and never removes what is on screen. It sits inside the build and deletion cards; elsewhere it stands with the view that it concerns.
+
+**Polling** (`hooks/usePolling.ts`). Reading a `GET` is the source of truth for progress. `usePolling(fn, { active, intervalMs })` returns `{ failing, lastSuccessAt }`.
+
+| Rule | Value |
+|---|---|
+| Interval | 3 s (`POLL_MS`) unless the caller says otherwise: Ontology Doctor 2 s, benchmark screens 5 s (the suite page follows one ontology build at 3 s), a stopped ontology deletion 15 s |
+| Overlap | None: the next wait starts when the call before it has ended |
+| After a failure | The wait doubles, up to 15 s (`POLL_MAX_WAIT_MS`), or stays at the interval if that is longer; a success resets it |
+| `failing` | True after 3 failures in a row (`POLL_FAILING_AFTER`) |
+| Hidden tab | No calls; one call at once when the tab shows again |
+| End | `active: false` stops it and clears `failing` |
+
+`fn` keeps what is on screen and rejects when the poll failed. A 404 is the caller's to decide (a deleted ontology is finished): it handles it and resolves. A screen that follows a job uses this hook and builds no timer loop of its own. Home's first-run block still polls with its own timer (§9.6), and a data import follows its run over its event stream.
+
+**Words.** "Step x of n"; only the counts the API reports; **no remaining time**; elapsed time counted from the start the server recorded; "Started by {name} at {time}" where the API says who. "You can leave this page" says what goes on without the page, and "even if Knecta restarts" is added only where that is true (an ontology deletion, not a build). Step titles and error sentences live in the web, in one `…Text.ts` file per process; an error code is never shown raw.
+
+**Cancel.** Only where the process supports it: a button on its view that asks first through `useConfirm` and calls the process's cancel route; a refused or failed request is said on the page. Semantic model runs and benchmarks ask; the Ontology Doctor's check-up cancels without asking. An ontology build and an ontology deletion cannot be cancelled.
+
+**Shared type.** `types/jobProgress.ts` holds `JobProgressView`, the one shape a job's API returns (`kind`, `status`, `percent`, `stepIndex`, `stepCount`, `steps[]` with `key`, `state`, `done`, `total` and `errorCode`, the times, `startedBy`, `errorCode`, `canCancel`, `canRetry`). The card already takes its step states from it (`JobStepState`); the ontology build and deletion still return their own shapes.
+
+Screenshot: `ontology-build-connection-lost` in `scripts/ux-screens/web.mjs`.
 
 ---
 
@@ -2352,6 +2395,9 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `admin-diagnostics-empty` | `/admin/settings/diagnostics` (no ontology chosen) | desktop, phone | dark |
 | `admin-diagnostics-export` | `/admin/settings/diagnostics?ontology=o-1&outcome=answer` (Export menu with Full chosen) | desktop, phone | dark |
 | `admin-agents-diagnostics` | `/admin/settings/agents` (scrolled to Diagnostics) | desktop, phone | dark |
+| `admin-api-reference` | `/admin/settings/api-reference` (tall) | desktop, phone | light, dark |
+| `admin-api-reference-off` | `/admin/settings/api-reference` (the reference switched off, tall) | desktop, phone | dark |
+| `settings-access-tokens` | `/settings/tokens` (tall) | desktop, phone | light, dark |
 | `semantic-model-domains` | `/semantic-models/m-1/domains` | desktop, phone | light, dark |
 | `semantic-model-domains-suggest` | `/semantic-models/m-1/domains` (opens "Review the suggested domains") | desktop, phone | light, dark |
 | `ontology-domains-menu` | `/ontologies/o-2?entry=domains` (opens "Edit domains") | desktop, phone | light, dark |
@@ -2632,7 +2678,8 @@ Reference implementation paths (all verified to exist).
 | Settings pages | `apps/web/src/pages/settings/{UserSettingsHubPage,UserSettingsFrame,ProfileSettingsPage,AppearanceSettingsPage,SignInSecurityPage,AccessTokensPage,AiProviderSettingsPage,ConnectedAppsPage}.tsx` |
 | Admin pages | `apps/web/src/pages/admin/{AdminSettingsHubPage,AdminSettingsPage,SystemSettingsFrame,UsersPage,AllowlistPage,LlmProvidersPage,AgentConfigPage,InterfaceSettingsPage,FeatureFlagsPage,AdvancedSettingsPage,AuthenticationPage,SemanticModelSettingsPage,OntologyDoctorSettingsPage,ValueIndexSettingsPage,DeepResearchSettingsPage,AiClientsPage,DiagnosticsPage,AboutPage,BenchmarksPage,BenchmarkSuitePage,NewBenchmarkPage,BenchmarkDetailPage,BenchmarkTrialPage,BenchmarkComparePage}.tsx` |
 | Routes and redirects | `apps/web/src/App.tsx` |
-| Page kit | `apps/web/src/ui/{index.ts,PageContainer,PageHeader,ResponsiveList,StatusChip,EmptyState,ErrorBanner,Skeletons,ConfirmDialog}.tsx`, `useBreakpoint.ts`, `bottomBar.ts` |
+| Page kit | `apps/web/src/ui/{index.ts,PageContainer,PageHeader,ResponsiveList,StatusChip,EmptyState,ErrorBanner,Skeletons,ConfirmDialog,ConnectionNotice,JobStatusCompact,StepProgressCard}.tsx`, `useBreakpoint.ts`, `bottomBar.ts` |
+| Long-running work | `apps/web/src/hooks/usePolling.ts`, `apps/web/src/types/jobProgress.ts`, `apps/web/src/components/ontologies/ontologyJobStatus.ts` |
 | Auth frame | `apps/web/src/components/auth/AuthCard.tsx` |
 | Home | `apps/web/src/pages/HomePage.tsx`, `apps/web/src/components/home/`, `apps/web/src/hooks/useHomeSummary.ts` |
 | Ask composer | `apps/web/src/components/ask/AskComposer.tsx` |

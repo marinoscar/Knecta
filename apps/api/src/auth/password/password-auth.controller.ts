@@ -1,9 +1,10 @@
 import { Body, Controller, HttpCode, HttpStatus, Post, Req, Res, UseGuards } from '@nestjs/common';
-import { ApiBearerAuth, ApiBody, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { ApiBody, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { FastifyReply, FastifyRequest } from 'fastify';
 import { Public } from '../decorators/public.decorator';
 import { AllowDuringPasswordChange } from '../decorators/password-change.decorator';
 import { CurrentUser } from '../decorators/current-user.decorator';
+import { ApiWebSession } from '../../openapi/api-credentials';
 import { RequestUser } from '../interfaces/authenticated-user.interface';
 import { JwtAuthGuard } from '../guards/jwt-auth.guard';
 import { COOKIE_OPTIONS, REFRESH_TOKEN_COOKIE, assertWebSession } from '../auth.controller';
@@ -13,12 +14,13 @@ import { PasswordEnabledGuard } from './password-enabled.guard';
 import { LoginRateLimitGuard } from './login-rate-limit.guard';
 import { PasswordLoginService } from './password-login.service';
 import { PasswordLoginDto, PasswordLoginResponseDto } from './password-login.dto';
+import { ApiTag } from '../../openapi/api-tags';
 
 /**
  * Email and password sign-in (AUTH.4, epic #381). Public; 404 while
  * password sign-in is off (#477: the auth.password.enabled setting).
  */
-@ApiTags('Authentication')
+@ApiTag('SIGN_IN')
 @Controller('auth')
 export class PasswordAuthController {
   constructor(
@@ -69,7 +71,7 @@ export class PasswordAuthController {
   @HttpCode(HttpStatus.NO_CONTENT)
   @UseGuards(PasswordEnabledGuard, JwtAuthGuard)
   @AllowDuringPasswordChange()
-  @ApiBearerAuth()
+  @ApiWebSession()
   @ApiOperation({
     summary: 'Change or set your own password',
     description:

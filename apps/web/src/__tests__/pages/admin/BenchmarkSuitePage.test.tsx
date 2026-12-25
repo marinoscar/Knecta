@@ -52,7 +52,7 @@ import {
 import { ApiError, getOntology, getSemanticModel, rebuildOntology, updateOntology } from '../../../services/api';
 import { failedBuild, ontologyBuild, partialBuild } from '../../helpers/ontologyBuild';
 import { ontologyDeletion } from '../../helpers/ontologyDeletion';
-import { ONTOLOGY_BUILD_POLL_MS } from '../../../hooks/useOntologyBuildPolling';
+import { POLL_MS } from '../../../hooks/usePolling';
 import type { Ontology } from '../../../types';
 import BenchmarkSuitePage from '../../../pages/admin/BenchmarkSuitePage';
 import { BENCHMARKS_POLL_MS } from '../../../hooks/useBenchmarksOverview';
@@ -282,6 +282,31 @@ describe('BenchmarkSuitePage', () => {
     await waitFor(() => expect(getBenchmarkSuite).toHaveBeenCalledTimes(2));
   });
 
+  it('a failed poll keeps the page as it is and shows the notice, not an error, after 3 (#814)', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    setup('installing', { detail: { semantics: null, ontology: null, layers: { ...detail('factory').layers, semanticModel: { editable: true, id: null }, ontology: { editable: true, id: null } } }, benchmarks: [] });
+    visit();
+    await screen.findByText('Installing…');
+    const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    await advance(0);
+    vi.mocked(getBenchmarkSuite).mockRejectedValue(new Error('down'));
+    vi.mocked(getBenchmarks).mockRejectedValue(new Error('down'));
+
+    await advance(BENCHMARKS_POLL_MS);
+    await advance(BENCHMARKS_POLL_MS * 2);
+    expect(screen.queryByText('Connection lost.')).not.toBeInTheDocument();
+    await advance(15_000);
+
+    expect(screen.getByText('Connection lost.').closest('[role="status"]')).toHaveTextContent('This does not stop what runs.');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.queryByText('down')).not.toBeInTheDocument();
+    expect(screen.getByText('Installing…')).toBeInTheDocument();
+
+    setup('installing', { detail: { semantics: null, ontology: null }, benchmarks: [] });
+    await advance(15_000);
+    expect(screen.queryByText('Connection lost.')).not.toBeInTheDocument();
+  });
+
   it('failed with SQL: shows the error, the admin SQL with a copy button, and Retry', async () => {
     const adminSql = 'ALTER ROLE knecta CREATEDB CREATEROLE;';
     setup('failed', {
@@ -416,7 +441,7 @@ describe('BenchmarkSuitePage', () => {
 
     const poll = () =>
       act(async () => {
-        await vi.advanceTimersByTimeAsync(ONTOLOGY_BUILD_POLL_MS);
+        await vi.advanceTimersByTimeAsync(POLL_MS);
       });
     const layer = () => screen.getByRole('region', { name: 'Ontology layer' });
     const open = async () => {
@@ -453,6 +478,7 @@ describe('BenchmarkSuitePage', () => {
       const suiteReads = vi.mocked(getBenchmarkSuite).mock.calls.length;
       vi.mocked(getOntology).mockRejectedValueOnce(new Error('Network error'));
       await poll();
+      await poll(); // the wait doubles after a failure
       await poll();
       expect(getOntology).toHaveBeenCalledTimes(2);
       expect(getBenchmarkSuite).toHaveBeenCalledTimes(suiteReads);

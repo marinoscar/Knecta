@@ -7,7 +7,7 @@
 
 ## Authentication
 
-All endpoints require JWT Bearer token authentication unless explicitly marked as **Public**.
+All endpoints require a Bearer token unless explicitly marked as **Public**: a web session access token (JWT) or a [personal access token](#personal-access-tokens). A few endpoints accept only the web session. The MCP endpoint accepts only its own OAuth access tokens.
 
 **Authorization Header:**
 ```
@@ -321,7 +321,7 @@ Long-lived bearer tokens for the web API. Any signed-in user manages their own t
 - **Format:** `pat_` + 64 hex characters. Shown once, at creation. Only the SHA-256 hash is stored. The list shows a display prefix (`pat_` + 4 hex, e.g. `pat_a1b2`).
 - **Permissions:** a PAT carries the full permissions of its owner (the owner's roles, evaluated on every request). There are no scoped or limited tokens.
 - **Lifetime:** `durationValue` 1-999 with `durationUnit` `minutes`, `days` or `months`. Expiry is computed in UTC calendar arithmetic; a month that lacks the day clamps to its last day (Jan 31 + 1 month = Feb 28/29).
-- **Restrictions:** a PAT works on the web API only. It is never accepted on the MCP endpoint (`/api/data-agent/mcp`, 401), and it cannot approve OAuth consent (`POST /api/oauth/requests/:id/decision` returns 403).
+- **Restrictions:** a PAT works on the web API only. It is never accepted on the MCP endpoint (`/api/data-agent/mcp`, 401), and it cannot approve OAuth consent (`POST /api/oauth/requests/:id/decision` returns 403). Routes that need the web session (accounts, passwords, sessions, consent) refuse it with 403; the introduction of the API reference (`/api/docs`) lists them all.
 - **Invalid token:** unknown, revoked, expired, or owned by an inactive user returns 401.
 
 #### POST /pat
@@ -1228,6 +1228,19 @@ If-Match: 1
 - Include `If-Match: <version>` header to ensure settings haven't been modified by another request
 - Returns **409 Conflict** if version mismatch detected
 - Prevents lost updates when multiple admins modify settings concurrently
+
+#### GET /api-docs/status
+
+Whether the API reference is switched on. Any signed-in user. The setting is `apiDocs.enabled` (see "Swagger/OpenAPI Documentation").
+
+**Response:**
+
+```json
+{
+  "data": { "enabled": true },
+  "meta": { "timestamp": "2026-12-25T12:00:00.000Z" }
+}
+```
 
 ---
 
@@ -5142,15 +5155,28 @@ Routes limited in the API process today include `POST /api/auth/login` (10 per c
 - **Page (Swagger UI):** http://localhost:8319/api/docs
 - **Machine-readable document:** http://localhost:8319/api/openapi.json
 
-The page lets you browse the endpoints, see request schemas and try calls with a bearer token.
+The page lets you browse the endpoints, see request schemas and try calls. Click **Authorize** and use one of two bearer schemes:
+
+- `personal-access-token` (recommended): a `pat_...` token from **Settings → Access tokens**.
+- `web-session`: the short-lived access token (JWT) of a signed-in session. Only the operations that refuse a personal access token need it.
+
+Enter the value without `Bearer`; the scheme adds it.
+
+Each operation lists the schemes it accepts. An operation that needs permissions lists them in its text (**Required permissions**) and in `x-required-permissions`. Both come from `@Auth`. Public operations have no scheme. The introduction shows how to create and use a token and lists the web-session-only operations. `apps/api/test/openapi/openapi-credentials.spec.ts` compares all of this with the real guards.
 
 The document's title is "Knecta API". Its version is the deployed git commit, or `not-recorded` when the build did not record one.
 
 Request bodies, query parameters and path parameters typed with a `createZodDto` class are described from the same Zod schema that validates the request, so a new DTO of this kind needs no hand-written schema. Anything else must be described by hand.
 
+The operations are listed in nine groups, in this order: Access, Data sources, Semantic models, Ontologies, Data Agent, Benchmarks, AI clients, Administration, Account and platform. The groups and their tags come from the table in `apps/api/src/openapi/api-tags.ts`, through the document's `tags` and `x-tagGroups`.
+
+The document leaves out the three Server-Sent Events stream routes (data import runs, semantic model runs and Data Agent answers), the MCP endpoint and the test sign-in route.
+
 DTO class names must be unique across the API: two classes with the same name share one schema component, and one overwrites the other. `apps/api/test/openapi/openapi-document.spec.ts` guards these rules.
 
 Response schemas are still incomplete ([#810](https://github.com/marinoscar/knecta/issues/810)).
+
+The system setting `apiDocs.enabled` (default on) switches this: while it is off, the page and the document answer 404.
 
 ---
 

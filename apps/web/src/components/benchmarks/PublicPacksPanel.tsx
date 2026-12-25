@@ -6,7 +6,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { getPublicPacks, installPublicPack } from '../../services/benchmark-public-packs';
 import type { PublicPack } from '../../types/benchmark-public-packs';
-import { ErrorBanner, ListSkeleton } from '../../ui';
+import { BENCHMARKS_POLL_MS } from '../../hooks/useBenchmarksOverview';
+import { usePolling } from '../../hooks/usePolling';
+import { CATCHES_UP, ConnectionNotice, ErrorBanner, ListSkeleton } from '../../ui';
 import { PublicPacksSection } from './PublicPacksSection';
 
 export interface PublicPacksPanelProps {
@@ -25,7 +27,8 @@ export function PublicPacksPanel({ canInstall, succeed, fail, onInstalled }: Pub
   installedRef.current = onInstalled;
   const previousRef = useRef<PublicPack[] | undefined>(undefined);
 
-  const load = useCallback(async () => {
+  /** With `silent`, a failure keeps what is on screen and rejects. */
+  const load = useCallback(async (silent = false) => {
     try {
       const next = await getPublicPacks();
       const finished = previousRef.current?.some((p) => p.state === 'installing' && next.find((n) => n.key === p.key)?.state === 'ready');
@@ -34,6 +37,7 @@ export function PublicPacksPanel({ canInstall, succeed, fail, onInstalled }: Pub
       if (finished) installedRef.current?.();
       setError(null);
     } catch (err) {
+      if (silent) throw err;
       setError(err instanceof Error && err.message ? err.message : 'Could not load the public packs');
     }
   }, []);
@@ -43,11 +47,7 @@ export function PublicPacksPanel({ canInstall, succeed, fail, onInstalled }: Pub
   }, [load]);
 
   const live = packs?.some((p) => p.state === 'installing') ?? false;
-  useEffect(() => {
-    if (!live) return undefined;
-    const timer = setInterval(() => void load(), 5000);
-    return () => clearInterval(timer);
-  }, [live, load]);
+  const { failing } = usePolling(() => load(true), { active: live, intervalMs: BENCHMARKS_POLL_MS });
 
   const install = async (key: string, sampleSize: number | null) => {
     setInstalling(key);
@@ -65,6 +65,7 @@ export function PublicPacksPanel({ canInstall, succeed, fail, onInstalled }: Pub
   if (packs === undefined) return error ? <ErrorBanner error={error} onRetry={() => void load()} /> : <ListSkeleton rows={1} />;
   return (
     <>
+      {failing && <ConnectionNotice>This does not stop the install. {CATCHES_UP}</ConnectionNotice>}
       <ErrorBanner error={error} onRetry={() => void load()} />
       <PublicPacksSection packs={packs} canInstall={canInstall} installing={installing} onInstall={(key, size) => void install(key, size)} />
     </>

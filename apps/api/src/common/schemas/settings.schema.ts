@@ -826,6 +826,30 @@ export function mergeOntologyDoctorSettings(
   return merged as OntologyDoctorSettings;
 }
 
+/**
+ * API reference settings (#808). Optional block with defaults so settings rows
+ * written before it existed still parse.
+ */
+export const apiDocsSettingsSchema = z.object({
+  /** Off: the page under /api/docs and the OpenAPI document answer 404. */
+  enabled: z.boolean().default(true),
+});
+
+export type ApiDocsSettings = z.infer<typeof apiDocsSettingsSchema>;
+
+/** Partial form used by PATCH /api/system-settings. */
+export const apiDocsSettingsPatchSchema = apiDocsSettingsSchema.partial();
+
+/**
+ * Resolve a stored (possibly missing or partial) `apiDocs` block to full
+ * settings. Unlike the other blocks, an invalid one means off: the reference
+ * is public, so it is served only when the setting can be read.
+ */
+export function resolveApiDocsSettings(raw: unknown): ApiDocsSettings {
+  const parsed = apiDocsSettingsSchema.safeParse(raw ?? {});
+  return parsed.success ? parsed.data : { enabled: false };
+}
+
 export const systemSettingsSchema = z.object({
   ui: z.object({
     allowUserThemeOverride: z.boolean(),
@@ -849,6 +873,7 @@ export const systemSettingsSchema = z.object({
   auth: authSettingsSchema.optional(),
   semanticModel: semanticModelSettingsSchema.optional(),
   ontologyDoctor: ontologyDoctorSettingsSchema.optional(),
+  apiDocs: apiDocsSettingsSchema.optional(),
 });
 
 export type SystemSettingsDto = z.infer<typeof systemSettingsSchema>;

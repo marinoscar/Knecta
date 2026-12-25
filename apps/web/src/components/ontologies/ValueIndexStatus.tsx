@@ -8,10 +8,9 @@ import { Refresh as RefreshIcon } from '@mui/icons-material';
 import { getOntologyValueIndex, refreshOntologyValueIndex } from '../../services/api';
 import type { OntologyValueIndexStatus } from '../../types';
 import { joinNames } from './doctor/findingText';
+import { usePolling } from '../../hooks/usePolling';
+import { CATCHES_UP, ConnectionNotice } from '../../ui';
 import { formatRelativeTime } from '../../utils/formatRelativeTime';
-
-/** How often the status is read while a build runs. */
-export const VALUE_INDEX_POLL_MS = 3000;
 
 export interface ValueIndexStatusProps {
   ontologyId: string;
@@ -94,28 +93,23 @@ function tooltip(status: OntologyValueIndexStatus): string {
 export function ValueIndexStatus({ ontologyId, canRefresh, reloadKey, onError, connectionOf, onConnectionsNeeded }: ValueIndexStatusProps) {
   const [status, setStatus] = useState<OntologyValueIndexStatus | null>(null);
   const [starting, setStarting] = useState(false);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** Raised by every read and change, so an answer that began before a newer one is dropped. */
+  const request = useRef(0);
 
+  /** Rejects when it failed; the last status stays on screen. */
   const load = useCallback(async () => {
-    try {
-      setStatus(await getOntologyValueIndex(ontologyId));
-    } catch {
-      setStatus(null);
-    }
+    const id = ++request.current;
+    const next = await getOntologyValueIndex(ontologyId);
+    if (id === request.current) setStatus(next);
   }, [ontologyId]);
 
+  // Another ontology: its status is not known yet.
+  useEffect(() => setStatus(null), [ontologyId]);
   useEffect(() => {
-    void load();
+    load().catch(() => undefined);
   }, [load, reloadKey]);
 
-  // Poll while a build runs
-  useEffect(() => {
-    if (status?.state !== 'running') return;
-    timer.current = setTimeout(() => void load(), VALUE_INDEX_POLL_MS);
-    return () => {
-      if (timer.current) clearTimeout(timer.current);
-    };
-  }, [status, load]);
+  const { failing } = usePolling(load, { active: status?.state === 'running' });
 
   const unavailable = !!status?.enabled && status.state !== 'running' && (status.fields ?? []).some((f) => f.reasonSkipped === 'source_unavailable');
   useEffect(() => {
@@ -127,7 +121,9 @@ export function ValueIndexStatus({ ontologyId, canRefresh, reloadKey, onError, c
   const handleRefresh = async () => {
     setStarting(true);
     try {
-      setStatus(await refreshOntologyValueIndex(ontologyId));
+      const next = await refreshOntologyValueIndex(ontologyId);
+      request.current += 1;
+      setStatus(next);
     } catch (err) {
       onError?.(err instanceof Error ? err.message : 'Failed to refresh the values');
     } finally {
@@ -158,6 +154,15 @@ export function ValueIndexStatus({ ontologyId, canRefresh, reloadKey, onError, c
       )}
     </Stack>
   );
+  if (failing) {
+    return (
+      <>
+        {chip}
+        {/* A line of its own in the row of chips. */}
+        <ConnectionNotice sx={{ order: 1, width: '100%', mb: 0 }}>This does not stop the indexing of the values. {CATCHES_UP}</ConnectionNotice>
+      </>
+    );
+  }
   if (problems.length === 0) return chip;
   return (
     <>

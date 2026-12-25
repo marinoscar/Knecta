@@ -1,5 +1,5 @@
 import { Body, Controller, HttpCode, HttpStatus, Param, ParseUUIDPipe, Post } from '@nestjs/common';
-import { ApiOperation, ApiParam, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { ApiOperation, ApiParam, ApiResponse } from '@nestjs/swagger';
 import { Auth } from '../../auth/decorators/auth.decorator';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
@@ -7,9 +7,10 @@ import { DatasetQueryDraftDto } from '../dto/dataset-query-draft.dto';
 import { DRAFT_CATALOG_TOKEN_BUDGET, MAX_DRAFT_TABLES } from './dataset-query-draft.catalog';
 import { DatasetQueryDraftService } from './dataset-query-draft.service';
 import { MAX_QUERY_DRAFT_HISTORY, MAX_QUERY_DRAFT_REQUEST_LENGTH, QUERY_DRAFT_RATE_LIMIT } from './dataset-query-draft.types';
+import { ApiTag } from '../../openapi/api-tags';
 
 /** QDS.5 (#671): the AI drafts the query of a query dataset. */
-@ApiTags('Semantic Models')
+@ApiTag('DATASET_QUERIES')
 @Controller('semantic-models/:id')
 export class DatasetQueryDraftController {
   constructor(private readonly service: DatasetQueryDraftService) {}
@@ -18,7 +19,7 @@ export class DatasetQueryDraftController {
   @HttpCode(HttpStatus.OK)
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
   @ApiOperation({
-    summary: 'Draft the query of a query dataset with AI from a request in plain language (semantic_models:write)',
+    summary: 'Draft a dataset query from a request in plain language',
     description:
       `Body { request (at most ${MAX_QUERY_DRAFT_REQUEST_LENGTH} characters), currentSql? (the query in the editor, to refine it), ` +
       `sourceKeys? (one source of the model; required when the model has several), history?: [{ role: user|assistant, text }] (at most ` +

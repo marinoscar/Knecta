@@ -250,7 +250,7 @@ Screenshots, UI checks and E2E tests run a real, headful browser. A headless bro
 
 The web UI and the CLI follow **`docs/UX-DESIGN-SYSTEM.md`** (Petrol & Copper). Read it before changing how anything looks or behaves.
 
-- **Web pages** compose the kit in `apps/web/src/ui` (`PageContainer` → `PageHeader` → content; `ResponsiveList`, `StatusChip`, `EmptyState`, `ErrorBanner`, skeletons, `useConfirm`). No hex colours in components: use the theme (`apps/web/src/theme/brand.ts`).
+- **Web pages** compose the kit in `apps/web/src/ui` (`PageContainer` → `PageHeader` → content; `ResponsiveList`, `StatusChip`, `EmptyState`, `ErrorBanner`, skeletons, `useConfirm`, `StepProgressCard`, `JobStatusCompact`, `ConnectionNotice`). Work that runs in the background is followed with `apps/web/src/hooks/usePolling.ts` ("Long-running work" in the design doc). No hex colours in components: use the theme (`apps/web/src/theme/brand.ts`).
 - **Requests:** call the API through `api` or `fetchWithSession` (`apps/web/src/services/`), never raw `fetch`: failures then get a plain sentence and a 401 refreshes the session (§8.6 of the design doc).
 - **Questions:** `AskComposer` (`apps/web/src/components/ask`) is the only question box; no screen builds its own.
 - **Navigation** lives in one table, `NAVIGATION` in `apps/web/src/components/shell/navigation.ts`. Add destinations there only.
@@ -713,6 +713,7 @@ Spec: `docs/specs/BENCHMARKS.md`; API: `docs/API.md`, "Benchmarks".
 - `GET /api/admin/about` - Deployed source commit (the git commit is the version), API start time and uptime, Node version, environment, latest database migration, repository links (`system_settings:read`). Shown at `/admin/settings/about`.
 - `GET /api/admin/auth-status` - Sign-in methods (`methods.password` = `{ enabled, setting, forced, canSwitch }`; Google and Microsoft with the variables that switch them), user counts (total, with a password, `passwordOnly`, with single sign-on, locked, must change) and the first administrator (`INITIAL_ADMIN_EMAIL`, `INITIAL_ADMIN_AUTH`, `not_created`, `temporary_password` or `set_up`); never a password or a hash (`system_settings:read`). Shown at `/admin/settings/authentication`.
 - `PUT /api/admin/auth/password-sign-in` - Switch email and password sign-in `{ enabled }` → `{ enabled, effective, forced }` (`system_settings:write`, web session only, super administrator only: 403 `SUPER_ADMIN_REQUIRED`; turning off 409 `NO_OTHER_SIGN_IN_METHOD` or `WOULD_LOCK_OUT_SUPER_ADMIN`; audited `auth.password_sign_in_switched`)
+- `GET /api/api-docs/status` - Whether the API reference is on: `{ enabled }` (any signed-in user). While `apiDocs.enabled` is off, `/api/docs`, everything under it, `/api/docs-yaml` and `/api/openapi.json` answer 404
 
 ### Health
 - `GET /api/health/live` - Liveness check
@@ -1110,6 +1111,9 @@ Both are set when a session opens, before its configuration is locked, and passe
 - `auth.password.enabled` (false) - Email and password sign-in; changed only by the super administrator through `PUT /api/admin/auth/password-sign-in` (the generic routes answer 400 `USE_SIGN_IN_METHOD_ROUTE`)
 - `auth.password.minLength` (12, 8-128), `blockCommon` (true), `lockoutThreshold` (5, 3-20), `lockoutMinutes` (15, 1-1440) - Password policy and lockout; read through `PasswordSettingsService` (`apps/api/src/auth/password/`)
 
+**API reference system setting** (block `apiDocs`):
+- `apiDocs.enabled` (true) - The API reference and the OpenAPI document; switched at Administration > API reference (`/admin/settings/api-reference`)
+
 **Ontology Doctor system settings** (block `ontologyDoctor`, epic #565; defaults in `settings.schema.ts`; meaning of each key in `docs/specs/SETTINGS.md`):
 - `ontologyDoctor.enabled` (true) and `renameSuggestion.enabled` (true) - The Doctor as a whole, and the rename suggestion for a missing column
 - `ontologyDoctor.schedule.enabled` (true), `schedule.quickTimeUtc` ("06:00"), `fullWeekday` (0 = Sunday, 0-6), `fullTimeUtc` ("02:00") - Scheduled check-ups, UTC, `HH:mm`; `enabled` off does not stop check-ups after a change
@@ -1131,7 +1135,7 @@ Both are set when a session opens, before its configuration is locked, and passe
 ### Adding a New API Endpoint
 1. Create controller method with decorators for auth/RBAC
 2. Add service method with business logic
-3. Update OpenAPI annotations
+3. Update OpenAPI annotations (tag with `@ApiTag`; see `docs/DEVELOPMENT.md`, "Adding New API Endpoints")
 4. Add unit + integration tests
 5. Update API.md if needed
 

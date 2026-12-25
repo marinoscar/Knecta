@@ -252,8 +252,9 @@ Stored shape: `systemSettingsSchema` in `apps/api/src/common/schemas/settings.sc
 | `benchmarks` | Benchmarks | [Benchmarks settings](#benchmarks-settings-benchmarks-epic-237) |
 | `auth` | Password sign-in | [Password settings](#password-settings-authpassword-auth8-epic-381) |
 | `ontologyDoctor` | Ontology Doctor | [Ontology Doctor](#ontology-doctor-ontologydoctor-epic-565) |
+| `apiDocs` | API reference switch | [API reference](#api-reference-apidocs-808) |
 
-`mcp`, `dataAgent`, `semanticModel`, `benchmarks`, `auth` and `ontologyDoctor` are optional in the stored row and `GET` returns them filled with defaults.
+`mcp`, `dataAgent`, `semanticModel`, `benchmarks`, `auth`, `ontologyDoctor` and `apiDocs` are optional in the stored row and `GET` returns them filled with defaults.
 
 ### Field Definitions
 
@@ -654,6 +655,23 @@ The optional `ontologyDoctor` block of system settings (`ontologyDoctorSettingsS
 
 ```json
 { "ontologyDoctor": { "schedule": { "quickTimeUtc": "05:30" }, "full": { "concurrency": 4 } } }
+```
+
+### API reference (`apiDocs`, #808)
+
+The optional `apiDocs` block of system settings (`apiDocsSettingsSchema` in `apps/api/src/common/schemas/settings.schema.ts`) switches the API reference: the Swagger UI page and the OpenAPI document. An administrator changes it at Administration > API reference (`/admin/settings/api-reference`).
+
+| Key | Default | Type | Effect |
+|-----|---------|------|--------|
+| `enabled` | `true` | boolean | Off, `/api/docs`, everything under it, `/api/docs-yaml` and `/api/openapi.json` answer 404 |
+
+- A change applies at once in the API process that made it. Other processes follow within 5 seconds.
+- A stored value that is invalid or cannot be read means off. This differs from the other blocks, which fall back to their defaults. The reference is public, so it is served only when the setting can be read. A row without the block means on.
+- A PUT that leaves `apiDocs` out returns it to the default, which is on. Use PATCH to change other settings and keep the switch as it is.
+- `GET /api/api-docs/status` returns `{ enabled }` to any signed-in user.
+
+```json
+{ "apiDocs": { "enabled": false } }
 ```
 
 ### Audit Trail

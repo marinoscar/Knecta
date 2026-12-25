@@ -2,6 +2,7 @@
 // titles of the outcomes, and one sentence with a next action per error code.
 import { ONTOLOGY_DELETING, hasErrorCode } from '../../../services/errorCodes';
 import type { Ontology, OntologyBuild, OntologyBuildStep, OntologyBuildStepKey } from '../../../types';
+import { CATCHES_UP } from '../../../ui';
 
 const STEP_TITLE: Record<OntologyBuildStepKey, string> = {
   load_graph: 'Load tables and fields',
@@ -133,6 +134,9 @@ export function skippedSearchText(build: OntologyBuild | null | undefined): stri
     ? 'Ready without search by meaning: no embedding provider is set up. Questions and searches match words only. Ask your administrator to add one, then rebuild.'
     : null;
 }
+
+/** After "Connection lost." while a build is followed. */
+export const BUILD_CONNECTION_LOST = `This does not stop the build. ${CATCHES_UP}`;
 
 export const NO_GRAPH = { title: 'No graph was built', body: 'The message above says why and what to do next.' };
 

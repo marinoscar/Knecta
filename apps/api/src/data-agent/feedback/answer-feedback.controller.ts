@@ -11,7 +11,7 @@ import {
   Put,
   Query,
 } from '@nestjs/common';
-import { ApiOperation, ApiParam, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { ApiOperation, ApiParam, ApiQuery, ApiResponse } from '@nestjs/swagger';
 import { Auth } from '../../auth/decorators/auth.decorator';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
@@ -21,12 +21,13 @@ import {
   PutAnswerFeedbackDto,
   UpdateAnswerFeedbackReviewDto,
 } from './answer-feedback.dto';
+import { ApiTag } from '../../openapi/api-tags';
 
 /**
  * Feedback on an answer (DA4.18): the chat owner's own rating of one
  * assistant message.
  */
-@ApiTags('Data Agent')
+@ApiTag('ANSWER_FEEDBACK')
 @Controller('data-agent/chats/:chatId/messages/:messageId/feedback')
 export class AnswerFeedbackController {
   constructor(private readonly service: AnswerFeedbackService) {}
@@ -34,7 +35,7 @@ export class AnswerFeedbackController {
   @Put()
   @Auth({ permissions: [PERMISSIONS.DATA_AGENT_WRITE] })
   @ApiOperation({
-    summary: 'Rate an answer (chat owner, data_agent:write)',
+    summary: 'Rate an answer',
     description:
       'Creates or replaces your feedback on one finished assistant message of your own chat. `down` needs a reason; `up` takes no reason or comment; the comment is at most 1,000 characters. `reviewRequested: true` puts it in the review queue (status `open`). Benchmark trial chats answer 409 BENCHMARK_CHAT_NO_FEEDBACK. Audited as data_agent.feedback_recorded (ids and the rating).',
   })
@@ -56,7 +57,7 @@ export class AnswerFeedbackController {
   @Delete()
   @Auth({ permissions: [PERMISSIONS.DATA_AGENT_WRITE] })
   @HttpCode(HttpStatus.NO_CONTENT)
-  @ApiOperation({ summary: 'Remove your feedback on an answer (chat owner, data_agent:write). Audited as data_agent.feedback_removed.' })
+  @ApiOperation({ summary: 'Remove your rating of an answer', description: 'Only for an answer in your own chat. Audited as data_agent.feedback_removed.' })
   @ApiParam({ name: 'chatId', type: String, format: 'uuid' })
   @ApiParam({ name: 'messageId', type: String, format: 'uuid' })
   @ApiResponse({ status: 204, description: 'Removed' })
@@ -76,14 +77,14 @@ export class AnswerFeedbackController {
  * evidence summary, the rating, reason and comment of each item. Benchmark
  * trial chats are excluded. Nothing here creates a verified query.
  */
-@ApiTags('Ontologies')
+@ApiTag('ANSWER_FEEDBACK')
 @Controller('ontologies/:id/answer-feedback')
 export class AnswerFeedbackReviewController {
   constructor(private readonly service: AnswerFeedbackService) {}
 
   @Get()
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
-  @ApiOperation({ summary: 'Review queue of answer feedback (ontologies:write)' })
+  @ApiOperation({ summary: 'List the answer feedback to review', description: 'The review queue: the answers people rated, with the question, final SQL, rating, reason and comment.' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiQuery({ name: 'page', required: false, type: Number })
   @ApiQuery({ name: 'pageSize', required: false, type: Number })
@@ -99,7 +100,7 @@ export class AnswerFeedbackReviewController {
   @Patch(':feedbackId')
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
   @ApiOperation({
-    summary: 'Set the review status of answer feedback (ontologies:write)',
+    summary: 'Set the review status of answer feedback',
     description:
       '`resolved` and `dismissed` record who and when; `open` and `none` clear it. Audited as data_agent.feedback_reviewed (ids and statuses).',
   })

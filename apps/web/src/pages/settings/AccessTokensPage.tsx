@@ -3,6 +3,7 @@
 // Delete a revoked or expired one for good. Both are confirmed.
 import AddIcon from '@mui/icons-material/Add';
 import KeyOutlinedIcon from '@mui/icons-material/KeyOutlined';
+import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import { Box, Button, Paper, Stack, Typography } from '@mui/material';
 import { useState } from 'react';
 
@@ -13,7 +14,9 @@ import { SettingsPage } from '../../components/settings/SettingsPage';
 import { settingsCard } from '../../components/settings/registry';
 import { useSaveFeedback } from '../../components/settings/useSaveFeedback';
 import { USER_SETTINGS_HUB_PATH, USER_SETTINGS_HUB_TITLE, USER_SETTINGS_SECTIONS } from '../../config/userSettingsSections';
+import { useApiReferenceEnabled } from '../../hooks/useApiReferenceEnabled';
 import { usePersonalAccessTokens } from '../../hooks/usePersonalAccessTokens';
+import { API_REFERENCE_PATH } from '../../services/apiDocs';
 import { patStatus, type CreatePatResponse, type PatStatus, type PersonalAccessToken } from '../../types/pat';
 import { EmptyState, ErrorBanner, ListSkeleton, ResponsiveList, StatusChip, useConfirm, type Column } from '../../ui';
 import { formatRelativeTime } from '../../utils/formatRelativeTime';
@@ -43,6 +46,7 @@ export default function AccessTokensPage() {
   const confirm = useConfirm();
   const { succeed, fail, feedback } = useSaveFeedback();
   const { tokens, error, fetchTokens, createToken, revokeToken, deleteToken } = usePersonalAccessTokens();
+  const showReference = useApiReferenceEnabled();
   const [createOpen, setCreateOpen] = useState(false);
   const [revealed, setRevealed] = useState<string | null>(null);
   // The row whose revoke or delete is in flight: its buttons are disabled.
@@ -165,13 +169,24 @@ export default function AccessTokensPage() {
     <SettingsPage
       card={settingsCard(USER_SETTINGS_SECTIONS, PATH)}
       back={{ to: USER_SETTINGS_HUB_PATH, label: USER_SETTINGS_HUB_TITLE }}
-      width="default"
+      width="wide"
       primary={{ key: 'create', label: 'Create token', Icon: AddIcon, onClick: () => setCreateOpen(true) }}
     >
       <Paper variant="outlined" component="section" sx={{ p: { xs: 2, sm: 3 }, minWidth: 0 }}>
-        <Typography color="text.secondary" sx={{ mb: 2 }}>
+        <Typography color="text.secondary" sx={{ mb: showReference ? 1 : 2 }}>
           Create tokens to call the Knecta API from scripts, the CLI or CI. A token has your full permissions.
         </Typography>
+        {showReference && (
+          <Button
+            href={API_REFERENCE_PATH}
+            target="_blank"
+            rel="noopener noreferrer"
+            endIcon={<OpenInNewIcon />}
+            sx={{ minHeight: 44, ml: -1, mb: 1 }}
+          >
+            Open the API reference
+          </Button>
+        )}
         <ErrorBanner error={error} onRetry={fetchTokens} />
         {tokens === null && !error && <ListSkeleton rows={2} />}
         {tokens !== null && tokens.length === 0 && (

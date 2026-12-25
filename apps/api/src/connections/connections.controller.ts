@@ -12,7 +12,6 @@ import {
   HttpStatus,
 } from '@nestjs/common';
 import {
-  ApiTags,
   ApiOperation,
   ApiResponse,
   ApiParam,
@@ -27,15 +26,16 @@ import { CreateConnectionDto } from './dto/create-connection.dto';
 import { UpdateConnectionDto } from './dto/update-connection.dto';
 import { ConnectionQueryDto } from './dto/connection-query.dto';
 import { TestConnectionDto } from './dto/test-connection.dto';
+import { ApiTag } from '../openapi/api-tags';
 
-@ApiTags('Connections')
+@ApiTag('CONNECTIONS')
 @Controller('connections')
 export class ConnectionsController {
   constructor(private readonly connectionsService: ConnectionsService) {}
 
   @Get()
   @Auth({ permissions: [PERMISSIONS.CONNECTIONS_READ] })
-  @ApiOperation({ summary: 'List data connections' })
+  @ApiOperation({ summary: 'List connections' })
   @ApiQuery({ name: 'page', required: false, type: Number })
   @ApiQuery({ name: 'pageSize', required: false, type: Number })
   @ApiQuery({ name: 'search', required: false, type: String })
@@ -49,7 +49,7 @@ export class ConnectionsController {
 
   @Get(':id')
   @Auth({ permissions: [PERMISSIONS.CONNECTIONS_READ] })
-  @ApiOperation({ summary: 'Get connection by ID' })
+  @ApiOperation({ summary: 'Get a connection' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiResponse({ status: 200, description: 'Connection found, with `capabilities.discovery`' })
   @ApiResponse({ status: 404, description: 'Connection not found' })
@@ -59,7 +59,7 @@ export class ConnectionsController {
 
   @Post()
   @Auth({ permissions: [PERMISSIONS.CONNECTIONS_WRITE] })
-  @ApiOperation({ summary: 'Create a new connection' })
+  @ApiOperation({ summary: 'Create a connection' })
   @ApiResponse({ status: 201, description: 'Connection created' })
   @ApiResponse({ status: 400, description: 'Invalid request data' })
   async create(
@@ -111,7 +111,7 @@ export class ConnectionsController {
 
   @Post('test')
   @Auth({ permissions: [PERMISSIONS.CONNECTIONS_TEST] })
-  @ApiOperation({ summary: 'Test new connection parameters without saving' })
+  @ApiOperation({ summary: 'Test connection settings without saving them' })
   @ApiResponse({ status: 200, description: 'Test result: `success`, `message`, `latencyMs` and, for PostgreSQL, the `database` it opened' })
   @ApiResponse({ status: 400, description: 'Invalid request data' })
   async testNew(@Body() dto: TestConnectionDto) {
@@ -120,7 +120,7 @@ export class ConnectionsController {
 
   @Post(':id/test')
   @Auth({ permissions: [PERMISSIONS.CONNECTIONS_TEST] })
-  @ApiOperation({ summary: 'Test an existing connection' })
+  @ApiOperation({ summary: 'Test a saved connection' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiResponse({ status: 200, description: 'Test result: `success`, `message`, `latencyMs` and, for PostgreSQL, the `database` it opened' })
   @ApiResponse({ status: 404, description: 'Connection not found' })

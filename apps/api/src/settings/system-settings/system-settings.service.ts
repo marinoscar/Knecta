@@ -19,6 +19,7 @@ import {
   resolveAuthSettings,
   resolveSemanticModelSettings,
   resolveOntologyDoctorSettings,
+  resolveApiDocsSettings,
   mergeGuardSettings,
   mergeOntologyDoctorSettings,
   mergeSemanticModelSettings,
@@ -58,7 +59,21 @@ function refusePasswordSwitchChange(requested: boolean | undefined, stored: bool
 export class SystemSettingsService {
   private readonly logger = new Logger(SystemSettingsService.name);
 
+  private readonly changeListeners: Array<() => void> = [];
+
   constructor(private readonly prisma: PrismaService) {}
+
+  /**
+   * Calls `listener` after a replace or a patch in this process, so a service
+   * that caches a setting can forget it at once.
+   */
+  onChange(listener: () => void): void {
+    this.changeListeners.push(listener);
+  }
+
+  private announceChange(): void {
+    for (const listener of this.changeListeners) listener();
+  }
 
   /**
    * Get system settings
@@ -103,6 +118,7 @@ export class SystemSettingsService {
       auth: resolveAuthSettings(value.auth),
       semanticModel: resolveSemanticModelSettings(value.semanticModel),
       ontologyDoctor: resolveOntologyDoctorSettings(value.ontologyDoctor),
+      apiDocs: resolveApiDocsSettings(value.apiDocs),
       updatedAt: settings.updatedAt,
       updatedBy: settings.updatedByUser,
       version: settings.version,
@@ -162,6 +178,8 @@ export class SystemSettingsService {
       },
     });
 
+    this.announceChange();
+
     // Create audit event
     await this.createAuditEvent(userId, 'system_settings:replace', settings.id, {
       newValue: validated,
@@ -183,6 +201,7 @@ export class SystemSettingsService {
       auth: resolveAuthSettings(value.auth),
       semanticModel: resolveSemanticModelSettings(value.semanticModel),
       ontologyDoctor: resolveOntologyDoctorSettings(value.ontologyDoctor),
+      apiDocs: resolveApiDocsSettings(value.apiDocs),
       updatedAt: settings.updatedAt,
       updatedBy: settings.updatedByUser,
       version: settings.version,
@@ -336,6 +355,13 @@ export class SystemSettingsService {
       merged.ontologyDoctor = current.ontologyDoctor;
     }
 
+    // API reference block (#808): shallow merge over the current (resolved) values
+    if (dto.apiDocs) {
+      merged.apiDocs = { ...current.apiDocs, ...dto.apiDocs };
+    } else if (current.apiDocs) {
+      merged.apiDocs = current.apiDocs;
+    }
+
     // Validate merged result
     const validated = systemSettingsSchema.parse(merged);
 
@@ -352,6 +378,8 @@ export class SystemSettingsService {
         },
       },
     });
+
+    this.announceChange();
 
     // Create audit event
     await this.createAuditEvent(userId, 'system_settings:patch', settings.id, {
@@ -375,6 +403,7 @@ export class SystemSettingsService {
       auth: resolveAuthSettings(value.auth),
       semanticModel: resolveSemanticModelSettings(value.semanticModel),
       ontologyDoctor: resolveOntologyDoctorSettings(value.ontologyDoctor),
+      apiDocs: resolveApiDocsSettings(value.apiDocs),
       updatedAt: settings.updatedAt,
       updatedBy: settings.updatedByUser,
       version: settings.version,
@@ -385,6 +414,12 @@ export class SystemSettingsService {
   private async readStoredValue(): Promise<SystemSettingsValue | undefined> {
     const stored = await this.prisma.systemSettings.findUnique({ where: { key: SETTINGS_KEY } });
     return stored?.value as unknown as SystemSettingsValue | undefined;
+  }
+
+  /** The stored `apiDocs.enabled` switch (#808), true when unset. */
+  async getApiDocsSetting(): Promise<boolean> {
+    const value = await this.readStoredValue();
+    return resolveApiDocsSettings(value?.apiDocs).enabled;
   }
 
   /** The stored `auth.password.enabled` switch (#477), false when unset. */

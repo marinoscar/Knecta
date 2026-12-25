@@ -1156,6 +1156,22 @@ const buildRespond = (id, over) => (method, path) => {
   if (/\/api\/ontologies$/.test(p)) return page(BUILD_ONTOLOGIES);
   return id && p.endsWith(`/ontologies/${id}`) ? { ...BUILD_ONTOLOGIES.find((o) => o.id === id), ...over } : undefined;
 };
+/** The first read answers and the next ones fail, until the page says so; the count starts again for the next picture. */
+let lostBuildReads = 0;
+const BUILD_CONNECTION_LOST = {
+  respond: buildRespond('o-b1'),
+  mock: (method, p) => {
+    if (method !== 'GET' || !/\/ontologies\/o-b1$/.test(p)) return undefined;
+    lostBuildReads += 1;
+    return lostBuildReads === 1 ? undefined : { status: 503, json: { code: 'SERVICE_UNAVAILABLE', message: 'Service unavailable' } };
+  },
+  // Three failed polls: after 3, 6 and 12 seconds.
+  action: async (p) => {
+    await p.getByText('Connection lost.').waitFor({ timeout: 45000 });
+    lostBuildReads = 0;
+    await p.waitForTimeout(500);
+  },
+};
 // Deleting an ontology (#750, #751): the content of docs/ux/mocks/ontology-delete. `states` as for a build.
 const DELETION_STEPS = ['take_out_of_use', 'delete_graph', 'delete_glossary', 'delete_chats', 'delete_rest'];
 const ontologyDeletion = (over, states) => ({
@@ -1673,7 +1689,14 @@ const allowlist = [
   { id: 'a-3', email: 'lena.fischer@example.com', addedBy: { id: 'u-1', email: 'maria.lopez@example.com' }, addedAt: ago(60 * 5), claimedBy: null, claimedAt: null, notes: 'Finance analyst' },
 ];
 const userSettings = { theme: 'light', profile: { displayName: 'Maria Lopez', useProviderImage: true, customImageUrl: null }, defaultProvider: 'p-1', updatedAt: ago(60), version: 3 };
+// Settings > Access tokens: one of each status.
+const accessTokens = [
+  { id: 't-1', name: 'Nightly report script', tokenPrefix: 'pat_9f2c', durationValue: 90, durationUnit: 'days', expiresAt: ago(-60 * 24 * 71), lastUsedAt: ago(60 * 7), createdAt: ago(60 * 24 * 19), revokedAt: null },
+  { id: 't-2', name: 'CI pipeline', tokenPrefix: 'pat_41be', durationValue: 1, durationUnit: 'months', expiresAt: ago(60 * 24 * 4), lastUsedAt: ago(60 * 24 * 5), createdAt: ago(60 * 24 * 34), revokedAt: null },
+  { id: 't-3', name: 'Old laptop', tokenPrefix: 'pat_c07d', durationValue: 180, durationUnit: 'days', expiresAt: ago(-60 * 24 * 100), lastUsedAt: null, createdAt: ago(60 * 24 * 80), revokedAt: ago(60 * 24 * 40) },
+];
 const systemSettings = {
+  apiDocs: { enabled: true },
   ui: { allowUserThemeOverride: true }, features: { dataImports: true, webSearch: false, sharing: true },
   auth: { password: { minLength: 12, blockCommon: true, lockoutThreshold: 5, lockoutMinutes: 15 } },
   agents: {},
@@ -2431,6 +2454,8 @@ function respond(method, path) {
     [/^\/auth\/me$/, () => me],
     [/^\/user-settings$/, () => userSettings],
     [/^\/system-settings$/, () => systemSettings],
+    [/^\/api-docs\/status$/, () => ({ enabled: true })],
+    [/^\/pat$/, () => accessTokens],
     [/^\/users$/, () => page(users)],
     [/^\/allowlist$/, () => page(allowlist)],
     [/^\/connections$/, () => page(connections)],
@@ -2957,6 +2982,7 @@ const SHOTS = [
   // The progress and outcome of an ontology build (#695; mocks in docs/ux/mocks/ontology-build).
   { name: 'ontologies-building', path: '/ontologies', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, respond: buildRespond() },
   { name: 'ontology-build-running', path: '/ontologies/o-b1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, respond: buildRespond('o-b1') },
+  { name: 'ontology-build-connection-lost', path: '/ontologies/o-b1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, ...BUILD_CONNECTION_LOST },
   { name: 'ontology-build-rebuilding', path: '/ontologies/o-b2', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 2000, respond: buildRespond('o-b2') },
   { name: 'ontology-build-partial', path: '/ontologies/o-b3', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 2000, respond: buildRespond('o-b3') },
   { name: 'ontology-build-retrying', path: '/ontologies/o-b3', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 2000, respond: buildRespond('o-b3', { build: BUILDS.retrying }) },
@@ -3252,6 +3278,10 @@ const SHOTS = [
   { name: 'admin-diagnostics-empty', path: '/admin/settings/diagnostics', viewports: ['desktop', 'phone'], modes: ['dark'] },
   { name: 'admin-diagnostics-export', path: '/admin/settings/diagnostics?ontology=o-1&outcome=answer', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, action: async (p) => { await p.getByRole('button', { name: 'Export' }).click(); await p.getByRole('menuitemradio', { name: /^Full/ }).click(); await p.waitForTimeout(400); } },
   { name: 'admin-agents-diagnostics', path: '/admin/settings/agents', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, action: async (p) => { await p.getByRole('heading', { name: 'Diagnostics', exact: true }).evaluate((el) => el.scrollIntoView({ block: 'start' })); await p.waitForTimeout(400); } },
+  // The API reference switch (#808), on and off, and the tokens page that links to the reference.
+  { name: 'admin-api-reference', path: '/admin/settings/api-reference', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
+  { name: 'admin-api-reference-off', path: '/admin/settings/api-reference', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true, respond: (method, path) => (/\/system-settings$/.test(path) ? { ...systemSettings, apiDocs: { enabled: false } } : undefined) },
+  { name: 'settings-access-tokens', path: '/settings/tokens', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
   { name: 'admin-about', path: '/admin/settings/about', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], fullPage: true },
   { name: 'rail-collapsed', path: '/semantic-models', viewports: ['tablet'], modes: ['light', 'dark'] },
   { name: 'phone-more-sheet', path: '/', viewports: ['phone'], modes: ['light', 'dark'], action: async (p) => { await p.getByRole('button', { name: /more destinations/i }).click(); await p.waitForTimeout(400); } },

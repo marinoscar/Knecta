@@ -1,5 +1,5 @@
 import { Body, Controller, Get, Headers, Param, ParseUUIDPipe, Post } from '@nestjs/common';
-import { ApiHeader, ApiOperation, ApiParam, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { ApiHeader, ApiOperation, ApiParam, ApiResponse } from '@nestjs/swagger';
 import { Auth } from '../../auth/decorators/auth.decorator';
 import { AcceptsLargeBody, LARGE_BODY_413, LARGE_BODY_DESCRIPTION } from '../../common/body-limit/large-body';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
@@ -9,9 +9,10 @@ import { CreateRegenerationRunDto } from '../dto/create-regeneration-run.dto';
 import { parseModelVersion } from '../elements/semantic-model-elements.service';
 import { assertMayNameConnection } from '../sources/source-choice';
 import { SemanticModelRegenerationService } from './regeneration.service';
+import { ApiTag } from '../../openapi/api-tags';
 
 /** SMQ.16 (#324): regenerate part of a semantic model, and its schema drift. */
-@ApiTags('Semantic Models')
+@ApiTag('MODEL_RUNS')
 @Controller('semantic-models')
 export class SemanticModelRegenerationController {
   constructor(private readonly service: SemanticModelRegenerationService) {}
@@ -20,7 +21,7 @@ export class SemanticModelRegenerationController {
   @AcceptsLargeBody()
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_GENERATE] })
   @ApiOperation({
-    summary: 'Regenerate part of a semantic model (semantic_models:generate)',
+    summary: 'Create a run that regenerates part of a semantic model',
     description:
       'Creates a pending run bound to the model; `POST /semantic-models/runs/:runId/stream` executes it. ' +
       'Body `{ scope: datasets | failed_tables | new_tables, datasets?, tables?, instructions?, includeMetrics?, contextMode?, context?, saveContext? }`. ' +
@@ -67,9 +68,10 @@ export class SemanticModelRegenerationController {
   }
 
   @Get(':id/drift')
+  @ApiTag('SEMANTIC_MODELS')
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
   @ApiOperation({
-    summary: 'Compare a semantic model with the live catalog (semantic_models:read)',
+    summary: 'Compare a semantic model with the live catalog',
     description:
       'New tables in the model schemas, removed tables, new columns, removed columns and changed column types. ' +
       'Read-only catalog listings, no model call. A listing that fails is reported inconclusive with a reason code. ' +

@@ -1,9 +1,11 @@
-import { describe, it, expect, vi } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { server } from '../../mocks/server';
 import { render } from '../../utils/test-utils';
+import * as api from '../../../services/api';
+import { POLL_MS } from '../../../hooks/usePolling';
 import { ValueIndexStatus, connectionProblems } from '../../../components/ontologies/ValueIndexStatus';
 
 const API = '*/api/ontologies/onto-1/values';
@@ -120,5 +122,42 @@ describe('ValueIndexStatus over several connections (#648)', () => {
     render(<ValueIndexStatus ontologyId="onto-1" canRefresh />);
     await screen.findByText('Values: 4 fields · just now');
     expect(screen.queryByRole('list')).not.toBeInTheDocument();
+  });
+});
+
+describe('ValueIndexStatus when a poll fails (#814)', () => {
+  const running = status({ state: 'running', progress: { fieldsDone: 3, fieldsTotal: 10, startedAt: new Date().toISOString() } });
+  const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it('keeps the chip and goes on polling, shows the notice after 3 failures and clears it', async () => {
+    const read = vi.spyOn(api, 'getOntologyValueIndex').mockResolvedValueOnce(running as never).mockRejectedValue(new Error('down'));
+    render(<ValueIndexStatus ontologyId="onto-1" canRefresh />);
+    await advance(0);
+    expect(screen.getByText('Values: indexing 3/10')).toBeInTheDocument();
+
+    await advance(POLL_MS);
+    await advance(POLL_MS * 2);
+    expect(read).toHaveBeenCalledTimes(3);
+    expect(screen.getByText('Values: indexing 3/10')).toBeInTheDocument();
+    expect(screen.queryByText('Connection lost.')).not.toBeInTheDocument();
+
+    await advance(POLL_MS * 4);
+    expect(screen.getByText('Values: indexing 3/10')).toBeInTheDocument();
+    expect(screen.getByText('Connection lost.').closest('[role="status"]')).toHaveTextContent('This does not stop the indexing of the values.');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+    read.mockResolvedValue(status() as never);
+    await advance(15_000);
+    expect(screen.getByText('Values: 4 fields · just now')).toBeInTheDocument();
+    expect(screen.queryByText('Connection lost.')).not.toBeInTheDocument();
   });
 });

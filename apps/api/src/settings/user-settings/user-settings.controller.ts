@@ -7,7 +7,6 @@ import {
   Headers,
 } from '@nestjs/common';
 import {
-  ApiTags,
   ApiOperation,
   ApiResponse,
   ApiHeader,
@@ -22,15 +21,16 @@ import {
   PatchUserSettingsDto,
 } from '../dto/update-user-settings.dto';
 import { UserSettingsResponseDto } from '../dto/user-settings-response.dto';
+import { ApiTag } from '../../openapi/api-tags';
 
-@ApiTags('User Settings')
+@ApiTag('USER_SETTINGS')
 @Controller('user-settings')
 export class UserSettingsController {
   constructor(private readonly userSettingsService: UserSettingsService) {}
 
   @Get()
   @Auth({ permissions: [PERMISSIONS.USER_SETTINGS_READ] })
-  @ApiOperation({ summary: 'Get current user settings' })
+  @ApiOperation({ summary: 'Get your settings' })
   @ApiResponse({
     status: 200,
     description: 'User settings',
@@ -42,7 +42,7 @@ export class UserSettingsController {
 
   @Put()
   @Auth({ permissions: [PERMISSIONS.USER_SETTINGS_WRITE] })
-  @ApiOperation({ summary: 'Replace user settings' })
+  @ApiOperation({ summary: 'Replace your settings' })
   @ApiResponse({
     status: 200,
     description: 'Updated settings',
@@ -58,7 +58,7 @@ export class UserSettingsController {
 
   @Patch()
   @Auth({ permissions: [PERMISSIONS.USER_SETTINGS_WRITE] })
-  @ApiOperation({ summary: 'Partially update user settings' })
+  @ApiOperation({ summary: 'Update some of your settings' })
   @ApiHeader({
     name: 'If-Match',
     description: 'Expected version for optimistic concurrency',

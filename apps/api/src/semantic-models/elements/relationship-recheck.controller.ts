@@ -1,14 +1,15 @@
 import { Controller, Headers, HttpCode, HttpStatus, Param, ParseUUIDPipe, Post } from '@nestjs/common';
-import { ApiHeader, ApiOperation, ApiParam, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { ApiHeader, ApiOperation, ApiParam, ApiResponse } from '@nestjs/swagger';
 import { Auth } from '../../auth/decorators/auth.decorator';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { parseModelVersion } from './semantic-model-elements.service';
 import { RelationshipRecheckService } from './relationship-recheck.service';
 import { MetricRecheckService } from './metric-recheck.service';
+import { ApiTag } from '../../openapi/api-tags';
 
 /** SMQ.13 (#321): run the proof of one relationship again; #563: or the checks of one metric. */
-@ApiTags('Semantic Models')
+@ApiTag('MODEL_ELEMENTS')
 @Controller('semantic-models/:id/elements')
 export class RelationshipRecheckController {
   constructor(

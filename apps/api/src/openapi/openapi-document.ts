@@ -1,6 +1,14 @@
 import type { INestApplication } from '@nestjs/common';
 import { DocumentBuilder, SwaggerModule, type OpenAPIObject } from '@nestjs/swagger';
 import { parseCommit } from '../about/about.service';
+import {
+  describeCredentials,
+  PAT_SCHEME,
+  PAT_SCHEME_TEXT,
+  WEB_SESSION_SCHEME,
+  WEB_SESSION_SCHEME_TEXT,
+} from './api-credentials';
+import { documentTagGroups, documentTags } from './api-tags';
 import { applyZodSwaggerPatch } from './zod-swagger.patch';
 
 /** Version of a build that has no recorded commit ("Not recorded" on the About page). */
@@ -12,18 +20,18 @@ export function buildOpenApiDocument(app: INestApplication): OpenAPIObject {
 
   const config = new DocumentBuilder()
     .setTitle('Knecta API')
-    .setDescription('REST API of Knecta. The version is the deployed git commit.')
     .setVersion(parseCommit(process.env.KNECTA_GIT_SHA) ?? UNRECORDED_VERSION)
+    .addBearerAuth({ type: 'http', scheme: 'bearer', bearerFormat: 'pat_...', description: PAT_SCHEME_TEXT }, PAT_SCHEME)
     .addBearerAuth(
-      {
-        type: 'http',
-        scheme: 'bearer',
-        bearerFormat: 'JWT',
-        description: 'Enter JWT token',
-      },
-      'JWT-auth',
+      { type: 'http', scheme: 'bearer', bearerFormat: 'JWT', description: WEB_SESSION_SCHEME_TEXT },
+      WEB_SESSION_SCHEME,
     )
+    .addExtension('x-tagGroups', documentTagGroups())
     .build();
 
-  return SwaggerModule.createDocument(app, config);
+  // Without autoTagControllers: false an operation without a tag would get one named after its class
+  const document = SwaggerModule.createDocument(app, config, { autoTagControllers: false });
+  document.tags = documentTags();
+  describeCredentials(document);
+  return document;
 }
