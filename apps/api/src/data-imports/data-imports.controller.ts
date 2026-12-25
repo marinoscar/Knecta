@@ -26,6 +26,7 @@ import { FastifyRequest } from 'fastify';
 import { Auth } from '../auth/decorators/auth.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { PERMISSIONS } from '../common/constants/roles.constants';
+import { DataImportRunResponseDto } from './dto/import-run-response.dto';
 import { DataImportsService } from './data-imports.service';
 import {
   UpdateImportDto,
@@ -115,7 +116,7 @@ export class DataImportsController {
   @ApiOperation({
     summary: 'Get an import run',
     description:
-      'Poll it to follow a run. progress is { phase, tablesDone, tablesTotal, rowsDone }, with code when the run failed.',
+      'Poll it to follow a run. progress has its steps, percent and end; phase, tablesDone, tablesTotal and code in it are deprecated.',
   })
   @ApiParam({ name: 'runId', type: String, format: 'uuid' })
   @ApiBareData(DataImportRunSchema, { description: 'Run found' })
@@ -130,7 +131,7 @@ export class DataImportsController {
   @HttpCode(HttpStatus.ACCEPTED)
   @ApiOperation({
     summary: 'Cancel an import run',
-    description: 'Only a pending or active run. The work stops before its next table or phase.',
+    description: 'Only a live run. It ends at once, also while the file is being read.',
   })
   @ApiParam({ name: 'runId', type: String, format: 'uuid' })
   @ApiBareData(DataImportRunSchema, { status: 202, description: 'Run cancelled' })
@@ -159,7 +160,7 @@ export class DataImportsController {
 
   @Get()
   @Auth({ permissions: [PERMISSIONS.DATA_IMPORTS_READ] })
-  @ApiOperation({ summary: 'List data imports' })
+  @ApiOperation({ summary: 'List data imports', description: 'Each with liveRun: its live run, or null.' })
   @ApiQuery({ name: 'page', required: false, type: Number })
   @ApiQuery({ name: 'pageSize', required: false, type: Number })
   @ApiQuery({ name: 'search', required: false, type: String })
@@ -186,7 +187,7 @@ export class DataImportsController {
 
   @Get(':id')
   @Auth({ permissions: [PERMISSIONS.DATA_IMPORTS_READ] })
-  @ApiOperation({ summary: 'Get a data import', description: 'liveRun is its pending or active run, or null.' })
+  @ApiOperation({ summary: 'Get a data import', description: 'liveRun is its live run, as GET runs/{runId} returns it, or null.' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiBareData(DataImportDetailSchema, { description: 'Import found' })
   @ApiResponse({ status: 404, description: 'Import not found' })
@@ -213,6 +214,7 @@ export class DataImportsController {
   @ApiBareData(SheetPreviewSchema, { status: 201, description: 'Sheet preview data' })
   @ApiResponse({ status: 400, description: 'Not an Excel file or invalid request' })
   @ApiResponse({ status: 404, description: 'Import not found' })
+  @ApiResponse({ status: 422, description: 'FILE_TOO_COMPLEX: reading the file needs more memory than allowed; FILE_READER_STOPPED' })
   async getSheetPreview(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: PreviewRequestDto,

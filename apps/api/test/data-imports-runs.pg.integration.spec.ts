@@ -1,7 +1,9 @@
 /**
- * #818: a data import outlives its connection, Cancel stops it, one run is live
- * at a time and a failure has one shape. Real PostgreSQL, real HTTP server, real
- * Excel reading and Parquet writing; only the object storage is fake.
+ * #818, #823: a data import starts by itself and needs no connection, Cancel
+ * stops it, one run is live at a time, a new run leaves the result of the one
+ * before alone until it ends well, and a failure has one shape. Real PostgreSQL,
+ * real HTTP server, real reading (in its thread) and Parquet writing; only the
+ * object storage is fake.
  *
  * Opt-in: runs only when DATA_IMPORT_RUNS_IT_DATABASE names a database with all
  * migrations applied (POSTGRES_HOST / POSTGRES_PORT / POSTGRES_USER /
@@ -19,14 +21,16 @@ import * as http from 'http';
 import type { AddressInfo } from 'net';
 import { join } from 'path';
 import * as XLSX from 'xlsx';
+import { JobRecorder } from '../src/common/jobs/job-recorder';
+import type { JobStep } from '../src/common/jobs/job-steps';
 import { JwtAuthGuard } from '../src/auth/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../src/auth/guards/permissions.guard';
 import { RolesGuard } from '../src/auth/guards/roles.guard';
 import { HttpExceptionFilter } from '../src/common/filters/http-exception.filter';
 import { DataImportsStreamController } from '../src/data-imports/data-imports-stream.controller';
 import { DataImportsController } from '../src/data-imports/data-imports.controller';
-import { DataImportsParser } from '../src/data-imports/data-imports.parser';
 import { DataImportsService } from '../src/data-imports/data-imports.service';
+import { ImportFileReader } from '../src/data-imports/import-file-reader.service';
 import { LiveImportRunsService } from '../src/data-imports/live-import-runs.service';
 import type { PrismaService } from '../src/prisma/prisma.service';
 
@@ -61,6 +65,9 @@ describeIfDb('data import runs (PostgreSQL)', () => {
   let port: number;
   const importIds: string[] = [];
 
+  /** The table files in the storage. */
+  const files = new Set<string>();
+  const filesOf = (importId: string) => [...files].filter((key) => key.includes(importId)).sort();
   /** Keys of the Parquet uploads that were started. */
   let tableUploads: string[] = [];
   let uploadGate: Promise<void> | null = null;
@@ -72,8 +79,14 @@ describeIfDb('data import runs (PostgreSQL)', () => {
       tableUploads.push(key);
       if (uploadDelayMs) await sleep(uploadDelayMs);
       if (uploadGate) await uploadGate;
+      files.add(key);
     }),
-    deleteByPrefix: jest.fn(async () => 0),
+    delete: jest.fn(async (key: string) => void files.delete(key)),
+    deleteByPrefix: jest.fn(async (prefix: string) => {
+      const gone = [...files].filter((key) => key.startsWith(prefix));
+      gone.forEach((key) => files.delete(key));
+      return gone.length;
+    }),
   };
   /** Opened after every test, so no run is left waiting. */
   let opens: Array<() => void> = [];
@@ -88,7 +101,7 @@ describeIfDb('data import runs (PostgreSQL)', () => {
     userId = (await prisma.user.create({ data: { email: `lucia.ramirez-${randomUUID()}@example.com` } })).id;
 
     const db = prisma as unknown as PrismaService;
-    service = new DataImportsService(db, { get: () => undefined } as never, storage as never, new DataImportsParser(), new LiveImportRunsService(db));
+    service = new DataImportsService(db, { get: () => undefined } as never, storage as never, new ImportFileReader(), new LiveImportRunsService(db));
     const signedIn = {
       canActivate: (context: { switchToHttp(): { getRequest(): { user?: unknown } } }) => {
         context.switchToHttp().getRequest().user = { id: userId };
@@ -187,7 +200,7 @@ describeIfDb('data import runs (PostgreSQL)', () => {
   const ended = (runId: string) => until(async () => (await runRow(runId)).completedAt && runRow(runId));
 
   /**
-   * Stops the worker inside a phase until `open`: inside the first upload for
+   * Stops the next worker inside a phase until `open`: inside the first upload for
    * `uploading`, just after the phase is written for the others.
    */
   function holdAt(phase: Phase) {
@@ -197,11 +210,10 @@ describeIfDb('data import runs (PostgreSQL)', () => {
     if (phase === 'uploading') {
       uploadGate = held.opened;
     } else {
-      const target = service as unknown as { updateLiveRun(client: unknown, runId: string, data: { status?: string }): Promise<void> };
-      const write = target.updateLiveRun.bind(service);
-      jest.spyOn(target, 'updateLiveRun').mockImplementation(async (client, runId, data) => {
-        await write(client, runId, data);
-        if (data.status !== phase) return;
+      const stepStarted = JobRecorder.prototype.stepStarted;
+      jest.spyOn(JobRecorder.prototype, 'stepStarted').mockImplementation(async function (this: JobRecorder, key, total) {
+        await stepStarted.call(this, key, total);
+        if (key !== phase) return;
         inside = true;
         await held.opened;
       });
@@ -226,8 +238,8 @@ describeIfDb('data import runs (PostgreSQL)', () => {
 
   it('refuses a second run while one works, and keeps its row', async () => {
     const { id: importId } = await newImport();
-    const runId = await newRun(importId);
     const hold = holdAt('uploading');
+    const runId = await newRun(importId);
     const first = stream(runId);
     await hold.reached();
     const before = await runRow(runId);
@@ -241,32 +253,70 @@ describeIfDb('data import runs (PostgreSQL)', () => {
     expect((await runRow(runId)).status).toBe('completed');
   });
 
-  it('refuses a second stream with a JSON 409, and shows the live run on the import', async () => {
+  it('shows the live run on the import and in the list', async () => {
     const { id: importId } = await newImport();
-    const runId = await newRun(importId);
     const hold = holdAt('uploading');
-    const first = stream(runId);
+    const runId = await newRun(importId);
     await hold.reached();
 
-    const second = await call('POST', `/data-imports/runs/${runId}/stream`);
+    const listed = (await service.list({ page: 1, pageSize: 100, sortBy: 'createdAt', sortOrder: 'desc' } as never)).items.find((i: { id: string }) => i.id === importId);
+    for (const shown of [(await call('GET', `/data-imports/${importId}`)).body.data, listed]) {
+      expect(shown.status).toBe('importing');
+      expect(shown.liveRun).toMatchObject({ id: runId, status: 'uploading', progress: { kind: 'import', status: 'running', stepIndex: 3, canCancel: true } });
+      expect(shown.liveRun).not.toHaveProperty('claimToken');
+      expect(shown.liveRun).not.toHaveProperty('heartbeatAt');
+      expect(shown.liveRun).not.toHaveProperty('createdByUser');
+    }
+    hold.open();
+    await ended(runId);
+    expect((await call('GET', `/data-imports/${importId}`)).body.data.liveRun).toBeNull();
+  });
 
-    expect(second.status).toBe(409);
-    expect(second.body.code).toBe('IMPORT_RUN_ALREADY_EXECUTING');
-    const shown = (await call('GET', `/data-imports/${importId}`)).body.data;
-    expect(shown.liveRun).toMatchObject({ id: runId, status: 'uploading' });
-    expect(shown.liveRun).not.toHaveProperty('claimToken');
-    expect(shown.liveRun).not.toHaveProperty('heartbeatAt');
+  // ─── The live view ────────────────────────────────────────────────────────
+
+  it('sends the run as it is, its events and its end to every client', async () => {
+    const { id: importId } = await newImport();
+    const hold = holdAt('converting');
+    const runId = await newRun(importId);
+    await hold.reached();
+    const [first, second] = [stream(runId), stream(runId)];
+    await until(() => first.events().length > 0 && second.events().length > 0);
+    second.request.destroy();
     hold.open();
     await first.done;
-    expect((await call('GET', `/data-imports/${importId}`)).body.data.liveRun).toBeNull();
+
+    const events = first.events();
+    expect(events[0]).toMatchObject({ type: 'progress', data: { id: runId, status: 'converting', progress: { stepIndex: 2 } } });
+    expect(events.filter((e) => e.type === 'table_complete')).toHaveLength(3);
+    const percents = events.filter((e) => e.type === 'progress').map((e) => e.data.progress.percent);
+    expect(percents).toEqual([...percents].sort((a, b) => a - b));
+    expect(events.at(-1)).toMatchObject({ type: 'run_complete', data: { runId, importId, status: 'ready', totalTables: 3, totalRows: 6 } });
+
+    // Of a run that ended: only its end
+    const late = stream(runId);
+    await late.done;
+    expect(late.events()).toMatchObject([{ type: 'run_complete', data: { runId } }]);
+    expect((await call('POST', `/data-imports/runs/${randomUUID()}/stream`)).status).toBe(404);
+  });
+
+  it('shows a run of another process by its row', async () => {
+    const { id: importId } = await newImport();
+    // Nobody works on it here
+    const { id: runId } = await prisma.dataImportRun.create({ data: { importId, status: 'parsing', createdByUserId: userId } });
+    const client = stream(runId);
+    await until(() => client.events().length > 0);
+    await prisma.dataImportRun.update({ where: { id: runId }, data: { status: 'failed', errorMessage: 'x', progress: { code: 'interrupted' }, completedAt: new Date() } });
+    await client.done;
+    expect(client.events().map((e) => e.type)).toEqual(['progress', 'run_error']);
+    expect(client.events()[1].data).toEqual({ code: 'interrupted', message: 'x' });
   });
 
   // ─── Without a browser ────────────────────────────────────────────────────
 
   it.each(['converting', 'uploading'] as const)('completes when the client leaves while %s', async (phase) => {
     const { id: importId } = await newImport();
-    const runId = await newRun(importId);
     const hold = holdAt(phase);
+    const runId = await newRun(importId);
     const client = stream(runId);
     await hold.reached();
 
@@ -280,15 +330,61 @@ describeIfDb('data import runs (PostgreSQL)', () => {
     expect(tableUploads).toHaveLength(3);
   });
 
-  it('runs with nobody listening', async () => {
+  it('completes with no stream request at all', async () => {
     const { id: importId } = await newImport();
-    const runId = await newRun(importId);
+    const created = await call('POST', '/data-imports/runs', { importId });
+    expect(created.body.data).toMatchObject({ status: 'parsing', progress: { status: 'running', stepIndex: 1, stepCount: 4 } });
+    const runId = created.body.data.id;
+    await ended(runId);
 
-    expect(await service.claimRun(runId)).toBe(true);
-    await service.executeImport(runId);
-
-    expect((await runRow(runId)).status).toBe('completed');
+    const shown = (await call('GET', `/data-imports/runs/${runId}`)).body.data;
+    expect(shown).toMatchObject({ status: 'completed', progress: { status: 'completed', percent: 100, rowsDone: 6, errorCode: null, canCancel: false, canRetry: false } });
+    expect(shown.progress.steps).toEqual([
+      { key: 'parsing', state: 'done', done: 3, total: 3, errorCode: null },
+      { key: 'converting', state: 'done', done: 3, total: 3, errorCode: null },
+      { key: 'uploading', state: 'done', done: 3, total: 3, errorCode: null },
+      { key: 'connecting', state: 'done', done: null, total: null, errorCode: null },
+    ]);
     expect((await importRow(importId)).status).toBe('ready');
+  });
+
+  // ─── A new run over the result of another ─────────────────────────────────
+
+  const connectionOf = async (importId: string) => prisma.dataConnection.findUniqueOrThrow({ where: { id: (await importRow(importId)).connectionId! } });
+
+  it('keeps the files and the connection of the last result until the next run ended well', async () => {
+    const { id: importId } = await newImport(['Ventas', 'Costos']);
+    const first = await newRun(importId);
+    await ended(first);
+    const before = await importRow(importId);
+    const prefix = (runId: string) => `data-imports/${importId}/tables/${runId}`;
+    const filesOfFirst = [`${prefix(first)}/costos.parquet`, `${prefix(first)}/ventas.parquet`];
+    expect(filesOf(importId)).toEqual(filesOfFirst);
+    expect((await connectionOf(importId)).options).toMatchObject({ pathPrefix: prefix(first) });
+
+    // One that is cancelled in its first upload, and one that fails
+    const hold = holdAt('uploading');
+    const second = await newRun(importId);
+    await hold.reached();
+    expect(await importRow(importId)).toMatchObject({ outputTables: before.outputTables, connectionId: before.connectionId });
+    await call('POST', `/data-imports/runs/${second}/cancel`);
+    hold.open();
+    uploadGate = null;
+    await prisma.dataImport.update({ where: { id: importId }, data: { config: { sheets: [{ sheetName: 'No existe', hasHeader: true }] } } });
+    await ended(await newRun(importId));
+    expect(await importRow(importId)).toMatchObject({ status: 'failed', outputTables: before.outputTables, connectionId: before.connectionId });
+    await until(() => filesOf(importId).length === 2);
+    expect(filesOf(importId)).toEqual(filesOfFirst);
+    expect((await connectionOf(importId)).options).toMatchObject({ pathPrefix: prefix(first) });
+
+    await prisma.dataImport.update({ where: { id: importId }, data: { config: {} } });
+    const last = await newRun(importId);
+    await ended(last);
+    await until(() => filesOf(importId).length === 2 && !filesOf(importId).includes(filesOfFirst[0]));
+    expect(filesOf(importId)).toEqual([`${prefix(last)}/costos.parquet`, `${prefix(last)}/ventas.parquet`]);
+    // The same connection, so what uses it reads the new files
+    expect((await importRow(importId)).connectionId).toBe(before.connectionId);
+    expect((await connectionOf(importId)).options).toMatchObject({ pathPrefix: prefix(last) });
   });
 
   // ─── Cancel ───────────────────────────────────────────────────────────────
@@ -299,9 +395,9 @@ describeIfDb('data import runs (PostgreSQL)', () => {
     ['connecting', 3],
   ] as const)('stops a run cancelled while %s', async (phase, uploaded) => {
     const { id: importId } = await newImport();
-    const runId = await newRun(importId);
     const connectionsBefore = await connections();
     const hold = holdAt(phase);
+    const runId = await newRun(importId);
     const client = stream(runId);
     await hold.reached();
 
@@ -310,29 +406,46 @@ describeIfDb('data import runs (PostgreSQL)', () => {
     expect([cancelled.status, cancelled.body.data.status]).toEqual([202, 'cancelled']);
     // The run and its import end at once, not when the worker notices
     expect(await importRow(importId)).toMatchObject({ status: 'failed', errorMessage: 'Cancelled' });
-    hold.open();
     await client.done;
+    hold.open();
+    // Long enough for the worker to go on, if it did not stop
+    await sleep(300);
 
-    expect(await runRow(runId)).toMatchObject({ status: 'cancelled', progress: expect.objectContaining({ phase }) });
+    const { progress } = (await call('GET', `/data-imports/runs/${runId}`)).body.data;
+    expect(progress).toMatchObject({ status: 'cancelled', phase });
+    expect(progress.steps.map((step: { state: string }) => step.state)).not.toContain('running');
+    expect(await runRow(runId)).toMatchObject({ status: 'cancelled', claimToken: null });
+    expect(filesOf(importId)).toEqual([]);
     expect(tableUploads).toHaveLength(uploaded);
     expect(await connections()).toBe(connectionsBefore);
     expect(await importRow(importId)).toMatchObject({ status: 'failed', errorMessage: 'Cancelled', connectionId: null, outputTables: null });
     const events = client.events();
-    const phases = ['parsing', 'converting', 'uploading', 'connecting'];
-    expect(events.filter((e) => e.type === 'phase_start').map((e) => e.data.phase)).toEqual(phases.slice(0, phases.indexOf(phase) + 1));
     expect(events.map((e) => e.type)).not.toContain('run_complete');
     expect(events.at(-1)).toEqual({ type: 'run_error', data: { code: 'cancelled', message: 'Cancelled' }, timestamp: expect.any(String) });
   });
 
   it('cancels a run that no worker took', async () => {
     const { id: importId } = await newImport();
-    const runId = await newRun(importId);
+    // As an older version created it
+    const { id: runId } = await prisma.dataImportRun.create({ data: { importId, createdByUserId: userId } });
 
     expect((await call('POST', `/data-imports/runs/${runId}/cancel`)).status).toBe(202);
 
     expect((await runRow(runId)).status).toBe('cancelled');
-    expect((await call('POST', `/data-imports/runs/${runId}/stream`)).status).toBe(400);
     expect(tableUploads).toHaveLength(0);
+  });
+
+  it('stops a run at once while it reads the file', async () => {
+    const { id: importId } = await newImport();
+    const hold = gate();
+    opens.push(hold.open);
+    jest.spyOn(service as never, 'readSourceFile').mockImplementation((async () => (await hold.opened, randomBytes(1000))) as never);
+    const runId = await newRun(importId);
+
+    const cancelled = await call('POST', `/data-imports/runs/${runId}/cancel`);
+
+    expect(cancelled.body.data.progress).toMatchObject({ status: 'cancelled', stepIndex: 1, canRetry: true, canCancel: false });
+    expect(cancelled.body.data.progress.steps[0].state).toBe('waiting');
   });
 
   it('answers 409 to a cancel of a run that ended', async () => {
@@ -346,7 +459,9 @@ describeIfDb('data import runs (PostgreSQL)', () => {
     expect((await runRow(runId)).status).toBe('completed');
     expect((await importRow(importId)).status).toBe('ready');
 
+    const hold = holdAt('uploading');
     const next = await newRun(importId);
+    await hold.reached();
     await call('POST', `/data-imports/runs/${next}/cancel`);
     const twice = await call('POST', `/data-imports/runs/${next}/cancel`);
     expect([twice.status, twice.body.code]).toEqual([409, 'IMPORT_RUN_NOT_LIVE']);
@@ -354,33 +469,39 @@ describeIfDb('data import runs (PostgreSQL)', () => {
 
   it('leaves the next run alone while the cancelled worker is still stopping', async () => {
     const { id: importId } = await newImport();
-    const runId = await newRun(importId);
     const hold = holdAt('uploading');
+    const runId = await newRun(importId);
     const old = stream(runId);
     await hold.reached();
     await call('POST', `/data-imports/runs/${runId}/cancel`);
+    uploadGate = null;
     const next = await newRun(importId);
+    await ended(next);
 
+    // Its upload ends after the next run did, in a folder of its own, which it empties
     hold.open();
     await old.done;
-
-    expect(tableUploads).toHaveLength(1);
-    expect((await runRow(next)).status).toBe('pending');
-    expect((await importRow(importId)).status).toBe('pending');
-    uploadGate = null;
-    await stream(next).done;
+    expect(tableUploads.filter((key) => key.includes(runId))).toHaveLength(1);
+    await until(() => !filesOf(importId).some((key) => key.includes(runId)));
     expect((await runRow(next)).status).toBe('completed');
+    expect((await importRow(importId)).status).toBe('ready');
+    expect(filesOf(importId)).toHaveLength(3);
   });
 
   // ─── Failures ─────────────────────────────────────────────────────────────
 
   it('fails with no_table_converted when no table could be converted', async () => {
     const { id: importId } = await newImport();
+    // Two columns of one name: no table can be made
+    const column = (sourceName: string) => ({ sourceName, outputName: 'dato', outputType: 'VARCHAR', include: true });
+    const sheets = ['Ventas', 'Costos', 'Clientes'].map((sheetName) => ({ sheetName, hasHeader: true, columns: [column('id'), column('nombre')] }));
+    await prisma.dataImport.update({ where: { id: importId }, data: { config: { sheets } } });
+    const hold = holdAt('converting');
     const runId = await newRun(importId);
-    jest.spyOn(DataImportsParser.prototype, 'prepareForParquet').mockImplementation(() => {
-      throw new Error('bad column');
-    });
+    await hold.reached();
     const client = stream(runId);
+    await until(() => client.events().length > 0);
+    hold.open();
     await client.done;
 
     const message = 'None of the tables of this file could be converted.';
@@ -393,14 +514,12 @@ describeIfDb('data import runs (PostgreSQL)', () => {
 
   it('sends any other failure in the same run_error shape', async () => {
     const { id: importId } = await newImport();
+    await prisma.dataImport.update({ where: { id: importId }, data: { config: { sheets: [{ sheetName: 'No existe', hasHeader: true }] } } });
     const runId = await newRun(importId);
-    jest.spyOn(DataImportsParser.prototype, 'parseExcelRange').mockImplementation(() => {
-      throw new Error('unreadable sheet');
-    });
     const client = stream(runId);
     await client.done;
 
-    expect(client.events().at(-1)).toEqual({ type: 'run_error', data: { code: 'import_failed', message: 'unreadable sheet' }, timestamp: expect.any(String) });
+    expect(client.events().at(-1)).toEqual({ type: 'run_error', data: { code: 'import_failed', message: "Sheet 'No existe' not found in workbook" }, timestamp: expect.any(String) });
     expect(await runRow(runId)).toMatchObject({ status: 'failed', progress: expect.objectContaining({ code: 'import_failed' }) });
   });
 
@@ -409,7 +528,6 @@ describeIfDb('data import runs (PostgreSQL)', () => {
   it('writes progress at each phase, and inside a phase at most once a second', async () => {
     const sheets = ['Norte', 'Sur', 'Este', 'Oeste', 'Centro', 'Costa'];
     const { id: importId } = await newImport(sheets);
-    const runId = await newRun(importId);
     await prisma.$executeRawUnsafe('CREATE TABLE IF NOT EXISTS it818_writes (n serial, run_id uuid, status text, progress jsonb, at timestamptz)');
     await prisma.$executeRawUnsafe(
       `CREATE OR REPLACE FUNCTION it818_log() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
@@ -423,19 +541,21 @@ describeIfDb('data import runs (PostgreSQL)', () => {
     try {
       // Six uploads of 400 ms: well over a second in one phase, each table well under it
       uploadDelayMs = 400;
-      await stream(runId).done;
-      const writes = await prisma.$queryRaw<Array<{ status: string; progress: any; at: Date }>>`
+      const runId = await newRun(importId);
+      await ended(runId);
+      const rows = await prisma.$queryRaw<Array<{ status: string; progress: { steps: JobStep[]; rowsDone: number }; at: Date }>>`
         SELECT status, progress, at FROM it818_writes WHERE run_id = ${runId}::uuid ORDER BY n`;
 
-      for (const { progress } of writes) expect(Object.keys(progress).sort()).toEqual(['phase', 'rowsDone', 'tablesDone', 'tablesTotal']);
-      expect([...new Set(writes.map((w) => w.progress.phase))]).toEqual(['parsing', 'converting', 'uploading', 'connecting']);
-      expect(writes.at(-1)).toMatchObject({ status: 'completed', progress: { phase: 'connecting', tablesDone: 6, tablesTotal: 6, rowsDone: 12 } });
+      // Keys, states and counts only
+      for (const { progress } of rows) expect(Object.keys(progress).sort()).toEqual(['rowsDone', 'steps']);
+      expect([...new Set(rows.map((row) => row.status))]).toEqual(['parsing', 'converting', 'uploading', 'connecting']);
+      expect(rows.at(-1)!.progress).toMatchObject({ rowsDone: 12, steps: [{ done: 6, total: 6 }, { done: 6, total: 6 }, { done: 6, total: 6 }, { state: 'done' }] });
 
-      // A write inside a phase: tables were done, and the run did not end with it
-      const inside = writes.map((w, i) => ({ ...w, since: i ? w.at.getTime() - writes[i - 1].at.getTime() : 0 }))
-        .filter((w) => w.status !== 'completed' && w.progress.tablesDone > 0);
+      // A write inside a phase: a table was done, and the phase neither started nor ended with it
+      const inside = rows.map((row, i) => ({ ...row, since: i ? row.at.getTime() - rows[i - 1].at.getTime() : 0 }))
+        .filter((row) => row.progress.steps.some((step) => step.state === 'running' && (step.done ?? 0) > 0));
       for (const write of inside) expect(write.since).toBeGreaterThanOrEqual(950);
-      const uploading = inside.filter((w) => w.progress.phase === 'uploading');
+      const uploading = inside.filter((row) => row.status === 'uploading');
       expect(uploading.length).toBeGreaterThanOrEqual(1);
       expect(uploading.length).toBeLessThan(sheets.length);
     } finally {

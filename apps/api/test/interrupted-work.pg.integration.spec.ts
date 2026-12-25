@@ -20,6 +20,7 @@ import { AnswerEndedError } from '../src/data-agent/chat-deleted';
 import { DataAgentService } from '../src/data-agent/data-agent.service';
 import { LiveAnswersService } from '../src/data-agent/live-answers.service';
 import { DataImportsService } from '../src/data-imports/data-imports.service';
+import type { DataImportStreamEvent } from '../src/data-imports/data-imports.types';
 import { LiveImportRunsService } from '../src/data-imports/live-import-runs.service';
 import type { PrismaService } from '../src/prisma/prisma.service';
 import { createPersistNode } from '../src/semantic-models/agent/nodes/persist-model';
@@ -442,8 +443,10 @@ describeIfDb('Work left running by a stopped process (PostgreSQL integration, #8
   describe('data import run', () => {
     const age = (id: string, at = STALE()) => db.dataImportRun.update({ where: { id }, data: { heartbeatAt: at } });
     async function claimed(a: Process) {
-      const run = await makeImport();
-      await expect(a.imports.claim(run.id)).resolves.toBe(true);
+      const creation = a.imports.creation();
+      const run = await makeImport(creation.row);
+      // Work that ends only when it is stopped
+      creation.start(run, (_job, _state, signal) => new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason))));
       const row = await readImportRun(run.id);
       expect(row).toMatchObject({ status: 'parsing', claimToken: expect.any(String), heartbeatAt: expect.any(Date) });
       return { ...run, token: row.claimToken! };
@@ -476,9 +479,9 @@ describeIfDb('Work left running by a stopped process (PostgreSQL integration, #8
 
       await (a.imports as any).renew(id, token);
       const imports = new DataImportsService(a.prisma, { get: () => undefined } as never, {} as never, {} as never, a.imports);
-      const events: { type: string; data?: any }[] = [];
-      await imports.executeImport(id, (event) => events.push(event));
-      expect(events.at(-1)).toMatchObject({ type: 'run_error', data: { code: 'interrupted', message: LEFT_BEHIND_MESSAGE.interrupted } });
+      const events: DataImportStreamEvent[] = [];
+      await imports.watchRun(id, (event) => events.push(event), new AbortController().signal);
+      expect(events).toMatchObject([{ type: 'run_error', data: { code: 'interrupted', message: LEFT_BEHIND_MESSAGE.interrupted } }]);
       await expect(imports.cancelRun(id)).rejects.toThrow();
       expect(await readImportRun(id)).toEqual(ended);
     });

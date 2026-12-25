@@ -1,37 +1,31 @@
 import type { LeftBehindCode } from '../common/jobs/live-rows';
 
-/**
- * SSE event types emitted during import execution.
- */
+/** Events of the live view of a run. `progress`: the run as `GET runs/:runId` returns it; it comes first, and again after each change. */
 export type DataImportEventType =
-  | 'run_start'
+  | 'progress'
   | 'phase_start'
   | 'phase_complete'
   | 'table_start'
   | 'table_complete'
   | 'table_error'
-  | 'progress'
   | 'run_complete'
   | 'run_error';
 
-/** Why a run ended without a result: `run_error.data.code`, and `progress.code` of a failed run. */
-export type ImportRunErrorCode = 'import_failed' | 'no_table_converted' | 'cancelled' | LeftBehindCode;
+/** Why a run ended without a result: `run_error.data.code`, and `errorCode` of a failed run's progress. */
+export type ImportRunErrorCode =
+  | 'import_failed'
+  | 'no_table_converted'
+  /** The file needs more memory than its reader may use. */
+  | 'file_too_complex'
+  | 'file_reader_stopped'
+  | 'cancelled'
+  | LeftBehindCode;
 
 /** `data` of a `run_error` event. */
 export interface ImportRunError {
   code: ImportRunErrorCode;
   message: string;
 }
-
-/** `DataImportRun.progress`: the counts are those of the phase; `rowsDone` is the rows converted so far. */
-export type ImportRunProgress = {
-  phase: 'parsing' | 'converting' | 'uploading' | 'connecting';
-  tablesDone: number;
-  tablesTotal: number;
-  rowsDone: number;
-  /** Set when the run failed. */
-  code?: ImportRunErrorCode;
-};
 
 export interface DataImportStreamEvent {
   type: DataImportEventType;
