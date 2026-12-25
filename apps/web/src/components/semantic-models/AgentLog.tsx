@@ -26,13 +26,11 @@ import { oneDark } from 'react-syntax-highlighter/dist/esm/styles/prism';
 import type { CheckedRelationship } from '../../services/semanticModelRunProgress';
 import type { RunWithReport } from '../../services/semanticModelRuns';
 import { api } from '../../services/api';
-import { errorFromResponse, fetchWithSession, readBody } from '../../services/http';
-import { readBody } from '../../services/http';
+import { fetchWithSession, readBody } from '../../services/http';
 import { useNotifications } from '../../contexts/NotificationContext';
 import { CATCHES_UP, ConnectionNotice } from '../../ui';
 import { useCancelRun } from './runs/useCancelRun';
 import { RUN_POLL_MS, runFailureText, useFollowRun, type RunEnd } from './runs/useFollowRun';
-import { useRunStart } from './runs/useRunStart';
 import { RunTableName, failedCountWords, runTableName, runTableWords } from './queryEntries';
 
 /** Where a run with a model ends: the model's Run report tab (SMQ.14). */
@@ -76,6 +74,7 @@ export interface AgentLogView {
 
 type StreamEvent =
   | { type: 'run_start' }
+  | { type: 'run_progress'; progress: RunWithReport['progress'] }
   | { type: 'step_start'; step: string; label: string }
   | { type: 'step_end'; step: string }
   | { type: 'progress'; currentTable: number; totalTables: number; tableName: string; phase: 'discover' | 'generate'; percentComplete: number }
@@ -144,27 +143,32 @@ export function AgentLog({ runId, run: initialRun, onRetry, onExit, onViewModel,
   const readerRef = useRef<ReadableStreamDefaultReader<Uint8Array> | null>(null);
   const { canCancel, cancelling, error: cancelError, cancel } = useCancelRun();
 
-  const startStep = (step: string, label: string) => {
+  const startStep = (step: string, label: string, saidByRun = false) => {
     const startTime = new Date().toLocaleTimeString();
+    const streaming = streamRef.current !== 'closed';
     // Mark previous sections as inactive
     setSections((prev) => {
       const last = prev[prev.length - 1];
+      // An open stream tells every step but the one that ran when it opened
+      if (saidByRun && last && (streaming || last.step === step)) return prev;
       // Told by both the run and the stream
       if (last?.isActive && last.step === step) return prev;
       return [...prev.map((s) => ({ ...s, isActive: false })), { step, label, startTime, entries: [], isActive: true }];
     });
   };
 
-  const showRun = (run: RunWithReport) => {
-    onRun?.(run);
-    const progress = run.progress;
+  /** What the run itself says: polled, or sent when the stream opens and at each change. */
+  const showProgress = (progress: RunWithReport['progress']) => {
     setPercentComplete((p) => Math.max(p, progress?.percentComplete ?? 0));
     const tokens = progress?.tokensUsed;
     if (tokens) setTokensUsed((t) => (tokens.total > t.total ? tokens : t));
-    // A stream opened while a step runs says nothing of its start
-    if (streamRef.current !== 'closed' && sections.length > 0) return;
     const step = progress?.currentStep;
-    if (step && sections[sections.length - 1]?.step !== step) startStep(step, progress.currentStepLabel || step);
+    if (step) startStep(step, progress.currentStepLabel || step, true);
+  };
+
+  const showRun = (run: RunWithReport) => {
+    onRun?.(run);
+    showProgress(run.progress);
   };
 
   const showEnd = (end: RunEnd) => {
@@ -221,18 +225,15 @@ export function AgentLog({ runId, run: initialRun, onRetry, onExit, onViewModel,
 
     const connectToStream = async () => {
       try {
-        // Delay to handle React StrictMode double-firing: cleanup aborts before fetch starts
-        await new Promise((resolve) => setTimeout(resolve, 100));
-        if (abortController.signal.aborted) return;
-
         const response = await fetchWithSession(api, `/semantic-models/runs/${runId}/stream`, {
           method: 'POST',
           signal: abortController.signal,
         });
-        if (!response.ok) throw await errorFromResponse(response);
-
-        const reader = response.body!.getReader();
-        readerRef.current = reader;
+        const reader = response.ok ? response.body?.getReader() : undefined;
+        if (reader && !abortController.signal.aborted) {
+          readerRef.current = reader;
+          setStream('open');
+        }
         const decoder = new TextDecoder();
         let buffer = '';
 
@@ -273,6 +274,10 @@ export function AgentLog({ runId, run: initialRun, onRetry, onExit, onViewModel,
       onEventRef.current?.(event);
 
       switch (event.type) {
+        case 'run_progress':
+          showProgress(event.progress);
+          break;
+
         case 'step_start':
           startStep(event.step, event.label);
           break;
@@ -389,9 +394,8 @@ export function AgentLog({ runId, run: initialRun, onRetry, onExit, onViewModel,
       }
     };
 
-    reconnect.current = () => void connectToStream();
     // Delay to handle React StrictMode double-firing: cleanup stops it before fetch starts
-    const first = setTimeout(reconnect.current, 100);
+    const first = setTimeout(() => void connectToStream(), 100);
 
     return () => {
       clearTimeout(first);

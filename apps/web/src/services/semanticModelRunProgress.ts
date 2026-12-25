@@ -51,6 +51,7 @@ export type RunWithStarter = RunWithReport & { createdByUserId?: string | null }
 
 /** The events that move the progress; the others are the log's and the outcome's. */
 export type RunProgressEvent =
+  | { type: 'run_progress'; progress: RunProgressState | null }
   | { type: 'step_start'; step: string; label: string }
   | { type: 'progress'; totalTables: number; percentComplete: number }
   | { type: 'table_profiled'; profiledTables: number; totalTables: number; percentComplete: number }
@@ -82,6 +83,8 @@ export function mergeProgress(prev: RunProgressState | null, next: RunProgressSt
 export function applyRunEvent(prev: RunProgressState, event: { type: string }): RunProgressState {
   const e = event as RunProgressEvent;
   switch (e.type) {
+    case 'run_progress':
+      return mergeProgress(prev, e.progress);
     case 'step_start':
       return mergeProgress(prev, { currentStep: e.step, currentStepLabel: e.label });
     case 'progress':
