@@ -56,8 +56,6 @@ describe('getProviderTestModels', () => {
       choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: null, ...message } }],
     });
     const requests: Array<{ url: string; body: any }> = [];
-    // The installed client takes its key from here until #879 passes it on
-    const environment = jest.replaceProperty(process, 'env', { ...process.env, OPENAI_API_KEY: 'k' });
     const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async (url: any, init: any) => {
       const body = JSON.parse(init.body);
       requests.push({ url: String(url), body });
@@ -94,7 +92,6 @@ describe('getProviderTestModels', () => {
       expect(requests[3].body.reasoning_effort).toBe('none');
     } finally {
       fetchSpy.mockRestore();
-      environment.restore();
     }
   });
 
