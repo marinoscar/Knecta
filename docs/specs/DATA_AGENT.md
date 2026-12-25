@@ -812,8 +812,9 @@ Before running queries, the Planner may decide the question is critically ambigu
 
 - **What is a reply.** The message right after a clarification. So is the same reply sent again after its answer failed (failed answers are not in the history), and a message with a marker that repeats an earlier reply ("Investigate further"). A message that follows an answer, or a new question after a failure, is not a reply and is used unchanged.
 - **The original question** is the user message before the first clarification of the chain, without the markers that older chats nested in it.
-- **The resolved question** is the original question, then one paragraph per round: `Clarification: <answer>`, or `Assumptions to use: <assumptions>` when the user proceeded. The replies of earlier rounds are kept.
+- **The resolved question** is the original question, then one paragraph per round: `Clarification: <answer>`, or `Assumptions to use: <assumptions>` when the user proceeded. A reply that names a reading by its position ("the second") becomes `Clarification: <label>: <interpretation>` (#961). The replies of earlier rounds are kept.
 - **Proceeding.** Besides the button, a short reply with no content of its own proceeds with the assumptions: "use your assumptions", "go ahead", "your call", "yes", "usa tus supuestos", "adelante" (the list is `PROCEED_PHRASES` and `AGREEMENT` in `utils/clarification-preferences.ts`). "Yes, the ship date" and one line per question are answers. A bare agreement ("yes", "sí", "ok") proceeds only when no pending question can be answered yes or no; otherwise ("Should cancelled orders be included?") it is the answer, because the assumption may be the opposite. The preference capture follows the same decision.
+- **Readings (#961).** A Deep research clarification offers readings (`options`). Code matches the reply to one of them, and the run does not ask about the same readings again ([DATA_AGENT_RESEARCH.md](DATA_AGENT_RESEARCH.md) section 2, "A reply to a clarification"). Standard mode's questions have no options.
 - **Stored.** `metadata.resolvedQuestion` is `{ isReply, rounds }`, never the text. `turnSummary.question` is the original question.
 
 MCP `ask_question` starts a new chat for each call, so it never replies to a clarification: the client asks again with the full question.
@@ -1496,7 +1497,7 @@ A missing or old metadata key becomes `null` or an empty list, never an error. I
 | `sqlErrors` | the recorded SQL errors; empty on messages recorded before #544 | `metadata.diagnostics.sqlErrors` |
 | `queries` | every executed statement with engine, dialect, row count, duration, error, `errorInfo` and, for a probe of the investigation loop, `purpose` (removed at level `shareable`) | `metadata.executedQueries` |
 | `checks` | verification report, guards, evidence receipt, data lineage, caveats | `metadata.verificationReport`, `routing`, `requirements`, `answerCheck`, `guards`, `fanOut`, `evidence`, `dataLineage`, `caveats` |
-| `research` | brief, sub-questions with location, `decisions` (null on older messages), finding, corroboration and `investigation` (counts and codes, #859), reflections, limits, budget, report; `null` in Standard mode | `metadata.research` |
+| `research` | scope outcome, `clarificationResolved` (#961; absent on older bundles), brief, sub-questions with location, `decisions` (null on older messages), finding, corroboration and `investigation` (counts and codes, #859), reflections, limits, budget, report; `null` in Standard mode | `metadata.research` |
 | `toolCalls` | tracked tool calls: phase, step, name, arguments, rows returned by `query_database` | `metadata.toolCalls` |
 | `llmCalls` | per model call: phase, purpose, model, prompts, response, tool calls, tokens, timing, error, `errorInfo`, reasoning summary, `structure` | `llm_traces` |
 | `feedback` | rating, reason, comment, review state, user id | the answer feedback rows |
