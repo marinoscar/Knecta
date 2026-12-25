@@ -910,8 +910,8 @@ export function benchmarkFixtures({ root, ago, now }) {
   const installing = job('install', 31, [DONE, ['running', 8, 13]]);
   const uninstallFailed = job('uninstall', 80, [['skipped', null, null, 'nothing_to_delete'], DONE, DONE, DONE, ['failed', 0, 1, 'in_use']], 'in_use');
   const withSuite = (state, progress, install) => ({
-    '/benchmarks/suites': [{ ...fixtureSuite, state, progress, install: { ...installRow, status: state, ...install } }, scaleSuite],
-    '/benchmarks/suites/knecta-fixture': { ...suiteDetail, state, progress, install: { ...installRow, status: state, ...install }, semantics: null, ontology: null, valueIndex: null },
+    '/benchmarks/suites': [{ ...fixtureSuite, state, progress, install: install === null ? null : { ...installRow, status: state, ...install } }, scaleSuite],
+    '/benchmarks/suites/knecta-fixture': { ...suiteDetail, state, progress, install: install === null ? null : { ...installRow, status: state, ...install }, semantics: null, ontology: null, valueIndex: null },
   });
   const packWith = (state, progress, install = null) => ({ '/benchmarks/public-packs': [{ ...publicPacks[0], state, progress, install }, publicPacks[1]] });
   const checksWith = (status, progress) => ({ '/benchmarks/checks/latest': { ...checksRun, status, completedAt: null, results: null, progress } });
@@ -921,7 +921,9 @@ export function benchmarkFixtures({ root, ago, now }) {
     installFailed: withSuite('failed', job('install', 0, [['failed', null, null, 'insufficient_privilege']], 'insufficient_privilege'), {
       errorMessage: 'permission denied to create database', adminSql: 'ALTER ROLE knecta CREATEDB CREATEROLE;', retryable: true,
     }),
+    uninstalling: withSuite('uninstalling', job('uninstall', 44, [DONE, DONE, ['running']])),
     uninstallFailed: withSuite('failed', uninstallFailed),
+    notInstalled: withSuite('not_installed', null, null),
     generating: { '/benchmarks/suites/knecta-fixture/generated': { ...generated, status: 'generating', progress: job('generate', 29, [['running', 42, 100]]) } },
     generationFailed: { '/benchmarks/suites/knecta-fixture/generated': { ...generated, progress: job('generate', 38, [['failed', 55, 100, 'agent_failed']], 'agent_failed'), errorMessage: 'The semantic-model agent failed: the provider did not answer in time' } },
     packInstalling: packWith('installing', job('pack_install', 12, [['running', 312_000_000, 800_943_648]])),

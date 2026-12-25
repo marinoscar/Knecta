@@ -22,7 +22,8 @@ const { chromium } = require('playwright');
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const cliDir = join(root, 'tools/app');
-const outDir = join(root, 'docs/ux/screenshots');
+// As in web.mjs: UX_SCREENS_OUT writes elsewhere.
+const outDir = process.env.UX_SCREENS_OUT ?? join(root, 'docs/ux/screenshots');
 mkdirSync(outDir, { recursive: true });
 
 // A dark terminal palette for the named colours the CLI uses for status.
@@ -119,6 +120,6 @@ for (const shot of shots.filter((s) => only.length === 0 || only.includes(s.name
       <pre style="margin:0;padding:16px 18px;color:#e8edf5;font:13px/1.45 'DejaVu Sans Mono',Menlo,Consolas,monospace;white-space:pre">${ansiToHtml(shot.text)}</pre>
     </div></body></html>`);
   await page.locator('#t').screenshot({ path: join(outDir, `${shot.name}.png`) });
-  console.log(`wrote docs/ux/screenshots/${shot.name}.png`);
+  console.log(`wrote ${join(outDir, `${shot.name}.png`)}`);
 }
 await browser.close();
