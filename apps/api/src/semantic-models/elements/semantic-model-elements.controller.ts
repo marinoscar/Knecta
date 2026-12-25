@@ -1,5 +1,5 @@
 import { Body, Controller, Get, Headers, HttpCode, HttpStatus, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
-import { ApiHeader, ApiOperation, ApiParam, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { ApiHeader, ApiOperation, ApiParam, ApiQuery, ApiResponse } from '@nestjs/swagger';
 import { Auth } from '../../auth/decorators/auth.decorator';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
@@ -13,6 +13,7 @@ import {
   ReviewElementDto,
 } from '../dto/elements.dto';
 import { SemanticModelElementsService, parseModelVersion } from './semantic-model-elements.service';
+import { ApiTag } from '../../openapi/api-tags';
 
 const IF_MATCH = {
   name: 'If-Match',
@@ -24,7 +25,7 @@ const IF_MATCH = {
  * SMQ.5: review state of the elements (datasets, fields, relationships,
  * metrics) of a semantic model.
  */
-@ApiTags('Semantic Models')
+@ApiTag('MODEL_ELEMENTS')
 @Controller('semantic-models/:id/elements')
 export class SemanticModelElementsController {
   constructor(private readonly service: SemanticModelElementsService) {}
@@ -51,7 +52,7 @@ export class SemanticModelElementsController {
 
   @Get('summary')
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
-  @ApiOperation({ summary: 'Element counts per kind, review status and check status', description: 'Requires `semantic_models:read`.' })
+  @ApiOperation({ summary: 'Count the elements per kind, review status and check status', description: 'Requires `semantic_models:read`.' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiResponse({ status: 200, description: 'Counts' })
   @ApiResponse({ status: 404, description: 'Model not found' })
@@ -63,7 +64,7 @@ export class SemanticModelElementsController {
   @HttpCode(HttpStatus.OK)
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
   @ApiOperation({
-    summary: 'Accept, reject or delete rejected elements, or add synonyms to fields, in bulk',
+    summary: 'Accept, reject, delete or add synonyms to elements in bulk',
     description:
       '`accept` with a filter and no ids takes elements still to review (`filter.reviewStatus`, default `needs_review`), never a rejected one, and by default only those whose checks passed (datasets and fields, which have no check: not failed); `includeFailedChecks: true` also takes failed and inconclusive ones, but never a metric that does not run on the data source (`dry_run_failed`): it is counted in `excluded.failedChecks`, and accepting one by id is 409 METRIC_DOES_NOT_RUN with `details.keys`, also on `dryRun`. The same holds for a relationship whose check `failed`, with 409 RELATIONSHIP_NOT_PROVEN. `filter.kind` is one kind or several; `filter.dataset` is a dataset with its fields (and metrics and relationships unless `kind` narrows it). `dryRun: true` (accept or reject) returns `counts` per kind and `excluded` without writing; If-Match is then optional, but a stale one is 409. The applied response carries the same `counts`. `reject` removes elements from the document and keeps them as proposals. `delete_rejected` deletes rejected proposals and never touches the document. All or nothing: 409 ELEMENT_REFERENCED lists the keys that use an element. `add_synonyms` (SMS.4) takes `items: [{ elementId, synonyms[] }]` (1-200 field elements, 1-10 synonyms each) and nothing else: it appends the synonyms to each field in one write, dropping any equal (case, spaces, underscores and hyphens ignored) to an existing synonym, the raw field name or an earlier one, and keeping at most 10 per field; changed fields are marked edited and keep their review status; the response adds `synonyms: { requested, added, duplicates, overCap }` and `fields: [{ elementId, key, added, synonyms }]`. 404 ELEMENT_NOT_FOUND, 400 NOT_A_FIELD, 409 ELEMENT_NOT_IN_MODEL (rejected or not in the document). Requires `semantic_models:write`; audited `semantic_model.element_reviewed` (ids, keys and counts; never a synonym).',
   })
@@ -111,7 +112,7 @@ export class SemanticModelElementsController {
   @Get(':elementId')
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
   @ApiOperation({
-    summary: 'One element with its whole Ossie fragment and any regenerated version',
+    summary: 'Get one element with its Ossie fragment',
     description:
       '`fragment` is the element as it is in the model (or the fragment of a rejected proposal); `regeneratedProposal` ' +
       '(`{ runId, fragment }` or null) is the version a regeneration produced for an accepted or edited element (SMQ.16). ' +

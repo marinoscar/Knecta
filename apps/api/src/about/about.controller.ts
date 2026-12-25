@@ -1,13 +1,14 @@
 import { Controller, Get } from '@nestjs/common';
-import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { Auth } from '../auth/decorators/auth.decorator';
 import { PERMISSIONS } from '../common/constants/roles.constants';
 import { AboutService } from './about.service';
 import { AboutInfo } from './about.types';
+import { ApiTag } from '../openapi/api-tags';
 
 const nullableString = { type: 'string', nullable: true } as const;
 
-@ApiTags('Admin')
+@ApiTag('ABOUT')
 @Controller('admin/about')
 export class AboutController {
   constructor(private readonly aboutService: AboutService) {}
@@ -15,7 +16,7 @@ export class AboutController {
   @Get()
   @Auth({ permissions: [PERMISSIONS.SYSTEM_SETTINGS_READ] })
   @ApiOperation({
-    summary: 'Deployed version information (requires system_settings:read)',
+    summary: 'Get the deployed version',
     description:
       'Returns the source commit the running API was built from, when it started, and the latest applied database migration. ' +
       'The git commit is the version. Contains no secrets, host names or connection strings.',

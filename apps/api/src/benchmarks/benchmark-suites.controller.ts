@@ -1,5 +1,5 @@
 import { BadRequestException, Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, Post, Query } from '@nestjs/common';
-import { ApiBody, ApiOperation, ApiParam, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { ApiBody, ApiOperation, ApiParam, ApiQuery, ApiResponse } from '@nestjs/swagger';
 import type { ZodTypeAny, z } from 'zod';
 import { Auth } from '../auth/decorators/auth.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
@@ -11,6 +11,7 @@ import { OwnOntologySuiteService } from './own-ontology/own-ontology-suite.servi
 import { ListSuitesQueryDto } from './own-ontology/list-suites-query.dto';
 import { generateSemanticsSchema, restoreSuiteSchema } from './suites/dto/generated.dto';
 import { GeneratedSemanticsService } from './generated/generated-semantics.service';
+import { ApiTag } from '../openapi/api-tags';
 
 /** An optional JSON body: absent is `{}`; anything else must match the schema (400 otherwise). */
 function optionalBody<S extends ZodTypeAny>(schema: S, body: unknown): z.infer<S> {
@@ -28,7 +29,7 @@ function optionalBody<S extends ZodTypeAny>(schema: S, body: unknown): z.infer<S
  * reload and restore also `ontologies:write` (they write verified examples
  * and rebuild the value index as the signed-in user).
  */
-@ApiTags('Benchmarks')
+@ApiTag('BENCHMARK_SUITES')
 @Controller('benchmarks/suites')
 export class BenchmarkSuitesController {
   constructor(
@@ -40,7 +41,7 @@ export class BenchmarkSuitesController {
   @Get()
   @Auth({ permissions: [PERMISSIONS.BENCHMARKS_READ] })
   @ApiOperation({
-    summary: 'List benchmark suites: built-in suites and ontology suites (benchmarks:read)',
+    summary: 'List benchmark suites',
     description:
       'Built-in suites (kind built_in) with install status and factory or modified state, then, for a caller who also has ontologies:read, one entry per ready ontology (kind ontology, key ontology:<id>): its active verified query count, minVerifiedQueries (5), available (true from 5 up), state (available, too_few_verified_queries, ontology_out_of_date), version (hash of the active queries) and dataAgentEnabled. Never a question or SQL. kind narrows the list.',
   })
@@ -56,7 +57,7 @@ export class BenchmarkSuitesController {
   @Get(':key')
   @Auth({ permissions: [PERMISSIONS.BENCHMARKS_READ] })
   @ApiOperation({
-    summary: 'Get a suite: layers, counts, install status, factory or modified (benchmarks:read)',
+    summary: 'Get a suite',
     description:
       'state is not_installed, installing, reloading, restoring, failed, factory or modified. A failed install carries errorMessage and, when a database privilege is missing, adminSql: the SQL a PostgreSQL administrator runs before Retry. Value index figures are counts only.',
   })
@@ -70,7 +71,7 @@ export class BenchmarkSuitesController {
   @Get(':key/changes')
   @Auth({ permissions: [PERMISSIONS.BENCHMARKS_READ] })
   @ApiOperation({
-    summary: 'Differences from factory settings (benchmarks:read)',
+    summary: 'List the differences from factory settings',
     description:
       'One entry per differing model property, dataset, field, relationship, metric or verified example: kind, name, change (added, removed, changed), factory value and current value. ontologyOutOfDate is true when the semantic model changed after the last ontology build (reason model_changed) or the build did not record its model (build_not_recorded).',
   })
@@ -83,7 +84,7 @@ export class BenchmarkSuitesController {
 
   @Get(':key/questions')
   @Auth({ permissions: [PERMISSIONS.BENCHMARKS_READ] })
-  @ApiOperation({ summary: 'Questions, categories and reference SQL of a suite (benchmarks:read)' })
+  @ApiOperation({ summary: 'List the questions of a suite', description: 'Each question with its category and reference SQL.' })
   @ApiParam({ name: 'key', type: String, example: 'knecta-fixture' })
   @ApiResponse({ status: 200, description: '{ key, version, categories, total, questions[] }' })
   @ApiResponse({ status: 404, description: 'Unknown suite' })
@@ -95,9 +96,9 @@ export class BenchmarkSuitesController {
   @Auth({ permissions: [PERMISSIONS.BENCHMARKS_RUN] })
   @HttpCode(HttpStatus.ACCEPTED)
   @ApiOperation({
-    summary: 'Install a suite in the background (benchmarks:run and ontologies:write)',
+    summary: 'Install a suite in the background',
     description:
-      'Creates the suite database, its read-only login and connection, the gold semantic model, the ontology (switched off in the Data Agent), the value index and the verified examples. Poll GET /api/benchmarks/suites/:key. Idempotent: a ready install is left unchanged; a failed one is retried. Audited as benchmark.suite_installed.',
+      'Creates the suite database, its read-only login and connection, the gold semantic model, the ontology (switched off in the Data Agent), the value index and the verified examples. Poll GET /api/benchmarks/suites/:key. Idempotent: a ready install is left unchanged; a failed one is retried. Audited as benchmark.suite_installed. Also needs `ontologies:write`.',
   })
   @ApiParam({ name: 'key', type: String, example: 'knecta-fixture' })
   @ApiResponse({ status: 202, description: '{ key, status, install }' })
@@ -112,8 +113,8 @@ export class BenchmarkSuitesController {
   @Auth({ permissions: [PERMISSIONS.BENCHMARKS_RUN] })
   @HttpCode(HttpStatus.ACCEPTED)
   @ApiOperation({
-    summary: 'Re-create the suite data from the pack (benchmarks:run and ontologies:write)',
-    description: 'Reloads schema and data, records the data fingerprint and rebuilds the value index. Semantics are not touched.',
+    summary: 'Reload the data of a suite',
+    description: 'Reloads schema and data, records the data fingerprint and rebuilds the value index. Semantics are not touched. Also needs `ontologies:write`.',
   })
   @ApiParam({ name: 'key', type: String, example: 'knecta-fixture' })
   @ApiResponse({ status: 202, description: '{ key, status, install }' })
@@ -128,9 +129,9 @@ export class BenchmarkSuitesController {
   @Auth({ permissions: [PERMISSIONS.BENCHMARKS_RUN] })
   @HttpCode(HttpStatus.ACCEPTED)
   @ApiOperation({
-    summary: 'Restore factory settings (benchmarks:run and ontologies:write)',
+    summary: 'Restore the factory settings of a suite',
     description:
-      'Replaces the semantic model and verified examples with the pack, reloads the data, rebuilds the ontology (same id; the Available in the Data Agent switch is kept) and the value index. Touches nothing outside the suite. The generated variant is kept unless the body says { "removeGenerated": true }. Audited as benchmark.suite_restored.',
+      'Replaces the semantic model and verified examples with the pack, reloads the data, rebuilds the ontology (same id; the Available in the Data Agent switch is kept) and the value index. Touches nothing outside the suite. The generated variant is kept unless the body says { "removeGenerated": true }. Audited as benchmark.suite_restored. Also needs `ontologies:write`.',
   })
   @ApiParam({ name: 'key', type: String, example: 'knecta-fixture' })
   @ApiBody({ required: false, schema: { type: 'object', properties: { removeGenerated: { type: 'boolean' } } } })
@@ -145,7 +146,7 @@ export class BenchmarkSuitesController {
   @Get(':key/generated')
   @Auth({ permissions: [PERMISSIONS.BENCHMARKS_READ] })
   @ApiOperation({
-    summary: 'The generated semantics variant of a suite (benchmarks:read)',
+    summary: 'Get the generated semantics variant',
     description:
       'Status (none, generating, ready, failed), the generated semantic model and ontology, the agent run with its tokens, the cost, whether it is stale (generated with other settings, suite version or data), and its score against the gold model: precision, recall and F1 for relationships, metrics and primary keys, with missed and extra elements. Never a warehouse value.',
   })
@@ -160,9 +161,9 @@ export class BenchmarkSuitesController {
   @Auth({ permissions: [PERMISSIONS.BENCHMARKS_RUN] })
   @HttpCode(HttpStatus.ACCEPTED)
   @ApiOperation({
-    summary: 'Generate the semantic model of a suite with Knecta\'s agent (benchmarks:run and ontologies:write; spends tokens)',
+    summary: 'Generate the semantic model of a suite with AI',
     description:
-      'Runs the semantic-model agent on the suite connection in the background, builds an ontology from its model (switched off in the Data Agent), and scores the model against the gold one. Cached per suite version, data and generation settings: when a current variant exists it is reused (reused: true, nothing spent) unless the body says { "regenerate": true }. Poll GET .../generated. Audited as benchmark.suite_generated.',
+      'Runs the semantic-model agent on the suite connection in the background, builds an ontology from its model (switched off in the Data Agent), and scores the model against the gold one. Cached per suite version, data and generation settings: when a current variant exists it is reused (reused: true, nothing spent) unless the body says { "regenerate": true }. Poll GET .../generated. Audited as benchmark.suite_generated. Spends tokens. Also needs `ontologies:write`.',
   })
   @ApiParam({ name: 'key', type: String, example: 'knecta-fixture' })
   @ApiBody({ required: false, schema: { type: 'object', properties: { regenerate: { type: 'boolean' } } } })
@@ -177,7 +178,7 @@ export class BenchmarkSuitesController {
   @Delete(':key/generated')
   @Auth({ permissions: [PERMISSIONS.BENCHMARKS_RUN] })
   @ApiOperation({
-    summary: 'Remove the generated semantics variant (benchmarks:run)',
+    summary: 'Remove the generated semantics variant',
     description: 'Deletes the generated semantic model and its ontology (Neo4j graph included). Audited as benchmark.suite_generated_removed.',
   })
   @ApiParam({ name: 'key', type: String, example: 'knecta-fixture' })
@@ -191,7 +192,7 @@ export class BenchmarkSuitesController {
   @Delete(':key')
   @Auth({ permissions: [PERMISSIONS.BENCHMARKS_RUN] })
   @ApiOperation({
-    summary: 'Uninstall a suite (benchmarks:run)',
+    summary: 'Uninstall a suite',
     description:
       'Drops the suite database and its read-only login, deletes the connection, semantic model and ontology (Neo4j graph included), and the generated variant. Benchmark results are kept. Audited as benchmark.suite_uninstalled.',
   })

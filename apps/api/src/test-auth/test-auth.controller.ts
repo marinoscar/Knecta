@@ -7,7 +7,7 @@ import {
   Logger,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
+import { ApiExcludeController, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { FastifyReply } from 'fastify';
 import { Public } from '../auth/decorators/public.decorator';
 import { TestEnvironmentGuard } from './guards/test-environment.guard';
@@ -23,7 +23,7 @@ const COOKIE_OPTIONS = {
   maxAge: 14 * 24 * 60 * 60, // 14 days in seconds
 };
 
-@ApiTags('Test Authentication')
+@ApiExcludeController()
 @Controller('auth/test')
 export class TestAuthController {
   private readonly logger = new Logger(TestAuthController.name);

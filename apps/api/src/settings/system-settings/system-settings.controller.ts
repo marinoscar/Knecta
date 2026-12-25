@@ -7,7 +7,6 @@ import {
   Headers,
 } from '@nestjs/common';
 import {
-  ApiTags,
   ApiOperation,
   ApiResponse,
   ApiHeader,
@@ -22,15 +21,16 @@ import {
   PatchSystemSettingsDto,
 } from '../dto/update-system-settings.dto';
 import { SystemSettingsResponseDto } from '../dto/system-settings-response.dto';
+import { ApiTag } from '../../openapi/api-tags';
 
-@ApiTags('System Settings')
+@ApiTag('SYSTEM_SETTINGS')
 @Controller('system-settings')
 export class SystemSettingsController {
   constructor(private readonly systemSettingsService: SystemSettingsService) {}
 
   @Get()
   @Auth({ permissions: [PERMISSIONS.SYSTEM_SETTINGS_READ] })
-  @ApiOperation({ summary: 'Get system settings (Admin only)' })
+  @ApiOperation({ summary: 'Get the system settings' })
   @ApiResponse({
     status: 200,
     description: 'System settings',
@@ -42,7 +42,7 @@ export class SystemSettingsController {
 
   @Put()
   @Auth({ permissions: [PERMISSIONS.SYSTEM_SETTINGS_WRITE] })
-  @ApiOperation({ summary: 'Replace system settings (Admin only)' })
+  @ApiOperation({ summary: 'Replace the system settings' })
   @ApiResponse({
     status: 200,
     description: 'Updated settings',
@@ -58,7 +58,7 @@ export class SystemSettingsController {
 
   @Patch()
   @Auth({ permissions: [PERMISSIONS.SYSTEM_SETTINGS_WRITE] })
-  @ApiOperation({ summary: 'Partially update system settings (Admin only)' })
+  @ApiOperation({ summary: 'Update some system settings' })
   @ApiHeader({
     name: 'If-Match',
     description: 'Expected version for optimistic concurrency',

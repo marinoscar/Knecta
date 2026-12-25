@@ -16,7 +16,6 @@ import {
 } from '@nestjs/common';
 import type { FastifyReply } from 'fastify';
 import {
-  ApiTags,
   ApiOperation,
   ApiResponse,
   ApiParam,
@@ -39,6 +38,7 @@ import { parseModelVersion } from './elements/semantic-model-elements.service';
 import { ExportModelQueryDto } from './dto/export-model-query.dto';
 import { ImportModelDto, ValidateStoredModelDto, validateStoredModelSchema } from './dto/import-model.dto';
 import { SemanticModelInterchangeService } from './interchange/semantic-model-interchange.service';
+import { ApiTag } from '../openapi/api-tags';
 
 /** The part of a model that says where it reads from; the pair is the first source. */
 const MODEL_SOURCES_SCHEMA = {
@@ -71,7 +71,7 @@ const RUN_SUMMARY_DESCRIPTION =
   'the source of its model, null without one; `connectionName` and `dbType` are null when the connection was deleted) and `contextSummary` ' +
   '({ parts, files, characters }: counts, never the text; `parts` and `files` are null when the run recorded its context as one text only).';
 
-@ApiTags('Semantic Models')
+@ApiTag('SEMANTIC_MODELS')
 @Controller('semantic-models')
 export class SemanticModelsController {
   constructor(
@@ -110,10 +110,11 @@ export class SemanticModelsController {
   }
 
   @Post('runs')
+  @ApiTag('MODEL_RUNS')
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_GENERATE, PERMISSIONS.CONNECTIONS_READ] })
   @AcceptsLargeBody()
   @ApiOperation({
-    summary: 'Create a new semantic model run (semantic_models:generate and connections:read)',
+    summary: 'Create a run that generates a semantic model',
     description:
       'Name the tables in `selection`: 1 to 2,000 references from at most 20 connections. The older fields connectionId, ' +
       'databaseName, selectedSchemas and selectedTables (`schema.table`) are deprecated and converted; send one form only. ' +
@@ -144,9 +145,10 @@ export class SemanticModelsController {
   }
 
   @Get('runs/:runId')
+  @ApiTag('MODEL_RUNS')
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
   @ApiOperation({
-    summary: 'Get semantic model run by ID',
+    summary: 'Get a run',
     description:
       'The run with its generation context, as one text in `instructions` and as `contextParts` ([{ kind: text|file, title, text }], ' +
       'null when the run stored none). The lists of runs leave `contextParts` out. ' +
@@ -162,9 +164,10 @@ export class SemanticModelsController {
   }
 
   @Get('runs/:runId/traces')
+  @ApiTag('MODEL_RUNS')
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
   @ApiOperation({
-    summary: 'Get the LLM traces of a semantic model run',
+    summary: 'List the LLM traces of a run',
     description:
       'One entry per LLM call of the generation run, in call order: phase, purpose, provider, model, ' +
       'reasoning effort, prompts, response, tokens and timing. Prompts can hold sample values from the warehouse.',
@@ -181,8 +184,9 @@ export class SemanticModelsController {
   }
 
   @Post('runs/:runId/cancel')
+  @ApiTag('MODEL_RUNS')
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_GENERATE] })
-  @ApiOperation({ summary: 'Cancel a semantic model run' })
+  @ApiOperation({ summary: 'Cancel a run' })
   @ApiParam({ name: 'runId', type: String, format: 'uuid' })
   @ApiResponse({ status: 200, description: 'Run cancelled' })
   @ApiResponse({ status: 404, description: 'Run not found' })
@@ -195,8 +199,9 @@ export class SemanticModelsController {
   }
 
   @Get('runs')
+  @ApiTag('MODEL_RUNS')
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
-  @ApiOperation({ summary: 'List all runs', description: RUN_SUMMARY_DESCRIPTION })
+  @ApiOperation({ summary: 'List the runs of every semantic model', description: RUN_SUMMARY_DESCRIPTION })
   @ApiQuery({ name: 'page', required: false, type: Number })
   @ApiQuery({ name: 'pageSize', required: false, type: Number })
   @ApiQuery({ name: 'status', required: false, type: String })
@@ -214,6 +219,7 @@ export class SemanticModelsController {
   }
 
   @Delete('runs/:runId')
+  @ApiTag('MODEL_RUNS')
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_DELETE] })
   @ApiOperation({ summary: 'Delete a failed or cancelled run' })
   @ApiParam({ name: 'runId', type: String, format: 'uuid' })
@@ -229,10 +235,11 @@ export class SemanticModelsController {
   }
 
   @Post('validate')
+  @ApiTag('MODEL_DOCUMENTS')
   @HttpCode(HttpStatus.OK)
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
   @ApiOperation({
-    summary: 'Validate a semantic model structure and its Ossie conformance',
+    summary: 'Validate a semantic model sent in the request',
     description:
       'Runs the structural checks, normalizes the document (root version, Knecta values into custom_extensions) and validates it against the vendored official Ossie 0.1.1 JSON Schema. Nothing is saved.',
   })
@@ -249,7 +256,7 @@ export class SemanticModelsController {
 
   @Get(':id')
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
-  @ApiOperation({ summary: 'Get semantic model by ID' })
+  @ApiOperation({ summary: 'Get a semantic model' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiResponse({
     status: 200,
@@ -307,9 +314,10 @@ export class SemanticModelsController {
   }
 
   @Get(':id/yaml')
+  @ApiTag('MODEL_DOCUMENTS')
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
   @ApiOperation({
-    summary: 'The YAML editor read of a semantic model (semantic_models:read)',
+    summary: 'Get a semantic model for the YAML editor',
     description: 'Delegates to the export code (stored Ossie 0.1.1 shape) and answers JSON. Not audited; downloads use GET /:id/export.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
@@ -326,9 +334,10 @@ export class SemanticModelsController {
   }
 
   @Get(':id/export')
+  @ApiTag('MODEL_DOCUMENTS')
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
   @ApiOperation({
-    summary: 'Export a semantic model as an Ossie document (semantic_models:read)',
+    summary: 'Export a semantic model as an Ossie document',
     description:
       'format=yaml (default) or json; spec=0.1.1 (default, the stored shape) or 0.3 (Ossie 0.3.0.dev0, an unreleased development ' +
       'version, produced by the export adapter). Sent as an attachment. Response headers: X-Ossie-Spec-Version, ' +
@@ -367,10 +376,11 @@ export class SemanticModelsController {
   }
 
   @Post(':id/import')
+  @ApiTag('MODEL_DOCUMENTS')
   @HttpCode(HttpStatus.OK)
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
   @ApiOperation({
-    summary: 'Import an Ossie document (0.1.1 or 0.3.0.dev0) into a semantic model (semantic_models:write)',
+    summary: 'Import an Ossie document into a semantic model',
     description:
       'Body { document (YAML or JSON text, or an object), format?: yaml|json, mode: replace|merge, dryRun?, sourceMap? }. ' +
       'replace makes the document the model; merge adds and updates datasets, fields, relationships and metrics by name and never removes one. ' +
@@ -416,10 +426,11 @@ export class SemanticModelsController {
   }
 
   @Post(':id/validate')
+  @ApiTag('MODEL_DOCUMENTS')
   @HttpCode(HttpStatus.OK)
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
   @ApiOperation({
-    summary: 'Validate a semantic model against Ossie and Knecta checks (semantic_models:write)',
+    summary: 'Validate a stored semantic model or a new text for it',
     description:
       'Without a document, checks the stored model and stores the Ossie result (specVersion, specValid, specProblems, specValidatedAt; ' +
       'the model version is unchanged). With { document, format? } (YAML or JSON text, or an object) checks that document and stores nothing. ' +
@@ -449,8 +460,9 @@ export class SemanticModelsController {
   }
 
   @Get(':id/runs')
+  @ApiTag('MODEL_RUNS')
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
-  @ApiOperation({ summary: 'List runs for a semantic model', description: RUN_SUMMARY_DESCRIPTION })
+  @ApiOperation({ summary: 'List the runs of a semantic model', description: RUN_SUMMARY_DESCRIPTION })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiResponse({ status: 200, description: 'List of runs' })
   @ApiResponse({ status: 404, description: 'Model not found' })

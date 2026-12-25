@@ -1,24 +1,25 @@
 import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, ParseUUIDPipe, Put } from '@nestjs/common';
-import { ApiOperation, ApiParam, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { ApiOperation, ApiParam, ApiResponse } from '@nestjs/swagger';
 import { Auth } from '../../auth/decorators/auth.decorator';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { AnswerReviewService } from './answer-review.service';
 import { PutAnswerReviewDto } from './answer-review.dto';
+import { ApiTag } from '../../openapi/api-tags';
 
 /**
  * The review of one answer in the ontology's review queue (DIAG2.3, #545):
  * the cause of the failure and what the right answer was. One per answer,
  * shared by every reviewer. Nothing here creates a verified query.
  */
-@ApiTags('Ontologies')
+@ApiTag('ANSWER_FEEDBACK')
 @Controller('ontologies/:id/answer-reviews/:messageId')
 export class AnswerReviewController {
   constructor(private readonly service: AnswerReviewService) {}
 
   @Get()
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
-  @ApiOperation({ summary: 'The review of an answer (ontologies:write)' })
+  @ApiOperation({ summary: 'Get the review of an answer' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiParam({ name: 'messageId', type: String, format: 'uuid' })
   @ApiResponse({ status: 200, description: 'The review' })
@@ -31,7 +32,7 @@ export class AnswerReviewController {
   @Put()
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
   @ApiOperation({
-    summary: 'Record what the right answer was and why the agent missed it (ontologies:write)',
+    summary: 'Record the review of an answer',
     description:
       'Creates or replaces the one review of an answer; an absent optional field is cleared, and the last write wins. Only an answer of the review queue (it has feedback) or one already reviewed can be reviewed. ' +
       'Expected datasets must be in the semantic model and expected concepts in the business ontology (at most 20 each). Corrected SQL is checked read-only and dry-run on the warehouse; it is never executed and no row is stored. `correctedSqlCheckedAt` is null when the engine cannot dry-run the statement. Names and SQL that did not change are not checked again. ' +
@@ -63,7 +64,7 @@ export class AnswerReviewController {
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({
-    summary: 'Remove the review of an answer (ontologies:write)',
+    summary: 'Remove the review of an answer',
     description:
       'The traces of the answer follow retention again. Audited as data_agent.answer_review_removed, and data_agent.traces_keep_removed when they were kept.',
   })

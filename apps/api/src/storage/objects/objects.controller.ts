@@ -14,7 +14,6 @@ import {
   HttpStatus,
 } from '@nestjs/common';
 import {
-  ApiTags,
   ApiOperation,
   ApiResponse,
   ApiBody,
@@ -51,8 +50,9 @@ import {
 import {
   DownloadUrlResponseDto,
 } from './dto/download-url-response.dto';
+import { ApiTag } from '../../openapi/api-tags';
 
-@ApiTags('Storage')
+@ApiTag('FILES')
 @Controller('storage/objects')
 @Auth()
 export class ObjectsController {
@@ -63,7 +63,7 @@ export class ObjectsController {
    */
   @Get()
   @ApiOperation({
-    summary: 'List storage objects',
+    summary: 'List files',
     description: 'Get paginated list of user\'s storage objects with filtering and sorting',
   })
   @ApiQuery({ name: 'page', required: false, type: Number, description: 'Page number (default: 1)' })
@@ -88,7 +88,7 @@ export class ObjectsController {
    */
   @Get(':id')
   @ApiOperation({
-    summary: 'Get storage object',
+    summary: 'Get the metadata of a file',
     description: 'Get metadata for a specific storage object',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid', description: 'Object ID' })
@@ -118,7 +118,7 @@ export class ObjectsController {
    */
   @Get(':id/download')
   @ApiOperation({
-    summary: 'Get download URL',
+    summary: 'Get a signed download URL',
     description: 'Generate a signed URL for downloading a storage object',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid', description: 'Object ID' })
@@ -154,7 +154,7 @@ export class ObjectsController {
   @Delete(':id')
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({
-    summary: 'Delete storage object',
+    summary: 'Delete a file',
     description: 'Delete a storage object from both storage and database',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid', description: 'Object ID' })
@@ -182,7 +182,7 @@ export class ObjectsController {
    */
   @Patch(':id/metadata')
   @ApiOperation({
-    summary: 'Update object metadata',
+    summary: 'Update the metadata of a file',
     description: 'Update metadata for a storage object (merges with existing metadata)',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid', description: 'Object ID' })
@@ -213,7 +213,7 @@ export class ObjectsController {
    */
   @Post('upload/init')
   @ApiOperation({
-    summary: 'Initialize resumable upload',
+    summary: 'Start a resumable upload',
     description:
       'Start a multipart upload for large files. The declared size must be within MAX_FILE_SIZE. ' +
       'The type is the one the file extension names; the declared `mimeType` must agree with it ' +
@@ -259,7 +259,7 @@ export class ObjectsController {
    */
   @Get(':id/upload/status')
   @ApiOperation({
-    summary: 'Get upload status',
+    summary: 'Get the progress of a resumable upload',
     description: 'Check progress of a resumable upload',
   })
   @ApiResponse({
@@ -280,7 +280,7 @@ export class ObjectsController {
    */
   @Post(':id/upload/complete')
   @ApiOperation({
-    summary: 'Complete resumable upload',
+    summary: 'Complete a resumable upload',
     description:
       'Finalize a multipart upload after all parts are uploaded. The stored file is then checked: ' +
       'its size against MAX_FILE_SIZE and the size declared at init, and its leading bytes against ' +
@@ -323,7 +323,7 @@ export class ObjectsController {
    */
   @Delete(':id/upload/abort')
   @ApiOperation({
-    summary: 'Abort resumable upload',
+    summary: 'Abort a resumable upload',
     description: 'Cancel an in-progress multipart upload',
   })
   @ApiResponse({
@@ -342,7 +342,7 @@ export class ObjectsController {
    */
   @Post()
   @ApiOperation({
-    summary: 'Simple file upload',
+    summary: 'Upload a file in one request',
     description:
       'Direct upload for files up to 100MB (and MAX_FILE_SIZE when that is lower). ' +
       'The type is determined from the content: the leading bytes for images, PDF, zip-based and ' +

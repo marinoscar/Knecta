@@ -9,7 +9,7 @@ import {
   Logger,
   HttpCode,
 } from '@nestjs/common';
-import { ApiTags, ApiExcludeEndpoint } from '@nestjs/swagger';
+import { ApiExcludeEndpoint } from '@nestjs/swagger';
 import { FastifyRequest, FastifyReply } from 'fastify';
 import type { ServerResponse } from 'http';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
@@ -38,7 +38,6 @@ interface JsonRpcLike {
  * There is no standalone server-to-client SSE stream: GET answers 405, which
  * the spec allows. Progress for a tool call streams on that call's response.
  */
-@ApiTags('MCP')
 @Controller('data-agent/mcp')
 @UseGuards(McpAuthGuard)
 export class McpController {

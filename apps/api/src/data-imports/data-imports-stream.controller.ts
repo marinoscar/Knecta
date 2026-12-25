@@ -8,7 +8,7 @@ import {
   ConflictException,
   BadRequestException,
 } from '@nestjs/common';
-import { ApiTags, ApiOperation, ApiParam, ApiResponse } from '@nestjs/swagger';
+import { ApiExcludeController, ApiOperation, ApiParam, ApiResponse } from '@nestjs/swagger';
 import { FastifyReply } from 'fastify';
 import { Auth } from '../auth/decorators/auth.decorator';
 import { PERMISSIONS } from '../common/constants/roles.constants';
@@ -31,7 +31,7 @@ import { DataImportStreamEvent } from './data-imports.types';
  * - run_complete: Import completed (status: ready | partial)
  * - run_error: Import failed
  */
-@ApiTags('Data Imports')
+@ApiExcludeController()
 @Controller('data-imports')
 export class DataImportsStreamController {
   private readonly logger = new Logger(DataImportsStreamController.name);

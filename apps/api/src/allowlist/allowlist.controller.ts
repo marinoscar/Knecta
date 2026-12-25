@@ -11,7 +11,6 @@ import {
   HttpStatus,
 } from '@nestjs/common';
 import {
-  ApiTags,
   ApiOperation,
   ApiResponse,
   ApiParam,
@@ -24,15 +23,16 @@ import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { PERMISSIONS } from '../common/constants/roles.constants';
 import { AddEmailDto } from './dto/add-email.dto';
 import { AllowlistQueryDto } from './dto/allowlist-query.dto';
+import { ApiTag } from '../openapi/api-tags';
 
-@ApiTags('Allowlist')
+@ApiTag('ALLOWLIST')
 @Controller('allowlist')
 export class AllowlistController {
   constructor(private readonly allowlistService: AllowlistService) {}
 
   @Get()
   @Auth({ permissions: [PERMISSIONS.ALLOWLIST_READ] })
-  @ApiOperation({ summary: 'List allowlisted emails (Admin only)' })
+  @ApiOperation({ summary: 'List allowlisted emails' })
   @ApiQuery({ name: 'page', required: false, type: Number })
   @ApiQuery({ name: 'pageSize', required: false, type: Number })
   @ApiQuery({ name: 'search', required: false, type: String })
@@ -46,7 +46,7 @@ export class AllowlistController {
 
   @Post()
   @Auth({ permissions: [PERMISSIONS.ALLOWLIST_WRITE] })
-  @ApiOperation({ summary: 'Add email to allowlist (Admin only)' })
+  @ApiOperation({ summary: 'Add an email to the allowlist' })
   @ApiResponse({ status: 201, description: 'Email added to allowlist' })
   @ApiResponse({ status: 409, description: 'Email already in allowlist' })
   async addEmail(
@@ -59,7 +59,7 @@ export class AllowlistController {
   @Delete(':id')
   @Auth({ permissions: [PERMISSIONS.ALLOWLIST_WRITE] })
   @HttpCode(HttpStatus.NO_CONTENT)
-  @ApiOperation({ summary: 'Remove email from allowlist (Admin only)' })
+  @ApiOperation({ summary: 'Remove an email from the allowlist' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiResponse({ status: 204, description: 'Email removed from allowlist' })
   @ApiResponse({ status: 404, description: 'Allowlist entry not found' })

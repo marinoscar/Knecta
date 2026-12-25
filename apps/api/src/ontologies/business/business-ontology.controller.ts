@@ -15,7 +15,7 @@ import {
   Query,
   Res,
 } from '@nestjs/common';
-import { ApiBody, ApiHeader, ApiOperation, ApiParam, ApiProduces, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { ApiBody, ApiHeader, ApiOperation, ApiParam, ApiProduces, ApiQuery, ApiResponse } from '@nestjs/swagger';
 import type { FastifyReply } from 'fastify';
 import { Auth } from '../../auth/decorators/auth.decorator';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
@@ -40,6 +40,7 @@ import {
   SeedBusinessDto,
   ValidateBusinessDto,
 } from './dto/business.dto';
+import { ApiTag } from '../../openapi/api-tags';
 
 const CONCEPT_BODY = {
   description:
@@ -67,7 +68,7 @@ function etag(version: number): string {
  * `ontologies:write`. Reads need `ontologies:read`. No agent, MCP tool or job
  * calls the write methods (apps/api/test/architecture/business-ontology.spec.ts).
  */
-@ApiTags('Ontologies')
+@ApiTag('BUSINESS_ONTOLOGY')
 @Controller('ontologies/:id/business')
 export class BusinessOntologyController {
   constructor(
@@ -80,7 +81,7 @@ export class BusinessOntologyController {
   @Get()
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
   @ApiOperation({
-    summary: 'The business model record (ontologies:read)',
+    summary: 'Get the business model record',
     description:
       'Name, description, ai_context, prefixes, rules, annotations, the layer version, counts (concepts, entity and value types, relationships, mappings) and projectionStale (a failed Neo4j projection refresh, retried by this read). Before the first write, exists is false, version 0 and every count 0.',
   })
@@ -94,7 +95,7 @@ export class BusinessOntologyController {
   @Post('concepts')
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
   @ApiOperation({
-    summary: 'Create a concept (ontologies:write)',
+    summary: 'Create a concept',
     description:
       'Adds an Ossie concept. The whole resulting model is validated: 422 with problems on any error; warnings come back with the 201. Audited as ontology.concept_created (ids, name and counts only).',
   })
@@ -118,7 +119,7 @@ export class BusinessOntologyController {
   @Get('concepts/:name')
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
   @ApiOperation({
-    summary: 'One concept (ontologies:read)',
+    summary: 'Get a concept',
     description:
       'The Ossie document, attributes, links and flags (kind derived from the roles), rules, supertypes, subtypes, inherited relationships, the concepts that reference it and its version (also the ETag). Also the derived mapping status (none, partial, conflicting, mapped; null for value types and calculated ones) with reason codes, on the concept and on each relationship, and the datasets the mapping reads.',
   })
@@ -139,7 +140,7 @@ export class BusinessOntologyController {
   @Put('concepts/:name')
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
   @ApiOperation({
-    summary: 'Replace or rename a concept (ontologies:write)',
+    summary: 'Replace or rename a concept',
     description:
       'Replaces the concept with the Ossie document in the body. If-Match must carry the concept version (428 when absent, 409 when stale). A body name different from the path renames the concept and rewrites every reference (extends, roles, verbalizations, rules, mappings) in the same transaction. 422 with problems on any error in the resulting model. Audited as ontology.concept_updated.',
   })
@@ -169,7 +170,7 @@ export class BusinessOntologyController {
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({
-    summary: 'Delete a concept (ontologies:write)',
+    summary: 'Delete a concept',
     description:
       'Deletes the concept, its relationships and its mapping. 409 with details.references while another concept, its mapping or an ontology rule names it. If-Match (the concept version) is optional. Audited as ontology.concept_deleted.',
   })
@@ -190,7 +191,7 @@ export class BusinessOntologyController {
 
   @Get('concepts/:name/mapping')
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
-  @ApiOperation({ summary: 'The concept mapping in the Ossie shape (ontologies:read)' })
+  @ApiOperation({ summary: 'Get the mapping of a concept', description: 'In the Ossie shape.' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiParam({ name: 'name', type: String })
   @ApiResponse({ status: 200, description: '{ concept, version, mapping } (mapping null when none)' })
@@ -202,7 +203,7 @@ export class BusinessOntologyController {
   @Put('concepts/:name/mapping')
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
   @ApiOperation({
-    summary: 'Replace the concept mapping (ontologies:write)',
+    summary: 'Replace or remove the mapping of a concept',
     description:
       'An Ossie ConceptMapping: { concept?, object_mappings?, link_mappings? } with expressions over dataset.field of the semantic model. Neither list removes the mapping. Unknown datasets or fields are warnings. If-Match (the concept version) is optional; the concept version is incremented. Audited as ontology.mapping_updated (counts only).',
   })
@@ -228,7 +229,7 @@ export class BusinessOntologyController {
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
-    summary: 'Validate without saving (ontologies:write)',
+    summary: 'Validate a concept, mapping or document without saving it',
     description:
       'With ontology (and mapping), validates those documents alone; the ontology document needs version 0.3.0.dev0. Otherwise validates the stored model with a concept (replacing originalName or the same name, else added), a conceptMapping or a whole mapping document applied. Always 200 with { valid, problems }.',
   })
@@ -242,7 +243,7 @@ export class BusinessOntologyController {
   @Get('export')
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
   @ApiOperation({
-    summary: 'Export the ontology or mapping document (ontologies:read)',
+    summary: 'Export the ontology or mapping document',
     description:
       'part=ontology (default) or mapping; format=yaml (default) or json. Ossie draft 0.3.0.dev0, sent as an attachment named <ontology>.ontology.yaml or <ontology>.mapping.yaml. The mapping names the two documents it reads, each with a relative iri: the ontology export and the 0.3 export of the semantic model (GET /api/semantic-models/{id}/export with spec=0.3), in the same format. Save the three files in one folder under the names the downloads give.',
   })
@@ -269,7 +270,7 @@ export class BusinessOntologyController {
   @Get('concepts/:name/export')
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
   @ApiOperation({
-    summary: 'Export one concept (ontologies:read)',
+    summary: 'Export one concept',
     description: 'The Ossie concept as YAML (default) or JSON, sent as an attachment named <concept>.yaml; ETag is the concept version.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
@@ -296,7 +297,7 @@ export class BusinessOntologyController {
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
-    summary: 'Import an Ossie ontology (and mapping) document (ontologies:write)',
+    summary: 'Import an Ossie ontology document',
     description:
       'mode=replace makes the document the business layer (without a mapping document, mappings of concepts that remain are kept); mode=merge adds or replaces concepts and mappings by name. Documents are JSON objects or YAML/JSON text, and the ontology document needs version 0.3.0.dev0 (a shape problem otherwise). dryRun returns { added, changed, removed, problems } and writes nothing. Otherwise 422 on any error. If-Match (the layer version from GET /business) is optional. Audited as ontology.business_imported (counts only).',
   })
@@ -318,7 +319,7 @@ export class BusinessOntologyController {
   @Post('seed')
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
   @ApiOperation({
-    summary: 'Seed a draft business model from the semantic model (ontologies:write)',
+    summary: 'Seed a draft business model from the semantic model',
     description:
       'Deterministic, no model call: one EntityType per dataset, a ValueType and an attribute per field, a link per relationship, one concept mapping per dataset. The key of a concept (identify_by) is the primary key of the dataset, else one of its unique_keys (one that a relationship points at first), else the to_columns that most relationships into the dataset name; a dataset with none of these is mapped by row identity (every field, no identify_by), and only a dataset without fields is left unmapped. datasets[].keySource says which: primary_key, unique_key, relationship, row or none. Seeded concepts are drafts (origin seeded, review_status draft). mode=initial (default) answers 409 when the ontology already has a business model; mode=add_missing adds concepts only for datasets that no concept maps to and never changes a stored concept; a dataset whose concept (the one a first seed names for it) is stored as an entity concept without a concept mapping gets no second concept: datasets[] reports it as { dataset, concept, mapped: false, skipped: unmapped_concept }, and mode=map_unmapped gives that concept its mapping. datasets[].skipped is already_mapped or unmapped_concept; when nothing is added nothing is written and datasets[] is still returned. A dataset with a domain in the semantic model gives its entity concept knecta:domain. mode=fill_domains seeds nothing: each entity concept without a domain whose mapping reads exactly one dataset takes that dataset\'s domain, and answers { mode, dryRun, filled, alreadyAssigned, noDatasetDomain, layerVersion }; a concept that has a domain is never changed. mode=map_unmapped seeds nothing: each entity concept that has no concept mapping at all takes the mapping the seed gives the concept of the same name, when every relationship that mapping names still exists on it (identify_by is set only when the concept has none), and answers { mode, mapped: [{ concept, dataset, keySource }], skipped: [{ concept, reason }], layerVersion } with reason no_matching_dataset or relationships_changed; a concept that has a mapping is never changed, nothing else of a concept changes, and nothing is written when there is nothing to map. Audited as ontology.business_seeded or ontology.business_domains_filled (counts only).',
   })
@@ -347,7 +348,7 @@ export class BusinessOntologyController {
   @Get('domains')
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
   @ApiOperation({
-    summary: 'The domains of the business layer (ontologies:read)',
+    summary: 'List the domains of the business layer',
     description:
       '{ layerVersion, domains: [{ name, concepts }] (name order; concepts counts entity concepts), unassigned (entity concepts without a domain) }. Read from PostgreSQL, so it never lags a write. Send layerVersion as If-Match on the domain writes.',
   })
@@ -362,7 +363,7 @@ export class BusinessOntologyController {
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
-    summary: 'Set or clear the domain of concepts (ontologies:write)',
+    summary: 'Set or clear the domain of concepts',
     description:
       '{ concepts: string[] (1 to 500 names), domain: string | null }. Sets knecta:domain on each named concept, or clears it with null. All or nothing: an unknown name answers 422 CONCEPTS_NOT_FOUND with details.unknown. A domain name is trimmed, has 1 to 60 characters and cannot be "Unassigned" (422 DOMAIN_NAME_INVALID); a name that differs from an existing domain only by letter case takes the existing spelling. The whole model is validated once, each changed concept and the layer get a new version. If-Match (the layer version) is required. Audited as ontology.business_domain_assigned (ids, the domain name and counts).',
   })
@@ -386,7 +387,7 @@ export class BusinessOntologyController {
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
-    summary: 'Rename a domain, or merge it into another (ontologies:write)',
+    summary: 'Rename a domain, or merge it into another',
     description:
       '{ from, to }. Every concept of from moves to to; when to is already a domain the two are merged. from is matched exactly (404 DOMAIN_NOT_FOUND); from equal to to is 400 DOMAIN_UNCHANGED; the name rules of assign apply to to (422 DOMAIN_NAME_INVALID). If-Match (the layer version) is required. Audited as ontology.business_domain_renamed.',
   })
@@ -411,7 +412,7 @@ export class BusinessOntologyController {
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
-    summary: 'Remove a domain: its concepts become unassigned (ontologies:write)',
+    summary: 'Remove a domain and keep its concepts',
     description:
       '{ domain }. Clears knecta:domain on every concept of the domain; no concept is deleted. 404 DOMAIN_NOT_FOUND when no concept has it. If-Match (the layer version) is required. Audited as ontology.business_domain_removed.',
   })
@@ -438,7 +439,7 @@ export class BusinessOntologyController {
   @Get('summary')
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
   @ApiOperation({
-    summary: 'Domains, counts and status of the business layer (ontologies:read)',
+    summary: 'Get domains, counts and status of the business layer',
     description:
       '{ concepts (entity), valueTypes, attributes, links, domains: [{ name, concepts, attention: { none, partial, conflicting } }] (largest first; no domain is "Unassigned"), domainLinks: [{ from, to, count }] (links between two domains), status: { mapped, partial, conflicting, none } (entity concepts), notConnected (entity concepts with no link to another concept), calculated }. Cached per layer version. Above the safety limit (100,000 concepts or 250,000 relationships) also layerTruncated: true and layerTotals: { concepts, entityConcepts, relationships }.',
   })
@@ -453,7 +454,7 @@ export class BusinessOntologyController {
   @Get('overview')
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
   @ApiOperation({
-    summary: 'Compact arrays for the zoomed-out view (ontologies:read)',
+    summary: 'Get every entity concept and link in compact form',
     description:
       'Entity concepts only, in name order, as parallel arrays: { names, domain (index into domains), degree, status (0 none, 1 partial, 2 conflicting, 3 mapped, -1 no status), domains, links (flat pairs of indices into names) }. Cached per layer version. linksTruncated and linkTotal are set when pairs were left out to stay within 300 KB. Above the safety limit (100,000 concepts or 250,000 relationships) also layerTruncated: true and layerTotals: { concepts, entityConcepts, relationships }.',
   })
@@ -468,7 +469,7 @@ export class BusinessOntologyController {
   @Get('concepts')
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
   @ApiOperation({
-    summary: 'Paged, filtered list of concepts (ontologies:read)',
+    summary: 'List concepts',
     description:
       'page, pageSize (default 50, at most 100); filters q (prefix or contains on name, display name, synonyms; prefix matches first), domain ("Unassigned" for none), status (comma list), kindOf (transitive), calculated, connected (entity concepts with or without a link), type (entity | value); sort name (ascending) | degree | attributes (descending). { items: [{ name, type, displayName, domain, kindOf, summary (first 160 characters of the description), linkCount, attributeCount, degree, status, statusReason, calculated }], total, page, pageSize, totalPages }. Above the safety limit (100,000 concepts or 250,000 relationships) also layerTruncated: true and layerTotals: { concepts, entityConcepts, relationships }.',
   })
@@ -483,7 +484,7 @@ export class BusinessOntologyController {
   @Get('attributes')
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
   @ApiOperation({
-    summary: 'The first attributes of up to 100 concepts (ontologies:read)',
+    summary: 'List the first attributes of several concepts',
     description:
       'concept repeated 1 to 100 times (duplicates collapse; names are never split on commas). { items: [{ concept, total (attributes the concept owns, the list\'s attributeCount), attributes: [{ name, valueType (value type or built-in, or null), identifier (the concept\'s identify_by names it) }] (at most 8: identifiers first, then the rest, each by name) }], layerVersion }. items follow the order asked; a name that is not a concept of the ontology is left out. Index cached per layer version. Above the safety limit (100,000 concepts or 250,000 relationships) also layerTruncated: true and layerTotals: { concepts, entityConcepts, relationships }.',
   })
@@ -500,7 +501,7 @@ export class BusinessOntologyController {
   @Get('concepts/:name/neighbourhood')
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
   @ApiOperation({
-    summary: 'Concepts and links around one concept, capped (ontologies:read)',
+    summary: 'Get the concepts and links around one concept',
     description:
       'depth 1-3 (default 1), limit (default 60, at most 150 concepts, the centre included), expand (group ids, repeated or comma-separated). { center, concepts: [{ ..., summary, status, statusReason, sources, depth, attributes, flags }], relationships (links only: [{ key, owner, name, kind, verbalizes, multiplicity, roles: [{ concept, roleName, position, valueType }], calculated, status, statusReason, inheritedFrom? }]), groups: [{ id, around, relationshipKey, label, count }] (more than 12 concepts behind one relationship name collapse into a group), truncated, total }. Links the centre inherits from a supertype carry inheritedFrom. attributesTruncated is set when attributes were left out to stay within 300 KB (attributeCount is the full count), and relationshipsTruncated with relationshipTotal when links were left out as well. Above the safety limit (100,000 concepts or 250,000 relationships) also layerTruncated: true and layerTotals: { concepts, entityConcepts, relationships }.',
   })
@@ -520,7 +521,7 @@ export class BusinessOntologyController {
   @Get('hierarchy')
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
   @ApiOperation({
-    summary: 'One level of the "kind of" hierarchy (ontologies:read)',
+    summary: 'Get one level of the concept hierarchy',
     description:
       'parent omitted: entity concepts without a declared supertype. [{ name, displayName, children, descendants, parents }] in name order; a concept with several parents appears under each. At most limit rows (default 1000); X-Total-Count gives the full count. The answer is a list, so for a layer above the safety limit the notice of the other slices is in headers: X-Layer-Truncated: true and X-Layer-Totals (JSON).',
   })
@@ -548,7 +549,7 @@ export class BusinessOntologyController {
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
-    summary: 'Suggest domains for concepts (ontologies:write; writes nothing)',
+    summary: 'Suggest domains for concepts without saving them',
     description:
       'Body { scope?: "unassigned" (default) | "all", llmProvider? }. First, with no model: an entity concept whose mapping reads exactly one dataset takes that dataset\'s domain from the semantic model (source semantic_model). Then one model call (phase domains) for the entity concepts left, at most 400 by name (report.truncated and report.remaining beyond that); the model sees names, display names, the first sentence of each description, parents and link pairs, never a dataset or a value. The answer is sanitised in code: unknown names and repeats are dropped and counted, at most semanticModel.domains.max domains overall. Nothing is saved and no concept changes: apply what you keep with POST domains/assign. Returns { layerVersion, suggestions: [{ concept, displayName, currentDomain, domain, reason, source, newDomain }], unassigned, domains: [{ name, existing, concepts }], report: { fromModel, fromAi, dropped, fallback?, skippedAi?, truncated?, remaining? }, usage: { promptTokens, completionTokens } }. report.fallback (llm_error | invalid_response) when the call failed twice; report.skippedAi "disabled" while semanticModel.domains.enabled is off. Spends tokens: 10 per user per minute. Audited as ontology.business_domains_suggested (counts and token numbers only).',
   })
@@ -579,7 +580,7 @@ export class BusinessOntologyController {
   @Get('search')
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
   @ApiOperation({
-    summary: 'Search the business layer by meaning (ontologies:read)',
+    summary: 'Search the business layer by meaning',
     description:
       'Hybrid search over concepts, relationship sentences, KPIs (metrics) and rules: one embedding call for q, cosine similarity against the ontology\'s concept, relationship and metric embeddings, and lexical matching on names, display names, synonyms, verbalizations and rule text, fused by reciprocal rank fusion. No chat-model call. Without an embedding provider, or when the embedding or graph read fails, mode is lexical. q is 2-200 characters, limit 1-50 (default 20), types a comma-separated subset of concept,relationship,kpi,rule (default all). 60 searches per user per minute. The query text is never logged or audited.',
   })

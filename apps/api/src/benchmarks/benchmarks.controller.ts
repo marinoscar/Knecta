@@ -12,7 +12,7 @@ import {
   Query,
   Res,
 } from '@nestjs/common';
-import { ApiOperation, ApiParam, ApiProduces, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { ApiOperation, ApiParam, ApiProduces, ApiQuery, ApiResponse } from '@nestjs/swagger';
 import type { FastifyReply } from 'fastify';
 import { Auth } from '../auth/decorators/auth.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
@@ -33,6 +33,7 @@ import {
   TrialIdParamDto,
   UpdateBenchmarkDto,
 } from './api/dto/benchmarks.dto';
+import { ApiTag } from '../openapi/api-tags';
 
 /** Exports per user per window (in memory, per process). */
 export const EXPORT_RATE_LIMIT = 20;
@@ -46,7 +47,7 @@ const ID_PARAM = { name: 'id', type: String, format: 'uuid', description: 'Bench
  * `benchmarks:run` (a benchmark spends LLM budget). No MCP tool reaches any
  * of this (`test/architecture/mcp-no-benchmarks.spec.ts`).
  */
-@ApiTags('Benchmarks')
+@ApiTag('BENCHMARKS')
 @Controller('benchmarks')
 export class BenchmarksController {
   /** 20 exports per user per minute. */
@@ -61,7 +62,7 @@ export class BenchmarksController {
   @Auth({ permissions: [PERMISSIONS.BENCHMARKS_READ] })
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
-    summary: 'Estimate the trials, spend and time of a benchmark (benchmarks:read)',
+    summary: 'Estimate the trials, spend and time of a benchmark',
     description:
       'Body: the start body (name optional). trials = questions x arms x trialsPerQuestion. Spend: the median (low) and 90th percentile (high) tokens and model calls per trial of the last completed benchmark on the suite (or the pack defaults), priced per arm with the price table and benchmarks.prices; costKnown false when a model has no price (the range is a lower bound). durationSeconds: trials x median (low) and x p90 (high) duration; trials run one at a time. basis states where the figures came from. generation: null unless an arm has semantics generated; then the generated-semantics estimate (cached: 0; else the cost of the last generation, or usd null and known false), kept out of spendUsd and the budget because the variant is generated before the start (POST /api/benchmarks/suites/:key/generated). No model is called.',
   })
@@ -79,7 +80,7 @@ export class BenchmarksController {
   @Get()
   @Auth({ permissions: [PERMISSIONS.BENCHMARKS_READ] })
   @ApiOperation({
-    summary: 'List benchmarks, newest first (benchmarks:read)',
+    summary: 'List benchmarks',
     description:
       'Each item: status, suite, arms, progress (total, done, byVerdict), budget and spend, costKnown, the leading arm (accuracy and Wilson 95% interval as fractions 0..1, [low, high]), headlineWithheld with its reason, ontologyLift, times.',
   })
@@ -94,7 +95,7 @@ export class BenchmarksController {
   @Auth({ permissions: [PERMISSIONS.BENCHMARKS_RUN] })
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({
-    summary: 'Start a benchmark (benchmarks:run)',
+    summary: 'Start a benchmark',
     description:
       'suite is a built-in suite key or ontology:<ontologyId> (BM.20: the ontology\'s active verified queries are the questions, each held out of its own trial\'s verified examples; needs ontologies:read; schema_only and generated-semantics arms are refused). Body: { name, suite (or suiteKey), arms: [{ provider or providerId, model?, mode: ontology | schema_only, semantics?: gold | generated (ontology arms only, default gold), label?, ref?, phases? }], categories?, questionIds?, trialsPerQuestion?, budgetUsd?, trialTimeoutSeconds?, orderSeed?, baselineId? }. Omitted values take the benchmarks settings defaults. Creates the benchmark (status queued) and its trials, then runs them one at a time in the background. Audited as benchmark.started.',
   })
@@ -119,7 +120,7 @@ export class BenchmarksController {
   @Get(':id')
   @Auth({ permissions: [PERMISSIONS.BENCHMARKS_READ] })
   @ApiOperation({
-    summary: 'One benchmark: settings, status, progress, spend (benchmarks:read)',
+    summary: 'Get a benchmark',
     description:
       'The list item plus trialsPerQuestion, questionFilter, errorMessage, cancelledAt, trialTimeoutSeconds, orderSeed, commit, semanticsFingerprint, baselineId and the settings snapshot taken at start.',
   })
@@ -133,7 +134,7 @@ export class BenchmarksController {
   @Patch(':id')
   @Auth({ permissions: [PERMISSIONS.BENCHMARKS_RUN] })
   @ApiOperation({
-    summary: 'Remember a baseline for a benchmark (benchmarks:run)',
+    summary: 'Set the baseline of a benchmark',
     description:
       'Body: { baselineId } (a benchmark id, or null to clear). The baseline must exist, be another benchmark, and have the same suite key and version. Audited as benchmark.baseline_set (ids only).',
   })
@@ -149,7 +150,7 @@ export class BenchmarksController {
   @Get(':id/compare')
   @Auth({ permissions: [PERMISSIONS.BENCHMARKS_READ] })
   @ApiOperation({
-    summary: 'Compare a benchmark with a baseline (benchmarks:read)',
+    summary: 'Compare a benchmark with a baseline',
     description:
       'docs/specs/BENCHMARKS.md §10. baseline: the other benchmark id (default: the stored baselineId). Arms matched by ref, then label; unmatched arms listed. Per matched arm, overall and per category: deltas of accuracy, allTrialsPass, reliabilityScore, costPerCorrectUsd, latencyMedianMs, medianLlmCalls, contextPackRecall, each with direction (better, worse, same, not_comparable) and withinNoise (rates: the Wilson 95% intervals overlap; other metrics: relative change under 5%). Flipped questions (fixed, broken) with a trial id on each side. Both sides: commit and semantics state; settingsDifferences lists the settings-snapshot keys that differ (keys only).',
   })
@@ -166,7 +167,7 @@ export class BenchmarksController {
   @Get(':id/trials')
   @Auth({ permissions: [PERMISSIONS.BENCHMARKS_READ] })
   @ApiOperation({
-    summary: 'Trials of a benchmark, in run order (benchmarks:read)',
+    summary: 'List the trials of a benchmark',
     description: 'Filters: status, verdict, arm (arm ref), category, question (question id). No SQL, no result rows.',
   })
   @ApiParam(ID_PARAM)
@@ -186,7 +187,7 @@ export class BenchmarksController {
   @Get(':id/trials/:trialId')
   @Auth({ permissions: [PERMISSIONS.BENCHMARKS_READ] })
   @ApiOperation({
-    summary: 'One trial: checks, final SQL, row counts, metrics (benchmarks:read)',
+    summary: 'Get a trial',
     description:
       'Includes finalSql (it can hold warehouse literals), the named checks, resultSummary (row counts and mismatch kind: never a result row), metrics, the question and its reference SQL, the same question across arms and attempts, and grounding ({ datasets: [{ name, needed }], neededKnown, joinPath: [{ from, to, relationship }] | null }, read from the stored message metadata: dataset and relationship names only; null when not recorded or for a schema-only arm). trace ({ chatId, messageId }, the full LLM trace) is returned only when the caller also has data_agent:read; otherwise null.',
   })
@@ -201,7 +202,7 @@ export class BenchmarksController {
   @Get(':id/trials/:trialId/traces')
   @Auth({ permissions: [PERMISSIONS.BENCHMARKS_READ, PERMISSIONS.DATA_AGENT_READ] })
   @ApiOperation({
-    summary: 'The full LLM trace of one trial (benchmarks:read and data_agent:read)',
+    summary: 'List the LLM traces of a trial',
     description:
       "Same shape as GET /api/data-agent/chats/:chatId/messages/:messageId/traces, for the trial's own chat and message only. 404 when the trial is unknown, has no chat, or its chat is not a chat of this benchmark. Prompts can hold value-index values. Once trace retention (dataAgent.diagnostics.retentionDays) has deleted the traces, the list is empty and meta carries purged: true, purgedAt and retentionDays. Audited as benchmark.trace_viewed (ids only).",
   })
@@ -216,8 +217,8 @@ export class BenchmarksController {
   @Get(':id/scorecard')
   @Auth({ permissions: [PERMISSIONS.BENCHMARKS_READ] })
   @ApiOperation({
-    summary: 'The scorecard: computed live while the benchmark runs, cached once it ends (benchmarks:read)',
-    description: 'Per arm and per arm x category (docs/specs/BENCHMARKS.md §9). Shares are fractions 0..1; intervals { low, high }.',
+    summary: 'Get the scorecard of a benchmark',
+    description: 'Computed live while the benchmark runs, cached once it ends. Per arm and per arm x category (docs/specs/BENCHMARKS.md §9). Shares are fractions 0..1; intervals { low, high }.',
   })
   @ApiParam(ID_PARAM)
   @ApiResponse({ status: 200, description: 'The scorecard (format benchmark-scorecard)' })
@@ -229,7 +230,7 @@ export class BenchmarksController {
   @Get(':id/export')
   @Auth({ permissions: [PERMISSIONS.BENCHMARKS_READ] })
   @ApiOperation({
-    summary: 'Download the scorecard as JSON or CSV (benchmarks:read)',
+    summary: 'Download the scorecard as JSON or CSV',
     description:
       'json: { format: benchmark-export, version, exportedAt, benchmark, scorecard } (the scorecard exactly as GET /scorecard). csv: one row per arm and one per arm x category, the scorecard figures unchanged. Sent as an attachment, not in the { data } envelope. 20 exports per user per minute. Audited as benchmark.exported.',
   })
@@ -266,7 +267,7 @@ export class BenchmarksController {
   @Auth({ permissions: [PERMISSIONS.BENCHMARKS_RUN] })
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
-    summary: 'Cancel a queued or running benchmark (benchmarks:run)',
+    summary: 'Cancel a benchmark',
     description: 'Pending and running trials become skipped (cancelled); the scorecard is cached. Idempotent on a cancelled benchmark. Audited as benchmark.cancelled.',
   })
   @ApiParam(ID_PARAM)
@@ -281,7 +282,7 @@ export class BenchmarksController {
   @Auth({ permissions: [PERMISSIONS.BENCHMARKS_RUN] })
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({
-    summary: 'Delete an ended benchmark and its trials (benchmarks:run)',
+    summary: 'Delete an ended benchmark',
     description:
       'deleteChats=true also deletes the chats its trials ran in (owned by the benchmark system user); otherwise they stay, unlinked. Audited as benchmark.deleted.',
   })

@@ -1,6 +1,6 @@
 import { Readable } from 'stream';
 import { Controller, Get, Param, ParseUUIDPipe, Query, Res, UseGuards } from '@nestjs/common';
-import { ApiOperation, ApiParam, ApiProduces, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { ApiOperation, ApiParam, ApiProduces, ApiQuery, ApiResponse } from '@nestjs/swagger';
 import type { FastifyReply } from 'fastify';
 
 import { Auth } from '../../auth/decorators/auth.decorator';
@@ -28,6 +28,7 @@ import {
   AdminDiagnosticsListQueryDto,
   AdminMessageDiagnosticsQueryDto,
 } from './dto/admin-diagnostics-query.dto';
+import { ApiTag } from '../../openapi/api-tags';
 
 /** Exports of many answers per user per minute. */
 export const ADMIN_DIAGNOSTICS_EXPORT_RATE_LIMIT = 10;
@@ -65,7 +66,7 @@ function ApiDiagnosticsFilters(): MethodDecorator {
  * `export` is declared before `:messageId` so that the static path is the one
  * matched (the router also prefers a static segment over a parameter).
  */
-@ApiTags('Ontologies')
+@ApiTag('DIAGNOSTICS')
 @Controller('ontologies/:id/diagnostics')
 export class AdminDiagnosticsController {
   /** 10 exports per user per minute. */
@@ -79,7 +80,7 @@ export class AdminDiagnosticsController {
   @UseGuards(DiagnosticsEnabledGuard)
   @Auth({ permissions: [PERMISSIONS.DATA_AGENT_DIAGNOSTICS] })
   @ApiOperation({
-    summary: 'List the diagnostics of every answer on an ontology (data_agent:diagnostics)',
+    summary: 'List the diagnostics of every answer on an ontology',
     description:
       'Summaries of the finished assistant messages of the ontology\'s chats, newest first: message, chat and user id, time, mode, ' +
       'outcome, status, tier, duration, LLM calls, cost (only where the answer recorded it), rating, review requested and signal codes. ' +
@@ -103,7 +104,7 @@ export class AdminDiagnosticsController {
   @UseGuards(DiagnosticsEnabledGuard)
   @Auth({ permissions: [PERMISSIONS.DATA_AGENT_DIAGNOSTICS] })
   @ApiOperation({
-    summary: 'Export the diagnostics of the answers on an ontology (data_agent:diagnostics)',
+    summary: 'Export the diagnostics of the answers on an ontology',
     description:
       'The diagnostic bundles of the matching answers, newest first, streamed as an attachment: format jsonl (default; one bundle per ' +
       'line, application/x-ndjson) or md (the bundles separated by a rule). ' +
@@ -151,7 +152,7 @@ export class AdminDiagnosticsController {
   @UseGuards(DiagnosticsEnabledGuard)
   @Auth({ permissions: [PERMISSIONS.DATA_AGENT_DIAGNOSTICS] })
   @ApiOperation({
-    summary: 'Download the diagnostics of one answer on an ontology (data_agent:diagnostics)',
+    summary: 'Download the diagnostics of any answer on an ontology',
     description:
       'The diagnostic bundle of one assistant message, whoever owns the chat. format json (default) or md. ' +
       `${DIAGNOSTICS_LEVEL_NOTE} Sent as an attachment, not in the { data } envelope; the file name holds ids only. ` +

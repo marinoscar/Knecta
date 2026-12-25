@@ -18,7 +18,6 @@ import {
   ApiParam,
   ApiQuery,
   ApiResponse,
-  ApiTags,
 } from '@nestjs/swagger';
 import { FastifyRequest } from 'fastify';
 import { Auth } from '../auth/decorators/auth.decorator';
@@ -30,6 +29,7 @@ import {
   ListOAuthClientsQueryDto,
   UpdateOAuthClientDto,
 } from './dto/oauth-client.dto';
+import { ApiTag } from '../openapi/api-tags';
 
 type AuthedRequest = FastifyRequest & { user: AuthenticatedUser };
 
@@ -38,7 +38,7 @@ type AuthedRequest = FastifyRequest & { user: AuthenticatedUser };
  * `oauth_clients:read` / `oauth_clients:write`. Responses use the usual
  * `{ data }` envelope.
  */
-@ApiTags('OAuth 2.1 Clients (Admin)')
+@ApiTag('OAUTH_CLIENTS')
 @Controller('oauth/clients')
 export class OAuthClientsController {
   constructor(private readonly clients: OAuthAdminClientsService) {}
@@ -46,7 +46,7 @@ export class OAuthClientsController {
   @Get()
   @Auth({ permissions: [PERMISSIONS.OAUTH_CLIENTS_READ] })
   @ApiOperation({
-    summary: 'List OAuth clients (Admin: oauth_clients:read)',
+    summary: 'List OAuth clients',
     description: 'Each client carries activeGrantCount (grants not revoked). Disabled clients are hidden unless includeDisabled=true.',
   })
   @ApiQuery({ name: 'source', required: false, enum: ['admin', 'dynamic', 'metadata_document'] })
@@ -60,7 +60,7 @@ export class OAuthClientsController {
   @Auth({ permissions: [PERMISSIONS.OAUTH_CLIENTS_WRITE] })
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({
-    summary: 'Create an OAuth client (Admin: oauth_clients:write)',
+    summary: 'Create an OAuth client',
     description:
       'A confidential client gets a secret, returned once as clientSecret and stored only as a hash. ' +
       'clientId is kn_ + 24 base62 characters.',
@@ -74,7 +74,7 @@ export class OAuthClientsController {
   @Patch(':id')
   @Auth({ permissions: [PERMISSIONS.OAUTH_CLIENTS_WRITE] })
   @ApiOperation({
-    summary: 'Update an OAuth client (Admin: oauth_clients:write)',
+    summary: 'Update an OAuth client',
     description:
       'disabled=true revokes every active grant of the client, its refresh tokens and its MCP sessions.',
   })
@@ -93,7 +93,7 @@ export class OAuthClientsController {
   @Auth({ permissions: [PERMISSIONS.OAUTH_CLIENTS_WRITE] })
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
-    summary: 'Rotate a confidential client secret (Admin: oauth_clients:write)',
+    summary: 'Rotate the secret of an OAuth client',
     description: 'The old secret stops working at once. The new one is returned once.',
   })
   @ApiParam({ name: 'id', description: 'OAuth client row id (uuid)' })
