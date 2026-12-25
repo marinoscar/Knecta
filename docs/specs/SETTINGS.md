@@ -253,8 +253,9 @@ Stored shape: `systemSettingsSchema` in `apps/api/src/common/schemas/settings.sc
 | `auth` | Password sign-in | [Password settings](#password-settings-authpassword-auth8-epic-381) |
 | `ontologyDoctor` | Ontology Doctor | [Ontology Doctor](#ontology-doctor-ontologydoctor-epic-565) |
 | `apiDocs` | API reference switch | [API reference](#api-reference-apidocs-808) |
+| `aiUsage` | Token budgets and the retention of AI usage | [Token budgets](#token-budgets-aiusage-991) |
 
-`mcp`, `dataAgent`, `semanticModel`, `benchmarks`, `auth`, `ontologyDoctor` and `apiDocs` are optional in the stored row and `GET` returns them filled with defaults.
+`mcp`, `dataAgent`, `semanticModel`, `benchmarks`, `auth`, `ontologyDoctor`, `apiDocs` and `aiUsage` are optional in the stored row and `GET` returns them filled with defaults.
 
 ### Field Definitions
 
@@ -692,11 +693,27 @@ The optional `apiDocs` block of system settings (`apiDocsSettingsSchema` in `app
 { "apiDocs": { "enabled": false } }
 ```
 
-### AI usage retention (`aiUsage.retentionDays`, #994)
+### Token budgets (`aiUsage`, #991)
 
-| Key | Type | Default | Effect |
-|-----|------|---------|--------|
-| `aiUsage.retentionDays` | Integer: `0`, or 7-3650 | `365` | Days the rows of the AI usage ledger (`ai_usage_events`) are kept; `0` keeps everything |
+The optional `aiUsage` block of system settings (`aiUsageSettingsSchema` in `apps/api/src/common/schemas/settings.schema.ts`) holds the default daily token cap, the warning level and how long usage is kept. What a cap does is in [AI-USAGE.md](AI-USAGE.md#daily-caps).
+
+| Key | Default | Type and range | Effect |
+|-----|---------|----------------|--------|
+| `defaultDailyTokenCap` | `null` | `null`, or a whole number, 1,000 to 2,000,000,000 | Most tokens a UTC day for everyone without a cap of their own. `null`: no limit |
+| `warnAtPercent` | `80` | whole number, 50 to 95 | Percent of the cap at which a person's budget is in the state `warning` |
+| `retentionDays` | `365` | `0`, or 7 to 3650 | Days usage is kept. `0` keeps everything |
+
+- **No cap is the default.** A row without the block, or without a key, reads the defaults above, so nobody is limited until an administrator sets a cap.
+- The cap of one person is not a setting: it is `dailyTokenCap` of the user (`PATCH /api/users/:id`), and it wins over the default, also when it is larger.
+- A changed cap applies at once.
+- PATCH merges the block: a patch of one key keeps the others. `null` removes the default cap. A PUT that leaves `aiUsage` out returns it to the defaults.
+- A stored block that is invalid falls back to the defaults as a whole.
+
+```json
+{ "aiUsage": { "defaultDailyTokenCap": 2000000 } }
+```
+
+#### Retention (`aiUsage.retentionDays`, #994)
 
 A daily job (05:20, in the API process's time zone; `apps/api/src/ai-usage/retention/`) deletes the rows of the UTC days before today minus `retentionDays`.
 
@@ -956,7 +973,7 @@ GET /api/system-settings
 }
 ```
 
-(`mcp`, `dataAgent`, `benchmarks`, `auth`, `semanticModel` and `ontologyDoctor` come back complete; the example is shortened.)
+(`mcp`, `dataAgent`, `benchmarks`, `auth`, `semanticModel`, `ontologyDoctor`, `apiDocs` and `aiUsage` come back complete; the example is shortened.)
 
 **Response (403)**: callers without the permission.
 

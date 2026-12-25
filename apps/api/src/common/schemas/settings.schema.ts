@@ -976,7 +976,7 @@ export const aiUsageSettingsSchema = z.object({
   /** Percent of the cap at which a person is warned. */
   warnAtPercent: z.number().int().min(WARN_AT_PERCENT_MIN).max(WARN_AT_PERCENT_MAX).default(80),
   /** Days usage is kept; 0 keeps everything. */
-  retentionDays: traceRetentionDaysSchema.default(365),
+  retentionDays: traceRetentionDaysSchema.default(AI_USAGE_RETENTION_DAYS_DEFAULT),
 });
 
 export type AiUsageSettings = z.infer<typeof aiUsageSettingsSchema>;

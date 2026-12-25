@@ -575,9 +575,10 @@ erDiagram
 | `system_settings:read` | View system-wide settings | ✅ | ❌ | ❌ |
 | `system_settings:write` | Modify system-wide settings | ✅ | ❌ | ❌ |
 | `users:read` | View user list and details | ✅ | ❌ | ❌ |
-| `users:write` | Modify user accounts (activate/deactivate, assign roles) | ✅ | ❌ | ❌ |
+| `users:write` | Modify user accounts (activate/deactivate, assign roles, set a daily token cap) | ✅ | ❌ | ❌ |
 | `rbac:manage` | Assign roles to users | ✅ | ❌ | ❌ |
 | `data_agent:diagnostics` | Read and export Data Agent diagnostics of all users (see "Diagnostics downloads") | ✅ | ❌ | ❌ |
+| `ai_usage:read` | Read the AI usage and the daily token budget of all users ([`AI-USAGE.md`](specs/AI-USAGE.md)). Everyone reads their own without it | ✅ | ❌ | ❌ |
 | `allowlist:read` | View allowlisted email addresses | ✅ | ❌ | ❌ |
 | `allowlist:write` | Add/remove emails from allowlist | ✅ | ❌ | ❌ |
 | `user_settings:read` | View own user settings | ✅ | ✅ | ✅ |

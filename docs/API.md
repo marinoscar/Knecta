@@ -790,6 +790,7 @@ List all users with pagination and filtering.
         "providerDisplayName": "John Doe",
         "providerProfileImageUrl": "https://lh3.googleusercontent.com/...",
         "isActive": true,
+        "dailyTokenCap": null,
         "createdAt": "2024-01-01T00:00:00.000Z",
         "roles": [
           {
@@ -830,6 +831,7 @@ Get user by ID.
   "providerDisplayName": "John Doe",
   "providerProfileImageUrl": "https://lh3.googleusercontent.com/...",
   "isActive": true,
+  "dailyTokenCap": null,
   "createdAt": "2024-01-01T00:00:00.000Z",
   "updatedAt": "2024-01-01T00:00:00.000Z",
   "roles": [
@@ -856,7 +858,7 @@ Get user by ID.
 ---
 
 #### PATCH /users/:id
-Update user properties (activation status, display name).
+Update user properties (activation status, display name, daily token cap).
 
 **Requires:** `users:write` permission
 
@@ -867,7 +869,8 @@ Update user properties (activation status, display name).
 ```json
 {
   "isActive": false,
-  "displayName": "New Name"
+  "displayName": "New Name",
+  "dailyTokenCap": 2000000
 }
 ```
 
@@ -876,6 +879,7 @@ Update user properties (activation status, display name).
 |-------|------|----------|-------------|
 | `isActive` | boolean | No | Activate or deactivate user |
 | `displayName` | string | No | Update user's display name |
+| `dailyTokenCap` | integer or null | No | Most AI tokens the user may use in a UTC day, 1,000 to 2,000,000,000; `null` removes the cap, so the default cap (`aiUsage.defaultDailyTokenCap`) applies if there is one. A change takes effect at once. See [AI usage](#ai-usage) |
 
 **Response:**
 ```json
@@ -884,6 +888,7 @@ Update user properties (activation status, display name).
   "email": "user@example.com",
   "displayName": "New Name",
   "isActive": false,
+  "dailyTokenCap": 2000000,
   "roles": [
     {
       "id": "uuid",
@@ -894,6 +899,7 @@ Update user properties (activation status, display name).
 ```
 
 **Error Cases:**
+- 400 Bad Request - Invalid body, for example a `dailyTokenCap` outside its range or not a whole number
 - 404 Not Found - User not found
 
 ---
@@ -5353,6 +5359,49 @@ The background jobs the caller started: those that run, and those that ended in 
 
 ---
 
+### AI usage
+
+Tokens people used and their daily caps. Tokens only, never an amount of money. Spec: [`docs/specs/AI-USAGE.md`](specs/AI-USAGE.md). No MCP tool reaches these routes, and reading a budget is not audited.
+
+#### GET /ai-usage/me/budget
+The caller's own daily budget. **Any signed-in user** (JWT or personal access token).
+
+**Response:**
+```json
+{
+  "data": {
+    "limit": 2000000,
+    "source": "user",
+    "used": 1640000,
+    "remaining": 360000,
+    "resetsAt": "2026-12-26T00:00:00.000Z",
+    "warnAtPercent": 80,
+    "state": "warning"
+  },
+  "meta": { "timestamp": "2026-12-25T18:00:00.000Z" }
+}
+```
+
+| Field | Description |
+|-------|-------------|
+| `limit` | The cap that applies: the user's own (`dailyTokenCap`), else the default (`aiUsage.defaultDailyTokenCap`), else `null` (no limit) |
+| `source` | Where it comes from: `user`, `default` or `none` |
+| `used` | Tokens counted toward the cap today, a UTC day. Benchmarks do not count |
+| `remaining` | `limit` minus `used`, never below 0; `null` without a limit |
+| `resetsAt` | The next 12:00 AM UTC, when the count starts again |
+| `warnAtPercent` | The warning level (`aiUsage.warnAtPercent`) |
+| `state` | `none` without a limit; `ok`; `warning` from `warnAtPercent` of the limit; `reached` at the limit |
+
+#### GET /ai-usage/users/:userId/budget
+The budget of one user, in the same shape. **Permission:** `ai_usage:read` (Admin only). A personal access token works.
+
+**Error Cases:**
+- 400 Bad Request - `userId` is not a UUID
+- 403 Forbidden - Without `ai_usage:read`
+- 404 Not Found - Unknown user
+
+---
+
 ### Health
 
 **Public endpoints** - Used for Kubernetes liveness/readiness probes.
@@ -5578,6 +5627,7 @@ The common codes; routes with their own codes list them in their sections.
 | `PROVIDER_NOT_CONFIGURED` | 400 | An arm's LLM provider is not configured or not enabled |
 | `BENCHMARKS_DISABLED` | 403 | `benchmarks.enabled` is off in the system settings |
 | `TOO_MANY_REQUESTS` | 429 | Rate limit reached (benchmark export, Ontology Doctor export, password sign-in, diagnostics download); see `Retry-After` |
+| `TOKEN_BUDGET_EXCEEDED` | 429 | The person reached their daily token cap; `details` has `limit`, `used` and `resetsAt`, and `Retry-After` the seconds until then. See [AI usage](#ai-usage) |
 | `INVALID_CREDENTIALS` | 401 | Password sign-in failed (unknown email, wrong password, disabled user, not on the allowlist, no password set; one answer for all) |
 | `INVALID_CURRENT_PASSWORD` | 401 | The current password in `POST /auth/password/change` is wrong |
 | `REAUTH_REQUIRED` | 401 | A password change without the current password, from a session that signed in more than 10 minutes ago |

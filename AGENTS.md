@@ -454,7 +454,7 @@ Use as `Authorization: Bearer pat_...` on the web API. Settings → Access token
 ### Users (Admin-only)
 - `GET /api/users` - List users (paginated)
 - `GET /api/users/{id}` - Get user by ID
-- `PATCH /api/users/{id}` - Update user (roles, activation)
+- `PATCH /api/users/{id}` - Update user (display name, activation, `dailyTokenCap`: a whole number from 1,000 to 2,000,000,000, or `null` for no cap of their own; audited `user:update`)
 - `PUT /api/users/{id}/roles` - Update user roles
 
 Rows carry `signInMethods`, `passwordStatus` (`none|set|must_change|locked`), `status` (`active|disabled|invited`) and `lockedUntil`; pending invitations follow the users as rows with id `invite:<allowlistId>` (`?status=invited`). The routes below need `users:write` and a web session (a PAT gets 403 `WEB_SESSION_REQUIRED`, `@Auth({ webSessionOnly: true })`); password routes answer 404 while password sign-in is off. Never a password (except `generate`) or a hash in a response, log or audit row.
@@ -748,6 +748,11 @@ Spec: `docs/specs/BENCHMARKS.md`; API: `docs/API.md`, "Benchmarks".
 ### Work in progress
 - `GET /api/jobs/mine` - The caller's own background jobs that run, or ended in the last 24 hours: `{ items: [{ type, id, subject: { kind, id, name }, progress, href }], unavailable }`, newest first, at most 20 (any signed-in user; a job type only with the permission to read its subject; an administrator's own only; no scheduled or triggered check-ups, no Data Agent answers; a type that cannot be read is named in `unavailable`; never a question, SQL, value or description; not audited, no MCP tool; a new job type joins with `mine` in its registration, `common/jobs/my-jobs.ts`)
 
+### AI usage
+Tokens only, never money; spec `docs/specs/AI-USAGE.md`. No MCP tool reaches it.
+- `GET /api/ai-usage/me/budget` - The caller's daily token budget: `{ limit, source: user|default|none, used, remaining, resetsAt, warnAtPercent, state: none|ok|warning|reached }` (any signed-in user; UTC day; no cap is the default)
+- `GET /api/ai-usage/users/:userId/budget` - The same for one user (`ai_usage:read`; 404 unknown)
+
 ### System
 - `GET /api/admin/about` - Deployed source commit (the git commit is the version), API start time and uptime, Node version, environment, latest database migration, repository links (`system_settings:read`). Shown at `/admin/settings/about`.
 - `GET /api/admin/auth-status` - Sign-in methods (`methods.password` = `{ enabled, setting, forced, canSwitch }`; Google and Microsoft with the variables that switch them), user counts (total, with a password, `passwordOnly`, with single sign-on, locked, must change) and the first administrator (`INITIAL_ADMIN_EMAIL`, `INITIAL_ADMIN_AUTH`, `not_created`, `temporary_password` or `set_up`); never a password or a hash (`system_settings:read`). Shown at `/admin/settings/authentication`.
@@ -778,6 +783,7 @@ Spec: `docs/specs/BENCHMARKS.md`; API: `docs/API.md`, "Benchmarks".
 - `ontologies:read/write/delete` - Ontology management (the Ontology Doctor uses `read` and `write`)
 - `data_agent:read/write/delete` - Data Agent chat management
 - `data_agent:diagnostics` - Read and export every user's Data Agent diagnostics (Admin only)
+- `ai_usage:read` - Read the AI usage and token budget of every user (Admin only)
 - `data_imports:read/write/delete` - Data import management
 - `llm_providers:read/write/delete` - LLM provider management
 - `oauth_clients:read/write` - OAuth client management for hosted AI apps (Admin only)
@@ -785,7 +791,7 @@ Spec: `docs/specs/BENCHMARKS.md`; API: `docs/API.md`, "Benchmarks".
 
 ## Database Tables
 
-- `users` - User accounts with profile info
+- `users` - User accounts with profile info (`daily_token_cap`: most tokens in a UTC day, null means no cap of their own)
 - `user_identities` - OAuth provider identities (provider + subject)
 - `user_credentials` - Password credential of a user (Argon2id encoded hash, change time, `must_change`, `set_by_id` administrator, failed attempts, lockout; cascade with the user; never returned, logged or audited)
 - `roles` / `permissions` / `role_permissions` - RBAC
@@ -1182,6 +1188,9 @@ Both are set when a session opens, before its configuration is locked, and passe
 
 **API reference system setting** (block `apiDocs`):
 - `apiDocs.enabled` (true) - The API reference and the OpenAPI document; switched at Administration > API reference (`/admin/settings/api-reference`)
+
+**AI usage system settings** (block `aiUsage`, epic #984; `docs/specs/SETTINGS.md`):
+- `aiUsage.defaultDailyTokenCap` (null: no limit; else 1000-2000000000), `warnAtPercent` (80, 50-95), `retentionDays` (365; 0 keeps everything, else 7-3650) - Daily token cap of everyone without one of their own, warning level, and days usage is kept
 
 **Ontology Doctor system settings** (block `ontologyDoctor`, epic #565; defaults in `settings.schema.ts`; meaning of each key in `docs/specs/SETTINGS.md`):
 - `ontologyDoctor.enabled` (true) and `renameSuggestion.enabled` (true) - The Doctor as a whole, and the rename suggestion for a missing column

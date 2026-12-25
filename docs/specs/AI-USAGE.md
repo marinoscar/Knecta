@@ -234,6 +234,10 @@ The refusal:
 }
 ```
 
+The answer has a `Retry-After` header with the seconds until the count starts again.
+
+**In the code:** `TokenBudgetService` (`apps/api/src/ai-usage/token-budget.service.ts`) reads a budget and refuses at the cap. Without a cap it does not read the usage rows. The rules are pure functions in `token-budget.ts` (`effectiveCap`, `budgetState`, `utcToday`, `nextUtcMidnight`, `tokenBudget`), so code that shows many people computes them the same way.
+
 ## Data
 
 ### `ai_usage_events` (new)
@@ -259,7 +263,7 @@ Indexes: `(user_id, usage_date)`, `(usage_date)`, `(occurred_at)`. Rows are only
 
 ### `users.daily_token_cap` (new)
 
-Integer, null. Null means the person has no cap of their own.
+Integer, null. Null means the person has no cap of their own. A CHECK allows 1,000 to 2,000,000,000.
 
 ## API
 
@@ -272,7 +276,7 @@ All under `/api/ai-usage`, tag "AI usage". `from` and `to` are UTC days (`YYYY-M
 | `GET /api/ai-usage/export?from&to&userId&feature&model&detail&format` | `ai_usage:read` | A file. `detail`: `daily`, `daily_feature_model` or `calls`. `format`: `csv` or `json` |
 | `GET /api/ai-usage/me?from&to` | signed in | The caller's own summary and budget |
 | `GET /api/ai-usage/users/:userId/budget` | `ai_usage:read` | One person's budget, in the same shape as `me/budget` |
-| `GET /api/ai-usage/me/budget` | signed in | The caller's budget only: `limit`, `used`, `remaining`, `resetsAt`, `warnAtPercent`, `state` (`none`, `ok`, `warning` or `reached`) |
+| `GET /api/ai-usage/me/budget` | signed in | The caller's budget only: `limit`, `source` (`user`, `default` or `none`), `used`, `remaining`, `resetsAt`, `warnAtPercent`, `state` (`none`, `ok`, `warning` or `reached`) |
 | `PATCH /api/users/:id` | `users:write` | Existing route; it gains `dailyTokenCap` (a whole number from 1,000 to 2,000,000,000, or null) |
 
 The three settings are read and saved through the existing system settings routes (`aiUsage` group, [`SETTINGS.md`](SETTINGS.md)).
