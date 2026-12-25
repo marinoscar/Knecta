@@ -267,6 +267,8 @@ Before the first sign-in, seed the roles and permissions as described in [docs/D
 
 The application is then at **http://localhost:8319**. Snowflake Cortex and Databricks providers are added in Administration, not through `.env`. More in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
+No data to try it with? The [Adventure Works example](examples/adventure-works/README.md) takes you from an empty database to your first benchmark.
+
 ### Service URLs
 
 | Service | URL |
@@ -298,6 +300,7 @@ knecta/
   docs/           # Specifications and documentation
     brand/        # Logo masters, PNG exports, banners (docs/brand/README.md)
     ux/           # Screenshots and design mocks
+  examples/       # Example kits (adventure-works: sample data, model, questions)
   infra/          # Docker Compose, Nginx, observability config
   scripts/        # Validation, migrations and other repo scripts
     brand/        # render-icons.mjs: regenerates every raster brand asset

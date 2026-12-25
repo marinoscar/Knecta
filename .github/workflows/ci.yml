@@ -57,6 +57,7 @@ jobs:
               - 'AGENTS.md'
               - 'CLAUDE.md'
               - 'scripts/**'
+              - 'examples/**'
               - 'infra/nginx/nginx.conf'
               - 'infra/deploy/knecta.conf'
             api:

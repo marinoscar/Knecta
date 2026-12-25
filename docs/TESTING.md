@@ -689,6 +689,8 @@ There are three levels, from free to paid:
 
 The suite `knecta-two-sources` (7 tables, 18 questions) keeps its data in two databases, `<BENCHMARK_DB_NAME>_two_sources` and `<BENCHMARK_DB_NAME>_two_sources_support`, and measures answers across connections ([specs/BENCHMARKS.md](specs/BENCHMARKS.md#47-the-two-source-suite-649)). It takes only `ontology` arms with gold semantics. Its offline spec, `src/benchmarks/packs/knecta-two-sources/__tests__/two-sources-pack.spec.ts`, loads each schema into its own in-memory DuckDB session, runs every reference statement across them and checks the figures against totals computed from the seed rows. No server or key is needed. The paid answer benchmark of the suite has not been run.
 
+To try a benchmark on your own ontology, the [Adventure Works example](../examples/adventure-works/README.md) gives sample data, a reviewed semantic model and 40 verified questions.
+
 A benchmark never runs in the default CI job and is never a merge gate. A change to prompts, routing, grounding or verification states the component-check result in its PR, and either the answer-benchmark result or that it was **not run** and why (`AGENTS.md`, "Data Agent rules").
 
 ### The product feature
