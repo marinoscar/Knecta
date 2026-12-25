@@ -1,6 +1,7 @@
 /**
- * Query parameters that carry text a person typed and must never reach a log
- * or a trace (BO.8 and HOME.8: search text is never logged). Keyed by a path pattern.
+ * Query parameters that carry text a person typed (BO.8 and HOME.8: search text
+ * is never logged) or a sign-in secret, and must never reach a log or a trace.
+ * Keyed by a path pattern.
  */
 const SENSITIVE_QUERY_PARAMS: ReadonlyArray<{ path: RegExp; params: readonly string[] }> = [
   { path: /\/ontologies\/[^/]+\/business\/search\/?$/, params: ['q'] },
@@ -13,6 +14,11 @@ const SENSITIVE_QUERY_PARAMS: ReadonlyArray<{ path: RegExp; params: readonly str
   { path: /\/data-agent\/chats\/?$/, params: ['search'] },
   // #640: the text typed to find a connection or a table.
   { path: /\/catalog\/(?:connections|tables)\/?$/, params: ['q'] },
+  // #877: what Google or Microsoft sends back: the authorization code, the state and its error text.
+  {
+    path: /\/auth\/(?:google|microsoft)\/callback\/?$/,
+    params: ['code', 'state', 'session_state', 'id_token', 'error', 'error_description', 'error_uri'],
+  },
 ];
 
 export const REDACTED = '[redacted]';

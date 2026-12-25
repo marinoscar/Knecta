@@ -6,6 +6,8 @@ import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { MeasureContextDto } from '../dto/generation-context.dto';
 import { ContextMeasureService } from './context-measure.service';
 import { ApiTag } from '../../openapi/api-tags';
+import { ApiData } from '../../openapi/response-schema';
+import { ContextMeasureSchema } from '../semantic-models.responses';
 
 /** SMC.7 (#642): the size of a context before it is saved or a run is started. */
 @ApiTag('MODEL_CONTEXT')
@@ -26,11 +28,7 @@ export class ContextMeasureController {
       'nothing is blocked then. `perRunCalls` (describe calls plus one per other phase that is on) and `perRunTokensEstimate` (the context part of ' +
       `a run) are answered only with tables and columns. Stores nothing, calls no model and is not audited. ${LARGE_BODY_DESCRIPTION}`,
   })
-  @ApiResponse({
-    status: 200,
-    description:
-      '{ characters, tokensEstimate, estimateMethod: "characters_per_4", modelWindowTokens, share, fitsOneCall, perRunCalls, perRunTokensEstimate }',
-  })
+  @ApiData(ContextMeasureSchema, { description: '{ characters, tokensEstimate, estimateMethod: "characters_per_4", modelWindowTokens, share, fitsOneCall, perRunCalls, perRunTokensEstimate }' })
   @ApiResponse({ status: 400, description: 'Neither or both of parts and text, or an invalid number' })
   @ApiResponse({ status: 413, description: LARGE_BODY_413 })
   async measure(@Body() body: MeasureContextDto) {

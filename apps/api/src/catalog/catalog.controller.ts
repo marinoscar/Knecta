@@ -13,6 +13,9 @@ import {
   ResolveTablesDto,
 } from './dto/catalog.dto';
 import { ApiTag } from '../openapi/api-tags';
+import { ApiData } from '../openapi/response-schema';
+import { CatalogConnectionItemSchema, CatalogTablesPageSchema, CatalogTreeSchema, ResolvedTablesSchema } from './catalog.responses';
+import { ColumnInfoSchema } from '../connections/connections.responses';
 
 const COMMON = 'Requires `connections:read`; 120 catalog requests per user per minute; not audited.';
 const TOO_MANY = { status: 429, description: 'TOO_MANY_REQUESTS (details.retryAfterSeconds)' };
@@ -36,10 +39,7 @@ export class CatalogController {
   })
   @ApiQuery({ name: 'q', required: false, type: String, description: 'Text in the connection name' })
   @ApiQuery({ name: 'kind', required: false, enum: ['warehouse', 'files'] })
-  @ApiResponse({
-    status: 200,
-    description: '[{ id, name, dbType, kind: warehouse|files, databaseName, capabilities: { discovery }, lastTestedAt, tableCountEstimate? }]',
-  })
+  @ApiData(CatalogConnectionItemSchema.array(), { description: '[{ id, name, dbType, kind: warehouse|files, databaseName, capabilities: { discovery }, lastTestedAt, tableCountEstimate? }]' })
   @ApiResponse(TOO_MANY)
   async connections(@Query() query: CatalogConnectionsQueryDto, @CurrentUser('id') userId: string) {
     this.service.checkRateLimit(userId);
@@ -57,10 +57,7 @@ export class CatalogController {
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiQuery({ name: 'database', required: false, type: String })
   @ApiQuery({ name: 'refresh', required: false, type: Boolean, description: 'Read again what is in memory (5 minutes)' })
-  @ApiResponse({
-    status: 200,
-    description: '{ databases: [{ name }] }, or { database, schemas: [{ name, tableCount, reason? }] }',
-  })
+  @ApiData(CatalogTreeSchema, { description: '{ databases: [{ name }] }, or { database, schemas: [{ name, tableCount, reason? }] }' })
   @ApiResponse({ status: 404, description: 'Connection not found, or DATABASE_NOT_FOUND' })
   @ApiResponse(NOT_DISCOVERABLE)
   @ApiResponse(TOO_MANY)
@@ -88,11 +85,7 @@ export class CatalogController {
   @ApiQuery({ name: 'page', required: false, type: Number })
   @ApiQuery({ name: 'pageSize', required: false, type: Number, description: 'Default 50, at most 100' })
   @ApiQuery({ name: 'refresh', required: false, type: Boolean, description: 'Read again what is in memory' })
-  @ApiResponse({
-    status: 200,
-    description:
-      '{ items: [{ connectionId, connectionName, dbType, database, schema, name, type: table|view|files, rowCountEstimate?, columnCount?, comment? }], total, page, pageSize, partial: [{ connectionId, reason: timeout|permission_denied|discovery_failed }] }',
-  })
+  @ApiData(CatalogTablesPageSchema, { description: '{ items: [{ connectionId, connectionName, dbType, database, schema, name, type: table|view|files, rowCountEstimate?, columnCount?, comment? }], total, page, pageSize, partial: [{ connectionId, reason: timeout|permission_denied|discovery_failed }] }' })
   @ApiResponse({ status: 400, description: 'Invalid query, or none of `q`, `database` and `schema`' })
   @ApiResponse(UNKNOWN)
   @ApiResponse(NOT_DISCOVERABLE)
@@ -111,10 +104,7 @@ export class CatalogController {
       'For "Select all": body { filter: { connectionIds, database?, schema?, q?, type? } }, the filter of `GET /catalog/tables`. At most 2,000 tables. Writes nothing. ' + COMMON,
   })
   @ApiBody({ type: ResolveTablesDto })
-  @ApiResponse({
-    status: 200,
-    description: '{ items: [{ connectionId, database, schema, table, type, rowCountEstimate?, columnCount? }], total, partial }',
-  })
+  @ApiData(ResolvedTablesSchema, { description: '{ items: [{ connectionId, database, schema, table, type, rowCountEstimate?, columnCount? }], total, partial }' })
   @ApiResponse({ status: 400, description: 'Invalid filter' })
   @ApiResponse(UNKNOWN)
   @ApiResponse({ status: 422, description: 'SELECTION_TOO_LARGE (details.total, details.max) or SOURCE_NOT_DISCOVERABLE' })
@@ -131,7 +121,7 @@ export class CatalogController {
   @ApiQuery({ name: 'database', type: String, required: true })
   @ApiQuery({ name: 'schema', type: String, required: true })
   @ApiQuery({ name: 'table', type: String, required: true })
-  @ApiResponse({ status: 200, description: 'The columns, as `GET /connections/{id}/databases/{db}/schemas/{schema}/tables/{table}/columns` gives them' })
+  @ApiData(ColumnInfoSchema.array(), { description: 'The columns, as `GET /connections/{id}/databases/{db}/schemas/{schema}/tables/{table}/columns` gives them' })
   @ApiResponse({ status: 400, description: 'Invalid query' })
   @ApiResponse(UNKNOWN)
   @ApiResponse(NOT_DISCOVERABLE)

@@ -3301,6 +3301,9 @@ const SHOTS = [
   { name: 'login-wrong-password', path: '/login', viewports: ['desktop'], modes: ['light', 'dark'], signedOut: true, action: signInAttempt, mock: (m, p) => PASSWORD_ON(m, p) ?? (/\/auth\/login$/.test(p) ? { status: 401, json: { code: 'INVALID_CREDENTIALS', message: 'The email or password is not correct.' } } : undefined) },
   { name: 'login-locked', path: '/login', viewports: ['desktop', 'phone'], modes: ['dark'], signedOut: true, action: signInAttempt, mock: (m, p) => PASSWORD_ON(m, p) ?? (/\/auth\/login$/.test(p) ? { status: 423, json: { code: 'ACCOUNT_LOCKED', message: 'Too many attempts.', details: { retryAfterSeconds: 900 } } } : undefined) },
   { name: 'login-password-changed', path: '/login?passwordChanged=1', viewports: ['desktop'], modes: ['dark'], signedOut: true, mock: PASSWORD_ON },
+  // A Google or Microsoft sign-in that was refused (#877): the API sends a fixed code, the page a sentence.
+  { name: 'sign-in-cancelled', path: '/auth/callback?error=sign_in_cancelled', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], signedOut: true },
+  { name: 'sign-in-expired', path: '/auth/callback?error=sign_in_expired', viewports: ['phone'], modes: ['dark'], signedOut: true },
   { name: 'forgot-password', path: '/forgot-password', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], signedOut: true, mock: PASSWORD_ON },
   {
     name: 'change-password', path: '/change-password', viewports: ['desktop', 'phone'], modes: ['light', 'dark'],

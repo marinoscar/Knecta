@@ -221,6 +221,70 @@ describe('AuthCallbackPage', () => {
     });
   });
 
+  describe('Refused sign-in codes', () => {
+    it.each([
+      [
+        'sign_in_cancelled',
+        'Sign-in cancelled',
+        'You cancelled the sign-in. Return to login when you want to try again.',
+        'MuiAlert-colorInfo',
+      ],
+      [
+        'sign_in_expired',
+        'Sign-in expired',
+        'The sign-in took too long or was not started in this browser. Return to login and sign in again.',
+        'MuiAlert-colorWarning',
+      ],
+      [
+        'authentication_failed',
+        'Sign-in failed',
+        'Sign-in could not be completed. Return to login and try again. If it keeps failing, contact your system administrator.',
+        'MuiAlert-colorError',
+      ],
+    ])('explains %s without showing the code', async (code, title, message, severityClass) => {
+      mockSearchParams.set('error', code);
+
+      render(<AuthCallbackPage />, { wrapperOptions: { authenticated: false } });
+
+      const alert = await screen.findByRole('alert');
+      expect(alert.textContent).toBe(message);
+      expect(alert).toHaveClass(severityClass);
+      expect(screen.getByRole('heading', { level: 1, name: title })).toBeInTheDocument();
+      expect(document.body).not.toHaveTextContent(code);
+      const link = screen.getByRole('link', { name: 'Return to login' });
+      expect(link).toHaveAttribute('href', '/login');
+      expect(link).toHaveStyle({ minHeight: '44px' });
+    });
+
+    it.each(['some_other_code', 'constructor', '__proto__', 'toString'])(
+      'shows the unknown text %s as it is',
+      async (text) => {
+        mockSearchParams.set('error', text);
+
+        render(<AuthCallbackPage />, { wrapperOptions: { authenticated: false } });
+
+        const alert = await screen.findByRole('alert');
+        expect(alert.textContent).toBe(text);
+        expect(alert).toHaveClass('MuiAlert-colorError');
+        expect(screen.getByRole('heading', { level: 1, name: 'Sign-in failed' })).toBeInTheDocument();
+      },
+    );
+
+    it('shows a not-authorized message unchanged, with the administrator hint', async () => {
+      const text = 'Your email is not authorized to access this application';
+      mockSearchParams.set('error', text);
+
+      render(<AuthCallbackPage />, { wrapperOptions: { authenticated: false } });
+
+      const alert = await screen.findByRole('alert');
+      expect(alert.textContent).toBe(
+        `${text}If you believe this is an error, please contact your system administrator.`,
+      );
+      expect(alert).toHaveClass('MuiAlert-colorError');
+      expect(screen.getByRole('heading', { level: 1, name: 'Sign-in failed' })).toBeInTheDocument();
+    });
+  });
+
   describe('Authorization Errors', () => {
     it('should display additional message for "not authorized" error', async () => {
       const errorMessage = 'User not authorized to access this application';

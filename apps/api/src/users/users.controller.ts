@@ -31,6 +31,8 @@ import { CreateUserDto, InviteUserDto, SetUserPasswordDto } from './dto/admin-us
 import { PasswordEnabledGuard } from '../auth/password/password-enabled.guard';
 import { SsoEnabledGuard } from './sso-enabled.guard';
 import { ApiTag } from '../openapi/api-tags';
+import { ApiData } from '../openapi/response-schema';
+import { GeneratedPasswordSchema, UpdatedUserSchema, UserDetailSchema, UserInvitationSchema, UserListItemSchema, UserPageSchema } from './users.responses';
 
 @ApiTag('USERS')
 @Controller('users')
@@ -48,13 +50,9 @@ export class UsersController {
   @ApiQuery({ name: 'status', required: false, enum: ['active', 'disabled', 'invited'] })
   @ApiQuery({ name: 'sortBy', required: false, enum: ['email', 'createdAt', 'updatedAt'] })
   @ApiQuery({ name: 'sortOrder', required: false, enum: ['asc', 'desc'] })
-  @ApiResponse({
-    status: 200,
-    description:
-      'Paginated user list. Each row has signInMethods, passwordStatus (none|set|must_change|locked), ' +
+  @ApiData(UserPageSchema, { description: 'Paginated user list. Each row has signInMethods, passwordStatus (none|set|must_change|locked), ' +
       'status (active|disabled|invited) and lockedUntil. Pending invitations follow the users as rows ' +
-      "with status 'invited' and id 'invite:<allowlistId>'.",
-  })
+      "with status 'invited' and id 'invite:<allowlistId>'." })
   async listUsers(@Query() query: UserListQueryDto) {
     return this.usersService.listUsers(query);
   }
@@ -78,7 +76,7 @@ export class UsersController {
       'password at first sign-in. The password is never returned.',
   })
   @ApiBody({ type: CreateUserDto })
-  @ApiResponse({ status: 201, description: 'The new user as a users-list row' })
+  @ApiData(UserListItemSchema, { status: 201, description: 'The new user as a users-list row' })
   @ApiResponse({ status: 400, description: 'PASSWORD_POLICY or INVALID_ROLE' })
   @ApiResponse({ status: 403, description: 'WEB_SESSION_REQUIRED: a personal access token was used; or insufficient permissions' })
   @ApiResponse({ status: 404, description: 'Password sign-in is off' })
@@ -98,7 +96,7 @@ export class UsersController {
       'No user and no password are created. Available whenever Google or Microsoft is configured.',
   })
   @ApiBody({ type: InviteUserDto })
-  @ApiResponse({ status: 201, description: "{ id: 'invite:<allowlistId>', email, role, status: 'invited' }" })
+  @ApiData(UserInvitationSchema, { status: 201, description: "{ id: 'invite:<allowlistId>', email, role, status: 'invited' }" })
   @ApiResponse({ status: 400, description: 'INVALID_ROLE' })
   @ApiResponse({ status: 403, description: 'WEB_SESSION_REQUIRED: a personal access token was used; or insufficient permissions' })
   @ApiResponse({ status: 404, description: 'No single sign-on provider is configured' })
@@ -115,7 +113,7 @@ export class UsersController {
     summary: 'Generate a password that passes the policy',
     description: 'Returns one generated password. Nothing is stored or logged.',
   })
-  @ApiResponse({ status: 200, description: '{ password }' })
+  @ApiData(GeneratedPasswordSchema, { description: '{ password }' })
   @ApiResponse({ status: 404, description: 'Password sign-in is off' })
   async generatePassword() {
     return this.usersService.generatePassword();
@@ -200,7 +198,7 @@ export class UsersController {
   @Auth({ permissions: [PERMISSIONS.USERS_READ] })
   @ApiOperation({ summary: 'Get a user' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiResponse({ status: 200, description: 'User details' })
+  @ApiData(UserDetailSchema, { description: 'User details' })
   @ApiResponse({ status: 404, description: 'User not found' })
   async getUserById(@Param('id', ParseUUIDPipe) id: string) {
     return this.usersService.getUserById(id);
@@ -210,7 +208,7 @@ export class UsersController {
   @Auth({ permissions: [PERMISSIONS.USERS_READ, PERMISSIONS.USERS_WRITE] })
   @ApiOperation({ summary: 'Update a user' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiResponse({ status: 200, description: 'Updated user' })
+  @ApiData(UpdatedUserSchema, { description: 'Updated user' })
   @ApiResponse({ status: 404, description: 'User not found' })
   @ApiResponse({ status: 403, description: 'Cannot deactivate self' })
   async updateUser(
@@ -225,7 +223,7 @@ export class UsersController {
   @Auth({ permissions: [PERMISSIONS.RBAC_MANAGE] })
   @ApiOperation({ summary: 'Replace the roles of a user' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiResponse({ status: 200, description: 'Updated user with new roles' })
+  @ApiData(UserDetailSchema, { description: 'Updated user with new roles' })
   @ApiResponse({ status: 404, description: 'User not found' })
   @ApiResponse({ status: 400, description: 'Invalid role names' })
   @ApiResponse({ status: 403, description: 'Cannot remove own admin role' })
