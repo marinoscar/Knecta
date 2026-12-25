@@ -20,6 +20,7 @@ import {
 import { StatusChip } from '../../ui';
 import { ChartPanel } from './ChartPanel';
 import { EvidenceReceipt } from './EvidenceReceipt';
+import { ExplorationList } from './ExplorationList';
 import { ResearchBriefCard } from './ResearchBriefCard';
 import { ConnectionsChip } from './ConnectionsChip';
 import { LinkNotCheckedHelp } from './SourceRefusalNote';
@@ -135,6 +136,7 @@ function FindingItem({
           </Typography>
         )}
         <EvidenceReceipt evidence={finding.evidence} title="Evidence" executedQueries={executedQueries} />
+        <ExplorationList groups={[{ key: finding.key, subQuestionText: null, entries: finding.exploration }]} />
         {onViewQueries && finding.id && finding.queryCount > 0 && (
           <Button
             size="small"
@@ -266,6 +268,8 @@ export function ResearchReport({ view, renderMarkdown, durationMs, onViewFinding
           </Box>
         )}
       </Section>
+
+      <ExplorationList groups={view.otherExploration} />
 
       {view.assumptions.length > 0 && (
         <Section title="Assumptions" testId="report-assumptions">
