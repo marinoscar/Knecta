@@ -115,8 +115,9 @@ export class PublicPackService implements OnApplicationBootstrap {
         if (prepared && prepared.version === adapter.version) {
           this.registry.register(toLoadedSuite(prepared, this.packDir(adapter.key), adapter.databaseSuffix));
         } else {
-          await this.prisma.benchmarkSuiteInstall.update({
-            where: { id: row.id },
+          // Only while it is ready: another process can have started an operation since
+          await this.prisma.benchmarkSuiteInstall.updateMany({
+            where: { id: row.id, status: 'ready' },
             data: {
               status: 'failed',
               errorMessage: `The prepared files of public pack ${adapter.key} are missing or from another version (${this.packDir(adapter.key)}). Install it again.`,

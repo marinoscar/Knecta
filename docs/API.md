@@ -4610,7 +4610,7 @@ Outcomes per check and per question: `passed`, `failed`, `inconclusive` or `skip
 Results hold ids, table, dataset and field names, edge keys (`orders(customer_id)>customers(customer_id)`), counts and timings: never a warehouse value (the value check names the expected `dataset.field`, not the value).
 
 ##### POST /benchmarks/checks
-Body `{ "suite": "knecta-fixture" }`. Creates a run with status `running` and starts it in the background; answers **202** with the run. A suite that is not installed still gets a run, whose checks are all `inconclusive`. A run whose process stopped is marked `failed`, as is every `running` run when an API process starts. `progress` has one step per check. Audited as `benchmark.checks_run` when the run ends (ids, status, per-check outcome and counts).
+Body `{ "suite": "knecta-fixture" }`. Creates a run with status `running` and starts it in the background; answers **202** with the run. A suite that is not installed still gets a run, whose checks are all `inconclusive`. A run whose process stopped is marked `failed` by any API process; one that another process is still running is left alone. `progress` has one step per check. Audited as `benchmark.checks_run` when the run ends (ids, status, per-check outcome and counts).
 
 **Response (202):**
 ```json

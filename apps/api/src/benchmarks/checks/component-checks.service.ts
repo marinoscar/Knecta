@@ -152,22 +152,6 @@ export class ComponentChecksService {
     });
   }
 
-  /** A run that was going when the API stopped cannot finish: mark it failed. */
-  async onApplicationBootstrap(): Promise<void> {
-    try {
-      const running = await this.prisma.benchmarkCheckRun.findMany({ where: { status: 'running' }, select: { id: true } });
-      for (const { id } of running) {
-        await this.prisma.benchmarkCheckRun.update({
-          where: { id },
-          data: { status: 'failed', completedAt: new Date(), results: { checks: [], error: INTERRUPTED_MESSAGE } },
-        });
-      }
-      if (running.length > 0) this.logger.warn(`Marked ${running.length} interrupted component-check run(s) failed`);
-    } catch (error) {
-      this.logger.warn(`Could not check for interrupted component-check runs: ${errorText(error)}`);
-    }
-  }
-
   /** Resolves when the suite's running check run (if any) ends. For tests and shutdown. */
   async waitForIdle(key: string): Promise<void> {
     await this.jobs.get(key);
