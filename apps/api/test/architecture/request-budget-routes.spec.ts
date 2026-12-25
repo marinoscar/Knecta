@@ -146,8 +146,11 @@ function transactionOptions(): TransactionOptions[] {
   const found: TransactionOptions[] = [];
   for (const source of parsed) {
     const visit = (n: ts.Node): void => {
-      if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && n.expression.name.text === '$transaction' && n.arguments[1]) {
-        let options = bare(n.arguments[1]);
+      const isCall = ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && n.expression.name.text === '$transaction';
+      // The limits of a job's last transaction are given as `transaction` to `rowHooks` (`common/jobs`), and are read there
+      const given = isCall ? n.arguments[1] : ts.isPropertyAssignment(n) && n.name.getText() === 'transaction' ? n.initializer : undefined;
+      if (given && !(ts.isPropertyAccessExpression(given) && given.name.text === 'transaction')) {
+        let options = bare(given);
         const shortened = ts.isCallExpression(options) && options.expression.getText() === 'transactionLimits';
         if (ts.isCallExpression(options) && shortened) options = bare(options.arguments[0]);
         const file = relative(SRC, source.fileName);

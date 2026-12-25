@@ -26,8 +26,11 @@ const TO_MIGRATE: Record<string, { starts: number; issue: number }> = {
 
 /** Promises nobody waits for that are no job: at most this many in a file. */
 const NOT_A_JOB: Record<string, { atMost: number; why: string }> = {
+  'common/request-budget.ts': { atMost: 1, why: 'the race of a request against its budget: the request waits' },
   'common/shutdown.ts': { atMost: 1, why: 'the exit of the process' },
   'connections/catalog-cache/catalog-listing-cache.service.ts': { atMost: 1, why: 'a listing that requests wait for' },
+  'connections/drivers/postgresql.driver.ts': { atMost: 1, why: 'closes a login that failed' },
+  'connections/drivers/snowflake.driver.ts': { atMost: 1, why: 'cancels the statement of a request that ran out of time' },
   'connections/pool/warehouse-connection-pool.service.ts': { atMost: 1, why: 'closes idle sessions' },
   'data-agent/agent/agent.service.ts': { atMost: 7, why: 'the traces of an answer that ended' },
   'data-agent/agent/utils/data-agent-tracer.ts': { atMost: 1, why: 'a model call that its caller waits for' },
