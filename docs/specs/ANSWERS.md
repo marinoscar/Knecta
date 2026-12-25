@@ -1,6 +1,6 @@
 # Answers
 
-**Status:** In progress. Epic [#971](https://github.com/marinoscar/knecta/issues/971). Built: the list, summary and one-answer routes (ANS.2, [#973](https://github.com/marinoscar/knecta/issues/973)), the Excel and CSV download routes (ANS.3, [#974](https://github.com/marinoscar/knecta/issues/974)), the Answers list (ANS.5, [#976](https://github.com/marinoscar/knecta/issues/976)), the page of one answer (ANS.6, [#977](https://github.com/marinoscar/knecta/issues/977)) and the Insights tab (ANS.8, [#979](https://github.com/marinoscar/knecta/issues/979)). The rest is planned. The diagnostics downloads are in [`DATA_AGENT.md`](DATA_AGENT.md#17-diagnostics) §17 and the Review tab in ["Answer feedback and audit"](DATA_AGENT.md#answer-feedback-and-audit-da418-351).
+**Status:** In progress. Epic [#971](https://github.com/marinoscar/knecta/issues/971). Built: the list, summary and one-answer routes (ANS.2, [#973](https://github.com/marinoscar/knecta/issues/973)), the Excel and CSV download routes (ANS.3, [#974](https://github.com/marinoscar/knecta/issues/974)), the Insights route (ANS.7, [#978](https://github.com/marinoscar/knecta/issues/978)), the Answers list (ANS.5, [#976](https://github.com/marinoscar/knecta/issues/976)), the page of one answer (ANS.6, [#977](https://github.com/marinoscar/knecta/issues/977)) and the Insights tab (ANS.8, [#979](https://github.com/marinoscar/knecta/issues/979)). The rest is planned. The diagnostics downloads are in [`DATA_AGENT.md`](DATA_AGENT.md#17-diagnostics) §17 and the Review tab in ["Answer feedback and audit"](DATA_AGENT.md#answer-feedback-and-audit-da418-351).
 
 The images are design mocks with invented people, questions and figures ([about the mocks](../ux/mocks/answers/README.md)), except those of Insights, which are screenshots of the product with sample data.
 
@@ -192,7 +192,7 @@ All are tagged `Answers`. While Answers is off they answer 404, with one excepti
 | `GET /api/ontologies/:id/answers/:messageId` | `data_agent:diagnostics`, or `ontologies:write` for an answer with feedback or a review | 20 | `data_agent.answer_viewed` | Built (ANS.2) |
 | `GET /api/ontologies/:id/answers/export?format=xlsx\|csv` (list filters) | `data_agent:diagnostics` | 10, one counter with the diagnostics export | `data_agent.answers_exported` | Built (ANS.3) |
 | `GET /api/data-agent/answers/export?format=xlsx\|csv&from=&to=` | `data_agent:diagnostics` | 10, the same counter | `data_agent.answers_exported` | Built (ANS.3) |
-| `GET /api/ontologies/:id/answers/insights?from=&to=` | `data_agent:diagnostics` | 30 | Not audited (counts and names only) | Planned (ANS.7) |
+| `GET /api/ontologies/:id/answers/insights?from=&to=` | `data_agent:diagnostics` | 30 | Not audited (counts and names only) | Built (ANS.7) |
 
 The full contract of the built routes is in [`../API.md`](../API.md#answers-ans2). The code is in `apps/api/src/data-agent/answers/`; the shared download counter is `data-agent/diagnostics/export-limiter.ts`.
 
@@ -277,6 +277,7 @@ One row per answer, newest first. Columns, in order:
 | Why answers were not right | By the five reason codes, most first |
 | Quality by dataset | By the datasets in the answer's evidence. An answer counts under **each** dataset it read, so rows can add up to more than the total. The lowest helpful rate with at least 5 rated answers is marked "Weakest" |
 | Verified queries per dataset | The API counts the ontology's active verified queries whose SQL reads the dataset (the SQL is only read in code, and sent nowhere). A query counts under each dataset it reads. Null when it cannot be told (the semantic model could not be read, or no longer has the dataset), never 0 |
+| Verified queries per dataset | Active verified queries whose stored SQL, tokenised on the server and sent nowhere, reads the dataset. Empty when the semantic model lacks the dataset or cannot be read. The total of verified queries ignores the period |
 | By AI model | By provider and default model. Answers without a recorded model form one row |
 | What could not be answered | By missing concept name where recorded, else by reason code. People are distinct chat owners |
 

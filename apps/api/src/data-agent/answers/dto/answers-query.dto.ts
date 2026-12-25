@@ -42,6 +42,12 @@ export const answersSummaryQuerySchema = z
   .object({ from: diagnosticsFilterFields.from, to: diagnosticsFilterFields.to })
   .superRefine(orderedPeriod);
 
+/** Days of Insights when the period has no `from`. */
+export const INSIGHTS_DEFAULT_DAYS = 30;
+
+/** Query of `GET /ontologies/:id/answers/insights`. The service fills in what is missing. */
+export const answersInsightsQuerySchema = answersSummaryQuerySchema;
+
 const format = z.enum(ANSWERS_EXPORT_FORMATS).default('xlsx');
 
 /** Query of `GET /ontologies/:id/answers/export`. */
@@ -56,8 +62,10 @@ export type AnswersListQuery = z.infer<typeof answersListQuerySchema>;
 export type AnswersFilters = Omit<AnswersListQuery, 'page' | 'pageSize'>;
 export type AnswersSummaryQuery = z.infer<typeof answersSummaryQuerySchema>;
 export type AnswersExportQuery = z.infer<typeof answersExportQuerySchema>;
+export type AnswersInsightsQuery = z.infer<typeof answersInsightsQuerySchema>;
 
 export class AnswersListQueryDto extends createZodDto(answersListQuerySchema) {}
 export class AnswersSummaryQueryDto extends createZodDto(answersSummaryQuerySchema) {}
 export class AnswersExportQueryDto extends createZodDto(answersExportQuerySchema) {}
 export class AllAnswersExportQueryDto extends createZodDto(allAnswersExportQuerySchema) {}
+export class AnswersInsightsQueryDto extends createZodDto(answersInsightsQuerySchema) {}
