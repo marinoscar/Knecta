@@ -59,6 +59,8 @@ export interface ExecutedQuery {
   /** Execution time of the statement (the dry run is not counted). */
   durationMs: number;
   executedAt: string;
+  /** What a probe of the investigation loop looked at (#859): text of the model, shown to the user. Never logged. */
+  purpose?: string;
   /** Engine error when the statement ran and failed. */
   error?: string;
 }
@@ -73,4 +75,6 @@ export interface SharedExecutedQuery {
   standaloneSql?: string;
   /** The query datasets the statement names (#674): names only. */
   queryDatasets?: string[];
+  /** What a probe looked at (#859): the same kind of text as the statement shown with it. */
+  purpose?: string;
 }

@@ -317,6 +317,26 @@ const joinView = (e: TopologyEdge) => ({
 });
 
 /**
+ * The starting pack in the prompt of the loop (#859), in the shape of a
+ * retrieval. It is not cut: grounding already kept it within its budget.
+ */
+export function renderPack(pack: ContextPack): string {
+  return wrapAsData(
+    {
+      ...(pack.modelContext ? { about: pack.modelContext } : {}),
+      datasets: pack.datasets.map(datasetView),
+      metrics: pack.metrics.map(metricView),
+      concepts: (pack.concepts ?? []).map(conceptView),
+      valueMatches: pack.valueMatches.map((m) => ({ field: `${m.dataset}.${m.field}`, value: m.value })),
+      ...(pack.fieldValues?.length ? { storedValues: pack.fieldValues.map((f) => ({ field: `${f.dataset}.${f.field}`, values: f.values })) } : {}),
+      joinPaths: pack.relationships.map(joinView),
+      ...(pack.joins.disconnected?.length ? { notJoined: pack.joins.disconnected } : {}),
+    },
+    INVESTIGATION_DATA_PREAMBLE,
+  );
+}
+
+/**
  * What the model sees of a retrieval: what is new, the matched fields of
  * datasets it was shown before, and the join paths of the working pack. At
  * most `RETRIEVE_RESULT_MAX_CHARS`; `truncated` says that something was cut.

@@ -634,7 +634,7 @@ Rules:
 
 ### Tool-calling calls (#848)
 
-Newer OpenAI models refuse function tools together with a reasoning effort in Chat Completions (HTTP 400). `LlmService.getToolCallingModel(provider, config, phase, client)` builds the clients for a phase that binds function tools and returns `{ model, withoutReasoning }`. The scope stage of Deep research is the only caller today. Structured output is not a function tool on these models, so structured calls keep the clients of `getPhaseModels`.
+Newer OpenAI models refuse function tools together with a reasoning effort in Chat Completions (HTTP 400). `LlmService.getToolCallingModel(provider, config, phase, client)` builds the clients for a phase that binds function tools and returns `{ model, withoutReasoning }`. It has three callers today: the scope stage of Deep research (`research_scope`), the investigation loop of a sub-question (`research_investigate`, with `dataAgent.research.investigation.mode` `tools`) and the tool-calling check of the provider test. Structured output is not a function tool on these models, so structured calls keep the clients of `getPhaseModels`.
 
 | Provider | `model` | `withoutReasoning` |
 |---|---|---|
@@ -767,7 +767,7 @@ interface AgentProviderConfig {
   phases?: Partial<Record<   // per-phase overrides
     // dataAgent phases; semanticModel has: describe, relationships, metrics,
     // verifier, repair, domains, suggest, queryDraft
-    'router' | 'planner' | 'sql' | 'repair' | 'verifier' | 'explainer' | 'chart' | 'research_scope' | 'research_reflect',
+    'router' | 'planner' | 'sql' | 'repair' | 'verifier' | 'explainer' | 'chart' | 'research_scope' | 'research_reflect' | 'research_investigate',
     { model?: string; reasoningLevel?: string; temperature?: number }
   >>;
 }
@@ -829,7 +829,7 @@ Resolution per phase: the phase's own entry, then the provider-level `model` / `
 | Phase | Default effort when the phase has no `reasoningLevel` |
 |---|---|
 | `router`, `repair`, `explainer`, `chart` | the provider's lowest supported effort (OpenAI: the model's lowest accepted value; Anthropic and others: thinking off) |
-| `planner`, `sql`, `research_scope` | the provider-level `reasoningLevel`, else `medium` on OpenAI |
+| `planner`, `sql`, `research_scope`, `research_investigate` | the provider-level `reasoningLevel`, else `medium` on OpenAI |
 | `verifier`, `research_reflect` | `low` (mapped to the nearest accepted value) |
 
 On a model the capability table does not know, an effort that came from these defaults is not sent; an explicit admin value is.

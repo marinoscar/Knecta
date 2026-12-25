@@ -13,6 +13,7 @@ import type { SourceRefusalReason } from '../utils/source-routing';
 import type { ContextPack, GroundingDecisions } from '../../../ontologies/grounding/grounding.types';
 import type { Evidence, EvidenceCheckOutcome } from '../evidence/types';
 import type { ExecutedQuery } from '../executed-queries/types';
+import type { ToolCallRecord } from './tools';
 import type {
   AnswerCheckMetadata,
   CannotAnswerArtifact,
@@ -296,6 +297,30 @@ export interface ResearchFindingRaw {
    * `metadata.executedQueries` by the research graph. Never logged.
    */
   executedQueries?: ExecutedQuery[];
+  /** What the investigation of the sub-question did (#859); absent for a run in mode `pipeline`. */
+  investigation?: SubQuestionInvestigation;
+  /** The tool calls of its loop, in run order (graph state only). */
+  exploration?: ToolCallRecord[];
+}
+
+/**
+ * How one sub-question was investigated (#859; DATA_AGENT_RESEARCH.md section
+ * 11), at `metadata.research.subQuestions[].investigation`. Counts and codes.
+ */
+export interface SubQuestionInvestigation {
+  /** What ran: `pipeline` with `fallback` or `crossSource`, which say why the loop did not. */
+  mode: 'pipeline' | 'tools';
+  /** Every counted call, those with invalid arguments included. */
+  toolCalls: number;
+  retrieves: number;
+  probes: number;
+  submits: number;
+  /** Submits that were not accepted, in order. */
+  rejected: Array<{ code: string }>;
+  /** The model cannot call tools. */
+  fallback?: 'pipeline';
+  /** The data is on several connections. */
+  crossSource?: 'pipeline';
 }
 
 // ─── Corroborate (DA4.13, #346) ───
@@ -522,4 +547,6 @@ export interface MessageResearchMetadata {
   scope?: { toolsUnavailable: ConceptToolsUnavailable };
   /** The run's budget when it ended. */
   budget?: ResearchBudgetSnapshot;
+  /** How each sub-question that ran was investigated (#859); absent for a run in mode `pipeline`. */
+  subQuestions?: Array<{ subQuestionId: string; investigation: SubQuestionInvestigation }>;
 }

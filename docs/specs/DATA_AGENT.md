@@ -38,7 +38,7 @@ The agent is a LangGraph `StateGraph` (`apps/api/src/data-agent/agent/graph.ts`)
 ### Principles
 
 1. **The ontology decides structure; the LLM decides meaning.** Which tables exist, how they join, what a metric's formula is and which values a column holds come from the graph through code. The LLM maps the question to those objects and writes SQL around them.
-2. **In Standard mode, navigation of the physical ontology is deterministic.** No LLM call lists datasets or looks for joins. The graph is read by the grounding service and traversed by the join path resolver. Deep research mode (epic #333, chosen per question; specified in [DATA_AGENT_RESEARCH.md](DATA_AGENT_RESEARCH.md)) differs in two bounded ways: its scope stage may navigate the business layer through read-only tools, and, by the owner's decision of 2026-12-25 (epic #844), the investigation of a sub-question may retrieve again and probe ([DATA_AGENT_RESEARCH.md](DATA_AGENT_RESEARCH.md#11-investigation-loop-epic-844); designed, not built yet). There too, code does the retrieval, a join is only a declared relationship that the resolver returned, and every statement is checked in code.
+2. **In Standard mode, navigation of the physical ontology is deterministic.** No LLM call lists datasets or looks for joins. The graph is read by the grounding service and traversed by the join path resolver. Deep research mode (epic #333, chosen per question; specified in [DATA_AGENT_RESEARCH.md](DATA_AGENT_RESEARCH.md)) differs in two bounded ways: its scope stage may navigate the business layer through read-only tools, and, by the owner's decision of 2026-12-25 (epic #844), the investigation of a sub-question may retrieve again and probe ([DATA_AGENT_RESEARCH.md](DATA_AGENT_RESEARCH.md#11-investigation-loop-epic-844); off by default). There too, code does the retrieval, a join is only a declared relationship that the resolver returned, and every statement is checked in code.
 3. **One query by default.** A question that one SQL statement can answer does not need the multi-step pipeline.
 4. **Nothing fails silently.** A fallback, a skipped check, a repair or a truncated result is recorded in the message metadata and shown to the user as a caveat.
 5. **Every change is measured** against the benchmark (section 14) for accuracy, LLM call count and latency.
@@ -886,7 +886,7 @@ One event, `activity`, says what the agent is doing at every moment, so a long m
 | `llm_retry` | `callIndex`, `attempt`, `maxAttempts`, `reason` (`timeout`, `total_timeout`, `degenerate_output`, `output_limit`, `error`, `invalid_output`) | tracer (all but `invalid_output`); Router, Planner, SQL Builder, research brief and reflection (`invalid_output`: the reply did not match its schema, so the step asks its second time; `callIndex` is the call that gave that reply) |
 | `llm_timeout` | `callIndex`, `limitMs` (0 for `degenerate`), `kind` (`idle`, `total`, `degenerate`) | tracer, when it stopped the last attempt |
 
-Deep research adds `concept_lookup`, `data_located`, `combine_started` and `corroboration_checked` ([DATA_AGENT_RESEARCH.md](DATA_AGENT_RESEARCH.md) section 5).
+Deep research adds `concept_lookup`, `data_located`, `combine_started`, `corroboration_checked`, and for the investigation loop `retrieve_done`, `probe_done` and `submit_checked` ([DATA_AGENT_RESEARCH.md](DATA_AGENT_RESEARCH.md) section 5).
 
 `llm_field.summary` is never a fragment of the reply: an enum value (`route`, `complexity`, `confidenceLevel`, `followUpOf`, `decision`, `shouldClarify`), dataset names (at most 4) with a count, a count for other lists, and SQL only as `{ lines }` (`summarizeField`). Free-text fields (`intent`, `reason`, descriptions) are not reported.
 
@@ -967,7 +967,7 @@ Phases are `router`, `validate`, `planner`, `grounding`, `sql_builder`, `executo
 | `activity` | the answer's `activity` events (at most 200, `llm_thinking` reduced to the last text per call); not on benchmark trials, never in a share or MCP answer (DA5.1) | new |
 | `diagnostics` | the run context (with the semantic model and ontology `versions`, #543) and derived signals ([section 17](#17-diagnostics), DIAG.1); benchmark trials too; never in a share or MCP answer | new |
 
-From the message metadata, the public share view strips ids, tool calls, token usage (`tokensUsed`) and discovery internals and keeps `plan`, `stepResults`, `verificationReport`, `dataLineage`, a reduced `joinPlan` (dataset names and descriptions and `joinPaths`), `cannotAnswer`, `caveats`, `durationMs`, `revisionsUsed`, `evidence` without ids, timings or names (`shareEvidence`: no `queries[].queryId` or `executedAt`, and `verifiedQuery` reduced to `question` and `verifiedAt`) and `executedQueries` reduced to `sql`, `kind`, `origin`, `rowCount`, plus `runnableOnSource` and `standaloneSql` so a combine statement can still be copied, and `queryDatasets` (names only) so it can say why a statement does not run on its own (`shareExecutedQueries`: no ids, step or finding links, timings, dialect or error). The grounding decisions and versions are never in it. Beside the metadata, each entry of a message's `traces` holds only the fields listed in [Chat sharing](#chat-sharing).
+From the message metadata, the public share view strips ids, tool calls, token usage (`tokensUsed`) and discovery internals and keeps `plan`, `stepResults`, `verificationReport`, `dataLineage`, a reduced `joinPlan` (dataset names and descriptions and `joinPaths`), `cannotAnswer`, `caveats`, `durationMs`, `revisionsUsed`, `evidence` without ids, timings or names (`shareEvidence`: no `queries[].queryId` or `executedAt`, and `verifiedQuery` reduced to `question` and `verifiedAt`) and `executedQueries` reduced to `sql`, `kind`, `origin`, `rowCount`, plus `purpose`, `runnableOnSource` and `standaloneSql` so a combine statement can still be copied, and `queryDatasets` (names only) so it can say why a statement does not run on its own (`shareExecutedQueries`: no ids, step or finding links, timings, dialect or error). The grounding decisions and versions are never in it. Beside the metadata, each entry of a message's `traces` holds only the fields listed in [Chat sharing](#chat-sharing).
 
 ### Executed queries (DA4.20, #353)
 
@@ -982,6 +982,7 @@ interface ExecutedQuery {
   engine: 'warehouse' | 'duckdb';
   dialect: string;                             // connection type (`postgresql`, ...); `duckdb` for file sources and DuckDB
   sql: string;                                 // the text sent to the engine, after any repair; with `queryDatasets`, without their CTEs (section 19)
+  purpose?: string;                            // `exploration` only: what the probe looked at, in the model's words
   queryDatasets?: string[];                    // query datasets the statement names (section 19)
   runnableOnSource: boolean;                   // false for a DuckDB combine over finding tables and for a statement with `queryDatasets`
   standaloneSql?: string;                      // combine only, see below
@@ -994,7 +995,7 @@ interface ExecutedQuery {
 
 - **How it is written.** `runValidatedQuery` takes an `onExecuted` callback, called once when the statement is sent for execution (after it ran or failed), with the text that ran. A statement stopped at its dry run never ran and is not listed. Every caller that runs a statement for an answer passes `ExecutedQueryRecorder.hook(...)` (`agent/executed-queries/recorder.ts`): the Executor's step query (`answer`), the fan-out reconcile query (`reconcile`), and the empty-result probe's probe and evidence queries (`probe`, origin `code`) and its literal repair (origin `repaired`). The record never changes the query's outcome, and nothing in it is logged.
 - **Origin.** `model` for text the model wrote; `repaired` when the one repair (dry-run failure or metric conformance) or the empty-result literal repair changed it, or code changed a model-written reconcile query's literals to follow that repair; `code` for statements built in code (probes, later corroboration totals). `compiled` is accepted for a later SQL compiler; nothing produces it yet.
-- **Kind.** `answer` and `combine` make the answer; `reconcile`, `probe` and `corroboration` support it. `exploration` is a probe of the investigation loop of Deep research, no part of the answer ([DATA_AGENT_RESEARCH.md](DATA_AGENT_RESEARCH.md#11-investigation-loop-epic-844), #858; nothing writes it before #859). When the empty-result probe repairs a step, the repaired statement becomes the step's `answer` and the first, empty statement becomes a supporting `probe`. `StepResult.queryId` names the step's `answer` entry.
+- **Kind.** `answer` and `combine` make the answer; `reconcile`, `probe` and `corroboration` support it. `exploration` is a probe of the investigation loop of Deep research, no part of the answer ([DATA_AGENT_RESEARCH.md](DATA_AGENT_RESEARCH.md#11-investigation-loop-epic-844), #859), with the probe's `purpose`. When the empty-result probe repairs a step, the repaired statement becomes the step's `answer` and the first, empty statement becomes a supporting `probe`. `StepResult.queryId` names the step's `answer` entry.
 - **Revisions.** A failed verification re-runs the Executor; the list then holds the statements of the attempt the answer comes from (the state field is replaced). Ids keep counting across attempts, so an id streamed live is never reused within the answer.
 - **Combine and `standaloneSql`.** A DuckDB combine (#345) reads temporary `finding_<id>` tables and has `engine: 'duckdb'`, `runnableOnSource: false`. `attachStandaloneSql` (`agent/executed-queries/standalone-sql.ts`) builds one statement the user can run on the warehouse: the dependencies' SQL as CTEs named `finding_<id>`, then the combine statement (its own `WITH` merged into the same clause). It is built only when every dependency ran on the run's warehouse (same dialect, `runnableOnSource`), succeeded and was not truncated (a truncated finding table holds only the capped rows), the combine reads only dependency tables and is not recursive, the source is not a file source, and, on SQL Server, no dependency has its own `WITH` or an `ORDER BY`. It is kept only when a dry run on the warehouse passes (`warehouseDryRun`: the read-only validator and the driver's dry run, never an execution; a skipped dry run does not count). Otherwise `standaloneSql` is absent and the panel says: "This step ran on combined results. Run the queries above first; it cannot run on your database as one statement." The builder is pure and is called by the combine stage of #345.
 - **Older messages** have no `executedQueries`: the panel falls back to the trace parser, unchanged, and the evidence receipt keeps `step-<stepId>` ids.
@@ -1018,6 +1019,7 @@ Each phase calls its own model with its own reasoning effort, set under `agentCo
 | `chart` | nothing: no call uses it any more | lowest |
 | `research_scope` | the scope stage of Deep research | the planner's |
 | `research_reflect` | the reflection step of Deep research | low |
+| `research_investigate` | the investigation loop of Deep research, only with `dataAgent.research.investigation.mode` `tools` (#859) | the provider's, else `medium` on OpenAI |
 
 - A phase with no entry, or a field left out, uses the provider-level value; with none, the code default above applies. "Lowest" and "low" are mapped to the provider's own values through the capability table `llm/model-capabilities.ts`, checked against OpenAI's documentation on 2026-12-13. The effort is always sent explicitly to OpenAI; the default of a model is never relied on.
 - On Anthropic, thinking is off for the structured-output phases (router, planner, sql, chart) and no effort default is applied elsewhere.
@@ -1069,6 +1071,7 @@ A live `step_result` shows in `StepResultPreview` before the answer arrives.
 | `explainer` | Writing the answer |
 | `research_scope` | Exploring the business concepts |
 | `research_reflect` | Reviewing the findings so far |
+| `research_investigate` | Investigating |
 | `research_corroborate` | Cross-checking the findings |
 | `research_report` | Writing the report |
 
@@ -1181,7 +1184,7 @@ Environment: `BENCHMARK_LLM_PROVIDER`, `BENCHMARK_LLM_MODEL`, `BENCHMARK_LLM_TEM
 - **The ontology is assumed accurate.** The agent uses the semantic model as given. It does not repair wrong relationships, missing keys or wrong metric formulas.
 - **Join resolution knows declared relationships only.** No relationship is inferred from column names. Self-relationships connect nothing unless a dataset is listed twice. A path longer than 6 hops is not found. Many-to-many relationships are not modelled.
 - **The join check parses the SQL where it can (DA4.3).** A statement the parser cannot read (section 5 lists what each dialect's grammar does not cover), or a join on a CTE or subquery column that is computed, is checked on the declaration alone and says so in a caveat. The fast path's simple tier (`utils/simple-query-check.ts`) and the benchmark's `declared_joins` grading still check the declaration only. A query repaired by the Executor after its dry run is not join-checked again; its lineage comes from the repaired statement. Filters that compare two columns are recorded with a null value. For `USING` after several tables, the left side is the CTE or subquery that outputs the column, else the table just before the join.
-- **Retrieval can miss.** A dataset that matches neither by meaning nor by name nor by value, and is not a bridge, is not in the pack. Ontologies built before field embeddings fall back to dataset-level retrieval until rebuilt. Standard mode does not search again: that is its rule. Searching again is designed for Deep research only ([DATA_AGENT_RESEARCH.md](DATA_AGENT_RESEARCH.md#11-investigation-loop-epic-844), epic #844) and is not built yet.
+- **Retrieval can miss.** A dataset that matches neither by meaning nor by name nor by value, and is not a bridge, is not in the pack. Ontologies built before field embeddings fall back to dataset-level retrieval until rebuilt. Standard mode does not search again: that is its rule. Only Deep research can search again, with `dataAgent.research.investigation.mode` `tools` (off by default; [DATA_AGENT_RESEARCH.md](DATA_AGENT_RESEARCH.md#11-investigation-loop-epic-844), epic #844).
 - **Grounding warnings are not answer caveats.** Pack warnings (`schemas_trimmed`, `field_embeddings_missing`, `value_match_failed`) are recorded in `metadata.discovery.warnings` and shown in the Insights panel; they are not added to `metadata.caveats`.
 - **Caveats reach the answer through the prompt.** The Explainer is told it must state them and they are stored in `metadata.caveats`, but the answer text is model-written, so the wording is not guaranteed.
 - **Row limits.** A query returns at most 500 rows; the step state, the Explainer and the stored result keep the first 100. An input of a join across connections is read up to `intermediateRowCap` rows instead, and refused if cut ([section 18](#18-answers-across-connections)).
@@ -1366,7 +1369,7 @@ metadata.diagnostics = {
   },
   signals: [{ code, phase?, stepId?, count?, name? }],
   sqlErrors?: [{             // #544; absent when nothing was recorded; at most 100
-    kind,                   // 'answer' | 'simple_query' | 'reconcile' | 'corroboration' | 'combine'
+    kind,                   // 'answer' | 'simple_query' | 'reconcile' | 'corroboration' | 'combine' | 'exploration'
     stepId, subQuestionId, queryId,   // each may be null
     attempt,                // 'first': a repair replaced the statement; 'final': it ended with this error
     stage,                  // 'validate' | 'execute'
@@ -1405,7 +1408,7 @@ A signal holds a code, and at most a phase, a step id, a count and a name define
 | Code | Meaning | Source fields | `name` values |
 |---|---|---|---|
 | `repair_used` | a statement was repaired | `routing.repairs`, `stepResults[].repaired`; Deep research: `executedQueries[]` of kind `answer` or `combine` with origin `repaired` | none |
-| `fallback_taken` | a declared fallback answered | `routing.escalated`, `discovery.retrievalMode` `lexical`, `answerCheck.outcome` `fallback`, `research.report.writer` `rows`, `research.reflections[].fallback`, `research.scope.toolsUnavailable` | `route_escalated`, `lexical_retrieval`, `answer_rows`, `report_rows`, `reflection`, `concept_tools_unavailable` |
+| `fallback_taken` | a declared fallback answered | `routing.escalated`, `discovery.retrievalMode` `lexical`, `answerCheck.outcome` `fallback`, `research.report.writer` `rows`, `research.reflections[].fallback`, `research.scope.toolsUnavailable`, `research.subQuestions[].investigation.fallback` | `route_escalated`, `lexical_retrieval`, `answer_rows`, `report_rows`, `reflection`, `concept_tools_unavailable`, `investigation_pipeline` |
 | `stream_fallback` | a call meant to stream did not | trace `streamFallback` (or the mark in a stored trace's purpose) | `not_streamed`, `stream_error` |
 | `llm_retry` | a model call was requested again; `count` is the extra requests | trace `attempts`, and a step's second call after a reply that did not match its schema (a `purpose` ending `_retry`, not a valid reply a check sent back); with no traces, `llm_retry` activity events | none |
 | `llm_timeout` | the last attempt of a call was stopped: a time limit, or blank text only | the trace's `timeout` (the kind), `llm_timeout` activity events, `error` or `reason` `llm_timeout` with `failedPhase` | none |
@@ -1417,6 +1420,7 @@ A signal holds a code, and at most a phase, a step id, a count and a name define
 | `clarification_asked` | the run ended with questions; `count` is the questions | status `clarification_needed` or `clarificationQuestions` | none |
 | `cannot_answer` | the run ended without an answer the ontology can give | `cannotAnswer`, `research.scopeOutcome` | `sql_generation_failed`, `no_matching_data`, `no_data_yet`, `source_changed`, `read_only`, `dataset_query_refused` (section 19) and the reasons of section 18; any other reason has no name |
 | `budget_exhausted` | a Deep research cap stopped the run | `research.report.stoppedBy` | `maxSubQuestions`, `maxQueries`, `maxLlmCalls`, `maxConceptToolCalls`, `maxDurationSeconds`, `budgetUsd` |
+| `submit_rejected` | the checks did not accept a submitted statement of the investigation loop; `count` is the submits (#859) | `research.subQuestions[].investigation.rejected[]` | none |
 
 `guard_fired` for `emptyResultProbe` means the probe ran (a query returned no rows), whatever it found.
 
@@ -1457,9 +1461,9 @@ A missing or old metadata key becomes `null` or an empty list, never an error. I
 | `grounding` | retrieval and pack datasets, join plan, verified examples (ids and scores), verified query used, `decisions` (null on older messages) | `metadata.discovery`, `joinPlan`, `verifiedExamples`, `verifiedQueryUsed` |
 | `steps` | per step: SQL (executed, original, repaired, reconcile), repair, error, `errorInfo`, `firstErrorInfo`, row count, columns, truncation, Python output length and chart count, chart type, empty-result probe, metric repair | `metadata.stepResults`, `plan`, `executedQueries`, `toolCalls` |
 | `sqlErrors` | the recorded SQL errors; empty on messages recorded before #544 | `metadata.diagnostics.sqlErrors` |
-| `queries` | every executed statement with engine, dialect, row count, duration, error and `errorInfo` | `metadata.executedQueries` |
+| `queries` | every executed statement with engine, dialect, row count, duration, error, `errorInfo` and, for a probe of the investigation loop, `purpose` (removed at level `shareable`) | `metadata.executedQueries` |
 | `checks` | verification report, guards, evidence receipt, data lineage, caveats | `metadata.verificationReport`, `routing`, `requirements`, `answerCheck`, `guards`, `fanOut`, `evidence`, `dataLineage`, `caveats` |
-| `research` | brief, sub-questions with location, `decisions` (null on older messages), finding and corroboration, reflections, limits, budget, report; `null` in Standard mode | `metadata.research` |
+| `research` | brief, sub-questions with location, `decisions` (null on older messages), finding, corroboration and `investigation` (counts and codes, #859), reflections, limits, budget, report; `null` in Standard mode | `metadata.research` |
 | `toolCalls` | tracked tool calls: phase, step, name, arguments, rows returned by `query_database` | `metadata.toolCalls` |
 | `llmCalls` | per model call: phase, purpose, model, prompts, response, tool calls, tokens, timing, error, `errorInfo`, reasoning summary, `structure` | `llm_traces` |
 | `feedback` | rating, reason, comment, review state, user id | the answer feedback rows |

@@ -459,6 +459,15 @@ export const KNOWN_CODES: ReadonlySet<string> = new Set<string>([
   'dry_run_failed',
   'execution_failed',
   'limit_reached',
+  // Investigation loop: rejected submits and how a sub-question ended (`research/tool-sub-run.ts`, #859)
+  'fan_out',
+  'metric_adapted',
+  'empty_filter',
+  'look_again_first',
+  'invalid_arguments',
+  'no_data_for_period',
+  'no_tool_call',
+  'tool_budget_exhausted',
   // Join plan status, probe outcomes, stages
   'ok',
   'ambiguous',
@@ -1160,6 +1169,8 @@ export function redactBundle(input: DiagnosticBundle, options: RedactBundleOptio
 
   const queries = bundle.queries.map((q) => ({
     ...q,
+    // Written by a model that may have read the rows of an earlier probe
+    ...(q.purpose !== undefined ? { purpose: r.drop(q.purpose, 'contains_result_values') } : {}),
     sql: r.sql(q.sql, q.dialect),
     // A standalone statement runs on the warehouse, whatever engine ran the combine
     standaloneSql: r.sql(q.standaloneSql, q.engine === 'duckdb' ? dialect : q.dialect),
@@ -1401,6 +1412,7 @@ function redactResearch(
             }
           : null,
         decisions: copyDecisions(s.decisions),
+        ...(s.investigation ? { investigation: { ...s.investigation, rejected: s.investigation.rejected.filter(isKnownCode) } } : {}),
         finding: s.finding
           ? {
               ...s.finding,

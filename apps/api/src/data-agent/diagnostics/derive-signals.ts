@@ -124,7 +124,7 @@ const fallback = (name: DiagnosticFallbackName) => name;
  * - `fallback_taken`: `routing.escalated`, `discovery.retrievalMode ===
  *   'lexical'`, `answerCheck.outcome === 'fallback'`,
  *   `research.report.writer === 'rows'`, `research.reflections[].fallback`,
- *   `research.scope.toolsUnavailable`.
+ *   `research.scope.toolsUnavailable`, `research.subQuestions[].investigation.fallback`.
  * - `stream_fallback`, `llm_retry`, `slow_call`: the trace summaries
  *   (`streamFallback`, `attempts` and `invalidOutputRetry`, `durationMs`);
  *   without traces, the `llm_retry` and `llm_slow` activity events.
@@ -149,6 +149,7 @@ const fallback = (name: DiagnosticFallbackName) => name;
  *   `clarificationQuestions`.
  * - `cannot_answer`: `cannotAnswer`, `research.scopeOutcome`.
  * - `budget_exhausted`: `research.report.stoppedBy`.
+ * - `submit_rejected`: `research.subQuestions[].investigation.rejected[]` (#859).
  */
 export function deriveSignals(input: DeriveSignalsInput): DiagnosticSignal[] {
   const out = new SignalList();
@@ -190,6 +191,12 @@ export function deriveSignals(input: DeriveSignalsInput): DiagnosticSignal[] {
   if (rec(rec(research?.scope)?.toolsUnavailable)) {
     out.add('fallback_taken', { phase: 'research_scope', name: fallback('concept_tools_unavailable') });
   }
+  const investigations = list(research?.subQuestions).map((s) => rec(rec(s)?.investigation));
+  out.add(
+    'fallback_taken',
+    { phase: 'research_investigate', name: fallback('investigation_pipeline') },
+    investigations.filter((i) => i?.fallback === 'pipeline').length,
+  );
   for (const r of list(research?.reflections).map(rec)) {
     if (r?.fallback === true) out.add('fallback_taken', { phase: 'research_reflect', name: fallback('reflection') });
   }
@@ -350,6 +357,13 @@ export function deriveSignals(input: DeriveSignalsInput): DiagnosticSignal[] {
   if (typeof report?.stoppedBy === 'string' && RESEARCH_CAPS.has(report.stoppedBy)) {
     out.add('budget_exhausted', { name: report.stoppedBy });
   }
+
+  // ── submit_rejected (Deep research, investigation loop) ──
+  out.add(
+    'submit_rejected',
+    { phase: 'research_investigate' },
+    investigations.reduce((sum, i) => sum + list(i?.rejected).length, 0),
+  );
 
   return out.list();
 }

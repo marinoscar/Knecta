@@ -54,7 +54,8 @@ export type DataAgentModelPhase =
   | 'explainer'
   | 'chart'
   | 'research_scope'
-  | 'research_reflect';
+  | 'research_reflect'
+  | 'research_investigate';
 
 export interface AgentPhaseConfig {
   model?: string;

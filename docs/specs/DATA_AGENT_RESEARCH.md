@@ -202,6 +202,8 @@ briefConsumption(brief, located) => { unreadConcepts: string[]; unlocatedSubQues
 
 ### Investigate as built (#344)
 
+This section describes a sub-question in mode `pipeline`. In mode `tools` the same node runs the investigation loop in place of the sub-run graph ([section 11](#11-investigation-loop-epic-844), #859).
+
 **A missing concept is looked for twice (#852).** The Router and the Planner of a sub-run are the Standard nodes, so before a sub-question is refused for a missing concept, grounding runs once more on the missing phrases alone, at most once per sub-run ([DATA_AGENT.md](DATA_AGENT.md), "The second look"). What it finds joins the sub-run's pack, which corroboration then reads; `metadata.research.located[]` keeps the pack as it was located.
 
 Code: `apps/api/src/data-agent/agent/research/investigate.node.ts` (the loop), `sub-run.ts` (one sub-question), `reflect.node.ts` and `prompts/reflect.prompt.ts` (the reflection), `budget.ts` (caps, counting, event tagging); types `ResearchFindingRaw`, `ResearchReflection`, `ResearchStop`, `ResearchLimits` in `research/types.ts`. The research graph (#348) builds the node after scope and hands its result to corroborate (#346) and report (#347).
@@ -720,7 +722,7 @@ interface MessageResearchMetadata {
 
 `metadata.mode` is `AgentMode`. `metadata.research` is `MessageResearchMetadata` and is present only for `deep_research`. `metadata.evidence` holds the union of all findings' evidence, for clients that read the Standard field. `metadata.executedQueries` (section 8) holds every statement that ran. `metadata.guards.metricConformance` is described in section 6. A Standard message has none of `metadata.research`.
 
-`metadata.research.limits` records the caps in force, so a stored report states what stopped it even after the settings change.
+`metadata.research.limits` records the caps in force, so a stored report states what stopped it even after the settings change. `metadata.research.subQuestions[]` holds what the investigation of each sub-question did (`{ subQuestionId, investigation }`, section 11, "Evidence and records"); it is absent in mode `pipeline`.
 
 ### SqlAnalysis (from #336)
 
@@ -815,7 +817,7 @@ Inside a sub-run the existing events are sent unchanged and gain one optional fi
 
 ### Activity events (DA5.1, #471)
 
-The `activity` event of DATA_AGENT.md section 11 is sent in Deep research too. Inside a sub-run it carries `subQuestionId` (the tracer is built with `tagSubQuestionEvents(emit)`, and code-emitted kinds use `emitResearchActivity`); scope, reflection, corroboration and report events carry none. Research adds four kinds; `detail` holds names, counts and statuses only:
+The `activity` event of DATA_AGENT.md section 11 is sent in Deep research too. Inside a sub-run it carries `subQuestionId` (the tracer is built with `tagSubQuestionEvents(emit)`, and code-emitted kinds use `emitResearchActivity`); scope, reflection, corroboration and report events carry none. Research adds seven kinds; `detail` holds names, counts and statuses only:
 
 | `kind` | `phase` | `detail` | When |
 |---|---|---|---|
@@ -823,6 +825,9 @@ The `activity` event of DATA_AGENT.md section 11 is sent in Deep research too. I
 | `data_located` | sub-run | `datasets`, `concepts`, `unmapped` (counts) | After `sub_question_start`, from the sub-question's pack |
 | `combine_started` | `research_combine` | `inputs`, `engine` (`duckdb` or `warehouse`) | When a combine starts |
 | `corroboration_checked` | `research_corroborate` | `findingId`, `status` | Once per finding after corroboration, with the finding's `subQuestionId` |
+| `retrieve_done` | `research_investigate` | `datasetsAdded` (a number) | After each `retrieve` of the investigation loop (section 11) |
+| `probe_done` | `research_investigate` | `rowCount` (null when the probe gave no result) | After each `probe_sql` |
+| `submit_checked` | `research_investigate` | `accepted`, `code` (only when not accepted) | After each `submit` |
 
 The model-call kinds (`llm_sent`, `llm_field`, `llm_slow`, `llm_retry`, `llm_timeout`, ...) of a sub-run carry its `subQuestionId`. A streamed structured call counts once toward `maxLlmCalls` and `budgetUsd`; each retry counts as a call and is refused when the cap is reached. What a failed or stopped attempt spent counts toward `budgetUsd` too, estimated when the provider reported no usage (DA6.2, #846).
 
@@ -833,7 +838,7 @@ The model-call kinds (`llm_sent`, `llm_field`, `llm_slow`, `llm_retry`, `llm_tim
 - `clarification_requested` is sent when the brief has `alternatives` and the run pauses (section 10). The question list holds one question whose options are the alternatives.
 - `message_complete` carries `metadata` with `mode: 'deep_research'` and `research`. A run that ends in `cannotAnswer` sends the existing `cannotAnswer` metadata.
 - `message_error` is unchanged. A failure of one sub-run is a `not_answerable` finding, not a `message_error`.
-- Phases added: `research_scope`, `research_reflect`, `research_corroborate`, `research_report`. The web UI maps them to the progress feed (#357). As built, `research_scope` (#342) and `research_reflect` (#344) are also model phase keys (`agentConfigs.dataAgent.<provider>.phases`). `research_report` and `research_outside_context` (#347) are trace phases that use the `explainer` model; they have no phase key of their own.
+- Phases added: `research_scope`, `research_reflect`, `research_corroborate`, `research_report`. The web UI maps them to the progress feed (#357). As built, `research_scope` (#342), `research_reflect` (#344) and `research_investigate` (#859, section 11) are also model phase keys (`agentConfigs.dataAgent.<provider>.phases`). `research_report` and `research_outside_context` (#347) are trace phases that use the `explainer` model; they have no phase key of their own.
 
 ### Answer now
 
@@ -849,7 +854,7 @@ The model-call kinds (`llm_sent`, `llm_field`, `llm_slow`, `llm_retry`, `llm_tim
 
 Block `dataAgent` of system settings (`PUT`/`PATCH /api/system-settings`; defaults in `apps/api/src/common/schemas/settings.schema.ts`; also documented in [SETTINGS.md](SETTINGS.md)). The `research` block is added by #341. A value outside its range is refused by the schema (400).
 
-Administrators set the `research` block without editing JSON on the **Deep research** card (Administration > AI, `/admin/settings/deep-research`, `system_settings:read` to view, `system_settings:write` to save; DRD.1, #447): a field per cap, each refused in the form outside its range, and a group "Investigation" with the switch "Let the agent search again and probe (experimental)" and its three limits (#858), saved with `PATCH /api/system-settings` of `dataAgent.research` only. The `research_scope` and `research_reflect` phases are tuned per provider in **Agent configuration** under "Advanced: per phase".
+Administrators set the `research` block without editing JSON on the **Deep research** card (Administration > AI, `/admin/settings/deep-research`, `system_settings:read` to view, `system_settings:write` to save; DRD.1, #447): a field per cap, each refused in the form outside its range, and a group "Investigation" with the switch "Let the agent search again and probe (experimental)" and its three limits (#858), saved with `PATCH /api/system-settings` of `dataAgent.research` only. The `research_scope`, `research_reflect` and `research_investigate` phases are tuned per provider in **Agent configuration** under "Advanced: per phase".
 
 | Key | Type | Default | Range | Meaning |
 |---|---|---|---|---|
@@ -861,7 +866,7 @@ Administrators set the `research` block without editing JSON on the **Deep resea
 | `dataAgent.research.maxParallel` | integer | 3 | 1 to 8 | Independent sub-questions run at once |
 | `dataAgent.research.budgetUsd` | number | 2 | 0.05 to 100 | Spend cap per run, priced with `apps/api/src/llm/pricing.ts`. A model with no known price makes `costKnown` false and the cap cannot trip on it (stated in the report totals) |
 | `dataAgent.research.intermediateRowCap` | integer | 10000 | 100 to 50000 | Rows of a result that feeds another step. Over it the step is refused (`input_truncated`). With several connections it also bounds each input of a combine, in Standard mode too ("Several connections (#649)") |
-| `dataAgent.research.investigation.mode` | `pipeline` or `tools` | `pipeline` | | How a sub-question is investigated: in one pass, or with the agent searching again and probing (section 11). No run reads it yet (#859) |
+| `dataAgent.research.investigation.mode` | `pipeline` or `tools` | `pipeline` | | How a sub-question is investigated: in one pass, or with the agent searching again and probing (section 11, #859) |
 | `dataAgent.research.investigation.maxToolCallsPerSubQuestion` | integer | 24 | 4 to 60 | Tool calls of one sub-question together (section 11) |
 | `dataAgent.research.investigation.maxProbesPerSubQuestion` | integer | 10 | 0 to 30 | `probe_sql` calls of one sub-question |
 | `dataAgent.research.investigation.probeRowCap` | integer | 100 | 10 to 500 | Rows one probe returns |
@@ -981,6 +986,7 @@ interface ExecutedQuery {
   engine: 'warehouse' | 'duckdb';
   dialect: string;
   sql: string;                  // exactly the text sent to the engine, after any repair
+  purpose?: string;             // `exploration` only: what the probe looked at, in the model's words (#859)
   runnableOnSource: boolean;    // false for a DuckDB combine over finding tables
   standaloneSql?: string;       // see below
   rowCount: number | null;
@@ -998,9 +1004,9 @@ Rules:
 - A DuckDB combine statement reads temporary `finding_<id>` tables and cannot run on the user's database as it is. `standaloneSql` is built in code when every dependency ran on the same warehouse and the combine statement uses only that dialect's syntax (checked by a dry run, no execution): the dependencies' SQL as CTEs named `finding_<id>`, then the combine statement. When that is not possible `standaloneSql` is absent, `runnableOnSource` is false and the panel says the step ran on combined results and cannot run on the database as one statement.
 - The panel's Copy button copies `standaloneSql` when present, else `sql`.
 - In a research message, queries are grouped by finding; `probe`, `corroboration`, `reconcile` and `exploration` are collapsed under "Supporting queries".
-- The share view keeps `sql`, `kind`, `origin` and `rowCount` (plus `runnableOnSource` and `standaloneSql`, so a combine can still be copied), and drops ids and timings (section 9).
+- The share view keeps `sql`, `kind`, `origin` and `rowCount` (plus `purpose`, `runnableOnSource` and `standaloneSql`, so a combine can still be copied), and drops ids and timings (section 9).
 - Implemented in #353 (`apps/api/src/data-agent/agent/executed-queries/`: `ExecutedQueryRecorder`, the `onExecuted` hook of `runValidatedQuery`, and `attachStandaloneSql` with `warehouseDryRun`, which the combine stage of #345 calls). Details, including how the empty-result repair relabels statements, are in [DATA_AGENT.md](DATA_AGENT.md), section 11, "Executed queries".
-- `exploration` is a statement of the investigation loop that looked at the data and is not part of the answer (section 11, #858). It supports no finding and no evidence. Nothing writes it before #859.
+- `exploration` is a statement of the investigation loop that looked at the data and is not part of the answer (section 11, #858). It supports no finding and no evidence. `purpose` (optional) is what the model said a probe looks at; a statement given to `submit` that ran and was not accepted has none.
 - `executedQueries` is never logged. It is message metadata and follows its access rules (chat owner; share link).
 
 ---
@@ -1029,7 +1035,7 @@ Deep research adds a model-driven navigation step and more warehouse queries. It
 
 ### Traces
 
-Research adds LLM calls with purposes `research_scope`, `research_brief`, `research_reflect`, `research_report`, `research_report_rewrite` and `research_outside_context`, written to `llm_traces` like any other call. **Their prompts hold concept definitions, the brief, finding statements, result rows (at most 20 per reflection) and, through the value index, possibly warehouse values.** Treat them as sensitive, like all traces:
+Research adds LLM calls with purposes `research_scope`, `research_brief`, `research_reflect`, `research_report`, `research_report_rewrite`, `research_outside_context` and `research_investigate` (section 11), written to `llm_traces` like any other call. **Their prompts hold concept definitions, the brief, finding statements, result rows (at most 20 per reflection) and, through the value index, possibly warehouse values.** Treat them as sensitive, like all traces:
 
 - they are readable only by the chat owner with `data_agent:read` (and by a benchmark reader with both `benchmarks:read` and `data_agent:read` for benchmark trials, audited `benchmark.trace_viewed`, ids only);
 - they are never logged, exported to the observability backend or returned by MCP;
@@ -1039,8 +1045,8 @@ Research adds LLM calls with purposes `research_scope`, `research_brief`, `resea
 
 The public share view (`GET /api/data-agent/share/:shareToken`) of a research message shows the report and keeps the read-only evidence the reader needs, with the same stripping as for a Standard message:
 
-- **Kept:** `report.answer`, `findings` (statement, status, reason, columns, row count, chart, evidence concepts, path, mappings, datasets, joins, filters, time window, grain, metrics names and usage, checks, caveats), `unanswered`, `assumptions`, `stoppedBy`, the brief's interpretation, concepts, sub-question texts and `noData`, `caveats`, `durationMs`, and from `executedQueries` only `sql`, `kind`, `origin` and `rowCount` (plus `runnableOnSource` and `standaloneSql`).
-- **Dropped:** every id (`queryId`, `findingId` links, `subQuestionId` in queries, verified query ids and the names of who verified it), timings and `executedAt`, the metadata's token usage, cost (`totals.costUsd`), `limits`, `reflections`, `located` internals (the grounding `decisions` among them), tool calls and discovery internals.
+- **Kept:** `report.answer`, `findings` (statement, status, reason, columns, row count, chart, evidence concepts, path, mappings, datasets, joins, filters, time window, grain, metrics names and usage, checks, caveats), `unanswered`, `assumptions`, `stoppedBy`, the brief's interpretation, concepts, sub-question texts and `noData`, `caveats`, `durationMs`, and from `executedQueries` only `sql`, `kind`, `origin` and `rowCount` (plus `purpose`, `runnableOnSource` and `standaloneSql`).
+- **Dropped:** every id (`queryId`, `findingId` links, `subQuestionId` in queries, verified query ids and the names of who verified it), timings and `executedAt`, the metadata's token usage, cost (`totals.costUsd`), `limits`, `reflections`, `subQuestions` (the investigation counts), `located` internals (the grounding `decisions` among them), tool calls and discovery internals.
 - **Traces:** each entry of the message's `traces` holds only `callIndex`, `phase`, `stepId`, `purpose`, `provider`, `model`, `promptTokens`, `completionTokens`, `totalTokens`, `durationMs`, `timeToFirstTokenMs`, built from an explicit allowlist. Prompts, replies, tool calls, errors, ids and reasoning summaries are not returned.
 - The share view cannot call `answer-now` and shows no "Investigate further". It lists the LLM steps without a detail view.
 - Revoking the link removes access to the report as for any chat.
@@ -1071,7 +1077,7 @@ The three decisions that the research record (section 13) left for the owner, an
 
 ## 11. Investigation loop (epic #844)
 
-**Status.** Partly built. Design of 2026-12-25 (DA6.13, #857). DA6.14 (#858) built the `retrieve` and `probe_sql` tools, the settings and the executed-query kind ("Tools as built" below); nothing calls the tools yet, so a run behaves as before in both modes. DA6.15 (#859) adds `submit` and the loop, DA6.16 (#860) the web view. It records the owner's decision of 2026-12-25 (option C of [the field test record](../research/data-agent-field-test-2026-12.md), section 8): a sub-question whose first grounding misses must be able to search again. Each of those issues updates this section with what it built.
+**Status.** Built, and off by default. Design of 2026-12-25 (DA6.13, #857). DA6.14 (#858) built the `retrieve` and `probe_sql` tools, the settings and the executed-query kind ("Tools as built" below). DA6.15 (#859) added `submit` and the loop ("The loop as built" below): a run uses it when `investigation.mode` is `tools`. DA6.16 (#860) adds the web view. It records the owner's decision of 2026-12-25 (option C of [the field test record](../research/data-agent-field-test-2026-12.md), section 8): a sub-question whose first grounding misses must be able to search again. Each of those issues updates this section with what it built.
 
 The rule it changes (`AGENTS.md`, "Data Agent rules"): "no LLM call navigates the physical ontology" holds in Standard mode. In Deep research mode only, the investigation of a sub-question may retrieve again and probe, through the three tools below. Code does the retrieval and applies every guard. A join is still only a declared relationship that the resolver returned. No column, join or metric is made up, warehouse access stays read-only, and a business relationship never becomes a join.
 
@@ -1132,7 +1138,7 @@ No tool takes a URL, a path, a connection or an ontology id: code fixes the onto
 
 #### Tools as built (#858)
 
-`createInvestigationTools(options)` returns `retrieve` and `probe_sql` for one sub-question. Nothing calls it yet.
+`createInvestigationTools(options)` returns `retrieve`, `probe_sql` and, with `options.submit`, `submit` (#859) for one sub-question.
 
 | File in `research/tools/` | Holds |
 |---|---|
@@ -1141,6 +1147,7 @@ No tool takes a URL, a path, a connection or an ontology id: code fixes the onto
 | `pack-view.ts` | `createWorkingPack`, `mergePacks`, `renderRetrieval` (pure) |
 | `statement-checks.ts` | `checkStatement` (checks 1 to 3 of "Checks at submit", sends nothing) and `runStatement` (dry run and execution), for `submit` too |
 | `probe-result.ts` | Hidden columns, column types and the size of a probe result (pure) |
+| `submit-checks.ts` (#859) | `checkAnswer` (checks 4 and 5, sends nothing) and `examineResult` (checks 8 and 9) |
 
 - **Working pack.** A dataset is in use once a checked statement reads it. When every held dataset is in use, the last new one does not fit. Metrics, values and relationships of a dropped dataset go with it. Two searches of one turn run one after the other.
 - **What `retrieve` returns.** Also the new concepts with their definitions, and the matched fields of datasets the model already has, so a field that grounding had trimmed can be found again; a newly shown field is not `nothingNew`. A field whose expression is not its name shows the expression. `need` only decides what is cut last at 8,000 characters. A failed search returns `error` and nothing of its message.
@@ -1150,6 +1157,24 @@ No tool takes a URL, a path, a connection or an ontology id: code fixes the onto
 - **Hidden columns.** The derivation of the dataset query test, with the columns behind the model's sensitive fields added (field name, label, expression, and those a query dataset derives). When a statement names columns by their place (`t(a, b)`, a `*` in a set operation, `$2`) or uses a whole row of a subquery, every column is hidden while it reads a dataset with such a field.
 - **Column types.** The declared type of the field of the same name, else what the values are, else null: the drivers return names only.
 - **Time.** A call ends with `limit_reached` when the run has no time left, its budget has stopped, or the `signal` passed in aborts. The tool stops waiting; the database ends the statement at its own time limit.
+
+#### The loop as built (#859)
+
+`runSubQuestionWithTools(subQuestion, located, deps)` (`research/tool-sub-run.ts`) runs one sub-question; only `investigate.node.ts` imports it. The prompt is `buildInvestigatePrompt` (`research/prompts/investigate.prompt.ts`).
+
+- **When it runs.** Mode `tools`, a grounding service, and datasets on one connection. A sub-question whose dependency was combined in DuckDB is still combined by code and has no `investigation` record. In mode `pipeline` no `metadata.research.subQuestions` is written.
+- **Turns.** Every call of a turn gets a tool message back, refused ones too. After an accepted `submit` the other calls of the turn are not run. A call with arguments its schema refuses, or with an unknown name, gets a fixed sentence that repeats nothing of the input, and counts toward the calls of the sub-question; it is in `toolCalls` and in no other count.
+- **Model.** `getToolCallingModel` for the phase `research_investigate`. When the first call is refused because of the tools, it is asked once more without reasoning, as in the scope stage, with the caveat "The model does not accept tools together with reasoning; this sub-question was investigated without reasoning.". When that fails too, the sub-question runs the pipeline. The other sub-questions of the run use what the first one learned.
+- **More codes.** `invalid_arguments` (`submit` with both `sql` and `cannotAnswer`, or neither), `limit_reached` (a call over the cap or after the run stopped) and `source_changed` (the source changes guard ended the sub-question) can also be in `rejected[]` and `submit_checked.code`.
+- **Checks of the accepted statement.** Its rows go through the code checks of the Standard verifier; no model and no sandbox is called. Then the outcomes of the `submit` checks are added: one that was `inconclusive` makes the report `inconclusive`. When these checks fail to run, the sub-question is `failed`, with no rows.
+- **Requirements check.** The loop has no Planner that lists the requirements of the question. Code reads from the sub-question's text what it can (years and "top N") and checks those; the other kinds are not checked.
+- **Fan-out.** The class is read from the parsed statement (`utils/statement-fan-out.ts`). A statement it cannot read is `inconclusive`, never refused for it.
+- **Empty filter.** A column that holds the period is never named in `empty_filter`. The second time the empty result is accepted, and the probe's outcome and caveat stay.
+- **Dependencies.** A push-down that does not pass is corrected by submitting again; there is no DuckDB fallback in the loop.
+- **Traces.** Purpose `research_investigate`, one per turn. Each tool call is stored with its name, outcome, count and time in place of its arguments; the prompts hold the tool results.
+- **Live events.** `tool_start` and `tool_end` for each call (`args: {}`, the outcome as the result), and `tool_end` of `query_database` with the `executedQuery` of a statement that ran.
+
+**Limit.** The `retrieve`, `probe_sql` and `submit` records are in the state of the run only. The message keeps their counts and codes, and the statements that ran.
 
 ### What the model sees
 
@@ -1188,7 +1213,7 @@ In this order, stopping at the first failure. Each guard follows its own `dataAg
 | 8 | Empty-result probe | `empty_filter` and the columns | `runEmptyResultProbe` with no repair. Returned once per sub-question, as the Standard probe sends a query back once; the same finding again is accepted and stays as the check's outcome and caveat |
 | 9 | Period coverage (DA6.11, #855) | nothing | It never rejects: it records `metadata.periodCoverage` and adds its statement or caveat. A date filter with no data for the requested period (`overlap: 'none'`) is not returned as `empty_filter` by check 8, so the model is never asked to move the period |
 
-The accepted statement also gets the requirements check, and the source changes guard applies to `submit` as to a pipeline sub-run (a needed element reported broken ends the sub-question `not_answerable` with `source_changed`).
+The accepted statement also gets the requirements check (what code can read from the text: "The loop as built"), and the source changes guard applies to `submit` as to a pipeline sub-run (a needed element reported broken ends the sub-question `not_answerable` with `source_changed`).
 
 ### Outcomes of a sub-question
 
@@ -1203,7 +1228,7 @@ The accepted statement also gets the requirements check, and the source changes 
 
 ### Evidence and records
 
-- Every `retrieve`, `probe_sql` and `submit` is a step in the sub-question's evidence, with its checks. Only the accepted `submit` feeds the finding.
+- Every `retrieve`, `probe_sql` and `submit` is recorded with its checks while the run lasts. Only the accepted `submit` feeds the finding.
 - Probes, and a `submit` statement that reached the warehouse but was not accepted, are listed as **exploration** (`exploration: ToolCallRecord[]` on the sub-run result; executed queries of kind `exploration`), labelled "exploration, not part of the answer", and stay copyable. The share view shows them read-only like other SQL.
 - `metadata.research.subQuestions[].investigation` = `{ mode, toolCalls, retrieves, probes, submits, rejected: [{ code }], fallback?, crossSource? }`.
 - Diagnostics count these, with one new signal, `submit_rejected` (a count), in the closed list.

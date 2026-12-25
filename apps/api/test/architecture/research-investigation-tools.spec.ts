@@ -8,8 +8,9 @@ import { join, relative } from 'path';
  * research run.
  *
  * Checked on the source (docs/specs/DATA_AGENT_RESEARCH.md, "Investigation loop"):
- * - only files under `data-agent/agent/research/` import the tools, directly
- *   or through the `research/tools` index;
+ * - only files under `data-agent/agent/research/` import the tools or a file
+ *   behind them (statement and submit checks, probe result, budget, pack view),
+ *   directly or through the `research/tools` index;
  * - no file under `data-agent/agent/nodes/`, `mcp/` or `benchmarks/control/`
  *   imports them (implied by the first rule, checked on its own so a failure
  *   names the boundary);
@@ -27,7 +28,9 @@ const TOOLS_DIR = 'data-agent/agent/research/tools/';
 const RESEARCH_DIR = 'data-agent/agent/research/';
 const TOOLS_FILE = `${TOOLS_DIR}investigation-tools.ts`;
 const TOOLS_INDEX = `${TOOLS_DIR}index.ts`;
-const INVESTIGATION_FILES = [TOOLS_FILE, `${TOOLS_DIR}investigation-budget.ts`, `${TOOLS_DIR}pack-view.ts`];
+/** The files of the loop's tools besides the tools file; only the loop's own code uses them. */
+const PART_NAMES = ['investigation-budget', 'pack-view', 'statement-checks', 'submit-checks', 'probe-result'];
+const INVESTIGATION_FILES = [TOOLS_FILE, ...PART_NAMES.map((n) => `${TOOLS_DIR}${n}.ts`)];
 const LOOP_FILE = `${RESEARCH_DIR}tool-sub-run.ts`;
 const FORBIDDEN_IMPORTERS = /^(data-agent\/agent\/nodes|mcp|benchmarks\/control)\//;
 const TOOL_NAMES = ['retrieve', 'probe_sql', 'submit'];
@@ -55,10 +58,12 @@ function specifiers(text: string): string[] {
   return out;
 }
 
-/** True when a specifier, resolved from `file`, is the tools file or the folder index that may re-export it. */
+const TOOL_MODULES = new RegExp(`data-agent/agent/research/tools(/(index|investigation-tools|${PART_NAMES.join('|')})(\\.[jt]s)?)?/?$`);
+
+/** True when a specifier, resolved from `file`, is the tools file, a file behind it, or the folder index that may re-export them. */
 function pointsAtTools(file: string, spec: string): boolean {
   const resolved = spec.startsWith('.') ? join('/', file, '..', spec).replace(/\\/g, '/').slice(1) : spec;
-  return /data-agent\/agent\/research\/tools(\/(index|investigation-tools)(\.[jt]s)?)?\/?$/.test(resolved);
+  return TOOL_MODULES.test(resolved);
 }
 
 const importsTools = (f: SourceFile) => specifiers(f.text).some((s) => pointsAtTools(f.path, s));
@@ -129,6 +134,15 @@ describe('research investigation tools stay in the research run (architecture, D
     if (!toolsFile) expect(parts).toEqual([]);
   });
 
+  it('every file of the tools folder is either a concept tool file or scanned here', () => {
+    const unlisted = files
+      .map((f) => f.path)
+      .filter((p) => p.startsWith(TOOLS_DIR) && p !== TOOLS_INDEX && !p.startsWith(`${TOOLS_DIR}concept-tool`))
+      .filter((p) => !INVESTIGATION_FILES.includes(p));
+    expect(unlisted).toEqual([]);
+    expect(INVESTIGATION_FILES.filter((p) => !existsSync(join(SRC, p)))).toEqual([]);
+  });
+
   it('only files under data-agent/agent/research/ import the investigation tools', () => {
     expect(findToolImporters(files)).toEqual([]);
   });
@@ -175,6 +189,14 @@ describe('research investigation tools stay in the research run (architecture, D
       'data-agent/agent/nodes/planner.node.ts',
       'mcp/mcp-tools.service.ts',
     ]);
+
+    // A file behind the tools, imported directly.
+    const direct: SourceFile[] = PART_NAMES.map((n) => ({
+      path: `data-agent/agent/nodes/${n}.node.ts`,
+      text: `import { x } from '../research/tools/${n}';`,
+    }));
+    expect(findToolImporters(direct)).toEqual(direct.map((f) => f.path).sort());
+    expect(findToolImporters([{ path: 'mcp/x.ts', text: "const t = require('../data-agent/agent/research/tools/statement-checks.js');" }])).toEqual(['mcp/x.ts']);
 
     const reExport = "export { createInvestigationTools } from './tools/investigation-tools';";
     expect(

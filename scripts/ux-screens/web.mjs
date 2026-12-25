@@ -1715,6 +1715,8 @@ const systemSettings = {
   semanticModel: {
     domains: { enabled: true, max: 12 }, describe: { columnsPerCall: 40 }, crossSource: { enabled: true, sampleKeys: 5000, maxCandidates: 40 },
     queryDatasets: { enabled: true, maxQueryLength: 20000, testRowLimit: 50, testTimeoutSeconds: 30, ai: { enabled: true } },
+    // #741 and DA6.1 (#845): how long suggestion traces are kept, and the output-token limit of a model call.
+    traces: { retentionDays: 90 }, llm: { maxOutputTokens: 16000 },
   },
   // Ontology Doctor card (OD.13, #581), as the API defaults it.
   ontologyDoctor: {
@@ -1731,8 +1733,11 @@ const systemSettings = {
     llm: { callTimeoutSeconds: 120, callMaxSeconds: 300, degenerateOutputChars: 4000, maxOutputTokens: 16000 },
     // DIAG.3/DIAG.5 (#517, #519): diagnostics downloads and how long model traces are kept
     diagnostics: { enabled: true, retentionDays: 90 },
-    // "Answers of the Data Agent" on the Ontology Doctor card (OD.17, #585), as the API defaults it.
-    guards: { sourceChanges: { enabled: false, maxAgeHours: 48 } },
+    // Guards as the API defaults them: "Answers of the Data Agent" on the Ontology Doctor card (OD.17, #585), and the three
+    // on Agent configuration (#736, #853, #855).
+    guards: {
+      sourceChanges: { enabled: false, maxAgeHours: 48 }, datasetsOnly: { enabled: true }, competingMeasures: { enabled: false }, periodCoverage: { enabled: true },
+    },
   },
   mcp: { enabled: true, allowDynamicRegistration: true, acceptClientMetadataDocuments: true, redirectHostAllowlist: ['chatgpt.com', 'claude.ai'], sessionIdleMinutes: 30, askQuestionTimeoutSeconds: 120 },
   updatedAt: ago(60 * 24), updatedBy: { id: 'u-1', email: 'maria.lopez@example.com' }, version: 7,
@@ -3315,8 +3320,8 @@ const SHOTS = [
   { name: 'admin-ontology-doctor', path: '/admin/settings/ontology-doctor', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, timezoneId: 'America/Costa_Rica' },
   { name: 'admin-deep-research', path: '/admin/settings/deep-research', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
   // DA5.2 (#472): the Live activity section of the Agent configuration page.
-  { name: 'admin-agents-live-activity', path: '/admin/settings/agents', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, action: async (p) => { await p.getByRole('heading', { name: 'Live activity' }).evaluate((el) => el.scrollIntoView({ block: 'start' })); await p.waitForTimeout(400); } },
-  { name: 'admin-agents-research-phases', path: '/admin/settings/agents', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, action: async (p) => { const phases = p.getByRole('button', { name: /Advanced: per phase/ }).first(); await phases.click(); await p.waitForTimeout(500); await p.getByText('Research scope', { exact: true }).first().scrollIntoViewIfNeeded(); await p.waitForTimeout(300); } },
+  { name: 'admin-agents-live-activity', path: '/admin/settings/agents', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, action: async (p) => { await p.getByRole('heading', { name: 'Live activity' }).evaluate((el) => { el.style.scrollMarginTop = '88px'; el.scrollIntoView({ block: 'start' }); }); await p.waitForTimeout(400); } },
+  { name: 'admin-agents-research-phases', path: '/admin/settings/agents', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, action: async (p) => { const phases = p.getByRole('button', { name: /Advanced: per phase/ }).first(); await phases.click(); await p.waitForTimeout(500); await p.getByText('Research investigation', { exact: true }).first().evaluate((el) => el.scrollIntoView({ block: 'center' })); await p.waitForTimeout(300); } },
   { name: 'oauth-consent', path: '/oauth/consent?request=req-demo', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   { name: 'settings-connected-apps', path: '/settings/connected-apps', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   { name: 'admin-ai-clients', path: '/admin/settings/ai-clients', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], fullPage: true },
@@ -3324,7 +3329,7 @@ const SHOTS = [
   { name: 'admin-diagnostics', path: '/admin/settings/diagnostics?ontology=o-1', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, tall: true },
   { name: 'admin-diagnostics-empty', path: '/admin/settings/diagnostics', viewports: ['desktop', 'phone'], modes: ['dark'] },
   { name: 'admin-diagnostics-export', path: '/admin/settings/diagnostics?ontology=o-1&outcome=answer', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, action: async (p) => { await p.getByRole('button', { name: 'Export' }).click(); await p.getByRole('menuitemradio', { name: /^Full/ }).click(); await p.waitForTimeout(400); } },
-  { name: 'admin-agents-diagnostics', path: '/admin/settings/agents', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, action: async (p) => { await p.getByRole('heading', { name: 'Diagnostics', exact: true }).evaluate((el) => el.scrollIntoView({ block: 'start' })); await p.waitForTimeout(400); } },
+  { name: 'admin-agents-diagnostics', path: '/admin/settings/agents', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, action: async (p) => { await p.getByRole('heading', { name: 'Diagnostics', exact: true }).evaluate((el) => { el.style.scrollMarginTop = '88px'; el.scrollIntoView({ block: 'start' }); }); await p.waitForTimeout(400); } },
   // The API reference switch (#808), on and off, and the tokens page that links to the reference.
   { name: 'admin-api-reference', path: '/admin/settings/api-reference', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
   { name: 'admin-api-reference-off', path: '/admin/settings/api-reference', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true, respond: (method, path) => (/\/system-settings$/.test(path) ? { ...systemSettings, apiDocs: { enabled: false } } : undefined) },

@@ -1253,6 +1253,30 @@ describe('DataAgentAgentService', () => {
       expect(metadata).not.toHaveProperty('answerCheck');
     });
 
+    it('stores metadata.periodCoverage from the steps of the answer, and omits it when no step has one (#855)', async () => {
+      const covered = { min: '2026-01-01', max: '2026-05-31' };
+      const filter = { dataset: 'orders', column: 'ordered_on', requested: { from: '2026-07-01', to: '2026-09-30' }, covered };
+      const state = (periodCoverage?: unknown) => ({
+        plan: { complexity: 'simple', steps: [] },
+        explainerOutput: { narrative: 'Answer', dataLineage: null, caveats: [], charts: [] },
+        stepResults: [{ stepId: 1, description: '', strategy: 'sql', sqlResult: { rowCount: 0, columns: ['n'], data: '' }, ...(periodCoverage ? { periodCoverage } : {}) }],
+        toolCalls: [],
+        tokensUsed: { prompt: 0, completion: 0, total: 0 },
+      });
+      const coverage = { overlap: 'none', filters: [filter] };
+
+      mockGraph.invoke.mockResolvedValue(state(coverage));
+      await service.executeAgent(mockChatId, mockMessageId, 'Orders last quarter?', mockUserId, jest.fn());
+      let metadata = mockDataAgentService.updateAssistantMessage.mock.calls[0][2] as any;
+      expect(metadata.periodCoverage).toEqual(coverage);
+
+      mockDataAgentService.updateAssistantMessage.mockClear();
+      mockGraph.invoke.mockResolvedValue(state());
+      await service.executeAgent(mockChatId, mockMessageId, 'Orders last quarter?', mockUserId, jest.fn());
+      metadata = mockDataAgentService.updateAssistantMessage.mock.calls[0][2] as any;
+      expect(metadata).not.toHaveProperty('periodCoverage');
+    });
+
     it('stores metadata.evidence and the metric conformance outcome of a data answer, and sends them in message_complete (DA4.4)', async () => {
       const evidence = {
         concepts: [], path: [], mappings: [], metrics: [], datasets: ['orders'], columns: ['orders.amount'], joins: [], filters: [],

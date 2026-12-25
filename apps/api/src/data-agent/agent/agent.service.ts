@@ -430,6 +430,12 @@ export class DataAgentAgentService {
             'research_scope',
             this.clientOptions(activityOptions, agentSettings.maxOutputTokens),
           ),
+          research_investigate: await this.llmService.getToolCallingModel(
+            provider,
+            providerConfig,
+            'research_investigate',
+            this.clientOptions(activityOptions, agentSettings.maxOutputTokens),
+          ),
         },
         phaseInfo,
         webSearchTool,
@@ -1245,6 +1251,12 @@ export class DataAgentAgentService {
   /** `metadata.research` of a run (never result rows). */
   private researchMetadata(run: ResearchRunResult, limits: ResearchLimits): MessageResearchMetadata {
     const { maxParallel: _maxParallel, ...stored } = limits;
+    // In the order of the plan: they run in parallel, so `findingsRaw` is in the order they ended; one the plan lacks goes last
+    const planned = (run.brief?.subQuestions ?? []).map((sq) => sq.id);
+    const place = (id: string) => (planned.includes(id) ? planned.indexOf(id) : planned.length);
+    const subQuestions = run.findingsRaw
+      .flatMap((f) => (f.investigation ? [{ subQuestionId: f.subQuestionId, investigation: f.investigation }] : []))
+      .sort((a, b) => place(a.subQuestionId) - place(b.subQuestionId));
     return {
       brief: run.brief,
       located: run.located,
@@ -1256,6 +1268,7 @@ export class DataAgentAgentService {
       scopeOutcome: run.scope.outcome,
       ...(run.scope.toolsUnavailable ? { scope: { toolsUnavailable: run.scope.toolsUnavailable } } : {}),
       budget: run.budget.snapshot(),
+      ...(subQuestions.length ? { subQuestions } : {}),
     };
   }
 

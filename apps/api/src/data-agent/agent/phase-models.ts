@@ -37,6 +37,9 @@ export function phaseForTrace(input: Pick<LlmTraceInput, 'phase' | 'purpose'>): 
     case 'research_reflect':
       // Deep research reflection (DA4.11)
       return 'research_reflect';
+    case 'research_investigate':
+      // Deep research investigation loop (#859): the tool calls of a sub-question
+      return 'research_investigate';
     case 'research_report':
     case 'research_outside_context':
       // Deep research report (DA4.14): the explainer phase model
@@ -64,6 +67,7 @@ export function resolveGraphModels(deps: {
   const llm = p.default ?? deps.llm;
   const structuredLlm = deps.structuredLlm ?? llm;
   const researchScope = p.research_scope ?? structuredLlm;
+  const researchInvestigate = p.research_investigate ?? structuredLlm;
   return {
     planner: p.planner ?? structuredLlm,
     sql: p.sql ?? structuredLlm,
@@ -79,5 +83,7 @@ export function resolveGraphModels(deps: {
     researchScopeTools: deps.toolModels?.research_scope ?? { model: researchScope, withoutReasoning: null },
     /** Deep research reflection (DA4.11): one structured decision per sub-run or batch; not used by the Standard graph. */
     researchReflect: p.research_reflect ?? structuredLlm,
+    /** Deep research investigation loop (#859): function tools; the same fallback as the scope's. */
+    researchInvestigateTools: deps.toolModels?.research_investigate ?? { model: researchInvestigate, withoutReasoning: null },
   };
 }

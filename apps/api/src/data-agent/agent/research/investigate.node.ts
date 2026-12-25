@@ -21,7 +21,9 @@ import {
 } from './combine';
 import type { LocateResult, LocateSubQuestionInput } from './locate';
 import { createResearchReflectNode } from './reflect.node';
-import { runSubQuestion, type SubRunResult } from './sub-run';
+import { runSubQuestion, type SubRunDeps, type SubRunResult } from './sub-run';
+import { pipelineInvestigation, runSubQuestionWithTools, type ToolModelState, type ToolSubRunDeps } from './tool-sub-run';
+import type { InvestigationConnection } from './tools';
 import type { CannotAnswerArtifact, StepResult } from '../types';
 import type {
   FindingStatus,
@@ -52,6 +54,9 @@ import type { ReflectFindingLine, ReflectLatestResult } from './prompts/reflect.
  *    combined in DuckDB (`combine.ts`) over the dependencies' complete rows
  *    when a dependency was itself produced by DuckDB (no sub-run), or when
  *    the push-down statement failed validation twice.
+ *    In mode `tools` (#859) the sub-run is the retrieve, probe and submit
+ *    loop (`runSubQuestionWithTools`), without the second reason to combine;
+ *    a sub-question over several connections still runs the pipeline.
  * 3. After the batch, one reflection call decides `continue`, `add`, `drop`
  *    or `stop`. An added sub-question names concepts of the brief, or a
  *    concept one more scope tool call fetches within `maxConceptToolCalls`.
@@ -93,6 +98,9 @@ export interface ResearchInvestigateDeps {
    * is refused.
    */
   fetchConcept?: (name: string) => Promise<ResearchBriefConcept | null>;
+  /** The grounding service, for the `retrieve` tool of mode `tools` (#859). Absent: the pipeline runs. */
+  grounding?: ToolSubRunDeps['grounding'];
+  groundingSettings?: ToolSubRunDeps['groundingSettings'];
   /** Opens the in-memory DuckDB session of a combine (#345); default `DuckDBSession.createInMemory`. Tests may stub it. */
   openCombineSession?: () => Promise<CombineSession>;
 }
@@ -178,6 +186,8 @@ export function createResearchInvestigateNode(deps: ResearchInvestigateDeps) {
     let reflectStop = false;
     /** Sub-questions a reflection wrote: it reads result rows. */
     const addedByReflection = new Set<string>();
+    /** What the run's sub-questions learned about its tool-calling model (#859). */
+    const toolModel: ToolModelState = {};
 
     const record = (raw: ResearchFindingRaw) => {
       findings.set(raw.subQuestionId, raw);
@@ -268,6 +278,19 @@ export function createResearchInvestigateNode(deps: ResearchInvestigateDeps) {
       const sources = deps.graph.sources;
       if (!sources) return null;
       return routeSteps(sources, [{ datasets: [...new Set([...datasetsBehind(sq), ...loc.mappings.map((m) => m.dataset)])] }]);
+    };
+
+    /**
+     * The one connection an investigation runs on (#859): that of the located
+     * datasets and of those behind its dependencies; of the whole pack when
+     * nothing was mapped. Null: several, or it cannot be told.
+     */
+    const investigationConnection = (sq: ResearchSubQuestion, loc: LocateResult): InvestigationConnection | null => {
+      const { sources, connectionId, databaseName, databaseType } = deps.graph;
+      if (!sources) return { connectionId, databaseName, databaseType };
+      const route = combineRoute(sq, loc.located);
+      const place = route?.status === 'none' ? sources.forDatasets((loc.pack?.datasets ?? []).map((d) => d.name)) : route;
+      return place?.status === 'source' ? place.source : null;
     };
 
     /**
@@ -488,7 +511,7 @@ export function createResearchInvestigateNode(deps: ResearchInvestigateDeps) {
         emitResearchActivity(deps.graph.tracer, sq.id, 'research_investigate', 'combine_started', { inputs: pushDown.length, engine: 'warehouse' });
       }
 
-      const result: SubRunResult = await runSubQuestion(sq, loc, {
+      const subRunDeps: SubRunDeps = {
         graph: deps.graph,
         budget,
         rowCap,
@@ -505,7 +528,25 @@ export function createResearchInvestigateNode(deps: ResearchInvestigateDeps) {
         ...(pushDown.length > 0 ? { dependencyContext: buildDependencyContext(pushDown) } : {}),
         ...(readsAgain ? { dependencyContext: buildDependencyTopics(deps_.map((f) => ({ subQuestionId: f.subQuestionId, text: f.subQuestion.text }))) } : {}),
         ...(deps.graph.sources ? { carriedDatasets: datasetsBehind(sq) } : {}),
-      });
+      };
+      // #859: the loop on one connection; several are split in code, by the pipeline
+      const withTools = limits.investigation?.mode === 'tools' && !!deps.grounding;
+      const connection = withTools && !readsAgain ? investigationConnection(sq, loc) : null;
+      let result: SubRunResult;
+      if (connection) {
+        result = await runSubQuestionWithTools(sq, loc, {
+          ...subRunDeps,
+          grounding: deps.grounding!,
+          ...(deps.groundingSettings ? { groundingSettings: deps.groundingSettings } : {}),
+          brief,
+          connection,
+          modelState: toolModel,
+        });
+      } else {
+        result = await runSubQuestion(sq, loc, subRunDeps);
+        if (withTools) result = { ...result, investigation: pipelineInvestigation({ crossSource: 'pipeline' }) };
+      }
+      const investigated = result.investigation?.mode === 'tools';
       Object.assign(raw, {
         querySpecs: result.querySpecs,
         stepResults: result.stepResults,
@@ -526,6 +567,8 @@ export function createResearchInvestigateNode(deps: ResearchInvestigateDeps) {
         requirementsReport: result.requirementsReport,
         // DA4.15: the statements that ran, for metadata.executedQueries
         executedQueries: result.executedQueries ?? [],
+        ...(result.investigation ? { investigation: result.investigation } : {}),
+        ...(result.exploration ? { exploration: result.exploration } : {}),
       });
       if (result.cannotAnswer?.reason === SOURCE_CHANGED) {
         // OD.17: it needs an element that changed in the source. An earlier step's rows are no answer, and nothing is combined instead
@@ -567,7 +610,7 @@ export function createResearchInvestigateNode(deps: ResearchInvestigateDeps) {
         raw.reason = result.clarificationAsAssumption ? 'clarification_not_available' : 'no result';
       }
       // Rule 2: the push-down statement failed validation twice; combine the complete results in DuckDB
-      if (!hasResult && allInputs && pushDownFailedValidation(result)) {
+      if (!investigated && !hasResult && allInputs && pushDownFailedValidation(result)) {
         raw.caveats = [...raw.caveats, `One database statement over the results of ${inputs.map((d) => d.subQuestionId).join(', ')} failed validation twice.`];
         await runCombine(sq, raw, inputs, 'push_down_failed_validation', loc.located);
       }

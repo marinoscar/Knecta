@@ -23,13 +23,16 @@ export {
 } from './concept-tool-format';
 export {
   createInvestigationTools,
+  type AcceptedSubmit,
   type InvestigationToolsOptions,
   type ProbeCallRecord,
   type RetrieveCallRecord,
+  type SubmitCallRecord,
+  type SubmitOptions,
   type ToolCallRecord,
 } from './investigation-tools';
 export { createInvestigationBudget, type InvestigationBudget, type InvestigationToolName } from './investigation-budget';
-export { createWorkingPack, type WorkingPack } from './pack-view';
+export { createWorkingPack, renderPack, type WorkingPack } from './pack-view';
 export {
   checkStatement,
   runStatement,

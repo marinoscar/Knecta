@@ -400,7 +400,14 @@ export function buildResearchGraph(deps: ResearchGraphDeps) {
 
     // ── 3 Investigate ⇄ reflect (combine inside) ──
     const investigate =
-      stages.investigate ?? createResearchInvestigateNode({ graph: graphDeps, budget, locate, fetchConcept });
+      stages.investigate ?? createResearchInvestigateNode({
+        graph: graphDeps,
+        budget,
+        locate,
+        fetchConcept,
+        grounding: deps.grounding,
+        ...(deps.groundingSettings ? { groundingSettings: deps.groundingSettings } : {}),
+      });
     const investigated = await investigate({
       brief,
       chatId: input.chatId,

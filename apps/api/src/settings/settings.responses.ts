@@ -49,6 +49,7 @@ export const AgentProviderConfigSchema = component(
       chart: AgentPhaseConfigSchema.optional(),
       research_scope: AgentPhaseConfigSchema.optional(),
       research_reflect: AgentPhaseConfigSchema.optional(),
+      research_investigate: AgentPhaseConfigSchema.optional(),
     }).optional().describe('Per-phase model and effort (Data Agent)'),
   }).describe('Per-provider LLM tuning configuration for an agent'),
 );

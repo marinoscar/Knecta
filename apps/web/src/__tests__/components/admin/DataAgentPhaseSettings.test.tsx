@@ -146,7 +146,7 @@ describe('Data Agent per-phase settings (DA2.9)', () => {
       { wrapperOptions: { user: mockAdminUser } },
     );
     await user.click(await screen.findByRole('button', { name: /Advanced: per phase/i }));
-    expect(screen.getAllByText('No effort setting for this provider')).toHaveLength(9);
+    expect(screen.getAllByText('No effort setting for this provider')).toHaveLength(10);
     expect(screen.queryByLabelText('Router effort')).not.toBeInTheDocument();
   });
 
@@ -159,7 +159,7 @@ describe('Data Agent per-phase settings (DA2.9)', () => {
     await user.click(await screen.findByRole('button', { name: /Advanced: per phase/i }));
     expect(screen.getByLabelText('Research scope model')).toBeInTheDocument();
     expect(screen.getByLabelText('Research reflection model')).toBeInTheDocument();
-    expect(screen.getAllByText('Deep research only')).toHaveLength(2);
+    expect(screen.getAllByText('Deep research only')).toHaveLength(3);
 
     await user.click(screen.getByLabelText('Research scope effort'));
     expect(within(screen.getByRole('listbox')).getByText('Default (provider setting)')).toBeInTheDocument();
@@ -189,5 +189,19 @@ describe('Data Agent per-phase settings (DA2.9)', () => {
         },
       });
     });
+  });
+
+  it('shows short labels that fit a phone, and names each field with its phase (#859)', async () => {
+    const user = userEvent.setup();
+    render(
+      <AgentConfigSettings agentKey="dataAgent" agentDisplayName="Data Agent" settings={settingsWith({})} onSave={onSave} />,
+      { wrapperOptions: { user: mockAdminUser } },
+    );
+    await user.click(await screen.findByRole('button', { name: /Advanced: per phase/i }));
+    expect(screen.getByRole('textbox', { name: 'Research investigation model' })).toBeInTheDocument();
+    const effort = screen.getByRole('combobox', { name: 'Research investigation effort' });
+    expect(screen.queryByText('Research investigation effort')).not.toBeInTheDocument();
+    await user.click(effort);
+    expect(within(screen.getByRole('listbox')).getByText('Default (provider setting)')).toBeInTheDocument();
   });
 });
