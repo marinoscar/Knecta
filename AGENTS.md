@@ -408,9 +408,9 @@ The Google Cloud Console must also have `https://knecta.dev.marin.cr/api/auth/go
 ### Authentication
 - `GET /api/auth/providers` - Enabled sign-in methods (Public): `{ providers: [{ name, enabled }], password: { enabled } }` (`password.enabled` is the effective state of the password switch); the array lists only configured OAuth providers, and a disabled provider's routes answer 404
 - `GET /api/auth/google` - Initiate Google OAuth
-- `GET /api/auth/google/callback` - OAuth callback
+- `GET /api/auth/google/callback` - OAuth callback (302 to `/auth/callback`; a refused sign-in carries a fixed `error`: `sign_in_cancelled`, `sign_in_expired`, `authentication_failed`; `docs/SECURITY-ARCHITECTURE.md`, "Single sign-on callbacks")
 - `GET /api/auth/microsoft` - Initiate Microsoft OAuth
-- `GET /api/auth/microsoft/callback` - Microsoft OAuth callback
+- `GET /api/auth/microsoft/callback` - Microsoft OAuth callback (the same)
 - `POST /api/auth/login` - Email and password sign-in (Public; 404 while password sign-in is off, see "Authentication rules"; one 401 `INVALID_CREDENTIALS` for every failure, 423 `ACCOUNT_LOCKED` after 5 failures for 15 minutes, unknown emails too; 429 over 10 per address per minute; `passwordChangeRequired` and JWT `pcr: true` when the password must change). Only `apps/api/src/auth/password/credential.service.ts` touches `user_credentials` (`apps/api/test/architecture/password-credentials.spec.ts`); first administrator by `INITIAL_ADMIN_AUTH`: `docs/SECURITY-ARCHITECTURE.md`
 - `POST /api/auth/refresh` - Refresh access token
 - `POST /api/auth/logout` - Logout and invalidate session
