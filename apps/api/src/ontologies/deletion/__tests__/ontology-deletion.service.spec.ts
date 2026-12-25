@@ -1,7 +1,7 @@
 import { ConflictException, Logger, NotFoundException } from '@nestjs/common';
 import neo4j from 'neo4j-driver';
 import { ontologyDeleting } from '../deletion-guard';
-import { initialDeletionSteps, resumeSteps, type DeletionStep } from '../deletion-steps';
+import { initialDeletionSteps, resumeSteps, toDeletionView, type DeletionStep } from '../deletion-steps';
 import { RETRY_WAITS_MS } from '../../../common/jobs/step-retry';
 import { OntologyDeletionService } from '../ontology-deletion.service';
 import { DELETION_RUNNING } from '../ontology-deletion.store';
@@ -221,6 +221,19 @@ describe('OntologyDeletionService', () => {
     expect(t.waits).toEqual([]);
     expect(t.db.row).toMatchObject({ status: 'stopped', errorCode: 'internal' });
     expect(t.db.row!.steps.map((s) => s.state)).toEqual(['done', 'done', 'done', 'failed', 'waiting']);
+  });
+
+  it.each([
+    ['delete_graph', 2, (t: ReturnType<typeof setup>) => t.neo.countNodes.mockRejectedValue(new TypeError('x'))],
+    ['delete_graph', 2, (t: ReturnType<typeof setup>) => t.prisma.dataChat.count.mockRejectedValue(new TypeError('x'))],
+  ] as const)('a count that fails belongs to the step that began (%s)', async (key, stepIndex, fail) => {
+    const t = setup();
+    fail(t);
+    await t.start();
+    const now = new Date();
+    const view = toDeletionView({ ...t.db.row!, status: 'stopped', startedAt: now, stoppedAt: now, updatedAt: now })!;
+    expect(view).toMatchObject({ stepIndex, errorCode: 'internal' });
+    expect(view.steps.filter((s) => s.state === 'failed').map((s) => s.key)).toEqual([key]);
   });
 
   it('a passing failure is tried again, and tries that deleted something start the count again', async () => {

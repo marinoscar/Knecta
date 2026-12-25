@@ -22,14 +22,11 @@ import {
   ApiQuery,
   ApiHeader,
   ApiBody,
-  ApiExtraModels,
-  getSchemaPath,
 } from '@nestjs/swagger';
 
 import { SemanticModelsService } from './semantic-models.service';
 import { Auth } from '../auth/decorators/auth.decorator';
 import { AcceptsLargeBody, LARGE_BODY_413, LARGE_BODY_DESCRIPTION } from '../common/body-limit/large-body';
-import { JobProgressDto } from '../common/jobs/job-progress.dto';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { PERMISSIONS } from '../common/constants/roles.constants';
 import { ModelQueryDto } from './dto/model-query.dto';
@@ -52,7 +49,6 @@ const RUN_SUMMARY_DESCRIPTION =
   '({ parts, files, characters }: counts, never the text; `parts` and `files` are null when the run recorded its context as one text only).';
 
 @ApiTag('SEMANTIC_MODELS')
-@ApiExtraModels(JobProgressDto)
 @Controller('semantic-models')
 export class SemanticModelsController {
   constructor(
@@ -70,7 +66,7 @@ export class SemanticModelsController {
   @ApiQuery({ name: 'connectionId', required: false, type: String })
   @ApiQuery({ name: 'sortBy', required: false, enum: ['name', 'status', 'createdAt', 'updatedAt'] })
   @ApiQuery({ name: 'sortOrder', required: false, enum: ['asc', 'desc'] })
-  @ApiData(SemanticModelPageSchema, { description: 'Paginated list of semantic models; `connectionId` keeps the models with any source on that connection' })
+  @ApiData(SemanticModelPageSchema, { description: 'Paginated list of semantic models, each with its `deletion` (null unless it is being deleted); `connectionId` keeps the models with any source on that connection' })
   async list(
     @Query() query: ModelQueryDto,
   ) {
@@ -222,7 +218,7 @@ export class SemanticModelsController {
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
   @ApiOperation({ summary: 'Get a semantic model' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiData(SemanticModelDetailSchema, { description: 'Model found, with its sources, and specVersion, specValid, specProblems and specValidatedAt (the Ossie schema result of the last validation; null before the first)' })
+  @ApiData(SemanticModelDetailSchema, { description: 'Model found, with its sources, its `deletion` (null unless it is being deleted), and specVersion, specValid, specProblems and specValidatedAt (the Ossie schema result of the last validation; null before the first)' })
   @ApiResponse({ status: 404, description: 'Model not found' })
   async getById(
     @Param('id', ParseUUIDPipe) id: string,
@@ -242,7 +238,7 @@ export class SemanticModelsController {
     description:
       'Model validation failed: structural fatalIssues, or code OSSIE_SCHEMA_INVALID with details.problems = [{ pointer, message }]',
   })
-  @ApiResponse({ status: 409, description: 'If-Match names a model version that is no longer current' })
+  @ApiResponse({ status: 409, description: 'MODEL_VERSION_STALE: If-Match names a model version that is no longer current. SEMANTIC_MODEL_DELETING: the model is being deleted' })
   @ApiHeader({ name: 'If-Match', required: false, description: 'Optional model version; 409 MODEL_VERSION_STALE when it is no longer current' })
   async update(
     @Param('id', ParseUUIDPipe) id: string,
@@ -265,7 +261,7 @@ export class SemanticModelsController {
       'Audited as semantic_model.deletion_started, and semantic_model.deleted when it ends.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiResponse({ status: 202, description: 'Deletion started; status is deleting', schema: DELETING_MODEL_SCHEMA })
+  @ApiData(SemanticModelDetailSchema, { status: 202, description: 'Deletion started; status is deleting' })
   @ApiResponse({ status: 404, description: 'Model not found' })
   @ApiResponse({
     status: 409,
@@ -290,7 +286,7 @@ export class SemanticModelsController {
       'Anyone with semantic_models:delete may continue it. Audited as semantic_model.deletion_continued.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiResponse({ status: 202, description: 'Deletion continued; status is deleting', schema: DELETING_MODEL_SCHEMA })
+  @ApiData(SemanticModelDetailSchema, { status: 202, description: 'Deletion continued; status is deleting' })
   @ApiResponse({ status: 404, description: 'Model not found, or it is not being deleted' })
   @ApiResponse({ status: 409, description: 'DELETION_RUNNING: the deletion is running' })
   async continueDeletion(
@@ -385,7 +381,7 @@ export class SemanticModelsController {
       'modelVersion, elements? }' })
   @ApiResponse({ status: 400, description: 'Invalid request body, or an If-Match that is not a version' })
   @ApiResponse({ status: 404, description: 'Model not found' })
-  @ApiResponse({ status: 409, description: 'MODEL_VERSION_STALE' })
+  @ApiResponse({ status: 409, description: 'MODEL_VERSION_STALE, or SEMANTIC_MODEL_DELETING: the model is being deleted' })
   @ApiResponse({ status: 503, description: 'BULK_TIMEOUT: the write took too long, nothing changed' })
   @ApiResponse({ status: 413, description: 'The request body is over the 1 MiB limit' })
   @ApiResponse({

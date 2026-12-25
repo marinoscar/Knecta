@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { JobProgressSchema } from '../common/jobs/job-progress.responses';
 import { component, dateTime, jsonColumn, openObject } from '../openapi/response-schema';
 
 export const OssieSchemaProblemSchema = component(
@@ -64,7 +65,8 @@ export const SemanticModelSchema = component(
     }).nullable(),
     databaseName: z.string().nullable().describe('Deprecated: the first of `sources`'),
     sources: z.array(ModelSourceSchema).describe('The connections and databases the model reads, first source first'),
-    status: z.enum(['draft', 'generating', 'ready', 'failed']),
+    status: z.enum(['draft', 'generating', 'ready', 'failed', 'deleting']),
+    deletion: JobProgressSchema.nullable().describe('Progress of the deletion; null unless the status is "deleting"'),
     model: openObject('The Ossie 0.1.1 document of the model: its schema is that of the Ossie specification.').nullable(),
     modelVersion: z.number(),
     tableCount: z.number(),
@@ -380,7 +382,8 @@ export const SemanticModelDetailSchema = component(
     }).nullable(),
     databaseName: z.string().nullable().describe('Deprecated: the first of `sources`'),
     sources: z.array(ModelSourceSchema).describe('The connections and databases the model reads, first source first'),
-    status: z.enum(['draft', 'generating', 'ready', 'failed']),
+    status: z.enum(['draft', 'generating', 'ready', 'failed', 'deleting']),
+    deletion: JobProgressSchema.nullable().describe('Progress of the deletion; null unless the status is "deleting"'),
     model: openObject('The Ossie 0.1.1 document of the model: its schema is that of the Ossie specification.').nullable(),
     modelVersion: z.number(),
     tableCount: z.number(),

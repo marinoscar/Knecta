@@ -210,13 +210,14 @@ export class SemanticModelDeletionService implements OnApplicationBootstrap, OnM
   }
 
   private async runStep(job: ModelDeletionJob, key: ModelDeletionStepKey): Promise<void> {
+    // Before the count, so that a failure of it belongs to this step
+    await job.stepStarted(key);
     const left = await countStepRows(this.prisma, key, job.id);
     const { total: known, done: reached } = job.step(key);
     // Of a step that goes on, the total stays, and `done` catches up with what was deleted after the last progress that was stored
     const total = known ?? left;
     let done = Math.max(reached ?? 0, total - left);
-    await job.stepStarted(key, total);
-    job.advance(key, done);
+    job.update((steps) => steps.map((step) => (step.key === key ? { ...step, total, done } : step)));
     await deleteStepRows(this.prisma, key, job.id, {
       beforeBatch: () => job.prove(),
       onProgress: (count) => job.advance(key, (done += count)),

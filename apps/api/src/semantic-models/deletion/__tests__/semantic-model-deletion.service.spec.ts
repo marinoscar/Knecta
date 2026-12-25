@@ -2,7 +2,7 @@ import { ConflictException, HttpException, Logger, NotFoundException } from '@ne
 import { JobClaimLostError } from '../../../common/jobs/job-claim';
 import type { PrismaService } from '../../../prisma/prisma.service';
 import { semanticModelDeleting } from '../model-deletion-guard';
-import { MODEL_DELETION_STEPS } from '../model-deletion-steps';
+import { MODEL_DELETION_STEPS, toModelDeletionView } from '../model-deletion-steps';
 import { SemanticModelDeletionService } from '../semantic-model-deletion.service';
 import { SemanticModelDeletionStore } from '../semantic-model-deletion.store';
 
@@ -137,6 +137,47 @@ describe('SemanticModelDeletionService', () => {
 
     expect(prisma.semanticModelContextPart.deleteMany).toHaveBeenCalledTimes(1);
     expect(stubs.stop).toHaveBeenCalledWith(expect.anything(), 'delete_model', 'internal');
+  });
+
+  it.each([
+    ['delete_review', 2, 2, 'semanticModelElement'],
+    ['delete_runs', 3, 50, 'llmTrace'],
+    ['delete_model', 4, 90, 'semanticModelContextPart'],
+  ] as const)('stops in the step whose rows cannot be counted (%s)', async (key, stepIndex, percent, table) => {
+    const { run, prisma, tx } = make({ elements: 1 });
+    prisma[table].count.mockRejectedValue(new Error('bug'));
+
+    await expect(run()).rejects.toBeInstanceOf(HttpException);
+
+    const [{ data }] = tx.semanticModelDeletion.updateMany.mock.lastCall!;
+    const now = new Date();
+    const view = toModelDeletionView({ ...data, startedAt: now, updatedAt: now });
+    expect(view).toMatchObject({ status: 'stopped', errorCode: 'internal', stepIndex, percent, canRetry: true });
+    expect(view!.steps.filter((s) => s.state === 'failed')).toEqual([{ key, state: 'failed', done: null, total: null, errorCode: 'internal' }]);
+    expect(prisma[table].deleteMany).not.toHaveBeenCalled();
+  });
+
+  it('counts again when the count failed for a passing reason, and stores the total', async () => {
+    const { run, prisma, tx } = make({ elements: 3 });
+    prisma.semanticModelElement.count.mockRejectedValueOnce(unreachable());
+
+    await run();
+
+    expect(tx.auditEvent.create).toHaveBeenLastCalledWith({
+      data: expect.objectContaining({ action: 'semantic_model.deleted', meta: { name: 'Ventas', counts: { delete_review: 3, delete_runs: 0, delete_model: 0 } } }),
+    });
+  });
+
+  it('a step that goes on keeps its total and catches up with what was deleted', async () => {
+    const { run, prisma, stubs, claim, tx } = make({ elements: 4 });
+    const steps = claim().steps.map((s) => (s.key === 'delete_review' ? { ...s, done: 2, total: 10 } : s));
+    stubs.claim.mockResolvedValue({ ...claim(), steps });
+    prisma.semanticModelElement.deleteMany.mockRejectedValue(new Error('bug'));
+
+    await expect(run()).rejects.toBeInstanceOf(HttpException);
+
+    const [{ data }] = tx.semanticModelDeletion.updateMany.mock.lastCall!;
+    expect(data.steps[1]).toMatchObject({ state: 'failed', done: 6, total: 10 });
   });
 
   it('writes nothing more when the claim is lost', async () => {
