@@ -99,7 +99,7 @@ export class DataImportsController {
   @ApiResponse({ status: 201, description: 'Run created' })
   @ApiResponse({ status: 400, description: 'Invalid request or import not in a runnable state' })
   @ApiResponse({ status: 404, description: 'Import not found' })
-  @ApiResponse({ status: 409, description: 'Import is already running' })
+  @ApiResponse({ status: 409, description: 'IMPORT_RUN_IN_PROGRESS: a run of this import is live; its id is in details.runId' })
   async createRun(
     @Body() dto: CreateImportRunDto,
     @CurrentUser('id') userId: string,
@@ -110,7 +110,11 @@ export class DataImportsController {
 
   @Get('runs/:runId')
   @Auth({ permissions: [PERMISSIONS.DATA_IMPORTS_READ] })
-  @ApiOperation({ summary: 'Get an import run' })
+  @ApiOperation({
+    summary: 'Get an import run',
+    description:
+      'Poll it to follow a run. progress is { phase, tablesDone, tablesTotal, rowsDone }, with code when the run failed.',
+  })
   @ApiParam({ name: 'runId', type: String, format: 'uuid' })
   @ApiResponse({ status: 200, description: 'Run found' })
   @ApiResponse({ status: 404, description: 'Run not found' })
@@ -121,11 +125,15 @@ export class DataImportsController {
 
   @Post('runs/:runId/cancel')
   @Auth({ permissions: [PERMISSIONS.DATA_IMPORTS_WRITE] })
-  @ApiOperation({ summary: 'Cancel an import run', description: 'Only an active or pending run.' })
+  @HttpCode(HttpStatus.ACCEPTED)
+  @ApiOperation({
+    summary: 'Cancel an import run',
+    description: 'Only a pending or active run. The work stops before its next table or phase.',
+  })
   @ApiParam({ name: 'runId', type: String, format: 'uuid' })
-  @ApiResponse({ status: 200, description: 'Run cancelled' })
-  @ApiResponse({ status: 400, description: 'Run cannot be cancelled in its current state' })
+  @ApiResponse({ status: 202, description: 'Run cancelled' })
   @ApiResponse({ status: 404, description: 'Run not found' })
+  @ApiResponse({ status: 409, description: 'IMPORT_RUN_NOT_LIVE: the run has already ended' })
   async cancelRun(@Param('runId', ParseUUIDPipe) runId: string) {
     const run = await this.service.cancelRun(runId);
     return { data: run };
@@ -176,7 +184,7 @@ export class DataImportsController {
 
   @Get(':id')
   @Auth({ permissions: [PERMISSIONS.DATA_IMPORTS_READ] })
-  @ApiOperation({ summary: 'Get a data import' })
+  @ApiOperation({ summary: 'Get a data import', description: 'liveRun is its pending or active run, or null.' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiResponse({ status: 200, description: 'Import found' })
   @ApiResponse({ status: 404, description: 'Import not found' })
