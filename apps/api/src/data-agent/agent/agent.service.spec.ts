@@ -792,6 +792,7 @@ describe('DataAgentAgentService', () => {
         sqlErrors: expect.any(SqlErrorLog), // DIAG2.2: for metadata.diagnostics.sqlErrors
         // dataAgent.guards.conceptCoverage.lookAgain.enabled defaults to on (#852)
         coverageRetry: { lookAgain: expect.any(Function), extendPack: expect.any(Function) },
+        measureCatalog: null, // dataAgent.guards.competingMeasures defaults to off (#853)
       });
 
       expect(mockGraph.invoke).toHaveBeenCalledWith({

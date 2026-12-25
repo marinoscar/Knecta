@@ -380,6 +380,7 @@ describe('Fast path (DA2.13)', () => {
     const state = await graph.invoke(INPUT);
 
     expect(purposes(tracer)).toEqual(['plan_generation', 'query_generation', 'narrative']);
-    expect(state.routing).toBeNull();
+    // #853: the Planner records what its date guard found
+    expect(state.routing).toMatchObject({ fastPath: false, route: null, tier: 'analytical', ambiguousDate: { checked: true, clarified: false } });
   });
 });

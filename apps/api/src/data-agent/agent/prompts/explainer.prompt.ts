@@ -24,6 +24,13 @@ export function buildDefinitionsUsedSection(
   );
 }
 
+/** The assumptions the answer stands on (#853): what the Router or the Planner assumed instead of asking. Empty string when there are none. */
+export function buildAssumptionsSection(ambiguities: PlanArtifact['ambiguities'] | null | undefined): string {
+  const assumptions = [...new Set((ambiguities ?? []).map((a) => a.assumption?.trim()).filter(Boolean))];
+  if (assumptions.length === 0) return '';
+  return `\n\n## Assumptions made (state each in one short sentence near the top of the answer)\n${assumptions.map((a) => `- ${a}`).join('\n')}\n`;
+}
+
 export function buildExplainerPrompt(
   userQuestion: string,
   plan: PlanArtifact,
@@ -95,7 +102,7 @@ Grain: ${plan.grain}
 ${resultsSection}
 
 ${verificationSection}
-${caveatsNote}${definitionsSection}
+${caveatsNote}${buildAssumptionsSection(plan.ambiguities)}${definitionsSection}
 ${preferencesSection}
 ## Instructions
 

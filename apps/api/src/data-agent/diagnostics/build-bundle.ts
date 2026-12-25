@@ -851,6 +851,7 @@ function buildChecks(meta: Rec, routing: Rec | null): DiagnosticBundle['checks']
   const coverage = rec(routing?.conceptCoverage);
   const retried = rec(coverage?.retried);
   const date = rec(routing?.ambiguousDate);
+  const measures = rec(routing?.competingMeasures);
   const requirements = rec(meta.requirements);
   const answerCheck = rec(meta.answerCheck);
   const conformance = rec(rec(meta.guards)?.metricConformance);
@@ -897,6 +898,20 @@ function buildChecks(meta: Rec, routing: Rec | null): DiagnosticBundle['checks']
             clarified: bool(date.clarified),
           }
         : null,
+      ...(measures
+        ? {
+            competingMeasures: {
+              checked: bool(measures.checked),
+              reason: str(measures.reason),
+              phrases: num(measures.phrases),
+              candidates: recs(measures.candidates).flatMap((c) => (typeof c.dataset === 'string' && typeof c.field === 'string' ? [`${c.dataset}.${c.field}`] : [])),
+              resolvedBy: str(measures.resolvedBy),
+              resolvedTo: strings(measures.resolvedTo),
+              clarified: bool(measures.clarified),
+              assumed: str(measures.assumed),
+            },
+          }
+        : {}),
       requirements: requirements
         ? {
             extracted: num(requirements.extracted),

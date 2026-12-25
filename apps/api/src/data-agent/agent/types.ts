@@ -643,8 +643,10 @@ export interface RoutingInfo {
    * when the dry run failed on an unknown table or column. Names only.
    */
   repairSuggestions?: string[];
-  /** Ambiguous date or join guard (#147); absent when the guard is off or the router did not run. */
+  /** Ambiguous date or join guard (#147); absent when the guard is off. */
   ambiguousDate?: import('./utils/ambiguous-date').AmbiguousDateOutcome;
+  /** Competing measures guard (#853): names and counts only; absent when the guard is off or no data was needed. */
+  competingMeasures?: import('./utils/competing-measures').CompetingMeasuresOutcome;
 }
 
 // ─── Discovery Result ───

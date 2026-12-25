@@ -130,6 +130,7 @@ const fallback = (name: DiagnosticFallbackName) => name;
  * - `result_truncated`: `stepResults[].sqlResult.truncated`; Deep research:
  *   `research.report.findings[].truncated`.
  * - `guard_fired`: `routing.conceptCoverage`, `routing.ambiguousDate`,
+ *   `routing.competingMeasures`,
  *   `stepResults[].emptyResultProbe`, `requirements`, `answerCheck`,
  *   `guards.metricConformance` and `stepResults[].metricRepair`,
  *   `guards.sourceChanges.matched`, `guards.datasetsOnly.refusedStatements`, `fanOut[]`.
@@ -235,8 +236,11 @@ export function deriveSignals(input: DeriveSignalsInput): DiagnosticSignal[] {
     if (coverage.checked === true && missing > 0) out.add('guard_fired', { name: guard('conceptCoverage') }, missing);
   }
   const ambiguousDate = rec(routing?.ambiguousDate);
-  if (ambiguousDate && (ambiguousDate.clarified === true || ambiguousDate.roundLimitReached === true)) {
-    out.add('guard_fired', { phase: 'router', name: guard('ambiguousDate') });
+  const competingMeasures = rec(routing?.competingMeasures);
+  // #853: on the analytical tier the Planner runs both guards
+  const ambiguityPhase = routing?.tier === 'analytical' || routing?.fastPath === false ? 'planner' : 'router';
+  for (const [name, outcome] of [['ambiguousDate', ambiguousDate], ['competingMeasures', competingMeasures]] as const) {
+    if (outcome?.clarified === true || outcome?.roundLimitReached === true) out.add('guard_fired', { phase: ambiguityPhase, name: guard(name) });
   }
   for (const r of stepResults) {
     // The probe runs only when a query returned no rows
@@ -286,6 +290,7 @@ export function deriveSignals(input: DeriveSignalsInput): DiagnosticSignal[] {
   if (conformance && conformance.checked === false) out.add('check_inconclusive', { name: guard('metricConformance') });
   if (sourceChanges?.checked === false) out.add('check_inconclusive', { name: guard('sourceChanges') });
   if (datasetsOnly?.checked === false) out.add('check_inconclusive', { name: guard('datasetsOnly') }, Number(datasetsOnly.inconclusive) || 1);
+  if (competingMeasures?.checked === false) out.add('check_inconclusive', { name: guard('competingMeasures') });
   if (coverage && coverage.checked === false) out.add('check_inconclusive', { name: guard('conceptCoverage') });
   out.add(
     'check_inconclusive',
@@ -310,7 +315,7 @@ export function deriveSignals(input: DeriveSignalsInput): DiagnosticSignal[] {
   // ── clarification_asked ──
   const questions = list(m.clarificationQuestions).length;
   if (input.status === 'clarification_needed' || questions > 0) {
-    const phase = deepResearch ? 'research_scope' : routing?.route === 'clarify' || ambiguousDate?.clarified === true ? 'router' : 'planner';
+    const phase = deepResearch ? 'research_scope' : routing?.route === 'clarify' || ((ambiguousDate?.clarified === true || competingMeasures?.clarified === true) && ambiguityPhase === 'router') ? 'router' : 'planner';
     out.add('clarification_asked', { phase }, Math.max(1, questions));
   }
 

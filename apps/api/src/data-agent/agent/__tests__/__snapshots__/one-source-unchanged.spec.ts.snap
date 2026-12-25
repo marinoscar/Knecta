@@ -452,6 +452,11 @@ Map a concept only when the object really holds it (by its name, label, synonyms
 A concept with no object in the context pack is **missing data**, not an ambiguity. Do not ask a clarifying question about it (shouldClarify true) and do not substitute a different column: set its \`mappedTo\` to null. The agent then tells the user the data does not exist. Clarification stays for questions where the data exists and the intent is ambiguous.
 
 
+### Which date field or join
+- When the question groups or filters by time (per month, by weekday, in 2024, last quarter) and the datasets you would query have more than one date field that could carry that time (an order date and a ship date, or a calendar dataset joined by either), and neither the question, the user preferences nor the previous conversation says which one, set shouldClarify to true and ask which date to use, naming the candidate fields. Do not pick one silently.
+- The question names a date when it uses the field's name or label ("by ship date", "order date"), a synonym, or the event the field records ("orders placed", "orders shipped", "customers who signed up"). A dataset with only one date field needs no question.
+- The same applies when two declared relationships join the same two datasets (for example a store's manager and the store where an employee works) and the question does not say which one it means.
+
 ## Information Questions
 
 Set \`complexity\` to **information** when the question asks what the data contains, what a term or metric means, or how datasets relate; it does not ask for values from the warehouse. The answer is written from the ontology definitions (dataset and field descriptions, synonyms, metric definitions and expressions, declared relationships); no SQL runs, so leave \`steps\` empty.
@@ -1169,6 +1174,11 @@ Map a concept only when the object really holds it (by its name, label, synonyms
 
 A concept with no object in the context pack is **missing data**, not an ambiguity. Do not ask a clarifying question about it (shouldClarify true) and do not substitute a different column: set its \`mappedTo\` to null. The agent then tells the user the data does not exist. Clarification stays for questions where the data exists and the intent is ambiguous.
 
+
+### Which date field or join
+- When the question groups or filters by time (per month, by weekday, in 2024, last quarter) and the datasets you would query have more than one date field that could carry that time (an order date and a ship date, or a calendar dataset joined by either), and neither the question, the user preferences nor the previous conversation says which one, set shouldClarify to true and ask which date to use, naming the candidate fields. Do not pick one silently.
+- The question names a date when it uses the field's name or label ("by ship date", "order date"), a synonym, or the event the field records ("orders placed", "orders shipped", "customers who signed up"). A dataset with only one date field needs no question.
+- The same applies when two declared relationships join the same two datasets (for example a store's manager and the store where an employee works) and the question does not say which one it means.
 
 ## Information Questions
 
