@@ -1,5 +1,5 @@
 import { Body, Controller, Get, HttpCode, HttpStatus, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
-import { ApiOperation, ApiParam, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { ApiOperation, ApiParam, ApiQuery, ApiResponse } from '@nestjs/swagger';
 import { Auth } from '../../auth/decorators/auth.decorator';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import type { RequestUser } from '../../auth/interfaces/authenticated-user.interface';
@@ -7,9 +7,10 @@ import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { AvailableTablesQueryDto, DatasetFromTableDto } from '../dto/authoring-tables.dto';
 import { assertMayNameConnection } from '../sources/source-choice';
 import { AuthoringTablesService } from './authoring-tables.service';
+import { ApiTag } from '../../openapi/api-tags';
 
 /** SMA.3 (#621): add a dataset from a table of the connection, without a model call. */
-@ApiTags('Semantic Models')
+@ApiTag('MODEL_ELEMENTS')
 @Controller('semantic-models/:id')
 export class AuthoringTablesController {
   constructor(private readonly service: AuthoringTablesService) {}
@@ -17,7 +18,7 @@ export class AuthoringTablesController {
   @Get('tables/available')
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
   @ApiOperation({
-    summary: 'List the tables of the connection that are not in the semantic model',
+    summary: 'List the tables that are not in the semantic model',
     description:
       'Reads the live catalog of one source of the model (`sourceKey`, default the first), or of a connection and database the model may not have yet, one schema at a time: `schemas` has every schema and whether the model uses it, `items` the tables and views of `schema` that no dataset has as its source. ' +
       '50 per page, at most 100. Requires `semantic_models:write`; 60 per user per minute; not audited.',
@@ -55,7 +56,7 @@ export class AuthoringTablesController {
   @HttpCode(HttpStatus.OK)
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
   @ApiOperation({
-    summary: 'Build the dataset of a table from the catalog',
+    summary: 'Build the dataset of a table without saving it',
     description:
       'Body { table: "schema.table", sourceKey? | connectionId? + database? }; without a source, the first one of the model. In a model with several sources the fragment names its `source_key`; send the same source as `datasetSource` when you save it. One field per column with its data type, time flag and comment; keys and the table comment from the catalog. The name is the table name, with the schema in front when it is taken. ' +
       '`relationships` holds the declared foreign keys, in both directions, whose other table is a dataset of the model and whose columns are all fields. ' +

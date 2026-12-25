@@ -1,11 +1,12 @@
 import { Body, Controller, Get, HttpCode, HttpStatus, Param, Post, Query } from '@nestjs/common';
-import { ApiOperation, ApiParam, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { ApiOperation, ApiParam, ApiQuery, ApiResponse } from '@nestjs/swagger';
 import { Auth } from '../auth/decorators/auth.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { PERMISSIONS } from '../common/constants/roles.constants';
 import type { RequestUser } from '../auth/interfaces/authenticated-user.interface';
 import { ComponentChecksService } from './checks/component-checks.service';
 import { CheckRunIdParamDto, LatestChecksQueryDto, StartChecksDto } from './checks/dto/check-run.dto';
+import { ApiTag } from '../openapi/api-tags';
 
 /**
  * Component checks (BM.7, #244; docs/specs/BENCHMARKS.md §7, §13):
@@ -13,7 +14,7 @@ import { CheckRunIdParamDto, LatestChecksQueryDto, StartChecksDto } from './chec
  * suite, without any chat-model call. Starting needs `benchmarks:run`;
  * reading needs `benchmarks:read`.
  */
-@ApiTags('Benchmarks')
+@ApiTag('BENCHMARK_CHECKS')
 @Controller('benchmarks/checks')
 export class BenchmarkChecksController {
   constructor(private readonly service: ComponentChecksService) {}
@@ -22,7 +23,7 @@ export class BenchmarkChecksController {
   @Auth({ permissions: [PERMISSIONS.BENCHMARKS_RUN] })
   @HttpCode(HttpStatus.ACCEPTED)
   @ApiOperation({
-    summary: 'Run the component checks of a suite in the background (benchmarks:run)',
+    summary: 'Start the component checks of a suite',
     description:
       'Body { suite }. Creates a run (status running) and returns it; poll GET /api/benchmarks/checks/:id. No chat-model call is made; grounding embeds each question. A check that cannot run (suite not installed, ontology not ready, embeddings unavailable, value index off or empty) is inconclusive with a reason, never passed. Results hold ids, table, dataset and field names, counts and timings, never a warehouse value. Audited as benchmark.checks_run when the run ends.',
   })
@@ -35,7 +36,7 @@ export class BenchmarkChecksController {
 
   @Get('latest')
   @Auth({ permissions: [PERMISSIONS.BENCHMARKS_READ] })
-  @ApiOperation({ summary: 'The most recent component-check run of a suite (benchmarks:read)' })
+  @ApiOperation({ summary: 'Get the latest component checks of a suite' })
   @ApiQuery({ name: 'suite', type: String, example: 'knecta-fixture' })
   @ApiResponse({ status: 200, description: 'The run, with per-check and per-question results once completed' })
   @ApiResponse({ status: 404, description: 'Unknown suite, or no run yet' })
@@ -45,7 +46,7 @@ export class BenchmarkChecksController {
 
   @Get(':id')
   @Auth({ permissions: [PERMISSIONS.BENCHMARKS_READ] })
-  @ApiOperation({ summary: 'One component-check run (benchmarks:read)' })
+  @ApiOperation({ summary: 'Get one run of component checks' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiResponse({ status: 200, description: 'The run, with per-check and per-question results once completed' })
   @ApiResponse({ status: 404, description: 'Run not found' })

@@ -10,7 +10,7 @@ import {
   HttpStatus,
   ParseUUIDPipe,
 } from '@nestjs/common';
-import { ApiTags, ApiOperation, ApiResponse, ApiParam } from '@nestjs/swagger';
+import { ApiOperation, ApiResponse, ApiParam } from '@nestjs/swagger';
 import { Auth } from '../auth/decorators/auth.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { PERMISSIONS } from '../common/constants/roles.constants';
@@ -18,8 +18,9 @@ import { LlmProviderService } from './llm-provider.service';
 import { LlmService } from './llm.service';
 import { CreateLlmProviderDto } from './dto/create-llm-provider.dto';
 import { UpdateLlmProviderDto } from './dto/update-llm-provider.dto';
+import { ApiTag } from '../openapi/api-tags';
 
-@ApiTags('LLM Providers')
+@ApiTag('LLM_PROVIDERS')
 @Controller('llm/providers')
 export class LlmProvidersController {
   constructor(
@@ -38,7 +39,7 @@ export class LlmProvidersController {
 
   @Post()
   @Auth({ permissions: [PERMISSIONS.LLM_PROVIDERS_WRITE] })
-  @ApiOperation({ summary: 'Create LLM provider' })
+  @ApiOperation({ summary: 'Create an LLM provider' })
   @ApiResponse({ status: 201, description: 'Provider created' })
   @ApiResponse({ status: 400, description: 'Invalid configuration' })
   @ApiResponse({ status: 409, description: 'Provider type already exists' })
@@ -52,7 +53,7 @@ export class LlmProvidersController {
 
   @Get(':id')
   @Auth({ permissions: [PERMISSIONS.LLM_PROVIDERS_WRITE] })
-  @ApiOperation({ summary: 'Get LLM provider details (admin)' })
+  @ApiOperation({ summary: 'Get an LLM provider' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiResponse({ status: 200, description: 'Provider found' })
   @ApiResponse({ status: 404, description: 'Provider not found' })
@@ -63,7 +64,7 @@ export class LlmProvidersController {
 
   @Patch(':id')
   @Auth({ permissions: [PERMISSIONS.LLM_PROVIDERS_WRITE] })
-  @ApiOperation({ summary: 'Update LLM provider' })
+  @ApiOperation({ summary: 'Update an LLM provider' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiResponse({ status: 200, description: 'Provider updated' })
   @ApiResponse({ status: 404, description: 'Provider not found' })
@@ -80,7 +81,7 @@ export class LlmProvidersController {
   @Delete(':id')
   @Auth({ permissions: [PERMISSIONS.LLM_PROVIDERS_DELETE] })
   @HttpCode(HttpStatus.NO_CONTENT)
-  @ApiOperation({ summary: 'Delete LLM provider' })
+  @ApiOperation({ summary: 'Delete an LLM provider' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiResponse({ status: 204, description: 'Provider deleted' })
   @ApiResponse({ status: 404, description: 'Provider not found' })
@@ -93,7 +94,7 @@ export class LlmProvidersController {
 
   @Post(':id/test')
   @Auth({ permissions: [PERMISSIONS.LLM_PROVIDERS_WRITE] })
-  @ApiOperation({ summary: 'Test LLM provider connection' })
+  @ApiOperation({ summary: 'Test an LLM provider' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiResponse({ status: 200, description: 'Test result' })
   @ApiResponse({ status: 404, description: 'Provider not found' })

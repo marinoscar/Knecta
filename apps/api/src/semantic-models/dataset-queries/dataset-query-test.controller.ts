@@ -1,13 +1,14 @@
 import { Body, Controller, HttpCode, HttpStatus, Param, ParseUUIDPipe, Post } from '@nestjs/common';
-import { ApiOperation, ApiParam, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { ApiOperation, ApiParam, ApiResponse } from '@nestjs/swagger';
 import { Auth } from '../../auth/decorators/auth.decorator';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { DatasetQueryTestDto } from '../dto/dataset-query-test.dto';
 import { DatasetQueryTestService } from './dataset-query-test.service';
+import { ApiTag } from '../../openapi/api-tags';
 
 /** QDS.3 (#669): test the query of a dataset, read-only, and return its columns and first rows. */
-@ApiTags('Semantic Models')
+@ApiTag('DATASET_QUERIES')
 @Controller('semantic-models/:id')
 export class DatasetQueryTestController {
   constructor(private readonly service: DatasetQueryTestService) {}
@@ -16,7 +17,7 @@ export class DatasetQueryTestController {
   @HttpCode(HttpStatus.OK)
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
   @ApiOperation({
-    summary: 'Test a dataset query read-only: its columns, first rows and row count',
+    summary: 'Test a dataset query read-only',
     description:
       'Body { sql, sourceKeys? }. Stores nothing. The read-only rules run first: a query they refuse is answered `blocked` and no connection is opened. ' +
       'Then the tables are checked against the live catalog, the columns and their data types are read by a zero-row run, the first rows (`semanticModel.queryDatasets.testRowLimit`) are read and the rows are counted, ' +

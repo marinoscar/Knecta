@@ -11,15 +11,14 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import {
-  ApiTags,
   ApiOperation,
   ApiResponse,
-  ApiBearerAuth,
   ApiQuery,
 } from '@nestjs/swagger';
 import { DeviceAuthService } from './device-auth.service';
 import { Public } from '../auth/decorators/public.decorator';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { ApiSignedIn } from '../openapi/api-credentials';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { RequestUser } from '../auth/interfaces/authenticated-user.interface';
 
@@ -35,8 +34,9 @@ import { DeviceTokenErrorDto } from './dto/device-token-error.dto';
 import { DeviceActivateResponseDto } from './dto/device-activate-response.dto';
 import { DeviceAuthorizeResponseDto } from './dto/device-authorize-response.dto';
 import { DeviceSessionsResponseDto } from './dto/device-session.dto';
+import { ApiTag } from '../openapi/api-tags';
 
-@ApiTags('Device Authorization')
+@ApiTag('DEVICE_SIGN_IN')
 @Controller('auth/device')
 export class DeviceAuthController {
   constructor(private readonly deviceAuthService: DeviceAuthService) {}
@@ -49,7 +49,7 @@ export class DeviceAuthController {
   @Post('code')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
-    summary: 'Generate device code',
+    summary: 'Create a device code',
     description:
       'Initiates the device authorization flow by generating a device code and user code pair. ' +
       'The device should poll /auth/device/token while the user authorizes via /device page.',
@@ -77,7 +77,7 @@ export class DeviceAuthController {
   @Post('token')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
-    summary: 'Poll for device authorization',
+    summary: 'Poll for the tokens of a device',
     description:
       'Device polls this endpoint to check if the user has authorized the device. ' +
       'Returns tokens when approved. Every other outcome is status 400 with the RFC 8628 ' +
@@ -113,9 +113,9 @@ export class DeviceAuthController {
    */
   @Get('activate')
   @UseGuards(JwtAuthGuard)
-  @ApiBearerAuth('JWT-auth')
+  @ApiSignedIn()
   @ApiOperation({
-    summary: 'Get device activation info',
+    summary: 'Get what the device activation page shows',
     description:
       'Returns information for the device activation page. ' +
       'If a code is provided, validates it and returns details.',
@@ -154,9 +154,9 @@ export class DeviceAuthController {
   @Post('authorize')
   @UseGuards(JwtAuthGuard)
   @HttpCode(HttpStatus.OK)
-  @ApiBearerAuth('JWT-auth')
+  @ApiSignedIn()
   @ApiOperation({
-    summary: 'Authorize or deny device',
+    summary: 'Approve or deny a device',
     description:
       'User authorizes or denies a device using the user code from the activation page.',
   })
@@ -192,9 +192,9 @@ export class DeviceAuthController {
    */
   @Get('sessions')
   @UseGuards(JwtAuthGuard)
-  @ApiBearerAuth('JWT-auth')
+  @ApiSignedIn()
   @ApiOperation({
-    summary: 'List device sessions',
+    summary: 'List your device sessions',
     description:
       "Returns a paginated list of the current user's device sessions: devices that hold a " +
       'live refresh token (status `approved`, `expiresAt` of that token) and codes approved ' +
@@ -241,9 +241,9 @@ export class DeviceAuthController {
   @Delete('sessions/:id')
   @UseGuards(JwtAuthGuard)
   @HttpCode(HttpStatus.OK)
-  @ApiBearerAuth('JWT-auth')
+  @ApiSignedIn()
   @ApiOperation({
-    summary: 'Revoke device session',
+    summary: 'Revoke a device session',
     description:
       'Revokes a device session of the current user: the code becomes `denied` and every ' +
       'refresh token issued for it is revoked, so the device cannot refresh again (an access ' +

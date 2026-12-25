@@ -1,11 +1,11 @@
 import { applyDecorators, UseGuards } from '@nestjs/common';
-import { ApiBearerAuth, ApiUnauthorizedResponse, ApiForbiddenResponse } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../guards/jwt-auth.guard';
 import { RolesGuard } from '../guards/roles.guard';
 import { PermissionsGuard } from '../guards/permissions.guard';
-import { WebSessionOnlyGuard } from '../guards/web-session-only.guard';
+import { WEB_SESSION_REQUIRED, WebSessionOnlyGuard } from '../guards/web-session-only.guard';
 import { Roles } from './roles.decorator';
 import { Permissions } from './permissions.decorator';
+import { ApiDefaultText, ApiRequiredPermissions, ApiSignedIn, ApiWebSession } from '../../openapi/api-credentials';
 import { RoleName, PermissionName } from '../../common/constants/roles.constants';
 
 interface AuthOptions {
@@ -19,7 +19,8 @@ interface AuthOptions {
 }
 
 /**
- * Combined auth decorator that applies JWT, roles, and permissions guards
+ * Combined auth decorator that applies JWT, roles, and permissions guards, and
+ * documents the credentials and permissions the route needs
  *
  * @example
  * // Just authentication
@@ -43,9 +44,15 @@ export function Auth(options: AuthOptions = {}) {
     : [JwtAuthGuard, RolesGuard, PermissionsGuard];
   const decorators = [
     UseGuards(...guards),
-    ApiBearerAuth('JWT-auth'),
-    ApiUnauthorizedResponse({ description: 'Unauthorized - Invalid or missing token' }),
-    ApiForbiddenResponse({ description: 'Forbidden - Insufficient permissions' }),
+    options.webSessionOnly ? ApiWebSession() : ApiSignedIn(),
+    ApiRequiredPermissions(options.permissions),
+    ApiDefaultText(401, 'Unauthorized - Invalid or missing token'),
+    ApiDefaultText(
+      403,
+      options.webSessionOnly
+        ? `${WEB_SESSION_REQUIRED}: a personal access token was used; or insufficient permissions`
+        : 'Forbidden - Insufficient permissions',
+    ),
   ];
 
   if (options.roles && options.roles.length > 0) {

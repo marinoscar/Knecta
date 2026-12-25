@@ -139,7 +139,7 @@ describe('SettingsHub', () => {
 
   it('shows an admin the administration cards their permissions allow', () => {
     renderHub(1024, mockAdminUser, ADMIN_SECTIONS);
-    for (const name of ['Users', 'Agent configuration', 'Interface', 'Feature flags', 'Advanced (JSON)', 'About']) {
+    for (const name of ['Users', 'Agent configuration', 'Interface', 'Feature flags', 'API reference', 'Advanced (JSON)', 'About']) {
       expect(screen.getByRole('button', { name: new RegExp(name.replace(/[()]/g, '\\$&')) })).toBeInTheDocument();
     }
     // mockAdminUser has neither allowlist:read nor llm_providers:read.

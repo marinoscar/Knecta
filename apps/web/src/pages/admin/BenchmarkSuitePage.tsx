@@ -32,7 +32,7 @@ import { usePermissions } from '../../hooks/usePermissions';
 import { rebuildOntology, updateOntology } from '../../services/api';
 import { installBenchmarkSuite, reloadBenchmarkSuiteData, restoreBenchmarkSuite } from '../../services/benchmarks';
 import type { BenchmarkSuiteState } from '../../types/benchmarks';
-import { CardSkeleton, EmptyState, ErrorBanner, ListSkeleton, PageContainer, PageHeader, StatusChip, useBreakpoint, useConfirm, type PageAction } from '../../ui';
+import { CATCHES_UP, CardSkeleton, ConnectionNotice, EmptyState, ErrorBanner, ListSkeleton, PageContainer, PageHeader, StatusChip, useBreakpoint, useConfirm, type PageAction } from '../../ui';
 import { BENCHMARKS_PATH, NEW_BENCHMARK_PATH } from './BenchmarksPage';
 
 const BACK = { to: BENCHMARKS_PATH, label: 'Benchmarks' };
@@ -70,7 +70,7 @@ export default function BenchmarkSuitePage() {
   const { hasPermission } = usePermissions();
   const confirm = useConfirm();
   const { isPhone } = useBreakpoint();
-  const { suite, changes, benchmarks, model, ontology, busy, benchmarkLive, polling, ontologyBuilding, followOntology, reload } = useBenchmarkSuite(key);
+  const { suite, changes, benchmarks, model, ontology, busy, benchmarkLive, polling, failing, ontologyBuilding, followOntology, reload } = useBenchmarkSuite(key);
   const { succeed, fail, feedback } = useSaveFeedback();
   const [actionError, setActionError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
@@ -249,6 +249,7 @@ export default function BenchmarkSuitePage() {
       </PageHeader>
 
       <ErrorBanner error={actionError} onClose={() => setActionError(null)} />
+      {failing && <ConnectionNotice>This does not stop what runs. {CATCHES_UP}</ConnectionNotice>}
       {detail && suite.error && <ErrorBanner error={suite.error} onRetry={() => void reload()} />}
 
       {!detail ? (

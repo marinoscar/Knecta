@@ -4,7 +4,8 @@
 // two seconds, until the run ends or the page is left.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { cancelDoctorRun, doctorErrorMessage, getDoctorOverview, startDoctorRun, type DoctorOverview, type DoctorTier } from '../services/ontologyDoctor';
-import { useOntologyBuildPolling } from './useOntologyBuildPolling';
+import { hasErrorStatus } from '../services/errorCodes';
+import { usePolling } from './usePolling';
 
 /** How often the state is read while a check-up runs. */
 export const DOCTOR_POLL_MS = 2000;
@@ -15,6 +16,8 @@ export interface OntologyDoctorState {
   loading: boolean;
   /** The state could not be read. */
   error: string | null;
+  /** The live run cannot be followed for now: the connection is lost. */
+  failing: boolean;
   /** A start or a cancel was refused. */
   actionError: string | null;
   /** A start or a cancel is on its way. */
@@ -34,6 +37,7 @@ export function useOntologyDoctor(ontologyId: string | undefined, active: boolea
   /** Raised by every read, so a late answer (also of another ontology) is dropped. */
   const request = useRef(0);
 
+  /** With `silent`, a failure keeps what is on screen and rejects. */
   const read = useCallback(
     async (silent: boolean) => {
       if (!ontologyId) return;
@@ -44,8 +48,12 @@ export function useOntologyDoctor(ontologyId: string | undefined, active: boolea
         setOverview(result);
         setError(null);
       } catch (err) {
-        // A failed poll keeps what is on screen; the next one asks again.
-        if (id === request.current && !silent) setError(err instanceof Error ? err.message : 'Failed to load the diagnosis');
+        if (id !== request.current) return;
+        // Not there any more: nothing is left to follow, so it is told as an error.
+        const gone = hasErrorStatus(err, 404);
+        if (silent && !gone) throw err;
+        if (gone) setOverview(null);
+        setError(err instanceof Error ? err.message : 'Failed to load the diagnosis');
       } finally {
         if (id === request.current) setLoading(false);
       }
@@ -64,7 +72,7 @@ export function useOntologyDoctor(ontologyId: string | undefined, active: boolea
     };
   }, [read, active]);
 
-  useOntologyBuildPolling(active && !!overview?.live, () => read(true), DOCTOR_POLL_MS);
+  const { failing } = usePolling(() => read(true), { active: active && !!overview?.live, intervalMs: DOCTOR_POLL_MS });
 
   const act = async (call: () => Promise<unknown>) => {
     setBusy(true);
@@ -75,7 +83,7 @@ export function useOntologyDoctor(ontologyId: string | undefined, active: boolea
       setActionError(doctorErrorMessage(err));
     }
     // Also after a refusal: "already running" means there is a live run to show.
-    await read(true);
+    await read(true).catch(() => undefined);
     setBusy(false);
   };
 
@@ -83,6 +91,7 @@ export function useOntologyDoctor(ontologyId: string | undefined, active: boolea
     overview,
     loading,
     error,
+    failing,
     actionError,
     busy,
     reload: () => read(false),

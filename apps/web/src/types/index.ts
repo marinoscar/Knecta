@@ -107,9 +107,16 @@ export interface SystemSettings {
   auth?: AuthSystemSettings;
   /** Ontology Doctor (epic #565); the API fills defaults. */
   ontologyDoctor?: OntologyDoctorSystemSettings;
+  /** The API reference (#808); the API fills defaults. */
+  apiDocs?: ApiDocsSystemSettings;
   updatedAt: string;
   updatedBy: { id: string; email: string } | null;
   version: number;
+}
+
+/** The API reference at `/api/docs` and `/api/openapi.json` (#808): both answer 404 while off. */
+export interface ApiDocsSystemSettings {
+  enabled: boolean;
 }
 
 /** The value index (DA2.14): distinct values of low-cardinality text columns. */

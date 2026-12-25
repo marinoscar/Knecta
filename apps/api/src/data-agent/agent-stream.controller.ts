@@ -10,7 +10,7 @@ import {
   NotFoundException,
   ConflictException,
 } from '@nestjs/common';
-import { ApiTags, ApiOperation, ApiParam, ApiExcludeEndpoint, ApiResponse } from '@nestjs/swagger';
+import { ApiOperation, ApiParam, ApiExcludeEndpoint, ApiResponse } from '@nestjs/swagger';
 import { FastifyReply } from 'fastify';
 import { Auth } from '../auth/decorators/auth.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
@@ -20,6 +20,7 @@ import { DataAgentService } from './data-agent.service';
 import { DataAgentAgentService } from './agent/agent.service';
 import { SystemSettingsService } from '../settings/system-settings/system-settings.service';
 import { LlmModelConfig } from '../llm/llm.service';
+import { ApiTag } from '../openapi/api-tags';
 
 /**
  * Agent Stream Controller
@@ -44,7 +45,7 @@ import { LlmModelConfig } from '../llm/llm.service';
  * `subQuestionId` on the events of a sub-run (docs/specs/DATA_AGENT_RESEARCH.md
  * section 5). The mode is read from the pending assistant message.
  */
-@ApiTags('Data Agent')
+@ApiTag('CHATS')
 @Controller('data-agent')
 export class AgentStreamController {
   private readonly logger = new Logger(AgentStreamController.name);
@@ -211,7 +212,7 @@ export class AgentStreamController {
   @Auth({ permissions: [PERMISSIONS.DATA_AGENT_WRITE] })
   @HttpCode(HttpStatus.ACCEPTED)
   @ApiOperation({
-    summary: 'Stop a running Deep research run and write the report from what exists',
+    summary: 'Stop a Deep research answer and write its report now',
     description:
       'Chat owner only. Runs are in-process: works on the API instance that runs the message. ' +
       'The report still arrives on the stream of the message.',

@@ -1,5 +1,5 @@
 import { Controller, Post, Param, Req, Res, Logger } from '@nestjs/common';
-import { ApiTags, ApiExcludeEndpoint } from '@nestjs/swagger';
+import { ApiExcludeEndpoint } from '@nestjs/swagger';
 import { FastifyRequest, FastifyReply } from 'fastify';
 import { BaseCallbackHandler } from '@langchain/core/callbacks/base';
 import { Auth } from '../auth/decorators/auth.decorator';
@@ -196,7 +196,6 @@ class SSEStreamHandler extends BaseCallbackHandler {
  * - run_complete: Agent execution completed (with semanticModelId, tokensUsed, failedTables, report, duration)
  * - run_error: Agent execution failed (with error message; with the run report when the model failed validation; with `code` and `details` when the context does not fit the model)
  */
-@ApiTags('Semantic Models')
 @Controller('semantic-models')
 export class AgentStreamController {
   private readonly logger = new Logger(AgentStreamController.name);

@@ -1,5 +1,5 @@
 import { Controller, Get, Param, ParseUUIDPipe, Query, Res } from '@nestjs/common';
-import { ApiOperation, ApiParam, ApiProduces, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { ApiOperation, ApiParam, ApiProduces, ApiQuery, ApiResponse } from '@nestjs/swagger';
 import type { FastifyReply } from 'fastify';
 
 import { Auth } from '../../auth/decorators/auth.decorator';
@@ -15,6 +15,7 @@ import {
   MESSAGE_DIAGNOSTICS_FORMATS,
   MessageDiagnosticsQueryDto,
 } from './dto/diagnostics-query.dto';
+import { ApiTag } from '../../openapi/api-tags';
 
 export const DIAGNOSTICS_RATE_LIMIT = 20;
 export const DIAGNOSTICS_RATE_WINDOW_MS = 60 * 1000;
@@ -23,7 +24,7 @@ export const DIAGNOSTICS_RATE_WINDOW_MS = 60 * 1000;
  * Diagnostics downloads for the owner of a chat (DIAG.3, #517; epic #514).
  * Not reachable through MCP or a share link.
  */
-@ApiTags('Data Agent')
+@ApiTag('DIAGNOSTICS')
 @Controller('data-agent')
 export class DiagnosticsController {
   /** 20 downloads per user per minute, across both routes. */
@@ -34,7 +35,7 @@ export class DiagnosticsController {
   @Get('chats/:chatId/messages/:messageId/diagnostics')
   @Auth({ permissions: [PERMISSIONS.DATA_AGENT_READ] })
   @ApiOperation({
-    summary: 'Download the diagnostics of one answer (data_agent:read, chat owner)',
+    summary: 'Download the diagnostics of one of your answers',
     description:
       'The diagnostic bundle of one assistant message: what the run used and what happened. ' +
       `format json (default) or md. ${LEVEL_NOTE} ` +
@@ -68,7 +69,7 @@ export class DiagnosticsController {
   @Get('chats/:chatId/diagnostics')
   @Auth({ permissions: [PERMISSIONS.DATA_AGENT_READ] })
   @ApiOperation({
-    summary: 'Download the diagnostics of a whole chat (data_agent:read, chat owner)',
+    summary: 'Download the diagnostics of one of your chats',
     description:
       'The diagnostic bundle of every finished assistant message of the chat, oldest first. ' +
       'format json (default; an array), jsonl (one bundle per line, application/x-ndjson) or md (the bundles separated by a rule). ' +

@@ -2,6 +2,7 @@
 // the steps, the reasons it stopped, and the message at the end.
 import { ONTOLOGY_DELETING, hasErrorCode, hasErrorStatus } from '../../../services/errorCodes';
 import type { Ontology, OntologyDeletion, OntologyDeletionErrorCode, OntologyDeletionPreview, OntologyDeletionStep, OntologyDeletionStepKey } from '../../../types';
+import { CATCHES_UP } from '../../../ui';
 import { formatCount } from '../build/buildText';
 
 // ─── State ───────────────────────────────────────────────────────────────────
@@ -74,7 +75,13 @@ const ERROR_SENTENCE: Record<OntologyDeletionErrorCode, string> = {
 export const deletionErrorText = (code: string | null | undefined): string =>
   code && Object.prototype.hasOwnProperty.call(ERROR_SENTENCE, code) ? ERROR_SENTENCE[code as OntologyDeletionErrorCode] : ERROR_SENTENCE.internal;
 
+/** How often a page asks again while all it shows is a deletion that stopped: another person may continue it. */
+export const STOPPED_DELETION_POLL_MS = 15_000;
+
 export const DELETION_TEXT = {
+  /** After "Connection lost." while a deletion is followed. */
+  connectionLost: `This does not stop the deletion. ${CATCHES_UP}`,
+  stoppedConnectionLost: CATCHES_UP,
   title: 'Deleting this ontology',
   stoppedTitle: 'The deletion stopped before the end',
   footer:

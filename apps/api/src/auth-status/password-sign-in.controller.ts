@@ -1,5 +1,5 @@
 import { Body, Controller, HttpCode, HttpStatus, Put } from '@nestjs/common';
-import { ApiBody, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { ApiBody, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { createZodDto } from 'nestjs-zod';
 import { z } from 'zod';
 import { Auth } from '../auth/decorators/auth.decorator';
@@ -10,12 +10,13 @@ import {
   PasswordSignInSwitchResult,
   PasswordSignInSwitchService,
 } from './password-sign-in-switch.service';
+import { ApiTag } from '../openapi/api-tags';
 
 export const passwordSignInSwitchSchema = z.object({ enabled: z.boolean() }).strict();
 
 export class PasswordSignInSwitchDto extends createZodDto(passwordSignInSwitchSchema) {}
 
-@ApiTags('Admin')
+@ApiTag('SIGN_IN_METHODS')
 @Controller('admin/auth/password-sign-in')
 export class PasswordSignInController {
   constructor(private readonly switchService: PasswordSignInSwitchService) {}
@@ -24,7 +25,7 @@ export class PasswordSignInController {
   @HttpCode(HttpStatus.OK)
   @Auth({ permissions: [PERMISSIONS.SYSTEM_SETTINGS_WRITE], webSessionOnly: true })
   @ApiOperation({
-    summary: 'Switch email and password sign-in (first administrator only; system_settings:write)',
+    summary: 'Switch email and password sign-in on or off',
     description:
       'Sets the auth.password.enabled system setting. Web session only (a personal access token gets 403 ' +
       'WEB_SESSION_REQUIRED); only the first administrator (active, INITIAL_ADMIN_EMAIL, Admin role) may call ' +

@@ -30,7 +30,7 @@ import { useBenchmarkSuiteTitles } from '../../hooks/useBenchmarkSuiteTitles';
 import { usePermissions } from '../../hooks/usePermissions';
 import { cancelBenchmark, deleteBenchmark, exportBenchmark } from '../../services/benchmarks';
 import type { BenchmarkDetail, BenchmarkExportFormat } from '../../types/benchmarks';
-import { CardSkeleton, ErrorBanner, ListSkeleton, PageContainer, PageHeader, StatusChip, useBreakpoint, useConfirm, type PageAction } from '../../ui';
+import { CATCHES_UP, CardSkeleton, ConnectionNotice, ErrorBanner, ListSkeleton, PageContainer, PageHeader, StatusChip, useBreakpoint, useConfirm, type PageAction } from '../../ui';
 import { BENCHMARKS_PATH } from './BenchmarksPage';
 
 const BACK = { to: BENCHMARKS_PATH, label: 'Benchmarks' };
@@ -101,7 +101,7 @@ export default function BenchmarkDetailPage() {
   const confirm = useConfirm();
   const { isPhone } = useBreakpoint();
   const { hasPermission } = usePermissions();
-  const { benchmark, scorecard, questionText, compareCandidates, live, reload } = useBenchmarkDetail(id);
+  const { benchmark, scorecard, questionText, compareCandidates, live, failing, reload } = useBenchmarkDetail(id);
   const suiteTitles = useBenchmarkSuiteTitles();
   const { succeed, fail, feedback } = useSaveFeedback();
   const [actionError, setActionError] = useState<string | null>(null);
@@ -225,6 +225,7 @@ export default function BenchmarkDetailPage() {
       </PageHeader>
 
       <ErrorBanner error={actionError} onClose={() => setActionError(null)} />
+      {failing && <ConnectionNotice>This does not stop the benchmark. {CATCHES_UP}</ConnectionNotice>}
 
       {!b ? (
         benchmark.error ? (

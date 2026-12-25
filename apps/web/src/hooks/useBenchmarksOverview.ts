@@ -5,6 +5,7 @@
 // running, a check run under way, a suite installing) it reloads every 5 s.
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { usePolling } from './usePolling';
 import { getBenchmarkSuites, getBenchmarks, getLatestBenchmarkChecks, getOntologyBenchmarkSuites } from '../services/benchmarks';
 import {
   SUITE_BUSY_STATES,
@@ -37,6 +38,8 @@ export interface BenchmarksOverview {
   checksSuite: BenchmarkSuite | null;
   /** Something is under way: the page polls. */
   live: boolean;
+  /** The polls fail: the connection is lost. */
+  failing: boolean;
   reload: () => Promise<void>;
   /** Replace the check run after "Run checks" (polling takes over from there). */
   setChecks: (run: BenchmarkCheckRun) => void;
@@ -56,6 +59,8 @@ export function useBenchmarksOverview(): BenchmarksOverview {
   const [ontologySuites, setOntologySuites] = useState<Part<BenchmarkOntologySuite[]>>({ data: undefined, error: null });
   const [benchmarks, setBenchmarks] = useState<Part<BenchmarkListItem[]> & { total: number }>({ data: undefined, error: null, total: 0 });
   const [checks, setChecksPart] = useState<Part<BenchmarkCheckRun | null>>({ data: undefined, error: null });
+  /** A poll read only some parts: go on until one reads them all, also when nothing runs any more. */
+  const [incomplete, setIncomplete] = useState(false);
   const mounted = useRef(true);
 
   useEffect(() => {
@@ -65,7 +70,10 @@ export function useBenchmarksOverview(): BenchmarksOverview {
     };
   }, []);
 
-  const reload = useCallback(async () => {
+  /** With `silent` (a poll), a part that fails keeps what it shows, and the read rejects. */
+  const read = useCallback(async (silent: boolean) => {
+    /** Why a part that says what runs failed. */
+    let failure: { reason: unknown } | null = null;
     const [suitesResult, benchmarksResult, ontologyResult] = await Promise.allSettled([
       getBenchmarkSuites(),
       getBenchmarks({ page: 1, pageSize: BENCHMARKS_PAGE_SIZE }),
@@ -75,7 +83,7 @@ export function useBenchmarksOverview(): BenchmarksOverview {
 
     if (ontologyResult.status === 'fulfilled') {
       setOntologySuites({ data: ontologyResult.value, error: null });
-    } else {
+    } else if (!silent) {
       setOntologySuites((s) => ({ data: s.data, error: message(ontologyResult.reason, 'Could not load the ontology suites') }));
     }
 
@@ -84,27 +92,36 @@ export function useBenchmarksOverview(): BenchmarksOverview {
       setSuites({ data: suitesResult.value, error: null });
       checksKey = suitesResult.value.find(isSuiteInstalled)?.key ?? null;
     } else {
-      setSuites((s) => ({ data: s.data, error: message(suitesResult.reason, 'Could not load the suites') }));
+      failure = { reason: suitesResult.reason };
+      if (!silent) setSuites((s) => ({ data: s.data, error: message(suitesResult.reason, 'Could not load the suites') }));
     }
 
     if (benchmarksResult.status === 'fulfilled') {
       setBenchmarks({ data: benchmarksResult.value.items, error: null, total: benchmarksResult.value.total });
     } else {
-      setBenchmarks((b) => ({ ...b, error: message(benchmarksResult.reason, 'Could not load the benchmarks') }));
+      failure ??= { reason: benchmarksResult.reason };
+      if (!silent) setBenchmarks((b) => ({ ...b, error: message(benchmarksResult.reason, 'Could not load the benchmarks') }));
     }
 
-    if (suitesResult.status !== 'fulfilled') return;
-    if (!checksKey) {
-      setChecksPart({ data: null, error: null });
+    if (suitesResult.status === 'fulfilled' && !checksKey) setChecksPart({ data: null, error: null });
+    if (checksKey) {
+      try {
+        const run = await getLatestBenchmarkChecks(checksKey);
+        if (mounted.current) setChecksPart({ data: run, error: null });
+      } catch (err) {
+        failure ??= { reason: err };
+        if (mounted.current && !silent) setChecksPart((c) => ({ data: c.data, error: message(err, 'Could not load the component checks') }));
+      }
+    }
+    if (!silent) {
+      // What failed says so on screen, with a Retry.
+      setIncomplete(false);
       return;
     }
-    try {
-      const run = await getLatestBenchmarkChecks(checksKey);
-      if (mounted.current) setChecksPart({ data: run, error: null });
-    } catch (err) {
-      if (mounted.current) setChecksPart((c) => ({ data: c.data, error: message(err, 'Could not load the component checks') }));
-    }
+    setIncomplete(failure !== null);
+    if (failure) throw failure.reason;
   }, []);
+  const reload = useCallback(() => read(false), [read]);
 
   useEffect(() => {
     void reload();
@@ -115,20 +132,10 @@ export function useBenchmarksOverview(): BenchmarksOverview {
     (checks.data ? isCheckRunLive(checks.data.status) : false) ||
     (suites.data ?? []).some((s) => SUITE_BUSY_STATES.includes(s.state));
 
-  // Poll while live: one timer at a time, restarted after each reload.
-  const [tick, setTick] = useState(0);
-  useEffect(() => {
-    if (!live) return;
-    const timer = window.setTimeout(() => {
-      void reload().finally(() => {
-        if (mounted.current) setTick((t) => t + 1);
-      });
-    }, BENCHMARKS_POLL_MS);
-    return () => window.clearTimeout(timer);
-  }, [live, tick, reload]);
+  const { failing } = usePolling(() => read(true), { active: live || incomplete, intervalMs: BENCHMARKS_POLL_MS });
 
   const setChecks = useCallback((run: BenchmarkCheckRun) => setChecksPart({ data: run, error: null }), []);
   const checksSuite = (suites.data ?? []).find(isSuiteInstalled) ?? null;
 
-  return { suites, ontologySuites, benchmarks, checks, checksSuite, live, reload, setChecks };
+  return { suites, ontologySuites, benchmarks, checks, checksSuite, live, failing, reload, setChecks };
 }

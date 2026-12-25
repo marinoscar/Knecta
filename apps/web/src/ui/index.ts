@@ -6,6 +6,9 @@ export { StatusChip, STATUS_COLOR, STATUS_ICON, isLive, isTerminal, statusLabel,
 export { ConfirmDialog, ConfirmProvider, useConfirm, type Confirm, type ConfirmDialogProps, type ConfirmOptions } from './ConfirmDialog';
 export { EmptyState, type EmptyStateProps } from './EmptyState';
 export { ErrorBanner, type ErrorBannerProps } from './ErrorBanner';
+export { CATCHES_UP, ConnectionNotice, type ConnectionNoticeProps } from './ConnectionNotice';
+export { JobStatusCompact, type JobStatusCompactProps } from './JobStatusCompact';
+export { StepProgressCard, type ProgressStep, type StepProgressCardProps } from './StepProgressCard';
 export { CardSkeleton, ListSkeleton, type SkeletonProps } from './Skeletons';
 export { ResponsiveList, WINDOW_CHUNK, type Column, type ListSelection, type ResponsiveListProps } from './ResponsiveList';
 export { useBreakpoint, type Breakpoint } from './useBreakpoint';

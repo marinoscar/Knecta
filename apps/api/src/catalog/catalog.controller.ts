@@ -1,5 +1,5 @@
 import { Body, Controller, Get, HttpCode, HttpStatus, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
-import { ApiBody, ApiOperation, ApiParam, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { ApiBody, ApiOperation, ApiParam, ApiQuery, ApiResponse } from '@nestjs/swagger';
 import { Auth } from '../auth/decorators/auth.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { PERMISSIONS } from '../common/constants/roles.constants';
@@ -12,6 +12,7 @@ import {
   CatalogTreeQueryDto,
   ResolveTablesDto,
 } from './dto/catalog.dto';
+import { ApiTag } from '../openapi/api-tags';
 
 const COMMON = 'Requires `connections:read`; 120 catalog requests per user per minute; not audited.';
 const TOO_MANY = { status: 429, description: 'TOO_MANY_REQUESTS (details.retryAfterSeconds)' };
@@ -20,7 +21,7 @@ const NOT_DISCOVERABLE = { status: 422, description: 'SOURCE_NOT_DISCOVERABLE (d
 const UNAVAILABLE = { status: 503, description: 'CATALOG_UNAVAILABLE (details.reason: permission_denied, discovery_failed or timeout)' };
 
 /** #640: browse and search the tables of every connection. Read-only; never a data value. */
-@ApiTags('Catalog')
+@ApiTag('CATALOG')
 @Controller('catalog')
 export class CatalogController {
   constructor(private readonly service: CatalogService) {}

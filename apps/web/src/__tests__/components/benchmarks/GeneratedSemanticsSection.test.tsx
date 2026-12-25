@@ -271,3 +271,38 @@ describe('SemanticsChip', () => {
     expect(screen.getByText(label)).toBeInTheDocument();
   });
 });
+
+describe('GeneratedSemanticsSection when a poll fails (#814)', () => {
+  const generating = variant({ status: 'generating', run: { ...({} as never), id: 'r1', status: 'generating', llmCalls: 4, totalTokens: 9000 } });
+  const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('keeps the progress and shows the notice, not an error, after 3 failures', async () => {
+    vi.mocked(getGeneratedSemantics).mockResolvedValue(generating);
+    show();
+    await screen.findByText('Generating');
+    await advance(0);
+    vi.mocked(getGeneratedSemantics).mockRejectedValue(new Error('down'));
+
+    await advance(BENCHMARKS_POLL_MS);
+    await advance(BENCHMARKS_POLL_MS * 2);
+    expect(screen.queryByText('Connection lost.')).not.toBeInTheDocument();
+    await advance(15_000);
+
+    expect(screen.getByText('Connection lost.').closest('[role="status"]')).toHaveTextContent('This does not stop the generation.');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.queryByText('down')).not.toBeInTheDocument();
+    expect(screen.getByRole('progressbar', { name: 'Generating the semantic model' })).toBeInTheDocument();
+
+    vi.mocked(getGeneratedSemantics).mockResolvedValue(generating);
+    await advance(15_000);
+    expect(screen.queryByText('Connection lost.')).not.toBeInTheDocument();
+  });
+});

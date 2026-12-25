@@ -333,7 +333,7 @@ cd apps/web && npm test
 
 **Research** (records of why, not of current behaviour)
 
-- [Data Agent v2](docs/research/data-agent-v2.md), [Deep research](docs/research/data-agent-deep-research.md)
+- [Data Agent v2](docs/research/data-agent-v2.md), [Deep research](docs/research/data-agent-deep-research.md), [Data Agent field test, December 2026](docs/research/data-agent-field-test-2026-12.md)
 - [Semantic model quality](docs/research/semantic-model-quality.md), [Ontology landscape](docs/research/ontology-landscape-2026-12.md)
 - [Semantic model authoring](docs/research/semantic-model-authoring.md), [Semantic models across connections](docs/research/semantic-models-across-connections.md), [Datasets from a query](docs/research/datasets-from-a-query.md), [Ontology Doctor](docs/research/ontology-doctor.md) (design records)
 

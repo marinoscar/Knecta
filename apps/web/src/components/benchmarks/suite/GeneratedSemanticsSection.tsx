@@ -14,9 +14,10 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link as RouterLink } from 'react-router-dom';
 
 import { BENCHMARKS_POLL_MS } from '../../../hooks/useBenchmarksOverview';
+import { usePolling } from '../../../hooks/usePolling';
 import { estimateGeneratedSemantics, generateSemantics, getGeneratedSemantics, removeGeneratedSemantics } from '../../../services/benchmarks';
 import type { BenchmarkGeneratedElementScore, BenchmarkGeneratedSemantics, BenchmarkGenerationEstimate } from '../../../types/benchmarks';
-import { ErrorBanner, ListSkeleton, StatusChip, statusLabel, useConfirm } from '../../../ui';
+import { CATCHES_UP, ConnectionNotice, ErrorBanner, ListSkeleton, StatusChip, statusLabel, useConfirm } from '../../../ui';
 import { formatShare, formatStarted, formatUsdSmall } from '../format';
 
 /** The variant's state as one word: `stale` is a ready variant made with other settings. */
@@ -124,13 +125,15 @@ export function GeneratedSemanticsSection({ suiteKey, canRun, canWriteOntology, 
     };
   }, []);
 
-  const load = useCallback(async () => {
+  /** With `silent`, a failure keeps what is on screen and rejects. */
+  const load = useCallback(async (silent = false) => {
     try {
       const g = await getGeneratedSemantics(suiteKey);
       if (!mounted.current) return;
       setData(g);
       setLoadError(null);
     } catch (err) {
+      if (silent) throw err;
       if (mounted.current) setLoadError(err instanceof Error && err.message ? err.message : 'Could not load the generated semantics');
     }
   }, [suiteKey]);
@@ -142,11 +145,7 @@ export function GeneratedSemanticsSection({ suiteKey, canRun, canWriteOntology, 
 
   const state = data ? generatedVariantState(data) : null;
 
-  useEffect(() => {
-    if (state !== 'generating') return;
-    const timer = window.setInterval(() => void load(), BENCHMARKS_POLL_MS);
-    return () => window.clearInterval(timer);
-  }, [state, load]);
+  const { failing } = usePolling(() => load(true), { active: state === 'generating', intervalMs: BENCHMARKS_POLL_MS });
 
   const errorText = (err: unknown, fallback: string) => (err instanceof Error && err.message ? err.message : fallback);
 
@@ -300,6 +299,7 @@ export function GeneratedSemanticsSection({ suiteKey, canRun, canWriteOntology, 
         )
       ) : (
         <Stack spacing={2}>
+          {failing && <ConnectionNotice sx={{ mb: 0 }}>This does not stop the generation. {CATCHES_UP}</ConnectionNotice>}
           {state === 'none' && (
             <Typography variant="body2">Not generated yet. Generate it to add Generated semantics arms to a benchmark on this suite.</Typography>
           )}

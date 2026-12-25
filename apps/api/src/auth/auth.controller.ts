@@ -14,16 +14,15 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { DatabaseSeedException } from '../common/exceptions/database-seed.exception';
 import {
-  ApiTags,
   ApiOperation,
   ApiResponse,
-  ApiBearerAuth,
 } from '@nestjs/swagger';
 import { FastifyRequest, FastifyReply } from 'fastify';
 import { AuthService, FullTokenResponse } from './auth.service';
 import { GoogleOAuthGuard } from './guards/google-oauth.guard';
 import { MicrosoftOAuthGuard } from './guards/microsoft-oauth.guard';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
+import { ApiSignedIn, ApiWebSession } from '../openapi/api-credentials';
 import { Public } from './decorators/public.decorator';
 import { AllowDuringPasswordChange } from './decorators/password-change.decorator';
 import { CurrentUser } from './decorators/current-user.decorator';
@@ -32,6 +31,7 @@ import { GoogleProfile } from './strategies/google.strategy';
 import { MicrosoftProfile } from './strategies/microsoft.strategy';
 import { AuthProvidersResponseDto } from './dto/auth-provider.dto';
 import { CurrentUserDto } from './dto/auth-user.dto';
+import { ApiTag } from '../openapi/api-tags';
 
 export const REFRESH_TOKEN_COOKIE = 'refresh_token';
 /** Refresh cookie options, shared by single sign-on and password sign-in. */
@@ -57,7 +57,7 @@ export function assertWebSession(req: FastifyRequest): void {
   }
 }
 
-@ApiTags('Authentication')
+@ApiTag('SIGN_IN')
 @Controller('auth')
 export class AuthController {
   private readonly logger = new Logger(AuthController.name);
@@ -102,7 +102,7 @@ export class AuthController {
   @Get('google')
   @UseGuards(GoogleOAuthGuard)
   @ApiOperation({
-    summary: 'Initiate Google OAuth',
+    summary: 'Start Google sign-in',
     description: 'Redirects to Google OAuth consent screen',
   })
   @ApiResponse({
@@ -121,7 +121,7 @@ export class AuthController {
   @Get('google/callback')
   @UseGuards(GoogleOAuthGuard)
   @ApiOperation({
-    summary: 'Google OAuth callback',
+    summary: 'Complete Google sign-in',
     description: 'Handles the OAuth callback from Google and redirects to frontend with token',
   })
   @ApiResponse({
@@ -191,7 +191,7 @@ export class AuthController {
   @Get('microsoft')
   @UseGuards(MicrosoftOAuthGuard)
   @ApiOperation({
-    summary: 'Initiate Microsoft OAuth',
+    summary: 'Start Microsoft sign-in',
     description: 'Redirects to Microsoft OAuth consent screen',
   })
   @ApiResponse({
@@ -210,7 +210,7 @@ export class AuthController {
   @Get('microsoft/callback')
   @UseGuards(MicrosoftOAuthGuard)
   @ApiOperation({
-    summary: 'Microsoft OAuth callback',
+    summary: 'Complete Microsoft sign-in',
     description: 'Handles the OAuth callback from Microsoft and redirects to frontend with token',
   })
   @ApiResponse({
@@ -242,9 +242,9 @@ export class AuthController {
   @Get('me')
   @UseGuards(JwtAuthGuard)
   @AllowDuringPasswordChange()
-  @ApiBearerAuth()
+  @ApiSignedIn()
   @ApiOperation({
-    summary: 'Get current user',
+    summary: 'Get the current user',
     description:
       'Returns information about the currently authenticated user, with how they sign in ' +
       '(`signInMethods`), their password status (`password`: set, changedAt, mustChange; never the ' +
@@ -278,7 +278,7 @@ export class AuthController {
   @Post('refresh')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
-    summary: 'Refresh access token',
+    summary: 'Refresh the access token',
     description: 'Exchanges a refresh token for a new access token',
   })
   @ApiResponse({
@@ -319,9 +319,9 @@ export class AuthController {
   @UseGuards(JwtAuthGuard)
   @AllowDuringPasswordChange()
   @HttpCode(HttpStatus.NO_CONTENT)
-  @ApiBearerAuth()
+  @ApiSignedIn()
   @ApiOperation({
-    summary: 'Logout',
+    summary: 'Sign out',
     description: 'Logout endpoint and revoke refresh token',
   })
   @ApiResponse({
@@ -354,9 +354,9 @@ export class AuthController {
   @Post('logout-all')
   @UseGuards(JwtAuthGuard)
   @HttpCode(HttpStatus.NO_CONTENT)
-  @ApiBearerAuth()
+  @ApiSignedIn()
   @ApiOperation({
-    summary: 'Logout from all devices',
+    summary: 'Sign out of every device',
     description: 'Revoke all refresh tokens for the current user',
   })
   @ApiResponse({
@@ -386,7 +386,7 @@ export class AuthController {
   @Post('logout-others')
   @UseGuards(JwtAuthGuard)
   @HttpCode(HttpStatus.NO_CONTENT)
-  @ApiBearerAuth()
+  @ApiWebSession()
   @ApiOperation({
     summary: 'Sign out everywhere else',
     description:

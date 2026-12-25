@@ -33,6 +33,8 @@ export interface TestAppOptions {
   routerOptions?: { maxParamLength?: number };
   /** Registers the multipart plugin as main.ts does, with this file size limit in bytes */
   multipart?: { fileSize: number };
+  /** Runs after the global prefix is set and before init, where main.ts wires what is not a module */
+  configure?: (app: NestFastifyApplication) => void;
 }
 
 /**
@@ -145,6 +147,8 @@ export async function createTestApp(
   app.setGlobalPrefix('api');
   // Note: ZodValidationPipe is already registered globally via APP_PIPE in AppModule
   // Do NOT add a standard ValidationPipe here as it conflicts with Zod DTOs
+
+  options.configure?.(app);
 
   await app.init();
   await app.getHttpAdapter().getInstance().ready();

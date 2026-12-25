@@ -594,4 +594,7 @@ metrics:
       },
     });
   }),
+
+  // The API reference (#808)
+  http.get(`${API_BASE}/api-docs/status`, () => HttpResponse.json({ data: { enabled: true } })),
 ];

@@ -363,6 +363,7 @@ Rules:
 - **Audit.** `pat:created`, `pat:revoked`, `pat:deleted`, with the token name only. The token and its hash are never logged or audited.
 - **Cleanup.** A daily job removes expired tokens and tokens revoked more than 30 days ago.
 - Deleting a user cascades to their tokens; deactivating a user stops their tokens working.
+- **In the API reference** (`/api/docs`), each operation shows the credentials it accepts and its required permissions, taken from the auth decorators (`apps/api/src/openapi/api-credentials.ts`). This documents routes only; the guards decide. `apps/api/test/openapi/openapi-credentials.spec.ts` compares the two.
 
 ### Token Rotation Mechanism
 
@@ -669,14 +670,20 @@ async updateSystemSettings() { }
 async updateUser() { }
 ```
 
+`@Auth` also documents the route in the API reference. `webSessionOnly: true` refuses a personal access token.
+
 **Individual Decorators:**
+
+Prefer `@Auth`. A route guarded this way must also document its credentials with `ApiSignedIn()` or `ApiWebSession()`.
 ```typescript
 import { UseGuards } from '@nestjs/common';
 import { JwtAuthGuard, RolesGuard } from './auth/guards';
 import { Roles } from './auth/decorators';
+import { ApiSignedIn } from './openapi/api-credentials';
 
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Roles('admin', 'contributor')
+@ApiSignedIn()
 @Get('dashboard')
 async getDashboard() { }
 ```
@@ -1445,6 +1452,14 @@ CORS is still enabled in the API (`apps/api/src/oauth/oauth-cors.ts`):
 - `*` and entries that are not an http(s) origin are ignored, with a warning at start-up. When `CORS_ORIGIN` has no usable entry, the origin of `APP_URL` applies. When `APP_URL` cannot be read either, no cross-origin request is allowed.
 
 `CORS_ORIGIN` is needed only when the web app is served from another origin than `APP_URL`. It replaces the `APP_URL` origin, it does not add to it.
+
+### API reference switch (#808)
+
+The system setting `apiDocs.enabled` (default on) switches the API reference.
+
+- While it is on, anyone who can reach the server can read the page (`/api/docs`) and the OpenAPI document (`/api/openapi.json`, `/api/docs-yaml`) without signing in.
+- While it is off, these addresses answer 404, the same as an unknown address. A setting that cannot be read also means off.
+- The switch hides documentation only. No route or permission changes.
 
 ### Environment Secrets
 

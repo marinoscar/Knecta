@@ -6,7 +6,6 @@ import {
   FastifyAdapter,
   NestFastifyApplication,
 } from '@nestjs/platform-fastify';
-import { SwaggerModule } from '@nestjs/swagger';
 import { Logger } from '@nestjs/common';
 import fastifyCookie from '@fastify/cookie';
 import multipart from '@fastify/multipart';
@@ -21,7 +20,7 @@ import { LiveSemanticRunsService } from './semantic-models/runs/live-semantic-ru
 import { OntologyBuildService } from './ontologies/build/ontology-build.service';
 import { OntologyDeletionService } from './ontologies/deletion/ontology-deletion.service';
 import { legacyPasswordVariableWarning } from './auth/sign-in-methods';
-import { buildOpenApiDocument } from './openapi/openapi-document';
+import { setupApiDocs } from './openapi/setup-api-docs';
 
 async function bootstrap() {
   const logger = new Logger('Bootstrap');
@@ -69,10 +68,8 @@ async function bootstrap() {
   // by the Fastify adapter's built-in urlencoded parser.
   app.enableCors(buildCorsOptions() as any);
 
-  // Swagger/OpenAPI setup
-  SwaggerModule.setup('api/docs', app, buildOpenApiDocument(app), {
-    jsonDocumentUrl: 'api/openapi.json',
-  });
+  // API reference and OpenAPI document, 404 while switched off (#808)
+  setupApiDocs(app);
 
   // Another process takes over at once what this one gives back (#748, #772)
   const builds = app.get(OntologyBuildService, { strict: false });
@@ -89,7 +86,7 @@ async function bootstrap() {
   await app.listen(port, '0.0.0.0');
 
   logger.log(`Application running on port ${port}`);
-  logger.log(`Swagger UI available at /api/docs`);
+  logger.log('API reference at /api/docs while the apiDocs.enabled setting is on');
 }
 
 bootstrap();
