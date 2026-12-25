@@ -438,6 +438,8 @@ export interface UserListItem {
   status?: 'active' | 'disabled' | 'invited';
   /** Epic #381: when a locked password sign-in unlocks. */
   lockedUntil?: string | null;
+  /** Epic #984: tokens a day; null: no cap of their own. Absent on an older API. */
+  dailyTokenCap?: number | null;
 }
 
 export interface UsersResponse {
