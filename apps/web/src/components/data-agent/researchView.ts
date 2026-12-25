@@ -91,6 +91,7 @@ export const UNANSWERED_REASON_TEXT: Record<string, string> = {
   no_data_yet: 'not mapped to data yet',
   no_matching_data: 'nothing in the ontology matches it',
   source_changed: 'a data element it needs changed in the source or no longer works',
+  read_only: 'it asks to change data, and data can only be read',
   no_join_path: 'no declared relationship connects the data it needs',
   // Data of several connections (#649), `input_truncated` among them
   ...Object.fromEntries(Object.entries(SOURCE_REFUSAL_TEXT).map(([code, text]) => [code, text.words])),

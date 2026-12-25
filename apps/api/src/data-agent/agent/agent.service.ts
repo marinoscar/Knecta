@@ -178,7 +178,8 @@ export class DataAgentAgentService {
     private readonly sandboxService: SandboxService,
     private readonly dataAgentService: DataAgentService,
     @Optional() private readonly systemSettingsService?: SystemSettingsService,
-    // Deep research only (DA4.15): the business read services of the scope stage, never the write service
+    // The business read services of the Deep research scope stage (DA4.15), never the write service;
+    // Standard mode takes only the field names of its follow-up questions from them (#856)
     @Optional() private readonly businessReadService?: BusinessOntologyReadService,
     @Optional() private readonly businessSlicesService?: BusinessSlicesService,
     @Optional() private readonly businessSearchService?: BusinessSearchService,
@@ -710,6 +711,7 @@ export class DataAgentAgentService {
           packDatasets: contextPack.datasets,
           resultData: finalState.resultData,
           denyPatterns: agentSettings.valueIndexDenyPatterns,
+          fieldNames: await this.fieldNames(ontology.id, explainerOutput.evidence.datasets),
         });
         if (followUps.length > 0) metadata.followUps = followUps;
         // Kinds and counts only: a follow-up can hold a value of a result row
@@ -1241,6 +1243,16 @@ export class DataAgentAgentService {
       scopeOutcome: run.scope.outcome,
       budget: run.budget.snapshot(),
     };
+  }
+
+  /** Display names of the fields of these datasets in the business model (#856); none when they cannot be read. */
+  private async fieldNames(ontologyId: string, datasets: string[]): Promise<ReadonlyMap<string, string> | undefined> {
+    try {
+      return await this.businessReadService?.attributeDisplayNames(ontologyId, datasets);
+    } catch (error) {
+      this.logger.warn(`follow_ups ontology=${ontologyId} business names not read: ${error instanceof Error ? error.name : 'error'}`);
+      return undefined;
+    }
   }
 
   /** The source changes guard of one answer (OD.17), or null when `dataAgent.guards.sourceChanges` is off: then nothing is read. */
