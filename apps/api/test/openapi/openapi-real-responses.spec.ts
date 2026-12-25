@@ -976,6 +976,22 @@ describe('Real responses match the API reference', () => {
       expect((await matches('get', '/api/ai-usage/users', 200)).data.items).toHaveLength(2);
       await matches('get', '/api/ai-usage/me', 200);
     });
+
+    it('the usage export as JSON, each detail', async () => {
+      const tokens = { inputTokens: 5, cachedInputTokens: 0, outputTokens: 1, reasoningTokens: 0, embeddingTokens: 0, totalTokens: 6 };
+      const what = { feature: 'data_agent', provider: 'openai', model: 'gpt-5' };
+      const cursor = { cursorTime: '2026-12-25 10:00:00+00', cursorId: ID, user_id: ID };
+      const rows = {
+        daily: { date: '2026-12-25', userEmail: null, calls: 1, ...tokens },
+        daily_feature_model: { date: '2026-12-25', userEmail: 'lucia@example.com', ...what, calls: 1, ...tokens },
+        calls: { occurredAt: '2026-12-25T10:00:00.000Z', userEmail: null, ...what, kind: 'chat', ...tokens, countsTowardCap: true, estimated: false },
+      };
+      for (const [detail, row] of Object.entries(rows)) {
+        db.$queryRaw.mockImplementation(async (sql: any) => (sql.sql.includes('AS total') ? [{ total: 1 }] : [{ ...row, ...cursor }]));
+        const body = await matches('get', '/api/ai-usage/export', 200, { query: `?format=json&detail=${detail}` });
+        expect(body.rows).toEqual([row]);
+      }
+    });
   });
 
   describe('errors', () => {
