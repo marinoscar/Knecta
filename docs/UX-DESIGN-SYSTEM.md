@@ -1958,7 +1958,7 @@ Screenshots, in `scripts/ux-screens/web.mjs` (light and dark, desktop and phone)
 | Value index | `ontology-values-*` |
 | Data import | `data-import-*`, `data-imports` |
 | Benchmark suites, packs and checks | `benchmarks-suite-*`, `benchmarks-jobs-*`, `benchmarks-list` |
-| Data Agent answer | `agent-connection-lost`, `agent-answer-in-progress` |
+| Data Agent answer | `agent-connection-lost`, `agent-answer-in-progress`, `agent-answer-stopped` |
 
 ---
 
@@ -2603,6 +2603,7 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `agent-activity-research` | `/agent/ch-8` | desktop, phone | light, dark |
 | `agent-connection-lost` | `/agent/ch-8` | desktop, phone | light, dark |
 | `agent-answer-in-progress` | `/agent/ch-8` | desktop, phone | light, dark |
+| `agent-answer-stopped` | `/agent/ch-8` | desktop, phone | light, dark |
 | `admin-authentication-readonly` | `/admin/settings/authentication` | desktop, phone | light, dark |
 | `admin-authentication-turn-off` | `/admin/settings/authentication` | desktop, phone | light, dark |
 | `admin-agents-live-activity` | `/admin/settings/agents` | desktop, phone | light, dark |

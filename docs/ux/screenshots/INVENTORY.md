@@ -9,7 +9,7 @@ The images of the documentation as #831 (epic #812) left them. It lists every Ma
 ## Totals
 
 - 85 Markdown files (this one not counted); 42 embed images, 341 rows below.
-- 1211 committed files in `docs/ux/screenshots/`; 220 added, 239 regenerated, 752 unchanged; 12 removed.
+- 1215 committed files in `docs/ux/screenshots/`; 224 added, 239 regenerated, 752 unchanged; 12 removed.
 
 ## Images by document
 
@@ -659,6 +659,7 @@ A shot still writes them.
 | `web-agent-answer-card` | desktop light, phone light | yes | unchanged |
 | `web-agent-answer-card-table` | desktop light, phone light | yes | regenerated |
 | `web-agent-answer-in-progress` | desktop dark, desktop light, phone dark, phone light | yes | added |
+| `web-agent-answer-stopped` | desktop dark, desktop light, phone dark, phone light | yes | added |
 | `web-agent-answered` | desktop light, phone dark, phone light, tablet dark, tablet light, w360 dark, w360 light | yes | regenerated |
 | `web-agent-chat-diagnostics-menu` | desktop dark, phone dark | no | unchanged |
 | `web-agent-connection-lost` | desktop dark, desktop light, phone dark, phone light | yes | added |

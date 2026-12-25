@@ -2199,6 +2199,13 @@ const answerBeingWritten = {
     },
   ],
 };
+// The same answer after the person stopped it: it keeps what was written and the steps it took.
+const answerStopped = {
+  ...answerBeingWritten,
+  messages: answerBeingWritten.messages.map((m) => (m.role === 'user' ? m : {
+    ...m, status: 'cancelled', content: 'The Norte region had the most overdue work orders this month. Behind it come', metadata: { activity: m.metadata.activity },
+  })),
+};
 const showStoredActivity = async (p) => {
   await p.getByTestId('activity-line').getByRole('button', { name: /Activity log$/ }).click();
   await p.waitForTimeout(500);
@@ -3584,6 +3591,7 @@ const SHOTS = [
   // #817: an answer whose stream dropped, and one that was being written when its chat was opened.
   { name: 'agent-connection-lost', path: '/agent/ch-8', stream: 'research-dropped', settle: 1200, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], ...ANSWER_CONNECTION_LOST },
   { name: 'agent-answer-in-progress', path: '/agent/ch-8', settle: 1200, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], respond: (method, path) => (method === 'GET' && /\/chats\/ch-8$/.test(path) ? answerBeingWritten : undefined), action: showStoredActivity },
+  { name: 'agent-answer-stopped', path: '/agent/ch-8', settle: 1200, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], respond: (method, path) => (method === 'GET' && /\/chats\/ch-8$/.test(path) ? answerStopped : undefined) },
   // DA4.23 (#357): the answered message with its folded progress feed, and a result table that scrolls in its own box.
   { name: 'agent-answered', path: '/agent/ch-1', stream: 'done', viewports: ['w360', 'phone', 'tablet', 'desktop'], modes: ['light', 'dark'], action: askAndWaitForAnswer },
   // The Insights panel as a full-height sheet on a phone.
