@@ -1,6 +1,6 @@
 # AI usage and token budgets
 
-**Status:** Planned. Epic [#984](https://github.com/marinoscar/knecta/issues/984). Nothing described here is built yet. Today token counts exist only inside the traces of an answer or a generation run ([`DATA_AGENT.md`](DATA_AGENT.md), [`SEMANTIC-MODELS.md`](SEMANTIC-MODELS.md)), with no person attached.
+**Status:** Planned. Epic [#984](https://github.com/marinoscar/knecta/issues/984). Built so far: the usage row of every chat model call (#989, [How usage is counted](#how-usage-is-counted)). No screen, route, cap or setting described here is built yet.
 
 The images are design mocks with invented people and figures ([about the mocks](../ux/mocks/ai-usage/README.md)).
 
@@ -128,7 +128,7 @@ A person without a cap sees none of this.
 
 Every chat model call and every embedding call writes one usage row when it ends. The row is written where the model is built, so no feature can forget it:
 
-- Chat models: `LlmService` attaches a recorder to every model it returns (`apps/api/src/llm/llm.service.ts`).
+- Chat models: `LlmService` attaches a recorder to every model it returns (`apps/api/src/llm/llm.service.ts`, `apps/api/src/ai-usage/ai-usage-callback.ts`). No chat model is built anywhere else.
 - Embeddings: `EmbeddingService.getProvider` returns a provider that records each call (`apps/api/src/embedding/embedding.service.ts`).
 
 A row holds: the time, the UTC day, the person (or none), the feature, the kind (`chat` or `embedding`), the provider, the model, the five token counts, the total, whether the row counts toward a cap, whether the counts were estimated, and the type and id of the thing it worked on (an answer, a run, a job). It never holds a prompt, an answer, a question, SQL or a data value.
@@ -139,23 +139,45 @@ The counts are the ones the provider reports, split so that no token is counted 
 
 | Token type | Taken from |
 |---|---|
-| Cached input | `usage_metadata.input_token_details.cache_read` (0 when not reported) |
+| Cached input | `usage_metadata.input_token_details.cache_read` (0 when not reported). For Anthropic, the count of its own reply |
 | Input | `usage_metadata.input_tokens` minus cached input. Tokens written to a cache count as input |
 | Reasoning | `usage_metadata.output_token_details.reasoning` (0 when not reported) |
 | Output | `usage_metadata.output_tokens` minus reasoning |
 | Embeddings | The tokens of an embedding call |
 | Total | The sum of the five |
 
-- When a provider reports no usage for a call (an aborted stream, for example), the row is estimated at 1 token per 4 characters and marked `estimated`.
+- When a call ends and its provider reported no usage, the row is estimated at 1 token per 4 characters and marked `estimated`.
+- A call that fails or is stopped writes a row only when the provider had already reported usage for it. Nothing is estimated for it.
+- Anthropic reports no reasoning count: its thinking is in the output tokens. So its calls have 0 reasoning tokens, and thinking counts as output.
 - An embedding call uses the provider's own count when the response carries one, and the same estimate otherwise.
-- Every attempt that reached the provider is a row, retries included.
+- Every attempt that reported usage is a row, retries included.
+- A row that cannot be written never fails the call: a warning with an error code is logged.
 
 ### Who a call belongs to
 
 - A call made inside a request belongs to the signed-in person.
 - A call made by work in the background belongs to the person who started the work.
 - A call made for an AI client (MCP) belongs to the person the client acts for.
+- A call made by a benchmark belongs to the person who started the benchmark or the suite operation.
 - A call nobody started (none exists today) has no person and the feature `unattributed`. It is counted in the totals and toward no cap.
+
+The person, the feature and the source travel with the work in a context (`apps/api/src/ai-usage/ai-usage-context.ts`, an `AsyncLocalStorage`). The model itself knows none of them: one model can serve several phases.
+
+- `startAiUsage` replaces the context. It stands at the top of a piece of work: a service method that a controller calls, or the work function of a background job (inside `JobRunner.start`, with `checkEachCall: true`).
+- `withAiUsageDefault` sets a context only when there is none, so an outer one wins. `executeAgent` uses it: an answer that a benchmark asks for stays `benchmarks`. A generation run that is part of another job (`partOfJob`, a benchmark suite that generates its semantic model) uses it for the same reason.
+
+| Work | Feature | Source |
+|---|---|---|
+| An answer, Standard or Deep research | `data_agent` or `deep_research` | `data_chat_message` |
+| Generation or regeneration run | `semantic_model_generation` | `semantic_model_run` |
+| Suggestions for an element or for fields of a dataset | `semantic_model_suggestions` | `semantic_model` |
+| Bulk synonym job | `semantic_model_suggestions` | `semantic_model_suggestion_job` |
+| Draft of an element or a dataset query | `semantic_model_drafts` | `semantic_model` |
+| Domain suggestions | `domain_suggestions` | `semantic_model` or `ontology` |
+| Provider test | `provider_test` | `llm_provider` |
+| Benchmark trial, control arm included | `benchmarks` | `benchmark` |
+| The developer benchmark runner | `benchmarks` | none |
+| Suite operation: install, generated semantics, public pack | `benchmarks` | `benchmark_suite_job` |
 
 ### Features
 
@@ -174,7 +196,7 @@ The counts are the ones the provider reports, split so that no token is counted 
 | `benchmarks` | Benchmarks | Everything a benchmark runs. Never counted toward a cap |
 | `unattributed` | Other | A call with no known feature |
 
-A new feature that calls a model adds its code here.
+A new feature that calls a model adds its code here and in `apps/api/src/ai-usage/ai-usage-features.ts`. `apps/api/test/architecture/ai-usage-ledger.spec.ts` fails on a chat model built outside `apps/api/src/llm/`, on another writer of the table, and on a file that gets a chat model and is not listed there with its feature.
 
 ## Daily caps
 
@@ -218,7 +240,7 @@ The refusal:
 | `total_tokens` | integer | The sum of the five |
 | `counts_toward_cap` | boolean | False for benchmarks and for rows without a person |
 | `estimated` | boolean | True when the provider reported no usage |
-| `source_type` | varchar(40), null | For example `data_chat_message`, `semantic_model_run`, `benchmark` |
+| `source_type` | varchar(40), null | [Who a call belongs to](#who-a-call-belongs-to) lists them |
 | `source_id` | uuid, null | Not a foreign key: the row outlives what it points to |
 
 Indexes: `(user_id, usage_date)`, `(usage_date)`, `(occurred_at)`. Rows are only added, and deleted by the retention job.
