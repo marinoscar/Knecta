@@ -44,6 +44,7 @@ model User {
   semanticModelContextsUpdated SemanticModel[] @relation("UserSemanticModelContextUpdated")
   semanticModelRuns         SemanticModelRun[] @relation("UserSemanticModelRuns")
   semanticModelContextPartsAdded SemanticModelContextPart[] @relation("UserSemanticModelContextParts")
+  semanticModelSuggestionJobs SemanticModelSuggestionJob[] @relation("UserSemanticModelSuggestionJobs")
   decidedSemanticModelElements SemanticModelElement[] @relation("UserDecidedSemanticModelElements")
   ontologies                Ontology[]       @relation("UserOntologies")
   benchmarks                Benchmark[]      @relation("UserBenchmarks")
@@ -678,6 +679,7 @@ model SemanticModel {
   sources       SemanticModelSource[]
   llmTraces     LlmTrace[]       @relation("SemanticModelTraces")
   contextParts  SemanticModelContextPart[]
+  suggestionJobs SemanticModelSuggestionJob[]
   ontologies    Ontology[]       @relation("SemanticModelOntologies")
   benchmarkSuiteInstalls BenchmarkSuiteInstall[] @relation("SuiteInstallSemanticModel")
   benchmarkGeneratedInstalls BenchmarkSuiteInstall[] @relation("SuiteInstallGeneratedSemanticModel")
@@ -708,6 +710,48 @@ model SemanticModelContextPart {
   @@unique([semanticModelId, position])
   @@index([addedById])
   @@map("semantic_model_context_parts")
+}
+
+// #827: synonym suggestions for many fields, asked for by a person and made in
+// the background. `result` is model output: never logged or audited, and deleted
+// with its row 24 hours after the job ended.
+enum SemanticModelSuggestionJobStatus {
+  running
+  completed
+  failed
+  cancelled
+}
+
+// One running job per model and user: the migration adds, by hand (Prisma
+// cannot declare a partial index), the unique index
+// semantic_model_suggestion_jobs_one_live on (semantic_model_id, user_id)
+// WHERE status = 'running'.
+model SemanticModelSuggestionJob {
+  id                String                           @id @default(uuid()) @db.Uuid
+  semanticModelId   String                           @map("semantic_model_id") @db.Uuid
+  userId            String                           @map("user_id") @db.Uuid
+  status            SemanticModelSuggestionJobStatus @default(running)
+  // { key, state, done, total, errorCode } each: codes and counts only
+  steps             Json                             @db.JsonB
+  // Mode, context origin and counts, for the audit entry at the end
+  counts            Json                             @default("{}") @db.JsonB
+  // The suggestions of the batches answered so far
+  result            Json?                            @db.JsonB
+  errorCode         String?                          @map("error_code") @db.VarChar(40)
+  cancelRequestedAt DateTime?                        @map("cancel_requested_at") @db.Timestamptz
+  heartbeatAt       DateTime                         @default(now()) @map("heartbeat_at") @db.Timestamptz
+  // The worker that holds the job; a running row without a token is abandoned
+  claimToken        String?                          @map("claim_token") @db.Uuid
+  startedAt         DateTime                         @default(now()) @map("started_at") @db.Timestamptz
+  finishedAt        DateTime?                        @map("finished_at") @db.Timestamptz
+  updatedAt         DateTime                         @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  semanticModel SemanticModel @relation(fields: [semanticModelId], references: [id], onDelete: Cascade)
+  user          User          @relation("UserSemanticModelSuggestionJobs", fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([semanticModelId, userId, startedAt(sort: Desc)])
+  @@index([finishedAt])
+  @@map("semantic_model_suggestion_jobs")
 }
 
 // #638: the sources (connection and database) a semantic model reads.

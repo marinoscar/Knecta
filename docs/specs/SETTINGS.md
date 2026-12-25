@@ -424,6 +424,8 @@ The optional `semanticModel` block of system settings (`semanticModelSettingsSch
 { "semanticModel": { "profiling": { "sampleRows": 2000, "maxSampleValues": 5 }, "describe": { "columnsPerCall": 40 } } }
 ```
 
+**Bulk synonym suggestions** run as a background job (#827), outside any request: there `semanticModel.llm.callTimeoutSeconds` is the time limit of each batch's model call (a batch past it is skipped with `llm_timeout`).
+
 #### Traces of AI suggestions and drafts (`semanticModel.traces`, #741)
 
 A daily job (05:10, in the API process's time zone; `apps/api/src/semantic-models/trace-retention/`) deletes the traces older than `retentionDays`.

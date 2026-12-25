@@ -37,6 +37,7 @@ const NO_BUDGET: Record<string, string> = {
   'POST /ontologies/:id/build/retry': BACKGROUND,
   'POST /ontologies/:id/values/refresh': BACKGROUND,
   'POST /ontologies/:id/doctor/runs': BACKGROUND,
+  'POST /semantic-models/:id/suggestions/synonyms': BACKGROUND,
   'POST /data-agent/chats/:chatId/messages/:messageId/stream': STREAM,
   'POST /semantic-models/runs/:runId/stream': STREAM,
   'POST /data-agent/mcp': 'has a time limit of its own (`mcp.askQuestionTimeoutSeconds`) and the 300 s limit of its location',

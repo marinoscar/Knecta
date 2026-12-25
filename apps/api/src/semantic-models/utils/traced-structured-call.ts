@@ -13,6 +13,7 @@ import type { PhaseModelInfo } from '../../llm/llm.service';
 import type { PrismaService } from '../../prisma/prisma.service';
 import { extractTextContent } from '../../data-agent/agent/utils/content-extractor';
 import { invokeStructured } from '../agent/nodes/verify-model';
+import { orAborted } from '../catalog/catalog-listing';
 import { extractTokenUsage } from '../agent/utils';
 import { modelWindowTokens } from '../../llm/model-windows';
 import { ContextCall, ContextExceedsModelWindowError, assertContextFits } from '../context/context-window';
@@ -40,8 +41,25 @@ export interface TracedCallInput {
   context?: string | null;
   /** Position among the calls of one request; default 0. */
   callIndex?: number;
+  /** Stops the call, its retries included. */
+  signal?: AbortSignal;
   /** What the call is, for the log line when its trace cannot be stored. */
   what: string;
+}
+
+/** The same model with calls that end with `signal`, also when the provider's client does not listen to it. */
+function endingWith(signal: AbortSignal, llm: BaseChatModel): BaseChatModel {
+  const stopping = (invoke: (input: any, options?: any) => Promise<any>) => (input: unknown, options?: object) => {
+    signal.throwIfAborted();
+    return orAborted(invoke(input, { ...options, signal }), signal);
+  };
+  return Object.assign(Object.create(llm), {
+    invoke: stopping((input, options) => llm.invoke(input, options)),
+    withStructuredOutput: (...args: Parameters<BaseChatModel['withStructuredOutput']>) => {
+      const structured = llm.withStructuredOutput(...args);
+      return { invoke: stopping((input, options) => structured.invoke(input, options)) };
+    },
+  });
 }
 
 /**
@@ -54,7 +72,8 @@ export async function tracedStructuredCall(
   logger: Pick<Logger, 'warn'>,
   input: TracedCallInput,
 ): Promise<StructuredCallResult> {
-  const { modelId, llm, provider, info, phase, purpose, schema, prompt } = input;
+  const { modelId, provider, info, phase, purpose, schema, prompt } = input;
+  const llm = input.signal ? endingWith(input.signal, input.llm) : input.llm;
   const contextCall: ContextCall = {
     phase,
     model: info?.model,

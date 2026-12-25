@@ -537,6 +537,7 @@ Work runs inside the API process; there is no job queue or worker container.
 | Ontology build, rebuild and value index refresh (progress and outcome stored in PostgreSQL) | After the request returns | `ontologies/build/`, `ontologies/value-index/` |
 | Semantic model generation runs, Data Agent answers, data imports | Inside their stream request | `semantic-models/`, `data-agent/`, `data-imports/` |
 | Ontology deletion (resumed after a restart) | After the request returns | `ontologies/deletion/` |
+| Bulk synonym suggestions (interrupted, not resumed, after a restart); their rows are deleted hourly, 24 hours after they ended | After the request returns | `semantic-models/suggestions/` |
 | Ontology Doctor check-ups (a background job with named steps; one without a sign of life for 2 minutes is ended by any process) | On request, on a schedule (every 15 minutes), after a rebuild or model change | `ontologies/doctor/`, `common/jobs/` |
 | Benchmarks, suite installs and component checks | After the request returns | `benchmarks/` |
 | Cleanup of device codes, refresh tokens, personal access tokens, OAuth rows and storage uploads | Daily | `*/tasks/`, `*-cleanup.task.ts` |

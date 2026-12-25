@@ -115,6 +115,42 @@ describe('Real responses match the API reference', () => {
       expect((await matches('get', '/api/semantic-models/{id}/runs', 200, { params: { id: ID } })).data).toHaveLength(1);
     });
 
+    it('synonym suggestion jobs', async () => {
+      const suggestion = { text: 'purchase date', kind: 'creative', reason: 'Common term', conflict: { kind: 'field', name: 'orders.bought_on', matchedOn: 'label' } };
+      const result = {
+        items: [{ elementId: ID, dataset: 'orders', field: 'order_date', suggestions: [suggestion] }],
+        skipped: [{ elementId: OTHER, dataset: 'orders', field: 'status', reason: 'llm_timeout' }, { dataset: 'unknown', reason: 'dataset_not_found' }],
+        contextUsed: 'model',
+        traceIds: [ID, null],
+        truncated: false,
+        batches: 2,
+        fieldCount: 2,
+      };
+      const job = (values = {}) =>
+        heldRow('SemanticModelSuggestionJob', {
+          id: ID,
+          semanticModelId: ID,
+          userId: admin.id,
+          status: 'running',
+          steps: [{ key: 'ask_model', state: 'running', done: 1, total: 2, errorCode: null }],
+          counts: { mode: 'grounded' },
+          result,
+          user: { id: admin.id, displayName: 'Lucía Herrera', providerDisplayName: null },
+          ...values,
+        });
+      const params = { id: ID, jobId: ID };
+      db.semanticModelSuggestionJob.findUnique.mockResolvedValue({ result });
+
+      db.semanticModelSuggestionJob.findFirst.mockResolvedValue(job());
+      expect((await matches('get', '/api/semantic-models/{id}/suggestions/synonyms/latest', 200, { params: { id: ID } })).data.result).toBeNull();
+      db.semanticModelSuggestionJob.updateMany.mockResolvedValue({ count: 1 });
+      const stopping = await matches('post', '/api/semantic-models/{id}/suggestions/synonyms/{jobId}/cancel', 202, { params });
+      expect(stopping.data.progress).toMatchObject({ canCancel: false, startedBy: { id: admin.id, name: 'Lucía Herrera' } });
+
+      db.semanticModelSuggestionJob.findFirst.mockResolvedValue(job({ status: 'completed', finishedAt: new Date() }));
+      expect((await matches('get', '/api/semantic-models/{id}/suggestions/synonyms/{jobId}', 200, { params })).data.result).toEqual(result);
+    });
+
     it('unknown model', async () => {
       db.semanticModel.findUnique.mockResolvedValue(null);
       await matches('get', '/api/semantic-models/{id}', 404, { params: { id: OTHER } });

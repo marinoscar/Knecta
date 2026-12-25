@@ -521,8 +521,58 @@ const SM463_SUGGESTIONS = {
   skipped: [{ elementId: 'fs-1', dataset: 'stores', field: 'region_id', reason: 'llm_error' }],
   contextUsed: 'model', traceIds: ['t-1', 't-2', null], truncated: false, batches: 3, fieldCount: 7,
 };
-const smBulkSynonyms = (method, path) =>
-  method === 'POST' && /\/api\/semantic-models\/[^/]+\/suggestions\/synonyms$/.test(path.split('?')[0]) ? SM463_SUGGESTIONS : undefined;
+// #827: the suggestions are a background job. `states` per step: [state, done, total].
+const smSynonymJob = (over, states, result = null, mode = 'grounded') => ({
+  jobId: 'sj-1', mode, result,
+  progress: {
+    kind: 'suggest_synonyms', status: 'running', percent: 48, stepIndex: 2, stepCount: 3, startedAt: ago(0.7), finishedAt: null, updatedAt: ago(0.05),
+    startedBy: { id: 'u-1', name: 'María López' }, errorCode: null, canCancel: true, canRetry: false, ...over,
+    steps: ['read_fields', 'ask_model', 'check_suggestions'].map((key, i) => { const [state = 'waiting', done = null, total = null] = states[i] ?? []; return { key, state, done, total, errorCode: null }; }),
+  },
+});
+const SM827_RUNNING = smSynonymJob({}, [['done'], ['running', 80, 168]]);
+const smSynonymsDone = (mode) => smSynonymJob({ status: 'completed', percent: 100, stepIndex: 3, finishedAt: ago(0.1), canCancel: false }, [['done'], ['done', 7, 7], ['done', 7, 7]], SM463_SUGGESTIONS, mode);
+const SM827_STOPPED = smSynonymJob({ status: 'cancelled', percent: 60, finishedAt: ago(3), canCancel: false }, [['done'], ['waiting', 7, 19]], { ...SM463_SUGGESTIONS, fieldCount: 19 });
+/** The model with the customers fields that the suggestions name: a field that is not in the model is left out. */
+const smSynonymModel = () => {
+  const model = smModel(models[0]);
+  const customers = [smField('segment_code', 'Segment', 'varchar', 'Market segment of the customer.'), smField('country_code', 'Country', 'varchar', 'Country of the customer.')];
+  const [definition] = model.model.semantic_model;
+  return { ...model, model: { ...model.model, semantic_model: [{ ...definition, datasets: definition.datasets.map((d) => (d.name === 'customers' ? { ...d, fields: customers } : d)) }] } };
+};
+/** `latest`: the job that is there when the page opens; without it, asking starts one that has ended by the first read. */
+const smBulkSynonyms = (latest) => {
+  let asked = 0;
+  return (method, path) => {
+    const p = path.split('?')[0];
+    if (method === 'GET' && /\/semantic-models\/m-1$/.test(p)) {
+      asked = 0;
+      return smSynonymModel();
+    }
+    if (method === 'POST' && /\/suggestions\/synonyms$/.test(p)) {
+      asked += 1;
+      return { jobId: 'sj-1', progress: SM827_RUNNING.progress };
+    }
+    if (method !== 'GET' || !/\/suggestions\/synonyms\/(latest|sj-1)$/.test(p)) return undefined;
+    // The second request of the shot is the Creative one
+    return latest ?? (p.endsWith('/latest') ? undefined : smSynonymsDone(asked > 1 ? 'creative' : 'grounded'));
+  };
+};
+/** The page opens on a job; the dialog is opened from its banner. */
+const smSynonymShot = (name, latest, open) => ({
+  name, path: '/semantic-models/m-1/datasets?dataset=orders', phonePath: '/semantic-models/m-1/datasets', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, respond: smBulkSynonyms(latest),
+  ...(open && { action: async (p) => { await p.getByRole('button', { name: open }).click(); await p.getByRole('dialog').waitFor(); await p.waitForTimeout(900); } }),
+});
+/** The polls of the running job fail: the notice shows after three, 3, 6 and 12 seconds apart. */
+const SM827_CONNECTION_LOST = {
+  ...smSynonymShot('semantic-model-bulk-synonyms-connection-lost', SM827_RUNNING),
+  mock: (method, p) => (method === 'GET' && /\/suggestions\/synonyms\/sj-1$/.test(p) ? { status: 503, json: { code: 'SERVICE_UNAVAILABLE', message: 'Service unavailable' } } : undefined),
+  action: async (p) => {
+    await p.getByRole('button', { name: 'See progress' }).click();
+    await p.getByRole('dialog').getByText('Connection lost.').waitFor({ timeout: 45000 });
+    await p.waitForTimeout(500);
+  },
+};
 // SMQ.16: a regeneration produced a new version of the accepted, edited orders.status field.
 const SM16_STATUS_FIELD = SM12_ORDER_FIELDS.find((f) => f.name === 'status');
 const SM16_STATUS_PROPOSAL = {
@@ -2951,7 +3001,13 @@ const SHOTS = [
   { name: 'semantic-model-reopen', path: '/semantic-models/m-1/datasets?dataset=orders&field=orders.customer_id', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, maxHeight: { phone: 844 }, settle: 1200, action: async (p) => { await p.getByRole('button', { name: 'Reopen' }).last().scrollIntoViewIfNeeded(); await p.waitForTimeout(400); } },
   // SMS.4 (#463, mocks 06a/06b): the "fields without synonyms" banner and the bulk suggestion dialog
   { name: 'semantic-model-synonyms-banner', path: '/semantic-models/m-1/datasets?dataset=orders', phonePath: '/semantic-models/m-1/datasets', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200 },
-  { name: 'semantic-model-bulk-synonyms', path: '/semantic-models/m-1/datasets?dataset=orders', phonePath: '/semantic-models/m-1/datasets', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, respond: smBulkSynonyms, action: async (p) => { await p.getByRole('button', { name: 'Suggest synonyms' }).click(); await p.getByRole('region', { name: 'Dataset orders' }).waitFor(); await p.getByRole('button', { name: 'Creative' }).click(); await p.getByRole('region', { name: 'Dataset orders' }).waitFor(); await p.waitForTimeout(600); } },
+  { name: 'semantic-model-bulk-synonyms', path: '/semantic-models/m-1/datasets?dataset=orders', phonePath: '/semantic-models/m-1/datasets', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, respond: smBulkSynonyms(), action: async (p) => { await p.getByRole('button', { name: 'Suggest synonyms' }).click(); await p.getByRole('region', { name: 'Dataset orders' }).waitFor(); await p.getByRole('button', { name: 'Creative' }).click(); await p.getByRole('region', { name: 'Dataset orders' }).waitFor(); await p.waitForTimeout(600); } },
+  // #827: the job behind it, running (mock 07 of docs/ux/mocks/long-running-work/), cut off, stopped half way, and what the banner says
+  smSynonymShot('semantic-model-bulk-synonyms-running', SM827_RUNNING, 'See progress'),
+  SM827_CONNECTION_LOST,
+  smSynonymShot('semantic-model-bulk-synonyms-stopped', SM827_STOPPED, 'Review suggestions'),
+  smSynonymShot('semantic-model-synonyms-banner-running', SM827_RUNNING),
+  smSynonymShot('semantic-model-synonyms-banner-waiting', smSynonymsDone('grounded')),
   // SMS.3 (#462): Suggest synonyms and a description on a field, the Context modal (read, and edit for this request),
   // and the regenerate dialog with its context line, then an override for the run.
   {
@@ -3447,6 +3503,8 @@ try {
           }
           // A shot can answer some requests itself (e.g. a different home summary).
           let body = shot.respond?.(req.method(), path);
+          // Nobody asked for bulk synonyms (#827)
+          if (body === undefined && /\/suggestions\/synonyms\/latest$/.test(path)) return route.fulfill({ status: 404, json: { code: 'SUGGESTIONS_NOT_FOUND', message: 'No synonym suggestions found' } });
           if (body === undefined) body = respond(req.method(), path);
           // The saved theme wins over localStorage once settings load, so the
           // fixture must report the mode being captured (else dark shots go light).

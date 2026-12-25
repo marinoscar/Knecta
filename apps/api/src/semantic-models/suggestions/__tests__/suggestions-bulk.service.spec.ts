@@ -1,13 +1,15 @@
 import { Logger } from '@nestjs/common';
 import { createFakePrisma } from '../../elements/__tests__/fake-prisma';
-import { SuggestionsService } from '../suggestions.service';
+import { JobRunner } from '../../../common/jobs/job-runner';
+import { SYNONYM_JOB, SynonymJobsService } from '../synonym-jobs.service';
+import { SuggestionsService, type BulkSynonymsRequest } from '../suggestions.service';
 import { bulkPromptFields, creative, fakeSuggestLlm, FakeSuggestLlm, grounded } from './fake-suggest-llm';
 
 /**
- * SMS.4 (#463): `suggestSynonymsBulk`: targets, batching per dataset at
+ * SMS.4 (#463), a background job since #827: targets, batching per dataset at
  * min(40, columnsPerCall), the 200-field cap, at most two calls at a time,
- * failed batches in `skipped`, 502 when all fail, one audit entry without
- * text, and never a write.
+ * failed batches in `skipped`, a failed job when all fail, one audit entry
+ * without text, and never a write.
  */
 const MODEL_ID = 'm-bulk';
 const SAVED = 'Fiscal year starts in July.';
@@ -38,12 +40,14 @@ function doc(wideFields: number) {
   };
 }
 
-describe('SuggestionsService.suggestSynonymsBulk (SMS.4)', () => {
+describe('Bulk synonym suggestions (SMS.4)', () => {
   let store: any;
   let traces: any[];
   let llmService: any;
   let fake: FakeSuggestLlm;
   let service: SuggestionsService;
+  let runner: JobRunner;
+  let jobs: SynonymJobsService;
   let settings: any;
   const ids: Record<string, string> = {};
 
@@ -73,6 +77,22 @@ describe('SuggestionsService.suggestSynonymsBulk (SMS.4)', () => {
     const agentService: any = { resolveAgentConfig: jest.fn(async () => ({ provider: 'openai', agentConfig: {} })) };
     const systemSettings: any = { getSettings: jest.fn(async () => settings) };
     service = new SuggestionsService(store, llmService, agentService, systemSettings);
+    runner = new JobRunner();
+    jobs = new SynonymJobsService(store, service, runner);
+  }
+
+  /** The job at its end. */
+  async function run(req: BulkSynonymsRequest, userId = 'u') {
+    const { jobId, progress } = await jobs.start(MODEL_ID, req, userId);
+    expect(progress.status).toBe('running');
+    await runner.held(SYNONYM_JOB).get(jobId)?.run?.done;
+    return jobs.get(MODEL_ID, jobId, { id: userId, permissions: [] });
+  }
+
+  async function suggest(req: BulkSynonymsRequest, userId?: string) {
+    const { progress, result } = await run(req, userId);
+    expect(progress).toMatchObject({ status: 'completed', percent: 100 });
+    return result!;
   }
 
   function useLlm(answer: (prompt: string) => unknown, opts: { throws?: boolean; delayMs?: number } = {}) {
@@ -97,7 +117,7 @@ describe('SuggestionsService.suggestSynonymsBulk (SMS.4)', () => {
     useLlm(echo);
     const before = JSON.stringify(model());
     const elementsBefore = JSON.stringify(store.elements);
-    const res = await service.suggestSynonymsBulk(MODEL_ID, { mode: 'grounded' }, 'user-1');
+    const res = await suggest({ mode: 'grounded' }, 'user-1');
 
     // orders: ship_dt, sts_cd (ord_dt has a synonym); customers: cust_nm; wide: 12 → 5 + 5 + 2
     expect(fake.prompts.map(bulkPromptFields)).toEqual([
@@ -147,7 +167,7 @@ describe('SuggestionsService.suggestSynonymsBulk (SMS.4)', () => {
     await seed(90);
     settings = { semanticModel: { describe: { columnsPerCall: 200 } } };
     useLlm(echo);
-    const res = await service.suggestSynonymsBulk(MODEL_ID, { mode: 'grounded', datasets: ['wide'] }, 'u');
+    const res = await suggest({ mode: 'grounded', datasets: ['wide'] }, 'u');
     expect(fake.prompts.map((p) => bulkPromptFields(p).length)).toEqual([40, 40, 10]);
     expect(res.fieldCount).toBe(90);
   });
@@ -155,7 +175,7 @@ describe('SuggestionsService.suggestSynonymsBulk (SMS.4)', () => {
   it('caps at 200 fields (truncated) and runs at most two batches at a time', async () => {
     await seed(230);
     useLlm(echo, { delayMs: 5 });
-    const res = await service.suggestSynonymsBulk(MODEL_ID, { mode: 'grounded' }, 'u');
+    const res = await suggest({ mode: 'grounded' }, 'u');
     expect(res.truncated).toBe(true);
     expect(res.fieldCount).toBe(200);
     expect(res.items).toHaveLength(200);
@@ -167,8 +187,7 @@ describe('SuggestionsService.suggestSynonymsBulk (SMS.4)', () => {
 
   it('explicit element ids cover fields with synonyms too; bad ids and datasets go to skipped', async () => {
     useLlm(echo);
-    const res = await service.suggestSynonymsBulk(
-      MODEL_ID,
+    const res = await suggest(
       {
         mode: 'creative',
         elementIds: [ids['orders.ord_dt'], ids['customers'], '00000000-0000-4000-8000-000000000000', ids['customers.cust_nm']],
@@ -192,9 +211,9 @@ describe('SuggestionsService.suggestSynonymsBulk (SMS.4)', () => {
     const r = store.elements.find((e: any) => e.key === 'orders.ship_dt');
     r.reviewStatus = 'rejected';
     useLlm(echo);
-    const res = await service.suggestSynonymsBulk(MODEL_ID, { mode: 'grounded', datasets: ['orders'] }, 'u');
+    const res = await suggest({ mode: 'grounded', datasets: ['orders'] }, 'u');
     expect(res.items.map((i) => i.field)).toEqual(['sts_cd']);
-    const byId = await service.suggestSynonymsBulk(MODEL_ID, { mode: 'grounded', elementIds: [r.id, ids['orders.sts_cd']] }, 'u');
+    const byId = await suggest({ mode: 'grounded', elementIds: [r.id, ids['orders.sts_cd']] }, 'u');
     expect(byId.skipped).toEqual([{ elementId: r.id, dataset: 'orders', field: 'ship_dt', reason: 'not_in_model' }]);
     expect(byId.items.map((i) => i.field)).toEqual(['sts_cd']);
   });
@@ -209,7 +228,7 @@ describe('SuggestionsService.suggestSynonymsBulk (SMS.4)', () => {
     });
     const logSpies = (['log', 'warn', 'error', 'debug'] as const).map((m) => jest.spyOn(Logger.prototype, m).mockImplementation(() => undefined));
     try {
-      const res = await service.suggestSynonymsBulk(MODEL_ID, { mode: 'grounded' }, 'u');
+      const res = await suggest({ mode: 'grounded' }, 'u');
       expect(res.items.map((i) => i.field)).toEqual(['ship_dt', 'sts_cd', 'c000', 'c001', 'c002', 'c003', 'c004', 'c010', 'c011']);
       expect(res.skipped).toEqual([
         { elementId: ids['customers.cust_nm'], dataset: 'customers', field: 'cust_nm', reason: 'llm_error' },
@@ -224,14 +243,13 @@ describe('SuggestionsService.suggestSynonymsBulk (SMS.4)', () => {
     }
   });
 
-  it('502 SUGGESTIONS_FAILED when every batch fails, audited once', async () => {
+  it('the job fails with suggestions_failed when every batch fails, audited once', async () => {
     useLlm(() => null, { throws: true });
     const logSpies = (['log', 'warn'] as const).map((m) => jest.spyOn(Logger.prototype, m).mockImplementation(() => undefined));
     try {
-      await expect(service.suggestSynonymsBulk(MODEL_ID, { mode: 'grounded' }, 'u')).rejects.toMatchObject({
-        status: 502,
-        response: { code: 'SUGGESTIONS_FAILED', details: { batches: 3 } },
-      });
+      const { progress, result } = await run({ mode: 'grounded' });
+      expect(progress).toMatchObject({ status: 'failed', errorCode: 'suggestions_failed' });
+      expect(result).toMatchObject({ items: [], batches: 3 });
       expect(audits()).toHaveLength(1);
       expect(audits()[0].meta).toMatchObject({ outcome: 'failed', failedBatches: 3, count: 0 });
     } finally {
@@ -241,7 +259,7 @@ describe('SuggestionsService.suggestSynonymsBulk (SMS.4)', () => {
 
   it('no target: no model call, empty answer', async () => {
     useLlm(echo);
-    const res = await service.suggestSynonymsBulk(MODEL_ID, { mode: 'grounded', datasets: ['customers'], elementIds: [ids['orders.ship_dt']] }, 'u');
+    const res = await suggest({ mode: 'grounded', datasets: ['customers'], elementIds: [ids['orders.ship_dt']] }, 'u');
     expect(res).toMatchObject({ items: [], skipped: [], batches: 0, fieldCount: 0, traceIds: [] });
     expect(fake.prompts).toHaveLength(0);
   });
@@ -249,7 +267,7 @@ describe('SuggestionsService.suggestSynonymsBulk (SMS.4)', () => {
   it('an override context is used for every batch and never saved', async () => {
     settings = { semanticModel: { describe: { columnsPerCall: 5 } } };
     useLlm(echo);
-    const res = await service.suggestSynonymsBulk(MODEL_ID, { mode: 'grounded', context: 'Regions follow the sales map.' }, 'u');
+    const res = await suggest({ mode: 'grounded', context: 'Regions follow the sales map.' }, 'u');
     expect(res.contextUsed).toBe('override');
     expect(fake.prompts.every((p) => p.includes('Regions follow the sales map.') && !p.includes(SAVED))).toBe(true);
     expect(model().generationContext).toBe(SAVED);
