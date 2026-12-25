@@ -235,7 +235,7 @@ describe('MCP concept tools (BO.14)', () => {
       });
       const auth = makeMcpAuth();
       await register(auth).get_concept.cb({ ontologyId: ONTOLOGY_ID, name: 'Order' }, {});
-      expect(context).toEqual({ userId: auth.userId, feature: 'ontology_build', sourceType: 'ontology', sourceId: ONTOLOGY_ID });
+      expect(context).toEqual({ userId: auth.userId, feature: 'ontology_build', sourceType: 'ontology', sourceId: ONTOLOGY_ID, countOnly: true });
     });
 
     it('returns the concept with sentences, hierarchy, identifiers, rules and status', async () => {
