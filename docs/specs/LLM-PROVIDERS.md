@@ -586,7 +586,7 @@ Rules:
 The Data Agent passes a third argument to `getChatModel` / `getPhaseModels`, `ChatClientOptions { maxRetries?, timeoutMs?, maxOutputTokens?, reasoningSummary? }`. Without it the clients are built exactly as before.
 
 - **`maxRetries: 0`.** The Data Agent's tracer retries instead of the client, with the same total attempts (`1 + LLM_MAX_RETRIES`) and the same rule of what is retried (429, 5xx, network and time-outs), so each retry can be announced (`llm_retry`).
-- **`timeoutMs`** (`dataAgent.llm.callTimeoutSeconds`): OpenAI `timeout`, Anthropic `clientOptions.timeout`, Azure OpenAI `timeout`, Snowflake Cortex and Databricks `timeout`. The tracer also aborts a call that sends nothing for that long.
+- **`timeoutMs`** (`dataAgent.llm.callTimeoutSeconds`, or `callMaxSeconds` when that is 0): OpenAI `timeout`, Anthropic `clientOptions.timeout`, Azure OpenAI `timeout`, Snowflake Cortex and Databricks `timeout`. The tracer also aborts a call that sends nothing for that long, takes longer than `callMaxSeconds` in all, or sends only blank text ([DATA_AGENT.md](DATA_AGENT.md) section 11, "Model call time limit").
 - **`reasoningSummary`** (`dataAgent.activity.reasoningSummary.enabled`, default off):
 
 | Provider | Request | Notes |

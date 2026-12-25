@@ -7,6 +7,7 @@ export const SIGNAL_LABELS: Record<DiagnosticsSignalCode, string> = {
   stream_fallback: 'Streaming fallback',
   llm_retry: 'Model call retried',
   llm_timeout: 'Model call timed out',
+  degenerate_output: 'Model stopped making progress',
   slow_call: 'Slow model call',
   result_truncated: 'Result truncated',
   guard_fired: 'Guard fired',

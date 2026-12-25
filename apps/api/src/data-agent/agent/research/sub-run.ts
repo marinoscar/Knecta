@@ -29,6 +29,7 @@ import { ResearchBudget, ResearchBudgetStopError, runInSubQuestion, type BudgetC
 import type { LocateResult } from './locate';
 import type { ResearchStop, ResearchSubQuestion } from './types';
 import type { ExecutedQuery } from '../executed-queries/types';
+import type { LlmTimeoutFailure } from '../utils/activity';
 import { queryDatasetFields } from '../utils/dataset-queries';
 
 /**
@@ -107,7 +108,7 @@ export interface SubRunResult {
    * after its retries: the sub-question ends `not_answerable` with reason
    * `llm_timeout` and the run goes on. Absent otherwise.
    */
-  timedOut?: { phase: string; limitMs: number };
+  timedOut?: LlmTimeoutFailure;
   /** A cap or "Answer now" refused a statement or a model call inside the sub-run. */
   stoppedBy: ResearchStop | null;
   /** True when the clarify route ended the sub-run (its questions are in `assumptions`). */
@@ -251,7 +252,7 @@ export async function runSubQuestion(
 }
 
 /** Marks a sub-run whose model call timed out (DA5.1). */
-function withTimeout(result: SubRunResult, tracer: { timeoutFailure?: (id?: string | null) => { phase: string; limitMs: number } | null }, id: string): SubRunResult {
+function withTimeout(result: SubRunResult, tracer: { timeoutFailure?: (id?: string | null) => LlmTimeoutFailure | null }, id: string): SubRunResult {
   const timedOut = typeof tracer?.timeoutFailure === 'function' ? tracer.timeoutFailure(id) : null;
   return timedOut ? { ...result, timedOut } : result;
 }

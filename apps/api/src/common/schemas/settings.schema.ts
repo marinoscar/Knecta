@@ -676,8 +676,12 @@ export const activitySettingsPatchSchema = z.object({
  * time limit of one model request (0 = no limit, else 10-1800). A request
  * that times out is retried up to `llm.maxRetries` times, each retry visible
  * as an `llm_retry` activity event; the last one fails the answer with a
- * message naming the step and the limit. `maxOutputTokens` (DA6.1, #845) is
- * the most output tokens of one call, reasoning included.
+ * message naming the step and the limit. For a streamed call it is the time
+ * without a new fragment. `callMaxSeconds` (DA6.2, #846) is the total time of
+ * one request, streamed or not (0 = no limit, else 30-3600), and
+ * `degenerateOutputChars` the run of blank characters in a streamed reply after
+ * which the request is stopped (0 = off, else 500-100000). `maxOutputTokens`
+ * (DA6.1, #845) is the most output tokens of one call, reasoning included.
  */
 export const dataAgentLlmSettingsSchema = z.object({
   callTimeoutSeconds: z
@@ -687,6 +691,20 @@ export const dataAgentLlmSettingsSchema = z.object({
     .max(1800)
     .refine((v) => v === 0 || v >= 10, { message: 'callTimeoutSeconds is 0 (no limit) or 10-1800' })
     .default(120),
+  callMaxSeconds: z
+    .number()
+    .int()
+    .min(0)
+    .max(3600)
+    .refine((v) => v === 0 || v >= 30, { message: 'callMaxSeconds is 0 (no limit) or 30-3600' })
+    .default(300),
+  degenerateOutputChars: z
+    .number()
+    .int()
+    .min(0)
+    .max(100_000)
+    .refine((v) => v === 0 || v >= 500, { message: 'degenerateOutputChars is 0 (off) or 500-100000' })
+    .default(4000),
   maxOutputTokens: maxOutputTokensSchema.default(MAX_OUTPUT_TOKENS_DEFAULT),
 });
 
@@ -745,6 +763,8 @@ export const dataAgentSettingsPatchSchema = z.object({
   llm: z
     .object({
       callTimeoutSeconds: dataAgentLlmSettingsSchema.shape.callTimeoutSeconds.optional(),
+      callMaxSeconds: dataAgentLlmSettingsSchema.shape.callMaxSeconds.optional(),
+      degenerateOutputChars: dataAgentLlmSettingsSchema.shape.degenerateOutputChars.optional(),
       maxOutputTokens: maxOutputTokensSchema.optional(),
     })
     .optional(),

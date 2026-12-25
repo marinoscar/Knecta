@@ -37,11 +37,29 @@ const CASES: Record<DiagnosticSignalCode, [string, DeriveSignalsInput, Record<st
   llm_retry: [
     ['trace attempts', { metadata: {}, traces: [trace({ attempts: 3 })] as never }, { code: 'llm_retry', phase: 'router', count: 2 }],
     ['activity event', { metadata: {}, activity: [{ phase: 'planner', kind: 'llm_retry' }] }, { code: 'llm_retry', phase: 'planner' }],
+    // DA6.2 (#846): a node's second try after an unusable reply
+    ['invalid output', { metadata: {}, traces: [trace({ phase: 'planner' }), trace({ phase: 'planner', invalidOutputRetry: true })] as never }, { code: 'llm_retry', phase: 'planner' }],
+    ['invalid output and attempts', { metadata: {}, traces: [trace({ attempts: 2 }), trace({ attempts: 2, invalidOutputRetry: true })] as never }, { code: 'llm_retry', phase: 'router', count: 3 }],
   ],
   llm_timeout: [
     ['trace', { metadata: {}, traces: [trace({ timedOut: true, failed: true })] as never }, { code: 'llm_timeout', phase: 'router' }],
     ['activity event', { metadata: {}, activity: [{ phase: 'planner', kind: 'llm_timeout' }] }, { code: 'llm_timeout', phase: 'planner' }],
     ['failed message', { metadata: { error: 'llm_timeout', failedPhase: 'executor' } }, { code: 'llm_timeout', phase: 'executor' }],
+  ],
+  degenerate_output: [
+    ['trace', { metadata: {}, traces: [trace({ degenerateOutput: 2 })] as never }, { code: 'degenerate_output', phase: 'router', count: 2 }],
+    [
+      'activity events',
+      {
+        metadata: {},
+        activity: [
+          { phase: 'router', kind: 'llm_retry', detail: { reason: 'degenerate_output' } },
+          { phase: 'router', kind: 'llm_retry', detail: { reason: 'timeout' } },
+          { phase: 'router', kind: 'llm_timeout', detail: { kind: 'degenerate' } },
+        ],
+      },
+      { code: 'degenerate_output', phase: 'router', count: 2 },
+    ],
   ],
   slow_call: [
     ['trace over the limit', { metadata: {}, traces: [trace({ durationMs: 30000 })] as never, slowCallSeconds: 30 }, { code: 'slow_call', phase: 'router' }],

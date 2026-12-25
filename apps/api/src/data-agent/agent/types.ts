@@ -801,6 +801,16 @@ export interface CollectedTrace {
   streamFallback?: 'not_streamed' | 'stream_error';
   /** DA6.1: the reply was cut at the output-token limit (`dataAgent.llm.maxOutputTokens`, or the model's own maximum). */
   outputLimit?: true;
+  /** DA6.2 (#846): why the last attempt was stopped, when the call failed on it. */
+  timeout?: 'idle' | 'total' | 'degenerate';
+  /** DA6.2: attempts stopped because the reply went on with blank text only. */
+  degenerateOutput?: number;
+  /**
+   * DA6.2: the tokens include an estimate (streamed characters / 4) of an attempt
+   * that ended before the provider reported its usage. The token counts are those
+   * of all attempts of the call.
+   */
+  tokensEstimated?: true;
   /** DA5.1: the provider's reasoning summary (only with `dataAgent.activity.reasoningSummary.enabled`). Never logged. */
   reasoningSummary?: string;
 }

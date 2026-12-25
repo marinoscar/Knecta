@@ -1,6 +1,6 @@
 import { Logger } from '@nestjs/common';
-import { traceStructured } from '../utils/data-agent-tracer';
-import { isLlmTimeoutError } from '../utils/activity';
+import { emitInvalidOutputRetry, traceStructured } from '../utils/data-agent-tracer';
+import { endsNodeRetries, isLlmTimeoutError } from '../utils/activity';
 import { AIMessage, HumanMessage, SystemMessage, ToolMessage, type BaseMessage } from '@langchain/core/messages';
 import type { StructuredToolInterface } from '@langchain/core/tools';
 import { z } from 'zod';
@@ -597,7 +597,7 @@ export function createResearchScopeNode(deps: ResearchScopeDeps) {
           const traced = await tracer.trace<AIMessage>(
             { phase: 'research_scope', purpose: 'research_scope', structuredOutput: false },
             messages,
-            () => bound.invoke(messages),
+            (options) => bound.invoke(messages, options),
             namesOnly,
           );
           response = traced.response;
@@ -675,6 +675,7 @@ export function createResearchScopeNode(deps: ResearchScopeDeps) {
     let raw: ResearchBriefOutput | null = null;
     let lastFailure = 'structured output produced no brief';
     for (let attempt = 1; attempt <= MAX_BRIEF_ATTEMPTS && !raw; attempt++) {
+      if (attempt > 1) emitInvalidOutputRetry(tracer, 'research_scope', attempt, MAX_BRIEF_ATTEMPTS);
       try {
         const { response } = await traceStructured<any>(tracer, 
           { phase: 'research_scope', purpose: attempt === 1 ? 'research_brief' : 'research_brief_retry', structuredOutput: true },
@@ -691,6 +692,7 @@ export function createResearchScopeNode(deps: ResearchScopeDeps) {
         // A model call past its time limit fails the run (DA5.1)
         if (isLlmTimeoutError(error)) throw error;
         lastFailure = error instanceof Error ? error.constructor.name : 'error';
+        if (endsNodeRetries(error)) break;
       }
     }
     if (!raw) {

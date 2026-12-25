@@ -1700,7 +1700,7 @@ const systemSettings = {
     research: { maxSubQuestions: 6, maxQueries: 24, maxLlmCalls: 40, maxConceptToolCalls: 15, maxDurationSeconds: 420, maxParallel: 3, budgetUsd: 1.5, intermediateRowCap: 10000 },
     // DA5.1/DA5.2 (#471, #472): live activity and the model call time limit
     activity: { enabled: true, slowCallSeconds: 30, reasoningSummary: { enabled: false } },
-    llm: { callTimeoutSeconds: 120 },
+    llm: { callTimeoutSeconds: 120, callMaxSeconds: 300, degenerateOutputChars: 4000, maxOutputTokens: 16000 },
     // DIAG.3/DIAG.5 (#517, #519): diagnostics downloads and how long model traces are kept
     diagnostics: { enabled: true, retentionDays: 90 },
     // "Answers of the Data Agent" on the Ontology Doctor card (OD.17, #585), as the API defaults it.

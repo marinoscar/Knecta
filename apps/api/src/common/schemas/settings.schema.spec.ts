@@ -162,7 +162,7 @@ describe('dataAgent settings schema (DA2.6)', () => {
     research,
     // DA5.1 (#471)
     activity,
-    llm: { callTimeoutSeconds: 120, maxOutputTokens: 16000 },
+    llm: { callTimeoutSeconds: 120, callMaxSeconds: 300, degenerateOutputChars: 4000, maxOutputTokens: 16000 },
     // DIAG.3 (#517), DIAG.5 (#519)
     diagnostics: { enabled: true, retentionDays: 90 },
   };
@@ -180,7 +180,7 @@ describe('dataAgent settings schema (DA2.6)', () => {
       guards,
       research,
       activity,
-      llm: { callTimeoutSeconds: 120, maxOutputTokens: 16000 },
+      llm: { callTimeoutSeconds: 120, callMaxSeconds: 300, degenerateOutputChars: 4000, maxOutputTokens: 16000 },
       diagnostics: { enabled: true, retentionDays: 90 },
     });
     expect(systemSettingsSchema.parse({ ui: { allowUserThemeOverride: true }, features: {} }).dataAgent).toBeUndefined();
@@ -208,7 +208,7 @@ describe('dataAgent settings schema (DA2.6)', () => {
       guards,
       research,
       activity,
-      llm: { callTimeoutSeconds: 120, maxOutputTokens: 16000 },
+      llm: { callTimeoutSeconds: 120, callMaxSeconds: 300, degenerateOutputChars: 4000, maxOutputTokens: 16000 },
       diagnostics: { enabled: true, retentionDays: 90 },
     });
     expect(() => dataAgentSettingsSchema.parse({ grounding: { maxDatasets: 51 } })).toThrow();
@@ -502,7 +502,7 @@ describe('dataAgent activity and model call time limit settings (DA5.1, #471)', 
   it('defaults: activity on, slow after 30 s, summaries off, 120 s per call', () => {
     const s = resolveDataAgentSettings(undefined);
     expect(s.activity).toEqual({ enabled: true, slowCallSeconds: 30, reasoningSummary: { enabled: false } });
-    expect(s.llm).toEqual({ callTimeoutSeconds: 120, maxOutputTokens: 16000 });
+    expect(s.llm).toEqual({ callTimeoutSeconds: 120, callMaxSeconds: 300, degenerateOutputChars: 4000, maxOutputTokens: 16000 });
   });
 
   it('enforces the bounds: slowCallSeconds 5-600, callTimeoutSeconds 0 or 10-1800', () => {
@@ -528,6 +528,20 @@ describe('dataAgent activity and model call time limit settings (DA5.1, #471)', 
       expect(dataAgentSettingsPatchSchema.safeParse({ llm: { maxOutputTokens } }).success).toBe(ok);
     }
     expect(dataAgentSettingsPatchSchema.parse({ llm: { maxOutputTokens: 8000 } }).llm).toEqual({ maxOutputTokens: 8000 });
+  });
+
+  it('callMaxSeconds and degenerateOutputChars (DA6.2, #846): bounds, and patched on their own', () => {
+    const cases = {
+      callMaxSeconds: [[0, true], [30, true], [3600, true], [29, false], [3601, false], [60.5, false], [-1, false]],
+      degenerateOutputChars: [[0, true], [500, true], [100000, true], [499, false], [100001, false], [600.5, false], [-1, false]],
+    } as const;
+    for (const [key, values] of Object.entries(cases)) {
+      for (const [value, ok] of values) {
+        expect(dataAgentSettingsSchema.safeParse({ llm: { [key]: value } }).success).toBe(ok);
+        expect(dataAgentSettingsPatchSchema.safeParse({ llm: { [key]: value } }).success).toBe(ok);
+      }
+      expect(dataAgentSettingsPatchSchema.parse({ llm: { [key]: 1000 } }).llm).toEqual({ [key]: 1000 });
+    }
   });
 });
 

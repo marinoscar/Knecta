@@ -412,7 +412,9 @@ A null is unknown, never "unchanged". The versions do not say what changed, and 
 | `dataAgent.activity.enabled` | true | `activity` events, streamed structured calls and `metadata.activity` (DA5.1, section 11); off behaves as before |
 | `dataAgent.activity.slowCallSeconds` | 30 (5-600) | Silence after which `llm_slow` is emitted, then again every period |
 | `dataAgent.activity.reasoningSummary.enabled` | false | Ask the provider for its reasoning summary: `llm_thinking` events and the trace's `reasoningSummary` ([LLM-PROVIDERS.md](LLM-PROVIDERS.md)) |
-| `dataAgent.llm.callTimeoutSeconds` | 120 (0 = none, else 10-1800) | Time limit of one model call; the last attempt past it fails the step (section 11) |
+| `dataAgent.llm.callTimeoutSeconds` | 120 (0 = none, else 10-1800) | Longest silence of one model call: time since the last streamed fragment, or since the start; the last attempt past it fails the step (section 11, "Model call time limit") |
+| `dataAgent.llm.callMaxSeconds` | 300 (0 = none, else 30-3600) | Longest time of one attempt in all, whether or not the reply keeps arriving (section 11) |
+| `dataAgent.llm.degenerateOutputChars` | 4000 (0 = off, else 500-100000) | Blank characters in a row in a streamed reply after which the attempt is stopped (section 11) |
 | `dataAgent.llm.maxOutputTokens` | 16000 (0 = none, else 1000-128000) | Most output tokens of one model call, reasoning tokens included (section 11, "Output-token limit") |
 
 ---
@@ -816,8 +818,8 @@ One event, `activity`, says what the agent is doing at every moment, so a long m
 | `llm_thinking` | `callIndex`, `text` (the latest 280 characters of the provider's reasoning summary) | tracer; only with `dataAgent.activity.reasoningSummary.enabled`; at most one per 500 ms per call |
 | `llm_field` | `callIndex`, `field`, `summary` | tracer, once per completed top-level field of a structured reply |
 | `llm_slow` | `callIndex`, `waitedMs` | tracer watchdog, after `slowCallSeconds` without a fragment, then again every period |
-| `llm_retry` | `callIndex`, `attempt`, `maxAttempts`, `reason` (`timeout`, `error`, `invalid_output`) | tracer (`timeout`, `error`); Router (`invalid_output`, before its second attempt) |
-| `llm_timeout` | `callIndex`, `limitMs` | tracer, when the last attempt passed the time limit |
+| `llm_retry` | `callIndex`, `attempt`, `maxAttempts`, `reason` (`timeout`, `total_timeout`, `degenerate_output`, `output_limit`, `error`, `invalid_output`) | tracer (all but `invalid_output`); Router, Planner, SQL Builder, research brief and reflection (`invalid_output`: the reply did not match its schema, so the step asks its second time; `callIndex` is the call that gave that reply) |
+| `llm_timeout` | `callIndex`, `limitMs` (0 for `degenerate`), `kind` (`idle`, `total`, `degenerate`) | tracer, when it stopped the last attempt |
 
 Deep research adds `concept_lookup`, `data_located`, `combine_started` and `corroboration_checked` ([DATA_AGENT_RESEARCH.md](DATA_AGENT_RESEARCH.md) section 5).
 
@@ -833,18 +835,32 @@ Deep research adds `concept_lookup`, `data_located`, `combine_started` and `corr
 
 ### Model call time limit (DA5.1)
 
-Every Data Agent model call has a time limit, `dataAgent.llm.callTimeoutSeconds` (120; 0 = none; otherwise 10-1800), passed to the provider clients and enforced by the tracer between fragments (a streamed call that keeps sending is not cut). The provider clients of the Data Agent are built with no retries of their own; the tracer retries instead, with the same total attempts (`1 + LLM_MAX_RETRIES`) and the same rule of what is worth a retry, and announces each with `llm_retry` (`timeout` or `error`). When the last attempt times out the tracer emits `llm_timeout`, and:
+The tracer stops an attempt of a Data Agent model call in three cases (DA6.2, #846):
 
-- **Standard:** the message fails with "The model did not reply within 120 s while understanding the question." (the step named after the phase), `message_error` with `code: 'llm_timeout'` and `phase`, and metadata `error: 'llm_timeout'`, `reason: 'llm_timeout'`, `failedPhase`, `limitSeconds`.
+| `kind` | Stopped when | Setting (0 = off) | `llm_retry` reason | Message |
+|---|---|---|---|---|
+| `idle` | nothing arrived for this long: since the last fragment, or since the start | `callTimeoutSeconds` (120) | `timeout` | "The model did not reply within 120 s while understanding the question." |
+| `total` | the attempt took this long in all; a fragment does not start it again | `callMaxSeconds` (300) | `total_timeout` | "The model did not finish its reply within 300 s while understanding the question." |
+| `degenerate` | the streamed reply holds this many blank characters (spaces, tabs, line breaks) in a row | `degenerateOutputChars` (4000) | `degenerate_output` | "The model stopped making progress while understanding the question: its reply went on with blank text only." |
+
+The third is a reply that fills a structured answer with line breaks until the output limit: it keeps sending, so the idle limit never ends it. A call that is not streamed (`dataAgent.activity.enabled` off, or a model that cannot stream) shows its text only at the end, so its silence is its whole duration and only the two time limits apply; reasoning text is not counted as blank.
+
+A stop aborts the provider request: every call site passes the tracer's signal on. The provider clients also get a time limit (`callTimeoutSeconds`, or `callMaxSeconds` when that is 0) and no retries of their own; the tracer retries instead, with the same total attempts (`1 + LLM_MAX_RETRIES`) and the same rule of what is worth a retry, and announces each with `llm_retry` and its reason. A streamed text is not asked for again once part of it was sent. `callMaxSeconds` limits one attempt, not the retries together. When the last attempt is stopped the tracer emits `llm_timeout`, and:
+
+- **Standard:** the message fails with the text above (the step named after the phase), `message_error` with `code: 'llm_timeout'` and `phase`, and metadata `error: 'llm_timeout'`, `reason: 'llm_timeout'`, `failedPhase` and, for a time limit, `limitSeconds`.
 - **Deep research sub-question:** that sub-question ends `not_answerable` with reason `llm_timeout` and a caveat; the run goes on. A time-out in the scope, reflection or report fails the message as in Standard.
 
-A call made after a time-out in the same scope (the run, or the sub-question) fails at once, so a node's own error handling cannot hide it.
+A call made after such a stop in the same scope (the run, or the sub-question) fails at once, and a node that asks a second time after an unusable reply does not do so after a stop, so its own error handling cannot hide it.
+
+**Tokens of a stopped call.** The provider reports usage at the end of a reply, so a stopped attempt has none. The tracer takes what the fragments reported or, when more text arrived than that, one token per 4 characters of the reply, and marks the trace `tokensEstimated` (`tokens=estimated` in the stored row's `purpose`). The tokens of a trace are those of all its attempts, and they are kept on a failed call too, so the cost of an answer and `dataAgent.research.budgetUsd` count them.
 
 ### Output-token limit (DA6.1)
 
 Every Data Agent model call has a maximum number of output tokens, `dataAgent.llm.maxOutputTokens` (16,000; 0 = none; otherwise 1,000-128,000), sent with the request, so a reply that degenerates stops there and not at the provider's maximum. Reasoning tokens count as output tokens. The limit is the same for every phase of a run; what each provider is sent is in [LLM-PROVIDERS.md](LLM-PROVIDERS.md#output-token-limit-da61).
 
 - **Recorded.** `outputLimitReached` (`apps/api/src/llm/output-limit.ts`) reads the reason the provider gives for the end of the reply. `DataAgentTracer` sets `outputLimit: true` on the collected trace of a cut reply. The mark is not on the stored trace row.
+- **A cut structured reply is asked for once more** (DA6.2, #846), whatever `LLM_MAX_RETRIES` is, with `llm_retry` reason `output_limit`: part of a structured reply is never used. Cut again, the call fails with "The model's reply was cut at the output limit while ...", and the step does what it does for any failed call, without asking again (the Router escalates to the Planner). A cut text is used, with the caveat below.
+- **Known gap.** A reply from OpenAI's Responses API that is not streamed, has a JSON schema and is cut fails inside the client while it reads the text, before the reason for the end can be seen. It is not marked, and is retried like any other failed request (`error`). The Data Agent streams its structured calls, so this needs `dataAgent.activity.enabled` off or a model that cannot stream.
 - **Shown.** When the shown text of an answer (Explainer or Deep research report, a rewrite and outside context included) was cut, the message has the caveat "The answer was cut at the output limit." (`outputLimitCaveats`, `utils/result-caveats.ts`). A text replaced by the result rows does not.
 
 Phases are `router`, `validate`, `planner`, `grounding`, `sql_builder`, `executor`, `verifier`, `explainer`. **`navigator`** is a phase name the web UI and stored traces still understand so that messages written before Data Agent v2 display; the agent never emits it. The MCP `ask_question` tool consumes the same events: it sends a progress notification on each `phase_start` and maps `message_error` with `code: 'planning_failed'` to an error.
@@ -880,7 +896,7 @@ Phases are `router`, `validate`, `planner`, `grounding`, `sql_builder`, `executo
 | `turnSummary` | structured summary for follow-ups (section 9) | new |
 | `clarificationQuestions` | on a `clarification_needed` message | kept |
 | `error` | `no_datasets`, `planning_failed`, `llm_timeout` on failed messages | changed |
-| `reason`, `failedPhase`, `limitSeconds` | on an `llm_timeout` message: `llm_timeout`, the phase of the call and the limit (DA5.1) | new |
+| `reason`, `failedPhase`, `limitSeconds` | on an `llm_timeout` message: `llm_timeout`, the phase of the call and the time limit (DA5.1; no `limitSeconds` when the model stopped making progress) | new |
 | `activity` | the answer's `activity` events (at most 200, `llm_thinking` reduced to the last text per call); not on benchmark trials, never in a share or MCP answer (DA5.1) | new |
 | `diagnostics` | the run context (with the semantic model and ontology `versions`, #543) and derived signals ([section 17](#17-diagnostics), DIAG.1); benchmark trials too; never in a share or MCP answer | new |
 
@@ -999,7 +1015,7 @@ Phase events of a research sub-run (they carry `subQuestionId`) are not steps; e
 
 `AgentProgressFeed` (DA5.2, #472) shows the feed as **one line with an optional log**; the old multi-row card no longer renders. `buildProgressFeed` (`progressFeed.ts`) also returns `activity` (ordered entries), `current` (the latest running entry) and `line` (step and model-call counts, slow and error state, research counts). Its input is the `activity` events of DA5.1 (#471; `kind`, `phase`, `detail`, `atMs`, optional `subQuestionId`), plus the phase and research events above:
 
-- **One label map** turns each `kind` into "action · detail" ("Searching the ontology · 12 datasets match", "Model is writing the query · 14 lines so far", "The model is slow to reply · no reply for 60 s", "Asking the model again · attempt 2 of 2"). Between `llm_sent` and `llm_first_token` the line reads "Sent to the model · waiting for the first reply".
+- **One label map** turns each `kind` into "action · detail" ("Searching the ontology · 12 datasets match", "Model is writing the query · 14 lines so far", "The model is slow to reply · no reply for 60 s", "Asking the model again · attempt 2 of 2, the reply took too long"). Between `llm_sent` and `llm_first_token` the line reads "Sent to the model · waiting for the first reply".
 - **In place.** Repeated `llm_thinking` of one call, and repeated `llm_field` of one call and field (the SQL line count), update one entry rather than adding rows. A phase's placeholder row is replaced by that phase's first activity event.
 - **Fallback.** A stream without `activity` events (an older API) shows one entry per phase step, as before.
 - **Times.** `atMs` (from the server) dates each row; without it the client's arrival time is used. Rows show the time since the run started ("0.4 s", "1 min 5 s").
@@ -1008,7 +1024,7 @@ Phase events of a research sub-run (they carry `subQuestionId`) are not steps; e
 - **Deep research.** Entries with a `subQuestionId` group under their sub-question's row; the line reads "N sub-questions running · X of Y done · Q of M queries · $spent of $budget" (the budget only when the snapshot carries `budgetUsd`) and carries **Answer now**, which moved there from the findings card.
 - **Open or closed** is saved per person in user settings (`dataAgent.activityLogOpen`, default closed) through `useActivityLogPreference`, with a browser copy (`localStorage` `knecta.dataAgent.activityLogOpen`) when the save fails.
 - The Insights trace row shows a trace's `reasoningSummary` when the provider returned one.
-- **Administration.** Administration > Agent configuration has a **Live activity** section: "Show what the agent is doing" (`dataAgent.activity.enabled`), "Warn when a model call is slow after (s)" (`activity.slowCallSeconds`, 5-600), "Ask the model for a reasoning summary" (`activity.reasoningSummary.enabled`, default off), "Model call time limit (s)" (`dataAgent.llm.callTimeoutSeconds`, 0 or 10-1800) and "Maximum output tokens per model call" (`dataAgent.llm.maxOutputTokens`, 0 or 1,000-128,000). It saves only `dataAgent.activity` and `dataAgent.llm`, which the API merges key by key.
+- **Administration.** Administration > Agent configuration has a **Live activity** section: "Show what the agent is doing" (`dataAgent.activity.enabled`), "Warn when a model call is slow after (s)" (`activity.slowCallSeconds`, 5-600), "Ask the model for a reasoning summary" (`activity.reasoningSummary.enabled`, default off), "Model call time limit (s)" (`dataAgent.llm.callTimeoutSeconds`, 0 or 10-1800), "Total time limit of a model call (s)" (`dataAgent.llm.callMaxSeconds`, 0 or 30-3600), "Blank characters before a call is stopped" (`dataAgent.llm.degenerateOutputChars`, 0 or 500-100,000) and "Maximum output tokens per model call" (`dataAgent.llm.maxOutputTokens`, 0 or 1,000-128,000). It saves only `dataAgent.activity` and `dataAgent.llm`, which the API merges key by key.
 - **`llm_field` summaries** follow `summarizeField` (API, `utils/activity.ts`): SQL fields and `query` give the query row (`{ lines }`), `queries` gives "2 queries · 31 lines", `steps` gives "Model planned the steps · 3 steps · names" from its nested `datasets`, dataset fields give "Model picked the data". `reconcileSql` has its own row. Decisions (`route`, `complexity`, `decision`, `shouldClarify: true`) and list counts (`{ count }`) fold into one row per model call ("Model decided · investigate further · +2 new sub-questions", "3 metrics · 2 filters"); a zero count, `shouldClarify: false`, `confidenceLevel` and `followUpOf` add nothing, so no row is empty.
 
 The **SQL Queries** section (DA4.20) reads `metadata.executedQueries` (section 11), and live the `executedQuery` of each `query_database` `tool_end`; a message stored before DA4.20 falls back to the trace parser (`extractSqlQueriesFromTraces`), unchanged. One entry per query with its label (step or sub-question), a chip for `kind` and for `origin` ("Compiled", "Repaired"), row count and duration, and a **Copy** button (copies `standaloneSql` when present, else `sql`); **Copy all** copies the `answer` and `combine` queries in order, each after a comment line naming it. In a research message the queries are grouped by finding; `probe`, `corroboration` and `reconcile` queries are collapsed under "Supporting queries".
@@ -1324,8 +1340,9 @@ A signal holds a code, and at most a phase, a step id, a count and a name define
 | `repair_used` | a statement was repaired | `routing.repairs`, `stepResults[].repaired`; Deep research: `executedQueries[]` of kind `answer` or `combine` with origin `repaired` | none |
 | `fallback_taken` | a declared fallback answered | `routing.escalated`, `discovery.retrievalMode` `lexical`, `answerCheck.outcome` `fallback`, `research.report.writer` `rows`, `research.reflections[].fallback` | `route_escalated`, `lexical_retrieval`, `answer_rows`, `report_rows`, `reflection` |
 | `stream_fallback` | a call meant to stream did not | trace `streamFallback` (or the mark in a stored trace's purpose) | `not_streamed`, `stream_error` |
-| `llm_retry` | a model call was requested again; `count` is the extra requests | trace `attempts`; with no traces, `llm_retry` activity events | none |
-| `llm_timeout` | a call passed the time limit | a trace whose error is the time-limit text, `llm_timeout` activity events, `error` or `reason` `llm_timeout` with `failedPhase` | none |
+| `llm_retry` | a model call was requested again; `count` is the extra requests | trace `attempts`, and a step's second call after a reply that did not match its schema (a `purpose` ending `_retry`, not a valid reply a check sent back); with no traces, `llm_retry` activity events | none |
+| `llm_timeout` | the last attempt of a call was stopped: a time limit, or blank text only | the trace's `timeout` (the kind), `llm_timeout` activity events, `error` or `reason` `llm_timeout` with `failedPhase` | none |
+| `degenerate_output` | an attempt was stopped because the reply went on with blank text only; `count` is the attempts stopped (DA6.2) | trace `degenerateOutput`; with no traces, `llm_retry` activity events with reason `degenerate_output` and `llm_timeout` with kind `degenerate` | none |
 | `slow_call` | a call took at least `dataAgent.activity.slowCallSeconds` | trace `durationMs`; with no traces, `llm_slow` activity events | none |
 | `result_truncated` | a result was cut at its row cap | `stepResults[].sqlResult.truncated`; Deep research: `research.report.findings[].truncated` | none |
 | `guard_fired` | an answer-time guard acted or found something | `routing.conceptCoverage`, `routing.ambiguousDate`, `stepResults[].emptyResultProbe` and `metricRepair`, `requirements`, `answerCheck`, `research.report.answerCheck`, `guards.metricConformance`, `guards.sourceChanges.matched`, `guards.datasetsOnly.refusedStatements`, `fanOut[]` (`fan_out` or `multi_fact`) | `conceptCoverage`, `ambiguousDate`, `emptyResultProbe`, `requirementsCheck`, `answerNumbers`, `metricConformance`, `sourceChanges`, `fanOut` |

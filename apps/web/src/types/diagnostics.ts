@@ -15,6 +15,7 @@ export type DiagnosticsSignalCode =
   | 'stream_fallback'
   | 'llm_retry'
   | 'llm_timeout'
+  | 'degenerate_output'
   | 'slow_call'
   | 'result_truncated'
   | 'guard_fired'

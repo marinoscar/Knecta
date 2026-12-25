@@ -2,7 +2,7 @@ import { Logger } from '@nestjs/common';
 import { HumanMessage, SystemMessage, type BaseMessage } from '@langchain/core/messages';
 import type { Evidence } from '../evidence/types';
 import type { EmitFn } from '../graph';
-import type { AnswerCheckMetadata, CannotAnswerArtifact, StepResultData } from '../types';
+import type { AnswerCheckMetadata, CannotAnswerArtifact, CollectedTrace, StepResultData } from '../types';
 import { buildRowFallbackAnswer, extractNumbers, isSupported, supportedValues } from '../utils/answer-numbers';
 import { extractTextContent } from '../utils/content-extractor';
 import type { DataAgentTracer } from '../utils/data-agent-tracer';
@@ -362,10 +362,16 @@ export function createResearchReportNode(deps: ResearchReportDeps) {
       tokens.completion += u.completion;
       tokens.total += u.total;
     };
-    const recordCall = (trace: any | null) => {
+    // The trace of the last call that failed (DA6.2): what it spent counts too
+    let failed: CollectedTrace | null = null;
+    const onFailure = (trace: CollectedTrace) => {
+      failed = trace;
+    };
+    const recordCall = (trace: CollectedTrace | null) => {
       llmCalls += 1;
+      failed = null;
       if (!deps.budget) return;
-      if (trace && !trace.error) deps.budget.recordTraces([trace]);
+      if (trace) deps.budget.recordTraces([trace]);
       else deps.budget.recordLlmCall(null);
     };
 
@@ -534,11 +540,12 @@ export function createResearchReportNode(deps: ResearchReportDeps) {
         const { response, text, trace } = await deps.tracer.traceStream(
           { phase: 'research_report', purpose: 'research_report', structuredOutput: false },
           messages,
-          () => deps.llm.stream(messages),
+          (options) => deps.llm.stream(messages, options),
           (delta) => {
             const ready = buffer.push(delta);
             if (ready) emit({ type: 'message_chunk', content: ready });
           },
+          { onFailure },
         );
         recordCall(trace);
         addTokens(response);
@@ -548,7 +555,9 @@ export function createResearchReportNode(deps: ResearchReportDeps) {
         const { response, trace } = await deps.tracer.trace<any>(
           { phase: 'research_report', purpose: 'research_report', structuredOutput: false },
           messages,
-          () => deps.llm.invoke(messages),
+          (options) => deps.llm.invoke(messages, options),
+          undefined,
+          { onFailure },
         );
         recordCall(trace);
         addTokens(response);
@@ -559,7 +568,7 @@ export function createResearchReportNode(deps: ResearchReportDeps) {
       if (rest) emit({ type: 'message_chunk', content: rest });
     } catch {
       // Recorded as an error trace by the tracer; one attempt only (section 7): the rows are the report
-      recordCall(null);
+      recordCall(failed);
       modelText = null;
     }
 
@@ -583,14 +592,16 @@ export function createResearchReportNode(deps: ResearchReportDeps) {
           const { response, trace } = await deps.tracer.trace<any>(
             { phase: 'research_report', purpose: 'research_report_rewrite', structuredOutput: false },
             messages,
-            () => deps.llm.invoke(messages),
+            (options) => deps.llm.invoke(messages, options),
+            undefined,
+            { onFailure },
           );
           recordCall(trace);
           addTokens(response);
           rewritten = extractTextContent(response?.content);
           cutCaveats = outputLimitCaveats(trace);
         } catch {
-          recordCall(null);
+          recordCall(failed);
           rewritten = null;
         }
         const second = rewritten ? checkTypedFigures(rewritten, steps, ignoreText, allSlots) : null;
@@ -671,7 +682,9 @@ export function createResearchReportNode(deps: ResearchReportDeps) {
         const { response, trace } = await deps.tracer.trace<any>(
           { phase: 'research_outside_context', purpose: 'research_outside_context', structuredOutput: false },
           messages,
-          () => model.invoke(messages),
+          (options) => model.invoke(messages, options),
+          undefined,
+          { onFailure },
         );
         recordCall(trace);
         addTokens(response);
@@ -679,7 +692,7 @@ export function createResearchReportNode(deps: ResearchReportDeps) {
         outsideContext = extractTextContent(response?.content).replace(/[{}]/g, '').trim() || null;
         if (outsideContext) cutCaveats = [...cutCaveats, ...outputLimitCaveats(trace)];
       } catch {
-        recordCall(null);
+        recordCall(failed);
         reportCaveats.push('Outside context could not be fetched.');
       }
     }

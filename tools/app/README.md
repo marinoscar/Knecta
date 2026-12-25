@@ -299,7 +299,7 @@ The record of what an answer ran with and what happened, from the terminal (`doc
 | `--outcome <outcome>` | `list`, `export` | `answer`, `clarification`, `cannot_answer`, `error` |
 | `--mode <mode>` | `list`, `export` | `standard`, `deep_research` |
 | `--rating <rating>` | `list`, `export` | `up`, `down`, `none` (no feedback) |
-| `--signal <code>` | `list`, `export` | `repair_used`, `fallback_taken`, `stream_fallback`, `llm_retry`, `llm_timeout`, `slow_call`, `result_truncated`, `guard_fired`, `check_inconclusive`, `clarification_asked`, `cannot_answer`, `budget_exhausted` |
+| `--signal <code>` | `list`, `export` | `repair_used`, `fallback_taken`, `stream_fallback`, `llm_retry`, `llm_timeout`, `degenerate_output`, `slow_call`, `result_truncated`, `guard_fired`, `check_inconclusive`, `clarification_asked`, `cannot_answer`, `budget_exhausted` |
 | `--user <id>` | `list`, `export` | Only the chats of this user (user id) |
 | `--page <n>`, `--page-size <n>` | `list` | Page (default 1) and answers per page (default 50, at most 100) |
 | `--json` | `list` | Print the data the API returned (user ids whole; the table shortens them) |

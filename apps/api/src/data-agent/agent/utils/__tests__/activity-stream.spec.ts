@@ -5,10 +5,10 @@
 import { Logger } from '@nestjs/common';
 import { z } from 'zod';
 import { HumanMessage, SystemMessage } from '@langchain/core/messages';
-import { DataAgentTracer, THINKING_MAX_CHARS } from '../data-agent-tracer';
-import { ActivityOptions, ActivityRecorder, LlmTimeoutError, TopLevelFieldReader, summarizeField } from '../activity';
+import { DataAgentTracer, THINKING_MAX_CHARS, emitInvalidOutputRetry } from '../data-agent-tracer';
+import { ActivityOptions, ActivityRecorder, LlmOutputLimitError, LlmTimeoutError, TopLevelFieldReader, llmTimeoutMessage, summarizeField } from '../activity';
 import { ResearchBudget } from '../../research/budget';
-import { StubChatModel } from './stub-chat-model';
+import { OUTPUT_MAX_CHARS, StubChatModel } from './stub-chat-model';
 import type { LlmTraceInput } from '../../types';
 
 const SQL = 'SELECT c."state", SUM(o."amount") AS "revenue"\nFROM shop.orders o\nJOIN shop.customers c ON o."customer_id" = c."customer_id"\nGROUP BY c."state"';
@@ -163,10 +163,10 @@ describe('traceStructuredStream (DA5.1)', () => {
     expect(activity().map((e) => ({ kind: e.kind, detail: e.detail }))).toEqual([
       { kind: 'llm_sent', detail: expect.objectContaining({ callIndex: 0 }) },
       { kind: 'llm_retry', detail: { callIndex: 0, attempt: 2, maxAttempts: 2, reason: 'timeout' } },
-      { kind: 'llm_timeout', detail: { callIndex: 0, limitMs: 60 } },
+      { kind: 'llm_timeout', detail: { callIndex: 0, limitMs: 60, kind: 'idle' } },
     ]);
     expect(model.requests.stream).toBe(2);
-    expect(tracer.timeoutFailure()).toEqual({ phase: 'router', limitMs: 60 });
+    expect(tracer.timeoutFailure()).toEqual({ phase: 'router', limitMs: 60, kind: 'idle' });
     expect(tracer.getTraces()[0]).toMatchObject({ attempts: 2, error: expect.stringContaining('did not reply within') });
     expect(events.at(-1)).toMatchObject({ type: 'llm_call_end', error: expect.any(String) });
 
@@ -287,6 +287,177 @@ describe('research budget covers streamed calls and retries (DA5.1)', () => {
       name: 'ResearchBudgetStopError',
     });
     expect(model.requests.stream).toBe(1);
+  });
+});
+
+describe('stopping a model request (DA6.2, #846)', () => {
+  const replies = { route_question: ROUTE_REPLY };
+  const retries = (activity: () => any[]) => activity().filter((e) => e.kind === 'llm_retry').map((e) => e.detail);
+
+  it('the reported case: 128,000 tokens of line breaks before, stopped within 4,000 blank characters now', async () => {
+    const options = { replies, whitespaceAfter: 40, whitespaceCalls: 1, pieceSize: 500 };
+    // Before: the idle limit is re-armed by every fragment, so the reply runs to the provider's maximum
+    const before = new StubChatModel(options);
+    const off = setup(before, activityOptions({ callTimeoutMs: 120_000 }));
+    await off.tracer.traceStructuredStream<any>(INPUT, MESSAGES, off.runnable);
+    expect(before.streamedChars[0]).toBe(OUTPUT_MAX_CHARS);
+    expect(before.aborted).toBe(0);
+
+    const after = new StubChatModel(options);
+    const on = setup(after, activityOptions({ callTimeoutMs: 120_000, callMaxMs: 300_000, degenerateOutputChars: 4000, maxRetries: 3 }));
+    const { response, trace } = await on.tracer.traceStructuredStream<any>(INPUT, MESSAGES, on.runnable);
+    expect(after.streamedChars[0]).toBeLessThanOrEqual(40 + 4000 + 500);
+    expect(after.aborted).toBe(1);
+    // The retry answers
+    expect(response.parsed).toEqual(ROUTE_REPLY);
+    expect(retries(on.activity)).toEqual([{ callIndex: 0, attempt: 2, maxAttempts: 4, reason: 'degenerate_output' }]);
+    expect(trace).toMatchObject({ attempts: 2, degenerateOutput: 1, tokensEstimated: true });
+    // The stopped attempt's estimate is part of the call's tokens
+    expect(trace.completionTokens).toBeGreaterThanOrEqual(1000 + 5);
+    expect(trace.completionTokens).toBeLessThan(1200);
+    expect(on.tracer.timeoutFailure()).toBeNull();
+  });
+
+  it('a reply that never makes progress again fails with kind degenerate, and its spend is on the trace', async () => {
+    const model = new StubChatModel({ replies, whitespaceAfter: 40, pieceSize: 500 });
+    const { tracer, runnable, activity, events } = setup(model, activityOptions({ degenerateOutputChars: 4000, maxRetries: 1 }));
+    const error = await tracer.traceStructuredStream<any>(INPUT, MESSAGES, runnable).catch((e) => e);
+    expect(error).toBeInstanceOf(LlmTimeoutError);
+    expect(error).toMatchObject({ kind: 'degenerate', attempts: 2 });
+    expect(error.message).toBe(llmTimeoutMessage('router', 0, 'degenerate'));
+    expect(activity().at(-1)).toMatchObject({ kind: 'llm_timeout', detail: { callIndex: 0, limitMs: 0, kind: 'degenerate' } });
+    expect(tracer.timeoutFailure()).toEqual({ phase: 'router', limitMs: 0, kind: 'degenerate' });
+    expect(model.aborted).toBe(2);
+    const [trace] = tracer.getTraces();
+    expect(trace).toMatchObject({ timeout: 'degenerate', degenerateOutput: 2, tokensEstimated: true });
+    expect(trace.completionTokens).toBeGreaterThanOrEqual(2000);
+    expect(events.at(-1)).toMatchObject({ type: 'llm_call_end', completionTokens: trace.completionTokens });
+  });
+
+  it('blank characters between text do not add up', async () => {
+    const model = new StubChatModel({ replies: {}, text: `${' '.repeat(400)}a`.repeat(20), pieceSize: 50 });
+    const { tracer } = setup(model, activityOptions({ degenerateOutputChars: 500 }));
+    const { trace } = await tracer.traceStream({ ...INPUT, structuredOutput: false }, MESSAGES, (o) => model.stream(MESSAGES, o), () => undefined);
+    expect(trace.attempts).toBeUndefined();
+    expect(model.aborted).toBe(0);
+  });
+
+  it('a streamed text is stopped too, and not asked for again once text was sent', async () => {
+    const model = new StubChatModel({ replies: {}, text: 'The answer', whitespaceAfter: 10, pieceSize: 100 });
+    const { tracer, activity } = setup(model, activityOptions({ degenerateOutputChars: 500, maxRetries: 3 }));
+    let sent = '';
+    await expect(
+      tracer.traceStream({ ...INPUT, structuredOutput: false }, MESSAGES, (o) => model.stream(MESSAGES, o), (d) => (sent += d)),
+    ).rejects.toMatchObject({ kind: 'degenerate' });
+    expect(sent.length).toBeLessThanOrEqual(610);
+    expect(retries(activity)).toEqual([]);
+    expect(model.requests.stream).toBe(1);
+  });
+
+  it('valid fragments that keep arriving past callMaxMs are stopped with kind total', async () => {
+    const model = new StubChatModel({ replies, chunkDelayMs: 15, pieceSize: 4 });
+    const { tracer, runnable, activity } = setup(model, activityOptions({ callTimeoutMs: 1000, callMaxMs: 100, maxRetries: 1 }));
+    const error = await tracer.traceStructuredStream<any>(INPUT, MESSAGES, runnable).catch((e) => e);
+    expect(error).toMatchObject({ code: 'llm_timeout', kind: 'total', limitMs: 100, attempts: 2 });
+    expect(retries(activity)).toEqual([{ callIndex: 0, attempt: 2, maxAttempts: 2, reason: 'total_timeout' }]);
+    expect(activity().at(-1).detail).toEqual({ callIndex: 0, limitMs: 100, kind: 'total' });
+    expect(model.aborted).toBe(2);
+    expect(tracer.getTraces()[0].completionTokens).toBeGreaterThan(0);
+  });
+
+  it('callMaxMs holds with no idle limit, for a call that is not streamed', async () => {
+    const model = new StubChatModel({ replies, hang: true });
+    const { tracer } = setup(model, activityOptions({ enabled: false, callMaxMs: 40 }));
+    await expect(tracer.trace(INPUT, MESSAGES, (o) => model.invoke(MESSAGES, o))).rejects.toMatchObject({ kind: 'total', limitMs: 40 });
+    expect(model.aborted).toBe(1);
+  });
+
+  it('a structured reply cut at the output limit is asked for once more, whatever maxRetries says', async () => {
+    const model = new StubChatModel({ replies, finishReason: 'length', finishReasonCalls: 1 });
+    const { tracer, runnable, activity } = setup(model);
+    const { trace } = await tracer.traceStructuredStream<any>(INPUT, MESSAGES, runnable);
+    expect(retries(activity)).toEqual([{ callIndex: 0, attempt: 2, maxAttempts: 2, reason: 'output_limit' }]);
+    // Both replies reported their usage: no estimate
+    expect(trace).toMatchObject({ attempts: 2, promptTokens: 20, completionTokens: 10, totalTokens: 30 });
+    expect(trace).not.toHaveProperty('tokensEstimated');
+    expect(trace).not.toHaveProperty('outputLimit');
+  });
+
+  it('cut twice, it fails without a third request, even when retries are left', async () => {
+    const model = new StubChatModel({ replies, finishReason: 'length' });
+    const { tracer, runnable, activity } = setup(model, activityOptions({ maxRetries: 3 }));
+    await expect(tracer.traceStructuredStream<any>(INPUT, MESSAGES, runnable)).rejects.toBeInstanceOf(LlmOutputLimitError);
+    expect(model.requests.stream).toBe(2);
+    expect(retries(activity).map((d) => d.reason)).toEqual(['output_limit']);
+    expect(tracer.getTraces()[0]).toMatchObject({ outputLimit: true, attempts: 2, completionTokens: 10 });
+    expect(tracer.timeoutFailure()).toBeNull();
+  });
+
+  it('the client error for a cut reply is retried as output_limit only, never as error', async () => {
+    const { tracer, activity } = setup(new StubChatModel({ replies: {} }), activityOptions({ maxRetries: 3 }));
+    const invoke = jest.fn(async () => {
+      throw new Error('Could not parse response content as the length limit was reached');
+    });
+    await expect(tracer.traceStructuredStream<any>(INPUT, MESSAGES, { invoke })).rejects.toBeInstanceOf(LlmOutputLimitError);
+    expect(invoke).toHaveBeenCalledTimes(2);
+    expect(retries(activity).map((d) => d.reason)).toEqual(['output_limit']);
+  });
+
+  it("a cut plain text is returned as it is: the caller shows the caveat", async () => {
+    const model = new StubChatModel({ replies: {}, text: 'half', finishReason: 'length' });
+    const { tracer } = setup(model);
+    const { trace } = await tracer.trace({ ...INPUT, structuredOutput: false }, MESSAGES, (o) => model.invoke(MESSAGES, o));
+    expect(trace).toMatchObject({ outputLimit: true, responseContent: 'half' });
+    expect(model.requests.generate).toBe(1);
+  });
+
+  it('emitInvalidOutputRetry names the last call of its phase, and does nothing on a stub tracer', async () => {
+    const { tracer, runnable, activity } = setup(new StubChatModel({ replies }));
+    await tracer.traceStructuredStream<any>(INPUT, MESSAGES, runnable);
+    emitInvalidOutputRetry(tracer, 'router', 2, 2);
+    expect(activity().at(-1)).toMatchObject({ kind: 'llm_retry', detail: { callIndex: 0, attempt: 2, maxAttempts: 2, reason: 'invalid_output' } });
+    expect(() => emitInvalidOutputRetry({}, 'router', 2, 2)).not.toThrow();
+  });
+
+  it('the message says what happened', () => {
+    expect(llmTimeoutMessage('router', 300_000, 'total')).toBe('The model did not finish its reply within 300 s while understanding the question.');
+    expect(llmTimeoutMessage('router', 0, 'degenerate')).toBe(
+      'The model stopped making progress while understanding the question: its reply went on with blank text only.',
+    );
+  });
+
+  describe('what a stopped call spent counts toward budgetUsd', () => {
+    const limits = {
+      maxSubQuestions: 8, maxQueries: 20, maxLlmCalls: 40, maxConceptToolCalls: 15,
+      maxDurationSeconds: 300, maxParallel: 3, budgetUsd: 2, intermediateRowCap: 10000,
+    };
+    const priced = { priceOverrides: [{ provider: 'openai', model: 'stub-model', inputPerMTok: 1, outputPerMTok: 1000 }] as any };
+    const failing = () =>
+      setup(new StubChatModel({ replies, whitespaceAfter: 0, pieceSize: 500 }), activityOptions({ degenerateOutputChars: 4000, maxRetries: 1 }));
+
+    it('through the wrapped tracer: two requests, both attempts priced', async () => {
+      const budget = new ResearchBudget(limits, priced);
+      const { tracer, runnable } = failing();
+      await expect(budget.wrapTracer(tracer).traceStructuredStream<any>(INPUT, MESSAGES, runnable)).rejects.toBeInstanceOf(LlmTimeoutError);
+      expect(budget.llmCalls).toBe(2);
+      expect(budget.costUsd).toBeCloseTo(2, 1);
+    });
+
+    it('when the cap refuses the retry: one request, its attempt priced', async () => {
+      const budget = new ResearchBudget({ ...limits, maxLlmCalls: 1 }, priced);
+      const { tracer, runnable } = failing();
+      await expect(budget.wrapTracer(tracer).traceStructuredStream<any>(INPUT, MESSAGES, runnable)).rejects.toMatchObject({ name: 'ResearchBudgetStopError' });
+      expect(budget.llmCalls).toBe(1);
+      expect(budget.costUsd).toBeCloseTo(1, 1);
+    });
+
+    it('from the traces of the plain tracer', async () => {
+      const budget = new ResearchBudget(limits, priced);
+      const { tracer, runnable } = failing();
+      await tracer.traceStructuredStream<any>(INPUT, MESSAGES, runnable).catch(() => undefined);
+      budget.recordTraces(tracer.getTraces());
+      expect(budget.costUsd).toBeCloseTo(2, 1);
+    });
   });
 });
 

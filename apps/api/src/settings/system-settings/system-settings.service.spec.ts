@@ -289,7 +289,7 @@ describe('SystemSettingsService', () => {
       (mockPrisma.systemSettings.update as jest.Mock).mockImplementation(async ({ data }: any) => ({ ...stored, value: data.value, version: 2 }));
       mockPrisma.auditEvent.create.mockResolvedValue({} as any);
       const out = await service.patchSettings({ dataAgent: { llm: { maxOutputTokens: 8000 } } } as any, mockUserId);
-      expect(out.dataAgent.llm).toEqual({ callTimeoutSeconds: 60, maxOutputTokens: 8000 });
+      expect(out.dataAgent.llm).toEqual({ callTimeoutSeconds: 60, callMaxSeconds: 300, degenerateOutputChars: 4000, maxOutputTokens: 8000 });
     });
 
     it('should return the retention period as stored, not resolved (DIAG.5, #519)', async () => {

@@ -362,7 +362,7 @@ export function createExecutorNode(
             const { response } = await tracer.trace<any>(
               { phase: 'executor', stepId: step.id, purpose: kind === 'write' ? `combine_step_${step.id}` : `sql_repair_combine_step_${step.id}`, structuredOutput: false },
               messages,
-              () => model.invoke(messages),
+              (options) => model.invoke(messages, options),
             );
             nodeTokens = mergeTokenUsage(nodeTokens, extractTokenUsage(response));
             return extractTextContent(response.content);
@@ -559,7 +559,7 @@ export function createExecutorNode(
                 const { response: repairResponse } = await tracer.trace<any>(
                   { phase: 'executor', stepId: step.id, purpose: `sql_repair_step_${step.id}`, structuredOutput: false },
                   repairMessages,
-                  () => repairInvoker.invoke(repairMessages),
+                  (options) => repairInvoker.invoke(repairMessages, options),
                 );
                 nodeTokens = mergeTokenUsage(nodeTokens, extractTokenUsage(repairResponse));
                 let repairedSql = stripAddedLimit(
@@ -640,7 +640,7 @@ export function createExecutorNode(
                     const { response } = await tracer.trace<any>(
                       { phase: 'executor', stepId: step.id, purpose: 'empty_result_repair', structuredOutput: false },
                       messages,
-                      () => repairInvoker.invoke(messages),
+                      (options) => repairInvoker.invoke(messages, options),
                     );
                     nodeTokens = mergeTokenUsage(nodeTokens, extractTokenUsage(response));
                     return stripSqlFences(extractTextContent(response.content)) || null;
@@ -816,7 +816,7 @@ export function createExecutorNode(
             const { response: codeResponse } = await tracer.trace<any>(
               { phase: 'executor', stepId: step.id, purpose: `python_gen_step_${step.id}`, structuredOutput: false },
               codeMessages,
-              () => invoker.invoke(codeMessages),
+              (options) => invoker.invoke(codeMessages, options),
             );
             nodeTokens = mergeTokenUsage(nodeTokens, extractTokenUsage(codeResponse));
 

@@ -1,7 +1,7 @@
 // Live activity (DA5.1 #471, DA5.2 #472): `dataAgent.activity` and
 // `dataAgent.llm` in the system settings. The switch shows what the agent is
 // doing on the activity line; the slow-call warning, the reasoning summary and
-// the limits of one model call (time, and output tokens: #845) tune it. Ranges and defaults follow
+// the limits of one model call (time, blank output: #846, and output tokens: #845) tune it. Ranges and defaults follow
 // `activitySettingsSchema` and `dataAgentLlmSettingsSchema` in
 // apps/api/src/common/schemas/settings.schema.ts, which also checks them on save.
 import { Alert, Box, Button, FormControlLabel, Switch, TextField, Typography } from '@mui/material';
@@ -9,7 +9,7 @@ import { useEffect, useState } from 'react';
 import type { ActivitySettings, DataAgentLlmSettings } from '../../types';
 
 export const ACTIVITY_DEFAULTS: ActivitySettings = { enabled: true, slowCallSeconds: 30, reasoningSummary: { enabled: false } };
-export const LLM_DEFAULTS: DataAgentLlmSettings = { callTimeoutSeconds: 120, maxOutputTokens: 16000 };
+export const LLM_DEFAULTS: DataAgentLlmSettings = { callTimeoutSeconds: 120, callMaxSeconds: 300, degenerateOutputChars: 4000, maxOutputTokens: 16000 };
 
 export interface LiveActivityValue {
   activity: ActivitySettings;
@@ -27,6 +27,20 @@ export function callTimeoutError(text: string): string | null {
   const n = Number(text);
   const ok = text.trim() !== '' && Number.isInteger(n) && (n === 0 || (n >= 10 && n <= 1800));
   return ok ? null : '0 for no limit, or a whole number from 10 to 1800';
+}
+
+/** The error for the time limit of the whole reply, or null: 0 (no limit) or 30-3600. */
+export function callMaxError(text: string): string | null {
+  const n = Number(text);
+  const ok = text.trim() !== '' && Number.isInteger(n) && (n === 0 || (n >= 30 && n <= 3600));
+  return ok ? null : '0 for no limit, or a whole number from 30 to 3600';
+}
+
+/** The error for the blank characters in a row, or null: 0 (not checked) or 500-100,000. */
+export function degenerateOutputError(text: string): string | null {
+  const n = Number(text);
+  const ok = text.trim() !== '' && Number.isInteger(n) && (n === 0 || (n >= 500 && n <= 100000));
+  return ok ? null : '0 for no limit, or a whole number from 500 to 100,000';
 }
 
 /** The error for the output token limit, or null: 0 (no limit) or 1,000-128,000. */
@@ -56,6 +70,8 @@ export function LiveActivitySettingsForm({ activity, llm, onSave, disabled }: Li
   const [summary, setSummary] = useState(current.activity.reasoningSummary.enabled);
   const [slowText, setSlowText] = useState(String(current.activity.slowCallSeconds));
   const [timeoutText, setTimeoutText] = useState(String(current.llm.callTimeoutSeconds));
+  const [maxText, setMaxText] = useState(String(current.llm.callMaxSeconds));
+  const [blankText, setBlankText] = useState(String(current.llm.degenerateOutputChars));
   const [tokensText, setTokensText] = useState(String(current.llm.maxOutputTokens));
   const [isSaving, setIsSaving] = useState(false);
 
@@ -64,22 +80,33 @@ export function LiveActivitySettingsForm({ activity, llm, onSave, disabled }: Li
     setSummary(current.activity.reasoningSummary.enabled);
     setSlowText(String(current.activity.slowCallSeconds));
     setTimeoutText(String(current.llm.callTimeoutSeconds));
+    setMaxText(String(current.llm.callMaxSeconds));
+    setBlankText(String(current.llm.degenerateOutputChars));
     setTokensText(String(current.llm.maxOutputTokens));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activity, llm]);
 
   const slowErr = slowCallError(slowText);
   const timeoutErr = callTimeoutError(timeoutText);
+  const maxErr = callMaxError(maxText);
+  const blankErr = degenerateOutputError(blankText);
   const tokensErr = maxOutputTokensError(tokensText);
   const next: LiveActivityValue = {
     activity: { enabled, slowCallSeconds: Number(slowText), reasoningSummary: { enabled: summary } },
-    llm: { callTimeoutSeconds: Number(timeoutText), maxOutputTokens: Number(tokensText) },
+    llm: {
+      callTimeoutSeconds: Number(timeoutText),
+      callMaxSeconds: Number(maxText),
+      degenerateOutputChars: Number(blankText),
+      maxOutputTokens: Number(tokensText),
+    },
   };
   const hasChanges =
     next.activity.enabled !== current.activity.enabled ||
     next.activity.slowCallSeconds !== current.activity.slowCallSeconds ||
     next.activity.reasoningSummary.enabled !== current.activity.reasoningSummary.enabled ||
     next.llm.callTimeoutSeconds !== current.llm.callTimeoutSeconds ||
+    next.llm.callMaxSeconds !== current.llm.callMaxSeconds ||
+    next.llm.degenerateOutputChars !== current.llm.degenerateOutputChars ||
     next.llm.maxOutputTokens !== current.llm.maxOutputTokens;
 
   const handleSave = async () => {
@@ -139,8 +166,30 @@ export function LiveActivitySettingsForm({ activity, llm, onSave, disabled }: Li
           onChange={(e) => setTimeoutText(e.target.value)}
           disabled={disabled}
           error={timeoutErr !== null}
-          helperText={timeoutErr ?? 'A call that takes longer is tried again, then the answer stops (0 = no limit, else 10 to 1800)'}
+          helperText={timeoutErr ?? 'A call that sends nothing for this long is tried again, then the answer stops (0 = no limit, else 10 to 1800)'}
           inputProps={{ min: 0, max: 1800, step: 1 }}
+          fullWidth
+        />
+        <TextField
+          label="Total time limit of a model call (s)"
+          type="number"
+          value={maxText}
+          onChange={(e) => setMaxText(e.target.value)}
+          disabled={disabled}
+          error={maxErr !== null}
+          helperText={maxErr ?? 'Also stops a call that keeps sending text (0 = no limit, else 30 to 3600)'}
+          inputProps={{ min: 0, max: 3600, step: 1 }}
+          fullWidth
+        />
+        <TextField
+          label="Blank characters before a call is stopped"
+          type="number"
+          value={blankText}
+          onChange={(e) => setBlankText(e.target.value)}
+          disabled={disabled}
+          error={blankErr !== null}
+          helperText={blankErr ?? 'A reply with this many spaces and line breaks in a row is stuck (0 = no limit, else 500 to 100,000)'}
+          inputProps={{ min: 0, max: 100000, step: 1 }}
           fullWidth
         />
         <TextField
@@ -160,7 +209,7 @@ export function LiveActivitySettingsForm({ activity, llm, onSave, disabled }: Li
         <Button
           variant="contained"
           onClick={() => void handleSave()}
-          disabled={disabled || !hasChanges || slowErr !== null || timeoutErr !== null || tokensErr !== null || isSaving}
+          disabled={disabled || !hasChanges || slowErr !== null || timeoutErr !== null || maxErr !== null || blankErr !== null || tokensErr !== null || isSaving}
           sx={{ minHeight: 44, width: { xs: '100%', sm: 'auto' } }}
         >
           {isSaving ? 'Saving...' : 'Save Changes'}

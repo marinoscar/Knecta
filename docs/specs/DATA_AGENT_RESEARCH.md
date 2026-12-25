@@ -793,9 +793,9 @@ The `activity` event of DATA_AGENT.md section 11 is sent in Deep research too. I
 | `combine_started` | `research_combine` | `inputs`, `engine` (`duckdb` or `warehouse`) | When a combine starts |
 | `corroboration_checked` | `research_corroborate` | `findingId`, `status` | Once per finding after corroboration, with the finding's `subQuestionId` |
 
-The model-call kinds (`llm_sent`, `llm_field`, `llm_slow`, `llm_retry`, `llm_timeout`, ...) of a sub-run carry its `subQuestionId`. A streamed structured call counts once toward `maxLlmCalls` and `budgetUsd`; each retry counts as a call and is refused when the cap is reached.
+The model-call kinds (`llm_sent`, `llm_field`, `llm_slow`, `llm_retry`, `llm_timeout`, ...) of a sub-run carry its `subQuestionId`. A streamed structured call counts once toward `maxLlmCalls` and `budgetUsd`; each retry counts as a call and is refused when the cap is reached. What a failed or stopped attempt spent counts toward `budgetUsd` too, estimated when the provider reported no usage (DA6.2, #846).
 
-**Time limit.** A model call past `dataAgent.llm.callTimeoutSeconds` inside a sub-question ends that sub-question `not_answerable` with reason `llm_timeout` and a caveat; the run continues to corroboration and the report. A time-out in the scope, reflection or report stage fails the message (`message_error` with `code: 'llm_timeout'` and `phase`).
+**Time limit.** A model call whose last attempt is stopped inside a sub-question (`dataAgent.llm.callTimeoutSeconds` without a fragment, `callMaxSeconds` in all, or `degenerateOutputChars` blank characters in a row; [DATA_AGENT.md](DATA_AGENT.md) section 11, "Model call time limit") ends that sub-question `not_answerable` with reason `llm_timeout` and a caveat; the run continues to corroboration and the report. A time-out in the scope, reflection or report stage fails the message (`message_error` with `code: 'llm_timeout'` and `phase`).
 
 ### Other events
 
