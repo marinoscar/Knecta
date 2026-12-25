@@ -8,6 +8,7 @@ import {
   isTokenExpired,
 } from './auth-store.js';
 import { refreshAccessToken } from './device-flow.js';
+import { throwIfOverBudget } from './token-budget.js';
 
 /**
  * API request options
@@ -69,6 +70,8 @@ export async function apiRequest(
     throw new Error('Session expired. Please login again: app auth login');
   }
 
+  await throwIfOverBudget(response);
+
   return response;
 }
 
@@ -121,6 +124,8 @@ export async function apiUploadFile(
   if (response.status === 401) {
     throw new Error('Session expired. Please login again: app auth login');
   }
+
+  await throwIfOverBudget(response);
 
   return response;
 }
