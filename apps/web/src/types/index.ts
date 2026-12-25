@@ -1,6 +1,7 @@
 import type { McpSystemSettings } from './oauth';
 import type { UserSignInMethod } from './account-security';
 import type { ContextPartInput } from '../services/semanticModelSuggestions';
+import type { JobProgressView } from './jobProgress';
 
 export interface Role {
   name: string;
@@ -870,8 +871,8 @@ export type VerifiedQueryValidation =
 export interface OntologyValueIndexStatus {
   ontologyId: string;
   enabled: boolean;
-  state: 'idle' | 'running';
-  progress: { fieldsDone: number; fieldsTotal: number; startedAt: string } | null;
+  /** The last refresh, running or ended (#825); null when there was none. One step, counted in fields. */
+  refresh: JobProgressView | null;
   lastRefreshedAt: string | null;
   fieldsIndexed: number;
   fieldsSkipped: number;

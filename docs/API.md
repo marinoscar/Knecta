@@ -3229,7 +3229,7 @@ In the second case `build.percent` starts from the steps that are done (for exam
 - 409 Conflict - Code `NOTHING_TO_RETRY`: the ontology is `ready` and no step of its last build failed
 
 #### GET /ontologies/:id/values
-The ontology's value index (DA2.14): whether it is on, the running build's progress, the last refresh time and, per text field, whether it is indexed (with its distinct count) or why it was skipped. **Never returns the stored values.**
+The ontology's value index (DA2.14): whether it is on, the last refresh with its progress and outcome, the last refresh time and, per text field, whether it is indexed (with its distinct count) or why it was skipped. **Never returns the stored values.**
 
 **Permission:** `ontologies:read`
 
@@ -3241,6 +3241,21 @@ The ontology's value index (DA2.14): whether it is on, the running build's progr
     "enabled": true,
     "state": "running",
     "progress": { "fieldsDone": 14, "fieldsTotal": 52, "startedAt": "2026-12-14T10:00:00.000Z" },
+    "refresh": {
+      "kind": "value_refresh",
+      "status": "running",
+      "percent": 26,
+      "stepIndex": 1,
+      "stepCount": 1,
+      "steps": [{ "key": "index_fields", "state": "running", "done": 14, "total": 52, "errorCode": null }],
+      "startedAt": "2026-12-14T10:00:00.000Z",
+      "finishedAt": null,
+      "updatedAt": "2026-12-14T10:00:20.000Z",
+      "startedBy": { "id": "uuid", "name": "María García" },
+      "errorCode": null,
+      "canCancel": false,
+      "canRetry": false
+    },
     "lastRefreshedAt": "2026-12-13T09:00:00.000Z",
     "fieldsIndexed": 12,
     "fieldsSkipped": 40,
@@ -3252,13 +3267,26 @@ The ontology's value index (DA2.14): whether it is on, the running build's progr
 }
 ```
 
+`refresh` is the last refresh, started on demand or after a create or rebuild, whichever API process runs it; `null` when there was none. It is stored, so it survives a restart. `state` and `progress` report only a running one.
+
+| `refresh` field | Content |
+|---|---|
+| `status` | `running`, `completed`, `failed` or `cancelled` (the ontology is being deleted, or the value index was switched off) |
+| `steps` | One, `index_fields`: `done` of `total` fields. `total` is counted once, at the start |
+| `errorCode` | For `failed`: `interrupted` (its process stopped, or gave no sign of life for 2 minutes), `model_source_missing` or `internal`. Else `null` |
+| `startedBy` | `null` for the refresh after a create or rebuild |
+| `canCancel` | Always `false` |
+| `canRetry` | `true` when it `failed` or was `cancelled`, the index is on and the ontology is `ready`. Retry with `POST .../values/refresh` |
+
+It never holds a value, a field name or a database message.
+
 A field of a query over several connections is skipped with `reasonSkipped: "input_too_large"` when a table it reads has more rows than `dataAgent.research.intermediateRowCap`.
 
 **Error Cases:**
 - 404 Not Found - Ontology not found
 
 #### POST /ontologies/:id/values/refresh
-Start a background build of the value index: distinct values of low-cardinality text fields are read from the warehouse (read-only) and stored for filter-literal matching. Builds also run after ontology create and rebuild. Poll `GET /ontologies/:id/values` for progress.
+Start a background refresh of the value index: distinct values of low-cardinality text fields are read from the warehouse (read-only) and stored for filter-literal matching. Refreshes also run after ontology create and rebuild. Poll `GET /ontologies/:id/values` for progress.
 
 **Permission:** `ontologies:write`
 
@@ -3270,7 +3298,7 @@ Start a background build of the value index: distinct values of low-cardinality 
 - 400 Bad Request - The value index is switched off (`dataAgent.valueIndex.enabled`), or the ontology is not `ready`
 - 403 Forbidden - Missing `ontologies:write`
 - 404 Not Found - Ontology not found
-- 409 Conflict - A build already runs for this ontology, or `ONTOLOGY_DELETING`
+- 409 Conflict - Code `VALUE_INDEX_REFRESHING`: a refresh of this ontology is already running, in any API process. Or `ONTOLOGY_DELETING`
 
 #### Verified queries (DA2.15)
 
