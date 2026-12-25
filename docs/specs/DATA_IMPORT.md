@@ -753,6 +753,10 @@ The code is in `progress.errorCode` (and the deprecated `progress.code`), the st
 
 ![The Data Import list with search, a status filter and three imports showing file, type, status, rows and size](../ux/screenshots/web-data-imports-desktop-dark.png)
 
+![An import at step 2 of 4: the percentage, the four steps with tables and rows converted, and Cancel the import](../ux/screenshots/web-data-import-running-desktop-dark.png)
+
+**Screenshots** (dark and light, desktop and phone): `docs/ux/screenshots/web-data-import-*.png`: `running`, `running-again` (over earlier tables), `connection-lost`, `partial`, `failed`, `cancelled` and `done`.
+
 ### Component Reference
 
 All in `apps/web/src/components/data-imports/`: `DataImportFileUpload` (drag and drop), `CsvConfigPanel`, `ExcelSheetSelector`, `ImportPreview`, `ImportProgressCard` (progress, lost connection, Cancel, Try again and outcome of the followed run), `DataImportStatusChip`. The words and step titles of a run are in `importText.ts`.
@@ -768,7 +772,7 @@ All in `apps/web/src/components/data-imports/`: `DataImportFileUpload` (drag and
 
 `useDataImportRun` polls `GET /api/data-imports/runs/:runId` (`usePolling`) for the whole life of a run; the run needs nothing from the page to go on, and `ConnectionNotice` shows when several polls fail. A 409 `IMPORT_RUN_IN_PROGRESS` on create (or no answer) makes the page follow the run that is already live.
 
-`DataImportDetailPage` follows the import's live run, whoever started it, so a reload shows its progress. A person without `data_imports:write` only watches. A failed run shows `ErrorBanner` with "Try again"; Cancel is on the progress view and asks first (`useConfirm`).
+`DataImportDetailPage` follows the import's live run, whoever started it, so a reload shows its progress. A person without `data_imports:write` only watches. A run that ended short stays on its card with the reason and "Try again"; Cancel is on the progress view and asks first (`useConfirm`).
 
 ---
 

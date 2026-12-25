@@ -136,6 +136,10 @@ The **Regenerate** dialog names the context the run will read, for example who s
 
 <img src="../ux/screenshots/web-semantic-model-regenerate-context-desktop-dark.png" alt="Regenerate dialog with a line naming the context the run reads and a Context button" width="100%">
 
+While a regeneration runs, the model's page shows the step and the percentage, with **See progress**.
+
+<img src="../ux/screenshots/web-semantic-model-regeneration-status-desktop-dark.png" alt="Semantic model page with the status of a running regeneration: percentage, bar, current step and See progress" width="100%">
+
 ## Relationships between connections
 
 A model can use tables from more than one connection, for example customers from your sales system and invoices from your accounting system. No database holds both, so nothing says how they are linked. Knecta looks for keys that may be the same, then compares a sample of their values. It stores counts, never the values. Building and asking questions of such a model is covered in [semantic models across several connections](SEMANTIC-MODELS-ACROSS-CONNECTIONS.md).

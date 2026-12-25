@@ -66,6 +66,10 @@ A check-up runs in the background: you can leave or close the page and come back
 
 While it runs, the tab shows its steps: which are done, which one is running and which wait, with a percentage, the time elapsed and who started it (or "Scheduled"). A full examination also counts the relationships, metrics and verified queries it has tested ("86 of 200"). The top of the ontology page shows that a check-up is running when you are on another tab.
 
+<p align="center">
+  <img src="../ux/screenshots/web-ontology-doctor-running-full-desktop-dark.png" alt="Doctor tab during a full examination: the percentage, the steps with their counts and Stop the check-up" width="80%">
+</p>
+
 **Stop the check-up** asks you to confirm, and the check-up stops within a few seconds in most cases. A stopped check-up has no findings; the earlier diagnosis stays. If Knecta restarts while a check-up runs, it ends as interrupted and is not resumed: run it again. In **History**, open a check-up that was stopped or failed to see the step it stopped at and why.
 
 The **Semantic model** card of a quick check-up may say that some relationships and metrics have never been checked. That does not change the verdict; a full examination tests them.

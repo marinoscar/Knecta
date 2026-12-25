@@ -304,6 +304,8 @@ Any step or job can also carry `internal` (an unexpected error) or `interrupted`
 
 **Uninstalls** (suite, generated variant, public pack) answer 202 and run in the background. A suite or pack is `uninstalling` until its row is gone (`not_installed`), or `failed`; the same request goes on with what is left, and a step whose target is already gone is `skipped`. Whatever would refuse an uninstall (a live benchmark, something else using the connection or a model) is checked before anything is removed.
 
+![A suite being uninstalled: the steps, what is already removed and the current step](../ux/screenshots/web-benchmarks-suite-uninstalling-desktop-dark.png)
+
 **Claim and sweep.** A job has a claim token and a heartbeat. Any API process ends one whose claim was given back or whose heartbeat is over 2 minutes old; a job with a recent heartbeat is left alone. An ended suite or pack operation leaves the install `failed` (Retry starts it again through every step); a generated variant goes back to `ready` or `failed` as in §4.3. A busy install with no job (started by a version before #829) is failed after an hour without a write. Component checks use the same rule for a run, which ends `failed` with `interrupted`.
 
 ## 5. Editing the suite and restoring factory settings
