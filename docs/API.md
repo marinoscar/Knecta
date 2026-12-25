@@ -5139,15 +5139,18 @@ Routes limited in the API process today include `POST /api/auth/login` (10 per c
 
 ## Swagger/OpenAPI Documentation
 
-Interactive API documentation with request/response examples is available at:
+- **Page (Swagger UI):** http://localhost:8319/api/docs
+- **Machine-readable document:** http://localhost:8319/api/openapi.json
 
-**Development:** http://localhost:8319/api/docs
+The page lets you browse the endpoints, see request schemas and try calls with a bearer token.
 
-The Swagger UI allows you to:
-- Explore all endpoints
-- View request/response schemas
-- Test API calls directly from the browser
-- Authenticate with JWT tokens
+The document's title is "Knecta API". Its version is the deployed git commit, or `not-recorded` when the build did not record one.
+
+Request bodies, query parameters and path parameters typed with a `createZodDto` class are described from the same Zod schema that validates the request, so a new DTO of this kind needs no hand-written schema. Anything else must be described by hand.
+
+DTO class names must be unique across the API: two classes with the same name share one schema component, and one overwrites the other. `apps/api/test/openapi/openapi-document.spec.ts` guards these rules.
+
+Response schemas are still incomplete ([#810](https://github.com/marinoscar/knecta/issues/810)).
 
 ---
 
