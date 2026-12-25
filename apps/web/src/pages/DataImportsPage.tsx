@@ -26,11 +26,15 @@ import {
 } from '@mui/icons-material';
 import { useDataImports } from '../hooks/useDataImports';
 import { usePermissions } from '../hooks/usePermissions';
-import { DataImportStatusChip } from '../components/data-imports/DataImportStatusChip';
+import { usePolling } from '../hooks/usePolling';
+import { importJobStatus } from '../components/data-imports/importText';
 import type { DataImport, DataImportStatus } from '../types';
 import {
+  CATCHES_UP,
+  ConnectionNotice,
   EmptyState,
   ErrorBanner,
+  JobStatusCompact,
   ListSkeleton,
   PageContainer,
   PageHeader,
@@ -101,6 +105,11 @@ export default function DataImportsPage() {
     });
   }, [page, pageSize, search, statusFilter, fetchImports]);
 
+  // "Importing" with no live run: one is about to appear, or its end is being written
+  const { failing } = usePolling(() => fetchImports(currentParams(), { silent: true }), {
+    active: imports.some((imp) => imp.liveRun || imp.status === 'importing'),
+  });
+
   const handlePageChange = (_: unknown, newPage: number) => {
     fetchImports({ ...currentParams(), page: newPage + 1 });
   };
@@ -170,7 +179,7 @@ export default function DataImportsPage() {
       ),
     },
     { key: 'type', header: 'Type', render: typeChip },
-    { key: 'status', header: 'Status', render: (imp) => <DataImportStatusChip status={imp.status} /> },
+    { key: 'status', header: 'Status', render: (imp) => <JobStatusCompact {...importJobStatus(imp)} /> },
     { key: 'rows', header: 'Rows', align: 'right', render: formatRows },
     { key: 'size', header: 'Size', align: 'right', render: (imp) => formatBytes(imp.totalSizeBytes) },
     { key: 'created', header: 'Created', hideBelow: 'lg', render: (imp) => formatDate(imp.createdAt) },
@@ -189,8 +198,13 @@ export default function DataImportsPage() {
               {imp.sourceFileName}
             </Typography>
           </Box>
-          <DataImportStatusChip status={imp.status} />
+          {!imp.liveRun && <JobStatusCompact {...importJobStatus(imp)} />}
         </Stack>
+        {imp.liveRun && (
+          <Box sx={{ mt: 1.5 }}>
+            <JobStatusCompact {...importJobStatus(imp)} fullWidth />
+          </Box>
+        )}
         <Stack direction="row" spacing={1} useFlexGap sx={{ mt: 1, flexWrap: 'wrap', alignItems: 'center' }}>
           {typeChip(imp)}
           <Typography variant="body2" color="text.secondary">
@@ -249,6 +263,7 @@ export default function DataImportsPage() {
       </Stack>
 
       <ErrorBanner error={error} onRetry={() => fetchImports(currentParams())} />
+      {failing && <ConnectionNotice>This does not stop an import. {CATCHES_UP}</ConnectionNotice>}
 
       {showSkeleton && <ListSkeleton rows={5} />}
 

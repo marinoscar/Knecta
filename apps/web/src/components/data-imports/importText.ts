@@ -1,0 +1,126 @@
+// Every word about an import run (#823): its steps, how it ended, and its line in the list.
+import type { DataImport, DataImportProgress, DataImportRun, ImportStepKey } from '../../types';
+import type { JobProgressStep } from '../../types/jobProgress';
+import { CATCHES_UP, type JobStatusCompactProps, type ProgressStep } from '../../ui';
+import { formatElapsed } from '../benchmarks/format';
+import { formatCount } from '../ontologies/build/buildText';
+import { startedText } from '../ontologies/deletion/deletionText';
+
+const STEP: Record<ImportStepKey, { title: string; detail: string; unit: string | null }> = {
+  parsing: { title: 'Read the file', detail: 'Sheets, headers and column types', unit: 'sheets' },
+  converting: { title: 'Convert to tables', detail: 'One table per sheet', unit: 'tables' },
+  uploading: { title: 'Store the tables', detail: 'Saved where the Data Agent can query them', unit: 'tables' },
+  connecting: { title: 'Create the connection', detail: 'So a semantic model can be built on the tables', unit: null },
+};
+
+const stepWords = (key: string) => STEP[key as ImportStepKey] ?? { title: 'Work on the file', detail: '', unit: null };
+
+export const IMPORT_TEXT = {
+  connectionLost: `This does not stop the import. ${CATCHES_UP}`,
+  footer: 'You can leave this page or close the browser: the import continues. If Knecta restarts, the import stops and you can try it again.',
+  phoneFooter: 'You can leave this page: the import continues.',
+  /** While an import runs again, and after one that gave no result. */
+  keepsTables: 'The tables of the last import stay in use until a new one ends well.',
+  waiting: 'Waiting to start',
+};
+
+/** "3 of 7"; null for a single one, or before it is counted. */
+const countOf = ({ done, total }: JobProgressStep): string | null =>
+  total !== null && total > 1 ? `${formatCount(done ?? 0)} of ${formatCount(total)}` : null;
+
+function stepStateText(step: JobProgressStep, rowsDone: number): string {
+  const { unit } = stepWords(step.key);
+  const rows = step.key === 'converting' && rowsDone > 0 ? `${formatCount(rowsDone)} rows` : null;
+  const count = unit && countOf(step) ? `${countOf(step)} ${unit}` : null;
+  switch (step.state) {
+    case 'done':
+      return ['Done', unit && (step.total ?? 0) > 1 ? `${formatCount(step.total!)} ${unit}` : null, rows].filter(Boolean).join(' · ');
+    case 'running':
+      return [count, rows].filter(Boolean).join(' · ') || 'Working';
+    case 'failed':
+      return count ? `Stopped at ${count}` : 'Failed';
+    case 'skipped':
+      return 'Skipped';
+    default:
+      return 'Waiting';
+  }
+}
+
+/** The steps of a run as the card shows them. `wide`: there is room for what each step does. */
+export function importSteps({ status, steps, rowsDone }: DataImportProgress, wide: boolean): ProgressStep[] {
+  return steps.map((step) => {
+    const { title, detail } = stepWords(step.key);
+    // Some tables failed and the import went on with the others
+    const partial = status === 'partial' && step.state === 'failed';
+    const missing = (step.total ?? 0) - (step.done ?? 0);
+    return {
+      key: step.key,
+      title,
+      state: step.state,
+      stateText: partial ? `${countOf(step) ?? '0'} tables` : stepStateText(step, rowsDone),
+      detail: partial ? `${formatCount(missing)} ${missing === 1 ? 'table' : 'tables'} could not be converted` : wide ? detail : null,
+      percent: step.state === 'running' && countOf(step) ? ((step.done ?? 0) / step.total!) * 100 : null,
+    };
+  });
+}
+
+/** "Step 2 of 4", or that it waits. */
+const stepOf = ({ status, stepIndex, stepCount }: DataImportProgress): string =>
+  status === 'queued' ? IMPORT_TEXT.waiting : `Step ${stepIndex} of ${stepCount}`;
+
+const currentStep = ({ status, stepIndex, steps }: DataImportProgress): string | null =>
+  status === 'queued' || !steps[stepIndex - 1] ? null : stepWords(steps[stepIndex - 1].key).title;
+
+function tookText({ startedAt, finishedAt }: DataImportProgress): string {
+  const ms = finishedAt ? new Date(finishedAt).getTime() - new Date(startedAt).getTime() : NaN;
+  return Number.isNaN(ms) ? '' : ` · Took ${formatElapsed(Math.max(0, ms))}`;
+}
+
+export interface ImportCardText {
+  title: string;
+  status: string;
+  statusDetail: string | null;
+  tone: 'error' | 'warning' | null;
+}
+
+/** The title of the card and the line under it. */
+export function importCardText({ progress, errorMessage }: Pick<DataImportRun, 'progress' | 'errorMessage'>): ImportCardText {
+  const tables = progress.steps.find((step) => step.key === 'converting');
+  switch (progress.status) {
+    case 'failed':
+    case 'stopped':
+      return { title: 'The import failed', status: errorMessage || 'Something went wrong on the server. Try again.', statusDetail: null, tone: 'error' };
+    case 'cancelled':
+      return { title: 'The import was cancelled', status: 'What it had converted was not kept.', statusDetail: null, tone: null };
+    case 'partial':
+      return {
+        title: 'Some tables were not imported',
+        status: `${tables ? `${countOf(tables)} tables were imported.` : 'The others were imported.'} Check the sheets that are missing, then try again.`,
+        statusDetail: null,
+        tone: 'warning',
+      };
+    case 'completed': {
+      if (tables?.total === 0) return { title: 'Nothing was imported', status: 'The file has no table to import.', statusDetail: null, tone: 'warning' };
+      const counts = tables?.total ? `${formatCount(tables.total)} ${tables.total === 1 ? 'table' : 'tables'} · ${formatCount(progress.rowsDone)} rows` : 'All tables were imported';
+      return { title: 'The import is complete', status: `${counts}${tookText(progress)}`, statusDetail: null, tone: null };
+    }
+    default:
+      return { title: 'Importing this file', status: stepOf(progress), statusDetail: currentStep(progress), tone: null };
+  }
+}
+
+/** "Started by Lucía Fernández at 09:15". */
+export const importStartedText = ({ startedAt, startedBy }: DataImportProgress): string =>
+  startedText({ startedAt, startedBy: startedBy && { id: startedBy.id, displayName: startedBy.name } });
+
+/** An import's status for `JobStatusCompact`: how far its live run is, else its own status. */
+export function importJobStatus({ name, status, liveRun }: Pick<DataImport, 'name' | 'status' | 'liveRun'>): JobStatusCompactProps {
+  if (!liveRun) return { status };
+  const { progress } = liveRun;
+  return {
+    status: 'importing',
+    line: [stepOf(progress), currentStep(progress)].filter(Boolean).join(' · '),
+    percent: progress.percent,
+    percentLabel: `Progress of the import of ${name}`,
+  };
+}

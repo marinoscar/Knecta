@@ -42,22 +42,21 @@ vi.mock('../../hooks/usePermissions', () => ({
 }));
 
 // ------------------------------------------------------------------
-// SSE hook mock — not relevant for these tests
+// Run hook mock — not relevant for these tests
 // ------------------------------------------------------------------
 
 vi.mock('../../hooks/useDataImportRun', async () => {
   // One object: the functions of the hook are the same on every render
   const following = {
     run: null,
-    events: [],
     isLive: false,
     connectionLost: false,
-    startError: null,
+    lastSuccessAt: null,
+    isStarting: false,
     cancelError: null,
     isCancelling: false,
     start: vi.fn(),
     follow: vi.fn(),
-    retryStart: vi.fn(),
     cancel: vi.fn(),
   };
   return { ...(await vi.importActual('../../hooks/useDataImportRun')), useDataImportRun: () => following };

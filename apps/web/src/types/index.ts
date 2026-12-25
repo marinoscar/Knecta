@@ -2182,7 +2182,7 @@ export interface DataImportRun {
   importId: string;
   status: DataImportRunStatus;
   currentPhase: string | null;
-  progress: DataImportProgress | null;
+  progress: DataImportProgress;
   config: DataImportConfig | null;
   errorMessage: string | null;
   startedAt: string | null;
@@ -2192,24 +2192,12 @@ export interface DataImportRun {
   updatedAt: string;
 }
 
-/**
- * The job view of the run (#823) with `rowsDone`. `phase`, `tablesDone`,
- * `tablesTotal` and `code` are deprecated: `steps` and `errorCode` say the same.
- */
-export interface DataImportProgress extends Partial<JobProgressView> {
-  phase?: string | null;
-  tablesDone?: number;
-  tablesTotal?: number;
-  rowsDone?: number;
-  /** Why the run ended early. */
-  code?: string;
-}
+export type ImportStepKey = 'parsing' | 'converting' | 'uploading' | 'connecting';
 
-export interface DataImportStreamEvent {
-  type: 'phase_start' | 'phase_complete' | 'table_start' | 'table_complete' | 'table_error' | 'progress' | 'run_complete' | 'run_error';
-  data: Record<string, unknown>;
-  timestamp: string;
-  [key: string]: unknown;
+/** The job view of an import run (#823). Its steps have the keys of `ImportStepKey`. */
+export interface DataImportProgress extends JobProgressView {
+  /** Rows converted so far, of all tables. */
+  rowsDone: number;
 }
 
 export interface DataImportsResponse {

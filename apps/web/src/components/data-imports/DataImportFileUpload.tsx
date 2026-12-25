@@ -20,10 +20,12 @@ const ACCEPTED_TYPES = [
   'application/vnd.ms-excel',
 ];
 
-const MAX_FILE_SIZE_MB = 500;
+/** What the API accepts. */
+const MAX_FILE_SIZE_MB = 100;
 
 interface DataImportFileUploadProps {
   onFileSelected: (file: File) => void;
+  /** How much of the file has been sent, 0 to 100; then Knecta reads it. */
   uploadProgress?: number | null;
   isUploading?: boolean;
   disabled?: boolean;
@@ -100,6 +102,8 @@ export function DataImportFileUpload({
     [handleFile],
   );
 
+  const sending = uploadProgress != null && uploadProgress < 100;
+  const uploadText = uploadProgress === 100 ? 'Reading the file…' : 'Uploading…';
   const isInteractive = !disabled && !isUploading;
 
   return (
@@ -178,17 +182,18 @@ export function DataImportFileUpload({
         <Box sx={{ mt: 2 }}>
           <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 0.5 }}>
             <Typography variant="body2" color="text.secondary">
-              Uploading...
+              {uploadText}
             </Typography>
-            {uploadProgress != null && (
+            {sending && (
               <Typography variant="body2" color="text.secondary">
                 {uploadProgress}%
               </Typography>
             )}
           </Box>
           <LinearProgress
-            variant={uploadProgress != null ? 'determinate' : 'indeterminate'}
-            value={uploadProgress ?? undefined}
+            variant={sending ? 'determinate' : 'indeterminate'}
+            value={sending ? uploadProgress : undefined}
+            aria-label={uploadText}
             sx={{ height: 6, borderRadius: 3 }}
           />
         </Box>
