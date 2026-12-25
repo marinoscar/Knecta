@@ -19,8 +19,9 @@ This document describes the testing strategy, frameworks, and conventions used i
 13. [Ontology Build Scale Check](#ontology-build-scale-check-epic-690)
 14. [Ontology Doctor Tests](#ontology-doctor-tests-epic-565)
 15. [Semantic Model Authoring Tests](#semantic-model-authoring-tests-epic-618)
-16. [Test Configuration](#test-configuration)
-17. [Best Practices](#best-practices)
+16. [Long-running Work](#long-running-work)
+17. [Test Configuration](#test-configuration)
+18. [Best Practices](#best-practices)
 
 ## Testing Framework Overview
 
@@ -973,7 +974,7 @@ npm test -- password-login.integration.spec.ts
 
 ### Password sign-in end to end
 
-Two layers run the whole password feature (AUTH.11, #392, epic #381) against a real PostgreSQL server: four opt-in API specs, and a browser test that drives the real web app. CI runs both in the `password-e2e` job of `.github/workflows/ci.yml`, on pull requests that touch the API or the web app.
+Two layers run the whole password feature (AUTH.11, #392, epic #381) against a real PostgreSQL server: four opt-in API specs, and a browser test that drives the real web app. CI runs both in the `password-e2e` job of `.github/workflows/ci.yml`, on pull requests that touch the API, the web app or these files.
 
 #### API specs on PostgreSQL (opt-in)
 
@@ -1334,6 +1335,38 @@ DRIVER_NAMES_IT_DATABASE=it740 POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 \
   POSTGRES_USER=postgres POSTGRES_PASSWORD=postgres \
   npx jest --config ./test/jest.config.js driver-names.pg
 ```
+
+## Long-running Work
+
+### In the browser: a dropped network and a reload (#832, epic #812)
+
+A real browser drives the web app against a throwaway stack and, in the middle of a background process, loses the network or reloads the page. Five processes: semantic model generation, a data import, an ontology build, an Ontology Doctor check-up and a Deep research answer.
+
+```bash
+xvfb-run -a node scripts/e2e/long-running.mjs            # build what is missing, then run
+xvfb-run -a node scripts/e2e/long-running.mjs --build    # rebuild the API and the web app first
+xvfb-run -a node scripts/e2e/long-running.mjs -- -g "data import"   # arguments after -- go to Playwright
+xvfb-run -a node scripts/e2e/long-running.mjs --serve    # no test: keep the stack up, until Ctrl+C
+```
+
+Headful only (`AGENTS.md`, "Never a headless browser"); no trace is recorded.
+
+| Case | Asserted |
+|---|---|
+| Network away at least 20 s, the job ending meanwhile | The amber "Connection lost" notice appears; no error element appears at any moment (the alert role, or MUI's error colour on an alert, field, chip, progress bar or badge; a red Delete or Stop button is not one); the result shows with no reload |
+| Reload in the middle | The progress view comes back and the job reaches its end |
+
+- **Timing.** The notice needs three failed polls (3, 6 and 12 seconds apart at the longest), so it can take about 23 s. A test stays offline until the notice shows, and never less than 20 s; the time is printed per test.
+- **The cut.** The browser's offline mode refuses new requests only: an open event stream keeps delivering. The script's web server therefore also drops its open `/api` connections (`POST /__e2e/cut`), as a lost network does.
+- **The middle.** `scripts/e2e/long-running-stubs.mjs` stands in for the model (chat and embeddings), the S3 bucket and, as a TCP proxy, the warehouse. A test holds one of them at a gate, so no test sleeps to reach the middle and no job ends early. No provider key is used.
+- **Data.** The built-in sample suite, installed through the API, and a three-row CSV.
+- **Known limits, asserted as they are.** `/data-imports/new` does not follow its run after a reload: that case is marked as an expected failure (`test.fail`) and turns red once it is fixed, to be removed then; the import's own page is tested too. A Deep research answer reloaded while it runs shows its activity line and "Answer now", not its brief and findings, which are stored only when it ends. The notice is asserted as rendered, not as on screen: in a Deep research answer it sits at the top of the message and can be scrolled out of view.
+
+**Needs:** PostgreSQL that can create databases and roles (`E2E_PG_HOST`, `_PORT`, `_USER`, `_PASSWORD`; default `127.0.0.1:5432`, `postgres`/`postgres`), Neo4j (`NEO4J_HOST`, `_PORT`, `_PASSWORD`; default `127.0.0.1:7687`, `neo4j`/`knecta-neo4j`), and the Playwright runner with Chromium (one time: `cd tests/e2e && npm install && npx playwright install chromium`; a preinstalled `playwright` on the `PATH` works too). The script creates and drops `knecta_e2e_long` (`E2E_DB_NAME`) with its sample warehouse, and deletes the graphs it made. Ports: API 3183, web 4383, stand-ins 4384 to 4386 (`E2E_API_PORT`, `E2E_WEB_PORT`, `E2E_MODEL_PORT`, `E2E_S3_PORT`, `E2E_PROXY_PORT`). When a run fails, the API log is kept in the work directory (`E2E_WORK_DIR`).
+
+**Files:** `scripts/e2e/long-running.mjs` (stack and run), `scripts/e2e/long-running-stubs.mjs`, `tests/e2e/playwright.long-running.config.ts`, `tests/e2e/specs/long-running.spec.ts`.
+
+**CI:** the `long-running-e2e` job of `.github/workflows/ci.yml`, on pull requests that touch the API, the web app or these files. The run takes about 5 minutes with both builds.
 
 ## Test Configuration
 
