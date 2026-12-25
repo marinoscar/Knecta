@@ -4078,7 +4078,7 @@ Questions a new chat on the ontology can start with (DA4.22). Built in code, no 
 }
 ```
 
-At most 6: first the question text of the ontology's active verified queries, most recently validated first; then, while fewer than 6, one "{Metric} by {dimension}" per metric of the semantic model with business labels (fields a value-index deny pattern matches are never a dimension). Templates are cached per ontology and `source_model_hash`. With `dataAgent.suggestions.enabled` off, `questions` is `[]`.
+At most 6: first the question text of the ontology's active verified queries, most recently validated first; then, while fewer than 6, one "{Metric} by {dimension}" per metric of the semantic model with business labels (fields a value-index deny pattern matches are never a dimension). A field is named by its display name in the business model, else its label; a generic name ("status") or a field of another dataset than the metric's is preceded by its dataset ("order status", "supplier legal name"). Templates are cached per ontology, `source_model_hash` and version of the business model. With `dataAgent.suggestions.enabled` off, `questions` is `[]`.
 
 **Errors:** 404 unknown ontology; 409 `ONTOLOGY_NOT_AVAILABLE` when the ontology is switched off for the Data Agent.
 
