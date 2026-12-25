@@ -45,7 +45,7 @@ The Data Import feature provides a user-driven, deterministic pipeline for impor
 ### Current Limitations
 
 - **Formats**: CSV (`.csv`) and Excel (`.xlsx`, `.xls`) only; JSON, Parquet, ORC not supported in this feature
-- **100 MB Per File**: Maximum single file size (the web upload area states 500 MB, but the API rejects more than 100 MB)
+- **100 MB Per File**: Maximum single file size, checked by the web and the API
 - **No Formula Evaluation**: Excel formulas are read as their cached values, not re-evaluated
 - **S3 Only**: Azure Blob Storage not supported in the initial version
 - **No Incremental Updates**: A new run imports the whole file again. It deletes the earlier run records at once, and replaces the tables only when it ends well ([Re-import](#re-import))
@@ -95,7 +95,7 @@ The Data Import feature provides a user-driven, deterministic pipeline for impor
 │  │  3: uploading  →  4: connecting                              │   │
 │  └──────────────────────────────────────────────────────────────┘   │
 │                                                                       │
-│  ImportFileReader → worker thread (DataImportsParser)               │
+│  ImportFileReader → reader process (DataImportsParser)              │
 │  DataImportsStreamController (optional live view, starts nothing)   │
 │  StorageProvider (S3 upload via AWS SDK)                            │
 │  Prisma (writes the import's data connection)                       │
@@ -122,7 +122,7 @@ The Data Import feature provides a user-driven, deterministic pipeline for impor
 - **DataImportsStreamController**: optional live view of a run (SSE)
 - **DataImportsService**: database access, run lifecycle and the 4-step pipeline
 - **LiveImportRunsService**: the claim, progress and sweep of runs, on the [job module](../ARCHITECTURE.md#57-background-jobs)
-- **ImportFileReader** and `import-file.worker.ts`: reads files in a worker thread
+- **ImportFileReader** and `import-file.worker.ts`: reads files in a process of their own
 - **DataImportsParser**: CSV and Excel parsing (SheetJS `xlsx`) and type detection
 
 #### Frontend Components
@@ -173,16 +173,18 @@ The keys are also the run statuses while it runs (`status`, `currentPhase`). The
 
 - **Converting** is isolated per table: a failure emits `table_error`, the other tables continue, and the step ends `failed` with `tables_failed`.
 - When no table at all could be converted, the run and the import fail with `no_table_converted`.
-- When the reader thread runs out of memory or stops, the run fails with `file_too_complex` or `file_reader_stopped`.
+- When the reader process runs out of memory or stops, the run fails with `file_too_complex` or `file_reader_stopped`.
 - Any other failure fails the run and the import with `import_failed`.
 
-### Reading Files (worker thread)
+### Reading Files (a process of its own)
 
-SheetJS is synchronous, so every file is read in a worker thread (`node:worker_threads`): the upload, the sheet preview and the run. The API keeps answering meanwhile. The thread gets the file's bytes and none of the API's environment variables; the run fetches rows from it in batches.
+SheetJS is synchronous, so every file is read in a child process (`child_process.fork` of `import-file.worker`): the upload, the sheet preview and the run. The API keeps answering meanwhile. A worker thread is not enough: when one large allocation fails in a thread, V8 ends the whole process, the API included. The reader opens the source file in the local cache (`/tmp/data-imports/{importId}/source/`, downloaded from S3 when missing) and gets none of the API's environment except `TZ` and `LD_LIBRARY_PATH`. The run asks it for rows in batches of 1,000, one batch at a time.
 
-- **Memory:** the heap of one reader is 35% of the container's memory (the machine's, without a limit), at least 512 MB and at most 4096 MB. `NODE_OPTIONS` does not change it.
+- **Memory:** the heap of one reader is 35% of the container's memory (the machine's, without a limit), at least 512 MB and at most 4096 MB. `NODE_OPTIONS` does not change it. When the container itself runs out of memory, the kernel ends the reader before the API (`oom_score_adj` 1000, Linux only).
 - **Concurrency:** per API process, one reader for runs and one for previews (upload included). Others wait, so a long import does not hold up an upload; a waiting run shows `parsing`.
-- **Failures:** a sheet preview answers 422 `FILE_TOO_COMPLEX` or `FILE_READER_STOPPED`. An upload still creates the import, with `parseResult.error`.
+- **End:** the reader is killed (SIGKILL) when its work is done, the run is cancelled, the client of an upload or a preview leaves, or the API stops. Only when the API itself is killed does it finish what it is reading first, at most the current sheet of a run or the whole file of a preview.
+- **Client gone during an upload:** nothing is kept, neither the import nor the stored file.
+- **Failures:** out of memory is `file_too_complex`, whether V8 aborts (SIGABRT, exit code 134) or the kernel kills (SIGKILL, 137); any other end is `file_reader_stopped`. A sheet preview answers 422 `FILE_TOO_COMPLEX` or `FILE_READER_STOPPED`. An upload still creates the import, with `parseResult.error`.
 
 ### Re-import
 
@@ -298,7 +300,7 @@ Each selected sheet produces one Parquet file, `data-imports/{importId}/tables/{
 | `import_failed` | A step of the pipeline failed; `message` says why |
 | `no_table_converted` | None of the tables could be converted |
 | `file_too_complex` | Reading the file needs more memory than its reader may use |
-| `file_reader_stopped` | The reader thread stopped unexpectedly |
+| `file_reader_stopped` | The reader process stopped unexpectedly |
 | `cancelled` | The run was cancelled, or is gone (deleted or replaced) |
 | `interrupted` | The run was ended because its process stopped working on it |
 | `abandoned` | A `pending` run of an earlier version was never started |
@@ -529,7 +531,7 @@ Parse one sheet and range of an Excel import and return a preview (400 for a CSV
 }
 ```
 
-`limit` is 1-200 (default 50). 422 `FILE_TOO_COMPLEX` or `FILE_READER_STOPPED` when the [reader thread](#reading-files-worker-thread) fails.
+`limit` is 1-200 (default 50). 422 `FILE_TOO_COMPLEX` or `FILE_READER_STOPPED` when the [reader process](#reading-files-a-process-of-its-own) fails.
 
 **Response**: `201 Created` with `columns` (`name`, `detectedType`), `rows`, `totalRows` and `detectedTypes`.
 
@@ -741,14 +743,14 @@ The code is in `progress.errorCode` (and the deprecated `progress.code`), the st
 
 ### Component Reference
 
-All in `apps/web/src/components/data-imports/`: `DataImportFileUpload` (drag and drop), `CsvConfigPanel`, `ExcelSheetSelector`, `ImportPreview`, `ImportRunPanel` (progress, lost connection, Cancel and outcome of the followed run), `ImportProgressView`, `DataImportStatusChip`, `RunHistory`.
+All in `apps/web/src/components/data-imports/`: `DataImportFileUpload` (drag and drop), `CsvConfigPanel`, `ExcelSheetSelector`, `ImportPreview`, `ImportProgressCard` (progress, lost connection, Cancel, Try again and outcome of the followed run), `DataImportStatusChip`. The words and step titles of a run are in `importText.ts`.
 
 ### Hooks
 
 | Hook | Description |
 |------|-------------|
 | `useDataImports` | List, get and delete imports |
-| `useDataImportRun` | Create or follow a run: polls it until it ends, reads the event stream, cancels |
+| `useDataImportRun` | Create or follow a run: polls it until it ends, cancels |
 
 ### Following a Run
 
@@ -815,8 +817,8 @@ apps/api/src/data-imports/
   data-imports.service.ts        # CRUD, runs and the pipeline
   live-import-runs.service.ts    # claim, progress and sweep of runs
   import-run-view.ts             # steps and the run as the API shows it
-  import-file-reader.service.ts  # worker threads that read files
-  import-file.worker.ts
+  import-file-reader.service.ts  # starts, limits and stops the process that reads a file
+  import-file.worker.ts          # that process
   data-imports.parser.ts
   data-imports.types.ts
   dto/                           # create-import, update-import, import-query, preview-request, create-run, run-query
@@ -836,10 +838,9 @@ apps/web/src/
     CsvConfigPanel.tsx
     ExcelSheetSelector.tsx
     ImportPreview.tsx
-    ImportRunPanel.tsx
-    ImportProgressView.tsx
+    ImportProgressCard.tsx
     DataImportStatusChip.tsx
-    RunHistory.tsx
+    importText.ts
   hooks/
     useDataImports.ts
     useDataImportRun.ts

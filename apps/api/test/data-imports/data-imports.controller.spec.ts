@@ -382,10 +382,10 @@ describe('Data Imports — Controller Integration', () => {
     it('should return 200 for a viewer (has data_imports:read)', async () => {
       const viewer = await createMockViewerUser(context);
       const excelImport = createMockExcelImport();
-      // findUnique called twice: once by getById (for the import), once during readSourceFile path
+      // findUnique called twice: once by getById (for the import), once during localSourceFile path
       context.prismaMock.dataImport.findUnique.mockResolvedValue(excelImport);
 
-      // The service calls readSourceFile which tries to read from /tmp, then falls back to S3.
+      // The service calls localSourceFile which tries to read from /tmp, then falls back to S3.
       // We mock the storageProvider.download to return a buffer that the parser can handle.
       // However, since we are testing the HTTP layer's validation, a 400 (bad request due to
       // wrong sourceFileType) path is already covered by the CSV test above.

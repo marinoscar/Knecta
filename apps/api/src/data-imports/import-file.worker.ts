@@ -1,12 +1,14 @@
 /**
- * The worker thread that reads an import file (#823). SheetJS is synchronous:
- * on the thread of the API it stops every request for as long as it reads.
+ * The process that reads an import file (#823), started by
+ * `import-file-reader.service.ts`. SheetJS is synchronous: in the API process it
+ * stops every request for as long as it reads, and a file that needs too much
+ * memory ends the process. Here it ends this one only.
  *
  * One question at a time, each answered with `result` or `error`; `load` also
  * sends `sheet` as it goes. The rows stay here and are fetched in batches, so
  * the API never holds, or copies, a whole table.
  */
-import { parentPort } from 'worker_threads';
+import { readFileSync, writeFileSync } from 'fs';
 import type { WriterColumn } from '../common/utils/duckdb-writer';
 import { DataImportsParser, toSafeIdentifier, type SheetRange } from './data-imports.parser';
 import type { ColumnDefinition, CsvParseResult, ExcelParseResult, ImportConfig, RangeConfig } from './data-imports.types';
@@ -29,9 +31,9 @@ export interface ReadTable {
 }
 
 export type ImportFileRequest =
-  | { type: 'preview'; bytes: Uint8Array; fileType: 'csv' | 'excel' }
-  | { type: 'range'; bytes: Uint8Array; sheetName: string; range?: RangeConfig; hasHeader?: boolean; limit?: number }
-  | { type: 'load'; bytes: Uint8Array; source: ImportSource }
+  | { type: 'preview'; path: string; fileType: 'csv' | 'excel' }
+  | { type: 'range'; path: string; sheetName: string; range?: RangeConfig; hasHeader?: boolean; limit?: number }
+  | { type: 'load'; path: string; source: ImportSource }
   | { type: 'rows'; table: number; from: number; count: number };
 
 /** What each request is answered with. */
@@ -55,9 +57,6 @@ interface LoadedTable extends ReadTable {
 
 const parser = new DataImportsParser();
 let loaded: LoadedTable[] = [];
-
-/** A view on the bytes, which were moved here, not a copy. */
-const bufferOf = (bytes: Uint8Array) => Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 
 const definitionsOf = (types: { name: string; type: string }[]): ColumnDefinition[] =>
   types.map(({ name, type }) => ({ sourceName: name, outputName: name, outputType: type as ColumnDefinition['outputType'], include: true }));
@@ -94,13 +93,13 @@ function load(buffer: Buffer, { fileType, config, csvTableName }: ImportSource):
 function answer(request: ImportFileRequest): ImportFileResults[keyof ImportFileResults] {
   switch (request.type) {
     case 'preview': {
-      const buffer = bufferOf(request.bytes);
+      const buffer = readFileSync(request.path);
       return request.fileType === 'csv' ? parser.parseCsv(buffer) : parser.parseExcelSheets(buffer);
     }
     case 'range':
-      return parser.parseExcelRange(bufferOf(request.bytes), request.sheetName, request.range, request.hasHeader, request.limit);
+      return parser.parseExcelRange(readFileSync(request.path), request.sheetName, request.range, request.hasHeader, request.limit);
     case 'load':
-      loaded = load(bufferOf(request.bytes), request.source);
+      loaded = load(readFileSync(request.path), request.source);
       return loaded.map(({ tableName, sheetName, columns, rowCount }) => ({ tableName, sheetName, columns, rowCount }));
     case 'rows': {
       const { headerRow, rows, definitions } = loaded[request.table];
@@ -109,11 +108,24 @@ function answer(request: ImportFileRequest): ImportFileResults[keyof ImportFileR
   }
 }
 
+const parent = process.ppid;
+
 function reply(message: ImportFileReply): void {
-  parentPort?.postMessage(message);
+  // Between two sheets this is the only sign that the API is gone
+  if (process.ppid !== parent) process.exit();
+  process.send?.(message);
 }
 
-parentPort?.on('message', (request: ImportFileRequest) => {
+process.on('disconnect', () => process.exit());
+
+try {
+  // When the container runs out of memory, the kernel is to end this process and not the API
+  writeFileSync('/proc/self/oom_score_adj', '1000');
+} catch {
+  // Not Linux
+}
+
+process.on('message', (request: ImportFileRequest) => {
   try {
     reply({ type: 'result', result: answer(request) });
   } catch (error) {

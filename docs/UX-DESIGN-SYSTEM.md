@@ -1864,7 +1864,7 @@ Contract:
 
 ### 9.9 Long-running work
 
-**What and why.** Work that runs on the server after the request that started it has answered. It looks and behaves the same everywhere: the person sees how far it is, a lost connection never reads as a failed job, and the page catches up by itself (epic #812). Mocks: `docs/ux/mocks/long-running-work/`. The ontology build and the ontology deletion use the card today, and the Data Agent chat uses the connection notice and `usePolling` (#817); the other processes keep their own progress views until the later issues of the epic move them.
+**What and why.** Work that runs on the server after the request that started it has answered. It looks and behaves the same everywhere: the person sees how far it is, a lost connection never reads as a failed job, and the page catches up by itself (epic #812). Mocks: `docs/ux/mocks/long-running-work/`. The ontology build, the ontology deletion and a data import (`components/data-imports/ImportProgressCard.tsx`, words in `importText.ts`) use the card today, and the Data Agent chat uses the connection notice and `usePolling` (#817); the other processes keep their own progress views until the later issues of the epic move them.
 
 **The card** (`ui/StepProgressCard.tsx`), for a job with named steps: an outlined card with a title, a status line ("Step 2 of 5" or the outcome, then the elapsed time), a large percentage and a bar, the steps as an ordered list, a foot and buttons. The caller gives every word.
 
@@ -1874,7 +1874,7 @@ Contract:
 - `role="status"` holds the step or the outcome, so it is announced when the step changes, not on each count or second. Bars have accessible names. The spinning icon stops under reduced motion.
 - `notice` is the slot above the title for the connection notice. While it shows, the status line ends with "last update at HH:mm:ss" (`lastUpdateAt`) in place of the elapsed time.
 
-**The compact form** (`ui/JobStatusCompact.tsx`), for a list row or a header card: the status chip and, when there is something to say, the percentage, a thin bar and one line ("Step 2 of 5 · …"). `percent` works as on the card; `fullWidth` for a phone card. `components/ontologies/ontologyJobStatus.ts` fills it for an ontology's build or deletion (Ontologies list, benchmark suite page). The semantic model page uses it for a regeneration whose dialog was closed (`RegenerationStatus`).
+**The compact form** (`ui/JobStatusCompact.tsx`), for a list row or a header card: the status chip and, when there is something to say, the percentage, a thin bar and one line ("Step 2 of 5 · …"). `percent` works as on the card; `fullWidth` for a phone card. `components/ontologies/ontologyJobStatus.ts` fills it for an ontology's build or deletion (Ontologies list, benchmark suite page). The Data imports list shows a live import with it. The semantic model page uses it for a regeneration whose dialog was closed (`RegenerationStatus`).
 
 **The connection notice** (`ui/ConnectionNotice.tsx`): amber, outlined, with an icon and `role="status"`: "Connection lost." and one sentence from the caller, which says that the work goes on (for example "This does not stop the build.") and ends with `CATCHES_UP`, "This page tries again every few seconds and catches up by itself.". It shows after 3 failed polls in a row and clears on the next success. The Data Agent chat shows it at once when the stream of an answer drops (or the request for it gets no answer), on the message being written: "Your answer is still being written on Knecta. This page catches up by itself; nothing needs to be asked again." It stays until the answer has ended. A chat opened while its answer is written shows the activity line from the stored activity, and the notice only after 3 failed polls. A failed poll is never a red error and never removes what is on screen. It sits inside the build and deletion cards; elsewhere it stands with the view that it concerns.
 
@@ -1889,7 +1889,7 @@ Contract:
 | Hidden tab | No calls; one call at once when the tab shows again |
 | End | `active: false` stops it and clears `failing` |
 
-`fn` keeps what is on screen and rejects when the poll failed. A 404 is the caller's to decide (a deleted ontology is finished): it handles it and resolves. A screen that follows a job uses this hook and builds no timer loop of its own. Home's first-run block still polls with its own timer (§9.6), and a data import uses the hook too: its event stream only adds the log.
+`fn` keeps what is on screen and rejects when the poll failed. A 404 is the caller's to decide (a deleted ontology is finished): it handles it and resolves. A screen that follows a job uses this hook and builds no timer loop of its own. Home's first-run block still polls with its own timer (§9.6).
 
 **Words.** "Step x of n"; only the counts the API reports; **no remaining time**; elapsed time counted from the start the server recorded; "Started by {name} at {time}" where the API says who. "You can leave this page" says what goes on without the page, and "even if Knecta restarts" is added only where that is true (an ontology deletion, not a build). Step titles and error sentences live in the web, in one `…Text.ts` file per process; an error code is never shown raw.
 

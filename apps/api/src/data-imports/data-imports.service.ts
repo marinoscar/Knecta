@@ -11,9 +11,11 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { DataImportStatus, DataImportRunStatus, Prisma, type DataImport } from '@prisma/client';
 import { randomUUID } from 'crypto';
-import { mkdir, writeFile, readFile, access, rm } from 'fs/promises';
+import { createWriteStream } from 'fs';
+import { mkdir, writeFile, readFile, access, rename, rm } from 'fs/promises';
 import { join } from 'path';
 import { Readable } from 'stream';
+import { pipeline } from 'stream/promises';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   STORAGE_PROVIDER,
@@ -113,12 +115,13 @@ export class DataImportsService {
 
   /**
    * Upload a CSV or Excel file, auto-parse its structure, and create a
-   * DataImport record in draft status. The caller gives the buffer away: its
-   * memory moves to the thread that reads the file.
+   * DataImport record in draft status. When `signal` is aborted while the file
+   * is read, nothing is kept: nobody would learn the id.
    */
   async upload(
     file: { buffer: Buffer; filename: string; mimetype: string },
     userId: string,
+    signal?: AbortSignal,
   ) {
     const { buffer, filename, mimetype } = file;
 
@@ -143,7 +146,6 @@ export class DataImportsService {
     }
 
     const importId = randomUUID();
-    const sizeBytes = buffer.length;
 
     // Store locally in /tmp for fast subsequent parsing
     const localDir = join('/tmp', 'data-imports', importId, 'source');
@@ -163,8 +165,13 @@ export class DataImportsService {
     // Auto-parse
     let parseResult: object;
     try {
-      parseResult = await this.reader.preview(buffer, fileType);
+      parseResult = await this.reader.preview(localPath, fileType, signal);
     } catch (err) {
+      if (signal?.aborted) {
+        await rm(join('/tmp', 'data-imports', importId), { recursive: true, force: true });
+        await this.storageProvider.delete(s3Key).catch((error) => this.logger.warn(`Failed to delete an upload that was left (${errorKind(error)})`));
+        throw signal.reason;
+      }
       this.logger.error(`Failed to parse file '${filename}': ${String(err)}`);
       parseResult = { type: fileType, error: 'Parse failed — review file manually' };
     }
@@ -179,7 +186,7 @@ export class DataImportsService {
         name: autoName,
         sourceFileName: filename,
         sourceFileType: fileType,
-        sourceFileSizeBytes: BigInt(sizeBytes),
+        sourceFileSizeBytes: BigInt(buffer.length),
         sourceStoragePath: s3Key,
         status: DataImportStatus.draft,
         parseResult: parseResult as object,
@@ -266,7 +273,7 @@ export class DataImportsService {
    * Parse a specific Excel sheet range on demand.
    * Reads the source file from local cache or downloads from S3.
    */
-  async getSheetPreview(id: string, dto: PreviewRequestDto) {
+  async getSheetPreview(id: string, dto: PreviewRequestDto, signal?: AbortSignal) {
     const item = await this.getById(id);
 
     if (item.sourceFileType !== 'excel') {
@@ -275,13 +282,14 @@ export class DataImportsService {
 
     try {
       return await this.reader.previewRange(
-        () => this.readSourceFile(item.id, item.sourceFileName, item.sourceStoragePath),
+        () => this.localSourceFile(item.id, item.sourceFileName, item.sourceStoragePath),
         {
           sheetName: dto.sheetName,
           range: dto.range as { startRow: number; startCol: number } | undefined,
           hasHeader: dto.hasHeader,
           limit: dto.limit,
         },
+        signal,
       );
     } catch (error) {
       if (error instanceof ImportFileReadError) {
@@ -598,7 +606,7 @@ export class DataImportsService {
     }
   }
 
-  /** `parsing` and `converting`: the rows come in batches from the thread that read the file, so they never block a request. */
+  /** `parsing` and `converting`: the rows come in batches from the process that read the file, so they never block a request. */
   private async readAndConvert(
     job: ImportJob,
     state: ImportJobState,
@@ -612,7 +620,7 @@ export class DataImportsService {
     emit('phase_start', { phase: 'parsing' });
 
     return this.reader.read(
-      () => this.readSourceFile(dataImport.id, dataImport.sourceFileName, dataImport.sourceStoragePath),
+      () => this.localSourceFile(dataImport.id, dataImport.sourceFileName, dataImport.sourceStoragePath),
       { fileType, config, csvTableName: toSafeIdentifier(dataImport.name) || 'data' },
       { signal: job.signal, onSheet: (done, total) => job.advance('parsing', done, total) },
       async ({ tables, rows }) => {
@@ -631,7 +639,7 @@ export class DataImportsService {
           try {
             await writeParquetBatches(rows(index), columns, localPath);
           } catch (error) {
-            // Without its thread, no table can be read any more
+            // Without its reader, no table can be read any more
             if (job.stopReason || error instanceof ImportFileReadError) throw error;
             const message = error instanceof Error ? error.message : String(error);
             this.logger.error(`Failed converting table '${tableName}': ${message}`);
@@ -789,38 +797,28 @@ export class DataImportsService {
     }
   }
 
-  /**
-   * Read the source file from local cache; fall back to downloading from S3.
-   */
-  private async readSourceFile(
-    importId: string,
-    filename: string,
-    storagePath: string,
-  ): Promise<Buffer> {
-    const localPath = join('/tmp', 'data-imports', importId, 'source', filename);
-
+  /** The path of the source file in the local cache, downloaded from S3 when it is not there. */
+  private async localSourceFile(importId: string, filename: string, storagePath: string): Promise<string> {
+    const dir = join('/tmp', 'data-imports', importId, 'source');
+    const localPath = join(dir, filename);
     try {
       await access(localPath);
-      return readFile(localPath);
+      return localPath;
     } catch {
-      // Not cached — download from S3
       this.logger.log(`Cache miss for ${localPath}, downloading from S3`);
-      const stream = await this.storageProvider.download(storagePath);
-      const chunks: Buffer[] = [];
-      await new Promise<void>((resolve, reject) => {
-        stream.on('data', (chunk: Buffer) => chunks.push(chunk));
-        stream.on('end', resolve);
-        stream.on('error', reject);
-      });
-      const buffer = Buffer.concat(chunks);
-
-      // Cache locally for subsequent calls
-      const dir = join('/tmp', 'data-imports', importId, 'source');
-      await mkdir(dir, { recursive: true });
-      await writeFile(localPath, buffer);
-
-      return buffer;
     }
+
+    await mkdir(dir, { recursive: true });
+    // Under its name only when it is whole
+    const partial = join(dir, `${randomUUID()}.part`);
+    try {
+      await pipeline(await this.storageProvider.download(storagePath), createWriteStream(partial));
+      await rename(partial, localPath);
+    } catch (error) {
+      await rm(partial, { force: true });
+      throw error;
+    }
+    return localPath;
   }
 
   /** An import with its live run, or null. */

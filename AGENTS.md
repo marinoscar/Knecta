@@ -651,7 +651,7 @@ Every assistant message that ends (web chat and MCP `ask_question`, not benchmar
 - `DELETE /api/data-agent/preferences` - Clear all preferences
 
 ### Data Imports
-- `POST /api/data-imports/upload` - Upload CSV/Excel file (files are read in a worker thread with its own memory limit; `docs/specs/DATA_IMPORT.md`)
+- `POST /api/data-imports/upload` - Upload CSV/Excel file (each file is read in a process of its own with a memory limit; `docs/specs/DATA_IMPORT.md`)
 - `GET /api/data-imports` - List imports (paginated; each with `liveRun`)
 - `GET /api/data-imports/:id` - Get import by ID (with `liveRun`, its live run as the run route returns it, or null)
 - `GET /api/data-imports/:id/preview` - Get parse result

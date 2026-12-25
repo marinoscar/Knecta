@@ -1,16 +1,14 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { fork, type ChildProcess } from 'child_process';
 import { totalmem } from 'os';
 import { extname, join } from 'path';
-import { setFlagsFromString } from 'v8';
-import { Worker, type TransferListItem } from 'worker_threads';
 import { PARQUET_BATCH_SIZE } from '../common/utils/duckdb-writer';
-import { errorKind } from '../common/utils/error-kind';
 import { createConcurrencyLimiter } from '../semantic-models/agent/utils/concurrency';
 import type { SheetRange } from './data-imports.parser';
 import type { CsvParseResult, ExcelParseResult, RangeConfig } from './data-imports.types';
 import type { ImportFileReply, ImportFileRequest, ImportFileResults, ImportSource, ReadTable } from './import-file.worker';
 
-/** The worker thread died: what the file needs is more than it may use, or it crashed. The API goes on. */
+/** The reader process died: what the file needs is more than it may use, or it crashed. The API goes on. */
 export class ImportFileReadError extends Error {
   constructor(readonly code: 'file_too_complex' | 'file_reader_stopped') {
     super(
@@ -21,7 +19,7 @@ export class ImportFileReadError extends Error {
   }
 }
 
-/** The tables of a file that a worker holds in memory. */
+/** The tables of a file that a reader process holds in memory. */
 export interface OpenImportFile {
   tables: ReadTable[];
   /** The rows of a table, in batches for `writeParquetBatches`. */
@@ -47,53 +45,62 @@ const EXTENSION = extname(__filename);
 const WORKER_FILE = join(__dirname, `import-file.worker${EXTENSION}`);
 const WORKER_ARGV = EXTENSION === '.ts' ? ['-r', 'ts-node/register/transpile-only'] : [];
 
+/** All a reader sees of the API's environment: no secret, and no `NODE_OPTIONS`, whose heap limit is the API's. */
+const WORKER_ENVIRONMENT = ['TZ', 'LD_LIBRARY_PATH'];
+
 /**
- * Reads import files outside the event loop (#823), in a worker thread per
- * file with a bounded heap. One reader for runs and one for previews at a time:
- * others wait, so that several large files do not add up, and a long import
- * does not hold up an upload.
+ * Reads import files outside the API process (#823), each in a process of its
+ * own with a bounded heap. A worker thread is not enough: when one large
+ * allocation fails there, V8 ends the whole process.
+ *
+ * One reader for runs and one for previews at a time: others wait, so that
+ * several large files do not add up, and a long import does not hold up an
+ * upload.
  */
 @Injectable()
 export class ImportFileReader {
   private readonly previews = createConcurrencyLimiter(1);
   private readonly runs = createConcurrencyLimiter(1);
 
-  /** The structure of an uploaded file. Takes `buffer` over: it is empty afterwards. */
-  preview(buffer: Buffer, fileType: 'csv' | 'excel'): Promise<CsvParseResult | ExcelParseResult> {
-    return this.previews(() => withThread(undefined, (thread) => thread.ask({ type: 'preview', bytes: transferable(buffer), fileType })));
+  /** The structure of the file at `path`. */
+  preview(path: string, fileType: 'csv' | 'excel', signal?: AbortSignal): Promise<CsvParseResult | ExcelParseResult> {
+    return this.previews(() => withReader(signal, (reader) => reader.ask({ type: 'preview', path, fileType })));
   }
 
-  /** The first rows of a sheet or of a range of it. Takes the bytes over, like `preview`. */
+  /** The first rows of a sheet or of a range of it. `source` gives the path of the file once it is its turn. */
   previewRange(
-    readBytes: () => Promise<Buffer>,
+    source: () => Promise<string>,
     options: { sheetName: string; range?: RangeConfig; hasHeader?: boolean; limit?: number },
+    signal?: AbortSignal,
   ): Promise<SheetRange> {
     return this.previews(async () => {
-      const bytes = transferable(await readBytes());
-      return withThread(undefined, (thread) => thread.ask({ type: 'range', bytes, ...options }));
+      signal?.throwIfAborted();
+      const path = await source();
+      return withReader(signal, (reader) => reader.ask({ type: 'range', path, ...options }));
     });
   }
 
   /**
-   * Reads all tables of an import, and keeps them for `use`. The thread ends
+   * Reads all tables of an import, and keeps them for `use`. The process ends
    * with it, or at once when `signal` is aborted.
    */
   read<T>(
-    readBytes: () => Promise<Buffer>,
+    file: () => Promise<string>,
     source: ImportSource,
     options: { signal: AbortSignal; onSheet: (done: number, total: number) => void },
     use: (file: OpenImportFile) => Promise<T>,
   ): Promise<T> {
     return this.runs(async () => {
       options.signal.throwIfAborted();
-      const bytes = transferable(await readBytes());
-      return withThread(options.signal, async (thread) => {
-        const tables = await thread.ask({ type: 'load', bytes, source }, options.onSheet);
+      const path = await file();
+      return withReader(options.signal, async (reader) => {
+        const tables = await reader.ask({ type: 'load', path, source }, options.onSheet);
         return use({
           tables,
+          // The next batch is asked for once the one before is written, so none pile up on the channel
           async *rows(table) {
             for (let from = 0; from < tables[table].rowCount; from += PARQUET_BATCH_SIZE) {
-              yield await thread.ask({ type: 'rows', table, from, count: PARQUET_BATCH_SIZE });
+              yield await reader.ask({ type: 'rows', table, from, count: PARQUET_BATCH_SIZE });
             }
           },
         });
@@ -102,77 +109,101 @@ export class ImportFileReader {
   }
 }
 
-/** The bytes alone in their memory, so that it can move to the worker. A small buffer shares its memory with others. */
-function transferable(buffer: Buffer): Uint8Array {
-  const alone = buffer.buffer instanceof ArrayBuffer && buffer.byteLength === buffer.buffer.byteLength;
-  return alone ? new Uint8Array(buffer.buffer) : new Uint8Array(buffer);
-}
-
-async function withThread<T>(signal: AbortSignal | undefined, work: (thread: ReaderThread) => Promise<T>): Promise<T> {
-  const thread = new ReaderThread();
-  // Whoever waits for the thread stops waiting, which ends it below
-  const stop = () => thread.fail(signal!.reason);
+async function withReader<T>(signal: AbortSignal | undefined, work: (reader: ReaderProcess) => Promise<T>): Promise<T> {
+  signal?.throwIfAborted();
+  const reader = new ReaderProcess();
+  // Whoever waits for the reader stops waiting, and it is gone at once, also when `work` goes on for a moment
+  const stop = () => reader.kill(signal!.reason);
   signal?.addEventListener('abort', stop);
   try {
-    signal?.throwIfAborted();
-    return await work(thread);
+    return await work(reader);
   } finally {
     signal?.removeEventListener('abort', stop);
-    await thread.terminate();
+    await reader.close();
   }
 }
 
+/** The readers of this process. They end with it: one inside a long read does not see that the API is gone. */
+const running = new Set<ChildProcess>();
+const killAll = () => running.forEach((child) => child.kill('SIGKILL'));
+
+/** Out of memory: V8 aborts, and the kernel kills. A SIGKILL of our own has its reason already. */
+const outOfMemory = (code: number | null, signal: NodeJS.Signals | null) =>
+  signal === 'SIGABRT' || signal === 'SIGKILL' || code === 134 || code === 137;
+
 type Answer<R extends ImportFileRequest> = ImportFileResults[R['type']];
 
-/** One worker thread; it is asked one thing at a time. */
-class ReaderThread {
-  private readonly worker: Worker;
+/** One reader process; it is asked one thing at a time. */
+class ReaderProcess {
+  private readonly child: ChildProcess;
+  /** Resolves once the operating system has released the process. */
+  private readonly gone: Promise<void>;
   private waiting?: { resolve: (value: any) => void; reject: (error: unknown) => void; onSheet?: (done: number, total: number) => void };
+  /** Why it answers nothing any more. */
   private ended?: Error;
 
   constructor() {
-    // The heap flag of the process (NODE_OPTIONS in compose) would replace the
-    // limit below. The heap of the API is set already: this changes nothing for it
-    setFlagsFromString('--max-old-space-size=0');
-    this.worker = new Worker(WORKER_FILE, {
-      execArgv: WORKER_ARGV,
-      // It needs none of the API's settings and secrets
-      env: {},
-      resourceLimits: { maxOldGenerationSizeMb: readerHeapMb() },
+    this.child = fork(WORKER_FILE, [], {
+      env: Object.fromEntries(WORKER_ENVIRONMENT.flatMap((name) => (process.env[name] === undefined ? [] : [[name, process.env[name]]]))),
+      // Not the API's own flags (`--inspect`, `--max-old-space-size`)
+      execArgv: [`--max-old-space-size=${readerHeapMb()}`, ...WORKER_ARGV],
+      // Keeps the dates of a sheet, which JSON does not
+      serialization: 'advanced',
+      // An error could quote a value of the file
+      stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
     });
-    this.worker.on('message', (message: ImportFileReply) => {
+    if (running.size === 0) process.once('exit', killAll);
+    running.add(this.child);
+
+    this.gone = new Promise((resolve) => {
+      const onEnd = (how: string, code: ImportFileReadError['code']) => {
+        running.delete(this.child);
+        if (running.size === 0) process.off('exit', killAll);
+        if (!this.ended) logger.error(`The process that reads an import file ended (${how}): ${code}`);
+        this.fail(new ImportFileReadError(code));
+        resolve();
+      };
+      this.child.once('exit', (code, signal) =>
+        onEnd(signal ?? `code ${code}`, outOfMemory(code, signal) ? 'file_too_complex' : 'file_reader_stopped'),
+      );
+      // It could not be started. Any other error is a message that did not arrive, because the process is ending
+      this.child.on('error', (error: NodeJS.ErrnoException) => {
+        if (this.child.pid === undefined) onEnd(error.code ?? 'not started', 'file_reader_stopped');
+      });
+    });
+    this.child.on('message', (message: ImportFileReply) => {
       if (message.type === 'sheet') return this.waiting?.onSheet?.(message.done, message.total);
       const waiting = this.waiting;
       this.waiting = undefined;
       if (message.type === 'result') waiting?.resolve(message.result);
       else waiting?.reject(new Error(message.message));
     });
-    this.worker.on('error', (error: NodeJS.ErrnoException) => {
-      logger.error(`The thread that reads an import file died (${error.code ?? errorKind(error)})`);
-      this.fail(new ImportFileReadError(error.code === 'ERR_WORKER_OUT_OF_MEMORY' ? 'file_too_complex' : 'file_reader_stopped'));
-    });
-    this.worker.on('exit', () => this.fail(new ImportFileReadError('file_reader_stopped')));
   }
 
   ask<R extends ImportFileRequest>(request: R, onSheet?: (done: number, total: number) => void): Promise<Answer<R>> {
     return new Promise((resolve, reject) => {
       if (this.ended) return reject(this.ended);
       this.waiting = { resolve, reject, onSheet };
-      const move: TransferListItem[] = 'bytes' in request ? [request.bytes.buffer as ArrayBuffer] : [];
-      this.worker.postMessage(request, move);
+      // A failure to send: the process is ending, and its end rejects this
+      this.child.send(request, () => undefined);
     });
   }
 
-  /** It answers nothing any more. */
-  fail(error: Error): void {
+  /** Ends the process now, also inside a long read, for `reason`. */
+  kill(reason: Error): void {
+    this.fail(reason);
+    this.child.kill('SIGKILL');
+  }
+
+  /** Ends the process and waits until it is gone. */
+  async close(): Promise<void> {
+    this.kill(new ImportFileReadError('file_reader_stopped'));
+    await this.gone;
+  }
+
+  private fail(error: Error): void {
     this.ended ??= error;
     this.waiting?.reject(this.ended);
     this.waiting = undefined;
-  }
-
-  /** Stops it at once, also inside a long read. */
-  async terminate(): Promise<void> {
-    this.fail(new ImportFileReadError('file_reader_stopped'));
-    await this.worker.terminate();
   }
 }

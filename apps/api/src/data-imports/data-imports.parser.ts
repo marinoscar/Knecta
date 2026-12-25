@@ -61,7 +61,7 @@ function detectEncoding(buffer: Buffer): string {
 
 /**
  * Reads CSV and Excel files. Synchronous, and slow for a large file: the API
- * uses it only inside the worker thread of `ImportFileReader` (#823), so this
+ * uses it only inside the reader process of `ImportFileReader` (#823), so this
  * file loads nothing of Nest.
  */
 export class DataImportsParser {

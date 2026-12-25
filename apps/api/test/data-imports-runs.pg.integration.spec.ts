@@ -2,7 +2,7 @@
  * #818, #823: a data import starts by itself and needs no connection, Cancel
  * stops it, one run is live at a time, a new run leaves the result of the one
  * before alone until it ends well, and a failure has one shape. Real PostgreSQL,
- * real HTTP server, real reading (in its thread) and Parquet writing; only the
+ * real HTTP server, real reading (in its process) and Parquet writing; only the
  * object storage is fake.
  *
  * Opt-in: runs only when DATA_IMPORT_RUNS_IT_DATABASE names a database with all
@@ -16,10 +16,11 @@ import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fa
 import { Test } from '@nestjs/testing';
 import { PrismaClient } from '@prisma/client';
 import { randomBytes, randomUUID } from 'crypto';
-import { rm } from 'fs/promises';
+import { access, readdir, rm } from 'fs/promises';
 import * as http from 'http';
 import type { AddressInfo } from 'net';
 import { join } from 'path';
+import { Readable } from 'stream';
 import * as XLSX from 'xlsx';
 import { JobRecorder } from '../src/common/jobs/job-recorder';
 import type { JobStep } from '../src/common/jobs/job-steps';
@@ -68,20 +69,27 @@ describeIfDb('data import runs (PostgreSQL)', () => {
   /** The table files in the storage. */
   const files = new Set<string>();
   const filesOf = (importId: string) => [...files].filter((key) => key.includes(importId)).sort();
+  /** The uploaded files in the storage. */
+  const sources = new Map<string, Buffer>();
   /** Keys of the Parquet uploads that were started. */
   let tableUploads: string[] = [];
   let uploadGate: Promise<void> | null = null;
   let uploadDelayMs = 0;
   const storage = {
     upload: jest.fn(async (key: string, body: NodeJS.ReadableStream) => {
-      for await (const _chunk of body);
-      if (!key.includes('/tables/')) return;
+      const chunks: Buffer[] = [];
+      for await (const chunk of body) chunks.push(Buffer.from(chunk));
+      if (!key.includes('/tables/')) return void sources.set(key, Buffer.concat(chunks));
       tableUploads.push(key);
       if (uploadDelayMs) await sleep(uploadDelayMs);
       if (uploadGate) await uploadGate;
       files.add(key);
     }),
-    delete: jest.fn(async (key: string) => void files.delete(key)),
+    delete: jest.fn(async (key: string) => {
+      files.delete(key);
+      sources.delete(key);
+    }),
+    download: jest.fn(async (key: string) => Readable.from([sources.get(key)!])),
     deleteByPrefix: jest.fn(async (prefix: string) => {
       const gone = [...files].filter((key) => key.startsWith(prefix));
       gone.forEach((key) => files.delete(key));
@@ -540,13 +548,64 @@ describeIfDb('data import runs (PostgreSQL)', () => {
     const { id: importId } = await newImport();
     const hold = gate();
     opens.push(hold.open);
-    jest.spyOn(service as never, 'readSourceFile').mockImplementation((async () => (await hold.opened, randomBytes(1000))) as never);
+    jest.spyOn(service as never, 'localSourceFile').mockImplementation((async () => (await hold.opened, 'not read')) as never);
     const runId = await newRun(importId);
 
     const cancelled = await call('POST', `/data-imports/runs/${runId}/cancel`);
 
     expect(cancelled.body.data.progress).toMatchObject({ status: 'cancelled', stepIndex: 1, canRetry: true, canCancel: false });
     expect(cancelled.body.data.progress.steps[0].state).toBe('waiting');
+  });
+
+  // ─── The source file ──────────────────────────────────────────────────────
+
+  it('downloads the source file when it is not on this machine any more', async () => {
+    const { id: importId } = await newImport();
+    const folder = join('/tmp', 'data-imports', importId, 'source');
+    await rm(folder, { recursive: true });
+
+    await ended(await newRun(importId));
+
+    expect((await importRow(importId)).status).toBe('ready');
+    expect(storage.download).toHaveBeenCalledTimes(1);
+    expect(await readdir(folder)).toEqual(['libro.xlsx']);
+  });
+
+  it('stops reading when the client of a preview leaves', async () => {
+    const { id: importId } = await newImport();
+    let signal: AbortSignal | undefined;
+    jest.spyOn(ImportFileReader.prototype, 'previewRange').mockImplementation(async (_file, _options, given) => {
+      signal = given;
+      return new Promise((_, reject) => given!.addEventListener('abort', () => reject(given!.reason)));
+    });
+    const request = http.request({ port, method: 'POST', path: `/data-imports/${importId}/preview`, headers: { 'content-type': 'application/json' } });
+    request.on('error', () => undefined);
+    request.end(JSON.stringify({ sheetName: 'Ventas' }));
+    await until(() => signal !== undefined);
+    expect(signal!.aborted).toBe(false);
+
+    request.destroy();
+
+    await until(() => signal!.aborted);
+  });
+
+  it('keeps nothing of an upload whose client left while it was read', async () => {
+    const left = new AbortController();
+    const [imports, stored] = [await prisma.dataImport.count({ where: { createdByUserId: userId } }), sources.size];
+    const preview = ImportFileReader.prototype.preview;
+    let path = '';
+    jest.spyOn(ImportFileReader.prototype, 'preview').mockImplementation(function (this: ImportFileReader, file, type, signal) {
+      path = file;
+      left.abort(new Error('the client left'));
+      return preview.call(this, file, type, signal);
+    });
+
+    const uploading = service.upload({ buffer: Buffer.from('id,nombre\n1,Sofía\n'), filename: 'ventas.csv', mimetype: 'text/csv' }, userId, left.signal);
+
+    await expect(uploading).rejects.toThrow('the client left');
+    expect(await prisma.dataImport.count({ where: { createdByUserId: userId } })).toBe(imports);
+    expect(sources.size).toBe(stored);
+    await expect(access(path)).rejects.toThrow('ENOENT');
   });
 
   it('answers 409 to a cancel of a run that ended', async () => {

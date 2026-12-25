@@ -8,6 +8,7 @@ import {
   Query,
   Body,
   Req,
+  Res,
   BadRequestException,
   ParseUUIDPipe,
   HttpCode,
@@ -21,7 +22,7 @@ import {
   ApiConsumes,
   ApiBody,
 } from '@nestjs/swagger';
-import { FastifyRequest } from 'fastify';
+import { FastifyReply, FastifyRequest } from 'fastify';
 
 import { Auth } from '../auth/decorators/auth.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
@@ -37,6 +38,15 @@ import {
 import { ApiTag } from '../openapi/api-tags';
 import { ApiBareData } from '../openapi/response-schema';
 import { DataImportDetailSchema, DataImportPageSchema, DataImportRunPageSchema, DataImportRunSchema, DataImportSchema, ImportParseResultSchema, SheetPreviewSchema } from './data-imports.responses';
+
+/** Aborted when the client leaves before its answer: a file is not read for nobody. */
+function whileWaiting(reply: FastifyReply): AbortSignal {
+  const left = new AbortController();
+  reply.raw.once('close', () => {
+    if (!reply.raw.writableEnded) left.abort(new BadRequestException('The client closed the request'));
+  });
+  return left.signal;
+}
 
 @ApiTag('DATA_IMPORTS')
 @Controller('data-imports')
@@ -67,7 +77,9 @@ export class DataImportsController {
   async upload(
     @Req() req: FastifyRequest,
     @CurrentUser('id') userId: string,
+    @Res({ passthrough: true }) reply: FastifyReply,
   ) {
+    const signal = whileWaiting(reply);
     const data = await req.file();
 
     if (!data) {
@@ -86,6 +98,7 @@ export class DataImportsController {
     const result = await this.service.upload(
       { buffer, filename: data.filename, mimetype: data.mimetype },
       userId,
+      signal,
     );
 
     return { data: result };
@@ -220,8 +233,9 @@ export class DataImportsController {
   async getSheetPreview(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: PreviewRequestDto,
+    @Res({ passthrough: true }) reply: FastifyReply,
   ) {
-    const result = await this.service.getSheetPreview(id, dto);
+    const result = await this.service.getSheetPreview(id, dto, whileWaiting(reply));
     return { data: result };
   }
 
