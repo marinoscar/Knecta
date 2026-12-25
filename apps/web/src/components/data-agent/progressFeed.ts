@@ -5,7 +5,7 @@
 // The activity line (DA5.2, #472) reads the same feed: `activity` is the
 // ordered log of what the agent did (from the `activity` events of DA5.1 and
 // the phase, step and research events), `current` is what the line names now.
-import type { DataAgentActivityRecord, DataAgentStreamEvent, ResearchBudgetSnapshot } from '../../types';
+import type { DataAgentActivityRecord, DataAgentStreamEvent, LlmRetryReason, LlmStopKind, ResearchBudgetSnapshot } from '../../types';
 import { livePartsOf, type PartRead } from './answerSources';
 import { investigationStep } from './investigation';
 
@@ -290,6 +290,23 @@ const str = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? 
 const count = (v: number, word: string, many = `${word}s`): string => `${v.toLocaleString('en-US')} ${v === 1 ? word : many}`;
 const seconds = (ms: number | null): string => (ms === null ? '' : `${Math.max(0, Math.round(ms / 1000))} s`);
 const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim();
+
+/** Why the model is asked again (`llm_retry.reason`, #846); an unknown reason is left out. */
+const RETRY_TEXT: Record<LlmRetryReason, string> = {
+  timeout: 'the reply took too long',
+  total_timeout: 'the reply took too long',
+  degenerate_output: 'the model stopped making progress',
+  output_limit: 'the reply was cut at the output limit',
+  error: 'the request failed',
+  invalid_output: 'the reply was not valid',
+};
+
+/** What a stopped call did (`llm_timeout.kind`, #846); an event without a kind is an idle one. */
+const STOP_TEXT: Record<LlmStopKind, string> = {
+  idle: 'The model did not reply',
+  total: 'The model did not finish its reply',
+  degenerate: 'The model stopped making progress',
+};
 
 /** What a routing or reflection decision means, in words; an unknown value is shown as it is. */
 const DECISION_TEXT: Record<string, string> = {
@@ -681,12 +698,16 @@ function buildActivity(events: DataAgentStreamEvent[], options: ActivityOptions)
           case 'llm_retry': {
             const attempt = n(d.attempt);
             const max = n(d.maxAttempts);
+            const reason = str(d.reason);
+            // A second try of the step counts its own attempts, beside those of the call before it
+            const own = reason === 'invalid_output' ? ':invalid' : '';
+            const tries = attempt !== null ? (max !== null ? `attempt ${attempt} of ${max}` : `attempt ${attempt}`) : null;
             add(
               lane,
-              callIndex !== null ? `retry:${call}:${attempt ?? at}` : `retry:${lane}|${phase}|attempt-${attempt ?? at}`,
+              callIndex !== null ? `retry:${call}:${attempt ?? at}${own}` : `retry:${lane}|${phase}|attempt-${attempt ?? at}`,
               at,
               'Asking the model again',
-              attempt !== null ? (max !== null ? `attempt ${attempt} of ${max}` : `attempt ${attempt}`) : undefined,
+              [tries, RETRY_TEXT[reason as LlmRetryReason]].filter(Boolean).join(', '),
               'warning',
               e.kind,
               call,
@@ -695,9 +716,12 @@ function buildActivity(events: DataAgentStreamEvent[], options: ActivityOptions)
             firstToken.delete(call);
             break;
           }
-          case 'llm_timeout':
-            add(lane, `timeout:${call}`, at, 'The model did not reply', `stopped after ${seconds(n(d.limitMs))}`, 'error', e.kind, call);
+          case 'llm_timeout': {
+            const kind = str(d.kind) as LlmStopKind | null;
+            const detail = kind === 'degenerate' ? 'the reply went on with blank text only' : `stopped after ${seconds(n(d.limitMs))}`;
+            add(lane, `timeout:${call}`, at, (kind && STOP_TEXT[kind]) || STOP_TEXT.idle, detail, 'error', e.kind, call);
             break;
+          }
           case 'concept_lookup': {
             isResearch = true;
             const concept = str(d.concept);

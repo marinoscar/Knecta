@@ -6,7 +6,13 @@ import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { render, mockAdminUser } from '../../utils/test-utils';
 import AgentConfigPage from '../../../pages/admin/AgentConfigPage';
-import { callTimeoutError, maxOutputTokensError, slowCallError } from '../../../components/admin/LiveActivitySettingsForm';
+import {
+  callMaxError,
+  callTimeoutError,
+  degenerateOutputError,
+  maxOutputTokensError,
+  slowCallError,
+} from '../../../components/admin/LiveActivitySettingsForm';
 import type { SystemSettings } from '../../../types';
 
 vi.mock('../../../hooks/useSystemSettings', () => ({ useSystemSettings: vi.fn() }));
@@ -67,6 +73,8 @@ describe('Live activity settings', () => {
     expect(screen.getByLabelText('Ask the model for a reasoning summary')).not.toBeChecked();
     expect(screen.getByLabelText('Warn when a model call is slow after (s)')).toHaveValue(30);
     expect(screen.getByLabelText('Model call time limit (s)')).toHaveValue(120);
+    expect(screen.getByLabelText('Total time limit of a model call (s)')).toHaveValue(300);
+    expect(screen.getByLabelText('Blank characters before a call is stopped')).toHaveValue(4000);
     expect(screen.getByLabelText('Maximum output tokens per model call')).toHaveValue(16000);
     expect(screen.getByText(/costs more tokens/)).toBeInTheDocument();
     expect(saveButton()).toBeDisabled();
@@ -104,7 +112,7 @@ describe('Live activity settings', () => {
     expect(updateSettings).toHaveBeenCalledWith({
       dataAgent: {
         activity: { enabled: true, slowCallSeconds: 45, reasoningSummary: { enabled: true } },
-        llm: { callTimeoutSeconds: 0, maxOutputTokens: 32000 },
+        llm: { callTimeoutSeconds: 0, callMaxSeconds: 300, degenerateOutputChars: 4000, maxOutputTokens: 32000 },
       },
     });
   });
@@ -139,7 +147,31 @@ describe('Live activity settings', () => {
     await user.type(tokens, '8000');
     await user.click(saveButton());
     await waitFor(() => expect(updateSettings).toHaveBeenCalledTimes(1));
-    expect(updateSettings.mock.calls[0][0].dataAgent.llm).toEqual({ callTimeoutSeconds: 60, maxOutputTokens: 8000 });
+    expect(updateSettings.mock.calls[0][0].dataAgent.llm).toEqual({
+      callTimeoutSeconds: 60,
+      callMaxSeconds: 300,
+      degenerateOutputChars: 4000,
+      maxOutputTokens: 8000,
+    });
+  });
+
+  it.each([
+    ['Total time limit of a model call (s)', 'callMaxSeconds', '20', '0 for no limit, or a whole number from 30 to 3600', '600'],
+    ['Blank characters before a call is stopped', 'degenerateOutputChars', '100', '0 for no limit, or a whole number from 500 to 100,000', '8000'],
+  ])('saves "%s", and refuses a value out of range (#846)', async (label, key, bad, message, good) => {
+    const user = userEvent.setup();
+    const llm = { callTimeoutSeconds: 60, callMaxSeconds: 300, degenerateOutputChars: 4000, maxOutputTokens: 16000 };
+    const updateSettings = setup(WRITE, { llm });
+    const field = screen.getByLabelText(label);
+    await user.clear(field);
+    await user.type(field, bad);
+    expect(screen.getByText(message)).toBeInTheDocument();
+    expect(saveButton()).toBeDisabled();
+    await user.clear(field);
+    await user.type(field, good);
+    await user.click(saveButton());
+    await waitFor(() => expect(updateSettings).toHaveBeenCalledTimes(1));
+    expect(updateSettings.mock.calls[0][0].dataAgent.llm).toEqual({ ...llm, [key]: Number(good) });
   });
 
   it('checks the ranges of the API', () => {
@@ -153,6 +185,10 @@ describe('Live activity settings', () => {
     expect(callTimeoutError('5')).not.toBeNull();
     expect(callTimeoutError('1801')).not.toBeNull();
     expect(callTimeoutError('')).not.toBeNull();
+    for (const ok of ['0', '30', '3600']) expect(callMaxError(ok)).toBeNull();
+    for (const bad of ['', '29', '3601', '60.5', '-1']) expect(callMaxError(bad)).not.toBeNull();
+    for (const ok of ['0', '500', '100000']) expect(degenerateOutputError(ok)).toBeNull();
+    for (const bad of ['', '499', '100001', '600.5', '-1']) expect(degenerateOutputError(bad)).not.toBeNull();
     for (const ok of ['0', '1000', '128000']) expect(maxOutputTokensError(ok)).toBeNull();
     for (const bad of ['', '999', '128001', '1000.5', '-1']) expect(maxOutputTokensError(bad)).not.toBeNull();
   });
@@ -161,6 +197,8 @@ describe('Live activity settings', () => {
     setup(['system_settings:read']);
     expect(screen.getByLabelText('Show what the agent is doing')).toBeDisabled();
     expect(screen.getByLabelText('Model call time limit (s)')).toBeDisabled();
+    expect(screen.getByLabelText('Total time limit of a model call (s)')).toBeDisabled();
+    expect(screen.getByLabelText('Blank characters before a call is stopped')).toBeDisabled();
     expect(screen.getByLabelText('Maximum output tokens per model call')).toBeDisabled();
     expect(saveButton()).toBeDisabled();
   });

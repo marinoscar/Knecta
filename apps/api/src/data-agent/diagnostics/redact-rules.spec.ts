@@ -127,7 +127,7 @@ describe('one-token errors, reasons and caveats', () => {
       expect.arrayContaining(['no_datasets', 'research_failed', 'no_join_path', 'cannot_combine', 'sql_generation_failed', 'maxQueries']),
     );
     // Reasons of a retried model call (`llm_retry` activity) and of the answer numbers check: enums of fields that are not redacted by code
-    const notReasonFields = new Set(['invalid_output', 'timeout', 'error', 'no_data_steps', 'no_numeric_rows', 'truncated', 'oversized']);
+    const notReasonFields = new Set(['invalid_output', 'output_limit', 'timeout', 'error', 'no_data_steps', 'no_numeric_rows', 'truncated', 'oversized']);
     expect([...found].filter((code) => !notReasonFields.has(code) && !KNOWN_CODES.has(code))).toEqual([]);
   });
 });

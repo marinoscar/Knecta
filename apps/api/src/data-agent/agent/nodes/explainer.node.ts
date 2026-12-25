@@ -84,7 +84,7 @@ export function createExplainerNode(
     const { response, trace } = await tracer.trace<any>(
       { phase: 'explainer', purpose, structuredOutput: false },
       messages,
-      () => model.invoke(messages),
+      (options) => model.invoke(messages, options),
     );
     return { narrative: extractTextContent(response.content), tokens: extractTokenUsage(response), cutCaveats: outputLimitCaveats(trace) };
   };
@@ -144,7 +144,7 @@ export function createExplainerNode(
         const { response, trace } = await tracer.trace<any>(
           { phase: 'explainer', purpose: 'narrative_rewrite', structuredOutput: false },
           messages,
-          () => llm.invoke(messages),
+          (options) => llm.invoke(messages, options),
         );
         const usage = extractTokenUsage(response);
         tokens.prompt += usage.prompt;

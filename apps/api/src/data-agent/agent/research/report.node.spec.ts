@@ -9,6 +9,7 @@ import { AIMessage, AIMessageChunk } from '@langchain/core/messages';
 import type { Evidence } from '../evidence/types';
 import { DataAgentTracer } from '../utils/data-agent-tracer';
 import { ANSWER_FALLBACK_CAVEAT, ANSWER_REWRITTEN_CAVEAT } from '../utils/result-caveats';
+import { StubChatModel } from '../utils/__tests__/stub-chat-model';
 import { ResearchBudget } from './budget';
 import { createResearchReportNode, type ResearchReportInput } from './report.node';
 import type { Finding, ResearchBrief, ResearchFindingRaw, ResearchLimits } from './types';
@@ -216,6 +217,16 @@ describe('research report node (DA4.14)', () => {
     expect(types.indexOf('report')).toBeLessThan(types.indexOf('text'));
     expect(events.find((e) => e.type === 'text')!.content).toBe(report.answer);
     expect(types[types.length - 1]).toBe('phase_complete');
+  });
+
+  it('a report request that times out is aborted, and the report is written in code (DA6.2, #846)', async () => {
+    const model = new StubChatModel({ replies: {}, hang: true });
+    const limited = new DataAgentTracer('msg-1', 'openai', 'stub', 0, emit as any, undefined, { enabled: true, callTimeoutMs: 40 });
+    const out = await createResearchReportNode({ llm: model, emit, tracer: limited })(input());
+    const requests = model.requests.stream + model.requests.generate;
+    expect(requests).toBeGreaterThan(0);
+    expect(model.aborted).toBe(requests);
+    expect(out.report.writer).not.toBe('model');
   });
 
   it('never sends a raw slot id in a streamed chunk', async () => {

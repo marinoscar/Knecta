@@ -1136,11 +1136,12 @@ describe('DataAgentService', () => {
           reasoningSummary: 'summary text',
           streamFallback: 'not_streamed',
           attempts: 2,
+          tokensEstimated: true,
         } as any,
       ]);
       const row = (mockPrisma.llmTrace.createMany as jest.Mock).mock.calls.at(-1)[0].data[0];
       expect(row.reasoningSummary).toBe('summary text');
-      expect(row.purpose).toBe('route [stream_fallback=not_streamed attempts=2]');
+      expect(row.purpose).toBe('route [stream_fallback=not_streamed attempts=2 tokens=estimated]');
     });
 
     it('does nothing when traces array is empty', async () => {

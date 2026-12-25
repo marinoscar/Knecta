@@ -512,6 +512,21 @@ describe('research scope node (DA4.9)', () => {
     expect(model.briefInvoke).toHaveBeenCalledTimes(2);
   });
 
+  it('shows the second try of the brief as llm_retry invalid_output (DA6.2, #846)', async () => {
+    const { node, model, events } = setup({
+      starting: ['Order'],
+      activity: true,
+      turns: [new AIMessage('ready')],
+      brief: brief({ concepts: [{ name: 'Order', role: 'entity' }] }),
+    });
+    model.briefInvoke.mockResolvedValueOnce({ parsed: null, raw: new AIMessage('') } as never);
+    await node({ question: 'How many orders?' });
+    expect(model.briefInvoke).toHaveBeenCalledTimes(2);
+    expect(events.filter((e) => e.kind === 'llm_retry').map((e) => [e.phase, e.detail.reason, e.detail.attempt])).toEqual([
+      ['research_scope', 'invalid_output', 2],
+    ]);
+  });
+
   it('emits concept_lookup per tool call with the tool, the concept looked at and counts only (DA5.1)', async () => {
     const { node, events } = setup({
       starting: ['Order'],

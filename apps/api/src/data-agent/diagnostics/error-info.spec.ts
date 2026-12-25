@@ -118,6 +118,8 @@ describe('classifyError (DIAG2.2, #544)', () => {
     ['the combine statement failed validation twice: the statement reads secrets; a combine statement may read only finding_sq1', 'unknown_table'],
     ['Timed out waiting for a warehouse session (limit 4 per connection)', 'timeout'],
     ['The model did not reply within 120 s while writing the query.', 'timeout'],
+    ['The model did not finish its reply within 300 s while writing the query.', 'timeout'],
+    ['The model stopped making progress while writing the query: its reply went on with blank text only.', 'timeout'],
     ['connect ECONNREFUSED 10.0.0.1:5432', 'connection'],
     ['connect ETIMEDOUT 10.0.0.1:5432', 'timeout'],
     ['Connection timed out', 'timeout'],
