@@ -8,6 +8,8 @@ import { TrialExecutor, classifyAgentFailure } from '../trial-executor.service';
 import { BENCHMARK_SYSTEM_USER_EMAIL } from '../benchmark-system-user';
 import type { BenchmarkArm } from '../../benchmarks.schemas';
 import type { BenchmarkQuestion } from '../../grading/types';
+import { DataAgentAgentService } from '../../../data-agent/agent/agent.service';
+import { recordedChatModel } from '../../../../test/helpers/ai-usage.helper';
 
 const BENCHMARK_ID = '00000000-0000-0000-0000-0000000000b1';
 const USER_ID = '00000000-0000-0000-0000-0000000000a1';
@@ -172,6 +174,37 @@ const savedData = (prisma: any) => {
   const calls = prisma.benchmarkTrial.updateMany.mock.calls;
   return calls[calls.length - 1][0].data;
 };
+
+describe('the usage rows of a trial (#989)', () => {
+  const OWNER = '00000000-0000-0000-0000-0000000000c1';
+  const row = { userId: OWNER, feature: 'benchmarks', countsTowardCap: false, sourceType: 'benchmark', sourceId: BENCHMARK_ID };
+  const run = (executor: TrialExecutor, arm: Partial<BenchmarkArm> = {}, userId: string | null = OWNER) => {
+    const base = ctx();
+    return executor.run(trial(), { ...base, benchmark: { ...base.benchmark, userId }, arm: { ...ARM, ...arm } });
+  };
+
+  it.each(['standard', 'deep_research'] as const)('are of the benchmark and its owner, never of the cap: a %s answer', async (agentMode) => {
+    const usage = recordedChatModel();
+    const { executor } = setup({ agent: () => undefined });
+    // The real entry of an answer, which sets a context only when there is none
+    const agent = new DataAgentAgentService(...(Array(9).fill({}) as ConstructorParameters<typeof DataAgentAgentService>));
+    jest.spyOn(agent as any, 'runAgent').mockImplementation(async (_c, _m, _q, _u, answer: any) => {
+      await usage.callTwice();
+      answerEvents(answer.emit);
+    });
+    (executor as any).agentService = agent;
+    await run(executor, { agentMode });
+    expect(usage.attribution()).toEqual([row, row]);
+  });
+
+  it('are the same for the control arm, and of nobody once the owner is deleted', async () => {
+    const usage = recordedChatModel();
+    const { executor } = setup({ agent: () => undefined, control: async (emit) => { await usage.callTwice(); answerEvents(emit); } });
+    await run(executor, { mode: 'schema_only' });
+    await run(executor, { mode: 'schema_only' }, null);
+    expect(usage.attribution()).toEqual([row, row, { ...row, userId: null }, { ...row, userId: null }]);
+  });
+});
 
 describe('TrialExecutor', () => {
   it('passes a correct answer and copies the metrics onto the trial', async () => {

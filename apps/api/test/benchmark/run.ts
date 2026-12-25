@@ -14,6 +14,7 @@ import 'reflect-metadata';
 import { execSync } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
+import { startAiUsage } from '../../src/ai-usage/ai-usage-context';
 import { CliOptions, parseArgs, USAGE } from './lib/cli';
 import { checkEnvironment, benchmarkProvider } from './lib/env';
 import { gradedOnRows, loadQuestions, selectQuestions } from '../../src/benchmarks/suites/questions';
@@ -174,15 +175,17 @@ async function main(): Promise<number> {
         const events: TimedEvent[] = [];
         const startedAt = Date.now();
         try {
-          await agent.executeAgent(
-            chatId,
-            assistantMessage.id,
-            q.question,
-            setup.userId,
-            (event) => events.push({ at: Date.now(), event }),
-            provider,
-            providerConfig,
-            false,
+          await startAiUsage({ userId: setup.userId, feature: 'benchmarks', countsTowardCap: false }, () =>
+            agent.executeAgent(
+              chatId,
+              assistantMessage.id,
+              q.question,
+              setup.userId,
+              (event) => events.push({ at: Date.now(), event }),
+              provider,
+              providerConfig,
+              false,
+            ),
           );
         } catch (err) {
           events.push({ at: Date.now(), event: { type: 'message_error', message: (err as Error).message } });

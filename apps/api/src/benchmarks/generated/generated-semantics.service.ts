@@ -348,6 +348,7 @@ export class GeneratedSemanticsService {
     const { job } = await this.claim('generate', key, row.id, user.id);
     this.jobs.start(
       key,
+      user.id,
       job,
       () => this.runGeneration(suite, row, settings, cacheKey, user.id, job),
       async (error) => {
@@ -377,6 +378,7 @@ export class GeneratedSemanticsService {
     const { job } = await this.claim('remove_generated', key, row.id, user.id);
     this.jobs.start(
       key,
+      user.id,
       job,
       () => this.runRemoval(key, row, user.id, job),
       async (error) => {

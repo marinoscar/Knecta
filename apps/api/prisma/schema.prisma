@@ -84,6 +84,7 @@ model User {
   startedOntologyDeletions    OntologyDeletion[]            @relation("UserOntologyDeletions")
   startedSemanticModelDeletions SemanticModelDeletion[]     @relation("UserSemanticModelDeletions")
   startedValueRefreshes       OntologyValueRefresh[]        @relation("UserValueRefreshes")
+  aiUsageEvents               AiUsageEvent[]                @relation("UserAiUsageEvents")
 
   @@map("users")
 }
@@ -2050,4 +2051,47 @@ model BenchmarkCheckRun {
 
   @@index([suiteKey, startedAt])
   @@map("benchmark_check_runs")
+}
+
+// =============================================================================
+// AI usage ledger (#989)
+// =============================================================================
+// One row per model call: token counts, the person and the feature. Never a
+// prompt, an answer, a question, SQL or a data value. The five token counts do
+// not overlap; two CHECK constraints added by hand in the migration keep them
+// at 0 or more and their sum equal to total_tokens. Written only by
+// AiUsageRecorder (src/ai-usage)
+
+model AiUsageEvent {
+  id                String   @id @default(uuid()) @db.Uuid
+  occurredAt        DateTime @default(now()) @map("occurred_at") @db.Timestamptz
+  /// The UTC day of `occurredAt`
+  usageDate         DateTime @map("usage_date") @db.Date
+  userId            String?  @map("user_id") @db.Uuid
+  /// A code of AI_FEATURES (src/ai-usage/ai-usage-features.ts)
+  feature           String   @db.VarChar(40)
+  /// `chat` or `embedding`
+  kind              String   @db.VarChar(10)
+  provider          String   @db.VarChar(30)
+  model             String   @db.VarChar(100)
+  inputTokens       Int      @default(0) @map("input_tokens")
+  cachedInputTokens Int      @default(0) @map("cached_input_tokens")
+  outputTokens      Int      @default(0) @map("output_tokens")
+  reasoningTokens   Int      @default(0) @map("reasoning_tokens")
+  embeddingTokens   Int      @default(0) @map("embedding_tokens")
+  totalTokens       Int      @map("total_tokens")
+  countsTowardCap   Boolean  @map("counts_toward_cap")
+  /// The provider reported no usage: 1 token per 4 characters
+  estimated         Boolean  @default(false)
+  sourceType        String?  @map("source_type") @db.VarChar(40)
+  /// No foreign key: the row stays when its answer, run or job is deleted
+  sourceId          String?  @map("source_id") @db.Uuid
+
+  // Relations
+  user User? @relation("UserAiUsageEvents", fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId, usageDate])
+  @@index([usageDate])
+  @@index([occurredAt])
+  @@map("ai_usage_events")
 }

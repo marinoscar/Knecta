@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Prisma } from '@prisma/client';
+import { startAiUsage } from '../../ai-usage/ai-usage-context';
 import { PrismaService } from '../../prisma/prisma.service';
 import { LlmService } from '../../llm/llm.service';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
@@ -304,6 +305,12 @@ export class SemanticModelDomainsService {
    * that domain (`existing: true`).
    */
   async suggest(semanticModelId: string, body: SuggestDomainsBody, userId: string) {
+    return startAiUsage({ userId, feature: 'domain_suggestions', sourceType: 'semantic_model', sourceId: semanticModelId }, () =>
+      this.suggestFor(semanticModelId, body, userId),
+    );
+  }
+
+  private async suggestFor(semanticModelId: string, body: SuggestDomainsBody, userId: string) {
     const model = await this.load(semanticModelId);
     assertModelNotDeleting(model);
     if (!model.model) throw new ConflictException({ code: 'MODEL_EMPTY', message: 'The semantic model has no document' });

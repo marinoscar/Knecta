@@ -10,6 +10,7 @@ import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { ago, NO_HEARTBEAT_STALE_MS, NOT_STARTED_STALE_MS } from '../../common/jobs/job-timing';
 import { heartbeatStopped, LEFT_BEHIND_MESSAGE, SWEEP_BATCH, type LeftBehindCode } from '../../common/jobs/live-rows';
 import { errorKind } from '../../common/utils/error-kind';
+import { startAiUsage, withAiUsageDefault, type AiUsageContext } from '../../ai-usage/ai-usage-context';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AgentService } from '../agent/agent.service';
 import { buildErrorRunReport, mergeRunReport } from '../agent/report/run-report';
@@ -46,7 +47,7 @@ export interface NewRun {
   auditMeta: Prisma.InputJsonObject;
   /** Not for a caller inside Knecta that asks for one run after the other on purpose. */
   allowSecond?: boolean;
-  /** Part of another job of this person, which stands for it in their list of jobs (#830): the run names no starter, its audit row does. */
+  /** Part of another job of this person, which stands for it in their list of jobs (#830): the run names no starter, its audit row does. Its model calls are recorded as that job's (#989). */
   partOfJob?: boolean;
 }
 
@@ -157,7 +158,18 @@ export class SemanticRunJobs {
       this.followers.get(run.id)?.forEach((follower) => follower.event(event)),
     );
     recorder.onClose(() => this.followers.get(run.id)?.forEach((follower) => follower.ended()));
-    const { done } = this.jobs.start(SEMANTIC_MODEL_RUN, recorder, (job, signal) => this.work(job, run, userId, signal));
+    const { done } = this.jobs.start(SEMANTIC_MODEL_RUN, recorder, (job, signal) => {
+      const usage: AiUsageContext = {
+        userId,
+        feature: 'semantic_model_generation',
+        sourceType: 'semantic_model_run',
+        sourceId: run.id,
+        checkEachCall: true,
+      };
+      const work = () => this.work(job, run, userId, signal);
+      // The model calls of a run that is part of another job are that job's: a benchmark suite that generates its model (#989)
+      return partOfJob ? withAiUsageDefault(usage, work) : startAiUsage(usage, work);
+    });
     return { run, done };
   }
 
