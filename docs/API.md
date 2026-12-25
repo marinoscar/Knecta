@@ -1946,6 +1946,7 @@ Common to all five routes:
 | Status and code | When |
 |---|---|
 | 404 | A named connection does not exist |
+| 404 `DATABASE_NOT_FOUND` | Tree, columns, tables or resolve: a named database does not exist, or the login may not read it. Tables and resolve: when none of the connections has it |
 | 422 `SOURCE_NOT_DISCOVERABLE` | A named connection's type cannot list tables (`details`: `connectionId`, `reason: "no_discovery"`) |
 | 503 `CATALOG_UNAVAILABLE` | Tree or columns: the source could not be read (`details.reason`: `permission_denied`, `discovery_failed` or `timeout`) |
 
@@ -1977,7 +1978,7 @@ The connections tables can be picked from, by name. Reads no data source.
 }
 ```
 
-`tableCountEstimate` is present only when every listing of the connection (its databases when none is set, their schemas and tables) is in memory. It counts tables, views and file datasets.
+`tableCountEstimate` is present only when every listing of the connection (its databases when none is set, their schemas and tables) is in memory. It counts tables, views and file datasets, of the saved database only when the connection has one.
 
 #### GET /catalog/connections/:id/tree
 
@@ -1988,9 +1989,22 @@ One level of a connection.
 | `database` | string | - | List the schemas of this database |
 | `refresh` | `true` \| `false` | `false` | Read again what is in memory |
 
-**Without `database`:** `{ "databases": [{ "name": "sales" }] }`. A connection with a database set answers only that one. Otherwise it is every database the login may read.
+**Without `database`:** every database the login can read, in name order. The database saved on the connection (`databaseName`) is a default, not a limit: it has `default: true` and the others are listed too.
 
-**With `database`:** the name matches exactly, or else ignoring case. The response has the stored letter case.
+```json
+{
+  "data": {
+    "databases": [{ "name": "inventario" }, { "name": "produccion", "default": true }, { "name": "ventas" }],
+    "listing": { "status": "complete" }
+  }
+}
+```
+
+- `default` is present, and `true`, only on the saved database. A connection with none has no `default`.
+- `listing.status` is `complete`, or `saved_only` when the databases could not be listed. `databases` then holds the saved one alone, and `listing.reason` is `permission_denied`, `discovery_failed` or `timeout`. A connection with no saved database answers 503 `CATALOG_UNAVAILABLE` instead.
+- The saved database is in the answer also when the listing does not hold it.
+
+**With `database`:** any database the login can read, saved on the connection or not. The name matches exactly, or else ignoring case. The response has the stored letter case.
 
 ```json
 {
@@ -2006,7 +2020,7 @@ One level of a connection.
 
 `tableCount` is the number of tables and views. It is `null`, with `reason` (`timeout`, `permission_denied` or `discovery_failed`), for a schema that could not be listed. The counts have 8 seconds together. Listing the databases and schemas has 30 seconds.
 
-**Errors:** the common ones, and 404 `DATABASE_NOT_FOUND` (the connection has no such database, or its login may not read it).
+**Errors:** the common ones. The saved database is read also when the databases cannot be listed. Any other one is then 503 `CATALOG_UNAVAILABLE`, because it cannot be told whether it exists.
 
 #### GET /catalog/tables
 
@@ -2024,7 +2038,12 @@ One sorted, paged list of the tables of one or more connections.
 | `pageSize` | number | 50 | 100 | |
 | `refresh` | `true` \| `false` | `false` | - | Read again what is in memory |
 
-At least one of `q`, `database` and `schema` is required (400). There is no unbounded listing. A database or schema that a connection does not have gives no tables from it, and is no error.
+At least one of `q`, `database` and `schema` is required (400). There is no unbounded listing. A schema that a connection does not have gives no tables from it, and is no error.
+
+Which databases are read:
+
+- **Without `database`**, a connection with a saved database is searched in that one only. A connection with none is searched in every database its login can read.
+- **With `database`**, a connection is searched in that database, saved or not. A connection that does not have it gives no tables. When no connection has it, the answer is 404 `DATABASE_NOT_FOUND`. A connection whose databases could not be listed is in `partial`, and the answer is then 200.
 
 **Response:**
 
@@ -2095,7 +2114,7 @@ Every table a filter matches, for "Select all". Writes nothing and answers 200.
 
 #### GET /catalog/tables/columns
 
-The columns of one table. All four parameters are required: `connectionId`, `database`, `schema`, `table`. Names are passed to the source as given, so use the letter case the listings return.
+The columns of one table. All four parameters are required: `connectionId`, `database`, `schema`, `table`. `database` is any database the login can read, saved on the connection or not, and matches exactly or else ignoring case. `schema` and `table` are passed to the source as given, so use the letter case the listings return.
 
 **Response:** an array, as `GET /connections/:id/databases/:database/schemas/:schema/tables/:table/columns` gives it: `name`, `dataType`, `nativeType`, `isNullable`, `isPrimaryKey`, and where known `defaultValue`, `maxLength`, `numericPrecision`, `numericScale`, `comment`. Columns are not kept in memory. The request has 30 seconds.
 
