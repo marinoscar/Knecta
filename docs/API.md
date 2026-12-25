@@ -1229,6 +1229,19 @@ If-Match: 1
 - Returns **409 Conflict** if version mismatch detected
 - Prevents lost updates when multiple admins modify settings concurrently
 
+#### GET /api-docs/status
+
+Whether the API reference is switched on. Any signed-in user. The setting is `apiDocs.enabled` (see "Swagger/OpenAPI Documentation").
+
+**Response:**
+
+```json
+{
+  "data": { "enabled": true },
+  "meta": { "timestamp": "2026-12-25T12:00:00.000Z" }
+}
+```
+
 ---
 
 ### Storage Objects
@@ -5162,6 +5175,8 @@ The document leaves out the three Server-Sent Events stream routes (data import 
 DTO class names must be unique across the API: two classes with the same name share one schema component, and one overwrites the other. `apps/api/test/openapi/openapi-document.spec.ts` guards these rules.
 
 Response schemas are still incomplete ([#810](https://github.com/marinoscar/knecta/issues/810)).
+
+The system setting `apiDocs.enabled` (default on) switches this: while it is off, the page and the document answer 404.
 
 ---
 
