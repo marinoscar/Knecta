@@ -11,6 +11,7 @@ import {
 } from '../../../components/admin/DeepResearchSettingsForm';
 import type { ResearchSettings } from '../../../types';
 
+// Stored settings with the one-pass mode chosen: the default is the loop (`tools`, #970).
 const settings: ResearchSettings = {
   maxSubQuestions: 8,
   maxQueries: 20,
@@ -76,7 +77,7 @@ describe('DeepResearchSettingsForm (DRD.1)', () => {
     const user = userEvent.setup();
     renderForm({ settings: { ...settings, enabled: false } as ResearchSettings });
     // The one switch is the investigation's (#858)
-    expect(screen.getAllByRole('checkbox')).toEqual([screen.getByLabelText('Let the agent search again and probe (experimental)')]);
+    expect(screen.getAllByRole('checkbox')).toEqual([screen.getByLabelText('Let the agent search again and probe')]);
     expect(screen.getByRole('button', { name: 'Save Changes' })).toBeDisabled();
     const field = screen.getByLabelText('Most queries');
     await user.clear(field);
@@ -147,10 +148,10 @@ describe('DeepResearchSettingsForm (DRD.1)', () => {
     expect(limitError(budget, 'abc')).toBe('An amount from 0.05 to 100');
   });
 
-  it('investigation (#858): off by default, and saved with the block', async () => {
+  it('investigation (#858): a stored one-pass mode shows the switch off, and it is saved with the block', async () => {
     const user = userEvent.setup();
     renderForm();
-    const toggle = screen.getByLabelText('Let the agent search again and probe (experimental)');
+    const toggle = screen.getByLabelText('Let the agent search again and probe');
     expect(toggle).not.toBeChecked();
     expect(screen.getByLabelText('Most steps per sub-question')).toHaveValue(24);
     expect(screen.getByLabelText('Most probes per sub-question')).toHaveValue(10);
@@ -165,9 +166,32 @@ describe('DeepResearchSettingsForm (DRD.1)', () => {
     );
   });
 
+  it('investigation (#970): on by default when nothing is stored, and switching it off saves the one-pass mode', async () => {
+    const user = userEvent.setup();
+    expect(RESEARCH_DEFAULTS.investigation).toEqual({ mode: 'tools', maxToolCallsPerSubQuestion: 24, maxProbesPerSubQuestion: 10, probeRowCap: 100 });
+    renderForm({ settings: undefined });
+    const toggle = screen.getByLabelText('Let the agent search again and probe');
+    expect(toggle).toBeChecked();
+    expect(screen.queryByText(/experimental/i)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save Changes' })).toBeDisabled();
+    await user.click(toggle);
+    expect(toggle).not.toBeChecked();
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith({ ...RESEARCH_DEFAULTS, investigation: { ...RESEARCH_DEFAULTS.investigation, mode: 'pipeline' } }));
+  });
+
+  it('investigation (#970): on when an older API sends no investigation block, on when tools is stored', () => {
+    const { unmount } = renderForm({ settings: { ...settings, investigation: undefined } });
+    expect(screen.getByLabelText('Let the agent search again and probe')).toBeChecked();
+    unmount();
+    renderForm({ settings: { ...settings, investigation: { ...settings.investigation!, mode: 'tools' } } });
+    expect(screen.getByLabelText('Let the agent search again and probe')).toBeChecked();
+    expect(screen.getByRole('button', { name: 'Save Changes' })).toBeDisabled();
+  });
+
   it('investigation (#859): says what it does, what it costs and that the AI model sees the rows', () => {
     renderForm();
-    const help = screen.getByLabelText('Let the agent search again and probe (experimental)').getAttribute('aria-describedby')!;
+    const help = screen.getByLabelText('Let the agent search again and probe').getAttribute('aria-describedby')!;
     const text = document.getElementById(help)!.textContent!;
     expect(text).toContain('Off, each sub-question is answered in one pass.');
     expect(text).toContain('search the ontology again and look at small samples of the data (probes)');
