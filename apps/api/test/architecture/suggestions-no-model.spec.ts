@@ -7,6 +7,7 @@ import { dirname, join, relative, resolve } from 'path';
  * (type-only imports aside), reach no LLM or embedding service and no model
  * SDK; the starter-questions service imports none either (it reads verified
  * queries through `listActiveQuestions` only: verified-queries.spec.ts).
+ * The question of a clarification reply is resolved in code the same way (#850).
  */
 const SRC = join(__dirname, '..', '..', 'src');
 
@@ -15,6 +16,7 @@ const BUILDERS = [
   'ontologies/suggestions/starter-questions.ts',
   'data-agent/agent/suggestions/follow-ups.ts',
 ];
+const QUESTION_RESOLVER = 'data-agent/agent/conversation/resolve-question.ts';
 const SERVICE = 'ontologies/suggestions/starter-questions.service.ts';
 
 /** A module path that would bring a model call within reach. */
@@ -58,8 +60,8 @@ function closure(entry: string): { files: string[]; packages: string[] } {
   return { files: [...files].map((f) => relative(SRC, f).replace(/\\/g, '/')), packages: [...packages] };
 }
 
-describe('suggested questions: no model call (architecture, DA4.22)', () => {
-  it.each(BUILDERS)('%s reaches no LLM or embedding service', (entry) => {
+describe('suggested questions and clarification replies: no model call (architecture, DA4.22, #850)', () => {
+  it.each([...BUILDERS, QUESTION_RESOLVER])('%s reaches no LLM or embedding service', (entry) => {
     const { files, packages } = closure(entry);
     expect(files).toContain(entry);
     expect(files.filter((f) => MODEL_MODULE.test(f))).toEqual([]);

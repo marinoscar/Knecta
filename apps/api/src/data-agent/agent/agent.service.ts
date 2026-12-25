@@ -27,6 +27,7 @@ import {
   buildConversationContext,
   DEFAULT_CONVERSATION_BUDGET_TOKENS,
 } from './conversation/conversation-context';
+import { resolveQuestion, type ResolvedQuestion } from './conversation/resolve-question';
 import { buildTurnSummary } from './conversation/turn-summary';
 import { requirementsMetadata } from './utils/question-requirements';
 import { preferencesFromClarification } from './utils/clarification-preferences';
@@ -281,10 +282,11 @@ export class DataAgentAgentService {
     });
     previousMessages.reverse();
 
-    // Count clarification rounds in this conversation
-    const clarificationRound = previousMessages.filter(
-      (m) => m.status === 'clarification_needed'
-    ).length;
+    // #850: a reply to a clarification is answered as the question that was clarified plus the reply.
+    // The rounds are those of the current chain, not of every clarification in the chat.
+    const resolved = resolveQuestion(userQuestion, previousMessages);
+    const clarificationRound = resolved.rounds;
+    const resolvedQuestion = { isReply: resolved.reply !== null, rounds: resolved.rounds };
 
     // Conversation context v2 (DA2.16): the last data turns as structured
     // summaries (full SQL of the most recent one), message text, clarification
@@ -360,7 +362,7 @@ export class DataAgentAgentService {
     };
     const contextPack = await this.groundingService.buildContextPack(
       ontology.id,
-      userQuestion,
+      resolved.question,
       previousMessages.map((m) => ({ role: m.role, content: m.content, metadata: m.metadata })),
       effectivePreferences,
       groundingOptions,
@@ -433,7 +435,8 @@ export class DataAgentAgentService {
       await this.executeResearch({
         chatId,
         messageId,
-        userQuestion,
+        resolved,
+        turnQuestion: resolved.original ?? userQuestion,
         userId,
         onEvent,
         providerName,
@@ -503,7 +506,7 @@ export class DataAgentAgentService {
 
     try {
       const finalState = await graph.invoke({
-        userQuestion,
+        userQuestion: resolved.question,
         chatId,
         messageId,
         userId,
@@ -555,6 +558,7 @@ export class DataAgentAgentService {
             datasetsUsed: finalDatasetNames,
             plan: finalState.plan,
             clarificationQuestions: questions,
+            resolvedQuestion,
             revisionsUsed: 0,
             durationMs: Date.now() - startedAt,
             startedAt,
@@ -654,6 +658,7 @@ export class DataAgentAgentService {
         dataLineage: explainerOutput?.dataLineage || undefined,
         cannotAnswer: finalState.cannotAnswer || undefined,
         ...(fanOutSummary(finalState.joinPlan) ? { fanOut: fanOutSummary(finalState.joinPlan) } : {}),
+        resolvedQuestion,
         revisionsUsed: finalState.revisionCount || 0,
         durationMs: Date.now() - startedAt,
         startedAt,
@@ -689,7 +694,7 @@ export class DataAgentAgentService {
       // Structured summary of this turn for the next question's context (DA2.16).
       // SQL and names only, never result rows.
       const turnSummary = buildTurnSummary({
-        question: userQuestion,
+        question: resolved.original ?? userQuestion,
         plan: finalState.plan,
         joinPlan: finalState.joinPlan,
         querySpecs: finalState.querySpecs,
@@ -828,7 +833,10 @@ export class DataAgentAgentService {
   private async executeResearch(ctx: {
     chatId: string;
     messageId: string;
-    userQuestion: string;
+    /** What the run works on: the question, or the clarified question with the replies (#850). */
+    resolved: ResolvedQuestion;
+    /** The user's question as the next turn's context keeps it. */
+    turnQuestion: string;
     userId: string;
     onEvent: (event: AgentStreamEvent) => void;
     providerName: string;
@@ -866,7 +874,7 @@ export class DataAgentAgentService {
     /** The second look for a missing concept (#852); null when it is off. */
     coverageRetry?: CoverageRetry | null;
   }): Promise<void> {
-    const { chatId, messageId, userQuestion, userId, onEvent, startedAt, agentSettings } = ctx;
+    const { chatId, messageId, resolved, userId, onEvent, startedAt, agentSettings } = ctx;
     const withActivity = ctx.withActivity ?? (<M extends object>(m: M) => m);
     const withDiagnostics: WithDiagnostics = ctx.withDiagnostics ?? ((m) => m);
     // llm_call_* of a sub-run carry its subQuestionId (section 5)
@@ -946,7 +954,11 @@ export class DataAgentAgentService {
       });
 
       const run = await research.invoke({
-        question: userQuestion,
+        question: resolved.question,
+        searchText: resolved.original ?? resolved.question,
+        ...(resolved.reply
+          ? { clarificationReply: resolved.reply.answer || ['use your assumptions', ...resolved.assumptions].join('; ') }
+          : {}),
         chatId,
         messageId,
         userId,
@@ -970,6 +982,7 @@ export class DataAgentAgentService {
         toolCalls: researchToolCalls(run.scope.toolCalls),
         tokensUsed: run.tokensUsed,
         datasetsUsed: ctx.datasetNames,
+        resolvedQuestion: { isReply: resolved.reply !== null, rounds: resolved.rounds },
         revisionsUsed: 0,
         durationMs: Date.now() - startedAt,
         startedAt,
@@ -1052,7 +1065,7 @@ export class DataAgentAgentService {
         ...(report?.evidence?.datasets?.length ? { datasetsUsed: report.evidence.datasets } : {}),
       };
       // A Standard follow-up after a research answer keeps its context (section 1)
-      const turnSummary = report ? buildResearchTurnSummary(userQuestion, report.report) : null;
+      const turnSummary = report ? buildResearchTurnSummary(ctx.turnQuestion, report.report) : null;
       if (turnSummary) metadata.turnSummary = turnSummary;
       const storedActivity = (withActivity({}) as { activity?: DataAgentMessageMetadata['activity'] }).activity;
       if (storedActivity) metadata.activity = storedActivity;
