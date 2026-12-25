@@ -124,7 +124,7 @@ describe('data-agent diagnostics commands', () => {
       [
         '--signal',
         { signal: 'nope' },
-        'repair_used, fallback_taken, stream_fallback, llm_retry, llm_timeout, slow_call, result_truncated, ' +
+        'repair_used, fallback_taken, stream_fallback, llm_retry, llm_timeout, degenerate_output, slow_call, result_truncated, ' +
           'guard_fired, check_inconclusive, clarification_asked, cannot_answer, budget_exhausted',
       ],
     ])('lists the allowed values of %s', (name, filters, allowed) => {

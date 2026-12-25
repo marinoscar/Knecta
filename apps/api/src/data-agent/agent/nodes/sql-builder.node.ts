@@ -1,5 +1,5 @@
 import { SystemMessage, HumanMessage } from '@langchain/core/messages';
-import { isLlmTimeoutError } from '../utils/activity';
+import { endsNodeRetries, isLlmTimeoutError } from '../utils/activity';
 import { z } from 'zod';
 import { DataAgentStateType } from '../state';
 import { QuerySpec } from '../types';
@@ -8,7 +8,7 @@ import { buildSqlBuilderPrompt } from '../prompts/sql-builder.prompt';
 import { buildSqlBuilderFollowUpSection } from '../prompts/follow-up.prompt';
 import { NeoOntologyService } from '../../../ontologies/neo-ontology.service';
 import { extractTokenUsage, mergeTokenUsage } from '../utils/token-tracker';
-import { DataAgentTracer, traceStructured } from '../utils/data-agent-tracer';
+import { DataAgentTracer, emitInvalidOutputRetry, traceStructured } from '../utils/data-agent-tracer';
 import { ChartIntentSchema } from '../charts/build-chart-spec';
 import { applyUsedJoins, joinCheckReport, QueryJoinCheck } from '../utils/join-check';
 import { checkPart, sidesOf } from '../combine/check-part';
@@ -204,6 +204,7 @@ export function createSqlBuilderNode(
       let querySpecs: QuerySpec[] = [];
       let lastFailure = 'structured output produced no queries';
       for (let attempt = 1; attempt <= MAX_SQL_BUILDER_ATTEMPTS && querySpecs.length === 0; attempt++) {
+        if (attempt > 1) emitInvalidOutputRetry(tracer, 'sql_builder', attempt, MAX_SQL_BUILDER_ATTEMPTS);
         try {
           const { response } = await traceStructured<any>(tracer, 
             {
@@ -224,6 +225,7 @@ export function createSqlBuilderNode(
           // A model call past its time limit ends the answer (DA5.1)
           if (isLlmTimeoutError(invokeError)) throw invokeError;
           lastFailure = invokeError instanceof Error ? invokeError.message : String(invokeError);
+          if (endsNodeRetries(invokeError)) break;
         }
       }
 

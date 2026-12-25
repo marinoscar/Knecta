@@ -29,8 +29,10 @@ export const DIAGNOSTIC_SIGNAL_CODES = [
   'stream_fallback',
   /** A model call was requested again after a timeout or a retryable error (`count`: extra requests). */
   'llm_retry',
-  /** A model call's last attempt exceeded `dataAgent.llm.callTimeoutSeconds`. */
+  /** A model call's last attempt was stopped: idle or total time limit, or blank text only. */
   'llm_timeout',
+  /** A model request was stopped because its reply went on with blank text only (`count`: requests; DA6.2). */
+  'degenerate_output',
   /** A model call took at least `dataAgent.activity.slowCallSeconds`. */
   'slow_call',
   /** A result was cut at its row cap. */
@@ -197,6 +199,10 @@ export interface DiagnosticTraceSummary {
   streamFallback?: 'not_streamed' | 'stream_error';
   /** The call ended with an error. */
   failed?: boolean;
-  /** The call's last attempt exceeded the call time limit. */
+  /** The call's last attempt was stopped (a time limit, or blank text only). */
   timedOut?: boolean;
+  /** Requests of the call stopped because the reply went on with blank text only (DA6.2). */
+  degenerateOutput?: number;
+  /** The call is a node's second try after a reply that did not match its schema (DA6.2). */
+  invalidOutputRetry?: boolean;
 }
