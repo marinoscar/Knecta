@@ -587,11 +587,11 @@ export class SuggestionsService {
    * out for a model that accepts none).
    */
   private async phaseModel(mode: SuggestionMode): Promise<{ llm: BaseChatModel; provider: string; info: PhaseModelInfo }> {
-    const { provider, agentConfig } = await this.agentService.resolveAgentConfig();
+    const { provider, agentConfig, client } = await this.agentService.resolveAgentConfig();
     const { config, info } = await this.llmService.resolveSemanticModelPhaseConfig(provider, agentConfig, 'suggest', {
       temperatureBoost: mode === 'creative' ? SUGGEST_CREATIVE_TEMPERATURE_BOOST : 0,
     });
-    const llm = await this.llmService.getChatModel(provider, config);
+    const llm = await this.llmService.getChatModel(provider, config, client);
     return { llm, provider, info };
   }
 

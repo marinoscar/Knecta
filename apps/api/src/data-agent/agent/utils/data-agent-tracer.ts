@@ -18,6 +18,7 @@ import {
   structuredFragmentOf,
   summarizeField,
 } from './activity';
+import { isOutputLimitError, outputLimitReached } from '../../../llm/output-limit';
 import { currentSubQuestionId } from './sub-question-context';
 
 /** Options of one traced call. */
@@ -413,6 +414,7 @@ export class DataAgentTracer {
         durationMs: completedAt - call.startedAt,
         ...(call.attempts > 1 ? { attempts: call.attempts } : {}),
         ...(reasoning ? { reasoningSummary: reasoning } : {}),
+        ...(outputLimitReached((response as any)?.raw ?? response) ? { outputLimit: true as const } : {}),
       };
 
       // Emit SSE event: llm_call_end
@@ -460,6 +462,7 @@ export class DataAgentTracer {
       ...(call.firstTokenAt !== undefined ? { timeToFirstTokenMs: call.firstTokenAt - call.startedAt } : {}),
       ...(call.attempts > 1 ? { attempts: call.attempts } : {}),
       ...(call.reasoning.trim() ? { reasoningSummary: call.reasoning.trim() } : {}),
+      ...(isOutputLimitError(error) ? { outputLimit: true as const } : {}),
       ...extra,
       error: errorMsg,
     };
@@ -560,6 +563,7 @@ export class DataAgentTracer {
         timeToFirstTokenMs: firstTextAt !== undefined ? firstTextAt - call.startedAt : undefined,
         ...(call.attempts > 1 ? { attempts: call.attempts } : {}),
         ...(call.reasoning.trim() ? { reasoningSummary: call.reasoning.trim() } : {}),
+        ...(outputLimitReached(aggregate) ? { outputLimit: true as const } : {}),
       };
 
       this.emit({
@@ -706,6 +710,7 @@ export class DataAgentTracer {
         ...(streamFallback ? { streamFallback } : {}),
         ...(call.attempts > 1 ? { attempts: call.attempts } : {}),
         ...(reasoning ? { reasoningSummary: reasoning } : {}),
+        ...(outputLimitReached((response as any)?.raw ?? response) ? { outputLimit: true as const } : {}),
       };
 
       this.emit({
