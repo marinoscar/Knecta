@@ -1699,6 +1699,8 @@ model LlmProvider {
   lastTestedAt    DateTime? @map("last_tested_at") @db.Timestamptz
   lastTestResult  Boolean?  @map("last_test_result")
   lastTestMessage String?   @map("last_test_message")
+  /// The three checks of the last test (#849): `{ connection, structuredOutput, toolCalling }`, each `{ status, message? }`
+  lastTestChecks  Json?     @map("last_test_checks")
   createdByUserId String?   @map("created_by_user_id") @db.Uuid
   updatedByUserId String?   @map("updated_by_user_id") @db.Uuid
   createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz
