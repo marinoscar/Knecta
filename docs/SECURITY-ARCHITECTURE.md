@@ -1688,7 +1688,7 @@ A reviewer can record the cause of a failed answer and what was right (DIAG2.3, 
 
 ### Answer audit
 
-Every assistant message that ends writes `data_agent.answer_completed` to `audit_events`, from the web chat and from the MCP `ask_question` tool alike (it is written where the message is finalised, `DataAgentService.updateAssistantMessage`). Meta: `chatId`, `messageId`, `ontologyId`, `mode`, `outcome` (`answer`, `clarification`, `cannot_answer`, `error`), routing `tier`, `llmCalls` and `durationMs`. Never the question, the answer, SQL or a value. Benchmark trial chats are not audited, and a failed audit write never fails the answer.
+Every assistant message that ends writes `data_agent.answer_completed` to `audit_events`, from the web chat and from the MCP `ask_question` tool alike (it is written by `data-agent/answer-completed-audit.ts`, called from `DataAgentService.updateAssistantMessage` and, for a stop before any process started on the answer, `LiveAnswersService.requestStop`). Meta: `chatId`, `messageId`, `ontologyId`, `mode`, `outcome` (`answer`, `clarification`, `cannot_answer`, `error`, `stopped`), routing `tier`, `llmCalls` and `durationMs`. Never the question, the answer, SQL or a value. Benchmark trial chats are not audited, and a failed audit write never fails the answer.
 
 ### Public share view
 

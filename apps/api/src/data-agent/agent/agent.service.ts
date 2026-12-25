@@ -250,6 +250,8 @@ export class DataAgentAgentService {
     const work = async (signal: AbortSignal) => {
       const run = new AnswerRun(signal, onStreamEvent);
       try {
+        // Stopped before it began: nothing is read and no model is called
+        throwIfStopped(signal);
         await this.runAgent(chatId, messageId, userQuestion, userId, run, provider, providerConfig, webSearchEnabled, options);
       } catch (error) {
         if (this.endOnEndedAnswer(error, messageId, onStreamEvent)) return;

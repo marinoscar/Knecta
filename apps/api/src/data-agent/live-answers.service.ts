@@ -5,6 +5,7 @@ import { ago, NO_HEARTBEAT_STALE_MS, NOT_STARTED_STALE_MS } from '../common/jobs
 import { heartbeatStopped, LEFT_BEHIND_MESSAGE, LiveRows, type LeftBehindCode } from '../common/jobs/live-rows';
 import { errorKind } from '../common/utils/error-kind';
 import { PrismaService } from '../prisma/prisma.service';
+import { auditAnswerCompleted } from './answer-completed-audit';
 
 type Where = Prisma.DataChatMessageWhereInput;
 
@@ -41,7 +42,9 @@ export class LiveAnswersService extends LiveRows<Where> {
     stopCheck.unref();
     try {
       // MCP and the web claimed it a moment ago; a benchmark trial claims nothing, so this is its first one
-      await this.renew(messageId).catch(() => undefined);
+      const heartbeat = this.renew(messageId).catch(() => undefined);
+      // A stop stored between the claim and here: the work then begins with an aborted signal
+      await Promise.all([heartbeat, this.checkStop(messageId, stop)]);
       return await work(stop.signal);
     } finally {
       clearInterval(stopCheck);
@@ -62,12 +65,34 @@ export class LiveAnswersService extends LiveRows<Where> {
       data: { stopRequestedAt: new Date() },
     });
     if (count === 0) return false;
-    await this.prisma.dataChatMessage.updateMany({
+    const notStarted = await this.prisma.dataChatMessage.updateMany({
       where: { ...liveAnswer(messageId), OR: UNCLAIMED },
       data: { status: 'cancelled' },
     });
+    if (notStarted.count > 0) await this.auditNotStarted(messageId);
     this.stops.get(messageId)?.abort();
     return true;
+  }
+
+  /** The audit event of an answer that was stopped before any process started on it. Never throws: the answer has ended. */
+  private async auditNotStarted(messageId: string): Promise<void> {
+    try {
+      const message = await this.prisma.dataChatMessage.findUnique({
+        where: { id: messageId },
+        select: { chatId: true, metadata: true, chat: { select: { ownerId: true, ontologyId: true, benchmarkId: true } } },
+      });
+      if (!message) return;
+      const { mode } = (message.metadata ?? {}) as { mode?: string };
+      await auditAnswerCompleted(this.prisma, {
+        messageId,
+        status: 'cancelled',
+        metadata: { mode, llmCallCount: 0 },
+        chatId: message.chatId,
+        chat: message.chat,
+      });
+    } catch (error) {
+      this.logger.warn(`Could not audit the end of answer ${messageId} (${errorKind(error)})`);
+    }
   }
 
   private async checkStop(messageId: string, stop: AbortController): Promise<void> {

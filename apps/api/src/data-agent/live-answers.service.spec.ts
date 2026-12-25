@@ -23,7 +23,11 @@ function fakePrisma(row: Row) {
         return { count: 1 };
       }),
       findFirst: jest.fn(async ({ where }: any) => (matches(where) ? { id: row.id } : null)),
+      findUnique: jest.fn(async () => ({
+        chatId: row.chatId, metadata: row.metadata, chat: { ownerId: 'u1', ontologyId: 'o1', benchmarkId: row.benchmarkId },
+      })),
     },
+    auditEvent: { create: jest.fn().mockResolvedValue({}) },
   };
 }
 
@@ -49,7 +53,8 @@ describe('LiveAnswersService: stop (#817)', () => {
 
   it('aborts the answer at once in the process that writes it', async () => {
     const row = newRow();
-    const service = new LiveAnswersService(fakePrisma(row) as any);
+    const prisma = fakePrisma(row);
+    const service = new LiveAnswersService(prisma as any);
     const work = await working(service);
 
     await expect(service.requestStop('m1', 'c1')).resolves.toBe(true);
@@ -58,6 +63,7 @@ describe('LiveAnswersService: stop (#817)', () => {
     expect(row.stopRequestedAt).toBeInstanceOf(Date);
     // The writer ends a claimed answer, not the request
     expect(row.status).toBe('generating');
+    expect(prisma.auditEvent.create).not.toHaveBeenCalled();
     await work.end();
   });
 
@@ -76,6 +82,13 @@ describe('LiveAnswersService: stop (#817)', () => {
     await jest.advanceTimersByTimeAsync(STOP_CHECK_INTERVAL_MS);
     expect(work.signal().aborted).toBe(true);
     await work.end();
+  });
+
+  it('begins the work with an aborted signal when the stop came before it', async () => {
+    const service = new LiveAnswersService(fakePrisma(newRow({ stopRequestedAt: new Date() })) as any);
+
+    // The work ends at once, long before the first interval
+    await expect(service.whileAnswering('m1', async (signal) => signal.aborted)).resolves.toBe(true);
   });
 
   it('goes on looking when a check fails, and stops looking once the work ended', async () => {
@@ -99,9 +112,32 @@ describe('LiveAnswersService: stop (#817)', () => {
 
   it.each([{}, { mode: 'deep_research' }])('ends an answer that no stream claimed (%j) as cancelled', async (metadata) => {
     const row = newRow({ metadata });
-    const service = new LiveAnswersService(fakePrisma(row) as any);
+    const prisma = fakePrisma(row);
+    const service = new LiveAnswersService(prisma as any);
 
     await expect(service.requestStop('m1', 'c1')).resolves.toBe(true);
+
+    expect(row.status).toBe('cancelled');
+    expect(prisma.auditEvent.create.mock.calls.map(([args]) => args.data)).toEqual([
+      {
+        actorUserId: 'u1',
+        action: 'data_agent.answer_completed',
+        targetType: 'data_chat_message',
+        targetId: 'm1',
+        meta: {
+          chatId: 'c1', messageId: 'm1', ontologyId: 'o1', mode: metadata.mode ?? 'standard',
+          outcome: 'stopped', tier: null, llmCalls: 0, durationMs: null,
+        },
+      },
+    ]);
+  });
+
+  it('stops an answer that no stream claimed although its audit event cannot be written', async () => {
+    const row = newRow({ metadata: {} });
+    const prisma = fakePrisma(row);
+    prisma.dataChatMessage.findUnique.mockRejectedValueOnce(new Error('down'));
+
+    await expect(new LiveAnswersService(prisma as any).requestStop('m1', 'c1')).resolves.toBe(true);
 
     expect(row.status).toBe('cancelled');
   });
@@ -109,13 +145,15 @@ describe('LiveAnswersService: stop (#817)', () => {
   it.each([
     ['has ended', { status: 'complete' }, 'c1'],
     ['is of another chat', {}, 'c2'],
-    ['is a benchmark trial', { benchmarkId: 'b1' }, 'c1'],
+    ['is a benchmark trial', { benchmarkId: 'b1', metadata: {} }, 'c1'],
   ])('refuses an answer that %s and writes nothing', async (_what, over, chatId) => {
     const row = newRow(over);
-    const service = new LiveAnswersService(fakePrisma(row) as any);
+    const prisma = fakePrisma(row);
+    const service = new LiveAnswersService(prisma as any);
 
     await expect(service.requestStop('m1', chatId)).resolves.toBe(false);
 
     expect(row.stopRequestedAt).toBeNull();
+    expect(prisma.auditEvent.create).not.toHaveBeenCalled();
   });
 });

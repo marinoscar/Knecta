@@ -28,7 +28,7 @@ import {
   Prisma,
 } from '@prisma/client';
 import { CollectedTrace } from './agent/types';
-import { answerCompletedAuditMeta } from './feedback/answer-feedback.types';
+import { auditAnswerCompleted } from './answer-completed-audit';
 import {
   OntologyAvailabilityOptions,
   OntologyNotAvailableException,
@@ -443,7 +443,7 @@ export class DataAgentService {
     };
 
     this.logger.log(`Assistant message ${messageId} updated with status ${status}`);
-    await this.auditAnswerCompleted(messageId, status, metadata, message.chatId, chat ?? null);
+    await auditAnswerCompleted(this.prisma, { messageId, status, metadata, chatId: message.chatId, chat: chat ?? null });
     return message as DataChatMessage;
   }
 
@@ -479,42 +479,6 @@ export class DataAgentService {
         },
       },
     });
-  }
-
-  /**
-   * `data_agent.answer_completed`: ids, mode, outcome, tier, LLM calls and
-   * duration only (never the question, the answer, SQL or a value). Benchmark
-   * trial chats are not audited. A failed audit write never fails the answer.
-   */
-  private async auditAnswerCompleted(
-    messageId: string,
-    status: string,
-    metadata: unknown,
-    chatId: string | undefined,
-    chat: { ownerId: string; ontologyId: string; benchmarkId: string | null } | null,
-  ): Promise<void> {
-    if (!chat || !chatId || chat.benchmarkId) return;
-    try {
-      await this.prisma.auditEvent.create({
-        data: {
-          actorUserId: chat.ownerId,
-          action: 'data_agent.answer_completed',
-          targetType: 'data_chat_message',
-          targetId: messageId,
-          meta: answerCompletedAuditMeta({
-            chatId,
-            messageId,
-            ontologyId: chat.ontologyId,
-            status,
-            metadata,
-          }) as unknown as Prisma.InputJsonValue,
-        },
-      });
-    } catch (err) {
-      this.logger.warn(
-        `Audit data_agent.answer_completed for message ${messageId} not written: ${err instanceof Error ? err.message : String(err)}`,
-      );
-    }
   }
 
   /**
