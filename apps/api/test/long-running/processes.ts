@@ -84,18 +84,12 @@ function stateOfView(body: any): State {
 const readJob = async (api: ApiProcess, url: string) =>
   stateOfView(await api.ok({ method: 'GET', url }));
 
-/**
- * A deletion is done when its object answers 404. An answer that still holds the
- * object but no progress is read again: the object and its deletion are read one
- * after the other, so the read that meets the last commit can hold the one
- * without the other.
- */
+/** A deletion is done when its object answers 404. */
 async function readDeletion(api: ApiProcess, url: string): Promise<State> {
   const res = await api.request({ method: 'GET', url });
   if (res.status === 404) return { state: 'done', detail: '404' };
-  if (res.status === 200 && !res.data?.deletion)
-    return { state: 'running', detail: '200 without a deletion' };
-  return stateOfView(res.data?.deletion);
+  if (!res.data?.deletion) return { state: 'other', detail: `${res.status} without a deletion` };
+  return stateOfView(res.data.deletion);
 }
 
 const post = (url: string, body?: unknown): Request => ({ method: 'POST', url, body });

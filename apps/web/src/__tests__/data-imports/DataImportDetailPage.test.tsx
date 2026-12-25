@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { server } from '../mocks/server';
 import { render } from '../utils/test-utils';
+import { mockViewportWidth } from '../utils/viewport';
 import DataImportDetailPage from '../../pages/DataImportDetailPage';
 import { ConfirmProvider } from '../../ui';
 import type { DataImport } from '../../types';
@@ -94,10 +95,9 @@ const importWithOutputTables: DataImport = buildImport({
   outputTables: [
     {
       tableName: 'sales_data',
-      outputPath: 's3://bucket/sales_data.parquet',
+      s3Key: 'data-imports/import-detail-1/tables/run-1/sales_data.parquet',
       rowCount: 5000,
-      columnCount: 4,
-      outputSizeBytes: 1024 * 256,
+      sizeBytes: 1024 * 300,
       connectionId: 'conn-s3-1',
       columns: [
         { name: 'id', type: 'BIGINT' },
@@ -413,9 +413,40 @@ describe('DataImportDetailPage', () => {
       const tableEl = screen.getByRole('table');
       expect(within(tableEl).getByRole('columnheader', { name: 'Table Name' })).toBeInTheDocument();
       expect(within(tableEl).getByRole('columnheader', { name: 'Rows' })).toBeInTheDocument();
-      // The table has two "Columns" headers (count + chip list), so use getAllBy
-      const colHeaders = within(tableEl).getAllByRole('columnheader', { name: 'Columns' });
-      expect(colHeaders.length).toBeGreaterThanOrEqual(1);
+      expect(within(tableEl).getByRole('columnheader', { name: 'Columns' })).toBeInTheDocument();
+      expect(within(tableEl).getByRole('columnheader', { name: 'Fields' })).toBeInTheDocument();
+
+      const cells = within(within(tableEl).getAllByRole('row')[1]).getAllByRole('cell').map((cell) => cell.textContent);
+      expect(cells.slice(0, 5)).toEqual([
+        'sales_data',
+        (5000).toLocaleString(),
+        '4',
+        '300.0 KB',
+        'data-imports/import-detail-1/tables/run-1/sales_data.parquet',
+      ]);
+    });
+
+    it('shows a card per output table on a phone, with the same values and no table', async () => {
+      const restoreViewport = mockViewportWidth(360);
+      try {
+        server.use(
+          http.get('*/api/data-imports/import-detail-1', () =>
+            HttpResponse.json({ data: importWithOutputTables }),
+          ),
+        );
+
+        renderPage();
+
+        const list = await screen.findByRole('list', { name: 'Output tables' });
+        expect(screen.queryByRole('table')).not.toBeInTheDocument();
+        const card = within(list).getByRole('listitem');
+        expect(within(card).getByText('sales_data')).toBeInTheDocument();
+        expect(card).toHaveTextContent(`${(5000).toLocaleString()} rows · 4 columns · 300.0 KB`);
+        expect(within(card).getByText('data-imports/import-detail-1/tables/run-1/sales_data.parquet')).toBeInTheDocument();
+        expect(within(card).getByText('id: BIGINT')).toBeInTheDocument();
+      } finally {
+        restoreViewport();
+      }
     });
 
     it('renders column chips for output table', async () => {

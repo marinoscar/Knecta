@@ -243,7 +243,8 @@ export class SemanticModelsService {
       include: MODEL_INCLUDE,
     });
 
-    if (!model) {
+    // The deletion is read after the row and leaves with it: `deleting` without one is gone (#928)
+    if (!model || (model.status === 'deleting' && !model.deletion)) {
       throw new NotFoundException(`Semantic model with ID ${id} not found`);
     }
 
