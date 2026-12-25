@@ -13,7 +13,7 @@ function build(model: string, reasoningLevel?: string, temperature?: number, eff
   return createOpenAiChatModel({
     fields: azure
       ? {
-          openAIApiKey: 'sk-test',
+          apiKey: 'sk-test',
           maxRetries: 0,
           configuration: {
             baseURL: 'https://example.openai.azure.com/openai/deployments/prod',
@@ -21,7 +21,7 @@ function build(model: string, reasoningLevel?: string, temperature?: number, eff
             defaultHeaders: { 'api-key': 'sk-test' },
           },
         }
-      : { openAIApiKey: 'sk-test', modelName: model, maxRetries: 0 },
+      : { apiKey: 'sk-test', modelName: model, maxRetries: 0 },
     capabilityModel: model,
     reasoningLevel,
     temperature,
@@ -110,7 +110,7 @@ describe('createOpenAiChatModel', () => {
     const limited = (model: string, maxTokens?: number, azureVersion?: string) =>
       createOpenAiChatModel({
         fields: {
-          openAIApiKey: 'sk-test',
+          apiKey: 'sk-test',
           maxRetries: 0,
           ...(maxTokens ? { maxTokens } : {}),
           ...(azureVersion
