@@ -42,6 +42,7 @@ import { SystemSettingsService } from '../../settings/system-settings/system-set
 import type { ExecutedQuery } from '../../data-agent/agent/executed-queries/types';
 import type { LlmModelConfig } from '../../llm/llm.service';
 import { costOfAnswer, priceOverridesSchema, type PriceOverride } from '../../llm/pricing';
+import { resolveDataAgentSettings } from '../../common/schemas/settings.schema';
 import type { BenchmarkArm } from '../benchmarks.schemas';
 import { finalStatement, rerunCombined, runReferenceAcrossSources, type GradedResult, type ReadSource } from '../grading/across-sources';
 import type { GradingRuleName } from '../grading/pack-rules';
@@ -266,6 +267,7 @@ export class TrialExecutor {
           databaseName: suite.databaseName,
           provider: arm.provider,
           providerConfig,
+          maxOutputTokens: await this.controlMaxOutputTokens(),
           onEvent,
         })
       : ctx.ownOntology || deepResearch
@@ -486,6 +488,12 @@ export class TrialExecutor {
     const base = providerConfigFromSettings(fromSnapshot ? snapshot : live, arm.provider);
     const prices = snapshotPrices(snapshot) ?? parsePrices(live?.benchmarks?.prices);
     return { providerConfig: buildArmProviderConfig(base, arm), prices };
+  }
+
+  /** The live output-token limit (DA6.1), as an agent run reads it. */
+  private async controlMaxOutputTokens(): Promise<number> {
+    const settings = await this.systemSettingsService.getSettings().catch(() => undefined);
+    return resolveDataAgentSettings(settings?.dataAgent).llm.maxOutputTokens;
   }
 
   /** A new benchmark chat, or the parent question's chat for a follow-up. */

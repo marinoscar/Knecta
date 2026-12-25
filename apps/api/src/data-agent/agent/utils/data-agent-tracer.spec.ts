@@ -477,4 +477,45 @@ describe('DataAgentTracer', () => {
       );
     });
   });
+
+  describe('outputLimit (DA6.1, #845)', () => {
+    const input: LlmTraceInput = { phase: 'planner', purpose: 'plan', structuredOutput: true };
+    const cut = new AIMessage({ content: '{"a":1', response_metadata: { finish_reason: 'length' } });
+
+    it('trace: set on a cut reply, plain or structured; absent on a complete one', async () => {
+      await tracer.trace(input, [], async () => cut);
+      await tracer.trace(input, [], async () => ({ raw: cut, parsed: null }));
+      await tracer.trace(input, [], async () => new AIMessage({ content: 'ok', response_metadata: { finish_reason: 'stop' } }));
+      expect(tracer.getTraces().map((t) => t.outputLimit)).toEqual([true, true, undefined]);
+      expect(tracer.getTraces()[2]).not.toHaveProperty('outputLimit');
+    });
+
+    it('traceStream: read from the aggregated chunks', async () => {
+      const { trace } = await tracer.traceStream(
+        input,
+        [],
+        async () =>
+          (async function* () {
+            yield new AIMessageChunk({ content: 'Hel', additional_kwargs: { stop_reason: null } });
+            yield new AIMessageChunk({ content: '', additional_kwargs: { stop_reason: 'max_tokens' } });
+          })(),
+        () => undefined,
+      );
+      expect(trace.outputLimit).toBe(true);
+    });
+
+    it('traceStructuredStream: read from the raw reply', async () => {
+      const on = new DataAgentTracer('m', 'openai', 'x', 0, emitMock, undefined, { enabled: true });
+      const { trace } = await on.traceStructuredStream(input, [], { invoke: async () => ({ raw: cut, parsed: null }) });
+      expect(trace.outputLimit).toBe(true);
+    });
+
+    it('set on the failed trace when the client refuses to parse a cut reply', async () => {
+      const failing = async () => {
+        throw new Error('Could not parse response content as the length limit was reached');
+      };
+      await expect(tracer.trace(input, [], failing)).rejects.toThrow('length limit');
+      expect(tracer.getTraces()[0].outputLimit).toBe(true);
+    });
+  });
 });

@@ -20,6 +20,7 @@ describe('semanticModel settings block (SMQ.6)', () => {
       queryDatasets: QUERY_DATASETS_DEFAULTS,
       crossSource: { enabled: true, sampleKeys: 5000, maxCandidates: 40 },
       traces: { retentionDays: 90 },
+      llm: { maxOutputTokens: 16000 },
     });
     expect(resolveSemanticModelSettings({ profiling: { sampleRows: 200 } }).profiling).toEqual({ sampleRows: 200, maxSampleValues: 5 });
   });
@@ -48,6 +49,7 @@ describe('semanticModel settings block (SMQ.6)', () => {
       queryDatasets: QUERY_DATASETS_DEFAULTS,
       crossSource: { enabled: true, sampleKeys: 5000, maxCandidates: 40 },
       traces: { retentionDays: 90 },
+      llm: { maxOutputTokens: 16000 },
     });
   });
 
@@ -65,6 +67,7 @@ describe('semanticModel settings block (SMQ.6)', () => {
       queryDatasets: QUERY_DATASETS_DEFAULTS,
       crossSource: { enabled: true, sampleKeys: 5000, maxCandidates: 40 },
       traces: { retentionDays: 90 },
+      llm: { maxOutputTokens: 16000 },
     });
   });
 
@@ -79,6 +82,15 @@ describe('semanticModel settings block (SMQ.6)', () => {
     // A patch of another sub-block does not bring the default back
     expect(mergeSemanticModelSettings(kept, semanticModelSettingsPatchSchema.parse({ domains: { max: 5 } })).traces).toEqual({ retentionDays: 0 });
     expect(semanticModelSettingsPatchSchema.parse({ traces: {} }).traces).toEqual({});
+  });
+
+  it('defaults, bounds and merges the output-token limit (DA6.1, #845): 0, or 1,000 to 128,000', () => {
+    for (const [maxOutputTokens, ok] of [[0, true], [1000, true], [128000, true], [500, false], [200000, false]] as const) {
+      expect(semanticModelSettingsSchema.safeParse({ llm: { maxOutputTokens } }).success).toBe(ok);
+      expect(semanticModelSettingsPatchSchema.safeParse({ llm: { maxOutputTokens } }).success).toBe(ok);
+    }
+    const kept = mergeSemanticModelSettings(resolveSemanticModelSettings(undefined), semanticModelSettingsPatchSchema.parse({ llm: { maxOutputTokens: 0 } }));
+    expect(mergeSemanticModelSettings(kept, semanticModelSettingsPatchSchema.parse({ domains: { max: 5 } })).llm).toEqual({ maxOutputTokens: 0 });
   });
 
   it('switches the relationship proof (SMQ.7): default on, patchable', () => {

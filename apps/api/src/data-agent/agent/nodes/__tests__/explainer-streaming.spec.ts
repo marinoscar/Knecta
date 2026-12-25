@@ -198,4 +198,18 @@ describe('createExplainerNode — streaming', () => {
     expect(result.explainerOutput!.narrative).toContain('provider down');
     expect(events.find((e) => e.type === 'text')!.content).toContain('provider down');
   });
+
+  it.each([
+    ['data narrative', state()],
+    ['conversational answer', state({ plan: plan({ complexity: 'conversational', steps: [] }), stepResults: null })],
+  ])('an answer cut at the output limit says so (DA6.1): %s', async (_label, s) => {
+    const cut = [...CHUNKS(), new AIMessageChunk({ content: '', additional_kwargs: { stop_reason: 'max_tokens' } })];
+    const llm = { stream: jest.fn(async () => streamOf(cut)), invoke: jest.fn() };
+    const result = await createExplainerNode(llm, {} as any, emit, tracer)(s);
+    expect(result.explainerOutput!.caveats).toContain('The answer was cut at the output limit.');
+
+    const whole = { stream: jest.fn(async () => streamOf(CHUNKS())), invoke: jest.fn() };
+    const complete = await createExplainerNode(whole, {} as any, emit, tracer)(s);
+    expect(complete.explainerOutput!.caveats).not.toContain('The answer was cut at the output limit.');
+  });
 });
