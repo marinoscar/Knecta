@@ -77,7 +77,7 @@ describe('RequireSettingsCard', () => {
 
   describe('with the administration registry', () => {
     it('denies a viewer without system_settings:read every system page and the hub', () => {
-      renderAt('/admin/settings/advanced', mockUser, ADMIN_SECTIONS, '/admin/settings');
+      renderAt('/admin/settings/web-search', mockUser, ADMIN_SECTIONS, '/admin/settings');
       expect(screen.getByText('home at /')).toBeInTheDocument();
     });
 

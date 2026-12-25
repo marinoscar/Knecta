@@ -121,8 +121,8 @@ describe('the app registries', () => {
   it('declare the admin groups and cards, every one under /admin/settings', () => {
     expect(titles(ADMIN_SECTIONS)).toEqual([
       ['People & access', ['Users', 'Allowlist', 'Authentication']],
-      ['AI', ['LLM providers', 'Agent configuration', 'Semantic models', 'Ontology Doctor', 'Value index', 'Deep research', 'AI clients (MCP)', 'Benchmarks', 'Diagnostics']],
-      ['Platform', ['Interface', 'Feature flags', 'API reference', 'Advanced (JSON)', 'About']],
+      ['AI', ['LLM providers', 'Agent configuration', 'Semantic models', 'Ontology Doctor', 'Value index', 'Deep research', 'Web search', 'AI clients (MCP)', 'Benchmarks', 'Diagnostics']],
+      ['Platform', ['Interface', 'API reference', 'About']],
     ]);
     expect(ADMIN_SECTIONS.flatMap((s) => s.cards).every((c) => c.path?.startsWith('/admin/settings/'))).toBe(true);
   });
@@ -141,13 +141,14 @@ describe('the app registries', () => {
     expect(byTitle('Value index')).toMatchObject({ permission: 'system_settings:read', path: '/admin/settings/value-index' });
     expect(byTitle('API reference')).toMatchObject({ permission: 'system_settings:read', path: '/admin/settings/api-reference' });
     expect(byTitle('Deep research')).toMatchObject({ permission: 'system_settings:read', path: '/admin/settings/deep-research' });
+    expect(byTitle('Web search')).toMatchObject({ permission: 'system_settings:read', path: '/admin/settings/web-search' });
     expect(byTitle('Benchmarks')).toMatchObject({ permission: 'benchmarks:read', path: '/admin/settings/benchmarks' });
     expect(byTitle('Diagnostics')).toMatchObject({ permission: 'data_agent:diagnostics', path: '/admin/settings/diagnostics' });
     // GET /api/oauth/clients enforces oauth_clients:read (MCP hosted clients, #101).
     expect(byTitle('AI clients (MCP)')).toMatchObject({ permission: 'oauth_clients:read', path: '/admin/settings/ai-clients' });
     // GET /api/admin/auth-status and the password rules read system settings (issue #391).
     expect(byTitle('Authentication')).toMatchObject({ permission: 'system_settings:read', path: '/admin/settings/authentication' });
-    for (const title of ['Agent configuration', 'Interface', 'Feature flags', 'Advanced (JSON)']) {
+    for (const title of ['Agent configuration', 'Interface']) {
       expect(byTitle(title).permission).toBe('system_settings:read');
     }
   });

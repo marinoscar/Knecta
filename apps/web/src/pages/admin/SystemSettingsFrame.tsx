@@ -1,8 +1,9 @@
 // The shared frame of the administration pages that edit the system settings
-// object (Agent configuration, Interface, Feature flags, Advanced): the card's
-// header with "Last updated by", the read-only notice, the first-load
-// skeleton, the load error and the save feedback. Each page renders its
-// settings component through `children`.
+// object (Agent configuration, Semantic models, Ontology Doctor, Value index,
+// Deep research, Web search, Interface, API reference): the card's header with
+// "Last updated by", the read-only notice, the first-load skeleton, the load
+// error and the save feedback. Each page renders its settings component
+// through `children`.
 import { Paper, Typography } from '@mui/material';
 import type { ReactNode } from 'react';
 
@@ -24,8 +25,6 @@ export interface SystemSettingsContext {
   save: (key: keyof SystemSettings & string, value: unknown) => Promise<void>;
   /** Save one agent's provider configs, with the success or error snackbar. */
   saveAgentConfig: (agentKey: string, configs: Record<string, AgentProviderConfig>) => Promise<void>;
-  /** The raw partial update (the JSON editor reports its own errors). */
-  updateSettings: (updates: Partial<SystemSettings>) => Promise<void>;
 }
 
 export interface SystemSettingsFrameProps {
@@ -83,7 +82,7 @@ export function SystemSettingsFrame({ path, width = 'wide', children }: SystemSe
           <ErrorBanner error={error} />
           {settings && (
             <Paper variant="outlined" sx={{ p: { xs: 2, sm: 3 }, minWidth: 0 }}>
-              {children({ settings, disabled: !canWrite || isSaving, save, saveAgentConfig, updateSettings })}
+              {children({ settings, disabled: !canWrite || isSaving, save, saveAgentConfig })}
             </Paper>
           )}
         </>

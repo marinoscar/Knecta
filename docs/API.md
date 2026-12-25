@@ -1248,7 +1248,7 @@ Get system-wide settings.
 | Field | Type | Description |
 |-------|------|-------------|
 | `ui.allowUserThemeOverride` | boolean | Allow users to override system theme |
-| `features` | object | Feature flags (boolean values) |
+| `features` | object | Boolean switches; only `webSearchEnabled` (default off) is read, other keys are accepted and kept |
 | `agentConfigs`, `notifications` | object | Optional. Per-agent model settings; notification channels |
 | `mcp`, `dataAgent`, `benchmarks`, `auth`, `semanticModel`, `ontologyDoctor` | object | Settings blocks, returned with their defaults filled in |
 | `updatedAt` | string | ISO 8601 timestamp of last update |
