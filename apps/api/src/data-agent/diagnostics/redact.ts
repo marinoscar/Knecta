@@ -466,6 +466,7 @@ export const KNOWN_CODES: ReadonlySet<string> = new Set<string>([
   'metric_adapted',
   'empty_filter',
   'look_again_first',
+  'period_not_asked',
   'invalid_arguments',
   'no_data_for_period',
   'no_tool_call',

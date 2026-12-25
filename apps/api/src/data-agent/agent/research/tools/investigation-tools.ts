@@ -20,6 +20,7 @@ import { wrapAsData } from './concept-tool-format';
 import type { InvestigationBudget } from './investigation-budget';
 import { INVESTIGATION_DATA_PREAMBLE, declaredTypes, mergePacks, renderRetrieval, withJoins, type PackMerge, type RetrieveNeed, type WorkingPack } from './pack-view';
 import { renderProbe, sensitiveColumnsOfProbe } from './probe-result';
+import { asAssumedPeriod } from '../../utils/period-coverage';
 import { checkAnswer, examineResult, type AnswerCheck, type ResultExamination } from './submit-checks';
 import {
   checkStatement,
@@ -86,7 +87,7 @@ export interface ProbeCallRecord extends ToolCallTiming {
 }
 
 /** Why a submit was not accepted, over the codes of the statement checks. */
-export type SubmitRejectionCode = StatementRejectionCode | 'fan_out' | 'metric_adapted' | 'empty_filter' | 'look_again_first' | 'invalid_arguments';
+export type SubmitRejectionCode = StatementRejectionCode | 'fan_out' | 'metric_adapted' | 'empty_filter' | 'look_again_first' | 'period_not_asked' | 'invalid_arguments';
 
 /** The checks of a submitted statement: those of every statement, then its own. */
 export interface SubmitChecks extends StatementChecks {
@@ -141,6 +142,12 @@ export interface SubmitOptions {
   guards: Pick<GuardSettings, 'metricConformance' | 'emptyResultProbe' | 'periodCoverage'>;
   /** The UTC date of the run. */
   today: string;
+  /**
+   * False when the question states no period (#962): a date filter of the
+   * statement is then the agent's own, `no_data_for_period` is not a reason to
+   * refuse, and its coverage is recorded as assumed. Default true.
+   */
+  periodFromQuestion?: boolean;
   /** Source changes guard: the refusal when the statement needs a broken element, else null. Absent when it is off. */
   sourceChanges?: (statement: { sql: string; datasets: string[]; relationships: string[] }, error: string | null) => Promise<CannotAnswerArtifact | null>;
   /** The submitted statement was sent for execution. It is the answer only once `onAccepted` is called. */
@@ -242,6 +249,9 @@ function makeTool<S extends z.ZodTypeAny>(
 const refusal = (code: string, message: string, relations: string[] = []): string =>
   wrapAsData({ error: { code, ...(relations.length > 0 ? { relations } : {}), message } }, INVESTIGATION_DATA_PREAMBLE);
 
+/** A refusal for a period the question does not state (#962). */
+const NO_PERIOD_REFUSAL_MESSAGE =
+  'The question names no period, so a period with no data is no reason to refuse. Remove the date filter and submit a statement over all the data.';
 const LIMIT_MESSAGE = 'No call of this tool is left, or the run is out of time. Finish with what you have.';
 
 /** Build the tools of one sub-question. */
@@ -438,6 +448,10 @@ export function createInvestigationTools(options: InvestigationToolsOptions): St
             sentToLookAgain = true;
             return reject('look_again_first', [], 'Call `retrieve` first, with other words for what is missing. Then submit again.');
           }
+          // #962: the period is the agent's own, so its emptiness is no reason to refuse
+          if (cannotAnswer!.reason === 'no_data_for_period' && submit.periodFromQuestion === false) {
+            return reject('period_not_asked', [], NO_PERIOD_REFUSAL_MESSAGE);
+          }
           return accept({ kind: 'cannot_answer', reason: cannotAnswer!.reason, missing: cannotAnswer!.missing, assumptions });
         }
 
@@ -523,7 +537,7 @@ export function createInvestigationTools(options: InvestigationToolsOptions): St
             checks,
             result,
             emptyResultProbe: examined.probe,
-            periodCoverage: examined.periodCoverage,
+            periodCoverage: submit.periodFromQuestion === false ? asAssumedPeriod(examined.periodCoverage) : examined.periodCoverage,
           });
         } catch (error) {
           logger.warn(`Investigation tool submit failed for ontology ${options.ontologyId}: ${error instanceof Error ? error.constructor.name : 'error'}`);

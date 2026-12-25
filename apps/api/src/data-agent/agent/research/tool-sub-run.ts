@@ -71,7 +71,7 @@ export interface ToolModelState {
 export interface ToolSubRunDeps extends SubRunDeps {
   grounding: Pick<GroundingService, 'buildContextPackForSubQuestion'>;
   groundingSettings?: GroundingOptions;
-  brief: Pick<ResearchBrief, 'interpretation' | 'population' | 'timeScope'>;
+  brief: Pick<ResearchBrief, 'interpretation' | 'population' | 'timeScope' | 'periodSource'>;
   /** The connection of the sub-question's located datasets. */
   connection: InvestigationConnection;
   modelState?: ToolModelState;
@@ -193,6 +193,8 @@ export async function runSubQuestionWithTools(subQuestion: ResearchSubQuestion, 
       rowCap: deps.rowCap,
       guards,
       today,
+      // #962: a window the question did not state is never refused as `no_data_for_period`
+      periodFromQuestion: deps.periodFromQuestion !== false && !deps.brief.periodSource,
       ...(base.sourceChanges
         ? {
             sourceChanges: ({ sql, datasets, relationships }, error) =>

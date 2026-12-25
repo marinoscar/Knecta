@@ -275,7 +275,9 @@ describe('research scope node (DA4.9)', () => {
       turns: [new AIMessage('ready')],
       brief: brief({ timeScope, subQuestions: [{ id: 'sq1', text: 'Net revenue per region', purpose: 'Answer', dependsOn: [], concepts: ['LineAmount', 'Region'] }] }),
     });
-    expect((await node({ question: 'Net revenue per region' })).brief!.timeScope).toBe(expected);
+    // #962: a time scope is kept only when the question states the period
+    const question = expected ? `Net revenue per region in ${expected}` : 'Net revenue per region';
+    expect((await node({ question })).brief!.timeScope).toBe(expected);
   });
 
   it('writes a brief with three sub-questions, statuses and definitions from the read service', async () => {

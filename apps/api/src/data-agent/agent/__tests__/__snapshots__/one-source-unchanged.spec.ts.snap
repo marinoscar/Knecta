@@ -85,7 +85,7 @@ In this framework, "set shouldClarify to true" means route = "clarify"; "set sho
 
 ## Today
 
-Today is 2026-01-15 (UTC). A relative period (last month, last quarter, this year, last 12 months) is counted from today. A month or quarter named without a year is the most recent one that has ended, counted from today. Never move a period to match the data.
+Today is 2026-01-15 (UTC). A relative period (last month, last quarter, this year, last 12 months) is counted from today. A month or quarter named without a year is the most recent one that has ended, counted from today. Never move a period to match the data. When the question names no period, do not add one: use all the data, and say that no period was applied.
 
 
 ## Follow-up Questions
@@ -290,7 +290,7 @@ The datasets listed in "Available Datasets" below were selected from the ontolog
 
 ## Today
 
-Today is 2026-01-15 (UTC). A relative period (last month, last quarter, this year, last 12 months) is counted from today. A month or quarter named without a year is the most recent one that has ended, counted from today. Never move a period to match the data.
+Today is 2026-01-15 (UTC). A relative period (last month, last quarter, this year, last 12 months) is counted from today. A month or quarter named without a year is the most recent one that has ended, counted from today. Never move a period to match the data. When the question names no period, do not add one: use all the data, and say that no period was applied.
 ## Clarification Decision Framework
 
 You MUST follow this structured framework to decide whether to ask clarifying questions.
@@ -575,7 +575,7 @@ Each step lists its datasets and the joins resolved from the ontology (dataset n
 
 ## Today
 
-Today is 2026-01-15 (UTC). A relative period (last month, last quarter, this year, last 12 months) is counted from today. A month or quarter named without a year is the most recent one that has ended, counted from today. Never move a period to match the data.
+Today is 2026-01-15 (UTC). A relative period (last month, last quarter, this year, last 12 months) is counted from today. A month or quarter named without a year is the most recent one that has ended, counted from today. Never move a period to match the data. When the question names no period, do not add one: use all the data, and say that no period was applied.
 
 
 ## Verified question and SQL pairs for this ontology
@@ -823,7 +823,7 @@ In this framework, "set shouldClarify to true" means route = "clarify"; "set sho
 
 ## Today
 
-Today is 2026-01-15 (UTC). A relative period (last month, last quarter, this year, last 12 months) is counted from today. A month or quarter named without a year is the most recent one that has ended, counted from today. Never move a period to match the data.
+Today is 2026-01-15 (UTC). A relative period (last month, last quarter, this year, last 12 months) is counted from today. A month or quarter named without a year is the most recent one that has ended, counted from today. Never move a period to match the data. When the question names no period, do not add one: use all the data, and say that no period was applied.
 
 
 ## Follow-up Questions
@@ -1028,7 +1028,7 @@ The datasets listed in "Available Datasets" below were selected from the ontolog
 
 ## Today
 
-Today is 2026-01-15 (UTC). A relative period (last month, last quarter, this year, last 12 months) is counted from today. A month or quarter named without a year is the most recent one that has ended, counted from today. Never move a period to match the data.
+Today is 2026-01-15 (UTC). A relative period (last month, last quarter, this year, last 12 months) is counted from today. A month or quarter named without a year is the most recent one that has ended, counted from today. Never move a period to match the data. When the question names no period, do not add one: use all the data, and say that no period was applied.
 ## Clarification Decision Framework
 
 You MUST follow this structured framework to decide whether to ask clarifying questions.
@@ -1318,7 +1318,7 @@ In this framework, "set shouldClarify to true" means route = "clarify"; "set sho
 
 ## Today
 
-Today is 2026-01-15 (UTC). A relative period (last month, last quarter, this year, last 12 months) is counted from today. A month or quarter named without a year is the most recent one that has ended, counted from today. Never move a period to match the data.
+Today is 2026-01-15 (UTC). A relative period (last month, last quarter, this year, last 12 months) is counted from today. A month or quarter named without a year is the most recent one that has ended, counted from today. Never move a period to match the data. When the question names no period, do not add one: use all the data, and say that no period was applied.
 
 
 ## Follow-up Questions

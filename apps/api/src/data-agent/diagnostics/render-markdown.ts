@@ -403,7 +403,7 @@ export function renderBundleMarkdown(bundle: DiagnosticBundle): string {
   if (g.periodCoverage) {
     guardRows.push(['periodCoverage', `${g.periodCoverage.overlap ?? dash}${g.periodCoverage.reason !== null ? `; reason: ${g.periodCoverage.reason}` : ''}`]);
     for (const f of g.periodCoverage.filters) {
-      guardRows.push(['periodCoverage', `${f.subQuestionId !== null ? `${f.subQuestionId}, ` : ''}${f.dataset ?? dash}.${f.field ?? dash}: ${f.overlap ?? dash}; requested: ${t(f.requested)}; data covers: ${t(f.covered)}${f.reason !== null ? `; reason: ${f.reason}` : ''}`]);
+      guardRows.push(['periodCoverage', `${f.subQuestionId !== null ? `${f.subQuestionId}, ` : ''}${f.dataset ?? dash}.${f.field ?? dash}: ${f.overlap ?? dash}${f.assumed ? ' (period not named in the question)' : ''}; requested: ${t(f.requested)}; data covers: ${t(f.covered)}${f.reason !== null ? `; reason: ${f.reason}` : ''}`]);
     }
   }
   for (const f of g.fanOut) guardRows.push(['fanOut', `step ${f.stepId ?? dash}: ${f.classification ?? dash}; ${f.reasons.map(t).join('; ') || dash}`]);
@@ -438,6 +438,8 @@ export function renderBundleMarkdown(bundle: DiagnosticBundle): string {
     out.push('## Research', '');
     out.push(`Scope outcome: ${research.scopeOutcome ?? dash}`, '');
     if (research.clarificationResolved) out.push(`Clarification resolved: ${research.clarificationResolved}`, '');
+    if (research.periodDropped) out.push('Period dropped: the question names no period', '');
+    if (research.periodSource) out.push(`Period source: ${research.periodSource}`, '');
     if (research.brief) {
       const b = research.brief;
       out.push(`Interpretation: ${t(b.interpretation)}`, '', `Population: ${t(b.population)}; time scope: ${t(b.timeScope)}; concept tool calls: ${b.toolCalls ?? dash}`, '');

@@ -1389,11 +1389,13 @@ export class DataAgentAgentService {
       ...(run.corroboration.length ? { corroboration: run.corroboration } : {}),
       ...(run.droppedSubQuestions.length ? { droppedSubQuestions: run.droppedSubQuestions } : {}),
       scopeOutcome: run.scope.outcome,
-      ...(run.scope.toolsUnavailable || run.scope.clarificationResolved
+      ...(run.scope.toolsUnavailable || run.scope.clarificationResolved || run.scope.periodDropped
         ? {
             scope: {
               ...(run.scope.toolsUnavailable ? { toolsUnavailable: run.scope.toolsUnavailable } : {}),
               ...(run.scope.clarificationResolved ? { clarificationResolved: run.scope.clarificationResolved } : {}),
+              // #962: a period the model added to a question that names none was removed
+              ...(run.scope.periodDropped ? { periodDropped: true as const } : {}),
             },
           }
         : {}),

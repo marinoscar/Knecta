@@ -27,6 +27,19 @@ import { sameOptionsAsShown, type ClarificationChoiceHow } from '../utils/clarif
 import { ResearchBudgetStopError } from './budget';
 import { createConceptToolBudget, createConceptTools, type ConceptToolCallRecord } from './tools';
 import { placeholderToNull } from '../utils/placeholder-text';
+import { utcDay } from '../prompts/output-rules.prompt';
+import type { FieldTimeRange } from '../../../ontologies/value-index/value-index.types';
+import { namesTimeWindow } from '../utils/ambiguous-date';
+import {
+  NO_PERIOD_ASSUMPTION,
+  lastCompleteMonth,
+  monthScope,
+  questionPeriod,
+  recencyAssumption,
+  recencyUnresolvedAssumption,
+  statesWindow,
+  type CoveredMonth,
+} from '../utils/question-period';
 import { cut } from './tools/concept-tool-format';
 import {
   STARTING_DEFINITION_MAX_CHARS,
@@ -65,7 +78,8 @@ import type {
  *    sets status, definition and source from the read service
  *    (`deriveStatus`), refuses with `no_data_yet` / `no_matching_data` when no
  *    measure or entity concept has data, synthesizes a sub-question when there
- *    is none, caps sub-questions at `maxSubQuestions`.
+ *    is none, caps sub-questions at `maxSubQuestions`. It keeps a time scope
+ *    only when the question names a period (#962, `applyQuestionPeriod`).
  *
  * The node sees the business layer only: no dataset, table, column, mapping
  * or SQL reaches its prompts. Logs hold ids, names, counts and timings, never
@@ -168,6 +182,12 @@ export interface ResearchScopeDeps {
   search: Pick<BusinessSearchService, 'search' | 'embedQuery'>;
   /** From `dataAgent.research`, read once at the start of the run. */
   limits: { maxConceptToolCalls: number; maxSubQuestions: number };
+  /**
+   * The stored date ranges of the time fields of the datasets the named
+   * concepts map to (#962). Read in code only, for a question that asks for
+   * what is recent without a date; never in a prompt of this stage, never logged.
+   */
+  timeRanges?: (concepts: string[]) => Promise<FieldTimeRange[]>;
 }
 
 export interface ResearchScopeInput {
@@ -228,6 +248,8 @@ export interface ResearchScopeResult {
   caveats: string[];
   /** Set when a clarification was settled without asking again (#961); stored at `metadata.research.scope.clarificationResolved`. */
   clarificationResolved?: ClarificationResolved;
+  /** Code removed a period the model added to a question that names none (#962); stored at `metadata.research.scope.periodDropped`. */
+  periodDropped?: true;
   error?: string;
   /** Set when no concept tool could run (#848); stored at `metadata.research.scope`. */
   toolsUnavailable?: ConceptToolsUnavailable;
@@ -333,6 +355,63 @@ export interface FinalizeBriefContext {
   chosenReading?: ResearchAlternative;
   /** Options already put to the user in this chain (#961). */
   shownOptions?: ReadonlyArray<ResearchAlternative>;
+  /**
+   * What period the question names (#962). Default: read from `question`
+   * (`briefPeriod`), with no stored range.
+   */
+  period?: BriefPeriod;
+}
+
+/**
+ * The period of the question, as code reads it (#962):
+ * - `stated`: the question names a period: the brief's time scope is the model's.
+ * - `none`: it names none: no time scope, all the data.
+ * - `recency`: it asks for what is recent without a date; `month` is the last
+ *   complete month the stored ranges cover, null when no range is stored.
+ */
+export type BriefPeriod = { kind: 'stated' } | { kind: 'none' } | { kind: 'recency'; word: string; month: CoveredMonth | null };
+
+/**
+ * `questionPeriod` of the question itself; `stated` as well when the
+ * conversation or a saved preference names a window of time (a year, a month,
+ * a relative period), which a follow-up question inherits. A period the user
+ * stated is never dropped here.
+ */
+export function briefPeriod(input: {
+  /** The question, and with a clarification reply the original question and the reply. */
+  question: string[];
+  /** The reduced conversation context and the saved preferences. */
+  inherited?: string[];
+}): { kind: 'stated' } | { kind: 'none' } | { kind: 'recency'; word: string } {
+  const asked = questionPeriod(input.question.filter(Boolean).join('\n'));
+  if (asked.kind === 'stated' || (input.inherited ?? []).some((text) => namesTimeWindow(text))) return { kind: 'stated' };
+  return asked.kind === 'recency' ? { kind: 'recency', word: asked.word! } : { kind: 'none' };
+}
+
+/**
+ * Keeps a time scope only when the question names a period (#962). Returns
+ * whether a period the model wrote was removed.
+ *
+ * A stated period ("last quarter", "October", "this year") is not touched: it
+ * stays counted from today and is never moved to match the data (#855).
+ * Reading "recent" from the dates the data covers is not such a move: the
+ * question states no calendar period, and the assumption says which month was
+ * used.
+ */
+export function applyQuestionPeriod(brief: ResearchBrief, period: BriefPeriod): boolean {
+  if (period.kind === 'stated') return false;
+  const kept = brief.assumptions.filter((a) => !statesWindow(a));
+  const dropped = brief.timeScope !== null || kept.length !== brief.assumptions.length;
+  if (period.kind === 'recency' && period.month) {
+    brief.timeScope = monthScope(period.month);
+    brief.periodSource = 'data';
+    brief.assumptions = [...kept, recencyAssumption(period.word, period.month)];
+    return dropped;
+  }
+  brief.timeScope = null;
+  brief.periodSource = 'none';
+  brief.assumptions = [...kept, period.kind === 'recency' ? recencyUnresolvedAssumption(period.word) : NO_PERIOD_ASSUMPTION];
+  return dropped;
 }
 
 export interface FinalizedBrief {
@@ -342,6 +421,8 @@ export interface FinalizedBrief {
   clarificationQuestions?: ResearchClarificationQuestion[];
   /** `repeated` when the readings were already shown and the first was used (#961). */
   clarificationResolved?: 'repeated';
+  /** A period the model added to a question that names none was removed (#962). */
+  periodDropped?: true;
   caveats: string[];
 }
 
@@ -430,6 +511,10 @@ export function finalizeBrief(raw: ResearchBriefOutput, ctx: FinalizeBriefContex
     dropped,
     toolCalls: ctx.toolCalls,
   };
+  // #962: a time scope only when the question names a period
+  const asked = briefPeriod({ question: [ctx.question] });
+  const periodDropped = applyQuestionPeriod(brief, ctx.period ?? (asked.kind === 'recency' ? { ...asked, month: null } : asked));
+  const period = periodDropped ? { periodDropped: true as const } : {};
 
   // Refusal: every measure or entity concept is none or missing (as concept coverage does).
   const blockingKept = concepts.filter((c) => c.role === 'measure' || c.role === 'entity');
@@ -456,7 +541,7 @@ export function finalizeBrief(raw: ResearchBriefOutput, ctx: FinalizeBriefContex
       missingConcepts,
       ...(refusalConcepts.length ? { concepts: refusalConcepts } : {}),
     };
-    return { brief, outcome: 'cannot_answer', cannotAnswer, caveats };
+    return { brief, outcome: 'cannot_answer', cannotAnswer, ...period, caveats };
   }
 
   if (brief.subQuestions.length === 0) {
@@ -499,7 +584,7 @@ export function finalizeBrief(raw: ResearchBriefOutput, ctx: FinalizeBriefContex
       // A free reply, then the readings already shown: not asked again.
       readAs(alternatives[0].interpretation);
       caveats.push(REPEATED_READINGS_CAVEAT);
-      return { brief, outcome: 'brief', clarificationResolved: 'repeated', caveats };
+      return { brief, outcome: 'brief', clarificationResolved: 'repeated', ...period, caveats };
     } else {
       brief.alternatives = alternatives;
       return {
@@ -508,12 +593,13 @@ export function finalizeBrief(raw: ResearchBriefOutput, ctx: FinalizeBriefContex
         clarificationQuestions: [
           { question: CLARIFICATION_QUESTION, assumption: brief.alternatives[0].interpretation, options: brief.alternatives },
         ],
+        ...period,
         caveats,
       };
     }
   }
 
-  return { brief, outcome: 'brief', caveats };
+  return { brief, outcome: 'brief', ...period, caveats };
 }
 
 /** A trace's tool calls without their arguments (search text never reaches the trace). */
@@ -600,6 +686,8 @@ export function createResearchScopeNode(deps: ResearchScopeDeps) {
         `Research scope ontology=${ontologyId} outcome=${full.outcome} toolCalls=${budget.used}/${budget.max} ` +
           (toolsUnavailable ? `toolsUnavailable=${toolsUnavailable.code} ` : '') +
           (full.clarificationResolved ? `clarificationResolved=${full.clarificationResolved} ` : '') +
+          (full.periodDropped ? 'periodDropped=true ' : '') +
+          (full.brief?.periodSource ? `periodSource=${full.brief.periodSource} ` : '') +
           `llmCalls=${llmCalls} concepts=${full.brief?.concepts.length ?? 0} subQuestions=${full.brief?.subQuestions.length ?? 0} ` +
           `dropped=${full.brief?.dropped.concepts ?? 0}/${full.brief?.dropped.subQuestions ?? 0} durationMs=${full.durationMs}`,
       );
@@ -870,7 +958,26 @@ export function createResearchScopeNode(deps: ResearchScopeDeps) {
     }
 
     // 3. Code checks the brief.
+    // #962: what period the question names; "recent" is read from the stored ranges, in code
+    const asked = briefPeriod({
+      question: [input.question, input.searchText ?? '', input.clarificationReply ?? ''],
+      inherited: [promptInput.conversation, ...promptInput.preferences.flatMap((p) => [p.key, p.value])],
+    });
+    let period: BriefPeriod = asked.kind === 'recency' ? { ...asked, month: null } : asked;
+    if (asked.kind === 'recency' && deps.timeRanges) {
+      const named = (roles: string[]) => uniq((raw!.concepts ?? []).filter((c) => roles.includes(c.role)).map((c) => (c.name ?? '').trim()).filter((n) => returned.has(n)));
+      try {
+        // The dates of what is measured say what "recent" is; else those of every concept of the brief
+        let ranges = await deps.timeRanges(named(['measure']));
+        if (ranges.length === 0) ranges = await deps.timeRanges(named(['measure', 'entity', 'attribute', 'filter']));
+        period = { ...asked, month: lastCompleteMonth(ranges, input.today ?? utcDay()) };
+      } catch (error) {
+        // Ids and the error class only: the ranges are warehouse values
+        logger.warn(`Research scope could not read the stored date ranges of ontology ${ontologyId} (${error instanceof Error ? error.constructor.name : 'error'})`);
+      }
+    }
     const finalized = finalizeBrief(raw, {
+      period,
       question: input.question,
       returned,
       facts,
@@ -883,6 +990,7 @@ export function createResearchScopeNode(deps: ResearchScopeDeps) {
     return finish({
       outcome: finalized.outcome,
       ...(finalized.clarificationResolved ? { clarificationResolved: finalized.clarificationResolved } : {}),
+      ...(finalized.periodDropped ? { periodDropped: true as const } : {}),
       brief: finalized.brief,
       ...(finalized.cannotAnswer ? { cannotAnswer: finalized.cannotAnswer } : {}),
       ...(finalized.clarificationQuestions ? { clarificationQuestions: finalized.clarificationQuestions } : {}),

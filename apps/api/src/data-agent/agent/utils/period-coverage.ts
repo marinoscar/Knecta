@@ -526,6 +526,17 @@ export function checkPeriodCoverage(input: PeriodCoverageInput): PeriodCoverage 
   return judgePeriods(readPeriods(input), input.timeRanges, input.today, input.noData);
 }
 
+/**
+ * The coverage of a statement whose period the question did not state (#962):
+ * every filter is marked `assumed`. The comparison with the data stays as it
+ * is; what changes is what is said: a caveat, never "there is no data for the
+ * period you asked for", and never the refusal `no_data_for_period`.
+ */
+export function asAssumedPeriod<T extends PeriodCoverage | null | undefined>(coverage: T): T {
+  if (!coverage) return coverage;
+  return { ...coverage, filters: coverage.filters.map((f) => ({ ...f, assumed: true as const })) };
+}
+
 /** The coverage of an answer from those of its queries; null stands for a query with data and no period. */
 export function combineCoverage(parts: Array<PeriodCoverage | null>): PeriodCoverage | null {
   const known = parts.filter((p): p is PeriodCoverage => p !== null);
@@ -600,7 +611,8 @@ function coveredSentence(f: PeriodFilter): string {
 export function noDataSentences(coverage: PeriodCoverage | null | undefined): string[] {
   const byField = new Map<string, PeriodFilter[]>();
   for (const f of coverage?.filters ?? []) {
-    if (f.overlap !== 'none') continue;
+    // A period the question did not state is a caveat of its own (`assumedPeriodCaveats`)
+    if (f.overlap !== 'none' || f.assumed) continue;
     const key = `${f.dataset}\u0000${f.field}\u0000${coveredSentence(f)}`;
     byField.set(key, [...(byField.get(key) ?? []), f]);
   }
@@ -610,7 +622,19 @@ export function noDataSentences(coverage: PeriodCoverage | null | undefined): st
   });
 }
 
-/** The first sentence of an answer whose period has no data at all; null otherwise. */
+/**
+ * "A query filtered on 2026-11-01 to 2026-11-30, a period the question did
+ * not name, and the data has nothing for it. The data for wells covers ...":
+ * one per field (#962). Empty when no assumed filter is without data.
+ */
+export function assumedPeriodCaveats(coverage: PeriodCoverage | null | undefined): string[] {
+  const out = (coverage?.filters ?? [])
+    .filter((f) => f.overlap === 'none' && f.assumed)
+    .map((f) => `A query filtered on ${periodText(f.requested)}, a period the question did not name, and the data has nothing for it. ${coveredSentence(f)}`.trim());
+  return [...new Set(out)];
+}
+
+/** The first sentence of an answer whose asked period has no data at all; null otherwise. */
 export function noDataStatement(coverage: PeriodCoverage | null | undefined): string | null {
   return coverage?.overlap === 'none' ? noDataSentences(coverage).join(' ') || null : null;
 }
@@ -622,7 +646,7 @@ export function noDataStatement(coverage: PeriodCoverage | null | undefined): st
  */
 export function periodCoverageCaveats(coverage: PeriodCoverage | null | undefined, noData = false): string[] {
   if (!coverage) return [];
-  const out = noDataSentences(coverage);
+  const out = [...noDataSentences(coverage), ...assumedPeriodCaveats(coverage)];
   for (const f of coverage.filters) {
     if (f.overlap !== 'partial') continue;
     const { from, to } = f.requested;

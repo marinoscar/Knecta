@@ -27,7 +27,7 @@ import { buildResultCaveats, metricConformanceCaveats, noDataYetCaveats } from '
 import { conceptCoverageCaveats } from '../utils/concept-coverage';
 import { packState } from '../utils/pack-state';
 import type { ContextPack } from '../../../ontologies/grounding/grounding.types';
-import { answerHasNoData, coverageOfSteps, periodCoverageCaveats } from '../utils/period-coverage';
+import { answerHasNoData, asAssumedPeriod, coverageOfSteps, periodCoverageCaveats } from '../utils/period-coverage';
 import { ResearchBudget, ResearchBudgetStopError, runInSubQuestion, type BudgetCounter } from './budget';
 import type { LocateResult } from './locate';
 import type { ResearchStop, ResearchSubQuestion, SubQuestionInvestigation } from './types';
@@ -87,6 +87,11 @@ export interface SubRunDeps {
   dependencyContext?: string;
   /** Datasets of the results the sub-question builds on (#649): the sub-run reads their connections too. */
   carriedDatasets?: string[];
+  /**
+   * False when the question states no period (#962): a date filter of a query
+   * is then the agent's own, and its coverage is recorded as assumed. Default true.
+   */
+  periodFromQuestion?: boolean;
   /** Ends the sub-run when it aborts: the budget's deadline signal (#847). The sub-question then has the result it had, or none. */
   signal?: AbortSignal;
 }
@@ -268,6 +273,13 @@ export async function runSubQuestion(
     ended = true;
   }
 
+  if (deps.periodFromQuestion === false && finalState.stepResults?.some((r) => r.periodCoverage)) {
+    // #962: a window the question did not state is never "no data for the period you asked for"
+    finalState = {
+      ...finalState,
+      stepResults: finalState.stepResults.map((r) => (r.periodCoverage ? { ...r, periodCoverage: asAssumedPeriod(r.periodCoverage) } : r)),
+    };
+  }
   const clarified = !!(finalState.plan?.shouldClarify && (finalState.plan.clarificationQuestions?.length ?? 0) > 0);
   return withTimeout(
     assemble(finalState, finalState.error ?? null, deps.budget.stopped, clarified, counter, started, id),
