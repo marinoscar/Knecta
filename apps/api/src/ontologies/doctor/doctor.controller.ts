@@ -1,5 +1,4 @@
 import { Body, Controller, Delete, Get, HttpCode, HttpException, HttpStatus, Param, ParseUUIDPipe, Post, Put, Query, Res } from '@nestjs/common';
-import { ApiBody, ApiExtraModels, ApiOperation, ApiParam, ApiProduces, ApiQuery, ApiResponse, getSchemaPath } from '@nestjs/swagger';
 import { ApiBody, ApiOperation, ApiParam, ApiQuery, ApiResponse } from '@nestjs/swagger';
 import type { FastifyReply } from 'fastify';
 import { Auth } from '../../auth/decorators/auth.decorator';
@@ -17,33 +16,17 @@ import {
   DOCTOR_EXPORT_FORMATS,
   DoctorExportQueryDto,
   DoctorFindingsQueryDto,
-  DoctorProgressDto,
   DoctorRunsQueryDto,
   DoctorScheduleDto,
   StartDoctorRunDto,
 } from './dto/doctor.dto';
 import { ApiTag } from '../../openapi/api-tags';
-import type { SchemaObject } from '@nestjs/swagger/dist/interfaces/open-api-spec.interface';
 import { ApiData, ApiDownload, openObject } from '../../openapi/response-schema';
-import { DoctorAcknowledgementSchema, DoctorFindingDetailSchema, DoctorFindingPageSchema, DoctorOverviewSchema, DoctorRunCancellingSchema, DoctorRunDetailSchema, DoctorRunPageSchema, DoctorRunStartedSchema, DoctorScheduleSchema } from './doctor.responses';
-
+import { DoctorAcknowledgementSchema, DoctorFindingDetailSchema, DoctorFindingPageSchema, DoctorOverviewSchema, DoctorRunCancellingSchema, DoctorRunPageSchema, DoctorRunStartedSchema, DoctorRunSummarySchema, DoctorScheduleSchema } from './doctor.responses';
 
 /** Exports per user per window (in memory, per process). */
 export const DOCTOR_EXPORT_RATE_LIMIT = 20;
 export const DOCTOR_EXPORT_RATE_WINDOW_MS = 60 * 1000;
-
-const PROGRESS_TEXT =
-  '`progress` has the steps of the run, live or ended, with the counts, percent and who started it (null for an automatic run). It is null for a run recorded before runs kept their steps.';
-
-/** `data` with a `progress` in it at `path`; the other fields are in the description. */
-const withProgress = (description: string, ...path: string[]) => ({
-  status: 200,
-  description,
-  schema: ['data', ...path].reduceRight<SchemaObject>((inner, key) => ({ type: 'object', properties: { [key]: inner } }), {
-    type: 'object',
-    properties: { progress: { nullable: true, allOf: [{ $ref: getSchemaPath(DoctorProgressDto) }] } },
-  }),
-});
 
 /**
  * The Ontology Doctor (OD.6, #574): start a check-up, follow it, read its
@@ -53,7 +36,6 @@ const withProgress = (description: string, ...path: string[]) => ({
  * changes nothing but its own report.
  */
 @ApiTag('ONTOLOGY_DOCTOR')
-@ApiExtraModels(DoctorProgressDto)
 @Controller('ontologies/:id/doctor')
 export class DoctorController {
   /** 20 exports per user per minute. */
@@ -155,7 +137,7 @@ export class DoctorController {
   @ApiOperation({ summary: 'Get a check-up', description: 'Requires ontologies:read.' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiParam({ name: 'runId', type: String, format: 'uuid' })
-  @ApiData(DoctorRunDetailSchema, { description: 'The run; `progress` is null once it has ended' })
+  @ApiData(DoctorRunSummarySchema, { description: 'The run; `progress` has its steps, also once it has ended' })
   @ApiResponse({ status: 403, description: 'Missing ontologies:read' })
   @ApiResponse({ status: 404, description: 'Run not found' })
   async getRun(@Param('id', ParseUUIDPipe) id: string, @Param('runId', ParseUUIDPipe) runId: string) {

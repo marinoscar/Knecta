@@ -25,8 +25,7 @@ export const DOCTOR_STEPS = new JobSteps(
   DOCTOR_RUN_ERROR_CODES,
 );
 
-export const DOCTOR_JOB_KINDS = ['check_up_quick', 'check_up_full'] as const;
-const kindOf = (tier: DoctorTier): (typeof DOCTOR_JOB_KINDS)[number] => (tier === 'full' ? 'check_up_full' : 'check_up_quick');
+const kindOf = (tier: DoctorTier) => (tier === 'full' ? 'check_up_full' : 'check_up_quick');
 
 export const storedProgress = (steps: readonly DoctorStep[]) => ({ steps }) as unknown as Prisma.InputJsonObject;
 

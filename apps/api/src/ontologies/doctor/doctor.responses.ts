@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { JobProgressSchema, JobStartedBySchema, JobStepSchema } from '../../common/jobs/job-progress.responses';
 import { component } from '../../openapi/response-schema';
 
 export const DoctorCountsSchema = component(
@@ -22,6 +23,21 @@ export const DoctorLayerResultSchema = component(
   }).describe('A layer with its open findings by severity: what the run stores and returns.'),
 );
 
+export const DoctorProgressSchema = component(
+  'DoctorProgress',
+  JobProgressSchema.extend({
+    kind: z.string().describe('check_up_quick or check_up_full'),
+    steps: z.array(JobStepSchema).describe('In order: loading, catalog, warehouse, semantic_model, business_ontology, verified_queries, proving_relationships, dry_running_metrics, dry_running_verified_queries, saving. A quick check-up has no proving_relationships, dry_running_metrics or dry_running_verified_queries, and only those three count items: keys of query datasets and relationships, metrics, verified queries.'),
+    startedBy: JobStartedBySchema.nullable().describe('The person who started it; null for an automatic run'),
+    errorCode: z.string().nullable().describe('Why the run failed: timeout, interrupted (its process stopped), internal_error or model_unreadable'),
+    canCancel: z.boolean().describe('True while the run is live. Cancelling needs ontologies:write'),
+    canRetry: z.boolean().describe('Always false: start a new check-up instead'),
+  }).describe('The steps of a check-up, live or ended, with counts and percent.'),
+);
+
+/** `progress` of a run. */
+const runProgress = () => DoctorProgressSchema.nullable().describe('Null for a run recorded before runs kept their steps.');
+
 export const DoctorRunSummarySchema = component(
   'DoctorRunSummary',
   z.object({
@@ -42,16 +58,8 @@ export const DoctorRunSummarySchema = component(
     finishedAt: z.string().nullable(),
     durationMs: z.number().nullable(),
     affectedConcepts: z.number(),
+    progress: runProgress(),
   }),
-);
-
-export const DoctorProgressSchema = component(
-  'DoctorProgress',
-  z.object({
-    stage: z.enum(['warehouse', 'semantic_model', 'business_ontology', 'verified_queries', 'loading', 'catalog', 'proving_relationships', 'dry_running_metrics', 'dry_running_verified_queries', 'saving']),
-    done: z.number(),
-    total: z.number(),
-  }).describe("`done` of `total` stages, or of the stage's own items when it counts them (0 of 0 until it knows how many)."),
 );
 
 export const DoctorOverviewSchema = component(
@@ -71,7 +79,7 @@ export const DoctorOverviewSchema = component(
       tier: z.enum(['quick', 'full']),
       trigger: z.enum(['schedule', 'rebuild', 'manual', 'model_change']),
       status: z.enum(['failed', 'completed', 'cancelled', 'running', 'queued']),
-      progress: DoctorProgressSchema.nullable(),
+      progress: runProgress(),
       startedAt: z.string().nullable(),
     }).nullable(),
   }),
@@ -92,30 +100,6 @@ export const DoctorRunPageSchema = component(
     total: z.number(),
     page: z.number(),
     pageSize: z.number(),
-  }),
-);
-
-export const DoctorRunDetailSchema = component(
-  'DoctorRunDetail',
-  z.object({
-    id: z.string(),
-    tier: z.enum(['quick', 'full']),
-    trigger: z.enum(['schedule', 'rebuild', 'manual', 'model_change']),
-    status: z.enum(['failed', 'completed', 'cancelled', 'running', 'queued']),
-    verdict: z.enum(['healthy', 'needs_attention', 'needs_treatment']).nullable(),
-    counts: DoctorCountsSchema,
-    layers: z.array(DoctorLayerResultSchema),
-    errorCode: z.enum(['timeout', 'interrupted', 'internal_error', 'model_unreadable']).nullable(),
-    startedBy: z.object({
-      id: z.string().nullable(),
-      name: z.string(),
-    }).nullable().describe('The person who started it, or `Schedule` without an id; null for any other automatic run and once the person was deleted.'),
-    createdAt: z.string(),
-    startedAt: z.string().nullable(),
-    finishedAt: z.string().nullable(),
-    durationMs: z.number().nullable(),
-    affectedConcepts: z.number(),
-    progress: DoctorProgressSchema.nullable(),
   }),
 );
 
