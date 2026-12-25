@@ -102,6 +102,10 @@ export interface ResearchGraphDeps {
 
 export interface ResearchGraphInput {
   question: string;
+  /** What the starting concepts are searched with: the original question of a clarification reply (#850). Default: `question`. */
+  searchText?: string;
+  /** What the user replied, when the message answers a clarification (#850). */
+  clarificationReply?: string;
   chatId: string;
   messageId: string;
   userId: string;
@@ -274,6 +278,8 @@ export function buildResearchGraph(deps: ResearchGraphDeps) {
         });
       const scope = await scopeFn({
         question: input.question,
+        ...(input.searchText ? { searchText: input.searchText } : {}),
+        ...(input.clarificationReply ? { clarificationReply: input.clarificationReply } : {}),
         ...(input.conversationContext ? { conversationContext: input.conversationContext } : {}),
         userPreferences: input.userPreferences,
         clarificationRound: input.clarificationRound ?? 0,

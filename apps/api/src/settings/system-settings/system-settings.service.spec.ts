@@ -595,7 +595,7 @@ describe('SystemSettingsService', () => {
         mockPrisma.ontologyFieldValueStat.deleteMany.mockReturnValue('stats' as any);
       });
 
-      it('deletes every stored value and statistic when switched off', async () => {
+      it('deletes every stored value and statistic, the date ranges of #854 with them, when switched off', async () => {
         const result = await service.patchSettings({ dataAgent: { valueIndex: { enabled: false } } } as any, mockUserId);
         expect(result.dataAgent.valueIndex.enabled).toBe(false);
         expect(mockPrisma.ontologyFieldValue.deleteMany).toHaveBeenCalledWith({});

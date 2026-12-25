@@ -402,6 +402,30 @@ describe('research scope node (DA4.9)', () => {
     expect(r0.llmCalls).toBe(1);
   });
 
+  it('F1 (#850): a clarification reply searches with the original question, and the brief starts with it', async () => {
+    const original = `${REVENUE_QUESTION} ${'Leave out cancelled orders. '.repeat(8)}`.trim();
+    const question = `${original}\n\nAssumptions to use: by order date`;
+    const run = (extra: object) => {
+      const s = setup({ starting: ['Region'], brief: brief({ concepts: [{ name: 'Region', role: 'entity' }] }) });
+      return s.node({ question, ...extra }).then(() => s);
+    };
+    const { model, services } = await run({ searchText: original, clarificationReply: 'use your assumptions; by order date' });
+
+    expect(services.search.search.mock.calls[0][1]).toMatchObject({ q: original.slice(0, 200) });
+    const loop = model.loopInvoke.mock.calls[0][0] as BaseMessage[];
+    const briefCall = model.briefInvoke.mock.calls[0][0] as BaseMessage[];
+    expect((loop[1].content as string).startsWith(original)).toBe(true);
+    expect((briefCall[1].content as string).startsWith(`Question: ${original}`)).toBe(true);
+    for (const system of [loop[0], briefCall[0]]) {
+      expect(system.content).toContain('## Conversation so far\n\nThe user answered a clarification: use your assumptions; by order date');
+      expect(system.content).toContain('- Scope the original question; the reply only settles the reading.');
+    }
+
+    // Any other message: no line, no rule
+    const other = await run({});
+    expect((other.model.briefInvoke.mock.calls[0][0] as BaseMessage[])[0].content).not.toMatch(/answered a clarification|only settles the reading/);
+  });
+
   it('puts no table, column or SQL in the scope prompts', async () => {
     const { node, model } = setup({
       starting: ['Region', 'Store', 'Order', 'OrderLine', 'LineAmount', 'OrderDate', 'OrderStatus', 'Customer', 'Product', 'Category'],

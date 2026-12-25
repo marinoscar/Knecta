@@ -53,6 +53,14 @@ describe('grounding decisions and versions in the bundle (DIAG2.1, #543)', () =>
     }
   });
 
+  it('keeps the count of time fields with a known date range, at both levels and in the Markdown (#854)', () => {
+    for (const bundle of [buildBundle(standard({ ...DECISIONS, timeRangeCount: 2, timeRanges: ['2024-01-07'] })), share(standard({ ...DECISIONS, timeRangeCount: 2 }))]) {
+      expect(bundle.grounding.decisions).toEqual({ ...DECISIONS, timeRangeCount: 2 });
+      expect(renderBundleMarkdown(bundle)).toContain('Time fields with a known date range: 2');
+    }
+    expect(renderBundleMarkdown(buildBundle(standard()))).not.toContain('Time fields with a known date range');
+  });
+
   it('a research bundle has them per sub-question, null where no pack was built', () => {
     for (const bundle of [buildBundle(research()), share(research())]) {
       expect(bundle.research!.subQuestions.map((s) => [s.id, s.decisions])).toEqual([['sq1', null], ['sq2', DECISIONS]]);

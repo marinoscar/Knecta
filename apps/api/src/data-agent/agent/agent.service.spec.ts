@@ -1684,6 +1684,34 @@ describe('DataAgentAgentService', () => {
       );
     });
 
+    it('#850: a clarification reply is grounded and answered as the original question plus the reply', async () => {
+      // Newest first, as stored: the reply itself, the clarification, the question, and an older exchange that is over
+      const row = (role: string, content: string, status = 'complete', metadata: object = {}) => ({ role, content, status, metadata });
+      mockPrisma.dataChatMessage.findMany.mockResolvedValueOnce([
+        row('user', 'ship date'),
+        row('assistant', 'Which date?', 'clarification_needed', { clarificationQuestions: [{ question: 'Which date field?', assumption: 'order date' }] }),
+        row('user', 'Sales by month'),
+        row('assistant', 'Answer 1'),
+        row('user', 'USD'),
+        row('assistant', 'Which currency?', 'clarification_needed'),
+        row('user', 'Sales by region'),
+      ] as any);
+      mockGraph.invoke.mockResolvedValueOnce({
+        ...(await mockGraph.invoke()),
+        plan: { complexity: 'simple', intent: 'x', metrics: [], dimensions: [], filters: [], grain: '', ambiguities: [], steps: [{ id: 1, description: 's', strategy: 'sql', datasets: ['orders'] }] },
+      });
+
+      await service.executeAgent(mockChatId, mockMessageId, 'ship date', mockUserId, jest.fn());
+
+      const question = 'Sales by month\n\nClarification: ship date';
+      expect(mockGroundingService.buildContextPack.mock.calls[0][1]).toBe(question);
+      // The round counts the current chain only, not the older clarification
+      expect(mockGraph.invoke).toHaveBeenLastCalledWith(expect.objectContaining({ userQuestion: question, clarificationRound: 1 }));
+      const metadata = mockDataAgentService.updateAssistantMessage.mock.calls.at(-1)![2];
+      expect(metadata.resolvedQuestion).toEqual({ isReply: true, rounds: 1 });
+      expect(metadata.turnSummary.question).toBe('Sales by month');
+    });
+
     describe('Step 7: preference capture from a clarification reply', () => {
       const clarificationQuestions = [
         { question: 'Which date field?', assumption: 'order date' },

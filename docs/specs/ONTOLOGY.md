@@ -1027,14 +1027,15 @@ Returns the state of the ontology's value index, never its values:
     "fieldsSkipped": 40,
     "valuesStored": 830,
     "fields": [
-      { "dataset": "customers", "field": "state", "indexed": true, "distinctCount": 51, "reasonSkipped": null, "refreshedAt": "..." },
-      { "dataset": "customers", "field": "email", "indexed": false, "distinctCount": null, "reasonSkipped": "deny_pattern", "refreshedAt": "..." }
+      { "dataset": "customers", "field": "state", "indexed": true, "distinctCount": 51, "reasonSkipped": null, "refreshedAt": "...", "hasRange": false, "rangeRefreshedAt": null },
+      { "dataset": "customers", "field": "email", "indexed": false, "distinctCount": null, "reasonSkipped": "deny_pattern", "refreshedAt": "...", "hasRange": false, "rangeRefreshedAt": null },
+      { "dataset": "orders", "field": "order_date", "indexed": false, "distinctCount": null, "reasonSkipped": "time", "refreshedAt": "...", "hasRange": true, "rangeRefreshedAt": "..." }
     ]
   }
 }
 ```
 
-`state` is `running` while a build runs (then `progress` has `fieldsDone`, `fieldsTotal`, `startedAt`). `reasonSkipped` is one of `not_text`, `calculated`, `key`, `time`, `sensitive`, `deny_pattern`, `no_source`, `stats_failed`, `no_values`, `too_many_values`, `input_too_large`, `field_cap`, `values_failed`, with several connections `source_unavailable`, `source_unresolved`, and for a query dataset `query_not_read_only`, `query_not_supported`.
+`state` is `running` while a build runs (then `progress` has `fieldsDone`, `fieldsTotal`, `startedAt`). `reasonSkipped` is one of `not_text`, `calculated`, `key`, `time`, `sensitive`, `deny_pattern`, `no_source`, `stats_failed`, `no_values`, `too_many_values`, `input_too_large`, `field_cap`, `values_failed`, with several connections `source_unavailable`, `source_unresolved`, and for a query dataset `query_not_read_only`, `query_not_supported`. `hasRange` and `rangeRefreshedAt` tell whether and when the dates a time field covers were read (see "Date ranges of time fields"), never the dates.
 
 **Response (404):** ontology not found
 
@@ -1117,7 +1118,7 @@ The agent sees column names, types and descriptions, not values. If `state` stor
 ### Tables
 
 - `ontology_field_values`: `id`, `ontology_id` (cascade delete), `dataset_name`, `field_name`, `value` (max 200 characters, exactly as stored in the warehouse), `value_normalized` (lower-cased, accents removed, every run of non-letters/digits collapsed to one space, trimmed), `created_at`. Unique on (`ontology_id`, `dataset_name`, `field_name`, `value`); index on (`ontology_id`, `value_normalized`).
-- `ontology_field_value_stats`: one row per field of the last build: `distinct_count`, `indexed`, `reason_skipped`, `refreshed_at`. Unique on (`ontology_id`, `dataset_name`, `field_name`).
+- `ontology_field_value_stats`: one row per field of the last build: `distinct_count`, `indexed`, `reason_skipped`, `refreshed_at`, and for a time field `range_min`, `range_max` (ISO text) and `range_refreshed_at`. Unique on (`ontology_id`, `dataset_name`, `field_name`).
 
 The migration enables `pg_trgm` when the server allows it; without it, matching uses exact and prefix matches only.
 
@@ -1148,6 +1149,25 @@ With several sources (#648) each field is read on the connection of its dataset.
 | `source_unavailable` | The session did not open |
 | `stats_failed`, `values_failed` | The count or the read of one field failed |
 
+### Date ranges of time fields (#854)
+
+A question about a period can only be answered with "there is no data for those dates" when the agent knows which dates the data covers. So the same build reads the earliest and latest value of each time field (`dimension.is_time`).
+
+- **Which fields.** Plain columns only, on top of the text fields: at most `maxFieldsPerOntology` of them, in model order. A key is read too (the day of a calendar table); a sensitive, denied or calculated field is not. The field stays skipped for its values (`time`, or `key`).
+- **How.** `DiscoveryService.getColumnStats` on the connection of the dataset: the true `MIN` and `MAX` of the whole column, not of a sample. A field of a query dataset is read through the checked query, in the same read-only session as its text fields.
+- **What is stored** (`time-range.ts`):
+
+| In the warehouse | Stored |
+|---|---|
+| Date | `2024-01-31` |
+| Timestamp without a time zone | `2024-01-31T08:30:00`, as it is |
+| Timestamp with a time zone | the same instant in UTC, `2024-01-31T14:30:00Z` |
+| Timestamp at exactly midnight UTC, data lake connections only | `2024-01-31` |
+
+- **When there is none.** Only ISO dates are read. A value such as `31/12/2024`, `infinity` or a time of day gives no range, because the order of such a column is not known to be the order of its dates. A read that fails also stores nothing, and removes the range of an earlier build. Both are counted in the log line of the build (`date ranges: 12 read, 1 failed`) and never fail the refresh. A column with no value stores the time of the read and no dates.
+- **Limits.** The range is as old as the last refresh. A placeholder date such as `9999-12-31` is part of the data, so it is the end of the range.
+- **Who reads it.** `ValueIndexReadService.timeRanges(ontologyId, fields)`, used by grounding for the time fields of the pack's datasets (`timeRanges` in the [context pack](DATA_AGENT.md#the-context-pack)); nothing when the index is off.
+
 The ontology detail page shows the indexed field count, the build progress and the last refresh time next to the other counts, with a refresh button for `ontologies:write`.
 
 ### Settings
@@ -1170,13 +1190,13 @@ In `GroundingService.buildContextPack`, with no LLM call:
 - An **exact** match adds its dataset to the candidates (reason `value`, at most 3 datasets beyond the cap). Prefix and trigram matches never add a dataset.
 - `valueMatches: [{ phrase, dataset, field, value, matchType, similarity? }]` in the pack holds the matches of pack datasets.
 - `fieldValues: [{ dataset, field, values, distinctCount }]` (optional) lists every value of the indexed fields with at most 30 values of the pack datasets.
-- A matching error adds the warning `value_match_failed`; the pack is still built. `timings.valuesMs` reports the time spent.
+- A matching error adds the warning `value_match_failed`, a failed read of the date ranges `time_ranges_failed`; the pack is still built. `timings.valuesMs` reports the time spent.
 
 The Planner and SQL Builder prompts get a **Column Values** section (`apps/api/src/data-agent/agent/prompts/values.prompt.ts`; the SQL Builder only for its datasets) with the rule: a filter literal on one of these columns must be one of the listed values, written exactly; if the user's term matches none, say so in the assumptions (the plan's ambiguities, or the query notes) instead of guessing.
 
 ### Privacy
 
-Values are warehouse data copied into Knecta: read only through the ontology (`ontologies:read` for the status, which never includes values); never logged or audited; LLM traces store the prompts and therefore contain the values listed there; deleted with the ontology and when the switch is turned off. See `docs/SECURITY-ARCHITECTURE.md`, "Stored warehouse values".
+Values and date ranges are warehouse data copied into Knecta: read only through the ontology (`ontologies:read` for the status, which never includes values or dates); never logged or audited; LLM traces store the prompts and therefore contain the values listed there; deleted with the ontology and when the switch is turned off. See `docs/SECURITY-ARCHITECTURE.md`, "Stored warehouse values".
 
 ---
 
