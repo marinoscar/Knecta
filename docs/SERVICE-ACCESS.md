@@ -23,7 +23,7 @@ This document is the single reference for accessing all service UIs in this proj
 | Service | Dev URL | Credentials | Availability |
 |---------|---------|-------------|--------------|
 | Application | http://localhost:8319 | Google, Microsoft or email and password | Always |
-| Swagger UI | http://localhost:8319/api/docs | JWT Bearer token | Always |
+| Swagger UI | http://localhost:8319/api/docs | Personal access token (or web session) for calls | Always |
 | PgAdmin | http://localhost:5050 | No login (desktop mode) | Dev only |
 | Neo4j Browser | http://localhost:7474 | `neo4j` / `changeme123` | Dev only |
 | Uptrace | http://localhost:14318 | `admin@localhost` / `admin` | Dev + OTEL only |
@@ -83,34 +83,48 @@ The first user to sign in with the email matching `INITIAL_ADMIN_EMAIL` (from `.
 | OpenAPI JSON | http://localhost:8319/api/openapi.json |
 | Production | https://myserver.com/api/docs |
 
-Swagger requires a valid JWT Bearer token to call authenticated endpoints. Access tokens expire after 15 minutes (configurable via `JWT_ACCESS_TTL_MINUTES`).
+The page is open to read. Calling a protected operation needs a credential. Click **Authorize** (the padlock icon at the top of the page). There are two schemes:
 
-### Authenticating in Swagger
+| Scheme | Value | Use it for |
+|--------|-------|------------|
+| `personal-access-token` (recommended) | a `pat_...` token | scripts, CI and this page |
+| `web-session` | the access token (JWT) of a signed-in session | the operations that refuse a personal access token |
 
-**Method 1: Device Authorization Flow (recommended)**
+Enter the value **without** `Bearer`. The scheme adds it. Each operation lists the schemes it accepts and the permissions it needs.
 
-Use this flow to get a token without needing an active browser session. It is designed for non-browser clients such as Swagger, CLI tools, and scripts.
+### Personal access token (recommended)
 
-1. Call `POST /api/auth/device/code` in Swagger (this endpoint is public — no token needed). Note the `userCode` and `verificationUri` from the response.
-2. Open the `verificationUri` in your browser and log in with OAuth. Enter the `userCode` to approve the device.
-3. Poll `POST /api/auth/device/token` in Swagger with the `deviceCode` from step 1 until you receive an `accessToken`.
-4. Click the **Authorize** button in Swagger (the padlock icon at the top of the page). Enter `Bearer <accessToken>` in the value field and click **Authorize**.
+1. Sign in to the web application and open **Settings** > **Access tokens** (`/settings/tokens`).
+2. Create a token and copy it. It is shown only once.
+3. Click **Authorize** and paste it into `personal-access-token`.
 
-**Method 2: Copy from browser session (quick)**
+In a `curl` call, you write the `Bearer` yourself:
 
-If you are already logged into the web application:
+```bash
+curl -H "Authorization: Bearer pat_..." http://localhost:8319/api/auth/me
+```
 
-1. Open the web application in your browser.
-2. Open DevTools (F12) and go to the **Network** tab.
-3. Find any API request to `/api/...` and inspect its request headers.
-4. Copy the value of the `Authorization` header (it starts with `Bearer `).
-5. Click **Authorize** in Swagger and paste the full value.
+The introduction on the page lists the operations a token cannot call. See [API.md](API.md#personal-access-tokens).
 
-Note: This method only gives you the remaining lifetime of the current token (up to 15 minutes). Use the Device Authorization Flow for longer working sessions.
+### Web session: device authorization flow
 
-**Method 3: Personal access token**
+Use this when you need the `web-session` scheme, or cannot create a token. A web session access token expires after 15 minutes (configurable via `JWT_ACCESS_TTL_MINUTES`).
 
-Create a token under **Settings** > **Access tokens** and enter `Bearer pat_...` in Swagger. It is accepted on the web API, except on the routes that require a web session. See [API.md](API.md).
+1. Call `POST /api/auth/device/code` in Swagger (this endpoint is public). Note the `deviceCode`, `userCode` and `verificationUri` from the response.
+2. Open the `verificationUri` in your browser and sign in. Enter the `userCode` to approve the device.
+3. Poll `POST /api/auth/device/token` with the `deviceCode` until you receive an `accessToken`.
+4. Click **Authorize** and paste the `accessToken` into `web-session`, without `Bearer`.
+
+### Web session: copy from the browser
+
+If you are already signed in to the web application:
+
+1. Open DevTools (F12) and go to the **Network** tab.
+2. Find any request to `/api/...` and inspect its request headers.
+3. Copy the value of the `Authorization` header **after** `Bearer `.
+4. Paste it into `web-session`.
+
+This gives you only the remaining lifetime of that token.
 
 ---
 
