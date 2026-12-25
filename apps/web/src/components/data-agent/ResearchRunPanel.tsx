@@ -51,6 +51,11 @@ function FindingRow({ item, index }: { item: LiveSubQuestion; index: number }) {
           {item.finding.statement}
         </Typography>
       )}
+      {item.state === 'running' && item.step && (
+        <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5, overflowWrap: 'anywhere' }} data-testid="research-finding-step">
+          {item.step}
+        </Typography>
+      )}
     </Box>
   );
 }
