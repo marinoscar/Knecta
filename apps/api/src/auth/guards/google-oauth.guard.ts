@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { AuthGuard } from '@nestjs/passport';
+import { refuseOnOAuthCallback } from '../oauth-callback-refusal';
 import { isOAuthProviderEnabled } from '../sign-in-methods';
 import { prepareOAuthStateCookies } from '../strategies/oauth-state-cookies';
 import { GOOGLE_STATE_COOKIE_PATH } from '../strategies/google.strategy';
@@ -22,6 +23,9 @@ import { GOOGLE_STATE_COOKIE_PATH } from '../strategies/google.strategy';
  *
  * When Google sign-in is off (client id or secret not set) its strategy is not
  * registered and the route answers 404 NOT_FOUND instead of reaching Passport.
+ *
+ * On the callback route a refused sign-in is an OAuthSignInRefusedException,
+ * answered with a redirect to the web app (`oauth-callback-refusal.ts`).
  */
 @Injectable()
 export class GoogleOAuthGuard extends AuthGuard('google') {
@@ -37,7 +41,12 @@ export class GoogleOAuthGuard extends AuthGuard('google') {
         message: 'Google sign-in is not enabled.',
       });
     }
-    return super.canActivate(context);
+    return refuseOnOAuthCallback(
+      'google',
+      context,
+      this.getRequest(context),
+      () => super.canActivate(context) as Promise<boolean>,
+    );
   }
 
   /**

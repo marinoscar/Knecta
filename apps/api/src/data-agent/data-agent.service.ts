@@ -252,7 +252,7 @@ export class DataAgentService {
   async findChatById(
     id: string,
     userId: string,
-  ): Promise<DataChat & { messages: DataChatMessage[] }> {
+  ): Promise<DataChat & { messages: DataChatMessage[]; ontology: Pick<Ontology, 'name' | 'status' | 'dataAgentEnabled'> }> {
     const chat = await this.prisma.dataChat.findFirst({
       where: {
         id,

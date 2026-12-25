@@ -387,6 +387,13 @@ describe('doctor commands', () => {
       }
     });
 
+    it('keeps a treatment that is not another check-up', () => {
+      const item = { ...finding(1), code: 'query_key_inconclusive', evidence: { reason: 'input_type_not_supported' }, treatment: { action: 'change_query_input' } };
+      cmd.printFindings('inconclusive', [item], 1);
+      expect(printed()).toContain('change_query_input');
+      expect(printed()).not.toContain('by hand');
+    });
+
     it('knows the same reasons as the API', () => {
       const source = readFileSync(new URL('../../../../apps/api/src/ontologies/doctor/finding-text.ts', import.meta.url), 'utf8');
       const start = source.indexOf('export const SAME_RESULT');

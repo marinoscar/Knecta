@@ -6,6 +6,46 @@ import { useAuth } from '../contexts/AuthContext';
 import { AuthCard } from '../components/auth/AuthCard';
 import { takeReturnPath } from '../utils/returnUrl';
 
+interface RefusedSignIn {
+  title: string;
+  message: string;
+  severity: 'error' | 'warning' | 'info';
+}
+
+/**
+ * The fixed codes the API sends when a Google or Microsoft sign-in is refused.
+ * A `Map`, because the code comes from the address: a name such as
+ * `constructor` must not match anything. Any other text is shown as it is.
+ */
+const REFUSED_SIGN_INS: ReadonlyMap<string, RefusedSignIn> = new Map<string, RefusedSignIn>([
+  [
+    'sign_in_cancelled',
+    {
+      title: 'Sign-in cancelled',
+      message: 'You cancelled the sign-in. Return to login when you want to try again.',
+      severity: 'info',
+    },
+  ],
+  [
+    'sign_in_expired',
+    {
+      title: 'Sign-in expired',
+      message:
+        'The sign-in took too long or was not started in this browser. Return to login and sign in again.',
+      severity: 'warning',
+    },
+  ],
+  [
+    'authentication_failed',
+    {
+      title: 'Sign-in failed',
+      message:
+        'Sign-in could not be completed. Return to login and try again. If it keeps failing, contact your system administrator.',
+      severity: 'error',
+    },
+  ],
+]);
+
 export default function AuthCallbackPage() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
@@ -51,12 +91,17 @@ export default function AuthCallbackPage() {
 
   if (error) {
     const isNotAuthorized = error.toLowerCase().includes('not authorized');
+    const { title, message, severity } = REFUSED_SIGN_INS.get(error) ?? {
+      title: 'Sign-in failed',
+      message: error,
+      severity: 'error' as const,
+    };
 
     return (
-      <AuthCard title="Sign-in failed">
-        <Alert severity="error" sx={{ mb: 3, overflowWrap: 'anywhere' }}>
+      <AuthCard title={title}>
+        <Alert severity={severity} sx={{ mb: 3, overflowWrap: 'anywhere' }}>
           <Typography variant="body1" gutterBottom>
-            {error}
+            {message}
           </Typography>
           {isNotAuthorized && (
             <Typography variant="body2" sx={{ mt: 1 }}>
