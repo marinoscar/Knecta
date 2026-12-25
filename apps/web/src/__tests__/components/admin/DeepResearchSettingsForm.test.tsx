@@ -165,6 +165,17 @@ describe('DeepResearchSettingsForm (DRD.1)', () => {
     );
   });
 
+  it('investigation (#859): says what it does, what it costs and that the AI model sees the rows', () => {
+    renderForm();
+    const help = screen.getByLabelText('Let the agent search again and probe (experimental)').getAttribute('aria-describedby')!;
+    const text = document.getElementById(help)!.textContent!;
+    expect(text).toContain('Off, each sub-question is answered in one pass.');
+    expect(text).toContain('search the ontology again and look at small samples of the data (probes)');
+    expect(text).toContain('uses more model calls and more queries, within the limits of the run');
+    expect(text).toContain('at most the number of rows set here, and the AI model sees those rows');
+    expect(text).toContain('read-only and join only on declared relationships');
+  });
+
   it('investigation (#858): the defaults when the API does not send it, and the ranges of the API', async () => {
     const user = userEvent.setup();
     renderForm({ settings: { ...settings, investigation: undefined } });

@@ -176,7 +176,9 @@ export function DeepResearchSettingsForm({ settings, onSave, disabled }: DeepRes
       />
       <FormHelperText id="research-investigation-help" sx={{ mx: 0, mb: 2 }}>
         Off, each sub-question is answered in one pass. On, the agent may search the ontology again and look at small
-        results before it answers a sub-question, within these limits.
+        samples of the data (probes) before it answers a sub-question. This uses more model calls and more queries,
+        within the limits of the run. A probe returns at most the number of rows set here, and the AI model sees those
+        rows. Statements are read-only and join only on declared relationships.
       </FormHelperText>
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 2 }}>
         {INVESTIGATION_LIMITS.map((limit) => (
