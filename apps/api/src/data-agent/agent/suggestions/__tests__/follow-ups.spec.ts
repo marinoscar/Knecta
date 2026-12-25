@@ -81,6 +81,16 @@ describe('follow-up questions on the fixture ontology (DA4.22)', () => {
     expect(followUps).toEqual([{ text: 'Net revenue by product name for last 30 days', kind: 'drill' }]);
   });
 
+  it.each(['null', 'NULL', ',', '/', 'None', 'n/a', '', "'null'"])('a stored placeholder %j is no period (#952)', (timeWindow) => {
+    const input = { packDatasets, resultData, denyPatterns: DEFAULT_VALUE_INDEX_DENY_PATTERNS };
+    const followUps = buildFollowUps({ ...input, evidence: evidence({ timeWindow }) });
+    expect(followUps).toEqual([
+      { text: 'Net revenue by product name', kind: 'drill' },
+      { text: 'Net revenue for category name "Electronics" by product name', kind: 'detail' },
+    ]);
+    expect(followUps).toEqual(buildFollowUps({ ...input, evidence: evidence({ timeWindow: null }) }));
+  });
+
   it('never filters on a sensitive grouping field (deny patterns)', () => {
     const followUps = buildFollowUps({
       evidence: evidence({ datasets: ['order_items', 'orders', 'customers'], grain: 'customers.customer_name', timeWindow: null }),

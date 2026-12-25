@@ -14,6 +14,7 @@ import { compileDenyPatterns } from '../../../ontologies/value-index/deny-patter
 import type { Evidence } from '../evidence/types';
 import type { PeriodCoverage, StepResultData } from '../types';
 import { addDays, addMonths, endOf, startOf, type DateUnit } from '../utils/date-expression';
+import { placeholderToNull } from '../utils/placeholder-text';
 
 /**
  * Follow-up questions under a data answer (DA4.22, #356). Pure: no I/O, no
@@ -239,7 +240,8 @@ export function buildFollowUps(input: BuildFollowUpsInput): FollowUp[] {
     .sort((a, b) => a.d.rank - b.d.rank || a.i - b.i)
     .map((x) => x.d)
     .filter((d) => !inGrain(d));
-  const window = evidence.timeWindow?.trim() || null;
+  // The evidence of an older answer can still hold a placeholder (#952)
+  const window = placeholderToNull(evidence.timeWindow)?.trim() ?? null;
   const forWindow = window ? ` for ${window}` : '';
 
   const out: FollowUp[] = [];
