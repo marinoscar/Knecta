@@ -4,7 +4,10 @@ import {
   NO_PERIOD_ASSUMPTION,
   lastCompleteMonth,
   monthScope,
+  namesPeriod,
   questionPeriod,
+  quoteStatesPeriod,
+  quotedFrom,
   recencyAssumption,
   recencyUnresolvedAssumption,
   statesWindow,
@@ -18,6 +21,17 @@ describe('questionPeriod', () => {
     'ok, now by region',
     'What is the production to date?',
     'How much have we sold so far?',
+    // "May" the verb, never the month
+    'wells may be underperforming',
+    'Which wells may be underperforming?',
+    'This may be a simple question: which wells underperform?',
+    // A time grouping alone is a grain, not a window
+    'Production per month',
+    'Monthly sales',
+    'Sales by year',
+    'What is the production trend over time?',
+    'Ventas por mes',
+    'What is the H2S level per well?',
     '',
   ])('%j names no period', (question) => {
     expect(questionPeriod(question)).toEqual({ kind: 'none' });
@@ -35,7 +49,64 @@ describe('questionPeriod', () => {
     'Sales of the most recent month',
     'Downtime in recent weeks',
     'Revenue year to date',
-    'Production per month',
+    'Revenue YTD',
+    'Sales MTD by region',
+    // The month of May, in a time phrase
+    'Which wells underperformed in May?',
+    'sales in May',
+    'sales last May',
+    'Sales since May by region',
+    'Orders on May 5',
+    'Orders on 5 May',
+    'Sales May 2026',
+    'Sales May vs April',
+    // Relative windows
+    'Downtime in the last few days',
+    'Downtime over the past couple of weeks',
+    'Downtime in the last several months',
+    'Orders of the last three weeks',
+    'Orders 3 days ago',
+    // Days and parts of a day
+    'revenue last Friday',
+    'Revenue on Monday',
+    'Alarms last night',
+    'Orders of yesterday',
+    'What is due tomorrow?',
+    // Seasons, halves, quarters
+    'Sales this summer',
+    'Sales in the winter',
+    'Revenue in the first half',
+    'Revenue in the second half',
+    'H1 revenue',
+    'Revenue in H2',
+    'Revenue 1H 2026',
+    'Revenue of the second quarter',
+    // Dates
+    'Orders since 2026-01-15',
+    'Orders on 15/01/2026',
+    'Orders between 01/02/2026 and 15/02/2026',
+    // A recency word with a unit is a relative period counted from today
+    'Sales of the latest month',
+    'Revenue of the current quarter',
+    // A recency word beside a time grouping is left as the model read it
+    'Recent sales per month',
+    // A grouping and a stated window
+    'Production per month in 2025',
+    'Monthly sales last year',
+    // Spanish, with and without accents
+    '¿Ventas del último trimestre?',
+    'Ventas del ultimo trimestre',
+    'Ventas en octubre',
+    'ventas del mes pasado',
+    'Ventas del año pasado',
+    'Ventas del ano pasado',
+    'Ventas de los últimos 3 meses',
+    'Ventas de esta semana',
+    'Ventas de ayer',
+    'Ventas de hoy',
+    'Ventas del próximo mes',
+    'Ventas del miércoles',
+    'Ventas por mes este año',
     // A stated period beside a recency word wins
     'Which wells are currently below their 2025 average?',
   ])('%j states a period (never changed)', (question) => {
@@ -54,6 +125,42 @@ describe('questionPeriod', () => {
   ])('%j asks for what is recent (%s)', (question, word) => {
     expect(questionPeriod(question)).toEqual({ kind: 'recency', word });
   });
+});
+
+describe('namesPeriod', () => {
+  it.each(['last quarter', 'in 2025', 'the last few days', 'el mes pasado', 'último trimestre'])('%j is a window', (text) => {
+    expect(namesPeriod(text)).toBe(true);
+  });
+
+  it.each(['per month', 'monthly', 'by year', 'over time', 'to date', 'wells may be down', '', null, undefined])('%j is not', (text) => {
+    expect(namesPeriod(text)).toBe(false);
+  });
+});
+
+describe('the quote of the question', () => {
+  const question = '¿Qué pozos rindieron menos   durante la PARADA de planta?';
+
+  it.each(['durante la parada de planta', 'Durante  la parada', 'qué pozos', 'que pozos', 'PARADA DE PLANTA?'])('%j is in the question', (quote) => {
+    expect(quotedFrom(quote, ['other text', question])).toBe(true);
+  });
+
+  it.each(['last quarter', 'durante la parada del pozo', 'para', 'pozo', '', '  ', '?', null, undefined])('%j is not', (quote) => {
+    expect(quotedFrom(quote, [question, null, undefined])).toBe(false);
+  });
+
+  it.each(['during the turnaround', 'in May', 'last Friday', 'since the incident', 'recently, during the turnaround', 'durante la parada'])(
+    '%j states a period',
+    (quote) => {
+      expect(quoteStatesPeriod(quote)).toBe(true);
+    },
+  );
+
+  it.each(['recently', 'the most recent', 'latest', 'per month', 'monthly trend', 'over time', 'to date', 'so far', 'por mes', '', null])(
+    '%j does not: a recency word, a grouping or "to date" alone',
+    (quote) => {
+      expect(quoteStatesPeriod(quote)).toBe(false);
+    },
+  );
 });
 
 const TODAY = '2026-12-25';
@@ -113,6 +220,10 @@ describe('statesWindow', () => {
     'No period was specified.',
     'The time frame is Q3.',
     'The latest data is used.',
+    'Use the latest month.',
+    'Use the last complete month.',
+    'Recent is read as the most recent available period.',
+    'The reporting period is the whole history.',
   ])('%j states a window', (line) => {
     expect(statesWindow(line)).toBe(true);
   });
@@ -122,6 +233,10 @@ describe('statesWindow', () => {
     'Peers are wells of the same field.',
     'Production is measured per month.',
     'Read as: oil volume per producing day',
+    // A definition, not a window
+    'Current wells are those with status active.',
+    'Returns are those made within the return window.',
+    'A well may be shut in for maintenance.',
   ])('%j states none', (line) => {
     expect(statesWindow(line)).toBe(false);
   });

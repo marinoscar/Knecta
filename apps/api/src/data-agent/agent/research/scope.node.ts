@@ -29,12 +29,14 @@ import { createConceptToolBudget, createConceptTools, type ConceptToolCallRecord
 import { placeholderToNull } from '../utils/placeholder-text';
 import { utcDay } from '../prompts/output-rules.prompt';
 import type { FieldTimeRange } from '../../../ontologies/value-index/value-index.types';
-import { namesTimeWindow } from '../utils/ambiguous-date';
 import {
   NO_PERIOD_ASSUMPTION,
   lastCompleteMonth,
   monthScope,
+  namesPeriod,
   questionPeriod,
+  quoteStatesPeriod,
+  quotedFrom,
   recencyAssumption,
   recencyUnresolvedAssumption,
   statesWindow,
@@ -78,8 +80,9 @@ import type {
  *    sets status, definition and source from the read service
  *    (`deriveStatus`), refuses with `no_data_yet` / `no_matching_data` when no
  *    measure or entity concept has data, synthesizes a sub-question when there
- *    is none, caps sub-questions at `maxSubQuestions`. It keeps a time scope
- *    only when the question names a period (#962, `applyQuestionPeriod`).
+ *    is none, caps sub-questions at `maxSubQuestions`. It drops the
+ *    model's time scope only when code and the model's checked quote of the
+ *    question both say no period was stated (#962, `briefPeriod`).
  *
  * The node sees the business layer only: no dataset, table, column, mapping
  * or SQL reaches its prompts. Logs hold ids, names, counts and timings, never
@@ -135,6 +138,10 @@ export type ClarificationResolved = ClarificationChoiceHow | 'repeated';
 
 export const CLARIFICATION_QUESTION = 'Your question can be read in more than one way. Which reading do you mean?';
 
+/** What the brief schema says of `periodWords` (#962). */
+export const PERIOD_WORDS_DESCRIPTION =
+  'The exact words of the question that state its period, copied letter for letter; null when the question names no period';
+
 /** The brief as the model writes it. Status, definition, source, ids and counts are set by code. */
 export const ResearchBriefOutputSchema = z.object({
   interpretation: z.string().describe('One sentence restating the question'),
@@ -148,6 +155,8 @@ export const ResearchBriefOutputSchema = z.object({
     .describe('Every concept the question needs'),
   population: z.string().nullable().describe('What is counted, with the rules that define it; null when not applicable'),
   timeScope: z.string().nullable().describe('Period the question covers; null when none'),
+  // Optional as well: a reply without it is read as null, and code's own reading of the question decides
+  periodWords: z.string().nullable().optional().describe(PERIOD_WORDS_DESCRIPTION),
   subQuestions: z
     .array(
       z.object({
@@ -372,25 +381,43 @@ export interface FinalizeBriefContext {
 export type BriefPeriod = { kind: 'stated' } | { kind: 'none' } | { kind: 'recency'; word: string; month: CoveredMonth | null };
 
 /**
- * `questionPeriod` of the question itself; `stated` as well when the
- * conversation or a saved preference names a window of time (a year, a month,
- * a relative period), which a follow-up question inherits. A period the user
- * stated is never dropped here.
+ * What period the user stated, from two signals that fail toward `stated`: a
+ * period is dropped only when both say none was stated.
+ *
+ * 1. Code: `questionPeriod` of the question itself; `stated` as well when the
+ *    conversation or a saved preference names a window of time (a year, a
+ *    month, a relative period), which a follow-up question inherits.
+ * 2. The model: `periodWords` of the brief, the words of the question that
+ *    state its period. Code checks the quote: it must be in the user's text
+ *    (the question, the original question and reply of a clarification, the
+ *    conversation, a preference), whatever the case, accents or spacing
+ *    (`quotedFrom`). A quote that is not there counts as none. A quote that is
+ *    there states a period unless it holds only a recency word, a time
+ *    grouping or "to date" (`quoteStatesPeriod`).
+ *
+ * `recency` therefore needs both: code reads only a recency word, and the
+ * checked quote, if any, adds nothing to it. The quote is question text: it is
+ * never logged or stored.
  */
 export function briefPeriod(input: {
   /** The question, and with a clarification reply the original question and the reply. */
   question: string[];
   /** The reduced conversation context and the saved preferences. */
   inherited?: string[];
+  /** `periodWords` of the model's brief. */
+  periodWords?: string | null;
 }): { kind: 'stated' } | { kind: 'none' } | { kind: 'recency'; word: string } {
   const asked = questionPeriod(input.question.filter(Boolean).join('\n'));
-  if (asked.kind === 'stated' || (input.inherited ?? []).some((text) => namesTimeWindow(text))) return { kind: 'stated' };
+  const inherited = input.inherited ?? [];
+  if (asked.kind === 'stated' || inherited.some((text) => namesPeriod(text))) return { kind: 'stated' };
+  const quote = input.periodWords;
+  if (quotedFrom(quote, [...input.question, ...inherited]) && quoteStatesPeriod(quote)) return { kind: 'stated' };
   return asked.kind === 'recency' ? { kind: 'recency', word: asked.word! } : { kind: 'none' };
 }
 
 /**
- * Keeps a time scope only when the question names a period (#962). Returns
- * whether a period the model wrote was removed.
+ * Keeps a time scope only when the user stated a period (#962, `briefPeriod`).
+ * Returns whether a period the model wrote was removed.
  *
  * A stated period ("last quarter", "October", "this year") is not touched: it
  * stays counted from today and is never moved to match the data (#855).
@@ -512,7 +539,7 @@ export function finalizeBrief(raw: ResearchBriefOutput, ctx: FinalizeBriefContex
     toolCalls: ctx.toolCalls,
   };
   // #962: a time scope only when the question names a period
-  const asked = briefPeriod({ question: [ctx.question] });
+  const asked = briefPeriod({ question: [ctx.question], periodWords: raw.periodWords ?? null });
   const periodDropped = applyQuestionPeriod(brief, ctx.period ?? (asked.kind === 'recency' ? { ...asked, month: null } : asked));
   const period = periodDropped ? { periodDropped: true as const } : {};
 
@@ -958,10 +985,11 @@ export function createResearchScopeNode(deps: ResearchScopeDeps) {
     }
 
     // 3. Code checks the brief.
-    // #962: what period the question names; "recent" is read from the stored ranges, in code
+    // #962: what period the user stated, by code and by the model's checked quote; "recent" is read from the stored ranges, in code
     const asked = briefPeriod({
       question: [input.question, input.searchText ?? '', input.clarificationReply ?? ''],
       inherited: [promptInput.conversation, ...promptInput.preferences.flatMap((p) => [p.key, p.value])],
+      periodWords: raw.periodWords ?? null,
     });
     let period: BriefPeriod = asked.kind === 'recency' ? { ...asked, month: null } : asked;
     if (asked.kind === 'recency' && deps.timeRanges) {

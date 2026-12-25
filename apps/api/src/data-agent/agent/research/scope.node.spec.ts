@@ -18,6 +18,8 @@ import {
   CLARIFICATION_QUESTION,
   MAX_CLARIFICATION_ROUNDS,
   MAX_SCOPE_MODEL_TURNS,
+  PERIOD_WORDS_DESCRIPTION,
+  ResearchBriefOutputSchema,
   REPEATED_READINGS_CAVEAT,
   createResearchScopeNode,
   type ResearchBriefOutput,
@@ -1079,6 +1081,148 @@ describe('a question that names no period (#962)', () => {
     expect(result.brief!.timeScope).toBe('November 2026');
     expect(result.brief).not.toHaveProperty('periodSource');
     expect(result).not.toHaveProperty('periodDropped');
+  });
+
+  // The detector is a word list: these were dropped before it was widened
+  it.each([
+    'Which wells underperformed in May?',
+    'sales in May',
+    'sales last May',
+    'Which wells underperformed in the last few days?',
+    'revenue last Friday',
+    'Which wells tripped last night?',
+    'Which wells underperformed this summer?',
+    'Which wells underperformed in the first half?',
+    'Which wells underperformed in H1?',
+    '¿Ventas del último trimestre?',
+    'Ventas en octubre',
+    'ventas del mes pasado',
+  ])('a stated period the old word list missed is kept, with no quote from the model: %j', async (question) => {
+    const timeRanges = jest.fn(async () => stored('2023-01-02', '2026-05-31'));
+    const { node } = scoped(invented({ periodWords: null }), timeRanges);
+    const result = await node({ question, today: TODAY });
+
+    expect(result.brief!.timeScope).toBe('November 2026');
+    expect(result.brief!.assumptions).toEqual([WINDOW, OTHER]);
+    expect(result.brief).not.toHaveProperty('periodSource');
+    expect(result).not.toHaveProperty('periodDropped');
+    expect(timeRanges).not.toHaveBeenCalled();
+  });
+
+  describe('the words the model quotes as the period (periodWords)', () => {
+    const TURNAROUND = 'Which wells underperformed during the turnaround?';
+    const kept = (result: Awaited<ReturnType<ReturnType<typeof scoped>['node']>>) => {
+      expect(result.brief!.timeScope).toBe('November 2026');
+      expect(result.brief!.assumptions).toEqual([WINDOW, OTHER]);
+      expect(result.brief).not.toHaveProperty('periodSource');
+      expect(result.brief).not.toHaveProperty('periodWords');
+      expect(result).not.toHaveProperty('periodDropped');
+    };
+    const dropped = (result: Awaited<ReturnType<ReturnType<typeof scoped>['node']>>) => {
+      expect(result.periodDropped).toBe(true);
+      expect(result.brief!.timeScope).toBeNull();
+      expect(result.brief!.periodSource).toBe('none');
+      expect(result.brief!.assumptions).toEqual([OTHER, NO_PERIOD_ASSUMPTION]);
+    };
+
+    it.each(['during the turnaround', 'During the  TURNAROUND?', 'the turnaround'])(
+      'a period code cannot read is kept when the quote %j is in the question',
+      async (periodWords) => {
+        const { node } = scoped(invented({ periodWords }));
+        kept(await node({ question: TURNAROUND, today: TODAY }));
+      },
+    );
+
+    it('without the quote the same question loses the period: the two signals agree that none was stated', async () => {
+      const { node } = scoped(invented({ periodWords: null }));
+      dropped(await node({ question: TURNAROUND, today: TODAY }));
+    });
+
+    it.each([
+      ['null', null],
+      ['absent', undefined],
+      ['empty', '  '],
+      ['words that are not in the question', 'in November 2026'],
+      ['words close to the question but not in it', 'during the shutdown'],
+      ['a part of a word of the question', 'well'],
+    ])('F1 still loses the invented period when the quote is %s', async (_name, periodWords) => {
+      const { node } = scoped(invented(periodWords === undefined ? {} : { periodWords }));
+      dropped(await node({ question: F1, today: TODAY }));
+    });
+
+    it.each([
+      ['the original question before a clarification', { question: F1, searchText: TURNAROUND }],
+      ['the reply to a clarification', { question: F1, searchText: F1, clarificationReply: 'I mean during the turnaround' }],
+      ['the conversation', { question: F1, conversationContext: '## Previous turn\nQuestion: downtime during the turnaround' }],
+      ['a saved preference', { question: F1, userPreferences: [{ key: 'scope', value: 'during the turnaround' }] }],
+    ])('a quote found in %s keeps the period', async (_name, input) => {
+      const { node } = scoped(invented({ periodWords: 'during the turnaround' }));
+      kept(await node({ today: TODAY, ...input }));
+    });
+
+    it('a time grouping alone loses an invented window, whatever the model quotes', async () => {
+      for (const periodWords of [null, 'per month']) {
+        const { node } = scoped(invented({ timeScope: 'The last 12 months', periodWords }));
+        dropped(await node({ question: 'Net revenue per month', today: TODAY }));
+      }
+    });
+
+    it('a time grouping with a stated window keeps it', async () => {
+      const { node } = scoped(invented({ periodWords: null }));
+      kept(await node({ question: 'Net revenue per month in 2025', today: TODAY }));
+    });
+
+    it('a quoted recency word leaves the recency reading as it is', async () => {
+      const timeRanges = jest.fn(async () => stored('2023-01-02', '2026-05-31'));
+      const { node } = scoped(invented({ periodWords: 'recently' }), timeRanges);
+      const result = await node({ question: 'Which wells underperformed recently?', today: TODAY });
+      expect(result.brief!.timeScope).toBe('May 2026 (2026-05-01 to 2026-05-31)');
+      expect(result.brief!.periodSource).toBe('data');
+    });
+
+    it('a recency word beside a quoted period keeps what the model wrote', async () => {
+      const timeRanges = jest.fn(async () => stored('2023-01-02', '2026-05-31'));
+      const { node } = scoped(invented({ periodWords: 'during the turnaround' }), timeRanges);
+      kept(await node({ question: 'Which wells underperformed recently, during the turnaround?', today: TODAY }));
+      expect(timeRanges).not.toHaveBeenCalled();
+    });
+
+    it('never logs or emits the quote', async () => {
+      const logs: string[] = [];
+      const spies = (['log', 'warn', 'error', 'debug', 'verbose'] as const).map((level) =>
+        jest.spyOn(Logger.prototype, level).mockImplementation((...args: unknown[]) => void logs.push(JSON.stringify(args))),
+      );
+      try {
+        for (const [question, periodWords] of [
+          [TURNAROUND, 'during the turnaround'],
+          [F1, 'during the shutdown'],
+        ]) {
+          const { node, events } = scoped(invented({ periodWords }));
+          const result = await node({ question, today: TODAY });
+          expect(JSON.stringify(result)).not.toMatch(/periodWords|during the (turnaround|shutdown)/);
+          expect(JSON.stringify(events.filter((e) => e.type !== 'llm_call' && e.type !== 'llm_trace'))).not.toMatch(/periodWords/);
+        }
+        const written = logs.join('\n');
+        expect(written).toContain('Research scope');
+        expect(written).not.toMatch(/turnaround|shutdown|periodWords/i);
+      } finally {
+        spies.forEach((s) => s.mockRestore());
+      }
+    });
+  });
+
+  it('both prompts and the schema ask for the words of the question that state the period', async () => {
+    const { node, model } = scoped(invented());
+    await node({ question: F1, today: TODAY });
+    const loopPrompt = String(model.loopInvoke.mock.calls[0][0][0].content);
+    const briefPrompt = String(model.briefInvoke.mock.calls[0][0][0].content);
+    for (const prompt of [loopPrompt, briefPrompt]) {
+      expect(prompt).toContain('copy the words that state it into periodWords exactly as the user wrote them');
+      expect(prompt).toContain('A grouping by time (per month, by year, a trend) is not a period.');
+    }
+    expect(briefPrompt).toContain('- periodWords: the exact words of the question that state that period, copied letter for letter, or null when it names none.');
+    expect(ResearchBriefOutputSchema.shape.periodWords.description).toBe(PERIOD_WORDS_DESCRIPTION);
+    expect(ResearchBriefOutputSchema.safeParse(invented()).success).toBe(true);
   });
 
   describe('a recency word', () => {

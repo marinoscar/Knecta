@@ -135,8 +135,8 @@ function firstClause(text: string | null | undefined): string {
 
 // ─── Time intent ───
 
-/** Grouping: "per month", "by quarter", "each year", "every week". */
-const TIME_GROUPING = [
+/** Grouping: "per month", "by quarter", "each year", "every week". Exported for the period detector (#962), which strips a grain from a quote. */
+export const TIME_GROUPING = [
   /\b(?:per|by|each|every|a|an)\s+(?:calendar\s+|fiscal\s+)?(?:day|week|weekday|month|quarter|year|hour)s?\b/i,
   /\b(?:daily|weekly|monthly|quarterly|yearly|annual(?:ly)?|hourly|weekdays?|weekends?|day of (?:the )?(?:week|month)|over time|trends?|trending|seasonal(?:ity)?|time series|year[- ]over[- ]year|month[- ]over[- ]month|yoy|ytd|mtd|qtd|year to date|month to date|quarter to date)\b/i,
   /\b(?:months?|quarters?|years?|weeks?)\b/i,
