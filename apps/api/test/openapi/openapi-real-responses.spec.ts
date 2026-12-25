@@ -580,6 +580,8 @@ describe('Real responses match the API reference', () => {
     it('list', async () => {
       const { data } = await matches('get', '/api/ontologies/{id}/answers', 200, { params: { id: ID } });
       expect(data.items.map((i: any) => [i.verified, i.tokens?.total ?? null])).toEqual([['saved', 15], [null, null]]);
+      // The default history cuts a list without a period
+      expect(data.historyFrom).toEqual(expect.any(String));
     });
 
     it('summary', async () => {
@@ -645,6 +647,8 @@ describe('Real responses match the API reference', () => {
           updatedBy: null,
         }),
       );
+      // The row is older than the default history: its review keeps it
+      db.dataAgentAnswerReview.findMany.mockResolvedValue([{ messageId: ID }]);
       const path = '/api/ontologies/{id}/answers/{messageId}';
       const { data } = await matches('get', path, 200, { params: { id: ID, messageId: ID } });
       expect(data).toMatchObject({ verifiedQuery: { id: ID }, review: { rootCause: 'other' }, canSaveVerified: { allowed: true } });

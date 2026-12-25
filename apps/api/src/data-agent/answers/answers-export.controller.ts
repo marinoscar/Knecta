@@ -28,6 +28,7 @@ const FILE_NOTE =
   'format xlsx (default) or csv (UTF-8 with a byte order mark). Text is never read as a formula. ' +
   'In xlsx a question longer than an Excel cell holds (32,767 characters) is cut with a note. ' +
   'Benchmark trial chats are excluded. ' +
+  'Answers older than dataAgent.diagnostics.retentionDays (0: no limit) are left out, except those a review keeps (keepTraces). ' +
   `At most ${ANSWERS_EXPORT_MAX} answers per file: when more match, X-Answers-Truncated is true. ` +
   `404 while dataAgent.diagnostics.enabled is off. ${ADMIN_DIAGNOSTICS_EXPORT_RATE_LIMIT} downloads per user per minute, counted together with the diagnostics export. ` +
   'Audited as data_agent.answers_exported (scope, ontology id, filters, format, count and truncated).';
