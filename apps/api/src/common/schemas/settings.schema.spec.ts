@@ -92,6 +92,7 @@ const research = {
   maxParallel: 3,
   budgetUsd: 2,
   intermediateRowCap: 10000,
+  investigation: { mode: 'pipeline', maxToolCallsPerSubQuestion: 24, maxProbesPerSubQuestion: 10, probeRowCap: 100 },
 };
 
 describe('dataAgent research settings (epic #333, DA4.8)', () => {
@@ -127,6 +128,22 @@ describe('dataAgent research settings (epic #333, DA4.8)', () => {
 
   it('the patch schema accepts one key without filling defaults', () => {
     expect(dataAgentSettingsPatchSchema.parse({ research: { maxQueries: 5 } }).research).toEqual({ maxQueries: 5 });
+  });
+
+  it.each([
+    ['maxToolCallsPerSubQuestion', 3, 4, 60, 61],
+    ['maxProbesPerSubQuestion', -1, 0, 30, 31],
+    ['probeRowCap', 9, 10, 500, 501],
+  ])('checks the range of investigation.%s (#858)', (key, below, min, max, above) => {
+    const ok = (value: number) => researchSettingsSchema.safeParse({ investigation: { [key]: value } }).success;
+    expect([below, min, max, above].map(ok)).toEqual([false, true, true, false]);
+    expect(dataAgentSettingsPatchSchema.safeParse({ research: { investigation: { [key]: above } } }).success).toBe(false);
+  });
+
+  it('investigation: two modes only, and a patch of one key fills no default (#858)', () => {
+    expect(researchSettingsSchema.safeParse({ investigation: { mode: 'tools' } }).success).toBe(true);
+    expect(researchSettingsSchema.safeParse({ investigation: { mode: 'auto' } }).success).toBe(false);
+    expect(dataAgentSettingsPatchSchema.parse({ research: { investigation: { mode: 'tools' } } }).research).toEqual({ investigation: { mode: 'tools' } });
   });
 
   it('accepts and strips a leftover enabled key, in the full and patch schemas (#540)', () => {

@@ -36,6 +36,20 @@ export interface SqlJoinCheckInput {
   /** Null when the connection type has no parser dialect: the check stands on the declaration. */
   dialect: SqlDialect | null;
   datasets: DatasetTableRef[];
+  /**
+   * The statement comes with no plan (an investigation tool of Deep research,
+   * #858): only its parsed joins are checked, against every relationship of
+   * the step, and `joined` tells what they are.
+   */
+  noDeclaration?: true;
+}
+
+/** The joins of a statement that comes with no plan, as datasets and relationships. */
+export interface ParsedJoins {
+  /** Joins that are a declared relationship, or two of them over a shared key. */
+  declared: Array<{ left: string; right: string; relationships: string[] }>;
+  /** Pairs of datasets joined in a way that is not declared. */
+  undeclared: Array<[string, string]>;
 }
 
 /** The join check of one query. `source` says whether the joins of the statement itself were checked. */
@@ -46,6 +60,8 @@ export interface QueryJoinCheck {
   source: JoinCheckSource;
   /** Why the statement's joins were not checked (reason code and text); set when `source` is `declared`. */
   reason?: string;
+  /** With `noDeclaration`, when the statement was parsed. */
+  joined?: ParsedJoins;
 }
 
 /** The violations of one query against its step's grounding; empty when the query is valid. */
@@ -62,7 +78,7 @@ export function checkQueryJoins(spec: QuerySpec, step: GroundedStep | undefined,
  * check to the declaration (`source: 'declared'`, with the reason).
  */
 export function checkQueryJoinsDetailed(spec: QuerySpec, step: GroundedStep | undefined, sql?: SqlJoinCheckInput): QueryJoinCheck {
-  const declared = declaredViolations(spec, step);
+  const declared = sql?.noDeclaration ? [] : declaredViolations(spec, step);
   if (!step) return { stepId: spec.stepId, violations: declared, source: 'declared', reason: 'no_step: the query has no step' };
   if (!sql) return { stepId: spec.stepId, violations: declared, source: 'declared', reason: 'not_analysed: the statement was not analysed' };
   if (!sql.dialect) {
@@ -77,12 +93,13 @@ export function checkQueryJoinsDetailed(spec: QuerySpec, step: GroundedStep | un
       : [];
     return { stepId: spec.stepId, violations: [...declared, ...natural], source: 'declared', reason: analysis.reason };
   }
-  const parsed = parsedJoinViolations(analysis, step, sql.datasets, spec);
+  const parsed = parsedJoinViolations(analysis, step, sql.datasets, spec, sql.noDeclaration === true);
   return {
     stepId: spec.stepId,
     violations: [...declared, ...parsed.violations],
     source: parsed.unverified ? 'declared' : 'parsed_sql',
     ...(parsed.unverified ? { reason: parsed.unverified } : {}),
+    ...(sql.noDeclaration ? { joined: parsed.joined } : {}),
   };
 }
 
@@ -247,7 +264,8 @@ function parsedJoinViolations(
   step: GroundedStep,
   datasets: DatasetTableRef[],
   spec: QuerySpec,
-): { violations: string[]; unverified: string | null } {
+  noDeclaration = false,
+): { violations: string[]; unverified: string | null; joined: ParsedJoins } {
   const prefix = `Step ${spec.stepId}`;
   const datasetByKey = new Map<string, string | null>();
   for (const t of analysis.tables) datasetByKey.set(lower(tableKey(t)), datasetOfTable(t, datasets));
@@ -261,6 +279,7 @@ function parsedJoinViolations(
   // The name of a query dataset with a schema in front: a table of the database, not the dataset
   violations.push(...schemaQualifiedViolations(schemaQualifiedQueryDatasets(analysis.tables, datasets, (t) => datasetOfTable(t, datasets)), `${prefix}: `));
   let unverified: string | null = null;
+  const joined: ParsedJoins = { declared: [], undeclared: [] };
 
   for (const join of analysis.joins) {
     const sides = [join.left, join.right].map((k) => ({ known: datasetByKey.has(lower(k)), dataset: datasetByKey.get(lower(k)) ?? null }));
@@ -280,10 +299,12 @@ function parsedJoinViolations(
     const matches = matchingEdges(left, right, join.on, edges);
     const crossed = matches.length === 0 ? matchingEdges(left, right, join.on, stepEdges(step).filter((e) => e.crossSource)) : [];
     if (crossed.length > 0) {
+      joined.undeclared.push([left, right]);
       violations.push(`${prefix}: the SQL joins ${left} and ${right}, but ${betweenConnections([...new Set(crossed[0].map((e) => e.relationshipName))])}`);
       continue;
     }
     if (matches.length === 0) {
+      joined.undeclared.push([left, right]);
       const declaredForPair = edges.filter(
         (e) => (e.fromDataset === left && e.toDataset === right) || (e.fromDataset === right && e.toDataset === left),
       );
@@ -295,12 +316,16 @@ function parsedJoinViolations(
       );
       continue;
     }
+    if (noDeclaration) {
+      joined.declared.push({ left, right, relationships: matches[0].map((e) => e.relationshipName) });
+      continue;
+    }
     if (!matches.some((m) => m.every((e) => used.has(e.relationshipName)))) {
       const names = [...new Set(matches[0].map((e) => `"${e.relationshipName}"`))].join(' and ');
       violations.push(`${prefix}: the SQL joins ${left} and ${right} through ${names}, but relationshipsUsed does not list it.`);
     }
   }
-  return { violations, unverified };
+  return { violations, unverified, joined };
 }
 
 /**

@@ -178,6 +178,12 @@ export const SystemSettingsSchema = component(
         maxParallel: z.number(),
         budgetUsd: z.number(),
         intermediateRowCap: z.number(),
+        investigation: z.object({
+          mode: z.enum(['pipeline', 'tools']),
+          maxToolCallsPerSubQuestion: z.number(),
+          maxProbesPerSubQuestion: z.number(),
+          probeRowCap: z.number(),
+        }),
       }),
       activity: z.object({
         enabled: z.boolean(),

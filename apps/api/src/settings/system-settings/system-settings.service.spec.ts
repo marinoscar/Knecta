@@ -399,6 +399,17 @@ describe('SystemSettingsService', () => {
       expect(result.dataAgent.research.maxSubQuestions).toBe(8);
     });
 
+    it('should patch one investigation key and keep the stored ones (#858)', async () => {
+      const stored = { research: { investigation: { maxProbesPerSubQuestion: 3 } } };
+      mockPrisma.systemSettings.findUnique.mockResolvedValue({ ...mockSystemSettings, value: { ...(mockSystemSettings.value as any), dataAgent: stored } } as any);
+      (mockPrisma.systemSettings.update as jest.Mock).mockImplementation(async ({ data }: any) => ({ ...mockSystemSettings, value: data.value, version: 2 }));
+      mockPrisma.auditEvent.create.mockResolvedValue({} as any);
+
+      const patched = await service.patchSettings({ dataAgent: { research: { investigation: { mode: 'tools' } } } } as any, mockUserId);
+      const investigation = { mode: 'tools', maxToolCallsPerSubQuestion: 24, maxProbesPerSubQuestion: 3, probeRowCap: 100 };
+      expect(patched.dataAgent.research).toMatchObject({ maxQueries: 20, investigation });
+    });
+
     it('should patch the suggestions switch and keep the other blocks (DA4.22)', async () => {
       (mockPrisma.systemSettings.update as jest.Mock).mockImplementation(async ({ data }: any) => ({
         ...mockSystemSettings,
