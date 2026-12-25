@@ -7,6 +7,7 @@
  *
  * Opt-in: runs only with ONTOLOGY_DOCTOR_IT=1 (see ./helpers/doctor-pg.helper).
  */
+import { randomUUID } from 'crypto';
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import request from 'supertest';
@@ -113,10 +114,13 @@ describeDoctorPg('Ontology Doctor check-ups on PostgreSQL (OD.6, #574)', () => {
     return release;
   }
 
+  const stepOf = (run: any, key: string) => run.progress.steps.find((s: any) => s.key === key);
+  const statesOf = (run: any) => run.progress.steps.map((s: any) => s.state);
+
   async function waitForStage(runId: string, stage: string) {
     for (let i = 0; i < 200; i++) {
       const run = await runData(runId);
-      if (run.status === 'running' && run.progress?.stage === stage) return run;
+      if (run.status === 'running' && stepOf(run, stage).state === 'running') return run;
       await sleep(25);
     }
     throw new Error(`Run ${runId} never reached stage ${stage}`);
@@ -281,9 +285,10 @@ describeDoctorPg('Ontology Doctor check-ups on PostgreSQL (OD.6, #574)', () => {
         counts: zero,
         affectedConcepts: 0,
         errorCode: null,
-        progress: null,
+        progress: { kind: 'check_up_quick', status: 'completed', percent: 100, stepCount: 7, errorCode: null, canCancel: false, canRetry: false },
         startedBy: { id: adminId, name: 'Lucía Fernández' },
       });
+      expect(statesOf(run)).toEqual(Array(7).fill('done'));
       expect(run.durationMs).toBeGreaterThanOrEqual(0);
       for (const at of [run.createdAt, run.startedAt, run.finishedAt]) expect(new Date(at).toISOString()).toBe(at);
       expect(run.layers.map((l: any) => [l.layer, l.status, l.openFindings])).toEqual([
@@ -305,7 +310,7 @@ describeDoctorPg('Ontology Doctor check-ups on PostgreSQL (OD.6, #574)', () => {
     it('records the model it checked and audits the start and the end with ids, codes and counts only', async () => {
       const runId = await check();
 
-      expect(await prisma.ontologyDoctorRun.findUnique({ where: { id: runId } })).toMatchObject({ modelHash, progress: null });
+      expect(await prisma.ontologyDoctorRun.findUnique({ where: { id: runId } })).toMatchObject({ modelHash, claimToken: null });
       const rows = await doctorAudit();
       expect(rows.map((r: any) => [r.action, r.actorUserId, r.targetType, r.targetId])).toEqual([
         ['ontology.doctor_run_started', adminId, 'ontology', ontologyId],
@@ -323,14 +328,34 @@ describeDoctorPg('Ontology Doctor check-ups on PostgreSQL (OD.6, #574)', () => {
 
       const run = await waitForStage(runId, 'catalog');
 
-      expect(run.progress).toEqual({ stage: 'catalog', done: 1, total: 7 });
+      const step = (key: string, state: string) => ({ key, state, done: null, total: null, errorCode: null });
+      const progress = {
+        kind: 'check_up_quick',
+        status: 'running',
+        percent: expect.any(Number),
+        stepIndex: 2,
+        stepCount: 7,
+        steps: [
+          step('loading', 'done'),
+          step('catalog', 'running'),
+          ...['warehouse', 'semantic_model', 'business_ontology', 'verified_queries', 'saving'].map((key) => step(key, 'waiting')),
+        ],
+        startedAt: run.startedAt,
+        finishedAt: null,
+        updatedAt: expect.any(String),
+        startedBy: { id: adminId, name: 'Lucía Fernández' },
+        errorCode: null,
+        canCancel: true,
+        canRetry: false,
+      };
+      expect(run.progress).toEqual(progress);
       expect(run).toMatchObject({ verdict: null, finishedAt: null, counts: zero, layers: [] });
       expect((await data(doctor())).live).toEqual({
         runId,
         tier: 'quick',
         trigger: 'manual',
         status: 'running',
-        progress: { stage: 'catalog', done: 1, total: 7 },
+        progress,
         startedAt: run.startedAt,
       });
       await release();
@@ -714,7 +739,12 @@ describeDoctorPg('Ontology Doctor check-ups on PostgreSQL (OD.6, #574)', () => {
 
   describe('cancel', () => {
     const expectCancelled = async (runId: string) => {
-      expect(await runData(runId)).toMatchObject({ status: 'cancelled', verdict: null, errorCode: null, progress: null });
+      expect(await runData(runId)).toMatchObject({
+        status: 'cancelled',
+        verdict: null,
+        errorCode: null,
+        progress: { status: 'cancelled', errorCode: null, canCancel: false },
+      });
       expect(await prisma.ontologyDoctorFinding.count({ where: { runId } })).toBe(0);
       expect((await doctorAudit()).map((a: any) => a.action)).toEqual(['ontology.doctor_run_started']);
       expect(await data(doctor())).toMatchObject({ latest: null, live: null, previousFailure: null });
@@ -778,7 +808,9 @@ describeDoctorPg('Ontology Doctor check-ups on PostgreSQL (OD.6, #574)', () => {
 
   describe('a failed run', () => {
     const expectFailed = async (runId: string, errorCode: string) => {
-      expect(await runData(runId)).toMatchObject({ status: 'failed', errorCode, verdict: null, progress: null });
+      expect(await runData(runId)).toMatchObject({ status: 'failed', errorCode, verdict: null, progress: { status: 'failed', errorCode } });
+      const run = await runData(runId);
+      expect(run.progress.steps.filter((s: any) => s.state === 'failed').map((s: any) => s.errorCode)).toEqual([errorCode]);
       expect(await prisma.ontologyDoctorFinding.count({ where: { runId } })).toBe(0);
     };
 
@@ -826,11 +858,11 @@ describeDoctorPg('Ontology Doctor check-ups on PostgreSQL (OD.6, #574)', () => {
       return [r.status, r.errorCode, r.finishedAt !== null];
     };
 
-    it.each(['queued', 'running'])('the start-up sweep marks a %s run failed and interrupted', async (status) => {
+    it.each(['queued', 'running'])('the sweep marks a %s run without a sign of life failed and interrupted', async (status) => {
       const done = await check();
-      const left = await row(status);
+      const left = await row(status, { claimToken: randomUUID(), heartbeatAt: new Date(Date.now() - 3 * 60_000) });
 
-      await runs.onApplicationBootstrap();
+      await otherProcess().sweepAbandoned();
 
       expect(await statusOf(left.id)).toEqual(['failed', 'interrupted', true]);
       expect(await statusOf(done)).toEqual(['completed', null, true]);
@@ -841,7 +873,8 @@ describeDoctorPg('Ontology Doctor check-ups on PostgreSQL (OD.6, #574)', () => {
       const runId = await startOnly();
       await waitForStage(runId, 'catalog');
 
-      await otherProcess().onApplicationBootstrap();
+      await prisma.ontologyDoctorRun.update({ where: { id: runId }, data: { heartbeatAt: new Date(Date.now() - 3 * 60_000) } });
+      await otherProcess().sweepAbandoned();
       await release();
       await runs.waitForIdle(runId);
 

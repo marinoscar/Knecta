@@ -1006,6 +1006,7 @@ model OntologyDoctorRun {
   verdict         OntologyDoctorVerdict?
   counts          Json                    @default("{}") @db.JsonB
   layers          Json                    @default("[]") @db.JsonB
+  // { steps }: the steps of the run, kept when it ends. Null on a run that ended before #824
   progress        Json?                   @db.JsonB
   errorCode       String?                 @map("error_code") @db.VarChar(60)
   // The semantic model the run checked
@@ -1016,6 +1017,11 @@ model OntologyDoctorRun {
   startedAt       DateTime?               @map("started_at") @db.Timestamptz
   finishedAt      DateTime?               @map("finished_at") @db.Timestamptz
   durationMs      Int?                    @map("duration_ms")
+  // The process that holds the live run, and its last sign of life
+  claimToken        String?   @map("claim_token") @db.Uuid
+  heartbeatAt       DateTime? @map("heartbeat_at") @db.Timestamptz
+  // A person asked to stop the run
+  cancelRequestedAt DateTime? @map("cancel_requested_at") @db.Timestamptz
 
   // Relations
   ontology        Ontology                @relation("OntologyDoctorRuns", fields: [ontologyId], references: [id], onDelete: Cascade)

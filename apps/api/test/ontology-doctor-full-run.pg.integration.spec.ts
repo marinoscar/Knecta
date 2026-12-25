@@ -129,6 +129,8 @@ describeDoctorPg('The full examination end to end (OD.10, #578)', () => {
     });
   }
 
+  const stepAt = (progress: any) => progress?.steps[progress.stepIndex - 1];
+
   /** A run held in the middle of the proofs: at least one done, the rest waiting until `release`. */
   async function heldInProofs() {
     let release!: () => void;
@@ -138,7 +140,7 @@ describeDoctorPg('The full examination end to end (OD.10, #578)', () => {
     const id = await start('full');
     for (let i = 0; i < 400; i++) {
       const run = await data(`/runs/${id}`);
-      if (run.progress?.stage === 'proving_relationships' && run.progress.done > 0) return { id, run, proofs, release };
+      if (stepAt(run.progress)?.key === 'proving_relationships' && stepAt(run.progress).done > 0) return { id, run, proofs, release };
       await sleep(25);
     }
     throw new Error(`Run ${id} never proved a relationship`);
@@ -349,20 +351,21 @@ describeDoctorPg('The full examination end to end (OD.10, #578)', () => {
     const rowsBefore = await untouched();
     const seen: { stage: string; done: number; total: number }[] = [];
     const reportProgress = runs.reportProgress.bind(runs);
-    spy(runs, 'reportProgress').mockImplementation((id: any, signal: any, progress: any) => {
+    spy(runs, 'reportProgress').mockImplementation((job: any, signal: any, progress: any) => {
       seen.push(progress);
-      return reportProgress(id, signal, progress);
+      return reportProgress(job, signal, progress);
     });
 
     const held = await heldInProofs();
     expect(held.run).toMatchObject({ status: 'running', tier: 'full', verdict: null });
-    expect(held.run.progress.total).toBeGreaterThan(held.run.progress.done);
-    expect((await data('')).live).toMatchObject({ runId: held.id, tier: 'full', progress: { stage: 'proving_relationships' } });
+    expect(stepAt(held.run.progress).total).toBeGreaterThan(stepAt(held.run.progress).done);
+    expect((await data('')).live).toMatchObject({ runId: held.id, tier: 'full', progress: { kind: 'check_up_full', stepIndex: 7, stepCount: 10 } });
     held.release();
     await runs.waitForIdle(held.id);
     const full = await report(held.id);
 
-    expect(full.run).toMatchObject({ status: 'completed', tier: 'full', verdict: 'needs_treatment', progress: null });
+    expect(full.run).toMatchObject({ status: 'completed', tier: 'full', verdict: 'needs_treatment', progress: { status: 'completed', percent: 100 } });
+    expect(full.run.progress.steps.map((s: any) => s.state)).toEqual(Array(10).fill('done'));
     for (const stage of FULL_STAGES) {
       const steps = seen.filter((p) => p.stage === stage);
       expect(steps.length).toBeGreaterThan(1);

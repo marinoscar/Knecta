@@ -202,9 +202,15 @@ describe('DoctorScheduleTask', () => {
 
 describe('the start-up sweep of interrupted runs', () => {
   const sweep = async (host?: any) => {
-    const store = createDoctorStore();
-    await new DoctorRunService(store.prisma as never, {} as never, {} as never, host).onApplicationBootstrap();
-    return store.prisma.ontologyDoctorRun.updateMany;
+    const { prisma } = createDoctorStore();
+    const stale = { id: 'run-1', tier: 'quick', createdAt: new Date(0), heartbeatAt: new Date(0), progress: null };
+    prisma.ontologyDoctorRun.findMany.mockResolvedValue([stale] as never);
+    const settings = { getSettings: async () => ({ ontologyDoctor: { quick: { timeoutSeconds: 120 } } }) };
+    const service = new DoctorRunService(prisma as never, settings as never, {} as never, host);
+    service.onApplicationBootstrap();
+    await new Promise((resolve) => setImmediate(resolve));
+    await service.onModuleDestroy();
+    return prisma.ontologyDoctorRun.updateMany;
   };
 
   it('ends live runs when the API starts', async () => {

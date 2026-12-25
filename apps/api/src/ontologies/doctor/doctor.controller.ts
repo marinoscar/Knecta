@@ -1,4 +1,5 @@
 import { Body, Controller, Delete, Get, HttpCode, HttpException, HttpStatus, Param, ParseUUIDPipe, Post, Put, Query, Res } from '@nestjs/common';
+import { ApiBody, ApiExtraModels, ApiOperation, ApiParam, ApiProduces, ApiQuery, ApiResponse, getSchemaPath } from '@nestjs/swagger';
 import { ApiBody, ApiOperation, ApiParam, ApiQuery, ApiResponse } from '@nestjs/swagger';
 import type { FastifyReply } from 'fastify';
 import { Auth } from '../../auth/decorators/auth.decorator';
@@ -16,11 +17,13 @@ import {
   DOCTOR_EXPORT_FORMATS,
   DoctorExportQueryDto,
   DoctorFindingsQueryDto,
+  DoctorProgressDto,
   DoctorRunsQueryDto,
   DoctorScheduleDto,
   StartDoctorRunDto,
 } from './dto/doctor.dto';
 import { ApiTag } from '../../openapi/api-tags';
+import type { SchemaObject } from '@nestjs/swagger/dist/interfaces/open-api-spec.interface';
 import { ApiData, ApiDownload, openObject } from '../../openapi/response-schema';
 import { DoctorAcknowledgementSchema, DoctorFindingDetailSchema, DoctorFindingPageSchema, DoctorOverviewSchema, DoctorRunCancellingSchema, DoctorRunDetailSchema, DoctorRunPageSchema, DoctorRunStartedSchema, DoctorScheduleSchema } from './doctor.responses';
 
@@ -28,6 +31,19 @@ import { DoctorAcknowledgementSchema, DoctorFindingDetailSchema, DoctorFindingPa
 /** Exports per user per window (in memory, per process). */
 export const DOCTOR_EXPORT_RATE_LIMIT = 20;
 export const DOCTOR_EXPORT_RATE_WINDOW_MS = 60 * 1000;
+
+const PROGRESS_TEXT =
+  '`progress` has the steps of the run, live or ended, with the counts, percent and who started it (null for an automatic run). It is null for a run recorded before runs kept their steps.';
+
+/** `data` with a `progress` in it at `path`; the other fields are in the description. */
+const withProgress = (description: string, ...path: string[]) => ({
+  status: 200,
+  description,
+  schema: ['data', ...path].reduceRight<SchemaObject>((inner, key) => ({ type: 'object', properties: { [key]: inner } }), {
+    type: 'object',
+    properties: { progress: { nullable: true, allOf: [{ $ref: getSchemaPath(DoctorProgressDto) }] } },
+  }),
+});
 
 /**
  * The Ontology Doctor (OD.6, #574): start a check-up, follow it, read its
@@ -37,6 +53,7 @@ export const DOCTOR_EXPORT_RATE_WINDOW_MS = 60 * 1000;
  * changes nothing but its own report.
  */
 @ApiTag('ONTOLOGY_DOCTOR')
+@ApiExtraModels(DoctorProgressDto)
 @Controller('ontologies/:id/doctor')
 export class DoctorController {
   /** 20 exports per user per minute. */
@@ -55,7 +72,7 @@ export class DoctorController {
   @ApiOperation({
     summary: 'Get the latest check-up and the one in progress',
     description:
-      '`{ enabled, latest, previousFailure, live, nextRunAt }`. `latest` is the latest completed run; `previousFailure` (`{ runId, tier, errorCode, finishedAt }`) is set when the newest ended run failed after it; `live` is the queued or running one; `nextRunAt` is the next scheduled check-up, or null. The verdict and counts of `latest` leave out the findings acknowledged now. Requires ontologies:read.',
+      '`{ enabled, latest, previousFailure, live, nextRunAt }`. `latest` is the latest completed run; `previousFailure` (`{ runId, tier, errorCode, finishedAt }`) is set when the newest ended run failed after it; `live` (`{ runId, tier, trigger, status, progress, startedAt }`) is the queued or running one, and `latest` and `live` have `progress`; `nextRunAt` is the next scheduled check-up, or null. The verdict and counts of `latest` leave out the findings acknowledged now. Requires ontologies:read.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiData(DoctorOverviewSchema, { description: 'The overview' })
