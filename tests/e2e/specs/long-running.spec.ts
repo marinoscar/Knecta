@@ -66,7 +66,10 @@ async function signIn(page: Page): Promise<string> {
   const callback = response.headers().location;
   await page.goto(callback);
   await page.waitForURL((url) => !url.pathname.startsWith('/auth'));
-  return new URL(callback, BASE_URL).searchParams.get('token')!;
+  // The token is in the fragment of the callback address (sign-in-redirect.ts)
+  const token = new URLSearchParams(new URL(callback, BASE_URL).hash.slice(1)).get('token');
+  if (!token) throw new Error('the test sign-in did not return a token in the fragment of its callback address');
+  return token;
 }
 
 /** Records every error element from now on, so one that only flashes counts too. */
