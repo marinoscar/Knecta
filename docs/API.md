@@ -5155,6 +5155,10 @@ The document's title is "Knecta API". Its version is the deployed git commit, or
 
 Request bodies, query parameters and path parameters typed with a `createZodDto` class are described from the same Zod schema that validates the request, so a new DTO of this kind needs no hand-written schema. Anything else must be described by hand.
 
+The operations are listed in nine groups, in this order: Access, Data sources, Semantic models, Ontologies, Data Agent, Benchmarks, AI clients, Administration, Account and platform. The groups and their tags come from the table in `apps/api/src/openapi/api-tags.ts`, through the document's `tags` and `x-tagGroups`.
+
+The document leaves out the three Server-Sent Events stream routes (data import runs, semantic model runs and Data Agent answers), the MCP endpoint and the test sign-in route.
+
 DTO class names must be unique across the API: two classes with the same name share one schema component, and one overwrites the other. `apps/api/test/openapi/openapi-document.spec.ts` guards these rules.
 
 Response schemas are still incomplete ([#810](https://github.com/marinoscar/knecta/issues/810)).
