@@ -1445,13 +1445,14 @@ Headful only (`AGENTS.md`, "Never a headless browser"); no trace is recorded.
 - **Timing.** The notice needs three failed polls (3, 6 and 12 seconds apart at the longest), so it can take about 23 s. A test stays offline until the notice shows, and never less than 20 s; the time is printed per test.
 - **The cut.** The browser's offline mode refuses new requests only: an open event stream keeps delivering. The script's web server therefore also drops its open `/api` connections (`POST /__e2e/cut`), as a lost network does.
 - **The middle.** `scripts/e2e/long-running-stubs.mjs` stands in for the model (chat and embeddings), the S3 bucket and, as a TCP proxy, the warehouse. A test holds one of them at a gate, so no test sleeps to reach the middle and no job ends early. No provider key is used.
+- **Reaching the model.** A stored provider is called at its own address whatever the environment says, so the script preloads `scripts/e2e/api-outbound-guard.cjs` into the API: it sends requests for `https://api.openai.com/v1` to the stand-in and answers the OSI specification download on GitHub with a 404 (the API then uses its bundled copy). Any other host that is not this machine or the stack's PostgreSQL and Neo4j is refused, and the run fails and names it.
 - **Data.** The built-in sample suite, installed through the API, and a three-row CSV.
 - **Data import.** It is started from `/data-imports/new`, which a reload turns into the page of the import; a reload of the import's own page is tested too.
 - **Known limit, asserted as it is.** A Deep research answer reloaded while it runs shows its activity line and "Answer now", not its brief and findings, which are stored only when it ends.
 
 **Needs:** PostgreSQL that can create databases and roles (`E2E_PG_HOST`, `_PORT`, `_USER`, `_PASSWORD`; default `127.0.0.1:5432`, `postgres`/`postgres`), Neo4j (`NEO4J_HOST`, `_PORT`, `_PASSWORD`; default `127.0.0.1:7687`, `neo4j`/`knecta-neo4j`), and the Playwright runner with Chromium (one time: `cd tests/e2e && npm install && npx playwright install chromium`; a preinstalled `playwright` on the `PATH` works too). The script creates and drops `knecta_e2e_long` (`E2E_DB_NAME`) with its sample warehouse, and deletes the graphs it made. Ports: API 3183, web 4383, stand-ins 4384 to 4386 (`E2E_API_PORT`, `E2E_WEB_PORT`, `E2E_MODEL_PORT`, `E2E_S3_PORT`, `E2E_PROXY_PORT`). When a run fails, the API log is kept in the work directory (`E2E_WORK_DIR`).
 
-**Files:** `scripts/e2e/long-running.mjs` (stack and run), `scripts/e2e/long-running-stubs.mjs`, `tests/e2e/playwright.long-running.config.ts`, `tests/e2e/specs/long-running.spec.ts`.
+**Files:** `scripts/e2e/long-running.mjs` (stack and run), `scripts/e2e/long-running-stubs.mjs`, `scripts/e2e/api-outbound-guard.cjs`, `tests/e2e/playwright.long-running.config.ts`, `tests/e2e/specs/long-running.spec.ts`.
 
 **CI:** the `long-running-e2e` job of `.github/workflows/ci.yml`, on pull requests that touch the API, the web app or these files. The run takes about 5 minutes with both builds.
 
