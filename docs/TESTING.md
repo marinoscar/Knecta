@@ -49,6 +49,8 @@ This document describes the testing strategy, frameworks, and conventions used i
 - **MSW (Mock Service Worker)**: Intercepts network requests at the network level, providing realistic API mocking without changing application code
 - **@testing-library/user-event**: Simulates real user interactions more accurately than fireEvent
 
+**Wait limit:** `findBy…` and `waitFor` give up after 5 s, not Testing Library's 1 s, so a heavy dialog on a loaded machine is not reported as missing. It is set once, as `asyncUtilTimeout` in `apps/web/src/__tests__/setup.ts`, and stays below the test time limit (`testTimeout`, 10 s, in `apps/web/vitest.config.ts`). Do not set it again in a test file.
+
 **Key Features:**
 - Component tests render UI in jsdom environment
 - API calls are mocked with MSW handlers
