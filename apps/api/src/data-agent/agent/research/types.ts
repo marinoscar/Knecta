@@ -8,6 +8,7 @@
  * types here (`Finding`, `ResearchReport`, ...).
  */
 
+import type { InvestigationSettings } from '../../../common/schemas/settings.schema';
 import type { SourceRefusalReason } from '../utils/source-routing';
 import type { ContextPack, GroundingDecisions } from '../../../ontologies/grounding/grounding.types';
 import type { Evidence, EvidenceCheckOutcome } from '../evidence/types';
@@ -198,6 +199,8 @@ export interface ResearchLimits {
   maxParallel: number;
   budgetUsd: number;
   intermediateRowCap: number;
+  /** How a sub-question is investigated, with its limits (section 11, #858). Absent on messages stored before it. */
+  investigation?: InvestigationSettings;
 }
 
 /** The budget so far, as `sub_question_complete` sends it. */

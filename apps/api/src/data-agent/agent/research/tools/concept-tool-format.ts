@@ -82,13 +82,13 @@ export type CappedPayload = Record<string, unknown> & { truncated?: boolean };
  * marker cannot appear inside the block (it is removed from the text), so
  * text in a description cannot close the block early.
  */
-export function wrapAsData(payload: unknown): string {
-  return wrapTextAsData(JSON.stringify(payload));
+export function wrapAsData(payload: unknown, preamble: string = CONCEPT_DATA_PREAMBLE): string {
+  return wrapTextAsData(JSON.stringify(payload), preamble);
 }
 
 /** `wrapAsData` for text that is not JSON. */
-export function wrapTextAsData(text: string): string {
-  return `${CONCEPT_DATA_PREAMBLE}\n${CONCEPT_DATA_OPEN}\n${sanitizeBlock(text)}\n${CONCEPT_DATA_CLOSE}`;
+export function wrapTextAsData(text: string, preamble: string = CONCEPT_DATA_PREAMBLE): string {
+  return `${preamble}\n${CONCEPT_DATA_OPEN}\n${sanitizeBlock(text)}\n${CONCEPT_DATA_CLOSE}`;
 }
 
 function sanitizeBlock(text: string): string {
@@ -105,10 +105,11 @@ export function fitToCap<T extends CappedPayload>(
   arrayKeys: Array<keyof T>,
   textKeys: Array<keyof T> = [],
   max = CONCEPT_TOOL_RESULT_MAX_CHARS,
+  preamble: string = CONCEPT_DATA_PREAMBLE,
 ): { text: string; payload: T } {
   const out = { ...payload } as T;
   for (const k of arrayKeys) if (Array.isArray(out[k])) (out as Record<string, unknown>)[k as string] = [...(out[k] as unknown[])];
-  let text = wrapAsData(out);
+  let text = wrapAsData(out, preamble);
   while (text.length > max) {
     const longest = arrayKeys
       .filter((k) => Array.isArray(out[k]) && (out[k] as unknown[]).length > 0)
@@ -122,7 +123,7 @@ export function fitToCap<T extends CappedPayload>(
       (out as Record<string, unknown>)[textKey as string] = cut(s, Math.floor(s.length / 2));
     }
     (out as CappedPayload).truncated = true;
-    text = wrapAsData(out);
+    text = wrapAsData(out, preamble);
   }
   return { text, payload: out };
 }

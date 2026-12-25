@@ -59,7 +59,7 @@ const MAX_DERIVED_INPUTS = 10;
 const MAX_PHRASE_LENGTH = 120;
 
 /** Words too common in column names to identify an object on their own. */
-const GENERIC_WORDS = new Set(['id', 'name', 'code', 'key', 'type', 'num', 'value', 'flag', 'desc', 'description', 'date']);
+export const GENERIC_WORDS: ReadonlySet<string> = new Set(['id', 'name', 'code', 'key', 'type', 'num', 'value', 'flag', 'desc', 'description', 'date']);
 
 /** Words that name a calculation over other data, never data of their own (#852). */
 const CALCULATION_WORDS = new Set(

@@ -206,6 +206,19 @@ export interface ResearchSettings {
   maxParallel: number;
   budgetUsd: number;
   intermediateRowCap: number;
+  /** Absent only in a response of an older API. */
+  investigation?: ResearchInvestigationSettings;
+}
+
+/**
+ * How a sub-question is investigated (#858): in one pass (`pipeline`), or with
+ * the agent searching again and probing (`tools`), and its limits per sub-question.
+ */
+export interface ResearchInvestigationSettings {
+  mode: 'pipeline' | 'tools';
+  maxToolCallsPerSubQuestion: number;
+  maxProbesPerSubQuestion: number;
+  probeRowCap: number;
 }
 
 /**
@@ -1546,6 +1559,8 @@ export interface MessageResearchMetadata {
     maxDurationSeconds: number;
     budgetUsd: number;
     intermediateRowCap: number;
+    /** Absent on messages stored before #858. */
+    investigation?: ResearchInvestigationSettings;
   };
   corroboration?: Array<{
     findingId: string;

@@ -2,9 +2,9 @@
 // settings, the limits that bound each run. The mode itself is always offered in
 // the chat (#540). Ranges and defaults follow `researchSettingsSchema` in
 // apps/api/src/common/schemas/settings.schema.ts, which also checks them on save.
-import { Alert, Box, Button, TextField, Typography } from '@mui/material';
+import { Alert, Box, Button, FormControlLabel, FormHelperText, Switch, TextField, Typography } from '@mui/material';
 import { useEffect, useState } from 'react';
-import type { ResearchSettings } from '../../types';
+import type { ResearchInvestigationSettings, ResearchSettings } from '../../types';
 
 export const RESEARCH_DEFAULTS: ResearchSettings = {
   maxSubQuestions: 8,
@@ -15,12 +15,14 @@ export const RESEARCH_DEFAULTS: ResearchSettings = {
   maxParallel: 3,
   budgetUsd: 2,
   intermediateRowCap: 10000,
+  investigation: { mode: 'pipeline', maxToolCallsPerSubQuestion: 24, maxProbesPerSubQuestion: 10, probeRowCap: 100 },
 };
 
-type LimitKey = keyof ResearchSettings;
+type LimitKey = Exclude<keyof ResearchSettings, 'investigation'>;
+type InvestigationLimitKey = Exclude<keyof ResearchInvestigationSettings, 'mode'>;
 
-export interface ResearchLimit {
-  key: LimitKey;
+export interface ResearchLimit<K extends string = LimitKey> {
+  key: K;
   label: string;
   help: string;
   min: number;
@@ -41,8 +43,15 @@ export const RESEARCH_LIMITS: ResearchLimit[] = [
   { key: 'intermediateRowCap', label: 'Most rows per step', help: 'Rows kept from one query for the next steps', min: 100, max: 50000, integer: true },
 ];
 
+/** The limits of the investigation of one sub-question (#858), with the API's ranges. */
+export const INVESTIGATION_LIMITS: ResearchLimit<InvestigationLimitKey>[] = [
+  { key: 'maxToolCallsPerSubQuestion', label: 'Most steps per sub-question', help: 'Searches, probes and answers the agent may try', min: 4, max: 60, integer: true },
+  { key: 'maxProbesPerSubQuestion', label: 'Most probes per sub-question', help: 'Small queries to look at the data; each counts as a query', min: 0, max: 30, integer: true },
+  { key: 'probeRowCap', label: 'Most rows per probe', help: 'Rows of one probe the AI model may see', min: 10, max: 500, integer: true },
+];
+
 /** The error to show for a limit's text, or null when it is in range. */
-export function limitError(limit: ResearchLimit, text: string): string | null {
+export function limitError(limit: Omit<ResearchLimit, 'key'>, text: string): string | null {
   const n = Number(text);
   const ok = text.trim() !== '' && Number.isFinite(n) && (!limit.integer || Number.isInteger(n)) && n >= limit.min && n <= limit.max;
   if (ok) return null;
@@ -53,6 +62,10 @@ function toTexts(settings: ResearchSettings): Record<LimitKey, string> {
   return Object.fromEntries(RESEARCH_LIMITS.map((l) => [l.key, String(settings[l.key])])) as Record<LimitKey, string>;
 }
 
+function toInvestigationTexts(settings: ResearchInvestigationSettings): Record<InvestigationLimitKey, string> {
+  return Object.fromEntries(INVESTIGATION_LIMITS.map((l) => [l.key, String(settings[l.key])])) as Record<InvestigationLimitKey, string>;
+}
+
 export interface DeepResearchSettingsFormProps {
   settings: ResearchSettings | undefined;
   onSave: (research: ResearchSettings) => Promise<void>;
@@ -61,11 +74,16 @@ export interface DeepResearchSettingsFormProps {
 
 export function DeepResearchSettingsForm({ settings, onSave, disabled }: DeepResearchSettingsFormProps) {
   const current: ResearchSettings = { ...RESEARCH_DEFAULTS, ...settings };
+  const investigation: ResearchInvestigationSettings = { ...RESEARCH_DEFAULTS.investigation!, ...settings?.investigation };
   const [texts, setTexts] = useState(() => toTexts(current));
+  const [mode, setMode] = useState(investigation.mode);
+  const [investigationTexts, setInvestigationTexts] = useState(() => toInvestigationTexts(investigation));
   const [isSaving, setIsSaving] = useState(false);
 
   useEffect(() => {
     setTexts(toTexts(current));
+    setMode(investigation.mode);
+    setInvestigationTexts(toInvestigationTexts(investigation));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settings]);
 
@@ -73,9 +91,22 @@ export function DeepResearchSettingsForm({ settings, onSave, disabled }: DeepRes
     LimitKey,
     string | null
   >;
-  const invalid = Object.values(errors).some((e) => e !== null);
-  const next = Object.fromEntries(RESEARCH_LIMITS.map((l) => [l.key, Number(texts[l.key])])) as unknown as ResearchSettings;
-  const hasChanges = RESEARCH_LIMITS.some((l) => next[l.key] !== current[l.key]);
+  const investigationErrors = Object.fromEntries(
+    INVESTIGATION_LIMITS.map((l) => [l.key, limitError(l, investigationTexts[l.key])]),
+  ) as Record<InvestigationLimitKey, string | null>;
+  const invalid = [...Object.values(errors), ...Object.values(investigationErrors)].some((e) => e !== null);
+  const nextInvestigation = {
+    mode,
+    ...Object.fromEntries(INVESTIGATION_LIMITS.map((l) => [l.key, Number(investigationTexts[l.key])])),
+  } as ResearchInvestigationSettings;
+  const next = {
+    ...Object.fromEntries(RESEARCH_LIMITS.map((l) => [l.key, Number(texts[l.key])])),
+    investigation: nextInvestigation,
+  } as unknown as ResearchSettings;
+  const hasChanges =
+    RESEARCH_LIMITS.some((l) => next[l.key] !== current[l.key]) ||
+    mode !== investigation.mode ||
+    INVESTIGATION_LIMITS.some((l) => nextInvestigation[l.key] !== investigation[l.key]);
 
   const handleSave = async () => {
     setIsSaving(true);
@@ -123,6 +154,42 @@ export function DeepResearchSettingsForm({ settings, onSave, disabled }: DeepRes
             error={errors[limit.key] !== null}
             helperText={errors[limit.key] ?? `${limit.help} (${limit.min} to ${limit.max})`}
             inputProps={{ min: limit.min, max: limit.max, step: limit.integer ? 1 : 0.05 }}
+            fullWidth
+          />
+        ))}
+      </Box>
+
+      <Typography variant="subtitle2" component="h3" sx={{ mt: 3 }}>
+        Investigation
+      </Typography>
+      <FormControlLabel
+        control={
+          <Switch
+            checked={mode === 'tools'}
+            onChange={(e) => setMode(e.target.checked ? 'tools' : 'pipeline')}
+            disabled={disabled}
+            inputProps={{ 'aria-describedby': 'research-investigation-help' }}
+          />
+        }
+        label="Let the agent search again and probe (experimental)"
+        sx={{ minHeight: 44 }}
+      />
+      <FormHelperText id="research-investigation-help" sx={{ mx: 0, mb: 2 }}>
+        Off, each sub-question is answered in one pass. On, the agent may search the ontology again and look at small
+        results before it answers a sub-question, within these limits.
+      </FormHelperText>
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 2 }}>
+        {INVESTIGATION_LIMITS.map((limit) => (
+          <TextField
+            key={limit.key}
+            label={limit.label}
+            type="number"
+            value={investigationTexts[limit.key]}
+            onChange={(e) => setInvestigationTexts((t) => ({ ...t, [limit.key]: e.target.value }))}
+            disabled={disabled}
+            error={investigationErrors[limit.key] !== null}
+            helperText={investigationErrors[limit.key] ?? `${limit.help} (${limit.min} to ${limit.max})`}
+            inputProps={{ min: limit.min, max: limit.max, step: 1 }}
             fullWidth
           />
         ))}

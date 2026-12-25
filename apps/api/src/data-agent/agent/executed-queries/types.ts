@@ -10,8 +10,12 @@
  * text: it is message metadata (chat owner; share link) and is never logged.
  */
 
-/** Why the statement ran. `answer` and `combine` make the answer; the others support it. */
-export type ExecutedQueryKind = 'answer' | 'reconcile' | 'probe' | 'corroboration' | 'combine';
+/**
+ * Why the statement ran. `answer` and `combine` make the answer; the others
+ * support it. `exploration`: a statement of the investigation loop of Deep
+ * research that looked at the data and is not part of the answer (#858).
+ */
+export type ExecutedQueryKind = 'answer' | 'reconcile' | 'probe' | 'corroboration' | 'combine' | 'exploration';
 
 /**
  * Who wrote the text that ran: the model, a compiler (`compiled`, reserved for

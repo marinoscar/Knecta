@@ -61,6 +61,8 @@ import {
   type PreparedCrossSource,
 } from './cross-source-relation';
 import { relationAlias } from './dataset-query';
+import { sensitiveColumnsOf, type SensitiveColumnMatcher } from './sensitive-datasets';
+import type { DenyMatcher } from '../../ontologies/value-index/deny-patterns';
 import { CROSS_SOURCE_ENGINE_CONNECTION, QUERY_NOT_READ_ONLY } from './dataset-relation';
 import {
   DatasetStatementRefusedError,
@@ -73,6 +75,7 @@ import {
   type ExpandedStatement,
   type QueryDatasets,
   type StatementRefusalCode,
+  type StatementTarget,
 } from './dataset-statement';
 
 /** What one call may take (#847). The signal ends a statement that runs in DuckDB over several connections; no database driver takes one. */
@@ -164,14 +167,24 @@ export type ReducedFailure =
  * database's message is copied: the kind is from a fixed list, the code is
  * the engine's, the names are the datasets', and a place is given only inside
  * `written`.
+ *
+ * `why`: said in place of the reason the message is not shown, by a caller
+ * that reduces the errors of a model without query datasets too (#858).
  */
-export function reducedFailure(failure: { message: string; code?: string | number }, place: StatementErrorPlace, expanded: Sent, written: string): ReducedFailure {
+export function reducedFailure(
+  failure: { message: string; code?: string | number },
+  place: StatementErrorPlace,
+  expanded: Sent,
+  written: string,
+  why?: string,
+): ReducedFailure {
   const cls = classifyWarehouseError({ message: failure.message, ...(failure.code !== undefined ? { code: failure.code } : {}) }).class;
   const names = expanded.datasets;
   const hidden =
-    names.length === 0
+    why ??
+    (names.length === 0
       ? 'The model has datasets that are read through their own queries, so the message of the database is not shown'
-      : `The statement reads ${names.length > 1 ? 'the datasets' : 'the dataset'} ${quoted(names)} through ${names.length > 1 ? 'their own queries' : 'its own query'}, so the message of the database is not shown`;
+      : `The statement reads ${names.length > 1 ? 'the datasets' : 'the dataset'} ${quoted(names)} through ${names.length > 1 ? 'their own queries' : 'its own query'}, so the message of the database is not shown`);
   if (cls !== 'sql' && cls !== 'read_only') return { kind: 'statement', message: `The database did not judge the statement: ${NOT_JUDGED[cls]}. ${hidden}.` };
   const kind = dryRunErrorKind(failure.message, failure.code);
   // A statement sent as written is its own layout
@@ -242,6 +255,50 @@ export interface DatasetsOnlyOptions {
   datasetsOnly?: boolean;
   onDatasetsOnly?: (event: DatasetsOnlyEvent) => void;
 }
+
+// ─── The rules of a statement, without sending it (#858) ─────────────────────
+
+/** What the rules say of a statement that was not sent. `off`: the check is switched off for this model. */
+export type StatementGuardCheck =
+  | { status: 'passed' | 'inconclusive' | 'off' }
+  | {
+      status: 'refused';
+      code: StatementRefusalCode;
+      /** The relations that are no dataset, or the datasets the refusal is about; names only. */
+      relations: string[];
+      message: string;
+    };
+
+/**
+ * The rules a wrapped service applies to each statement, for a caller that has
+ * to know the outcome before anything is sent: the investigation tools of Deep
+ * research check a statement in a fixed order. The service checks it again
+ * when it is sent. Holds and returns no query of a dataset.
+ */
+export interface StatementGuard {
+  /** Whether every relation of the statement is a dataset. */
+  check(sql: string, target: StatementTarget): StatementGuardCheck;
+  /** Whether every relation of the statement is a dataset on some connection of the model. */
+  namesOnlyDatasets(sql: string, target: StatementTarget): boolean;
+  /** `deny`, that also matches the columns behind the sensitive fields of the datasets the statement reads. */
+  sensitiveColumns(sql: string, target: StatementTarget, deny: DenyMatcher): SensitiveColumnMatcher;
+  /** The service itself reduces the errors of the database to a kind, a code and a place. */
+  readonly reducesErrors: boolean;
+}
+
+const STATEMENT_GUARD = Symbol('statementGuard');
+
+/** The rules of a service wrapped by `withQueryDatasets`, through later wrappers too; null for one that is not. */
+export function statementGuardOf(discovery: unknown): StatementGuard | null {
+  return (discovery as { [STATEMENT_GUARD]?: StatementGuard } | null | undefined)?.[STATEMENT_GUARD] ?? null;
+}
+
+const guardOver = (model: QueryDatasets, check: StatementGuard['check']): StatementGuard => ({
+  check,
+  namesOnlyDatasets: (sql, target) => model.namesOnlyDatasets(sql, target),
+  sensitiveColumns: (sql, target, deny) => sensitiveColumnsOf(model.datasetsReadBy(sql, target), deny),
+  reducesErrors: !model.isEmpty,
+});
 
 const DEFAULT_ENGINE_TIMEOUT_MS = 60_000;
 
@@ -407,8 +464,14 @@ export function withQueryDatasets<T extends StatementDiscovery>(
 ): T {
   if (!queryDatasets) return discovery;
   if (queryDatasets.isEmpty) return datasetsOnlyDiscovery(discovery, queryDatasets, engineOptions);
+  const guard = guardOver(queryDatasets, (sql, target) => {
+    const expanded = queryDatasets.expand(sql, target);
+    if (expanded.ok) return { status: 'passed' };
+    return { status: 'refused', code: expanded.code, relations: expanded.relations ?? expanded.datasets, message: expanded.message };
+  });
   return new Proxy(discovery, {
     get(target, prop, receiver) {
+      if (prop === STATEMENT_GUARD) return guard;
       if (prop === 'validateQuery') {
         return async (connectionId: string, sql: string, databaseName?: string, limits?: StatementLimits) => {
           const expanded = queryDatasets.expand(sql, { connectionId, databaseName });
@@ -470,6 +533,8 @@ export function withQueryDatasets<T extends StatementDiscovery>(
   });
 }
 
+const refusalCodeOf = (reason: 'not_a_dataset' | 'not_read'): StatementRefusalCode => (reason === 'not_read' ? STATEMENT_NOT_READ : TABLE_NOT_A_DATASET);
+
 /**
  * `discovery` for a model without a query dataset (#736): each statement is
  * checked before it is sent (`checkDatasetsOnly`) and goes as written. One
@@ -497,10 +562,20 @@ function datasetsOnlyDiscovery<T extends StatementDiscovery>(discovery: T, model
     // A statement that writes is refused as one that writes, as the service itself would
     validateReadOnly(sql, { dialect: model.dialectAt({ connectionId, databaseName }) });
     tell({ status: 'refused', relations: check.relations }, connectionId, sql);
-    return { code: check.reason === 'not_read' ? STATEMENT_NOT_READ : TABLE_NOT_A_DATASET, message: check.message };
+    return { code: refusalCodeOf(check.reason), message: check.message };
   };
+  const guard = guardOver(model, (sql, target) => {
+    if (options.datasetsOnly === false) return { status: 'off' };
+    const check = model.checkDatasetsOnly(sql, target);
+    if (!check) return { status: 'inconclusive' };
+    // A statement that passes tells its outcome when it is sent
+    if (check.status !== 'refused') return { status: check.status };
+    tell({ status: 'refused', relations: check.relations }, target.connectionId, sql);
+    return { status: 'refused', code: refusalCodeOf(check.reason), relations: check.relations, message: check.message };
+  });
   return new Proxy(discovery, {
     get(target, prop, receiver) {
+      if (prop === STATEMENT_GUARD) return guard;
       if (prop === 'validateQuery') {
         return async (connectionId: string, sql: string, databaseName?: string) => {
           const refused = refusal(connectionId, sql, databaseName);
