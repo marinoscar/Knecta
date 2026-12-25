@@ -150,8 +150,15 @@ The counts are the ones the provider reports, split so that no token is counted 
 - A call that fails or is stopped writes a row only when the provider had already reported usage for it. Nothing is estimated for it.
 - Anthropic reports no reasoning count: its thinking is in the output tokens. So its calls have 0 reasoning tokens, and thinking counts as output.
 - An embedding call uses the provider's own count when the response carries one, and the same estimate otherwise.
-- Every attempt that reported usage is a row, retries included.
+- Every attempt that reported usage is a row, retries included. A failed embedding request reported none, so it has no row.
 - A row that cannot be written never fails the call: a warning with an error code is logged.
+
+#### How the embedding count is read
+
+- `EmbeddingService.getProvider` wraps the provider in a `RecordingEmbeddingProvider` (`apps/api/src/ai-usage/recording-embedding-provider.ts`). Its three ways to embed all pass `generateEmbeddingsWithUsage`, which gives the vectors and the token count, or `null` for the count when there is none. Getting a provider without a request records nothing.
+- The count is `usage.total_tokens` of the response. The LangChain client (`OpenAIEmbeddings`) gives back the vectors only, so `OpenAIEmbeddingProvider` uses a subclass that reads the response where the client receives it (`embeddingWithRetry`). The requests, the batches and the retries are those of the client.
+- `embedInBatches` sends one request per batch, so it writes one row per batch. The client itself splits a call of more than 512 texts; no caller sends that many, and such a call would be one row with the sum.
+- Only `apps/api/src/embedding/` may name the client of an embedding provider (`apps/api/test/architecture/ai-usage-embeddings.spec.ts`).
 
 ### Who a call belongs to
 
@@ -159,6 +166,11 @@ The counts are the ones the provider reports, split so that no token is counted 
 - A call made by work in the background belongs to the person who started the work.
 - A call made for an AI client (MCP) belongs to the person the client acts for.
 - A call made by a benchmark belongs to the person who started the benchmark or the suite operation.
+- Embedding calls have the context of the work that needs them:
+  - An ontology build: the person who started it, `ontology_build`, source `ontology_build` with the id of the ontology (a build has no other id).
+  - A projection of business concepts outside a build: the signed-in person of the request (`BusinessUsageInterceptor`, on every route of the business layer; the MCP tool `get_concept` for its person), `ontology_build`. Inside an answer the answer keeps it.
+  - The question of an answer (grounding) and the business search of Deep research: the answer. The search route: the signed-in person, `business_search`.
+  - The component checks of a benchmark suite, and an ontology that a benchmark job builds: `benchmarks`.
 - A call nobody started (none exists today) has no person and the feature `unattributed`. It is counted in the totals and toward no cap.
 
 The person, the feature and the source travel with the work in a context (`apps/api/src/ai-usage/ai-usage-context.ts`, an `AsyncLocalStorage`). The model itself knows none of them: one model can serve several phases.
