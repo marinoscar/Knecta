@@ -148,6 +148,22 @@ const SEMANTIC_MODEL_PHASE_RULES: PhaseRules = {
   structuredOutputPhases: SEMANTIC_MODEL_STRUCTURED_OUTPUT_PHASES,
 };
 
+/**
+ * The installed clients read what a caller leaves out from environment
+ * variables: the key, the address (`OPENAI_BASE_URL`, `ANTHROPIC_BASE_URL`),
+ * the organisation and project of an OpenAI account, and a second Anthropic
+ * credential (`ANTHROPIC_AUTH_TOKEN`). A provider is called with its own
+ * settings only, so each one is stated (#879): null sends none.
+ */
+const OPENAI_BASE_URL = 'https://api.openai.com/v1';
+const ANTHROPIC_BASE_URL = 'https://api.anthropic.com';
+const NO_OPENAI_ACCOUNT = { organization: null, project: null };
+
+/** A missing, empty or blank credential. The clients take an empty string as set. */
+function isBlank(credential: unknown): boolean {
+  return typeof credential !== 'string' || credential.trim() === '';
+}
+
 @Injectable()
 export class LlmService {
   constructor(
@@ -537,12 +553,12 @@ export class LlmService {
     switch (resolvedType) {
       case 'openai': {
         const { apiKey, model: defaultModel } = dbConfig;
-        if (!apiKey)
+        if (isBlank(apiKey))
           throw new BadRequestException('OpenAI API key not configured');
         const model =
           runtimeConfig?.model || defaultModel || DEFAULT_MODELS.openai;
         return createOpenAiChatModel({
-          fields: { openAIApiKey: apiKey, modelName: model, maxRetries, ...(timeout ? { timeout } : {}), ...maxTokensField(model, client) },
+          fields: { apiKey, modelName: model, maxRetries, configuration: { baseURL: OPENAI_BASE_URL, ...NO_OPENAI_ACCOUNT }, ...(timeout ? { timeout } : {}), ...maxTokensField(model, client) },
           capabilityModel: model,
           reasoningLevel: runtimeConfig?.reasoningLevel,
           temperature: runtimeConfig?.temperature,
@@ -554,7 +570,7 @@ export class LlmService {
 
       case 'anthropic': {
         const { apiKey, model: defaultModel } = dbConfig;
-        if (!apiKey)
+        if (isBlank(apiKey))
           throw new BadRequestException('Anthropic API key not configured');
         const model =
           runtimeConfig?.model ||
@@ -576,7 +592,7 @@ export class LlmService {
           anthropicApiKey: apiKey,
           modelName: model,
           maxRetries,
-          ...(timeout ? { clientOptions: { timeout } } : {}),
+          clientOptions: { baseURL: ANTHROPIC_BASE_URL, authToken: null, ...(timeout ? { timeout } : {}) },
         };
         // Only set temperature if thinking is NOT enabled
         if (!thinkingEnabled) opts.temperature = temperature;
@@ -594,7 +610,8 @@ export class LlmService {
             };
           }
         }
-        Object.assign(opts, anthropicLimitFields(model, client?.maxOutputTokens, opts.thinking, timeout));
+        const limit = anthropicLimitFields(model, client?.maxOutputTokens, opts.thinking, timeout);
+        Object.assign(opts, limit, { clientOptions: { ...opts.clientOptions, ...limit.clientOptions } });
         return new ChatAnthropic(opts);
       }
 
@@ -606,7 +623,7 @@ export class LlmService {
           apiVersion,
           model: defaultModel,
         } = dbConfig;
-        if (!apiKey || !endpoint || !deployment) {
+        if (isBlank(apiKey) || !endpoint || !deployment) {
           throw new BadRequestException(
             'Azure OpenAI not fully configured',
           );
@@ -615,11 +632,12 @@ export class LlmService {
         const version = apiVersion || '2024-02-01';
 
         const fields = {
-          openAIApiKey: apiKey,
+          apiKey,
           maxRetries,
           ...(timeout ? { timeout } : {}),
           ...maxTokensField(model, client),
           configuration: {
+            ...NO_OPENAI_ACCOUNT,
             baseURL: `${endpoint}/openai/deployments/${deployment}`,
             defaultQuery: { 'api-version': version },
             defaultHeaders: { 'api-key': apiKey },
@@ -640,7 +658,7 @@ export class LlmService {
 
       case 'snowflake_cortex': {
         const { account: rawAccount, pat, model: defaultModel } = dbConfig;
-        if (!rawAccount || !pat) {
+        if (!rawAccount || isBlank(pat)) {
           throw new BadRequestException(
             'Snowflake Cortex not fully configured',
           );
@@ -657,13 +675,14 @@ export class LlmService {
         const temperature = runtimeConfig?.temperature ?? 0;
 
         const fields = {
-          openAIApiKey: pat,
+          apiKey: pat,
           modelName: model,
           maxRetries,
           ...(timeout ? { timeout } : {}),
           ...maxTokensField(model, client),
           temperature,
           configuration: {
+            ...NO_OPENAI_ACCOUNT,
             baseURL: `https://${account}.snowflakecomputing.com/api/v2/cortex/v1`,
             defaultHeaders: {
               'X-Snowflake-Authorization-Token-Type':
@@ -679,7 +698,7 @@ export class LlmService {
 
       case 'databricks': {
         const { host, token, endpoint } = dbConfig as DatabricksProviderConfig;
-        if (!host || !token || !endpoint) {
+        if (!host || isBlank(token) || !endpoint) {
           throw new BadRequestException(
             'Databricks not fully configured',
           );
@@ -687,7 +706,7 @@ export class LlmService {
         const temperature = runtimeConfig?.temperature ?? 0;
 
         return new ChatOpenAI({
-          openAIApiKey: token,
+          apiKey: token,
           // A per-phase or agent-level model names another serving endpoint
           modelName: runtimeConfig?.model || endpoint,
           maxRetries,
@@ -695,6 +714,7 @@ export class LlmService {
           ...maxTokensField(runtimeConfig?.model || endpoint, client),
           temperature,
           configuration: {
+            ...NO_OPENAI_ACCOUNT,
             baseURL: `https://${host}/serving-endpoints`,
           },
         });
@@ -721,14 +741,14 @@ export class LlmService {
     switch (provider) {
       case 'openai': {
         const apiKey = this.configService.get<string>('llm.openai.apiKey');
-        if (!apiKey)
+        if (isBlank(apiKey))
           throw new BadRequestException('OpenAI API key not configured');
         const model =
           config?.model ||
           this.configService.get<string>('llm.openai.model') ||
           'gpt-4o';
         return createOpenAiChatModel({
-          fields: { openAIApiKey: apiKey, modelName: model, maxRetries, ...(timeout ? { timeout } : {}), ...maxTokensField(model, client) },
+          fields: { apiKey, modelName: model, maxRetries, ...(timeout ? { timeout } : {}), ...maxTokensField(model, client) },
           capabilityModel: model,
           reasoningLevel: config?.reasoningLevel,
           temperature: config?.temperature,
@@ -742,7 +762,7 @@ export class LlmService {
         const apiKey = this.configService.get<string>(
           'llm.anthropic.apiKey',
         );
-        if (!apiKey)
+        if (isBlank(apiKey))
           throw new BadRequestException('Anthropic API key not configured');
         const model =
           config?.model ||
@@ -764,7 +784,7 @@ export class LlmService {
           anthropicApiKey: apiKey,
           modelName: model,
           maxRetries,
-          ...(timeout ? { clientOptions: { timeout } } : {}),
+          clientOptions: { authToken: null, ...(timeout ? { timeout } : {}) },
         };
         if (!thinkingEnabled) opts.temperature = temperature;
         if (thinkingEnabled) {
@@ -778,7 +798,8 @@ export class LlmService {
             };
           }
         }
-        Object.assign(opts, anthropicLimitFields(model, client?.maxOutputTokens, opts.thinking, timeout));
+        const limit = anthropicLimitFields(model, client?.maxOutputTokens, opts.thinking, timeout);
+        Object.assign(opts, limit, { clientOptions: { ...opts.clientOptions, ...limit.clientOptions } });
         return new ChatAnthropic(opts);
       }
 
@@ -794,16 +815,17 @@ export class LlmService {
           this.configService.get<string>('llm.azure.apiVersion') ||
           '2024-02-01';
 
-        if (!apiKey || !endpoint || !deployment) {
+        if (isBlank(apiKey) || !endpoint || !deployment) {
           throw new BadRequestException('Azure OpenAI not fully configured');
         }
 
         const fields = {
-          openAIApiKey: apiKey,
+          apiKey,
           maxRetries,
           ...(timeout ? { timeout } : {}),
           ...maxTokensField(deployment, client),
           configuration: {
+            ...NO_OPENAI_ACCOUNT,
             baseURL: `${endpoint}/openai/deployments/${deployment}`,
             defaultQuery: { 'api-version': apiVersion },
             defaultHeaders: { 'api-key': apiKey },
