@@ -101,7 +101,7 @@ The Verified query card, first match wins:
 | It can be saved, but the user lacks `ontologies:write` | "You need permission to manage this ontology." |
 | It can be saved, and the user has `ontologies:write` | **Save as verified query**: the existing dialog, prefilled with the question and SQL, with the answer as its source. The person can edit both. The query is checked read-only and dry-run before saving |
 
-The chat's "Save as verified query" and this page share the dialog, request and confirmation (`components/data-agent/useSaveVerifiedQuery.tsx`).
+The chat's "Save as verified query" and this page share the dialog, request and confirmation (`components/data-agent/useSaveVerifiedQuery.tsx`). A save from the ontology's Review tab also sends the answer as the source ([#1017](https://github.com/marinoscar/knecta/issues/1017)), so that answer counts as verified too.
 
 Two warnings are built in code (`components/data-agent/verifiedQuery.ts`). They never block saving:
 
