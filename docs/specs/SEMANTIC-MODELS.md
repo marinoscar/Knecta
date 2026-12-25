@@ -919,6 +919,7 @@ A route of a semantic model that reaches a data source or a model inside its req
 - One statement of a query test, a check, a metric recheck or drift has at most 45 s, so it normally ends first, with its own reason (`timeout`, `inconclusive`).
 - One model call of a suggestion or a draft has `semanticModel.llm.callTimeoutSeconds` (120), but never longer than the request.
 - A write that has started is finished and answered as usual (`commitWithinBudget`).
+- `PATCH .../elements/:elementId`, `POST .../elements/bulk`, `POST .../elements/:elementId/proposal`, `PUT .../context` and `POST .../runs` (with `saveContext`) also answer 503 `BULK_TIMEOUT` when the write itself takes too long ([Review](#review)). Nothing is changed then, and `POST .../runs` creates no run, as after a 504.
 - Generation runs work in the background and have no such budget.
 
 All endpoints require authentication. Base path: `/api/semantic-models`
