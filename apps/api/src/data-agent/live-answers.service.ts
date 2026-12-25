@@ -1,6 +1,7 @@
 import { Injectable, Optional } from '@nestjs/common';
 import { HttpAdapterHost } from '@nestjs/core';
 import { Prisma } from '@prisma/client';
+import { JobRunner } from '../common/jobs/job-runner';
 import { ago, NO_HEARTBEAT_STALE_MS, NOT_STARTED_STALE_MS } from '../common/jobs/job-timing';
 import { heartbeatStopped, LEFT_BEHIND_MESSAGE, LiveRows, type LeftBehindCode } from '../common/jobs/live-rows';
 import { PrismaService } from '../prisma/prisma.service';
@@ -22,8 +23,8 @@ const UNCLAIMED: Where[] = [{ metadata: { equals: {} } }, { metadata: { equals: 
 export class LiveAnswersService extends LiveRows<Where> {
   protected readonly noun = 'Data Agent answers';
 
-  constructor(prisma: PrismaService, @Optional() host?: HttpAdapterHost) {
-    super(prisma, host);
+  constructor(prisma: PrismaService, @Optional() host?: HttpAdapterHost, @Optional() jobs?: JobRunner) {
+    super(prisma, host, jobs);
   }
 
   /** Runs the work on an answer with signs of life. */

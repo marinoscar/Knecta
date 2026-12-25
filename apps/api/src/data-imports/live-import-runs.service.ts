@@ -2,6 +2,7 @@ import { Injectable, Optional } from '@nestjs/common';
 import { HttpAdapterHost } from '@nestjs/core';
 import { DataImportRunStatus, DataImportStatus, Prisma } from '@prisma/client';
 import { randomUUID } from 'crypto';
+import { JobRunner } from '../common/jobs/job-runner';
 import { ago, NO_HEARTBEAT_STALE_MS, NOT_STARTED_STALE_MS } from '../common/jobs/job-timing';
 import { heartbeatStopped, LEFT_BEHIND_MESSAGE, LiveRows, type LeftBehindCode } from '../common/jobs/live-rows';
 import { PrismaService } from '../prisma/prisma.service';
@@ -23,8 +24,8 @@ export const waitingImport = (id: string) => ({ id, status: { in: [DataImportSta
 export class LiveImportRunsService extends LiveRows<Where> {
   protected readonly noun = 'data import runs';
 
-  constructor(prisma: PrismaService, @Optional() host?: HttpAdapterHost) {
-    super(prisma, host);
+  constructor(prisma: PrismaService, @Optional() host?: HttpAdapterHost, @Optional() jobs?: JobRunner) {
+    super(prisma, host, jobs);
   }
 
   /** `pending` → `parsing`, for one request only. The caller releases the run when its work is over. */

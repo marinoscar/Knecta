@@ -4,10 +4,21 @@ import type { Prisma } from '@prisma/client';
 import { randomUUID } from 'crypto';
 import type { PrismaService } from '../../prisma/prisma.service';
 import { errorKind } from '../utils/error-kind';
-import { ABANDONED_CHECK_INTERVAL_MS, ago, CLAIM_STALE_MS, HEARTBEAT_INTERVAL_MS } from './job-timing';
+import { JobClaim } from './job-claim';
+import { JobRunner } from './job-runner';
+import { ago, CLAIM_STALE_MS } from './job-timing';
 
 /** Why a row was ended by someone other than its worker. `abandoned`: it never started. */
 export type LeftBehindCode = 'interrupted' | 'abandoned';
+
+/** `abandoned` first: a row that never started can be old enough for both. */
+const LEFT_BEHIND_CODES = ['abandoned', 'interrupted'] as const;
+
+interface Found<W> {
+  id: string;
+  code: LeftBehindCode;
+  where: W;
+}
 
 /** What a person reads about such a row. */
 export const LEFT_BEHIND_MESSAGE: Record<LeftBehindCode, string> = {
@@ -37,19 +48,42 @@ export const SWEEP_BATCH = 100;
  * found the row by, so a row that gave a sign of life since is left alone. The
  * worker ends its row only while the row is still live, so it cannot overwrite
  * one that was ended for it. Logs hold ids and error classes only.
+ *
+ * A job type of the `JobRunner` for work that still runs inside a request. A
+ * process that starts its work in the background registers with the runner
+ * itself and leaves this class.
  */
 export abstract class LiveRows<W> implements OnApplicationBootstrap, OnModuleDestroy {
   protected readonly logger = new Logger(this.constructor.name);
-  /** The rows this process works on, by id. */
-  private readonly held = new Map<string, { token: string; timer: NodeJS.Timeout }>();
-  private sweepTimer?: NodeJS.Timeout;
-  private sweeping = false;
-  private closing = false;
+  private readonly jobs: JobRunner;
+  private readonly type = this.constructor.name;
 
   protected constructor(
     protected readonly prisma: PrismaService,
-    private readonly host?: HttpAdapterHost,
-  ) {}
+    host?: HttpAdapterHost,
+    jobs?: JobRunner,
+  ) {
+    this.jobs = jobs ?? new JobRunner(host);
+    const noun = () => this.noun;
+    this.jobs.register<Found<W>>({
+      name: this.type,
+      // A field of the subclass, set after this constructor
+      get noun() {
+        return noun();
+      },
+      findAbandoned: () => this.findLeftBehind(),
+      onAbandoned: 'interrupt',
+      recover: ({ id, code, where }) => this.endOne(id, code, where),
+      // Nobody goes on with these: they end now, not when their heartbeat is old
+      release: (claims) => Promise.all(claims.map(({ id, token }) => this.endOne(id, 'interrupted', this.heldBy(token)))),
+      swept: (ended) => {
+        for (const code of LEFT_BEHIND_CODES) {
+          const ids = ended.filter((row) => row.code === code).map(({ id }) => id);
+          if (ids.length > 0) this.logger.warn(`Ended ${ids.length} ${this.noun} as ${code} (${ids.join(', ')})`);
+        }
+      },
+    });
+  }
 
   /** For log lines, in the plural: "semantic model runs". */
   protected abstract readonly noun: string;
@@ -69,64 +103,40 @@ export abstract class LiveRows<W> implements OnApplicationBootstrap, OnModuleDes
   hold(id: string, token: string = randomUUID()): void {
     this.release(id);
     const beat = () =>
-      void this.renew(id, token).catch((error) =>
+      this.renew(id, token).catch((error) =>
         this.logger.warn(`Could not write the heartbeat of ${this.noun} row ${id} (${errorKind(error)})`),
       );
-    const timer = setInterval(beat, HEARTBEAT_INTERVAL_MS);
-    timer.unref();
-    this.held.set(id, { token, timer });
+    // The row's own status tells its worker to stop, not this sign of life
+    this.jobs.hold(this.type, new JobClaim({ id, token }, { hold: async () => (await beat(), true) }));
   }
 
   /** The work on a row is over, whatever its outcome. */
   release(id: string): void {
-    clearInterval(this.held.get(id)?.timer);
-    this.held.delete(id);
+    this.jobs.held(this.type).get(id)?.claim.close();
   }
 
   // ─── The sweep ────────────────────────────────────────────────────────────
 
-  /**
-   * Now and every `ABANDONED_CHECK_INTERVAL_MS`: after a quick restart the last
-   * heartbeat is still recent, and another API process can die while this one
-   * runs. A maintenance command, which has no server, ends nothing.
-   */
+  /** The runner does this for every type of job; these three are for a service that stands alone. */
   onApplicationBootstrap(): void {
-    if (this.host && !this.host.httpAdapter) return;
-    void this.sweep();
-    this.sweepTimer = setInterval(() => void this.sweep(), ABANDONED_CHECK_INTERVAL_MS);
-    this.sweepTimer.unref();
+    this.jobs.onApplicationBootstrap();
   }
 
   /** Ends what nobody works on. What this process holds is left alone, also when its heartbeat is late. Never throws. */
   async sweep(): Promise<void> {
-    if (this.sweeping || this.closing) return;
-    this.sweeping = true;
-    try {
-      // `abandoned` first: a row that never started can be old enough for both
-      for (const code of ['abandoned', 'interrupted'] as const) {
-        const where = this.leftBehind(code);
-        const rows = (await this.find(where, SWEEP_BATCH)) ?? [];
-        const ended: string[] = [];
-        for (const { id } of rows) {
-          if (this.closing) return;
-          if (!this.held.has(id) && (await this.endOne(id, code, where))) ended.push(id);
-        }
-        if (ended.length > 0) this.logger.warn(`Ended ${ended.length} ${this.noun} as ${code} (${ended.join(', ')})`);
-      }
-    } catch (error) {
-      this.logger.error(`Could not look for interrupted ${this.noun} (${errorKind(error)})`);
-    } finally {
-      this.sweeping = false;
-    }
+    await this.jobs.sweep(this.type);
   }
 
-  /** Ends this process's own rows at once. A signal calls it too (`common/shutdown.ts`). */
+  /** Ends this process's own rows at once. */
   async onModuleDestroy(): Promise<void> {
-    this.closing = true;
-    clearInterval(this.sweepTimer);
-    const held = [...this.held];
-    held.forEach(([id]) => this.release(id));
-    await Promise.all(held.map(([id, { token }]) => this.endOne(id, 'interrupted', this.heldBy(token))));
+    await this.jobs.close(this.type);
+  }
+
+  private async *findLeftBehind(): AsyncGenerator<Found<W>> {
+    for (const code of LEFT_BEHIND_CODES) {
+      const where = this.leftBehind(code);
+      for (const { id } of (await this.find(where, SWEEP_BATCH)) ?? []) yield { id, code, where };
+    }
   }
 
   private async endOne(id: string, code: LeftBehindCode, where: W): Promise<boolean> {

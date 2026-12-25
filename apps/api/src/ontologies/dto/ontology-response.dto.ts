@@ -1,4 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
+import { JobStartedByDto } from '../../common/jobs/job-progress.dto';
 import { BUILD_ERROR_CODES, BUILD_SKIP_CODES, type BuildStepCode } from '../build/build-error-code';
 import {
   BUILD_KINDS,
@@ -116,6 +117,18 @@ export class OntologyBuildDto {
     description: 'Result of a rebuild, written when it ends; a retry keeps it. Null for a creation and while a rebuild runs',
   })
   report!: OntologyBuildReportDto | null;
+
+  @ApiProperty({ format: 'date-time', description: 'Last progress or sign of life of the build' })
+  updatedAt!: Date;
+
+  @ApiProperty({ type: JobStartedByDto, nullable: true, description: 'Null when their name is not known' })
+  startedBy!: JobStartedByDto | null;
+
+  @ApiProperty({ example: false, description: 'Always false: a build cannot be cancelled' })
+  canCancel!: boolean;
+
+  @ApiProperty({ example: false, description: 'True when the build failed or is partial and the ontology is not being deleted: POST /ontologies/{id}/build/retry' })
+  canRetry!: boolean;
 }
 
 /** One step of a deletion: keys, codes and counts only. */
@@ -172,6 +185,15 @@ export class OntologyDeletionDto implements DeletionView {
 
   @ApiProperty({ type: String, format: 'date-time', nullable: true })
   stoppedAt!: Date | null;
+
+  @ApiProperty({ format: 'date-time', description: 'Last progress or sign of life of the deletion' })
+  updatedAt!: Date;
+
+  @ApiProperty({ example: false, description: 'Always false: a deletion cannot be cancelled' })
+  canCancel!: boolean;
+
+  @ApiProperty({ example: false, description: 'True when the deletion stopped: POST /ontologies/{id}/deletion/continue' })
+  canRetry!: boolean;
 }
 
 class OntologySemanticModelDto {

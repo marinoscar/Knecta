@@ -15,6 +15,7 @@ import { FastifyReply } from 'fastify';
 import { Auth } from '../auth/decorators/auth.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { PERMISSIONS } from '../common/constants/roles.constants';
+import { openSseStream } from '../common/sse/sse-stream';
 import { CHAT_DELETED, ChatDeletedError } from './chat-deleted';
 import { DataAgentService } from './data-agent.service';
 import { DataAgentAgentService } from './agent/agent.service';
@@ -84,37 +85,11 @@ export class AgentStreamController {
       await this.dataAgentService.assertOntologyAvailableForAgent(chat.ontologyId);
     }
 
-    // CRITICAL: Hijack the response to prevent Fastify from closing it
-    res.hijack();
-    const raw = res.raw;
-
-    // Set SSE headers
-    raw.writeHead(200, {
-      'Content-Type': 'text/event-stream',
-      'Cache-Control': 'no-cache',
-      'Connection': 'keep-alive',
-      'X-Accel-Buffering': 'no', // Prevent Nginx buffering
-    });
-
-    // Helper to emit SSE events
-    const emit = (event: object) => {
-      if (!raw.writableEnded) {
-        raw.write(`data: ${JSON.stringify(event)}\n\n`);
-      }
-    };
-
-    // Keep-alive heartbeat
-    const keepAlive = setInterval(() => {
-      if (!raw.writableEnded) {
-        raw.write(': keep-alive\n\n');
-      }
-    }, 30_000);
+    const { emit, end } = openSseStream(res);
 
     try {
       if (!chat) {
         emit({ type: 'message_error', message: 'Chat not found' });
-        raw.end();
-        clearInterval(keepAlive);
         return;
       }
 
@@ -122,8 +97,6 @@ export class AgentStreamController {
       const claimed = await this.dataAgentService.claimMessage(messageId);
       if (!claimed) {
         emit({ type: 'message_error', message: 'Message is already being processed' });
-        raw.end();
-        clearInterval(keepAlive);
         return;
       }
 
@@ -132,8 +105,6 @@ export class AgentStreamController {
 
       if (!userMessage) {
         emit({ type: 'message_error', message: 'No user message found' });
-        raw.end();
-        clearInterval(keepAlive);
         return;
       }
 
@@ -193,10 +164,7 @@ export class AgentStreamController {
       this.logger.error(`Stream error: ${errorMessage}`, errorStack);
       emit({ type: 'message_error', message: errorMessage });
     } finally {
-      clearInterval(keepAlive);
-      if (!raw.writableEnded) {
-        raw.end();
-      }
+      end();
     }
   }
 

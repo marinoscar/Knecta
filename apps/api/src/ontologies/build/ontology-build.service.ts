@@ -10,9 +10,12 @@ import {
 import { HttpAdapterHost } from '@nestjs/core';
 import { Prisma } from '@prisma/client';
 import { randomUUID } from 'crypto';
+import { rowHooks } from '../../common/jobs/job-recorder';
+import { JobRunner } from '../../common/jobs/job-runner';
+import { JOB_STARTER_SELECT, type JobStarter } from '../../common/jobs/job-steps';
 import { PrismaService } from '../../prisma/prisma.service';
 import { assertNotDeleting } from '../deletion/deletion-guard';
-import { ABANDONED_CHECK_INTERVAL_MS, abandoned, CLAIM_STALE_MS } from '../worker-claim';
+import { abandoned, CLAIM_STALE_MS } from '../worker-claim';
 import { errorClass } from './build-error-code';
 import {
   CREATION_INTERRUPTED_MESSAGE,
@@ -25,7 +28,10 @@ import {
   type BuildReport,
   type BuildStepKey,
 } from './build-steps';
-import { BuildClaimLostError, OntologyBuildRecorder, type AlongsideWrite, type BuildSnapshot } from './ontology-build-recorder';
+import { BuildClaimLostError, OntologyBuildRecorder, type BuildSnapshot } from './ontology-build-recorder';
+
+/** The job type of the builds. */
+export const ONTOLOGY_BUILD = 'ontology_build';
 
 /** Body code of the 409 that refuses to delete, rebuild or retry an ontology while a build of it runs. */
 export const ONTOLOGY_BUILDING = 'ONTOLOGY_BUILDING';
@@ -38,6 +44,22 @@ export interface BuildClaim {
   recorder: OntologyBuildRecorder;
   /** The step it starts from. `load_graph`: a full build, and the ontology is `creating`; otherwise it stays `ready`. */
   from: BuildStepKey;
+  /** Who asked for it, for the answer of the request. */
+  startedByUser: JobStarter | null;
+}
+
+/** The runner of a service without the build table: its builds are not recorded, so none is ever abandoned. */
+export function unrecordedJobs(): JobRunner {
+  const jobs = new JobRunner();
+  jobs.register({
+    name: ONTOLOGY_BUILD,
+    noun: 'ontology builds',
+    findAbandoned: async () => [],
+    onAbandoned: 'interrupt',
+    recover: async () => false,
+    release: async () => undefined,
+  });
+  return jobs;
 }
 
 /** Message of the 409 that refuses a deletion. */
@@ -100,16 +122,36 @@ const toRow = ({ ontologyId: _, steps, report, ...columns }: BuildSnapshot) => (
 @Injectable()
 export class OntologyBuildService implements OnApplicationBootstrap, OnModuleDestroy {
   private readonly logger = new Logger(OntologyBuildService.name);
-  /** The builds this process runs: the claim token by ontology. */
-  private readonly active = new Map<string, string>();
-  private sweepTimer?: NodeJS.Timeout;
-  private sweeping = false;
-  private closing = false;
+  readonly jobs: JobRunner;
 
   constructor(
     private readonly prisma: PrismaService,
-    @Optional() private readonly host?: HttpAdapterHost,
-  ) {}
+    @Optional() host?: HttpAdapterHost,
+    @Optional() jobs?: JobRunner,
+  ) {
+    this.jobs = jobs ?? new JobRunner(host);
+    this.jobs.register({
+      name: ONTOLOGY_BUILD,
+      noun: 'ontology builds',
+      findAbandoned: async () => {
+        const rows = await this.prisma.ontologyBuild.findMany({ where: abandoned(), select: { ontologyId: true } });
+        return (rows ?? []).map(({ ontologyId }) => ({ id: ontologyId }));
+      },
+      onAbandoned: 'interrupt',
+      recover: ({ id }) => this.endAbandoned(id),
+      release: (claims) =>
+        this.prisma.ontologyBuild.updateMany({
+          where: { status: 'running', OR: claims.map(({ id, token }) => ({ ontologyId: id, claimToken: token })) },
+          data: { claimToken: null },
+        }),
+      swept: async (ended) => {
+        if (ended.length > 0) {
+          this.logger.warn(`Ended ${ended.length} ontology builds interrupted by an API restart (${ended.map(({ id }) => id).join(', ')})`);
+        }
+        await this.failWithoutBuild();
+      },
+    });
+  }
 
   /**
    * The first build of an ontology. `row` is written together with the
@@ -123,8 +165,10 @@ export class OntologyBuildService implements OnApplicationBootstrap, OnModuleDes
   /** Claims an ontology for a rebuild. 404 when it is gone, 409 `ONTOLOGY_BUILDING` while a build of it runs. */
   async claimRebuild(ontologyId: string, userId: string): Promise<BuildClaim> {
     const snapshot = newBuild(ontologyId, 'rebuild', userId);
-    await this.whileIdle(ontologyId, 'Ontology graph is already being built', (tx) => this.startFull(tx, snapshot));
-    return { recorder: this.record(snapshot), from: 'load_graph' };
+    const startedByUser = await this.whileIdle(ontologyId, 'Ontology graph is already being built', (tx) =>
+      this.startFull(tx, snapshot),
+    );
+    return { recorder: this.record(snapshot), from: 'load_graph', startedByUser };
   }
 
   /**
@@ -138,13 +182,12 @@ export class OntologyBuildService implements OnApplicationBootstrap, OnModuleDes
    */
   async claimRetry(ontologyId: string, userId: string): Promise<BuildClaim> {
     const snapshot = newBuild(ontologyId, 'retry', userId);
-    const from = await this.whileIdle(ontologyId, 'A build of this ontology is already running', async (tx, { status, build }) => {
+    const claim = await this.whileIdle(ontologyId, 'A build of this ontology is already running', async (tx, { status, build }) => {
       // `running` here is a build whose last write was lost (see `isRunning`).
       const stored = parseSteps(build?.steps);
       const steps = build?.status === 'running' ? interruptedBuild(status, stored).steps : stored;
       if (status !== 'ready' || (build && steps[0].state !== 'done')) {
-        await this.startFull(tx, snapshot);
-        return 'load_graph';
+        return { from: 'load_graph' as const, startedByUser: await this.startFull(tx, snapshot) };
       }
       if (!build || steps.every(isFinished)) {
         throw new ConflictException({ code: NOTHING_TO_RETRY, message: 'No step of the last build failed: there is nothing to retry' });
@@ -152,10 +195,10 @@ export class OntologyBuildService implements OnApplicationBootstrap, OnModuleDes
       snapshot.steps = retrySteps(steps);
       // What the rebuild reported still holds, and the person may not have seen it.
       snapshot.report = (build.report as BuildReport | null) ?? null;
-      await this.claimRow(tx, snapshot);
-      return snapshot.steps.find((step) => !isFinished(step))!.key;
+      const startedByUser = await this.claimRow(tx, snapshot);
+      return { from: snapshot.steps.find((step) => !isFinished(step))!.key, startedByUser };
     });
-    return { recorder: this.record(snapshot), from };
+    return { recorder: this.record(snapshot), ...claim };
   }
 
   /**
@@ -172,34 +215,14 @@ export class OntologyBuildService implements OnApplicationBootstrap, OnModuleDes
 
   // ─── Abandoned builds ─────────────────────────────────────────────────────
 
-  /**
-   * Ends builds whose process died, now and every `ABANDONED_CHECK_INTERVAL_MS`:
-   * after a crash the last sign of life is still recent, and another API
-   * process can die while this one runs. Start-up does not wait for it. A
-   * maintenance command, which has no server, ends nothing.
-   */
+  /** The runner does this for every type of job; these three are for a service that stands alone. */
   onApplicationBootstrap(): void {
-    if (this.host && !this.host.httpAdapter) return;
-    void this.sweepAbandoned();
-    this.sweepTimer = setInterval(() => void this.sweepAbandoned(), ABANDONED_CHECK_INTERVAL_MS);
-    this.sweepTimer.unref();
+    this.jobs.onApplicationBootstrap();
   }
 
-  /**
-   * Gives the running builds back, so the next process ends them at once. This
-   * one then finds its claims lost and stops before the next batch. A signal
-   * calls it too (`common/shutdown.ts`).
-   */
+  /** Gives the running builds back. This process then finds its claims lost and stops before the next batch. */
   async onModuleDestroy(): Promise<void> {
-    this.closing = true;
-    clearInterval(this.sweepTimer);
-    const claims = [...this.active].map(([ontologyId, claimToken]) => ({ ontologyId, claimToken }));
-    if (claims.length === 0) return;
-    try {
-      await this.prisma.ontologyBuild.updateMany({ where: { status: 'running', OR: claims }, data: { claimToken: null } });
-    } catch (error) {
-      this.logger.warn(`Could not give back ${claims.length} ontology builds (${errorClass(error)})`);
-    }
+    await this.jobs.close(ONTOLOGY_BUILD);
   }
 
   /**
@@ -208,23 +231,7 @@ export class OntologyBuildService implements OnApplicationBootstrap, OnModuleDes
    * Those this process runs are left alone. One at a time. Never throws.
    */
   async sweepAbandoned(): Promise<void> {
-    if (this.sweeping || this.closing) return;
-    this.sweeping = true;
-    try {
-      const rows = (await this.prisma.ontologyBuild.findMany({ where: abandoned(), select: { ontologyId: true } })) ?? [];
-      const ended: string[] = [];
-      for (const { ontologyId } of rows) {
-        if (!this.active.has(ontologyId) && (await this.endAbandoned(ontologyId))) ended.push(ontologyId);
-      }
-      if (ended.length > 0) {
-        this.logger.warn(`Ended ${ended.length} ontology builds interrupted by an API restart (${ended.join(', ')})`);
-      }
-      await this.failWithoutBuild();
-    } catch (error) {
-      this.logger.error(`Could not check for interrupted ontology builds (${errorClass(error)})`);
-    } finally {
-      this.sweeping = false;
-    }
+    await this.jobs.sweep(ONTOLOGY_BUILD);
   }
 
   /** False when another process was faster, or the build gave a sign of life. */
@@ -262,55 +269,36 @@ export class OntologyBuildService implements OnApplicationBootstrap, OnModuleDes
 
   private record(snapshot: BuildSnapshot): OntologyBuildRecorder {
     const { ontologyId, claimToken } = snapshot;
-    this.active.set(ontologyId, claimToken);
-    const hold = async (client: Prisma.TransactionClient, next?: BuildSnapshot) => {
-      const { count } = await client.ontologyBuild.updateMany({
-        where: { ontologyId, claimToken, status: 'running' },
-        data: next ? toRow(next) : { heartbeatAt: new Date() },
-      });
-      return count > 0;
-    };
-    return new OntologyBuildRecorder(snapshot, {
-      hold: (next) => hold(this.prisma, next),
-      holdIn: (tx) => hold(tx),
-      end: (next, alongside) => this.end(ontologyId, claimToken, next, alongside),
+    const recorder = new OntologyBuildRecorder(snapshot, {
+      ...rowHooks<BuildSnapshot, ReturnType<typeof toRow>>({
+        prisma: this.prisma,
+        token: claimToken,
+        update: (client, where, data) => client.ontologyBuild.updateMany({ where: { ontologyId, ...where }, data }),
+        toRow,
+        lock: async (tx) => {
+          const current = await this.lockOntology(tx, ontologyId);
+          if (!current || current.status === 'deleting') throw new BuildClaimLostError();
+        },
+        transaction: CLAIM_TX_OPTIONS,
+      }),
       onWriteError: (error) =>
         this.logger.warn(`Could not record the build progress of ontology ${ontologyId} (${errorClass(error)})`),
-      onClosed: () => {
-        // A newer build of this process may stand there
-        if (this.active.get(ontologyId) === claimToken) this.active.delete(ontologyId);
-      },
     });
-  }
-
-  /**
-   * The token alone is the condition, not the status: it stays in the row this
-   * worker ended, so a repeated write whose first commit was not confirmed
-   * writes the same again. Whoever takes a build away replaces or clears it.
-   */
-  private async end<T>(
-    ontologyId: string,
-    claimToken: string,
-    snapshot: BuildSnapshot | null,
-    alongside?: AlongsideWrite<T>,
-  ): Promise<T | undefined> {
-    return this.prisma.$transaction(async (tx) => {
-      const current = await this.lockOntology(tx, ontologyId);
-      if (!current || current.status === 'deleting') throw new BuildClaimLostError();
-      const { count } = await tx.ontologyBuild.updateMany({
-        where: { ontologyId, claimToken },
-        data: snapshot ? toRow(snapshot) : { heartbeatAt: new Date() },
-      });
-      if (count === 0) throw new BuildClaimLostError();
-      return alongside?.(tx);
-    }, CLAIM_TX_OPTIONS);
+    this.jobs.hold(ONTOLOGY_BUILD, recorder);
+    return recorder;
   }
 
   /** The claim of a build: replaces the row of the one before. */
-  private async claimRow(tx: Prisma.TransactionClient, snapshot: BuildSnapshot): Promise<void> {
+  private async claimRow(tx: Prisma.TransactionClient, snapshot: BuildSnapshot): Promise<JobStarter | null> {
     const { ontologyId } = snapshot;
     const data = toRow(snapshot);
-    await tx.ontologyBuild.upsert({ where: { ontologyId }, create: { ontologyId, ...data }, update: data });
+    const row = await tx.ontologyBuild.upsert({
+      where: { ontologyId },
+      create: { ontologyId, ...data },
+      update: data,
+      include: { startedByUser: JOB_STARTER_SELECT },
+    });
+    return row?.startedByUser ?? null;
   }
 
   /**
@@ -346,9 +334,9 @@ export class OntologyBuildService implements OnApplicationBootstrap, OnModuleDes
     }, CLAIM_TX_OPTIONS);
   }
 
-  private async startFull(tx: Prisma.TransactionClient, snapshot: BuildSnapshot): Promise<void> {
+  private async startFull(tx: Prisma.TransactionClient, snapshot: BuildSnapshot): Promise<JobStarter | null> {
     await this.setCreating(tx, snapshot.ontologyId);
-    await this.claimRow(tx, snapshot);
+    return this.claimRow(tx, snapshot);
   }
 
   private async setCreating(tx: Prisma.TransactionClient, ontologyId: string): Promise<void> {

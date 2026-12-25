@@ -2,6 +2,7 @@ import { Injectable, Optional } from '@nestjs/common';
 import { HttpAdapterHost } from '@nestjs/core';
 import { Prisma } from '@prisma/client';
 import { randomUUID } from 'crypto';
+import { JobRunner } from '../../common/jobs/job-runner';
 import { ago, NO_HEARTBEAT_STALE_MS, NOT_STARTED_STALE_MS } from '../../common/jobs/job-timing';
 import { heartbeatStopped, LEFT_BEHIND_MESSAGE, LiveRows, type LeftBehindCode } from '../../common/jobs/live-rows';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -16,8 +17,8 @@ const RUNNING = { in: ['planning', 'executing'] } satisfies Where['status'];
 export class LiveSemanticRunsService extends LiveRows<Where> {
   protected readonly noun = 'semantic model runs';
 
-  constructor(prisma: PrismaService, @Optional() host?: HttpAdapterHost) {
-    super(prisma, host);
+  constructor(prisma: PrismaService, @Optional() host?: HttpAdapterHost, @Optional() jobs?: JobRunner) {
+    super(prisma, host, jobs);
   }
 
   /** `pending` → `executing`, for one request only. The caller releases the run when its work is over. */
