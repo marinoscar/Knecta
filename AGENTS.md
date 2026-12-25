@@ -643,7 +643,7 @@ Browse and search the tables of all connections (`connections:read`; read-only, 
 - `DELETE /api/data-agent/chats/:id` - Delete chat
 - `GET /api/data-agent/chats/:id/messages` - List messages (paginated)
 - `POST /api/data-agent/chats/:id/messages` - Send message (creates the user message and a pending assistant message; `mode` `standard` (default) or `deep_research`)
-- `POST /api/data-agent/chats/:chatId/messages/:messageId/stream` - Run the agent for the pending message and stream SSE events (`data_agent:write`, chat owner; not in the API reference; a `deep_research` message runs the research graph and streams its events, `docs/specs/DATA_AGENT_RESEARCH.md`; 409 `ANSWER_IN_PROGRESS` as JSON when the message is claimed or has ended; an answer that cannot start ends `failed` with `setup_failed` or `no_user_message`)
+- `POST /api/data-agent/chats/:chatId/messages/:messageId/stream` - Run the agent for the pending message and stream SSE events (`data_agent:write`, chat owner; not in the API reference; a `deep_research` message runs the research graph and streams its events, `docs/specs/DATA_AGENT_RESEARCH.md`; 409 `ANSWER_IN_PROGRESS` as JSON when the message is claimed or has ended; an answer that cannot start ends `failed` with `setup_failed` or `no_user_message`; 429 `TOKEN_BUDGET_EXCEEDED` before the stream opens at the daily cap, the message ending `budget_exceeded`)
 - `POST /api/data-agent/chats/:chatId/messages/:messageId/stop` - Stop a running answer, Standard or Deep research, on any API instance; it ends `cancelled` with what was written (`data_agent:write`, chat owner; 202 `stopping`, 409 `ANSWER_NOT_RUNNING`; audited `data_agent.answer_stopped`, ids only)
 - `POST /api/data-agent/chats/:chatId/messages/:messageId/answer-now` - Stop a running Deep research answer; the report is written from what it found (`data_agent:write`, chat owner; 202 `stopping`, 409 `RESEARCH_NOT_RUNNING`; audited `data_agent.answer_now`, ids and outcome)
 - `GET /api/data-agent/features` - Data Agent switches for the chat: `webSearch`, `suggestions`, `diagnostics` (`data_agent:read`)
@@ -701,7 +701,7 @@ OAuth server:
 - `GET/POST /api/oauth/clients`, `PATCH /api/oauth/clients/:id`, `POST /api/oauth/clients/:id/rotate-secret` - OAuth clients (`oauth_clients:read/write`, Admin)
 
 MCP (MCP access token only, not a web JWT):
-- `POST /api/data-agent/mcp` - JSON-RPC (tools: `list_ontologies`, `get_ontology` (with `conceptCount` and `domains`), `get_dataset_schema`, `list_concepts`, `get_concept` (read-only business concepts; no concept write tool exists), `ask_question`, which returns up to 3 `followUps` built in code (DA4.22) and takes an optional `mode` (`deep_research` returns a `report` with findings, status and evidence; DA4.15); it can also answer `status: "clarification_needed"` with `clarificationQuestions`, or `status: "cannot_answer"` with `reason` (e.g. `no_matching_data`, `no_data_yet`, `source_changed`, `dataset_query_refused`, or `no_data_for_period` with the period and the covered dates in `details`) and optional `missingConcepts`; `get_dataset_schema` returns `sourceKind` and, for a query dataset, `sourceTables`, never the query)
+- `POST /api/data-agent/mcp` - JSON-RPC (tools: `list_ontologies`, `get_ontology` (with `conceptCount` and `domains`), `get_dataset_schema`, `list_concepts`, `get_concept` (read-only business concepts; no concept write tool exists), `ask_question`, which returns up to 3 `followUps` built in code (DA4.22) and takes an optional `mode` (`deep_research` returns a `report` with findings, status and evidence; DA4.15); it can also answer `status: "clarification_needed"` with `clarificationQuestions`, or `status: "cannot_answer"` with `reason` (e.g. `no_matching_data`, `no_data_yet`, `source_changed`, `dataset_query_refused`, or `no_data_for_period` with the period and the covered dates in `details`) and optional `missingConcepts`, or the error `budget_exceeded` at the daily cap, with no chat created; `get_dataset_schema` returns `sourceKind` and, for a query dataset, `sourceTables`, never the query)
 - `GET /api/data-agent/mcp` - 405 (no standalone SSE stream)
 - `DELETE /api/data-agent/mcp` - Close a session (200 `{ ok: true }`)
 
@@ -752,6 +752,8 @@ Spec: `docs/specs/BENCHMARKS.md`; API: `docs/API.md`, "Benchmarks".
 Tokens only, never money; spec `docs/specs/AI-USAGE.md`. No MCP tool reaches it.
 - `GET /api/ai-usage/me/budget` - The caller's daily token budget: `{ limit, source: user|default|none, used, remaining, resetsAt, warnAtPercent, state: none|ok|warning|reached }` (any signed-in user; UTC day; no cap is the default)
 - `GET /api/ai-usage/users/:userId/budget` - The same for one user (`ai_usage:read`; 404 unknown)
+
+At the daily cap every route that calls a model, or starts a job that does, answers 429 `TOKEN_BUDGET_EXCEEDED` (`details: { limit, used, resetsAt }`, `Retry-After`) and creates nothing; a running generation run, synonym job or ontology build step ends with that code before its next call. Business search falls back to `mode: "lexical"`; business concepts stay open to read and edit; benchmarks are never refused.
 
 ### System
 - `GET /api/admin/about` - Deployed source commit (the git commit is the version), API start time and uptime, Node version, environment, latest database migration, repository links (`system_settings:read`). Shown at `/admin/settings/about`.
@@ -882,7 +884,9 @@ Read `docs/specs/AI-USAGE.md` ("How usage is counted") before adding or changing
 - **A chat model is built only in `apps/api/src/llm/`**, where the recorder is attached: one row of `ai_usage_events` per call.
 - **Only `AiUsageRecorder` writes a usage row.** It never fails the model call.
 - **Work that calls a model says who and what**: `startAiUsage` at the top of the work (inside the function given to `JobRunner.start`, with `checkEachCall: true`), `withAiUsageDefault` in code that several features share. List a new caller in the test.
-- **Benchmark work is recorded as `benchmarks`** and never counts toward a cap.
+- **The daily cap is checked in `ai-usage-context.ts` only** (`docs/specs/AI-USAGE.md`, "Daily caps"): `startAiUsage` once for work inside a request, before each call for `checkEachCall`. A start route of a job that calls a model calls `assertAiBudget` before it creates anything. Work that must stay open at the cap says `countOnly: true`.
+- **Code that catches model errors lets `TokenBudgetExceededException` through**: never a fallback, a retry or another error code.
+- **Benchmark work is recorded as `benchmarks`** and never counts toward a cap or is refused.
 - **Ids, codes, counts and times only** in a usage row, its logs and its audit: never a prompt, an answer, a question, SQL or a value. Tokens only, never a cost.
 
 ## MCP and OAuth rules

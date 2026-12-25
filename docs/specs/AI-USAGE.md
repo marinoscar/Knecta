@@ -1,6 +1,6 @@
 # AI usage and token budgets
 
-**Status:** Planned. Epic [#984](https://github.com/marinoscar/knecta/issues/984). Built so far: the usage row of every chat model call (#989) and every embedding call (#990) ([How usage is counted](#how-usage-is-counted)). No screen, route, cap or setting described here is built yet.
+**Status:** Planned. Epic [#984](https://github.com/marinoscar/knecta/issues/984). Built so far: the usage row of every chat model call (#989) and every embedding call (#990) ([How usage is counted](#how-usage-is-counted)), and the daily caps in the API with every place they are checked (#991) ([Daily caps](#daily-caps)). No screen, statistics route or export described here is built yet.
 
 The images are design mocks with invented people and figures ([about the mocks](../ux/mocks/ai-usage/README.md)).
 
@@ -219,6 +219,9 @@ A new feature that calls a model adds its code here and in `apps/api/src/ai-usag
 - **Check, work in the background:** when the job starts, and again before each of its model calls. A model call is never cut off halfway.
 - **A refused call uses no tokens** and writes no usage row.
 - **Benchmarks** are never refused and never counted. They keep their own spend limit (`budgetUsd`, [`BENCHMARKS.md`](BENCHMARKS.md)).
+- **Business concepts** are never refused: they can be read and edited at the cap. The embeddings a read or an edit makes on the side are counted.
+- **Business search** at the cap makes no call and answers with `mode: "lexical"`, as it does when meaning search is unavailable.
+- **Saving a verified query** is counted, not checked: its one embedding is a side effect of the save.
 - **Administrators** have no exemption.
 - A change to a cap takes effect at the next model call.
 - Retention never changes today's count.
@@ -237,6 +240,32 @@ The refusal:
 The answer has a `Retry-After` header with the seconds until the count starts again.
 
 **In the code:** `TokenBudgetService` (`apps/api/src/ai-usage/token-budget.service.ts`) reads a budget and refuses at the cap. Without a cap it does not read the usage rows. The rules are pure functions in `token-budget.ts` (`effectiveCap`, `budgetState`, `utcToday`, `nextUtcMidnight`, `tokenBudget`), so code that shows many people computes them the same way.
+
+`TokenBudgetService` registers itself as the gate of the usage context when the application starts (`setAiBudgetGate`, `ai-usage-context.ts`), because the functions there have no dependency injection. A process without the service, such as the developer benchmark runner, refuses nothing.
+
+| Function | What it does |
+|---|---|
+| `assertAiBudget(ctx)` | Refuses now. In every route that starts work in the background, an answer or an MCP question, before anything is created |
+| `startAiUsage(ctx, fn)` | Refuses before `fn` starts, once. With `checkEachCall` it does not: the calls are checked instead |
+| `assertAiBudgetForCall()` | Refuses a model call inside a `checkEachCall` context. Called by the recorder of chat models and by `RecordingEmbeddingProvider`, before the request is sent |
+| `withAiUsageDefault(ctx, fn)` | Never refuses |
+
+A context with `countOnly: true` is counted and never refused (`BusinessUsageInterceptor`, the search route, the MCP tool `get_concept`). A context that does not count (`benchmarks`, or no person) is never refused either.
+
+Where a job that calls a model is refused before it starts:
+
+| Route | Check | What stops it later |
+|---|---|---|
+| `POST /semantic-models/runs` | `SemanticRunJobs.start`, before the run is stored | `progress.errorCode` `TOKEN_BUDGET_EXCEEDED`; the run is `failed` and no model is saved |
+| `POST /semantic-models/:id/runs` | `SemanticModelRegenerationService.createRun`, before the context of the request is saved | The same; the model is unchanged |
+| `POST /semantic-models/:id/suggestions/synonyms` | `SynonymJobsService.start` | `progress.errorCode` `TOKEN_BUDGET_EXCEEDED`; the answered batches are kept |
+| `POST /ontologies` | `OntologiesService.createInBackground` | The embedding step fails with `TOKEN_BUDGET_EXCEEDED`; the build is `partial`, the ontology `ready`; retry goes on from that step |
+| `POST /ontologies/:id/rebuild` | `OntologiesService.rebuildInBackground` | The same |
+| `POST /ontologies/:id/build/retry` | `OntologiesService.retryBuild` | The same |
+| `POST /data-agent/chats/:chatId/messages/:messageId/stream` | `AgentStreamController`, after the claim and before the stream opens; the message ends `failed` with `budget_exceeded` | Nothing: an answer that started finishes |
+| MCP `ask_question` | `McpToolsService.askQuestion`, before the chat is created; the error is `budget_exceeded` | Nothing |
+
+The routes of benchmarks and their suites are never refused. The jobs that call no model (value index refresh, Ontology Doctor, data imports, deletions) have no check. A new job that calls a model calls `assertAiBudget` in its start and gives its work `checkEachCall: true`; code that turns model errors into another result lets `TokenBudgetExceededException` through.
 
 ## Data
 
