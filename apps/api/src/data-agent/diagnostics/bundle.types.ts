@@ -412,6 +412,8 @@ const QuerySchema = z.object({
   engine: strOrNull,
   dialect: strOrNull,
   sourceKey: str.optional(),
+  /** What a probe of the investigation loop looked at (#859): text of the model. */
+  purpose: TextOrNull.optional(),
   sql: TextOrNull,
   standaloneSql: TextOrNull,
   runnableOnSource: boolOrNull,
@@ -588,6 +590,19 @@ const ResearchSchema = z
           })
           .nullable(),
         dropped: z.object({ reason: TextOrNull }).nullable(),
+        /** What the sub-question's investigation did (#859): counts and codes. Absent on older messages. */
+        investigation: z
+          .object({
+            mode: strOrNull,
+            toolCalls: numOrNull,
+            retrieves: numOrNull,
+            probes: numOrNull,
+            submits: numOrNull,
+            rejected: names,
+            fallback: strOrNull,
+            crossSource: strOrNull,
+          })
+          .optional(),
       }),
     ),
     reflections: z.array(

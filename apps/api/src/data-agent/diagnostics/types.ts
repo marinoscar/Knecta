@@ -47,6 +47,8 @@ export const DIAGNOSTIC_SIGNAL_CODES = [
   'cannot_answer',
   /** Deep research: a cap of `dataAgent.research` stopped the run (`name`: the cap). */
   'budget_exhausted',
+  /** Deep research: the checks did not accept a submitted statement of the investigation loop (`count`: submits; #859). */
+  'submit_rejected',
 ] as const;
 
 export type DiagnosticSignalCode = (typeof DIAGNOSTIC_SIGNAL_CODES)[number];
@@ -98,6 +100,8 @@ export const DIAGNOSTIC_FALLBACK_NAMES = [
   'reflection',
   /** Deep research: the concept tools could not run; the brief was written from the starting concepts (#848). */
   'concept_tools_unavailable',
+  /** Deep research: the investigation tools could not run; the sub-question was answered in one pass (#859). */
+  'investigation_pipeline',
 ] as const;
 
 export type DiagnosticFallbackName = (typeof DIAGNOSTIC_FALLBACK_NAMES)[number];

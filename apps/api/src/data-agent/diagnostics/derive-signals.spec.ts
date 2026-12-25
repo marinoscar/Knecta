@@ -30,6 +30,7 @@ const CASES: Record<DiagnosticSignalCode, [string, DeriveSignalsInput, Record<st
     ['report rows', { metadata: { research: { report: { writer: 'rows' } } } }, { code: 'fallback_taken', phase: 'research_report', name: 'report_rows' }],
     ['reflection', { metadata: { research: { reflections: [{ fallback: true }] } } }, { code: 'fallback_taken', phase: 'research_reflect', name: 'reflection' }],
     ['concept tools', { metadata: { research: { scope: { toolsUnavailable: { code: 'tools_not_supported' } } } } }, { code: 'fallback_taken', phase: 'research_scope', name: 'concept_tools_unavailable' }],
+    ['investigation', { metadata: { research: { subQuestions: [{ investigation: { fallback: 'pipeline', rejected: [] } }] } } }, { code: 'fallback_taken', phase: 'research_investigate', name: 'investigation_pipeline' }],
   ],
   stream_fallback: [
     ['not streamed', { metadata: {}, traces: [trace({ streamFallback: 'not_streamed' })] as never }, { code: 'stream_fallback', phase: 'router', name: 'not_streamed' }],
@@ -113,6 +114,13 @@ const CASES: Record<DiagnosticSignalCode, [string, DeriveSignalsInput, Record<st
   budget_exhausted: [
     ['max queries', { metadata: { research: { report: { stoppedBy: 'maxQueries' } } } }, { code: 'budget_exhausted', name: 'maxQueries' }],
     ['budget', { metadata: { research: { report: { stoppedBy: 'budgetUsd' } } } }, { code: 'budget_exhausted', name: 'budgetUsd' }],
+  ],
+  submit_rejected: [
+    [
+      'investigation loop',
+      { metadata: { research: { subQuestions: [{ investigation: { rejected: [{ code: 'fan_out' }, { code: 'empty_filter' }] } }, { investigation: { rejected: [{ code: 'fan_out' }] } }] } } },
+      { code: 'submit_rejected', phase: 'research_investigate', count: 3 },
+    ],
   ],
 };
 

@@ -354,6 +354,7 @@ export function renderBundleMarkdown(bundle: DiagnosticBundle): string {
         `Rows: ${q.rowCount ?? dash}${q.truncated ? ' (truncated)' : ''}; duration: ${duration(q.durationMs)}; at: ${q.executedAt ?? dash}`,
         '',
       );
+      if (q.purpose) out.push(`Purpose: ${t(q.purpose)}`, '');
       if (q.error !== null) out.push(`**Error:** ${errorText(q.error, q.errorInfo)}`, '');
       out.push(...sqlBlock('SQL', q.sql), ...sqlBlock('Standalone SQL', q.standaloneSql));
     }
@@ -464,6 +465,14 @@ export function renderBundleMarkdown(bundle: DiagnosticBundle): string {
       ];
       if (s.finding?.statement) out.push(`**${s.finding.id ?? s.id}:** ${t(s.finding.statement)}`, '');
       out.push(...table(['Sub-question', 'Check', 'Outcome', 'Detail'], checks));
+      if (s.investigation) {
+        const i = s.investigation;
+        out.push(
+          `Investigation of ${s.id}: ${i.mode ?? dash}${i.fallback ? `, fallback ${i.fallback}` : ''}${i.crossSource ? `, several connections ${i.crossSource}` : ''}; ` +
+            `tool calls ${i.toolCalls ?? dash} (retrieve ${i.retrieves ?? dash}, probe ${i.probes ?? dash}, submit ${i.submits ?? dash}); rejected: ${i.rejected.join(', ') || dash}`,
+          '',
+        );
+      }
       if (s.decisions) out.push(...decisionsSection(`### Grounding decisions of ${s.id}`, s.decisions));
     }
     out.push(...table(['Reflection after', 'Decision', 'Reason', 'Added', 'Dropped', 'Fallback'], research.reflections.map((x) => [x.afterSubQuestionIds.join(', '), x.decision, x.reason, x.added.join(', '), x.dropped.join(', '), x.fallback])));

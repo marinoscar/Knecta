@@ -362,6 +362,7 @@ export function buildBundle(input: BuildBundleInput): DiagnosticBundle {
       engine: str(q.engine),
       dialect: str(q.dialect),
       ...sourceKeyOf(q),
+      ...(text(q.purpose) !== null ? { purpose: text(q.purpose) } : {}),
       sql: text(q.sql),
       standaloneSql: text(q.standaloneSql),
       runnableOnSource: bool(q.runnableOnSource),
@@ -991,10 +992,16 @@ function buildResearch(research: Rec | null): DiagnosticBundle['research'] {
   const dropped = new Map<string, Rec>();
   for (const d of recs(research.droppedSubQuestions)) if (typeof d.subQuestionId === 'string') dropped.set(d.subQuestionId, d);
 
+  const investigations = new Map<string, Rec>();
+  for (const s of recs(research.subQuestions)) {
+    const investigation = rec(s.investigation);
+    if (typeof s.subQuestionId === 'string' && investigation) investigations.set(s.subQuestionId, investigation);
+  }
+
   // The brief's sub-questions, then any id only the later stages know (added by a reflection)
   const subQuestions = new Map<string, Rec>();
   for (const s of recs(brief?.subQuestions)) if (typeof s.id === 'string') subQuestions.set(s.id, s);
-  for (const id of [...located.keys(), ...findings.keys(), ...corroboration.keys(), ...dropped.keys()]) {
+  for (const id of [...located.keys(), ...findings.keys(), ...corroboration.keys(), ...dropped.keys(), ...investigations.keys()]) {
     if (!subQuestions.has(id)) subQuestions.set(id, { id });
   }
 
@@ -1031,6 +1038,7 @@ function buildResearch(research: Rec | null): DiagnosticBundle['research'] {
       const f = findings.get(id);
       const c = corroboration.get(id);
       const d = dropped.get(id);
+      const i = investigations.get(id);
       const notAnswerable = rec(l?.notAnswerable);
       return {
         id,
@@ -1065,6 +1073,20 @@ function buildResearch(research: Rec | null): DiagnosticBundle['research'] {
           ? { status: str(c.status), totalCheck: corroborationCheck(c.totalCheck), secondRoute: corroborationCheck(c.secondRoute) }
           : null,
         dropped: d ? { reason: text(d.reason) } : null,
+        ...(i
+          ? {
+              investigation: {
+                mode: str(i.mode),
+                toolCalls: num(i.toolCalls),
+                retrieves: num(i.retrieves),
+                probes: num(i.probes),
+                submits: num(i.submits),
+                rejected: strings(recs(i.rejected).map((r) => r.code)),
+                fallback: str(i.fallback),
+                crossSource: str(i.crossSource),
+              },
+            }
+          : {}),
       };
     }),
     reflections: recs(research.reflections).map((r) => ({

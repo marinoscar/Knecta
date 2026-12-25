@@ -337,6 +337,46 @@ describe('redactBundle (#516)', () => {
   });
 });
 
+describe('redactBundle: the investigation loop (#859)', () => {
+  const purpose = `check ${PLANTED.resultName} by hand`;
+  function investigated() {
+    const input = researchInput();
+    const meta = input.message.metadata as any;
+    meta.executedQueries.push({ id: 'q9', stepId: 1, subQuestionId: 'sq1', kind: 'exploration', origin: 'model', engine: 'warehouse', dialect: 'postgresql', sql: 'SELECT region FROM t', rowCount: 2, durationMs: 4, purpose });
+    meta.research.subQuestions = [
+      { subQuestionId: 'sq1', investigation: { mode: 'tools', toolCalls: 4, retrieves: 1, probes: 1, submits: 2, rejected: [{ code: 'join_not_declared' }, { code: 'planted free text' }] } },
+      { subQuestionId: 'sq3', investigation: { mode: 'pipeline', toolCalls: 0, retrieves: 0, probes: 0, submits: 0, rejected: [], fallback: 'pipeline', crossSource: 'pipeline' } },
+    ];
+    return input;
+  }
+
+  it('full: keeps the purpose of a probe, the counts and the codes', () => {
+    const b = buildBundle(investigated());
+    expect(() => DiagnosticBundleSchema.parse(b)).not.toThrow();
+    expect(b.queries.find((q) => q.kind === 'exploration')).toMatchObject({ purpose });
+    expect(b.research!.subQuestions.find((s) => s.id === 'sq1')!.investigation).toEqual({
+      mode: 'tools', toolCalls: 4, retrieves: 1, probes: 1, submits: 2, rejected: ['join_not_declared', 'planted free text'], fallback: null, crossSource: null,
+    });
+    expect(renderBundleMarkdown(b)).toContain(`Purpose: ${purpose}`);
+  });
+
+  it('shareable: removes the purpose, whatever it says, and any code Knecta does not define', () => {
+    const b = share(investigated(), []);
+    expect(() => DiagnosticBundleSchema.parse(b)).not.toThrow();
+    expect(isRedacted(b.queries.find((q) => q.kind === 'exploration')!.purpose as never)).toBe(true);
+    const of = (id: string) => b.research!.subQuestions.find((s) => s.id === id)!.investigation;
+    expect(of('sq1')).toMatchObject({ mode: 'tools', submits: 2, rejected: ['join_not_declared'] });
+    expect(of('sq3')).toMatchObject({ mode: 'pipeline', fallback: 'pipeline', crossSource: 'pipeline' });
+    assertNoneOf(b, [PLANTED.resultName, 'by hand', 'planted free text']);
+  });
+
+  it('leaves both out of a message without them', () => {
+    const b = buildBundle(researchInput());
+    expect(b.queries.some((q) => 'purpose' in q)).toBe(false);
+    expect(b.research!.subQuestions.some((s) => 'investigation' in s)).toBe(false);
+  });
+});
+
 describe('redactBundle: a run over connections of two engines (#649)', () => {
   it('reads an executed query in its own dialect and removes SQL that states none', () => {
     const full = buildBundle(inputFor(standardMetadata()));
