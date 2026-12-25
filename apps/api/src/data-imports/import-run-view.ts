@@ -47,10 +47,13 @@ export type ImportRunProgress = JobProgressView & {
 
 export type RunWithStarter = DataImportRun & { createdByUser?: JobStarter | null };
 
+/** What the progress is made of. */
+type ProgressColumns = Pick<RunWithStarter, 'status' | 'currentPhase' | 'progress' | 'createdAt' | 'startedAt' | 'completedAt' | 'updatedAt' | 'createdByUser'>;
+
 export const CANCELLED_MESSAGE = 'Cancelled';
 
 /** The stored steps. Those of a run without any follow from its phase. */
-function stepsOf(run: DataImportRun, progress: LegacyProgress): ImportStep[] {
+function stepsOf(run: Pick<DataImportRun, 'status' | 'currentPhase'>, progress: LegacyProgress): ImportStep[] {
   if (progress.steps) return IMPORT_STEPS.parse(progress.steps);
   const steps = IMPORT_STEPS.initial();
   if (run.status === DataImportRunStatus.completed) return steps.map((step) => ({ ...step, state: 'done' }));
@@ -76,7 +79,7 @@ function jobStatus(status: DataImportRunStatus, steps: readonly ImportStep[]): J
   }
 }
 
-function progressOf(run: RunWithStarter): ImportRunProgress {
+export function progressOf(run: ProgressColumns): ImportRunProgress {
   const stored = (run.progress ?? {}) as LegacyProgress;
   let steps = stepsOf(run, stored);
   const status = jobStatus(run.status, steps);

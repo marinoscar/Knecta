@@ -3,7 +3,7 @@
  * (#747, #748). Steps hold keys, codes and counts only: never a chat title, a
  * question, a description, a value or a database message.
  */
-import { readSteps, toCount, type JobStarter } from '../../common/jobs/job-steps';
+import { readSteps, toCount, toStartedBy, type JobProgressView, type JobStarter } from '../../common/jobs/job-steps';
 import { isDeletionErrorCode, type DeletionErrorCode } from './deletion-error-code';
 
 /** In order. `take_out_of_use` deletes nothing, so it has no count. */
@@ -145,5 +145,18 @@ export function toDeletionView(row: DeletionRow | null | undefined): DeletionVie
     startedBy: user ? { id: user.id, displayName: user.displayName ?? user.providerDisplayName } : null,
     stoppedAt: row.stoppedAt,
     ...(updatedAt && { updatedAt, canCancel: false, canRetry: row.status === 'stopped' }),
+  };
+}
+
+/** The same deletion as the view every job has. */
+export function deletionProgressView(row: DeletionRow & { updatedAt: Date }): JobProgressView {
+  const { startedAt, stoppedAt, updatedAt, ...view } = toDeletionView(row)!;
+  return {
+    ...view,
+    kind: 'delete',
+    startedAt: startedAt.toISOString(),
+    finishedAt: stoppedAt?.toISOString() ?? null,
+    updatedAt: updatedAt.toISOString(),
+    startedBy: toStartedBy(row.startedByUser),
   };
 }

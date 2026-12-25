@@ -4,10 +4,11 @@ import { randomUUID } from 'crypto';
 import { abandoned } from '../../common/jobs/job-claim';
 import { JobRecorder, rowHooks, type JobState } from '../../common/jobs/job-recorder';
 import { isFinished, resumeSteps } from '../../common/jobs/job-steps';
+import { LIVE_FIRST, type MyJobRow, type MyJobsQuery } from '../../common/jobs/my-jobs';
 import { PrismaService } from '../../prisma/prisma.service';
 import { assertNoLiveRun, assertSemanticModelNotInUse } from '../semantic-model-removal';
 import { assertModelNotDeleting } from './model-deletion-guard';
-import { MODEL_DELETION_STEPS, type ModelDeletionCode, type ModelDeletionStep, type ModelDeletionStepKey } from './model-deletion-steps';
+import { MODEL_DELETION_SELECT, MODEL_DELETION_STEPS, toModelDeletionView, type ModelDeletionCode, type ModelDeletionStep, type ModelDeletionStepKey } from './model-deletion-steps';
 
 /** Body code of the 409 of a continuation while the deletion runs. */
 export const DELETION_RUNNING = 'DELETION_RUNNING';
@@ -69,8 +70,10 @@ export class SemanticModelDeletionStore {
    * run to it, and the checks then see it; whoever comes later reads
    * `deleting` (`model-deletion-guard.ts`). Synonym suggestions that are being
    * made do not refuse it: they are asked to stop.
+   *
+   * `startedBy` null: part of another job, so in nobody's list of jobs (#830).
    */
-  async claim(semanticModelId: string, userId: string): Promise<ModelDeletionClaim> {
+  async claim(semanticModelId: string, userId: string, startedBy: string | null = userId): Promise<ModelDeletionClaim> {
     const steps = MODEL_DELETION_STEPS.initial().map((step): ModelDeletionStep => (step.key === 'take_out_of_use' ? { ...step, state: 'done' } : step));
     const claim: ModelDeletionClaim = { semanticModelId, token: randomUUID(), steps, userId };
     await this.prisma.$transaction(async (tx) => {
@@ -83,7 +86,7 @@ export class SemanticModelDeletionStore {
       const now = new Date();
       await tx.semanticModel.update({ where: { id: semanticModelId }, data: { status: 'deleting' }, select: { id: true } });
       await tx.semanticModelDeletion.create({
-        data: { semanticModelId, status: 'running', steps: asJson(steps), claimToken: claim.token, heartbeatAt: now, startedByUserId: userId, startedAt: now },
+        data: { semanticModelId, status: 'running', steps: asJson(steps), claimToken: claim.token, heartbeatAt: now, startedByUserId: startedBy, startedAt: now },
       });
       // Nobody will use what they suggest: each stops before its next model call
       await tx.semanticModelSuggestionJob.updateMany({
@@ -124,6 +127,22 @@ export class SemanticModelDeletionStore {
   /** The stored deletion; null when the model is gone or is not being deleted. */
   read(semanticModelId: string) {
     return this.prisma.semanticModelDeletion.findUnique({ where: { semanticModelId }, select: { status: true, steps: true, errorCode: true } });
+  }
+
+  /** The deletions a person started that run, or that stopped since; one that is done has no row (#830). */
+  async mine({ userId, since, take }: MyJobsQuery): Promise<MyJobRow[]> {
+    const rows = await this.prisma.semanticModelDeletion.findMany({
+      where: { startedByUserId: userId, OR: [{ status: 'running' }, { stoppedAt: { gte: since } }] },
+      orderBy: { stoppedAt: LIVE_FIRST },
+      take,
+      select: { semanticModelId: true, ...MODEL_DELETION_SELECT.select, semanticModel: { select: { name: true } } },
+    });
+    return rows.map(({ semanticModelId: id, semanticModel, ...row }) => ({
+      id,
+      subject: { kind: 'semantic_model', id, name: semanticModel.name },
+      progress: toModelDeletionView(row),
+      href: `/semantic-models/${id}`,
+    }));
   }
 
   /** Running deletions nobody works on: released by a shutdown, or without a sign of life. Oldest first. */

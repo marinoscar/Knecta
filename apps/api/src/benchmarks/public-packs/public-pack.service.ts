@@ -99,6 +99,8 @@ export class PublicPackService implements OnApplicationBootstrap {
       noun: 'public pack operations',
       slot: 'suite',
       kinds: ['pack_install', 'pack_uninstall'],
+      // The registry knows a pack only once it is installed
+      title: (key) => this.adapter(key).title,
       interrupted: (tx, { installId }) => failInterruptedInstall(tx, installId),
     });
   }

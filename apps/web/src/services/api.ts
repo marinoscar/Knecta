@@ -1,4 +1,5 @@
 import { ApiError, API_BASE_URL, UNAVAILABLE_ERROR_MESSAGE, errorFromResponse, fetchWithSession, gotNoAnswer, readJson, send, uploadWithSession } from './http';
+import { announceWork } from './workStarted';
 import type { SessionRequestInit } from './http';
 
 export { ApiError } from './http';
@@ -29,6 +30,7 @@ class ApiService {
     const response = await fetchWithSession(this, endpoint, init);
     if (!response.ok) throw await errorFromResponse(response);
 
+    announceWork(endpoint, response.status);
     onResponse?.(response);
     // Handle 204 No Content
     if (response.status === 204) {

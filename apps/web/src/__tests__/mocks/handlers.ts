@@ -602,4 +602,7 @@ metrics:
 
   // The API reference (#808)
   http.get(`${API_BASE}/api-docs/status`, () => HttpResponse.json({ data: { enabled: true } })),
+
+  // The header's "Work in progress" (#830): nothing runs
+  http.get(`${API_BASE}/jobs/mine`, () => HttpResponse.json({ data: { items: [], unavailable: [] } })),
 ];

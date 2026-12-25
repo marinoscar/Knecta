@@ -597,7 +597,7 @@ export class SemanticModelsService {
    * suite): it need not have been tested by a person. `allowTakenName` lets such
    * a caller build a new model next to the one of the same name it will replace.
    */
-  async startRun(dto: CreateRunDto, userId: string, options: { trustedConnections?: boolean; allowTakenName?: boolean } = {}) {
+  async startRun(dto: CreateRunDto, userId: string, options: { trustedConnections?: boolean; allowTakenName?: boolean; partOfJob?: boolean } = {}) {
     // The DTO holds exactly one of the two forms
     const selection = normalizeSelection(dto.selection ?? selectionOfLegacyBody(dto as LegacySelection));
     assertSelectionSize(selection);
@@ -644,6 +644,7 @@ export class SemanticModelsService {
       userId,
       severalConnections: sources.length > 1,
       allowSecond: options.allowTakenName,
+      partOfJob: options.partOfJob,
       data: {
         ...runSelectionColumns(selection),
         name: dto.name,

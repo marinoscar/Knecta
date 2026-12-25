@@ -15,6 +15,7 @@ import { CardSkeleton, EmptyState, ErrorBanner, statusLabel } from '../../../ui'
 import { OUTCOME_CHIP, runTitleDate } from './runReport';
 import { RunReportView } from './RunReportView';
 import { RunProgressView } from './RunProgressView';
+import type { RunEnd } from './useFollowRun';
 
 export interface RunReportTabProps {
   model: Pick<SemanticModel, 'id' | 'specVersion' | 'specValid' | 'sources'>;
@@ -49,8 +50,8 @@ export function RunReportTab({ model, metricCounts, canWrite, onRetryTable, retr
     };
   }, [model.id, reload]);
 
-  const onEnded = useCallback((ended: RunWithReport) => {
-    setRuns((rs) => (rs ? rs.map((r) => (r.id === ended.id ? ended : r)) : rs));
+  const onEnded = useCallback(({ run: ended }: RunEnd) => {
+    if (ended) setRuns((rs) => (rs ? rs.map((r) => (r.id === ended.id ? ended : r)) : rs));
     setReload((k) => k + 1);
   }, []);
 
@@ -92,7 +93,7 @@ export function RunReportTab({ model, metricCounts, canWrite, onRetryTable, retr
         </FormControl>
       )}
       {isRunLive(selected.status) ? (
-        <RunProgressView key={selected.id} run={selected} onEnded={onEnded} />
+        <RunProgressView key={selected.id} runId={selected.id} run={selected} onEnded={onEnded} />
       ) : (
         <RunReportView
           run={selected}

@@ -12,6 +12,7 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import { JobClaimLostError } from '../../common/jobs/job-claim';
 import { JobRecorder } from '../../common/jobs/job-recorder';
 import { JobRunner, type HeldJob, type JobRun } from '../../common/jobs/job-runner';
+import { PERMISSIONS } from '../../common/constants/roles.constants';
 import type { DeleteHooks } from '../../common/jobs/row-batches';
 import { withRetries } from '../../common/jobs/step-retry';
 import { errorKind } from '../../common/utils/error-kind';
@@ -127,6 +128,7 @@ export class OntologyDeletionService implements OnApplicationBootstrap, OnModule
       release: (claims) => Promise.all((claims as Run[]).map((run) => this.release(run))),
       // Each one is logged when it goes on: a round ends with the last of them
       swept: () => undefined,
+      mine: { permission: PERMISSIONS.ONTOLOGIES_READ, listMine: (query) => this.store.mine(query) },
     });
   }
 
@@ -195,7 +197,7 @@ export class OntologyDeletionService implements OnApplicationBootstrap, OnModule
   async deleteAndWait(ontologyId: string, userId: string): Promise<void> {
     let claim: DeletionClaim | null = null;
     try {
-      claim = await this.store.claim(ontologyId, userId);
+      claim = await this.store.claim(ontologyId, userId, null);
     } catch (error) {
       if (!isOntologyDeleting(error)) throw error;
     }

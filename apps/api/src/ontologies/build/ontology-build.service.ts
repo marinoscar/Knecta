@@ -13,11 +13,14 @@ import { randomUUID } from 'crypto';
 import { rowHooks } from '../../common/jobs/job-recorder';
 import { JobRunner } from '../../common/jobs/job-runner';
 import { JOB_STARTER_SELECT, type JobStarter } from '../../common/jobs/job-steps';
+import { LIVE_FIRST, type MyJobRow, type MyJobsQuery } from '../../common/jobs/my-jobs';
+import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { PrismaService } from '../../prisma/prisma.service';
 import { assertNotDeleting } from '../deletion/deletion-guard';
 import { abandoned, CLAIM_STALE_MS } from '../worker-claim';
 import { errorClass } from './build-error-code';
 import {
+  buildProgressView,
   CREATION_INTERRUPTED_MESSAGE,
   initialSteps,
   interruptedBuild,
@@ -150,7 +153,33 @@ export class OntologyBuildService implements OnApplicationBootstrap, OnModuleDes
         }
         await this.failWithoutBuild();
       },
+      mine: { permission: PERMISSIONS.ONTOLOGIES_READ, listMine: (query) => this.mine(query) },
     });
+  }
+
+  private async mine({ userId, since, take }: MyJobsQuery): Promise<MyJobRow[]> {
+    const rows = await this.prisma.ontologyBuild.findMany({
+      where: { startedByUserId: userId, OR: [{ status: 'running' }, { finishedAt: { gte: since } }] },
+      orderBy: { finishedAt: LIVE_FIRST },
+      take,
+      select: {
+        ontologyId: true,
+        kind: true,
+        status: true,
+        steps: true,
+        startedAt: true,
+        finishedAt: true,
+        updatedAt: true,
+        startedByUser: JOB_STARTER_SELECT,
+        ontology: { select: { name: true, status: true } },
+      },
+    });
+    return rows.map(({ ontologyId: id, ontology, ...row }) => ({
+      id,
+      subject: { kind: 'ontology', id, name: ontology.name },
+      progress: buildProgressView(row, ontology.status),
+      href: `/ontologies/${id}`,
+    }));
   }
 
   /**
@@ -163,7 +192,7 @@ export class OntologyBuildService implements OnApplicationBootstrap, OnModuleDes
   }
 
   /** Claims an ontology for a rebuild. 404 when it is gone, 409 `ONTOLOGY_BUILDING` while a build of it runs. */
-  async claimRebuild(ontologyId: string, userId: string): Promise<BuildClaim> {
+  async claimRebuild(ontologyId: string, userId: string | null): Promise<BuildClaim> {
     const snapshot = newBuild(ontologyId, 'rebuild', userId);
     const startedByUser = await this.whileIdle(ontologyId, 'Ontology graph is already being built', (tx) =>
       this.startFull(tx, snapshot),
@@ -180,7 +209,7 @@ export class OntologyBuildService implements OnApplicationBootstrap, OnModuleDes
    * and a restart cut a later one short: its row never got the counts and the
    * model hash of that graph, so nothing says which model it was built from.
    */
-  async claimRetry(ontologyId: string, userId: string): Promise<BuildClaim> {
+  async claimRetry(ontologyId: string, userId: string | null): Promise<BuildClaim> {
     const snapshot = newBuild(ontologyId, 'retry', userId);
     const claim = await this.whileIdle(ontologyId, 'A build of this ontology is already running', async (tx, { status, build }) => {
       // `running` here is a build whose last write was lost (see `isRunning`).

@@ -62,7 +62,7 @@ The notification system uses a symmetric architecture with parallel channel regi
 │  Browser Notification API (native OS notifications)              │
 │                                                                   │
 │  Integration Points:                                             │
-│  - AgentLog: run_complete, run_error                             │
+│  - RunProgressView: a run completed or failed                    │
 │  - useDataChat: message_complete, message_error                  │
 │  - FirstRun (home): permission opt-in                            │
 │  - HomePage, DataAgentPage: first ontology ready                 │
@@ -87,9 +87,9 @@ The notification system uses a symmetric architecture with parallel channel regi
 
 ```
 1. LangGraph agent completes run
-2. SSE emits 'run_complete' event
-3. AgentLog.tsx receives event
-4. AgentLog calls notify({ title, body, module, severity, clickUrl })
+2. The polled run (GET /semantic-models/runs/:runId) says completed
+3. useFollowRun tells RunProgressView the end, once
+4. RunProgressView calls notify({ title, body, module, severity, clickUrl })
 5. NotificationContext generates ID + timestamp
 6. NotificationService.notify() dispatches to all available channels
 7. BrowserNotificationChannel checks document.hidden
@@ -231,44 +231,16 @@ The permission is requested only when the user ticks **Notify me in this browser
 ![Home during first-run setup with the browser notification checkbox under the question box](../ux/screenshots/web-home-first-run-desktop-dark.png)
 *First-run home with the notification opt-in (sample data).*
 
-#### 2. AgentLog.tsx (Semantic Model Generation)
+#### 2. RunProgressView.tsx (Semantic Model Generation)
 
-**File**: `apps/web/src/components/semantic-models/AgentLog.tsx`
+**File**: `apps/web/src/components/semantic-models/runs/RunProgressView.tsx`
 
-**SSE Events**:
-- `run_complete`: Success notification with semantic model link
-- `run_error`: Error notification with failure message
+The end comes from the polled run, once, whether or not its event stream was connected. With `notifies` (the wizard and the regeneration dialog) the view tells it:
 
-**Implementation**:
-```typescript
-const { notify } = useNotifications();
-const notifyRef = useRef(notify);
-notifyRef.current = notify;
+- `completed`: "Semantic Model Ready", with a link to the model's Run report tab; `warning` when tables were skipped
+- `failed`: "Model Generation Failed", with the reason
 
-// In SSE event handler
-case 'run_complete':
-  notifyRef.current({
-    title: event.semanticModelId ? 'Semantic Model Ready' : 'Model Generation Complete',
-    body: event.failedTables?.length
-      ? `Generated with ${event.failedTables.length} table(s) skipped.`
-      : `Generated successfully${event.duration ? ` in ${Math.floor(event.duration / 1000)}s` : ''}.`,
-    module: 'semantic-models',
-    severity: event.failedTables?.length ? 'warning' : 'success',
-    clickUrl: event.semanticModelId ? runReportPathOf(event.semanticModelId) : undefined,
-  });
-  break;
-
-case 'run_error':
-  notifyRef.current({
-    title: 'Model Generation Failed',
-    body: event.message || 'An error occurred during generation.',
-    module: 'semantic-models',
-    severity: 'error',
-  });
-  break;
-```
-
-**Why `notifyRef`**: Prevents stale closure issues in SSE event handler (event listener persists across re-renders).
+A cancelled or deleted run sends none.
 
 #### 3. useDataChat.ts (Data Agent Analysis)
 
@@ -1213,7 +1185,7 @@ This will dispatch to all enabled channels (Console, Slack, etc.).
 - `apps/web/src/types/index.ts` - AppNotification, NotificationModule, NotificationSeverity types
 
 **Integration Points**:
-- `apps/web/src/components/semantic-models/AgentLog.tsx` - Semantic model run notifications
+- `apps/web/src/components/semantic-models/runs/RunProgressView.tsx` - Semantic model run notifications
 - `apps/web/src/hooks/useDataChat.ts` - Data agent analysis notifications
 - `apps/web/src/components/home/FirstRun.tsx` - Permission opt-in
 - `apps/web/src/pages/HomePage.tsx`, `DataAgentPage.tsx` - First ontology ready

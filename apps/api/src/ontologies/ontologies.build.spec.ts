@@ -163,7 +163,8 @@ describe('OntologiesService: the steps of a build', () => {
     const result = await t.create();
 
     expect(result).toMatchObject({ status: 'ready', nodeCount: 30, build: { kind: 'create', status: 'completed', percent: 100 } });
-    expect(t.buildRow).toMatchObject({ status: 'completed', startedByUserId: USER, finishedAt: expect.any(String) });
+    // Part of the job of its caller (#830); one of its own names the person
+    expect(t.buildRow).toMatchObject({ status: 'completed', startedByUserId: null, finishedAt: expect.any(String) });
     expect(t.buildRow.steps.map((s: BuildStep) => [s.key, s.state, s.done, s.total])).toEqual([
       ['load_graph', 'done', 30, 30],
       ['embed_graph', 'done', 29, 29],
@@ -308,6 +309,7 @@ describe('OntologiesService: the steps of a build', () => {
     expect(answer).toMatchObject({ status: 'creating', build: { kind: 'create', status: 'running', percent: 0, stepIndex: 1, stepCount: 5 } });
     while ((t.service as any).runningBuilds.size > 0) await new Promise((r) => setImmediate(r));
     expect(t.row.status).toBe('ready');
+    expect(t.buildRow.startedByUserId).toBe(USER);
   });
 
   it('rebuild: the report holds counts, ids and concept names, never a question or an error', async () => {
@@ -332,7 +334,7 @@ describe('OntologiesService: the steps of a build', () => {
     expect(answer).toMatchObject({ status: 'creating', build: { kind: 'rebuild', status: 'running', percent: 0, report: null } });
     await t.idle();
     expect(t.row.status).toBe('ready');
-    expect(t.buildRow.status).toBe('completed');
+    expect(t.buildRow).toMatchObject({ status: 'completed', startedByUserId: USER });
   });
 
   it('a rebuild that throws outside its steps never stays creating', async () => {

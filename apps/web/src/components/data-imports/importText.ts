@@ -15,6 +15,8 @@ const STEP: Record<ImportStepKey, { title: string; detail: string; unit: string 
 
 const stepWords = (key: string) => STEP[key as ImportStepKey] ?? { title: 'Work on the file', detail: '', unit: null };
 
+export const importStepTitle = (key: string): string => stepWords(key).title;
+
 export const IMPORT_TEXT = {
   connectionLost: `This does not stop the import. ${CATCHES_UP}`,
   footer: 'You can leave this page or close the browser: the import continues. If Knecta restarts, the import stops and you can try it again.',

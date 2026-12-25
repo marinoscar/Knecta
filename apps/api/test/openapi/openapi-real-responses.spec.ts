@@ -319,6 +319,51 @@ describe('Real responses match the API reference', () => {
     });
   });
 
+  it('my jobs: one of each type, and a type that fails', async () => {
+    const starter = { id: OTHER, displayName: 'Lucía Herrera', providerDisplayName: null };
+    const mine = { startedByUser: starter, ontology: { name: 'Ventas', status: 'ready' } };
+    db.ontologyBuild.findMany.mockResolvedValue([heldRow('OntologyBuild', { ...mine, status: 'running', steps: [] })]);
+    db.ontologyDeletion.findMany.mockResolvedValue([heldRow('OntologyDeletion', { ...mine, status: 'stopped', errorCode: 'internal', steps: [] })]);
+    db.ontologyDoctorRun.findMany.mockResolvedValue([heldRow('OntologyDoctorRun', { ...mine, trigger: 'manual', status: 'running', progress: { steps: [] } })]);
+    db.semanticModelRun.findMany.mockResolvedValue([
+      heldRow('SemanticModelRun', { name: 'Clientes', status: 'executing', progress: { steps: [], failedTables: ['public.x'] }, createdByUser: starter, semanticModel: null }),
+    ]);
+    db.semanticModelSuggestionJob.findMany.mockResolvedValue([
+      heldRow('SemanticModelSuggestionJob', { status: 'running', steps: [], result: {}, user: starter, semanticModel: { id: ID, name: 'Clientes' } }),
+    ]);
+    db.dataImportRun.findMany.mockResolvedValue([
+      heldRow('DataImportRun', { status: 'converting', progress: { steps: [], rowsDone: 3 }, createdByUser: starter, import: { id: ID, name: 'Pagos' } }),
+    ]);
+    db.semanticModelDeletion.findMany.mockResolvedValue([
+      heldRow('SemanticModelDeletion', { status: 'running', steps: [], startedByUser: starter, semanticModel: { name: 'Clientes' } }),
+    ]);
+    const suiteJob = { install: { suiteKey: 'knecta-fixture' }, status: 'running', steps: [], startedByUser: starter };
+    const suiteKind = { install: { kind: 'install', slot: 'suite' }, generate: { kind: 'generate', slot: 'generated' }, pack_install: { kind: 'pack_install', slot: 'suite' } };
+    db.benchmarkSuiteJob.findMany.mockImplementation(async ({ where }: any) =>
+      Object.values(suiteKind).filter(({ kind }) => where.kind.in.includes(kind)).map((columns) => heldRow('BenchmarkSuiteJob', { ...suiteJob, ...columns })),
+    );
+    db.benchmarkCheckRun.findMany.mockResolvedValue([heldRow('BenchmarkCheckRun', { suiteKey: 'knecta-fixture', status: 'running', steps: [], startedByUser: starter })]);
+    db.ontologyValueRefresh.findMany.mockRejectedValue(new Error('down'));
+    const { data } = await matches('get', '/api/jobs/mine', 200);
+    expect(data.items.map((job: any) => job.type).sort()).toEqual([
+      'benchmark_checks',
+      'benchmark_generated',
+      'benchmark_public_pack',
+      'benchmark_suite',
+      'data_import_run',
+      'doctor_check_up',
+      'ontology_build',
+      'ontology_deletion',
+      'semantic_model_deletion',
+      'semantic_model_run',
+      'synonym_suggestions',
+    ]);
+    expect(data.unavailable).toEqual(['value_refresh']);
+
+    db.ontologyValueRefresh.findMany.mockResolvedValue([heldRow('OntologyValueRefresh', { ...mine, status: 'running', steps: [] })]);
+    expect((await matches('get', '/api/jobs/mine', 200)).data.items).toHaveLength(12);
+  });
+
   describe('Ontology Doctor', () => {
     const base = '/api/ontologies/{id}/doctor';
     const counts = { breaking: 1, degraded: 0, inconclusive: 0, info: 0 };

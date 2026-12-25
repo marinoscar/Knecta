@@ -13,6 +13,7 @@ import {
   stepIndexOf,
   toStartedBy,
   weightedPercent,
+  type JobProgressView,
   type JobStarter,
   type JobStepState,
 } from '../../common/jobs/job-steps';
@@ -155,6 +156,19 @@ export function toBuildView(row: BuildRow | null | undefined, ontologyStatus?: s
       canCancel: false,
       canRetry: (row.status === 'failed' || row.status === 'partial') && ontologyStatus !== 'deleting',
     }),
+  };
+}
+
+/** The same build as the view every job has. */
+export function buildProgressView(row: BuildRow & { updatedAt: Date }, ontologyStatus?: string): JobProgressView {
+  const { report: _, startedAt, finishedAt, updatedAt, ...view } = toBuildView(row, ontologyStatus)!;
+  return {
+    ...view,
+    startedAt: startedAt.toISOString(),
+    finishedAt: finishedAt?.toISOString() ?? null,
+    updatedAt: updatedAt.toISOString(),
+    // A build keeps no code of its own: the step that failed has it
+    errorCode: view.status === 'running' ? null : (view.steps.find((step) => step.state === 'failed')?.errorCode ?? null),
   };
 }
 

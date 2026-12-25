@@ -559,8 +559,9 @@ Work runs inside the API process; there is no job queue or worker container.
 | `job-recorder.ts` | Writes progress (at most once a second, and on every step change) and the end of the job |
 | `job-sweep.ts` | One timer, at start-up and every 30 s: asks each registered job type to end or resume its abandoned rows |
 | `job-runner.ts` | `JobRunner`: starts the work outside the request, cancels it, gives its rows back on shutdown |
+| `my-jobs.ts` | What a type gives as `mine` in its registration, so that `GET /api/jobs/mine` (`src/jobs/`, #830) lists a person's own jobs of it |
 
-Ontology build and deletion and data import runs run on it. Semantic model runs, answers and import runs register through `live-rows.ts` (#819) for the sweep and the shutdown; the work of model runs and answers is still inside a request. The other work in the table above has its own mechanics until it is moved.
+Every job in the table above starts through it, except a Data Agent answer, whose work is inside its stream request, and a benchmark, whose runner resumes it from its stored trials. Answers and import runs register through `live-rows.ts` (#819) for the sign of life, the sweep and the shutdown.
 
 `test/architecture/background-jobs.spec.ts` lets background work start only through `JobRunner.start`. It lists the few small promises that are no job, each with its reason. It reads code without types, so it misses a promise that is neither awaited, marked `void` nor followed by `.then`, `.catch` or `.finally`.
 
@@ -586,7 +587,7 @@ To cancel, the route writes a flag into the row (202) and calls `jobs.cancel(typ
 
 `JobSteps.view(row, { cancel, retry })` returns `JobProgressView` (response schema: `JobProgressSchema` in `common/jobs/job-progress.responses.ts`): `kind`, `status` (`queued`, `running`, `completed`, `partial`, `failed`, `stopped`, `cancelled`), `percent`, `stepIndex`, `stepCount`, `steps[]` (`key`, `state`, `done`, `total`, `errorCode`), `startedAt`, `finishedAt`, `updatedAt`, `startedBy` (`{ id, name }`, never an email), `errorCode`, `canCancel` and `canRetry`. `canCancel` and `canRetry` say what the state of the job and its object allows, not what the reader may do: the route checks the permission, and so does the page before it shows a button. Steps hold keys, codes and counts only.
 
-The data import run routes return it as `progress`, with a few more fields. The [`build`](API.md#the-build-object-ob4) and [`deletion`](API.md#the-deletion-object-744) objects of an ontology keep their own shapes and add `updatedAt`, `canCancel`, `canRetry` and, for `build`, `startedBy`.
+`GET /api/jobs/mine` returns this shape for every type. The data import run routes return it as `progress`, with a few more fields. The [`build`](API.md#the-build-object-ob4) and [`deletion`](API.md#the-deletion-object-744) objects of an ontology keep their own shapes and add `updatedAt`, `canCancel`, `canRetry` and, for `build`, `startedBy`.
 
 #### Adding a job
 
@@ -594,6 +595,7 @@ The data import run routes return it as `progress`, with a few more fields. The 
 2. One `JobSteps` constant: the step keys, their weights and the codes.
 3. Register the type once, in the service's constructor. No line in `main.ts`.
 4. Start it from the request, and return `STEPS.view(row, ...)` from the `GET`.
+5. Give the registration a `mine`: the permission to read its subject, and one bounded query of a person's own jobs. `test/my-jobs.integration.spec.ts` fails for a type without it that is not on its list of exceptions.
 
 ```ts
 const REFRESH = 'value_refresh'; // illustrative: `prisma.job` is not a real table

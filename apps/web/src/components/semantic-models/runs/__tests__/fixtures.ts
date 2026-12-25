@@ -1,4 +1,6 @@
 /** Runs and reports of the run report tests (and the screenshot script's shapes). Names and counts only. */
+import type { RunProgress } from '../../../../services/semanticModelRunProgress';
+import type { JobProgressStep } from '../../../../types/jobProgress';
 import type { RunWithReport, SemanticModelRunReport } from '../../../../services/semanticModelRuns';
 
 export const PHASES_DONE: SemanticModelRunReport['phases'] = [
@@ -87,6 +89,61 @@ export const FAILED_REPORT: SemanticModelRunReport = {
   review: { ran: false, skippedReason: 'fatal_validation_issues', findings: [] },
   phases: PHASES_DONE.filter((p) => p.name !== 'propose_metrics').map((p) => (p.name === 'validate_model' ? { ...p, status: 'failed' } : p)),
 };
+
+const STEP_KEYS = ['profile_tables', 'describe_datasets', 'prove_relationships', 'suggest_domains', 'check_metrics', 'verify_and_save'];
+
+export interface ProgressAt extends Partial<Omit<RunProgress, 'steps'>> {
+  /** The step the run is in; the ones before it are done. */
+  at?: string;
+  /** With `cross_source_relationships`. */
+  across?: boolean;
+  /** Per step key, what differs. */
+  steps?: Record<string, Partial<JobProgressStep>>;
+}
+
+/** The `progress` of a run as the API answers it (#821): by default one that describes its tables. */
+export function progressAt({ at = 'describe_datasets', across = false, steps = {}, ...over }: ProgressAt = {}): RunProgress {
+  const keys = across ? [...STEP_KEYS.slice(0, 3), 'cross_source_relationships', ...STEP_KEYS.slice(3)] : STEP_KEYS;
+  const index = keys.indexOf(at);
+  return {
+    kind: 'generate',
+    status: 'running',
+    percent: 31,
+    stepIndex: index + 1,
+    stepCount: keys.length,
+    steps: keys.map((key, i) => ({ key, state: i < index ? 'done' : i === index ? 'running' : 'waiting', done: null, total: null, errorCode: null, ...steps[key] })),
+    startedAt: '2026-12-21T09:14:00Z',
+    finishedAt: null,
+    updatedAt: '2026-12-21T09:18:12Z',
+    startedBy: { id: 'u-maria', name: 'María López' },
+    errorCode: null,
+    canCancel: true,
+    canRetry: false,
+    failedTables: [],
+    tokensUsed: { prompt: 0, completion: 0, total: 0 },
+    ...over,
+  };
+}
+
+/** A run that works: 46 of its 120 tables are described, and two failed. */
+export const COUNTS = { profile_tables: { done: 120, total: 120 }, describe_datasets: { done: 46, total: 120 } };
+export function liveRun(at: ProgressAt = {}, over: Partial<RunWithReport> = {}): RunWithReport {
+  return run({
+    status: 'executing',
+    semanticModelId: null,
+    report: null,
+    completedAt: null,
+    progress: progressAt({ steps: COUNTS, failedTables: ['public.returns', 'public.refunds'], ...at }),
+    ...over,
+  });
+}
+/** The same run, ended without a model. */
+export function stoppedRun(status: 'failed' | 'cancelled', at: ProgressAt = {}, over: Partial<RunWithReport> = {}): RunWithReport {
+  return liveRun(
+    { status, finishedAt: '2026-12-21T09:20:00Z', canCancel: false, ...at },
+    { status, completedAt: '2026-12-21T09:20:00Z', ...over },
+  );
+}
 
 export function run(over: Partial<RunWithReport> = {}): RunWithReport {
   return {

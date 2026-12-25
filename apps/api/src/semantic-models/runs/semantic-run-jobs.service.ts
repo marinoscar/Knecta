@@ -5,6 +5,8 @@ import { JobClaimLostError } from '../../common/jobs/job-claim';
 import { rowHooks, type RecorderHooks } from '../../common/jobs/job-recorder';
 import { JobRunner } from '../../common/jobs/job-runner';
 import { JOB_STARTER_SELECT, type JobOutcome } from '../../common/jobs/job-steps';
+import { LIVE_FIRST, type MyJobRow, type MyJobsQuery } from '../../common/jobs/my-jobs';
+import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { ago, NO_HEARTBEAT_STALE_MS, NOT_STARTED_STALE_MS } from '../../common/jobs/job-timing';
 import { heartbeatStopped, LEFT_BEHIND_MESSAGE, SWEEP_BATCH, type LeftBehindCode } from '../../common/jobs/live-rows';
 import { errorKind } from '../../common/utils/error-kind';
@@ -18,7 +20,7 @@ import { loadRegenerationContext, RegeneratedModelGoneError } from '../regenerat
 import { selectionOfRun } from '../sources/run-selection';
 import { RunUsageCounter } from '../utils/run-usage';
 import { RunRecorder, type RunState } from './run-recorder';
-import { interruptedProgress, newRunSteps, NO_EXTRAS, storedProgress, type RunCode } from './run-steps';
+import { interruptedProgress, newRunSteps, NO_EXTRAS, runProgressView, storedProgress, type RunCode } from './run-steps';
 
 export const SEMANTIC_MODEL_RUN = 'semantic_model_run';
 
@@ -44,6 +46,8 @@ export interface NewRun {
   auditMeta: Prisma.InputJsonObject;
   /** Not for a caller inside Knecta that asks for one run after the other on purpose. */
   allowSecond?: boolean;
+  /** Part of another job of this person, which stands for it in their list of jobs (#830): the run names no starter, its audit row does. */
+  partOfJob?: boolean;
 }
 
 /** What the work leaves for whoever waits for it. */
@@ -85,7 +89,37 @@ export class SemanticRunJobs {
       // Nobody goes on with these: they end now, not when their heartbeat is old
       release: (claims) =>
         Promise.all(claims.map(({ id, token }) => this.endLeftBehind(id, 'interrupted', { status: RUNNING, claimToken: token }))),
+      mine: { permission: PERMISSIONS.SEMANTIC_MODELS_READ, listMine: (query) => this.mine(query) },
     });
+  }
+
+  private async mine({ userId, since, take }: MyJobsQuery): Promise<MyJobRow[]> {
+    const rows = await this.prisma.semanticModelRun.findMany({
+      where: { createdByUserId: userId, OR: [{ status: { in: [...LIVE_RUN_STATUSES] } }, { completedAt: { gte: since } }] },
+      orderBy: { completedAt: LIVE_FIRST },
+      take,
+      select: {
+        id: true,
+        name: true,
+        status: true,
+        // Tells a generation from a regeneration
+        plan: true,
+        progress: true,
+        startedAt: true,
+        completedAt: true,
+        createdAt: true,
+        updatedAt: true,
+        createdByUser: JOB_STARTER_SELECT,
+        semanticModel: { select: { id: true, name: true } },
+      },
+    });
+    return rows.map((run) => ({
+      id: run.id,
+      // Without a model, not made yet or deleted, the run still has the name it was given
+      subject: { kind: 'semantic_model', id: run.semanticModel?.id ?? null, name: run.semanticModel?.name ?? run.name },
+      progress: runProgressView(run),
+      href: `/semantic-models/runs/${run.id}`,
+    }));
   }
 
   // ─── Start ────────────────────────────────────────────────────────────────
@@ -95,7 +129,7 @@ export class SemanticRunJobs {
    * live already: of the same model, or, for a new model, of the same person
    * and name. So a request whose answer was lost can be sent again.
    */
-  async start({ userId, data, severalConnections, auditMeta, allowSecond }: NewRun) {
+  async start({ userId, data, severalConnections, auditMeta, allowSecond, partOfJob }: NewRun) {
     const now = new Date();
     const claimToken = randomUUID();
     const steps = newRunSteps(data.selectedTables.length, severalConnections);
@@ -110,7 +144,7 @@ export class SemanticRunJobs {
           startedAt: now,
           heartbeatAt: now,
           claimToken,
-          createdByUserId: userId,
+          createdByUserId: partOfJob ? null : userId,
         },
         include: { createdByUser: JOB_STARTER_SELECT },
       });
