@@ -3,7 +3,8 @@
  * summary (the `verified` and `model` filters, paging, exclusions, what a row
  * reads out of the metadata), `toVerify` against the list, and one answer for
  * an administrator and a reviewer. And Insights (ANS.7, #978): its SQL, the
- * exclusions, the bounds of the period and every count.
+ * exclusions, the bounds of the period and every count. And the history window
+ * (ANS.4, #975) on all of them.
  *
  * Opt-in: runs only when ANSWERS_IT_DATABASE names a database with all
  * migrations applied, on the server given by POSTGRES_HOST / POSTGRES_PORT /
@@ -20,6 +21,7 @@ import { Prisma, PrismaClient } from '@prisma/client';
 import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { AnswersService } from '../src/data-agent/answers/answers.service';
 import { answersInsightsQuerySchema, answersListQuerySchema } from '../src/data-agent/answers/dto/answers-query.dto';
+import { isoWeekStart } from '../src/data-agent/answers/insights';
 import { DiagnosticsExportService } from '../src/data-agent/diagnostics/diagnostics-export.service';
 import { DiagnosticsService } from '../src/data-agent/diagnostics/diagnostics.service';
 import { VerifiedQueryAnswersService } from '../src/ontologies/verified-queries/verified-query-answers.service';
@@ -33,6 +35,8 @@ describeIfDb('Answers on PostgreSQL (integration)', () => {
 
   let prisma: PrismaClient;
   let service: AnswersService;
+  /** `dataAgent.diagnostics.retentionDays`; 0 is no history window. */
+  let retentionDays = 0;
 
   const run = randomUUID().slice(0, 8);
   const admin = randomUUID();
@@ -105,7 +109,9 @@ describeIfDb('Answers on PostgreSQL (integration)', () => {
     prisma = new PrismaClient({ datasourceUrl: url });
     const db = prisma as unknown as PrismaService;
     const owners = new DiagnosticsExportService(db, new DiagnosticsService(db));
-    service = new AnswersService(db, owners, new VerifiedQueryAnswersService(db));
+    service = new AnswersService(db, owners, new VerifiedQueryAnswersService(db), {
+      getSettings: async () => ({ dataAgent: { diagnostics: { retentionDays } } }),
+    } as any);
 
     for (const [userId, name, displayName] of [
       [admin, 'admin', 'Sofía Morales'],
@@ -410,6 +416,107 @@ describeIfDb('Answers on PostgreSQL (integration)', () => {
       expect(await count()).toBe(0);
       await insights(JANUARY);
       expect(await count()).toBe(0);
+    });
+  });
+
+  describe('the history window', () => {
+    const DAY = 86_400_000;
+    const ontologyD = randomUUID();
+    const chat5 = randomUUID();
+    const now = Date.now();
+    const ago = (days: number) => new Date(now - days * DAY);
+    /** Days before now of each answer. The window is 30 days. */
+    const ages = { recent: 1, edge: 29.9, justOld: 30.1, old: 45, kept: 50, keptEarlier: 80 };
+    const answerId = Object.fromEntries(Object.keys(ages).map((name) => [name, randomUUID()])) as Record<keyof typeof ages, string>;
+    const nameById = (messageId: string) => (Object.keys(ages) as Array<keyof typeof ages>).find((k) => answerId[k] === messageId);
+    const listed = async (q: Record<string, unknown> = {}) => (await list(q, ontologyD)).items.map((i) => nameById(i.messageId));
+    const reader = { id: admin, email: 'x@example.test', roles: [], permissions: ['data_agent:diagnostics'], isActive: true };
+
+    beforeAll(async () => {
+      await prisma.ontology.create({ data: { id: ontologyD, name: `ans975-${run}`, semanticModelId } });
+      await prisma.dataChat.create({ data: { id: chat5, name: 'ans975', ontologyId: ontologyD, ownerId: owner1 } });
+      for (const [name, days] of Object.entries(ages) as Array<[keyof typeof ages, number]>) {
+        await prisma.dataChatMessage.create({
+          data: { id: answerId[name], chatId: chat5, role: 'assistant', status: 'complete', content: 'a', createdAt: ago(days) },
+        });
+        await prisma.dataAgentAnswerFeedback.create({
+          data: { messageId: answerId[name], chatId: chat5, ontologyId: ontologyD, userId: owner1, rating: 'up' },
+        });
+      }
+      for (const [name, keepTraces] of [['kept', true], ['keptEarlier', true], ['old', false]] as Array<[keyof typeof ages, boolean]>) {
+        await prisma.dataAgentAnswerReview.create({
+          data: { messageId: answerId[name], chatId: chat5, ontologyId: ontologyD, rootCause: 'other', keepTraces, createdById: admin, updatedById: admin },
+        });
+      }
+    });
+    beforeEach(() => {
+      retentionDays = 30;
+    });
+    afterEach(() => {
+      retentionDays = 0;
+    });
+
+    it('lists what is newer than the cutoff, and a kept answer only inside the period asked for', async () => {
+      expect(await listed()).toEqual(['recent', 'edge', 'kept', 'keptEarlier']);
+      expect(await listed({ from: ago(60).toISOString() })).toEqual(['recent', 'edge', 'kept']);
+      expect(await listed({ from: ago(48).toISOString() })).toEqual(['recent', 'edge']);
+      expect(await listed({ from: ago(60).toISOString(), to: ago(40).toISOString() })).toEqual(['kept']);
+      expect(await listed({ from: ago(10).toISOString() })).toEqual(['recent']);
+      expect(await listed({ page: 2, pageSize: 3 })).toEqual(['keptEarlier']);
+      const { historyFrom, total } = await list({}, ontologyD);
+      expect(total).toBe(4);
+      expect(Math.abs(historyFrom!.getTime() - ago(30).getTime())).toBeLessThan(120_000);
+      expect((await list({ from: ago(10).toISOString() }, ontologyD)).historyFrom).toBeNull();
+    });
+
+    it('0 is no window', async () => {
+      retentionDays = 0;
+      expect(await listed()).toEqual(['recent', 'edge', 'justOld', 'old', 'kept', 'keptEarlier']);
+      expect((await list({}, ontologyD)).historyFrom).toBeNull();
+      expect((await service.getAnswer(ontologyD, answerId.old, reader)).conversation).toHaveLength(6);
+    });
+
+    it('the list, the summary and Insights count the same answers for a period', async () => {
+      for (const days of [30, 0]) {
+        retentionDays = days;
+        for (const [from, to] of [[90, 0], [60, 0], [48, 0], [60, 40], [100, 85], [10, 0]]) {
+          const period = { from: ago(from).toISOString(), to: ago(to).toISOString() };
+          const { total } = await list(period, ontologyD);
+          const { cannotAnswer, ...counts } = await service.summary(ontologyD, answersInsightsQuerySchema.parse(period));
+          const { totals, weekly } = await service.insights(ontologyD, answersInsightsQuerySchema.parse(period));
+          expect(counts.answers).toBe(total);
+          expect(totals).toMatchObject(counts);
+          expect(weekly.reduce((n, w) => n + w.helpful, 0)).toBe(total);
+        }
+      }
+    });
+
+    it('Insights starts at the cutoff, and before it lists only the weeks of kept answers', async () => {
+      const { period, weekly, totals } = await service.insights(ontologyD, { from: ago(90), to: ago(0) });
+      expect(Math.abs(Date.parse(period.from) - ago(30).getTime())).toBeLessThan(120_000);
+      expect(totals.answers).toBe(4);
+      const cutoffWeek = isoWeekStart(new Date(period.from));
+      const before = weekly.filter((w) => Date.parse(w.weekStart) < cutoffWeek);
+      expect(before).toEqual(
+        [ages.keptEarlier, ages.kept].map((days) => ({
+          weekStart: new Date(isoWeekStart(ago(days))).toISOString().slice(0, 10),
+          helpful: 1,
+          notRight: 0,
+        })),
+      );
+      expect(weekly.length - before.length).toBeLessThanOrEqual(6);
+    });
+
+    it('one answer: 404 when older, open when kept, and older ones are left out of the conversation', async () => {
+      for (const name of ['justOld', 'old'] as const) {
+        const error: any = await service.getAnswer(ontologyD, answerId[name], reader).catch((e) => e);
+        expect(error).toBeInstanceOf(NotFoundException);
+        expect(error.getResponse()).toMatchObject({ code: 'ANSWER_OUTSIDE_HISTORY' });
+      }
+      for (const name of ['kept', 'edge'] as const) {
+        const { conversation } = await service.getAnswer(ontologyD, answerId[name], reader);
+        expect(conversation.map((c) => nameById(c.messageId))).toEqual(['keptEarlier', 'kept', 'edge', 'recent']);
+      }
     });
   });
 

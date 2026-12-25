@@ -15,6 +15,9 @@ export const DataAgentFeaturesSchema = component(
     diagnostics: z.object({
       enabled: z.boolean(),
     }).describe('Whether the diagnostics downloads are on (`dataAgent.diagnostics.enabled`).'),
+    feedback: z.object({
+      enabled: z.boolean(),
+    }).describe('Whether an answer can be rated (`dataAgent.feedback.enabled`).'),
   }),
 );
 

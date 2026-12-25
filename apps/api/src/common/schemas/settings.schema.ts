@@ -763,15 +763,19 @@ export type DataAgentLlmSettings = z.infer<typeof dataAgentLlmSettingsSchema>;
 
 /**
  * Diagnostics (epic #514, DIAG.3 #517): the owner of a chat can download the
- * diagnostics of an answer or of the whole chat. Off: both download routes
- * answer 404 and `GET /api/data-agent/features` reports `diagnostics: { enabled: false }`.
+ * diagnostics of an answer or of the whole chat, and an administrator can read
+ * the answers of every user (Answers, epic #971). Off: the download routes and
+ * the administrator's Answers routes answer 404 and
+ * `GET /api/data-agent/features` reports `diagnostics: { enabled: false }`.
  * Recording `metadata.diagnostics` does not depend on this switch.
  *
  * `retentionDays` (DIAG.5, #519): the LLM traces of Data Agent answers
  * (`llm_traces` rows with a `message_id`) are deleted once older than this
  * many days, with `metadata.activity` of the same messages. 0 keeps
  * everything; otherwise 7-3650. Retention does not depend on `enabled`:
- * it is about storage, not about the downloads.
+ * it is about storage, not about the downloads. It is also the history window
+ * of the Answers routes (ANS.4, #975): they leave out older answers, except
+ * those a review keeps. No chat, message, rating or review is deleted by age.
  */
 export const DIAGNOSTICS_RETENTION_DAYS_DEFAULT = 90;
 
@@ -781,6 +785,16 @@ export const diagnosticsSettingsSchema = z.object({
 });
 
 export type DiagnosticsSettings = z.infer<typeof diagnosticsSettingsSchema>;
+
+/**
+ * Rating an answer in a chat (ANS.4, #975). Off: saving a rating answers 403
+ * `FEEDBACK_DISABLED` and `GET /api/data-agent/features` reports
+ * `feedback: { enabled: false }`. Stored ratings are kept and shown, and their
+ * owner can still remove them.
+ */
+export const feedbackSettingsSchema = z.object({
+  enabled: z.boolean().default(true),
+});
 
 export const dataAgentSettingsSchema = z.object({
   grounding: groundingSettingsSchema.default({}),
@@ -795,6 +809,7 @@ export const dataAgentSettingsSchema = z.object({
   activity: activitySettingsSchema.default({}),
   llm: dataAgentLlmSettingsSchema.default({}),
   diagnostics: diagnosticsSettingsSchema.default({}),
+  feedback: feedbackSettingsSchema.default({}),
 });
 
 export type DataAgentSettings = z.infer<typeof dataAgentSettingsSchema>;
@@ -825,6 +840,7 @@ export const dataAgentSettingsPatchSchema = z.object({
       retentionDays: traceRetentionDaysSchema.optional(),
     })
     .optional(),
+  feedback: feedbackSettingsSchema.partial().optional(),
 });
 
 /**

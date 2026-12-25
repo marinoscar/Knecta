@@ -546,7 +546,7 @@ No model call and no prompt change, so answers are the same either way and no be
 | Key | Default | Issue | When on | When off |
 |-----|---------|-------|---------|----------|
 | `diagnostics.enabled` | `true` | DIAG.3, #517; ANS.4, #975 | Answers for administrators and diagnostics downloads: the Answers routes and the administrator diagnostics routes work, the owner of a chat can download diagnostics, and `GET /api/data-agent/features` reports `diagnostics: { enabled: true }`. | Those routes answer 404 (a reviewer can still open one answer with feedback or a review), `features` reports `false`, and nothing stored is deleted. |
-| `feedback.enabled` | `true` | ANS.4, #975; ANS.9, #980 | Chat answers offer Helpful, Not right and Request review, and `features` reports `feedback: { enabled: true }`. | The chat shows no buttons and saving a rating is refused. Stored ratings are kept. |
+| `feedback.enabled` | `true` | ANS.4, #975; ANS.9, #980 | Chat answers offer Helpful, Not right and Request review (the owner of the chat only), and `features` reports `feedback: { enabled: true }`. | The chat shows no buttons, saving a rating is refused (403 `FEEDBACK_DISABLED`) and `features` reports `false`. Stored ratings are kept and shown, and their owner can still remove them. |
 
 All of `dataAgent.diagnostics` and `dataAgent.feedback` is edited at Administration > Answers > Settings (ANS.9, #980; [ANSWERS.md](ANSWERS.md#settings)). `metadata.diagnostics` is recorded on each run whether `diagnostics.enabled` is on or off. PATCH merges the blocks: `{ "dataAgent": { "diagnostics": { "enabled": false } } }`. Behaviour: [ANSWERS.md](ANSWERS.md#settings-1) and [DATA_AGENT.md](DATA_AGENT.md#17-diagnostics).
 
@@ -556,9 +556,10 @@ All of `dataAgent.diagnostics` and `dataAgent.feedback` is edited at Administrat
 
 - **Deleted:** `llm_traces` rows with a `message_id` (web chat, MCP and benchmark trial answers), and `metadata.activity` of the same messages.
 - **Kept:** the messages, the rest of their metadata (context, signals, checks, SQL), feedback, benchmark trial rows and scorecards. Traces of semantic model generation runs are never deleted by age; those of suggestions and drafts have their own setting, `semanticModel.traces.retentionDays`.
-- **Exempt:** an answer whose review keeps its traces (`keep_traces`, DIAG2.3) until that is turned off or the review removed.
+- **Exempt:** an answer whose review keeps its traces (`keep_traces`, DIAG2.3) until that is turned off or the review removed. Such an answer is also exempt from the history window of Answers.
 - Retention runs whether `diagnostics.enabled` is on or off.
 - It is also the history window of Answers: older answers leave the Answers screens and downloads ([ANSWERS.md](ANSWERS.md#settings-1)).
+- No chat, message, rating or review is ever deleted by age.
 - A change applies from the next run. Raising the value does not bring deleted traces back.
 - PATCH merges the block: `{ "dataAgent": { "diagnostics": { "retentionDays": 180 } } }`. A stored block without the key uses 90. Details: [DATA_AGENT.md](DATA_AGENT.md#retention).
 

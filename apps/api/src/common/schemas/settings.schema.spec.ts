@@ -184,6 +184,8 @@ describe('dataAgent settings schema (DA2.6)', () => {
     llm: { callTimeoutSeconds: 120, callMaxSeconds: 300, degenerateOutputChars: 4000, maxOutputTokens: 16000 },
     // DIAG.3 (#517), DIAG.5 (#519)
     diagnostics: { enabled: true, retentionDays: 90 },
+    // ANS.4 (#975)
+    feedback: { enabled: true },
   };
 
   it('fills defaults, and old settings rows without dataAgent still parse', () => {
@@ -201,8 +203,16 @@ describe('dataAgent settings schema (DA2.6)', () => {
       activity,
       llm: { callTimeoutSeconds: 120, callMaxSeconds: 300, degenerateOutputChars: 4000, maxOutputTokens: 16000 },
       diagnostics: { enabled: true, retentionDays: 90 },
+      feedback: { enabled: true },
     });
     expect(systemSettingsSchema.parse({ ui: { allowUserThemeOverride: true }, features: {} }).dataAgent).toBeUndefined();
+  });
+
+  it('feedback can be switched off, in the full and patch schemas (ANS.4, #975)', () => {
+    expect(resolveDataAgentSettings({ feedback: { enabled: false } })).toEqual({ ...defaults, feedback: { enabled: false } });
+    expect(dataAgentSettingsPatchSchema.parse({ feedback: { enabled: false } })).toEqual({ feedback: { enabled: false } });
+    expect(dataAgentSettingsPatchSchema.parse({ feedback: {} })).toEqual({ feedback: {} });
+    expect(dataAgentSettingsPatchSchema.safeParse({ feedback: { enabled: 'no' } }).success).toBe(false);
   });
 
   it('an invalid stored block falls back to defaults', () => {
@@ -229,6 +239,7 @@ describe('dataAgent settings schema (DA2.6)', () => {
       activity,
       llm: { callTimeoutSeconds: 120, callMaxSeconds: 300, degenerateOutputChars: 4000, maxOutputTokens: 16000 },
       diagnostics: { enabled: true, retentionDays: 90 },
+      feedback: { enabled: true },
     });
     expect(() => dataAgentSettingsSchema.parse({ grounding: { maxDatasets: 51 } })).toThrow();
     expect(() => dataAgentSettingsSchema.parse({ verifiedQueries: { threshold: 1.5 } })).toThrow();

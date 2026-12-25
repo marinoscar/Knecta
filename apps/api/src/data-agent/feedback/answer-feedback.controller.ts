@@ -39,12 +39,13 @@ export class AnswerFeedbackController {
   @ApiOperation({
     summary: 'Rate an answer',
     description:
-      'Creates or replaces your feedback on one finished assistant message of your own chat. `down` needs a reason; `up` takes no reason or comment; the comment is at most 1,000 characters. `reviewRequested: true` puts it in the review queue (status `open`). Benchmark trial chats answer 409 BENCHMARK_CHAT_NO_FEEDBACK. Audited as data_agent.feedback_recorded (ids and the rating).',
+      'Creates or replaces your feedback on one finished assistant message of your own chat. `down` needs a reason; `up` takes no reason or comment; the comment is at most 1,000 characters. `reviewRequested: true` puts it in the review queue (status `open`). Benchmark trial chats answer 409 BENCHMARK_CHAT_NO_FEEDBACK. 403 FEEDBACK_DISABLED while dataAgent.feedback.enabled is off. Audited as data_agent.feedback_recorded (ids and the rating).',
   })
   @ApiParam({ name: 'chatId', type: String, format: 'uuid' })
   @ApiParam({ name: 'messageId', type: String, format: 'uuid' })
   @ApiData(AnswerFeedbackSchema, { description: 'Feedback saved' })
   @ApiResponse({ status: 400, description: 'Invalid body, or the message is not an answer' })
+  @ApiResponse({ status: 403, description: 'Missing data_agent:write, or feedback is switched off (FEEDBACK_DISABLED)' })
   @ApiResponse({ status: 404, description: 'Chat or message not found (or not your chat)' })
   @ApiResponse({ status: 409, description: 'Benchmark chat, or the answer is still being written (MESSAGE_NOT_FINISHED)' })
   async put(
@@ -59,7 +60,7 @@ export class AnswerFeedbackController {
   @Delete()
   @Auth({ permissions: [PERMISSIONS.DATA_AGENT_WRITE] })
   @HttpCode(HttpStatus.NO_CONTENT)
-  @ApiOperation({ summary: 'Remove your rating of an answer', description: 'Only for an answer in your own chat. Audited as data_agent.feedback_removed.' })
+  @ApiOperation({ summary: 'Remove your rating of an answer', description: 'Only for an answer in your own chat. Also while dataAgent.feedback.enabled is off. Audited as data_agent.feedback_removed.' })
   @ApiParam({ name: 'chatId', type: String, format: 'uuid' })
   @ApiParam({ name: 'messageId', type: String, format: 'uuid' })
   @ApiResponse({ status: 204, description: 'Removed' })

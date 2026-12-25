@@ -41,6 +41,8 @@ const NOBODY = user(['data_agent:read']);
 describe('AnswersService', () => {
   let prisma: any;
   let enabled: boolean;
+  /** `dataAgent.diagnostics.retentionDays`; 0 is no history window. */
+  let retentionDays: number;
   let service: AnswersService;
   /** Newest first, as the statement returns them. */
   let rows: any[];
@@ -53,6 +55,7 @@ describe('AnswersService', () => {
 
   beforeEach(() => {
     enabled = true;
+    retentionDays = 0;
     rows = [row('m2', 5), row('m1', 1)];
     feedback = [];
     reviews = [];
@@ -87,7 +90,9 @@ describe('AnswersService', () => {
       dataAgentVerifiedQuery: { findMany: jest.fn(async () => verifiedRows) },
       auditEvent: { create: jest.fn().mockResolvedValue({}) },
     };
-    service = new AnswersService(prisma, { isEnabled: async () => enabled } as any, new VerifiedQueryAnswersService(prisma));
+    service = new AnswersService(prisma, { isEnabled: async () => enabled } as any, new VerifiedQueryAnswersService(prisma), {
+      getSettings: async () => ({ dataAgent: { diagnostics: { retentionDays } } }),
+    } as any);
   });
 
   afterEach(() => jest.restoreAllMocks());
@@ -303,6 +308,88 @@ describe('AnswersService', () => {
       prisma.ontology.findUnique.mockResolvedValue(null);
       await expect(service.insights(ONTOLOGY, {})).rejects.toBeInstanceOf(NotFoundException);
       expect(prisma.$queryRaw).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('history window (ANS.4, #975)', () => {
+    const DAY = 86_400_000;
+    const NOW = new Date('2026-01-10T12:00:00Z');
+    const CUTOFF = new Date('2026-01-03T12:00:00Z');
+    const WINDOW = 'm.created_at >= ? OR';
+    const inScope = (): Array<{ windowed: boolean; values: any[] }> => prisma.$queryRaw.mock.calls.map(([sql]: any) => ({ windowed: sqlText(sql).includes(WINDOW), values: sql.values }));
+
+    beforeEach(() => {
+      retentionDays = 7;
+      prisma.dataChat = { findMany: jest.fn().mockResolvedValue([]) };
+      jest.useFakeTimers({ now: NOW, doNotFake: ['nextTick', 'setImmediate'] });
+      reviews = [{ ...review('kept'), keepTraces: true }];
+    });
+    afterEach(() => jest.useRealTimers());
+
+    it('limits the list, summary, Insights and both exports to the cutoff or a kept answer, and keeps the period asked for', async () => {
+      const from = new Date('2026-01-01T00:00:00Z');
+      const query = { from: from.toISOString() };
+      const page = await service.list(ONTOLOGY, 'caller', listQuery(query));
+      expect(page.historyFrom).toEqual(CUTOFF);
+      await service.summary(ONTOLOGY, { from });
+      await service.insights(ONTOLOGY, { from });
+      await service.export(ONTOLOGY, 'caller', { from, format: 'csv' });
+      await service.export(null, 'caller', { from, format: 'csv' });
+      // List and count, summary, Insights, and the ids and one page of each export
+      expect(inScope()).toHaveLength(8);
+      for (const { windowed, values } of inScope()) {
+        expect(windowed).toBe(true);
+        expect(values).toEqual(expect.arrayContaining([CUTOFF, ['kept']]));
+      }
+      expect(inScope().filter(({ values }) => values.some((v: any) => v?.getTime?.() === from.getTime()))).toHaveLength(6);
+      expect(prisma.dataAgentAnswerReview.findMany.mock.calls.map(([args]: any) => args.where)).toEqual([
+        ...Array(4).fill({ ontologyId: ONTOLOGY, keepTraces: true, message: { createdAt: { lt: CUTOFF } } }),
+        { keepTraces: true, message: { createdAt: { lt: CUTOFF } } },
+      ]);
+    });
+
+    it('is absent with 0 and when the period starts inside it; historyFrom is null and no review is read', async () => {
+      expect((await service.list(ONTOLOGY, 'caller', listQuery({ from: CUTOFF.toISOString() }))).historyFrom).toBeNull();
+      await service.summary(ONTOLOGY, { from: new Date(CUTOFF.getTime() + DAY) });
+      retentionDays = 0;
+      expect((await service.list(ONTOLOGY, 'caller', listQuery())).historyFrom).toBeNull();
+      await service.insights(ONTOLOGY, { from: new Date(0) });
+      expect(inScope().every(({ windowed }) => !windowed)).toBe(true);
+      expect(prisma.dataAgentAnswerReview.findMany).not.toHaveBeenCalled();
+    });
+
+    it('starts the period of Insights at the cutoff', async () => {
+      rows = [];
+      const { period, weekly } = await service.insights(ONTOLOGY, {});
+      expect(period).toEqual({ from: CUTOFF.toISOString(), to: NOW.toISOString() });
+      expect(weekly.map((w) => w.weekStart)).toEqual(['2025-12-29', '2026-01-05']);
+    });
+
+    it('404 ANSWER_OUTSIDE_HISTORY for an older answer, for an administrator and a reviewer, not audited', async () => {
+      feedback = [rating('m2', 'up')];
+      for (const caller of [ADMIN, DIAGNOSTICS_ONLY, REVIEWER]) {
+        const error: any = await service.getAnswer(ONTOLOGY, 'm2', caller).catch((e) => e);
+        expect(error).toBeInstanceOf(NotFoundException);
+        expect(error.getResponse()).toEqual({ code: 'ANSWER_OUTSIDE_HISTORY', message: expect.any(String) });
+      }
+      // Its rows are not read and nobody is said to have opened it
+      expect(prisma.$queryRaw).not.toHaveBeenCalled();
+      expect(prisma.auditEvent.create).not.toHaveBeenCalled();
+    });
+
+    it('does not tell a reviewer without access that the answer is old', async () => {
+      await expect(service.getAnswer(ONTOLOGY, 'm2', REVIEWER)).rejects.toBeInstanceOf(ForbiddenException);
+      enabled = false;
+      const error: any = await service.getAnswer(ONTOLOGY, 'm2', ADMIN).catch((e) => e);
+      expect(error).toBeInstanceOf(NotFoundException);
+      expect(JSON.stringify(error.getResponse())).not.toContain('HISTORY');
+    });
+
+    it('opens an older answer that its review keeps, with the window on its conversation', async () => {
+      reviews = [{ ...review('m2'), keepTraces: true }];
+      expect((await service.getAnswer(ONTOLOGY, 'm2', REVIEWER)).summary.messageId).toBe('m2');
+      expect(inScope()).toEqual([{ windowed: true, values: expect.arrayContaining([CUTOFF, ['m2'], 'c1']) }]);
+      expect(prisma.dataAgentAnswerReview.findMany.mock.calls[0][0].where).toMatchObject({ chatId: 'c1', keepTraces: true });
     });
   });
 
