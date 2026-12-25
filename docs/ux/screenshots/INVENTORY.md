@@ -8,9 +8,9 @@ The images of the documentation as #831 (epic #812) left them. It lists every Ma
 
 ## Totals
 
-- 86 Markdown files (this one not counted); 43 embed images, 360 rows below.
-- 1288 committed files in `docs/ux/screenshots/`.
-- #831 left 1211 files: 220 added, 239 regenerated and 752 unchanged; 12 removed. The changes merged from `main` since then (epics #890 and #844, and the sign-in fixes) added 73 files and removed 8. #940 added 4. #976 added 8 (`web-admin-answers*`) and removed 6 (`web-admin-diagnostics*`). #980 added 8 (`web-admin-answers-settings`, `-shorten`, `-off` and `web-agent-feedback-off`) and removed 2 (`web-admin-agents-diagnostics*`). Their new rows say `no` and `added`.
+- 86 Markdown files (this one not counted); 44 embed images, 360 rows below.
+- 1294 committed files in `docs/ux/screenshots/`.
+- #831 left 1211 files: 220 added, 239 regenerated and 752 unchanged; 12 removed. The changes merged from `main` since then (epics #890 and #844, and the sign-in fixes) added 73 files and removed 8. #940 added 4. #976 added 8 (`web-admin-answers*`) and removed 6 (`web-admin-diagnostics*`). #977 added 4 (`web-admin-answer` and `web-admin-answer-saved`). #979 added 2 (`web-admin-answers-insights`). #980 added 8 (`web-admin-answers-settings`, `-shorten`, `-off` and `web-agent-feedback-off`) and removed 2 (`web-admin-agents-diagnostics*`). Their new rows say `no` and `added`.
 
 ## Images by document
 
@@ -315,6 +315,14 @@ The images of the documentation as #831 (epic #812) left them. It lists every Ma
 | `04-run-report` in `docs/semantic-models/screens/` | mock | one | - | unchanged |
 | `05-domains-suggestions` in `docs/semantic-models/screens/` | mock | one | - | unchanged |
 | `web-semantic-model-domains` | screenshot (ux-screens) | desktop dark | no | unchanged |
+
+### docs/specs/ANSWERS.md
+
+The design mocks it also embeds are not listed.
+
+| Image | Kind | Variants embedded | Screen changed by #812 | State |
+|---|---|---|---|---|
+| `web-admin-answers-insights` | screenshot (ux-screens) | desktop dark, phone dark | no | added |
 
 ### docs/specs/AZURE-AD-AUTH.md
 
@@ -658,6 +666,8 @@ A shot still writes them.
 | `web-admin-agents-live-activity` | desktop dark, desktop light, phone dark, phone light | no | regenerated |
 | `web-admin-agents-research-phases` | desktop light, phone dark, phone light | no | regenerated |
 | `web-admin-ai-clients` | desktop light, phone light | no | regenerated |
+| `web-admin-answer` | desktop dark, phone dark | no | added |
+| `web-admin-answer-saved` | desktop dark, phone dark | no | added |
 | `web-admin-answers` | phone dark | no | added |
 | `web-admin-answers-download` | desktop dark, phone dark | no | added |
 | `web-admin-answers-empty` | desktop dark, phone dark | no | added |

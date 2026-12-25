@@ -1,7 +1,7 @@
 // The answers people got from the Data Agent, as an administrator sees them
 // (epic #971, docs/specs/ANSWERS.md). Mirrors
 // apps/api/src/data-agent/answers/answers.types.ts.
-import type { AnswerFeedbackReason } from './index';
+import type { AnswerFeedbackReason, AnswerFeedbackReviewStatus, AnswerReview, DataChatMessage, VerifiedQueryStatus } from './index';
 import type { DiagnosticsFile, DiagnosticsFilters, DiagnosticsMode, DiagnosticsOutcome, DiagnosticsRating } from './diagnostics';
 
 /** `saved`: an active verified query was saved from this answer. `matched`: the answer used one. */
@@ -59,6 +59,60 @@ export interface AnswersListResponse {
   historyFrom?: string | null;
 }
 
+/** One person's rating of an answer. */
+export interface AnswerFeedbackEntry {
+  userId: string;
+  userName: string | null;
+  rating: DiagnosticsRating;
+  reason: AnswerFeedbackReason | null;
+  comment: string | null;
+  reviewRequested: boolean;
+  reviewStatus: AnswerFeedbackReviewStatus;
+  createdAt: string;
+}
+
+/** One answer of the chat, oldest first. */
+export interface AnswerConversationItem {
+  messageId: string;
+  question: string | null;
+  outcome: DiagnosticsOutcome;
+  rating: DiagnosticsRating | null;
+  current: boolean;
+}
+
+export type CannotSaveReason = 'not_finished' | 'verification_failed' | 'cross_connection' | 'no_sql';
+
+/** Whether the answer has a query that may become a verified one. It says nothing about the viewer's permission. */
+export interface CanSaveVerified {
+  allowed: boolean;
+  reason: CannotSaveReason | null;
+  sql: string | null;
+}
+
+/** The verified query saved from an answer. */
+export interface AnswerVerifiedQuery {
+  id: string;
+  status: VerifiedQueryStatus;
+  createdAt: string;
+  createdByUserId: string | null;
+  createdByUserName: string | null;
+}
+
+/** One answer, opened. */
+export interface AnswerDetail {
+  summary: AnswerSummary;
+  question: string | null;
+  /** As the chat reads it; `metadata` can be null. */
+  message: DataChatMessage;
+  /** Newest first. */
+  feedback: AnswerFeedbackEntry[];
+  review: AnswerReview | null;
+  /** The answers of the chat; for a viewer without `data_agent:diagnostics` only those with feedback or a review. */
+  conversation: AnswerConversationItem[];
+  verifiedQuery: AnswerVerifiedQuery | null;
+  canSaveVerified: CanSaveVerified;
+}
+
 /** Counts of an ontology's answers in a period. */
 export interface AnswersSummary {
   answers: number;
@@ -81,3 +135,65 @@ export type AnswersExportFormat = 'xlsx' | 'csv';
 
 /** A downloaded spreadsheet; the counts come from its `X-Answers-*` headers. */
 export type AnswersFile = DiagnosticsFile;
+
+/** The figures of the Insights tab (ANS.7, #978). Mirrors apps/api/src/data-agent/answers/insights.ts: counts only, the web divides. */
+export interface AnswerInsights {
+  /** `to` is exclusive. */
+  period: { from: string; to: string };
+  /** More answers matched than are read: the figures are of the newest. */
+  truncated: boolean;
+  totals: {
+    answers: number;
+    rated: number;
+    helpful: number;
+    notRight: number;
+    openReviews: number;
+    toVerify: number;
+    verifiedQueries: number;
+    medianDurationMs: number | null;
+    tokensPerAnswer: number | null;
+    tokensTotal: number;
+  };
+  outcomes: Record<DiagnosticsOutcome, number>;
+  weekly: InsightsWeek[];
+  /** The five codes, most first; a count can be 0. */
+  reasons: Array<{ reason: AnswerFeedbackReason; count: number }>;
+  datasets: InsightsDataset[];
+  models: InsightsModel[];
+  cannotAnswer: InsightsTopic[];
+}
+
+export interface InsightsWeek {
+  /** The Monday (UTC), `YYYY-MM-DD`. */
+  weekStart: string;
+  helpful: number;
+  notRight: number;
+}
+
+export interface InsightsDataset {
+  dataset: string;
+  answers: number;
+  rated: number;
+  helpful: number;
+  /** Null when it cannot be told: never 0. */
+  verifiedQueries: number | null;
+}
+
+export interface InsightsModel {
+  provider: string | null;
+  /** Null for the answers that recorded no model. */
+  model: string | null;
+  answers: number;
+  rated: number;
+  helpful: number;
+  medianDurationMs: number | null;
+  tokensPerAnswer: number | null;
+}
+
+export interface InsightsTopic {
+  /** A missing concept's name, or a reason code. */
+  topic: string;
+  kind: 'concept' | 'reason';
+  questions: number;
+  people: number;
+}

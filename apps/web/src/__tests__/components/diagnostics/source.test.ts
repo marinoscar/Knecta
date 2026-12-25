@@ -7,7 +7,9 @@ const src = resolve(__dirname, '../../..');
 const files = [
   ...readdirSync(resolve(src, 'components/diagnostics')).map((name) => `components/diagnostics/${name}`),
   ...readdirSync(resolve(src, 'components/answers')).map((name) => `components/answers/${name}`),
+  'pages/admin/AnswerPage.tsx',
   'pages/admin/AnswersPage.tsx',
+  'pages/OntologyAnswerPage.tsx',
 ];
 
 describe('diagnostics and answers source', () => {

@@ -11,7 +11,8 @@ export interface AnswerVerifiedQuery {
 
 /**
  * Which answers a verified query was saved from (ANS.2, #973), for the
- * Answers routes. Reads ids, the status and the author only, and writes
+ * Answers routes. Reads ids, the status and the author, and for Insights
+ * (ANS.7, #978) the SQL, which is only tokenized and never returned. It writes
  * nothing: it stands beside `VerifiedQueriesService`, which the Data Agent
  * must not reach (`test/architecture/verified-queries.spec.ts`).
  */
@@ -26,6 +27,16 @@ export class VerifiedQueryAnswersService {
       select: { sourceMessageId: true },
     });
     return [...new Set((rows ?? []).flatMap((r) => r.sourceMessageId ?? []))];
+  }
+
+  /** The active verified queries of an ontology, to count which datasets they read. The SQL never leaves the server. */
+  async activeQueries(ontologyId: string): Promise<Array<{ sql: string; sourceMessageId: string | null }>> {
+    return (
+      (await this.prisma.dataAgentVerifiedQuery.findMany({
+        where: { ontologyId, status: 'active' },
+        select: { sql: true, sourceMessageId: true },
+      })) ?? []
+    );
   }
 
   /** The verified query of each answer, by message id: the newest active one, else the newest. */

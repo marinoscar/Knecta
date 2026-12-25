@@ -3720,7 +3720,7 @@ A reviewer records what the right answer was and why the agent missed it: one re
 
 #### Answers on an ontology (ANS.2)
 
-`GET /ontologies/:id/answers`, `.../answers/summary` and `.../answers/:messageId` list, count and return the answers on an ontology with their questions. See [Answers](#answers-ans2) under Data Agent.
+`GET /ontologies/:id/answers`, `.../answers/summary` and `.../answers/:messageId` list, count and return the answers on an ontology with their questions. `.../answers/export` downloads them as a spreadsheet, and `GET /data-agent/answers/export` those of every ontology. `.../answers/insights` returns counts of their quality, speed and use. See [Answers](#answers-ans2) under Data Agent.
 
 #### Business layer (BO.4)
 
@@ -4398,7 +4398,7 @@ The bundles are built while the file is sent. An answer deleted in the meantime 
 5. **429** `TOO_MANY_REQUESTS` with `Retry-After` (export and one answer).
 6. **404** the ontology is unknown; on the one-answer route, also a message that is not an assistant message of a chat of this ontology, or one in a benchmark trial chat.
 
-**Rate limits:** 10 exports per user per minute, and 20 single-answer downloads per user per minute. They are counted apart from each other and from the owner routes (in memory, per API process). The list has no limit. A request refused with 400, or while the switch is off, does not count.
+**Rate limits:** 10 exports per user per minute, and 20 single-answer downloads per user per minute. The export count is shared with the two [Answers downloads](#download); otherwise the two are counted apart from each other and from the owner routes (in memory, per API process). The list has no limit. A request refused with 400, or while the switch is off, does not count.
 
 **Audit:** neither entry holds a question, SQL, a prompt, a value or a bundle. A failed audit write does not fail the download.
 
@@ -4408,13 +4408,16 @@ The bundles are built while the file is sent. An answer deleted in the meantime 
 | `data_agent.diagnostics_viewed` | each single-answer download | `ontologyId`, `messageId`, `chatId`, `level`, `format` |
 
 #### Answers (ANS.2)
-What people asked on one ontology, how it was answered and rated, and which answers are verified (tag **Answers**; design: [`specs/ANSWERS.md`](specs/ANSWERS.md)). Unlike the diagnostics list above, these routes return the question text and names. A web session or a personal access token works. Benchmark trial chats and answers still `generating` are never listed, counted or returned. No model call, no cost in money. No MCP tool, share view or public route reaches them.
+What people asked on one ontology, how it was answered and rated, and which answers are verified (tag **Answers**; design: [`specs/ANSWERS.md`](specs/ANSWERS.md)). Unlike the diagnostics list above, these routes return the question text and names. A web session or a personal access token works. Benchmark trial chats and answers still `generating` are never listed, counted or returned. No model call, no cost in money. No MCP tool, share view or public route reaches them. The two download routes are described in [Download](#download).
 
 | Route | Permission | Per user per minute | Audit |
 |---|---|---|---|
 | `GET /ontologies/:id/answers` | `data_agent:diagnostics` | 120 | `data_agent.answers_listed` |
 | `GET /ontologies/:id/answers/summary?from=&to=` | `data_agent:diagnostics` | 120 (counted apart from the list) | not audited |
 | `GET /ontologies/:id/answers/:messageId` | `data_agent:diagnostics`, or `ontologies:write` for an answer with feedback or a review | 20 | `data_agent.answer_viewed` |
+| `GET /ontologies/:id/answers/export` | `data_agent:diagnostics` | 10, [shared](#download) | `data_agent.answers_exported` |
+| `GET /data-agent/answers/export` | `data_agent:diagnostics` | 10, the same count | `data_agent.answers_exported` |
+| `GET /ontologies/:id/answers/insights?from=&to=` | `data_agent:diagnostics` | 30 (counted apart) | not audited |
 
 Over a limit: 429 `TOO_MANY_REQUESTS` with `Retry-After` (in memory, per API process). An id that is not a UUID, or a parameter that is not valid, is 400. An unknown ontology is 404. The list and the summary answer 404 while `dataAgent.diagnostics.enabled` is off (401 and 403 come first); for one answer see its access table below.
 
@@ -4491,6 +4494,82 @@ Audit meta: `ontologyId`, `filters` (every filter key, times in ISO form, null w
 | `canSaveVerified` | `{ allowed, reason, sql }`. `reason` is `not_finished`, `verification_failed`, `cross_connection` or `no_sql` when not allowed, else null. It does not say whether you may save one (`ontologies:write`), and `POST /ontologies/:id/verified-queries` checks the SQL again |
 
 `userName` and `createdByUserName` are display names, never an email, or null. The audit meta is `ontologyId`, `chatId` and `messageId`. No route here writes a question, comment, SQL or value to a log or an audit row.
+
+##### Download
+
+The answers as a spreadsheet (ANS.3).
+
+| Route | Holds | Query | File name |
+|---|---|---|---|
+| `GET /ontologies/:id/answers/export` | the answers on one ontology that match the filters | `format` and the [list](#list) filters; no `page` or `pageSize` | `answers-ontology-<ontologyId>.<format>` |
+| `GET /data-agent/answers/export` | the answers of every ontology; an ontology that is being deleted is left out | `format`, `from`, `to` only | `answers-all.<format>` |
+
+**Permission:** `data_agent:diagnostics`. A web session or a personal access token works.
+
+`format` is `xlsx` (default) or `csv`. The file holds one row per answer, newest first, at most 10,000. Benchmark trial chats and answers still `generating` are left out.
+
+**Response (200):** the file itself, not the `{ data }` envelope.
+
+| Header | Value |
+|---|---|
+| `Content-Type` | `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`, or `text/csv; charset=utf-8` |
+| `Content-Disposition` | `attachment; filename="..."` |
+| `Cache-Control` | `no-store` |
+| `X-Answers-Count` | answers in the file |
+| `X-Answers-Total` | answers that match the filters |
+| `X-Answers-Truncated` | `true` when more than 10,000 match (the newest 10,000 are in the file), else `false` |
+
+To get the rest of a truncated file, narrow `from` and `to`. The ids are selected once, so an answer that arrives during the download is not added; one deleted meanwhile is left out, also from `X-Answers-Count`.
+
+**Columns**, in this order:
+
+| Column | Value |
+|---|---|
+| `asked_at` | when the answer was created, ISO 8601 UTC |
+| `asked_by` | the display name of the chat's owner, else the user id; never an email |
+| `question`, `follow_up`, `mode`, `outcome` | as in the list; `follow_up` is true or false |
+| `rating`, `reason`, `review_requested`, `verified` | as in the list |
+| `provider`, `model` | as in the list |
+| `tokens_prompt`, `tokens_completion`, `tokens_total` | `tokens` of the list |
+| `duration_seconds` | `durationMs` divided by 1000 |
+| `model_calls` | `llmCalls` of the list |
+| `signals` | signal codes joined with `; ` |
+| `chat_id`, `message_id` | ids |
+
+The file of every ontology adds `ontology_id` and `ontology` (its name) at the end. A value that was not recorded is an empty cell, never 0. There is no comment, SQL, answer text, review note or cost.
+
+**The two formats:**
+- `csv` is UTF-8 with a byte order mark and CRLF line ends. A text that starts with `=`, `+`, `-`, `@`, a tab or a carriage return gets a leading `'`, so a spreadsheet does not run it as a formula.
+- `xlsx` has one sheet, `Answers`, with a header row. Text is written as string cells, never as a formula. A text longer than an Excel cell holds (32,767 characters) is cut and ends with a note; the CSV file has the whole text.
+
+**Order of checks:** 401, 403, 404 (`dataAgent.diagnostics.enabled` is off), 400 (`format`, a filter, a time or an id is not valid), 429, then 404 (unknown ontology).
+
+**Rate limit:** 10 downloads per user per minute, **one count** for both routes and [`GET /ontologies/:id/diagnostics/export`](#administrator-diagnostics-diag4) (429 `TOO_MANY_REQUESTS` with `Retry-After`; in memory, per API process). A request refused with 400, or while the switch is off, does not count.
+
+**Audit:** `data_agent.answers_exported` with `scope` (`ontology` or `all`), `ontologyId` (null for every ontology), `filters` (every filter key, null when not used), `format`, `count` and `truncated`. Never a question or a name. A failed audit write does not fail the download.
+
+**Known limits:**
+- Building the largest `xlsx` file blocks the API process for about 1 second.
+- A file with 10,000 answers from one single chat is slow to build (about 25 seconds).
+
+##### Insights
+
+`GET /ontologies/:id/answers/insights?from=&to=` returns counts for the answers of a period (ANS.7). It needs `data_agent:diagnostics`, allows 30 requests per user per minute (429 with `Retry-After`), is not audited, and answers 404 while `dataAgent.diagnostics.enabled` is off. Benchmark trial chats and answers still being written are excluded. It returns no question, SQL, comment or value, and no cost.
+
+**Period.** `from` is inclusive and `to` exclusive, on the time the answer was created. Both are ISO 8601 times with a time zone; a time without a zone, or a `to` that is not after `from`, is 400. The default is the last 30 days. With only `to`, the period is the 30 days before it; with only `from`, it runs until now. A `from` in the future gives an empty period. `period` in the response is the period that was used. Only the newest 50,000 answers of the period are read; `truncated` says there were more.
+
+**Counting.** `rated`, `helpful` and `notRight` count **answers**, not ratings: any `down` wins. The API returns no rates; the web divides. What was not recorded is left out of medians and means, and a token total of 0 counts as not recorded. `tokensPerAnswer` is a mean.
+
+| Field | Content |
+|---|---|
+| `period`, `truncated` | see above |
+| `totals` | `answers`, `rated`, `helpful`, `notRight`, `openReviews` (answers with an open review), `toVerify` (outcome `answer`, rated helpful, not verified), `verifiedQueries` (active verified queries of the ontology; ignores the period), `medianDurationMs`, `tokensPerAnswer` (both null when nothing was recorded), `tokensTotal` |
+| `outcomes` | `answer`, `clarification`, `cannot_answer`, `error`, `stopped` |
+| `weekly` | `{ weekStart, helpful, notRight }`: ISO weeks (Monday, UTC, `YYYY-MM-DD`), oldest first, by the time of the answer, not of the rating. A week with no rating has zeros. With `truncated`, the weeks start at the oldest answer read; for a period over 1,040 weeks, only the weeks from the first to the last rated answer are listed |
+| `reasons` | `{ reason, count }`: all five reason codes, most first. An answer has the reason of its most recently changed `down` |
+| `datasets` | `{ dataset, answers, rated, helpful, verifiedQueries }`: an answer counts under **each** dataset in its evidence, so the rows can add up to more than `totals.answers`. `verifiedQueries` is worked out on the server by tokenising the stored SQL of the active verified queries, which is sent nowhere; null when the semantic model lacks the dataset or cannot be read |
+| `models` | `{ provider, model, answers, rated, helpful, medianDurationMs, tokensPerAnswer }`, by provider and default model. Answers with no recorded model form one row with `provider` and `model` null |
+| `cannotAnswer` | `{ topic, kind, questions, people }` for answers with outcome `cannot_answer`. `kind: concept`: a missing concept name (matched without case; names over 80 characters are dropped), one row per name. Else `kind: reason`: `no_join_path`, `no_datasets`, `join_check_failed`, another known code, or `other`, never the stored sentence. `people` is the number of distinct chat owners |
 
 #### GET /data-agent/ontologies/:id/starter-questions
 Questions a new chat on the ontology can start with (DA4.22). Built in code, no model call; never a value of a field.
@@ -5719,7 +5798,7 @@ A route that waits for a data source or a model has 50 seconds. After that it an
 
 > **Note:** There is no global rate limiter in the application; only the routes below (and those whose sections state a limit) are limited. Consider adding `@nestjs/throttler` or Nginx rate limiting before production deployment.
 
-Routes limited in the API process today include `POST /api/auth/login` (10 per client address per minute), `POST /api/oauth/register` (20 per IP per hour), `GET /api/benchmarks/:id/export` (20 per user per minute) the two owner diagnostics downloads (20 per user per minute, shared), the administrator diagnostics export (10 per user per minute), the administrator single-answer download (20 per user per minute), the Answers list and summary (120 per user per minute each) and one answer on the Answers routes (20 per user per minute); these answer 429 with `Retry-After`. The catalog routes (120 per user per minute), the Ontology Doctor export (20), business search (60) and several semantic model AI, test, check, drift and catalog routes are limited too; see their sections. Password sign-in is also locked per email after repeated failures (423 `ACCOUNT_LOCKED`).
+Routes limited in the API process today include `POST /api/auth/login` (10 per client address per minute), `POST /api/oauth/register` (20 per IP per hour), `GET /api/benchmarks/:id/export` (20 per user per minute) the two owner diagnostics downloads (20 per user per minute, shared), the administrator diagnostics export and the two Answers downloads (10 per user per minute, one shared count), the administrator single-answer download (20 per user per minute), the Answers list and summary (120 per user per minute each) and one answer on the Answers routes (20 per user per minute); these answer 429 with `Retry-After`. The catalog routes (120 per user per minute), the Ontology Doctor export (20), business search (60) and several semantic model AI, test, check, drift and catalog routes are limited too; see their sections. Password sign-in is also locked per email after repeated failures (423 `ACCOUNT_LOCKED`).
 
 **Recommended limits:**
 

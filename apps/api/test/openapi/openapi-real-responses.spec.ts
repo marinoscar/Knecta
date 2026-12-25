@@ -586,6 +586,45 @@ describe('Real responses match the API reference', () => {
       await matches('get', '/api/ontologies/{id}/answers/summary', 200, { params: { id: ID } });
     });
 
+    it('insights, with every block, and of a period without answers', async () => {
+      db.ontology.findUnique.mockResolvedValue({
+        ...ontology(),
+        semanticModel: { model: { semantic_model: [{ datasets: [{ name: 'orders', source: 'db.shop.orders' }] }] } },
+      });
+      db.dataAgentVerifiedQuery.findMany.mockImplementation(
+        selecting(prismaRow('DataAgentVerifiedQuery', { sql: 'SELECT 1 FROM shop.orders', sourceMessageId: ID, status: 'active' })),
+      );
+      const row = {
+        messageId: ID,
+        userId: OTHER,
+        createdAt: new Date(),
+        status: 'complete',
+        hasError: false,
+        cannotAnswer: null,
+        evidenceDatasets: ['orders', 'dropped'],
+        provider: 'openai',
+        model: 'gpt-5.5',
+        durationMs: 1200,
+        tokensTotal: 15,
+        usedVerifiedQuery: false,
+      };
+      const bare = { evidenceDatasets: null, provider: null, model: null, durationMs: null, tokensTotal: null };
+      db.$queryRaw.mockResolvedValue([
+        row,
+        { ...row, ...bare, messageId: OTHER, cannotAnswer: { reason: 'no_data_yet', missingConcepts: ['Returns'] } },
+        { ...row, ...bare, messageId: OTHER, cannotAnswer: { reason: 'no_matching_data' } },
+      ]);
+      const path = '/api/ontologies/{id}/answers/insights';
+      const { data } = await matches('get', path, 200, { params: { id: ID } });
+      expect(data.datasets.map((d: any) => d.verifiedQueries)).toEqual([null, 1]);
+      expect(data.models.map((m: any) => m.model)).toEqual([null, 'gpt-5.5']);
+      expect(data.cannotAnswer.map((c: any) => c.kind).sort()).toEqual(['concept', 'reason']);
+
+      db.$queryRaw.mockResolvedValue([]);
+      const empty = (await matches('get', path, 200, { params: { id: ID } })).data;
+      expect(empty.totals).toMatchObject({ answers: 0, medianDurationMs: null, tokensPerAnswer: null });
+    });
+
     it('one answer, with its feedback, review and verified query', async () => {
       db.dataChatMessage.findFirst.mockResolvedValue(
         heldRow('DataChatMessage', {

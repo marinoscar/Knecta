@@ -20,13 +20,6 @@ vi.mock('../../../services/api', () => ({ getOntologies: vi.fn(), getUsers: vi.f
 // The Settings tab has its own tests.
 vi.mock('../../../components/answers/AnswersSettingsTab', () => ({ AnswersSettingsTab: () => <p>the settings</p> }));
 vi.mock('../../../utils/saveBlob', () => ({ saveBlob: vi.fn() }));
-const paths = vi.hoisted(() => ({ enabled: false }));
-vi.mock('../../../components/answers/paths', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../../components/answers/paths')>()),
-  get ANSWER_PAGE_ENABLED() {
-    return paths.enabled;
-  },
-}));
 
 import { exportOntologyDiagnostics } from '../../../services/diagnostics';
 import { exportOntologyAnswers, getAnswersSummary, getOntologyAnswers } from '../../../services/answers';
@@ -111,7 +104,6 @@ const features = (diagnostics?: { enabled: boolean }) => ({ webSearch: { enabled
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(getDataAgentFeatures).mockResolvedValue(features({ enabled: true }));
-  paths.enabled = false;
   vi.mocked(getOntologies).mockResolvedValue({ items: [{ id: 'o1', name: 'Ventas' }, { id: 'o2', name: 'Vieja', status: 'deleting' }] } as Awaited<ReturnType<typeof getOntologies>>);
   vi.mocked(getUsers).mockResolvedValue({ items: [{ id: JAVIER, displayName: null, providerDisplayName: 'Javier Castillo', email: 'javier@example.com' }] } as unknown as Awaited<ReturnType<typeof getUsers>>);
   vi.mocked(getOntologyAnswers).mockResolvedValue(list());
@@ -139,16 +131,16 @@ describe('the page', () => {
     await screen.findByRole('table');
   });
 
-  it('draws one tab, Answers, and falls back to it for a tab that does not exist yet', async () => {
-    renderPage('?ontology=o1&tab=insights');
-    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Answers']);
+  it('draws the tabs, and falls back to Answers for one it does not know', async () => {
+    renderPage('?ontology=o1&tab=unknown');
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Answers', 'Insights']);
     expect(screen.getByRole('tabpanel', { name: 'Answers' })).toBeInTheDocument();
     await screen.findByRole('table');
   });
 
   it('adds Settings for someone who may read the system settings', async () => {
     const user = renderPage('?ontology=o1', { user: { ...viewer, permissions: ['data_agent:diagnostics', 'system_settings:read'] } });
-    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Answers', 'Settings']);
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Answers', 'Insights', 'Settings']);
     await user.click(screen.getByRole('tab', { name: 'Settings' }));
     expect(query()).toEqual({ ontology: 'o1', tab: 'settings' });
     expect(screen.getByText('the settings')).toBeInTheDocument();
@@ -310,12 +302,7 @@ describe('the columns', () => {
     expect(cell('Verified').textContent).toBe(text);
   });
 
-  it('hides Open until the answer page exists', async () => {
-    await cells(row());
-    expect(screen.queryByRole('link', { name: /^Open/ })).not.toBeInTheDocument();
-  });
-  it('links Open to the answer page once it exists', async () => {
-    paths.enabled = true;
+  it('links Open to the answer page, and says that opening is recorded', async () => {
     const cell = await cells(row());
     expect(within(cell('Open')).getByRole('link')).toHaveAttribute('href', '/admin/settings/answers/o1/m1');
     expect(screen.getByText('Opening an answer is recorded in the audit log.')).toBeInTheDocument();

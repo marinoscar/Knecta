@@ -117,7 +117,7 @@ Source: `apps/web/src/theme/brand.ts`. Values are exact.
 | Status: failed | `error` | `#c62828` | `#f87171` | `error.main` |
 | Text on any status colour | (derived) | `#ffffff` | `#0b1220` | `*.contrastText` |
 
-**Chart series** (`BRAND_SERIES` in `theme/brand.ts`, read with `theme.palette.mode`): for charts that compare a handful of things, such as benchmark arms. Assigned in this fixed order, each 3:1 or better on its mode's surface; `neutral` is a control series. A series colour never carries a status meaning, and a chart always has a legend or direct labels.
+**Chart series** (`BRAND_SERIES` in `theme/brand.ts`, read with `theme.palette.mode`): for charts that compare a handful of things, such as benchmark arms or the helpful and not right ratings of Answers Insights (§9.7k). Assigned in this fixed order, each 3:1 or better on its mode's surface; `neutral` is a control series. A series colour never carries a status meaning, and a chart always has a legend or direct labels.
 
 | Series | Light | Dark |
 |---|---|---|
@@ -985,8 +985,10 @@ All inside `<Route element={<ConfirmProvider><ProtectedRoute /></ConfirmProvider
 | `/admin/settings/benchmarks/:id` | `BenchmarkDetailPage` | `RequireSettingsCard` (Benchmarks card) | One benchmark: summary, leaderboard, charts, questions, trials (§9.7h) |
 | `/admin/settings/benchmarks/:id/compare/:baseline` | `BenchmarkComparePage` | `RequireSettingsCard` (Benchmarks card); Set as baseline needs `benchmarks:run` | Deltas against a baseline, fixed and broken questions (§9.7i) |
 | `/admin/settings/benchmarks/:id/trials/:trialId` | `BenchmarkTrialPage` | `RequireSettingsCard` (Benchmarks card); the full trace needs `data_agent:read` | One trial: checks, SQL, grounding, model calls (§9.7j) |
-| `/admin/settings/answers` | `AnswersPage` | `RequireSettingsCard` (Answers card) | What people asked about one ontology, and the settings tab (§9.7k); tab, ontology, filters and page live in the address |
-| `/admin/settings/diagnostics` | redirect → `/admin/settings/answers` | | old address, query string kept |
+| `/admin/settings/answers` | `AnswersPage` | `RequireSettingsCard` (Answers card) | What people asked about one ontology and how each answer went, and the settings tab (§9.7k); ontology, tab, period, filters and page live in the address |
+| `/admin/settings/answers/:ontologyId/:messageId` | `AnswerPage` | `RequireSettingsCard` (Answers card) | One answer (§9.7l) |
+| `/ontologies/:id/answers/:messageId` | `OntologyAnswerPage` | none on the route; the page needs `ontologies:write` | The same page from the ontology's Review tab (§9.7l); not an admin page |
+| `/admin/settings/diagnostics` | redirect | | Old address: goes to `/admin/settings/answers` and keeps the query string |
 | `/admin/settings/interface` | `InterfaceSettingsPage` | `RequireSettingsCard` | |
 | `/admin/settings/feature-flags` | `FeatureFlagsPage` | `RequireSettingsCard` | |
 | `/admin/settings/api-reference` | `ApiReferenceSettingsPage` | `RequireSettingsCard` | |
@@ -1599,9 +1601,9 @@ When no ontology is ready, `/agent` shows home's first-run guidance instead (§9
 
 ### 9.5b Diagnostics download menu
 
-One menu (`components/diagnostics/DiagnosticsDownloadMenu.tsx`) serves every diagnostics download, so the choice looks the same everywhere. Behaviour and contents of the files: `docs/specs/DATA_AGENT.md` §17.
+Every diagnostics download offers the same choice, so it looks the same everywhere. The chat uses `components/diagnostics/DiagnosticsDownloadMenu.tsx`; the **Download** menu of the Answers page (`components/answers/AnswersDownloadMenu.tsx`, §9.7k) has the same two levels in its Diagnostics group. Behaviour and contents of the files: `docs/specs/DATA_AGENT.md` §17.
 
-It has two parts, top to bottom:
+The choice has two parts, top to bottom:
 
 1. **Contents**: two radio items. **Safe to share** ("Data values removed") is selected every time the menu opens. **Full** ("The stored record, unchanged") shows an inline warning `Alert` under the two items: "A full file can hold data values. Share it only with people who may see the data." There is no confirmation dialog.
 2. **Download as**: one item per format. Choosing one closes the menu and starts the download.
@@ -1610,7 +1612,8 @@ It has two parts, top to bottom:
 |---|---|---|
 | **Download diagnostics** button in the header of the Insights panel, for the answer shown | Chat owner | JSON, Markdown |
 | **Download chat diagnostics** in the chat header's More menu (opens the menu at the More button) | Chat owner | JSON Lines, Markdown |
-| **Download** on Administration > Answers (§9.7k), which also offers Excel and CSV | `data_agent:diagnostics` | JSON Lines, Markdown |
+| **Download diagnostics** on the page of one answer (§9.7l) | `data_agent:diagnostics` | JSON, Markdown |
+| **Download** on Administration > Answers, Diagnostics group (§9.7k) | `data_agent:diagnostics` | JSON Lines, Markdown |
 
 - The chat entry points appear only when `GET /api/data-agent/features` reports `diagnostics.enabled`, and never on a benchmark trial chat or the public share page. The Insights button is also absent while an answer is being written.
 - Feedback goes through `useSaveFeedback`: "Diagnostics downloaded", or the error. A 429 names the wait ("Too many downloads. Try again in 30 seconds.").
@@ -1859,21 +1862,55 @@ Contract:
 
 ### 9.7k Answers (admin card page)
 
-`/admin/settings/answers` (`pages/admin/AnswersPage.tsx`, spec `docs/specs/ANSWERS.md`) is an admin card page. Card "Answers" in the AI group, permission `data_agent:diagnostics`. The old address `/admin/settings/diagnostics` redirects to it.
+`/admin/settings/answers` (`pages/admin/AnswersPage.tsx`, `components/answers/`, spec `docs/specs/ANSWERS.md`) is an admin card page: card "Answers" in the AI group, permission `data_agent:diagnostics`. It uses `SettingsPage` (`wide`) directly. The old address `/admin/settings/diagnostics` redirects here and keeps the query string.
 
-- **Tabs:** listed in `components/answers/tabs.ts`, kept in `?tab=`: **Answers** and **Settings** (only with `system_settings:read`). An **Ontology** and a **Period** picker show on the tabs that read one ontology.
-- **Answers tab:** four tiles, filter buttons, the **Download** menu (§9.5b) and a `ResponsiveList` with each question, outcome, rating, verified state, model, tokens and duration. No cost in money. 25, 50 or 100 rows per page. Without an ontology: `EmptyState` "Choose an ontology". The filters and the page are query parameters.
+- **Header:** an **Ontology** picker and a **Period** picker (Last 7 days, Last 30 days by default, Last 90 days, All time, Choose days with From and To). An old link with `from` or `to` and no `period` counts as chosen days; one with no dates shows the last 30 days.
+- **Tabs:** listed in `components/answers/tabs.ts`, kept in `?tab=`: **Answers**, **Insights** and **Settings** (only with `system_settings:read`). The first two read the ontology and period of the header; the pickers do not show on Settings. Without an ontology: `EmptyState` "Choose an ontology".
+- **Tiles:** Answers, Helpful, Not right, To verify (`Tile.tsx`; two per row below `md`). They count the period, whatever the list filters. **To verify** is a button: it clears the other list filters and sets `rating=up` and `verified=no`; pressed again it clears them. The period stays.
+- **Filters:** one button each (`FilterButton.tsx`): Outcome, Rating, Verified, Mode, Asked by, Signal, Model (offers the models seen so far; another name can be typed). A set filter reads "Outcome: Failed" and a click removes it. Below `md` only the filters in use show, until **Filters** is pressed. **Clear filters** appears with two or more.
+- **List:** a `ResponsiveList`: Question (at most three lines, with "asked by · time" and a Follow-up chip), Outcome, Rating (reason and "review asked" under "Not right"), Verified (a dash unless the outcome is an answer), Model ("+N" with a tooltip, or "Not recorded"), Tokens, Duration. Below `md` it is cards: the question in full, then the chips, then model, tokens and duration. 25, 50 or 100 rows per page. **No cost in money anywhere.**
+- **Open** on each row opens that answer (§9.7l). "Opening an answer is recorded in the audit log."
+- **Download** (`AnswersDownloadMenu.tsx`): **Answers** (Excel, CSV; the current filters) and **Diagnostics** (JSONL, Markdown, with the level choice of §9.5b; at most the newest 500 answers). The Verified and Model filters do not apply to the diagnostics files, and the menu says so. The menu says how many answers a file holds; a cut file shows an info `Alert` ("Exported the newest 500 of 1,234 answers.").
+- **Address:** the ontology, tab, period, filters and page are query parameters. A page past the end goes back to the first page.
+- **States:** skeleton on first load; `ErrorBanner` with retry; "No answers match" with **Clear filters**; "No answers in this period" with **Show all time**; "No answers yet". A **To** day before the **From** day is marked on the field and nothing is requested. "History starts on {date}" shows when the API returns `historyFrom`.
 - **Answers off** (from `GET /api/data-agent/features`, not from a 404): the tabs other than Settings show `EmptyState` "Answers is off" with **Open Settings** (only for someone who can see that tab), and no pickers.
 - **Settings tab** (`components/answers/AnswersSettingsTab.tsx`): outlined cards, at most 840 px wide. Two switches (**Answers for administrators**, **Feedback in chats**), each with a chip and a sentence for the saved state; **History** as a toggle group with **Other** and a number field; **Download the data** (Excel, CSV; hidden without `data_agent:diagnostics`, disabled while Answers is off); **Always recorded**.
 - **Saving:** one **Save changes** and one **Discard** for the tab; only changed keys are sent; a 409 keeps the edits (§7.8). A shorter history is confirmed with `useConfirm` (destructive). Without `system_settings:write`: the read-only line, disabled controls and no Save.
 - **Feedback off** (chat): no feedback buttons; a rating already given is one line of text under the answer ("Your rating: Not right · …").
-- Shots (`scripts/ux-screens/web.mjs`, dark, desktop and phone): `admin-answers`, `admin-answers-to-verify`, `admin-answers-empty`, `admin-answers-download`, `admin-answers-settings`, `admin-answers-shorten`, `admin-answers-off`, `agent-feedback-off`.
+- Shots (`scripts/ux-screens/web.mjs`, dark, desktop and phone): `admin-answers`, `admin-answers-to-verify`, `admin-answers-empty`, `admin-answers-download`, `admin-answers-insights`, `admin-answers-settings`, `admin-answers-shorten`, `admin-answers-off`, `agent-feedback-off`.
 
 ![The Answers list for one ontology with its figures, filters, and the outcome, rating, verified state, model, tokens and duration of each question, dark](ux/screenshots/web-admin-answers-desktop-dark.png)
 *Answers of one ontology (sample data).*
 
 ![The Settings tab of Answers with the two switches, the history length, the download and the note on what is always recorded, dark](ux/screenshots/web-admin-answers-settings-desktop-dark.png)
 *The Settings tab (sample data).*
+
+**Insights tab** (`?tab=insights`; `components/answers/InsightsTab.tsx`, with the derived figures and links in `insightsView.ts` and the chart in `RatingsPerWeekChart.tsx`; screenshots and rules in `docs/specs/ANSWERS.md`, "Insights"):
+
+- **Top line:** the days covered, and **Download data** (Excel, CSV of the period; `AnswersDownloadMenu` with `dataOnly`).
+- **Tiles** (`Tile.tsx`, `TILE_GRID`): Helpful rate, Answers rated, Could not answer, Verified queries; below them Median duration and Tokens per answer, each two columns wide from `md`. Two columns below `md`, so on a phone. No cost.
+- **Blocks:** outlined cards with an `h2`. Ratings per week beside the reasons, and unanswered topics beside "What to do next", side by side from `lg`; the two tables across the full width.
+- **Ratings per week:** stacked columns (`@mui/x-charts`, loaded lazily, no animation). `BRAND_SERIES` series 1 is helpful, series 2 not right. The chart is `role="img"` with a name, an own legend, a tooltip per column and the total above it (left out when the columns are too narrow). "Ratings per week as a table" opens the same numbers and describes the chart. Newest 52 weeks at most.
+- **Why answers were not right:** text bars, not a chart: a list with the reason in words, a bar in series 1 colour (`aria-hidden`) and the count, so it needs no table. On a phone the bar goes under the label.
+- **Tables:** `ResponsiveList` (cards below `md`), 10 rows, then "Show all N" / "Show fewer".
+- **Weakest:** an outlined `warning` chip beside the dataset name; it is text, so colour is not the only sign.
+- **Rates:** under 5 rated answers, the counts and "too few to judge".
+- **States:** `CardSkeleton`; `ErrorBanner` with retry; `EmptyState` "No answers in this period" (**Show all time**) or "No answers yet"; an info `Alert` when the figures are cut; a block with nothing to show says so in one sentence.
+
+### 9.7l One answer (admin drill-down and ontology page)
+
+One component, `components/answers/AnswerDetail.tsx`, on `/admin/settings/answers/:ontologyId/:messageId` (back "Answers", to the list as it was) and `/ontologies/:id/answers/:messageId` (back "Review"). Behaviour, states and permissions: `docs/specs/ANSWERS.md`, "One answer".
+
+- **Frame:** `PageContainer wide` → `PageHeader` (`h5`, the question as the title, the facts as `children`).
+- **Two columns from `md`,** one below: Answer, Query and Conversation; then Feedback, Verified query (accent border), Run and More. Each is an outlined `section` with an overline `h2`.
+- **A record, not a chat:** `ChatMessage readOnly` keeps only the message and `ontologyId`: no frame, no actions, no inputs. Reuse it wherever a message is shown to someone who is not in the chat.
+- **Warnings** before saving a verified query are outlined warning `Alert`s. They never disable the button.
+- **States:** two `CardSkeleton` while loading; `EmptyState` with no retry for 403, 404 and `ANSWER_OUTSIDE_HISTORY`; `ErrorBanner` with retry for other failures.
+- **Phone:** the columns stack; buttons and links are at least 44 px.
+- Shots (dark, desktop and phone): `admin-answer`, `admin-answer-saved`.
+
+![One answer in Administration with its result, query, conversation, feedback, run facts and the card to save it as a verified query, dark](ux/screenshots/web-admin-answer-desktop-dark.png)
+*One answer before it is verified (sample data).*
 
 ### 9.8 Do / Don't (all patterns)
 
@@ -2486,7 +2523,10 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `admin-answers` | `/admin/settings/answers?ontology=o-1` (tall) | desktop, phone | dark |
 | `admin-answers-to-verify` | `/admin/settings/answers?ontology=o-1&rating=up&verified=no` (tall) | desktop, phone | dark |
 | `admin-answers-empty` | `/admin/settings/answers` (no ontology chosen) | desktop, phone | dark |
-| `admin-answers-download` | `/admin/settings/answers?ontology=o-1` (Download menu) | desktop, phone | dark |
+| `admin-answers-download` | `/admin/settings/answers?ontology=o-1` (Download menu open) | desktop, phone | dark |
+| `admin-answers-insights` | `/admin/settings/answers?ontology=o-1&tab=insights` (tall) | desktop, phone | dark |
+| `admin-answer` | `/admin/settings/answers/o-1/am-1` (tall) | desktop, phone | dark |
+| `admin-answer-saved` | `/admin/settings/answers/o-1/am-1-saved` (tall) | desktop, phone | dark |
 | `admin-answers-settings` | `/admin/settings/answers?tab=settings` (tall) | desktop, phone | dark |
 | `admin-answers-shorten` | `/admin/settings/answers?tab=settings` (30 days, then the confirmation) | desktop, phone | dark |
 | `admin-answers-off` | `/admin/settings/answers?ontology=o-1` (Answers switched off) | desktop, phone | dark |
@@ -2806,7 +2846,7 @@ Reference implementation paths (all verified to exist).
 | Settings components | `apps/web/src/components/settings/{registry.ts,useCanSeeCard.ts,SettingsHub.tsx,SettingsPage.tsx,RequireSettingsCard.tsx,useSaveFeedback.tsx}`; form components `ThemeSettings.tsx`, `ProfileSettings.tsx`, `DefaultProviderSettings.tsx`, `ImageUpload.tsx` |
 | Settings registries | `apps/web/src/config/userSettingsSections.ts`, `apps/web/src/config/adminSections.ts` |
 | Settings pages | `apps/web/src/pages/settings/{UserSettingsHubPage,UserSettingsFrame,ProfileSettingsPage,AppearanceSettingsPage,SignInSecurityPage,AccessTokensPage,AiProviderSettingsPage,ConnectedAppsPage}.tsx` |
-| Admin pages | `apps/web/src/pages/admin/{AdminSettingsHubPage,AdminSettingsPage,SystemSettingsFrame,UsersPage,AllowlistPage,LlmProvidersPage,AgentConfigPage,InterfaceSettingsPage,FeatureFlagsPage,AdvancedSettingsPage,AuthenticationPage,SemanticModelSettingsPage,OntologyDoctorSettingsPage,ValueIndexSettingsPage,DeepResearchSettingsPage,AiClientsPage,DiagnosticsPage,AboutPage,BenchmarksPage,BenchmarkSuitePage,NewBenchmarkPage,BenchmarkDetailPage,BenchmarkTrialPage,BenchmarkComparePage}.tsx` |
+| Admin pages | `apps/web/src/pages/admin/{AdminSettingsHubPage,AdminSettingsPage,SystemSettingsFrame,UsersPage,AllowlistPage,LlmProvidersPage,AgentConfigPage,InterfaceSettingsPage,FeatureFlagsPage,AdvancedSettingsPage,AuthenticationPage,SemanticModelSettingsPage,OntologyDoctorSettingsPage,ValueIndexSettingsPage,DeepResearchSettingsPage,AiClientsPage,AnswersPage,AboutPage,BenchmarksPage,BenchmarkSuitePage,NewBenchmarkPage,BenchmarkDetailPage,BenchmarkTrialPage,BenchmarkComparePage}.tsx` |
 | Routes and redirects | `apps/web/src/App.tsx` |
 | Page kit | `apps/web/src/ui/{index.ts,PageContainer,PageHeader,ResponsiveList,StatusChip,EmptyState,ErrorBanner,Skeletons,ConfirmDialog,ConnectionNotice,JobStatusCompact,StepProgressCard}.tsx`, `useBreakpoint.ts`, `bottomBar.ts` |
 | Long-running work | `apps/web/src/hooks/usePolling.ts`, `apps/web/src/types/jobProgress.ts`, `apps/web/src/components/ontologies/ontologyJobStatus.ts` |

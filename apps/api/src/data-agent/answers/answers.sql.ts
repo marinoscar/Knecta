@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 import {
   diagnosticsScopeSql,
+  HAS_ERROR_SQL,
   isSet,
   NEWEST_FIRST_SQL,
   OUTCOME_SQL,
@@ -9,9 +10,10 @@ import {
   type RatingScope,
 } from '../diagnostics/admin-diagnostics.sql';
 import type { AnswersFilters } from './dto/answers-query.dto';
+import type { InsightsAnswerRow } from './insights';
 
 /**
- * The SQL of the Answers list and summary (ANS.2, #973), over the scope of
+ * The SQL of the Answers list, summary (ANS.2, #973) and Insights (ANS.7, #978), over the scope of
  * the diagnostics list. Every value is a bound parameter. Ratings and verified
  * queries are read through Prisma and arrive as message ids: no raw statement
  * names their tables (`test/architecture/answer-feedback.spec.ts`,
@@ -29,11 +31,13 @@ const isVerifiedSql = (verifiedMessageIds: readonly string[]): Prisma.Sql =>
   Prisma.sql`(${USED_VERIFIED_QUERY_SQL} OR ${isOneOf(verifiedMessageIds)})`;
 
 export interface AnswersScope {
-  /** Null means every ontology. */
+  /** Null means every ontology that is not being deleted. */
   ontologyId: string | null;
   filters?: AnswersFilters;
   /** Every answer of one chat. */
   chatId?: string;
+  /** Only these answers. */
+  messageIds?: readonly string[];
   /** `filters.rating` as message ids. */
   rating?: RatingScope;
   /** The answers with an active verified query; needed with `filters.verified`. */
@@ -41,8 +45,13 @@ export interface AnswersScope {
 }
 
 /** `FROM ... WHERE ...` of the finished answers in scope: never a benchmark chat or an answer still being written. */
-export function answersScopeSql({ ontologyId, filters = {}, chatId, rating, verifiedMessageIds = [] }: AnswersScope): Prisma.Sql {
+export function answersScopeSql({ ontologyId, filters = {}, chatId, messageIds, rating, verifiedMessageIds = [] }: AnswersScope): Prisma.Sql {
   const extra: Prisma.Sql[] = [];
+  if (ontologyId === null) {
+    // A deletion removes its chats step by step: half of them would be a wrong figure
+    extra.push(Prisma.sql`c.ontology_id NOT IN (SELECT o.id FROM ontologies o WHERE o.status = 'deleting')`);
+  }
+  if (messageIds) extra.push(isOneOf(messageIds));
   if (chatId) extra.push(Prisma.sql`m.chat_id = ${chatId}::uuid`);
   if (filters.verified) {
     const verified = isVerifiedSql(verifiedMessageIds);
@@ -100,4 +109,30 @@ export function answersSummarySql(
       (count(*) FILTER (WHERE ${OUTCOME_SQL} = 'cannot_answer'))::int AS "cannotAnswer",
       (count(*) FILTER (WHERE ${OUTCOME_SQL} = 'answer' AND ${isOneOf(ids.up)} AND NOT ${isVerifiedSql(ids.verified)}))::int AS "toVerify"
     ${scope}`;
+}
+
+/** One answer as Insights reads it; its ratings and saved verified queries come from Prisma. */
+export interface InsightsSqlRow extends Omit<InsightsAnswerRow, 'verified' | 'ratings'> {
+  messageId: string;
+  usedVerifiedQuery: boolean;
+}
+
+/** The newest `take` answers in scope. JSON values keep their type (`->`, never `->>`): `buildInsights` checks them. */
+export function answersInsightsSql(scope: Prisma.Sql, take: number): Prisma.Sql {
+  return Prisma.sql`SELECT
+      m.id AS "messageId",
+      c.owner_id AS "userId",
+      m.created_at AS "createdAt",
+      m.status AS "status",
+      ${HAS_ERROR_SQL} AS "hasError",
+      m.metadata -> 'cannotAnswer' AS "cannotAnswer",
+      m.metadata #> '{evidence,datasets}' AS "evidenceDatasets",
+      m.metadata #> '{diagnostics,context,provider}' AS "provider",
+      m.metadata #> '{diagnostics,context,modelsByPhase,default,model}' AS "model",
+      m.metadata -> 'durationMs' AS "durationMs",
+      m.metadata #> '{tokensUsed,total}' AS "tokensTotal",
+      ${USED_VERIFIED_QUERY_SQL} AS "usedVerifiedQuery"
+    ${scope}
+    ${NEWEST_FIRST_SQL}
+    LIMIT ${take}`;
 }

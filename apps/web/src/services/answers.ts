@@ -1,8 +1,9 @@
 // API functions of Answers (epic #971, docs/specs/ANSWERS.md, "Routes").
-// All need `data_agent:diagnostics`.
+// All need `data_agent:diagnostics`; one answer that has feedback or a review also
+// opens with `ontologies:write`.
 import { api } from './api';
 import { downloadAttachment, filterParams } from './diagnostics';
-import type { AnswersExportFormat, AnswersFile, AnswersFilters, AnswersListResponse, AnswersSummary } from '../types/answers';
+import type { AnswerDetail, AnswerInsights, AnswersExportFormat, AnswersFile, AnswersFilters, AnswersListResponse, AnswersSummary } from '../types/answers';
 
 const enc = encodeURIComponent;
 
@@ -43,6 +44,16 @@ export function exportAllAnswers(format: AnswersExportFormat): Promise<AnswersFi
     headerPrefix: 'X-Answers',
     notFound: 'Answers is off, so there is nothing to download.',
   });
+}
+
+/** The figures of the Insights tab, for a period. */
+export function getAnswerInsights(ontologyId: string, period: Pick<AnswersFilters, 'from' | 'to'> = {}): Promise<AnswerInsights> {
+  return api.get<AnswerInsights>(withQuery(`/ontologies/${enc(ontologyId)}/answers/insights`, filterParams({ from: period.from, to: period.to })));
+}
+
+/** One answer with its conversation, feedback and verified query. Every call is recorded in the audit log. */
+export function getOntologyAnswer(ontologyId: string, messageId: string): Promise<AnswerDetail> {
+  return api.get<AnswerDetail>(`/ontologies/${enc(ontologyId)}/answers/${enc(messageId)}`);
 }
 
 /** The filtered answers of an ontology as a spreadsheet, at most `ANSWERS_EXPORT_MAX`. */

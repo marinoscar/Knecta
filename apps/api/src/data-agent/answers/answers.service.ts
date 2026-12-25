@@ -6,18 +6,29 @@ import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { withoutJobColumns } from '../../common/jobs/job-columns';
 import { totalPagesOf } from '../../common/utils/paging';
 import { VerifiedQueryAnswersService } from '../../ontologies/verified-queries/verified-query-answers.service';
+import { datasetsOf } from '../../semantic-models/suggestions/suggestion-input';
 import { questionsOfAnswers } from '../answer-question';
 import { auditFilters } from '../diagnostics/admin-diagnostics.service';
-import { diagnosticsCountSql } from '../diagnostics/admin-diagnostics.sql';
+import { diagnosticsCountSql, diagnosticsIdsSql } from '../diagnostics/admin-diagnostics.sql';
 import { DiagnosticsExportService } from '../diagnostics/diagnostics-export.service';
 import { ratingScope, splitRatings } from '../diagnostics/rating-scope';
 import { ANSWER_REVIEW_INCLUDE, toAnswerReviewView } from '../feedback/answer-review.types';
 import {
+  ANSWERS_EXPORT_CONTENT_TYPES,
+  ANSWERS_EXPORT_MAX,
+  ANSWERS_EXPORT_PAGE_SIZE,
+  answersTable,
+  writeAnswersFile,
+  type AnswerExportRow,
+} from './answers-export';
+import {
+  answersInsightsSql,
   answersListSql,
   answersScopeSql,
   answersSummarySql,
   type AnswerRow,
   type AnswersCountRow,
+  type InsightsSqlRow,
 } from './answers.sql';
 import {
   canSaveVerified,
@@ -29,18 +40,51 @@ import {
   type AnswerSummaryPage,
   type FeedbackFacts,
 } from './answers.types';
-import type { AnswersFilters, AnswersListQuery, AnswersSummaryQuery } from './dto/answers-query.dto';
+import {
+  INSIGHTS_DEFAULT_DAYS,
+  type AnswersExportQuery,
+  type AnswersFilters,
+  type AnswersInsightsQuery,
+  type AnswersListQuery,
+  type AnswersSummaryQuery,
+} from './dto/answers-query.dto';
+import {
+  buildInsights,
+  countVerifiedQueriesByDataset,
+  INSIGHTS_MAX_ANSWERS,
+  type AnswerInsights,
+  type InsightsRating,
+} from './insights';
+
+/** A spreadsheet of answers and the figures of its headers. */
+export interface AnswersExport {
+  /** The ontology id at most: never a name or a question. */
+  filename: string;
+  contentType: string;
+  /** Answers in the file (at most `ANSWERS_EXPORT_MAX`). */
+  count: number;
+  /** Answers that match the filters. */
+  total: number;
+  truncated: boolean;
+  body: Buffer;
+}
 
 /** The newest change first, so the first `down` is the newest one. */
 const FEEDBACK_NEWEST_FIRST = [{ updatedAt: 'desc' }, { id: 'desc' }] satisfies Prisma.DataAgentAnswerFeedbackOrderByWithRelationInput[];
 
+/** The period of Insights: `to` is now unless given, `from` 30 days before it. A `from` in the future gives an empty period. */
+function insightsPeriod({ from, to }: AnswersInsightsQuery): { from: Date; to: Date } {
+  const end = to ?? new Date(Math.max(Date.now(), from?.getTime() ?? 0));
+  return { from: from ?? new Date(end.getTime() - INSIGHTS_DEFAULT_DAYS * 24 * 60 * 60 * 1000), to: end };
+}
+
 /**
- * Answers (ANS.2, #973; docs/specs/ANSWERS.md): what people asked on an
+ * Answers (ANS.2, #973; Insights: ANS.7, #978; docs/specs/ANSWERS.md): what people asked on an
  * ontology and how it was answered, for an administrator, and one answer
  * whole, also for a reviewer.
  *
- * The routes check `data_agent:diagnostics` for the list and the summary;
- * `getAnswer` decides for itself. Benchmark trial chats and answers still
+ * The routes check `data_agent:diagnostics` for the list, the summary and
+ * Insights; `getAnswer` decides for itself. Benchmark trial chats and answers still
  * being written are never listed, counted or returned. It writes nothing but
  * its audit rows. Not reachable through MCP.
  *
@@ -69,7 +113,7 @@ export class AnswersService {
     const total = Number(counted?.[0]?.total ?? 0);
     await this.audit(userId, 'data_agent.answers_listed', 'ontology', ontologyId, {
       ontologyId,
-      filters: { ...auditFilters(filters), verified: filters.verified ?? null, model: filters.model ?? null },
+      filters: auditedFilters(filters),
       page,
       pageSize,
       count: items.length,
@@ -106,6 +150,42 @@ export class AnswersService {
       cannotAnswer: Number(counts?.cannotAnswer ?? 0),
       toVerify: Number(counts?.toVerify ?? 0),
     };
+  }
+
+  /**
+   * The figures of the Insights tab for a period, by default the last 30
+   * days. Counts and names of datasets, models and concepts only; not audited.
+   */
+  async insights(ontologyId: string, query: AnswersInsightsQuery): Promise<AnswerInsights> {
+    await this.assertOntology(ontologyId);
+    const started = Date.now();
+    const period = insightsPeriod(query);
+    const [rows, ratings, activeQueries, datasets] = await Promise.all([
+      // One more than the limit tells whether the period was cut
+      this.prisma.$queryRaw<InsightsSqlRow[]>(
+        answersInsightsSql(answersScopeSql({ ontologyId, filters: period }), INSIGHTS_MAX_ANSWERS + 1),
+      ),
+      this.ratingsOf(ontologyId),
+      this.verifiedQueries.activeQueries(ontologyId),
+      this.modelDatasets(ontologyId),
+    ]);
+    const saved = new Set(activeQueries.map((q) => q.sourceMessageId));
+    const truncated = rows.length > INSIGHTS_MAX_ANSWERS;
+    const answers = (truncated ? rows.slice(0, INSIGHTS_MAX_ANSWERS) : rows).map(({ messageId, usedVerifiedQuery, ...row }) => ({
+      ...row,
+      verified: usedVerifiedQuery || saved.has(messageId),
+      ratings: ratings.get(messageId) ?? [],
+    }));
+    const insights = buildInsights(answers, {
+      period,
+      truncated,
+      verifiedQueries: activeQueries.length,
+      verifiedQueriesByDataset: datasets && countVerifiedQueriesByDataset(activeQueries, datasets),
+    });
+    this.logger.log(
+      `Answers insights: ontology=${ontologyId} answers=${answers.length} truncated=${truncated} ms=${Date.now() - started}`,
+    );
+    return insights;
   }
 
   /**
@@ -181,9 +261,66 @@ export class AnswersService {
     };
   }
 
+  /**
+   * The newest matching answers as a spreadsheet, at most `ANSWERS_EXPORT_MAX`,
+   * of one ontology or, with null, of every one that is not being deleted.
+   *
+   * The ids are selected once and the rows are read by id, so an answer that
+   * arrives or is rated meanwhile neither repeats nor pushes out another. One
+   * deleted meanwhile is left out, and `count` is what the file holds.
+   */
+  async export(ontologyId: string | null, userId: string, query: AnswersExportQuery): Promise<AnswersExport> {
+    if (ontologyId !== null) await this.assertOntology(ontologyId);
+    const started = Date.now();
+    const { format, ...filters } = query;
+    const scope = await this.scopeOf(ontologyId, filters);
+    const selected = await this.prisma.$queryRaw<Array<{ id: string }>>(diagnosticsIdsSql(scope, ANSWERS_EXPORT_MAX + 1));
+    const messageIds = (selected ?? []).slice(0, ANSWERS_EXPORT_MAX).map((r) => r.id);
+    const truncated = (selected ?? []).length > ANSWERS_EXPORT_MAX;
+
+    const rows: AnswerExportRow[] = [];
+    for (let i = 0; i < messageIds.length; i += ANSWERS_EXPORT_PAGE_SIZE) {
+      const page = await this.readPage(
+        answersScopeSql({ ontologyId, messageIds: messageIds.slice(i, i + ANSWERS_EXPORT_PAGE_SIZE) }),
+      );
+      const ontologies = ontologyId === null ? await this.ontologiesOf(page.map((a) => a.chatId)) : null;
+      for (const answer of page) rows.push({ answer, ontology: ontologies?.get(answer.chatId) });
+    }
+    let total = rows.length;
+    if (truncated) {
+      const counted = await this.prisma.$queryRaw<Array<{ total: number }>>(diagnosticsCountSql(scope));
+      total = Math.max(total, Number(counted?.[0]?.total ?? 0));
+    }
+    const body = writeAnswersFile(format, answersTable(rows, ontologyId === null));
+
+    await this.audit(userId, 'data_agent.answers_exported', 'ontology', ontologyId ?? 'all', {
+      scope: ontologyId === null ? 'all' : 'ontology',
+      ontologyId,
+      filters: auditedFilters(filters),
+      format,
+      count: rows.length,
+      truncated,
+    });
+    this.logger.log(
+      `Answers exported: ontology=${ontologyId ?? 'all'} format=${format} count=${rows.length} total=${total} truncated=${truncated} ms=${Date.now() - started}`,
+    );
+    return {
+      filename: `answers-${ontologyId === null ? 'all' : `ontology-${ontologyId}`}.${format}`,
+      contentType: ANSWERS_EXPORT_CONTENT_TYPES[format],
+      count: rows.length,
+      total,
+      truncated,
+      body,
+    };
+  }
+
   // ─── Shared by the list, one answer and the downloads ───
 
-  /** The answers that match the filters, on one ontology or, with null, on every one. */
+  /**
+   * The answers that match the filters, on one ontology or, with null, on every
+   * one. The list and the downloads read through it: the place for a limit that
+   * holds for both, such as the history window (ANS.4, #975).
+   */
   private async scopeOf(ontologyId: string | null, filters: AnswersFilters): Promise<Prisma.Sql> {
     const [rating, verifiedMessageIds] = await Promise.all([
       ratingScope(this.prisma, ontologyId, filters.rating),
@@ -230,12 +367,47 @@ export class AnswersService {
     return out;
   }
 
+  /** Every rating on an ontology by answer, newest first, without the comment. */
+  private async ratingsOf(ontologyId: string): Promise<Map<string, InsightsRating[]>> {
+    const rows = await this.prisma.dataAgentAnswerFeedback.findMany({
+      where: { ontologyId },
+      select: { messageId: true, rating: true, reason: true, reviewStatus: true, updatedAt: true },
+      orderBy: FEEDBACK_NEWEST_FIRST,
+    });
+    const out = new Map<string, InsightsRating[]>();
+    for (const { messageId, ...rating } of rows ?? []) {
+      const known = out.get(messageId);
+      if (known) known.push(rating);
+      else out.set(messageId, [rating]);
+    }
+    return out;
+  }
+
+  /** The datasets of the ontology's semantic model; null when its document holds none that can be read. */
+  private async modelDatasets(ontologyId: string): Promise<Array<{ name: string; source: string }> | null> {
+    const ontology = await this.prisma.ontology.findUnique({
+      where: { id: ontologyId },
+      select: { semanticModel: { select: { model: true } } },
+    });
+    const datasets = datasetsOf(ontology?.semanticModel?.model);
+    if (datasets.length === 0) return null;
+    return datasets.map((d) => ({ name: d.name, source: typeof d.source === 'string' ? d.source : '' }));
+  }
+
   private async namesOf(userIds: string[]): Promise<Map<string, string | null>> {
     const users = await this.prisma.user.findMany({
       where: { id: { in: [...new Set(userIds)] } },
       select: { id: true, displayName: true, providerDisplayName: true },
     });
     return new Map((users ?? []).map((u) => [u.id, personName(u)]));
+  }
+
+  private async ontologiesOf(chatIds: string[]): Promise<Map<string, { id: string; name: string }>> {
+    const chats = await this.prisma.dataChat.findMany({
+      where: { id: { in: [...new Set(chatIds)] } },
+      select: { id: true, ontology: { select: { id: true, name: true } } },
+    });
+    return new Map((chats ?? []).map((c) => [c.id, c.ontology]));
   }
 
   private async reviewedMessageIds(chatId: string): Promise<Set<string>> {
@@ -257,7 +429,7 @@ export class AnswersService {
   /** Ids, filters and counts only. A failed audit write never fails the request. */
   private async audit(
     actorUserId: string,
-    action: 'data_agent.answers_listed' | 'data_agent.answer_viewed',
+    action: 'data_agent.answers_listed' | 'data_agent.answer_viewed' | 'data_agent.answers_exported',
     targetType: 'ontology' | 'data_chat_message',
     targetId: string,
     meta: Prisma.InputJsonObject,
@@ -268,4 +440,9 @@ export class AnswersService {
       this.logger.warn(`Audit ${action} for ${targetType} ${targetId} not written (${err instanceof Error ? err.name : 'unknown error'})`);
     }
   }
+}
+
+/** The filters as an audit row holds them. All are codes, ids, times or a model name. */
+function auditedFilters(filters: AnswersFilters) {
+  return { ...auditFilters(filters), verified: filters.verified ?? null, model: filters.model ?? null };
 }

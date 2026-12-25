@@ -2747,6 +2747,70 @@ function answersList(q) {
   return { items, total: items.length, page: 1, pageSize: Number(q.get('pageSize') ?? 25), totalPages: 1 };
 }
 const ANSWERS_SUMMARY = { answers: 412, rated: 96, helpful: 75, notRight: 21, openReviews: 5, cannotAnswer: 18, toVerify: 34 };
+// ANS.8 (#979): Administration > Answers > Insights, in the shape of `GET /api/ontologies/:id/answers/insights`
+// (`AnswerInsights` in apps/web/src/types/answers.ts). The names and figures are invented and add up.
+const answersInsights = () => {
+  const day = 86_400_000;
+  const today = Math.floor(Date.now() / day) * day;
+  const monday = today - ((new Date(today).getUTCDay() + 6) % 7) * day;
+  return {
+    period: { from: new Date(today - 29 * day).toISOString(), to: new Date(today + day).toISOString() },
+    truncated: false,
+    totals: { answers: 412, rated: 96, helpful: 75, notRight: 21, openReviews: 5, toVerify: 34, verifiedQueries: 11, medianDurationMs: 6800, tokensPerAnswer: 17900, tokensTotal: 7_374_800 },
+    outcomes: { answer: 371, clarification: 14, cannot_answer: 18, error: 6, stopped: 3 },
+    weekly: [[9, 6], [14, 5], [16, 4], [17, 3], [19, 3]].map(([helpful, notRight], i) => ({ weekStart: new Date(monday - (4 - i) * 7 * day).toISOString().slice(0, 10), helpful, notRight })),
+    reasons: [['wrong_number', 9], ['misunderstood', 6], ['wrong_data', 3], ['incomplete', 2], ['other', 1]].map(([reason, count]) => ({ reason, count })),
+    datasets: [['orders', 188, 52, 44, 6], ['order_items', 97, 24, 17, 2], ['products', 74, 12, 10, 3], ['inventory', 53, 8, 4, 0], ['suppliers', 11, 3, 2, null]]
+      .map(([dataset, answers, rated, helpful, verifiedQueries]) => ({ dataset, answers, rated, helpful, verifiedQueries })),
+    models: [['openai', 'gpt-5.5', 266, 60, 45, 7400, 18400], ['anthropic', 'claude-sonnet-5-6', 142, 35, 29, 5900, 16900], [null, null, 4, 1, 1, null, null]]
+      .map(([provider, model, answers, rated, helpful, medianDurationMs, tokensPerAnswer]) => ({ provider, model, answers, rated, helpful, medianDurationMs, tokensPerAnswer })),
+    cannotAnswer: [['Returns', 'concept', 7, 4], ['Store staffing', 'concept', 5, 3], ['Supplier costs', 'concept', 3, 2], ['no_join_path', 'reason', 2, 2], ['Sales forecast', 'concept', 1, 1]]
+      .map(([topic, kind, questions, people]) => ({ topic, kind, questions, people })),
+  };
+};
+// ANS.6 (#977): the first of those answers, opened, in the shape of `GET /api/ontologies/:id/answers/:messageId`;
+// `am-1-saved` is the same one after "Save as verified query".
+const storeRevenue = [['Centro', 48210], ['Escazú', 41975], ['Heredia', 33640], ['Cartago', 27105], ['Liberia', 19880]];
+const storeRevenueSql = "SELECT s.store_name, SUM(o.gross_amount) AS gross_revenue\nFROM sales.orders o\nJOIN sales.stores s ON s.store_id = o.store_id\nWHERE o.order_date >= DATE '2026-11-01'\n  AND o.order_date < DATE '2026-12-01'\nGROUP BY s.store_name\nORDER BY gross_revenue DESC";
+const answerDetail = (messageId) => {
+  const saved = messageId.endsWith('-saved');
+  const row = ANSWER_ROWS[0];
+  return {
+    summary: { ...row, messageId, llmCalls: 4, verified: saved ? 'saved' : null, verifiedQueryId: saved ? 'vq-1' : null },
+    question: row.question,
+    message: {
+      id: messageId, chatId: row.chatId, role: 'assistant', status: 'complete', createdAt: row.createdAt,
+      content: 'Gross revenue in November 2026 was **$170,810** across 5 stores. Centro had the most, with $48,210.',
+      metadata: {
+        durationMs: row.durationMs, tokensUsed: row.tokens, datasetsUsed: ['orders', 'stores'],
+        followUps: [{ kind: 'compare', text: 'How does that compare with October?' }],
+        stepResults: [{
+          stepId: 1, description: 'Gross revenue by store', strategy: 'sql',
+          sqlResult: { rowCount: 5, columns: ['store_name', 'gross_revenue'], data: '', truncated: false, rows: storeRevenue },
+          columns: [{ name: 'store_name', label: 'Store', type: 'string' }, { name: 'gross_revenue', label: 'Gross revenue', type: 'number' }],
+          chartSpec: { type: 'bar', title: 'Gross revenue by store', xAxisLabel: 'Store', yAxisLabel: 'Gross revenue', layout: 'horizontal', categories: storeRevenue.map((r) => r[0]), series: [{ label: 'Gross revenue', data: storeRevenue.map((r) => r[1]) }], alternatives: ['bar', 'line', 'pie'] },
+        }],
+        evidence: {
+          version: 1, mappings: [], metrics: [{ name: 'gross_revenue', expression: 'SUM(orders.gross_amount)', fingerprint: 'f1', usage: 'verbatim' }],
+          datasets: ['orders', 'stores'], columns: ['orders.gross_amount', 'orders.order_date', 'stores.store_name'],
+          joins: [{ relationship: 'order_store', from: 'orders', to: 'stores', on: 'orders.store_id = stores.store_id' }],
+          filters: [{ column: 'orders.order_date', operator: '>=', value: "DATE '2026-11-01'" }], timeWindow: 'November 2026', grain: 'store',
+          queries: [{ queryId: 'step-1', sql: storeRevenueSql, engine: 'warehouse', rowCount: 5, truncated: false, executedAt: row.createdAt }],
+          checks: [{ name: 'row_count', outcome: 'ok', detail: '5 rows' }], caveats: [], source: 'parsed_sql',
+        },
+      },
+    },
+    feedback: [{ userId: row.userId, userName: row.userName, rating: 'up', reason: null, comment: null, reviewRequested: false, reviewStatus: 'none', createdAt: ago(12) }],
+    review: null,
+    conversation: [
+      { messageId, question: row.question, outcome: 'answer', rating: 'up', current: true },
+      { messageId: 'am-1b', question: 'Show the same for October', outcome: 'answer', rating: 'up', current: false },
+      { messageId: 'am-1c', question: 'Which store grew the most between the two months?', outcome: 'answer', rating: null, current: false },
+    ],
+    verifiedQuery: saved ? { id: 'vq-1', status: 'active', createdAt: ago(0), createdByUserId: me.id, createdByUserName: me.displayName } : null,
+    canSaveVerified: { allowed: true, reason: null, sql: storeRevenueSql },
+  };
+};
 /** Open the Insights panel's "Download diagnostics" menu and choose "Full", so its warning shows. */
 const openDiagnosticsMenu = async (p) => {
   await openInsights(p);
@@ -2848,6 +2912,8 @@ function respond(method, path) {
     // ANS.5 (#976): the administrator's list of answers and its figures.
     [/^\/ontologies\/([^/]+)\/answers$/, () => answersList(q)],
     [/^\/ontologies\/([^/]+)\/answers\/summary$/, () => ANSWERS_SUMMARY],
+    [/^\/ontologies\/([^/]+)\/answers\/insights$/, answersInsights],
+    [/^\/ontologies\/([^/]+)\/answers\/([^/]+)$/, (m) => answerDetail(m[2])],
     [/^\/ontologies\/([^/]+)\/answer-feedback$/, () => page(answerFeedback.filter((f) => (!q.get('reviewStatus') || f.reviewStatus === q.get('reviewStatus')) && (!q.get('rating') || f.rating === q.get('rating'))))],
     [/^\/ontologies\/([^/]+)$/, (m) => ontologies.find((x) => x.id === m[1]) ?? ontologies[0]],
     [/^\/data-imports$/, () => page(imports)],
@@ -3718,6 +3784,11 @@ const SHOTS = [
   { name: 'admin-answers-to-verify', path: '/admin/settings/answers?ontology=o-1&rating=up&verified=no', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, tall: true },
   { name: 'admin-answers-empty', path: '/admin/settings/answers', viewports: ['desktop', 'phone'], modes: ['dark'] },
   { name: 'admin-answers-download', path: '/admin/settings/answers?ontology=o-1', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, action: async (p) => { await p.getByRole('button', { name: 'Download' }).click(); await p.waitForTimeout(400); } },
+  // ANS.8 (#979): the Insights tab.
+  { name: 'admin-answers-insights', path: '/admin/settings/answers?ontology=o-1&tab=insights', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1500, tall: true },
+  // ANS.6 (#977): one answer, with "Save as verified query" and its warning, and after it was saved.
+  { name: 'admin-answer', path: '/admin/settings/answers/o-1/am-1', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1500, tall: true },
+  { name: 'admin-answer-saved', path: '/admin/settings/answers/o-1/am-1-saved', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1500, tall: true },
   // ANS.9 (#980): the Settings tab, the question before a shorter history, and the other tabs while Answers is off.
   { name: 'admin-answers-settings', path: '/admin/settings/answers?tab=settings', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true },
   { name: 'admin-answers-shorten', path: '/admin/settings/answers?tab=settings', viewports: ['desktop', 'phone'], modes: ['dark'], action: async (p) => { await p.getByRole('button', { name: '30 days' }).click(); await p.getByRole('button', { name: 'Save changes' }).click(); await p.getByRole('dialog').waitFor(); await p.waitForTimeout(400); } },

@@ -16,7 +16,7 @@ import {
 import { AnswersController } from '../src/data-agent/answers/answers.controller';
 
 /**
- * ANS.2 (#973): the Answers routes over HTTP with a mocked database:
+ * ANS.2 (#973) and Insights (ANS.7, #978): the Answers routes over HTTP with a mocked database:
  * permissions, the switch, validation, the query scope, the rate limits,
  * personal access tokens, and no question or comment in an audit row or a log
  * line. What the SQL selects is proved on PostgreSQL by
@@ -86,25 +86,44 @@ describe('Data Agent Answers (Integration)', () => {
     usedVerifiedQueryId: null,
   });
 
+  /** Two answers as Insights reads them: one rated, one refused with a sentence that holds SQL. */
+  const insightsRows = () =>
+    [
+      { messageId: ratedId, cannotAnswer: null, evidenceDatasets: ['orders'], provider: 'openai', model: 'gpt-5.5', durationMs: 900, tokensTotal: 120 },
+      {
+        messageId: unratedId,
+        cannotAnswer: { reason: `The query ${SQL} failed: ${ANSWER}`, detail: QUESTION },
+        evidenceDatasets: null,
+        provider: null,
+        model: null,
+        durationMs: null,
+        tokensTotal: null,
+      },
+    ].map((row) => ({ userId: 'owner-id', createdAt: created(2), status: 'complete', hasError: false, usedVerifiedQuery: false, ...row }));
+
   beforeEach(async () => {
     resetPrismaMock();
     setupBaseMocks();
     requestLog.length = 0;
     // The limiters live on the controller instance: start each test empty
     const controller = context.app.get(AnswersController);
-    for (const limiter of [controller.listLimiter, controller.summaryLimiter, controller.viewLimiter]) limiter.reset();
+    for (const limiter of [controller.listLimiter, controller.summaryLimiter, controller.insightsLimiter, controller.viewLimiter]) limiter.reset();
 
     ontologyId = randomUUID();
     chatId = randomUUID();
     ratedId = randomUUID();
     unratedId = randomUUID();
     const p = context.prismaMock;
-    p.ontology.findUnique.mockImplementation((async ({ where }: Row) => (where.id === ontologyId ? { id: ontologyId } : null)) as any);
+    p.ontology.findUnique.mockImplementation((async ({ where }: Row) => 
+      where.id === ontologyId
+        ? { id: ontologyId, semanticModel: { model: { semantic_model: [{ datasets: [{ name: 'orders', source: 'db.shop.orders' }] }] } } }
+        : null) as any);
     p.$queryRaw.mockImplementation((async (sql: any) => {
       if (!sql?.strings) return [{ 1: 1 }];
       const text = sqlText(sql);
       if (text.includes('AS "toVerify"')) return [{ answers: 2, helpful: 0, notRight: 1, openReviews: 0, cannotAnswer: 0, toVerify: 0 }];
       if (text.includes('AS "total"')) return [{ total: 2 }];
+      if (text.includes('AS "evidenceDatasets"')) return insightsRows();
       return [summaryRow(ratedId), summaryRow(unratedId)];
     }) as any);
     p.dataChatMessage.findFirst.mockImplementation((async ({ where }: Row) =>
@@ -123,6 +142,7 @@ describe('Data Agent Answers (Integration)', () => {
           reviewRequested: true,
           reviewStatus: 'open',
           createdAt: created(3),
+          updatedAt: created(3),
           user: { displayName: 'Ana Ruiz', providerDisplayName: null },
         },
       ];
@@ -138,9 +158,9 @@ describe('Data Agent Answers (Integration)', () => {
 
   const server = () => context.app.getHttpServer();
   const base = () => `/api/ontologies/${ontologyId}/answers`;
-  const admins = () => ({ list: base(), summary: `${base()}/summary` });
+  const admins = () => ({ list: base(), summary: `${base()}/summary`, insights: `${base()}/insights` });
   const one = (id = ratedId) => `${base()}/${id}`;
-  const all = () => [base(), `${base()}/summary`, one()];
+  const all = () => [...Object.values(admins()), one()];
   const get = (url: string, user: TestUser | string = admin) =>
     request(server())
       .get(url)
@@ -172,7 +192,7 @@ describe('Data Agent Answers (Integration)', () => {
   };
 
   describe('access', () => {
-    it('an Admin gets the list, the summary and any answer', async () => {
+    it('an Admin gets the list, the summary, Insights and any answer', async () => {
       const list = (await get(base()).expect(200)).body.data;
       expect(list).toMatchObject({ total: 2, page: 1, pageSize: 50, totalPages: 1 });
       expect(list.items[0]).toMatchObject({ messageId: ratedId, question: QUESTION, rating: 'down', reason: 'wrong_number', tokens: null });
@@ -186,6 +206,32 @@ describe('Data Agent Answers (Integration)', () => {
         cannotAnswer: 0,
         toVerify: 0,
       });
+
+      context.prismaMock.dataAgentVerifiedQuery.findMany.mockResolvedValue([{ sql: 'SELECT 1 FROM shop.orders', sourceMessageId: null }] as any);
+      const insights = (await get(`${base()}/insights?from=2026-01-01T00:00:00Z&to=2026-01-05T00:00:00Z`).expect(200)).body.data;
+      expect(insights).toEqual({
+        period: { from: '2026-01-01T00:00:00.000Z', to: '2026-01-05T00:00:00.000Z' },
+        truncated: false,
+        totals: {
+          answers: 2,
+          rated: 1,
+          helpful: 0,
+          notRight: 1,
+          openReviews: 1,
+          toVerify: 0,
+          verifiedQueries: 1,
+          medianDurationMs: 900,
+          tokensPerAnswer: 120,
+          tokensTotal: 120,
+        },
+        outcomes: expect.objectContaining({ answer: 1, cannot_answer: 1 }),
+        weekly: [{ weekStart: '2025-12-29', helpful: 0, notRight: 1 }],
+        reasons: expect.arrayContaining([{ reason: 'wrong_number', count: 1 }]),
+        datasets: [{ dataset: 'orders', answers: 1, rated: 1, helpful: 0, verifiedQueries: 1 }],
+        models: expect.arrayContaining([expect.objectContaining({ provider: 'openai', model: 'gpt-5.5', answers: 1, medianDurationMs: 900 })]),
+        cannotAnswer: [{ topic: 'other', kind: 'reason', questions: 1, people: 1 }],
+      });
+      context.prismaMock.dataAgentVerifiedQuery.findMany.mockResolvedValue([]);
 
       for (const id of [ratedId, unratedId]) {
         const detail = (await get(one(id)).expect(200)).body.data;
@@ -238,7 +284,7 @@ describe('Data Agent Answers (Integration)', () => {
       expect(detail.conversation.map((c: Row) => c.messageId)).toEqual([unratedId, ratedId]);
     });
 
-    it('a Viewer gets 403 on all three routes, switch on or off; nothing is read or audited', async () => {
+    it('a Viewer gets 403 on every route, switch on or off; nothing is read or audited', async () => {
       const viewer = await createMockViewerUser(context, 'v@example.com');
       for (const url of all()) await get(url, viewer).expect(403);
       switchOff();
@@ -248,11 +294,12 @@ describe('Data Agent Answers (Integration)', () => {
       expect(audits()).toHaveLength(0);
     });
 
-    it('with the switch off the list and summary are 404, before validation, and a reviewer keeps reading', async () => {
+    it('with the switch off the list, summary and Insights are 404, before validation, and a reviewer keeps reading', async () => {
       const contributor = await createMockContributorUser(context, 'c@example.com');
       switchOff();
       for (const url of Object.values(admins())) await get(url).expect(404);
       await get(`${base()}?outcome=nope`).expect(404);
+      await get(`${base()}/insights?from=nope`).expect(404);
       expect(statements()).toHaveLength(0);
       expect(audits()).toHaveLength(0);
 
@@ -273,13 +320,14 @@ describe('Data Agent Answers (Integration)', () => {
       const contributorToken = tokenOf(contributor);
       await get(base(), contributorToken).expect(403);
       await get(`${base()}/summary`, contributorToken).expect(403);
+      await get(`${base()}/insights`, contributorToken).expect(403);
       await get(one(), contributorToken).expect(200);
       await get(one(unratedId), contributorToken).expect(403);
     });
 
     it('404 for an unknown ontology or message', async () => {
       const other = `/api/ontologies/${randomUUID()}/answers`;
-      for (const url of [other, `${other}/summary`, `${other}/${ratedId}`, one(randomUUID())]) await get(url).expect(404);
+      for (const url of [other, `${other}/summary`, `${other}/insights`, `${other}/${ratedId}`, one(randomUUID())]) await get(url).expect(404);
       expect(audits()).toHaveLength(0);
     });
   });
@@ -287,8 +335,9 @@ describe('Data Agent Answers (Integration)', () => {
   it('every statement excludes benchmark chats and answers still generating, within one ontology', async () => {
     await get(base()).expect(200);
     await get(`${base()}/summary`).expect(200);
+    await get(`${base()}/insights`).expect(200);
     await get(one()).expect(200);
-    expect(statements().length).toBeGreaterThanOrEqual(4);
+    expect(statements().length).toBeGreaterThanOrEqual(5);
     for (const sql of statements()) {
       expect(sqlText(sql)).toContain('c.benchmark_id IS NULL');
       expect(sqlText(sql)).toContain("m.status <> 'generating'");
@@ -314,6 +363,17 @@ describe('Data Agent Answers (Integration)', () => {
     expect(audits()[0].meta.filters).toMatchObject({ verified: 'yes', model: 'gpt-5.5', rating: 'up' });
   });
 
+  it('Insights reads the last 30 days unless the period says otherwise', async () => {
+    const day = 24 * 60 * 60 * 1000;
+    const before = Date.now();
+    const { period } = (await get(`${base()}/insights?from=&to=`).expect(200)).body.data;
+    expect(Date.parse(period.to)).toBeGreaterThanOrEqual(before);
+    expect(Date.parse(period.to) - Date.parse(period.from)).toBe(30 * day);
+    expect(statements()[0].values).toEqual(expect.arrayContaining([new Date(period.from), new Date(period.to)]));
+    const upTo = (await get(`${base()}/insights?to=2026-03-31T00:00:00Z`).expect(200)).body.data.period;
+    expect(upTo).toEqual({ from: '2026-03-01T00:00:00.000Z', to: '2026-03-31T00:00:00.000Z' });
+  });
+
   it('400 for a filter, page or id that is not valid', async () => {
     const bad = [
       'outcome=nope',
@@ -332,9 +392,12 @@ describe('Data Agent Answers (Integration)', () => {
     bad.push(
       `${base()}/summary?from=2026-01-01`,
       `${base()}/summary?from=2026-02-01T00:00:00Z&to=2026-01-01T00:00:00Z`,
+      `${base()}/insights?from=2026-01-01`,
+      `${base()}/insights?from=2026-02-01T00:00:00Z&to=2026-01-01T00:00:00Z`,
       `${base()}/not-a-uuid`,
       '/api/ontologies/not-a-uuid/answers',
       '/api/ontologies/not-a-uuid/answers/summary',
+      '/api/ontologies/not-a-uuid/answers/insights',
       `/api/ontologies/not-a-uuid/answers/${ratedId}`,
     );
     for (const url of bad) {
@@ -345,7 +408,7 @@ describe('Data Agent Answers (Integration)', () => {
     expect(audits()).toHaveLength(0);
   });
 
-  it('429 with Retry-After on the 121st list and summary and the 21st answer of a minute, per user', async () => {
+  it('429 with Retry-After on the 121st list and summary, the 31st Insights and the 21st answer of a minute, per user', async () => {
     const limited = async (url: string, allowed: number) => {
       for (let i = 0; i < allowed; i++) await get(url).expect(200);
       const res = await get(url).expect(429);
@@ -357,10 +420,44 @@ describe('Data Agent Answers (Integration)', () => {
     await limited(base(), 120);
     // The summary is counted apart from the list
     await limited(`${base()}/summary`, 120);
+    await limited(`${base()}/insights`, 30);
     await limited(one(), 20);
     const other = await createMockAdminUser(context, 'admin2@example.com');
     for (const url of all()) await get(url, other).expect(200);
   }, 60_000);
+
+  it('Insights writes no audit row, and no question, comment or SQL reaches its response or a log', async () => {
+    context.prismaMock.dataAgentVerifiedQuery.findMany.mockResolvedValue([
+      { question: QUESTION, sql: `${SQL} FROM shop.orders`, notes: COMMENT, sourceMessageId: ratedId },
+    ] as any);
+    const calls: unknown[][] = [];
+    for (const method of ['log', 'warn', 'error', 'debug', 'verbose'] as const) {
+      jest.spyOn(Logger.prototype, method).mockImplementation((...args: unknown[]) => void calls.push(args));
+    }
+    const output = new OutputCapture();
+    output.start();
+    let answered: string;
+    try {
+      const body = (await get(`${base()}/insights`).expect(200)).body;
+      // The rows that hold the planted text were counted
+      expect(body.data.datasets).toEqual([{ dataset: 'orders', answers: 1, rated: 1, helpful: 0, verifiedQueries: 1 }]);
+      expect(body.data.cannotAnswer).toEqual([{ topic: 'other', kind: 'reason', questions: 1, people: 1 }]);
+      answered = JSON.stringify(body);
+      context.prismaMock.dataAgentAnswerFeedback.findMany.mockRejectedValue(new Error('read down'));
+      answered += JSON.stringify((await get(`${base()}/insights`).expect(500)).body);
+    } finally {
+      output.stop();
+    }
+    const logged = JSON.stringify(calls) + output.text + requestLog.join('\n');
+    expect(logged).toContain('Answers insights');
+    expect(requestLog.length).toBeGreaterThan(0);
+    for (const planted of PLANTED) {
+      expect({ planted, answered: answered.includes(planted), logged: logged.includes(planted) }).toEqual({ planted, answered: false, logged: false });
+    }
+    // The comment is not even read
+    expect(context.prismaMock.dataAgentAnswerFeedback.findMany.mock.calls[0][0]?.select).not.toHaveProperty('comment');
+    expect(context.prismaMock.auditEvent.create).not.toHaveBeenCalled();
+  });
 
   it('audit rows and logs hold ids, filters and counts only', async () => {
     const calls: unknown[][] = [];
