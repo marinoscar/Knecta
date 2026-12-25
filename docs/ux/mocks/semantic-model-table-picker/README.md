@@ -1,10 +1,10 @@
 # New semantic model: choose tables, source by source
 
-Design mocks (dark theme) for the table picker epic, approved by the owner. One source file, `source/wizard.html`, holds every screen: open it in a browser, choose a screen in the "Screen" list at the top, and click through. Each screen is clickable and carries on from the state shown. `?screen=<id>` opens one screen (the id is the image name without `.png`), `?bare` hides the list. Regenerate the images with `xvfb-run -a node source/capture.mjs` (headful Chromium, never headless; pass screen ids to render only those).
+Design mocks (dark theme) for the table picker, epic #890, approved by the owner. One source file, `source/wizard.html`, holds every screen: open it in a browser, choose a screen in the "Screen" list at the top, and click through. Each screen is clickable and carries on from the state shown. `?screen=<id>` opens one screen (the id is the image name without `.png`), `?bare` hides the list. Regenerate the images with `xvfb-run -a node source/capture.mjs` (headful Chromium, never headless; pass screen ids to render only those).
 
 Every connection, database, schema and table name in the mocks is sample data.
 
-Build the flow, layout and content the mocks show; the kit (`apps/web/src/ui`) and the theme decide the components. Names, numbers and wording are examples. Where a mock and the epic differ, the epic wins.
+Build the flow, layout and content the mocks show; the kit (`apps/web/src/ui`) and the theme decide the components. Names, numbers and wording are examples. Where a mock and epic #890 differ, the epic wins.
 
 ## What changes
 
