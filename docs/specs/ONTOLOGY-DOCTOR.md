@@ -664,7 +664,7 @@ Otherwise the page says that it is not confirmed as treated, and which check-up 
 | State | What the tab shows |
 |---|---|
 | Never run | "No check-up yet", with **Run check-up** for `ontologies:write` |
-| Running | The [progress card](#full-examination-on-the-tab) of long-running work: the named steps, the percentage and **Stop the check-up** for `ontologies:write`. Run and action buttons wait. The diagnosis of an earlier run stays below |
+| Running | The [progress card](#full-examination-on-the-tab) of long-running work: the named steps, the percentage and **Stop the check-up** (`ontologies:write`, asks first). Run and action buttons wait. The diagnosis of an earlier run stays below |
 | Newest run failed | An error banner with the reason and code, and **Run again**; the diagnosis of the run before it stays below |
 | Doctor switched off | A notice; no run buttons. The last diagnosis, if there is one, stays readable |
 | Load error | An error banner with a retry |
@@ -676,7 +676,9 @@ While a run is live the state is read every 2 seconds, each read after the one b
 
 **History** (`view=history`, `page`): the "Check-ups" table, newest first, 50 per page, with When, Type (Quick check-up or Full examination), Started by, Breaking, Degraded, Unknown, Result and Duration (hidden on narrower screens). On a phone each check-up is a card. A run that did not complete shows a dash for its counts, and its status as the result. The note under the list reads: “Unknown” counts what could not be checked; it is never counted as healthy. The latest check-up leaves out acknowledged findings. An older one is shown as it was recorded. With no run it says "No check-up yet".
 
-**A past check-up** (`run=<id>`, opened from its row; the latest and a running one open the diagnosis): a banner, "You are viewing a past check-up. It is shown as it was recorded; the ontology may have changed since.", with **Go to the latest**. It has no run, acknowledge or treatment action buttons (run a check-up, rebuild, refresh stored values); links to where a treatment is made stay. It shows no next check-up. **Export report** stays, because exporting only reads, and exports that check-up. A run that did not finish says "This check-up did not finish", and one that was removed by retention "This check-up is no longer kept".
+**A check-up that did not finish.** Opened from History, a failed or cancelled run that kept its steps shows them on the same card: the step it stopped at, the reason in a sentence (never the code) and **Go to the latest** or **Open the diagnosis**. A run without steps says "This check-up did not finish".
+
+**A past check-up** (`run=<id>`, opened from its row; the latest and a running one open the diagnosis): a banner, "You are viewing a past check-up. It is shown as it was recorded; the ontology may have changed since.", with **Go to the latest**. It has no run, acknowledge or treatment action buttons (run a check-up, rebuild, refresh stored values); links to where a treatment is made stay. It shows no next check-up. **Export report** stays, because exporting only reads, and exports that check-up. A run that did not finish is described above, and one that was removed by retention "This check-up is no longer kept".
 
 **Marks.** A finding shows **New** when the check-up before it did not have it, and "Acknowledged until <date>" while an acknowledgement is in force.
 
@@ -694,11 +696,11 @@ While a run is live the state is read every 2 seconds, each read after the one b
 
 **Button.** The verdict card has **Full examination** under **Run check-up**, with the line "Also tests joins, metrics and verified queries on your warehouse. It uses its compute and can take several minutes." It is shown with `ontologies:write` while the Doctor is on, and is disabled while a run is live or starting. The first-run state offers only **Run check-up**, and **Run again** after a failure repeats the tier of the check-up that failed, a full examination only after a confirmation.
 
-**Confirmation.** Only the full tier is confirmed, from the button or from a treatment: "Run a full examination?", "Runs read-only queries on your warehouse and uses its compute. It can take several minutes, and you can cancel it. Nothing is changed.", with **Run examination**. A quick check-up starts at once.
+**Confirmation.** Only the full tier is confirmed, from the button or from a treatment: "Run a full examination?", "Runs read-only queries on your warehouse and uses its compute. It can take several minutes, and you can stop it. Nothing is changed.", with **Run examination**. A quick check-up starts at once.
 
 **Treatments.** A finding whose code only a full examination tests (the codes of the full examination, `doctorFeatures.ts`) offers **Run full examination** where others offer **Run check-up**. On its page the steps say a full examination confirms the treatment.
 
-**Progress.** Both tiers use the step card (`docs/UX-DESIGN-SYSTEM.md`, "Long-running work"), titled "Examining this ontology" (full) or "Checking this ontology" (quick). It shows "Started by <name> at <time>" or "Scheduled", the elapsed time, the percentage, the steps of the tier with their counts ("86 of 200"), and a footer. **Stop the check-up**, for `ontologies:write`, asks for confirmation. While a check-up runs, the Doctor tab carries a running mark and the ontology page header shows its compact status; the ontologies list does not, because a check-up does not take an ontology out of use.
+**Progress.** Both tiers use the step card (`docs/UX-DESIGN-SYSTEM.md`, "Long-running work"), titled "Examining this ontology" (full) or "Checking this ontology" (quick). It shows "Started by <name> at <time>" or "Scheduled", the elapsed time, the percentage, the steps of the tier with their counts ("86 of 200"), and the footer "You can leave this page: the check-up continues. The diagnosis appears here when every step is done." A check-up started by a model edit or a rebuild says so instead of who started it; on a phone the steps have no second line. **Stop the check-up**, for `ontologies:write`, asks "Stop this check-up?" ("What it checked so far is not kept. The last diagnosis stays as it is."), with **Stop the check-up** and **Keep it running**. While a check-up runs, the Doctor tab carries a running mark and the ontology page header shows its compact status; the ontologies list does not, because a check-up does not take an ontology out of use.
 
 **Carried findings.** A finding copied from a full examination (section 8) has "Found by the full examination on <day>." on its card and on its page. The day is in the reader's time zone, with the year when it is not the current one.
 
