@@ -81,7 +81,7 @@ const ADMIN_PERMISSIONS = [
   'semantic_models:read', 'semantic_models:write', 'semantic_models:delete', 'semantic_models:generate', 'ontologies:read', 'ontologies:write',
   'ontologies:delete', 'data_agent:read', 'data_agent:write', 'data_agent:delete', 'data_imports:read', 'data_imports:write', 'data_imports:delete',
   'llm_providers:read', 'llm_providers:write', 'llm_providers:delete', 'storage:read', 'storage:write',
-  'oauth_clients:read', 'oauth_clients:write', 'benchmarks:read', 'benchmarks:run', 'data_agent:diagnostics',
+  'oauth_clients:read', 'oauth_clients:write', 'benchmarks:read', 'benchmarks:run', 'data_agent:diagnostics', 'ai_usage:read',
 ];
 const me = {
   id: 'u-1', email: 'maria.lopez@example.com', displayName: 'Maria Lopez', profileImageUrl: null,
@@ -1884,17 +1884,23 @@ const llmProviders = [
 // Users with their sign-in methods and status (epic #381, issue #391; mock 07).
 const fixtureUser = (id, email, displayName, role, signInMethods, passwordStatus, extra = {}) => ({
   id, email, displayName, providerDisplayName: displayName, profileImageUrl: null, isActive: true, roles: [role],
-  createdAt: ago(60 * 24 * 30), updatedAt: ago(60), signInMethods, passwordStatus, status: 'active', lockedUntil: null, ...extra,
+  createdAt: ago(60 * 24 * 30), updatedAt: ago(60), signInMethods, passwordStatus, status: 'active', lockedUntil: null, dailyTokenCap: null, ...extra,
 });
 const users = [
-  fixtureUser('u-1', 'maria.lopez@example.com', 'María López', 'admin', ['local', 'google'], 'set'),
+  fixtureUser('u-1', 'maria.lopez@example.com', 'María López', 'admin', ['local', 'google'], 'set', { dailyTokenCap: 1_000_000 }),
   fixtureUser('u-2', 'daniel.rojas@example.com', 'Daniel Rojas', 'contributor', ['local'], 'set'),
-  fixtureUser('u-3', 'ana.jimenez@example.com', 'Ana Jiménez', 'contributor', ['local'], 'must_change'),
+  fixtureUser('u-3', 'ana.jimenez@example.com', 'Ana Jiménez', 'contributor', ['local'], 'must_change', { dailyTokenCap: 2_000_000 }),
   fixtureUser('invite:a-3', 'lucas.herrera@example.com', null, 'viewer', [], 'none', { status: 'invited' }),
-  fixtureUser('u-5', 'javier.castillo@example.com', 'Javier Castillo', 'viewer', ['google'], 'none'),
-  fixtureUser('u-6', 'paola.vargas@example.com', 'Paola Vargas', 'contributor', ['local'], 'locked', { lockedUntil: new Date(now + 3 * 60_000).toISOString() }),
+  fixtureUser('u-5', 'javier.castillo@example.com', 'Javier Castillo', 'viewer', ['google'], 'none', { dailyTokenCap: 5_000_000 }),
+  fixtureUser('u-6', 'paola.vargas@example.com', 'Paola Vargas', 'contributor', ['local'], 'locked', { dailyTokenCap: 2_000_000, lockedUntil: new Date(now + 3 * 60_000).toISOString() }),
   fixtureUser('u-7', 'tomas.guerrero@example.com', 'Tomás Guerrero', 'viewer', ['microsoft', 'local'], 'set', { isActive: false, status: 'disabled' }),
 ];
+/** One person's budget today, with a cap of their own or none (#995). */
+const tokenBudget = (limit, used) => ({
+  limit, source: limit === null ? 'none' : 'user', used, remaining: limit === null ? null : Math.max(0, limit - used),
+  resetsAt: new Date(new Date(now).setUTCHours(24, 0, 0, 0)).toISOString(), warnAtPercent: 80,
+  state: limit === null ? 'none' : used >= limit ? 'reached' : used >= limit * 0.8 ? 'warning' : 'ok',
+});
 // #477: password sign-in is switched in Administration by the first administrator.
 const AUTH_STATUS = {
   methods: {
@@ -1919,6 +1925,8 @@ const accessTokens = [
 ];
 const systemSettings = {
   apiDocs: { enabled: true },
+  // Token budgets (#995): as the API starts, with no default cap.
+  aiUsage: { defaultDailyTokenCap: null, warnAtPercent: 80, retentionDays: 365 },
   ui: { allowUserThemeOverride: true }, features: { dataImports: true, webSearchEnabled: true, sharing: true },
   auth: { password: { minLength: 12, blockCommon: true, lockoutThreshold: 5, lockoutMinutes: 15 } },
   agents: {},
@@ -2792,6 +2800,7 @@ function respond(method, path) {
     [/^\/api-docs\/status$/, () => ({ enabled: true })],
     [/^\/pat$/, () => accessTokens],
     [/^\/users$/, () => page(users)],
+    [/^\/ai-usage\/users\/([^/]+)\/budget$/, (m) => tokenBudget(users.find((u) => u.id === m[1])?.dailyTokenCap ?? null, 1_640_000)],
     [/^\/allowlist$/, () => page(allowlist)],
     [/^\/connections$/, () => page(connections)],
     [/^\/connections\/([^/]+)$/, (m) => connections.find((c) => c.id === m[1]) ?? connections[0]],
@@ -3682,6 +3691,8 @@ const SHOTS = [
   { name: 'admin-add-user-sso', path: '/admin/settings/users', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: async (p) => { await p.getByRole('button', { name: 'Add user' }).click(); await p.waitForTimeout(400); await p.getByLabel('Email', { exact: true }).fill('lucas.herrera@example.com'); await p.waitForTimeout(200); } },
   { name: 'admin-add-user-password', path: '/admin/settings/users', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: async (p) => { await p.getByRole('button', { name: 'Add user' }).click(); await p.waitForTimeout(400); await p.getByRole('button', { name: 'Email and password' }).click(); await p.getByLabel('Email', { exact: true }).fill('ana.jimenez@example.com'); await p.getByRole('button', { name: 'Generate' }).click(); await p.waitForTimeout(400); } },
   { name: 'admin-set-password', path: '/admin/settings/users', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: async (p) => { await p.getByRole('button', { name: 'Actions for paola.vargas@example.com' }).click(); await p.waitForTimeout(300); await p.getByRole('menuitem', { name: 'Set a new password' }).click(); await p.waitForTimeout(400); await p.getByRole('button', { name: 'Generate' }).click(); await p.waitForTimeout(400); } },
+  // The cap of one person (#995, mock 04 of docs/ux/mocks/ai-usage).
+  { name: 'admin-users-token-cap', path: '/admin/settings/users', viewports: ['desktop', 'phone'], modes: ['dark'], action: async (p) => { await p.getByRole('button', { name: 'Actions for paola.vargas@example.com' }).click(); await p.waitForTimeout(300); await p.getByRole('menuitem', { name: 'Set daily token cap' }).click(); await p.getByText(/^Used today/).waitFor(); await p.waitForTimeout(400); } },
   { name: 'admin-authentication', path: '/admin/settings/authentication', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
   // #477: another administrator sees the switch read-only; the first administrator is asked before turning it off.
   {
@@ -3708,6 +3719,8 @@ const SHOTS = [
   { name: 'oauth-consent', path: '/oauth/consent?request=req-demo', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   { name: 'settings-connected-apps', path: '/settings/connected-apps', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   { name: 'admin-ai-clients', path: '/admin/settings/ai-clients', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], fullPage: true },
+  // Token budgets (#995, mock 05 of docs/ux/mocks/ai-usage).
+  { name: 'admin-token-budgets', path: '/admin/settings/token-budgets', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
   // DIAG.6 (#520): Administration > Diagnostics, its export menu, and the retention setting.
   { name: 'admin-diagnostics', path: '/admin/settings/diagnostics?ontology=o-1', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, tall: true },
   { name: 'admin-diagnostics-empty', path: '/admin/settings/diagnostics', viewports: ['desktop', 'phone'], modes: ['dark'] },

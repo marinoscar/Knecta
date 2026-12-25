@@ -1,6 +1,6 @@
 # AI usage and token budgets
 
-**Status:** Planned. Epic [#984](https://github.com/marinoscar/knecta/issues/984). Built so far: the usage row of every chat model call (#989) and every embedding call (#990) ([How usage is counted](#how-usage-is-counted)). No screen, route, cap or setting described here is built yet.
+**Status:** Planned. Epic [#984](https://github.com/marinoscar/knecta/issues/984). Built so far: the usage row of every chat model call (#989) and every embedding call (#990) ([How usage is counted](#how-usage-is-counted)) and, in the web, the Token budgets page and the cap on Users (#995). A part not marked as built is planned.
 
 The images are design mocks with invented people and figures ([about the mocks](../ux/mocks/ai-usage/README.md)).
 
@@ -85,6 +85,8 @@ At `/admin/settings/ai-usage/users/:userId`, with the back link "← AI usage".
 - A new row-menu action **Set daily token cap**. The dialog has one field, "Tokens per day". Empty means no limit. A change takes effect at once.
 - The dialog says how much the person used today and when the count starts again.
 - Invitations (rows that are not users yet) have no cap action.
+- With the field empty and a default cap set, the dialog says that the default cap applies. For a person who still has a cap of their own it reads the default from the system settings (`system_settings:read`).
+- In the web: `apps/web/src/components/admin/UserList.tsx` and `users/DailyTokenCapDialog.tsx` (#995). The dialog saves by itself, so another page can open it.
 
 ### Administration → Token budgets
 
@@ -97,6 +99,8 @@ A second new card in the **AI** group, at `/admin/settings/token-budgets`, shown
 | Default daily cap (tokens) | `aiUsage.defaultDailyTokenCap` | empty (no limit) | empty, or 1,000 to 2,000,000,000 |
 | Warn people at (% of the cap) | `aiUsage.warnAtPercent` | 80 | 50 to 95 |
 | Keep usage for (days) | `aiUsage.retentionDays` | 365 | 0 (keep everything), or 7 to 3650 |
+
+In the web: `TokenBudgetsPage.tsx` and `TokenBudgetsForm.tsx` (#995). The web keeps these limits, which are the API's, once in `apps/web/src/config/aiUsageLimits.ts`.
 
 ### Settings → AI usage
 
