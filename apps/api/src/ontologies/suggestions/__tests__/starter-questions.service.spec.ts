@@ -51,6 +51,38 @@ describe('StarterQuestionsService (DA4.22)', () => {
     expect(verified.listActiveQuestions).toHaveBeenCalledTimes(3);
   });
 
+  describe('display names of the business model (#856)', () => {
+    let business: { getLayerVersion: jest.Mock; attributeDisplayNames: jest.Mock };
+    const texts = async () => (await service.getStarterQuestions(ontologyId)).map((q) => q.text);
+
+    beforeEach(() => {
+      business = {
+        getLayerVersion: jest.fn().mockResolvedValue(3),
+        attributeDisplayNames: jest.fn().mockResolvedValue(new Map([['products.product_name', 'Article name']])),
+      };
+      service = new StarterQuestionsService(prisma as any, verified as any, settings as any, business as any);
+    });
+
+    it('names a field as the business model does, read once per version of the layer', async () => {
+      expect(await texts()).toContain('Gross revenue by product article name');
+      await texts();
+      expect(business.attributeDisplayNames).toHaveBeenCalledTimes(1);
+      // Only the datasets a template groups by, never the whole layer
+      expect([...new Set(business.attributeDisplayNames.mock.calls[0][1])].sort()).toEqual(['products', 'stores']);
+
+      business.getLayerVersion.mockResolvedValue(4);
+      business.attributeDisplayNames.mockResolvedValue(new Map());
+      expect(await texts()).toContain('Gross revenue by product name');
+      expect(business.attributeDisplayNames).toHaveBeenCalledTimes(2);
+    });
+
+    it.each(['getLayerVersion', 'attributeDisplayNames'] as const)('uses the labels when %s fails, and tries again next time', async (method) => {
+      business[method].mockRejectedValueOnce(new Error('down'));
+      expect(await texts()).toContain('Gross revenue by product name');
+      expect(await texts()).toContain('Gross revenue by product article name');
+    });
+  });
+
   it('builds no template when six verified questions fill the list', async () => {
     verified.listActiveQuestions.mockResolvedValue(Array.from({ length: 6 }, (_, i) => ({ id: `v${i}`, question: `Q${i}` })));
     const questions = await service.getStarterQuestions(ontologyId);

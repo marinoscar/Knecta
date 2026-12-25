@@ -17,6 +17,7 @@ import { buildRouterInformationSection } from '../prompts/information.prompt';
 import { informationNoMatchingData, informationPackIsEmpty } from '../utils/information';
 import { GroundedRequirements, groundRequirements, QuestionRequirementsSchema } from '../utils/question-requirements';
 import { buildRequirementsSection } from '../prompts/requirements.prompt';
+import { isWriteRequest, readOnlyArtifact } from '../utils/write-request';
 
 /**
  * Router (fast path, DA2.13; epic #108 sections 6.3 and 6.7). The graph's
@@ -29,6 +30,7 @@ import { buildRequirementsSection } from '../prompts/requirements.prompt';
  * - `analytical` → Planner and the full pipeline
  * - `information` (DA3.6, information guard on) → Explainer, answered from the
  *   context pack's definitions without SQL
+ * - `write_request` (DA6.12) → Explainer, refused with a sentence written in code
  *
  * A router failure (after one retry) is not a dead end: the question goes to
  * the analytical tier and the escalation is recorded in metadata.
@@ -58,8 +60,8 @@ export const RouterQuerySchema = z.object({
 
 export const RouterOutputSchema = z.object({
   route: z
-    .enum(['conversational', 'clarify', 'simple', 'analytical'])
-    .describe('conversational = no data needed; clarify = ask first; simple = one SQL statement answers it; analytical = several queries, Python or statistics'),
+    .enum(['conversational', 'clarify', 'simple', 'analytical', 'write_request'])
+    .describe('write_request = the user asks to change data or tables; conversational = no data needed; clarify = ask first; simple = one SQL statement answers it; analytical = several queries, Python or statistics'),
   intent: z.string().describe('High-level intent of the question'),
   ambiguities: z
     .array(z.object({ question: z.string(), assumption: z.string() }))
@@ -105,8 +107,8 @@ export const RouterOutputWithConceptsSchema = RouterOutputSchema.extend({ requir
 
 /** Route values with `information` (DA3.6), used when the information guard is on. */
 const RouteWithInformationSchema = z
-  .enum(['conversational', 'clarify', 'simple', 'analytical', 'information'])
-  .describe('conversational = no data and no ontology content needed; clarify = ask first; simple = one SQL statement answers it; analytical = several queries, Python or statistics; information = what the data contains, what a term or metric means, or how datasets relate (no warehouse values)');
+  .enum(['conversational', 'clarify', 'simple', 'analytical', 'information', 'write_request'])
+  .describe('write_request = the user asks to change data or tables; conversational = no data and no ontology content needed; clarify = ask first; simple = one SQL statement answers it; analytical = several queries, Python or statistics; information = what the data contains, what a term or metric means, or how datasets relate (no warehouse values)');
 
 /** The router's output with the `information` route (DA3.6). */
 export const RouterOutputWithInformationSchema = RouterOutputSchema.extend({ route: RouteWithInformationSchema });
@@ -171,7 +173,7 @@ export function normalizeRouterQuery(q: RouterQuery): RouterQuery {
   };
 }
 
-/** A plan with no steps for the conversational and clarify routes (the Explainer and the service read it). */
+/** A plan with no steps for the conversational, write request and clarify routes (the Explainer and the service read it). */
 export function planFromRouter(output: RouterOutput, complexity: PlanArtifact['complexity']): PlanArtifact {
   return {
     complexity,
@@ -334,6 +336,26 @@ export function createRouterNode(
     if (!output) return escalate(`router failed: ${lastFailure}`, tokens);
     // The information route exists only with its guard on (DA3.6)
     if (output.route === 'information' && !information) output.route = 'analytical';
+
+    // Write request (DA6.12): refused with a sentence written in code. The
+    // router's own choice, or a request with a write verb it called
+    // conversational. No guard runs: there is nothing to look up.
+    if (output.route === 'write_request' || (output.route === 'conversational' && isWriteRequest(state.userQuestion))) {
+      const cannotAnswer = readOnlyArtifact();
+      const routing: RoutingInfo = {
+        fastPath: true,
+        route: 'write_request',
+        tier: 'write_request',
+        escalated: false,
+        escalationReason: null,
+        repairs: 0,
+      };
+      const plan = planFromRouter({ ...output, route: 'write_request', ambiguities: [], followUpOf: null }, 'conversational');
+      emit({ type: 'phase_artifact', phase: 'router', artifact: { routing, intent: output.intent, plan, cannotAnswer } });
+      emit({ type: 'token_update', phase: 'router', tokensUsed: tokens });
+      emit({ type: 'phase_complete', phase: 'router' });
+      return { routing, plan, routerQuery: null, cannotAnswer, currentPhase: 'router', tokensUsed: tokens };
+    }
 
     // A follow-up needs a previous data turn to follow (DA2.16)
     output.followUpOf = output.followUpOf === 'previous' && state.previousTurn ? 'previous' : null;

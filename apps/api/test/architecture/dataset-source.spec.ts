@@ -29,6 +29,7 @@ const OTHER_NAMES: Record<string, string> = {
   'data-agent/agent/utils/result-columns.ts': 'a result column',
   'data-agent/diagnostics/error-info.ts': 'an error class',
   'data-imports/data-imports.service.ts': 'a file name',
+  'ontologies/business/business-concept-reads.ts': 'a Concept.relationship reference',
   'ontologies/business/business-edit.ts': 'a Concept.relationship reference',
   'ontologies/business/business-validator.ts': 'a dataset.field reference',
   'ontologies/utils/graph-v2.util.ts': 'a name in a metric expression',
