@@ -68,6 +68,9 @@ import type {
 
 const logger = new Logger('ResearchReport');
 
+/** The report is written after the run's time is up, so it has a limit of its own (#847). */
+export const RESEARCH_REPORT_LIMIT_MS = 120_000;
+
 export interface ResearchReportDeps {
   /** The explainer phase model (`resolveGraphModels(deps).explainer`). */
   llm: any;
@@ -78,6 +81,8 @@ export interface ResearchReportDeps {
   budget?: ResearchBudget;
   /** The chat's web search tool, or null: only the separate outside-context call binds it. */
   webSearchTool?: Record<string, unknown> | null;
+  /** Longest time of the stage's model calls together (#847); past it the results are shown as rows. Default `RESEARCH_REPORT_LIMIT_MS`. */
+  limitMs?: number;
   /** Clock (tests). */
   now?: () => number;
 }
@@ -352,7 +357,7 @@ export function checkTypedFigures(text: string, steps: StepResultData[], ignoreT
 export function createResearchReportNode(deps: ResearchReportDeps) {
   const now = deps.now ?? Date.now;
 
-  return async (input: ResearchReportInput): Promise<ResearchReportResult> => {
+  const write = async (input: ResearchReportInput, signal: AbortSignal): Promise<ResearchReportResult> => {
     const started = now();
     const emit = deps.emit;
     const tokens = { prompt: 0, completion: 0, total: 0 };
@@ -369,6 +374,8 @@ export function createResearchReportNode(deps: ResearchReportDeps) {
       failed = trace;
     };
     const recordCall = (trace: CollectedTrace | null) => {
+      // The stage's time was up before the call: it was never sent
+      if (!trace && signal.aborted) return;
       llmCalls += 1;
       failed = null;
       if (!deps.budget) return;
@@ -546,7 +553,7 @@ export function createResearchReportNode(deps: ResearchReportDeps) {
             const ready = buffer.push(delta);
             if (ready) emit({ type: 'message_chunk', content: ready });
           },
-          { onFailure },
+          { onFailure, signal },
         );
         recordCall(trace);
         addTokens(response);
@@ -558,7 +565,7 @@ export function createResearchReportNode(deps: ResearchReportDeps) {
           messages,
           (options) => deps.llm.invoke(messages, options),
           undefined,
-          { onFailure },
+          { onFailure, signal },
         );
         recordCall(trace);
         addTokens(response);
@@ -595,7 +602,7 @@ export function createResearchReportNode(deps: ResearchReportDeps) {
             messages,
             (options) => deps.llm.invoke(messages, options),
             undefined,
-            { onFailure },
+            { onFailure, signal },
           );
           recordCall(trace);
           addTokens(response);
@@ -685,7 +692,7 @@ export function createResearchReportNode(deps: ResearchReportDeps) {
           messages,
           (options) => model.invoke(messages, options),
           undefined,
-          { onFailure },
+          { onFailure, signal },
         );
         recordCall(trace);
         addTokens(response);
@@ -711,5 +718,15 @@ export function createResearchReportNode(deps: ResearchReportDeps) {
       cannotAnswer: null,
       stoppedBy,
     });
+  };
+
+  return async (input: ResearchReportInput): Promise<ResearchReportResult> => {
+    const limit = new AbortController();
+    const timer = setTimeout(() => limit.abort(new Error('The report passed its time limit')), deps.limitMs ?? RESEARCH_REPORT_LIMIT_MS);
+    try {
+      return await write(input, limit.signal);
+    } finally {
+      clearTimeout(timer);
+    }
   };
 }

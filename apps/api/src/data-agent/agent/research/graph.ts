@@ -17,7 +17,7 @@ import {
   type ResearchInvestigateResult,
 } from './investigate.node';
 import { briefContextConcepts, locateSubQuestion, type LocateDeps, type LocateResult, type LocateSubQuestionInput } from './locate';
-import { createResearchReportNode, type ResearchReportInput, type ResearchReportResult } from './report.node';
+import { RESEARCH_REPORT_LIMIT_MS, createResearchReportNode, type ResearchReportInput, type ResearchReportResult } from './report.node';
 import {
   createConceptFacts,
   createResearchScopeNode,
@@ -47,14 +47,16 @@ import type {
  *
  * The stages are the ones of #342 to #347, wired here:
  * - one `ResearchBudget` per run, created first (scope counts against it
- *   through `budget.wrapTracer`); its abort signal is "Answer now";
+ *   through `budget.wrapTracer`); its deadline signal ("Answer now" or
+ *   `maxDurationSeconds`) stops scope and investigate in flight (#847);
  * - scope ends the run on `clarification`, `cannot_answer` and `failed`;
  * - Locate reads the business catalog once and the mapping fields of the
  *   brief's concepts once;
  * - investigate runs the loop (sub-runs share one executed-query id counter);
  * - corroborate gets the UNWRAPPED discovery service (it counts its own
  *   statements, section 7) and runs even after a cap or "Answer now";
- * - report uses the run's plain tracer (reserved outside the caps).
+ * - report uses the run's plain tracer and a time limit of its own (reserved
+ *   outside the caps).
  *
  * The graph sends the stages' events; the caller sends `message_start`,
  * `discovery_*` and `message_complete`. Logs hold ids, counts, outcomes and
@@ -92,10 +94,12 @@ export interface ResearchGraphDeps {
   /** The grounding service (Locate). */
   grounding: LocateDeps['grounding'];
   groundingSettings?: GroundingOptions;
-  /** "Answer now": aborting it stops the loop; the report is written from what exists. */
+  /** "Answer now": aborting it stops the loop and what is in flight; the report is written from what exists. */
   signal?: AbortSignal;
   /** Start of the run (ms): the wall time cap counts from it. */
   startedAt?: number;
+  /** `dataAgent.llm.callMaxSeconds` in ms: also bounds the report when it is under `RESEARCH_REPORT_LIMIT_MS` (#847). 0 or absent: that limit. */
+  callMaxMs?: number;
   priceOverrides?: readonly PriceOverride[];
   stages?: ResearchStageOverrides;
 }
@@ -229,231 +233,241 @@ export function buildResearchGraph(deps: ResearchGraphDeps) {
   const models = resolveGraphModels(g);
   const stages = deps.stages ?? {};
 
+  /** The stages of one run, with the budget `invoke` creates and ends. */
+  const runStages = async (input: ResearchGraphInput, budget: ResearchBudget, started: number, startedAt: number): Promise<ResearchRunResult> => {
+    const limits = deps.limits;
+    const tokensUsed = zeroTokens();
+    // One id counter for every executed query of the message (sub-runs and corroboration)
+    const queryIds = g.research?.queryIds ?? { next: 1 };
+    const graphDeps: DataAgentGraphDeps = { ...g, research: { ...(g.research ?? {}), sqlOnly: true, queryIds } };
+
+    const base = (scope: ResearchScopeResult, outcome: ResearchRunOutcome): ResearchRunResult => ({
+      outcome,
+      scope,
+      brief: scope.brief,
+      located: [],
+      reflections: [],
+      droppedSubQuestions: [],
+      findingsRaw: [],
+      findings: [],
+      corroboration: [],
+      report: null,
+      stoppedBy: null,
+      executedQueries: [],
+      budget,
+      tokensUsed,
+      durationMs: Date.now() - started,
+    });
+
+    // ── 1 Scope (concept tools: only here) ──
+    const scopeFn =
+      stages.scope ??
+      createResearchScopeNode({
+        llm: models.researchScope,
+          toolLlm: models.researchScopeTools,
+        emit,
+        tracer: budget.wrapTracer(g.tracer),
+        ontologyId,
+        readService: deps.business.readService,
+        slices: deps.business.slices,
+        search: deps.business.search,
+        limits: { maxConceptToolCalls: limits.maxConceptToolCalls, maxSubQuestions: limits.maxSubQuestions },
+      });
+    const scope = await scopeFn({
+      question: input.question,
+      ...(input.searchText ? { searchText: input.searchText } : {}),
+      ...(input.clarificationReply ? { clarificationReply: input.clarificationReply } : {}),
+      ...(input.conversationContext ? { conversationContext: input.conversationContext } : {}),
+      userPreferences: input.userPreferences,
+      clarificationRound: input.clarificationRound ?? 0,
+      signal: budget.deadlineSignal(),
+    });
+    addTokens(tokensUsed, scope.tokensUsed);
+
+    if (scope.outcome === 'failed' || (!scope.brief && scope.outcome !== 'cannot_answer')) {
+      logger.log(`Research run messageId=${input.messageId} ended at scope: failed (${scope.error ?? 'no brief'})`);
+      return { ...base(scope, 'failed'), error: scope.error ?? 'no_brief' };
+    }
+    if (scope.outcome === 'clarification') {
+      logger.log(`Research run messageId=${input.messageId} paused for clarification`);
+      return { ...base(scope, 'clarification'), clarificationQuestions: scope.clarificationQuestions ?? [] };
+    }
+
+    const reportFn =
+      stages.report ??
+      createResearchReportNode({
+        llm: models.explainer,
+        emit,
+        // The plain tracer: the report is reserved outside the caps (section 7)
+        tracer: g.tracer,
+        budget,
+        webSearchTool: g.webSearchTool,
+        limitMs: Math.min(RESEARCH_REPORT_LIMIT_MS, deps.callMaxMs || RESEARCH_REPORT_LIMIT_MS),
+      });
+
+    if (scope.outcome === 'cannot_answer') {
+      const cannotAnswer = scope.cannotAnswer;
+      if (!scope.brief) {
+        logger.log(`Research run messageId=${input.messageId} refused at scope (no brief)`);
+        return { ...base(scope, 'cannot_answer'), cannotAnswer, answer: refusalText(cannotAnswer), durationMs: Date.now() - started };
+      }
+      // A brief exists (concepts with no data): the report writes the refusal in code, no model call
+      const report = await reportFn({
+        question: input.question,
+        brief: scope.brief,
+        findings: [],
+        findingsRaw: [],
+        stop: null,
+        caveats: scope.caveats,
+        startedAt,
+      });
+      addTokens(tokensUsed, report.tokensUsed);
+      logger.log(`Research run messageId=${input.messageId} refused at scope`);
+      return {
+        ...base(scope, 'cannot_answer'),
+        report,
+        cannotAnswer: cannotAnswer ?? report.cannotAnswer ?? undefined,
+        durationMs: Date.now() - started,
+      };
+    }
+
+    const brief = scope.brief!;
+
+    // ── 2 Locate: the business catalog and the brief's mapping fields read once ──
+    const locateDeps: LocateDeps = {
+      grounding: deps.grounding,
+      ontologyId,
+      ...(deps.groundingSettings ? { settings: deps.groundingSettings } : {}),
+    };
+    const briefNames = new Set([...brief.concepts.map((c) => c.name), ...brief.subQuestions.flatMap((sq) => sq.concepts)]);
+    let catalog: ReturnType<LocateDeps['grounding']['loadBusinessCatalog']> | null = null;
+    let mappingFields: ReturnType<LocateDeps['grounding']['loadConceptMappingFields']> | null = null;
+    const locate =
+      stages.locate ??
+      (async (li: LocateSubQuestionInput): Promise<LocateResult> => {
+        catalog ??= deps.grounding.loadBusinessCatalog(ontologyId);
+        const names = [...li.subQuestion.concepts, ...briefContextConcepts(li.brief)];
+        // A concept a reflection added is not in the brief's read: Locate reads its fields itself
+        const known = names.every((n) => briefNames.has(n));
+        if (known) mappingFields ??= deps.grounding.loadConceptMappingFields(ontologyId, [...briefNames]);
+        return locateSubQuestion(locateDeps, {
+          ...li,
+          catalog: await catalog,
+          ...(known && mappingFields ? { mappingFields: await mappingFields } : {}),
+        });
+      });
+
+    // A concept a reflection adds: one read through the business read service, counted against maxConceptToolCalls
+    let conceptCalls = brief.toolCalls ?? scope.toolCalls.length;
+    let facts: Promise<ReturnType<typeof createConceptFacts>> | null = null;
+    const fetchConcept = async (name: string): Promise<ResearchBriefConcept | null> => {
+      if (conceptCalls >= limits.maxConceptToolCalls) return null;
+      conceptCalls += 1;
+      facts ??= deps.business.readService.loadLayer(ontologyId, { withSemanticModel: true }).then(createConceptFacts);
+      const f = (await facts)(name);
+      if (!f) return null;
+      return {
+        name: f.name,
+        displayName: f.displayName,
+        role: f.type === 'value' ? 'attribute' : 'entity',
+        status: f.status,
+        definition: f.definition,
+        source: f.source,
+      };
+    };
+
+    // ── 3 Investigate ⇄ reflect (combine inside) ──
+    const investigate =
+      stages.investigate ?? createResearchInvestigateNode({ graph: graphDeps, budget, locate, fetchConcept });
+    const investigated = await investigate({
+      brief,
+      chatId: input.chatId,
+      messageId: input.messageId,
+      userId: input.userId,
+      userPreferences: input.userPreferences,
+      ontologyDatasetNames: input.ontologyDatasetNames,
+      ...(input.conversationContext ? { conversationContext: input.conversationContext } : {}),
+    });
+    const research = investigated.research;
+    for (const raw of research.findingsRaw) addTokens(tokensUsed, raw.tokensUsed);
+    const stoppedBy = research.stoppedBy ?? budget.stopped;
+
+    // ── 4 Corroborate: code only, the unwrapped discovery service, its own query counting ──
+    const corroborationQueries: ExecutedQuery[] = [];
+    const corroborate = stages.corroborate ?? corroborateFindings;
+    const corroborated: ResearchCorroborateResult = await corroborate(research.findingsRaw, {
+      discoveryService: g.discoveryService,
+      connectionId: g.connectionId,
+      databaseName: g.databaseName,
+      databaseType: g.databaseType,
+      ...(g.sources ? { sources: g.sources } : {}),
+      budget,
+      emit,
+      sqlErrors: g.sqlErrors ?? null,
+      onQuery: (q) => corroborationQueries.push(corroborationEntry(q, `q${queryIds.next++}`)),
+    });
+    // DA5.1: one activity event per finding, with its status decided in code
+    for (const f of corroborated.findings) {
+      emitResearchActivity(g.tracer, f.subQuestionId, 'research_corroborate', 'corroboration_checked', { findingId: f.id, status: f.status });
+    }
+
+    // ── 5 Report: always written (one attempt, outside the caps) ──
+    const report = await reportFn({
+      question: input.question,
+      brief: research.brief,
+      findings: corroborated.findings,
+      findingsRaw: research.findingsRaw,
+      stop: stoppedBy,
+      caveats: [...scope.caveats, ...investigated.caveats],
+      startedAt,
+    });
+    addTokens(tokensUsed, report.tokensUsed);
+
+    // #649: nothing was answered, and a connection is the reason: its own words, as in Standard mode
+    const across = research.findingsRaw.map((r) => r.cannotAnswer).find((c) => isSourceRefusal(c) && c.reason === report.cannotAnswer?.reason);
+    const cannotAnswer = report.cannotAnswer && (across ?? report.cannotAnswer);
+
+    const executedQueries = collectExecutedQueries(research.findingsRaw, corroborationQueries);
+    const durationMs = Date.now() - started;
+    logger.log(
+      `Research run messageId=${input.messageId} findings=${report.report.findings.length} ` +
+        `unanswered=${report.report.unanswered.length} stoppedBy=${stoppedBy?.cap ?? 'none'} ` +
+        `queries=${executedQueries.length} llmCalls=${budget.llmCalls} in ${durationMs} ms`,
+    );
+    return {
+      outcome: 'report',
+      scope,
+      brief: research.brief,
+      located: research.located,
+      reflections: research.reflections,
+      droppedSubQuestions: research.droppedSubQuestions,
+      findingsRaw: research.findingsRaw,
+      findings: report.report.findings,
+      corroboration: corroborated.corroboration,
+      report,
+      stoppedBy,
+      executedQueries,
+      ...(cannotAnswer ? { cannotAnswer } : {}),
+      budget,
+      tokensUsed,
+      durationMs,
+    };
+  };
+
   return {
     async invoke(input: ResearchGraphInput): Promise<ResearchRunResult> {
       const started = Date.now();
       const startedAt = deps.startedAt ?? started;
-      const limits = deps.limits;
-      const budget = new ResearchBudget(limits, {
+      const budget = new ResearchBudget(deps.limits, {
         startedAt,
         ...(deps.signal ? { signal: deps.signal } : {}),
         ...(deps.priceOverrides ? { priceOverrides: deps.priceOverrides } : {}),
       });
-      const tokensUsed = zeroTokens();
-      // One id counter for every executed query of the message (sub-runs and corroboration)
-      const queryIds = g.research?.queryIds ?? { next: 1 };
-      const graphDeps: DataAgentGraphDeps = { ...g, research: { ...(g.research ?? {}), sqlOnly: true, queryIds } };
-
-      const base = (scope: ResearchScopeResult, outcome: ResearchRunOutcome): ResearchRunResult => ({
-        outcome,
-        scope,
-        brief: scope.brief,
-        located: [],
-        reflections: [],
-        droppedSubQuestions: [],
-        findingsRaw: [],
-        findings: [],
-        corroboration: [],
-        report: null,
-        stoppedBy: null,
-        executedQueries: [],
-        budget,
-        tokensUsed,
-        durationMs: Date.now() - started,
-      });
-
-      // ── 1 Scope (concept tools: only here) ──
-      const scopeFn =
-        stages.scope ??
-        createResearchScopeNode({
-          llm: models.researchScope,
-          toolLlm: models.researchScopeTools,
-          emit,
-          tracer: budget.wrapTracer(g.tracer),
-          ontologyId,
-          readService: deps.business.readService,
-          slices: deps.business.slices,
-          search: deps.business.search,
-          limits: { maxConceptToolCalls: limits.maxConceptToolCalls, maxSubQuestions: limits.maxSubQuestions },
-        });
-      const scope = await scopeFn({
-        question: input.question,
-        ...(input.searchText ? { searchText: input.searchText } : {}),
-        ...(input.clarificationReply ? { clarificationReply: input.clarificationReply } : {}),
-        ...(input.conversationContext ? { conversationContext: input.conversationContext } : {}),
-        userPreferences: input.userPreferences,
-        clarificationRound: input.clarificationRound ?? 0,
-        ...(deps.signal ? { signal: deps.signal } : {}),
-      });
-      addTokens(tokensUsed, scope.tokensUsed);
-
-      if (scope.outcome === 'failed' || (!scope.brief && scope.outcome !== 'cannot_answer')) {
-        logger.log(`Research run messageId=${input.messageId} ended at scope: failed (${scope.error ?? 'no brief'})`);
-        return { ...base(scope, 'failed'), error: scope.error ?? 'no_brief' };
+      try {
+        return await runStages(input, budget, started, startedAt);
+      } finally {
+        budget.dispose();
       }
-      if (scope.outcome === 'clarification') {
-        logger.log(`Research run messageId=${input.messageId} paused for clarification`);
-        return { ...base(scope, 'clarification'), clarificationQuestions: scope.clarificationQuestions ?? [] };
-      }
-
-      const reportFn =
-        stages.report ??
-        createResearchReportNode({
-          llm: models.explainer,
-          emit,
-          // The plain tracer: the report is reserved outside the caps (section 7)
-          tracer: g.tracer,
-          budget,
-          webSearchTool: g.webSearchTool,
-        });
-
-      if (scope.outcome === 'cannot_answer') {
-        const cannotAnswer = scope.cannotAnswer;
-        if (!scope.brief) {
-          logger.log(`Research run messageId=${input.messageId} refused at scope (no brief)`);
-          return { ...base(scope, 'cannot_answer'), cannotAnswer, answer: refusalText(cannotAnswer), durationMs: Date.now() - started };
-        }
-        // A brief exists (concepts with no data): the report writes the refusal in code, no model call
-        const report = await reportFn({
-          question: input.question,
-          brief: scope.brief,
-          findings: [],
-          findingsRaw: [],
-          stop: null,
-          caveats: scope.caveats,
-          startedAt,
-        });
-        addTokens(tokensUsed, report.tokensUsed);
-        logger.log(`Research run messageId=${input.messageId} refused at scope`);
-        return {
-          ...base(scope, 'cannot_answer'),
-          report,
-          cannotAnswer: cannotAnswer ?? report.cannotAnswer ?? undefined,
-          durationMs: Date.now() - started,
-        };
-      }
-
-      const brief = scope.brief!;
-
-      // ── 2 Locate: the business catalog and the brief's mapping fields read once ──
-      const locateDeps: LocateDeps = {
-        grounding: deps.grounding,
-        ontologyId,
-        ...(deps.groundingSettings ? { settings: deps.groundingSettings } : {}),
-      };
-      const briefNames = new Set([...brief.concepts.map((c) => c.name), ...brief.subQuestions.flatMap((sq) => sq.concepts)]);
-      let catalog: ReturnType<LocateDeps['grounding']['loadBusinessCatalog']> | null = null;
-      let mappingFields: ReturnType<LocateDeps['grounding']['loadConceptMappingFields']> | null = null;
-      const locate =
-        stages.locate ??
-        (async (li: LocateSubQuestionInput): Promise<LocateResult> => {
-          catalog ??= deps.grounding.loadBusinessCatalog(ontologyId);
-          const names = [...li.subQuestion.concepts, ...briefContextConcepts(li.brief)];
-          // A concept a reflection added is not in the brief's read: Locate reads its fields itself
-          const known = names.every((n) => briefNames.has(n));
-          if (known) mappingFields ??= deps.grounding.loadConceptMappingFields(ontologyId, [...briefNames]);
-          return locateSubQuestion(locateDeps, {
-            ...li,
-            catalog: await catalog,
-            ...(known && mappingFields ? { mappingFields: await mappingFields } : {}),
-          });
-        });
-
-      // A concept a reflection adds: one read through the business read service, counted against maxConceptToolCalls
-      let conceptCalls = brief.toolCalls ?? scope.toolCalls.length;
-      let facts: Promise<ReturnType<typeof createConceptFacts>> | null = null;
-      const fetchConcept = async (name: string): Promise<ResearchBriefConcept | null> => {
-        if (conceptCalls >= limits.maxConceptToolCalls) return null;
-        conceptCalls += 1;
-        facts ??= deps.business.readService.loadLayer(ontologyId, { withSemanticModel: true }).then(createConceptFacts);
-        const f = (await facts)(name);
-        if (!f) return null;
-        return {
-          name: f.name,
-          displayName: f.displayName,
-          role: f.type === 'value' ? 'attribute' : 'entity',
-          status: f.status,
-          definition: f.definition,
-          source: f.source,
-        };
-      };
-
-      // ── 3 Investigate ⇄ reflect (combine inside) ──
-      const investigate =
-        stages.investigate ?? createResearchInvestigateNode({ graph: graphDeps, budget, locate, fetchConcept });
-      const investigated = await investigate({
-        brief,
-        chatId: input.chatId,
-        messageId: input.messageId,
-        userId: input.userId,
-        userPreferences: input.userPreferences,
-        ontologyDatasetNames: input.ontologyDatasetNames,
-        ...(input.conversationContext ? { conversationContext: input.conversationContext } : {}),
-      });
-      const research = investigated.research;
-      for (const raw of research.findingsRaw) addTokens(tokensUsed, raw.tokensUsed);
-      const stoppedBy = research.stoppedBy ?? budget.stopped;
-
-      // ── 4 Corroborate: code only, the unwrapped discovery service, its own query counting ──
-      const corroborationQueries: ExecutedQuery[] = [];
-      const corroborate = stages.corroborate ?? corroborateFindings;
-      const corroborated: ResearchCorroborateResult = await corroborate(research.findingsRaw, {
-        discoveryService: g.discoveryService,
-        connectionId: g.connectionId,
-        databaseName: g.databaseName,
-        databaseType: g.databaseType,
-        ...(g.sources ? { sources: g.sources } : {}),
-        budget,
-        emit,
-        sqlErrors: g.sqlErrors ?? null,
-        onQuery: (q) => corroborationQueries.push(corroborationEntry(q, `q${queryIds.next++}`)),
-      });
-      // DA5.1: one activity event per finding, with its status decided in code
-      for (const f of corroborated.findings) {
-        emitResearchActivity(g.tracer, f.subQuestionId, 'research_corroborate', 'corroboration_checked', { findingId: f.id, status: f.status });
-      }
-
-      // ── 5 Report: always written (one attempt, outside the caps) ──
-      const report = await reportFn({
-        question: input.question,
-        brief: research.brief,
-        findings: corroborated.findings,
-        findingsRaw: research.findingsRaw,
-        stop: stoppedBy,
-        caveats: [...scope.caveats, ...investigated.caveats],
-        startedAt,
-      });
-      addTokens(tokensUsed, report.tokensUsed);
-
-      // #649: nothing was answered, and a connection is the reason: its own words, as in Standard mode
-      const across = research.findingsRaw.map((r) => r.cannotAnswer).find((c) => isSourceRefusal(c) && c.reason === report.cannotAnswer?.reason);
-      const cannotAnswer = report.cannotAnswer && (across ?? report.cannotAnswer);
-
-      const executedQueries = collectExecutedQueries(research.findingsRaw, corroborationQueries);
-      const durationMs = Date.now() - started;
-      logger.log(
-        `Research run messageId=${input.messageId} findings=${report.report.findings.length} ` +
-          `unanswered=${report.report.unanswered.length} stoppedBy=${stoppedBy?.cap ?? 'none'} ` +
-          `queries=${executedQueries.length} llmCalls=${budget.llmCalls} in ${durationMs} ms`,
-      );
-      return {
-        outcome: 'report',
-        scope,
-        brief: research.brief,
-        located: research.located,
-        reflections: research.reflections,
-        droppedSubQuestions: research.droppedSubQuestions,
-        findingsRaw: research.findingsRaw,
-        findings: report.report.findings,
-        corroboration: corroborated.corroboration,
-        report,
-        stoppedBy,
-        executedQueries,
-        ...(cannotAnswer ? { cannotAnswer } : {}),
-        budget,
-        tokensUsed,
-        durationMs,
-      };
     },
   };
 }

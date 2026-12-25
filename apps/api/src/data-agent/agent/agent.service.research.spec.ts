@@ -18,7 +18,9 @@ import { SystemSettingsService } from '../../settings/system-settings/system-set
 import { BusinessOntologyReadService } from '../../ontologies/business/business-ontology-read.service';
 import { BusinessSlicesService } from '../../ontologies/business/business-slices.service';
 import { BusinessSearchService } from '../../ontologies/business/business-search.service';
+import { oneConceptBusiness } from './research/one-concept-business.fixture';
 import { ResearchRunRegistry } from './research/run-registry';
+import { StubChatModel } from './utils/__tests__/stub-chat-model';
 import { createMockPrismaService } from '../../../test/mocks/prisma.mock';
 
 jest.mock('./graph', () => ({ buildDataAgentGraph: jest.fn() }));
@@ -346,6 +348,31 @@ describe('DataAgentAgentService — Deep research (DA4.15)', () => {
     const metadata = dataAgentService.updateAssistantMessage.mock.calls.at(-1)![2];
     expect(metadata.research.report.stoppedBy).toBe('user');
     expect(registry.size).toBe(0);
+  });
+
+  it('"Answer now" during a model call aborts it, and the report is written (#847)', async () => {
+    const model = new StubChatModel({ replies: {}, hang: true });
+    const actual = jest.requireActual<typeof import('./research/graph')>('./research/graph');
+    (buildResearchGraph as jest.Mock).mockImplementationOnce((deps) =>
+      actual.buildResearchGraph({
+        ...deps,
+        graph: { ...deps.graph, llm: model, structuredLlm: model, phaseModels: undefined },
+        business: oneConceptBusiness(),
+      }),
+    );
+    const events: any[] = [];
+    const running = run('deep_research', events);
+    while (model.requests.generate + model.requests.stream === 0) await new Promise((r) => setTimeout(r, 5));
+    expect(registry.answerNow(messageId, chatId, userId)).toBe('stopping');
+    await running;
+
+    expect(model.aborted).toBe(1);
+    const [, content, metadata, status] = dataAgentService.updateAssistantMessage.mock.calls.at(-1)!;
+    expect(status).toBe('complete');
+    expect(content).toContain('Stopped at your request.');
+    expect(metadata.research.report.stoppedBy).toBe('user');
+    expect(events.map((e) => e.type)).toContain('report');
+    expect(JSON.stringify([events, metadata])).not.toContain('llm_timeout');
   });
 
   it('a stored research.enabled: false does not turn the mode off, and the stored caps still apply (#540)', async () => {

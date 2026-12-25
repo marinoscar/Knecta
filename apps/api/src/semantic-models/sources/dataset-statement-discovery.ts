@@ -43,6 +43,7 @@
  * passes is sent as written and the messages of the database come back as
  * they are. Nothing here logs.
  */
+import type { StatementOptions } from '../../connections/drivers/driver.interface';
 import { validateReadOnly } from '../../connections/drivers/read-only-sql';
 import { thrownStatementErrorPlace, type StatementErrorPlace } from '../../connections/drivers/query-helpers';
 import { classifyWarehouseError, type WarehouseFailure } from '../../connections/drivers/warehouse-error';
@@ -77,10 +78,15 @@ import {
   type StatementTarget,
 } from './dataset-statement';
 
+/** What one call may take (#847). The signal ends a statement that runs in DuckDB over several connections; no database driver takes one. */
+export interface StatementLimits extends StatementOptions {
+  signal?: AbortSignal;
+}
+
 /** The two calls of the discovery service that send a statement. */
 export interface StatementDiscovery {
-  validateQuery(connectionId: string, sql: string, databaseName?: string): Promise<any>;
-  executeQuery(connectionId: string, sql: string, maxRows?: number, databaseName?: string): Promise<any>;
+  validateQuery(connectionId: string, sql: string, databaseName?: string, limits?: StatementLimits): Promise<any>;
+  executeQuery(connectionId: string, sql: string, maxRows?: number, databaseName?: string, limits?: StatementLimits): Promise<any>;
 }
 
 /** The query datasets whose query a wrapped call put in front of its statement; empty when it was sent as written. */
@@ -296,6 +302,16 @@ const guardOver = (model: QueryDatasets, check: StatementGuard['check']): Statem
 
 const DEFAULT_ENGINE_TIMEOUT_MS = 60_000;
 
+/** The options of a statement in DuckDB with the limits of one call (#847): its time covers every table read and the join. */
+function within<T extends CrossSourceStatementOptions>(options: T, limits: StatementLimits | undefined): T {
+  if (!limits) return options;
+  return {
+    ...options,
+    ...(limits.timeoutMs !== undefined ? { deadlineAt: Math.min(options.deadlineAt ?? Infinity, Date.now() + limits.timeoutMs) } : {}),
+    ...(limits.signal ? { signal: limits.signal } : {}),
+  };
+}
+
 const NOT_JUDGED_CODE: Partial<Record<CrossSourceError['reasonCode'], keyof typeof NOT_JUDGED>> = {
   timeout: 'timeout',
   permission_denied: 'permission',
@@ -457,7 +473,7 @@ export function withQueryDatasets<T extends StatementDiscovery>(
     get(target, prop, receiver) {
       if (prop === STATEMENT_GUARD) return guard;
       if (prop === 'validateQuery') {
-        return async (connectionId: string, sql: string, databaseName?: string) => {
+        return async (connectionId: string, sql: string, databaseName?: string, limits?: StatementLimits) => {
           const expanded = queryDatasets.expand(sql, { connectionId, databaseName });
           if (!expanded.ok) {
             if (!expanded.repairable) throw new DatasetStatementRefusedError(expanded);
@@ -466,7 +482,7 @@ export function withQueryDatasets<T extends StatementDiscovery>(
           if (connectionId === CROSS_SOURCE_ENGINE_CONNECTION) {
             // #676: no connection runs it; a dry run in DuckDB over tables loaded with no row
             try {
-              const ran = await inEngine(target, queryDatasets, expanded, engineOptions, 'none', (session) => session.describe(expanded.sql));
+              const ran = await inEngine(target, queryDatasets, expanded, within(engineOptions, limits), 'none', (session) => session.describe(expanded.sql));
               return mark({ data: { ok: true }, timings: { connectMs: ran.inputsMs, elapsedMs: ran.joinMs } }, expanded);
             } catch (error) {
               if (error instanceof EngineStatementError) return mark({ data: { ok: false, error: error.message }, timings: undefined }, expanded);
@@ -493,19 +509,19 @@ export function withQueryDatasets<T extends StatementDiscovery>(
         };
       }
       if (prop === 'executeQuery') {
-        return async (connectionId: string, sql: string, maxRows?: number, databaseName?: string) => {
+        return async (connectionId: string, sql: string, maxRows?: number, databaseName?: string, limits?: StatementLimits) => {
           const expanded = queryDatasets.expand(sql, { connectionId, databaseName });
           if (!expanded.ok) throw new DatasetStatementRefusedError(expanded);
           if (connectionId === CROSS_SOURCE_ENGINE_CONNECTION) {
             try {
-              const ran = await inEngine(target, queryDatasets, expanded, engineOptions, 'all', (session) => session.query(expanded.sql, maxRows ?? 100));
+              const ran = await inEngine(target, queryDatasets, expanded, within(engineOptions, limits), 'all', (session) => session.query(expanded.sql, maxRows ?? 100));
               return mark({ data: ran.value, timings: { connectMs: ran.inputsMs, elapsedMs: ran.joinMs } }, expanded);
             } catch (error) {
               throw markError(error instanceof EngineStatementError ? new WrappedStatementError(error.message, undefined) : error, expanded);
             }
           }
           try {
-            return mark(await target.executeQuery(connectionId, expanded.sql, maxRows, databaseName), expanded);
+            return mark(await target.executeQuery(connectionId, expanded.sql, maxRows, databaseName, ...(limits ? [limits] : [])), expanded);
           } catch (error) {
             throw reducedError(error, expanded, sql);
           }
@@ -568,10 +584,10 @@ function datasetsOnlyDiscovery<T extends StatementDiscovery>(discovery: T, model
         };
       }
       if (prop === 'executeQuery') {
-        return async (connectionId: string, sql: string, maxRows?: number, databaseName?: string) => {
+        return async (connectionId: string, sql: string, maxRows?: number, databaseName?: string, limits?: StatementLimits) => {
           const refused = refusal(connectionId, sql, databaseName);
           if (refused) throw new DatasetStatementRefusedError({ code: refused.code, datasets: [], problemCodes: [], message: refused.message });
-          return target.executeQuery(connectionId, sql, maxRows, databaseName);
+          return target.executeQuery(connectionId, sql, maxRows, databaseName, ...(limits ? [limits] : []));
         };
       }
       const value = Reflect.get(target, prop, receiver);

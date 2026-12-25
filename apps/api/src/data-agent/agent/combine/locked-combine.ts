@@ -328,8 +328,8 @@ export interface LockedCombineDeps {
   emit: EmitFn;
   /** Phase of the tool events. */
   phase: string;
-  /** Caps of a Deep research run: `check` before the session opens, `take` before the statement runs (throws at a cap), `remainingMs` the time it has left. */
-  budget?: { check: () => ResearchStop | null; take: () => void; remainingMs?: () => number };
+  /** Caps of a Deep research run: `check` before the session opens, `take` before the statement runs (throws at a cap), `remainingMs` the time it has left, `signal` its end. */
+  budget?: { check: () => ResearchStop | null; take: () => void; remainingMs?: () => number; signal?: AbortSignal };
   /** Time limit of each statement; default `COMBINE_STATEMENT_TIMEOUT_MS`. */
   statementTimeoutMs?: number;
   /** Opens the in-memory session with its limits (`DuckDBSession.createInMemory`); tests pass a stub. */
@@ -364,6 +364,11 @@ export async function runLockedCombine(req: LockedCombineRequest, deps: LockedCo
   const loaded = req.tables.map(typedTableOf);
   const limitMs = deps.statementTimeoutMs ?? COMBINE_STATEMENT_TIMEOUT_MS;
   const remainingMs = () => deps.budget?.remainingMs?.() ?? Infinity;
+  // #847: the run ended ("Answer now", or its time): the statement in flight ends with its session
+  const signal = deps.budget?.signal;
+  let opened: CombineSession | undefined;
+  const onAbort = () => opened?.interrupt?.();
+  signal?.addEventListener('abort', onAbort, { once: true });
   let outcome: LockedCombineOutcome & { timedOut?: true };
   try {
     outcome = await withLockedTables(
@@ -372,18 +377,24 @@ export async function runLockedCombine(req: LockedCombineRequest, deps: LockedCo
         for (const t of req.tables) if (t.keys?.length) await session.exec(addJoinKeysSql(t.name, t.keys));
         return combineIn(session, loaded.map((t) => t.described), req, deps);
       },
-      async () => closingQuietly(await (deps.openSession ?? (() => DuckDBSession.createInMemory({ killable: true })))()),
+      async () => {
+        opened = closingQuietly(await (deps.openSession ?? (() => DuckDBSession.createInMemory({ killable: true })))());
+        if (signal?.aborted) onAbort();
+        return opened;
+      },
       // A little past the end of the run, so that its time is up when the limit fires
       () => Math.min(limitMs, Math.ceil(remainingMs()) + 5),
     );
   } catch (err) {
-    if (!isStatementTimeout(err)) throw err;
+    if (!isStatementTimeout(err)) throw signal?.aborted ? signal.reason : err;
     deps.emit({ type: 'tool_error', phase: deps.phase, name: 'combine_findings', error: COMBINE_TIMED_OUT });
     outcome = { data: null, query: null, error: COMBINE_TIMED_OUT, timedOut: true };
+  } finally {
+    signal?.removeEventListener('abort', onAbort);
   }
   const { timedOut, ...out } = outcome;
   // The time of the run ended it, not the limit of the statement
-  const ended = timedOut && remainingMs() <= 0 ? deps.budget!.check() : null;
+  const ended = (timedOut && remainingMs() <= 0) || (signal?.aborted && out.error !== undefined) ? deps.budget!.check() : null;
   return ended ? { data: null, query: out.query, stoppedBy: ended } : out;
 }
 

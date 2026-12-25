@@ -94,6 +94,9 @@ const SEARCH_MAX_CHARS = 200;
 /** Clarification rounds after which an ambiguous question is answered on its most likely reading (as Standard mode). */
 export const MAX_CLARIFICATION_ROUNDS = 3;
 
+/** The run was stopped while scope was at work (#847). */
+export const STOPPED_BEFORE_PLAN_CAVEAT = 'The research was stopped before a plan was written, so no data was queried.';
+
 export const CLARIFICATION_QUESTION = 'Your question can be read in more than one way. Which reading do you mean?';
 
 /** The brief as the model writes it. Status, definition, source, ids and counts are set by code. */
@@ -156,7 +159,7 @@ export interface ResearchScopeInput {
   userPreferences?: Array<{ key: string; value: string }>;
   /** Clarification rounds already asked in this chat (as `DataAgentState.clarificationRound`). */
   clarificationRound?: number;
-  /** "Answer now" / Stop: ends exploration; the brief is still written. */
+  /** "Answer now" / Stop: the run's time is up: ends exploration. The calls themselves end through the tracer (#847). */
   signal?: AbortSignal;
 }
 
@@ -465,6 +468,25 @@ function toolCallTraceEntry(record: ConceptToolCallRecord): { name: string; args
   };
 }
 
+/**
+ * The brief of a run that a cap or "Answer now" stopped before the model wrote
+ * one (#847): the question as asked, which then does not run. The report says
+ * what stopped the run and that the question was not answered.
+ */
+function unplannedBrief(question: string, toolCalls: number): ResearchBrief {
+  return {
+    interpretation: question,
+    concepts: [],
+    population: null,
+    timeScope: null,
+    subQuestions: [{ id: 'sq1', text: question, purpose: 'Answer the question as asked', dependsOn: [], concepts: [] }],
+    noData: [],
+    assumptions: [],
+    dropped: { concepts: 0, subQuestions: 0 },
+    toolCalls,
+  };
+}
+
 /** Build the scope stage of one research run. */
 export function createResearchScopeNode(deps: ResearchScopeDeps) {
   const { llm, toolLlm, emit, tracer, ontologyId, readService, slices, search, limits } = deps;
@@ -638,10 +660,8 @@ export function createResearchScopeNode(deps: ResearchScopeDeps) {
           llmCalls += 1;
           // A model call past its time limit fails the run (DA5.1)
           if (isLlmTimeoutError(error)) throw error;
-          if (error instanceof ResearchBudgetStopError) {
-            caveats.push('Concept exploration stopped when the run reached a limit; the brief was written with what was found.');
-            break;
-          }
+          // The run's time, a cap or "Answer now" ended it (#847): the brief call below ends the same way
+          if (error instanceof ResearchBudgetStopError) break;
           // Tools refused together with the reasoning effort: once per run, the loop starts again without one (#848)
           if (turns === 1 && !retriedWithoutReasoning && toolLlm.withoutReasoning?.bindTools && isToolCallShapeError(error)) {
             retriedWithoutReasoning = true;
@@ -726,6 +746,7 @@ export function createResearchScopeNode(deps: ResearchScopeDeps) {
     const structured = llm.withStructuredOutput(ResearchBriefOutputSchema, { name: 'write_research_brief', includeRaw: true });
     let raw: ResearchBriefOutput | null = null;
     let lastFailure = 'structured output produced no brief';
+    let stopped = false;
     for (let attempt = 1; attempt <= MAX_BRIEF_ATTEMPTS && !raw; attempt++) {
       if (attempt > 1) emitInvalidOutputRetry(tracer, 'research_scope', attempt, MAX_BRIEF_ATTEMPTS);
       try {
@@ -744,8 +765,12 @@ export function createResearchScopeNode(deps: ResearchScopeDeps) {
         // A model call past its time limit fails the run (DA5.1)
         if (isLlmTimeoutError(error)) throw error;
         lastFailure = error instanceof Error ? error.constructor.name : 'error';
+        stopped = error instanceof ResearchBudgetStopError;
         if (endsNodeRetries(error)) break;
       }
+    }
+    if (!raw && stopped) {
+      return finish({ outcome: 'brief', brief: unplannedBrief(input.question, budget.used), caveats: [STOPPED_BEFORE_PLAN_CAVEAT] });
     }
     if (!raw) {
       return finish({ outcome: 'failed', brief: null, error: `Research scope failed: ${lastFailure}` });
