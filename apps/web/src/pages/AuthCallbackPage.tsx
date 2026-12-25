@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useEffect, useRef, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { Box, Typography, CircularProgress, Alert, Button } from '@mui/material';
 import { api } from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
@@ -47,16 +47,30 @@ const REFUSED_SIGN_INS: ReadonlyMap<string, RefusedSignIn> = new Map<string, Ref
 ]);
 
 export default function AuthCallbackPage() {
-  const [searchParams] = useSearchParams();
+  const location = useLocation();
   const navigate = useNavigate();
   const { refreshUser } = useAuth();
   const [error, setError] = useState<string | null>(null);
+  const handled = useRef(false);
 
   useEffect(() => {
-    const handleCallback = async () => {
-      const token = searchParams.get('token');
-      const errorParam = searchParams.get('error');
+    // Once per sign-in: removing the fragment below changes the location, and
+    // StrictMode runs effects twice. Neither may handle the callback again.
+    if (handled.current) return;
+    handled.current = true;
 
+    // The API sends the access token in the fragment, which a browser never
+    // sends to a server; a token in the query is not read.
+    const token = new URLSearchParams(location.hash.slice(1)).get('token');
+    const errorParam = new URLSearchParams(location.search).get('error');
+
+    // Take the token out of the address, the history entry and the router's
+    // location before anything else, whatever the outcome of the sign-in.
+    if (location.hash) {
+      navigate({ pathname: location.pathname, search: location.search }, { replace: true });
+    }
+
+    const handleCallback = async () => {
       if (errorParam) {
         setError(errorParam);
         return;
@@ -87,7 +101,7 @@ export default function AuthCallbackPage() {
     };
 
     handleCallback();
-  }, [searchParams, navigate, refreshUser]);
+  }, [location, navigate, refreshUser]);
 
   if (error) {
     const isNotAuthorized = error.toLowerCase().includes('not authorized');

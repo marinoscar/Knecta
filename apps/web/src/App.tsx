@@ -11,12 +11,15 @@ import { ErrorBoundary } from './components/common/ErrorBoundary';
 import { RequireSettingsCard } from './components/settings/RequireSettingsCard';
 import { ADMIN_HUB_PATH, ADMIN_SECTIONS } from './config/adminSections';
 
+// Not lazy: it takes the access token out of the address, so it must run before
+// any request goes out (its own chunk included) and even if a chunk fails to load.
+import AuthCallbackPage from './pages/AuthCallbackPage';
+
 // Pages (lazy loaded)
 import { Suspense, lazy } from 'react';
 import { LoadingSpinner } from './components/common/LoadingSpinner';
 
 const LoginPage = lazy(() => import('./pages/LoginPage'));
-const AuthCallbackPage = lazy(() => import('./pages/AuthCallbackPage'));
 const ForgotPasswordPage = lazy(() => import('./pages/ForgotPasswordPage'));
 const ChangePasswordPage = lazy(() => import('./pages/ChangePasswordPage'));
 const ActivateDevicePage = lazy(() => import('./pages/ActivateDevicePage'));

@@ -82,7 +82,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
   // Check for existing session on mount (runs only once)
   useEffect(() => {
     // Skip if already initialized or on auth callback page
-    // (the callback page will set the token directly from URL params)
+    // (the callback page will set the token from the address)
     if (initRef.current || location.pathname === '/auth/callback') {
       setIsLoading(false);
       return;
