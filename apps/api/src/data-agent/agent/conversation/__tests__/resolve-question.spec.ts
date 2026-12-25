@@ -15,7 +15,7 @@ const Q = 'Which projects are over budget on actual cost?';
 
 describe('resolveQuestion', () => {
   it('leaves a message that is not a reply unchanged', () => {
-    const expected = { question: Q, original: null, reply: null, assumptions: [], rounds: 0 };
+    const expected = { question: Q, original: null, reply: null, assumptions: [], rounds: 0, choice: null, shownOptions: [] };
     expect(resolveQuestion(Q, [])).toEqual(expected);
     expect(resolveQuestion(Q, [user(Q)])).toEqual(expected);
     expect(resolveQuestion(Q, [user('Earlier'), answer(), user(Q)])).toEqual(expected);
@@ -29,6 +29,8 @@ describe('resolveQuestion', () => {
       reply: { kind: 'answered', answer: 'ship date' },
       assumptions: [],
       rounds: 1,
+      choice: null,
+      shownOptions: [],
     });
   });
 
@@ -44,6 +46,8 @@ describe('resolveQuestion', () => {
       reply: { kind: 'proceeded', answer: '' },
       assumptions: ['Actual cost is posted cost', 'All open projects'],
       rounds: 1,
+      choice: null,
+      shownOptions: [],
     });
   });
 
@@ -92,6 +96,8 @@ describe('resolveQuestion', () => {
       reply: { kind: 'proceeded', answer: '' },
       assumptions: ['USD'],
       rounds: 2,
+      choice: null,
+      shownOptions: [],
     });
   });
 
@@ -110,6 +116,8 @@ describe('resolveQuestion', () => {
       original: Q,
       reply: { kind: 'answered', answer: '2026' },
       rounds: 3,
+      choice: null,
+      shownOptions: [],
     });
     // The chain can also start at a message that already holds markers
     expect(resolveQuestion('EUR', [user(second), asks('USD'), user('EUR')])).toMatchObject({
@@ -127,13 +135,15 @@ describe('resolveQuestion', () => {
       reply: { kind: 'answered', answer: 'ship date' },
       assumptions: [],
       rounds: 1,
+      choice: null,
+      shownOptions: [],
     });
   });
 
   it('a clarification, then an unrelated question two turns later, is not a reply', () => {
     const latest = 'How many sites are there?';
     const r = resolveQuestion(latest, [user(Q), asks('order date'), user('ship date'), answer(), user(latest)]);
-    expect(r).toEqual({ question: latest, original: null, reply: null, assumptions: [], rounds: 0 });
+    expect(r).toEqual({ question: latest, original: null, reply: null, assumptions: [], rounds: 0, choice: null, shownOptions: [] });
   });
 
   it('a new question after a failed answer to a reply is not a reply', () => {
@@ -148,6 +158,8 @@ describe('resolveQuestion', () => {
     expect(resolveQuestion('Clarification: ship date', [user(Q), asks('order date'), user('due date'), user('Clarification: ship date')])).toMatchObject({
       question,
       rounds: 1,
+      choice: null,
+      shownOptions: [],
     });
   });
 

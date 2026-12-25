@@ -543,8 +543,17 @@ export interface MessageResearchMetadata {
   droppedSubQuestions?: Array<{ subQuestionId: string; reason: string }>;
   /** The scope stage's outcome. */
   scopeOutcome: 'brief' | 'clarification' | 'cannot_answer' | 'failed';
-  /** Present when the concept tools could not run at all (#848). */
-  scope?: { toolsUnavailable: ConceptToolsUnavailable };
+  /**
+   * Details of the scope stage, present when one applies: `toolsUnavailable`
+   * when the concept tools could not run at all (#848); `clarificationResolved`
+   * when a clarification was settled without asking again (#961): the reply
+   * picked an option, named its position or proceeded (matched in code), or
+   * repeated readings were answered on the first.
+   */
+  scope?: {
+    toolsUnavailable?: ConceptToolsUnavailable;
+    clarificationResolved?: 'option' | 'ordinal' | 'proceed' | 'repeated';
+  };
   /** The run's budget when it ended. */
   budget?: ResearchBudgetSnapshot;
   /** How each sub-question that ran was investigated (#859); absent for a run in mode `pipeline`. */

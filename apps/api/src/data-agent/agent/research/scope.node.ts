@@ -23,6 +23,7 @@ import { extractTokenUsage, mergeTokenUsage } from '../utils/token-tracker';
 import { extractTextContent } from '../utils/content-extractor';
 import { MAX_DEFINITION_CHARS, NO_DATA_YET, NO_MATCHING_DATA } from '../utils/concept-coverage';
 import { noDataYetSentence } from '../utils/result-caveats';
+import { sameOptionsAsShown, type ClarificationChoiceHow } from '../utils/clarification-preferences';
 import { ResearchBudgetStopError } from './budget';
 import { createConceptToolBudget, createConceptTools, type ConceptToolCallRecord } from './tools';
 import { placeholderToNull } from '../utils/placeholder-text';
@@ -106,6 +107,18 @@ export const MAX_CLARIFICATION_ROUNDS = 3;
 /** The run was stopped while scope was at work (#847). */
 export const STOPPED_BEFORE_PLAN_CAVEAT = 'The research was stopped before a plan was written, so no data was queried.';
 
+/** A free reply was followed by readings the user had already been shown (#961). */
+export const REPEATED_READINGS_CAVEAT = 'Your reply did not pick one of the readings, so the first was used.';
+
+/**
+ * How a clarification was settled without asking again (#961): the reply
+ * picked an option (`option`), named its position (`ordinal`) or proceeded
+ * with the assumptions (`proceed`), all matched in code before the stage ran;
+ * or a free reply was followed by readings already shown, and code took the
+ * first (`repeated`).
+ */
+export type ClarificationResolved = ClarificationChoiceHow | 'repeated';
+
 export const CLARIFICATION_QUESTION = 'Your question can be read in more than one way. Which reading do you mean?';
 
 /** The brief as the model writes it. Status, definition, source, ids and counts are set by code. */
@@ -168,6 +181,16 @@ export interface ResearchScopeInput {
   userPreferences?: Array<{ key: string; value: string }>;
   /** Clarification rounds already asked in this chat (as `DataAgentState.clarificationRound`). */
   clarificationRound?: number;
+  /**
+   * The reading the reply picked among the options of the clarification it
+   * answers, matched in code (#961). The brief is written on it and the
+   * outcome is never `clarification`.
+   */
+  chosenReading?: ResearchAlternative;
+  /** How code matched `chosenReading`. */
+  chosenHow?: ClarificationChoiceHow;
+  /** The options the clarifications of this chain already put to the user (#961): the same readings are not asked again. */
+  shownOptions?: ResearchAlternative[];
   /** The UTC date of the run (#855). */
   today?: string;
   /** "Answer now" / Stop: the run's time is up: ends exploration. The calls themselves end through the tracer (#847). */
@@ -203,6 +226,8 @@ export interface ResearchScopeResult {
   clarificationQuestions?: ResearchClarificationQuestion[];
   /** Caveats of the stage (exploration cut at a cap, search failed, sub-questions cut): the report lists them. */
   caveats: string[];
+  /** Set when a clarification was settled without asking again (#961); stored at `metadata.research.scope.clarificationResolved`. */
+  clarificationResolved?: ClarificationResolved;
   error?: string;
   /** Set when no concept tool could run (#848); stored at `metadata.research.scope`. */
   toolsUnavailable?: ConceptToolsUnavailable;
@@ -304,6 +329,10 @@ export interface FinalizeBriefContext {
   maxSubQuestions: number;
   toolCalls: number;
   clarificationRound: number;
+  /** The reading the user's reply picked (#961): alternatives are dropped. */
+  chosenReading?: ResearchAlternative;
+  /** Options already put to the user in this chain (#961). */
+  shownOptions?: ReadonlyArray<ResearchAlternative>;
 }
 
 export interface FinalizedBrief {
@@ -311,6 +340,8 @@ export interface FinalizedBrief {
   outcome: Exclude<ResearchScopeOutcome, 'failed'>;
   cannotAnswer?: CannotAnswerArtifact;
   clarificationQuestions?: ResearchClarificationQuestion[];
+  /** `repeated` when the readings were already shown and the first was used (#961). */
+  clarificationResolved?: 'repeated';
   caveats: string[];
 }
 
@@ -449,14 +480,28 @@ export function finalizeBrief(raw: ResearchBriefOutput, ctx: FinalizeBriefContex
     }
   }
 
-  // Alternatives: two or more readings pause the run as a clarification.
-  const alternatives = (raw.alternatives ?? []).filter((a) => a?.label?.trim() && a?.interpretation?.trim());
-  if (alternatives.length >= 2) {
+  // Alternatives: two or more readings pause the run as a clarification, once (#961).
+  const alternatives = (raw.alternatives ?? [])
+    .filter((a) => a?.label?.trim() && a?.interpretation?.trim())
+    .map((a) => ({ label: a.label.trim(), interpretation: a.interpretation.trim() }));
+  const readAs = (interpretation: string) => {
+    const line = `Read as: ${interpretation}`;
+    if (!brief.assumptions.includes(line)) brief.assumptions = [...brief.assumptions, line];
+  };
+  if (ctx.chosenReading) {
+    // The user chose: whatever alternatives the model still returns are dropped.
+    readAs(ctx.chosenReading.interpretation);
+  } else if (alternatives.length >= 2) {
     if (ctx.clarificationRound >= MAX_CLARIFICATION_ROUNDS) {
       // Round-limit backstop (as Standard mode): continue on the most likely reading.
-      brief.assumptions = [...brief.assumptions, `Read as: ${alternatives[0].interpretation}`];
+      readAs(alternatives[0].interpretation);
+    } else if (sameOptionsAsShown(alternatives, ctx.shownOptions ?? [])) {
+      // A free reply, then the readings already shown: not asked again.
+      readAs(alternatives[0].interpretation);
+      caveats.push(REPEATED_READINGS_CAVEAT);
+      return { brief, outcome: 'brief', clarificationResolved: 'repeated', caveats };
     } else {
-      brief.alternatives = alternatives.map((a) => ({ label: a.label.trim(), interpretation: a.interpretation.trim() }));
+      brief.alternatives = alternatives;
       return {
         brief,
         outcome: 'clarification',
@@ -540,6 +585,8 @@ export function createResearchScopeNode(deps: ResearchScopeDeps) {
         ...result,
         ...(result.brief && toolsFallback ? { brief: { ...result.brief, toolsFallback: 'no_reasoning' as const } } : {}),
         ...(toolsUnavailable ? { toolsUnavailable } : {}),
+        // The reply settled the reading, whatever the stage then did (#961)
+        ...(input.chosenReading && input.chosenHow ? { clarificationResolved: input.chosenHow } : {}),
         caveats: [...caveats, ...(result.caveats ?? [])],
         toolCalls: records,
         llmCalls,
@@ -552,6 +599,7 @@ export function createResearchScopeNode(deps: ResearchScopeDeps) {
       logger.log(
         `Research scope ontology=${ontologyId} outcome=${full.outcome} toolCalls=${budget.used}/${budget.max} ` +
           (toolsUnavailable ? `toolsUnavailable=${toolsUnavailable.code} ` : '') +
+          (full.clarificationResolved ? `clarificationResolved=${full.clarificationResolved} ` : '') +
           `llmCalls=${llmCalls} concepts=${full.brief?.concepts.length ?? 0} subQuestions=${full.brief?.subQuestions.length ?? 0} ` +
           `dropped=${full.brief?.dropped.concepts ?? 0}/${full.brief?.dropped.subQuestions ?? 0} durationMs=${full.durationMs}`,
       );
@@ -633,6 +681,7 @@ export function createResearchScopeNode(deps: ResearchScopeDeps) {
       startingConcepts,
       conversation: scopeConversationContext(input.conversationContext),
       ...(input.clarificationReply ? { clarificationReply: input.clarificationReply } : {}),
+      ...(input.chosenReading ? { chosenReading: input.chosenReading } : {}),
       preferences: (input.userPreferences ?? []).map((p) => ({ key: p.key, value: p.value })),
       maxConceptToolCalls: budget.max,
       maxSubQuestions: limits.maxSubQuestions,
@@ -828,9 +877,12 @@ export function createResearchScopeNode(deps: ResearchScopeDeps) {
       maxSubQuestions: limits.maxSubQuestions,
       toolCalls: budget.used,
       clarificationRound: input.clarificationRound ?? 0,
+      ...(input.chosenReading ? { chosenReading: input.chosenReading } : {}),
+      ...(input.shownOptions?.length ? { shownOptions: input.shownOptions } : {}),
     });
     return finish({
       outcome: finalized.outcome,
+      ...(finalized.clarificationResolved ? { clarificationResolved: finalized.clarificationResolved } : {}),
       brief: finalized.brief,
       ...(finalized.cannotAnswer ? { cannotAnswer: finalized.cannotAnswer } : {}),
       ...(finalized.clarificationQuestions ? { clarificationQuestions: finalized.clarificationQuestions } : {}),
