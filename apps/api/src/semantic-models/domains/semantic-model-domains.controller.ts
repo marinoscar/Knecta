@@ -1,9 +1,10 @@
-import { Body, Controller, Get, Headers, HttpCode, HttpStatus, Param, ParseUUIDPipe, Post, Put } from '@nestjs/common';
+import { Body, Controller, Get, Headers, HttpCode, HttpStatus, Param, Post, Put } from '@nestjs/common';
 import { ApiBody, ApiHeader, ApiOperation, ApiParam, ApiResponse } from '@nestjs/swagger';
 import { validate } from 'nestjs-zod';
 import { Auth } from '../../auth/decorators/auth.decorator';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
+import { ParseUUIDPipe } from '../../common/pipes/parse-uuid.pipe';
 import { PutDomainsDto, SuggestDomainsDto, suggestDomainsSchema } from '../dto/domains.dto';
 import { parseModelVersion } from '../elements/semantic-model-elements.service';
 import { SemanticModelDomainsService } from './semantic-model-domains.service';

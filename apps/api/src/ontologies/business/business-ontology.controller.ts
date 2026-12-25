@@ -8,7 +8,6 @@ import {
   HttpStatus,
   Inject,
   Param,
-  ParseUUIDPipe,
   Post,
   Put,
   Query,
@@ -20,6 +19,7 @@ import type { FastifyReply } from 'fastify';
 import { Auth } from '../../auth/decorators/auth.decorator';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
+import { ParseUUIDPipe } from '../../common/pipes/parse-uuid.pipe';
 import { BusinessOntologyService, parseIfMatch } from './business-ontology.service';
 import { BusinessOntologyReadService, businessExportFileName, fileStem, serializeDocument } from './business-ontology-read.service';
 import { BusinessSeedService } from './business-seed.service';

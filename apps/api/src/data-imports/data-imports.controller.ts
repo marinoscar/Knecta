@@ -9,7 +9,6 @@ import {
   Body,
   Req,
   BadRequestException,
-  ParseUUIDPipe,
   HttpCode,
   HttpStatus,
 } from '@nestjs/common';
@@ -26,6 +25,7 @@ import { FastifyRequest } from 'fastify';
 import { Auth } from '../auth/decorators/auth.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { PERMISSIONS } from '../common/constants/roles.constants';
+import { ParseUUIDPipe } from '../common/pipes/parse-uuid.pipe';
 import { DataImportsService } from './data-imports.service';
 import {
   UpdateImportDto,

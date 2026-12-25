@@ -11,7 +11,6 @@ import {
   HttpCode,
   HttpStatus,
   Logger,
-  ParseUUIDPipe,
   ForbiddenException,
 } from '@nestjs/common';
 import {
@@ -38,6 +37,7 @@ import { ApiTag } from '../openapi/api-tags';
 import { z } from 'zod';
 import { ApiData, ApiRawJson } from '../openapi/response-schema';
 import { ConnectedAppSchema, ConsentRequestSchema, ConsentResultSchema, McpInfoSchema, OAuthTokensSchema } from './oauth.responses';
+import { ParseUUIDPipe } from '../common/pipes/parse-uuid.pipe';
 
 type AuthedRequest = FastifyRequest & { user: AuthenticatedUser };
 

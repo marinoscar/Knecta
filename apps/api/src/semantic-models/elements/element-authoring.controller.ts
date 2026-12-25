@@ -1,9 +1,10 @@
-import { Body, Controller, Headers, HttpCode, HttpStatus, Param, ParseUUIDPipe, Post, Put } from '@nestjs/common';
+import { Body, Controller, Headers, HttpCode, HttpStatus, Param, Post, Put } from '@nestjs/common';
 import { ApiHeader, ApiOperation, ApiParam, ApiResponse } from '@nestjs/swagger';
 import { Auth } from '../../auth/decorators/auth.decorator';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import type { RequestUser } from '../../auth/interfaces/authenticated-user.interface';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
+import { ParseUUIDPipe } from '../../common/pipes/parse-uuid.pipe';
 import { DatasetQueryCheckService } from '../dataset-queries/dataset-query-check.service';
 import { CheckElementDto, CreateElementDto, DatasetFromQueryDto, ReplaceElementDto } from '../dto/elements.dto';
 import { SourceChoice, assertMayNameConnection } from '../sources/source-choice';

@@ -14,7 +14,7 @@ export const ValidationErrorDetailsSchema = component(
           z.object({
             path: z.string().describe('The field, such as items.0.name. Empty for the whole body.'),
             message: z.string().describe('What is wrong with it. For people.'),
-            code: z.string().describe('The kind of problem, such as invalid_type, too_small, unrecognized_keys or custom.'),
+            code: z.string().describe('The kind of problem, such as invalid_type, too_small, unrecognized_keys, invalid_uuid or custom.'),
           }),
         )
         .max(MAX_VALIDATION_FIELDS),

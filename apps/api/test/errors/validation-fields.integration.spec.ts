@@ -66,6 +66,27 @@ describe('Requests that do not validate (Integration)', () => {
     ]);
   });
 
+  it.each([
+    ['get', '/api/users/SENTINEL', 'id'],
+    ['get', `/api/ontologies/${ID}/doctor/runs/SENTINEL`, 'runId'],
+    ['post', '/api/semantic-models/SENTINEL/validate', 'id'],
+  ] as const)('names a path id that is not a UUID: %s %s', async (method, url, name) => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+    const { body } = await send(method, url).expect(400);
+    const lines = warn.mock.calls.flat();
+    warn.mockRestore();
+
+    expect(body).toEqual({
+      statusCode: 400,
+      code: 'BAD_REQUEST',
+      message: `Validation failed: ${name}: uuid is expected`,
+      details: { fields: [{ path: name, message: 'uuid is expected', code: 'invalid_uuid' }] },
+      timestamp: expect.any(String),
+      path: url,
+    });
+    expect(lines).toContain(`${method.toUpperCase()} ${url} - 400: Validation failed`);
+  });
+
   it('names the parameters of a route with a pipe of its own', async () => {
     const { body } = await send('get', '/api/storage/objects?page=0').expect(400);
 
