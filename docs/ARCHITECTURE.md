@@ -540,6 +540,7 @@ Work runs inside the API process; there is no job queue or worker container.
 | Bulk synonym suggestions (interrupted, not resumed, after a restart); their rows are deleted hourly, 24 hours after they ended | After the request returns | `semantic-models/suggestions/` |
 | Ontology Doctor check-ups (a background job with named steps; one without a sign of life for 2 minutes is ended by any process) | On request, on a schedule (every 15 minutes), after a rebuild or model change | `ontologies/doctor/`, `common/jobs/` |
 | Benchmarks, suite installs and component checks | After the request returns | `benchmarks/` |
+| Semantic model generation and regeneration runs | With the request that creates them; ended as `interrupted` after a restart | `semantic-models/runs/`, `common/jobs/` |
 | Cleanup of device codes, refresh tokens, personal access tokens, OAuth rows and storage uploads | Daily | `*/tasks/`, `*-cleanup.task.ts` |
 | Expiry of idle MCP sessions | On a timer | `mcp/mcp-sessions.task.ts` |
 | LLM trace retention (Data Agent; semantic model suggestions and drafts) | Daily | `data-agent/diagnostics/`, `semantic-models/trace-retention/` |

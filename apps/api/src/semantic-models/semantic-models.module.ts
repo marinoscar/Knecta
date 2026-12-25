@@ -5,7 +5,7 @@ import { LlmModule } from '../llm/llm.module';
 import { SettingsModule } from '../settings/settings.module';
 import { SemanticModelsController } from './semantic-models.controller';
 import { AgentStreamController } from './agent-stream.controller';
-import { LiveSemanticRunsService } from './runs/live-semantic-runs.service';
+import { SemanticRunJobs } from './runs/semantic-run-jobs.service';
 import { SemanticModelsService } from './semantic-models.service';
 import { AgentService } from './agent/agent.service';
 import { OsiSpecService } from './agent/osi';
@@ -69,7 +69,7 @@ import { SemanticModelTraceRetentionTask } from './trace-retention/semantic-mode
     DatasetQueryTestController,
   ],
   providers: [
-    LiveSemanticRunsService,
+    SemanticRunJobs,
     SemanticModelsService,
     AgentService,
     OsiSpecService,

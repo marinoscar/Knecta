@@ -45,27 +45,3 @@ export function checkedRelationship({ fragment, checkStatus, reasonCode, evidenc
     ...(typeof matchRate === 'number' ? { matchRate } : {}),
   };
 }
-
-type ProgressWriter = { updateRunProgress(runId: string, progress: Record<string, unknown>): Promise<unknown> };
-
-/**
- * A run replaces its whole `progress` at each step. This keeps the
- * relationships in it: `collect` takes the events of the run, and the returned
- * service adds what was collected to each write. Nothing is added while there
- * is none, as in a run over one connection.
- */
-export function keepCheckedRelationships<T extends ProgressWriter>(service: T): { service: T; collect: (event: object) => void } {
-  const relationships: CheckedRelationship[] = [];
-  return {
-    collect: (event) => {
-      const { type, relationship } = event as { type?: string; relationship?: CheckedRelationship };
-      if (type === RELATIONSHIP_CHECKED && relationship) relationships.push(relationship);
-    },
-    service: Object.create(service, {
-      updateRunProgress: {
-        value: (runId: string, progress: Record<string, unknown>) =>
-          service.updateRunProgress(runId, relationships.length > 0 ? { ...progress, relationships: [...relationships] } : progress),
-      },
-    }) as T,
-  };
-}

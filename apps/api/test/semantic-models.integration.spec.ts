@@ -1017,6 +1017,7 @@ describe('Semantic Models (Integration)', () => {
       context.prismaMock.dataConnection.findUnique.mockResolvedValue(
         mockConnection,
       );
+      context.prismaMock.semanticModelRun.findMany.mockResolvedValue([]);
       context.prismaMock.semanticModelRun.create.mockResolvedValue(mockRun);
       context.prismaMock.auditEvent.create.mockResolvedValue({} as any);
 
@@ -1237,13 +1238,13 @@ describe('Semantic Models (Integration)', () => {
   // ==========================================================================
 
   describe('POST /api/semantic-models/runs/:runId/cancel', () => {
-    it('should return 200 and cancel a pending run', async () => {
+    it('should return 202 and cancel a running run', async () => {
       const contributor = await createMockContributorUser(context);
 
       const mockRun = createMockSemanticModelRun({
         id: '123e4567-e89b-12d3-a456-426614174021',
         connectionId: '123e4567-e89b-12d3-a456-426614174001',
-        status: 'pending',
+        status: 'executing',
         createdByUserId: contributor.id,
       });
 
@@ -1253,20 +1254,21 @@ describe('Semantic Models (Integration)', () => {
       };
 
       context.prismaMock.semanticModelRun.findUnique.mockResolvedValue(mockRun);
-      context.prismaMock.semanticModelRun.update.mockResolvedValue(
-        cancelledRun,
-      );
+      context.prismaMock.semanticModelRun.update.mockImplementation(async () => {
+        context.prismaMock.semanticModelRun.findUnique.mockResolvedValue(cancelledRun);
+        return cancelledRun;
+      });
       context.prismaMock.auditEvent.create.mockResolvedValue({} as any);
 
       const response = await request(context.app.getHttpServer())
         .post('/api/semantic-models/runs/123e4567-e89b-12d3-a456-426614174021/cancel')
         .set(authHeader(contributor.accessToken))
-        .expect(201);
+        .expect(202);
 
       expect(response.body.data).toHaveProperty('status', 'cancelled');
     });
 
-    it('should return 400 for already completed run', async () => {
+    it('should return 409 for already completed run and change nothing', async () => {
       const contributor = await createMockContributorUser(context);
 
       const mockRun = createMockSemanticModelRun({
@@ -1277,11 +1279,17 @@ describe('Semantic Models (Integration)', () => {
       });
 
       context.prismaMock.semanticModelRun.findUnique.mockResolvedValue(mockRun);
+      // No live run meets the condition of the write
+      context.prismaMock.semanticModelRun.update.mockRejectedValue(
+        new Prisma.PrismaClientKnownRequestError('No record found', { code: 'P2025', clientVersion: 'test' }),
+      );
 
-      await request(context.app.getHttpServer())
+      const response = await request(context.app.getHttpServer())
         .post('/api/semantic-models/runs/123e4567-e89b-12d3-a456-426614174021/cancel')
         .set(authHeader(contributor.accessToken))
-        .expect(400);
+        .expect(409);
+      expect(response.body.code).toBe('RUN_ENDED');
+      expect(context.prismaMock.auditEvent.create).not.toHaveBeenCalled();
     });
   });
 

@@ -6,7 +6,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { LlmService } from '../../llm/llm.service';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
 import { announceModelChange } from '../semantic-model-events';
-import { SemanticModelsService } from '../semantic-models.service';
+import type { RunProgress } from './run-progress';
 import { buildAgentGraph } from './graph';
 import { OsiSpecService } from './osi/osi-spec.service';
 import { SemanticModelTracer } from './utils/semantic-model-tracer';
@@ -58,7 +58,7 @@ export class AgentService {
     selection: readonly TableReference[],
     userId: string,
     runId: string,
-    semanticModelsService: SemanticModelsService,
+    progress: RunProgress,
     emitProgress: (event: object) => void,
     llmProvider?: string,
     modelName?: string,
@@ -128,7 +128,7 @@ export class AgentService {
       models,
       this.discoveryService,
       this.prisma,
-      semanticModelsService,
+      progress,
       runId,
       emitProgress,
       generationSettings,

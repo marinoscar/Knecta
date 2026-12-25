@@ -3,6 +3,7 @@
  * stubbed discovery. Both connections have the same tables, `public.orders` and
  * `public.customers`. No warehouse, no paid call.
  */
+import { NO_PROGRESS } from '../run-progress';
 import { Logger } from '@nestjs/common';
 import { statedSourceKey } from '../../sources/dataset-source';
 import { runScope, runTableName } from '../../sources/run-sources';
@@ -11,7 +12,7 @@ import { createFakePrisma } from '../../elements/__tests__/fake-prisma';
 import { validateOssieDocument } from '../osi/ossie-schema-validator';
 import { readKnectaExtension } from '../osi/knecta-extensions';
 import { buildAgentGraph } from '../graph';
-import { COLUMNS, stubDiscovery, stubLlm, stubPrisma, service } from './helpers/generation-stubs';
+import { COLUMNS, stubDiscovery, stubLlm, stubPrisma } from './helpers/generation-stubs';
 
 const CONNECTIONS = [
   { id: 'conn-a', name: 'Ventas', dbType: 'postgresql' },
@@ -93,7 +94,7 @@ async function run(opts: Options = {}) {
   const { discovery, calls } = discoveryFor(opts);
   const { llm, prompts } = llmFor();
   const events: any[] = [];
-  const graph = buildAgentGraph(llm as any, discovery as any, prisma as any, service as any, 'run-1', (e: object) => events.push(e));
+  const graph = buildAgentGraph(llm as any, discovery as any, prisma as any, NO_PROGRESS, 'run-1', (e: object) => events.push(e));
   const final = await graph.invoke({
     ...scope,
     selectedTables: scope.tables.map(runTableName),

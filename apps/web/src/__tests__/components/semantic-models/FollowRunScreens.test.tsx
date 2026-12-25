@@ -40,7 +40,7 @@ beforeEach(() => {
   getStatus = 200;
   Element.prototype.scrollIntoView = vi.fn();
   vi.useFakeTimers({ shouldAdvanceTime: true });
-  // The run already works, so every request to start it is refused
+  // No stream: the polls alone follow the run
   server.use(
     http.get('*/api/semantic-models/runs/r1', () => {
       gets += 1;
@@ -48,7 +48,7 @@ beforeEach(() => {
     }),
     http.post('*/api/semantic-models/runs/r1/stream', () => {
       posts += 1;
-      return HttpResponse.json({ code: 'RUN_ALREADY_EXECUTING', message: 'x' }, { status: 409 });
+      return HttpResponse.json({ message: 'x' }, { status: 503 });
     }),
   );
 });
@@ -181,45 +181,6 @@ describe('a regeneration whose dialog is closed', () => {
     const read = gets;
     await advance(10_000);
     expect(gets).toBe(read);
-  });
-
-  it('starts the same run when the view was closed before its request arrived, and asks no more once it works', async () => {
-    run = { ...run, status: 'pending' };
-    let asked = 0;
-    let arrives = false;
-    server.use(
-      http.post('*/api/semantic-models/runs/r1/stream', () => {
-        asked += 1;
-        if (!arrives) return HttpResponse.error();
-        run = { ...run, status: 'executing' };
-        return new HttpResponse(new ReadableStream({ start: () => undefined }), { headers: { 'Content-Type': 'text/event-stream' } });
-      }),
-    );
-    await startAndHide();
-    const before = asked;
-    arrives = true;
-    await advance(6500);
-    expect(run.status).toBe('executing');
-    expect(asked).toBe(before + 1);
-    await advance(10_000);
-    expect(asked).toBe(before + 1);
-    expect(onFinished).not.toHaveBeenCalled();
-  });
-
-  it('says why a pending run could not be started, and does not ask again', async () => {
-    run = { ...run, status: 'pending' };
-    let asked = 0;
-    server.use(
-      http.post('*/api/semantic-models/runs/r1/stream', () => {
-        asked += 1;
-        return HttpResponse.json({ code: 'FORBIDDEN', message: 'Not allowed' }, { status: 403 });
-      }),
-    );
-    await startAndHide();
-    expect(await screen.findByText('The run could not be started: Not allowed')).toBeInTheDocument();
-    const before = asked;
-    await advance(10_000);
-    expect(asked).toBe(before);
   });
 
   it('a run deleted meanwhile (404) ends the status', async () => {

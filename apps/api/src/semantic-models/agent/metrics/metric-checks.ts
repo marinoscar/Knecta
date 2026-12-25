@@ -688,6 +688,8 @@ export async function checkMetrics(
   proposals: ProposedMetric[],
   ctx: MetricCheckContext,
   opts: CheckMetricsOptions,
+  /** After each one, with the number checked. */
+  onChecked?: (checked: number) => void,
 ): Promise<MetricOutcome[]> {
   const kept = new Map<string, string>();
   const out: MetricOutcome[] = [];
@@ -695,6 +697,7 @@ export async function checkMetrics(
     const outcome = await checkMetric(p, ctx, opts, kept);
     if (outcome.kept && outcome.normalised) kept.set(outcome.normalised, outcome.name);
     out.push(outcome);
+    onChecked?.(out.length);
   }
   return out;
 }
