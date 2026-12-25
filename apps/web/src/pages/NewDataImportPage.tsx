@@ -9,19 +9,17 @@ import {
   StepLabel,
   Button,
   TextField,
-  Alert,
 } from '@mui/material';
 import { DataImportFileUpload } from '../components/data-imports/DataImportFileUpload';
 import { CsvConfigPanel } from '../components/data-imports/CsvConfigPanel';
 import { ExcelSheetSelector } from '../components/data-imports/ExcelSheetSelector';
 import { ImportPreview } from '../components/data-imports/ImportPreview';
-import { ImportProgressView } from '../components/data-imports/ImportProgressView';
+import { ImportRunPanel } from '../components/data-imports/ImportRunPanel';
 import { useDataImportRun } from '../hooks/useDataImportRun';
 import {
   uploadDataImportFile,
   getDataImportPreview,
   updateDataImport,
-  createDataImportRun,
 } from '../services/api';
 import type {
   DataImport,
@@ -92,6 +90,7 @@ function buildExcelTablePreviews(
 export default function NewDataImportPage() {
   const navigate = useNavigate();
   const runHook = useDataImportRun();
+  const { start: startRun } = runHook;
   const { isPhone } = useBreakpoint();
 
   const [activeStep, setActiveStep] = useState(0);
@@ -210,22 +209,12 @@ export default function NewDataImportPage() {
         name: importName || dataImport.name,
       });
 
-      // Create and start the run
-      const run = await createDataImportRun(dataImport.id);
+      await startRun(dataImport.id);
       setActiveStep(3);
-      runHook.startStream(run.id);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to start import');
     }
-  }, [dataImport, importName, runHook]);
-
-  const isRunComplete = runHook.events.some((e) => e.type === 'run_complete');
-  const isRunError = runHook.events.some((e) => e.type === 'run_error');
-  const runErrorMessage =
-    (runHook.events.find((e) => e.type === 'run_error')?.data?.error as string) ||
-    (runHook.events.find((e) => e.type === 'run_error')?.data?.message as string) ||
-    runHook.error ||
-    null;
+  }, [dataImport, importName, startRun]);
 
   return (
     <PageContainer>
@@ -344,34 +333,11 @@ export default function NewDataImportPage() {
               Importing
             </Typography>
 
-            {/* Success state */}
-            {!runHook.isStreaming && isRunComplete && (
-              <Alert severity="success" sx={{ mb: 3 }}>
-                Import completed successfully! Your data tables are ready.
-                {runHook.run?.progress?.totalTables != null && (
-                  <> {runHook.run.progress.totalTables} table(s) imported.</>
-                )}
-              </Alert>
-            )}
+            <ImportRunPanel following={runHook} canWrite onTryAgain={() => void handleStartImport()} />
 
-            {/* Error state */}
-            {!runHook.isStreaming && isRunError && (
-              <Alert severity="error" sx={{ mb: 3 }}>
-                {runErrorMessage || 'The import failed. Please retry from the import detail page.'}
-              </Alert>
-            )}
-
-            <ImportProgressView
-              events={runHook.events}
-              progress={runHook.progress}
-              isStreaming={runHook.isStreaming}
-              startTime={runHook.streamStartTime}
-            />
-
-            {/* Actions after streaming ends */}
-            {!runHook.isStreaming && (isRunComplete || isRunError) && (
+            {!runHook.isLive && (
               <Box sx={ACTIONS_SX}>
-                {isRunError && (
+                {runHook.run?.status !== 'completed' && (
                   <Button onClick={() => navigate('/data-imports')}>
                     Back to Imports
                   </Button>

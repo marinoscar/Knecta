@@ -12,8 +12,11 @@ const RUNNING = {
   in: [DataImportRunStatus.parsing, DataImportRunStatus.converting, DataImportRunStatus.uploading, DataImportRunStatus.connecting],
 } satisfies Where['status'];
 
+/** Waiting for its worker, or in a phase. At most one run of an import is (#818). */
+export const LIVE_IMPORT_RUN: DataImportRunStatus[] = [DataImportRunStatus.pending, ...RUNNING.in];
+
 /** The run while it has not ended. A worker's write is conditional on it: a run ended for it stays as it is. */
-export const liveImportRun = (id: string) => ({ id, status: { in: [DataImportRunStatus.pending, ...RUNNING.in] } });
+export const liveImportRun = (id: string) => ({ id, status: { in: LIVE_IMPORT_RUN } });
 
 /** The import while its run has not given it a result. */
 export const waitingImport = (id: string) => ({ id, status: { in: [DataImportStatus.pending, DataImportStatus.importing] } });

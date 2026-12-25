@@ -477,8 +477,8 @@ describeIfDb('Work left running by a stopped process (PostgreSQL integration, #8
       await (a.imports as any).renew(id, token);
       const imports = new DataImportsService(a.prisma, { get: () => undefined } as never, {} as never, {} as never, a.imports);
       const events: { type: string; data?: any }[] = [];
-      await imports.executeImport(id, (event) => events.push(event), new AbortController().signal);
-      expect(events.at(-1)).toMatchObject({ type: 'run_error', data: { error: LEFT_BEHIND_MESSAGE.interrupted, cancelled: false } });
+      await imports.executeImport(id, (event) => events.push(event));
+      expect(events.at(-1)).toMatchObject({ type: 'run_error', data: { code: 'interrupted', message: LEFT_BEHIND_MESSAGE.interrupted } });
       await expect(imports.cancelRun(id)).rejects.toThrow();
       expect(await readImportRun(id)).toEqual(ended);
     });

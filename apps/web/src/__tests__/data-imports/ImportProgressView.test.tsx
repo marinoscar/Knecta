@@ -17,10 +17,10 @@ function buildProgressEvent(
 
 function buildProgress(overrides: Partial<DataImportProgress> = {}): DataImportProgress {
   return {
-    percentComplete: 50,
-    message: 'Processing...',
-    completedTables: 2,
-    totalTables: 4,
+    phase: 'converting',
+    tablesDone: 2,
+    tablesTotal: 4,
+    rowsDone: 0,
     ...overrides,
   };
 }
@@ -84,47 +84,47 @@ describe('ImportProgressView', () => {
       render(
         <ImportProgressView
           events={[]}
-          progress={buildProgress({ percentComplete: 65 })}
+          progress={buildProgress({ tablesDone: 1 })}
           isStreaming={true}
           startTime={Date.now()}
         />,
       );
 
-      const progressbar = screen.getByRole('progressbar');
-      expect(progressbar).toBeInTheDocument();
+      expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '25');
     });
 
-    it('displays the percentage value next to the progress bar', () => {
+    it('displays the rows done so far', () => {
       render(
         <ImportProgressView
           events={[]}
-          progress={buildProgress({ percentComplete: 65 })}
+          progress={buildProgress({ rowsDone: 12000 })}
           isStreaming={true}
           startTime={Date.now()}
         />,
       );
 
-      expect(screen.getByText('65%')).toBeInTheDocument();
+      expect(screen.getByText(/12,000 rows/)).toBeInTheDocument();
     });
 
-    it('displays the progress message', () => {
+    it('names the phase over the progress bar', () => {
       render(
         <ImportProgressView
           events={[]}
-          progress={buildProgress({ message: 'Converting rows...' })}
+          progress={buildProgress({ phase: 'uploading' })}
           isStreaming={true}
           startTime={Date.now()}
         />,
       );
 
-      expect(screen.getByText('Converting rows...')).toBeInTheDocument();
+      // Over the bar and on the phase chip
+      expect(screen.getAllByText('Uploading to Storage')).toHaveLength(2);
     });
 
     it('shows tables completed count when available', () => {
       render(
         <ImportProgressView
           events={[]}
-          progress={buildProgress({ completedTables: 2, totalTables: 4 })}
+          progress={buildProgress({ tablesDone: 2, tablesTotal: 4 })}
           isStreaming={true}
           startTime={Date.now()}
         />,
@@ -189,7 +189,7 @@ describe('ImportProgressView', () => {
     it('marks the active phase as error when run_error event is received', () => {
       const events: DataImportStreamEvent[] = [
         buildProgressEvent('phase_start', { phase: 'converting' }),
-        buildProgressEvent('run_error', { error: 'Conversion failed' }),
+        buildProgressEvent('run_error', { code: 'import_failed', message: 'Conversion failed' }),
       ];
 
       render(
@@ -351,7 +351,7 @@ describe('ImportProgressView', () => {
 
     it('shows error summary when run_error event is received and streaming is done', () => {
       const events: DataImportStreamEvent[] = [
-        buildProgressEvent('run_error', { error: 'Disk full' }),
+        buildProgressEvent('run_error', { code: 'import_failed', message: 'Disk full' }),
       ];
 
       render(

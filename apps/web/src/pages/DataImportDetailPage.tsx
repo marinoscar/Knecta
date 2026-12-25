@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
   Typography,
@@ -8,7 +8,6 @@ import {
   Tab,
   Chip,
   Alert,
-  AlertTitle,
   Snackbar,
   Table,
   TableBody,
@@ -23,16 +22,17 @@ import {
   Delete as DeleteIcon,
 } from '@mui/icons-material';
 import { DataImportStatusChip } from '../components/data-imports/DataImportStatusChip';
-import { ImportProgressView } from '../components/data-imports/ImportProgressView';
-import { useDataImportRun } from '../hooks/useDataImportRun';
+import { ImportRunPanel } from '../components/data-imports/ImportRunPanel';
+import { liveImportRun, useDataImportRun } from '../hooks/useDataImportRun';
+import { usePolling } from '../hooks/usePolling';
 import { usePermissions } from '../hooks/usePermissions';
 import {
   getDataImport,
-  createDataImportRun,
+  getDataImportRuns,
   deleteDataImport,
 } from '../services/api';
-import type { DataImport } from '../types';
-import { CardSkeleton, ErrorBanner, PageContainer, PageHeader, useConfirm } from '../ui';
+import type { DataImport, DataImportRun } from '../types';
+import { CATCHES_UP, CardSkeleton, ConnectionNotice, ErrorBanner, PageContainer, PageHeader, useConfirm } from '../ui';
 
 const BACK = { to: '/data-imports', label: 'Data imports' };
 
@@ -51,6 +51,8 @@ export default function DataImportDetailPage() {
   const canDelete = hasPermission('data_imports:delete');
 
   const [dataImport, setDataImport] = useState<DataImport | null>(null);
+  /** The newest run, null when there is none; undefined when it could not be read. */
+  const [lastRun, setLastRun] = useState<DataImportRun | null | undefined>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [activeTab, setActiveTab] = useState(0);
   const [error, setError] = useState<string | null>(null);
@@ -62,24 +64,57 @@ export default function DataImportDetailPage() {
     severity: 'success' | 'error';
   }>({ open: false, message: '', severity: 'success' });
 
-  const fetchImport = useCallback(async () => {
+  const onEnded = useRef<() => void>();
+  const runHook = useDataImportRun({ canStart: canWrite, onEnded: () => onEnded.current?.() });
+  const { follow, isLive } = runHook;
+
+  /** Reads the import and follows its live run, whoever started it. Rejects when either could not be read. */
+  const refresh = useCallback(async () => {
     if (!id) return;
-    setIsLoading(true);
+    setDataImport(await getDataImport(id));
     try {
-      const imp = await getDataImport(id);
-      setDataImport(imp);
+      const { items } = await getDataImportRuns(id);
+      setLastRun(items[0] ?? null);
+      const live = liveImportRun(items);
+      if (live) follow(live);
     } catch (err) {
+      setLastRun(undefined);
+      throw err;
+    }
+  }, [id, follow]);
+
+  const fetchImport = useCallback(async () => {
+    setIsLoading(true);
+    setError(null);
+    try {
+      await refresh();
+    } catch (err) {
+      // Shown when there is no import; runs that could not be read are asked for again below
       setError(err instanceof Error ? err.message : 'Failed to load import');
     } finally {
       setIsLoading(false);
     }
-  }, [id]);
+  }, [refresh]);
 
-  const runHook = useDataImportRun({
-    onStreamEnd: () => {
-      fetchImport();
+  /** The end of a run could not be read yet. */
+  const [stale, setStale] = useState(false);
+  onEnded.current = () => {
+    setStale(true);
+    refresh().then(
+      () => setStale(false),
+      () => undefined,
+    );
+  };
+
+  // "Importing" with no live run: one is about to appear, or a cancelled one is still stopping
+  const waiting = dataImport?.status === 'importing' || lastRun === undefined || stale;
+  const { failing } = usePolling(
+    async () => {
+      await refresh();
+      setStale(false);
     },
-  });
+    { active: dataImport !== null && !isLive && waiting },
+  );
 
   useEffect(() => {
     fetchImport();
@@ -88,8 +123,7 @@ export default function DataImportDetailPage() {
   const handleStartRun = async () => {
     if (!id) return;
     try {
-      const run = await createDataImportRun(id);
-      runHook.startStream(run.id);
+      await runHook.start(id);
       setSnackbar({ open: true, message: 'Import run started', severity: 'success' });
     } catch (err) {
       setSnackbar({
@@ -152,7 +186,7 @@ export default function DataImportDetailPage() {
           label: 'Run Import',
           Icon: RunIcon,
           onClick: handleStartRun,
-          hidden: !(canWrite && canRunImport && !isActiveImport && !runHook.isStreaming),
+          hidden: !(canWrite && canRunImport && !isActiveImport && !isLive),
         }}
         actions={[
           {
@@ -161,7 +195,7 @@ export default function DataImportDetailPage() {
             Icon: DeleteIcon,
             color: 'error',
             onClick: handleDeleteImport,
-            disabled: isActiveImport || runHook.isStreaming,
+            disabled: isActiveImport || isLive,
             hidden: !canDelete,
           },
         ]}
@@ -221,24 +255,27 @@ export default function DataImportDetailPage() {
         </Grid>
       </Grid>
 
-      {/* SSE streaming progress */}
-      {(runHook.isStreaming || runHook.events.length > 0) && (
-        <Paper sx={{ p: 3, mb: 3 }}>
-          <ImportProgressView
-            events={runHook.events}
-            progress={runHook.progress}
-            isStreaming={runHook.isStreaming}
-            startTime={runHook.streamStartTime}
-          />
+      {failing && <ConnectionNotice>This does not stop an import. {CATCHES_UP}</ConnectionNotice>}
+
+      {/* The run followed in this page view, with how it ended */}
+      {runHook.run && (
+        <Paper sx={{ p: { xs: 2, sm: 3 }, mb: 3 }}>
+          <ImportRunPanel following={runHook} canWrite={canWrite} onTryAgain={() => void handleStartRun()} />
         </Paper>
       )}
 
-      {/* Error details */}
-      {dataImport.status === 'failed' && !runHook.isStreaming && (
-        <Alert severity="error" sx={{ mb: 3 }}>
-          <AlertTitle>Import Failed</AlertTitle>
-          {dataImport.errorMessage || 'The import pipeline failed.'}
+      {/* How the last run ended, before this page view */}
+      {!runHook.run && lastRun?.status === 'cancelled' && (
+        <Alert severity="info" sx={{ mb: 2 }}>
+          The import was cancelled.
         </Alert>
+      )}
+      {!runHook.run && dataImport.status === 'failed' && lastRun?.status !== 'cancelled' && (
+        <ErrorBanner
+          error={`Import failed: ${dataImport.errorMessage || 'none of the tables could be imported.'}`}
+          onRetry={canWrite ? () => void handleStartRun() : undefined}
+          retryLabel="Try again"
+        />
       )}
 
       {/* Tabs */}

@@ -101,7 +101,7 @@ export function DataImportRunHistory({
           {runs.map((run) => {
             const statusConfig = RUN_STATUS_CONFIG[run.status] ?? { label: run.status, color: 'default' as const };
             const isActive = ACTIVE_STATUSES.includes(run.status);
-            const pct = run.progress?.percentComplete;
+            const { tablesDone, tablesTotal } = run.progress ?? {};
 
             return (
               <TableRow key={run.id} hover>
@@ -122,14 +122,16 @@ export function DataImportRunHistory({
                   )}
                 </TableCell>
                 <TableCell sx={{ minWidth: 120 }}>
-                  {isActive && pct != null ? (
+                  {isActive && tablesDone != null && tablesTotal ? (
                     <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
                       <LinearProgress
                         variant="determinate"
-                        value={pct}
+                        value={(tablesDone / tablesTotal) * 100}
                         sx={{ flexGrow: 1, height: 6, borderRadius: 3 }}
                       />
-                      <Typography variant="caption">{pct}%</Typography>
+                      <Typography variant="caption">
+                        {tablesDone} / {tablesTotal}
+                      </Typography>
                     </Box>
                   ) : run.status === 'completed' ? (
                     <Typography variant="caption" color="success.main">100%</Typography>
