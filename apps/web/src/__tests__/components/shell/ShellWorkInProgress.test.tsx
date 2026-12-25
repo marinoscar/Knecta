@@ -151,6 +151,27 @@ describe('the panel', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 
+  it.each([
+    ['data_import_run', 'import', 'uploading', 'Importing a file', 'Store the tables'],
+    ['semantic_model_deletion', 'semantic_model_deletion', 'delete_review', 'Deleting a semantic model', 'Delete the review history'],
+    ['benchmark_suite', 'install', 'load_data', 'Installing a benchmark suite', 'Load the data'],
+    ['benchmark_suite', 'reload_data', 'create_database', 'Reloading benchmark data', 'Check the database'],
+    ['benchmark_suite', 'restore', 'build_ontology', 'Restoring factory settings', 'Rebuild the ontology'],
+    ['benchmark_suite', 'uninstall', 'drop_database', 'Uninstalling a benchmark suite', 'Delete the database'],
+    // Not "Generating a semantic model", which has the same kind
+    ['benchmark_generated', 'generate', 'generate_model', 'Generating benchmark semantics', 'Write the semantic model'],
+    ['benchmark_generated', 'remove_generated', 'delete_model', 'Deleting generated semantics', 'Delete the semantic model'],
+    ['benchmark_public_pack', 'pack_install', 'download', 'Installing a public pack', 'Download the files'],
+    ['benchmark_public_pack', 'pack_uninstall', 'delete_files', 'Uninstalling a public pack', 'Delete the downloaded files'],
+    ['benchmark_checks', 'component_checks', 'join_paths', 'Running component checks', 'Join paths'],
+  ])('names a job of type %s, kind %s, and its step', async (type, kind, step, title, stepTitle) => {
+    answer = { items: [job(type, 'Compras', { kind, percent: 40, stepIndex: 2, steps: steps(2, 'running', 'before', step) })], unavailable: [] };
+    renderBar();
+    fireEvent.click(await button());
+    const live = within(await screen.findByRole('dialog')).getByRole('list', { name: 'Work in progress' });
+    expect(texts(live)).toEqual([`${title}40%ComprasStep 2 of 2 · ${stepTitle}`]);
+  });
+
   it('opens and closes with the keyboard and gives the focus back', async () => {
     answer = { items: [generation()], unavailable: [] };
     const user = userEvent.setup();

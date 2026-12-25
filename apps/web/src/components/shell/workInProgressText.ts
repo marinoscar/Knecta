@@ -5,10 +5,13 @@ import type { MyJob } from '../../services/jobs';
 import type { OntologyBuild, OntologyBuildStepKey, OntologyDeletionStepKey } from '../../types';
 import { isJobLive } from '../../types/jobProgress';
 import { CATCHES_UP } from '../../ui';
+import { jobStepTitle as suiteStepTitle } from '../benchmarks/jobs/benchmarkJobText';
+import { importStepTitle } from '../data-imports/importText';
 import { stepTitle as buildStepTitle } from '../ontologies/build/buildText';
 import { deletionStepTitle } from '../ontologies/deletion/deletionText';
 import { stepTitle as doctorStepTitle } from '../ontologies/doctor/doctorProgressText';
 import { refreshLine, refreshPercent } from '../ontologies/valueRefreshText';
+import { modelDeletionStepTitle } from '../semantic-models/deletion/deletionText';
 import { currentStep as synonymStepTitle } from '../semantic-models/review/synonymJob';
 
 export const WORK_TEXT = {
@@ -26,7 +29,7 @@ interface JobWords {
   noun: string;
 }
 
-/** By `progress.kind`, else by `type`. */
+/** By `type:kind` where two types share a kind, else by `progress.kind`, else by `type`. */
 const WORDS: Record<string, JobWords> = {
   generate: { running: 'Generating a semantic model', done: 'Semantic model generated', noun: 'Run' },
   regenerate: { running: 'Regenerating a semantic model', done: 'Semantic model regenerated', noun: 'Regeneration' },
@@ -44,16 +47,16 @@ const WORDS: Record<string, JobWords> = {
   reload_data: { running: 'Reloading benchmark data', done: 'Benchmark data reloaded', noun: 'Reload' },
   restore: { running: 'Restoring factory settings', done: 'Factory settings restored', noun: 'Restore' },
   uninstall: { running: 'Uninstalling a benchmark suite', done: 'Benchmark suite uninstalled', noun: 'Uninstall' },
+  'benchmark_generated:generate': { running: 'Generating benchmark semantics', done: 'Benchmark semantics generated', noun: 'Generation' },
   remove_generated: { running: 'Deleting generated semantics', done: 'Generated semantics deleted', noun: 'Deletion' },
   pack_install: { running: 'Installing a public pack', done: 'Public pack installed', noun: 'Install' },
   pack_uninstall: { running: 'Uninstalling a public pack', done: 'Public pack uninstalled', noun: 'Uninstall' },
   component_checks: { running: 'Running component checks', done: 'Component checks finished', noun: 'Component checks' },
-  benchmark: { running: 'Running a benchmark', done: 'Benchmark finished', noun: 'Benchmark' },
 };
 const OTHER: JobWords = { running: 'Working', done: 'Work finished', noun: 'Work' };
 
-/** The steps of generation runs, imports, model deletions and benchmark suites. */
-const STEP_TITLE: Record<string, string> = {
+/** The steps of generation runs. */
+const RUN_STEP_TITLE: Record<string, string> = {
   profile_tables: 'Profile the tables',
   describe_datasets: 'Describe tables and fields',
   prove_relationships: 'Find and prove relationships',
@@ -61,24 +64,12 @@ const STEP_TITLE: Record<string, string> = {
   suggest_domains: 'Suggest domains',
   check_metrics: 'Propose and check metrics',
   verify_and_save: 'Verify and save the model',
-  parsing: 'Read the file',
-  converting: 'Convert to tables',
-  uploading: 'Store the tables',
-  connecting: 'Create the connection',
-  take_out_of_use: 'Take it out of use',
-  delete_review: 'Delete the review history',
-  delete_runs: 'Delete runs and AI traces',
-  delete_model: 'Delete the semantic model',
-  generate_model: 'Write the semantic model',
-  score: 'Compare it with the gold model',
-  download: 'Download the files',
-  verify: 'Check the files',
-  check_reference_sql: 'Run the reference queries',
 };
 
 const own = <T>(table: Record<string, T>, key: string): T | undefined => (Object.prototype.hasOwnProperty.call(table, key) ? table[key] : undefined);
 
-const wordsOf = ({ type, progress }: MyJob): JobWords => own(WORDS, progress.kind) ?? own(WORDS, type) ?? OTHER;
+const wordsOf = ({ type, progress }: MyJob): JobWords =>
+  own(WORDS, `${type}:${progress.kind}`) ?? own(WORDS, progress.kind) ?? own(WORDS, type) ?? OTHER;
 
 /** "Generating a semantic model". */
 export const runningTitle = (job: MyJob): string => wordsOf(job).running;
@@ -89,9 +80,12 @@ function stepTitle(job: MyJob): string | null {
   if (!key) return null;
   if (type === 'ontology_build') return buildStepTitle(key as OntologyBuildStepKey, { kind: progress.kind as OntologyBuild['kind'] }) ?? null;
   if (type === 'ontology_deletion') return deletionStepTitle(key as OntologyDeletionStepKey);
+  if (type === 'semantic_model_deletion') return modelDeletionStepTitle(key);
+  if (type === 'data_import_run') return importStepTitle(key);
+  if (type.startsWith('benchmark_')) return suiteStepTitle(key, progress);
   if (progress.kind === 'suggest_synonyms') return synonymStepTitle(progress);
   // The Doctor's puts a key it does not know in words
-  return own(STEP_TITLE, key) ?? doctorStepTitle(key);
+  return own(RUN_STEP_TITLE, key) ?? doctorStepTitle(key);
 }
 
 /** "Step 2 of 6 · Describe tables and fields". */
