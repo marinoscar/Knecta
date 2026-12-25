@@ -313,6 +313,20 @@ describe('Answer feedback (Integration)', () => {
       expect(where).toEqual({ ontologyId, chat: { benchmarkId: null }, reviewStatus: 'open', rating: 'down' });
     });
 
+    it('lists the rating of a stopped answer with outcome stopped (#817)', async () => {
+      const reviewer = await createMockContributorUser(context);
+      context.prismaMock.ontology.findUnique.mockResolvedValue({ id: ontologyId });
+      context.prismaMock.dataAgentAnswerFeedback.findMany.mockResolvedValue([
+        { ...queueRow(), message: { id: messageId, status: 'cancelled', metadata: { durationMs: 10 }, createdAt: answerCreatedAt } },
+      ]);
+      context.prismaMock.dataAgentAnswerFeedback.count.mockResolvedValue(1);
+      context.prismaMock.dataChatMessage.findMany.mockResolvedValue([]);
+
+      const res = await request(server()).get(queueUrl).set(authHeader(reviewer.accessToken)).expect(200);
+
+      expect(res.body.data.items[0]).toMatchObject({ outcome: 'stopped', sql: null });
+    });
+
     it('each item carries the review of its answer and whether its traces were purged (#545)', async () => {
       const reviewer = await createMockContributorUser(context);
       const otherId = '12121212-1212-4212-8212-121212121212';

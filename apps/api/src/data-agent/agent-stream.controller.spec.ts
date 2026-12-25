@@ -2,7 +2,7 @@
  * The SSE route for Data Agent answers (DA2.10): unbuffered, and every agent
  * event (including message_chunk and step_result) is written as it happens.
  */
-import { Logger } from '@nestjs/common';
+import { Logger, NotFoundException } from '@nestjs/common';
 import { ChatDeletedError } from './chat-deleted';
 import { OntologyNotAvailableException } from './ontology-availability';
 import { AgentStreamController } from './agent-stream.controller';
@@ -190,5 +190,74 @@ describe('AgentStreamController', () => {
     // #817: claimed only to end it, so it does not stay `generating`
     expect(dataAgentService.failAnswer).toHaveBeenCalledWith(messageId, 'setup_failed');
     expect(agentService.executeAgent).not.toHaveBeenCalled();
+  });
+
+  describe('every exit ends the message (#817)', () => {
+    function setup(over: Record<string, unknown> = {}) {
+      const dataAgentService = {
+        findChatById: jest.fn().mockResolvedValue({ id: chatId, ontologyId: 'ont-1', llmProvider: null }),
+        assertOntologyAvailableForAgent: jest.fn().mockResolvedValue({ id: 'ont-1' }),
+        claimMessage: jest.fn().mockResolvedValue(true),
+        getLastUserMessage: jest.fn().mockResolvedValue({ content: 'Revenue by month?' }),
+        getMessageMode: jest.fn().mockResolvedValue('standard'),
+        failAnswer: jest.fn().mockResolvedValue(undefined),
+        ...over,
+      };
+      const agentService = { executeAgent: jest.fn() };
+      const settings = { getSettings: jest.fn().mockResolvedValue({ features: {}, agentConfigs: {} }) };
+      const controller = new AgentStreamController(dataAgentService as any, agentService as any, settings as any, {} as any);
+      return { controller, dataAgentService, agentService, settings, ...fakeReply() };
+    }
+    let errors: jest.SpyInstance;
+    beforeEach(() => (errors = jest.spyOn(Logger.prototype, 'error').mockImplementation()));
+    afterEach(() => errors.mockRestore());
+
+    it('no question in the chat: no_user_message', async () => {
+      const t = setup({ getLastUserMessage: jest.fn().mockResolvedValue(null) });
+      await t.controller.streamResponse(chatId, messageId, 'user-1', t.reply);
+      expect(t.dataAgentService.failAnswer).toHaveBeenCalledWith(messageId, 'no_user_message');
+      expect(t.writes.join('')).toContain('message_error');
+      expect(t.agentService.executeAgent).not.toHaveBeenCalled();
+      expect(t.raw.end).toHaveBeenCalledTimes(1);
+    });
+
+    it('the settings cannot be read: setup_failed', async () => {
+      const t = setup();
+      t.settings.getSettings.mockRejectedValue(new Error('down'));
+      await t.controller.streamResponse(chatId, messageId, 'user-1', t.reply);
+      expect(t.dataAgentService.failAnswer).toHaveBeenCalledWith(messageId, 'setup_failed');
+      expect(t.writes.join('')).toContain('message_error');
+    });
+
+    it('a claimed message or one of another chat: 409 ANSWER_IN_PROGRESS before the stream opens, and left as it is', async () => {
+      const t = setup({ claimMessage: jest.fn().mockResolvedValue(false) });
+      await expect(t.controller.streamResponse(chatId, messageId, 'user-1', t.reply)).rejects.toMatchObject({
+        status: 409,
+        response: { code: 'ANSWER_IN_PROGRESS' },
+      });
+      expect(t.dataAgentService.claimMessage).toHaveBeenCalledWith(messageId, chatId);
+      expect(t.reply.hijack).not.toHaveBeenCalled();
+      expect(t.raw.writeHead).not.toHaveBeenCalled();
+      expect(t.dataAgentService.failAnswer).not.toHaveBeenCalled();
+    });
+
+    it('an unknown chat is 404 before the stream opens, and claims nothing', async () => {
+      const t = setup({ findChatById: jest.fn().mockRejectedValue(new NotFoundException()) });
+      await expect(t.controller.streamResponse(chatId, messageId, 'user-1', t.reply)).rejects.toMatchObject({ status: 404 });
+      expect(t.dataAgentService.claimMessage).not.toHaveBeenCalled();
+      expect(t.raw.writeHead).not.toHaveBeenCalled();
+    });
+
+    it('a switched-off ontology leaves a message another request answers alone', async () => {
+      const t = setup({
+        assertOntologyAvailableForAgent: jest.fn().mockRejectedValue(new OntologyNotAvailableException()),
+        claimMessage: jest.fn().mockResolvedValue(false),
+      });
+      await expect(t.controller.streamResponse(chatId, messageId, 'user-1', t.reply)).rejects.toBeInstanceOf(
+        OntologyNotAvailableException,
+      );
+      expect(t.dataAgentService.claimMessage).toHaveBeenCalledWith(messageId, chatId);
+      expect(t.dataAgentService.failAnswer).not.toHaveBeenCalled();
+    });
   });
 });

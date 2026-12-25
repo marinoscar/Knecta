@@ -17,6 +17,14 @@ describe('deriveLastAnswer', () => {
       expect(deriveLastAnswer(msg('failed', { error: 'boom' }))?.status).toBe('failed');
     });
 
+    it('cancelled is stopped, not failed or answered (#817)', () => {
+      expect(deriveLastAnswer(msg('cancelled', { mode: 'deep_research', verifiedQueryUsed: { id: 'vq-1' } }))).toMatchObject({
+        status: 'stopped',
+        mode: 'deep_research',
+        verified: false,
+      });
+    });
+
     it('clarification_needed is clarification', () => {
       expect(deriveLastAnswer(msg('clarification_needed', { clarificationQuestions: ['which year?'] }))?.status).toBe(
         'clarification',
