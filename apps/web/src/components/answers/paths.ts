@@ -2,6 +2,9 @@
 
 export const ANSWERS_PATH = '/admin/settings/answers';
 
+/** The Settings tab (ANS.9, #980). */
+export const ANSWERS_SETTINGS_PATH = `${ANSWERS_PATH}?tab=settings`;
+
 /** Whether the page of one answer exists: its links stay hidden until it does (ANS.6, #977). */
 export const ANSWER_PAGE_ENABLED: boolean = false;
 

@@ -1,15 +1,18 @@
-import { Divider } from '@mui/material';
+import { Divider, Link, Typography } from '@mui/material';
+import { Link as RouterLink } from 'react-router-dom';
 
 import { AgentConfigSettings } from '../../components/admin/AgentConfigSettings';
 import { CompetingMeasuresGuardForm } from '../../components/admin/CompetingMeasuresGuardForm';
 import { DatasetsOnlyGuardForm } from '../../components/admin/DatasetsOnlyGuardForm';
-import { DiagnosticsSettingsForm } from '../../components/admin/DiagnosticsSettingsForm';
 import { LiveActivitySettingsForm } from '../../components/admin/LiveActivitySettingsForm';
 import { PeriodCoverageGuardForm } from '../../components/admin/PeriodCoverageGuardForm';
+import { ANSWERS_SETTINGS_PATH } from '../../components/answers/paths';
+import { usePermissions } from '../../hooks/usePermissions';
 import { SystemSettingsFrame } from './SystemSettingsFrame';
 
-/** `/admin/settings/agents`: per-provider parameters of the two agents, each under its own h6 title, and the Data Agent's live activity, competing measures, datasets-only and period coverage guards and diagnostics. */
+/** `/admin/settings/agents`: per-provider parameters of the two agents, each under its own h6 title, and the Data Agent's live activity and its competing measures, datasets-only and period coverage guards. */
 export default function AgentConfigPage() {
+  const canOpenAnswers = usePermissions().hasPermission('data_agent:diagnostics');
   return (
     <SystemSettingsFrame path="/admin/settings/agents">
       {({ settings, disabled, save, saveAgentConfig }) => (
@@ -50,12 +53,18 @@ export default function AgentConfigPage() {
             disabled={disabled}
           />
           <Divider sx={{ my: 4 }} />
-          <DiagnosticsSettingsForm
-            settings={settings.dataAgent?.diagnostics}
-            // Only this block: the API merges it key by key over the stored Data Agent settings.
-            onSave={(diagnostics) => save('dataAgent', { diagnostics })}
-            disabled={disabled}
-          />
+          {/* The diagnostics settings moved to Answers (ANS.9, #980), whose card needs its own permission. */}
+          <Typography variant="body2" color="text.secondary">
+            The settings for reading answers, feedback in chats, diagnostics downloads and how long the history is kept are in{' '}
+            {canOpenAnswers ? (
+              <Link component={RouterLink} to={ANSWERS_SETTINGS_PATH}>
+                Answers › Settings
+              </Link>
+            ) : (
+              'Answers › Settings'
+            )}
+            .
+          </Typography>
           <Divider sx={{ my: 4 }} />
           <AgentConfigSettings
             agentKey="semanticModel"

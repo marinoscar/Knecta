@@ -8,7 +8,6 @@ const files = [
   ...readdirSync(resolve(src, 'components/diagnostics')).map((name) => `components/diagnostics/${name}`),
   ...readdirSync(resolve(src, 'components/answers')).map((name) => `components/answers/${name}`),
   'pages/admin/AnswersPage.tsx',
-  'components/admin/DiagnosticsSettingsForm.tsx',
 ];
 
 describe('diagnostics and answers source', () => {

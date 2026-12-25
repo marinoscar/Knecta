@@ -13,7 +13,7 @@ import { ChartRenderer } from './ChartRenderer';
 import { verificationMessageDisplay } from './verificationStatus';
 import { verifiedQueryLabelOf } from './verifiedQuery';
 import { StatusChip } from '../../ui';
-import { AnswerFeedback } from './AnswerFeedback';
+import { AnswerFeedback, GivenFeedback } from './AnswerFeedback';
 import { AnswerLimitations } from './AnswerLimitations';
 import { EvidenceReceipt, answerFacts } from './EvidenceReceipt';
 import { HowIReadQuestion } from './HowIReadQuestion';
@@ -41,6 +41,8 @@ interface ChatMessageProps {
   answerActions?: ReactNode;
   /** The chat id, given only where the owner may rate answers (DA4.18): not in shared views or benchmark chats. */
   feedbackChatId?: string;
+  /** The owner's own chat while feedback is switched off (ANS.9): the rating already given shows, with no buttons. */
+  showGivenFeedback?: boolean;
   /** A research report's "View queries" (DA4.16): opens the Insights panel at that finding's queries. */
   onViewFindingQueries?: (findingId: string) => void;
   /** The chat's ontology, given only where the viewer may open ontologies: a research report links to it (#508). */
@@ -283,6 +285,7 @@ function MessageBody({
   onViewSql,
   answerActions,
   feedbackChatId,
+  showGivenFeedback = false,
   onViewFindingQueries,
   ontologyId,
   checkModelId,
@@ -330,6 +333,8 @@ function MessageBody({
   const feedback =
     feedbackChatId && message.status === 'complete' ? (
       <AnswerFeedback chatId={feedbackChatId} messageId={message.id} initial={message.feedback ?? null} inline={card} />
+    ) : showGivenFeedback && message.feedback && message.status === 'complete' ? (
+      <GivenFeedback feedback={message.feedback} />
     ) : null;
   const actions =
     feedback || answerActions ? (

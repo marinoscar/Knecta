@@ -37,6 +37,14 @@ export function getAnswersSummary(ontologyId: string, period: Pick<AnswersFilter
   return api.get<AnswersSummary>(withQuery(`/ontologies/${enc(ontologyId)}/answers/summary`, filterParams({ from: period.from, to: period.to })));
 }
 
+/** Every answer in the history, of every ontology, as a spreadsheet, at most `ANSWERS_EXPORT_MAX`. */
+export function exportAllAnswers(format: AnswersExportFormat): Promise<AnswersFile> {
+  return downloadAttachment(`/data-agent/answers/export?format=${format}`, `answers.${format}`, {
+    headerPrefix: 'X-Answers',
+    notFound: 'Answers is off, so there is nothing to download.',
+  });
+}
+
 /** The filtered answers of an ontology as a spreadsheet, at most `ANSWERS_EXPORT_MAX`. */
 export function exportOntologyAnswers(ontologyId: string, filters: AnswersFilters, format: AnswersExportFormat): Promise<AnswersFile> {
   const params = answersParams(filters);
