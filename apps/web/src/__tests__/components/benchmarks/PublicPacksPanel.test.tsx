@@ -5,7 +5,7 @@ import { act, screen } from '@testing-library/react';
 import { render } from '../../utils/test-utils';
 import type { PublicPack } from '../../../types/benchmark-public-packs';
 
-vi.mock('../../../services/benchmark-public-packs', () => ({ getPublicPacks: vi.fn(), installPublicPack: vi.fn() }));
+vi.mock('../../../services/benchmark-public-packs', () => ({ getPublicPacks: vi.fn(), installPublicPack: vi.fn(), uninstallPublicPack: vi.fn() }));
 vi.mock('../../../components/benchmarks/PublicPacksSection', () => ({
   PublicPacksSection: ({ packs }: { packs: PublicPack[] }) => <p>{packs.map((p) => `${p.title}: ${p.state}`).join(', ')}</p>,
 }));
@@ -29,7 +29,7 @@ describe('PublicPacksPanel when a poll fails', () => {
   it('keeps the packs, shows the notice after 3 failures, and goes on to the end of the install', async () => {
     const onInstalled = vi.fn();
     vi.mocked(getPublicPacks).mockResolvedValueOnce([pack('installing')]).mockRejectedValue(new Error('down'));
-    render(<PublicPacksPanel canInstall succeed={vi.fn()} fail={vi.fn()} onInstalled={onInstalled} />);
+    render(<PublicPacksPanel canRun canInstall succeed={vi.fn()} fail={vi.fn()} onInstalled={onInstalled} />);
     await advance(0);
 
     await advance(BENCHMARKS_POLL_MS);
@@ -46,6 +46,16 @@ describe('PublicPacksPanel when a poll fails', () => {
     await advance(15_000);
     expect(screen.queryByText('Connection lost.')).not.toBeInTheDocument();
     expect(screen.getByText('BIRD: ready')).toBeInTheDocument();
+    expect(onInstalled).toHaveBeenCalledTimes(1);
+  });
+
+  it('refreshes the suites when an uninstall ends too (#829)', async () => {
+    const onInstalled = vi.fn();
+    vi.mocked(getPublicPacks).mockResolvedValueOnce([pack('uninstalling')]).mockResolvedValue([pack('not_installed')]);
+    render(<PublicPacksPanel canRun canInstall succeed={vi.fn()} fail={vi.fn()} onInstalled={onInstalled} />);
+    await advance(0);
+    expect(onInstalled).not.toHaveBeenCalled();
+    await advance(BENCHMARKS_POLL_MS);
     expect(onInstalled).toHaveBeenCalledTimes(1);
   });
 });

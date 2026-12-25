@@ -125,8 +125,9 @@ export async function tracedStructuredCall(
   try {
     traceId = (await prisma.llmTrace.create({ data, select: { id: true } }))?.id ?? null;
   } catch (err: any) {
-    // Ids only: the row holds the prompt
-    logger.warn(`Could not store the LLM trace of a ${input.what} call on model ${modelId}: ${err?.code ?? err?.name ?? 'error'}`);
+    // Refused by its foreign key: the model was deleted meanwhile, and its traces with it.
+    // Else ids only: the row holds the prompt
+    if (err?.code !== 'P2003') logger.warn(`Could not store the LLM trace of a ${input.what} call on model ${modelId}: ${err?.code ?? err?.name ?? 'error'}`);
   }
   if (tooLarge) throw tooLarge;
   return { candidate, traceId, ...(error ? { error } : {}) };

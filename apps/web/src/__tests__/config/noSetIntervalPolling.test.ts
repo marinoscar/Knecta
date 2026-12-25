@@ -5,8 +5,7 @@
 import { describe, it, expect } from 'vitest';
 
 const ALLOWED: Record<string, string> = {
-  'components/data-imports/ImportProgressView.tsx': 'clock: elapsed time of an import',
-  'components/ontologies/build/OntologyBuildCard.tsx': 'clock: elapsed time of a build, a check-up or a run',
+  'components/ontologies/build/OntologyBuildCard.tsx': 'clock: elapsed time of every job card',
   'components/device-activation/DeviceInfoCard.tsx': 'clock: time left on a device code',
   'components/data-agent/AgentProgressFeed.tsx': 'clock: elapsed time of an answer',
   'hooks/useElapsedTimer.ts': 'clock: elapsed time',

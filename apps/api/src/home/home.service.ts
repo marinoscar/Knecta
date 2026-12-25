@@ -384,7 +384,7 @@ export class HomeService {
   private async computeCounts(can: (p: PermissionName) => boolean, span?: Span): Promise<HomeCounts> {
     const [connections, semanticModels, ontologies] = await Promise.all([
       can(PERMISSIONS.CONNECTIONS_READ) ? this.prisma.dataConnection.count() : Promise.resolve(null),
-      can(PERMISSIONS.SEMANTIC_MODELS_READ) ? this.prisma.semanticModel.count() : Promise.resolve(null),
+      can(PERMISSIONS.SEMANTIC_MODELS_READ) ? this.prisma.semanticModel.count({ where: { status: { not: 'deleting' } } }) : Promise.resolve(null),
       can(PERMISSIONS.ONTOLOGIES_READ) ? this.prisma.ontology.count({ where: { status: { not: 'deleting' } } }) : Promise.resolve(null),
     ]);
     span?.setAttributes({

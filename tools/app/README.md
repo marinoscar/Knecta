@@ -256,6 +256,7 @@ Answer benchmarks and component checks (docs/specs/BENCHMARKS.md). Reading needs
 | `app benchmarks suites` | List suites with their install state |
 | `app benchmarks install [suite]` | Install a suite (default `knecta-fixture`) |
 | `app benchmarks restore [suite]` | Restore factory settings (`--remove-generated` also deletes the generated variant) |
+| `app benchmarks uninstall <suite>` | Uninstall a suite: database, connection, semantic model and ontology (benchmark results stay; needs `benchmarks:run`) |
 | `app benchmarks checks [suite]` | Run the component checks (no chat-model call); `--latest` shows the last run |
 | `app benchmarks list` | List benchmarks with their headline |
 | `app benchmarks run --arm <spec>` | Start a benchmark (spends LLM budget); `--estimate` only prints trials, spend and time |
@@ -263,6 +264,8 @@ Answer benchmarks and component checks (docs/specs/BENCHMARKS.md). Reading needs
 | `app benchmarks compare <id>` | Compare with a baseline (`--baseline <id>`, default the stored one) |
 | `app benchmarks export <id>` | Download the scorecard (`--format json\|csv`, `-o <file>` or `-o -` for stdout) |
 | `app benchmarks cancel <id>` | Cancel a queued or running benchmark |
+
+`install`, `restore`, `uninstall` and `checks` return once the work has started; with `--wait` they print one line per change, such as `Step 2 of 6: load data (12%)`, until it ends (not with `--json`). `checks --latest` shows the step of a running check.
 
 **`run` options:** `--suite <key>`, `--name`, `--arm <spec>` (repeatable: `provider[:model]`, or `provider=…,model=…,mode=ontology|schema_only,semantics=gold|generated,label=…`), `--control` (a schema-only twin per ontology arm, for the ontology lift), `--agent-mode standard|deep_research` (Data Agent mode of every ontology arm; control arms stay schema-only), `--category`, `--question`, `--trials`, `--budget`, `--timeout`, `--baseline`, `--wait` (poll every `--interval` seconds; exit 1 when the benchmark ends failed or cancelled).
 

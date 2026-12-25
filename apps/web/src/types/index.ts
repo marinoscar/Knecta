@@ -1,8 +1,8 @@
+import type { JobProgressView } from './jobProgress';
 import type { McpSystemSettings } from './oauth';
 import type { UserSignInMethod } from './account-security';
 import type { RunProgress } from '../services/semanticModelRunProgress';
 import type { ContextPartInput } from '../services/semanticModelSuggestions';
-import type { JobProgressView } from './jobProgress';
 
 export interface Role {
   name: string;
@@ -485,7 +485,7 @@ export interface ConnectionTestResult {
 // Semantic Models
 // ==========================================
 
-export type SemanticModelStatus = 'draft' | 'generating' | 'ready' | 'failed';
+export type SemanticModelStatus = 'draft' | 'generating' | 'ready' | 'failed' | 'deleting';
 
 export type RunStatus = 'pending' | 'planning' | 'executing' | 'completed' | 'failed' | 'cancelled';
 
@@ -562,6 +562,8 @@ export interface SemanticModel {
   failedTables?: { table: string; sourceKey?: string; database?: string; reasonCode: string; message: string; runId: string; sourceKind?: 'query'; dataset?: string }[];
   /** SMS.1: the model has a saved generation context (the text is read from `GET .../context`). */
   hasGenerationContext?: boolean;
+  /** The deletion that runs or stopped (#826), while `status` is `deleting`; else null. Absent on older APIs. */
+  deletion?: JobProgressView | null;
 }
 
 /** One Ossie JSON Schema problem: where (a JSON Pointer) and what. */
@@ -2101,7 +2103,7 @@ export interface DataImport {
   sourceStoragePath: string;
   status: DataImportStatus;
   config: DataImportConfig | null;
-  parseResult: CsvParseResult | ExcelParseResult | null;
+  parseResult: CsvParseResult | ExcelParseResult | FailedParseResult | null;
   outputTables: OutputTableInfo[] | null;
   totalRowCount: number | null;
   totalSizeBytes: number | null;
@@ -2111,6 +2113,8 @@ export interface DataImport {
   createdByUserId: string | null;
   createdAt: string;
   updatedAt: string;
+  /** Its live run, or null; absent from the answer of a change. */
+  liveRun?: DataImportRun | null;
 }
 
 export interface DataImportConfig {
@@ -2152,6 +2156,13 @@ export interface ExcelParseResult {
   sheets: ExcelSheetInfo[];
 }
 
+/** A file that could not be read at upload. `errorCode` is absent on older imports. */
+export interface FailedParseResult {
+  type: 'csv' | 'excel';
+  error: string;
+  errorCode?: 'file_too_complex' | 'file_reader_stopped' | 'file_read_too_slow' | 'file_unreadable';
+}
+
 export interface ExcelSheetInfo {
   name: string;
   rowCount: number;
@@ -2181,7 +2192,7 @@ export interface DataImportRun {
   importId: string;
   status: DataImportRunStatus;
   currentPhase: string | null;
-  progress: DataImportProgress | null;
+  progress: DataImportProgress;
   config: DataImportConfig | null;
   errorMessage: string | null;
   startedAt: string | null;
@@ -2191,21 +2202,12 @@ export interface DataImportRun {
   updatedAt: string;
 }
 
-/** Counts of the phase the run is in; a run from before #818 has none of these fields. */
-export interface DataImportProgress {
-  phase?: string;
-  tablesDone?: number;
-  tablesTotal?: number;
-  rowsDone?: number;
-  /** Why the run ended early. */
-  code?: string;
-}
+export type ImportStepKey = 'parsing' | 'converting' | 'uploading' | 'connecting';
 
-export interface DataImportStreamEvent {
-  type: 'run_start' | 'phase_start' | 'phase_complete' | 'table_start' | 'table_complete' | 'table_error' | 'progress' | 'run_complete' | 'run_error';
-  data: Record<string, unknown>;
-  timestamp: string;
-  [key: string]: unknown;
+/** The job view of an import run (#823). Its steps have the keys of `ImportStepKey`. */
+export interface DataImportProgress extends JobProgressView {
+  /** Rows converted so far, of all tables. */
+  rowsDone: number;
 }
 
 export interface DataImportsResponse {

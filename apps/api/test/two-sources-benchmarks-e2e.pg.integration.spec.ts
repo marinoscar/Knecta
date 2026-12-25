@@ -339,6 +339,7 @@ describeIf('Two-source suite end to end (PostgreSQL + Neo4j, fake chat model, HT
       await suites
         .uninstall(KEY, { id: userId, email: 'e2e', roles: ['Admin'], permissions: PERMISSIONS, isActive: true } as any)
         .catch(() => prisma.benchmarkSuiteInstall.deleteMany({ where: { suiteKey: KEY } }));
+      await suites.waitForIdle(KEY);
     }
     for (const name of [SUPPORT_DB, ERP_DB]) {
       await server(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`, []);
@@ -671,7 +672,8 @@ describeIf('Two-source suite end to end (PostgreSQL + Neo4j, fake chat model, HT
 
   it('9. uninstall removes both databases, both logins and both connections', async () => {
     const res = await api('DELETE', `/benchmarks/suites/${KEY}`);
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(202);
+    await suites.waitForIdle(KEY);
     expect(await databases()).toEqual([]);
     expect(await roles()).toEqual([]);
     expect(await prisma.dataConnection.count({ where: { id: { in: connectionIds } } })).toBe(0);

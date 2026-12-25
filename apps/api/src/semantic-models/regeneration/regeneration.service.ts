@@ -34,6 +34,9 @@ import {
   sourcesOfSelection,
 } from '../sources/run-selection';
 import { statementTimeoutSeconds } from '../../common/request-budget';
+import { assertModelNotDeleting } from '../deletion/model-deletion-guard';
+
+/** Statuses of a run that is not over. */
 
 type Obj = Record<string, any>;
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -98,6 +101,7 @@ export class SemanticModelRegenerationService {
       select: {
         id: true,
         name: true,
+        status: true,
         model: true,
         modelVersion: true,
         generationContext: true,
@@ -105,6 +109,7 @@ export class SemanticModelRegenerationService {
       },
     });
     if (!model) throw new NotFoundException(`Semantic model with ID ${modelId} not found`);
+    assertModelNotDeleting(model);
     if (!model.model || !definitionOf(model.model)) {
       throw new ConflictException({ code: 'MODEL_EMPTY', message: 'The semantic model has no document to regenerate' });
     }

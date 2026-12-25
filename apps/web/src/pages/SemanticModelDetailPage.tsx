@@ -13,9 +13,10 @@
  * also "Retry this table" on the Run report.
  * OD.8: `?regenerate=`, `?addTables=` and `?changes=1` open those dialogs from a
  * link (`regenerationLinks.ts`).
+ * #826: a model that is being deleted shows only its deletion card.
  * SMQ.21: the Domains tab (the business domains that group the datasets).
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link as RouterLink, useNavigate, useParams } from 'react-router-dom';
 import {
   Alert,
@@ -41,16 +42,19 @@ import {
   Sync as DriftIcon,
 } from '@mui/icons-material';
 import * as jsYaml from 'js-yaml';
-import { getSemanticModel, exportSemanticModelYaml, deleteSemanticModel } from '../services/api';
+import { getSemanticModel, continueSemanticModelDeletion, exportSemanticModelYaml } from '../services/api';
+import { hasErrorCode, hasErrorStatus } from '../services/errorCodes';
 import { getElementSummary, type ElementSummaryCounts } from '../services/semanticModelElements';
-import type { SemanticModel, SemanticModelInUseDetails, SemanticModelSource } from '../types';
+import type { SemanticModel, SemanticModelSource } from '../types';
 import { dbTypeLabel } from '../services/catalog';
 import { ModelSourcesLine, sourcesOfModel } from '../components/semantic-models/ModelSourcesLine';
 import { elementLink, validateSemanticModelDocument, type ImportResult, type ValidateResult } from '../services/semanticModelInterchange';
 import { ImportModelDialog } from '../components/semantic-models/interchange/ImportModelDialog';
 import { OssieValidationDialog } from '../components/semantic-models/interchange/OssieValidationResult';
 import { EXPORT_CHOICES, downloadModelExport, type ExportChoice } from '../components/semantic-models/interchange/modelExport';
+import { useDeleteSemanticModel } from '../hooks/useDeleteSemanticModel';
 import { usePermissions } from '../hooks/usePermissions';
+import { POLL_MS, usePolling } from '../hooks/usePolling';
 import { YamlEditor } from '../components/semantic-models/YamlEditor';
 import { ReviewProgressCard } from '../components/semantic-models/review/ReviewProgressCard';
 import { MetricsReviewTab } from '../components/semantic-models/review/MetricsReviewTab';
@@ -60,7 +64,16 @@ import { RelationshipsReviewTab } from '../components/semantic-models/review/Rel
 import { DomainsTab } from '../components/semantic-models/domains/DomainsTab';
 import { modelDomainCounts } from '../components/semantic-models/review/datasetDocument';
 import { useRegenerationFlow } from '../components/semantic-models/regeneration/useRegenerationFlow';
-import { SemanticModelInUseDialog, deleteModelBody, semanticModelInUseOntologies } from '../components/semantic-models/SemanticModelInUseDialog';
+import { SemanticModelDeletionCard } from '../components/semantic-models/deletion/SemanticModelDeletionCard';
+import {
+  MODEL_DELETION_TEXT,
+  isModelDeleting,
+  isModelDeletionRunning,
+  isModelDeletionStopped,
+  modelDeletionStartedText,
+  modelJobStatus,
+} from '../components/semantic-models/deletion/deletionText';
+import { STOPPED_DELETION_POLL_MS } from '../components/ontologies/deletion/deletionText';
 import { ModelContextButton } from '../components/semantic-models/context/ModelContextButton';
 import { ModelContextInfoProvider, type ModelContextInfo } from '../components/semantic-models/context/modelContextInfo';
 import type { GenerationContext } from '../services/semanticModelSuggestions';
@@ -70,7 +83,7 @@ import { editDatasetLink, useRegenerationLink } from '../components/semantic-mod
 import { SchemaDriftDialog } from '../components/semantic-models/regeneration/SchemaDriftDialog';
 import { KeepUpToDateCard } from '../components/semantic-models/regeneration/KeepUpToDateCard';
 import type { EntryScope, OutstandingFailedTable } from '../services/semanticModelRegeneration';
-import { CardSkeleton, ErrorBanner, PageContainer, PageHeader, StatusChip, useConfirm } from '../ui';
+import { CardSkeleton, ConnectionNotice, ErrorBanner, PageContainer, PageHeader, StatusChip } from '../ui';
 
 const BACK = { to: '/semantic-models', label: 'Semantic models' };
 
@@ -231,14 +244,11 @@ export default function SemanticModelDetailPage() {
   const [validating, setValidating] = useState(false);
   const [validation, setValidation] = useState<ValidateResult | null>(null);
   const [importOpen, setImportOpen] = useState(false);
-  // The ontologies that keep it from being deleted (#746). Kept after closing, so the text does not blank mid-transition.
-  const [inUse, setInUse] = useState<{ open: boolean; name: string } & SemanticModelInUseDetails>({ open: false, name: '', ontologies: [] });
   const [snackbar, setSnackbar] = useState<{ open: boolean; message: string; severity: 'success' | 'warning' | 'error' }>({
     open: false,
     message: '',
     severity: 'success',
   });
-  const confirm = useConfirm();
   const { hasPermission } = usePermissions();
   const canDelete = hasPermission('semantic_models:delete');
   const canWrite = hasPermission('semantic_models:write');
@@ -257,16 +267,53 @@ export default function SemanticModelDetailPage() {
     }
   }, []);
 
+  /** Raised by every read and every change, so an answer that began before a newer one never undoes it. */
+  const readSeq = useRef(0);
+  const shown = useRef(model);
+  shown.current = model;
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  /** The model this page showed is gone: back to the list, which says that it was deleted. */
+  const leaveIfDeleted = useCallback(
+    (err: unknown): boolean => {
+      const gone = shown.current;
+      if (!mounted.current || !gone || gone.id !== id || !hasErrorStatus(err, 404)) return false;
+      navigate('/semantic-models', { replace: true, state: { deletedSemanticModel: gone.name } });
+      return true;
+    },
+    [id, navigate],
+  );
+
+  /** Reads the model again behind what is on screen, and rejects when that failed. */
+  const readModel = useCallback(async () => {
+    if (!id) return;
+    const seq = ++readSeq.current;
+    try {
+      const next = await getSemanticModel(id);
+      if (seq === readSeq.current) setModel(next);
+    } catch (err) {
+      if (seq === readSeq.current && !leaveIfDeleted(err)) throw err;
+    }
+  }, [id, leaveIfDeleted]);
+
   // First load (and Retry): the skeleton shows until the model is here
   useEffect(() => {
     if (!id) return;
     const fetchModel = async () => {
+      const seq = ++readSeq.current;
       setIsLoading(true);
       setError(null);
       try {
-        setModel(await getSemanticModel(id));
+        const next = await getSemanticModel(id);
+        if (seq === readSeq.current) setModel(next);
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Failed to load semantic model');
+        if (seq === readSeq.current) setError(err instanceof Error ? err.message : 'Failed to load semantic model');
       } finally {
         setIsLoading(false);
       }
@@ -280,12 +327,34 @@ export default function SemanticModelDetailPage() {
     if (!id) return;
     setYaml('');
     try {
-      setModel(await getSemanticModel(id));
+      await readModel();
     } catch (err) {
       setSnackbar({ open: true, message: err instanceof Error ? err.message : 'Failed to reload the model', severity: 'error' });
     }
     await loadSummary(id);
-  }, [id, loadSummary]);
+  }, [id, loadSummary, readModel]);
+
+  // A deletion runs in the background (#826): it is followed until the API no
+  // longer has the model; one that stopped slowly, because someone else may continue it.
+  const deletingNow = !!model && isModelDeleting(model);
+  const deletionRuns = !!model && isModelDeletionRunning(model);
+  const { failing, lastSuccessAt } = usePolling(readModel, {
+    active: deletingNow,
+    intervalMs: deletionRuns ? POLL_MS : STOPPED_DELETION_POLL_MS,
+  });
+  /** What the API returned after a deletion started or was continued here. */
+  const applyDeletion = (next: SemanticModel) => {
+    readSeq.current += 1;
+    setModel((m) => (m && m.id === next.id ? { ...m, ...next } : m));
+  };
+  // A deletion that starts or goes on takes away the button that had the focus: its card gets it.
+  const deletionCardRef = useRef<HTMLDivElement>(null);
+  const ranBefore = useRef<boolean | null>(null);
+  useEffect(() => {
+    const before = ranBefore.current;
+    ranBefore.current = model ? deletionRuns : null;
+    if (before === false && deletionRuns && (!document.activeElement || document.activeElement === document.body)) deletionCardRef.current?.focus();
+  }, [model, deletionRuns]);
 
   // SMQ.16: tables no run could generate yet (older APIs: the last run's list)
   const failedTables: OutstandingFailedTable[] = useMemo(
@@ -321,7 +390,7 @@ export default function SemanticModelDetailPage() {
   const onLinkRefused = useCallback((message: string) => setSnackbar({ open: true, message, severity: 'warning' }), []);
   // A link can open the regenerate or the Schema changes dialog (the Ontology Doctor's treatments).
   useRegenerationLink({
-    ready: !!model?.model,
+    ready: !!model?.model && !deletingNow,
     canGenerate,
     canWrite,
     sources: model?.sources,
@@ -333,7 +402,7 @@ export default function SemanticModelDetailPage() {
   });
 
   useEffect(() => {
-    if (!id || tab !== 'yaml' || yaml) return;
+    if (!id || tab !== 'yaml' || yaml || deletingNow) return;
     const fetchYaml = async () => {
       setIsLoadingYaml(true);
       try {
@@ -346,7 +415,7 @@ export default function SemanticModelDetailPage() {
       }
     };
     void fetchYaml();
-  }, [id, tab, yaml]);
+  }, [id, tab, yaml, deletingNow]);
 
   const handleYamlSave = useCallback(
     (updatedModel: any) => {
@@ -397,22 +466,33 @@ export default function SemanticModelDetailPage() {
     void refresh();
   };
 
-  const handleDelete = async () => {
-    if (!model) return;
-    const ok = await confirm({
-      title: 'Delete this semantic model?',
-      body: deleteModelBody(model.name),
-      confirmLabel: 'Delete',
-      destructive: true,
-    });
-    if (!ok) return;
+  const { askToDelete, dialog: inUseDialog } = useDeleteSemanticModel({
+    canOpenOntologies: hasPermission('ontologies:read'),
+    onStarted: applyDeletion,
+    onError: (message, outOfDate) => {
+      setSnackbar({ open: true, message, severity: 'error' });
+      // Refused while a run works on it or someone else deletes it: show that.
+      if (outOfDate) void refresh();
+    },
+  });
+
+  const [continuing, setContinuing] = useState(false);
+  const handleContinueDeletion = async () => {
+    if (!model || continuing) return;
+    setContinuing(true);
     try {
-      await deleteSemanticModel(model.id);
-      navigate('/semantic-models');
+      applyDeletion(await continueSemanticModelDeletion(model.id));
     } catch (err) {
-      const ontologies = semanticModelInUseOntologies(err);
-      if (ontologies) return setInUse({ open: true, name: model.name, ontologies });
-      setSnackbar({ open: true, message: err instanceof Error ? err.message : 'Failed to delete semantic model', severity: 'error' });
+      if (leaveIfDeleted(err)) return;
+      const running = hasErrorCode(err, 'DELETION_RUNNING');
+      setSnackbar({
+        open: true,
+        message: running ? 'Someone else already continued it.' : err instanceof Error && err.message ? err.message : 'The deletion could not be continued',
+        severity: running ? 'success' : 'error',
+      });
+      if (running) await readModel().catch(() => undefined);
+    } finally {
+      setContinuing(false);
     }
   };
 
@@ -430,6 +510,59 @@ export default function SemanticModelDetailPage() {
       <PageContainer width="wide">
         <PageHeader title="Semantic model" back={BACK} />
         <ErrorBanner error={error || 'Semantic model not found'} onRetry={error ? () => setReloadKey((k) => k + 1) : undefined} />
+      </PageContainer>
+    );
+  }
+
+  const snackbarElement = (
+    <Snackbar
+      open={snackbar.open}
+      autoHideDuration={6000}
+      onClose={() => setSnackbar((s) => ({ ...s, open: false }))}
+      anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
+    >
+      <Alert onClose={() => setSnackbar((s) => ({ ...s, open: false }))} severity={snackbar.severity} sx={{ width: '100%' }}>
+        {snackbar.message}
+      </Alert>
+    </Snackbar>
+  );
+
+  // Nothing on it can be used any more: who deletes it, and how far that is.
+  if (deletingNow) {
+    const { deletion } = model;
+    const notice = failing ? (
+      <ConnectionNotice>{isModelDeletionStopped(model) ? MODEL_DELETION_TEXT.stoppedConnectionLost : MODEL_DELETION_TEXT.connectionLost}</ConnectionNotice>
+    ) : null;
+    return (
+      <PageContainer width="wide">
+        <PageHeader title={model.name} subtitle={`${model.tableCount.toLocaleString('en-US')} datasets · ${model.fieldCount.toLocaleString('en-US')} fields`} back={BACK}>
+          <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1.5, alignItems: 'center' }}>
+            <StatusChip status={modelJobStatus(model).status} size="medium" />
+            {deletion && (
+              <Typography variant="body2" color="text.secondary">
+                {modelDeletionStartedText(deletion)}
+              </Typography>
+            )}
+          </Box>
+        </PageHeader>
+        <Box ref={deletionCardRef} tabIndex={-1} sx={{ '&:focus': { outline: 'none' } }}>
+          {deletion ? (
+            <SemanticModelDeletionCard
+              deletion={deletion}
+              canDelete={canDelete}
+              continuing={continuing}
+              onContinue={() => void handleContinueDeletion()}
+              notice={notice}
+              lastUpdateAt={lastSuccessAt}
+            />
+          ) : (
+            <>
+              {notice}
+              <Alert severity="info">This semantic model is being deleted. It leaves the list when the deletion ends.</Alert>
+            </>
+          )}
+        </Box>
+        {snackbarElement}
       </PageContainer>
     );
   }
@@ -474,7 +607,7 @@ export default function SemanticModelDetailPage() {
             disabled: !model.model,
             menu: EXPORT_CHOICES.map((c) => ({ key: c.key, label: c.label, onClick: () => void handleExport(c) })),
           },
-          { key: 'delete', label: 'Delete', Icon: DeleteIcon, color: 'error', onClick: () => void handleDelete(), hidden: !canDelete },
+          { key: 'delete', label: 'Delete', Icon: DeleteIcon, color: 'error', onClick: () => void askToDelete(model), hidden: !canDelete },
         ]}
       >
         <OssieChips model={model}>
@@ -665,24 +798,9 @@ export default function SemanticModelDetailPage() {
       )}
       {regeneration.dialogs}
 
-      <SemanticModelInUseDialog
-        open={inUse.open}
-        modelName={inUse.name}
-        ontologies={inUse.ontologies}
-        canOpenOntologies={hasPermission('ontologies:read')}
-        onClose={() => setInUse((s) => ({ ...s, open: false }))}
-      />
+      {inUseDialog}
 
-      <Snackbar
-        open={snackbar.open}
-        autoHideDuration={6000}
-        onClose={() => setSnackbar((s) => ({ ...s, open: false }))}
-        anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
-      >
-        <Alert onClose={() => setSnackbar((s) => ({ ...s, open: false }))} severity={snackbar.severity} sx={{ width: '100%' }}>
-          {snackbar.message}
-        </Alert>
-      </Snackbar>
+      {snackbarElement}
     </PageContainer>
     </ModelContextInfoProvider>
   );

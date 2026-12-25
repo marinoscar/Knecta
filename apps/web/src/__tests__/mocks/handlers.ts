@@ -432,8 +432,8 @@ export const handlers = [
     return HttpResponse.json({ data: { items: [], total: 0, page: 1, pageSize: 50, totalPages: 0, modelVersion: 1 } });
   }),
 
-  http.delete(`${API_BASE}/semantic-models/:id`, () => {
-    return new HttpResponse(null, { status: 204 });
+  http.delete(`${API_BASE}/semantic-models/:id`, ({ params }) => {
+    return HttpResponse.json({ data: { id: params.id, name: 'Test Semantic Model', status: 'deleting', deletion: null } }, { status: 202 });
   }),
 
   http.get(`${API_BASE}/semantic-models/:id/yaml`, () => {

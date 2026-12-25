@@ -1,13 +1,15 @@
 // Component checks on the Benchmarks page (docs/specs/BENCHMARKS.md §7, §11.1):
 // four tiles (context-pack recall, join paths, value index matches, semantic
 // model against gold), the last run line and "Run checks". Each tile shows its
-// outcome as a word plus colour; an inconclusive check shows its reason.
+// outcome as a word plus colour; an inconclusive check shows its reason. While
+// the checks run, or when they failed, their steps take the place of the tiles (#829).
 import PlayArrowOutlinedIcon from '@mui/icons-material/PlayArrowOutlined';
 import { Box, Button, Paper, Stack, Typography } from '@mui/material';
 
 import type { BenchmarkCheck, BenchmarkCheckOutcome, BenchmarkCheckRun, BenchmarkCheckRunResults } from '../../types/benchmarks';
 import { BENCHMARK_CHECK_NAMES, isCheckRunLive } from '../../types/benchmarks';
 import { ErrorBanner, ListSkeleton, StatusChip } from '../../ui';
+import { BenchmarkJobCard } from './jobs/BenchmarkJobCard';
 import { formatDay, formatDuration, formatShare } from './format';
 
 interface Tile {
@@ -149,6 +151,9 @@ export interface ComponentChecksSectionProps {
 
 export function ComponentChecksSection({ run, error, suiteTitle, canRun, starting, onRun, onRetry }: ComponentChecksSectionProps) {
   const live = run ? isCheckRunLive(run.status) : false;
+  /** Of a run without results: one that goes on or failed. */
+  const job = run && run.status !== 'completed' ? run.progress : null;
+  const canRetry = canRun && run?.status === 'failed' && (job?.canRetry ?? false);
   return (
     <Box>
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ alignItems: { xs: 'stretch', sm: 'center' }, mb: 2 }}>
@@ -162,7 +167,7 @@ export function ComponentChecksSection({ run, error, suiteTitle, canRun, startin
             </Box>
           )}
         </Box>
-        {canRun && (
+        {canRun && !canRetry && (
           <Button
             variant="outlined"
             startIcon={<PlayArrowOutlinedIcon />}
@@ -175,8 +180,10 @@ export function ComponentChecksSection({ run, error, suiteTitle, canRun, startin
         )}
       </Stack>
       <ErrorBanner error={error} onRetry={onRetry} />
-      {run?.status === 'failed' && <ErrorBanner error={`The last check run failed${run.results?.error ? `: ${run.results.error}` : '.'}`} />}
-      {run === undefined && !error ? (
+      {!job && run?.status === 'failed' && <ErrorBanner error={`The last check run failed${run.results?.error ? `: ${run.results.error}` : '.'}`} />}
+      {job ? (
+        <BenchmarkJobCard progress={job} message={run?.results?.error} onRetry={canRetry ? onRun : undefined} retrying={starting} />
+      ) : run === undefined && !error ? (
         <ListSkeleton rows={2} />
       ) : (
         <Box

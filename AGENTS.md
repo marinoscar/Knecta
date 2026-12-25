@@ -487,10 +487,11 @@ Rows carry `signInMethods`, `passwordStatus` (`none|set|must_change|locked`), `s
 - `POST /api/connections/:id/test` - Test existing connection
 
 ### Semantic Models
-- `GET /api/semantic-models` - List semantic models (paginated; each with `sources`; `?connectionId=` matches any source)
+- `GET /api/semantic-models` - List semantic models (paginated; each with `sources`; `?connectionId=` matches any source; list and detail carry `deletion`, set only in status `deleting`)
 - `GET /api/semantic-models/:id` - Get semantic model by ID
 - `PATCH /api/semantic-models/:id` - Update semantic model (a `model` body is checked against the Ossie 0.1.1 schema: 422 `OSSIE_SCHEMA_INVALID` with `details.problems`; a new or changed query dataset is checked as in an import (422 `QUERY_NOT_READ_ONLY`, `QUERY_TABLE_NOT_FOUND`, `QUERY_TOO_LONG`, `PRIMARY_KEY_REQUIRED`, `QUERY_DATASETS_DISABLED`))
-- `DELETE /api/semantic-models/:id` - Delete semantic model (409 `SEMANTIC_MODEL_IN_USE` with `details.ontologies` while an ontology of any status uses it; nothing is deleted)
+- `DELETE /api/semantic-models/:id` - Delete in the background (202, status `deleting`; runs and their traces included; cannot be stopped or undone; 404 once gone; 409 `SEMANTIC_MODEL_IN_USE` with `details.ontologies` while an ontology of any status uses it, `RUN_IN_PROGRESS`, `SEMANTIC_MODEL_DELETING`; nothing is deleted). Every other write of a `deleting` model is 409 `SEMANTIC_MODEL_DELETING`
+- `POST /api/semantic-models/:id/deletion/continue` - Go on with a stopped deletion (`semantic_models:delete`; 202; 404 without one, 409 `DELETION_RUNNING`)
 - `GET /api/semantic-models/:id/yaml` - Export as YAML (same code as export, not audited)
 - `GET /api/semantic-models/:id/export?format=yaml|json&spec=0.1.1|0.3` - Export as an Ossie document (`semantic_models:read`; attachment; `spec=0.3` is Ossie `0.3.0.dev0`, development: storage stays 0.1.1; headers `X-Ossie-Spec-Version`, `X-Ossie-Spec-Status`, `X-Ossie-Schema-Valid`, `X-Ossie-Lossy-Mappings`; in 0.3 a dataset `source` is `{ kind: table, identifier: [database, schema, table] }`, in 0.1.1 the string `database.schema.table`; audited `semantic_model.exported`; a query dataset's `source` stays the query string in both) A dataset query over several connections is lossy in both versions (`X-Ossie-Lossy-Mappings`, also for 0.1.1 then, and `X-Ossie-Lossy-Datasets`)
 - `POST /api/semantic-models/:id/import` - Import an Ossie 0.1.1 or 0.3.0.dev0 document (YAML or JSON; 0.3 is read as 0.1.1, `lossy` lists what is left out, `docs/specs/SEMANTIC-MODELS.md`, "Ossie 0.3 import"), `mode` replace|merge (merge never removes), `dryRun` returns problems, diff and counts per kind and a source check (`semantic_models:write`; `If-Match` model version to apply, a stale one is 409 `MODEL_VERSION_STALE` also on a dry run, absent is 428; 422 `IMPORT_UNREADABLE`, `IMPORT_TOO_LARGE`, `OSSIE_VERSION_UNSUPPORTED`, `IMPORT_INVALID`; a dry run's `sources` is the table lookup of each dataset on its own connection; each dataset goes to a source of the model by `source_key` or database, through `sourceMap` `{ "<database or source_key>": "<source key>" }`, else 422 `IMPORT_SOURCE_UNMAPPED` with `details.unmapped`, dry runs included; a dry run returns `sourceMapping`; audited `semantic_model.imported`, applied imports only; a query dataset is checked in code, never run: read-only rules, `primary_key`, tables read by listing, `QUERY_NOT_READ_ONLY`, `QUERY_TABLE_NOT_FOUND`, `QUERY_TOO_LONG`, `PRIMARY_KEY_REQUIRED`, `QUERY_DATASETS_DISABLED` and source codes inside `IMPORT_INVALID`, dry runs included)
@@ -655,19 +656,19 @@ Every assistant message that ends (web chat and MCP `ask_question`, not benchmar
 - `DELETE /api/data-agent/preferences` - Clear all preferences
 
 ### Data Imports
-- `POST /api/data-imports/upload` - Upload CSV/Excel file
-- `GET /api/data-imports` - List imports (paginated)
-- `GET /api/data-imports/:id` - Get import by ID (with `liveRun`, its pending or running run, or null)
+- `POST /api/data-imports/upload` - Upload CSV/Excel file (kept once stored, also when the client leaves; a file not read within 40 seconds, or not at all, is still 201 with `parseResult.errorCode`) (each file is read in a process of its own with a memory limit; `docs/specs/DATA_IMPORT.md`)
+- `GET /api/data-imports` - List imports (paginated; each with `liveRun`)
+- `GET /api/data-imports/:id` - Get import by ID (with `liveRun`, its live run as the run route returns it, or null)
 - `GET /api/data-imports/:id/preview` - Get parse result
-- `POST /api/data-imports/:id/preview` - Excel sheet/range preview (no persist)
+- `POST /api/data-imports/:id/preview` - Excel sheet/range preview (no persist; 422 `FILE_TOO_COMPLEX`, `FILE_READER_STOPPED`, `FILE_READ_TOO_SLOW` after 40 seconds)
 - `PATCH /api/data-imports/:id` - Update import config
 - `DELETE /api/data-imports/:id` - Delete import
-- `POST /api/data-imports/runs` - Create import run (409 `IMPORT_RUN_IN_PROGRESS` while a run of the import is live)
+- `POST /api/data-imports/runs` - Create an import run and start it in the background (409 `IMPORT_RUN_IN_PROGRESS` while a run of the import is live; the old tables, connection and files stay until the new run ends well)
 - `GET /api/data-imports/:id/runs` - List runs for import
-- `GET /api/data-imports/runs/:runId` - Get run status (`progress`: `{ phase, tablesDone, tablesTotal, rowsDone }`, `code` when failed, e.g. `no_table_converted`)
-- `POST /api/data-imports/runs/:runId/cancel` - Cancel run (202; 409 `IMPORT_RUN_NOT_LIVE`)
+- `GET /api/data-imports/runs/:runId` - Get run status (`progress`: job view with steps `parsing|converting|uploading|connecting` and `rowsDone`; `phase`, `tablesDone`, `tablesTotal`, `code` deprecated)
+- `POST /api/data-imports/runs/:runId/cancel` - Cancel a live run (202; it stops at once; 409 `IMPORT_RUN_NOT_LIVE`)
 - `DELETE /api/data-imports/runs/:runId` - Delete run (failed/cancelled only)
-- `POST /api/data-imports/runs/:runId/stream` - SSE stream (execute import; closing it does not stop the import; a second stream is 409 `IMPORT_RUN_ALREADY_EXECUTING`)
+- `POST /api/data-imports/runs/:runId/stream` - Optional SSE view of a run (`data_imports:read`; starts nothing)
 
 ### OAuth and MCP (hosted AI clients)
 Discovery (Public; nginx maps `/.well-known/*` to `/api/oauth/.well-known/*`):
@@ -700,14 +701,14 @@ Specs: `docs/specs/MCP.md` (technical), `docs/MCP-CLIENTS.md` (owner setup guide
 - `GET /api/benchmarks/suites/:key/questions` - Questions, categories and reference SQL (`benchmarks:read`)
 - `POST /api/benchmarks/suites/:key/install` - Install in the background (202; `benchmarks:run` and `ontologies:write`; idempotent; missing PostgreSQL privilege → `failed` with the admin SQL)
 - `POST /api/benchmarks/suites/:key/reload-data` - Re-create the data from the pack (202; `benchmarks:run` and `ontologies:write`; 409 while a benchmark is live)
-- `POST /api/benchmarks/suites/:key/restore` - Restore factory settings (202; same ontology id, availability switch kept; keeps the generated variant unless `{ removeGenerated: true }`; 409 `BENCHMARK_RUNNING` while a benchmark is queued or running; with `removeGenerated`, 409 `SEMANTIC_MODEL_IN_USE`)
-- `DELETE /api/benchmarks/suites/:key` - Uninstall: database, login, connection, model and ontology, and the generated variant; benchmark rows kept; 409 `SEMANTIC_MODEL_IN_USE` when someone built another ontology on one of its models, nothing removed (also the two routes below)
+- `POST /api/benchmarks/suites/:key/restore` - Restore factory settings (202; same ontology id, availability switch kept; keeps the generated variant unless `{ removeGenerated: true }`; 409 `BENCHMARK_RUNNING` while a benchmark is queued or running; with `removeGenerated`, 409 `SEMANTIC_MODEL_IN_USE` or `RUN_IN_PROGRESS`)
+- `DELETE /api/benchmarks/suites/:key` - Uninstall in the background (202; state `uninstalling`, then `not_installed` or `failed`; the same request goes on): database, login, connection, model and ontology, and the generated variant; benchmark rows kept; 409 `SEMANTIC_MODEL_IN_USE` when someone built another ontology on one of its models, `RUN_IN_PROGRESS` while a run of one is live, nothing removed (also the two routes below)
 - `GET /api/benchmarks/suites/:key/generated` - Generated semantics variant: status, run tokens, cost, stale, score against gold (`benchmarks:read`)
 - `POST /api/benchmarks/suites/:key/generated` - Generate the suite semantic model with Knecta's agent, build its ontology (switched off) and score it (202; `benchmarks:run` and `ontologies:write`; spends tokens; cached per suite version, data and settings, `reused: true`, unless `{ regenerate: true }`); 409 `GENERATED_SEMANTICS_NOT_SUPPORTED` for a suite with several connections (`knecta-two-sources`)
-- `DELETE /api/benchmarks/suites/:key/generated` - Remove the generated model and ontology (`benchmarks:run`)
+- `DELETE /api/benchmarks/suites/:key/generated` - Remove the generated model and ontology in the background (202; status `uninstalling`; `benchmarks:run`)
 - `GET /api/benchmarks/public-packs` and `GET /api/benchmarks/public-packs/:key` - Downloadable public packs (BIRD Mini-Dev, LiveSQLBench Base-Lite): source, licence, files with host, size and checksum status, blockers, grading rule, install state (`benchmarks:read`)
 - `POST /api/benchmarks/public-packs/:key/install` - Download from the publisher, verify the pinned SHA-256 (a mismatch aborts), load into the pack's own database, check the gold SQL (202; `benchmarks:run`; body `{ acknowledgeSourceAndLicence: true, sampleSize? }`; 409 `CHECKSUM_UNKNOWN`, `SUPPLIED_FILE_MISSING`). Nothing downloads at build or start time; the built-in suite routes answer 409 `PUBLIC_PACK` for a public pack
-- `DELETE /api/benchmarks/public-packs/:key` - Uninstall a public pack (`benchmarks:run`; `?deleteFiles=true` also deletes the downloads)
+- `DELETE /api/benchmarks/public-packs/:key` - Uninstall a public pack in the background (202; `benchmarks:run`; `?deleteFiles=true` also deletes the downloads)
 - `POST /api/benchmarks/checks` - Run the component checks of a suite in the background (`{ suite }`; 202; `benchmarks:run`; no chat-model call): context-pack recall, join paths, value index matches, semantic model against gold (scores the cached generated variant; `skipped` without one). A check that cannot run is `inconclusive` with a reason; 409 `CHECKS_RUNNING`
 - `GET /api/benchmarks/checks/latest?suite=` and `GET /api/benchmarks/checks/:id` - A check run with per-check and per-question results (`benchmarks:read`; never a warehouse value)
 - `POST /api/benchmarks/estimate` - Trials, spend range and time of a benchmark not yet started (`benchmarks:read`; median and p90 per trial of the last completed benchmark on the suite, else pack defaults, priced per arm; `basis` says which; a separate `generation` line when an arm uses generated semantics)
@@ -787,6 +788,7 @@ Spec: `docs/specs/BENCHMARKS.md`; API: `docs/API.md`, "Benchmarks".
 - `semantic_model_sources` - The connections and databases a semantic model reads (stable `key`, `position`; cascade with the model, restrict on the connection)
 - `semantic_model_runs` - Agent execution tracking (status, plan, progress with the steps of the background job, claim and heartbeat; a run without a sign of life ends `interrupted`; `selection` JSONB: the tables of the run with their connection and database; prompt and completion tokens, LLM calls, provider and model of the run; `cached_tokens`; `context_parts` of a run whose model does not exist yet; `report` JSONB: outcome, failed tables with reason codes, validation, review, phases; `heartbeat_at` and `claim_token` of the process running it, #819)
 - `semantic_model_context_parts` - Generation context of a semantic model as ordered parts (kind `text|file`, title, text with no limit, who added it and when; cascade with the model; `semantic_models.generation_context` keeps the joined text; never logged or audited)
+- `semantic_model_deletions` - The deletion of a semantic model in progress (status `running|stopped`, four steps with counts and codes, attempt, error code, heartbeat, claim token, who started it; cascade with the model)
 - `semantic_model_elements` - Review state per dataset, field, relationship and metric of a semantic model (kind, key, origin, review and check status, reason code, evidence counts only, `in_model`, `proposal` of a rejected element, edited flag, decision; unique per model, kind and key; cascade with the model)
 - `semantic_model_suggestion_jobs` - Bulk synonym suggestion jobs (status, steps, counts, error code, heartbeat, claim token, `result` JSONB: model output, never logged or audited); at most one `running` per model and user, by a partial unique index added by hand in the migration; deleted by an hourly task 24 hours after it ended; cascade with the model and the user
 - `ontologies` - Graph ontology metadata (status `creating|ready|failed|deleting`, counts, link to semantic model, `data_agent_enabled`, `source_model_hash` of the model the graph was last built from; the semantic model key is Restrict)
@@ -812,7 +814,7 @@ Spec: `docs/specs/BENCHMARKS.md`; API: `docs/API.md`, "Benchmarks".
 - `llm_traces` - One row per LLM call of an answer, of a semantic model generation run or of a suggestion or draft call on a semantic model (`message_id`, `semantic_model_run_id` or `semantic_model_id`, exactly one): phase, purpose, provider, model, reasoning effort, prompts, response, tokens, timing (prompts can hold value-index values; a dataset query draft's trace holds the request, history and query); traces of Data Agent messages are deleted after `dataAgent.diagnostics.retentionDays`, those of suggestions and drafts (`semantic_model_id`) after `semanticModel.traces.retentionDays`; those of generation runs are kept with their run
 - `data_chat_shares` - Public chat share links (token, expiry, view count, revocation)
 - `data_imports` - Data import metadata (source file, config, output tables, status)
-- `data_import_runs` - Import execution tracking (status, progress, phases; `heartbeat_at` and `claim_token` of the process running it, #819)
+- `data_import_runs` - Import execution tracking (status, progress with steps and counts; `heartbeat_at` and `claim_token` of the process running it, #819)
 - `llm_providers` - LLM provider configurations (type, encrypted credentials, test status)
 - `oauth_clients` - OAuth clients for AI apps (admin, dynamic or metadata document; secret hash for confidential clients)
 - `oauth_pending_authorizations` - Authorization requests waiting for consent (10 minutes)
@@ -823,7 +825,8 @@ Spec: `docs/specs/BENCHMARKS.md`; API: `docs/API.md`, "Benchmarks".
 - `benchmark_suite_installs` - One row per installed benchmark suite (status, links to connection, semantic model and ontology, factory hashes; the generated variant: status, model, ontology and run, cache key, settings and cost, score)
 - `benchmarks` - One benchmark (config, status, settings snapshot, spend, cached scorecard, baseline)
 - `benchmark_trials` - One trial per question, arm and trial index (verdict, final SQL, per-trial metrics; chat and message links set null on delete)
-- `benchmark_check_runs` - Component-check runs (per check and per question results)
+- `benchmark_suite_jobs` - Latest background operation per suite install and slot (`suite|generated`: kind, status, steps with keys, counts and codes, who started it, claim token and heartbeat; never a message or value; cascade with the install)
+- `benchmark_check_runs` - Component-check runs (per check and per question results; steps, error code, who started it, claim token and heartbeat)
 
 ## Semantic model authoring rules
 
@@ -844,7 +847,7 @@ The generation context of a semantic model is never cut and has no length limit 
 
 Read `docs/ARCHITECTURE.md` ("Background Jobs") before adding or changing work that runs in the background (`apps/api/src/common/jobs/`, epic #812).
 
-- **Work that outlives a request starts only through `JobRunner.start`** (`apps/api/test/architecture/background-jobs.spec.ts`; its list of files still to move only gets shorter).
+- **Work that outlives a request starts only through `JobRunner.start`** (`apps/api/test/architecture/background-jobs.spec.ts`).
 - **A new job registers a type** (`jobs.register`) in its service and keeps its own table and step keys; no line in `main.ts`.
 - **Job rows hold ids, codes, counts and times only**, as do their logs and audit.
 - **Polling a `GET` is the source of truth** for progress; a stream is optional.
@@ -910,7 +913,7 @@ Read `docs/specs/ONTOLOGY.md` ("Delete Ontology") before changing `apps/api/src/
 - **Every other writer checks `deleting`** (`assertNotDeleting`, or `lockUnlessDeleting` inside its transaction).
 - **No MCP tool and no Data Agent code reaches a deletion.**
 - **Ids, codes, counts and times only** in rows, logs and audit (the `ontology.deleted` audit also holds the ontology's name): never a chat title, question, description, person's name or value.
-- **The semantic model key is Restrict**: delete a model only through `removeSemanticModel`.
+- **The semantic model key is Restrict**: delete a model only through `SemanticModelDeletionService` (`removeSemanticModel`, or `removeSemanticModelAndWait` to wait for the end). Every writer of a model refuses a `deleting` one (`apps/api/test/architecture/semantic-model-deletion.spec.ts`).
 
 ## Ontology Doctor rules
 
@@ -986,6 +989,7 @@ Two ways to run it (details in `docs/TESTING.md`, "Benchmarks"):
 # The product feature: a running API, an admin session (`app auth login`), benchmarks:run
 app benchmarks install --wait                      # install the built-in suite (knecta-fixture)
 app benchmarks checks --wait                       # component checks: no chat-model call, no spend
+app benchmarks uninstall knecta-fixture --wait     # database, connection, model and ontology; results stay
 app benchmarks run --arm openai --control --estimate   # trials, spend range and time; starts nothing
 app benchmarks run --arm openai --category join_2 --wait   # spends tokens; exit 1 if it fails or is cancelled
 

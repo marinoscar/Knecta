@@ -7,7 +7,7 @@ describe('PublicPackService.uninstall with the connection in use', () => {
     const row = { id: 'r', suiteKey: 'pack', status: 'ready', semanticModelId: 's', generatedSemanticModelId: null, connectionId: 'c' };
     const refusal = new ConflictException({ code: 'CONNECTION_IN_USE', message: 'in use' });
     const prisma = { benchmarkSuiteInstall: { findUnique: jest.fn().mockResolvedValue(row), delete: jest.fn() } };
-    const suites = { assertNoLiveBenchmark: jest.fn(), assertNotGenerating: jest.fn(), removeGeneratedVariant: jest.fn() };
+    const suites = { assertNoLiveBenchmark: jest.fn(), assertNotGenerating: jest.fn(), removeGeneratedVariant: jest.fn(), leftoverGeneration: jest.fn().mockResolvedValue(null) };
     const connections = { assertNotInUse: jest.fn().mockRejectedValue(refusal), delete: jest.fn() };
     const registry = { unregister: jest.fn() };
     const service = Object.assign(Object.create(PublicPackService.prototype), {
@@ -15,7 +15,7 @@ describe('PublicPackService.uninstall with the connection in use', () => {
       suites,
       connections,
       registry,
-      jobs: new Map(),
+      jobs: { isRunning: () => false },
       adapter: () => ({}),
     }) as PublicPackService;
 

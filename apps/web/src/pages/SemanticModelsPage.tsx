@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link as RouterLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   Alert,
   Box,
@@ -30,18 +30,21 @@ import {
   AccountTree as AccountTreeIcon,
 } from '@mui/icons-material';
 import { useSemanticModels } from '../hooks/useSemanticModels';
-import { usePolling } from '../hooks/usePolling';
+import { useDeleteSemanticModel } from '../hooks/useDeleteSemanticModel';
+import { useFinishedDeletions } from '../hooks/useFinishedDeletions';
+import { POLL_MS, usePolling } from '../hooks/usePolling';
 import { usePermissions } from '../hooks/usePermissions';
-import { listAllRuns, deleteSemanticModelRun, getSemanticModelRun } from '../services/api';
+import { listAllRuns, deleteSemanticModelRun, getSemanticModel, getSemanticModelRun } from '../services/api';
 import { ModelConnectionNames, ModelDatabaseNames } from '../components/semantic-models/ModelSourcesLine';
-import { SemanticModelInUseDialog, deleteModelBody, semanticModelInUseOntologies } from '../components/semantic-models/SemanticModelInUseDialog';
+import { isModelDeleting, isModelDeletionRunning, isModelDeletionStopped, modelJobStatus, modelsDeletedText } from '../components/semantic-models/deletion/deletionText';
+import { STOPPED_DELETION_POLL_MS } from '../components/ontologies/deletion/deletionText';
 import { severalSources } from '../components/semantic-models/modelSources';
 import { needsNames, runSourcesText, sourcesOfRun, tablesOfRun } from '../components/semantic-models/runs/runSources';
 import { useConnectionNames } from '../components/semantic-models/runs/useConnectionNames';
 import { runErrorText, runJobStatus } from '../components/semantic-models/runs/runText';
 import { useLiveRuns } from '../components/semantic-models/runs/useLiveRuns';
 import { isRunLive, retryRunState } from '../services/semanticModelRuns';
-import type { SemanticModel, SemanticModelInUseDetails, SemanticModelStatus, SemanticModelRun } from '../types';
+import type { SemanticModel, SemanticModelStatus, SemanticModelRun } from '../types';
 import {
   CATCHES_UP,
   ConnectionNotice,
@@ -57,7 +60,7 @@ import {
   type Column,
 } from '../ui';
 
-const STATUS_OPTIONS: SemanticModelStatus[] = ['draft', 'generating', 'ready', 'failed'];
+const STATUS_OPTIONS: SemanticModelStatus[] = ['draft', 'generating', 'ready', 'failed', 'deleting'];
 
 /** The status of a run row, in the words its chip uses. */
 const RUN_STATUS_OPTIONS: [status: string, label: string][] = [
@@ -70,11 +73,14 @@ const RUN_STATUS_OPTIONS: [status: string, label: string][] = [
 /** A row of the Models tab: a model, with the run that works on it, or a run that has no model yet (#822). */
 type ModelRow = { model: SemanticModel; run: SemanticModelRun | null } | { model: null; run: SemanticModelRun };
 
+const SEE_PROGRESS_SX = { minHeight: 44, minWidth: 0, px: { xs: 0.75, md: 0 }, whiteSpace: 'nowrap' };
+
 const rowKey = ({ model, run }: ModelRow): string => model?.id ?? `run:${run?.id}`;
 const runName = (run: SemanticModelRun): string => run.name || 'Generation run';
 
 export default function SemanticModelsPage() {
   const navigate = useNavigate();
+  const location = useLocation();
   const confirm = useConfirm();
   const {
     models,
@@ -84,7 +90,7 @@ export default function SemanticModelsPage() {
     isLoading,
     error,
     fetchModels,
-    deleteModel,
+    replaceModel,
     exportYaml,
   } = useSemanticModels();
 
@@ -94,12 +100,10 @@ export default function SemanticModelsPage() {
 
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('');
-  // The ontologies that keep it from being deleted (#746). Kept after closing, so the text does not blank mid-transition.
-  const [inUse, setInUse] = useState<{ open: boolean; name: string } & SemanticModelInUseDetails>({ open: false, name: '', ontologies: [] });
   const [snackbar, setSnackbar] = useState<{
     open: boolean;
     message: string;
-    severity: 'success' | 'error';
+    severity: 'success' | 'error' | 'info';
   }>({ open: false, message: '', severity: 'success' });
 
   const [activeTab, setActiveTab] = useState(0);
@@ -146,7 +150,47 @@ export default function SemanticModelsPage() {
     });
   }, [page, pageSize, search, statusFilter, fetchModels]);
 
-  const { runs: liveRuns, failing: liveFailing } = useLiveRuns(activeTab === 0, () => fetchModels(currentParams()));
+  // A deletion ended while the list showed it: say so. One that left through a filter or a page did not end.
+  const checkingDeletions = useFinishedDeletions(models, getSemanticModel, (names) =>
+    setSnackbar({ open: true, message: modelsDeletedText(names), severity: 'success' }),
+  );
+
+  // The page of a deleted model sends the person here with its name.
+  const deletedElsewhere = (location.state as { deletedSemanticModel?: unknown } | null)?.deletedSemanticModel;
+  useEffect(() => {
+    if (typeof deletedElsewhere !== 'string') return;
+    setSnackbar({ open: true, message: modelsDeletedText([deletedElsewhere]), severity: 'success' });
+    // Said once: not again after a reload or on the way back.
+    navigate(location.pathname + location.search, { replace: true, state: null });
+  }, [deletedElsewhere, navigate, location.pathname, location.search]);
+
+  // The last row of the last page was deleted: show the page before it.
+  const pastTheEnd = models.length === 0 && page > 1 && total > 0 && !isLoading && !error;
+  useEffect(() => {
+    if (pastTheEnd) void fetchModels({ page: page - 1, pageSize, search: search || undefined, status: statusFilter || undefined });
+  }, [pastTheEnd, page, pageSize, search, statusFilter, fetchModels]);
+
+  // A run ended and the models that are listed are older than that.
+  const [modelsBehind, setModelsBehind] = useState(false);
+
+  // While a model on this page is being deleted, the list is refreshed silently.
+  // Slowly when all there is is a deletion that stopped: someone else may continue it.
+  const deletionRuns = checkingDeletions || models.some(isModelDeletionRunning);
+  const pollModels = async () => {
+    await fetchModels(currentParams(), { silent: true });
+    setModelsBehind(false);
+  };
+  const { failing: modelsFailing } = usePolling(pollModels, {
+    active: deletionRuns || modelsBehind || models.some(isModelDeletionStopped),
+    intervalMs: deletionRuns || modelsBehind ? POLL_MS : STOPPED_DELETION_POLL_MS,
+  });
+  /** Once, after a change; a failure keeps the list as it is. */
+  const refreshQuietly = () => void pollModels().catch(() => undefined);
+
+  const { runs: liveRuns, failing: liveFailing } = useLiveRuns(activeTab === 0, () => {
+    setModelsBehind(true);
+    refreshQuietly();
+  });
   // Runs name their connections; an older API gave ids only, and the names are looked up
   const nameOf = useConnectionNames((activeTab === 1 ? runs : liveRuns).some(needsNames));
   const connectionsOf = (run: SemanticModelRun) => runSourcesText(sourcesOfRun(run), nameOf);
@@ -228,27 +272,19 @@ export default function SemanticModelsPage() {
     }
   };
 
-  const handleDelete = async (model: SemanticModel) => {
-    const ok = await confirm({
-      title: 'Delete this semantic model?',
-      body: deleteModelBody(model.name),
-      confirmLabel: 'Delete',
-      destructive: true,
-    });
-    if (!ok) return;
-    try {
-      await deleteModel(model.id);
-      setSnackbar({ open: true, message: 'Semantic model deleted successfully', severity: 'success' });
-    } catch (err) {
-      const ontologies = semanticModelInUseOntologies(err);
-      if (ontologies) return setInUse({ open: true, name: model.name, ontologies });
-      setSnackbar({
-        open: true,
-        message: err instanceof Error ? err.message : 'Failed to delete semantic model',
-        severity: 'error',
-      });
-    }
-  };
+  const { askToDelete, dialog: inUseDialog } = useDeleteSemanticModel({
+    canOpenOntologies: hasPermission('ontologies:read'),
+    onStarted: (deleting) => {
+      replaceModel(deleting);
+      setSnackbar({ open: true, message: `Deleting “${deleting.name}”. You can leave this page.`, severity: 'info' });
+      // Newer than a refresh that was on its way and still shows it as it was.
+      refreshQuietly();
+    },
+    onError: (message, outOfDate) => {
+      setSnackbar({ open: true, message, severity: 'error' });
+      if (outOfDate) refreshQuietly();
+    },
+  });
 
   // SMQ.14: Retry carries the model name and the context into the wizard. A list row has the
   // context only as one text, so the run is read first: its parts keep the attached files apart.
@@ -311,12 +347,16 @@ export default function SemanticModelsPage() {
   const runStatus = (run: SemanticModelRun, fullWidth = false) => <JobStatusCompact {...runJobStatus(run, runName(run))} fullWidth={fullWidth} />;
 
   const seeProgress = (run: SemanticModelRun) => (
-    <Button size="small" onClick={() => navigate(`/semantic-models/runs/${run.id}`)} aria-label={`See progress of ${runName(run)}`} sx={{ minHeight: 44, whiteSpace: 'nowrap' }}>
+    <Button size="small" onClick={() => navigate(`/semantic-models/runs/${run.id}`)} aria-label={`See progress of ${runName(run)}`} sx={SEE_PROGRESS_SX}>
       See progress
     </Button>
   );
 
-  const modelActions = ({ model, run }: ModelRow) => (
+  const modelActions = ({ model, run }: ModelRow) => model && isModelDeleting(model) ? (
+    <Button component={RouterLink} to={`/semantic-models/${model.id}`} size="small" aria-label={`See progress of ${model.name}`} sx={SEE_PROGRESS_SX}>
+      See progress
+    </Button>
+  ) : (
     <Box sx={{ display: 'flex', gap: 0.5, justifyContent: 'flex-end', alignItems: 'center' }}>
       {run && seeProgress(run)}
       {model && modelIcons(model)}
@@ -339,7 +379,7 @@ export default function SemanticModelsPage() {
       )}
       {canDelete && (
         <Tooltip title="Delete model">
-          <IconButton size="small" aria-label={`Delete ${model.name}`} onClick={() => handleDelete(model)} color="error">
+          <IconButton size="small" aria-label={`Delete ${model.name}`} onClick={() => void askToDelete(model)} color="error">
             <DeleteIcon />
           </IconButton>
         </Tooltip>
@@ -371,8 +411,8 @@ export default function SemanticModelsPage() {
   /** The connection of a run that has no model yet names its database already. */
   const databaseCell = ({ model }: ModelRow) => (model ? namesCell(severalSources(model.sources), 120, <ModelDatabaseNames model={model} />) : '-');
 
-  const modelStatus = (row: ModelRow, fullWidth = false) =>
-    row.model && !row.run ? <JobStatusCompact status={row.model.status} /> : row.run && runStatus(row.run, fullWidth);
+  const modelStatus = ({ model, run }: ModelRow, fullWidth = false) =>
+    run ? runStatus(run, fullWidth) : model && <JobStatusCompact {...modelJobStatus(model)} fullWidth={fullWidth} />;
 
   const modelColumns: Column<ModelRow>[] = [
     { key: 'name', header: 'Name', render: modelName },
@@ -387,6 +427,8 @@ export default function SemanticModelsPage() {
 
   const modelCard = (row: ModelRow) => {
     const { model, run } = row;
+    // A bar takes the width of the card, a chip alone does not
+    const wide = Boolean(run || model?.deletion);
     const facts = model
       ? `${model.tableCount} tables · ${model.fieldCount} fields · Updated ${formatDate(model.updatedAt)}`
       : `${tablesOfRun(run)} tables · Started ${formatDate(run.createdAt)}`;
@@ -395,9 +437,9 @@ export default function SemanticModelsPage() {
         <CardContent sx={{ p: 2, '&:last-child': { pb: 2 } }}>
           <Stack direction="row" spacing={1} sx={{ alignItems: 'flex-start' }}>
             <Box sx={{ flexGrow: 1, minWidth: 0 }}>{modelName(row)}</Box>
-            {!run && modelStatus(row)}
+            {!wide && modelStatus(row)}
           </Stack>
-          {run && <Box sx={{ mt: 1 }}>{modelStatus(row, true)}</Box>}
+          {wide && <Box sx={{ mt: 1.5 }}>{modelStatus(row, true)}</Box>}
           <Typography variant="body2" color="text.secondary" sx={{ mt: 1, overflowWrap: 'anywhere' }}>
             {!model ? (
               connectionsOf(run)
@@ -513,7 +555,8 @@ export default function SemanticModelsPage() {
   const starting = page === 1 && (!statusFilter || statusFilter === 'generating') ? liveRuns.filter((r) => !r.semanticModelId && runName(r).toLowerCase().includes(search.trim().toLowerCase())) : [];
   const rows: ModelRow[] = [
     ...starting.map((run) => ({ model: null, run })),
-    ...models.map((model) => ({ model, run: liveRuns.find((r) => r.semanticModelId === model.id) ?? null })),
+    // A model that is being deleted shows that, whatever the last read of the runs said
+    ...models.map((model) => ({ model, run: (!isModelDeleting(model) && liveRuns.find((r) => r.semanticModelId === model.id)) || null })),
   ];
   const showSkeleton = !firstLoadDone && !error;
   const modelsEmpty = firstLoadDone && !isLoading && rows.length === 0;
@@ -569,9 +612,8 @@ export default function SemanticModelsPage() {
             </FormControl>
           </Stack>
 
-          {liveFailing && <ConnectionNotice>This does not stop what runs. {CATCHES_UP}</ConnectionNotice>}
-
           <ErrorBanner error={error} onRetry={() => fetchModels(currentParams())} />
+          {(modelsFailing || liveFailing) && <ConnectionNotice>This does not stop what runs. {CATCHES_UP}</ConnectionNotice>}
 
           {showSkeleton && <ListSkeleton rows={5} />}
 
@@ -613,6 +655,7 @@ export default function SemanticModelsPage() {
                 columns={modelColumns}
                 getKey={rowKey}
                 getLabel={({ model, run }) => (model ? model.name : runName(run))}
+                isHighlighted={({ model }) => model !== null && isModelDeleting(model)}
                 renderCard={modelCard}
                 footer={
                   <TablePagination
@@ -692,13 +735,7 @@ export default function SemanticModelsPage() {
         </Box>
       )}
 
-      <SemanticModelInUseDialog
-        open={inUse.open}
-        modelName={inUse.name}
-        ontologies={inUse.ontologies}
-        canOpenOntologies={hasPermission('ontologies:read')}
-        onClose={() => setInUse((s) => ({ ...s, open: false }))}
-      />
+      {inUseDialog}
 
       <Snackbar
         open={snackbar.open}

@@ -68,6 +68,8 @@ export function generatedUnavailableReason(suiteKey: string, generated: Benchmar
       return 'Not generated yet: generate it on the suite page.';
     case 'generating':
       return 'Being generated now: wait until it is ready.';
+    case 'uninstalling':
+      return 'Being deleted now.';
     case 'failed':
       return 'The last generation failed: generate it again on the suite page.';
     case 'ready':

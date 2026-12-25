@@ -36,6 +36,7 @@ import {
 import { suggestDomains } from './suggest-domains';
 import { normalizeGenerationContext } from '../context/generation-context';
 import { DOMAIN_SUGGEST_RATE_LIMIT, DOMAIN_SUGGEST_RATE_WINDOW_MS, domainsChatModelWithWindow, hitDomainSuggestRateLimit } from './domains-llm';
+import { assertModelNotDeleting, lockModelUnlessDeleting } from '../deletion/model-deletion-guard';
 
 export { DOMAIN_SUGGEST_RATE_LIMIT, DOMAIN_SUGGEST_RATE_WINDOW_MS };
 
@@ -219,7 +220,7 @@ export class SemanticModelDomainsService {
   private async load(semanticModelId: string) {
     const model = await this.prisma.semanticModel.findUnique({
       where: { id: semanticModelId },
-      select: { id: true, name: true, model: true, modelVersion: true },
+      select: { id: true, name: true, status: true, model: true, modelVersion: true },
     });
     if (!model) throw new NotFoundException(`Semantic model with ID ${semanticModelId} not found`);
     return model;
@@ -235,6 +236,7 @@ export class SemanticModelDomainsService {
   async replace(semanticModelId: string, body: PutDomainsBody, expectedVersion: number | undefined, userId: string): Promise<DomainsView> {
     const version = requireModelVersion(expectedVersion);
     const model = await this.load(semanticModelId);
+    assertModelNotDeleting(model);
     if (model.modelVersion !== version) throwStaleModelVersion(model.modelVersion);
     if (!model.model) throw new ConflictException({ code: 'MODEL_EMPTY', message: 'The semantic model has no document' });
 
@@ -267,6 +269,7 @@ export class SemanticModelDomainsService {
     const stored = checked.document;
 
     await this.prisma.$transaction(async (tx) => {
+      await lockModelUnlessDeleting(tx, semanticModelId);
       // The version check and the write are one statement: a concurrent change makes it match no row
       const bumped = await tx.semanticModel.updateMany({
         where: { id: semanticModelId, modelVersion: version },
@@ -302,6 +305,7 @@ export class SemanticModelDomainsService {
    */
   async suggest(semanticModelId: string, body: SuggestDomainsBody, userId: string) {
     const model = await this.load(semanticModelId);
+    assertModelNotDeleting(model);
     if (!model.model) throw new ConflictException({ code: 'MODEL_EMPTY', message: 'The semantic model has no document' });
     const current = readDomains(model.model);
     const datasets = domainDatasets(model.model);

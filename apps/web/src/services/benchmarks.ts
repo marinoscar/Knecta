@@ -68,9 +68,14 @@ export function reloadBenchmarkSuiteData(key: string): Promise<BenchmarkSuiteOpe
   return api.post<BenchmarkSuiteOperationResponse>(`/benchmarks/suites/${enc(key)}/reload-data`);
 }
 
-/** Restore factory settings (202; 409 `BENCHMARK_RUNNING` or `SUITE_BUSY`). Past results are kept. */
-export function restoreBenchmarkSuite(key: string): Promise<BenchmarkSuiteOperationResponse> {
-  return api.post<BenchmarkSuiteOperationResponse>(`/benchmarks/suites/${enc(key)}/restore`);
+/** Restore factory settings (202; 409 `BENCHMARK_RUNNING` or `SUITE_BUSY`). Past results are kept, and the generated semantics unless `removeGenerated`. */
+export function restoreBenchmarkSuite(key: string, options?: { removeGenerated?: boolean }): Promise<BenchmarkSuiteOperationResponse> {
+  return api.post<BenchmarkSuiteOperationResponse>(`/benchmarks/suites/${enc(key)}/restore`, options?.removeGenerated ? { removeGenerated: true } : undefined);
+}
+
+/** Uninstall in the background (202; `benchmarks:run`): database, connection, model and ontology. The suite is then `not_installed`. */
+export function uninstallBenchmarkSuite(key: string): Promise<BenchmarkSuiteOperationResponse> {
+  return api.delete<BenchmarkSuiteOperationResponse>(`/benchmarks/suites/${enc(key)}`);
 }
 
 // ─── Generated semantics (BM.19, #256; spec §4.3) ───────────────────────────
@@ -89,7 +94,7 @@ export function generateSemantics(key: string, options?: { regenerate?: boolean 
   return api.post<BenchmarkGenerateSemanticsResponse>(`/benchmarks/suites/${enc(key)}/generated`, options?.regenerate ? { regenerate: true } : {});
 }
 
-/** Remove the generated model and its ontology (`benchmarks:run`; 409 `SUITE_BUSY` while generating). */
+/** Remove the generated model and its ontology in the background (202; `benchmarks:run`; 409 `SUITE_BUSY` while generating). */
 export function removeGeneratedSemantics(key: string): Promise<BenchmarkRemoveGeneratedResponse> {
   return api.delete<BenchmarkRemoveGeneratedResponse>(`/benchmarks/suites/${enc(key)}/generated`);
 }

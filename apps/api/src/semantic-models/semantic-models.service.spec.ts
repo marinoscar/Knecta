@@ -65,6 +65,7 @@ function setup(stored: Record<string, unknown> = {}) {
       update: jest.fn(async () => ({})),
       updateMany: jest.fn(async () => ({ count: 0 })),
     },
+    $queryRaw: jest.fn(async () => [{ status: 'ready' }]),
     $transaction: jest.fn(async (fn: (tx: any) => unknown) => fn(prisma)),
   };
   return { service: new SemanticModelsService(prisma as any), prisma, row };

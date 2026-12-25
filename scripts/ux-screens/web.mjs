@@ -1320,6 +1320,42 @@ const DELETED = {
     await p.waitForTimeout(500);
   },
 };
+// Deleting a semantic model (#826; docs/ux/mocks/long-running-work/06). `states` as for a build.
+const MODEL_DELETION_STEPS = ['take_out_of_use', 'delete_review', 'delete_runs', 'delete_model'];
+const modelDeletion = (over, states) => ({
+  kind: 'semantic_model_deletion', status: 'running', stepCount: 4, errorCode: null, startedAt: ago(4), finishedAt: null, updatedAt: ago(0), startedBy: { id: 'u-2', name: 'María López' }, canCancel: false, canRetry: false, ...over,
+  steps: MODEL_DELETION_STEPS.map((key, i) => { const [state = 'waiting', done = null, total = null, errorCode = null] = states[i] ?? []; return { key, state, done, total, errorCode }; }),
+});
+const MODEL_DELETIONS = {
+  running: modelDeletion({ percent: 29, stepIndex: 2 }, [['done'], ['running', 1310, 2264]]),
+  stopped: modelDeletion({ status: 'stopped', errorCode: 'database_error', finishedAt: ago(1), canRetry: true, percent: 29, stepIndex: 2 }, [['done'], ['failed', 1310, 2264, 'database_error']]),
+};
+const deletingModel = (deletion) => ({ ...model('m-d1', 'Upstream operations', 'deleting', connections[1], 120, 1842, 96, 14, 60), deletion });
+/** The list and the model, with its deletion. */
+const modelDeletionRespond = (deletion) => (method, path) => {
+  const p = path.split('?')[0];
+  if (method !== 'GET') return undefined;
+  if (/\/api\/semantic-models$/.test(p)) return page([deletingModel(deletion), ...models.slice(0, 2)]);
+  return /\/semantic-models\/m-d1$/.test(p) ? deletingModel(deletion) : undefined;
+};
+/** As `DELETED`: the row is there once, then gone. */
+let deletedModelReads = 0;
+const MODEL_DELETED = {
+  respond: (method, path) => {
+    if (method !== 'GET' || !/\/api\/semantic-models$/.test(path.split('?')[0])) return undefined;
+    deletedModelReads += 1;
+    return page(deletedModelReads === 1 ? [deletingModel(MODEL_DELETIONS.running), ...models.slice(0, 2)] : models.slice(0, 2));
+  },
+  mock: (method, p) => {
+    if (method !== 'GET' || !/\/semantic-models\/m-d1$/.test(p)) return undefined;
+    deletedModelReads = 0;
+    return { status: 404, json: { code: 'NOT_FOUND', message: 'Semantic model not found' } };
+  },
+  action: async (p) => {
+    await p.getByText('“Upstream operations” was deleted.').waitFor({ timeout: 15000 });
+    await p.waitForTimeout(500);
+  },
+};
 /** The benchmark suite's own ontology with a build. */
 const suiteBuildRespond = (over) => (method, path) =>
   method === 'GET' && /\/ontologies\/o-bench$/.test(path) ? buildOntology({ id: 'o-bench', name: 'Knecta fixture', nodeCount: 87, relationshipCount: 95, ...over }) : undefined;
@@ -1366,11 +1402,41 @@ const graphOverview = (g) => {
     relationships, metrics, totals: { datasets: datasets.length, fields: of('Field').length, relationships: relationships.length, metrics: metrics.length }, truncated: false,
   };
 };
+/** An import run (#823, mock 05): its job view, by how it stands. */
+const importRun = (status, { at = 2, percent = 36, counts = [], rowsDone = 1_204_880, minutes = 2, errorMessage = null, stepState = 'running' } = {}) => {
+  const live = status === 'running';
+  const steps = ['parsing', 'converting', 'uploading', 'connecting'].map((key, i) => ({
+    key, state: i + 1 < at ? 'done' : i + 1 === at ? stepState : 'waiting', done: null, total: null, errorCode: null, ...counts[i],
+  }));
+  return {
+    id: 'ir-1', importId: 'i-2', status: { running: ['parsing', 'converting', 'uploading', 'connecting'][at - 1], partial: 'completed' }[status] ?? status, currentPhase: null, config: null, errorMessage,
+    startedAt: ago(minutes), completedAt: live ? null : ago(1), createdByUserId: 'u-8', createdAt: ago(minutes), updatedAt: ago(0),
+    progress: {
+      kind: 'import', status, percent, stepIndex: at, stepCount: 4, steps, startedAt: ago(minutes), finishedAt: live ? null : ago(1), updatedAt: ago(0),
+      startedBy: { id: 'u-8', name: 'Lucía Fernández' }, errorCode: null, canCancel: live, canRetry: !live, rowsDone,
+    },
+  };
+};
+const SEVEN = { done: 7, total: 7 };
+const IMPORT_RUNS = {
+  running: importRun('running', { counts: [SEVEN, { done: 3, total: 7 }] }),
+  partial: importRun('partial', { at: 4, percent: 100, stepState: 'done', counts: [SEVEN, { state: 'failed', done: 5, total: 7, errorCode: 'tables_failed' }, { done: 5, total: 5 }], minutes: 5 }),
+  failed: importRun('failed', { stepState: 'failed', counts: [SEVEN, { done: 3, total: 7 }], minutes: 5, errorMessage: 'Knecta restarted while this was running. Nothing is lost; try again.' }),
+};
 const imports = [
-  { id: 'i-1', name: 'Q3 production volumes', sourceFileName: 'q3-production.xlsx', sourceFileType: 'xlsx', sourceFileSizeBytes: 2_480_000, sourceStoragePath: 'x', status: 'completed', config: null, parseResult: null, outputTables: [{ tableName: 'q3_production', schemaName: 'imports', rowCount: 48_210, columnCount: 14, sizeBytes: 6_100_000 }], totalRowCount: 48_210, totalSizeBytes: 6_100_000, errorMessage: null, connectionId: 'c-2', connection: { id: 'c-2', name: 'Operations Postgres', dbType: 'postgresql' }, createdByUserId: 'u-1', createdAt: ago(60 * 20), updatedAt: ago(60 * 19) },
-  { id: 'i-2', name: 'Supplier price list', sourceFileName: 'suppliers.csv', sourceFileType: 'csv', sourceFileSizeBytes: 310_000, sourceStoragePath: 'x', status: 'importing', config: null, parseResult: null, outputTables: null, totalRowCount: null, totalSizeBytes: null, errorMessage: null, connectionId: 'c-2', connection: { id: 'c-2', name: 'Operations Postgres', dbType: 'postgresql' }, createdByUserId: 'u-1', createdAt: ago(6), updatedAt: ago(1) },
+  { id: 'i-1', name: 'Q3 production volumes', sourceFileName: 'q3-production.xlsx', sourceFileType: 'xlsx', sourceFileSizeBytes: 2_480_000, sourceStoragePath: 'x', status: 'ready', config: null, parseResult: null, outputTables: [{ tableName: 'q3_production', schemaName: 'imports', rowCount: 48_210, columnCount: 14, sizeBytes: 6_100_000 }], totalRowCount: 48_210, totalSizeBytes: 6_100_000, errorMessage: null, connectionId: 'c-2', connection: { id: 'c-2', name: 'Operations Postgres', dbType: 'postgresql' }, createdByUserId: 'u-1', createdAt: ago(60 * 20), updatedAt: ago(60 * 19) },
+  { id: 'i-2', name: 'Production volumes 2026', sourceFileName: 'production-volumes-2026.xlsx', sourceFileType: 'excel', sourceFileSizeBytes: 88_080_384, sourceStoragePath: 'x', status: 'importing', config: null, parseResult: null, outputTables: null, totalRowCount: null, totalSizeBytes: null, errorMessage: null, connectionId: null, connection: null, createdByUserId: 'u-8', createdAt: ago(6), updatedAt: ago(1), liveRun: IMPORT_RUNS.running },
   { id: 'i-3', name: 'Crew roster', sourceFileName: 'crews.csv', sourceFileType: 'csv', sourceFileSizeBytes: 54_000, sourceStoragePath: 'x', status: 'pending', config: null, parseResult: null, outputTables: null, totalRowCount: null, totalSizeBytes: null, errorMessage: null, connectionId: null, connection: null, createdByUserId: 'u-1', createdAt: ago(2), updatedAt: ago(2) },
 ];
+const sheetTable = (tableName, rowCount) => ({ tableName, schemaName: 'imports', rowCount, columnCount: 14, sizeBytes: 6_100_000 });
+/** Import i-2 in the state `over` gives it, and the run it ended with. */
+const importRespond = (over, run = over.liveRun) => (method, path) => {
+  const p = path.split('?')[0];
+  if (method !== 'GET') return undefined;
+  if (/\/data-imports\/runs\/ir-1$/.test(p)) return run;
+  if (/\/data-imports\/i-2\/runs$/.test(p)) return page([run]);
+  return /\/data-imports\/i-2$/.test(p) ? { ...imports[1], ...over } : undefined;
+};
 // GET /api/data-agent/chats items carry `lastAnswer` (HOME.8, #405): the Chats page and the rail show it.
 const SALES = { id: 'o-1', name: 'Sales knowledge graph', status: 'ready', datasetCount: 7, semanticModelId: 'm-1' };
 const ASSETS = { id: 'o-2', name: 'Asset maintenance graph', status: 'ready', datasetCount: 12, semanticModelId: 'm-2' };
@@ -2647,6 +2713,7 @@ function respond(method, path) {
     [/^\/ontologies\/([^/]+)$/, (m) => ontologies.find((x) => x.id === m[1]) ?? ontologies[0]],
     [/^\/data-imports$/, () => page(imports)],
     [/^\/data-imports\/runs$/, () => page([])],
+    [/^\/data-imports\/runs\/([^/]+)$/, () => IMPORT_RUNS.running],
     [/^\/data-imports\/([^/]+)\/runs$/, () => page([])],
     [/^\/data-imports\/([^/]+)$/, (m) => imports.find((x) => x.id === m[1]) ?? imports[0]],
     [/^\/data-agent\/ontologies\/([^/]+)\/starter-questions$/, (m) => ({ ontologyId: m[1], questions: STARTER_QUESTIONS[m[1]] ?? [] })],
@@ -3114,6 +3181,11 @@ const SHOTS = [
   { name: 'ontology-delete-running', path: '/ontologies/o-d1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, respond: deletionRespond({ status: 'deleting', deletion: DELETIONS.running }) },
   { name: 'ontology-delete-stopped', path: '/ontologies/o-d1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, respond: deletionRespond({ status: 'deleting', deletion: DELETIONS.stopped }) },
   { name: 'ontologies-deleted', path: '/ontologies', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], ...DELETED },
+  // Deleting a semantic model (#826): the progress and the end
+  { name: 'semantic-models-deleting', path: '/semantic-models', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], respond: modelDeletionRespond(MODEL_DELETIONS.running) },
+  { name: 'semantic-model-delete-running', path: '/semantic-models/m-d1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, respond: modelDeletionRespond(MODEL_DELETIONS.running) },
+  { name: 'semantic-model-delete-stopped', path: '/semantic-models/m-d1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, respond: modelDeletionRespond(MODEL_DELETIONS.stopped) },
+  { name: 'semantic-models-deleted', path: '/semantic-models', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], ...MODEL_DELETED },
   // A semantic model with ontologies is not deleted (#746)
   {
     name: 'semantic-model-in-use', path: '/semantic-models/m-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200,
@@ -3397,7 +3469,18 @@ const SHOTS = [
   { name: 'agent-answered', path: '/agent/ch-1', stream: 'done', viewports: ['w360', 'phone', 'tablet', 'desktop'], modes: ['light', 'dark'], action: askAndWaitForAnswer },
   // The Insights panel as a full-height sheet on a phone.
   { name: 'agent-insights-sheet', path: '/agent/ch-6', settle: 1500, viewports: ['w360'], modes: ['light', 'dark'], action: openInsights },
-  { name: 'data-imports', path: '/data-imports', viewports: ['desktop'], modes: ['light', 'dark'] },
+  { name: 'data-imports', path: '/data-imports', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
+  // An import as a background job (#823, mock 05): first import, again over its old tables, and how it ends short.
+  { name: 'data-import-running', path: '/data-imports/i-2', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
+  { name: 'data-import-running-again', path: '/data-imports/i-2', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, respond: importRespond({ liveRun: IMPORT_RUNS.running, outputTables: [sheetTable('north_field', 48_210), sheetTable('south_field', 39_874)], totalRowCount: 88_084, totalSizeBytes: 12_200_000 }) },
+  { name: 'data-import-partial', path: '/data-imports/i-2', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, respond: importRespond({ status: 'partial', liveRun: null, outputTables: [sheetTable('north_field', 48_210), sheetTable('south_field', 39_874)], totalRowCount: 1_204_880, totalSizeBytes: 12_200_000 }, IMPORT_RUNS.partial) },
+  { name: 'data-import-failed', path: '/data-imports/i-2', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, respond: importRespond({ status: 'failed', liveRun: null, errorMessage: IMPORT_RUNS.failed.errorMessage }, IMPORT_RUNS.failed) },
+  {
+    name: 'data-import-connection-lost', path: '/data-imports/i-2', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true,
+    // Three failed polls: after 3, 6 and 12 seconds.
+    action: async (p) => { await p.getByText('Connection lost.').waitFor({ timeout: 45000 }); await p.waitForTimeout(500); },
+    mock: (method, p) => (method === 'GET' && /\/data-imports\/runs\/ir-1$/.test(p) ? { status: 503, json: { message: 'Service unavailable' } } : undefined),
+  },
   { name: 'settings-hub', path: '/settings', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   { name: 'settings-appearance', path: '/settings/appearance', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   { name: 'admin-hub', path: '/admin/settings', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
@@ -3460,6 +3543,14 @@ const SHOTS = [
   // Its ontology is being rebuilt, and a rebuild that lost a part (#696).
   { name: 'benchmarks-suite-rebuilding', path: '/admin/settings/benchmarks/suites/knecta-fixture', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, maxHeight: { desktop: 900, phone: 1500 }, settle: 1500, respond: suiteBuildRespond({ status: 'creating', build: BUILDS.rebuilding }) },
   { name: 'benchmarks-suite-partial', path: '/admin/settings/benchmarks/suites/knecta-fixture', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, maxHeight: { desktop: 900, phone: 1500 }, settle: 1500, respond: suiteBuildRespond({ build: BUILDS.partial }) },
+  // Steps of the background work on a suite, its generated semantics, a public pack and the checks (#829)
+  { name: 'benchmarks-jobs-running', path: '/admin/settings/benchmarks', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, maxHeight: { desktop: 3200, phone: 5200 }, settle: 1500, respond: BENCH.respondJobs('installing', 'packInstalling', 'checksRunning') },
+  { name: 'benchmarks-jobs-failed', path: '/admin/settings/benchmarks', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, maxHeight: { desktop: 3200, phone: 5200 }, settle: 1500, respond: BENCH.respondJobs('uninstallFailed', 'packFailed', 'checksFailed') },
+  { name: 'benchmarks-suite-installing', path: '/admin/settings/benchmarks/suites/knecta-fixture', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, maxHeight: { desktop: 1300, phone: 1900 }, settle: 1500, respond: BENCH.respondJobs('installing') },
+  { name: 'benchmarks-suite-install-failed', path: '/admin/settings/benchmarks/suites/knecta-fixture', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, maxHeight: { desktop: 1300, phone: 1900 }, settle: 1500, respond: BENCH.respondJobs('installFailed') },
+  { name: 'benchmarks-suite-uninstall-failed', path: '/admin/settings/benchmarks/suites/knecta-fixture', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, maxHeight: { desktop: 1300, phone: 1900 }, settle: 1500, respond: BENCH.respondJobs('uninstallFailed') },
+  { name: 'benchmarks-suite-generating', path: '/admin/settings/benchmarks/suites/knecta-fixture', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, maxHeight: { desktop: 2600, phone: 5200 }, settle: 1500, respond: BENCH.respondJobs('generating') },
+  { name: 'benchmarks-suite-generation-failed', path: '/admin/settings/benchmarks/suites/knecta-fixture', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, maxHeight: { desktop: 2600, phone: 5200 }, settle: 1500, respond: BENCH.respondJobs('generationFailed') },
   { name: 'login', path: '/login', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], signedOut: true },
   // Device authorization (RFC 8628): `app auth login` opens this page; a signed-in user sees the device before approving it.
   {
