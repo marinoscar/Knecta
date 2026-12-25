@@ -1,18 +1,17 @@
 import { Module } from '@nestjs/common';
 import { PrismaModule } from '../prisma/prisma.module';
 import { SettingsModule } from '../settings/settings.module';
+import { AiUsageController } from './ai-usage.controller';
 import { AiUsageRecorder } from './ai-usage-recorder';
 import { AiUsageRetentionService } from './retention/ai-usage-retention.service';
 import { AiUsageRetentionTask } from './retention/ai-usage-retention.task';
+import { TokenBudgetService } from './token-budget.service';
 
-/** The AI usage ledger (epic #984; `docs/specs/AI-USAGE.md`). */
+/** The AI usage ledger and the daily token caps (epic #984; `docs/specs/AI-USAGE.md`). */
 @Module({
   imports: [PrismaModule, SettingsModule],
-  providers: [
-    AiUsageRecorder,
-    AiUsageRetentionService,
-    AiUsageRetentionTask,
-  ],
-  exports: [AiUsageRecorder],
+  controllers: [AiUsageController],
+  providers: [AiUsageRecorder, AiUsageRetentionService, AiUsageRetentionTask, TokenBudgetService],
+  exports: [AiUsageRecorder, TokenBudgetService],
 })
 export class AiUsageModule {}
