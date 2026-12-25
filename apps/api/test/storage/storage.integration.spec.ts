@@ -1,4 +1,5 @@
 import request from 'supertest';
+import { ConfigService } from '@nestjs/config';
 import {
   TestContext,
   createTestApp,
@@ -568,3 +569,152 @@ describe('Storage Integration', () => {
     });
   });
 });
+
+describe('Storage upload limits (Integration, #783)', () => {
+  /** The multipart parser's own limit for this app (main.ts uses 100 MB). */
+  const PARSER_LIMIT = 40_000;
+  const PNG = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+    'base64',
+  );
+
+  let context: TestContext;
+  let storage: ReturnType<typeof createMockStorageProvider>;
+  let stored: Buffer;
+  let token: string;
+  let userId: string;
+  let maxFileSize: number | undefined;
+
+  beforeAll(async () => {
+    storage = createMockStorageProvider();
+    context = await createTestApp({ useMockDatabase: true, multipart: { fileSize: PARSER_LIMIT } });
+    Object.assign(context.module.get(STORAGE_PROVIDER, { strict: false }), storage);
+
+    const config = context.module.get(ConfigService);
+    const get = config.get.bind(config);
+    jest.spyOn(config, 'get').mockImplementation(((key: string, ...rest: any[]) =>
+      key === 'storage.maxFileSize' && maxFileSize !== undefined
+        ? maxFileSize
+        : (get as any)(key, ...rest)) as any);
+  });
+
+  afterAll(async () => {
+    await closeTestApp(context);
+  });
+
+  beforeEach(async () => {
+    resetPrismaMock();
+    setupBaseMocks();
+    maxFileSize = undefined;
+    stored = Buffer.alloc(0);
+    storage.upload.mockClear();
+    storage.delete.mockClear();
+    storage.initMultipartUpload.mockClear();
+    storage.upload.mockImplementation(async (key, body) => {
+      const chunks: Buffer[] = [];
+      for await (const chunk of body as any) chunks.push(chunk);
+      stored = Buffer.concat(chunks);
+      return { key, bucket: 'test-bucket', location: `s3://test-bucket/${key}` };
+    });
+    context.prismaMock.storageObject.create.mockImplementation(async ({ data }: any) => ({
+      id: '550e8400-e29b-41d4-a716-446655440000',
+      metadata: null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      ...data,
+    }));
+    ({ accessToken: token, id: userId } = await createMockTestUser(context));
+  });
+
+  const send = (content: Buffer, filename: string, contentType: string) =>
+    request(context.app.getHttpServer())
+      .post('/api/storage/objects')
+      .set(authHeader(token))
+      .attach('file', content, { filename, contentType });
+
+  it('uploads a small PNG', async () => {
+    const res = await send(PNG, 'dot.png', 'image/png').expect(201);
+
+    expect(res.body.data).toMatchObject({ mimeType: 'image/png', size: String(PNG.length), status: 'processing' });
+    expect(stored).toEqual(PNG);
+  });
+
+  it('uploads a CSV declared the way Windows declares it', async () => {
+    const csv = Buffer.from('a,b\n1,2\n');
+    const res = await send(csv, 'rows.csv', 'application/vnd.ms-excel').expect(201);
+
+    expect(res.body.data).toMatchObject({ mimeType: 'text/csv', size: String(csv.length) });
+    expect(stored).toEqual(csv);
+  });
+
+  it('answers 415 with the code and stores nothing', async () => {
+    const res = await send(Buffer.from('MZ\0\0rest'), 'tool.exe', 'application/x-msdownload').expect(415);
+
+    expect(res.body).toMatchObject({ code: 'FILE_TYPE_NOT_ALLOWED', details: { reason: 'unknown_content' } });
+    expect(storage.upload).not.toHaveBeenCalled();
+    expect(context.prismaMock.storageObject.create).not.toHaveBeenCalled();
+  });
+
+  it('answers 413 for a file over MAX_FILE_SIZE', async () => {
+    maxFileSize = 20_000;
+    const res = await send(Buffer.alloc(30_000, 'a'), 'rows.csv', 'text/csv').expect(413);
+
+    expect(res.body).toMatchObject({ code: 'FILE_TOO_LARGE', details: { maxBytes: 20_000 } });
+    expect(context.prismaMock.storageObject.create).not.toHaveBeenCalled();
+  });
+
+  it('answers 413 for a file the multipart parser cuts at its own limit', async () => {
+    const res = await send(Buffer.alloc(PARSER_LIMIT + 20_000, 'a'), 'rows.csv', 'text/csv').expect(413);
+
+    expect(res.body.code).toBe('FILE_TOO_LARGE');
+    expect(storage.delete).toHaveBeenCalledTimes(1);
+    expect(context.prismaMock.storageObject.create).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [{ name: 'a.pdf', size: 30_000, mimeType: 'application/pdf' }, 413, 'FILE_TOO_LARGE'],
+    [{ name: 'tool.exe', size: 10, mimeType: 'application/octet-stream' }, 415, 'FILE_TYPE_NOT_ALLOWED'],
+  ])('upload/init refuses %j with %i %s', async (body, status, code) => {
+    maxFileSize = 20_000;
+    const res = await request(context.app.getHttpServer())
+      .post('/api/storage/objects/upload/init')
+      .set(authHeader(token))
+      .send(body)
+      .expect(status);
+
+    expect(res.body.code).toBe(code);
+    expect(storage.initMultipartUpload).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a stored file over the limit', 30_000, '%PDF-1.7\n', 413, 'FILE_TOO_LARGE'],
+    ['content of another type', 100, 'GIF89a', 415, 'FILE_TYPE_NOT_ALLOWED'],
+    ['a stored size that is not the declared one', 99, '%PDF-1.7\n', 400, 'FILE_SIZE_MISMATCH'],
+  ])('upload/complete refuses %s', async (_name, size, head, status, code) => {
+    maxFileSize = 20_000;
+    context.prismaMock.storageObject.findUnique.mockResolvedValue({
+      id: '550e8400-e29b-41d4-a716-446655440000',
+      name: 'a.pdf',
+      size: BigInt(100),
+      mimeType: 'application/pdf',
+      storageKey: 'uploads/1/a.pdf',
+      status: 'pending',
+      s3UploadId: 'upload-1',
+      uploadedById: userId,
+      chunks: [],
+    });
+    storage.getSize.mockResolvedValue(size);
+    storage.readHead.mockResolvedValue(Buffer.from(head));
+
+    const res = await request(context.app.getHttpServer())
+      .post('/api/storage/objects/550e8400-e29b-41d4-a716-446655440000/upload/complete')
+      .set(authHeader(token))
+      .send({ parts: [{ partNumber: 1, eTag: 'e1' }] })
+      .expect(status);
+
+    expect(res.body.code).toBe(code);
+    expect(storage.delete).toHaveBeenCalledWith('uploads/1/a.pdf');
+    expect(context.prismaMock.storageObject.delete).toHaveBeenCalled();
+  });
+});
+

@@ -4,6 +4,7 @@ import {
   NestFastifyApplication,
 } from '@nestjs/platform-fastify';
 import fastifyCookie from '@fastify/cookie';
+import fastifyMultipart from '@fastify/multipart';
 import { AppModule } from '../../src/app.module';
 import { PrismaService } from '../../src/prisma/prisma.service';
 import { NeoGraphService } from '../../src/neo-graph/neo-graph.service';
@@ -30,6 +31,8 @@ export interface TestAppOptions {
   useMockDatabase?: boolean;
   /** Fastify router options, when a test needs those of main.ts */
   routerOptions?: { maxParamLength?: number };
+  /** Registers the multipart plugin as main.ts does, with this file size limit in bytes */
+  multipart?: { fileSize: number };
 }
 
 /**
@@ -132,6 +135,12 @@ export async function createTestApp(
   await app.register(fastifyCookie, {
     secret: 'test-secret',
   });
+
+  if (options.multipart) {
+    await app.register(fastifyMultipart, {
+      limits: { fileSize: options.multipart.fileSize, files: 1 },
+    });
+  }
 
   app.setGlobalPrefix('api');
   // Note: ZodValidationPipe is already registered globally via APP_PIPE in AppModule
