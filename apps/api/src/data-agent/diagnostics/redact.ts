@@ -402,6 +402,7 @@ export const KNOWN_CODES: ReadonlySet<string> = new Set<string>([
   'no_matching_data',
   'no_data_yet',
   'source_changed',
+  'read_only',
   'several_connections',
   'connections_not_related',
   'connection_link_not_checked',

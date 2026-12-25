@@ -123,6 +123,67 @@ describeIfDb('business reads without the whole layer on PostgreSQL (integration,
     expect((await readValueTypeOwners(db, id, [])).size).toBe(0);
   });
 
+  it('reads the display names of the attributes that fields are mapped to (#856)', async () => {
+    const value = (name: string, display: string) => ({ name, type: 'ValueType' as const, extends: ['String'], annotations: { 'knecta:display_name': display } });
+    const attribute = (name: string, concept: string, display?: string) => ({
+      name, roles: [{ concept }], verbalizes: [`{Supplier} has {${concept}}`], ...(display ? { annotations: { 'knecta:display_name': display } } : {}),
+    });
+    const link = (relationship: string, concept: string, expression: string) => ({ relationship, object_mapping: { concept, expression } });
+    const id = await store({
+      ontology: { id: randomUUID(), name: 'names', description: null, semanticModelName: 'names', semanticModel: {} },
+      document: {
+        name: 'names',
+        concepts: [
+          {
+            name: 'Supplier',
+            type: 'EntityType',
+            relationships: [
+              attribute('legal_name', 'SupplierLegalName'),
+              attribute('trade_name', 'SupplierTradeName', 'Trading as'),
+              attribute('net_amount', 'Amount'),
+              attribute('gross_amount', 'Amount'),
+              attribute('rounded', 'SupplierRounded'),
+              attribute('plain', 'String'),
+            ],
+          },
+          { name: 'Buyer', type: 'EntityType', relationships: [attribute('buyer_name', 'BuyerName')] },
+          value('SupplierLegalName', 'Registered name'),
+          value('SupplierTradeName', 'Trade name'),
+          value('Amount', 'Amount'),
+          value('SupplierRounded', 'Rounded cost'),
+          value('BuyerName', 'Buyer name'),
+        ],
+      } as any,
+      mappings: [
+        {
+          concept: 'Supplier',
+          link_mappings: [
+            {
+              object_mapping: { expression: 'suppliers.id' },
+              children: [
+                link('legal_name', 'SupplierLegalName', '"suppliers"."Legal_Name"'),
+                link('Supplier.trade_name', 'SupplierTradeName', 'suppliers . trade_name'),
+                link('net_amount', 'Amount', 'suppliers.net'),
+                link('gross_amount', 'Amount', 'suppliers.gross'),
+                link('rounded', 'SupplierRounded', 'ROUND(suppliers.cost)'),
+                link('plain', 'String', 'suppliers.plain'),
+              ],
+            },
+          ],
+        },
+        { concept: 'Buyer', link_mappings: [link('buyer_name', 'BuyerName', 'buyers.name')] },
+      ],
+    });
+    // The attribute's own name wins; a shared value type, a computed field and a built-in type name nothing
+    expect(Object.fromEntries(await reader.attributeDisplayNames(id, ['Suppliers']))).toEqual({
+      'suppliers.legal_name': 'Registered name',
+      'suppliers.trade_name': 'Trading as',
+    });
+    expect((await reader.attributeDisplayNames(id, ['suppliers', 'buyers'])).get('buyers.name')).toBe('Buyer name');
+    expect((await reader.attributeDisplayNames(id, [])).size).toBe(0);
+    expect((await reader.attributeDisplayNames(id, ['orders'])).size).toBe(0);
+  });
+
   it('search over more than one page gives the ranking of the whole layer', async () => {
     const layer = makeReferenceLayer(randomUUID());
     const filler = Array.from({ length: SEARCH_PAGE_SIZE + 50 }, (_, i) => ({
