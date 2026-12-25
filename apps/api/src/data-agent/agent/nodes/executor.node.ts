@@ -31,7 +31,16 @@ import { buildColumnLabelIndex, describeResultColumns, storedRows } from '../uti
 import { runEmptyResultProbe, warehouseMs } from '../utils/empty-result-probe';
 import { isEmptyResult, ProbeDataset } from '../utils/filter-probe';
 import { z } from 'zod';
-import { buildChartSpec, chooseFallbackIntent, validateChartIntent, ChartIntent } from '../charts/build-chart-spec';
+import {
+  buildChartSpec,
+  chartMissingCaveat,
+  CHART_COLUMNS_CHOSEN_CAVEAT,
+  chooseFallbackIntent,
+  dropPlaceholderSeries,
+  validateChartIntent,
+  ChartIntent,
+  ChartMissingCause,
+} from '../charts/build-chart-spec';
 import { datasetSourceLabel, queryDatasetFields } from '../utils/dataset-queries';
 import { checkPeriodCoverage, hasNoData, readPeriods, type PeriodReadInput } from '../utils/period-coverage';
 import { utcDay } from '../prompts/output-rules.prompt';
@@ -779,6 +788,18 @@ export function createExecutorNode(
 
         // ── Chart (built in code from the structured result; no LLM call) ──
         if (step.chartType) {
+          // `chartCaveats` are read by a person; the technical reason goes to the event and the tracked call (#953)
+          const chartMissing = (error: string, cause?: ChartMissingCause) => {
+            emit({ type: 'tool_error', phase: 'executor', stepId: step.id, name: 'create_chart', error });
+            trackedToolCalls.push({
+              phase: 'executor',
+              stepId: step.id,
+              name: 'create_chart',
+              args: { chartType: step.chartType, reason: error },
+              result: 'no chart',
+            });
+            return chartMissingCaveat(cause);
+          };
           // The step's own result, or for a python step the latest dependency with rows
           let sourceStepId: number | undefined = structuredResults.has(step.id) ? step.id : undefined;
           if (sourceStepId === undefined) {
@@ -790,28 +811,33 @@ export function createExecutorNode(
             const sourceSpec = [...combineSpecs, ...(state.querySpecs ?? [])].find((q) => q.stepId === sourceStepId);
             const chartNotes: string[] = [];
             let intent: ChartIntent | null = null;
-            const problem = validateChartIntent(sourceSpec?.chart, sourceSpec?.expectedColumns ?? []);
+            const requested = dropPlaceholderSeries(sourceSpec?.chart, sourceSpec?.expectedColumns ?? [], source.columns);
+            const problem = validateChartIntent(requested, sourceSpec?.expectedColumns ?? []);
             if (!problem) {
               // The Planner's chartType is the request; the SQL Builder chose the columns
-              intent = { ...sourceSpec!.chart!, type: step.chartType };
+              intent = { ...requested!, type: step.chartType };
             }
 
+            let replaced: string | null = null;
             let built = intent ? buildChartSpec(intent, source.columns, source.rows) : null;
             if (!built || !built.ok) {
               // Intent absent or unusable: choose the columns in code
-              const reason = built && !built.ok ? built.error : sourceSpec?.chart ? problem : null;
+              const reason = built && !built.ok ? built.error : requested ? problem : null;
               const fallback = chooseFallbackIntent(
                 step.chartType,
                 source.columns,
                 source.rows,
-                sourceSpec?.chart?.title || step.description,
+                requested?.title || step.description,
+                sourceSpec?.groupByColumns,
               );
               const fallbackBuilt = fallback ? buildChartSpec(fallback, source.columns, source.rows) : null;
               if (fallbackBuilt?.ok) {
-                if (reason) chartNotes.push(`Chart columns chosen automatically (${reason})`);
+                if (reason) chartNotes.push(CHART_COLUMNS_CHOSEN_CAVEAT);
+                replaced = reason;
                 built = fallbackBuilt;
               } else {
-                built = { ok: false, error: reason ?? 'no suitable columns to chart' };
+                const cause = source.rows.length === 0 ? 'no_rows' : (built?.cause ?? fallbackBuilt?.cause);
+                built = { ok: false, error: reason ?? 'no suitable columns to chart', cause };
               }
             }
 
@@ -819,12 +845,14 @@ export function createExecutorNode(
               stepResult.chartSpec = built.spec;
               chartNotes.push(...built.notes);
               emit({ type: 'tool_end', phase: 'executor', stepId: step.id, name: 'create_chart', result: `${built.spec.type} chart: ${built.spec.title}` });
-              trackedToolCalls.push({ phase: 'executor', stepId: step.id, name: 'create_chart', args: { chartType: step.chartType }, result: built.spec.title });
+              trackedToolCalls.push({ phase: 'executor', stepId: step.id, name: 'create_chart', args: { chartType: step.chartType, ...(replaced ? { columnsChosenBecause: replaced } : {}) }, result: built.spec.title });
             } else {
-              chartNotes.push(`Chart not shown: ${built.error}`);
-              emit({ type: 'tool_error', phase: 'executor', stepId: step.id, name: 'create_chart', error: built.error });
+              chartNotes.push(chartMissing(built.error, built.cause));
             }
             if (chartNotes.length > 0) stepResult.chartCaveats = chartNotes;
+          } else if (!stepResult.error) {
+            // A step of its own that draws an earlier result, and there is none
+            stepResult.chartCaveats = [chartMissing('no step result to chart', 'no_result')];
           }
         }
 

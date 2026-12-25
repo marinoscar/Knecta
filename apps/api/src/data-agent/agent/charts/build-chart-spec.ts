@@ -10,6 +10,7 @@
  */
 import { z } from 'zod';
 import { ChartPoint, ChartSeries, ChartSlice, ChartSpec } from '../types';
+import { placeholderToNull } from '../utils/placeholder-text';
 
 // ─── Intent ───
 
@@ -56,9 +57,32 @@ export const MAX_TITLE_LENGTH = 60;
 
 // ─── Result ───
 
+/** Why a chart is missing, when it is not that its columns do not suit one. */
+export type ChartMissingCause = 'no_result' | 'no_rows' | 'no_values' | 'no_positive_values' | 'failed';
+
+/** `error` is technical (events and diagnostics); a person reads `chartMissingCaveat(cause)` (#953). */
 export type BuildChartResult =
   | { ok: true; spec: ChartSpec; notes: string[] }
-  | { ok: false; error: string };
+  | { ok: false; error: string; cause?: ChartMissingCause };
+
+// ─── Caveats a person reads (#953) ───
+
+const MISSING_BECAUSE: Record<ChartMissingCause, string> = {
+  no_result: 'there is no result to draw one from',
+  no_rows: 'the query returned no rows',
+  no_values: 'the result has no values to draw',
+  no_positive_values: 'a pie chart needs values above zero, and the result has none',
+  failed: 'it could not be drawn',
+};
+
+/** The sentence for a chart that was asked for and is missing. */
+export function chartMissingCaveat(cause?: ChartMissingCause): string {
+  return `No chart is shown: ${cause ? MISSING_BECAUSE[cause] : 'the result has no columns that suit one'}.`;
+}
+
+/** The sentence for a chart whose columns were chosen in code, because the ones asked for could not be used. */
+export const CHART_COLUMNS_CHOSEN_CAVEAT =
+  'The columns of the chart were chosen automatically, so check that it shows what you asked for.';
 
 // ─── Value helpers ───
 
@@ -154,7 +178,11 @@ function clipTitle(title: string): string {
  * Read a numeric column. Fails when any non-null value is not numeric, or
  * when the column holds no numbers at all.
  */
-function numericColumn(rows: unknown[][], idx: number, name: string): { values: (number | null)[] } | { error: string } {
+function numericColumn(
+  rows: unknown[][],
+  idx: number,
+  name: string,
+): { values: (number | null)[] } | { error: string; cause?: ChartMissingCause } {
   const values: (number | null)[] = [];
   let count = 0;
   for (const row of rows) {
@@ -165,7 +193,7 @@ function numericColumn(rows: unknown[][], idx: number, name: string): { values: 
     if (n !== null) count++;
     values.push(n);
   }
-  if (count === 0) return { error: `Column "${name}" has no numeric values to plot` };
+  if (count === 0) return { error: `Column "${name}" has no numeric values to plot`, cause: 'no_values' };
   return { values };
 }
 
@@ -183,7 +211,7 @@ export function buildChartSpec(intent: ChartIntent, columns: string[], rows: unk
     const result = build(intent, columns, rows);
     return result.ok ? { ...result, spec: { ...result.spec, alternatives: chartAlternatives(result.spec) } } : result;
   } catch (e) {
-    return { ok: false, error: `Chart could not be built: ${e instanceof Error ? e.message : String(e)}` };
+    return { ok: false, error: `Chart could not be built: ${e instanceof Error ? e.message : String(e)}`, cause: 'failed' };
   }
 }
 
@@ -195,7 +223,7 @@ function build(intent: ChartIntent, columns: string[], rows: unknown[][]): Build
     return { ok: false, error: 'The chart has no measure column' };
   }
   if (!rows || rows.length === 0) {
-    return { ok: false, error: 'The query returned no rows to chart' };
+    return { ok: false, error: 'The query returned no rows to chart', cause: 'no_rows' };
   }
 
   const xIdx = findColumn(columns, intent.x);
@@ -217,7 +245,7 @@ function build(intent: ChartIntent, columns: string[], rows: unknown[][]): Build
   const measures: (number | null)[][] = [];
   for (let i = 0; i < yIdxs.length; i++) {
     const col = numericColumn(rows, yIdxs[i], columns[yIdxs[i]]);
-    if ('error' in col) return { ok: false, error: col.error };
+    if ('error' in col) return { ok: false, ...col };
     measures.push(col.values);
   }
 
@@ -303,7 +331,7 @@ function buildCategorical(
     }
   });
 
-  if (order.length === 0) return { ok: false, error: 'No rows with values to chart (all rows have nulls)' };
+  if (order.length === 0) return { ok: false, error: 'No rows with values to chart (all rows have nulls)', cause: 'no_values' };
   if (skipped > 0) notes.push(`${plural(skipped, 'row')} with null values left out of the chart`);
   if (duplicates > 0) notes.push(`${plural(duplicates, 'repeated category')} added together in the chart`);
 
@@ -380,7 +408,7 @@ function buildPivot(
     m.set(cat, (m.get(cat) ?? 0) + v);
   });
 
-  if (catOrder.length === 0) return { ok: false, error: 'No rows with values to chart (all rows have nulls)' };
+  if (catOrder.length === 0) return { ok: false, error: 'No rows with values to chart (all rows have nulls)', cause: 'no_values' };
   if (skipped > 0) notes.push(`${plural(skipped, 'row')} with null values left out of the chart`);
 
   let seriesNames = serOrder;
@@ -460,7 +488,7 @@ function buildPie(
 
   if (skipped > 0) notes.push(`${plural(skipped, 'row')} with null values left out of the chart`);
   if (nonPositive > 0) notes.push(`${plural(nonPositive, 'zero or negative value')} cannot be shown in a pie chart and ${nonPositive === 1 ? 'was' : 'were'} left out`);
-  if (slices.length === 0) return { ok: false, error: 'No positive values to show in a pie chart' };
+  if (slices.length === 0) return { ok: false, error: 'No positive values to show in a pie chart', cause: 'no_positive_values' };
 
   if (slices.length > MAX_PIE_SLICES) {
     const kept = slices.slice(0, MAX_PIE_SLICES - 1);
@@ -487,7 +515,7 @@ function buildScatter(
   base: Pick<ChartSpec, 'title' | 'xAxisLabel' | 'yAxisLabel'>,
 ): BuildChartResult {
   const xCol = numericColumn(rows, xIdx, columns[xIdx]);
-  if ('error' in xCol) return { ok: false, error: `${xCol.error}; a scatter chart needs two numeric columns` };
+  if ('error' in xCol) return { ok: false, ...xCol, error: `${xCol.error}; a scatter chart needs two numeric columns` };
   const notes: string[] = [];
   const points: ChartPoint[] = [];
   let skipped = 0;
@@ -503,7 +531,7 @@ function buildScatter(
     points.push(point);
   });
   if (skipped > 0) notes.push(`${plural(skipped, 'row')} with null values left out of the chart`);
-  if (points.length === 0) return { ok: false, error: 'No rows with values to chart (all rows have nulls)' };
+  if (points.length === 0) return { ok: false, error: 'No rows with values to chart (all rows have nulls)', cause: 'no_values' };
   return {
     ok: true,
     spec: { type: 'scatter', ...base, yAxisLabel: intent.yAxisLabel ?? columns[findColumn(columns, intent.y[0])], points },
@@ -512,6 +540,22 @@ function buildScatter(
 }
 
 // ─── Intent validation and fallback ───
+
+/**
+ * The intent without a `series` that only stands for "none" ("NULL", "",
+ * "n/a"; #953). A column of the query or of its result that really has such a
+ * name stays, and so does any other unknown name, which is refused later. `x`
+ * and `y` are never read this way: a chart needs them.
+ */
+export function dropPlaceholderSeries(
+  intent: ChartIntent | null | undefined,
+  expectedColumns: string[],
+  resultColumns: string[],
+): ChartIntent | null | undefined {
+  if (typeof intent?.series !== 'string' || placeholderToNull(intent.series) !== null) return intent;
+  if (findColumn([...expectedColumns, ...resultColumns], intent.series) >= 0) return intent;
+  return { ...intent, series: null };
+}
 
 /**
  * Check that every column an intent names is among the query's
@@ -550,11 +594,34 @@ function classifyColumn(name: string, rows: unknown[][], idx: number): ColumnKin
 }
 
 /**
+ * The result column that is the step's only group-by column, when it holds
+ * whole numbers: an identifier that names the rows, not a measure (#953).
+ */
+function identifierCategory(
+  columns: string[],
+  rows: unknown[][],
+  kinds: ColumnKind[],
+  groupByColumns: string[] | undefined,
+): string | null {
+  const names = new Set((groupByColumns ?? []).filter(Boolean).map((c) => c.toLowerCase()));
+  if (names.size !== 1) return null;
+  const idx = findColumn(columns, [...names][0]);
+  if (idx < 0 || kinds[idx] !== 'numeric') return null;
+  const whole = rows.every((row) => {
+    const n = toNumber(row[idx]);
+    return n === null || Number.isInteger(n);
+  });
+  return whole ? columns[idx] : null;
+}
+
+/**
  * Choose chart columns in code when a chart was requested but the intent is
  * absent or invalid:
  * - the first time-like column with numeric columns gives a line chart;
  * - exactly one text column with numeric columns gives a bar chart
  *   (or the requested pie);
+ * - a requested bar or pie whose step groups by one whole-number column
+ *   (`groupByColumns`) takes that identifier as the category (#953);
  * - a requested scatter with two numeric columns gives a scatter;
  * - otherwise no chart (null).
  */
@@ -563,6 +630,7 @@ export function chooseFallbackIntent(
   columns: string[],
   rows: unknown[][],
   title: string,
+  groupByColumns?: string[],
 ): ChartIntent | null {
   if (!rows || rows.length === 0) return null;
   const kinds = columns.map((c, i) => classifyColumn(c, rows, i));
@@ -583,6 +651,14 @@ export function chooseFallbackIntent(
     const x = text[0];
     if (requestedType === 'pie') return { type: 'pie', x, y: [numeric[0]], title: title || `${numeric[0]} by ${x}` };
     return { type: 'bar', x, y: numeric, title: title || `${numeric.join(', ')} by ${x}` };
+  }
+  if (requestedType === 'bar' || requestedType === 'pie') {
+    const x = identifierCategory(columns, rows, kinds, groupByColumns);
+    const measures = numeric.filter((c) => c !== x);
+    if (x !== null && measures.length > 0) {
+      const y = requestedType === 'pie' ? [measures[0]] : measures;
+      return { type: requestedType, x, y, title: title || `${y.join(', ')} by ${x}` };
+    }
   }
   return null;
 }

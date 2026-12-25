@@ -1,6 +1,9 @@
 import {
   buildChartSpec,
+  chartMissingCaveat,
+  CHART_COLUMNS_CHOSEN_CAVEAT,
   chooseFallbackIntent,
+  dropPlaceholderSeries,
   validateChartIntent,
   toNumber,
   toLabel,
@@ -458,6 +461,110 @@ describe('chooseFallbackIntent', () => {
     expect(chooseFallbackIntent('bar', ['a', 'b'], [['x', 'y']], 't')).toBeNull(); // no numeric
     expect(chooseFallbackIntent('bar', ['a', 'b', 'v'], [['x', 'y', 1]], 't')).toBeNull(); // two text columns
     expect(chooseFallbackIntent('bar', ['v'], [], 't')).toBeNull(); // no rows
+  });
+});
+
+describe('dropPlaceholderSeries (#953)', () => {
+  const columns = ['region', 'revenue'];
+
+  it.each(['NULL', 'null', '', '  ', 'None', 'n/a'])('reads series %p as none, so the intent is valid', (series) => {
+    const read = dropPlaceholderSeries(intent({ series }), columns, columns)!;
+    expect(read).toEqual({ ...intent({}), series: null });
+    expect(validateChartIntent(read, columns)).toBeNull();
+    expect(ok(buildChartSpec(read, columns, [['N', 1]])).spec.categories).toEqual(['N']);
+  });
+
+  it('keeps a real but unknown series, which is refused', () => {
+    const read = dropPlaceholderSeries(intent({ series: 'country' }), columns, columns);
+    expect(read!.series).toBe('country');
+    expect(validateChartIntent(read, columns)).toMatch(/"country"/);
+  });
+
+  it('keeps a series that names an expected or a result column', () => {
+    expect(dropPlaceholderSeries(intent({ series: 'NA' }), [...columns, 'na'], columns)!.series).toBe('NA');
+    expect(dropPlaceholderSeries(intent({ series: 'None' }), columns, [...columns, 'None'])!.series).toBe('None');
+  });
+
+  it('never guesses for x or y', () => {
+    const x = dropPlaceholderSeries(intent({ x: 'NULL', series: 'NULL' }), columns, columns);
+    expect(validateChartIntent(x, columns)).toMatch(/"NULL"/);
+    const y = dropPlaceholderSeries(intent({ y: ['NULL'] }), columns, columns);
+    expect(validateChartIntent(y, columns)).toMatch(/"NULL"/);
+  });
+
+  it('passes an absent intent through', () => {
+    expect(dropPlaceholderSeries(null, columns, columns)).toBeNull();
+  });
+});
+
+describe('chooseFallbackIntent — identifier category (#953)', () => {
+  const columns = ['salesperson_id', 'times_met_quota'];
+  const rows = [
+    [280, '5'],
+    [283, '3'],
+  ];
+
+  it('takes the only group-by column as the category of a requested bar', () => {
+    const r = chooseFallbackIntent('bar', columns, rows, '', ['SALESPERSON_ID'])!;
+    expect(r).toEqual({ type: 'bar', x: 'salesperson_id', y: ['times_met_quota'], title: 'times_met_quota by salesperson_id' });
+    const { spec } = ok(buildChartSpec(r, columns, rows));
+    expect(spec.categories).toEqual(['280', '283']);
+    expect(spec.series).toEqual([{ label: 'times_met_quota', data: [5, 3] }]);
+  });
+
+  it('takes it for a requested pie, with one measure', () => {
+    expect(chooseFallbackIntent('pie', [...columns, 'quota'], [[280, '5', 1]], 't', ['salesperson_id'])).toEqual({
+      type: 'pie',
+      x: 'salesperson_id',
+      y: ['times_met_quota'],
+      title: 't',
+    });
+  });
+
+  it.each([
+    ['no group-by columns are known', undefined],
+    ['the step groups by nothing', []],
+    ['the step groups by two columns', ['salesperson_id', 'region_id']],
+    ['the group-by column is not in the result', ['region_id']],
+  ])('gives no chart when %s', (_why, groupBy) => {
+    expect(chooseFallbackIntent('bar', columns, rows, 't', groupBy)).toBeNull();
+  });
+
+  it('gives no chart without a measure, for a fractional column, or for another chart type', () => {
+    expect(chooseFallbackIntent('bar', ['id'], [[1], [2]], 't', ['id'])).toBeNull();
+    expect(chooseFallbackIntent('bar', ['rate', 'n'], [[0.5, 1]], 't', ['rate'])).toBeNull();
+    expect(chooseFallbackIntent('line', columns, rows, 't', ['salesperson_id'])).toBeNull();
+  });
+
+  it('leaves the other choices as they were', () => {
+    const named = chooseFallbackIntent('bar', ['id', 'name', 'n'], [[1, 'A', 2]], 't', ['id']);
+    expect(named).toEqual(chooseFallbackIntent('bar', ['id', 'name', 'n'], [[1, 'A', 2]], 't'));
+    expect(chooseFallbackIntent('bar', ['year', 'n'], [[2024, 2]], 't', ['year'])).toMatchObject({ type: 'line', x: 'year' });
+  });
+});
+
+describe('chart caveats (#953)', () => {
+  const missing = (over: Partial<ChartIntent>, rows: unknown[][]) => {
+    const r = buildChartSpec(intent(over), ['region', 'revenue'], rows);
+    if (r.ok) throw new Error('expected no chart');
+    return chartMissingCaveat(r.cause);
+  };
+
+  it('says in plain words why a chart is missing', () => {
+    const noColumns = 'No chart is shown: the result has no columns that suit one.';
+    expect(missing({ x: 'NULL' }, [['N', 1]])).toBe(noColumns);
+    expect(missing({ y: ['NULL'] }, [['N', 1]])).toBe(noColumns);
+    expect(missing({}, [['N', 'secret']])).toBe(noColumns);
+    expect(missing({}, [])).toBe('No chart is shown: the query returned no rows.');
+    expect(missing({}, [['N', null]])).toBe('No chart is shown: the result has no values to draw.');
+    expect(missing({}, [[null, 1]])).toBe('No chart is shown: the result has no values to draw.');
+    expect(missing({ type: 'scatter', x: 'revenue' }, [['N', null]])).toBe('No chart is shown: the result has no values to draw.');
+    expect(missing({ type: 'pie' }, [['N', 0]])).toBe(
+      'No chart is shown: a pie chart needs values above zero, and the result has none.',
+    );
+    expect(chartMissingCaveat('no_result')).toBe('No chart is shown: there is no result to draw one from.');
+    expect(chartMissingCaveat('failed')).toBe('No chart is shown: it could not be drawn.');
+    expect(CHART_COLUMNS_CHOSEN_CAVEAT).not.toMatch(/expected columns|intent|null/i);
   });
 });
 
