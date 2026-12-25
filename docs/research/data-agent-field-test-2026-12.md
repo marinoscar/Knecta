@@ -2,6 +2,8 @@
 
 This is the record of a field test of the Data Agent on a deployed Knecta, with a real ontology over an oil and gas data model (issue [#836](https://github.com/marinoscar/Knecta/issues/836)). It keeps the questions, the results, the traced causes and the options as they were on the test date. It is a record, not a specification. How the agent behaves is in [DATA_AGENT.md](../specs/DATA_AGENT.md) and [DATA_AGENT_RESEARCH.md](../specs/DATA_AGENT_RESEARCH.md). Nothing proposed here is built.
 
+**Note (2026-12-25).** Decision (2026-12-25): the owner chose option C. Epic [#844](https://github.com/marinoscar/Knecta/issues/844). The record below is as written before the decision.
+
 The Data Agent has two modes:
 
 - **Standard**: the default. Code gathers the context once, then a few model calls write, run and explain the SQL.
@@ -387,6 +389,8 @@ Both have deterministic checks on the final query. The reference design checks f
 **Why.** The owner's stated goal for the Data Agent is research-style answers with evidence that traverse the business ontology and then the semantics. Today that traversal does not happen at all.
 
 **Open decision.** The choice between B and C is the owner's and is not made. Option C changes the rule "No LLM call navigates the physical ontology" for Deep research only. Standard mode keeps it in every option.
+
+**Note (2026-12-25).** Decision (2026-12-25): the owner chose option C. Epic [#844](https://github.com/marinoscar/Knecta/issues/844). The design is in [DATA_AGENT_RESEARCH.md](../specs/DATA_AGENT_RESEARCH.md#11-investigation-loop-epic-844).
 
 ## 9. Open questions
 
