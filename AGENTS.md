@@ -417,7 +417,7 @@ Use as `Authorization: Bearer pat_...` on the web API. Settings → Access token
 - `GET /api/auth/device/activate` - Get activation info
 - `POST /api/auth/device/authorize` - Approve/deny device
 - `GET /api/auth/device/sessions` - List device sessions
-- `DELETE /api/auth/device/sessions/{id}` - Revoke device session
+- `DELETE /api/auth/device/sessions/{id}` - Revoke device session (also revokes its refresh tokens: the device is signed out once its access token expires)
 
 ### Users (Admin-only)
 - `GET /api/users` - List users (paginated)
@@ -752,7 +752,7 @@ Spec: `docs/specs/BENCHMARKS.md`; API: `docs/API.md`, "Benchmarks".
 - `system_settings` - Global app settings (JSONB)
 - `user_settings` - Per-user settings (JSONB)
 - `audit_events` - Action audit log
-- `refresh_tokens` - JWT refresh tokens (hashed)
+- `refresh_tokens` - JWT refresh tokens (hashed; `device_code_id`: the device session a token was issued to, kept across rotation, set null when the device code is deleted)
 - `allowed_emails` - Allowlist for access control (`invited_role`: optional role name an invited single-sign-on user gets at first sign-in; null means the default role)
 - `device_codes` - Device authorization codes (RFC 8628)
 - `personal_access_tokens` - Personal access tokens (SHA-256 hash, prefix, expiry, last used, revoked; cascade with the user)
@@ -848,6 +848,7 @@ Read `docs/SECURITY-ARCHITECTURE.md` ("Password sign-in") before changing anythi
 - **While password sign-in is effectively off, every password route answers 404** (`PasswordEnabledGuard`) and the web shows no password field, link or card. Effective means the setting is on, or no single sign-on provider is configured; `PasswordSignInService` is the one source of truth. Turning it off does not end existing sessions.
 - **The password switch is a setting only the super administrator changes.** `auth.password.enabled` (default off) is written only by `PUT /api/admin/auth/password-sign-in` (web session, super administrator: the active Admin whose email equals `INITIAL_ADMIN_EMAIL`) and by the first-administrator bootstrap; `PUT`/`PATCH /api/system-settings` refuse a different value with 400 `USE_SIGN_IN_METHOD_ROUTE`. Keep the lock-out safeguards: without single sign-on it is forced on and cannot be turned off, and it cannot be turned off while the super administrator has no single sign-on identity.
 - **Google and Microsoft remain environment variables** because they need secrets.
+- **A single sign-on callback is refused without the state cookie** of the browser that started it (`auth/strategies/`). Microsoft with `common`, `organizations` or `consumers` accepts only a verified email (`email` with `xms_edov`).
 - **`INITIAL_ADMIN_PASSWORD` never overwrites a password.** It is read from the environment only, never logged, applied while that user has no password, and must be changed at first sign-in. Operators remove it afterwards.
 - **No hex colours and no new navigation outside the tables** on the authentication screens: they follow `docs/UX-DESIGN-SYSTEM.md`, work on a phone and are in `scripts/ux-screens/web.mjs`.
 - Update `docs/SECURITY-ARCHITECTURE.md`, `docs/API.md` and `docs/guides/PASSWORD-SIGN-IN.md` when you change a route, variable, setting or rule here.
@@ -994,7 +995,7 @@ The application uses an **email allowlist** to restrict access to pre-authorized
 - JWT access tokens are short-lived (15 min default)
 - Refresh tokens in HttpOnly cookies with rotation
 - Input validation on all endpoints
-- File uploads: images only, size/type limits, randomized filenames
+- File uploads (storage objects): size (`MAX_FILE_SIZE`) and type (`ALLOWED_MIME_TYPES`, type taken from the content) limits, randomized storage keys; data imports have their own upload path (extension check, 100 MB)
 - Email allowlist restricts application access to pre-authorized users
 
 ## Testing Requirements
@@ -1012,6 +1013,7 @@ Key variables (see `infra/compose/.env.example` for full list):
 - `NODE_ENV` - Environment (development/production)
 - `PORT` - API port (default: 3000)
 - `APP_URL` - Base URL (default: http://localhost:8319)
+- `CORS_ORIGIN` - Origins allowed to call the API from a browser with credentials, comma-separated; unset means only the origin of `APP_URL` (`*` is ignored; never reflected)
 
 **Database (individual connection parameters):**
 - `POSTGRES_HOST` - Database hostname (**required**, no default — an external PostgreSQL server must be provided)

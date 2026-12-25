@@ -3,13 +3,21 @@ import {
   Logger,
   NotFoundException,
   BadRequestException,
-  UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { randomBytes, createHash } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuthService } from '../auth/auth.service';
-import { DeviceCodeStatus } from '@prisma/client';
+import { DeviceCodeStatus, Prisma } from '@prisma/client';
+import { RawBodyHttpException } from '../common/exceptions/raw-body-http.exception';
+
+/**
+ * Error of the device token route in the RFC 8628 section 3.5 form: the body
+ * `{ error, error_description }` is sent unchanged with status 400.
+ */
+export function deviceTokenError(error: string, description: string): RawBodyHttpException {
+  return new RawBodyHttpException({ error, error_description: description }, 400);
+}
 
 /**
  * Service for handling Device Authorization Flow (RFC 8628)
@@ -98,10 +106,10 @@ export class DeviceAuthService {
     const now = Date.now();
 
     if (lastPoll && now - lastPoll < pollInterval * 1000) {
-      throw new BadRequestException({
-        error: 'slow_down',
-        error_description: 'Polling too frequently. Please slow down.',
-      });
+      throw deviceTokenError(
+        'slow_down',
+        'Polling too frequently. Please slow down.',
+      );
     }
 
     // Update last poll timestamp
@@ -124,10 +132,20 @@ export class DeviceAuthService {
     });
 
     if (!record) {
-      throw new UnauthorizedException({
-        error: 'invalid_grant',
-        error_description: 'Invalid device code',
-      });
+      throw deviceTokenError(
+        'invalid_grant',
+        'Invalid device code',
+      );
+    }
+
+    // `denied` is terminal: a refused or revoked code stays denied whatever its
+    // expiry, and nothing writes another status over it. `refreshAccessToken`
+    // tells a revoked device's refresh from token reuse by this status (#783).
+    if (record.status === DeviceCodeStatus.denied) {
+      throw deviceTokenError(
+        'access_denied',
+        'User denied the authorization request',
+      );
     }
 
     // Check if expired
@@ -137,42 +155,42 @@ export class DeviceAuthService {
         data: { status: DeviceCodeStatus.expired },
       });
 
-      throw new BadRequestException({
-        error: 'expired_token',
-        error_description: 'The device code has expired',
-      });
+      throw deviceTokenError(
+        'expired_token',
+        'The device code has expired',
+      );
     }
 
     // Check status
     switch (record.status) {
       case DeviceCodeStatus.pending:
-        throw new BadRequestException({
-          error: 'authorization_pending',
-          error_description: 'User has not yet authorized this device',
-        });
-
-      case DeviceCodeStatus.denied:
-        throw new BadRequestException({
-          error: 'access_denied',
-          error_description: 'User denied the authorization request',
-        });
+        throw deviceTokenError(
+          'authorization_pending',
+          'User has not yet authorized this device',
+        );
 
       case DeviceCodeStatus.expired:
-        throw new BadRequestException({
-          error: 'expired_token',
-          error_description: 'The device code has expired',
-        });
+        throw deviceTokenError(
+          'expired_token',
+          'The device code has expired',
+        );
 
       case DeviceCodeStatus.approved:
         if (!record.user) {
-          throw new UnauthorizedException({
-            error: 'invalid_grant',
-            error_description: 'User information not found',
-          });
+          throw deviceTokenError(
+            'invalid_grant',
+            'User information not found',
+          );
         }
 
         // Generate tokens
-        const tokens = await this.authService.generateFullTokens(record.user);
+        // The refresh token is linked to this device code, so that revoking
+        // the device session revokes it (and every token rotated from it).
+        const tokens = await this.authService.generateFullTokens(
+          record.user,
+          {},
+          record.id,
+        );
 
         // Mark as used (update status to expired to prevent reuse)
         await this.prisma.deviceCode.update({
@@ -184,7 +202,7 @@ export class DeviceAuthService {
         this.pollTimestamps.delete(deviceCodeHash);
 
         this.logger.log(
-          `Device authorized successfully for user: ${record.user.email}`,
+          `Device authorized successfully for user: ${record.user.id}`,
         );
 
         return {
@@ -195,10 +213,10 @@ export class DeviceAuthService {
         };
 
       default:
-        throw new BadRequestException({
-          error: 'invalid_request',
-          error_description: 'Unknown device code status',
-        });
+        throw deviceTokenError(
+          'invalid_request',
+          'Unknown device code status',
+        );
     }
   }
 
@@ -302,7 +320,9 @@ export class DeviceAuthService {
   }
 
   /**
-   * Get user's approved device sessions
+   * The user's device sessions: codes approved and not yet exchanged for
+   * tokens, and codes whose device still holds a live refresh token (a code
+   * is `expired` once exchanged, so status alone does not show those).
    */
   async getUserDeviceSessions(
     userId: string,
@@ -310,12 +330,33 @@ export class DeviceAuthService {
     limit: number = 10,
   ) {
     const skip = (page - 1) * limit;
+    const now = new Date();
+    const liveToken: Prisma.RefreshTokenWhereInput = {
+      userId,
+      revokedAt: null,
+      expiresAt: { gt: now },
+    };
+    const where: Prisma.DeviceCodeWhereInput = {
+      userId,
+      OR: [
+        { status: DeviceCodeStatus.approved },
+        {
+          status: { not: DeviceCodeStatus.denied },
+          refreshTokens: { some: liveToken },
+        },
+      ],
+    };
 
     const [sessions, total] = await Promise.all([
       this.prisma.deviceCode.findMany({
-        where: {
-          userId,
-          status: DeviceCodeStatus.approved,
+        where,
+        include: {
+          refreshTokens: {
+            where: liveToken,
+            select: { expiresAt: true },
+            orderBy: { expiresAt: 'desc' },
+            take: 1,
+          },
         },
         orderBy: {
           createdAt: 'desc',
@@ -323,23 +364,23 @@ export class DeviceAuthService {
         skip,
         take: limit,
       }),
-      this.prisma.deviceCode.count({
-        where: {
-          userId,
-          status: DeviceCodeStatus.approved,
-        },
-      }),
+      this.prisma.deviceCode.count({ where }),
     ]);
 
     return {
-      sessions: sessions.map((session) => ({
-        id: session.id,
-        userCode: session.userCode,
-        status: session.status,
-        clientInfo: session.clientInfo as Record<string, any> | undefined,
-        createdAt: session.createdAt.toISOString(),
-        expiresAt: session.expiresAt.toISOString(),
-      })),
+      sessions: sessions.map((session) => {
+        // A signed-in device: reported as `approved`, expiring when its
+        // refresh token does (the code's own 15-minute expiry is long past).
+        const live = session.refreshTokens?.[0];
+        return {
+          id: session.id,
+          userCode: session.userCode,
+          status: live ? DeviceCodeStatus.approved : session.status,
+          clientInfo: session.clientInfo as Record<string, any> | undefined,
+          createdAt: session.createdAt.toISOString(),
+          expiresAt: (live?.expiresAt ?? session.expiresAt).toISOString(),
+        };
+      }),
       total,
       page,
       limit,
@@ -347,7 +388,10 @@ export class DeviceAuthService {
   }
 
   /**
-   * Revoke a device session
+   * Revoke a device session: the code becomes `denied` and every live refresh
+   * token issued for it is revoked in the same transaction, so the device
+   * cannot refresh again. An access token it already holds lives until it
+   * expires.
    */
   async revokeDeviceSession(userId: string, sessionId: string) {
     const session = await this.prisma.deviceCode.findUnique({
@@ -363,13 +407,26 @@ export class DeviceAuthService {
       throw new NotFoundException('Session not found');
     }
 
-    // Update status to denied
-    await this.prisma.deviceCode.update({
-      where: { id: sessionId },
-      data: { status: DeviceCodeStatus.denied },
-    });
+    const [, revoked] = await this.prisma.$transaction([
+      this.prisma.deviceCode.update({
+        where: { id: sessionId },
+        data: { status: DeviceCodeStatus.denied },
+      }),
+      this.prisma.refreshToken.updateMany({
+        where: { deviceCodeId: sessionId, userId, revokedAt: null },
+        data: { revokedAt: new Date() },
+      }),
+    ]);
+    const revokedTokens = revoked?.count ?? 0;
 
-    this.logger.log(`Device session revoked: ${sessionId} by user: ${userId}`);
+    this.logger.log(
+      `Device session revoked: ${sessionId} by user: ${userId} (${revokedTokens} refresh tokens)`,
+    );
+    // Ids and a count only.
+    await this.authService.recordAudit('auth.device_session_revoked', userId, {
+      deviceCodeId: sessionId,
+      revokedTokens,
+    });
 
     return {
       success: true,
@@ -378,13 +435,19 @@ export class DeviceAuthService {
   }
 
   /**
-   * Clean up expired device codes (scheduled task)
+   * Clean up expired device codes (scheduled task). A code is kept while a
+   * refresh token row that has not expired still points at it: a live one
+   * makes the session listable and revocable, and a revoked one of a `denied`
+   * code is how a refresh by the cut-off device is told from token reuse
+   * (deleting the code would null the link). The token cleanup removes
+   * revoked rows, after which the code goes too.
    */
   async cleanupExpiredCodes(): Promise<number> {
+    const now = new Date();
     const result = await this.prisma.deviceCode.deleteMany({
       where: {
         OR: [
-          { expiresAt: { lt: new Date() } },
+          { expiresAt: { lt: now } },
           {
             status: DeviceCodeStatus.expired,
             updatedAt: {
@@ -392,6 +455,7 @@ export class DeviceAuthService {
             },
           },
         ],
+        refreshTokens: { none: { expiresAt: { gt: now } } },
       },
     });
 

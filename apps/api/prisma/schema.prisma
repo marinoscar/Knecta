@@ -233,12 +233,16 @@ model RefreshToken {
   expiresAt DateTime  @map("expires_at") @db.Timestamptz
   createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz
   revokedAt DateTime? @map("revoked_at") @db.Timestamptz
+  // Device session the token was issued to, copied on rotation; null otherwise.
+  deviceCodeId String? @map("device_code_id") @db.Uuid
 
   // Relations
-  user User @relation("UserRefreshTokens", fields: [userId], references: [id], onDelete: Cascade)
+  user       User        @relation("UserRefreshTokens", fields: [userId], references: [id], onDelete: Cascade)
+  deviceCode DeviceCode? @relation(fields: [deviceCodeId], references: [id], onDelete: SetNull)
 
   @@index([userId])
   @@index([expiresAt])
+  @@index([deviceCodeId])
   @@map("refresh_tokens")
 }
 
@@ -287,7 +291,8 @@ model DeviceCode {
   updatedAt  DateTime         @updatedAt @map("updated_at") @db.Timestamptz
 
   // Relations
-  user User? @relation("UserDeviceCodes", fields: [userId], references: [id], onDelete: Cascade)
+  user          User?          @relation("UserDeviceCodes", fields: [userId], references: [id], onDelete: Cascade)
+  refreshTokens RefreshToken[]
 
   @@index([deviceCode])
   @@index([userCode])

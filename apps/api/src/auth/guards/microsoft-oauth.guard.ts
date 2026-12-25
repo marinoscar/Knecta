@@ -6,6 +6,8 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { AuthGuard } from '@nestjs/passport';
 import { isOAuthProviderEnabled } from '../sign-in-methods';
+import { prepareOAuthStateCookies } from '../strategies/oauth-state-cookies';
+import { MICROSOFT_STATE_COOKIE_PATH } from '../strategies/microsoft.strategy';
 
 /**
  * Microsoft OAuth guard for Fastify
@@ -36,6 +38,21 @@ export class MicrosoftOAuthGuard extends AuthGuard('microsoft') {
       });
     }
     return super.canActivate(context);
+  }
+
+  /**
+   * The strategy keeps the `state` of the sign-in in a cookie, because the API
+   * has no server session. Passport works on the raw Node objects, which have
+   * no cookie support: this gives the strategy what it needs (issue #783).
+   */
+  getAuthenticateOptions(context: ExecutionContext) {
+    const reply = context.switchToHttp().getResponse();
+    return {
+      response: prepareOAuthStateCookies(this.getRequest(context), this.getResponse(context), reply, {
+        path: MICROSOFT_STATE_COOKIE_PATH,
+        secure: this.configService.get<string>('nodeEnv') === 'production',
+      }),
+    };
   }
 
   getRequest(context: ExecutionContext) {

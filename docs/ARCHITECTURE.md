@@ -376,6 +376,8 @@ The storage system uses a provider abstraction pattern to support multiple cloud
    - Client calls `/api/storage/objects/:id/upload/complete` with part ETags
    - Server finalizes upload with S3, triggers processing pipeline
 
+Both upload paths apply the size and type limits ([SECURITY-ARCHITECTURE.md](SECURITY-ARCHITECTURE.md#upload-validation)).
+
 **2. Simple Upload (Small Files < 100MB)**:
    - Client sends file via multipart/form-data to `/api/storage/objects`
    - Server streams directly to S3

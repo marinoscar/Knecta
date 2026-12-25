@@ -77,6 +77,21 @@ sequenceDiagram
 - Allowlist entries that have been claimed cannot be removed (prevents accidentally removing existing user access)
 - All allowlist operations are audit logged
 
+### Single sign-on callbacks
+
+The API has no server session, so each sign-in keeps its `state` in a cookie of the browser that started it (`apps/api/src/auth/strategies/`, set up by the OAuth guards). The cookie is HttpOnly, `SameSite=Lax`, `Secure` in production, scoped to the provider's own routes (`/api/auth/google` or `/api/auth/microsoft`), lives 10 minutes and is used once. A callback without it is refused, so a callback started in one browser cannot sign another one in.
+
+**Google.** The `state` is a random value that names the cookie.
+
+**Microsoft.** The library keeps `state` and `nonce` in an encrypted cookie, with keys derived from `JWT_SECRET`. No new variable is needed. After the library has checked the ID token, the strategy checks more:
+
+- The `nonce` must be the one in the cookie.
+- The account must have an object id (`oid`), which is the stored subject.
+- Issuer and tenant: with a specific `MICROSOFT_TENANT_ID`, the issuer is checked against that tenant's metadata, and when the value is a tenant GUID the token's `tid` must equal it. With `common`, `organizations` or `consumers`, the issuer must be the Microsoft v2.0 issuer of the token's own tenant, and `organizations` and `consumers` also refuse the other kind of account.
+- Email, which links accounts and is checked against the allowlist: a specific tenant's `email`, `preferred_username` or UPN is trusted. With `common`, `organizations` or `consumers`, only the `email` claim is used, and only when the token carries `xms_edov` true. The app registration needs the optional claims `email` and `xms_edov` ([`specs/AZURE-AD-AUTH.md`](specs/AZURE-AD-AUTH.md#step-6-add-optional-claims-multi-tenant-only)); otherwise set `MICROSOFT_TENANT_ID` to your own tenant.
+
+These flows have been checked with stubbed providers, not against a real Google or Microsoft tenant.
+
 ### Email and password sign-in
 
 Password sign-in is a third method next to Google and Microsoft, off by default and switched by the super administrator in Administration → Authentication (on when no provider is configured). It is described in [Password sign-in](#1a-password-sign-in-epic-381) below. Setup: [guides/PASSWORD-SIGN-IN.md](guides/PASSWORD-SIGN-IN.md).
@@ -368,6 +383,8 @@ sequenceDiagram
 
     alt Token not found
         API->>Frontend: 401 Invalid refresh token
+    else Token of a revoked device session
+        API->>Frontend: 401 Token has been revoked
     else Token revoked
         Note over API: SECURITY: Potential reuse attack
         API->>Database: Revoke ALL user's refresh tokens
@@ -418,6 +435,17 @@ When a revoked token is used, the system:
 3. **Forces re-authentication** on all sessions
 
 This aggressive response ensures that if a token is stolen, the attacker's window is minimized and legitimate users are forced to re-authenticate.
+
+**Exception: a revoked device.** A token of a device session that its owner revoked is refused with 401 and nothing else is revoked: it is the cut-off device asking again, not a sign of theft.
+
+### Device Sessions
+
+A refresh token issued by the device flow carries the device code it was issued for (`refresh_tokens.device_code_id`), and a rotation copies it to the next token. `DELETE /api/auth/device/sessions/{id}` marks the code `denied` and revokes its refresh tokens in one transaction, audited `auth.device_session_revoked` (ids and a count). See [DEVICE-AUTH.md](DEVICE-AUTH.md#device-session-management).
+
+Limits:
+
+- An access token the device already holds works until it expires (15 minutes by default).
+- Tokens issued before the migration `20261224170000_refresh_token_device_code` have no link to their device, so revoking a session does not reach them. Sign out every other session to end those.
 
 ### Cookie Security Settings
 
@@ -544,6 +572,10 @@ The source of truth is `apps/api/prisma/seed.ts` (names in `apps/api/src/common/
 - New users are assigned the `contributor` role automatically
 - First user matching `INITIAL_ADMIN_EMAIL` receives `admin` role (bootstrap)
 - Additional roles can be assigned by admins via `/api/users/{id}` endpoint
+
+### Shared resources
+
+Data imports are system-level by design, like connections and semantic models: the `data_imports` permissions decide what a user may do, and every holder of a permission sees and can act on every import and import run, whoever created it. `created_by_user_id` records the creator; it does not restrict access. Storage objects are different: they belong to their uploader ([File Storage Security](#7-file-storage-security)).
 
 ### Guard Execution Flow
 
@@ -1071,7 +1103,7 @@ erDiagram
 | `permissions` | Permission definitions | Seeded at deployment, rarely modified |
 | `role_permissions` | Role-to-permission mapping | Defines RBAC matrix |
 | `user_roles` | User role assignments | Modified by admins via API, cascade delete |
-| `refresh_tokens` | Active refresh tokens | SHA256 hashed, includes revocation timestamp |
+| `refresh_tokens` | Active refresh tokens | SHA256 hashed, includes revocation timestamp; `device_code_id` links a token to its device session |
 | `allowed_emails` | Email allowlist | Restricts access, tracks claim status, prevents removal if claimed; optional `invited_role` |
 | `audit_events` | Security audit log | Immutable log of all security events |
 
@@ -1147,12 +1179,25 @@ The storage system implements multiple layers of security to protect uploaded fi
 
 ### Upload Validation
 
-The storage object endpoints do **not** restrict what a signed-in user with `storage:write` uploads:
+Both upload routes of the storage objects, the simple upload and the resumable upload, apply `MAX_FILE_SIZE` and `ALLOWED_MIME_TYPES` (`apps/api/src/storage/objects/`: `upload-policy.ts`, `file-type.ts`, `objects.service.ts`).
 
-- **No MIME type check.** `ALLOWED_MIME_TYPES` (default `image/*,application/pdf,video/*`) is read into the configuration, but no upload path checks it. The declared type is stored as sent, and file content is not inspected.
-- **No configured size limit.** `MAX_FILE_SIZE` is likewise read but not enforced. The limits that do apply are 100 MB for the simple upload (the multipart plugin in `main.ts`), 10,000 parts for a resumable upload, and the request size limit of the proxy in front.
+| Rule | Behaviour |
+|------|-----------|
+| Size | `MAX_FILE_SIZE` bytes, 10 GB by default. The simple upload also stops at 100 MB (the multipart limit in `main.ts`): a file cut there is refused, not stored in part |
+| Type | The type is determined by Knecta, and that type is stored, not the one the client declared. It must be on `ALLOWED_MIME_TYPES`: exact types or families such as `image/*` |
+| Default allowed types | JPEG, PNG, GIF, WebP, PDF, CSV, Excel (`.xlsx`, `.xls`). Video is not on the list |
+| Refusals | 413 `FILE_TOO_LARGE`; 415 `FILE_TYPE_NOT_ALLOWED`; 400 `FILE_SIZE_MISMATCH` (a resumable upload whose stored size is not the declared one) |
+| Nothing kept | A refused simple upload leaves no object and no record. A resumable upload is checked at init (declared size and type) and again at completion (stored size and leading bytes); a refusal there deletes the object and the record and is audited `storage:upload:rejected`. If the object cannot be deleted, the record stays as `failed` |
 
-Treat uploaded objects as untrusted.
+**What the check can tell.** It reads the first 8 KB and the file name, not the whole file:
+
+- Images, PDF and video are recognized by their leading bytes.
+- Zip-based files (`.xlsx`, `.docx`, `.pptx`, `.zip`) and older Office files (`.xls`, `.doc`, `.ppt`) are recognized as their container; the extension says which format is inside, and that is not verified.
+- Text formats (CSV, TSV, plain text, JSON) have no signature. The first 8 KB must hold no NUL byte (UTF-16 with a byte order mark passes), the extension names the format and the declared type must agree. The rest of the file is not looked at.
+
+This is not a malware scan. Treat uploaded objects as untrusted.
+
+**Data imports are not covered.** `POST /api/data-imports/upload` has its own upload path: it checks the extension (`.csv`, `.xlsx`, `.xls`) and a 100 MB limit, and only logs an unexpected MIME type ([`specs/DATA_IMPORT.md`](specs/DATA_IMPORT.md#file-upload-validation)). The two variables do not apply to it.
 
 ### Access Control
 
@@ -1294,6 +1339,7 @@ Storage changes are logged to the `audit_events` table (starting an upload and g
 |-------|--------|-------------|
 | Upload Completed | `storage:upload:complete` | File upload finalized successfully |
 | Upload Aborted | `storage:upload:abort` | Upload cancelled by user or system |
+| Upload Rejected | `storage:upload:rejected` | A resumable upload refused at completion (size or type) |
 | Object Deleted | `storage:object:delete` | Object and file removed |
 | Metadata Updated | `storage:object:metadata:update` | Custom metadata modified |
 
@@ -1395,7 +1441,10 @@ The application is served same-origin through Nginx:
 CORS is still enabled in the API (`apps/api/src/oauth/oauth-cors.ts`):
 
 - OAuth discovery, token, revocation and registration routes and the MCP endpoint accept any origin, without credentials.
-- Every other route uses `CORS_ORIGIN`, with credentials. **When `CORS_ORIGIN` is unset the request's origin is reflected**, and neither the Compose files nor `.env.example` sets it. Set it to the public address of the deployment to restrict it.
+- Every other route allows, with credentials, only the origin of `APP_URL`, or the origins listed in `CORS_ORIGIN` when it is set (one origin, or several separated by commas). A caller's origin is never reflected.
+- `*` and entries that are not an http(s) origin are ignored, with a warning at start-up. When `CORS_ORIGIN` has no usable entry, the origin of `APP_URL` applies. When `APP_URL` cannot be read either, no cross-origin request is allowed.
+
+`CORS_ORIGIN` is needed only when the web app is served from another origin than `APP_URL`. It replaces the `APP_URL` origin, it does not add to it.
 
 ### Environment Secrets
 
@@ -1663,7 +1712,7 @@ The value index (DA2.14, `apps/api/src/ontologies/value-index/`) copies the dist
 | **SQL Injection** | Parameterized queries | Prisma ORM (prepared statements by default) |
 | **LLM-written warehouse SQL that writes** | Read-only by construction: shared validator, then an engine layer per driver, then a read-only role | `validateReadOnly` (one statement, `SELECT`/`WITH` only, tokenizer-based keyword checks, no data-modifying CTE) before connecting; PostgreSQL read-only transaction and single-statement protocol; Snowflake `MULTI_STATEMENT_COUNT = 1`; DuckDB local file system off and configuration locked; 30 s statement timeouts. See `docs/specs/DATABASE-CONNECTIONS.md`, "Read-only by construction" |
 | **XSS (Cross-Site Scripting)** | Output encoding, CSP headers | React automatic escaping, `X-XSS-Protection` header |
-| **CSRF (Cross-Site Request Forgery)** | SameSite cookies, same-origin | `SameSite=lax` on refresh token cookie |
+| **CSRF (Cross-Site Request Forgery)** | SameSite cookies, same-origin, state on sign-in callbacks | `SameSite=lax` on refresh token cookie; a single sign-on callback needs the state cookie of the browser that started it (see "Single sign-on callbacks") |
 | **Token Theft (XSS)** | HttpOnly cookies for refresh tokens | Access token in memory only, refresh in HttpOnly cookie |
 | **Token Theft (MITM)** | HTTPS only, Secure cookies | `secure: true` in production; HSTS is set by the host Nginx of `infra/deploy/knecta.conf`, not by the Compose Nginx |
 | **Brute Force (Password)** | Lockout per email, rate limit per address, slow hash, common-password list | 5 failures lock password sign-in for 15 minutes (unknown emails too); 10 attempts per address per minute (429); Argon2id 64 MiB; see "Password sign-in" |
@@ -1834,6 +1883,8 @@ export class GoogleOAuthGuard extends AuthGuard('google') {
 }
 ```
 
+The real guard also has `getAuthenticateOptions()`, which gives the strategy the cookie access it needs for the sign-in `state` (see "Single sign-on callbacks").
+
 **How It Works:**
 
 1. **`getRequest()`**: Returns `request.raw` - the underlying Node.js `IncomingMessage` object that Passport can work with
@@ -1974,6 +2025,7 @@ apps/api/src/auth/
 ├── strategies/
 │   ├── google.strategy.ts          # Google OAuth strategy
 │   ├── microsoft.strategy.ts       # Microsoft Azure AD strategy
+│   ├── oauth-state-cookies.ts      # State cookies of the sign-in round trip
 │   └── jwt.strategy.ts             # JWT validation strategy
 ├── guards/
 │   ├── jwt-auth.guard.ts           # Global JWT authentication guard

@@ -205,7 +205,19 @@ This value is your `MICROSOFT_CLIENT_SECRET`.
 3. If any are missing, click **+ Add a permission** → **Microsoft Graph** → **Delegated permissions**, and add them.
 4. No admin consent is required for these basic OIDC scopes.
 
-### Step 6: Set Environment Variables
+### Step 6: Add Optional Claims (multi-tenant only)
+
+Needed when `MICROSOFT_TENANT_ID` is `common` (the default), `organizations` or `consumers`. Skip it for a specific tenant.
+
+With several tenants, Knecta accepts an email only when the token says the owner of the email's domain was verified.
+
+1. In the left navigation, click **Token configuration** → **+ Add optional claim**.
+2. Choose token type **ID** and add `email` and `xms_edov`.
+3. If `xms_edov` is not in the list, add it in the app's **Manifest** under `optionalClaims.idToken`.
+
+Without these claims every sign-in through a multi-tenant setting is refused.
+
+### Step 7: Set Environment Variables
 
 Add the following to your `infra/compose/.env` file (see [Configuration](#configuration) for the full variable list):
 
@@ -213,7 +225,7 @@ Add the following to your `infra/compose/.env` file (see [Configuration](#config
 MICROSOFT_CLIENT_ID=aaaabbbb-1111-2222-3333-ccccddddeeee
 MICROSOFT_CLIENT_SECRET=Xx~8Q.fictionalSecretValue~AbCdEfGhIjKl
 MICROSOFT_CALLBACK_URL=http://localhost:8319/api/auth/microsoft/callback
-MICROSOFT_TENANT_ID=common
+MICROSOFT_TENANT_ID=common   # needs Step 6; your own tenant GUID does not
 ```
 
 ---
@@ -251,7 +263,7 @@ Handles the callback from Microsoft after the user authenticates. Microsoft post
 | Parameter | Description |
 |---|---|
 | `code` | Authorization code to exchange for tokens |
-| `state` | Opaque state value (CSRF protection, set by passport-azure-ad) |
+| `state` | Opaque state value, compared with the state cookie set when the sign-in started |
 | `session_state` | Microsoft session state |
 
 **Success response**: `302 Found` — redirect to `<APP_URL>/auth/callback?token=<access_jwt>&expiresIn=<seconds>`. The refresh token is set as the HttpOnly `refresh_token` cookie and is never in the URL.
@@ -262,7 +274,7 @@ Handles the callback from Microsoft after the user authenticates. Microsoft post
 |---|---|
 | Email not in allowlist | Redirect to `/auth/callback?error=<message>`; the message says the email is not authorized |
 | User account disabled | Redirect to `/auth/callback?error=User account is disabled` (URL-encoded) |
-| Failure inside the strategy (error from Microsoft, token validation, no email) | No redirect: the guard rejects the request and the API answers with a JSON error |
+| Failure inside the strategy (error from Microsoft, missing or used state cookie, token validation, a check in [Profile Mapping](#profile-mapping)) | No redirect: the guard rejects the request and the API answers with a JSON error |
 
 ---
 
@@ -329,6 +341,8 @@ Use `common` for the broadest coverage, including personal accounts. This is the
 MICROSOFT_TENANT_ID=common
 ```
 
+With `common`, `organizations` or `consumers`, the app registration needs the optional claims of [Step 6](#step-6-add-optional-claims-multi-tenant-only).
+
 **Important**: The Azure Portal app registration's **Supported account types** must be compatible with the `MICROSOFT_TENANT_ID` value. A mismatch causes `AADSTS700016` or `AADSTS50011` errors.
 
 ---
@@ -339,23 +353,20 @@ The `passport-azure-ad` OIDCStrategy returns a profile object. The Microsoft str
 
 | Azure AD / OIDC field | Internal field | Notes |
 |---|---|---|
-| `profile.oid` | `id` | The Azure AD Object ID — globally unique per user per tenant. Used as the stable identity key. |
-| `_json.email` | `email` | Primary source. Present when the `email` scope is granted and the user has an email attribute. |
-| `_json.preferred_username` | `email` | First fallback. Often a UPN (e.g., `user@company.com`) for organizational accounts. |
-| `profile.upn` | `email` | Second fallback. User Principal Name from the OIDC token. |
-| `profile.displayName` | `displayName` | User's display name from the directory. Falls back to the resolved email if absent. |
+| `oid` | `id` | The Azure AD Object ID, used as the stable identity key. Required: a sign-in without it is refused. |
+| `email` | `email` | See [Email Resolution](#email-resolution). |
+| `preferred_username`, `upn` | `email` | Fallbacks for a specific tenant only. |
+| `profile.displayName` | `displayName` | Falls back to the `name` claim, then the email. |
 | N/A | `picture` | Always `undefined`. Azure AD OIDC does not return a profile picture URL in the ID token. |
 
-### Email Resolution Logic
+### Email Resolution
 
-```typescript
-const email =
-  profile._json?.email ||
-  profile._json?.preferred_username ||
-  profile.upn;
-```
+The email links accounts and is checked against the allowlist, so which claim is trusted depends on `MICROSOFT_TENANT_ID` (`microsoftProfileFromClaims` in `microsoft.strategy.ts`):
 
-If none of these fields yield a value, the strategy rejects the login and the callback answers with an error ("No email found in Microsoft profile"). This can occur for guest accounts or accounts without email attributes configured in Azure AD.
+- **A specific tenant** is your own directory: `email`, then `preferred_username`, then `upn`.
+- **`common`, `organizations`, `consumers`**: the administrator of any tenant can put any address in a user's `email`. It is accepted only when the token carries `xms_edov` true, and no other claim takes its place.
+
+A sign-in without a usable email is refused.
 
 ---
 
@@ -398,10 +409,13 @@ The `handleOAuthLogin` method resolves the final user record through this lookup
 ### OIDC Protocol Security
 
 - **Authorization Code flow** — the client never receives tokens directly from the authorization endpoint. Tokens are exchanged server-side, preventing token leakage via browser history or referrer headers.
-- **State parameter** — `passport-azure-ad` generates a cryptographically random state value on each authorization request. Microsoft returns it in the callback and the strategy validates it, preventing CSRF attacks.
-- **Nonce** — a nonce is embedded in the authorization request and validated in the ID token, preventing replay attacks.
+- **State parameter** — a random `state` is generated for each authorization request and kept, with the `nonce`, in an encrypted cookie (keys derived from `JWT_SECRET`): HttpOnly, `SameSite=Lax`, `Secure` in production, path `/api/auth/microsoft`, 10 minutes, used once. The API has no server session. A callback without the cookie of the browser that started the sign-in is refused.
+- **Nonce** — the `nonce` sent in the authorization request must be in the ID token, preventing replay.
+- **Issuer and tenant** — a specific tenant: the issuer is checked against that tenant's metadata, and when `MICROSOFT_TENANT_ID` is a GUID the token's `tid` must equal it. `common`, `organizations`, `consumers`: the issuer must be the Microsoft v2.0 issuer of the token's own `tid`; `organizations` refuses personal accounts and `consumers` accepts only them.
 - **OIDC discovery** — token validation uses the OIDC discovery document (`/.well-known/openid-configuration`) to fetch the current signing keys. This ensures tokens are always validated against Microsoft's live public keys.
 - **Audience validation** — the ID token `aud` claim is validated against the configured `MICROSOFT_CLIENT_ID`. Tokens issued for other applications are rejected.
+
+The sign-in flow has been checked with stubbed providers, not against a real Microsoft tenant.
 
 ### HTTP vs HTTPS for Redirect URLs
 
@@ -504,7 +518,7 @@ MICROSOFT_TENANT_ID=ffffeee0-5555-6666-7777-888899990000
 
 ### No Email in Profile
 
-**Symptom**: Login fails at the callback with "No email found in Microsoft profile".
+**Symptom**: With a specific tenant, login fails at the callback with "No email found in Microsoft profile".
 
 **Cause**: The authenticated Microsoft account does not have the `email` attribute populated in Azure AD, or the user is a guest account without an email claim.
 
@@ -512,6 +526,16 @@ MICROSOFT_TENANT_ID=ffffeee0-5555-6666-7777-888899990000
 1. In Azure AD, verify the user's **Email** attribute is set (Azure AD → Users → the user → Profile → Contact info → Email).
 2. For guest accounts, check whether the `email` claim is included in the ID token for your tenant configuration.
 3. Ensure the `email` scope is listed in the app's API permissions.
+
+---
+
+### Email Ownership Not Confirmed
+
+**Symptom**: With `common`, `organizations` or `consumers`, the callback fails with "Microsoft did not confirm who owns this email address".
+
+**Cause**: The ID token has no `email`, or no `xms_edov` claim with value true.
+
+**Resolution**: Set `MICROSOFT_TENANT_ID` to your own tenant, or add the optional claims of [Step 6](#step-6-add-optional-claims-multi-tenant-only).
 
 ---
 

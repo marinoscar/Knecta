@@ -68,6 +68,14 @@ describe('ObjectsService', () => {
     jest.clearAllMocks();
   });
 
+  /** Only the part size is configured; the upload limits fall back to their defaults. */
+  const usePartSize = (partSize: number, extra: Record<string, unknown> = {}) => {
+    mockConfig.get.mockImplementation(((key: string, fallback?: unknown) => {
+      if (key === 'storage.partSize') return partSize;
+      return key in extra ? extra[key] : fallback;
+    }) as any);
+  };
+
   describe('initUpload', () => {
     it('should create object record and return presigned URLs', async () => {
       const dto = {
@@ -76,7 +84,7 @@ describe('ObjectsService', () => {
         mimeType: 'application/pdf',
       };
 
-      mockConfig.get.mockReturnValue(10485760); // 10MB part size
+      usePartSize(10485760); // 10MB part size
       mockStorageProvider.initMultipartUpload.mockResolvedValue({
         uploadId: 'upload-123',
         key: 'uploads/123/uuid.pdf',
@@ -115,12 +123,12 @@ describe('ObjectsService', () => {
 
     it('should calculate correct part count for large files', async () => {
       const dto = {
-        name: 'large.zip',
+        name: 'large.pdf',
         size: 104857600, // 100MB
-        mimeType: 'application/zip',
+        mimeType: 'application/pdf',
       };
 
-      mockConfig.get.mockReturnValue(10485760); // 10MB part size
+      usePartSize(10485760); // 10MB part size
       mockStorageProvider.initMultipartUpload.mockResolvedValue({
         uploadId: 'upload-456',
         key: 'uploads/456/uuid.zip',
@@ -144,7 +152,7 @@ describe('ObjectsService', () => {
         mimeType: 'application/pdf',
       };
 
-      mockConfig.get.mockReturnValue(10485760);
+      usePartSize(10485760);
       mockStorageProvider.initMultipartUpload.mockResolvedValue({
         uploadId: 'upload-789',
         key: 'test-key',
@@ -167,12 +175,13 @@ describe('ObjectsService', () => {
 
     it('should throw BadRequestException for files exceeding 10,000 parts', async () => {
       const dto = {
-        name: 'huge.dat',
+        name: 'huge.pdf',
         size: 524288000000, // 500GB
-        mimeType: 'application/octet-stream',
+        mimeType: 'application/pdf',
       };
 
-      mockConfig.get.mockReturnValue(10485760); // 10MB part size
+      // The size limit (MAX_FILE_SIZE) is checked first; raise it so the part count is what refuses.
+      usePartSize(10485760, { 'storage.maxFileSize': 1024 ** 4 }); // 10MB part size
       // 500GB / 10MB = 50,000 parts > 10,000 limit
 
       await expect(service.initUpload(dto, testUserId)).rejects.toThrow(
@@ -190,7 +199,7 @@ describe('ObjectsService', () => {
         mimeType: 'application/pdf',
       };
 
-      mockConfig.get.mockReturnValue(10485760);
+      usePartSize(10485760);
       mockStorageProvider.initMultipartUpload.mockResolvedValue({
         uploadId: 'upload-123',
         key: 'test-key',
@@ -225,7 +234,7 @@ describe('ObjectsService', () => {
         size: BigInt(26214400), // ~25MB - matches totalBytes expectation
         chunks,
       } as any);
-      mockConfig.get.mockReturnValue(10485760); // 10MB part size
+      usePartSize(10485760); // 10MB part size
 
       const result = await service.getUploadStatus(mockStorageObject.id, testUserId);
 
@@ -265,6 +274,12 @@ describe('ObjectsService', () => {
   });
 
   describe('completeUpload', () => {
+    beforeEach(() => {
+      // The stored file has the declared size and is a PDF, as declared.
+      mockStorageProvider.getSize.mockResolvedValue(Number(mockStorageObject.size));
+      mockStorageProvider.readHead.mockResolvedValue(Buffer.from('%PDF-1.7\n'));
+    });
+
     it('should complete multipart upload and update status', async () => {
       const dto = {
         parts: [
@@ -306,7 +321,11 @@ describe('ObjectsService', () => {
       );
       expect(mockPrisma.storageObject.update).toHaveBeenCalledWith({
         where: { id: mockStorageObject.id },
-        data: { status: 'processing' },
+        data: {
+          status: 'processing',
+          size: mockStorageObject.size,
+          mimeType: 'application/pdf',
+        },
       });
     });
 
@@ -513,15 +532,15 @@ describe('ObjectsService', () => {
   describe('simpleUpload', () => {
     it('should upload file and create record', async () => {
       const file = {
-        filename: 'test.txt',
-        mimetype: 'text/plain',
+        filename: 'test.csv',
+        mimetype: 'text/csv',
         file: Readable.from(['test content']),
       };
 
       mockStorageProvider.upload.mockResolvedValue({
-        key: 'uploads/123/uuid.txt',
+        key: 'uploads/123/uuid.csv',
         bucket: 'test-bucket',
-        location: 's3://test-bucket/uploads/123/uuid.txt',
+        location: 's3://test-bucket/uploads/123/uuid.csv',
         eTag: 'etag123',
       });
       mockPrisma.storageObject.create.mockResolvedValue({
@@ -542,8 +561,8 @@ describe('ObjectsService', () => {
 
     it('should emit ObjectUploadedEvent', async () => {
       const file = {
-        filename: 'test.txt',
-        mimetype: 'text/plain',
+        filename: 'test.csv',
+        mimetype: 'text/csv',
         file: Readable.from(['test content']),
       };
 
@@ -572,8 +591,8 @@ describe('ObjectsService', () => {
 
     it('should create audit event', async () => {
       const file = {
-        filename: 'test.txt',
-        mimetype: 'text/plain',
+        filename: 'test.csv',
+        mimetype: 'text/csv',
         file: Readable.from(['test content']),
       };
 
@@ -828,6 +847,273 @@ describe('ObjectsService', () => {
           targetType: 'storage_object',
           targetId: mockStorageObject.id,
         }),
+      });
+    });
+  });
+
+  describe('upload limits (#783)', () => {
+    const PNG_HEAD = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
+
+    /** The provider reads the whole body, as the real one does, and keeps it. */
+    let stored: Buffer;
+    beforeEach(() => {
+      stored = Buffer.alloc(0);
+      usePartSize(10485760);
+      mockStorageProvider.upload.mockImplementation(async (key, body) => {
+        const chunks: Buffer[] = [];
+        for await (const chunk of body as Readable) chunks.push(chunk as Buffer);
+        stored = Buffer.concat(chunks);
+        return { key, bucket: 'test-bucket', location: `s3://test-bucket/${key}` };
+      });
+      mockPrisma.storageObject.create.mockImplementation((async ({ data }: any) => ({
+        ...mockStorageObject,
+        ...data,
+      })) as any);
+    });
+
+    const limits = (maxFileSize?: number, allowedMimeTypes?: string[]) =>
+      usePartSize(10485760, {
+        ...(maxFileSize !== undefined && { 'storage.maxFileSize': maxFileSize }),
+        ...(allowedMimeTypes && { 'storage.allowedMimeTypes': allowedMimeTypes }),
+      });
+
+    const file = (filename: string, mimetype: string, chunks: Array<Buffer | string>) => ({
+      filename,
+      mimetype,
+      file: Readable.from(chunks.map((c) => Buffer.from(c as any))) as Readable & { truncated?: boolean },
+    });
+
+    const refusal = async (promise: Promise<unknown>) => {
+      const error: any = await promise.then(
+        () => {
+          throw new Error('expected a refusal');
+        },
+        (e) => e,
+      );
+      return { status: error.getStatus?.(), ...error.getResponse?.() };
+    };
+
+    describe('simpleUpload', () => {
+      it('stores the detected type, the real size and the canonical extension', async () => {
+        await service.simpleUpload(file('photo.jpg', 'text/html', [PNG_HEAD]), testUserId);
+
+        const { data } = mockPrisma.storageObject.create.mock.calls[0][0] as any;
+        expect(data.mimeType).toBe('image/png');
+        expect(data.size).toBe(BigInt(PNG_HEAD.length));
+        expect(data.storageKey).toMatch(/^uploads\/\d+\/[0-9a-f-]{36}\.png$/);
+        expect(mockStorageProvider.upload).toHaveBeenCalledWith(data.storageKey, expect.anything(), {
+          mimeType: 'image/png',
+        });
+        expect(stored).toEqual(PNG_HEAD);
+      });
+
+      it('passes on the whole content when it is longer than the head', async () => {
+        const chunks = ['a'.repeat(5000), 'b'.repeat(5000), 'c'.repeat(5000)];
+        await service.simpleUpload(file('rows.csv', 'text/csv', chunks), testUserId);
+
+        expect(stored.toString()).toBe(chunks.join(''));
+        expect((mockPrisma.storageObject.create.mock.calls[0][0] as any).data.size).toBe(BigInt(15000));
+      });
+
+      it.each([
+        ['unknown content', file('tool.exe', 'application/x-msdownload', ['MZ\0\0']), 'unknown_content'],
+        ['a type that is not allowed', file('a.zip', 'application/zip', [Buffer.from([0x50, 0x4b, 3, 4])]), 'not_allowed'],
+      ])('refuses %s with 415 before storing anything', async (_name, upload, reason) => {
+        await expect(refusal(service.simpleUpload(upload, testUserId))).resolves.toMatchObject({
+          status: 415,
+          code: 'FILE_TYPE_NOT_ALLOWED',
+          details: { reason },
+        });
+        expect(mockStorageProvider.upload).not.toHaveBeenCalled();
+        expect(mockPrisma.storageObject.create).not.toHaveBeenCalled();
+      });
+
+      it('refuses with 413 before storing when the leading bytes are already over the limit', async () => {
+        limits(10);
+        await expect(
+          refusal(service.simpleUpload(file('rows.csv', 'text/csv', ['x'.repeat(11)]), testUserId)),
+        ).resolves.toMatchObject({ status: 413, code: 'FILE_TOO_LARGE', details: { maxBytes: 10 } });
+        expect(mockStorageProvider.upload).not.toHaveBeenCalled();
+      });
+
+      it('accepts a file of exactly the limit', async () => {
+        limits(9000);
+        await service.simpleUpload(file('rows.csv', 'text/csv', ['x'.repeat(8192), 'y'.repeat(808)]), testUserId);
+        expect(mockPrisma.storageObject.create).toHaveBeenCalled();
+      });
+
+      it('refuses with 413 while streaming, deletes the object and creates no row', async () => {
+        limits(10000);
+        await expect(
+          refusal(service.simpleUpload(file('rows.csv', 'text/csv', ['x'.repeat(8192), 'y'.repeat(5000)]), testUserId)),
+        ).resolves.toMatchObject({ status: 413, code: 'FILE_TOO_LARGE' });
+        const key = mockStorageProvider.upload.mock.calls[0][0];
+        expect(mockStorageProvider.delete).toHaveBeenCalledWith(key);
+        expect(mockPrisma.storageObject.create).not.toHaveBeenCalled();
+        expect(mockPrisma.auditEvent.create).not.toHaveBeenCalled();
+      });
+
+      it('refuses a stream the multipart parser cut, and deletes the object', async () => {
+        const upload = file('rows.csv', 'text/csv', ['a,b\n']);
+        upload.file.truncated = true;
+
+        await expect(refusal(service.simpleUpload(upload, testUserId))).resolves.toMatchObject({
+          status: 413,
+          code: 'FILE_TOO_LARGE',
+          details: { maxBytes: 100 * 1024 * 1024 },
+        });
+        expect(mockStorageProvider.delete).toHaveBeenCalledWith(mockStorageProvider.upload.mock.calls[0][0]);
+        expect(mockPrisma.storageObject.create).not.toHaveBeenCalled();
+      });
+
+      it('deletes the object when the row cannot be created', async () => {
+        mockPrisma.storageObject.create.mockRejectedValue(new Error('db down'));
+
+        await expect(service.simpleUpload(file('rows.csv', 'text/csv', ['a,b\n']), testUserId)).rejects.toThrow(
+          'db down',
+        );
+        expect(mockStorageProvider.delete).toHaveBeenCalledWith(mockStorageProvider.upload.mock.calls[0][0]);
+      });
+
+      it('rethrows a provider error as it is', async () => {
+        const failure = new Error('s3 unavailable');
+        mockStorageProvider.upload.mockRejectedValue(failure);
+
+        await expect(service.simpleUpload(file('rows.csv', 'text/csv', ['a,b\n']), testUserId)).rejects.toBe(failure);
+        expect(mockPrisma.storageObject.create).not.toHaveBeenCalled();
+      });
+    });
+
+    describe('initUpload', () => {
+      const nothingHappened = () => {
+        expect(mockStorageProvider.initMultipartUpload).not.toHaveBeenCalled();
+        expect(mockPrisma.storageObject.create).not.toHaveBeenCalled();
+      };
+
+      it('refuses a declared size over the limit with 413', async () => {
+        limits(1000);
+        await expect(
+          refusal(service.initUpload({ name: 'a.pdf', size: 1001, mimeType: 'application/pdf' }, testUserId)),
+        ).resolves.toMatchObject({
+          status: 413,
+          code: 'FILE_TOO_LARGE',
+          details: { maxBytes: 1000, sizeBytes: 1001 },
+        });
+        nothingHappened();
+      });
+
+      it.each([
+        ['tool.exe', 'application/octet-stream', 'unknown_extension'],
+        ['a.pdf', 'image/png', 'declared_mismatch'],
+        ['clip.mp4', 'video/mp4', 'not_allowed'],
+      ])('refuses %s declared %s with 415', async (name, mimeType, reason) => {
+        await expect(
+          refusal(service.initUpload({ name, size: 100, mimeType }, testUserId)),
+        ).resolves.toMatchObject({ status: 415, code: 'FILE_TYPE_NOT_ALLOWED', details: { reason } });
+        nothingHappened();
+      });
+
+      it('stores text/csv for a .csv declared as octet-stream', async () => {
+        await service.initUpload({ name: 'rows.csv', size: 100, mimeType: 'application/octet-stream' }, testUserId);
+
+        expect((mockPrisma.storageObject.create.mock.calls[0][0] as any).data.mimeType).toBe('text/csv');
+        expect(mockStorageProvider.initMultipartUpload).toHaveBeenCalledWith(expect.stringMatching(/\.csv$/), {
+          mimeType: 'text/csv',
+        });
+      });
+    });
+
+    describe('completeUpload', () => {
+      const pending = {
+        ...mockStorageObject,
+        status: 'pending',
+        s3UploadId: 'upload-1',
+        size: BigInt(100),
+        chunks: [],
+      };
+      const dto = { parts: [{ partNumber: 1, eTag: 'e1' }] };
+
+      beforeEach(() => {
+        mockPrisma.storageObject.findUnique.mockResolvedValue(pending as any);
+        mockPrisma.storageObject.update.mockResolvedValue(pending as any);
+        mockStorageProvider.getSize.mockResolvedValue(100);
+        mockStorageProvider.readHead.mockResolvedValue(Buffer.from('%PDF-1.7\n'));
+      });
+
+      it('records the verified size and type', async () => {
+        await service.completeUpload(pending.id, dto, testUserId);
+
+        expect(mockStorageProvider.readHead).toHaveBeenCalledWith(pending.storageKey, 100);
+        expect(mockPrisma.storageObject.update).toHaveBeenCalledWith({
+          where: { id: pending.id },
+          data: { status: 'processing', size: BigInt(100), mimeType: 'application/pdf' },
+        });
+        expect(mockStorageProvider.delete).not.toHaveBeenCalled();
+      });
+
+      it.each<[string, () => void, number, string]>([
+        ['the size is unknown', () => mockStorageProvider.getSize.mockResolvedValue(null), 400, 'UPLOAD_NOT_FOUND'],
+        ['the file is over the limit', () => limits(50), 413, 'FILE_TOO_LARGE'],
+        ['the size is not the declared one', () => mockStorageProvider.getSize.mockResolvedValue(99), 400, 'FILE_SIZE_MISMATCH'],
+        ['the content is a PNG on a .pdf upload', () => mockStorageProvider.readHead.mockResolvedValue(PNG_HEAD), 415, 'FILE_TYPE_NOT_ALLOWED'],
+        ['the content is unknown', () => mockStorageProvider.readHead.mockResolvedValue(Buffer.from('MZ\0\0')), 415, 'FILE_TYPE_NOT_ALLOWED'],
+        ['the type is no longer allowed', () => limits(undefined, ['text/csv']), 415, 'FILE_TYPE_NOT_ALLOWED'],
+      ])('removes the object and the row and audits when %s', async (_name, arrange, status, code) => {
+        arrange();
+
+        await expect(refusal(service.completeUpload(pending.id, dto, testUserId))).resolves.toMatchObject({
+          status,
+          code,
+        });
+        expect(mockStorageProvider.delete).toHaveBeenCalledWith(pending.storageKey);
+        expect(mockPrisma.storageObject.delete).toHaveBeenCalledWith({ where: { id: pending.id } });
+        expect(mockPrisma.storageObject.update).not.toHaveBeenCalled();
+        expect(mockPrisma.auditEvent.create).toHaveBeenCalledWith({
+          data: expect.objectContaining({
+            actorUserId: testUserId,
+            action: 'storage:upload:rejected',
+            targetId: pending.id,
+            meta: expect.objectContaining({ code, removedFromStorage: true }),
+          }),
+        });
+        expect(mockEventEmitter.emit).not.toHaveBeenCalled();
+      });
+
+      it('keeps the row as failed when storage cannot delete the object', async () => {
+        mockStorageProvider.getSize.mockResolvedValue(99);
+        mockStorageProvider.delete.mockRejectedValue(new Error('no'));
+
+        await expect(refusal(service.completeUpload(pending.id, dto, testUserId))).resolves.toMatchObject({
+          code: 'FILE_SIZE_MISMATCH',
+        });
+        expect(mockPrisma.storageObject.delete).not.toHaveBeenCalled();
+        expect(mockPrisma.storageObject.update).toHaveBeenCalledWith({
+          where: { id: pending.id },
+          data: { status: 'failed' },
+        });
+      });
+
+      it('gives the caller the refusal even when the clean-up fails', async () => {
+        mockStorageProvider.getSize.mockResolvedValue(99);
+        mockPrisma.storageObject.delete.mockRejectedValue(new Error('db down'));
+
+        await expect(refusal(service.completeUpload(pending.id, dto, testUserId))).resolves.toMatchObject({
+          code: 'FILE_SIZE_MISMATCH',
+        });
+      });
+
+      it.each(['getSize', 'readHead'] as const)('refuses the upload when %s throws', async (method) => {
+        mockStorageProvider[method].mockRejectedValue(new Error('storage down'));
+
+        await expect(service.completeUpload(pending.id, dto, testUserId)).rejects.toThrow('storage down');
+        expect(mockPrisma.storageObject.update).not.toHaveBeenCalled();
+        expect(mockStorageProvider.delete).toHaveBeenCalledWith(pending.storageKey);
+        expect(mockPrisma.auditEvent.create).toHaveBeenCalledWith({
+          data: expect.objectContaining({
+            action: 'storage:upload:rejected',
+            meta: expect.objectContaining({ code: 'VERIFICATION_FAILED' }),
+          }),
+        });
       });
     });
   });

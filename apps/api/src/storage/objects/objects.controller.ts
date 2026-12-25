@@ -216,12 +216,37 @@ export class ObjectsController {
   @Post('upload/init')
   @ApiOperation({
     summary: 'Initialize resumable upload',
-    description: 'Start a multipart upload for large files',
+    description:
+      'Start a multipart upload for large files. The declared size must be within MAX_FILE_SIZE. ' +
+      'The type is the one the file extension names; the declared `mimeType` must agree with it ' +
+      '(or be `application/octet-stream`) and the type must be on ALLOWED_MIME_TYPES. ' +
+      'The content is checked when the upload is completed.',
+  })
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: ['name', 'size', 'mimeType'],
+      properties: {
+        name: { type: 'string', maxLength: 255, example: 'orders.csv' },
+        size: { type: 'integer', minimum: 1, description: 'Size of the file in bytes' },
+        mimeType: { type: 'string', example: 'text/csv' },
+      },
+    },
   })
   @ApiResponse({
     status: 201,
     description: 'Upload initialized successfully',
     type: Object,
+  })
+  @ApiResponse({
+    status: 413,
+    description: 'FILE_TOO_LARGE - the declared size is over the limit (`details.maxBytes`)',
+  })
+  @ApiResponse({
+    status: 415,
+    description:
+      'FILE_TYPE_NOT_ALLOWED - the extension names no known type, the declared type does not agree with it, ' +
+      'or the type is not allowed (`details.reason`, `details.allowedTypes`)',
   })
   async initUpload(
     @Body(new ZodValidationPipe(initUploadSchema)) dto: InitUploadDto,
@@ -258,12 +283,29 @@ export class ObjectsController {
   @Post(':id/upload/complete')
   @ApiOperation({
     summary: 'Complete resumable upload',
-    description: 'Finalize a multipart upload after all parts are uploaded',
+    description:
+      'Finalize a multipart upload after all parts are uploaded. The stored file is then checked: ' +
+      'its size against MAX_FILE_SIZE and the size declared at init, and its leading bytes against ' +
+      'the type the upload was started with. A refused upload is removed from storage and its record deleted.',
   })
   @ApiResponse({
     status: 200,
-    description: 'Upload completed successfully',
+    description: 'Upload completed successfully; `size` and `mimeType` are the verified ones',
     type: Object,
+  })
+  @ApiResponse({
+    status: 400,
+    description:
+      'FILE_SIZE_MISMATCH - the stored file does not have the declared size; ' +
+      'UPLOAD_NOT_FOUND - no file was found in storage',
+  })
+  @ApiResponse({
+    status: 413,
+    description: 'FILE_TOO_LARGE - the stored file is over the limit',
+  })
+  @ApiResponse({
+    status: 415,
+    description: 'FILE_TYPE_NOT_ALLOWED - the content is not of the type the upload was started with, or the type is no longer allowed',
   })
   async completeUpload(
     @Param('id') objectId: string,
@@ -303,7 +345,12 @@ export class ObjectsController {
   @Post()
   @ApiOperation({
     summary: 'Simple file upload',
-    description: 'Direct upload for files under 100MB',
+    description:
+      'Direct upload for files up to 100MB (and MAX_FILE_SIZE when that is lower). ' +
+      'The type is determined from the content: the leading bytes for images, PDF, zip-based and ' +
+      'older Office files; for text formats such as CSV the content must be text and the extension ' +
+      'and declared type must agree. The determined type is stored, not the declared one, and it ' +
+      'must be on ALLOWED_MIME_TYPES. A refused file is not stored.',
   })
   @ApiConsumes('multipart/form-data')
   @ApiBody({
@@ -320,8 +367,22 @@ export class ObjectsController {
   })
   @ApiResponse({
     status: 201,
-    description: 'File uploaded successfully',
+    description: 'File uploaded successfully; `mimeType` is the determined type and `size` the stored size',
     type: Object,
+  })
+  @ApiResponse({
+    status: 400,
+    description: 'No file provided',
+  })
+  @ApiResponse({
+    status: 413,
+    description: 'FILE_TOO_LARGE - the file is over the limit (`details.maxBytes`)',
+  })
+  @ApiResponse({
+    status: 415,
+    description:
+      'FILE_TYPE_NOT_ALLOWED - the content is of no known type, does not match the extension or declared type, ' +
+      'or the type is not allowed (`details.reason`, `details.allowedTypes`)',
   })
   async simpleUpload(
     @Req() req: FastifyRequest,

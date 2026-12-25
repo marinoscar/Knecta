@@ -229,6 +229,8 @@ app auth test-login user@test.local -r contributor
 - `--open` - Open download URL in browser
 - `--force` - Delete without confirmation
 
+The API refuses a file over its size limit (413) or of a type it does not allow (415). By default it allows JPEG, PNG, GIF, WebP, PDF, CSV and Excel files (`docs/API.md`, "Upload limits").
+
 ### Folder Sync
 
 | Command | Description |

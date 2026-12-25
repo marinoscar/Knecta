@@ -80,7 +80,11 @@ export class DeviceAuthController {
     summary: 'Poll for device authorization',
     description:
       'Device polls this endpoint to check if the user has authorized the device. ' +
-      'Returns tokens when approved, or appropriate error codes while pending/denied/expired.',
+      'Returns tokens when approved. Every other outcome is status 400 with the RFC 8628 ' +
+      '(section 3.5) body `{ error, error_description }`, sent as is and not in the ' +
+      "API's usual error envelope: `authorization_pending` (keep polling), `slow_down` " +
+      '(wait 5 seconds longer between polls), `access_denied` and `expired_token` (stop), ' +
+      '`invalid_grant` (unknown device code) and `invalid_request`.',
   })
   @ApiResponse({
     status: 200,
@@ -90,7 +94,9 @@ export class DeviceAuthController {
   @ApiResponse({
     status: 400,
     description:
-      'Authorization pending, slow down, expired, or denied (see error field)',
+      'RFC 8628 error body `{ error, error_description }`, unchanged: `authorization_pending`, ' +
+      '`slow_down`, `access_denied`, `expired_token`, `invalid_grant` or `invalid_request`. ' +
+      'A request body without `deviceCode` is also 400, in the usual error envelope.',
     type: DeviceTokenErrorDto,
   })
   async pollToken(
@@ -189,7 +195,10 @@ export class DeviceAuthController {
   @ApiBearerAuth('JWT-auth')
   @ApiOperation({
     summary: 'List device sessions',
-    description: "Returns a paginated list of the current user's approved device sessions.",
+    description:
+      "Returns a paginated list of the current user's device sessions: devices that hold a " +
+      'live refresh token (status `approved`, `expiresAt` of that token) and codes approved ' +
+      'but not yet exchanged for tokens.',
   })
   @ApiQuery({
     name: 'page',
@@ -235,7 +244,10 @@ export class DeviceAuthController {
   @ApiBearerAuth('JWT-auth')
   @ApiOperation({
     summary: 'Revoke device session',
-    description: 'Revokes a specific device session for the current user.',
+    description:
+      'Revokes a device session of the current user: the code becomes `denied` and every ' +
+      'refresh token issued for it is revoked, so the device cannot refresh again (an access ' +
+      'token it already holds lives until it expires). Audited `auth.device_session_revoked`.',
   })
   @ApiResponse({
     status: 200,

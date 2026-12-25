@@ -53,6 +53,7 @@ model DeviceCode {
   expiresAt  DateTime         @map("expires_at")
   createdAt  DateTime         @default(now())
   updatedAt  DateTime         @updatedAt
+  refreshTokens RefreshToken[] // Tokens issued for this device (device_code_id)
 }
 
 enum DeviceCodeStatus {
@@ -65,7 +66,7 @@ enum DeviceCodeStatus {
 
 ## API Endpoints
 
-### 1. POST /api/auth/activate/code (Public)
+### 1. POST /api/auth/device/code (Public)
 
 Generates a new device code pair to initiate the authorization flow.
 
@@ -93,7 +94,7 @@ Generates a new device code pair to initiate the authorization flow.
 }
 ```
 
-### 2. POST /api/auth/activate/token (Public)
+### 2. POST /api/auth/device/token (Public)
 
 Device polls this endpoint to check authorization status.
 
@@ -135,8 +136,11 @@ Device polls this endpoint to check authorization status.
 **Other Error Codes:**
 - `expired_token` - The device code has expired
 - `access_denied` - User denied the authorization request
+- `invalid_grant` - Unknown device code
 
-### 3. GET /api/auth/activate/activate (Authenticated)
+Every error is status 400 with the RFC 8628 body `{ error, error_description }`, sent as is (`RawBodyHttpException`), not in the API's usual error envelope.
+
+### 3. GET /api/auth/device/activate (Authenticated)
 
 Returns information for the device activation page.
 
@@ -166,7 +170,7 @@ Returns information for the device activation page.
 }
 ```
 
-### 4. POST /api/auth/activate/authorize (Authenticated)
+### 4. POST /api/auth/device/authorize (Authenticated)
 
 User approves or denies a device authorization request.
 
@@ -188,9 +192,9 @@ User approves or denies a device authorization request.
 }
 ```
 
-### 5. GET /api/auth/activate/sessions (Authenticated)
+### 5. GET /api/auth/device/sessions (Authenticated)
 
-Lists the user's approved device sessions.
+Lists the user's device sessions: devices that hold a live refresh token (status `approved`, `expiresAt` of that token) and codes approved but not yet exchanged.
 
 **Query Parameters:**
 - `page` (optional): Page number (default: 1)
@@ -219,9 +223,9 @@ Lists the user's approved device sessions.
 }
 ```
 
-### 6. DELETE /api/auth/activate/sessions/:id (Authenticated)
+### 6. DELETE /api/auth/device/sessions/:id (Authenticated)
 
-Revokes a specific device session.
+Revokes a device session: the code becomes `denied` and every refresh token issued for it is revoked in one transaction (audited `auth.device_session_revoked`). The refresh token carries `device_code_id` across rotation; a refresh from a revoked device is 401 and signs the user out nowhere else. An access token already issued works until it expires, and tokens issued before the migration `20261224170000_refresh_token_device_code` have no link.
 
 **Response:**
 ```json
@@ -267,6 +271,8 @@ Runs daily at 2 AM to remove:
 - Expired device codes
 - Codes marked as expired more than 24 hours ago
 
+A code is kept while a refresh token that has not expired points at it.
+
 ## Integration Examples
 
 ### CLI Tool Example
@@ -274,7 +280,7 @@ Runs daily at 2 AM to remove:
 ```typescript
 // 1. Request device code
 const { deviceCode, userCode, verificationUri, interval } =
-  await fetch('/api/auth/activate/code', { method: 'POST' }).then(r => r.json());
+  await fetch('/api/auth/device/code', { method: 'POST' }).then(r => r.json());
 
 console.log(`Please visit ${verificationUri}`);
 console.log(`Enter code: ${userCode}`);
@@ -283,21 +289,20 @@ console.log(`Enter code: ${userCode}`);
 while (true) {
   await sleep(interval * 1000);
 
-  try {
-    const tokens = await fetch('/api/auth/activate/token', {
-      method: 'POST',
-      body: JSON.stringify({ deviceCode })
-    }).then(r => r.json());
+  const response = await fetch('/api/auth/device/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ deviceCode })
+  });
+  const body = await response.json();
 
-    // Success! Store tokens
+  if (response.ok) {
+    // Success! Store body.data
     console.log('Authorized!');
     break;
-  } catch (error) {
-    if (error.error === 'authorization_pending') {
-      continue; // Keep polling
-    }
-    throw error;
   }
+  if (body.error === 'authorization_pending') continue; // Keep polling
+  throw new Error(body.error); // access_denied, expired_token, ...
 }
 ```
 
@@ -310,13 +315,13 @@ const code = searchParams.get('code');
 
 // Fetch device info
 const deviceInfo = await fetch(
-  `/api/auth/activate/activate?code=${code}`,
+  `/api/auth/device/activate?code=${code}`,
   { headers: { Authorization: `Bearer ${accessToken}` } }
 ).then(r => r.json());
 
 // Display device info and approval UI
 // On approve:
-await fetch('/api/auth/activate/authorize', {
+await fetch('/api/auth/device/authorize', {
   method: 'POST',
   headers: { Authorization: `Bearer ${accessToken}` },
   body: JSON.stringify({
@@ -336,7 +341,7 @@ The module follows RFC 8628 error codes for consistency:
 | `slow_down` | 400 | Polling too fast |
 | `expired_token` | 400 | Device code expired |
 | `access_denied` | 400 | User denied authorization |
-| `invalid_grant` | 401 | Invalid device code |
+| `invalid_grant` | 400 | Invalid device code |
 
 ## Testing
 
@@ -344,7 +349,7 @@ The module follows RFC 8628 error codes for consistency:
 
 1. Generate a device code:
 ```bash
-curl -X POST http://localhost:8319/api/auth/activate/code \
+curl -X POST http://localhost:8319/api/auth/device/code \
   -H "Content-Type: application/json" \
   -d '{"clientInfo": {"deviceName": "Test CLI"}}'
 ```
@@ -353,7 +358,7 @@ curl -X POST http://localhost:8319/api/auth/activate/code \
 
 3. Poll for tokens:
 ```bash
-curl -X POST http://localhost:8319/api/auth/activate/token \
+curl -X POST http://localhost:8319/api/auth/device/token \
   -H "Content-Type: application/json" \
   -d '{"deviceCode": "YOUR_DEVICE_CODE"}'
 ```
