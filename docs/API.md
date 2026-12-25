@@ -3860,7 +3860,8 @@ Full behaviour: [`docs/specs/DATA_AGENT.md`](specs/DATA_AGENT.md). All routes ar
 | PATCH | `/chats/:id` | `data_agent:write` | Rename |
 | DELETE | `/chats/:id` | `data_agent:delete` | 204 |
 | POST | `/chats/:id/messages` | `data_agent:write` | Creates the user message and a pending assistant message. Body `{ content, mode? }`: `mode` is `standard` (default) or `deep_research` (DA4.15) |
-| POST | `/chats/:chatId/messages/:messageId/stream` | `data_agent:write` | Runs the agent and streams SSE events (below); a `deep_research` message runs the research graph |
+| POST | `/chats/:chatId/messages/:messageId/stream` | `data_agent:write` | Runs the agent and streams SSE events (below); a `deep_research` message runs the research graph. 409 `ANSWER_IN_PROGRESS` when the message is claimed or has ended |
+| POST | `/chats/:chatId/messages/:messageId/stop` | `data_agent:write` | Chat owner: stop an answer that is being written; it ends `cancelled` (below) |
 | POST | `/chats/:chatId/messages/:messageId/answer-now` | `data_agent:write` | Chat owner: stop a running Deep research answer and write the report from what it found (below) |
 | GET | `/features` | `data_agent:read` | Which Data Agent features are on (below) |
 | GET | `/chats/:chatId/messages/:messageId/traces` | `data_agent:read` | LLM traces of one answer, ordered by call index |
@@ -3893,7 +3894,7 @@ The caller's own chats, paginated. Benchmark trial chats (`benchmark_id` set) an
 }
 ```
 
-`lastAnswer` (HOME.8) is the outcome of the chat's last assistant message, or `null` for a chat with no answer yet. It has the same shape and rules as `recentChats[].lastAnswer` of [`GET /home/summary`](#get-homesummary) (`status`: `running`, `answered`, `cannot_answer`, `clarification`, `failed`; `mode`: `standard` or `deep_research`; `verified`; `caveatCount`). It is derived from the message's status and metadata only; neither the message text nor its metadata is returned. The last answers of the whole page are read in the same query as the chats (no query per chat).
+`lastAnswer` (HOME.8) is the outcome of the chat's last assistant message, or `null` for a chat with no answer yet. It has the same shape and rules as `recentChats[].lastAnswer` of [`GET /home/summary`](#get-homesummary) (`status`: `running`, `answered`, `cannot_answer`, `clarification`, `failed`, `stopped`; `mode`: `standard` or `deep_research`; `verified`; `caveatCount`). It is derived from the message's status and metadata only; neither the message text nor its metadata is returned. The last answers of the whole page are read in the same query as the chats (no query per chat).
 
 #### Activity events and the model call time limit (DA5.1)
 
@@ -3901,7 +3902,7 @@ Specified in [`docs/specs/DATA_AGENT.md`](specs/DATA_AGENT.md) section 11.
 
 - **Stream.** The stream sends `activity` events: `{ "type": "activity", "phase": "router", "kind": "llm_field", "detail": { "callIndex": 0, "field": "route", "summary": "simple" }, "atMs": 812 }`, with `subQuestionId` inside a Deep research sub-question. Kinds: `context_read`, `datasets_found`, `joins_resolved`, `examples_matched`, `llm_sent`, `llm_first_token`, `llm_thinking`, `llm_field`, `llm_slow`, `llm_retry`, `llm_timeout`, and in Deep research `concept_lookup`, `data_located`, `combine_started`, `corroboration_checked`. `detail` holds names, counts, enum values and timings, never SQL text or a value. Off with `dataAgent.activity.enabled: false`.
 - **Time limit.** When a model call's last attempt passes `dataAgent.llm.callTimeoutSeconds`, the stream sends `activity` `llm_timeout`, then `message_error` `{ "code": "llm_timeout", "phase": "router", "message": "The model did not reply within 120 s while understanding the question. No answer was produced. Please try again." }`; the message is stored `failed` with `metadata.error` and `metadata.reason` `llm_timeout`, `failedPhase` and `limitSeconds`.
-- **Stored.** `metadata.activity` (at most 200 events) on a finished message, for the owner only: not on benchmark trials, not in `GET /data-agent/share/:shareToken`, not in the MCP `ask_question` result.
+- **Stored.** `metadata.activity` (at most 200 events) on a finished message, and on one that is still `generating` (written when the phase changes, at most once a second, #817), for the owner only: not on benchmark trials, not in `GET /data-agent/share/:shareToken`, not in the MCP `ask_question` result.
 
 #### Deep research (DA4.15)
 
@@ -3979,7 +3980,7 @@ Benchmark trial chats are excluded from all three. The list and the export also 
 |---|---|
 | `from` | ISO 8601 date and time with a time zone (`Z` or an offset). Answers created at or after it (inclusive) |
 | `to` | the same form. Answers created before it (exclusive). Must be after `from` |
-| `outcome` | `answer`, `clarification`, `cannot_answer`, `error` |
+| `outcome` | `answer`, `clarification`, `cannot_answer`, `error`, `stopped` |
 | `mode` | `standard`, `deep_research` |
 | `rating` | `up`, `down`, `none` (no feedback). An answer with any `down` feedback is `down`; else any `up` makes it `up` |
 | `signal` | one signal code: `repair_used`, `fallback_taken`, `stream_fallback`, `llm_retry`, `llm_timeout`, `slow_call`, `result_truncated`, `guard_fired`, `check_inconclusive`, `clarification_asked`, `cannot_answer`, `budget_exhausted` |
@@ -4004,7 +4005,7 @@ Benchmark trial chats are excluded from all three. The list and the export also 
 | `messageId`, `chatId`, `userId` | ids; `userId` is the chat's owner |
 | `createdAt` | when the answer was created |
 | `mode` | `standard` or `deep_research` |
-| `outcome` | `answer`, `clarification`, `cannot_answer`, `error` |
+| `outcome` | `answer`, `clarification`, `cannot_answer`, `error`, `stopped` |
 | `status` | the stored message status |
 | `tier` | routing tier, or null |
 | `durationMs` | or null |
@@ -4093,7 +4094,7 @@ The chat owner rates a finished assistant message. One feedback per message and 
 
 #### Answer audit (DA4.18)
 
-Every assistant message that ends, in the web chat or through the MCP `ask_question` tool, writes one audit event `data_agent.answer_completed` (`targetType: data_chat_message`, actor: the chat owner) with `{ chatId, messageId, ontologyId, mode, outcome, tier, llmCalls, durationMs }`. `mode` is `standard` or `deep_research`; `outcome` `answer`, `clarification`, `cannot_answer` or `error`; `tier` the routing tier (or null). Never the question, the answer, SQL or a value. Benchmark trial chats are not audited; a failed audit write never fails the answer. An answer ended as [interrupted or abandoned](specs/DATA_AGENT.md#interrupted-answers-819) writes `data_agent.answer_interrupted` instead (no actor; `{ messageId, chatId, ontologyId, code }`).
+Every assistant message that ends, in the web chat or through the MCP `ask_question` tool, writes one audit event `data_agent.answer_completed` (`targetType: data_chat_message`, actor: the chat owner) with `{ chatId, messageId, ontologyId, mode, outcome, tier, llmCalls, durationMs }`. `mode` is `standard` or `deep_research`; `outcome` `answer`, `clarification`, `cannot_answer`, `error` or `stopped`; `tier` the routing tier (or null). Never the question, the answer, SQL or a value. Benchmark trial chats are not audited; a failed audit write never fails the answer. An answer ended as [interrupted or abandoned](specs/DATA_AGENT.md#interrupted-answers-819) writes `data_agent.answer_interrupted` instead (no actor; `{ messageId, chatId, ontologyId, code }`). An accepted [stop](#post-data-agentchatschatidmessagesmessageidstop) also writes `data_agent.answer_stopped` (actor: the person who stopped it; `{ chatId, messageId }`).
 
 #### Data Agent settings
 Behaviour of the agent is tuned through `PUT` and `PATCH /api/system-settings` (`system_settings:write`):
@@ -4126,6 +4127,16 @@ Run the agent for a pending assistant message and stream its progress as Server-
 
 **Permission:** `data_agent:write` (chat owner)
 
+**Refused before the stream opens** (a plain JSON response, #817):
+
+| Status | When | The message |
+|--------|------|-------------|
+| 404 | The chat is unknown or belongs to another user | unchanged |
+| 409 `ONTOLOGY_NOT_AVAILABLE` | The chat's ontology is switched off or being deleted | ends `failed` with `metadata.error` `setup_failed`, unless another request already claimed it |
+| 409 `ANSWER_IN_PROGRESS` | Another request claimed the message, it has ended, or it is not a message of this chat | unchanged. Read the chat (`GET /data-agent/chats/:id`) to follow it |
+
+**An answer that cannot start (#817).** When the request ends after the claim without an answer, the message is stored `failed`, with a sentence as its content and a code in `metadata.error`: `no_user_message` (the chat holds no question) or `setup_failed` (anything else that stopped the run before it could store its own end, such as an ontology that is not ready). The open stream sends `message_error`.
+
 **Answer events (DA2.10):**
 
 | Event | Payload | Notes |
@@ -4133,7 +4144,7 @@ Run the agent for a pending assistant message and stream its progress as Server-
 | `step_result` | `{ stepId, columns: string[], rows: (string\|number\|boolean\|null)[][], rowCount, truncated }` | Sent as soon as a SQL step's query returns. `rows` holds at most the first 50 rows; `rowCount` is the full count and `truncated` is true when rows were cut. Values are JSON-safe (big integers and dates as strings). |
 | `message_chunk` | `{ content: string }` | A text delta of the answer as the Explainer writes it. Concatenated in order, the deltas equal the following `text`. |
 | `text` | `{ content: string }` | The full answer. Always sent, so a client that ignores `message_chunk` still works; a client that shows chunks replaces them with this (after a mid-stream fallback the deltas may be only a partial answer). |
-| `message_complete` | `{ content, metadata, status? }` | Final content and metadata, as stored. A data answer's `metadata.evidence` is the evidence receipt (DA4.4): metrics with fingerprint and `verbatim`/`adapted` usage, datasets, columns, declared joins, filters, time window, grain, queries, the verified query used, checks, caveats, and `source` (`parsed_sql` or `declared`). It is built in code from the SQL that ran and is absent on conversational, clarification and cannot-answer messages. `metadata.guards.metricConformance` is `{ checked, verbatim, adapted }`. Each step of `metadata.stepResults` that ran a query also has (DA4.21) `columns: [{ name, label, type }]` (`label`: the field's label from the dataset YAML of the context pack, else the name; `type`: `number`, `date`, `boolean` or `string`, inferred from the rows) and `sqlResult.rows` (the first 100 rows, JSON-safe); a `chartSpec` has `alternatives`, the chart types the same spec can be drawn as in the browser. All three are absent on older messages. `metadata.executedQueries` (DA4.20) lists every statement that ran, in run order: `{ id, stepId, subQuestionId, findingId, kind (answer, reconcile, probe, corroboration, combine), origin (model, compiled, repaired, code), engine (warehouse, duckdb), dialect, sql, runnableOnSource, standaloneSql?, rowCount, truncated, durationMs, executedAt, error? }`, where `sql` is exactly the text sent to the engine after any repair; the evidence receipt's `queries[].queryId` names these ids. Absent on older messages. `metadata.followUps` (DA4.22) holds at most 3 `{ text, kind }` (`drill`, `compare`, `detail`) built in code from the evidence and the context pack; absent when none can be built or `dataAgent.suggestions.enabled` is off. See `docs/specs/DATA_AGENT.md`, sections 8 and 11, and "Frontend". |
+| `message_complete` | `{ content, metadata, status? }` | Final content and metadata, as stored. `status` is `clarification_needed`, or `cancelled` for a stopped answer. A data answer's `metadata.evidence` is the evidence receipt (DA4.4): metrics with fingerprint and `verbatim`/`adapted` usage, datasets, columns, declared joins, filters, time window, grain, queries, the verified query used, checks, caveats, and `source` (`parsed_sql` or `declared`). It is built in code from the SQL that ran and is absent on conversational, clarification and cannot-answer messages. `metadata.guards.metricConformance` is `{ checked, verbatim, adapted }`. Each step of `metadata.stepResults` that ran a query also has (DA4.21) `columns: [{ name, label, type }]` (`label`: the field's label from the dataset YAML of the context pack, else the name; `type`: `number`, `date`, `boolean` or `string`, inferred from the rows) and `sqlResult.rows` (the first 100 rows, JSON-safe); a `chartSpec` has `alternatives`, the chart types the same spec can be drawn as in the browser. All three are absent on older messages. `metadata.executedQueries` (DA4.20) lists every statement that ran, in run order: `{ id, stepId, subQuestionId, findingId, kind (answer, reconcile, probe, corroboration, combine), origin (model, compiled, repaired, code), engine (warehouse, duckdb), dialect, sql, runnableOnSource, standaloneSql?, rowCount, truncated, durationMs, executedAt, error? }`, where `sql` is exactly the text sent to the engine after any repair; the evidence receipt's `queries[].queryId` names these ids. Absent on older messages. `metadata.followUps` (DA4.22) holds at most 3 `{ text, kind }` (`drill`, `compare`, `detail`) built in code from the evidence and the context pack; absent when none can be built or `dataAgent.suggestions.enabled` is off. See `docs/specs/DATA_AGENT.md`, sections 8 and 11, and "Frontend". |
 | `tool_end` (`name: "query_database"`) | `{ phase, stepId, name, result, warehouse, queryId?, executedQuery? }` | DA4.20: `queryId` and `executedQuery` (the `ExecutedQuery` above) of the statement that answered the step, so a client can list it before `message_complete`. A `tool_error` of a statement that reached the warehouse and failed carries them too. |
 
 **Answers across connections (#649).** A semantic model with several connections is answered in both modes. No new event type: the join step sends `tool_start`/`tool_end`/`tool_error` named `combine_findings`, then `tool_end` (`query_database`) and `step_result` for the joined result; the per-connection part steps send no `step_result`. `metadata` adds `sourcesUsed: [{ sourceKey, label }]` and `crossSource: true` (more than one), `sourceKey` on `stepResults[]` and `executedQueries[]` (a combine entry has `kind: "combine"`, engine `duckdb`, no `sourceKey`), and `partOf`/`combine` on steps. `metadata.cannotAnswer` is `{ reason, detail, sourceKeys? }` with `reason` one of `several_connections`, `connections_not_related`, `connection_link_not_checked`, `connection_unknown`, `cross_source_metric`, `input_truncated` or `combine_failed`. The absence of these fields means one connection. Details: `docs/specs/DATA_AGENT.md`, section 18.
@@ -4144,7 +4155,26 @@ Run the agent for a pending assistant message and stream its progress as Server-
 
 **Interrupted answers (#819).** An answer that the API stopped working on (restart or crash) is stored `failed` with `metadata.error` `interrupted`; one whose stream was not requested within 10 minutes, `abandoned`. A stream still open on an ended answer sends `message_error` `{ "code": "interrupted", "message": "Knecta restarted while this was running. Nothing is lost; try again." }`. See [`DATA_AGENT.md`](specs/DATA_AGENT.md#interrupted-answers-819).
 
+**A dropped connection** does not end the answer: the server goes on writing it. There is no resumable stream; read `GET /data-agent/chats/:id` until the message is no longer `generating`. While it is, `metadata.activity` holds the activity so far ([activity events](#activity-events-and-the-model-call-time-limit-da51)).
+
 The full list of progress events (phases, steps, tools, LLM calls) is in `docs/specs/DATA_AGENT.md`, section 11 "Events and message metadata". The stored message, shared chats and a reload show the final content only; chunks and early results are not stored.
+
+---
+
+#### POST /data-agent/chats/:chatId/messages/:messageId/stop
+Stop an answer that is being written, Standard or Deep research, on whichever API process writes it (#817). Closing the stream does not stop it.
+
+**Permission:** `data_agent:write` (chat owner). No body.
+
+**Response (202):** `{ "status": "stopping" }`
+
+The message ends with status `cancelled`. It keeps the answer text written so far, its activity, its token counts and the traces of its model calls; it has no evidence, executed queries, step results or research report. A Deep research answer usually has no text yet, unless its report was being written. The model call under way is aborted and no further model call or warehouse statement is started; a statement already running on the warehouse is not cancelled. The process that received the request stops its own run at once; another process sees the stored request within about 2 seconds. An answer that no stream request has claimed ends at once, with no `data_agent.answer_completed` event. A stop that arrives while the finished answer is being stored can come too late: the message then ends `complete`.
+
+An open stream of the message sends `message_complete` with `status: "cancelled"`. To get a report of what a Deep research answer found, use `answer-now` instead.
+
+**Error Cases:** 404 unknown chat or another user's; 409 `ANSWER_NOT_RUNNING` (the answer has ended, is not an answer of this chat, or is a benchmark trial).
+
+Audited `data_agent.answer_stopped` (ids only).
 
 ---
 
@@ -4857,6 +4887,7 @@ Derived by `deriveLastAnswer` (`apps/api/src/data-agent/utils/derive-last-answer
 | `status` | Message state |
 |----------|---------------|
 | `running` | The run has not ended (`generating`, `pending`, `streaming`) |
+| `stopped` | `cancelled`: the owner stopped the answer (#817) |
 | `answered` | `complete` with no `cannotAnswer` and no `error` in the metadata |
 | `cannot_answer` | `complete` with `cannotAnswer` in the metadata, or the `no_datasets` end |
 | `clarification` | `clarification_needed`: the agent asked questions |
