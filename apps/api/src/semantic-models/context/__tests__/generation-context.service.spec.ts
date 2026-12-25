@@ -7,6 +7,7 @@ import { HttpException, Logger } from '@nestjs/common';
 import { createFakePrisma } from '../../elements/__tests__/fake-prisma';
 import { shopModel } from '../../elements/__tests__/fixtures';
 import { GenerationContextService } from '../generation-context.service';
+import { storedRuns } from '../../runs/__tests__/helpers/stored-runs';
 import { SemanticModelRegenerationService } from '../../regeneration/regeneration.service';
 import { createPersistNode } from '../../agent/nodes/persist-model';
 
@@ -233,7 +234,7 @@ describe('regeneration runs read the generation context', () => {
   function regeneration(extra: Record<string, unknown> = {}) {
     const ctx = setup(extra);
     const models = { getRun: jest.fn(async (id: string) => ctx.store.semanticModelRun.rows.find((r: any) => r.id === id)) };
-    const service = new SemanticModelRegenerationService(ctx.store, {} as any, models as any, ctx.service);
+    const service = new SemanticModelRegenerationService(ctx.store, {} as any, models as any, ctx.service, storedRuns(ctx.store));
     const run = () => ctx.store.semanticModelRun.rows[0];
     const runAudit = () => ctx.audits().find((a: any) => a.action === 'semantic_models:run:create');
     return { ...ctx, regen: service, run, runAudit };

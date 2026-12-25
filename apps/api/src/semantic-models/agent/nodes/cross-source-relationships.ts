@@ -12,9 +12,9 @@
  */
 import { Logger } from '@nestjs/common';
 import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
-import type { SemanticModelsService } from '../../semantic-models.service';
 import { RunSource, connectionOfDataset, fallbackModelName, promptConnection, severalSources } from '../../sources/run-sources';
 import { ContextExceedsModelWindowError, PhaseWindow } from '../../context/context-window';
+import type { RunProgress } from '../run-progress';
 import type { AgentStateType } from '../state';
 import { buildCrossSourceRelationshipsPrompt } from '../prompts/cross-source-relationships-prompt';
 import { CrossSourceCandidate, SourceDataset, codeCandidates, proposalOf, sourceDatasets } from '../relationships/cross-source/candidates';
@@ -30,9 +30,6 @@ import { invokeStructured } from './verify-model';
 
 const logger = new Logger('CrossSourceRelationships');
 
-const STEP = 'cross_source_relationships';
-const LABEL = 'Relationships Across Connections';
-
 export interface CrossSourceOptions {
   /** `semanticModel.crossSource`. */
   enabled: boolean;
@@ -47,7 +44,7 @@ export interface CrossSourceOptions {
 export function createCrossSourceRelationshipsNode(
   llm: BaseChatModel,
   runner: CrossSourceProofRunner,
-  semanticModelsService: SemanticModelsService,
+  progress: RunProgress,
   runId: string,
   emitProgress: (event: object) => void,
   options: CrossSourceOptions,
@@ -87,7 +84,6 @@ export function createCrossSourceRelationshipsNode(
     const datasets = sourceDatasets(state.datasets, profiles, sources);
     if (!datasets.some((d) => d.inRun) || new Set(datasets.map((d) => d.sourceKey)).size < 2) return {};
     const signal = config?.signal;
-    emitProgress({ type: 'step_start', step: STEP, label: LABEL });
 
     const found = codeCandidates(datasets);
     const { answer, tokensUsed } = await select(state, datasets, found);
@@ -105,23 +101,10 @@ export function createCrossSourceRelationshipsNode(
         (overLimit > 0 ? `, ${overLimit} over the limit and not checked` : ''),
     });
 
-    const saveProgress = () =>
-      semanticModelsService
-        .updateRunProgress(runId, {
-          currentStep: STEP,
-          currentStepLabel: LABEL,
-          completedTables: state.datasets.length,
-          totalTables: state.selectedTables.length,
-          failedTables: state.failedTables,
-          percentComplete: 89,
-          tokensUsed,
-          tableStatus: [],
-          steps: [],
-        })
-        .catch(() => {});
-
     const names = new Set([...(state.relationships ?? []).map((r) => r.name), ...(state.relationshipOutcomes ?? []).map((o) => o.key)]);
     const proposals = candidates.map((c, i) => ({ candidate: c, proposal: proposalOf(c, `x${i + 1}`, state.datasets, names) }));
+    let checked = 0;
+    progress.counted('cross_source_relationships', checked, proposals.length);
     // One statement at a time per proof, each when its own connection has a free place
     const reads = new SourceReads();
     const limit = createConcurrencyLimiter(tableConcurrency());
@@ -149,7 +132,7 @@ export function createCrossSourceRelationshipsNode(
           outcome.fragment.to_columns = [...candidate.toColumns];
           logger.log(`Relationship ${proposal.name} between connections: ${proof.checkStatus}${proof.reasonCode ? ` ${proof.reasonCode}` : ''}`);
           emitProgress({ type: RELATIONSHIP_CHECKED, relationship: checkedRelationship(outcome) });
-          await saveProgress();
+          progress.counted('cross_source_relationships', ++checked, proposals.length);
           return outcome;
         }),
       ),
@@ -157,8 +140,6 @@ export function createCrossSourceRelationshipsNode(
 
     const { checks, reasons } = countChecks(outcomes);
     logger.log(`Relationships between connections in run ${runId}: ${checks.passed} passed, ${checks.inconclusive} inconclusive, ${checks.failed} rejected`);
-    await saveProgress();
-    emitProgress({ type: 'step_end', step: STEP });
 
     const bySource = (source: string) => candidates.filter((c) => c.source === source).length;
     return {

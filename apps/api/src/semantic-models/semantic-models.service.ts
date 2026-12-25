@@ -16,9 +16,11 @@ import { ModelQueryDto } from './dto/model-query.dto';
 import { UpdateModelDto } from './dto/update-model.dto';
 import { CreateRunDto } from './dto/create-run.dto';
 import { validateAndFixModel } from './agent/validation/structural-validator';
-import { buildErrorRunReport, mergeRunReport, summarizeStoredReport } from './agent/report/run-report';
+import { summarizeStoredReport } from './agent/report/run-report';
 import { endLiveRun } from './agent/run-cancellation';
-import { LiveSemanticRunsService } from './runs/live-semantic-runs.service';
+import { SemanticRunJobs } from './runs/semantic-run-jobs.service';
+import { runProgressView } from './runs/run-steps';
+import { JOB_STARTER_SELECT } from '../common/jobs/job-steps';
 import { announceModelChange } from './semantic-model-events';
 import { removeSemanticModel } from './semantic-model-removal';
 import { semanticModelExportFileName } from './export-file-name';
@@ -58,12 +60,18 @@ import {
   StoredRun,
 } from './sources/run-selection';
 
+/** Who started a run is part of its progress. */
+const RUN_INCLUDE = { createdByUser: JOB_STARTER_SELECT } as const;
+
 /** Every column of a run but its context parts: they can be megabytes, and no list shows them. */
-const RUN_LIST_SELECT = Object.fromEntries(
-  Object.values(Prisma.SemanticModelRunScalarFieldEnum)
-    .filter((column) => column !== 'contextParts')
-    .map((column) => [column, true]),
-) as Prisma.SemanticModelRunSelect;
+const RUN_LIST_SELECT = {
+  ...Object.fromEntries(
+    Object.values(Prisma.SemanticModelRunScalarFieldEnum)
+      .filter((column) => column !== 'contextParts')
+      .map((column) => [column, true]),
+  ),
+  ...RUN_INCLUDE,
+} as Prisma.SemanticModelRunSelect;
 
 /** A run as the lists read it: what its sources and the size of its context are told from. */
 type ListedRun = StoredRun & { id: string; semanticModelId: string | null; instructions: string | null };
@@ -112,7 +120,7 @@ export class SemanticModelsService {
     @Optional() private readonly events?: EventEmitter2,
     @Optional() private readonly systemSettings?: SystemSettingsService,
     @Optional() private readonly discovery?: DiscoveryService,
-    @Optional() private readonly liveRuns?: LiveSemanticRunsService,
+    @Optional() private readonly runs?: SemanticRunJobs,
   ) {}
 
   /**
@@ -571,14 +579,20 @@ export class SemanticModelsService {
     return this.mapListedRuns(runs);
   }
 
+  /** Creates and starts a run (`startRun`); the answer does not wait for its end. */
+  async createRun(dto: CreateRunDto, userId: string) {
+    return (await this.startRun(dto, userId)).run;
+  }
+
   /**
-   * Create a new semantic model run from a `selection` of tables, or from the
-   * older body with one connection and database. `trustedConnections` is for
+   * Create and start a new semantic model run from a `selection` of tables, or from the
+   * older body with one connection and database. `done` is its end, for a caller
+   * inside Knecta that waits for it. `trustedConnections` is for
    * callers inside Knecta that made the connection themselves (a benchmark
    * suite): it need not have been tested by a person. `allowTakenName` lets such
    * a caller build a new model next to the one of the same name it will replace.
    */
-  async createRun(dto: CreateRunDto, userId: string, options: { trustedConnections?: boolean; allowTakenName?: boolean } = {}) {
+  async startRun(dto: CreateRunDto, userId: string, options: { trustedConnections?: boolean; allowTakenName?: boolean } = {}) {
     // The DTO holds exactly one of the two forms
     const selection = normalizeSelection(dto.selection ?? selectionOfLegacyBody(dto as LegacySelection));
     assertSelectionSize(selection);
@@ -620,37 +634,36 @@ export class SemanticModelsService {
     // Create run
     const sources = sourcesOfSelection(selection);
     const plan = generationPlan(dto.description);
-    const run = await this.prisma.semanticModelRun.create({
+    const instructions = joinContextParts(contextParts);
+    const { run, done } = await this.runJobs().start({
+      userId,
+      severalConnections: sources.length > 1,
+      allowSecond: options.allowTakenName,
       data: {
         ...runSelectionColumns(selection),
         name: dto.name,
         // The joined text is what the agent reads; the parts become the model's when it is saved
-        instructions: joinContextParts(contextParts),
+        instructions,
         ...(contextParts.length > 0 ? { contextParts: contextParts as unknown as Prisma.InputJsonValue } : {}),
         ...(plan ? { plan } : {}),
-        status: 'pending',
-        createdByUserId: userId,
+      },
+      auditMeta: {
+        ...sources[0],
+        ...(sources.length > 1 ? { sources: sources.map((source) => ({ ...source })) } : {}),
+        contextParts: contextParts.length,
+        contextLength: instructions?.length ?? 0,
+        ...(dto.dataImportId ? { dataImportId: dto.dataImportId } : {}),
       },
     });
 
-    // Create audit event
-    await this.createAuditEvent(
-      userId,
-      'semantic_models:run:create',
-      'semantic_model_run',
-      run.id,
-      {
-        ...sources[0],
-        ...(sources.length > 1 ? { sources } : {}),
-        contextParts: contextParts.length,
-        contextLength: run.instructions?.length ?? 0,
-        ...(dto.dataImportId ? { dataImportId: dto.dataImportId } : {}),
-      },
-    );
-
     this.logger.log(`Semantic model run ${run.id} created by user ${userId}`);
 
-    return this.mapRun(run);
+    return { run: this.mapRun(run), done };
+  }
+
+  private runJobs(): SemanticRunJobs {
+    if (!this.runs) throw new Error('SemanticRunJobs is not available');
+    return this.runs;
   }
 
   /** The connections a run names; 404 for one that does not exist. */
@@ -714,6 +727,7 @@ export class SemanticModelsService {
   async getRun(runId: string) {
     const run = await this.prisma.semanticModelRun.findUnique({
       where: { id: runId },
+      include: RUN_INCLUDE,
     });
 
     if (!run) {
@@ -729,7 +743,7 @@ export class SemanticModelsService {
    * read of one run answers them. Never log them.
    */
   async getRunWithContext(runId: string) {
-    const run = await this.prisma.semanticModelRun.findUnique({ where: { id: runId } });
+    const run = await this.prisma.semanticModelRun.findUnique({ where: { id: runId }, include: RUN_INCLUDE });
     if (!run) throw new NotFoundException(`Semantic model run with ID ${runId} not found`);
     const contextParts = storedRunParts(run.contextParts);
     const [sources] = await describeRunSources(this.prisma, [run]);
@@ -760,125 +774,11 @@ export class SemanticModelsService {
   }
 
   /**
-   * Update the status of a run that has not ended. One that has (cancelled,
-   * or interrupted for a worker that was only slow) stays as it is.
-   */
-  async updateRunStatus(
-    runId: string,
-    status: string,
-    errorMessage?: string,
-  ) {
-    const run = await this.prisma.semanticModelRun.findUnique({
-      where: { id: runId },
-    });
-
-    if (!run) {
-      throw new NotFoundException(`Semantic model run with ID ${runId} not found`);
-    }
-
-    // SMQ.14: a cancelled run stays cancelled when the aborted graph reports an error
-    if (run.status === 'cancelled' && status === 'failed') {
-      return this.mapRun(run);
-    }
-
-    const data: Record<string, any> = { status };
-    if (status === 'executing') {
-      data.startedAt = new Date();
-    }
-    if (status === 'failed') {
-      data.completedAt = new Date();
-      if (errorMessage) {
-        data.errorMessage = errorMessage;
-      }
-      // SMQ.2: every ended run has a report. A run that failed before the
-      // graph wrote one (an error in a node) gets a minimal failed report.
-      if (run.report === null || run.report === undefined) {
-        data.report = mergeRunReport(
-          null,
-          buildErrorRunReport({
-            selectedTables: Array.isArray(run.selectedTables) ? run.selectedTables.length : 0,
-            errorMessage,
-          }),
-        );
-      }
-    }
-
-    const updated = await endLiveRun(this.prisma, runId, data);
-    if (updated) return this.mapRun(updated.run);
-    this.logger.warn(`Run ${runId} had already ended: not marked ${status}`);
-    return this.getRun(runId);
-  }
-
-  /** The status of a run, or null when it does not exist (SMQ.14: the SSE controller watches for `cancelled`). */
-  async getRunStatus(runId: string): Promise<string | null> {
-    const run = await this.prisma.semanticModelRun.findUnique({ where: { id: runId }, select: { status: true } });
-    return run?.status ?? null;
-  }
-
-  /**
-   * Atomically claim a run for execution (pending → executing).
-   * Returns true if this request claimed it, false if another request already did.
-   * The run gives signs of life until `releaseRun` (#819).
-   */
-  async claimRun(runId: string): Promise<boolean> {
-    if (!this.liveRuns) throw new Error('LiveSemanticRunsService is not available');
-    return this.liveRuns.claim(runId);
-  }
-
-  /** The work on a claimed run is over, whatever its outcome. */
-  releaseRun(runId: string): void {
-    this.liveRuns?.release(runId);
-  }
-
-  /**
-   * Update run progress (current step, step history, token usage).
-   * Called during agent execution to track progress in the database.
-   */
-  async updateRunProgress(runId: string, progress: Record<string, unknown>) {
-    await this.prisma.semanticModelRun.update({
-      where: { id: runId },
-      data: { progress: progress as any },
-      select: { id: true },
-    });
-  }
-
-  /**
-   * Record the token usage of a run (BM.19): all LLM calls of the agent, and
-   * the provider type and model it ran on, so the run can be priced. Called
-   * when the run ends, completed or failed.
-   */
-  async recordRunUsage(
-    runId: string,
-    usage: {
-      promptTokens: number;
-      completionTokens: number;
-      totalTokens: number;
-      llmCalls: number;
-      /** Prompt tokens read from the provider's cache; null when it reports none. */
-      cachedTokens?: number | null;
-      llmProvider?: string | null;
-      llmModel?: string | null;
-    },
-  ) {
-    await this.prisma.semanticModelRun.update({
-      where: { id: runId },
-      data: {
-        promptTokens: usage.promptTokens,
-        completionTokens: usage.completionTokens,
-        totalTokens: usage.totalTokens,
-        llmCalls: usage.llmCalls,
-        cachedTokens: usage.cachedTokens ?? null,
-        llmProvider: usage.llmProvider ? usage.llmProvider.slice(0, 50) : null,
-        llmModel: usage.llmModel ? usage.llmModel.slice(0, 200) : null,
-      },
-    });
-  }
-
-  /**
-   * Cancel a semantic model run
+   * Cancel a semantic model run that has not ended; 409 `RUN_ENDED` for one
+   * that has, which stays as it is. The process that runs it stops at once when
+   * it is this one, and otherwise with its next write or sign of life.
    */
   async cancelRun(runId: string, userId: string) {
-    // Verify run exists
     const run = await this.prisma.semanticModelRun.findUnique({
       where: { id: runId },
     });
@@ -887,17 +787,11 @@ export class SemanticModelsService {
       throw new NotFoundException(`Semantic model run with ID ${runId} not found`);
     }
 
-    // Check if cancellable
-    const cancellableStatuses = ['pending', 'planning', 'executing'];
-    if (!cancellableStatuses.includes(run.status)) {
-      throw new BadRequestException(
-        `Cannot cancel run with status '${run.status}'. Only pending, planning, and executing runs can be cancelled.`,
-      );
+    const cancelled = await endLiveRun(this.prisma, runId, { status: 'cancelled', completedAt: new Date() });
+    if (!cancelled) {
+      throw new ConflictException({ code: 'RUN_ENDED', message: 'The run has already ended; it cannot be cancelled any more' });
     }
-
-    // Update status
-    const cancelled = await endLiveRun(this.prisma, runId, { status: 'cancelled' });
-    if (!cancelled) throw new BadRequestException('Cannot cancel a run that has already ended');
+    this.runs?.cancel(runId);
 
     // Create audit event
     await this.createAuditEvent(
@@ -910,7 +804,7 @@ export class SemanticModelsService {
 
     this.logger.log(`Semantic model run ${runId} cancelled by user ${userId}`);
 
-    return this.mapRun(cancelled.run);
+    return this.getRun(runId);
   }
 
   /**
@@ -1026,7 +920,8 @@ export class SemanticModelsService {
       instructions: run.instructions,
       status: run.status,
       plan: run.plan,
-      progress: run.progress,
+      // #821: also of the runs from before it
+      progress: runProgressView(run),
       errorMessage: run.errorMessage,
       promptTokens: run.promptTokens ?? null,
       completionTokens: run.completionTokens ?? null,

@@ -16,6 +16,7 @@ import {
 } from '@nestjs/common';
 import type { FastifyReply } from 'fastify';
 import {
+  ApiExtraModels,
   ApiOperation,
   ApiResponse,
   ApiParam,
@@ -37,7 +38,9 @@ import { parseModelVersion } from './elements/semantic-model-elements.service';
 import { ExportModelQueryDto } from './dto/export-model-query.dto';
 import { ImportModelDto, ValidateStoredModelDto, validateStoredModelSchema } from './dto/import-model.dto';
 import { SemanticModelInterchangeService } from './interchange/semantic-model-interchange.service';
+import { JobProgressDto } from '../common/jobs/job-progress.dto';
 import { ApiTag } from '../openapi/api-tags';
+import { RUN_PROGRESS_SCHEMA } from './dto/run-progress.schema';
 import { ApiBareData, ApiData, ApiDownload, openObject } from '../openapi/response-schema';
 import { LlmTraceSchema, ModelImportResultSchema, ModelValidateResultSchema, ModelValidationSchema, SemanticModelDetailSchema, SemanticModelPageSchema, SemanticModelRunDetailSchema, SemanticModelRunPageSchema, SemanticModelRunSchema, SemanticModelRunSummarySchema, SemanticModelUpdatedSchema, SemanticModelYamlSchema } from './semantic-models.responses';
 
@@ -48,6 +51,7 @@ const RUN_SUMMARY_DESCRIPTION =
   'the source of its model, null without one; `connectionName` and `dbType` are null when the connection was deleted) and `contextSummary` ' +
   '({ parts, files, characters }: counts, never the text; `parts` and `files` are null when the run recorded its context as one text only).';
 
+@ApiExtraModels(JobProgressDto)
 @ApiTag('SEMANTIC_MODELS')
 @Controller('semantic-models')
 export class SemanticModelsController {
@@ -78,8 +82,9 @@ export class SemanticModelsController {
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_GENERATE, PERMISSIONS.CONNECTIONS_READ] })
   @AcceptsLargeBody()
   @ApiOperation({
-    summary: 'Create a run that generates a semantic model',
+    summary: 'Start a run that generates a semantic model',
     description:
+      'The run works in the background from this request on; follow it with GET /runs/{runId}. ' +
       'Name the tables in `selection`: 1 to 2,000 references from at most 20 connections. The older fields connectionId, ' +
       'databaseName, selectedSchemas and selectedTables (`schema.table`) are deprecated and converted; send one form only. ' +
       'Every connection must have been tested successfully (one made by a data import need not) and be able to list its tables. ' +
@@ -93,7 +98,12 @@ export class SemanticModelsController {
   @ApiResponse({ status: 400, description: 'Invalid request data, both `selection` and the older fields, or more than one of contextParts, context and instructions' })
   @ApiResponse({ status: 403, description: 'Missing semantic_models:generate or connections:read' })
   @ApiResponse({ status: 404, description: 'A connection or the data import does not exist' })
-  @ApiResponse({ status: 409, description: 'SEMANTIC_MODEL_NAME_TAKEN: a semantic model already has the name; no run is created' })
+  @ApiResponse({
+    status: 409,
+    description:
+      'SEMANTIC_MODEL_NAME_TAKEN: a semantic model already has the name; or RUN_IN_PROGRESS (details: { runId }): you already started a run ' +
+      'with this name and it is still running. No run is created',
+  })
   @ApiResponse({ status: 413, description: LARGE_BODY_413 })
   @ApiResponse({
     status: 422,
@@ -150,11 +160,12 @@ export class SemanticModelsController {
   @Post('runs/:runId/cancel')
   @ApiTag('MODEL_RUNS')
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_GENERATE] })
-  @ApiOperation({ summary: 'Cancel a run' })
+  @HttpCode(HttpStatus.ACCEPTED)
+  @ApiOperation({ summary: 'Cancel a run', description: 'The run is cancelled at once and saves no model; its work stops shortly after.' })
   @ApiParam({ name: 'runId', type: String, format: 'uuid' })
   @ApiData(SemanticModelRunSchema, { status: 201, description: 'Run cancelled' })
   @ApiResponse({ status: 404, description: 'Run not found' })
-  @ApiResponse({ status: 400, description: 'Run cannot be cancelled' })
+  @ApiResponse({ status: 409, description: 'RUN_ENDED: the run has already ended, and stays as it is' })
   async cancelRun(
     @Param('runId', ParseUUIDPipe) runId: string,
     @CurrentUser('id') userId: string,

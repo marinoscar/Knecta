@@ -27,11 +27,16 @@ import { validateAndFixModel } from '../src/semantic-models/agent/validation/str
 import { checkOssieDocument } from '../src/semantic-models/agent/osi/ossie-document';
 import { definitionOf } from '../src/semantic-models/elements/element-document';
 import { SemanticModelsService } from '../src/semantic-models/semantic-models.service';
+import { loadRegenerationContext } from '../src/semantic-models/regeneration/load-context';
+import { SemanticRunJobs } from '../src/semantic-models/runs/semantic-run-jobs.service';
 import { SemanticModelRegenerationService } from '../src/semantic-models/regeneration/regeneration.service';
 import { GenerationContextService } from '../src/semantic-models/context/generation-context.service';
 import type { PrismaService } from '../src/prisma/prisma.service';
 
 const database = process.env.SMQ_REGEN_IT_DATABASE;
+/** The work of a run never ends here: these tests look at what a request stores. */
+const idle = { createAgentGraph: () => new Promise(() => undefined), describeLlm: async () => null };
+
 const describeIfDb = database ? describe : describe.skip;
 
 const pg = {
@@ -111,6 +116,7 @@ describeIfDb('Regeneration and schema drift on PostgreSQL (integration, no model
       discovery,
       models,
       new GenerationContextService(prisma as unknown as PrismaService),
+      new SemanticRunJobs(prisma as unknown as PrismaService, idle as never),
     );
 
     // The warehouse moves on: a new table, a new column, a removed column, a changed type
@@ -167,14 +173,14 @@ describeIfDb('Regeneration and schema drift on PostgreSQL (integration, no model
     });
   });
 
-  it('creates a pending run bound to the model with the scope as its plan, then refuses a second one', async () => {
+  it('creates a run bound to the model with the scope as its plan, then refuses a second one', async () => {
     const run: any = await service.createRun(modelId, { scope: 'datasets', datasets: ['orders'], includeMetrics: false } as any, userId, 1);
-    expect(run).toMatchObject({ semanticModelId: modelId, status: 'pending', selectedSchemas: [FIXTURE_SCHEMA], selectedTables: [`${FIXTURE_SCHEMA}.orders`] });
+    expect(run).toMatchObject({ semanticModelId: modelId, status: 'executing', selectedSchemas: [FIXTURE_SCHEMA], selectedTables: [`${FIXTURE_SCHEMA}.orders`] });
     const stored = await prisma.semanticModelRun.findUnique({ where: { id: run.id } });
     expect(stored!.plan).toEqual({
       kind: 'regeneration', scope: 'datasets', datasets: ['orders'], tables: [`${FIXTURE_SCHEMA}.orders`], includeMetrics: false, baseModelVersion: 1,
     });
-    const ctx = await service.loadContext(stored as any);
+    const ctx = await loadRegenerationContext(prisma as unknown as PrismaService, stored as any);
     expect(ctx).toMatchObject({ semanticModelId: modelId, datasets: ['orders'] });
     // No element row yet (never reviewed): nothing is protected; persist creates the rows
     expect(ctx!.baseRows).toEqual([]);

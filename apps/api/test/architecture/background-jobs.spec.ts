@@ -41,7 +41,6 @@ const NOT_A_JOB: Record<string, { atMost: number; why: string }> = {
   'mcp/mcp-auth.guard.ts': { atMost: 1, why: 'the last use of a grant' },
   'mcp/mcp-tools.service.ts': { atMost: 1, why: 'a progress notice to the client' },
   'pat/pat.service.ts': { atMost: 1, why: 'the last use of a token' },
-  'semantic-models/agent-stream.controller.ts': { atMost: 2, why: 'progress and the look for a cancel, of a run that its request waits for' },
   'semantic-models/agent/utils/concurrency.ts': { atMost: 1, why: 'a limiter: its caller waits' },
   'storage/providers/s3/s3-storage.provider.ts': { atMost: 1, why: 'checks the bucket at start-up' },
 };

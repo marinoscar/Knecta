@@ -26,6 +26,9 @@ import { validateOssieDocument } from '../src/semantic-models/agent/osi/ossie-sc
 import { readKnectaExtension } from '../src/semantic-models/agent/osi/knecta-extensions';
 import { MetricRecheckService } from '../src/semantic-models/elements/metric-recheck.service';
 import { createRegenerationRunSchema } from '../src/semantic-models/dto/create-regeneration-run.dto';
+import { NO_PROGRESS } from '../src/semantic-models/agent/run-progress';
+import { loadRegenerationContext } from '../src/semantic-models/regeneration/load-context';
+import { storedRuns } from '../src/semantic-models/runs/__tests__/helpers/stored-runs';
 import { SemanticModelRegenerationService } from '../src/semantic-models/regeneration/regeneration.service';
 import { SemanticModelsService } from '../src/semantic-models/semantic-models.service';
 import { statedSourceKey } from '../src/semantic-models/sources/dataset-source';
@@ -88,7 +91,7 @@ describeSourcesPg('Generation over two PostgreSQL databases (integration, #644, 
   const selection = (connectionId: string, database: string, tables = ['orders', 'customers']) =>
     tables.map((table) => ({ connectionId, database, schema: 'shop', table }));
 
-  /** What the stream route does with a pending run. */
+  /** The work of a stored run. */
   async function execute(runId: string, regeneration?: SemanticModelRegenerationService) {
     const run = await prisma.semanticModelRun.findUniqueOrThrow({ where: { id: runId } });
     const llm = stubLlm({}, METRICS);
@@ -99,10 +102,10 @@ describeSourcesPg('Generation over two PostgreSQL databases (integration, #644, 
       settings,
       { getSpecText: async () => '' } as any,
     );
-    const context = regeneration ? await regeneration.loadContext(run) : null;
+    const context = regeneration ? await loadRegenerationContext(asPrisma(), run) : null;
     const events: object[] = [];
     const { graph, initialState } = await agent.createAgentGraph(
-      selectionOfRun(run), userId, runId, models, (e) => events.push(e), undefined, run.name ?? undefined, undefined, context,
+      selectionOfRun(run), userId, runId, NO_PROGRESS, (e) => events.push(e), undefined, run.name ?? undefined, undefined, context,
     );
     const final = await graph.invoke(initialState as any);
     return { final, events, run: await prisma.semanticModelRun.findUniqueOrThrow({ where: { id: runId } }) };
@@ -143,7 +146,7 @@ describeSourcesPg('Generation over two PostgreSQL databases (integration, #644, 
 
     prisma = prismaFor(DB_A);
     discovery = new DiscoveryService(asPrisma());
-    models = new SemanticModelsService(asPrisma());
+    models = new SemanticModelsService(asPrisma(), undefined, undefined, undefined, storedRuns(asPrisma()));
     userId = (await prisma.user.create({ data: { email: `smc-${randomUUID()}@example.com` } })).id;
     connA = await newConnection('Alpha', DB_A);
     connB = await newConnection('Beta', DB_B);
@@ -282,7 +285,7 @@ describeSourcesPg('Generation over two PostgreSQL databases (integration, #644, 
       );
 
     beforeAll(async () => {
-      regeneration = new SemanticModelRegenerationService(asPrisma(), discovery, models, {} as any);
+      regeneration = new SemanticModelRegenerationService(asPrisma(), discovery, models, {} as any, storedRuns(asPrisma()));
       modelId = (await generate('Grows', selection(connA, DB_A))).model!.id;
     });
 

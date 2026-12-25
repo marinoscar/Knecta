@@ -3,7 +3,6 @@ import { readFileSync, readdirSync } from 'fs';
 import { join } from 'path';
 import { LiveAnswersService } from '../../../data-agent/live-answers.service';
 import { LiveImportRunsService } from '../../../data-imports/live-import-runs.service';
-import { LiveSemanticRunsService } from '../../../semantic-models/runs/live-semantic-runs.service';
 import { JobRunner } from '../job-runner';
 
 const SRC = join(__dirname, '../../..');
@@ -30,11 +29,11 @@ describe('SIGTERM and live rows', () => {
   it('every kind of live row registers with the runner it is given, so that one shutdown reaches all', () => {
     const jobs = new JobRunner();
     const register = jest.spyOn(jobs, 'register');
-    for (const Kind of [LiveAnswersService, LiveImportRunsService, LiveSemanticRunsService]) {
+    for (const Kind of [LiveAnswersService, LiveImportRunsService]) {
       new Kind(prismaStub, undefined, jobs);
     }
     expect(register.mock.calls.map(([type]) => type.name).sort()).toEqual(kinds().sort());
-    expect(kinds().sort()).toEqual(['LiveAnswersService', 'LiveImportRunsService', 'LiveSemanticRunsService']);
+    expect(kinds().sort()).toEqual(['LiveAnswersService', 'LiveImportRunsService']);
   });
 
   it('a SIGTERM ends a held row as interrupted before the process exits', async () => {

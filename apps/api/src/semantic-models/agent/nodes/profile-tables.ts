@@ -7,7 +7,7 @@
  * inconclusive and the table continues. A connection that cannot be read
  * fails its own tables only.
  *
- * The run's `progress` is written at the start and as tables end (#755).
+ * The count of the run's step goes up as tables end (#755).
  *
  * Logs and progress hold table names, counts and reason codes: never a sample value,
  * min/max or comment.
@@ -15,8 +15,8 @@
 import { Logger } from '@nestjs/common';
 import type { ForeignKeyInfo } from '../../../connections/drivers/driver.interface';
 import type { DiscoveryService } from '../../../discovery/discovery.service';
-import type { SemanticModelsService } from '../../semantic-models.service';
 import type { AgentStateType } from '../state';
+import type { RunProgress } from '../run-progress';
 import { SourceReads } from '../utils/source-reads';
 import { FailedTable, truncateMessage } from '../report/run-report';
 import { ProfileSettings, TableProfile, TableProfileError, profileTable } from '../profile/table-profile';
@@ -72,8 +72,7 @@ async function readCatalog(
 
 export function createProfileTablesNode(
   discoveryService: DiscoveryService,
-  semanticModelsService: SemanticModelsService,
-  runId: string,
+  progress: RunProgress,
   emitProgress: (event: object) => void,
   settings: ProfileSettings & {
     /** `semanticModel.queryDatasets.testTimeoutSeconds`: the time limit of a statement over a query dataset. */
@@ -89,22 +88,6 @@ export function createProfileTablesNode(
     const failedTables: string[] = [];
     const failedTableDetails: FailedTable[] = [];
     let done = 0;
-    const percentComplete = () => Math.round((done / Math.max(1, totalTables)) * 20);
-    const progress = latestWriter((snapshot) => semanticModelsService.updateRunProgress(runId, snapshot));
-    const saveProgress = () =>
-      progress.save({
-        currentStep: 'profile_tables',
-        currentStepLabel: 'Profiling Tables',
-        // Above 0 it means that describing has started
-        completedTables: 0,
-        profiledTables: done,
-        totalTables,
-        failedTables: [...failedTables],
-        percentComplete: percentComplete(),
-        tokensUsed: state.tokensUsed,
-        steps: [],
-      });
-    saveProgress();
 
     const profileOne = async (i: number, source: RunSource, catalog: DatabaseCatalog, unreachable: boolean) => {
       const table = tables[i];
@@ -117,7 +100,6 @@ export function createProfileTablesNode(
         tableName: name,
         ...named,
         phase: 'discover',
-        percentComplete: percentComplete(),
       });
       const label = named.sourceKey ? `${name} of source ${named.sourceKey}` : name;
       try {
@@ -162,14 +144,13 @@ export function createProfileTablesNode(
         logger.warn(`Failed to profile ${label} (${reasonCode})`);
       } finally {
         done++;
-        saveProgress();
+        progress.counted('profile_tables', done, totalTables);
         emitProgress({
           type: 'table_profiled',
           tableName: name,
           ...named,
           profiledTables: done,
           totalTables,
-          percentComplete: percentComplete(),
         });
       }
     };
@@ -203,8 +184,6 @@ export function createProfileTablesNode(
       ),
     );
 
-    await progress.flush();
-
     return {
       tableProfiles: profiles.filter((p): p is TableProfile => p !== null),
       foreignKeys,
@@ -212,30 +191,6 @@ export function createProfileTablesNode(
       failedTableDetails,
       sourceDurations: reads.durations(),
     };
-  };
-}
-
-/**
- * Writes one snapshot at a time, in order; one that waits is replaced by a newer
- * one, so a slow write never holds up the tables. A failed write is ignored.
- */
-function latestWriter(write: (snapshot: Record<string, unknown>) => Promise<unknown>) {
-  let waiting: Record<string, unknown> | null = null;
-  let writes: Promise<void> = Promise.resolve();
-  return {
-    save(snapshot: Record<string, unknown>): void {
-      waiting = snapshot;
-      writes = writes
-        .then(async () => {
-          if (!waiting) return;
-          const next = waiting;
-          waiting = null;
-          await write(next);
-        })
-        .catch(() => {});
-    },
-    /** Resolves when the last snapshot is written. */
-    flush: () => writes,
   };
 }
 

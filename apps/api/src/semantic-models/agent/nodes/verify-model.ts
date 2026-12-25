@@ -22,7 +22,6 @@ import { statedSourceKey } from '../../sources/dataset-source';
 import { AgentStateType } from '../state';
 import { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import type { ZodTypeAny } from 'zod';
-import { SemanticModelsService } from '../../semantic-models.service';
 import { validateAndFixModel } from '../validation/structural-validator';
 import { buildVerifierPrompt } from '../prompts/verify-prompt';
 import { extractTokenUsage } from '../utils';
@@ -114,7 +113,6 @@ function withSourceOf(findings: VerifyFinding[], doc: unknown): VerifyFinding[] 
 
 export function createVerifyModelNode(
   llm: BaseChatModel,
-  semanticModelsService: SemanticModelsService,
   runId: string,
   emitProgress: (event: object) => void,
   settings: VerifierSettings = DEFAULT_VERIFIER_SETTINGS,
@@ -322,14 +320,6 @@ export function createVerifyModelNode(
         : stored,
       passes,
     };
-
-    await semanticModelsService.updateRunProgress(runId, {
-      currentStep: 'verify_model',
-      currentStepLabel: 'Verifying Model',
-      percentComplete: pass > 1 ? 97 : 95,
-      tokensUsed,
-      steps: [],
-    }).catch(() => {});
 
     logger.log(
       `Verification of run ${runId} (pass ${pass}): reviewer ${entry.reviewer}${entry.skippedReason ? ` (${entry.skippedReason})` : ''}, ` +

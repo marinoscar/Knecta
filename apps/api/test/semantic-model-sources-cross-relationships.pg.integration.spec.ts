@@ -25,10 +25,9 @@ import { quoteIdent } from '../src/discovery/table-profile-sql';
 import { AgentService } from '../src/semantic-models/agent/agent.service';
 import { validateOssieDocument } from '../src/semantic-models/agent/osi/ossie-schema-validator';
 import { readKnectaExtension } from '../src/semantic-models/agent/osi/knecta-extensions';
-import { keepCheckedRelationships } from '../src/semantic-models/agent/relationships/relationship-progress';
 import { RelationshipRecheckService } from '../src/semantic-models/elements/relationship-recheck.service';
+import { SemanticRunJobs } from '../src/semantic-models/runs/semantic-run-jobs.service';
 import { SemanticModelsService } from '../src/semantic-models/semantic-models.service';
-import { selectionOfRun } from '../src/semantic-models/sources/run-selection';
 import type { PrismaService } from '../src/prisma/prisma.service';
 
 const DB_A = process.env.SMC_CROSS_IT_DATABASE_A || 'knecta_smc_cross_a';
@@ -168,13 +167,10 @@ describeSourcesPg('Relationships between two PostgreSQL databases (integration, 
     let keyReads: Array<[string, string, KeyReadRequest]>;
 
     beforeAll(async () => {
-      const models = new SemanticModelsService(asPrisma());
       const selection = [
         ...['customers', 'products', 'regions', 'tickets'].map((table) => ({ connectionId: connA, database: DB_A, schema: 'crm', table })),
         ...['orders', 'visits'].map((table) => ({ connectionId: connB, database: DB_B, schema: 'erp', table })),
       ];
-      const { id } = await models.createRun({ name: 'Cross', selection, context: CONTEXT } as any, userId);
-      const pending = await prisma.semanticModelRun.findUniqueOrThrow({ where: { id } });
       llm = stubLlm();
       const agent = new AgentService(
         discovery,
@@ -184,17 +180,13 @@ describeSourcesPg('Relationships between two PostgreSQL databases (integration, 
         { getSpecText: async () => '' } as any,
       );
       const spy = jest.spyOn(discovery, 'readKeys');
-      // What the stream route does with a pending run
-      const { service: runs, collect } = keepCheckedRelationships(models);
+      const jobs = new SemanticRunJobs(asPrisma(), agent);
+      const models = new SemanticModelsService(asPrisma(), undefined, undefined, undefined, jobs);
       events = [];
-      const emit = (e: object) => {
-        collect(e);
-        events.push(e);
-      };
-      const { graph, initialState } = await agent.createAgentGraph(
-        selectionOfRun(pending), userId, id, runs, emit, undefined, 'Cross', pending.instructions ?? undefined, null,
-      );
-      await graph.invoke(initialState as any);
+      const started = await models.startRun({ name: 'Cross', selection, context: CONTEXT } as any, userId);
+      const { id } = started.run;
+      jobs.follow(id, { event: (e) => void events.push(e), ended: () => undefined });
+      await started.done;
       keyReads = [...spy.mock.calls];
       spy.mockRestore();
       run = await prisma.semanticModelRun.findUniqueOrThrow({ where: { id } });

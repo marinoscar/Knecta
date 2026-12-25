@@ -105,7 +105,7 @@ describe('routes that read each dataset on its own source', () => {
       data: ['customers', 'notes', ...(connectionId === 'conn-2' ? ['orders'] : [])].map((name) => ({ name, type: 'TABLE' })),
     }));
     prisma.semanticModelRun = { findMany: jest.fn(async () => []) };
-    const service = new SemanticModelRegenerationService(prisma, discovery as any, {} as never, {} as never);
+    const service = new SemanticModelRegenerationService(prisma, discovery as any, {} as never, {} as never, {} as never);
     const drift: any = await service.drift(id);
     expect(drift.removedTables.map((t: any) => t.dataset)).toEqual(['orders']);
     expect(drift.removedTables[0].sourceKey).toBe('ventas');

@@ -1,5 +1,4 @@
 import { AgentStateType } from '../state';
-import { SemanticModelsService } from '../../semantic-models.service';
 import { OSISemanticModel } from '../osi/types';
 import { Logger } from '@nestjs/common';
 import { injectRelationshipDataTypes } from '../utils/inject-field-data-types';
@@ -13,8 +12,6 @@ import { readDomains, writeDomains } from '../../domains/domain-document';
 const logger = new Logger('AssembleModel');
 
 export function createAssembleModelNode(
-  semanticModelsService: SemanticModelsService,
-  runId: string,
   emitProgress: (event: object) => void,
 ) {
   return async (state: AgentStateType) => {
@@ -75,18 +72,6 @@ export function createAssembleModelNode(
     if (state.domainProposal && state.domainProposal.domains.length > 0) {
       semanticModel = writeDomains(semanticModel, state.domainProposal.domains, state.domainProposal.assignments) as unknown as OSISemanticModel;
     }
-
-    // Update progress
-    await semanticModelsService.updateRunProgress(runId, {
-      currentStep: 'assemble_model',
-      currentStepLabel: 'Assembling Model',
-      completedTables: state.datasets.length,
-      totalTables: state.selectedTables.length,
-      failedTables: state.failedTables,
-      percentComplete: 90,
-      tokensUsed: state.tokensUsed,
-      steps: [],
-    }).catch(() => {});
 
     logger.log(`Assembled model "${modelName}" with ${state.datasets.length} datasets, ${state.relationships.length} relationships, ${allMetrics.length} metrics`);
 

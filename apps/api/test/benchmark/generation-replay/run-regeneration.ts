@@ -5,6 +5,7 @@
  * or a real PostgreSQL). No model key; no paid call.
  */
 import { fixtureScope } from './run-replay';
+import { NO_PROGRESS } from '../../../src/semantic-models/agent/run-progress';
 import { buildAgentGraph } from '../../../src/semantic-models/agent/graph';
 import { FIXTURE_SCHEMA } from '../../../src/benchmarks/packs/knecta-fixture/data';
 import { inlineKnectaDocument } from '../../../src/semantic-models/agent/osi/knecta-extensions';
@@ -13,7 +14,7 @@ import type { FixtureDiscovery } from './fixture-warehouse';
 
 export const REPLAY_CONNECTION = 'replay-connection';
 
-/** The context the stream route builds (`SemanticModelRegenerationService.loadContext`), read from the store. */
+/** The context a run builds (`loadRegenerationContext`), read from the store. */
 export async function regenerationContext(prisma: any, semanticModelId: string, plan: RegenerationPlan): Promise<RegenerationContext> {
   const model = await prisma.semanticModel.findUnique({ where: { id: semanticModelId }, select: { id: true, model: true } });
   const rows = await prisma.semanticModelElement.findMany({
@@ -32,12 +33,11 @@ export async function runRegeneration(opts: {
   userId: string;
   connectionId?: string;
 }) {
-  const service = { updateRunProgress: async () => undefined };
   const graph = buildAgentGraph(
     opts.llm as any,
     opts.discovery as any,
     opts.prisma,
-    service as any,
+    NO_PROGRESS,
     opts.runId,
     () => undefined,
   );

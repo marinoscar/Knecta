@@ -3,12 +3,12 @@
  * stubbed model, and its place in the generation graph.
  */
 import { Logger } from '@nestjs/common';
-import { stubDiscovery, stubLlm, stubPrisma, service } from '../../../__tests__/helpers/generation-stubs';
+import { stubDiscovery, stubLlm, stubPrisma } from '../../../__tests__/helpers/generation-stubs';
 import { COLUMNS } from '../../../__tests__/helpers/generation-stubs';
 import { DEFAULT_GENERATION_SETTINGS, buildAgentGraph, phaseStatus } from '../../../graph';
 import { createCrossSourceRelationshipsNode, CrossSourceOptions } from '../../../nodes/cross-source-relationships';
 import { runScope, runTableName } from '../../../../sources/run-sources';
-import { keepCheckedRelationships } from '../../relationship-progress';
+import { NO_PROGRESS } from '../../../run-progress';
 import { SOURCES, Table, column, datasetOf, duckWarehouse, profileOf, range } from './duck-warehouse';
 
 const SECRET = 'zq-secret-in-an-error';
@@ -60,7 +60,7 @@ describe('cross_source_relationships', () => {
   let logs: unknown[][];
   let progress: any[];
   let events: any[];
-  const runs = { updateRunProgress: jest.fn(async (_id: string, p: unknown) => void progress.push(p)) } as any;
+  const counts = { ...NO_PROGRESS, counted: (...count: unknown[]) => void progress.push(count) };
 
   beforeEach(async () => {
     logs = [];
@@ -78,7 +78,7 @@ describe('cross_source_relationships', () => {
 
   const run = (answer: unknown, options = ON, s = state(), signal?: AbortSignal) => {
     const llm = model(answer);
-    const node = createCrossSourceRelationshipsNode(llm as any, warehouse.runner, runs, 'run-1', (e) => events.push(e), options);
+    const node = createCrossSourceRelationshipsNode(llm as any, warehouse.runner, counts, 'run-1', (e) => events.push(e), options);
     return { llm, out: node(s, { signal }) as Promise<any> };
   };
 
@@ -153,28 +153,6 @@ describe('cross_source_relationships', () => {
   });
 });
 
-describe('the relationships in the progress of a run', () => {
-  it('stay through later writes, and nothing is added while there are none', async () => {
-    const writes: any[] = [];
-    const base = { name: 'runs', updateRunProgress: async (_id: string, p: Record<string, unknown>) => void writes.push(p) };
-    const kept = keepCheckedRelationships(base);
-    const checked = { fromDataset: 'orders', toDataset: 'customers', outcome: 'passed' };
-
-    await kept.service.updateRunProgress('r', { currentStep: 'describe' });
-    kept.collect({ type: 'text', content: 'x' });
-    kept.collect({ type: 'relationship_checked', relationship: checked });
-    await kept.service.updateRunProgress('r', { currentStep: 'cross' });
-    await kept.service.updateRunProgress('r', { currentStep: null, percentComplete: 100 });
-
-    expect(writes).toEqual([
-      { currentStep: 'describe' },
-      { currentStep: 'cross', relationships: [checked] },
-      { currentStep: null, percentComplete: 100, relationships: [checked] },
-    ]);
-    expect(kept.service.name).toBe('runs');
-  });
-});
-
 describe('the step in a generation over two connections', () => {
   it('is skipped while switched off, and reads no key', async () => {
     const connections = [
@@ -188,7 +166,7 @@ describe('the step in a generation over two connections', () => {
     const discovery = { ...stubDiscovery(), readKeys: jest.fn() };
     const prisma = stubPrisma();
     const llm = stubLlm({});
-    const graph = buildAgentGraph(llm as any, discovery as any, prisma as any, service as any, 'run-1', jest.fn(), {
+    const graph = buildAgentGraph(llm as any, discovery as any, prisma as any, NO_PROGRESS, 'run-1', jest.fn(), {
       ...DEFAULT_GENERATION_SETTINGS,
       crossSource: { ...DEFAULT_GENERATION_SETTINGS.crossSource, enabled: false },
     });

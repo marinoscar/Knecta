@@ -10,6 +10,7 @@ import { parseModelVersion } from '../elements/semantic-model-elements.service';
 import { assertMayNameConnection } from '../sources/source-choice';
 import { SemanticModelRegenerationService } from './regeneration.service';
 import { ApiTag } from '../../openapi/api-tags';
+import { RUN_PROGRESS_SCHEMA } from '../dto/run-progress.schema';
 import { ApiData } from '../../openapi/response-schema';
 import { SchemaDriftSchema, SemanticModelRunSchema } from '../semantic-models.responses';
 
@@ -23,9 +24,9 @@ export class SemanticModelRegenerationController {
   @AcceptsLargeBody()
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_GENERATE] })
   @ApiOperation({
-    summary: 'Create a run that regenerates part of a semantic model',
+    summary: 'Start a run that regenerates part of a semantic model',
     description:
-      'Creates a pending run bound to the model; `POST /semantic-models/runs/:runId/stream` executes it. ' +
+      'Starts a run bound to the model. It works in the background; follow it with GET /semantic-models/runs/{runId}. ' +
       'Body `{ scope: datasets | failed_tables | new_tables, datasets?, tables?, instructions?, includeMetrics?, contextMode?, context?, saveContext? }`. ' +
       'A table is `schema.table` (in the first source of the model), `{ sourceKey, schema, table }`, or `{ connectionId, database, schema, table }`, ' +
       'which also needs connections:read. A table of a connection or database the model does not have adds that source when the run is merged; ' +
