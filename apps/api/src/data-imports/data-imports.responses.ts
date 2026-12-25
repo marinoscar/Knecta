@@ -9,7 +9,7 @@ export const DataImportRunSchema = component(
     createdAt: dateTime(),
     updatedAt: dateTime(),
     createdByUserId: z.string().nullable(),
-    progress: openObject('Last recorded progress. Its keys depend on the phase of the run.').nullable(),
+    progress: openObject('Last recorded progress: `phase`, `tablesDone`, `tablesTotal`, `rowsDone`, and on a failed run `code` (`import_failed`, `no_table_converted`, `cancelled`, `interrupted`, `abandoned`). Runs of older versions have other keys.').nullable(),
     errorMessage: z.string().nullable(),
     startedAt: dateTime().nullable(),
     completedAt: dateTime().nullable(),
@@ -69,11 +69,13 @@ export const DataImportSchema = component('DataImport', z.object({
   createdByUserId: z.string().nullable(), connectionId: z.string().nullable(), createdAt: dateTime(), updatedAt: dateTime(),
 }));
 
-const DataImportWithConnection = DataImportSchema.extend({
+export const DataImportListItemSchema = component('DataImportListItem', DataImportSchema.extend({
   _count: z.object({ runs: z.number() }),
   connection: z.object({ id: z.string(), name: z.string(), dbType: z.string(), options: openObject('Options of the storage connection the import created.').nullable() }).nullable(),
-});
+}));
 
-export const DataImportDetailSchema = component('DataImportDetail', DataImportWithConnection);
+export const DataImportDetailSchema = component('DataImportDetail', DataImportListItemSchema.extend({
+  liveRun: DataImportRunSchema.nullable().describe('The pending or active run of the import, or null.'),
+}));
 
-export const DataImportPageSchema = component('DataImportPage', z.object({ items: z.array(DataImportDetailSchema), total: z.number(), page: z.number(), pageSize: z.number(), totalPages: z.number() }));
+export const DataImportPageSchema = component('DataImportPage', z.object({ items: z.array(DataImportListItemSchema), total: z.number(), page: z.number(), pageSize: z.number(), totalPages: z.number() }));

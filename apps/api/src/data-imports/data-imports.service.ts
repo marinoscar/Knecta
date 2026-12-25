@@ -7,7 +7,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { DataImportStatus, DataImportRunStatus, Prisma, type DataImport, type DataImportRun } from '@prisma/client';
+import { DataImportStatus, DataImportRunStatus, Prisma, type DataImport } from '@prisma/client';
 import { randomUUID } from 'crypto';
 import { mkdir, writeFile, readFile, access, rm } from 'fs/promises';
 import { join } from 'path';
@@ -23,6 +23,7 @@ import { modelsOnConnection } from '../semantic-models/sources/source-rows';
 import { encrypt, getEncryptionKey } from '../common/utils/encryption.util';
 import { writeParquet } from '../common/utils/duckdb-writer';
 import { DataImportsParser } from './data-imports.parser';
+import { withoutJobColumns } from '../common/jobs/job-columns';
 import { LEFT_BEHIND_MESSAGE } from '../common/jobs/live-rows';
 import { LIVE_IMPORT_RUN, liveImportRun, LiveImportRunsService, waitingImport } from './live-import-runs.service';
 import { UpdateImportDto } from './dto/update-import.dto';
@@ -66,11 +67,6 @@ const CANCELLED_MESSAGE = 'Cancelled';
 
 /** Least time between two progress writes inside a phase. */
 const PROGRESS_INTERVAL_MS = 1000;
-
-/** A run without the columns of its worker (#819). */
-function publicRun({ claimToken: _claimToken, heartbeatAt: _heartbeatAt, ...run }: DataImportRun) {
-  return run;
-}
 
 @Injectable()
 export class DataImportsService {
@@ -190,7 +186,7 @@ export class DataImportsService {
 
     const { runs, ...dataImport } = item;
     const liveRun = runs?.[0];
-    return { ...this.serializeImport(dataImport), liveRun: liveRun ? publicRun(liveRun) : null };
+    return { ...this.serializeImport(dataImport), liveRun: liveRun ? withoutJobColumns(liveRun) : null };
   }
 
   async list(query: ImportQueryDto) {
@@ -380,7 +376,7 @@ export class DataImportsService {
     await this.cleanupPreviousRun(previous);
 
     this.logger.log(`Run ${run.id} created for import ${importId}`);
-    return publicRun(run);
+    return withoutJobColumns(run);
   }
 
   async getRun(runId: string) {
@@ -388,7 +384,7 @@ export class DataImportsService {
     if (!run) {
       throw new NotFoundException(`DataImportRun '${runId}' not found`);
     }
-    return publicRun(run);
+    return withoutJobColumns(run);
   }
 
   async listRuns(importId: string, query: RunQueryDto) {
@@ -412,7 +408,7 @@ export class DataImportsService {
     ]);
 
     return {
-      items: items.map(publicRun),
+      items: items.map(withoutJobColumns),
       total,
       page,
       pageSize,
@@ -440,7 +436,7 @@ export class DataImportsService {
           where: waitingImport(run.importId),
           data: { status: DataImportStatus.failed, errorMessage: CANCELLED_MESSAGE },
         });
-        return publicRun(cancelled);
+        return withoutJobColumns(cancelled);
       });
     } catch (error) {
       // It ended since it was read
