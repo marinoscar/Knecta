@@ -1,5 +1,6 @@
 import { useMemo, useState, useEffect } from 'react';
 import {
+  Alert,
   Box,
   Typography,
   LinearProgress,
@@ -17,13 +18,19 @@ import {
   Loop as ProcessingIcon,
   Timer as TimerIcon,
 } from '@mui/icons-material';
-import type { DataImportStreamEvent, DataImportProgress } from '../../types';
+import type { DataImportStreamEvent, DataImportProgress, DataImportRun } from '../../types';
+import { ErrorBanner } from '../../ui';
 
 interface ImportProgressViewProps {
   events: DataImportStreamEvent[];
+  /** The run as last read. It tells the phase and the end also when there are no events. */
+  run?: DataImportRun | null;
   progress: DataImportProgress | null;
+  /** The run has not ended. */
   isStreaming: boolean;
   startTime?: number | null;
+  /** "Try again" on a failed run. */
+  onTryAgain?: () => void;
 }
 
 const PHASE_LABELS: Record<string, string> = {
@@ -34,28 +41,47 @@ const PHASE_LABELS: Record<string, string> = {
 };
 
 const PHASE_ORDER = ['parsing', 'converting', 'uploading', 'connecting'];
+/** Phases that go through the tables one by one. */
+const COUNTED_PHASES = ['parsing', 'converting', 'uploading'];
+
+type PhaseStatus = 'pending' | 'active' | 'complete' | 'error';
+
+/** The phases as the stored run tells them. */
+function phasesOfRun(run: DataImportRun | null | undefined): Record<string, PhaseStatus> {
+  const done = run?.status === 'completed';
+  const at = PHASE_ORDER.indexOf(run?.progress?.phase ?? run?.currentPhase ?? run?.status ?? '');
+  const here: PhaseStatus = run?.status === 'failed' ? 'error' : run?.status === 'cancelled' ? 'pending' : 'active';
+  return Object.fromEntries(PHASE_ORDER.map((phase, i) => [phase, done || i < at ? 'complete' : i === at ? here : 'pending']));
+}
+
+const RANK: Record<PhaseStatus, number> = { pending: 0, active: 1, complete: 2, error: 3 };
+
+function formatElapsed(ms: number): string {
+  // The server's clock can be ahead of this one
+  const seconds = Math.max(0, Math.floor(ms / 1000));
+  return `${Math.floor(seconds / 60)}:${(seconds % 60).toString().padStart(2, '0')}`;
+}
 
 export function ImportProgressView({
   events,
+  run,
   progress,
   isStreaming,
   startTime,
+  onTryAgain,
 }: ImportProgressViewProps) {
   const [elapsed, setElapsed] = useState('0:00');
 
   useEffect(() => {
     if (!isStreaming || !startTime) return;
-    const interval = setInterval(() => {
-      const seconds = Math.floor((Date.now() - startTime) / 1000);
-      const mins = Math.floor(seconds / 60);
-      const secs = seconds % 60;
-      setElapsed(`${mins}:${secs.toString().padStart(2, '0')}`);
-    }, 1000);
+    const tick = () => setElapsed(formatElapsed(Date.now() - startTime));
+    tick();
+    const interval = setInterval(tick, 1000);
     return () => clearInterval(interval);
   }, [isStreaming, startTime]);
 
   const phaseStatus = useMemo(() => {
-    const status: Record<string, 'pending' | 'active' | 'complete' | 'error'> = {};
+    const status: Record<string, PhaseStatus> = {};
     PHASE_ORDER.forEach((p) => (status[p] = 'pending'));
 
     for (const event of events) {
@@ -73,8 +99,12 @@ export function ImportProgressView({
         }
       }
     }
-    return status;
-  }, [events]);
+    const stored = phasesOfRun(run);
+    // A cancelled phase did not fail
+    if (run?.status === 'cancelled') return stored;
+    // Whichever is further: the events are quicker, the run also knows what the page missed
+    return Object.fromEntries(PHASE_ORDER.map((p) => [p, RANK[stored[p]] > RANK[status[p]] ? stored[p] : status[p]]));
+  }, [events, run]);
 
   const recentEvents = useMemo(() => {
     return events
@@ -129,36 +159,44 @@ export function ImportProgressView({
     }
   };
 
-  const isComplete = events.some((e) => e.type === 'run_complete');
-  const hasError = events.some((e) => e.type === 'run_error');
+  const { tablesDone, tablesTotal, rowsDone } = progress ?? {};
+  const phase = progress?.phase ?? run?.currentPhase ?? undefined;
+  const counted = phase !== undefined && COUNTED_PHASES.includes(phase) && tablesDone != null && Boolean(tablesTotal);
+
+  const runError = events.find((e) => e.type === 'run_error');
+  const isCancelled = run?.status === 'cancelled';
+  const isComplete = run ? run.status === 'completed' : events.some((e) => e.type === 'run_complete');
+  const nothingImported = isComplete && tablesDone === 0 && Boolean(tablesTotal);
+  const isPartial =
+    isComplete && (events.some((e) => e.type === 'table_error') || (tablesDone != null && tablesTotal != null && tablesDone < tablesTotal));
+  const isFailed = run ? run.status === 'failed' : Boolean(runError) && !isComplete;
+  const failure = nothingImported
+    ? 'None of the tables could be imported.'
+    : isFailed
+      ? run?.errorMessage || (runError?.data?.message as string | undefined) || 'The import failed.'
+      : null;
+  const endTime = run?.completedAt ? new Date(run.completedAt).getTime() : null;
 
   return (
     <Box>
       {/* Progress bar */}
-      {progress && (
+      {isStreaming && (
         <Box sx={{ mb: 3 }}>
-          <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 1 }}>
-            <Typography variant="body2" color="text.secondary">
-              {progress.message || 'Processing...'}
-            </Typography>
-            <Typography variant="body2" color="text.secondary">
-              {progress.percentComplete}%
-            </Typography>
-          </Box>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+            {(phase && PHASE_LABELS[phase]) || (run?.status === 'pending' ? 'Waiting to start' : 'Processing...')}
+          </Typography>
           <LinearProgress
-            variant="determinate"
-            value={progress.percentComplete}
+            aria-label="Import progress"
+            {...(counted && { variant: 'determinate' as const, value: Math.min(100, ((tablesDone ?? 0) / (tablesTotal || 1)) * 100) })}
             sx={{ height: 8, borderRadius: 4 }}
           />
-          {progress.totalTables != null && progress.completedTables != null && (
+          {counted && (
             <Typography variant="caption" color="text.secondary" sx={{ mt: 0.5, display: 'block' }}>
-              {progress.completedTables} / {progress.totalTables} tables complete
+              {tablesDone} / {tablesTotal} tables{rowsDone ? ` · ${rowsDone.toLocaleString()} rows` : ''}
             </Typography>
           )}
         </Box>
       )}
-
-      {isStreaming && !progress && <LinearProgress sx={{ mb: 3 }} />}
 
       {/* Timer */}
       {(isStreaming || events.length > 0) && (
@@ -218,33 +256,22 @@ export function ImportProgressView({
         </Paper>
       )}
 
-      {/* Completion / error summary */}
-      {!isStreaming && isComplete && (
-        <Box
-          sx={{
-            mt: 2,
-            p: 2,
-            bgcolor: hasError ? 'warning.light' : 'success.light',
-            borderRadius: 1,
-          }}
-        >
-          <Typography variant="body2" color={hasError ? 'warning.dark' : 'success.dark'}>
-            {hasError ? 'Import completed with some errors' : 'Import completed successfully'}
-            {startTime && (
-              <> in {Math.floor((Date.now() - startTime) / 1000)} seconds</>
-            )}
-          </Typography>
+      {/* How it ended */}
+      {!isStreaming && isCancelled && (
+        <Alert severity="info" sx={{ mt: 2 }}>
+          The import was cancelled.
+        </Alert>
+      )}
+      {!isStreaming && failure && (
+        <Box sx={{ mt: 2 }}>
+          <ErrorBanner error={failure} onRetry={onTryAgain} retryLabel="Try again" />
         </Box>
       )}
-
-      {!isStreaming && hasError && !isComplete && (
-        <Box sx={{ mt: 2, p: 2, bgcolor: 'error.light', borderRadius: 1 }}>
-          <Typography variant="body2" color="error.dark">
-            {(events.find((e) => e.type === 'run_error')?.data?.error as string) ||
-              (events.find((e) => e.type === 'run_error')?.data?.message as string) ||
-              'Import failed'}
-          </Typography>
-        </Box>
+      {!isStreaming && isComplete && !failure && (
+        <Alert severity={isPartial ? 'warning' : 'success'} sx={{ mt: 2 }}>
+          {isPartial ? 'Import completed with some errors' : 'Import completed successfully'}
+          {startTime && endTime && <> in {Math.max(0, Math.floor((endTime - startTime) / 1000))} seconds</>}
+        </Alert>
       )}
     </Box>
   );

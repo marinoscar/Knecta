@@ -615,8 +615,9 @@ const response = await request(app.getHttpServer())
 2. Add controller method with `@Auth()` (guards, and the credentials and permissions shown in the API reference), or `@Public()`
 3. Implement service method with business logic
 4. Add `@nestjs/swagger` decorators for documentation. Tag with `@ApiTag('KEY')` from `apps/api/src/openapi/api-tags.ts`, never `@ApiTags`. Start the summary with a verb and leave permissions out of it. A handler that refuses a personal access token itself takes `@ApiWebSession()` above `@Auth()`. Never add a bare `@ApiBearerAuth()`. A route guarded by `JwtAuthGuard` alone takes `ApiSignedIn()`, or `ApiWebSession()` when it refuses a personal access token (`apps/api/src/openapi/api-credentials.ts`)
-5. Write tests (unit + integration)
-6. Update API.md documentation
+5. Describe the success response. Add a schema to the module's `*.responses.ts` and put `ApiData` (`{ data, meta }`), `ApiBareData` (the handler returns `{ data }` itself), `ApiNoData` (`meta` alone), `ApiRawJson` (no envelope) or `ApiDownload` on the handler (`apps/api/src/openapi/response-schema.ts`). A `204` or a redirect has no body and needs none. Never write an error schema by hand: every error gets one from `apps/api/src/openapi/api-errors.ts`. `apps/api/test/openapi/openapi-responses.spec.ts` fails otherwise. Add every new response field to the schema by hand: `tsc` reports a documented field that is missing, not an extra one that is undocumented
+6. Write tests (unit + integration)
+7. Update API.md documentation
 
 ### The API Reference Page
 

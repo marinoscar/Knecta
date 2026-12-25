@@ -6,6 +6,8 @@ import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { AnswerReviewService } from './answer-review.service';
 import { PutAnswerReviewDto } from './answer-review.dto';
 import { ApiTag } from '../../openapi/api-tags';
+import { ApiData } from '../../openapi/response-schema';
+import { AnswerReviewSchema } from './feedback.responses';
 
 /**
  * The review of one answer in the ontology's review queue (DIAG2.3, #545):
@@ -22,7 +24,7 @@ export class AnswerReviewController {
   @ApiOperation({ summary: 'Get the review of an answer' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiParam({ name: 'messageId', type: String, format: 'uuid' })
-  @ApiResponse({ status: 200, description: 'The review' })
+  @ApiData(AnswerReviewSchema, { description: 'The review' })
   @ApiResponse({ status: 403, description: 'Missing ontologies:write' })
   @ApiResponse({ status: 404, description: 'No review of this message on this ontology' })
   async get(@Param('id', ParseUUIDPipe) id: string, @Param('messageId', ParseUUIDPipe) messageId: string) {
@@ -41,7 +43,7 @@ export class AnswerReviewController {
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiParam({ name: 'messageId', type: String, format: 'uuid' })
-  @ApiResponse({ status: 200, description: 'The saved review' })
+  @ApiData(AnswerReviewSchema, { description: 'The saved review' })
   @ApiResponse({ status: 400, description: 'Invalid body, or the message is not an answer' })
   @ApiResponse({ status: 403, description: 'Missing ontologies:write' })
   @ApiResponse({ status: 404, description: 'Ontology not found, or no such answer in its review queue' })

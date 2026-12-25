@@ -33,20 +33,23 @@ vi.mock('../../hooks/usePermissions', () => ({
 }));
 
 // Mock useDataImportRun so we don't need real SSE streams in tests
-vi.mock('../../hooks/useDataImportRun', () => ({
-  useDataImportRun: () => ({
+vi.mock('../../hooks/useDataImportRun', () => {
+  // One object: the functions of the hook are the same on every render
+  const following = {
     run: null,
     events: [],
-    progress: null,
-    isStreaming: false,
-    error: null,
-    streamStartTime: null,
-    fetchRun: vi.fn(),
-    startStream: vi.fn(),
-    stopStream: vi.fn(),
-    cancelRun: vi.fn(),
-  }),
-}));
+    isLive: false,
+    connectionLost: false,
+    startError: null,
+    cancelError: null,
+    isCancelling: false,
+    start: vi.fn(),
+    follow: vi.fn(),
+    retryStart: vi.fn(),
+    cancel: vi.fn(),
+  };
+  return { useDataImportRun: () => following };
+});
 
 // Mock API service calls used directly in the page
 vi.mock('../../services/api', async () => {

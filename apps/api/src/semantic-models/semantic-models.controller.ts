@@ -21,7 +21,6 @@ import {
   ApiParam,
   ApiQuery,
   ApiHeader,
-  ApiProduces,
   ApiBody,
 } from '@nestjs/swagger';
 
@@ -39,31 +38,9 @@ import { ExportModelQueryDto } from './dto/export-model-query.dto';
 import { ImportModelDto, ValidateStoredModelDto, validateStoredModelSchema } from './dto/import-model.dto';
 import { SemanticModelInterchangeService } from './interchange/semantic-model-interchange.service';
 import { ApiTag } from '../openapi/api-tags';
+import { ApiBareData, ApiData, ApiDownload, openObject } from '../openapi/response-schema';
+import { LlmTraceSchema, ModelImportResultSchema, ModelValidateResultSchema, ModelValidationSchema, SemanticModelDetailSchema, SemanticModelPageSchema, SemanticModelRunDetailSchema, SemanticModelRunPageSchema, SemanticModelRunSchema, SemanticModelRunSummarySchema, SemanticModelUpdatedSchema, SemanticModelYamlSchema } from './semantic-models.responses';
 
-/** The part of a model that says where it reads from; the pair is the first source. */
-const MODEL_SOURCES_SCHEMA = {
-  type: 'object',
-  properties: {
-    id: { type: 'string', format: 'uuid' },
-    name: { type: 'string' },
-    sources: {
-      type: 'array',
-      description: 'The connections and databases the model reads, first source first',
-      items: {
-        type: 'object',
-        properties: {
-          key: { type: 'string', description: 'Stable slug, unique in the model' },
-          connectionId: { type: 'string', format: 'uuid' },
-          connectionName: { type: 'string' },
-          dbType: { type: 'string' },
-          databaseName: { type: 'string', nullable: true },
-        },
-      },
-    },
-    connectionId: { type: 'string', format: 'uuid', nullable: true, deprecated: true, description: 'Deprecated: the first of `sources`' },
-    databaseName: { type: 'string', nullable: true, deprecated: true, description: 'Deprecated: the first of `sources`' },
-  },
-};
 
 /** What the reads of runs add to the stored run. */
 const RUN_SUMMARY_DESCRIPTION =
@@ -89,20 +66,7 @@ export class SemanticModelsController {
   @ApiQuery({ name: 'connectionId', required: false, type: String })
   @ApiQuery({ name: 'sortBy', required: false, enum: ['name', 'status', 'createdAt', 'updatedAt'] })
   @ApiQuery({ name: 'sortOrder', required: false, enum: ['asc', 'desc'] })
-  @ApiResponse({
-    status: 200,
-    description: 'Paginated list of semantic models; `connectionId` keeps the models with any source on that connection',
-    schema: {
-      type: 'object',
-      properties: {
-        items: { type: 'array', items: MODEL_SOURCES_SCHEMA },
-        total: { type: 'integer' },
-        page: { type: 'integer' },
-        pageSize: { type: 'integer' },
-        totalPages: { type: 'integer' },
-      },
-    },
-  })
+  @ApiData(SemanticModelPageSchema, { description: 'Paginated list of semantic models; `connectionId` keeps the models with any source on that connection' })
   async list(
     @Query() query: ModelQueryDto,
   ) {
@@ -125,7 +89,7 @@ export class SemanticModelsController {
       `generation context of the model. ${LARGE_BODY_DESCRIPTION} ` +
       'The name must be one no semantic model has, compared trimmed and without case.',
   })
-  @ApiResponse({ status: 201, description: 'Run created, with its `selection`; `contextParts` is answered by GET /runs/{runId} only' })
+  @ApiData(SemanticModelRunSchema, { status: 201, description: 'Run created, with its `selection`; `contextParts` is answered by GET /runs/{runId} only' })
   @ApiResponse({ status: 400, description: 'Invalid request data, both `selection` and the older fields, or more than one of contextParts, context and instructions' })
   @ApiResponse({ status: 403, description: 'Missing semantic_models:generate or connections:read' })
   @ApiResponse({ status: 404, description: 'A connection or the data import does not exist' })
@@ -155,7 +119,7 @@ export class SemanticModelsController {
       RUN_SUMMARY_DESCRIPTION,
   })
   @ApiParam({ name: 'runId', type: String, format: 'uuid' })
-  @ApiResponse({ status: 200, description: 'Run found' })
+  @ApiData(SemanticModelRunDetailSchema, { description: 'Run found' })
   @ApiResponse({ status: 404, description: 'Run not found' })
   async getRun(
     @Param('runId', ParseUUIDPipe) runId: string,
@@ -173,7 +137,7 @@ export class SemanticModelsController {
       'reasoning effort, prompts, response, tokens and timing. Prompts can hold sample values from the warehouse.',
   })
   @ApiParam({ name: 'runId', type: String, format: 'uuid' })
-  @ApiResponse({ status: 200, description: 'LLM traces returned' })
+  @ApiBareData(LlmTraceSchema.array(), { description: 'LLM traces returned' })
   @ApiResponse({ status: 403, description: 'Missing semantic_models:read' })
   @ApiResponse({ status: 404, description: 'Run not found' })
   async getRunTraces(
@@ -188,7 +152,7 @@ export class SemanticModelsController {
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_GENERATE] })
   @ApiOperation({ summary: 'Cancel a run' })
   @ApiParam({ name: 'runId', type: String, format: 'uuid' })
-  @ApiResponse({ status: 200, description: 'Run cancelled' })
+  @ApiData(SemanticModelRunSchema, { status: 201, description: 'Run cancelled' })
   @ApiResponse({ status: 404, description: 'Run not found' })
   @ApiResponse({ status: 400, description: 'Run cannot be cancelled' })
   async cancelRun(
@@ -205,7 +169,7 @@ export class SemanticModelsController {
   @ApiQuery({ name: 'page', required: false, type: Number })
   @ApiQuery({ name: 'pageSize', required: false, type: Number })
   @ApiQuery({ name: 'status', required: false, type: String })
-  @ApiResponse({ status: 200, description: 'Paginated list of runs' })
+  @ApiData(SemanticModelRunPageSchema, { description: 'Paginated list of runs' })
   async listAllRuns(
     @Query('page') page?: string,
     @Query('pageSize') pageSize?: string,
@@ -243,11 +207,7 @@ export class SemanticModelsController {
     description:
       'Runs the structural checks, normalizes the document (root version, Knecta values into custom_extensions) and validates it against the vendored official Ossie 0.1.1 JSON Schema. Nothing is saved.',
   })
-  @ApiResponse({
-    status: 200,
-    description:
-      '{ isValid, fatalIssues, fixedIssues, warnings, specVersion, specValid, problems: [{ pointer (JSON Pointer), message }], truncated, normalization }',
-  })
+  @ApiData(ModelValidationSchema, { description: '{ isValid, fatalIssues, fixedIssues, warnings, specVersion, specValid, problems: [{ pointer (JSON Pointer), message }], truncated, normalization }' })
   async validate(
     @Body() dto: ValidateModelDto,
   ) {
@@ -258,12 +218,7 @@ export class SemanticModelsController {
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
   @ApiOperation({ summary: 'Get a semantic model' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiResponse({
-    status: 200,
-    description:
-      'Model found, with its sources, and specVersion, specValid, specProblems and specValidatedAt (the Ossie schema result of the last validation; null before the first)',
-    schema: MODEL_SOURCES_SCHEMA,
-  })
+  @ApiData(SemanticModelDetailSchema, { description: 'Model found, with its sources, and specVersion, specValid, specProblems and specValidatedAt (the Ossie schema result of the last validation; null before the first)' })
   @ApiResponse({ status: 404, description: 'Model not found' })
   async getById(
     @Param('id', ParseUUIDPipe) id: string,
@@ -275,7 +230,7 @@ export class SemanticModelsController {
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
   @ApiOperation({ summary: 'Update a semantic model' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiResponse({ status: 200, description: 'Model updated' })
+  @ApiData(SemanticModelUpdatedSchema, { description: 'Model updated' })
   @ApiResponse({ status: 404, description: 'Model not found' })
   @ApiResponse({ status: 400, description: 'Invalid request data' })
   @ApiResponse({
@@ -321,10 +276,7 @@ export class SemanticModelsController {
     description: 'Delegates to the export code (stored Ossie 0.1.1 shape) and answers JSON. Not audited; downloads use GET /:id/export.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiResponse({
-    status: 200,
-    description: '{ yaml, name, specVersion, specValid, problems }: the normalized Ossie document and its schema result',
-  })
+  @ApiData(SemanticModelYamlSchema, { description: '{ yaml, name, specVersion, specValid, problems }: the normalized Ossie document and its schema result' })
   @ApiResponse({ status: 404, description: 'Model not found' })
   @ApiResponse({ status: 400, description: 'No model data to export' })
   async exportYaml(
@@ -350,8 +302,7 @@ export class SemanticModelsController {
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiQuery({ name: 'format', required: false, enum: ['yaml', 'json'] })
   @ApiQuery({ name: 'spec', required: false, enum: ['0.1.1', '0.3'] })
-  @ApiProduces('application/yaml', 'application/json')
-  @ApiResponse({ status: 200, description: 'The Ossie document' })
+  @ApiDownload({ 'application/yaml': null, 'application/json': openObject('An Ossie document of the version asked for: its schema is that of the Ossie specification.') }, { description: 'The Ossie document' })
   @ApiResponse({ status: 400, description: 'No model data to export, or an invalid format or spec' })
   @ApiResponse({ status: 404, description: 'Model not found' })
   async exportDocument(
@@ -396,17 +347,14 @@ export class SemanticModelsController {
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiHeader({ name: 'If-Match', required: false, description: 'The model version; required unless dryRun' })
-  @ApiResponse({
-    status: 200,
-    description:
-      '{ dryRun, mode, valid, problems, warnings, fixedIssues, diff: { dataset|field|relationship|metric: { added, changed, removed } }, ' +
+  @ApiData(ModelImportResultSchema, { description: '{ dryRun, mode, valid, problems, warnings, fixedIssues, diff: { dataset|field|relationship|metric: { added, changed, removed } }, ' +
       'counts, modelChanged, documentChanged, sources, sourceMapping? (dry run: [{ dataset, sourceKey }]), normalization, ' +
       'specVersion (0.1.1 or 0.3.0.dev0, of the document), lossy: [{ pointer, code, element: { kind, key } or null, detail? }] (empty for 0.1.1), ' +
-      'modelVersion, elements? }',
-  })
+      'modelVersion, elements? }' })
   @ApiResponse({ status: 400, description: 'Invalid request body, or an If-Match that is not a version' })
   @ApiResponse({ status: 404, description: 'Model not found' })
   @ApiResponse({ status: 409, description: 'MODEL_VERSION_STALE' })
+  @ApiResponse({ status: 503, description: 'BULK_TIMEOUT: the write took too long, nothing changed' })
   @ApiResponse({ status: 413, description: 'The request body is over the 1 MiB limit' })
   @ApiResponse({
     status: 422,
@@ -438,11 +386,7 @@ export class SemanticModelsController {
       'on the connection; of a 0.3 document in the 0.1.1 shape it is read as), and lossy, what an import of a 0.3 document would leave out.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiResponse({
-    status: 200,
-    description:
-      '{ stored, modelVersion, validatedAt, ossie: { specVersion, valid, problems, truncated }, lossy: [{ pointer, code, element, detail? }], knecta: { valid, problems, warnings, fixedIssues, sources } }',
-  })
+  @ApiData(ModelValidateResultSchema, { description: '{ stored, modelVersion, validatedAt, ossie: { specVersion, valid, problems, truncated }, lossy: [{ pointer, code, element, detail? }], knecta: { valid, problems, warnings, fixedIssues, sources } }' })
   @ApiBody({ type: ValidateStoredModelDto, required: false })
   @ApiResponse({ status: 400, description: 'Invalid request body' })
   @ApiResponse({ status: 404, description: 'Model not found' })
@@ -464,7 +408,7 @@ export class SemanticModelsController {
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
   @ApiOperation({ summary: 'List the runs of a semantic model', description: RUN_SUMMARY_DESCRIPTION })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiResponse({ status: 200, description: 'List of runs' })
+  @ApiData(SemanticModelRunSummarySchema.array(), { description: 'List of runs' })
   @ApiResponse({ status: 404, description: 'Model not found' })
   async listRuns(
     @Param('id', ParseUUIDPipe) id: string,

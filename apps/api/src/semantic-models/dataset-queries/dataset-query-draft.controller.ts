@@ -8,6 +8,8 @@ import { DRAFT_CATALOG_TOKEN_BUDGET, MAX_DRAFT_TABLES } from './dataset-query-dr
 import { DatasetQueryDraftService } from './dataset-query-draft.service';
 import { MAX_QUERY_DRAFT_HISTORY, MAX_QUERY_DRAFT_REQUEST_LENGTH, QUERY_DRAFT_RATE_LIMIT } from './dataset-query-draft.types';
 import { ApiTag } from '../../openapi/api-tags';
+import { ApiData } from '../../openapi/response-schema';
+import { DatasetQueryDraftSchema } from '../semantic-models.responses';
 
 /** QDS.5 (#671): the AI drafts the query of a query dataset. */
 @ApiTag('DATASET_QUERIES')
@@ -36,12 +38,8 @@ export class DatasetQueryDraftController {
       'user per minute. Audited semantic_model.dataset_query_drafted with ids, source keys, outcome, problem codes and counts only.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiResponse({
-    status: 200,
-    description:
-      '{ sql: string|null, explanation, reads: [{ sourceKey, database, schema, table }], changed: [{ line }], ' +
-      'problems: [{ code, line, column, table?, suggestion? }], traceId }',
-  })
+  @ApiData(DatasetQueryDraftSchema, { description: '{ sql: string|null, explanation, reads: [{ sourceKey, database, schema, table }], changed: [{ line }], ' +
+      'problems: [{ code, line, column, table?, suggestion? }], traceId }' })
   @ApiResponse({ status: 400, description: 'Invalid body' })
   @ApiResponse({ status: 403, description: 'QUERY_DATASETS_DISABLED or QUERY_DRAFT_DISABLED: switched off in system settings' })
   @ApiResponse({ status: 404, description: 'Model not found' })

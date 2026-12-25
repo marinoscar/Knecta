@@ -15,6 +15,8 @@ import { LoginRateLimitGuard } from './login-rate-limit.guard';
 import { PasswordLoginService } from './password-login.service';
 import { PasswordLoginDto, PasswordLoginResponseDto } from './password-login.dto';
 import { ApiTag } from '../../openapi/api-tags';
+import { ApiBareData } from '../../openapi/response-schema';
+import { PasswordSessionSchema } from '../auth.responses';
 
 /**
  * Email and password sign-in (AUTH.4, epic #381). Public; 404 while
@@ -45,7 +47,7 @@ export class PasswordAuthController {
       'sign-in is off (Administration → Authentication).',
   })
   @ApiBody({ type: PasswordLoginDto })
-  @ApiResponse({ status: 200, description: '{ data: { accessToken, expiresIn, passwordChangeRequired } }', type: PasswordLoginResponseDto })
+  @ApiBareData(PasswordSessionSchema, { description: '{ data: { accessToken, expiresIn, passwordChangeRequired } }' })
   @ApiResponse({ status: 400, description: 'Body is not valid' })
   @ApiResponse({ status: 401, description: 'INVALID_CREDENTIALS: the email or password is not correct' })
   @ApiResponse({ status: 404, description: 'Password sign-in is off' })

@@ -239,6 +239,22 @@ Screenshots, UI checks and E2E tests run a real, headful browser. A headless bro
 - Never add `--headless` in any form, `headless: true`/`'new'`, a `chrome-headless-shell` binary, or `playwright install --only-shell`.
 - Existing users of this rule: `scripts/ux-screens/web.mjs` and `cli.mjs` (see "UI and UX").
 
+## MANDATORY: Keep the API docs current
+
+Any change to an endpoint (a route added, changed or removed; a parameter, body, response field, status, error code, permission or accepted credential) updates its documentation in the same PR.
+
+- **Two places.** The API reference (`/api/docs`, generated from the code) and the written docs: `docs/API.md`, "API Endpoints" in this file and the area's spec in `docs/specs/`.
+- **Event streams and the MCP endpoint are left out of the reference** (`@ApiExcludeEndpoint`, `@ApiExcludeController`): the written docs are their only documentation, and a tag description in `api-tags.ts` names each stream and the MCP endpoint.
+- **Tag:** one `@ApiTag('KEY')` from the table `apps/api/src/openapi/api-tags.ts`; a new area gets its tag and group there.
+- **Summary:** short, starting with a verb, without permissions.
+- **Request:** a Zod DTO for the body, and for a `@Query()` or `@Param()` taken as a whole object.
+- **Success:** a schema in the module's `*.responses.ts` with `ApiData`, `ApiBareData`, `ApiNoData`, `ApiRawJson` or `ApiDownload` (`apps/api/src/openapi/response-schema.ts`); a `204` or a redirect needs none.
+- **Errors:** state a route's own statuses and codes with `@ApiResponse({ status, description })`. Never write an error schema: `api-errors.ts` adds it.
+- **Credentials:** `@Auth()` gives the reference the permissions and whether a personal access token is accepted; never write those into a summary or description. A handler that refuses a token itself takes `@ApiWebSession()` above `@Auth()`; a route guarded by `JwtAuthGuard` alone takes `@ApiSignedIn()` or `@ApiWebSession()`.
+- **Add every new response field to the schema by hand:** `tsc` does not report an undocumented extra field. When a response changes, cover the route in `apps/api/test/openapi/openapi-real-responses.spec.ts`.
+- **Run the tests:** `cd apps/api && npx jest --config ./test/jest.config.js test/openapi`. Never add an exception to a list in them to make a new endpoint pass (`WITHOUT_SCHEMA` in `openapi-responses.spec.ts` is empty and stays empty).
+- **The reference page is served by Knecta itself, with no CDN.** Update the vendored browser file only with `apps/api/scripts/update-api-reference.js`.
+
 ## Architecture Principles
 
 1. **Separation of Concerns**: UI handles presentation only; API handles all business logic and authorization
@@ -635,17 +651,17 @@ Every assistant message that ends (web chat and MCP `ask_question`, not benchmar
 ### Data Imports
 - `POST /api/data-imports/upload` - Upload CSV/Excel file
 - `GET /api/data-imports` - List imports (paginated)
-- `GET /api/data-imports/:id` - Get import by ID
+- `GET /api/data-imports/:id` - Get import by ID (with `liveRun`, its pending or running run, or null)
 - `GET /api/data-imports/:id/preview` - Get parse result
 - `POST /api/data-imports/:id/preview` - Excel sheet/range preview (no persist)
 - `PATCH /api/data-imports/:id` - Update import config
 - `DELETE /api/data-imports/:id` - Delete import
-- `POST /api/data-imports/runs` - Create import run
+- `POST /api/data-imports/runs` - Create import run (409 `IMPORT_RUN_IN_PROGRESS` while a run of the import is live)
 - `GET /api/data-imports/:id/runs` - List runs for import
-- `GET /api/data-imports/runs/:runId` - Get run status
-- `POST /api/data-imports/runs/:runId/cancel` - Cancel run
+- `GET /api/data-imports/runs/:runId` - Get run status (`progress`: `{ phase, tablesDone, tablesTotal, rowsDone }`, `code` when failed, e.g. `no_table_converted`)
+- `POST /api/data-imports/runs/:runId/cancel` - Cancel run (202; 409 `IMPORT_RUN_NOT_LIVE`)
 - `DELETE /api/data-imports/runs/:runId` - Delete run (failed/cancelled only)
-- `POST /api/data-imports/runs/:runId/stream` - SSE stream (execute import)
+- `POST /api/data-imports/runs/:runId/stream` - SSE stream (execute import; closing it does not stop the import; a second stream is 409 `IMPORT_RUN_ALREADY_EXECUTING`)
 
 ### OAuth and MCP (hosted AI clients)
 Discovery (Public; nginx maps `/.well-known/*` to `/api/oauth/.well-known/*`):
@@ -1135,9 +1151,9 @@ Both are set when a session opens, before its configuration is locked, and passe
 ### Adding a New API Endpoint
 1. Create controller method with decorators for auth/RBAC
 2. Add service method with business logic
-3. Update OpenAPI annotations (tag with `@ApiTag`; see `docs/DEVELOPMENT.md`, "Adding New API Endpoints")
+3. Annotate it for the API reference (see "MANDATORY: Keep the API docs current"; steps in `docs/DEVELOPMENT.md`, "Adding New API Endpoints")
 4. Add unit + integration tests
-5. Update API.md if needed
+5. Update the written docs (same section)
 
 ### Adding a New Setting
 1. Update Zod schema for validation

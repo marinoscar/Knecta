@@ -35,6 +35,9 @@ import { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interfa
 import { ConsentDecisionDto } from './dto/consent-decision.dto';
 import { REVOKE_BODY, TOKEN_BODY } from './oauth-openapi';
 import { ApiTag } from '../openapi/api-tags';
+import { z } from 'zod';
+import { ApiData, ApiRawJson } from '../openapi/response-schema';
+import { ConnectedAppSchema, ConsentRequestSchema, ConsentResultSchema, McpInfoSchema, OAuthTokensSchema } from './oauth.responses';
 
 type AuthedRequest = FastifyRequest & { user: AuthenticatedUser };
 
@@ -109,7 +112,7 @@ export class OAuthController {
   @Auth()
   @ApiOperation({ summary: 'Get an authorization request for the consent page' })
   @ApiParam({ name: 'id', description: 'Pending authorization id' })
-  @ApiResponse({ status: 200, description: 'Client, account and scopes to show' })
+  @ApiData(ConsentRequestSchema, { description: 'Client, account and scopes to show' })
   @ApiNotFoundResponse({ description: 'Unknown, expired or already used request' })
   async getRequest(@Param('id', ParseUUIDPipe) id: string, @Req() req: AuthedRequest) {
     return this.oauthService.getConsentRequest(id, req.user);
@@ -127,7 +130,7 @@ export class OAuthController {
   })
   @ApiParam({ name: 'id', description: 'Pending authorization id' })
   @ApiBody({ type: ConsentDecisionDto })
-  @ApiResponse({ status: 200, description: '{ redirectTo }' })
+  @ApiData(ConsentResultSchema, { description: '{ redirectTo }' })
   @ApiNotFoundResponse({ description: 'Unknown, expired or already used request' })
   @ApiForbiddenResponse({ description: 'A personal access token cannot approve consent; use the web session' })
   async decide(
@@ -157,20 +160,7 @@ export class OAuthController {
   })
   @ApiConsumes('application/x-www-form-urlencoded', 'application/json')
   @ApiBody(TOKEN_BODY)
-  @ApiResponse({
-    status: 200,
-    description: 'Tokens (raw RFC 6749 JSON, Cache-Control: no-store)',
-    schema: {
-      type: 'object',
-      properties: {
-        access_token: { type: 'string' },
-        token_type: { type: 'string', example: 'Bearer' },
-        expires_in: { type: 'number', example: 900 },
-        refresh_token: { type: 'string' },
-        scope: { type: 'string' },
-      },
-    },
-  })
+  @ApiRawJson(OAuthTokensSchema, { description: 'Tokens (raw RFC 6749 JSON, Cache-Control: no-store)' })
   @ApiResponse({ status: 400, description: '{ error, error_description }' })
   @ApiResponse({ status: 401, description: '{ error: "invalid_client" }' })
   async token(@Req() req: FastifyRequest, @Res() res: FastifyReply) {
@@ -192,7 +182,8 @@ export class OAuthController {
   })
   @ApiConsumes('application/x-www-form-urlencoded', 'application/json')
   @ApiBody(REVOKE_BODY)
-  @ApiResponse({ status: 200, description: 'Revoked (or nothing to revoke)' })
+  @ApiRawJson(z.object({}), { description: 'Revoked (or nothing to revoke): an empty object' })
+  @ApiResponse({ status: 400, description: 'invalid_request' })
   async revoke(@Req() req: FastifyRequest, @Res() res: FastifyReply) {
     res.header('Cache-Control', 'no-store');
     try {
@@ -217,6 +208,7 @@ export class OAuthController {
   @ApiTag('CONNECTED_APPS')
   @Auth()
   @ApiOperation({ summary: 'List your connected apps', description: 'Your active grants, one per app.' })
+  @ApiData(ConnectedAppSchema.array(), { description: 'Your active grants, most recent first' })
   async listGrants(@Req() req: AuthedRequest) {
     return this.grantsService.listForUser(req.user.id);
   }
@@ -237,6 +229,7 @@ export class OAuthController {
   @ApiTag('CONNECTED_APPS')
   @Auth()
   @ApiOperation({ summary: 'Get the MCP address, scopes and registration settings' })
+  @ApiData(McpInfoSchema, { description: 'MCP address, scopes and registration settings' })
   async mcpInfo() {
     return this.oauthService.mcpInfo();
   }
