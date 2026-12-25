@@ -4,12 +4,13 @@
 import { useCallback, useContext, useState } from 'react';
 import { AuthContext } from '../../contexts/AuthContext';
 
-export type InsightsSectionKey = 'dataUsed' | 'checks' | 'grounding' | 'plan' | 'traces';
+export type InsightsSectionKey = 'dataUsed' | 'checks' | 'investigation' | 'grounding' | 'plan' | 'traces';
 
 /** Open by default, except the model traces (for administrators and debugging). */
 export const DEFAULT_INSIGHTS_SECTIONS: Readonly<Record<InsightsSectionKey, boolean>> = {
   dataUsed: true,
   checks: true,
+  investigation: true,
   grounding: true,
   plan: true,
   traces: false,

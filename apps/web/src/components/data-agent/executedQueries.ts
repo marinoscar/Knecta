@@ -148,6 +148,8 @@ export function needsCombineNote(entry: Pick<SqlQueryEntry, 'runnableOnSource' |
 }
 
 function labelOf(q: ExecutedQuery, index: number, ctx: SqlQueryLabelContext): string {
+  // A probe says what it looked at (#860); a statement sent back has no purpose
+  if (q.kind === 'exploration') return (typeof q.purpose === 'string' && q.purpose.trim()) || 'Exploration query';
   if (q.subQuestionId) {
     const sq = ctx.subQuestions?.find((s) => s.id === q.subQuestionId);
     if (sq?.text) return sq.text;
