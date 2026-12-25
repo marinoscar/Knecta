@@ -33,6 +33,7 @@ import {
   isOntologyAvailableForAgent,
 } from './ontology-availability';
 import { shareExecutedQueries } from './agent/executed-queries/recorder';
+import { withoutJobColumns, type WithoutJobColumns } from '../common/jobs/job-columns';
 import { SystemSettingsService } from '../settings/system-settings/system-settings.service';
 import { resolveDataAgentSettings } from '../common/schemas/settings.schema';
 import { type AgentMode } from './agent/research/types';
@@ -253,7 +254,7 @@ export class DataAgentService {
   async findChatById(
     id: string,
     userId: string,
-  ): Promise<DataChat & { messages: DataChatMessage[]; ontology: Pick<Ontology, 'name' | 'status' | 'dataAgentEnabled'> }> {
+  ): Promise<DataChat & { messages: WithoutJobColumns<DataChatMessage>[]; ontology: Pick<Ontology, 'name' | 'status' | 'dataAgentEnabled'> }> {
     const chat = await this.prisma.dataChat.findFirst({
       where: {
         id,
@@ -277,7 +278,7 @@ export class DataAgentService {
       throw new NotFoundException(`Chat with ID ${id} not found`);
     }
 
-    return chat;
+    return { ...chat, messages: chat.messages.map(withoutJobColumns) };
   }
 
   /**
@@ -359,7 +360,7 @@ export class DataAgentService {
     content: string,
     userId: string,
     options: CreateMessageOptions = {},
-  ): Promise<{ userMessage: DataChatMessage; assistantMessage: DataChatMessage }> {
+  ): Promise<Record<'userMessage' | 'assistantMessage', WithoutJobColumns<DataChatMessage>>> {
     // Verify chat ownership
     const chat = await this.prisma.dataChat.findFirst({
       where: {
@@ -406,7 +407,7 @@ export class DataAgentService {
     await whenChatGone(() => this.prisma.dataChat.update({ where: { id: chatId }, data: { updatedAt: new Date() } }), gone);
 
     this.logger.log(`Message pair created in chat ${chatId}`);
-    return { userMessage, assistantMessage };
+    return { userMessage: withoutJobColumns(userMessage), assistantMessage: withoutJobColumns(assistantMessage) };
   }
 
   /**
