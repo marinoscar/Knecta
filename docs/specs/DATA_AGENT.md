@@ -797,7 +797,7 @@ Deleting an ontology deletes its preferences (cascade). The endpoints are listed
 | `preference_suggested` | `suggestions[]` (`key`, `value`, `source`, `question`) | kept |
 | `preference_auto_saved` | `preferences[]` (`key`, `value`, `source`) | changed |
 | `message_complete` | `content`, `metadata` (with `evidence` and `guards` on a data answer, DA4.4), optional `status` (`clarification_needed`) | kept |
-| `message_error` | `message`, optional `code` (`planning_failed`, `llm_timeout`, `chat_deleted`) and, with `llm_timeout`, `phase`. `chat_deleted` (#744): the chat was deleted while the answer ran, nothing is written | changed (DA5.1) |
+| `message_error` | `message`, optional `code` (`planning_failed`, `llm_timeout`, `chat_deleted`, `interrupted`; the last: [Interrupted answers](#interrupted-answers-819)) and, with `llm_timeout`, `phase`. `chat_deleted` (#744): the chat was deleted while the answer ran, nothing is written | changed (DA5.1) |
 | `activity` | `phase`, `kind`, `detail`, `atMs`, `subQuestionId` (research sub-runs): what the agent is doing (below) | new (DA5.1) |
 
 ### Activity events (DA5.1, #471)
@@ -839,6 +839,15 @@ Every Data Agent model call has a time limit, `dataAgent.llm.callTimeoutSeconds`
 
 A call made after a time-out in the same scope (the run, or the sub-question) fails at once, so a node's own error handling cannot hide it.
 
+### Interrupted answers (#819)
+
+The process that writes an answer (web stream, MCP `ask_question`, benchmark trial) renews `data_chat_messages.heartbeat_at` every 20 s. Every API process sweeps at start-up and every 30 s and ends a `generating` message as `failed`:
+
+- `interrupted`: claimed and without a heartbeat for 2 minutes. A row with no heartbeat at all (from an earlier version) ends 60 minutes after its creation.
+- `abandoned`: no stream request claimed it within 10 minutes (not benchmark trials).
+
+The content is the sentence for the code, and the metadata holds `error` (the code) and `mode` when the message had one. On SIGTERM or SIGINT a process ends its own answers as `interrupted` at once. A maintenance command, which has no server, sweeps nothing. An answer that has ended is not overwritten: a worker that was only slow stores nothing, and its open stream sends `message_error` with `code: 'interrupted'`. Each one is audited as `data_agent.answer_interrupted` with no actor (`messageId`, `chatId`, `ontologyId`, `code`), not for benchmark trials. The user asks again; the work is not resumed.
+
 Phases are `router`, `validate`, `planner`, `grounding`, `sql_builder`, `executor`, `verifier`, `explainer`. **`navigator`** is a phase name the web UI and stored traces still understand so that messages written before Data Agent v2 display; the agent never emits it. The MCP `ask_question` tool consumes the same events: it sends a progress notification on each `phase_start` and maps `message_error` with `code: 'planning_failed'` to an error.
 
 ### Message metadata
@@ -871,7 +880,7 @@ Phases are `router`, `validate`, `planner`, `grounding`, `sql_builder`, `executo
 | `verifiedQueryUsed`, `verifiedExamples` | verified query shown in the answer; ids and scores offered | new |
 | `turnSummary` | structured summary for follow-ups (section 9) | new |
 | `clarificationQuestions` | on a `clarification_needed` message | kept |
-| `error` | `no_datasets`, `planning_failed`, `llm_timeout` on failed messages | changed |
+| `error` | `no_datasets`, `planning_failed`, `llm_timeout`, `interrupted`, `abandoned` on failed messages | changed |
 | `reason`, `failedPhase`, `limitSeconds` | on an `llm_timeout` message: `llm_timeout`, the phase of the call and the limit (DA5.1) | new |
 | `activity` | the answer's `activity` events (at most 200, `llm_thinking` reduced to the last text per call); not on benchmark trials, never in a share or MCP answer (DA5.1) | new |
 | `diagnostics` | the run context (with the semantic model and ontology `versions`, #543) and derived signals ([section 17](#17-diagnostics), DIAG.1); benchmark trials too; never in a share or MCP answer | new |
@@ -1134,7 +1143,7 @@ A user can mark an answer as right or wrong and ask for a review; reviewers see 
 - **Review of an answer (DIAG2.3, #545).** A user with `ontologies:write` records one diagnosis per assistant message in `data_agent_answer_reviews`, shared by every reviewer (last write wins): a root cause, and optionally the expected outcome, datasets and concepts, corrected SQL, a note and `keep_traces`. It is separate from the owner's rating, and only an answer with feedback (or already reviewed) can get one. Routes, values, checks, errors and audit events: [API.md](../API.md#answer-reviews-diag23). Queue items carry `review` and `tracesPurged`. A review never creates or changes a verified query, concept or model, calls no model and feeds nothing back into retrieval; no agent node or tool, MCP tool or job writes one (`apps/api/test/architecture/answer-review.spec.ts`).
 - **Corrected SQL** is checked read-only and dry-run with the same calls verified queries use (`validateReadOnly`, then `DiscoveryService.validateQuery`), not `runValidatedQuery`, which would execute it. `corrected_sql_checked_at` is null when the engine cannot dry-run; an unreachable warehouse gives `SQL_CHECK_FAILED`. Only changed names and SQL are checked again.
 - **Known limits of reviews.** Names and SQL that did not change are not rechecked, so a stored review can name a dataset or concept that was since renamed, or hold SQL that no longer runs. The queue is built from feedback: if the owner removes their rating, the review (and its `keep_traces`) stays but the queue no longer lists the answer. It can still be read, changed or removed through its route. Keeping traces cannot bring back traces already deleted (`tracesPurged`).
-- **Answer audit.** Every assistant message that ends writes `data_agent.answer_completed` with `{ chatId, messageId, ontologyId, mode, outcome, tier, llmCalls, durationMs }` (`outcome`: `answer`, `clarification`, `cannot_answer`, `error`). It is written in `DataAgentService.updateAssistantMessage`, so the web stream and the MCP `ask_question` tool both produce it; benchmark trial chats do not. Feedback writes `data_agent.feedback_recorded` (ids, rating, whether a review was asked), `data_agent.feedback_removed` and `data_agent.feedback_reviewed`. Never the question, the comment, SQL or a value; a failed audit write never fails the request.
+- **Answer audit.** Every assistant message that ends writes `data_agent.answer_completed` with `{ chatId, messageId, ontologyId, mode, outcome, tier, llmCalls, durationMs }` (`outcome`: `answer`, `clarification`, `cannot_answer`, `error`). It is written in `DataAgentService.updateAssistantMessage`, so the web stream and the MCP `ask_question` tool both produce it; benchmark trial chats do not. An answer ended by the [sweep](#interrupted-answers-819) writes `data_agent.answer_interrupted` instead. Feedback writes `data_agent.feedback_recorded` (ids, rating, whether a review was asked), `data_agent.feedback_removed` and `data_agent.feedback_reviewed`. Never the question, the comment, SQL or a value; a failed audit write never fails the request.
 
 ### Security
 

@@ -332,6 +332,8 @@ model DataImportRun {
   createdByUserId String?             @map("created_by_user_id") @db.Uuid
   createdAt       DateTime            @default(now()) @map("created_at") @db.Timestamptz
   updatedAt       DateTime            @updatedAt @map("updated_at") @db.Timestamptz
+  heartbeatAt     DateTime?           @map("heartbeat_at") @db.Timestamptz
+  claimToken      String?             @map("claim_token") @db.Uuid
 
   // Relations
   import        DataImport @relation(fields: [importId], references: [id], onDelete: Cascade)
@@ -597,7 +599,7 @@ Get a single run by ID including full progress detail.
 
 ### POST /api/data-imports/runs/:runId/cancel
 
-Mark a pending or running run `cancelled` (400 for an ended run). This changes the stored status; the running pipeline stops when its stream closes.
+Mark a pending or running run `cancelled` (400 for an ended run). This changes the stored status; the running pipeline stops at its next phase change or when its stream closes, and saves no connection.
 
 **Permission required**: `data_imports:write`
 
@@ -703,6 +705,15 @@ connecting   (Phase 4)
 (from any active phase)
   └──→ cancelled   (user cancels via POST /cancel)
 ```
+
+### Interrupted and abandoned runs (#819)
+
+The process that runs an import renews `heartbeat_at` every 20 s. Every API process sweeps at start-up and every 30 s. It ends a run, and its `pending` or `importing` import, as `failed`:
+
+- `interrupted`: a running run without a heartbeat for 2 minutes, or, with no heartbeat at all (from an earlier version), without an update for 60 minutes.
+- `abandoned`: a `pending` run whose stream request has not arrived 10 minutes after creation.
+
+The code is stored in `progress.code` and the sentence for it in `errorMessage`. On SIGTERM or SIGINT a process ends its own runs as `interrupted` at once. A maintenance command, which has no server, sweeps nothing. An ended run is not overwritten: a worker that was only slow saves no connection, and its open stream sends `run_error`. Each one is audited as `data_import.run_interrupted` with no actor (`runId`, `importId`, `code`). The work is not resumed: start a new run.
 
 ---
 

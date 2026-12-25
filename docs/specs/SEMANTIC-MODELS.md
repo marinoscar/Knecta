@@ -271,6 +271,8 @@ model SemanticModelRun {
   createdByUserId String?                   @map("created_by_user_id") @db.Uuid
   createdAt       DateTime                  @default(now()) @map("created_at") @db.Timestamptz
   updatedAt       DateTime                  @updatedAt @map("updated_at") @db.Timestamptz
+  heartbeatAt     DateTime?                 @map("heartbeat_at") @db.Timestamptz
+  claimToken      String?                   @map("claim_token") @db.Uuid
 
   // Relations
   semanticModel SemanticModel? @relation("SemanticModelRuns", fields: [semanticModelId], references: [id], onDelete: SetNull)
@@ -977,7 +979,7 @@ GET /api/semantic-models/:id
 
 **Permission:** `semantic_models:read`
 
-**Response (200):** Single semantic model object including full OSI model JSON and `lastRun: { id, outcome, failedTables } | null` (SMQ.2): the newest run of the model, its report `outcome` (`completed`, `completed_with_warnings`, `failed`, or `null` for a run with no report) and `failedTables` (`[{ table, reasonCode, message }]`, empty when none). `null` when the model has no run. Also `failedTables: [{ table, reasonCode, message, runId }]` (SMQ.16): the outstanding failed tables of every completed run, see [Regenerating part of a model](#regenerating-part-of-a-model-smq16).
+**Response (200):** Single semantic model object including full OSI model JSON and `lastRun: { id, outcome, failedTables } | null` (SMQ.2): the newest run of the model, its report `outcome` (`completed`, `completed_with_warnings`, `failed`, `interrupted`, `abandoned`, or `null` for a run with no report) and `failedTables` (`[{ table, reasonCode, message }]`, empty when none). `null` when the model has no run. Also `failedTables: [{ table, reasonCode, message, runId }]` (SMQ.16): the outstanding failed tables of every completed run, see [Regenerating part of a model](#regenerating-part-of-a-model-smq16).
 
 **Response (404):** Model not found
 
@@ -1596,6 +1598,15 @@ POST /api/semantic-models/runs/:runId/stream
 
 ---
 
+### Interrupted and abandoned runs (#819)
+
+A run lives in the API process that serves its stream. While it works, the process renews `heartbeat_at` every 20 s. Every API process sweeps at start-up and every 30 s:
+
+- A `planning` or `executing` run without a heartbeat for 2 minutes ends `failed` with `report.outcome: "interrupted"`. A run with no heartbeat at all (started by an earlier version) ends the same way after 60 minutes without an update.
+- A `pending` run whose stream request has not arrived 10 minutes after creation ends `failed` with `report.outcome: "abandoned"`.
+
+On SIGTERM or SIGINT a process ends its own runs as `interrupted` at once. A maintenance command, which has no server, sweeps nothing. A stream still open on an ended run sends `run_error`; no model is saved or changed, and the model can be regenerated again (no `RUN_IN_PROGRESS`). The work is not resumed: start a new run. Each ended run is audited as `semantic_model.run_interrupted` with no actor (`runId`, `semanticModelId`, `code`).
+
 ### Run report (SMQ.2)
 
 Every ended run stores a report in `semantic_model_runs.report` (version 1; `apps/api/src/semantic-models/agent/report/run-report.ts`; design in `docs/research/semantic-model-quality.md` §5.4). A run that failed before the graph wrote one gets a minimal `failed` report. The report holds counts, names, reason codes and short messages, never a prompt, SQL or warehouse value.
@@ -1603,7 +1614,7 @@ Every ended run stores a report in `semantic_model_runs.report` (version 1; `app
 ```json
 {
   "version": 1,
-  "outcome": "completed | completed_with_warnings | failed",
+  "outcome": "completed | completed_with_warnings | failed | interrupted | abandoned",
   "datasets": { "selected": 12, "generated": 11, "failed": [{ "table": "public.orders", "reasonCode": "llm_error", "message": "..." }] },
   "relationships": { "kept": 14, "rejected": 1, "proofEnabled": true, "candidates": 31, "declared": 9, "picked": 8, "modelProposed": 1, "unknownIds": 0, "droppedNames": 0, "notPicked": 22, "retried": false, "selectionFailed": false, "checks": { "passed": 12, "inconclusive": 2, "failed": 1, "notChecked": 0 }, "reasons": { "no_better_than_chance": 1, "timeout": 2 }, "junctionDatasets": 1 },
   "metrics": { "kept": 5, "rejected": 2, "proposed": 7, "answer": "proposed", "dropped": 0, "truncated": 0, "inconclusive": 0, "dryRunEnabled": true, "repairAttempted": 2, "repaired": 1, "rejectedByReason": { "plain_aggregate": 1, "no_join_path": 1 }, "defaultAggregations": ["order_items.quantity"], "items": [{ "name": "net_revenue", "status": "kept", "checkStatus": "passed" }] },
@@ -1617,7 +1628,7 @@ Every ended run stores a report in `semantic_model_runs.report` (version 1; `app
 }
 ```
 
-- **outcome**: `failed` when validation found a fatal issue or no model was produced (the run is `failed`, no `ready` model is saved); `completed_with_warnings` when the model was saved but a table failed, a check warned or the review did not run; otherwise `completed`.
+- **outcome**: `failed` when validation found a fatal issue or no model was produced (the run is `failed`, no `ready` model is saved); `completed_with_warnings` when the model was saved but a table failed, a check warned or the review did not run; otherwise `completed`. `interrupted` and `abandoned` are written by the [sweep](#interrupted-and-abandoned-runs-819) on a `failed` run.
 - **failed table reason codes**: `discovery_failed` (a warehouse query failed), `llm_error` (provider error or timeout, after one retry), `invalid_response` (the answer did not match the output schema, after one retry with the error fed back), `unknown_error`.
 - **profile** (SMQ.6): present when tables were profiled. Counts, flags and column names only, never a sample value. Table `status` is `profiled`, `inconclusive` or `failed`; `reasonCode` is `query_failed`, `no_rows` or `timeout` (#756: a statement on the table ran out of time and nothing more was read of it). `uniqueKeys` gives each key its basis, and `uniqueKeysLeftOut` (absent when empty) names the columns that were unique in the sample and are no key, with a reason ([unique keys](#unique-keys-775)); neither changes the table `status`. Phases are named `profile_tables` and `describe_datasets` (the latter maps to the `describe` model phase).
 - **describe** (SMQ.6): `calls`, `batches`, `retries`, `droppedNames` (invented names removed), `needsReview` (`all_empty` or `not_described`), capped like the validation lists, and `fieldsWithoutSynonyms` (fields of the described datasets left with no synonym after sanitizing; SMS.5, absent in older reports).
