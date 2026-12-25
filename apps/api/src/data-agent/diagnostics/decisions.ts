@@ -43,6 +43,8 @@ export function copyDecisions(value: unknown): DiagnosticDecisions | null {
       inPack: bool(x.inPack),
     })),
     matchedConceptCount: num(d.matchedConceptCount),
+    // #854: a count, never a date; absent on messages stored before it
+    ...(num(d.timeRangeCount) !== null ? { timeRangeCount: num(d.timeRangeCount) } : {}),
     metrics: named(d.metrics).map((x) => ({ name: x.name, score: num(x.score), source: str(x.source) })),
     caps: {
       maxDatasets: num(caps?.maxDatasets),

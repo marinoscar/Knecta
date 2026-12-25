@@ -255,6 +255,7 @@ const DecisionsSchema = z.object({
     z.object({ name: str, score: numOrNull, source: strOrNull, status: strOrNull, mapsTo: names, inPack: boolOrNull }),
   ),
   matchedConceptCount: numOrNull,
+  timeRangeCount: numOrNull.optional(),
   metrics: z.array(z.object({ name: str, score: numOrNull, source: strOrNull })),
   caps: z.object({ maxDatasets: numOrNull, maxConcepts: numOrNull, maxConceptDatasets: numOrNull }),
   trimming: z
