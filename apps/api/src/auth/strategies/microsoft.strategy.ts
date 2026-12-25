@@ -34,8 +34,8 @@ const isVerifiedDomainOwner = (value: unknown): boolean =>
   value === true || value === 1 || value === 'true' || value === '1';
 
 /**
- * Why a Microsoft sign-in was refused. The message never holds a claim value:
- * it is logged and shown on the sign-in page.
+ * Why a Microsoft sign-in was refused. The class name and the `reason` are
+ * logged; the message never holds a claim value and is not shown to the person.
  */
 export class MicrosoftSignInRefusedError extends Error {
   constructor(public readonly reason: string, message: string) {

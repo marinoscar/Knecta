@@ -20,8 +20,9 @@ import {
   UpdateUserSettingsDto,
   PatchUserSettingsDto,
 } from '../dto/update-user-settings.dto';
-import { UserSettingsResponseDto } from '../dto/user-settings-response.dto';
 import { ApiTag } from '../../openapi/api-tags';
+import { ApiData } from '../../openapi/response-schema';
+import { UserSettingsSchema } from '../settings.responses';
 
 @ApiTag('USER_SETTINGS')
 @Controller('user-settings')
@@ -31,11 +32,7 @@ export class UserSettingsController {
   @Get()
   @Auth({ permissions: [PERMISSIONS.USER_SETTINGS_READ] })
   @ApiOperation({ summary: 'Get your settings' })
-  @ApiResponse({
-    status: 200,
-    description: 'User settings',
-    type: UserSettingsResponseDto,
-  })
+  @ApiData(UserSettingsSchema, { description: 'User settings' })
   async getSettings(@CurrentUser('id') userId: string) {
     return this.userSettingsService.getSettings(userId);
   }
@@ -43,11 +40,7 @@ export class UserSettingsController {
   @Put()
   @Auth({ permissions: [PERMISSIONS.USER_SETTINGS_WRITE] })
   @ApiOperation({ summary: 'Replace your settings' })
-  @ApiResponse({
-    status: 200,
-    description: 'Updated settings',
-    type: UserSettingsResponseDto,
-  })
+  @ApiData(UserSettingsSchema, { description: 'Updated settings' })
   @ApiResponse({ status: 400, description: 'Validation error' })
   async replaceSettings(
     @CurrentUser('id') userId: string,
@@ -64,11 +57,7 @@ export class UserSettingsController {
     description: 'Expected version for optimistic concurrency',
     required: false,
   })
-  @ApiResponse({
-    status: 200,
-    description: 'Updated settings',
-    type: UserSettingsResponseDto,
-  })
+  @ApiData(UserSettingsSchema, { description: 'Updated settings' })
   @ApiResponse({ status: 400, description: 'Validation error' })
   @ApiResponse({ status: 409, description: 'Version conflict' })
   async patchSettings(

@@ -1,5 +1,5 @@
 import { Controller, Get, Param, ParseUUIDPipe, Query, Res } from '@nestjs/common';
-import { ApiOperation, ApiParam, ApiProduces, ApiQuery, ApiResponse } from '@nestjs/swagger';
+import { ApiOperation, ApiParam, ApiQuery, ApiResponse } from '@nestjs/swagger';
 import type { FastifyReply } from 'fastify';
 
 import { Auth } from '../../auth/decorators/auth.decorator';
@@ -16,6 +16,8 @@ import {
   MessageDiagnosticsQueryDto,
 } from './dto/diagnostics-query.dto';
 import { ApiTag } from '../../openapi/api-tags';
+import { DiagnosticBundleComponent } from './diagnostics.responses';
+import { ApiDownload } from '../../openapi/response-schema';
 
 export const DIAGNOSTICS_RATE_LIMIT = 20;
 export const DIAGNOSTICS_RATE_WINDOW_MS = 60 * 1000;
@@ -48,8 +50,7 @@ export class DiagnosticsController {
   @ApiParam({ name: 'messageId', type: String, format: 'uuid' })
   @ApiQuery({ name: 'format', required: false, enum: MESSAGE_DIAGNOSTICS_FORMATS })
   @ApiQuery({ name: 'level', required: false, enum: DIAGNOSTIC_BUNDLE_LEVELS })
-  @ApiProduces('application/json', 'text/markdown')
-  @ApiResponse({ status: 200, description: 'The file' })
+  @ApiDownload({ 'application/json': DiagnosticBundleComponent, 'text/markdown': null }, { description: 'The file' })
   @ApiResponse({ status: 400, description: 'Unknown format or level' })
   @ApiResponse({ status: 404, description: 'Chat or message not found, or diagnostics are switched off' })
   @ApiResponse({ status: 429, description: 'Too many downloads (TOO_MANY_REQUESTS); Retry-After says when to try again' })
@@ -81,8 +82,7 @@ export class DiagnosticsController {
   @ApiParam({ name: 'chatId', type: String, format: 'uuid' })
   @ApiQuery({ name: 'format', required: false, enum: CHAT_DIAGNOSTICS_FORMATS })
   @ApiQuery({ name: 'level', required: false, enum: DIAGNOSTIC_BUNDLE_LEVELS })
-  @ApiProduces('application/json', 'application/x-ndjson', 'text/markdown')
-  @ApiResponse({ status: 200, description: 'The file' })
+  @ApiDownload({ 'application/json': DiagnosticBundleComponent.array(), 'application/x-ndjson': null, 'text/markdown': null }, { description: 'The file' })
   @ApiResponse({ status: 400, description: 'Unknown format or level' })
   @ApiResponse({ status: 404, description: 'Chat not found, or diagnostics are switched off' })
   @ApiResponse({ status: 429, description: 'Too many downloads (TOO_MANY_REQUESTS); Retry-After says when to try again' })

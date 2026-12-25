@@ -51,6 +51,8 @@ import {
   DownloadUrlResponseDto,
 } from './dto/download-url-response.dto';
 import { ApiTag } from '../../openapi/api-tags';
+import { ApiBareData, ApiNoData } from '../../openapi/response-schema';
+import { DownloadUrlSchema, StartedUploadSchema, StorageObjectPageSchema, StorageObjectSchema, UploadStatusSchema } from '../storage.responses';
 
 @ApiTag('FILES')
 @Controller('storage/objects')
@@ -71,10 +73,7 @@ export class ObjectsController {
   @ApiQuery({ name: 'status', required: false, enum: ['pending', 'uploading', 'processing', 'ready', 'failed'], description: 'Filter by status' })
   @ApiQuery({ name: 'sortBy', required: false, enum: ['createdAt', 'name', 'size'], description: 'Sort field (default: createdAt)' })
   @ApiQuery({ name: 'sortOrder', required: false, enum: ['asc', 'desc'], description: 'Sort order (default: desc)' })
-  @ApiResponse({
-    status: 200,
-    description: 'List retrieved successfully',
-  })
+  @ApiBareData(StorageObjectPageSchema, { description: 'List retrieved successfully' })
   async list(
     @Query(new ZodValidationPipe(objectListQuerySchema)) query: ObjectListQueryDto,
     @CurrentUser('id') userId: string,
@@ -92,11 +91,7 @@ export class ObjectsController {
     description: 'Get metadata for a specific storage object',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid', description: 'Object ID' })
-  @ApiResponse({
-    status: 200,
-    description: 'Object retrieved successfully',
-    type: Object,
-  })
+  @ApiBareData(StorageObjectSchema, { description: 'Object retrieved successfully' })
   @ApiResponse({
     status: 404,
     description: 'Object not found',
@@ -123,10 +118,7 @@ export class ObjectsController {
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid', description: 'Object ID' })
   @ApiQuery({ name: 'expiresIn', required: false, type: Number, description: 'URL expiration in seconds (default: 3600)' })
-  @ApiResponse({
-    status: 200,
-    description: 'Download URL generated successfully',
-  })
+  @ApiBareData(DownloadUrlSchema, { description: 'Download URL generated successfully' })
   @ApiResponse({
     status: 400,
     description: 'Object is not ready for download',
@@ -186,11 +178,7 @@ export class ObjectsController {
     description: 'Update metadata for a storage object (merges with existing metadata)',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid', description: 'Object ID' })
-  @ApiResponse({
-    status: 200,
-    description: 'Metadata updated successfully',
-    type: Object,
-  })
+  @ApiBareData(StorageObjectSchema, { description: 'Metadata updated successfully' })
   @ApiResponse({
     status: 404,
     description: 'Object not found',
@@ -231,11 +219,7 @@ export class ObjectsController {
       },
     },
   })
-  @ApiResponse({
-    status: 201,
-    description: 'Upload initialized successfully',
-    type: Object,
-  })
+  @ApiBareData(StartedUploadSchema, { status: 201, description: 'Upload initialized successfully' })
   @ApiResponse({
     status: 413,
     description: 'FILE_TOO_LARGE - the declared size is over the limit (`details.maxBytes`)',
@@ -262,11 +246,8 @@ export class ObjectsController {
     summary: 'Get the progress of a resumable upload',
     description: 'Check progress of a resumable upload',
   })
-  @ApiResponse({
-    status: 200,
-    description: 'Upload status retrieved',
-    type: Object,
-  })
+  @ApiBareData(UploadStatusSchema, { description: 'Upload status retrieved' })
+  @ApiResponse({ status: 404, description: 'Object not found' })
   async getUploadStatus(
     @Param('id') objectId: string,
     @CurrentUser('id') userId: string,
@@ -286,11 +267,7 @@ export class ObjectsController {
       'its size against MAX_FILE_SIZE and the size declared at init, and its leading bytes against ' +
       'the type the upload was started with. A refused upload is removed from storage and its record deleted.',
   })
-  @ApiResponse({
-    status: 200,
-    description: 'Upload completed successfully; `size` and `mimeType` are the verified ones',
-    type: Object,
-  })
+  @ApiBareData(StorageObjectSchema, { status: 201, description: 'Upload completed successfully; `size` and `mimeType` are the verified ones' })
   @ApiResponse({
     status: 400,
     description:
@@ -305,6 +282,7 @@ export class ObjectsController {
     status: 415,
     description: 'FILE_TYPE_NOT_ALLOWED - the content is not of the type the upload was started with, or the type is no longer allowed',
   })
+  @ApiResponse({ status: 404, description: 'Object not found' })
   async completeUpload(
     @Param('id') objectId: string,
     @Body() dto: CompleteUploadDto,
@@ -326,10 +304,8 @@ export class ObjectsController {
     summary: 'Abort a resumable upload',
     description: 'Cancel an in-progress multipart upload',
   })
-  @ApiResponse({
-    status: 204,
-    description: 'Upload aborted successfully',
-  })
+  @ApiNoData({ description: 'Upload aborted successfully' })
+  @ApiResponse({ status: 404, description: 'Object not found' })
   async abortUpload(
     @Param('id') objectId: string,
     @CurrentUser('id') userId: string,
@@ -363,11 +339,7 @@ export class ObjectsController {
       },
     },
   })
-  @ApiResponse({
-    status: 201,
-    description: 'File uploaded successfully; `mimeType` is the determined type and `size` the stored size',
-    type: Object,
-  })
+  @ApiBareData(StorageObjectSchema, { status: 201, description: 'File uploaded successfully; `mimeType` is the determined type and `size` the stored size' })
   @ApiResponse({
     status: 400,
     description: 'No file provided',

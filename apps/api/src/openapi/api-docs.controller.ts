@@ -1,8 +1,10 @@
 import { Controller, Get } from '@nestjs/common';
-import { ApiOperation, ApiResponse } from '@nestjs/swagger';
+import { ApiOperation } from '@nestjs/swagger';
 import { Auth } from '../auth/decorators/auth.decorator';
 import { ApiDocsService } from './api-docs.service';
+import { ApiDocsStatusSchema } from './api-docs.responses';
 import { ApiTag } from './api-tags';
+import { ApiData } from './response-schema';
 
 @ApiTag('SYSTEM_SETTINGS')
 @Controller('api-docs')
@@ -17,17 +19,7 @@ export class ApiDocsController {
       'Any signed-in user. The web app shows a link to /api/docs only while this is true. ' +
       'An administrator switches it with the system setting apiDocs.enabled.',
   })
-  @ApiResponse({
-    status: 200,
-    description: 'State of the API reference',
-    schema: {
-      type: 'object',
-      properties: {
-        data: { type: 'object', properties: { enabled: { type: 'boolean' } }, required: ['enabled'] },
-        meta: { type: 'object', properties: { timestamp: { type: 'string', format: 'date-time' } } },
-      },
-    },
-  })
+  @ApiData(ApiDocsStatusSchema, { description: 'State of the API reference' })
   async getStatus(): Promise<{ enabled: boolean }> {
     return { enabled: await this.apiDocs.isEnabled() };
   }

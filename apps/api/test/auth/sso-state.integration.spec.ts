@@ -6,9 +6,11 @@
  * token exchange and profile call, Microsoft's metadata and token endpoint. The
  * Microsoft ID token is signed with a key generated here and validated by the
  * library. The login handlers are spied on: a refused callback must never
- * reach them.
+ * reach them, and sends the browser back to the web app with a fixed code (#877).
  */
 import { generateKeyPairSync } from 'crypto';
+import { inspect } from 'util';
+import { Logger } from '@nestjs/common';
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { AuthService } from '../../src/auth/auth.service';
 import { closeTestApp, createTestApp, TestContext } from '../helpers/test-app.helper';
@@ -22,8 +24,12 @@ const APP_URL = 'http://localhost:3000';
 const CLIENT_ID = 'ms-test-client-id';
 const TID = '11111111-1111-4111-8111-111111111111';
 const OTHER_TID = '22222222-2222-4222-8222-222222222222';
-/** What a refused callback answers today: the guard's plain Error, not a 401. */
-const REFUSED_STATUS = 500;
+/** Sent as the authorization code of every callback: never in an address or a log. */
+const CODE = 'authorization-code-7391';
+/** Text only the provider wrote: never in an address or a log. */
+const PROVIDER_TEXT = 'text-of-the-provider';
+
+type RefusalCode = 'sign_in_cancelled' | 'sign_in_expired' | 'authentication_failed';
 
 const TOKENS = { accessToken: 'access-token', refreshToken: 'refresh-token', expiresIn: 900 };
 
@@ -35,6 +41,8 @@ const privatePem = privateKey.export({ type: 'pkcs1', format: 'pem' }) as string
 
 /** Claims of the next ID token the stubbed token endpoint returns. */
 let nextClaims: Record<string, unknown> = {};
+/** When set, Microsoft's token endpoint answers this error instead. */
+let tokenError: unknown;
 
 type Response = Awaited<ReturnType<NestFastifyApplication['inject']>>;
 
@@ -89,13 +97,32 @@ async function startSignIn(app: NestFastifyApplication, provider: 'google' | 'mi
 const callbackUrl = (provider: string, query: Record<string, string>) =>
   `/api/auth/${provider}/callback?${new URLSearchParams(query)}`;
 
-function expectRefused(response: Response, login: jest.SpyInstance) {
+/** Everything the API logged since the start of the test, errors with their stacks. */
+let logged: string[] = [];
+const logText = () => logged.join('\n');
+
+function expectRefused(
+  response: Response,
+  login: jest.SpyInstance,
+  provider: 'google' | 'microsoft',
+  code: RefusalCode,
+  secrets: string[] = [],
+) {
   // The point: nobody is signed in.
   expect(login).not.toHaveBeenCalled();
   expect(setCookies(response).join('\n')).not.toContain('refresh_token=');
-  expect(String(response.headers.location ?? '')).not.toContain('token=');
-  // The shape it takes today.
-  expect(response.statusCode).toBe(REFUSED_STATUS);
+  // The whole address: no token and nothing of the provider or the query.
+  expect(response.statusCode).toBe(302);
+  expect(response.headers.location).toBe(`${APP_URL}/auth/callback?error=${code}`);
+  expect(response.body).toBe('');
+
+  const lines = logged.filter((line) => line.includes('Single sign-on refused'));
+  expect(lines).toHaveLength(1);
+  expect(lines[0]).toMatch(/^warn /);
+  expect(lines[0]).toContain(`provider=${provider} code=${code}`);
+  for (const secret of [CODE, PROVIDER_TEXT, ...secrets]) {
+    expect(logText()).not.toContain(secret);
+  }
 }
 
 function expectSignedIn(response: Response) {
@@ -124,7 +151,25 @@ async function appForTenant(tenant: string): Promise<TestContext> {
   return createTestApp();
 }
 
+beforeEach(() => {
+  logged = [];
+});
+
 beforeAll(() => {
+  for (const level of ['log', 'warn', 'error', 'debug', 'verbose'] as const) {
+    jest.spyOn(Logger.prototype, level).mockImplementation((...args: unknown[]) => {
+      logged.push(`${level} ${args.map((arg) => (typeof arg === 'string' ? arg : inspect(arg))).join(' ')}`);
+    });
+  }
+  // The libraries write to the process streams themselves.
+  for (const stream of [process.stdout, process.stderr]) {
+    const write = stream.write.bind(stream) as (...args: unknown[]) => boolean;
+    jest.spyOn(stream, 'write').mockImplementation(((...args: unknown[]) => {
+      logged.push(String(args[0]));
+      return write(...args);
+    }) as typeof stream.write);
+  }
+
   jest.spyOn(Metadata.prototype, 'fetch').mockImplementation(function (this: any, ...args: any[]) {
     const tenant = /microsoftonline\.com\/([^/]+)\//.exec(this.url)![1];
     this.oidc = {
@@ -141,6 +186,7 @@ beforeAll(() => {
   jest
     .spyOn(OIDCStrategy.prototype, '_getAccessTokenBySecretOrAssertion')
     .mockImplementation((...args: any[]) => {
+      if (tokenError) return args[3](tokenError);
       const now = Math.floor(Date.now() / 1000);
       const payload = {
         aud: CLIENT_ID,
@@ -201,7 +247,7 @@ describe('Google sign-in state (real guard and strategy)', () => {
     await closeTestApp(context);
   });
 
-  const callback = (state: string) => callbackUrl('google', { code: 'c', state });
+  const callback = (state: string) => callbackUrl('google', { code: CODE, state });
 
   it('starts with a state and keeps it in an HttpOnly cookie', async () => {
     const { response, state, location } = await startSignIn(app, 'google');
@@ -234,14 +280,14 @@ describe('Google sign-in state (real guard and strategy)', () => {
 
     const again = await browser.get(callback(state));
 
-    expectRefused(again, login);
+    expectRefused(again, login, 'google', 'sign_in_expired', [state]);
   });
 
   it('refuses a callback in a browser without the state cookie', async () => {
     const { state } = await startSignIn(app, 'google');
     const response = await new Browser(app).get(callback(state));
 
-    expectRefused(response, login);
+    expectRefused(response, login, 'google', 'sign_in_expired', [state]);
     expect(exchange).not.toHaveBeenCalled();
   });
 
@@ -251,28 +297,73 @@ describe('Google sign-in state (real guard and strategy)', () => {
 
     const response = await victim.browser.get(callback(attacker.state));
 
-    expectRefused(response, login);
+    expectRefused(response, login, 'google', 'sign_in_expired', [attacker.state, victim.state]);
     expect(exchange).not.toHaveBeenCalled();
   });
 
   it.each([
-    ['without state', { code: 'c' }],
-    ['with an empty state', { code: 'c', state: '' }],
-    ['with a wrong state', { code: 'c', state: 'B'.repeat(32) }],
-    ['with a malformed state', { code: 'c', state: 'nope' }],
+    ['without state', { code: CODE }],
+    ['with an empty state', { code: CODE, state: '' }],
+    ['with a wrong state', { code: CODE, state: 'B'.repeat(32) }],
+    ['with a malformed state', { code: CODE, state: 'nope' }],
   ])('refuses a callback %s', async (_label, query) => {
     const { browser } = await startSignIn(app, 'google');
     const response = await browser.get(callbackUrl('google', query as Record<string, string>));
 
-    expectRefused(response, login);
+    expectRefused(response, login, 'google', 'sign_in_expired', query.state ? [query.state] : []);
     expect(exchange).not.toHaveBeenCalled();
   });
 
-  it('refuses a provider error answer', async () => {
+  it.each<[string, RefusalCode]>([
+    ['access_denied', 'sign_in_cancelled'],
+    ['temporarily_unavailable', 'authentication_failed'],
+    ['access_denied_text-of-the-provider', 'authentication_failed'],
+  ])('refuses the provider error %s as %s', async (error, code) => {
     const { browser, state } = await startSignIn(app, 'google');
-    const response = await browser.get(callbackUrl('google', { error: 'access_denied', state }));
+    const response = await browser.get(
+      callbackUrl('google', { error, error_description: PROVIDER_TEXT, state }),
+    );
 
-    expectRefused(response, login);
+    expectRefused(response, login, 'google', code, [state]);
+    expect(exchange).not.toHaveBeenCalled();
+  });
+
+  it('reports a provider error by its code even without the state cookie', async () => {
+    // passport-oauth2 reads `error` before the state: nobody is signed in either way.
+    const response = await new Browser(app).get(
+      callbackUrl('google', { error: 'access_denied', error_description: PROVIDER_TEXT }),
+    );
+
+    expectRefused(response, login, 'google', 'sign_in_cancelled');
+  });
+
+  it('refuses when the code exchange fails, and clears the state cookie', async () => {
+    exchange.mockImplementationOnce((_code: string, _params: unknown, done: Function) =>
+      done({
+        statusCode: 400,
+        data: JSON.stringify({ error: 'invalid_grant', error_description: PROVIDER_TEXT }),
+      }),
+    );
+    const { browser, state } = await startSignIn(app, 'google');
+    const response = await browser.get(callback(state));
+
+    expect(exchange).toHaveBeenCalledTimes(1);
+    expectRefused(response, login, 'google', 'authentication_failed', [state]);
+    expect(setCookies(response)).toHaveLength(1);
+    expect(setCookies(response)[0]).toContain(`knecta-oauth-state.google.${state}=; Max-Age=0;`);
+    expect(browser.names()).toEqual([]);
+  });
+
+  it('refuses a profile without an email', async () => {
+    const strategy = context.module.get<any>('GOOGLE_STRATEGY', { strict: false });
+    const userProfile = strategy.userProfile;
+    strategy.userProfile = (_token: string, done: Function) => done(null, { id: 'google-1' });
+    try {
+      const { browser, state } = await startSignIn(app, 'google');
+      expectRefused(await browser.get(callback(state)), login, 'google', 'authentication_failed', [state]);
+    } finally {
+      strategy.userProfile = userProfile;
+    }
   });
 });
 
@@ -293,6 +384,7 @@ describe.each([
 
   beforeEach(() => {
     login.mockReset().mockResolvedValue(TOKENS);
+    tokenError = undefined;
   });
 
   afterAll(async () => {
@@ -311,7 +403,7 @@ describe.each([
     ...extra,
   });
 
-  const callback = (state: string) => callbackUrl('microsoft', { code: 'c', state });
+  const callback = (state: string) => callbackUrl('microsoft', { code: CODE, state });
 
   /** A browser that started a sign-in, with the token the provider will answer. */
   async function answering(extra: Record<string, unknown> = {}) {
@@ -356,31 +448,68 @@ describe.each([
     expectSignedIn(await browser.get(callback(state)));
     login.mockClear();
 
-    expectRefused(await browser.get(callback(state)), login);
+    expectRefused(await browser.get(callback(state)), login, 'microsoft', 'sign_in_expired', [state]);
   });
 
   it('refuses a callback in a browser without the state cookie', async () => {
     const { state } = await answering();
 
-    expectRefused(await new Browser(app).get(callback(state)), login);
+    expectRefused(await new Browser(app).get(callback(state)), login, 'microsoft', 'sign_in_expired', [state]);
   });
 
   it('refuses a state that belongs to another browser', async () => {
     const victim = await startSignIn(app, 'microsoft');
     const attacker = await answering();
 
-    expectRefused(await victim.browser.get(callback(attacker.state)), login);
+    expectRefused(await victim.browser.get(callback(attacker.state)), login, 'microsoft', 'sign_in_expired', [
+      attacker.state,
+      victim.state,
+    ]);
   });
 
   it.each([
-    ['without state', { code: 'c' }],
-    ['with a wrong state', { code: 'c', state: 'B'.repeat(32) }],
+    ['without state', { code: CODE }],
+    ['with a wrong state', { code: CODE, state: 'B'.repeat(32) }],
+    ['that says cancelled, without state', { error: 'access_denied' }],
+    ['that says cancelled, with a wrong state', { error: 'access_denied', state: 'B'.repeat(32) }],
   ])('refuses a callback %s', async (_name, query) => {
     const { browser } = await answering();
 
     const response = await browser.get(callbackUrl('microsoft', query as Record<string, string>));
 
-    expectRefused(response, login);
+    expectRefused(response, login, 'microsoft', 'sign_in_expired', query.state ? [query.state] : []);
+  });
+
+  it('refuses a malformed state that makes the library throw', async () => {
+    const response = await new Browser(app).get(
+      `/api/auth/microsoft/callback?code=${CODE}${'&state=x'.repeat(40)}`,
+    );
+
+    expectRefused(response, login, 'microsoft', 'sign_in_expired');
+  });
+
+  it.each<[string, RefusalCode]>([
+    ['access_denied', 'sign_in_cancelled'],
+    ['server_error', 'authentication_failed'],
+  ])('refuses the provider error %s as %s, and clears the state cookie', async (error, code) => {
+    const { browser, state } = await startSignIn(app, 'microsoft');
+    const response = await browser.get(
+      callbackUrl('microsoft', { error, error_description: PROVIDER_TEXT, state }),
+    );
+
+    expectRefused(response, login, 'microsoft', code, [state]);
+    expect(setCookies(response)).toHaveLength(1);
+    expect(browser.names()).toEqual([]);
+  });
+
+  it('refuses when the code exchange fails, and clears the state cookie', async () => {
+    const { browser, state } = await answering();
+    tokenError = { statusCode: 400, data: JSON.stringify({ error_description: PROVIDER_TEXT }) };
+    const response = await browser.get(callback(state));
+
+    expectRefused(response, login, 'microsoft', 'authentication_failed', [state]);
+    expect(setCookies(response)).toHaveLength(1);
+    expect(browser.names()).toEqual([]);
   });
 
   it.each<[string, Record<string, unknown>]>([
@@ -394,7 +523,7 @@ describe.each([
   ])('refuses a token when %s', async (_name, extra) => {
     const { browser, state } = await answering(extra);
 
-    expectRefused(await browser.get(callback(state)), login);
+    expectRefused(await browser.get(callback(state)), login, 'microsoft', 'authentication_failed', [state]);
   });
 
   it('refuses a token of another tenant, issuer and tid alike', async () => {
@@ -402,7 +531,7 @@ describe.each([
     const response = await browser.get(callback(state));
 
     if (multiTenant) expectSignedIn(response);
-    else expectRefused(response, login);
+    else expectRefused(response, login, 'microsoft', 'authentication_failed', [state]);
   });
 
   it.each<[string, Record<string, unknown>]>([
@@ -420,10 +549,49 @@ describe.each([
     const response = await browser.get(callback(state));
 
     if (multiTenant) {
-      expectRefused(response, login);
-      expect(response.body).not.toContain('victim.example');
+      expectRefused(response, login, 'microsoft', 'authentication_failed', [state, 'victim.example']);
+      expect(logText()).toContain('error=MicrosoftSignInRefusedError reason=email_not_verified');
     } else {
       expectSignedIn(response);
+    }
+  });
+});
+
+describe('A disabled provider', () => {
+  it.each(['google', 'microsoft'])('answers 404 on both routes: %s', async (provider) => {
+    const key = `${provider.toUpperCase()}_CLIENT_ID`;
+    const saved = process.env[key];
+    // Both on, then this one off: an app with no provider at all does not start.
+    process.env.MICROSOFT_CLIENT_ID = CLIENT_ID;
+    process.env[key] = '';
+    const context = await createTestApp();
+    try {
+      for (const path of ['', '/callback?error=access_denied', `/callback?code=${CODE}&state=s`]) {
+        const response = await context.app.inject({ method: 'GET', url: `/api/auth/${provider}${path}` });
+        expect(response.statusCode).toBe(404);
+        expect(response.json()).toMatchObject({ code: 'NOT_FOUND' });
+        expect(response.headers.location).toBeUndefined();
+      }
+    } finally {
+      await closeTestApp(context);
+      if (saved === undefined) delete process.env[key];
+      else process.env[key] = saved;
+    }
+  });
+});
+
+describe('The start route', () => {
+  it.each(['google', 'microsoft'] as const)('does not redirect a failure to the web app: %s', async (provider) => {
+    const context = await appForTenant('common');
+    try {
+      const response = await context.app.inject({
+        method: 'GET',
+        url: `/api/auth/${provider}?error=access_denied&state=s`,
+      });
+      expect(response.statusCode).toBe(500);
+      expect(response.headers.location).toBeUndefined();
+    } finally {
+      await closeTestApp(context);
     }
   });
 });
