@@ -52,6 +52,7 @@ const OUTCOME_STATUS: Record<DiagnosticsOutcome, string> = {
   clarification: 'pending',
   cannot_answer: 'partial',
   error: 'failed',
+  stopped: 'cancelled',
 };
 
 const RATING_LABELS: Record<DiagnosticsRating, string> = { up: 'Helpful', down: 'Not helpful' };

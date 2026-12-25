@@ -10,7 +10,7 @@ export const DiagnosticsSummarySchema = component(
     userId: z.string().describe('The owner of the chat.'),
     createdAt: dateTime(),
     mode: z.enum(['deep_research', 'standard']),
-    outcome: z.enum(['error', 'answer', 'clarification', 'cannot_answer']),
+    outcome: z.enum(['error', 'answer', 'clarification', 'cannot_answer', 'stopped']),
     status: z.string(),
     tier: z.string().nullable(),
     durationMs: z.number().nullable(),

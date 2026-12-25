@@ -338,6 +338,7 @@ describe('Ontology availability in the Data Agent (Integration)', () => {
         ontology: { name: 'Sales', status: 'ready', dataAgentEnabled: false },
       } as any);
       context.prismaMock.ontology.findUnique.mockResolvedValue(offOntology());
+      context.prismaMock.dataChatMessage.updateMany.mockResolvedValue({ count: 1 });
 
       const response = await request(context.app.getHttpServer())
         .post(`/api/data-agent/chats/${chatId}/messages/${messageId}/stream`)
@@ -346,7 +347,10 @@ describe('Ontology availability in the Data Agent (Integration)', () => {
 
       expect(response.headers['content-type']).not.toContain('text/event-stream');
       expectNotAvailable(response.body);
-      expect(context.prismaMock.dataChatMessage.updateMany).not.toHaveBeenCalled();
+      // #817: the message does not stay `generating`
+      expect(context.prismaMock.dataChatMessage.update).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ status: 'failed', metadata: { error: 'setup_failed' } }) }),
+      );
       expect(execute).not.toHaveBeenCalled();
       execute.mockRestore();
     });

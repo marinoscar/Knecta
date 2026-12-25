@@ -1330,6 +1330,8 @@ model DataChatMessage {
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
   // Sign of life of the process that writes the answer (#819)
   heartbeatAt DateTime? @map("heartbeat_at") @db.Timestamptz
+  // The owner asked to stop the answer; the process that writes it reads this (#817)
+  stopRequestedAt DateTime? @map("stop_requested_at") @db.Timestamptz
 
   // Relations
   chat      DataChat   @relation(fields: [chatId], references: [id], onDelete: Cascade)

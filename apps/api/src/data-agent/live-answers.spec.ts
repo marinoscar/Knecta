@@ -17,7 +17,7 @@ describe('LiveAnswersService', () => {
     jest.useFakeTimers();
     for (const level of ['log', 'warn', 'error'] as const) jest.spyOn(Logger.prototype, level).mockImplementation(() => undefined);
     updateMany = jest.fn().mockResolvedValue({ count: 1 });
-    live = new LiveAnswersService({ dataChatMessage: { updateMany } } as never);
+    live = new LiveAnswersService({ dataChatMessage: { updateMany, findFirst: jest.fn().mockResolvedValue(null) } } as never);
   });
   afterEach(async () => {
     jest.useRealTimers();
@@ -60,10 +60,10 @@ describe('LiveAnswersService', () => {
   });
 
   it('the agent runs inside it, without a claim too (a benchmark trial), and a run that throws stores its end', async () => {
-    const updateAssistantMessage = jest.fn().mockResolvedValue({});
+    const failAnswer = jest.fn().mockResolvedValue(undefined);
     const whileAnswering = jest.spyOn(live, 'whileAnswering');
     const deps = Array.from({ length: 7 }, () => ({}) as never) as [never, never, never, never, never, never, never];
-    const agent = new DataAgentAgentService(...deps, { updateAssistantMessage } as never, undefined, undefined, undefined, undefined, undefined, undefined, live);
+    const agent = new DataAgentAgentService(...deps, { failAnswer } as never, undefined, undefined, undefined, undefined, undefined, undefined, live);
     jest.spyOn(agent as any, 'runAgent').mockImplementation(async () => {
       expect(beats()).toEqual([beatOf('m1')]);
       throw new Error('The ontology is not ready');
@@ -71,7 +71,31 @@ describe('LiveAnswersService', () => {
     await expect(agent.executeAgent('c1', 'm1', 'q', 'u1', jest.fn())).rejects.toThrow('not ready');
     expect(whileAnswering).toHaveBeenCalledWith('m1', expect.any(Function));
     // Without this the sweep would call a failed run interrupted
-    expect(updateAssistantMessage).toHaveBeenCalledWith('m1', '', { error: 'The ontology is not ready' }, 'failed');
+    expect(failAnswer).toHaveBeenCalledWith('m1', 'setup_failed');
+  });
+
+  it.each([undefined, 'deep_research'] as const)('an answer stopped before the work began ends cancelled with no model call (mode %s)', async (mode) => {
+    live = new LiveAnswersService({ dataChatMessage: { updateMany, findFirst: jest.fn().mockResolvedValue({ id: 'm1' }) } } as never);
+    const updateAssistantMessage = jest.fn().mockResolvedValue({});
+    const dataAgent = { updateAssistantMessage, persistTraces: jest.fn().mockResolvedValue(undefined), failAnswer: jest.fn() };
+    // Reading the chat, grounding or a model would fail on these
+    const deps = Array.from({ length: 7 }, () => ({}) as never) as [never, never, never, never, never, never, never];
+    const agent = new DataAgentAgentService(...deps, dataAgent as never, undefined, undefined, undefined, undefined, undefined, undefined, live);
+    const runAgent = jest.spyOn(agent as any, 'runAgent');
+    const events: any[] = [];
+
+    const answer = agent.executeAgent('c1', 'm1', 'q', 'u1', (event) => events.push(event), undefined, undefined, false, mode ? { mode } : {});
+    await jest.runOnlyPendingTimersAsync();
+    await answer;
+
+    expect(runAgent).not.toHaveBeenCalled();
+    expect(updateAssistantMessage).toHaveBeenCalledTimes(1);
+    const [id, content, metadata, status] = updateAssistantMessage.mock.calls[0];
+    expect([id, content, status]).toEqual(['m1', '', 'cancelled']);
+    expect(metadata).toMatchObject({ llmCallCount: 0, tokensUsed: { total: 0 } });
+    expect(metadata.mode).toBe(mode);
+    expect(dataAgent.failAnswer).not.toHaveBeenCalled();
+    expect(events).toEqual([expect.objectContaining({ type: 'message_complete', status: 'cancelled' })]);
   });
 
   it('the schema-only control arm of a benchmark runs inside it', async () => {

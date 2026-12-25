@@ -61,7 +61,7 @@ export const AnswerFeedbackQueueItemSchema = component(
     question: z.string().nullable(),
     sql: z.string().nullable(),
     evidenceSummary: AnswerEvidenceSummarySchema.nullable(),
-    outcome: z.enum(['error', 'answer', 'clarification', 'cannot_answer']),
+    outcome: z.enum(['error', 'answer', 'clarification', 'cannot_answer', 'stopped']),
     user: z.object({
       id: z.string(),
       displayName: z.string().nullable(),

@@ -6,6 +6,7 @@ import { EmitFn } from '../graph';
 import { LlmTraceInput, CollectedTrace } from '../types';
 import { extractTextContent } from './content-extractor';
 import { PhaseModelInfoMap, phaseForTrace } from '../phase-models';
+import { AnswerStoppedError, throwIfStopped } from '../../answer-end';
 import {
   ACTIVITY_OFF,
   createActivityEmitter,
@@ -87,6 +88,8 @@ export class DataAgentTracer {
     private readonly phaseInfo?: PhaseModelInfoMap,
     /** DA5.1: activity events, time limit and visible retries. Absent: off, as before. */
     activity?: Partial<ActivityOptions>,
+    /** #817: aborts when the owner stops the answer. The call under way ends and no other starts. */
+    private readonly stopSignal?: AbortSignal,
   ) {
     this.activity = { ...ACTIVITY_OFF, startedAt: Date.now(), ...(activity ?? {}) };
   }
@@ -145,6 +148,7 @@ export class DataAgentTracer {
     messages: BaseMessage[],
     streaming: boolean,
   ): { call: CallState; settings: ReturnType<DataAgentTracer['callSettings']>; promptMessages: Array<{ role: string; content: string }> } {
+    if (this.stopSignal) throwIfStopped(this.stopSignal);
     this.assertNotTimedOut();
     const callIndex = this.callCounter++;
     const startedAt = Date.now();
@@ -264,10 +268,14 @@ export class DataAgentTracer {
     this.emitActivity(call.phase, 'llm_field', { callIndex: call.callIndex, field, summary });
   }
 
-  /** One attempt under the time limit: idle time since the last fragment (or the start) may not exceed `callTimeoutMs`. */
+  /**
+   * One attempt under the time limit: idle time since the last fragment (or the start) may not exceed `callTimeoutMs`.
+   * It also ends when the answer is stopped.
+   */
   private runAttempt<R>(call: CallState, run: (options: TracedCallOptions) => Promise<R>): Promise<R> {
     const limit = this.activity.callTimeoutMs;
-    if (!(limit > 0)) {
+    const stopSignal = this.stopSignal;
+    if (!(limit > 0) && !stopSignal) {
       call.rearm = undefined;
       return run({});
     }
@@ -276,15 +284,24 @@ export class DataAgentTracer {
       let settled = false;
       let timer: ReturnType<typeof setTimeout> | undefined;
       const arm = () => {
-        if (settled) return;
+        if (settled || !(limit > 0)) return;
         if (timer) clearTimeout(timer);
-        timer = setTimeout(() => {
-          if (settled) return;
-          settled = true;
-          controller.abort();
-          reject(new AttemptTimeout());
-        }, limit);
+        timer = setTimeout(() => abandon(new AttemptTimeout()), limit);
       };
+      const stop = () => abandon(new AnswerStoppedError());
+      const settle = () => {
+        settled = true;
+        if (timer) clearTimeout(timer);
+        stopSignal?.removeEventListener('abort', stop);
+      };
+      const abandon = (error: Error) => {
+        if (settled) return;
+        settle();
+        controller.abort();
+        reject(error);
+      };
+      stopSignal?.addEventListener('abort', stop, { once: true });
+      if (stopSignal?.aborted) return stop();
       call.rearm = arm;
       arm();
       Promise.resolve()
@@ -292,14 +309,12 @@ export class DataAgentTracer {
         .then(
           (value) => {
             if (settled) return;
-            settled = true;
-            if (timer) clearTimeout(timer);
+            settle();
             resolve(value);
           },
           (error) => {
             if (settled) return;
-            settled = true;
-            if (timer) clearTimeout(timer);
+            settle();
             reject(error);
           },
         );
@@ -325,6 +340,7 @@ export class DataAgentTracer {
       try {
         return await this.runAttempt(call, (o) => run(o, attempt));
       } catch (error) {
+        if (error instanceof AnswerStoppedError) throw error;
         if (error instanceof AttemptTimeout) {
           if (attempt < maxAttempts && canRetry()) {
             this.emitActivity(call.phase, 'llm_retry', { callIndex: call.callIndex, attempt: attempt + 1, maxAttempts, reason: 'timeout' });
@@ -528,6 +544,8 @@ export class DataAgentTracer {
           aggregate = undefined;
           const stream = await streamFn(o);
           for await (const chunk of stream) {
+            // Leaving the loop closes the stream, also of a caller that passes no signal on
+            if (this.stopSignal) throwIfStopped(this.stopSignal);
             this.touch(call);
             aggregate = aggregate === undefined ? chunk : concat(aggregate, chunk);
             this.addReasoning(call, reasoningFragmentOf(chunk));

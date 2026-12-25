@@ -22,6 +22,7 @@ export const HAS_ERROR_SQL = isSet(Prisma.sql`m.metadata -> 'error'`);
 /** `deriveOutcome` in SQL. */
 export const OUTCOME_SQL = Prisma.sql`(CASE
     WHEN m.status = 'failed' THEN 'error'
+    WHEN m.status = 'cancelled' THEN 'stopped'
     WHEN m.status = 'clarification_needed' THEN 'clarification'
     WHEN ${HAS_CANNOT_ANSWER_SQL} THEN 'cannot_answer'
     WHEN ${HAS_ERROR_SQL} THEN 'error'
