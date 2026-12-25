@@ -2127,7 +2127,7 @@ The LLM providers API allows administrators to configure and manage AI model pro
 
 #### GET /llm/providers
 
-**Requires:** `llm_providers:read` permission - List the **enabled** providers, oldest first. Not paginated; no credentials.
+**Requires:** `llm_providers:read` permission - List the **enabled** providers, oldest first. Not paginated; no credentials. A caller with `llm_providers:write` also gets `lastTestedAt`, `lastTestResult`, `lastTestMessage` and `lastTestChecks` of each provider.
 
 **Response:**
 ```json
@@ -2281,6 +2281,11 @@ The LLM providers API allows administrators to configure and manage AI model pro
   "lastTestedAt": "2026-03-01T10:00:00.000Z",
   "lastTestResult": true,
   "lastTestMessage": "Connection successful",
+  "lastTestChecks": {
+    "connection": { "status": "passed" },
+    "structuredOutput": { "status": "passed" },
+    "toolCalling": { "status": "passed" }
+  },
   "createdAt": "2026-02-01T00:00:00.000Z",
   "updatedAt": "2026-03-01T10:00:00.000Z"
 }
@@ -2345,39 +2350,43 @@ The LLM providers API allows administrators to configure and manage AI model pro
 
 #### POST /llm/providers/:id/test
 
-**Requires:** `llm_providers:write` permission (Admin) - Test connectivity to a configured LLM provider by sending a minimal request.
+**Requires:** `llm_providers:write` permission (Admin) - Test a configured LLM provider with three checks: `connection` (a plain question to the provider's model), `structuredOutput` (a structured reply) and `toolCalling` (a function tool call). The last two use the model and effort the Data Agent would use (its `router` and `research_scope` phases). Each has 30 seconds; when the connection fails, the other two are `skipped`.
 
 **Path Parameters:**
 | Parameter | Type | Description |
 |-----------|------|-------------|
 | `id` | UUID | Provider ID |
 
-**Response:**
+**Response:** `201`, whatever the outcome
 ```json
 {
-  "success": true,
-  "message": "Connection successful"
+  "data": {
+    "success": true,
+    "message": "Connection successful",
+    "checks": {
+      "connection": { "status": "passed" },
+      "structuredOutput": { "status": "passed" },
+      "toolCalling": {
+        "status": "failed",
+        "message": "400 Function tools with reasoning_effort are not supported in /v1/chat/completions."
+      }
+    }
+  }
 }
 ```
 
-**Failure Response:**
-```json
-{
-  "success": false,
-  "message": "Authentication failed: invalid API key"
-}
-```
+`success` and `message` are the result of `connection` alone. Each check has a `status` (`passed`, `failed` or `skipped`) and, except for a plain pass, a `message` of at most 500 characters that never holds a credential. `toolCalling` also passes when the model takes tools only without reasoning; its `message` then says so.
 
 **Side Effects:**
 - Updates `lastTestedAt` timestamp
-- Updates `lastTestResult` (true/false)
-- Updates `lastTestMessage` with result message
+- Updates `lastTestResult` (true/false) and `lastTestMessage`, the result of the connection
+- Updates `lastTestChecks` with the three checks
 
 **Error Cases:**
 - 404 Not Found - Provider not found
 - 403 Forbidden - Insufficient permissions
 
-**Use Case:** Verify that a stored provider configuration is working correctly after creation or after updating credentials.
+**Use Case:** Verify that a stored provider configuration works after creation or after updating credentials, and that its model can do what the agents need. While `toolCalling` fails, Deep research cannot explore the business concepts with that model.
 
 ---
 

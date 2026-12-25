@@ -19,6 +19,18 @@ import { LlmService } from './llm.service';
 import { CreateLlmProviderDto } from './dto/create-llm-provider.dto';
 import { UpdateLlmProviderDto } from './dto/update-llm-provider.dto';
 import { ApiTag } from '../openapi/api-tags';
+import { RequestUser } from '../auth/interfaces/authenticated-user.interface';
+import { resolveDataAgentSettings } from '../common/schemas/settings.schema';
+import { SystemSettingsService } from '../settings/system-settings/system-settings.service';
+import { PROVIDER_CHECK_MAX_OUTPUT_TOKENS, PROVIDER_CHECK_TIMEOUT_MS } from './provider-test';
+
+const CHECK_SCHEMA = {
+  type: 'object',
+  properties: {
+    status: { type: 'string', enum: ['passed', 'failed', 'skipped'] },
+    message: { type: 'string', maxLength: 500 },
+  },
+};
 
 @ApiTag('LLM_PROVIDERS')
 @Controller('llm/providers')
@@ -26,15 +38,21 @@ export class LlmProvidersController {
   constructor(
     private readonly llmProviderService: LlmProviderService,
     private readonly llmService: LlmService,
+    private readonly systemSettingsService: SystemSettingsService,
   ) {}
 
   @Get()
   @Auth({ permissions: [PERMISSIONS.LLM_PROVIDERS_READ] })
-  @ApiOperation({ summary: 'List LLM providers' })
+  @ApiOperation({
+    summary: 'List LLM providers',
+    description: 'The enabled providers. The last test (`lastTest*`) is included for callers with `llm_providers:write`.',
+  })
   @ApiResponse({ status: 200, description: 'List of LLM providers' })
-  async list() {
+  async list(@CurrentUser() user: RequestUser) {
     const providers = await this.llmProviderService.getEnabledProviders();
-    return { data: { providers } };
+    if (!user.permissions.includes(PERMISSIONS.LLM_PROVIDERS_WRITE)) return { data: { providers } };
+    const lastTests = await this.llmProviderService.getLastTests();
+    return { data: { providers: providers.map((provider) => ({ ...provider, ...lastTests.get(provider.id) })) } };
   }
 
   @Post()
@@ -94,47 +112,43 @@ export class LlmProvidersController {
 
   @Post(':id/test')
   @Auth({ permissions: [PERMISSIONS.LLM_PROVIDERS_WRITE] })
-  @ApiOperation({ summary: 'Test an LLM provider' })
+  @ApiOperation({
+    summary: 'Test an LLM provider',
+    description:
+      'Checks the connection, a structured reply and a function tool call, at most 30 seconds each. ' +
+      '`success` is the result of the connection alone. The other two use the model and effort the Data Agent would use.',
+  })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiResponse({ status: 200, description: 'Test result' })
+  @ApiResponse({
+    status: 201,
+    description: 'Test result',
+    schema: {
+      type: 'object',
+      properties: {
+        data: {
+          type: 'object',
+          properties: {
+            success: { type: 'boolean' },
+            message: { type: 'string' },
+            checks: {
+              type: 'object',
+              properties: { connection: CHECK_SCHEMA, structuredOutput: CHECK_SCHEMA, toolCalling: CHECK_SCHEMA },
+            },
+          },
+        },
+      },
+    },
+  })
   @ApiResponse({ status: 404, description: 'Provider not found' })
-  async test(
-    @Param('id', ParseUUIDPipe) id: string,
-    @CurrentUser('id') _userId: string,
-  ) {
-    // Retrieve the decrypted config without persisting a test result yet
-    const { type, config } = await this.llmProviderService.testProvider(id, {
-      success: false,
-      message: 'Test in progress',
-    });
-
-    try {
-      // Use LlmService to create a model from the raw decrypted config
-      const model = this.llmService.getChatModelFromConfig(type, config);
-      await model.invoke('Say "hello" in one word.');
-
-      // Persist the successful result
-      await this.llmProviderService.testProvider(id, {
-        success: true,
-        message: 'Connection successful',
-      });
-
-      return {
-        data: { success: true, message: 'Connection successful' },
-      };
-    } catch (error: any) {
-      const message =
-        error.message?.substring(0, 500) || 'Connection failed';
-
-      // Persist the failure result
-      await this.llmProviderService.testProvider(id, {
-        success: false,
-        message,
-      });
-
-      return {
-        data: { success: false, message },
-      };
-    }
+  async test(@Param('id', ParseUUIDPipe) id: string) {
+    const settings = await this.systemSettingsService.getSettings();
+    const result = await this.llmProviderService.testProvider(id, (type, config) =>
+      this.llmService.getProviderTestModels(type, config, settings.agentConfigs?.dataAgent?.[type], {
+        timeoutMs: PROVIDER_CHECK_TIMEOUT_MS,
+        maxOutputTokens: PROVIDER_CHECK_MAX_OUTPUT_TOKENS,
+        reasoningSummary: resolveDataAgentSettings(settings.dataAgent).activity.reasoningSummary.enabled,
+      }),
+    );
+    return { data: result };
   }
 }
