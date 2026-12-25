@@ -3,10 +3,12 @@
  * count from the document), the suggestion request (mode, context), results
  * grouped by dataset, conflicts disabled, select all / none, the save body
  * with If-Match, the stale 409, the 429 and 502 messages, skipped and
- * truncated, and the full-screen dialog on a phone.
+ * truncated, and the full-screen dialog on a phone. The background job (#827):
+ * progress, closing and reopening, a job that runs already, stopping, a job
+ * that ended early, a lost connection, and what the banner says.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 
@@ -16,7 +18,9 @@ import { mockViewportWidth } from '../../../../__tests__/utils/viewport';
 import { DatasetsReviewTab } from '../DatasetsReviewTab';
 import { BulkSynonymsDialog } from '../BulkSynonymsDialog';
 import { synonymCoverage } from '../synonymCoverage';
-import type { BulkSynonymsResult } from '../../../../services/semanticModelBulkSynonyms';
+import { useSynonymJob } from '../useSynonymJob';
+import type { BulkSynonymsJob, BulkSynonymsResult } from '../../../../services/semanticModelBulkSynonyms';
+import type { JobProgressView } from '../../../../types/jobProgress';
 
 const MODEL = 'model-1';
 const VERSION = 9;
@@ -79,18 +83,51 @@ function answer(over: Partial<BulkSynonymsResult> = {}): BulkSynonymsResult {
   };
 }
 
+/** A job that is asking the model: 2 of 3 fields. */
+function progress(over: Partial<JobProgressView> = {}): JobProgressView {
+  return {
+    kind: 'suggest_synonyms',
+    status: 'running',
+    percent: 65,
+    stepIndex: 2,
+    stepCount: 3,
+    steps: [
+      { key: 'read_fields', state: 'done', done: null, total: null, errorCode: null },
+      { key: 'ask_model', state: 'running', done: 2, total: 3, errorCode: null },
+      { key: 'check_suggestions', state: 'waiting', done: null, total: null, errorCode: null },
+    ],
+    startedAt: '2026-12-25T10:00:00Z',
+    finishedAt: null,
+    updatedAt: '2026-12-25T10:00:10Z',
+    startedBy: { id: 'u-1', name: 'María López' },
+    errorCode: null,
+    canCancel: true,
+    canRetry: false,
+    ...over,
+  };
+}
+
+const runningJob = (over: Partial<BulkSynonymsJob> = {}): BulkSynonymsJob => ({ jobId: 'job-1', mode: 'grounded', progress: progress(), result: null, ...over });
+const endedJob = (over: Partial<JobProgressView> = {}, result: BulkSynonymsResult | null = answer()): BulkSynonymsJob =>
+  runningJob({ progress: progress({ status: 'completed', percent: 100, canCancel: false, ...over }), result });
+
 let suggestCalls: Record<string, unknown>[];
 let bulkCalls: { body: Record<string, unknown>; ifMatch: string | null }[];
 let suggestReply: () => Response;
 let saveReply: () => Response;
 /** The job of the request, ended. */
 let jobReply: () => Promise<unknown>;
+/** The latest job on the model; null: 404. */
+let latestJob: BulkSynonymsJob | null;
+let cancelCalls: number;
 
 function serve() {
   suggestCalls = [];
   bulkCalls = [];
+  latestJob = null;
+  cancelCalls = 0;
   suggestReply = () => HttpResponse.json({ data: answer() });
-  jobReply = async () => ({ jobId: 'job-1', mode: 'grounded', progress: { status: 'completed', errorCode: null }, result: (await suggestReply().json()).data });
+  jobReply = async () => ({ ...endedJob(), mode: suggestCalls.at(-1)?.mode ?? 'grounded', result: (await suggestReply().json()).data });
   saveReply = () =>
     HttpResponse.json({
       data: {
@@ -114,7 +151,14 @@ function serve() {
       suggestCalls.push((await request.json()) as Record<string, unknown>);
       const reply = suggestReply();
       if (!reply.ok) return reply;
-      return HttpResponse.json({ data: { jobId: 'job-1', progress: { status: 'running' } } }, { status: 202 });
+      return HttpResponse.json({ data: { jobId: 'job-1', progress: progress() } }, { status: 202 });
+    }),
+    http.get('*/api/semantic-models/:id/suggestions/synonyms/latest', () =>
+      latestJob ? HttpResponse.json({ data: latestJob }) : HttpResponse.json({ code: 'SUGGESTIONS_NOT_FOUND', message: 'none' }, { status: 404 }),
+    ),
+    http.post('*/api/semantic-models/:id/suggestions/synonyms/job-1/cancel', () => {
+      cancelCalls += 1;
+      return HttpResponse.json({ data: { jobId: 'job-1', progress: progress({ canCancel: false }) } }, { status: 202 });
     }),
     http.get('*/api/semantic-models/:id/suggestions/synonyms/job-1', async () => HttpResponse.json({ data: await jobReply() })),
     http.post('*/api/semantic-models/:id/elements/bulk', async ({ request }) => {
@@ -133,12 +177,17 @@ function renderTab(props: Partial<React.ComponentProps<typeof DatasetsReviewTab>
   return { onChanged, onReload };
 }
 
-function renderDialog(props: Partial<React.ComponentProps<typeof BulkSynonymsDialog>> = {}) {
+/** The dialog with the job that the tab holds. */
+function DialogWithJob(props: Omit<React.ComponentProps<typeof BulkSynonymsDialog>, 'jobs'>) {
+  return <BulkSynonymsDialog {...props} jobs={useSynonymJob(props.modelId, true)} />;
+}
+
+function renderDialog(props: Partial<React.ComponentProps<typeof DialogWithJob>> = {}) {
   const onSaved = vi.fn();
   const onReload = vi.fn();
   const onClose = vi.fn();
   render(
-    <BulkSynonymsDialog
+    <DialogWithJob
       open
       modelId={MODEL}
       modelVersion={VERSION}
@@ -159,6 +208,7 @@ let restoreViewport: (() => void) | null = null;
 
 describe('Bulk synonyms (SMS.4)', () => {
   beforeEach(() => {
+    localStorage.clear();
     serve();
     restoreViewport = mockViewportWidth(1400);
   });
@@ -360,7 +410,7 @@ describe('Bulk synonyms (SMS.4)', () => {
   });
 
   it('shows an error with Retry when every batch failed', async () => {
-    jobReply = async () => ({ jobId: 'job-1', mode: 'grounded', progress: { status: 'failed', errorCode: 'suggestions_failed' }, result: answer({ items: [] }) });
+    jobReply = async () => endedJob({ status: 'failed', errorCode: 'suggestions_failed' }, answer({ items: [] }));
     renderDialog();
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent('could not suggest synonyms for any batch');
@@ -395,5 +445,199 @@ describe('Bulk synonyms (SMS.4)', () => {
     const paper = document.querySelector('.MuiDialog-paper');
     expect(paper).toHaveClass('MuiDialog-paperFullScreen');
     expect(screen.getByRole('button', { name: 'Close' })).toHaveStyle({ width: '44px', height: '44px' });
+  });
+
+  describe('as a background job (#827)', () => {
+    /** Lets the next poll happen now. */
+    const showTabAgain = () => act(async () => void document.dispatchEvent(new Event('visibilitychange')));
+
+    it('shows the steps while it runs, then the suggestions', async () => {
+      jobReply = async () => runningJob();
+      renderDialog();
+      const card = await screen.findByRole('region', { name: 'Synonym suggestions' });
+      expect(within(card).getByText('65%')).toBeInTheDocument();
+      expect(within(card).getByRole('status')).toHaveTextContent('Step 2 of 3: Ask the AI model');
+      expect(within(card).getByText('2 of 3 fields')).toBeInTheDocument();
+      expect(within(card).getByText(/You can close this window: the suggestions are kept/)).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /^Save/ })).not.toBeInTheDocument();
+
+      jobReply = async () => endedJob();
+      await showTabAgain();
+      expect(await screen.findByRole('region', { name: 'Dataset orders' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Save 4 synonyms' })).toBeEnabled();
+    });
+
+    it('goes on when the dialog is closed; the banner says so, and opening it again asks nothing', async () => {
+      const user = userEvent.setup();
+      jobReply = async () => runningJob();
+      renderTab();
+      await user.click(await screen.findByRole('button', { name: 'Suggest synonyms' }));
+      latestJob = runningJob();
+      const card = await screen.findByRole('region', { name: 'Synonym suggestions' });
+      await user.click(within(card).getByRole('button', { name: 'Close' }));
+      const banner = await screen.findByRole('region', { name: 'Synonym suggestions in progress' });
+      expect(within(banner).getByText(/Suggesting synonyms · Step 2 of 3 · Ask the AI model/)).toBeInTheDocument();
+      await user.click(within(banner).getByRole('button', { name: 'See progress' }));
+      expect(await screen.findByRole('region', { name: 'Synonym suggestions' })).toBeInTheDocument();
+      expect(cancelCalls).toBe(0);
+      expect(suggestCalls).toHaveLength(1);
+    });
+
+    it('finds suggestions made earlier or in another browser, in their own mode', async () => {
+      const user = userEvent.setup();
+      latestJob = { ...endedJob(), mode: 'creative' };
+      renderTab();
+      const banner = await screen.findByRole('region', { name: 'Synonym suggestions waiting' });
+      expect(within(banner).getByText('Synonyms for 3 fields are waiting for your review')).toBeInTheDocument();
+      await user.click(within(banner).getByRole('button', { name: 'Review suggestions' }));
+      expect(await screen.findByRole('region', { name: 'Dataset orders' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Creative' })).toHaveAttribute('aria-pressed', 'true');
+      expect(suggestCalls).toHaveLength(0);
+
+      await user.click(screen.getByRole('button', { name: 'Ask again' }));
+      await waitFor(() => expect(suggestCalls).toEqual([{ mode: 'creative' }]));
+    });
+
+    it('asks for new ones once the suggestions were saved, though the API still has the job', async () => {
+      const user = userEvent.setup();
+      latestJob = endedJob();
+      renderTab();
+      await user.click(await screen.findByRole('button', { name: 'Review suggestions' }));
+      await user.click(await screen.findByRole('button', { name: 'Save 4 synonyms' }));
+      const banner = await screen.findByRole('region', { name: 'Fields without synonyms' });
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      expect(suggestCalls).toHaveLength(0);
+      await user.click(within(banner).getByRole('button', { name: 'Suggest synonyms' }));
+      await waitFor(() => expect(suggestCalls).toHaveLength(1));
+    });
+
+    it('does not count fields that got synonyms elsewhere as waiting', async () => {
+      const doc = makeDocument();
+      const [orders, customers] = doc.semantic_model[0].datasets;
+      (orders.fields as Record<string, unknown>[])[0].ai_context = { synonyms: ['order date'] };
+      (customers.fields as Record<string, unknown>[])[0].ai_context = { synonyms: ['client name'] };
+      latestJob = endedJob();
+      renderTab({ document: doc });
+      expect(await screen.findByText('Synonyms for 1 field are waiting for your review')).toBeInTheDocument();
+    });
+
+    it('leaves out a field that is no longer in the model, so the save is not refused', async () => {
+      const user = userEvent.setup();
+      const doc = makeDocument();
+      doc.semantic_model[0].datasets[1].fields = [];
+      latestJob = endedJob();
+      renderDialog({ document: doc });
+      const gone = await screen.findByRole('region', { name: 'Fields not covered' });
+      expect(within(gone).getByText('customers.cust_nm')).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Save 3 synonyms' }));
+      await waitFor(() => expect(bulkCalls).toHaveLength(1));
+      expect((bulkCalls[0].body.items as { elementId: string }[]).map((i) => i.elementId)).toEqual(['f-1', 'f-3']);
+    });
+
+    it('remembers a hidden "waiting" banner, and keeps the suggestions', async () => {
+      const user = userEvent.setup();
+      latestJob = endedJob();
+      const first = render(<DatasetsReviewTab modelId={MODEL} document={makeDocument()} modelVersion={VERSION} canWrite onChanged={vi.fn()} onReload={vi.fn()} />);
+      const banner = await screen.findByRole('region', { name: 'Synonym suggestions waiting' });
+      await user.click(within(banner).getByRole('button', { name: 'Hide for now' }));
+      expect(screen.queryByRole('region', { name: /synonym/i })).not.toBeInTheDocument();
+      first.unmount();
+
+      renderTab();
+      await user.click(await screen.findByRole('button', { name: 'Suggest synonyms' }));
+      expect(await screen.findByRole('region', { name: 'Dataset orders' })).toBeInTheDocument();
+      expect(suggestCalls).toHaveLength(0);
+    });
+
+    it('follows the job that runs already on SUGGESTIONS_RUNNING, and never cancels it', async () => {
+      suggestReply = () => HttpResponse.json({ code: 'SUGGESTIONS_RUNNING', message: 'busy', details: { jobId: 'job-1' } }, { status: 409 });
+      jobReply = async () => runningJob();
+      renderDialog();
+      expect(await screen.findByRole('region', { name: 'Synonym suggestions' })).toBeInTheDocument();
+      expect(screen.getByText(/Suggestions you asked for before are still being made/)).toBeInTheDocument();
+      expect(suggestCalls).toHaveLength(1);
+      expect(cancelCalls).toBe(0);
+    });
+
+    it('looks for the job before asking again when the request got no answer', async () => {
+      const user = userEvent.setup();
+      suggestReply = () => HttpResponse.error() as unknown as Response;
+      renderDialog();
+      await screen.findByText(/Knecta could not be reached/);
+      latestJob = endedJob();
+      await user.click(screen.getByRole('button', { name: 'Retry' }));
+      expect(await screen.findByRole('region', { name: 'Dataset orders' })).toBeInTheDocument();
+      expect(suggestCalls).toHaveLength(1);
+    });
+
+    it('keeps the suggestions on screen when asking in the other mode is refused', async () => {
+      const user = userEvent.setup();
+      latestJob = endedJob();
+      renderDialog();
+      await screen.findByRole('region', { name: 'Dataset orders' });
+      suggestReply = () => HttpResponse.json({ code: 'TOO_MANY_REQUESTS', message: 'slow down', details: { retryAfterSeconds: 42 } }, { status: 429 });
+      await user.click(screen.getByRole('button', { name: 'Creative' }));
+      expect(await screen.findByText(/Try again in 42 seconds/)).toBeInTheDocument();
+      expect(screen.getByRole('region', { name: 'Dataset orders' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Grounded' })).toHaveAttribute('aria-pressed', 'true');
+    });
+
+    it('asks before stopping, then shows what was answered and what was not asked about', async () => {
+      const user = userEvent.setup();
+      latestJob = runningJob();
+      jobReply = async () => runningJob();
+      renderDialog();
+      await user.click(await screen.findByRole('button', { name: 'Stop' }));
+      await user.click(within(await screen.findByRole('dialog', { name: 'Stop suggesting synonyms?' })).getByRole('button', { name: 'Keep going' }));
+      expect(cancelCalls).toBe(0);
+
+      jobReply = async () => endedJob({ status: 'cancelled', percent: 65 }, answer({ items: answer().items.slice(0, 1) }));
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Stop suggesting synonyms?' })).not.toBeInTheDocument());
+      await user.click(screen.getByRole('button', { name: 'Stop' }));
+      await user.click(within(await screen.findByRole('dialog', { name: 'Stop suggesting synonyms?' })).getByRole('button', { name: 'Stop' }));
+      expect(await screen.findByText(/You stopped this request\. The suggestions made before that are below\. 2 fields were not asked about/)).toBeInTheDocument();
+      expect(cancelCalls).toBe(1);
+      // By then the question has closed
+      expect(await screen.findByRole('button', { name: 'Save 2 synonyms' })).toBeEnabled();
+    });
+
+    it('shows the suggestions of a job that failed on the way', async () => {
+      latestJob = endedJob(
+        { status: 'failed', errorCode: 'interrupted' },
+        answer({ items: answer().items.slice(0, 1), skipped: [{ elementId: 'f-3', dataset: 'orders', field: 'cust_seg_cd', reason: 'llm_timeout' }] }),
+      );
+      renderDialog();
+      expect(await screen.findByText(/Knecta restarted while it worked on these suggestions.*1 field was not asked about/)).toBeInTheDocument();
+      expect(screen.getByText(/took too long for this batch/)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Save 2 synonyms' })).toBeEnabled();
+      expect(suggestCalls).toHaveLength(0);
+    });
+
+    it('says on the tab that a job failed with nothing, and does not ask again by itself', async () => {
+      const user = userEvent.setup();
+      latestJob = endedJob({ status: 'failed', errorCode: 'llm_timeout' }, null);
+      renderTab();
+      const banner = await screen.findByRole('region', { name: 'Synonym suggestions failed' });
+      expect(within(banner).getByText('The AI model took too long for every batch.')).toBeInTheDocument();
+      await user.click(within(banner).getByRole('button', { name: 'Open' }));
+      const dialog = await screen.findByRole('dialog');
+      expect(await within(dialog).findByRole('alert')).toHaveTextContent('Nothing was changed. Try again.');
+      expect(suggestCalls).toHaveLength(0);
+      await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+      expect(await screen.findByRole('region', { name: 'Fields without synonyms' })).toBeInTheDocument();
+    });
+
+    it('says that the connection is lost, and that the job goes on', async () => {
+      latestJob = runningJob();
+      renderDialog();
+      await screen.findByRole('region', { name: 'Synonym suggestions' });
+      server.use(http.get('*/api/semantic-models/:id/suggestions/synonyms/job-1', () => HttpResponse.json({ message: 'down' }, { status: 503 })));
+      for (let i = 0; i < 3; i += 1) {
+        await showTabAgain();
+        await act(() => new Promise((resolve) => setTimeout(resolve, 150)));
+      }
+      expect(await screen.findByText(/This does not stop the suggestions/)).toBeInTheDocument();
+      expect(screen.getByText('2 of 3 fields')).toBeInTheDocument();
+    });
   });
 });

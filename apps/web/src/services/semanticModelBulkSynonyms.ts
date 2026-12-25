@@ -1,10 +1,10 @@
 /**
  * SMS.4 (#463) bulk synonyms, as the Datasets tab uses them:
  *
- * - `suggestBulkSynonyms`: `POST /semantic-models/:id/suggestions/synonyms`,
+ * - `startSynonymJob`: `POST /semantic-models/:id/suggestions/synonyms`,
  *   suggestions for many fields at once (never writes), in a background job
- *   (#827) that it follows to its end. Default targets are every in-model
- *   field with no synonym, at most 200.
+ *   (#827) that `review/useSynonymJob.ts` follows. Default targets are every
+ *   in-model field with no synonym, at most 200.
  * - `addSynonyms`: `POST /semantic-models/:id/elements/bulk` with action
  *   `add_synonyms` and `If-Match`, the chosen synonyms in one write.
  *
@@ -12,7 +12,7 @@
  */
 import type { JobProgressView } from '../types/jobProgress';
 import { api, ApiError } from './api';
-import { isTemporaryFailure } from './http';
+import { hasErrorStatus } from './errorCodes';
 
 export type SuggestionMode = 'grounded' | 'creative';
 
@@ -93,39 +93,33 @@ export interface BulkSynonymsJob {
   result: BulkSynonymsResult | null;
 }
 
-const JOB_POLL_MS = 2000;
-const isLive = ({ progress }: Pick<BulkSynonymsJob, 'progress'>) => progress.status === 'running' || progress.status === 'queued';
+export const isSynonymJobLive = ({ progress }: Pick<BulkSynonymsJob, 'progress'>): boolean => progress.status === 'running' || progress.status === 'queued';
 
-/** Follows a job to its end. A poll that failed for a passing reason is repeated. */
-async function jobEnded(url: string, jobId: string): Promise<BulkSynonymsJob> {
-  for (;;) {
-    try {
-      const job = await api.get<BulkSynonymsJob>(`${url}/${jobId}`);
-      if (!isLive(job)) return job;
-    } catch (err) {
-      if (!isTemporaryFailure(err)) throw err;
-    }
-    await new Promise((resolve) => setTimeout(resolve, JOB_POLL_MS));
-  }
+const jobsUrl = (modelId: string) => `/semantic-models/${modelId}/suggestions/synonyms`;
+
+const nullWhenNotFound = (err: unknown): null => {
+  if (hasErrorStatus(err, 404)) return null;
+  throw err;
+};
+
+/** 409 `SUGGESTIONS_RUNNING` (`details.jobId`) while a job of this person on the model runs. */
+export function startSynonymJob(modelId: string, body: BulkSynonymsBody): Promise<Pick<BulkSynonymsJob, 'jobId' | 'progress'>> {
+  return api.post(jobsUrl(modelId), body);
 }
 
-/** Starts the job and waits for its suggestions. A job of this person that still runs is stopped first. */
-export async function suggestBulkSynonyms(modelId: string, body: BulkSynonymsBody): Promise<BulkSynonymsResult> {
-  const url = `/semantic-models/${modelId}/suggestions/synonyms`;
-  const start = () => api.post<Pick<BulkSynonymsJob, 'jobId'>>(url, body);
-  const { jobId } = await start().catch(async (err) => {
-    const running = err instanceof ApiError && err.code === 'SUGGESTIONS_RUNNING' ? (err.details as { jobId?: string } | undefined)?.jobId : undefined;
-    if (!running) throw err;
-    // It can have ended meanwhile (409)
-    await api.post(`${url}/${running}/cancel`).catch(() => undefined);
-    await jobEnded(url, running);
-    return start();
-  });
-  const { progress, result } = await jobEnded(url, jobId);
-  if (progress.status !== 'completed' || !result) {
-    throw new ApiError('The suggestions could not be made. Nothing was changed. Try again.', 502, progress.errorCode ?? progress.status);
-  }
-  return result;
+/** One job; null once it is no longer kept (24 hours after it ended). */
+export function getSynonymJob(modelId: string, jobId: string): Promise<BulkSynonymsJob | null> {
+  return api.get<BulkSynonymsJob>(`${jobsUrl(modelId)}/${jobId}`).catch(nullWhenNotFound);
+}
+
+/** This person's latest job on the model, also one whose suggestions were saved; null without one. */
+export function getLatestSynonymJob(modelId: string): Promise<BulkSynonymsJob | null> {
+  return api.get<BulkSynonymsJob>(`${jobsUrl(modelId)}/latest`).catch(nullWhenNotFound);
+}
+
+/** The groups that were answered stay in the result. 409 `SUGGESTIONS_NOT_RUNNING` once it has ended. */
+export function cancelSynonymJob(modelId: string, jobId: string): Promise<Pick<BulkSynonymsJob, 'jobId' | 'progress'>> {
+  return api.post(`${jobsUrl(modelId)}/${jobId}/cancel`);
 }
 
 export function addSynonyms(modelId: string, items: AddSynonymsItem[], modelVersion: number): Promise<AddSynonymsResult> {

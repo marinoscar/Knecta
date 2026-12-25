@@ -2,19 +2,26 @@
  * SMS.4 (#463) "Suggest synonyms" for many fields at once (mock 06b of
  * `docs/ux/mocks/semantic-model-suggestions/`).
  *
- * Opening the dialog asks `POST /suggestions/synonyms` for every field with no
- * synonym (at most 200; the API batches them per dataset). The answer is shown
- * grouped by dataset, one row per field: its current synonyms and each
- * suggestion as a tick box, tagged Grounded or Creative (copper), with its
- * reason as the box's description. A suggestion another dataset or field
- * already uses is disabled with "Used by <name>". Grounded suggestions start
- * ticked, creative ones start unticked (the reviewer opts in); switching
- * Grounded/Creative or the context asks again and keeps what was ticked.
+ * Suggesting is a background job (#827): `jobs` (`useSynonymJob`, held by the
+ * tab) follows it, so closing the dialog leaves it running. Opening the dialog
+ * shows the job that runs, or the suggestions that still wait, and only asks
+ * `POST /suggestions/synonyms` when there is neither: for every field with no
+ * synonym (at most 200; the API batches them per dataset). While it runs, the
+ * dialog shows its steps; one that failed or was stopped still shows the
+ * suggestions of the batches that were answered.
+ *
+ * The suggestions are grouped by dataset, one row per field: its current
+ * synonyms and each suggestion as a tick box, tagged Grounded or Creative
+ * (copper), with its reason as the box's description. A suggestion another
+ * dataset or field already uses is disabled with "Used by <name>". Grounded
+ * suggestions start ticked unless the field got synonyms meanwhile, creative
+ * ones start unticked (the reviewer opts in); switching Grounded/Creative or
+ * the context asks again and keeps what was ticked.
  *
  * Nothing is written until "Save N synonyms": one `elements/bulk` request
  * with action `add_synonyms` and `If-Match`. A stale version shows the
- * standard sentence with Reload; 429 says how long to wait; 502 (every batch
- * failed) shows an error with Retry.
+ * standard sentence with Reload; 429 says how long to wait. A request that
+ * failed keeps the suggestions that were there.
  *
  * `contextControl` is rendered next to the mode switch (the Datasets tab puts
  * the SMS.3 Context button there); `context`, when defined, overrides the
@@ -61,20 +68,22 @@ import {
 import {
   addSynonyms,
   retryAfterSeconds,
-  suggestBulkSynonyms,
   type AddSynonymsResult,
   type BulkSkipReason,
   type BulkSynonymItem,
-  type BulkSynonymsResult,
+  type BulkSynonymSuggestion,
+  type BulkSynonymsJob,
   type SuggestionMode,
 } from '../../../services/semanticModelBulkSynonyms';
 import { contextSizeMessage } from '../../../services/semanticModelSuggestions';
-import { ApiError } from '../../../services/api';
+import { gotNoAnswer } from '../../../services/http';
 import { fieldValues, findField } from './datasetDocument';
 import { CodeText } from './ReviewParts';
+import { SynonymJobCard } from './SynonymJobCard';
+import { endedEarlyText, failedWithNothing, fieldTotal, isWorthShowing, plural } from './synonymJob';
+import type { SynonymJobs } from './useSynonymJob';
 
 const num = (n: number) => n.toLocaleString('en-US');
-const plural = (n: number, one: string, many: string) => `${num(n)} ${n === 1 ? one : many}`;
 
 /** Synonyms one field can take in one save (the API's per-item cap). */
 const MAX_PER_FIELD = 10;
@@ -100,6 +109,8 @@ const SKIP_REASONS: Record<BulkSkipReason, string> = {
   invalid_response: 'The AI model answered in a form Knecta could not read. Try again.',
 };
 
+const GONE = 'It was renamed, rejected or removed after the suggestions were made.';
+
 const choiceKey = (elementId: string, text: string) => `${elementId}\u0000${text}`;
 
 export interface BulkSynonymsDialogProps {
@@ -108,6 +119,8 @@ export interface BulkSynonymsDialogProps {
   modelVersion: number;
   /** The model's Ossie document: labels and current synonyms of each field. */
   document: Record<string, unknown> | null;
+  /** This person's bulk synonym job on the model. */
+  jobs: SynonymJobs;
   /** Fields with no synonym, for the title before the answer comes. */
   fieldCount?: number;
   /** Only these datasets; every dataset when absent. */
@@ -124,13 +137,20 @@ export interface BulkSynonymsDialogProps {
   onReload: () => void;
 }
 
-type LoadError = { message: string; retry: boolean } | null;
+type LoadError = { message: string; retry: () => void } | null;
+
+function askErrorText(err: unknown): string {
+  const wait = retryAfterSeconds(err);
+  if (wait !== null) return `Too many suggestion requests. Try again in ${plural(wait, 'second', 'seconds')}.`;
+  return contextSizeMessage(err) ?? (err instanceof Error ? err.message : 'Suggestions could not be loaded');
+}
 
 export function BulkSynonymsDialog({
   open,
   modelId,
   modelVersion,
   document,
+  jobs,
   fieldCount,
   datasets,
   contextControl,
@@ -143,108 +163,115 @@ export function BulkSynonymsDialog({
   const { isPhone } = useBreakpoint();
   const titleId = useId();
   const reasonId = useId();
-  const [mode, setMode] = useState<SuggestionMode>('grounded');
-  const [result, setResult] = useState<BulkSynonymsResult | null>(null);
-  const [loading, setLoading] = useState(false);
+  /** The mode being asked for; a job that is shown has its own. */
+  const [wanted, setWanted] = useState<SuggestionMode>('grounded');
+  /** The latest job is being looked for, or a new one asked for. */
+  const [waiting, setWaiting] = useState(true);
+  /** The job this dialog shows: not one that was saved from before. */
+  const [shownId, setShownId] = useState<string | null>(null);
+  /** The job was running before this request. */
+  const [joined, setJoined] = useState(false);
   const [loadError, setLoadError] = useState<LoadError>(null);
-  const [selected, setSelected] = useState<Set<string>>(new Set());
+  /** What the reviewer ticked or unticked, kept when asking again. */
+  const [choices, setChoices] = useState<ReadonlyMap<string, boolean>>(new Map());
   const [filter, setFilter] = useState<string>(ALL);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<{ message: string; stale: boolean } | null>(null);
-  const [attempt, setAttempt] = useState(0);
-  /** Every choice the reviewer made, so asking again keeps them. */
-  const choices = useRef(new Map<string, boolean>());
-  const request = useRef(0);
-  const datasetsKey = datasets?.join('\u0000') ?? '';
 
-  useEffect(() => {
-    if (!open) return;
-    setMode('grounded');
-    setResult(null);
-    setSelected(new Set());
-    setFilter(ALL);
-    setSaveError(null);
-    choices.current = new Map();
-  }, [open]);
+  const job = shownId !== null && jobs.job?.jobId === shownId ? jobs.job : null;
+  const running = !waiting && job !== null && jobs.live;
+  const failedEmpty = job !== null && failedWithNothing(job);
+  const result = waiting || running || failedEmpty ? null : (job?.result ?? null);
+  const mode = waiting || !job ? wanted : job.mode;
 
-  useEffect(() => {
-    if (!open) return;
-    const id = ++request.current;
-    setLoading(true);
+  const turn = useRef(0);
+  // What a request reads when it is sent
+  const latest = useRef({ jobs, document, datasets, context, mode });
+  latest.current = { jobs, document, datasets, context, mode };
+
+  /**
+   * Asks for suggestions. With `shows`, the latest job is read first, and
+   * nothing is asked when `shows` accepts it.
+   */
+  const request = useCallback(async (nextMode: SuggestionMode, shows?: (found: BulkSynonymsJob) => boolean): Promise<void> => {
+    const mine = ++turn.current;
+    let before = latest.current.jobs.job?.jobId ?? null;
+    let asked = false;
+    setWanted(nextMode);
+    setWaiting(true);
     setLoadError(null);
-    const scope = datasetsKey ? datasetsKey.split('\u0000') : undefined;
-    suggestBulkSynonyms(modelId, {
-      mode,
-      ...(scope ? { datasets: scope } : {}),
-      ...(context !== undefined ? { context } : {}),
-    })
-      .then((answer) => {
-        if (id !== request.current) return;
-        const next = new Set<string>();
-        for (const item of answer.items) {
-          for (const s of item.suggestions) {
-            if (s.conflict) continue;
-            const key = choiceKey(item.elementId, s.text);
-            const made = choices.current.get(key);
-            if (made ?? s.kind === 'grounded') next.add(key);
-          }
-        }
-        setResult(answer);
-        setSelected(next);
-      })
-      .catch((err) => {
-        if (id !== request.current) return;
-        const wait = retryAfterSeconds(err);
-        if (wait !== null) {
-          setLoadError({
-            message: `Too many suggestion requests. Try again in ${plural(wait, 'second', 'seconds')}.`,
-            retry: true,
-          });
-        } else if (err instanceof ApiError && (err.code === 'suggestions_failed' || err.code === 'llm_timeout')) {
-          setLoadError({
-            message:
-              'The AI model could not suggest synonyms for any batch. Nothing was changed. Try again.',
-            retry: true,
-          });
-        } else {
-          setLoadError({
-            message: contextSizeMessage(err) ?? (err instanceof Error ? err.message : 'Suggestions could not be loaded'),
-            retry: true,
-          });
-        }
-      })
-      .finally(() => {
-        if (id === request.current) setLoading(false);
-      });
-  }, [open, modelId, mode, context, datasetsKey, attempt, refreshKey]);
-
-  const toggle = useCallback((key: string, on: boolean) => {
-    choices.current.set(key, on);
-    setSelected((cur) => {
-      const next = new Set(cur);
-      if (on) next.add(key);
-      else next.delete(key);
-      return next;
-    });
-  }, []);
-
-  const setMany = useCallback((items: BulkSynonymItem[], on: boolean) => {
-    setSelected((cur) => {
-      const next = new Set(cur);
-      for (const item of items) {
-        for (const s of item.suggestions) {
-          if (s.conflict) continue;
-          const key = choiceKey(item.elementId, s.text);
-          choices.current.set(key, on);
-          if (on) next.add(key);
-          else next.delete(key);
-        }
+    setSaveError(null);
+    try {
+      let next: { jobId: string; joined: boolean } | null = null;
+      if (shows) {
+        const found = await latest.current.jobs.refresh();
+        // Closed meanwhile: do not spend tokens
+        if (mine !== turn.current) return;
+        if (found && shows(found)) next = { jobId: found.jobId, joined: false };
+        before = found?.jobId ?? null;
       }
-      return next;
-    });
+      if (!next) {
+        asked = true;
+        const { jobs: following, datasets: scope, context: override } = latest.current;
+        next = await following.start({ mode: nextMode, ...(scope ? { datasets: scope } : {}), ...(override !== undefined ? { context: override } : {}) });
+        if (mine !== turn.current) return;
+      }
+      setShownId(next.jobId);
+      setJoined(next.joined);
+      setFilter(ALL);
+    } catch (err) {
+      if (mine !== turn.current) return;
+      // A request that got no answer may have started a job: look for it before asking again
+      const again = !asked ? shows : gotNoAnswer(err) ? (found: BulkSynonymsJob) => found.jobId !== before : undefined;
+      setLoadError({ message: askErrorText(err), retry: () => void request(nextMode, again) });
+    }
+    setWaiting(false);
   }, []);
 
-  const items = useMemo(() => result?.items ?? [], [result]);
+  useEffect(() => {
+    if (!open) return undefined;
+    setShownId(null);
+    setJoined(false);
+    setChoices(new Map());
+    void request('grounded', (found) => isWorthShowing(found, latest.current.document, latest.current.jobs.isSaved(found.jobId)));
+    return () => {
+      turn.current += 1;
+    };
+  }, [open, modelId, request]);
+
+  /** The context of the last request: another one asks again. */
+  const askedWith = useRef({ context, refreshKey });
+  useEffect(() => {
+    const { context: was, refreshKey: key } = askedWith.current;
+    askedWith.current = { context, refreshKey };
+    if (open && (was !== context || key !== refreshKey)) void request(latest.current.mode);
+  }, [open, context, refreshKey, request]);
+
+  const toggle = (key: string, on: boolean) => setChoices((cur) => new Map(cur).set(key, on));
+
+  const setMany = (some: BulkSynonymItem[], on: boolean) =>
+    setChoices((cur) => {
+      const next = new Map(cur);
+      for (const item of some) for (const s of item.suggestions) if (!s.conflict) next.set(choiceKey(item.elementId, s.text), on);
+      return next;
+    });
+
+  /** What the model says about each field now; the suggestions can be hours old. */
+  const fields = useMemo(() => {
+    const map = new Map<string, ReturnType<typeof fieldValues> | null>();
+    for (const item of result?.items ?? []) {
+      const field = findField(document, `${item.dataset}.${item.field}`);
+      map.set(item.elementId, field ? fieldValues(field) : null);
+    }
+    return map;
+  }, [result, document]);
+  // One field that is gone would refuse the whole save
+  const items = useMemo(() => (result?.items ?? []).filter((i) => document === null || fields.get(i.elementId)), [result, document, fields]);
+  const isTicked = useCallback(
+    (item: BulkSynonymItem, s: BulkSynonymSuggestion) =>
+      !s.conflict && (choices.get(choiceKey(item.elementId, s.text)) ?? (s.kind === 'grounded' && !fields.get(item.elementId)?.synonyms.length)),
+    [choices, fields],
+  );
   const datasetNames = useMemo(() => [...new Set(items.map((i) => i.dataset))], [items]);
   const visible = useMemo(
     () => (filter === ALL ? items : items.filter((i) => i.dataset === filter)),
@@ -271,21 +298,21 @@ export function BulkSynonymsDialog({
   const toSave = useMemo(() => {
     const out: { elementId: string; synonyms: string[] }[] = [];
     for (const item of items) {
-      const synonyms = item.suggestions
-        .filter((s) => !s.conflict && selected.has(choiceKey(item.elementId, s.text)))
-        .map((s) => s.text);
+      const synonyms = item.suggestions.filter((s) => isTicked(item, s)).map((s) => s.text);
       if (synonyms.length > 0)
         out.push({ elementId: item.elementId, synonyms: synonyms.slice(0, MAX_PER_FIELD) });
     }
     return out;
-  }, [items, selected]);
+  }, [items, isTicked]);
   const selectedCount = toSave.reduce((n, i) => n + i.synonyms.length, 0);
 
   const save = async () => {
     setSaving(true);
     setSaveError(null);
     try {
-      onSaved(await addSynonyms(modelId, toSave, modelVersion));
+      const saved = await addSynonyms(modelId, toSave, modelVersion);
+      jobs.remember(true);
+      onSaved(saved);
     } catch (err) {
       setSaveError({ message: writeErrorMessage(err), stale: isStaleVersion(err) });
     } finally {
@@ -294,15 +321,18 @@ export function BulkSynonymsDialog({
   };
 
   const close = () => {
-    if (!saving) onClose();
+    if (saving) return;
+    // The person has read why; the banner need not repeat it
+    if (failedEmpty) jobs.remember(false);
+    onClose();
   };
 
-  const total = result?.fieldCount ?? fieldCount;
+  const total = result?.fieldCount ?? (running ? fieldTotal(job.progress) : null) ?? fieldCount;
   const title =
     total !== undefined
       ? `Suggest synonyms for ${plural(total, 'field', 'fields')}`
       : 'Suggest synonyms';
-  const busy = loading || saving;
+  const busy = waiting || saving;
 
   // ------------------------------------------------------------------ parts
 
@@ -321,9 +351,9 @@ export function BulkSynonymsDialog({
           exclusive
           size="small"
           value={mode}
-          onChange={(_e, v: SuggestionMode | null) => v && setMode(v)}
+          onChange={(_e, v: SuggestionMode | null) => v && void request(v)}
           aria-label="Kind of suggestions"
-          disabled={saving}
+          disabled={busy}
         >
           <ToggleButton value="grounded" sx={{ minHeight: 44, px: 2, gap: 0.75, textTransform: 'none' }}>
             <GroundedIcon fontSize="small" aria-hidden /> Grounded
@@ -336,6 +366,11 @@ export function BulkSynonymsDialog({
           </ToggleButton>
         </ToggleButtonGroup>
         {contextControl}
+        {result && !loadError && (
+          <Button onClick={() => void request(mode)} disabled={busy} sx={{ minHeight: 44 }}>
+            Ask again
+          </Button>
+        )}
       </Box>
       {result && items.length > 0 && (
         <Box
@@ -381,8 +416,7 @@ export function BulkSynonymsDialog({
   );
 
   const fieldRow = (item: BulkSynonymItem) => {
-    const field = findField(document, `${item.dataset}.${item.field}`);
-    const values = field ? fieldValues(field) : null;
+    const values = fields.get(item.elementId);
     const usable = item.suggestions.filter((s) => !s.conflict);
     return (
       <Box
@@ -435,7 +469,7 @@ export function BulkSynonymsDialog({
           ) : (
             item.suggestions.map((s, i) => {
               const key = choiceKey(item.elementId, s.text);
-              const checked = !s.conflict && selected.has(key);
+              const checked = isTicked(item, s);
               const descId = `${reasonId}-${item.elementId}-${i}`;
               return (
                 <Box
@@ -549,19 +583,16 @@ export function BulkSynonymsDialog({
 
   const loadingBody = (
     <Box role="status" sx={{ py: 4, textAlign: 'center' }}>
-      <LinearProgress aria-label="Suggesting synonyms" sx={{ mb: 2 }} />
-      <Typography variant="body1">
-        {total !== undefined
-          ? `Asking the AI model for synonyms for ${plural(total, 'field', 'fields')}…`
-          : 'Asking the AI model for synonyms…'}
-      </Typography>
-      <Typography variant="body2" color="text.secondary">
-        Fields are sent in batches per dataset. A large model can take a minute.
-      </Typography>
+      <LinearProgress aria-label="Preparing the suggestions" sx={{ mb: 2 }} />
+      <Typography variant="body1">One moment…</Typography>
     </Box>
   );
 
-  const skipped = result?.skipped ?? [];
+  const skipped = [
+    ...(result?.skipped ?? []).map((s) => ({ ...s, text: SKIP_REASONS[s.reason] ?? 'It could not be covered.' })),
+    ...(result?.items ?? []).filter((i) => !items.includes(i)).map((i) => ({ ...i, text: GONE })),
+  ];
+  const endedEarly = job && !running && !waiting ? endedEarlyText(job) : null;
 
   const resultsBody = result && (
     <>
@@ -571,7 +602,7 @@ export function BulkSynonymsDialog({
           suggest again for the rest.
         </Alert>
       )}
-      {items.length === 0 && skipped.length === 0 && (
+      {items.length === 0 && skipped.length === 0 && !endedEarly && (
         <Typography variant="body1" color="text.secondary" sx={{ py: 2 }}>
           Every field already has synonyms. Nothing to suggest.
         </Typography>
@@ -647,7 +678,7 @@ export function BulkSynonymsDialog({
                 color="text.secondary"
               >
                 <CodeText>{[s.dataset, s.field].filter(Boolean).join('.') || 'A field'}</CodeText>:{' '}
-                {SKIP_REASONS[s.reason] ?? 'It could not be covered.'}
+                {s.text}
               </Typography>
             ))}
           </Box>
@@ -656,12 +687,29 @@ export function BulkSynonymsDialog({
     </>
   );
 
+  const retryAlert = (severity: 'error' | 'warning' | 'info', message: string, retry?: () => void) => (
+    <Alert
+      severity={severity}
+      role={severity === 'error' ? 'alert' : 'status'}
+      sx={{ mb: 2, overflowWrap: 'anywhere' }}
+      action={
+        retry && (
+          <Button color="inherit" size="small" onClick={retry} sx={{ minHeight: 44 }}>
+            Retry
+          </Button>
+        )
+      }
+    >
+      {message}
+    </Alert>
+  );
+
   return (
     <Dialog
       open={open}
       onClose={close}
       fullWidth
-      maxWidth="lg"
+      maxWidth={result ? 'lg' : 'md'}
       fullScreen={isPhone}
       aria-labelledby={titleId}
     >
@@ -684,39 +732,34 @@ export function BulkSynonymsDialog({
           </Typography>
         )}
       </DialogTitle>
-      <IconButton
-        aria-label="Close"
-        onClick={close}
-        disabled={saving}
-        sx={{ position: 'absolute', right: 8, top: 8, width: 44, height: 44 }}
-      >
-        <CloseIcon />
-      </IconButton>
+      {!running && (
+        <IconButton
+          aria-label="Close"
+          onClick={close}
+          disabled={saving}
+          sx={{ position: 'absolute', right: 8, top: 8, width: 44, height: 44 }}
+        >
+          <CloseIcon />
+        </IconButton>
+      )}
       <DialogContent dividers>
-        <Box sx={{ mb: 2 }}>{header}</Box>
-        {loadError ? (
-          <Alert
-            severity="error"
-            role="alert"
-            action={
-              loadError.retry ? (
-                <Button
-                  color="inherit"
-                  size="small"
-                  onClick={() => setAttempt((a) => a + 1)}
-                  sx={{ minHeight: 44 }}
-                >
-                  Retry
-                </Button>
-              ) : undefined
-            }
-          >
-            {loadError.message}
-          </Alert>
-        ) : loading ? (
-          loadingBody
+        {running ? (
+          <>
+            {joined && (
+              <Alert severity="info" sx={{ mb: 2 }}>
+                Suggestions you asked for before are still being made, so this window shows those. You can ask again when they are ready.
+              </Alert>
+            )}
+            <SynonymJobCard job={job} jobs={jobs} onClose={close} />
+          </>
         ) : (
-          resultsBody
+          <>
+            <Box sx={{ mb: 2 }}>{header}</Box>
+            {loadError && retryAlert('error', loadError.message, loadError.retry)}
+            {!loadError && endedEarly && (failedEmpty ? retryAlert('error', endedEarly, () => void request(mode)) : retryAlert(job?.progress.status === 'failed' ? 'warning' : 'info', endedEarly))}
+            {!loadError && !waiting && !job && retryAlert('info', 'These suggestions are no longer kept. Ask again for new ones.', () => void request(wanted))}
+            {waiting ? loadingBody : resultsBody}
+          </>
         )}
         {saveError && (
           <Alert
@@ -743,44 +786,46 @@ export function BulkSynonymsDialog({
           </Alert>
         )}
       </DialogContent>
-      <DialogActions
-        sx={{
-          px: 3,
-          py: 2,
-          flexDirection: { xs: 'column', sm: 'row' },
-          alignItems: { xs: 'stretch', sm: 'center' },
-          gap: 1,
-          '& > :not(style) ~ :not(style)': { ml: { xs: 0, sm: 1 } },
-        }}
-      >
-        <Box sx={{ display: 'flex', gap: 1, alignItems: 'flex-start', flex: 1, mr: { sm: 2 } }}>
-          <InfoIcon fontSize="small" color="info" aria-hidden sx={{ mt: 0.25 }} />
-          <Typography variant="body2" color="text.secondary">
-            Nothing is saved until you save. Saved synonyms are added to each field and marked as
-            edited by you, so a regeneration keeps them. Review status does not change.
-          </Typography>
-        </Box>
-        <Box sx={{ display: 'flex', flexDirection: { xs: 'column-reverse', sm: 'row' }, gap: 1 }}>
-          <Button
-            onClick={close}
-            disabled={saving}
-            sx={{ minHeight: 44, width: { xs: '100%', sm: 'auto' } }}
-          >
-            Cancel
-          </Button>
-          <Button
-            variant="contained"
-            onClick={() => void save()}
-            disabled={busy || selectedCount === 0 || !!saveError?.stale}
-            startIcon={
-              saving ? <CircularProgress size={16} color="inherit" aria-hidden /> : undefined
-            }
-            sx={{ minHeight: 44, width: { xs: '100%', sm: 'auto' } }}
-          >
-            {`Save ${plural(selectedCount, 'synonym', 'synonyms')}`}
-          </Button>
-        </Box>
-      </DialogActions>
+      {!running && (
+        <DialogActions
+          sx={{
+            px: 3,
+            py: 2,
+            flexDirection: { xs: 'column', sm: 'row' },
+            alignItems: { xs: 'stretch', sm: 'center' },
+            gap: 1,
+            '& > :not(style) ~ :not(style)': { ml: { xs: 0, sm: 1 } },
+          }}
+        >
+          <Box sx={{ display: 'flex', gap: 1, alignItems: 'flex-start', flex: 1, mr: { sm: 2 } }}>
+            <InfoIcon fontSize="small" color="info" aria-hidden sx={{ mt: 0.25 }} />
+            <Typography variant="body2" color="text.secondary">
+              Nothing is saved until you save.{result && ' You can close this window: the suggestions wait here for 24 hours.'} Saved synonyms are added to each field and marked as
+              edited by you, so a regeneration keeps them. Review status does not change.
+            </Typography>
+          </Box>
+          <Box sx={{ display: 'flex', flexDirection: { xs: 'column-reverse', sm: 'row' }, gap: 1 }}>
+            <Button
+              onClick={close}
+              disabled={saving}
+              sx={{ minHeight: 44, width: { xs: '100%', sm: 'auto' } }}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="contained"
+              onClick={() => void save()}
+              disabled={busy || selectedCount === 0 || !!saveError?.stale}
+              startIcon={
+                saving ? <CircularProgress size={16} color="inherit" aria-hidden /> : undefined
+              }
+              sx={{ minHeight: 44, width: { xs: '100%', sm: 'auto' } }}
+            >
+              {`Save ${plural(selectedCount, 'synonym', 'synonyms')}`}
+            </Button>
+          </Box>
+        </DialogActions>
+      )}
     </Dialog>
   );
 }
