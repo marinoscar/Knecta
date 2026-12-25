@@ -24,7 +24,7 @@ Web Application Foundation with React UI + Node API + PostgreSQL. Production-gra
   AGENTS.md                 # Shared agent rules (this file)
   CLAUDE.md                 # Imports AGENTS.md; Claude Code specifics only
   .claude/                  # Claude Code subagents and commands
-  scripts/                  # Repo scripts (validate.mjs, run-migrations.mjs, check-agent-sync.mjs, check-doc-links.mjs, ontology-scale-check.mjs, ontology-build-scale-check.mjs, fix-time-flags.mjs, clean-orphan-graphs.mjs, ossie-conformance.mjs, lib/, ux-screens/, brand/)
+  scripts/                  # Repo scripts (validate.mjs, run-migrations.mjs, check-agent-sync.mjs, check-doc-links.mjs, ontology-scale-check.mjs, ontology-build-scale-check.mjs, fix-time-flags.mjs, clean-orphan-graphs.mjs, ossie-conformance.mjs, lib/, e2e/, ux-screens/, brand/)
   apps/
     api/                    # Backend API
       src/

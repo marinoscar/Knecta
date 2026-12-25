@@ -146,7 +146,7 @@ function sendForm(url: string, form: FormData, headers: Record<string, string>, 
       if (event.lengthComputable && event.total > 0) onProgress(Math.floor((event.loaded / event.total) * 100));
     };
     xhr.onload = () => resolve(new Response(xhr.status === 204 ? null : xhr.responseText, { status: xhr.status }));
-    xhr.onerror = () => reject(toRequestError(new TypeError('Failed to fetch')));
+    xhr.onerror = () => reject(toRequestError(new TypeError('The upload got no answer')));
     xhr.send(form);
   });
 }

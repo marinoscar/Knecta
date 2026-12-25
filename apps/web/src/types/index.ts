@@ -2179,11 +2179,11 @@ export interface SheetPreviewResult {
 
 export interface OutputTableInfo {
   tableName: string;
-  outputPath: string;
+  sheetName?: string;
+  s3Key: string;
   rowCount: number;
-  columnCount: number;
-  outputSizeBytes: number;
-  connectionId: string;
+  sizeBytes: number;
+  connectionId?: string;
   columns: Array<{ name: string; type: string }>;
 }
 

@@ -203,7 +203,8 @@ export class OntologiesService {
       include: ONTOLOGY_VIEW_INCLUDE,
     });
 
-    if (!ontology) {
+    // The deletion is read after the row and leaves with it: `deleting` without one is gone (#928)
+    if (!ontology || (ontology.status === 'deleting' && !ontology.deletion)) {
       throw new NotFoundException(`Ontology with ID ${id} not found`);
     }
 

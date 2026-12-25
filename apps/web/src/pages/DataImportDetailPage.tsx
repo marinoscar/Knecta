@@ -9,12 +9,8 @@ import {
   Chip,
   Alert,
   Snackbar,
-  Table,
-  TableBody,
-  TableCell,
-  TableContainer,
-  TableHead,
-  TableRow,
+  Card,
+  CardContent,
   Grid,
 } from '@mui/material';
 import {
@@ -32,8 +28,8 @@ import {
   getDataImportRuns,
   deleteDataImport,
 } from '../services/api';
-import type { DataImport, DataImportStatus } from '../types';
-import { CATCHES_UP, CardSkeleton, ConnectionNotice, ErrorBanner, PageContainer, PageHeader, useConfirm } from '../ui';
+import type { DataImport, DataImportStatus, OutputTableInfo } from '../types';
+import { CATCHES_UP, CardSkeleton, ConnectionNotice, ErrorBanner, PageContainer, PageHeader, ResponsiveList, useConfirm, type Column } from '../ui';
 
 const BACK = { to: '/data-imports', label: 'Data imports' };
 
@@ -46,6 +42,62 @@ function formatBytes(bytes: number | null | undefined): string {
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
+
+/** Fields named before "+N more". */
+const FIELDS_SHOWN = 5;
+
+const tableName = (table: OutputTableInfo) => (
+  <Typography variant="body2" fontWeight="medium" sx={{ overflowWrap: 'anywhere' }}>
+    {table.tableName}
+  </Typography>
+);
+
+const outputPath = (table: OutputTableInfo) => (
+  <Typography variant="caption" color="text.secondary" component="div" sx={{ fontFamily: 'monospace', wordBreak: 'break-all' }}>
+    {table.s3Key}
+  </Typography>
+);
+
+const fieldChips = (table: OutputTableInfo) => (
+  <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5 }}>
+    {table.columns.slice(0, FIELDS_SHOWN).map((col) => (
+      <Chip
+        key={col.name}
+        label={`${col.name}: ${col.type}`}
+        size="small"
+        variant="outlined"
+        sx={{ fontFamily: 'monospace', fontSize: '0.65rem' }}
+      />
+    ))}
+    {table.columns.length > FIELDS_SHOWN && (
+      <Chip label={`+${table.columns.length - FIELDS_SHOWN} more`} size="small" variant="outlined" />
+    )}
+  </Box>
+);
+
+const OUTPUT_COLUMNS: Column<OutputTableInfo>[] = [
+  { key: 'name', header: 'Table Name', render: tableName },
+  { key: 'rows', header: 'Rows', align: 'right', render: (table) => table.rowCount.toLocaleString() },
+  { key: 'columns', header: 'Columns', align: 'right', render: (table) => table.columns.length.toLocaleString() },
+  { key: 'size', header: 'Size', align: 'right', render: (table) => formatBytes(table.sizeBytes) },
+  // The minimum widths keep a cell that wraps from shrinking to a few characters
+  { key: 'path', header: 'Output Path', grow: true, render: (table) => <Box sx={{ minWidth: 160 }}>{outputPath(table)}</Box> },
+  { key: 'fields', header: 'Fields', render: (table) => <Box sx={{ minWidth: 240 }}>{fieldChips(table)}</Box> },
+];
+
+const outputCard = (table: OutputTableInfo) => (
+  <Card variant="outlined">
+    <CardContent sx={{ p: 2, '&:last-child': { pb: 2 } }}>
+      {tableName(table)}
+      <Typography variant="body2" color="text.secondary" sx={{ my: 0.5 }}>
+        {table.rowCount.toLocaleString()} {table.rowCount === 1 ? 'row' : 'rows'} · {table.columns.length.toLocaleString()}{' '}
+        {table.columns.length === 1 ? 'column' : 'columns'} · {formatBytes(table.sizeBytes)}
+      </Typography>
+      {outputPath(table)}
+      <Box sx={{ mt: 1 }}>{fieldChips(table)}</Box>
+    </CardContent>
+  </Card>
+);
 
 export default function DataImportDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -300,67 +352,16 @@ export default function DataImportDetailPage() {
                     </Typography>
                   </Box>
                 ) : (
-                  <TableContainer>
-                    <Table>
-                      <TableHead>
-                        <TableRow>
-                          <TableCell>Table Name</TableCell>
-                          <TableCell align="right">Rows</TableCell>
-                          <TableCell align="right">Columns</TableCell>
-                          <TableCell align="right">Size</TableCell>
-                          <TableCell>Output Path</TableCell>
-                          <TableCell>Columns</TableCell>
-                        </TableRow>
-                      </TableHead>
-                      <TableBody>
-                        {dataImport.outputTables.map((table, idx) => (
-                          <TableRow key={idx} hover>
-                            <TableCell>
-                              <Typography variant="body2" fontWeight="medium">
-                                {table.tableName}
-                              </Typography>
-                            </TableCell>
-                            <TableCell align="right">
-                              {table.rowCount.toLocaleString()}
-                            </TableCell>
-                            <TableCell align="right">{table.columnCount}</TableCell>
-                            <TableCell align="right">
-                              {formatBytes(table.outputSizeBytes)}
-                            </TableCell>
-                            <TableCell>
-                              <Typography
-                                variant="caption"
-                                color="text.secondary"
-                                sx={{ fontFamily: 'monospace', wordBreak: 'break-all' }}
-                              >
-                                {table.outputPath}
-                              </Typography>
-                            </TableCell>
-                            <TableCell>
-                              <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5 }}>
-                                {table.columns.slice(0, 5).map((col, colIdx) => (
-                                  <Chip
-                                    key={colIdx}
-                                    label={`${col.name}: ${col.type}`}
-                                    size="small"
-                                    variant="outlined"
-                                    sx={{ fontFamily: 'monospace', fontSize: '0.65rem' }}
-                                  />
-                                ))}
-                                {table.columns.length > 5 && (
-                                  <Chip
-                                    label={`+${table.columns.length - 5} more`}
-                                    size="small"
-                                    variant="outlined"
-                                  />
-                                )}
-                              </Box>
-                            </TableCell>
-                          </TableRow>
-                        ))}
-                      </TableBody>
-                    </Table>
-                  </TableContainer>
+                  <Box sx={{ p: { xs: 1.5, md: 0 } }}>
+                    <ResponsiveList
+                      aria-label="Output tables"
+                      items={dataImport.outputTables}
+                      columns={OUTPUT_COLUMNS}
+                      getKey={(table) => table.s3Key}
+                      getLabel={(table) => table.tableName}
+                      renderCard={outputCard}
+                    />
+                  </Box>
                 )}
               </>
             )}
