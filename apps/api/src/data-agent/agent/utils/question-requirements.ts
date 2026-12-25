@@ -225,6 +225,24 @@ export function groundRequirements(raw: unknown, question: string): GroundedRequ
   return { requirements, extracted: raw.length, dropped: raw.length - requirements.length };
 }
 
+const NUMBER = `(?:\\d{1,4}|${Object.keys(NUMBER_WORDS).join('|')})`;
+const TOP_N = new RegExp(`\\b(?:top|bottom)\\s+${NUMBER}\\b|\\b${NUMBER}\\s+(?:highest|largest|biggest|greatest|best|lowest|smallest|worst)\\b`, 'g');
+
+/**
+ * What a text states about its result, read in code (#859): its years and its
+ * top-N. A sub-question of the investigation loop has no Router or Planner
+ * that extracts them. A relative period is left out: the model turns it into
+ * dates from the date it is given.
+ */
+export function requirementsInText(text: string): GroundedRequirements {
+  const q = normalizeForMatch(text ?? '');
+  const raw = [
+    ...yearsIn(q).map((phrase) => ({ kind: 'year', phrase, value: phrase })),
+    ...(q.match(TOP_N) ?? []).map((phrase) => ({ kind: 'top_n', phrase, value: null })),
+  ];
+  return groundRequirements(raw, q);
+}
+
 // ─── SQL preparation ───
 
 export interface PreparedSql {

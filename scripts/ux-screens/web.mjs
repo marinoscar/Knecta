@@ -1699,6 +1699,32 @@ const researchMetadata = {
   evidence: researchFindings[0].evidence,
   executedQueries: researchChatDetail.messages[1].metadata.executedQueries.map((q) => ({ ...q, id: q.id.replace('sq', 'q-sq') })),
 };
+// DA6.16 (#860): the same report from a run that searched again and probed (docs/specs/DATA_AGENT_RESEARCH.md section 11).
+const loopCounts = (retrieves, probes, submits, codes = []) => ({ mode: 'tools', toolCalls: retrieves + probes + submits, retrieves, probes, submits, rejected: codes.map((code) => ({ code })) });
+const explored = (o) => xq({ stepId: null, kind: 'exploration', subQuestionId: 'sq2', findingId: 'f2', ...o });
+const investigatedMetadata = {
+  ...researchMetadata,
+  research: {
+    ...researchMetadata.research,
+    subQuestions: [
+      { subQuestionId: 'sq1', investigation: loopCounts(0, 0, 1) },
+      { subQuestionId: 'sq2', investigation: loopCounts(1, 2, 2, ['join_not_declared']) },
+      { subQuestionId: 'sq3', investigation: loopCounts(1, 1, 1) },
+    ],
+  },
+  executedQueries: [
+    ...researchMetadata.executedQueries.filter((q) => q.kind !== 'probe'),
+    explored({ id: 'q-sq2-look-1', purpose: 'Check how the regions are written', sql: 'SELECT region, COUNT(*) AS assets\nFROM maintenance.assets\nGROUP BY region\nORDER BY assets DESC', rowCount: 4, durationMs: 60 }),
+    explored({ id: 'q-sq2-look-2', purpose: 'See whether every work order of the two quarters has an asset with a region', sql: "SELECT COUNT(*) AS orders,\n  COUNT(a.region) AS with_region\nFROM maintenance.work_orders w\nJOIN maintenance.assets a ON a.id = w.asset_id\nWHERE w.completed_at >= DATE '2026-04-01'\n  AND w.completed_at < DATE '2026-10-01'", rowCount: 1, durationMs: 95 }),
+  ],
+};
+const investigatedChatDetail = {
+  id: 'ch-860', name: 'Why did maintenance cost rise in Q3?', ontologyId: 'o-2', ontology: chats[1].ontology, ownerId: 'u-1', createdAt: ago(20), updatedAt: ago(17),
+  messages: [
+    { id: 'msg-861', chatId: 'ch-860', role: 'user', content: RESEARCH_QUESTION, status: 'complete', createdAt: ago(20) },
+    { id: 'msg-862', chatId: 'ch-860', role: 'assistant', status: 'complete', createdAt: ago(17), content: researchReportText, metadata: investigatedMetadata, feedback: null },
+  ],
+};
 const researchRunChatDetail = {
   id: 'ch-8', name: 'Maintenance cost in Q3', ontologyId: 'o-2', ontology: chats[1].ontology, ownerId: 'u-1', createdAt: ago(2), updatedAt: ago(2), messages: [],
 };
@@ -1849,10 +1875,11 @@ const STARTER_QUESTIONS = {
     { text: 'Work order count by crew', source: 'template' },
   ],
 };
+const passedCheck = { status: 'passed' };
 const llmProviders = [
-  { id: 'p-1', type: 'anthropic', name: 'Anthropic', enabled: true, isDefault: true, model: 'claude-sonnet', lastTestedAt: ago(60), lastTestResult: true, lastTestMessage: 'OK' },
-  { id: 'p-2', type: 'openai', name: 'OpenAI', enabled: true, isDefault: false, model: 'gpt-4o', lastTestedAt: ago(60 * 24), lastTestResult: true, lastTestMessage: 'OK' },
-  { id: 'p-3', type: 'azure', name: 'Azure OpenAI', enabled: false, isDefault: false, model: 'gpt-4o', lastTestedAt: null, lastTestResult: null, lastTestMessage: null },
+  { id: 'p-1', type: 'anthropic', name: 'Anthropic', enabled: true, isDefault: true, model: 'claude-sonnet', lastTestedAt: ago(60), lastTestResult: true, lastTestMessage: 'OK', lastTestChecks: { connection: passedCheck, structuredOutput: passedCheck, toolCalling: passedCheck } },
+  { id: 'p-2', type: 'openai', name: 'OpenAI', enabled: true, isDefault: false, model: 'gpt-4o', lastTestedAt: ago(60 * 24), lastTestResult: true, lastTestMessage: 'OK', lastTestChecks: { connection: passedCheck, structuredOutput: passedCheck, toolCalling: { status: 'failed', message: '400 Function tools with reasoning_effort are not supported for this model in /v1/chat/completions.' } } },
+  { id: 'p-3', type: 'azure', name: 'Azure OpenAI', enabled: false, isDefault: false, model: 'gpt-4o', lastTestedAt: null, lastTestResult: null, lastTestMessage: null, lastTestChecks: null },
 ];
 // Users with their sign-in methods and status (epic #381, issue #391; mock 07).
 const fixtureUser = (id, email, displayName, role, signInMethods, passwordStatus, extra = {}) => ({
@@ -1899,6 +1926,8 @@ const systemSettings = {
   semanticModel: {
     domains: { enabled: true, max: 12 }, describe: { columnsPerCall: 40 }, crossSource: { enabled: true, sampleKeys: 5000, maxCandidates: 40 },
     queryDatasets: { enabled: true, maxQueryLength: 20000, testRowLimit: 50, testTimeoutSeconds: 30, ai: { enabled: true } },
+    // #741 and DA6.1 (#845): how long suggestion traces are kept, and the output-token limit of a model call.
+    traces: { retentionDays: 90 }, llm: { callTimeoutSeconds: 120, maxOutputTokens: 16000 },
   },
   // Ontology Doctor card (OD.13, #581), as the API defaults it.
   ontologyDoctor: {
@@ -1908,14 +1937,18 @@ const systemSettings = {
   },
   // Deep research card (DRD.1, #447): a few limits changed from the defaults.
   dataAgent: {
-    research: { maxSubQuestions: 6, maxQueries: 24, maxLlmCalls: 40, maxConceptToolCalls: 15, maxDurationSeconds: 420, maxParallel: 3, budgetUsd: 1.5, intermediateRowCap: 10000 },
+    research: { maxSubQuestions: 6, maxQueries: 24, maxLlmCalls: 40, maxConceptToolCalls: 15, maxDurationSeconds: 420, maxParallel: 3, budgetUsd: 1.5, intermediateRowCap: 10000,
+      investigation: { mode: 'pipeline', maxToolCallsPerSubQuestion: 24, maxProbesPerSubQuestion: 10, probeRowCap: 100 } },
     // DA5.1/DA5.2 (#471, #472): live activity and the model call time limit
     activity: { enabled: true, slowCallSeconds: 30, reasoningSummary: { enabled: false } },
-    llm: { callTimeoutSeconds: 120 },
+    llm: { callTimeoutSeconds: 120, callMaxSeconds: 300, degenerateOutputChars: 4000, maxOutputTokens: 16000 },
     // DIAG.3/DIAG.5 (#517, #519): diagnostics downloads and how long model traces are kept
     diagnostics: { enabled: true, retentionDays: 90 },
-    // "Answers of the Data Agent" on the Ontology Doctor card (OD.17, #585), as the API defaults it.
-    guards: { sourceChanges: { enabled: false, maxAgeHours: 48 } },
+    // Guards as the API defaults them: "Answers of the Data Agent" on the Ontology Doctor card (OD.17, #585), and the three
+    // on Agent configuration (#736, #853, #855).
+    guards: {
+      sourceChanges: { enabled: false, maxAgeHours: 48 }, datasetsOnly: { enabled: true }, competingMeasures: { enabled: false }, periodCoverage: { enabled: true },
+    },
   },
   mcp: { enabled: true, allowDynamicRegistration: true, acceptClientMetadataDocuments: true, redirectHostAllowlist: ['chatgpt.com', 'claude.ai'], sessionIdleMinutes: 30, askQuestionTimeoutSeconds: 120 },
   updatedAt: ago(60 * 24), updatedBy: { id: 'u-1', email: 'maria.lopez@example.com' }, version: 7,
@@ -2089,6 +2122,13 @@ const RESEARCH_ACTIVITY = [
   { wait: 400, e: ACT('llm_field', { callIndex: 1, field: 'sql', summary: { lines: 22 } }, 'sql_builder', { subQuestionId: 'sq2' }) },
   { wait: 300, e: { type: 'phase_start', subQuestionId: 'sq4', phase: 'executor' } },
 ];
+// DA6.16 (#860): a sub-question that searched again, looked at a sample and had a statement sent back.
+const RESEARCH_STEPS = [
+  ...RESEARCH_ACTIVITY.slice(0, RESEARCH_ACTIVITY.findIndex((x) => x.e.subQuestionId === 'sq2') + 1),
+  { wait: 200, e: ACT('retrieve_done', { datasetsAdded: 2 }, 'research_investigate', { subQuestionId: 'sq2' }) },
+  { wait: 300, e: ACT('probe_done', { rowCount: 37 }, 'research_investigate', { subQuestionId: 'sq2' }) },
+  { wait: 300, e: ACT('submit_checked', { accepted: false, code: 'join_not_declared' }, 'research_investigate', { subQuestionId: 'sq2' }) },
+];
 
 const STREAMS = {
   live: STREAM_HEAD,
@@ -2098,6 +2138,7 @@ const STREAMS = {
   'activity-slow': ACTIVITY_SLOW,
   'research-activity': RESEARCH_ACTIVITY,
   'research-dropped': RESEARCH_ACTIVITY,
+  'research-steps': RESEARCH_STEPS,
   done: [
     ...STREAM_HEAD,
     { wait: 1200, e: { type: 'text', content: ANSWERED_TEXT } },
@@ -2202,6 +2243,28 @@ const answerBeingWritten = {
 const showStoredActivity = async (p) => {
   await p.getByTestId('activity-line').getByRole('button', { name: /Activity log$/ }).click();
   await p.waitForTimeout(500);
+};
+// DA6.16 (#860): a research run whose sub-question searched again, its log open over the running finding.
+const askResearchSteps = async (p) => {
+  await pickDeepResearch(p);
+  const input = p.getByLabel('Your question');
+  await input.fill(RESEARCH_QUESTION);
+  await input.press('Enter');
+  await p.getByTestId('research-finding-step').filter({ hasText: 'join not declared' }).waitFor({ timeout: 20_000 });
+  await p.getByRole('button', { name: /Activity log$/ }).click();
+  await p.waitForTimeout(700);
+  await p.getByTestId('agent-progress-feed').evaluate((el) => el.scrollIntoView({ block: 'start' }));
+  await p.waitForTimeout(300);
+};
+// DA6.16 (#860): the exploration of a finding, open under its evidence.
+const openExploration = async (p) => {
+  const finding = p.getByTestId('report-finding').nth(1);
+  await finding.getByText(/^Permian accounts for/).click();
+  await finding.getByRole('button', { name: /^Exploration \(/ }).click();
+  await finding.getByTestId('exploration-entry').first().waitFor();
+  await p.waitForTimeout(600);
+  await finding.getByTestId('evidence-receipt').evaluate((el) => el.scrollIntoView({ block: 'start' }));
+  await p.waitForTimeout(400);
 };
 
 // Asks the question and waits for the answer to end: the feed folds to one line.
@@ -2783,7 +2846,7 @@ function respond(method, path) {
     [/^\/data-agent\/chats$/, () => chatList(q)],
     [/^\/data-agent\/chats\/([^/]+)\/share$/, () => null],
     [/^\/data-agent\/chats\/[^/]+\/messages\/[^/]+\/traces$/, () => []],
-    [/^\/data-agent\/chats\/([^/]+)$/, (m) => ({ 'ch-2': feedbackChatDetail, 'ch-3': verifiedChatDetail, 'ch-4': evidenceChatDetail, 'ch-5': answerCardChatDetail, 'ch-6': insightsChatDetail, 'ch-7': researchChatDetail, 'ch-8': researchRunChatDetail, 'ch-9': researchReportChatDetail })[m[1]] ?? chatDetail],
+    [/^\/data-agent\/chats\/([^/]+)$/, (m) => ({ 'ch-2': feedbackChatDetail, 'ch-3': verifiedChatDetail, 'ch-4': evidenceChatDetail, 'ch-5': answerCardChatDetail, 'ch-6': insightsChatDetail, 'ch-7': researchChatDetail, 'ch-8': researchRunChatDetail, 'ch-9': researchReportChatDetail, 'ch-860': investigatedChatDetail })[m[1]] ?? chatDetail],
     [/^\/data-agent\/preferences$/, () => []],
     [/^\/llm\/providers$/, () => ({ providers: llmProviders })],
     [/^\/llm\/providers\/([^/]+)$/, (m) => llmProviders.find((x) => x.id === m[1]) ?? llmProviders[0]],
@@ -3514,6 +3577,9 @@ const SHOTS = [
   { name: 'agent-research-running', path: '/agent/ch-8', stream: 'research', settle: 1200, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: askResearchQuestion },
   { name: 'agent-research-report', path: '/agent/ch-9', settle: 1500, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: (p) => scrollAnswerTo(p, 'research-report-card') },
   { name: 'agent-research-findings', path: '/agent/ch-9', settle: 1500, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: (p) => scrollAnswerTo(p, 'report-findings') },
+  // DA6.16 (#860): the investigation loop, while it runs and in the report.
+  { name: 'agent-research-steps', path: '/agent/ch-8', stream: 'research-steps', settle: 1200, viewports: ['desktop'], modes: ['light', 'dark'], action: askResearchSteps },
+  { name: 'agent-research-exploration', path: '/agent/ch-860', settle: 1500, viewports: ['desktop', 'phone', 'w360'], modes: ['light', 'dark'], action: openExploration },
   { name: 'agent-research-queries', path: '/agent/ch-9', settle: 1500, viewports: ['desktop'], modes: ['light', 'dark'], action: viewFindingQueries },
   { name: 'agent-feedback', path: '/agent/ch-2', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: scrollToFeedback },
   { name: 'agent-feedback-form', path: '/agent/ch-2', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: fillFeedbackForm },
@@ -3621,13 +3687,15 @@ const SHOTS = [
   },
   { name: 'admin-authentication-turn-off', path: '/admin/settings/authentication', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: async (p) => { await p.getByRole('switch', { name: 'Allow email and password sign-in' }).click(); await p.waitForTimeout(500); } },
   { name: 'admin-llm-providers', path: '/admin/settings/llm-providers', viewports: ['desktop'], modes: ['light', 'dark'] },
+  // DA6.5 (#849): the three checks of a provider's last test, opened from its row.
+  { name: 'admin-llm-provider-checks', path: '/admin/settings/llm-providers', viewports: ['desktop', 'phone'], modes: ['dark'], action: async (p) => { await p.getByRole('button', { name: /^Last test of OpenAI/ }).click(); await p.waitForTimeout(500); } },
   // Deep research card and the research phases in Agent configuration (DRD.1, #447).
   { name: 'admin-semantic-models', path: '/admin/settings/semantic-models', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
   { name: 'admin-ontology-doctor', path: '/admin/settings/ontology-doctor', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, timezoneId: 'America/Costa_Rica' },
   { name: 'admin-deep-research', path: '/admin/settings/deep-research', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
   // DA5.2 (#472): the Live activity section of the Agent configuration page.
-  { name: 'admin-agents-live-activity', path: '/admin/settings/agents', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, action: async (p) => { await p.getByRole('heading', { name: 'Live activity' }).evaluate((el) => el.scrollIntoView({ block: 'start' })); await p.waitForTimeout(400); } },
-  { name: 'admin-agents-research-phases', path: '/admin/settings/agents', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, action: async (p) => { const phases = p.getByRole('button', { name: /Advanced: per phase/ }).first(); await phases.click(); await p.waitForTimeout(500); await p.getByText('Research scope', { exact: true }).first().scrollIntoViewIfNeeded(); await p.waitForTimeout(300); } },
+  { name: 'admin-agents-live-activity', path: '/admin/settings/agents', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, action: async (p) => { await p.getByRole('heading', { name: 'Live activity' }).evaluate((el) => { el.style.scrollMarginTop = '88px'; el.scrollIntoView({ block: 'start' }); }); await p.waitForTimeout(400); } },
+  { name: 'admin-agents-research-phases', path: '/admin/settings/agents', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, action: async (p) => { const phases = p.getByRole('button', { name: /Advanced: per phase/ }).first(); await phases.click(); await p.waitForTimeout(500); await p.getByText('Research investigation', { exact: true }).first().evaluate((el) => el.scrollIntoView({ block: 'center' })); await p.waitForTimeout(300); } },
   { name: 'oauth-consent', path: '/oauth/consent?request=req-demo', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   { name: 'settings-connected-apps', path: '/settings/connected-apps', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   { name: 'admin-ai-clients', path: '/admin/settings/ai-clients', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], fullPage: true },
@@ -3635,7 +3703,7 @@ const SHOTS = [
   { name: 'admin-diagnostics', path: '/admin/settings/diagnostics?ontology=o-1', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, tall: true },
   { name: 'admin-diagnostics-empty', path: '/admin/settings/diagnostics', viewports: ['desktop', 'phone'], modes: ['dark'] },
   { name: 'admin-diagnostics-export', path: '/admin/settings/diagnostics?ontology=o-1&outcome=answer', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, action: async (p) => { await p.getByRole('button', { name: 'Export' }).click(); await p.getByRole('menuitemradio', { name: /^Full/ }).click(); await p.waitForTimeout(400); } },
-  { name: 'admin-agents-diagnostics', path: '/admin/settings/agents', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, action: async (p) => { await p.getByRole('heading', { name: 'Diagnostics', exact: true }).evaluate((el) => el.scrollIntoView({ block: 'start' })); await p.waitForTimeout(400); } },
+  { name: 'admin-agents-diagnostics', path: '/admin/settings/agents', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, action: async (p) => { await p.getByRole('heading', { name: 'Diagnostics', exact: true }).evaluate((el) => { el.style.scrollMarginTop = '88px'; el.scrollIntoView({ block: 'start' }); }); await p.waitForTimeout(400); } },
   // The API reference switch (#808), on and off, and the tokens page that links to the reference.
   { name: 'admin-api-reference', path: '/admin/settings/api-reference', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
   { name: 'admin-api-reference-off', path: '/admin/settings/api-reference', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true, respond: (method, path) => (/\/system-settings$/.test(path) ? { ...systemSettings, apiDocs: { enabled: false } } : undefined) },

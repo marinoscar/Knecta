@@ -127,6 +127,7 @@ function decisionsSection(title: string, d: DiagnosticDecisions): string[] {
   if ((d.matchedConceptCount ?? 0) > d.concepts.length) {
     out.push(`Concepts matched: ${d.matchedConceptCount}, the best ${d.concepts.length} shown`, '');
   }
+  if (typeof d.timeRangeCount === 'number') out.push(`Time fields with a known date range: ${d.timeRangeCount}`, '');
   out.push(...table(['Matched metric', 'Score', 'Matched by'], d.metrics.map((x) => [x.name, x.score, x.source])));
   if (d.trimming) {
     out.push(
@@ -353,6 +354,7 @@ export function renderBundleMarkdown(bundle: DiagnosticBundle): string {
         `Rows: ${q.rowCount ?? dash}${q.truncated ? ' (truncated)' : ''}; duration: ${duration(q.durationMs)}; at: ${q.executedAt ?? dash}`,
         '',
       );
+      if (q.purpose) out.push(`Purpose: ${t(q.purpose)}`, '');
       if (q.error !== null) out.push(`**Error:** ${errorText(q.error, q.errorInfo)}`, '');
       out.push(...sqlBlock('SQL', q.sql), ...sqlBlock('Standalone SQL', q.standaloneSql));
     }
@@ -390,13 +392,20 @@ export function renderBundleMarkdown(bundle: DiagnosticBundle): string {
 
   const g = bundle.checks.guards;
   const guardRows: Array<Array<BundleText | number | boolean | null>> = [];
-  if (g.conceptCoverage) guardRows.push(['conceptCoverage', `checked: ${g.conceptCoverage.checked ?? dash}; missing: ${g.conceptCoverage.missing.map(t).join(', ') || dash}; no data yet: ${g.conceptCoverage.noDataYet.join(', ') || dash}`]);
+  if (g.conceptCoverage) guardRows.push(['conceptCoverage', `checked: ${g.conceptCoverage.checked ?? dash}; missing: ${g.conceptCoverage.missing.map(t).join(', ') || dash}; no data yet: ${g.conceptCoverage.noDataYet.join(', ') || dash}; unresolved: ${g.conceptCoverage.unresolved ?? dash}; reclassified: ${g.conceptCoverage.reclassified ?? dash}; second look: ${g.conceptCoverage.retried ? `${g.conceptCoverage.retried.recovered ?? dash} of ${g.conceptCoverage.retried.phrases ?? dash} found${g.conceptCoverage.retried.failed ? ' (failed)' : ''}` : dash}`]);
   if (g.ambiguousDate) guardRows.push(['ambiguousDate', `checked: ${g.ambiguousDate.checked ?? dash}; time intent: ${g.ambiguousDate.timeIntent ?? dash}; candidates: ${g.ambiguousDate.candidates.join(', ') || dash}; resolved by: ${g.ambiguousDate.resolvedBy ?? dash}; clarified: ${g.ambiguousDate.clarified ?? dash}`]);
+  if (g.competingMeasures) guardRows.push(['competingMeasures', `checked: ${g.competingMeasures.checked ?? dash}; measures: ${g.competingMeasures.phrases ?? dash}; candidates: ${g.competingMeasures.candidates.join(', ') || dash}; resolved by: ${g.competingMeasures.resolvedBy ?? dash}; clarified: ${g.competingMeasures.clarified ?? dash}${g.competingMeasures.assumed !== null ? `; assumed: ${g.competingMeasures.assumed}` : ''}${g.competingMeasures.reason !== null ? `; reason: ${g.competingMeasures.reason}` : ''}`]);
   if (g.requirements) guardRows.push(['requirementsCheck', `extracted: ${g.requirements.extracted ?? dash}; dropped: ${g.requirements.dropped ?? dash}; sent back: ${g.requirements.sentBack ?? dash}`]);
   if (g.answerNumbers) guardRows.push(['answerNumbers', `${g.answerNumbers.outcome ?? dash}; cited: ${g.answerNumbers.cited ?? dash}; supported: ${g.answerNumbers.supported ?? dash}`]);
   if (g.metricConformance) guardRows.push(['metricConformance', `checked: ${g.metricConformance.checked ?? dash}; verbatim: ${g.metricConformance.verbatim ?? dash}; adapted: ${g.metricConformance.adapted.join(', ') || dash}${g.metricConformance.reason !== null ? `; reason: ${t(g.metricConformance.reason)}` : ''}`]);
   if (g.sourceChanges) guardRows.push(['sourceChanges', `checked: ${g.sourceChanges.checked ?? dash}; matched: ${g.sourceChanges.matched.join(', ') || dash}; findings: ${g.sourceChanges.findingCodes.join(', ') || dash}; Doctor run: ${g.sourceChanges.runId ?? dash}; age (hours): ${g.sourceChanges.ageHours ?? dash}${g.sourceChanges.reason !== null ? `; reason: ${g.sourceChanges.reason}` : ''}`]);
   if (g.datasetsOnly) guardRows.push(['datasetsOnly', `checked: ${g.datasetsOnly.checked ?? dash}; statements: ${g.datasetsOnly.statements ?? dash}; refused: ${g.datasetsOnly.refusedStatements ?? dash}; inconclusive: ${g.datasetsOnly.inconclusive ?? dash}`]);
+  if (g.periodCoverage) {
+    guardRows.push(['periodCoverage', `${g.periodCoverage.overlap ?? dash}${g.periodCoverage.reason !== null ? `; reason: ${g.periodCoverage.reason}` : ''}`]);
+    for (const f of g.periodCoverage.filters) {
+      guardRows.push(['periodCoverage', `${f.subQuestionId !== null ? `${f.subQuestionId}, ` : ''}${f.dataset ?? dash}.${f.field ?? dash}: ${f.overlap ?? dash}; requested: ${t(f.requested)}; data covers: ${t(f.covered)}${f.reason !== null ? `; reason: ${f.reason}` : ''}`]);
+    }
+  }
   for (const f of g.fanOut) guardRows.push(['fanOut', `step ${f.stepId ?? dash}: ${f.classification ?? dash}; ${f.reasons.map(t).join('; ') || dash}`]);
   out.push(...table(['Guard', 'Outcome'], guardRows));
   if (g.requirements && g.requirements.checked.length > 0) {
@@ -457,6 +466,14 @@ export function renderBundleMarkdown(bundle: DiagnosticBundle): string {
       ];
       if (s.finding?.statement) out.push(`**${s.finding.id ?? s.id}:** ${t(s.finding.statement)}`, '');
       out.push(...table(['Sub-question', 'Check', 'Outcome', 'Detail'], checks));
+      if (s.investigation) {
+        const i = s.investigation;
+        out.push(
+          `Investigation of ${s.id}: ${i.mode ?? dash}${i.fallback ? `, fallback ${i.fallback}` : ''}${i.crossSource ? `, several connections ${i.crossSource}` : ''}; ` +
+            `tool calls ${i.toolCalls ?? dash} (retrieve ${i.retrieves ?? dash}, probe ${i.probes ?? dash}, submit ${i.submits ?? dash}); rejected: ${i.rejected.join(', ') || dash}`,
+          '',
+        );
+      }
       if (s.decisions) out.push(...decisionsSection(`### Grounding decisions of ${s.id}`, s.decisions));
     }
     out.push(...table(['Reflection after', 'Decision', 'Reason', 'Added', 'Dropped', 'Fallback'], research.reflections.map((x) => [x.afterSubQuestionIds.join(', '), x.decision, x.reason, x.added.join(', '), x.dropped.join(', '), x.fallback])));

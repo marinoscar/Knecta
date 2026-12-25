@@ -8,10 +8,12 @@
  * types here (`Finding`, `ResearchReport`, ...).
  */
 
+import type { InvestigationSettings } from '../../../common/schemas/settings.schema';
 import type { SourceRefusalReason } from '../utils/source-routing';
 import type { ContextPack, GroundingDecisions } from '../../../ontologies/grounding/grounding.types';
 import type { Evidence, EvidenceCheckOutcome } from '../evidence/types';
 import type { ExecutedQuery } from '../executed-queries/types';
+import type { ToolCallRecord } from './tools';
 import type {
   AnswerCheckMetadata,
   CannotAnswerArtifact,
@@ -91,6 +93,17 @@ export interface ResearchBrief {
   dropped: { concepts: number; subQuestions: number };
   /** Concept tool calls the scope stage used (counted against `maxConceptToolCalls`). */
   toolCalls: number;
+  /** The concept tools ran without a reasoning effort: the provider refused tools with one (#848). */
+  toolsFallback?: 'no_reasoning';
+}
+
+/**
+ * Why the scope stage could not explore the business concepts (#848):
+ * `tools_not_supported` when the model cannot call tools as requested, not
+ * even without reasoning; `model_error` for any other failed model call.
+ */
+export interface ConceptToolsUnavailable {
+  code: 'tools_not_supported' | 'model_error';
 }
 
 /** Why Locate marks a sub-question `not_answerable` (it is then not run). */
@@ -187,6 +200,8 @@ export interface ResearchLimits {
   maxParallel: number;
   budgetUsd: number;
   intermediateRowCap: number;
+  /** How a sub-question is investigated, with its limits (section 11, #858). Absent on messages stored before it. */
+  investigation?: InvestigationSettings;
 }
 
 /** The budget so far, as `sub_question_complete` sends it. */
@@ -282,6 +297,30 @@ export interface ResearchFindingRaw {
    * `metadata.executedQueries` by the research graph. Never logged.
    */
   executedQueries?: ExecutedQuery[];
+  /** What the investigation of the sub-question did (#859); absent for a run in mode `pipeline`. */
+  investigation?: SubQuestionInvestigation;
+  /** The tool calls of its loop, in run order (graph state only). */
+  exploration?: ToolCallRecord[];
+}
+
+/**
+ * How one sub-question was investigated (#859; DATA_AGENT_RESEARCH.md section
+ * 11), at `metadata.research.subQuestions[].investigation`. Counts and codes.
+ */
+export interface SubQuestionInvestigation {
+  /** What ran: `pipeline` with `fallback` or `crossSource`, which say why the loop did not. */
+  mode: 'pipeline' | 'tools';
+  /** Every counted call, those with invalid arguments included. */
+  toolCalls: number;
+  retrieves: number;
+  probes: number;
+  submits: number;
+  /** Submits that were not accepted, in order. */
+  rejected: Array<{ code: string }>;
+  /** The model cannot call tools. */
+  fallback?: 'pipeline';
+  /** The data is on several connections. */
+  crossSource?: 'pipeline';
 }
 
 // ─── Corroborate (DA4.13, #346) ───
@@ -504,6 +543,10 @@ export interface MessageResearchMetadata {
   droppedSubQuestions?: Array<{ subQuestionId: string; reason: string }>;
   /** The scope stage's outcome. */
   scopeOutcome: 'brief' | 'clarification' | 'cannot_answer' | 'failed';
+  /** Present when the concept tools could not run at all (#848). */
+  scope?: { toolsUnavailable: ConceptToolsUnavailable };
   /** The run's budget when it ended. */
   budget?: ResearchBudgetSnapshot;
+  /** How each sub-question that ran was investigated (#859); absent for a run in mode `pipeline`. */
+  subQuestions?: Array<{ subQuestionId: string; investigation: SubQuestionInvestigation }>;
 }

@@ -5,6 +5,7 @@ import { z } from 'zod';
 import type { BusinessOntologyReadService, ConceptDetail } from '../../../../ontologies/business/business-ontology-read.service';
 import type { BusinessSlicesService } from '../../../../ontologies/business/business-slices.service';
 import type { BusinessSearchService } from '../../../../ontologies/business/business-search.service';
+import { BUSINESS_CONCEPT_KINDS } from '../../../../ontologies/business/dto/business-search.dto';
 import { OVERVIEW_STATUS_CODES } from '../../../../ontologies/business/business-slices';
 import type { MappingStatus } from '../../../../ontologies/business/mapping-status';
 import type { ConceptToolBudget } from './concept-tool-budget';
@@ -47,7 +48,7 @@ export type ConceptToolOutcome = 'ok' | 'not_found' | 'limit_reached' | 'error';
 export interface ConceptToolCallRecord {
   tool: ConceptToolName;
   outcome: ConceptToolOutcome;
-  /** Concept names in the result, in result order. */
+  /** Concept names in the result, in result order; for `search_concepts` a value type is followed by its owner. */
   concepts: string[];
   truncated: boolean;
   /** Calls counted so far in this run (this one included when it ran) and the cap. */
@@ -77,6 +78,10 @@ const NAME = z.string().trim().min(1).max(CAPS.nameChars);
 export const searchConceptsSchema = z.object({
   query: z.string().trim().min(CAPS.queryMin).max(CAPS.queryMax).describe('What to look for, in business words (2 to 200 characters)'),
   limit: z.number().int().min(1).max(CAPS.searchMaxLimit).default(CAPS.searchDefaultLimit).describe('Results to return, 1 to 10'),
+  kind: z
+    .enum(BUSINESS_CONCEPT_KINDS)
+    .optional()
+    .describe('entity: things the business talks about; value: single attributes of them; omit for both'),
 });
 
 export const getConceptSchema = z.object({
@@ -193,9 +198,9 @@ export function createConceptTools(options: ConceptToolsOptions): StructuredTool
   }
 
   const searchConcepts = makeTool(
-    async ({ query, limit }: z.infer<typeof searchConceptsSchema>) =>
+    async ({ query, limit, kind }: z.infer<typeof searchConceptsSchema>) =>
       run('search_concepts', async () => {
-        const response = await search.search(ontologyId, { q: query, types: ['concept'], limit });
+        const response = await search.search(ontologyId, { q: query, types: ['concept'], limit, ...(kind ? { conceptKind: kind } : {}) });
         const hits = response.results.filter((r) => r.type === 'concept').slice(0, limit);
         const statuses = hits.length > 0 ? await overviewIndex() : new Map();
         const results = hits.map((r) => {
@@ -204,6 +209,8 @@ export function createConceptTools(options: ConceptToolsOptions): StructuredTool
           return {
             name: r.key,
             displayName: r.title && r.title !== r.key ? r.title : null,
+            type: r.conceptKind ?? null,
+            ownerConcept: r.ownerConcept ?? null,
             domain: domain || statuses.get(r.key)?.domain || null,
             summary: cut(r.snippet, CAPS.summaryChars),
             status: statuses.get(r.key)?.status ?? null,
@@ -213,13 +220,15 @@ export function createConceptTools(options: ConceptToolsOptions): StructuredTool
           { mode: response.mode === 'lexical' ? 'lexical' : 'meaning', results, truncated: false as boolean },
           ['results'],
         );
-        return { text, outcome: 'ok', concepts: payload.results.map((r) => r.name), truncated: payload.truncated === true };
+        const concepts = [...new Set(payload.results.flatMap((r) => (r.ownerConcept ? [r.name, r.ownerConcept] : [r.name])))];
+        return { text, outcome: 'ok', concepts, truncated: payload.truncated === true };
       }),
     {
       name: 'search_concepts',
       description:
-        'Search the business concepts of this ontology by meaning. Returns concept names, display names, domains, ' +
-        'one-sentence summaries and mapping status. Use it to find concepts the starting concepts do not cover.',
+        'Search the business concepts of this ontology by meaning. Returns concept names, display names, type ' +
+        '(entity or value), the entity a value type is an attribute of (ownerConcept), domains, one-sentence summaries and ' +
+        'mapping status. Use it to find concepts the starting concepts do not cover.',
       schema: searchConceptsSchema,
     },
   );

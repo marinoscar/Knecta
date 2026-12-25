@@ -51,15 +51,24 @@ export function visiblePhaseDetails<T extends { phase: string; status: string }>
 /** How the fast path routed a message (DA2.13); absent on older messages. */
 export interface RoutingData {
   fastPath: boolean;
-  route: 'conversational' | 'clarify' | 'simple' | 'analytical' | 'information' | null;
-  tier: 'conversational' | 'clarify' | 'simple' | 'analytical' | 'information';
+  route: 'conversational' | 'clarify' | 'simple' | 'analytical' | 'information' | 'write_request' | null;
+  tier: 'conversational' | 'clarify' | 'simple' | 'analytical' | 'information' | 'write_request';
   escalated: boolean;
   escalationReason?: string | null;
   repairs: number;
   violations?: string[];
   fanOut?: string;
   /** Question concepts the ontology has no match for (DA3.3); absent on older messages. */
-  conceptCoverage?: { checked: boolean; missing: string[] };
+  conceptCoverage?: {
+    checked: boolean;
+    missing: string[];
+    /** Counts of the check (#852); absent when zero or on older messages. */
+    unresolved?: number;
+    unresolvedFilters?: number;
+    reclassified?: number;
+    /** The second look for the missing concepts; absent when there was none. */
+    retried?: { phrases: number; recovered: number; failed?: true };
+  };
 }
 
 /** Routing from the router and validate artifacts (live) or message metadata (history). */
@@ -78,6 +87,11 @@ export function extractRouting(
   return routing;
 }
 
+/** Why the question was escalated: a sentence for a known code, else the text the API stored. */
+export function describeEscalationReason(reason: string): string {
+  return reason === 'coverage_retry' ? 'Data the question needs was found on a second search of the ontology.' : reason;
+}
+
 /** One-line description of a routing, for the Insights panel. */
 export function describeRouting(routing: RoutingData): string {
   const tierLabel: Record<RoutingData['tier'], string> = {
@@ -86,6 +100,7 @@ export function describeRouting(routing: RoutingData): string {
     simple: 'Simple (one query)',
     analytical: 'Analytical (multi-step)',
     information: 'Information (no query)',
+    write_request: 'Request to change data (refused)',
   };
   if (routing.tier === 'information') {
     // Answered from the context pack's definitions (DA3.6); no SQL ran

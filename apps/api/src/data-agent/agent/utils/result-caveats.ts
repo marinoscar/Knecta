@@ -4,11 +4,15 @@ import { combineCaveats } from '../combine/combine-caveats';
 import { requirementCaveats } from './question-requirements';
 import { emptyResultProbeCaveat } from './empty-result-caveat';
 import { ambiguousDateCaveats } from './ambiguous-date';
+import { competingMeasuresCaveats } from './competing-measures';
 
 /** Maximum rows fetched by a step's full query */
 export const FULL_QUERY_ROW_CAP = 500;
 /** Rows of a result kept in state (and shown to later phases, including the Explainer) */
 export const STATE_ROW_LIMIT = 100;
+
+/** `routing.escalationReason` when a second look found the data the question lacked (#852). */
+export const COVERAGE_RETRY = 'coverage_retry';
 
 const truncate = (text: string, max: number): string => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 
@@ -63,7 +67,9 @@ export function buildResultCaveats(
   }
   // Ambiguous date or join answered at the clarification round limit (#147)
   caveats.push(...ambiguousDateCaveats(routing?.ambiguousDate));
-  if (routing?.escalated) {
+  caveats.push(...competingMeasuresCaveats(routing?.competingMeasures));
+  // The second look for missing data (#852) has its own caveat (`conceptCoverageCaveats`)
+  if (routing?.escalated && routing.escalationReason !== COVERAGE_RETRY) {
     caveats.push(
       `The fast path could not answer this question with one checked query, so it was answered with the multi-step pipeline (${truncate(routing.escalationReason ?? 'reason not recorded', 300)}).`,
     );
@@ -133,6 +139,14 @@ export const ANSWER_REWRITTEN_CAVEAT = 'The answer text was regenerated because 
 /** Caveat when the answer numbers check (DA3.4) replaced the answer text with the result rows. */
 export const ANSWER_FALLBACK_CAVEAT =
   'The answer text cited figures that did not match the result, so it was replaced with the result rows.';
+
+/** Caveat when the text of the answer was cut at the output-token limit (DA6.1). */
+export const ANSWER_CUT_CAVEAT = 'The answer was cut at the output limit.';
+
+/** `ANSWER_CUT_CAVEAT` when the call that wrote the shown text was cut. */
+export function outputLimitCaveats(trace: { outputLimit?: boolean } | null | undefined): string[] {
+  return trace?.outputLimit ? [ANSWER_CUT_CAVEAT] : [];
+}
 
 /**
  * Caveats from the answer numbers check (DA3.4): a rewritten or a fallback

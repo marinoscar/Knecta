@@ -113,7 +113,7 @@ describe('ValueIndexService', () => {
     it('counts candidates, indexes eligible fields, records skipped ones and never fails on a field error', async () => {
       const result = await service.build(ONTOLOGY);
 
-      expect(result).toEqual({ fieldsIndexed: 1, fieldsSkipped: 4, valuesStored: 3 });
+      expect(result).toEqual({ fieldsIndexed: 1, fieldsSkipped: 4, valuesStored: 3, rangesRead: 0, rangesFailed: 0 });
       // Only plain, non-key, non-denied text fields are counted, read-only through discovery
       expect(discovery.getColumnStats.mock.calls.map((c: any[]) => c[4])).toEqual(['state', 'segment', 'city']);
       expect(discovery.getColumnStats).toHaveBeenCalledWith('conn-1', 'shop', 'public', 'customers', 'state');
@@ -195,7 +195,7 @@ describe('ValueIndexService', () => {
 
     it('does nothing when the value index is switched off', async () => {
       settings.getSettings.mockResolvedValue({ dataAgent: { valueIndex: { enabled: false } } });
-      expect(await service.build(ONTOLOGY)).toEqual({ fieldsIndexed: 0, fieldsSkipped: 0, valuesStored: 0 });
+      expect(await service.build(ONTOLOGY)).toEqual({ fieldsIndexed: 0, fieldsSkipped: 0, valuesStored: 0, rangesRead: 0, rangesFailed: 0 });
       expect(discovery.getColumnStats).not.toHaveBeenCalled();
     });
 
@@ -455,6 +455,67 @@ describe('ValueIndexService', () => {
       expect(await row()).toMatchObject({ status: 'cancelled' });
       expect(discovery.getDistinctColumnValues).not.toHaveBeenCalled();
       expect(prisma.ontologyFieldValue.createMany).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('the stored refresh of a model with a time field (#825, #854)', () => {
+    const MIN = '2024-01-07';
+    const soon = () => new Promise<void>((resolve) => setImmediate(resolve));
+    const row = () => prisma.ontologyValueRefresh.findUnique();
+    const ended = async () => {
+      while (service.isRunning(ONTOLOGY)) await soon();
+    };
+    let rangeRead: () => Promise<void>;
+
+    beforeEach(() => {
+      const [model] = MODEL.semantic_model;
+      const orderDate = { ...text('order_date'), ai_context: { data_type: 'date' }, dimension: { is_time: true } };
+      prisma.ontology.findUnique.mockResolvedValue({
+        id: ONTOLOGY,
+        status: 'ready',
+        semanticModel: {
+          model: { semantic_model: [{ ...model, datasets: [{ ...model.datasets[0], fields: [text('state'), orderDate] }] }] },
+          sources: [{ key: 'shop', connectionId: 'conn-1', databaseName: 'shop', connection: { name: 'Shop', dbType: 'postgresql' } }],
+        },
+      });
+      rangeRead = async () => undefined;
+      discovery.getColumnStats.mockImplementation(async (...args: string[]) => {
+        if (args[4] === 'order_date') await rangeRead();
+        return { data: { distinctCount: 3, min: MIN, max: '2026-05-31' } };
+      });
+    });
+
+    const storedRanges = () => prisma.ontologyFieldValueStat.upsert.mock.calls.filter(([args]: any[]) => args.create.rangeMin !== null);
+
+    it('counts the time field as one field, and the row holds the three counts and no date', async () => {
+      await service.refresh(ONTOLOGY);
+      await ended();
+      const stored = await row();
+      expect(stored).toMatchObject({ status: 'completed', fieldsIndexed: 1, fieldsSkipped: 1, valuesStored: 3 });
+      expect(REFRESH_STEPS.parse(stored.steps)[0]).toMatchObject({ done: 2, total: 2 });
+      // Columns of the table only: Prisma refuses any other
+      expect(Object.keys(stored).filter((key) => /range/i.test(key))).toEqual([]);
+      expect(JSON.stringify(prisma.ontologyValueRefresh.updateMany.mock.calls)).not.toContain(MIN);
+      expect(storedRanges()).toHaveLength(1);
+    });
+
+    it('stores no range once the refresh was cancelled while it was read', async () => {
+      rangeRead = () => cancelValueRefreshes(prisma);
+      await service.refresh(ONTOLOGY);
+      await ended();
+      expect(await row()).toMatchObject({ status: 'cancelled', claimToken: null });
+      expect(prisma.ontologyFieldValueStat.upsert).not.toHaveBeenCalled();
+    });
+
+    it('stores no range once the index is off, and ends as cancelled', async () => {
+      // Off after the values of the text field are stored
+      prisma.ontologyFieldValue.createMany.mockImplementation(() => {
+        settings.getSettings.mockResolvedValue({ dataAgent: { valueIndex: { enabled: false } } });
+      });
+      await service.refresh(ONTOLOGY);
+      await ended();
+      expect(await row()).toMatchObject({ status: 'cancelled' });
+      expect(storedRanges()).toEqual([]);
     });
   });
 

@@ -49,6 +49,7 @@ export const AgentProviderConfigSchema = component(
       chart: AgentPhaseConfigSchema.optional(),
       research_scope: AgentPhaseConfigSchema.optional(),
       research_reflect: AgentPhaseConfigSchema.optional(),
+      research_investigate: AgentPhaseConfigSchema.optional(),
     }).optional().describe('Per-phase model and effort (Data Agent)'),
   }).describe('Per-provider LLM tuning configuration for an agent'),
 );
@@ -134,6 +135,12 @@ export const SystemSettingsSchema = component(
       guards: z.object({
         conceptCoverage: z.object({
           enabled: z.boolean(),
+          lookAgain: z.object({
+            enabled: z.boolean(),
+          }),
+        }),
+        competingMeasures: z.object({
+          enabled: z.boolean(),
         }),
         ambiguousDate: z.object({
           enabled: z.boolean(),
@@ -155,6 +162,9 @@ export const SystemSettingsSchema = component(
           enabled: z.boolean(),
           repair: z.boolean(),
         }),
+        periodCoverage: z.object({
+          enabled: z.boolean(),
+        }),
         sourceChanges: z.object({
           enabled: z.boolean(),
           maxAgeHours: z.number(),
@@ -172,6 +182,12 @@ export const SystemSettingsSchema = component(
         maxParallel: z.number(),
         budgetUsd: z.number(),
         intermediateRowCap: z.number(),
+        investigation: z.object({
+          mode: z.enum(['pipeline', 'tools']),
+          maxToolCallsPerSubQuestion: z.number(),
+          maxProbesPerSubQuestion: z.number(),
+          probeRowCap: z.number(),
+        }),
       }),
       activity: z.object({
         enabled: z.boolean(),
@@ -181,7 +197,10 @@ export const SystemSettingsSchema = component(
         }),
       }),
       llm: z.object({
-        callTimeoutSeconds: z.number(),
+        callTimeoutSeconds: z.number().describe('Time of one attempt; for a streamed call, time without a new fragment. 0 = no limit.'),
+        callMaxSeconds: z.number().describe('Total time of one request, streamed or not; 0 = no limit.'),
+        degenerateOutputChars: z.number().describe('Blank characters in a row after which a streamed reply is stopped; 0 = off.'),
+        maxOutputTokens: z.number().describe('Most output tokens of one model call, reasoning included; 0 means no limit.'),
       }),
       diagnostics: z.object({
         enabled: z.boolean(),
@@ -238,9 +257,6 @@ export const SystemSettingsSchema = component(
         enabled: z.boolean(),
         max: z.number(),
       }),
-      llm: z.object({
-        callTimeoutSeconds: z.number(),
-      }),
       queryDatasets: z.object({
         enabled: z.boolean(),
         maxQueryLength: z.number(),
@@ -254,6 +270,10 @@ export const SystemSettingsSchema = component(
         enabled: z.boolean(),
         sampleKeys: z.number(),
         maxCandidates: z.number(),
+      }),
+      llm: z.object({
+        callTimeoutSeconds: z.number().describe('Time of one model request of a suggestion or a draft; 0 = no limit.'),
+        maxOutputTokens: z.number().describe('Most output tokens of one model call, reasoning included; 0 means no limit.'),
       }),
       traces: z.object({
         retentionDays: z.number(),

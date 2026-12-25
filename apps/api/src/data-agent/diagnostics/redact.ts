@@ -47,7 +47,7 @@ import { DIAGNOSTIC_FALLBACK_NAMES, DIAGNOSTIC_GUARD_NAMES, DIAGNOSTIC_SIGNAL_CO
  *    reply the call's `structure` (lengths, roles and fixed template text,
  *    `call-structure.ts`). Both are written from closed sets in code.
  * 5. Left out: the feedback comment, the note of an answer review, reasoning
- *    summaries, filter literals.
+ *    summaries, filter literals, the dates of the period coverage.
  *
  * `sensitiveValues: null` means the value list could not be loaded: no free
  * text can be cleaned, so every free text is replaced by a marker.
@@ -399,11 +399,15 @@ export const KNOWN_CODES: ReadonlySet<string> = new Set<string>([
   'business_layer_unavailable',
   // No longer written: the refusal went away with its switch (#540). Kept because messages stored before still hold it
   'RESEARCH_DISABLED',
+  // Deep research scope: why the concept tools could not run (#848)
+  'tools_not_supported',
+  'model_error',
   // `cannotAnswer.reason`
   'sql_generation_failed',
   'no_matching_data',
   'no_data_yet',
   'source_changed',
+  'read_only',
   'several_connections',
   'connections_not_related',
   'connection_link_not_checked',
@@ -412,6 +416,14 @@ export const KNOWN_CODES: ReadonlySet<string> = new Set<string>([
   'combine_failed',
   // A query dataset the statement names cannot be read (#674)
   'dataset_query_refused',
+  // `routing.escalationReason`: a second look found the missing data (#852)
+  'coverage_retry',
+  // Period coverage (#855): why a period could not be checked
+  'not_evaluated',
+  'range_unknown',
+  'range_outdated',
+  'implausible_range',
+  'empty_period',
   // Source changes guard (OD.17): why the check did not run
   'no_diagnosis',
   'diagnosis_too_old',
@@ -439,6 +451,25 @@ export const KNOWN_CODES: ReadonlySet<string> = new Set<string>([
   'no_result',
   'not_run',
   'no_brief',
+  // Investigation tools: why a call was refused or failed (`research/tools/`, #858)
+  'too_generic',
+  'not_read_only',
+  'not_a_dataset',
+  'cross_connection',
+  'join_not_declared',
+  'join_not_checked',
+  'dry_run_failed',
+  'execution_failed',
+  'limit_reached',
+  // Investigation loop: rejected submits and how a sub-question ended (`research/tool-sub-run.ts`, #859)
+  'fan_out',
+  'metric_adapted',
+  'empty_filter',
+  'look_again_first',
+  'invalid_arguments',
+  'no_data_for_period',
+  'no_tool_call',
+  'tool_budget_exhausted',
   // Join plan status, probe outcomes, stages
   'ok',
   'ambiguous',
@@ -1140,6 +1171,8 @@ export function redactBundle(input: DiagnosticBundle, options: RedactBundleOptio
 
   const queries = bundle.queries.map((q) => ({
     ...q,
+    // Written by a model that may have read the rows of an earlier probe
+    ...(q.purpose !== undefined ? { purpose: r.drop(q.purpose, 'contains_result_values') } : {}),
     sql: r.sql(q.sql, q.dialect),
     // A standalone statement runs on the warehouse, whatever engine ran the combine
     standaloneSql: r.sql(q.standaloneSql, q.engine === 'duckdb' ? dialect : q.dialect),
@@ -1288,6 +1321,15 @@ export function redactBundle(input: DiagnosticBundle, options: RedactBundleOptio
         metricConformance: bundle.checks.guards.metricConformance
           ? { ...bundle.checks.guards.metricConformance, reason: r.derivedOrError(bundle.checks.guards.metricConformance.reason) }
           : null,
+        // The dates the data covers are values, and those asked for can be written from them (#855)
+        ...(bundle.checks.guards.periodCoverage
+          ? {
+              periodCoverage: {
+                ...bundle.checks.guards.periodCoverage,
+                filters: bundle.checks.guards.periodCoverage.filters.map((f) => ({ ...f, requested: r.omit(f.requested), covered: r.omit(f.covered) })),
+              },
+            }
+          : {}),
         fanOut: bundle.checks.guards.fanOut.map((f) => ({ ...f, reasons: f.reasons.map(derivedText) })),
       },
       evidence: bundle.checks.evidence
@@ -1372,6 +1414,7 @@ function redactResearch(
             }
           : null,
         decisions: copyDecisions(s.decisions),
+        ...(s.investigation ? { investigation: { ...s.investigation, rejected: s.investigation.rejected.filter(isKnownCode) } } : {}),
         finding: s.finding
           ? {
               ...s.finding,

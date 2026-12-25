@@ -157,7 +157,7 @@ const OutcomeSchema = z.object({
   failedPhase: strOrNull,
   cannotAnswer: z
     .object({
-      /** A reason code (`no_matching_data`, `no_data_yet`, `source_changed`, `sql_generation_failed`) or a sentence. */
+      /** A reason code (`no_matching_data`, `no_data_yet`, `source_changed`, `read_only`, `sql_generation_failed`) or a sentence. */
       reason: Text,
       detail: TextOrNull,
       /** Null when the detail is not a recognised error. */
@@ -255,6 +255,7 @@ const DecisionsSchema = z.object({
     z.object({ name: str, score: numOrNull, source: strOrNull, status: strOrNull, mapsTo: names, inPack: boolOrNull }),
   ),
   matchedConceptCount: numOrNull,
+  timeRangeCount: numOrNull.optional(),
   metrics: z.array(z.object({ name: str, score: numOrNull, source: strOrNull })),
   caps: z.object({ maxDatasets: numOrNull, maxConcepts: numOrNull, maxConceptDatasets: numOrNull }),
   trimming: z
@@ -411,6 +412,8 @@ const QuerySchema = z.object({
   engine: strOrNull,
   dialect: strOrNull,
   sourceKey: str.optional(),
+  /** What a probe of the investigation loop looked at (#859): text of the model. */
+  purpose: TextOrNull.optional(),
   sql: TextOrNull,
   standaloneSql: TextOrNull,
   runnableOnSource: boolOrNull,
@@ -455,7 +458,17 @@ const ChecksSchema = z.object({
     .nullable(),
   /** Answer-time guards (`dataAgent.guards`); a guard that did not run is null. */
   guards: z.object({
-    conceptCoverage: z.object({ checked: boolOrNull, missing: z.array(Text), noDataYet: names }).nullable(),
+    conceptCoverage: z
+      .object({
+        checked: boolOrNull,
+        missing: z.array(Text),
+        noDataYet: names,
+        /** Counts only (#852); null when the message recorded none. */
+        unresolved: numOrNull,
+        reclassified: numOrNull,
+        retried: z.object({ phrases: numOrNull, recovered: numOrNull, failed: z.boolean() }).nullable(),
+      })
+      .nullable(),
     ambiguousDate: z
       .object({
         checked: boolOrNull,
@@ -468,6 +481,19 @@ const ChecksSchema = z.object({
         clarified: boolOrNull,
       })
       .nullable(),
+    /** Competing measures guard (#853); absent when it was off or did not run. Names only. */
+    competingMeasures: z
+      .object({
+        checked: boolOrNull,
+        reason: strOrNull,
+        phrases: numOrNull,
+        candidates: names,
+        resolvedBy: strOrNull,
+        resolvedTo: names,
+        clarified: boolOrNull,
+        assumed: strOrNull,
+      })
+      .optional(),
     requirements: z
       .object({
         extracted: numOrNull,
@@ -486,6 +512,28 @@ const ChecksSchema = z.object({
       .optional(),
     /** Absent when the guard is off or no statement was looked at (#736). Counts only: what was refused may be any name the model wrote. */
     datasetsOnly: z.object({ checked: boolOrNull, statements: numOrNull, refusedStatements: numOrNull, inconclusive: numOrNull }).optional(),
+    /**
+     * Absent when the guard is off or no query asked for a period (#855).
+     * `overlap` and `reason` are codes. The dates (`requested`, `covered`) are
+     * in the full level only.
+     */
+    periodCoverage: z
+      .object({
+        overlap: strOrNull,
+        reason: strOrNull,
+        filters: z.array(
+          z.object({
+            dataset: strOrNull,
+            field: strOrNull,
+            subQuestionId: strOrNull,
+            overlap: strOrNull,
+            reason: strOrNull,
+            requested: TextOrNull,
+            covered: TextOrNull,
+          }),
+        ),
+      })
+      .optional(),
     fanOut: z.array(z.object({ stepId: numOrNull, classification: strOrNull, measureDatasets: names, reasons: z.array(Text) })),
   }),
   /** `metadata.evidence` without its SQL (see `queries`) and without concept definitions. */
@@ -565,6 +613,19 @@ const ResearchSchema = z
           })
           .nullable(),
         dropped: z.object({ reason: TextOrNull }).nullable(),
+        /** What the sub-question's investigation did (#859): counts and codes. Absent on older messages. */
+        investigation: z
+          .object({
+            mode: strOrNull,
+            toolCalls: numOrNull,
+            retrieves: numOrNull,
+            probes: numOrNull,
+            submits: numOrNull,
+            rejected: names,
+            fallback: strOrNull,
+            crossSource: strOrNull,
+          })
+          .optional(),
       }),
     ),
     reflections: z.array(

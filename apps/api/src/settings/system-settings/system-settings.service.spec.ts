@@ -283,6 +283,15 @@ describe('SystemSettingsService', () => {
       expect(written(3).diagnostics).toEqual({ enabled: false, retentionDays: 0 });
     });
 
+    it('a patch of dataAgent.llm.maxOutputTokens keeps callTimeoutSeconds (DA6.1)', async () => {
+      const stored = { ...mockSystemSettings, value: { ...DEFAULT_SYSTEM_SETTINGS, dataAgent: { llm: { callTimeoutSeconds: 60 } } } as any };
+      mockPrisma.systemSettings.findUnique.mockResolvedValue(stored as any);
+      (mockPrisma.systemSettings.update as jest.Mock).mockImplementation(async ({ data }: any) => ({ ...stored, value: data.value, version: 2 }));
+      mockPrisma.auditEvent.create.mockResolvedValue({} as any);
+      const out = await service.patchSettings({ dataAgent: { llm: { maxOutputTokens: 8000 } } } as any, mockUserId);
+      expect(out.dataAgent.llm).toEqual({ callTimeoutSeconds: 60, callMaxSeconds: 300, degenerateOutputChars: 4000, maxOutputTokens: 8000 });
+    });
+
     it('should return the retention period as stored, not resolved (DIAG.5, #519)', async () => {
       const stored = (dataAgent: unknown) =>
         mockPrisma.systemSettings.findUnique.mockResolvedValue({
@@ -388,6 +397,17 @@ describe('SystemSettingsService', () => {
       expect(written.dataAgent.research).not.toHaveProperty('enabled');
       expect(result.dataAgent.research.maxConceptToolCalls).toBe(5);
       expect(result.dataAgent.research.maxSubQuestions).toBe(8);
+    });
+
+    it('should patch one investigation key and keep the stored ones (#858)', async () => {
+      const stored = { research: { investigation: { maxProbesPerSubQuestion: 3 } } };
+      mockPrisma.systemSettings.findUnique.mockResolvedValue({ ...mockSystemSettings, value: { ...(mockSystemSettings.value as any), dataAgent: stored } } as any);
+      (mockPrisma.systemSettings.update as jest.Mock).mockImplementation(async ({ data }: any) => ({ ...mockSystemSettings, value: data.value, version: 2 }));
+      mockPrisma.auditEvent.create.mockResolvedValue({} as any);
+
+      const patched = await service.patchSettings({ dataAgent: { research: { investigation: { mode: 'tools' } } } } as any, mockUserId);
+      const investigation = { mode: 'tools', maxToolCallsPerSubQuestion: 24, maxProbesPerSubQuestion: 3, probeRowCap: 100 };
+      expect(patched.dataAgent.research).toMatchObject({ maxQueries: 20, investigation });
     });
 
     it('should patch the suggestions switch and keep the other blocks (DA4.22)', async () => {
@@ -586,7 +606,7 @@ describe('SystemSettingsService', () => {
         mockPrisma.ontologyFieldValueStat.deleteMany.mockReturnValue('stats' as any);
       });
 
-      it('deletes every stored value and statistic when switched off', async () => {
+      it('deletes every stored value and statistic, the date ranges of #854 with them, when switched off', async () => {
         const result = await service.patchSettings({ dataAgent: { valueIndex: { enabled: false } } } as any, mockUserId);
         expect(result.dataAgent.valueIndex.enabled).toBe(false);
         expect(mockPrisma.ontologyFieldValue.deleteMany).toHaveBeenCalledWith({});

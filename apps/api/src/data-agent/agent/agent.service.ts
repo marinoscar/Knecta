@@ -11,18 +11,20 @@ import { SandboxService } from '../../sandbox/sandbox.service';
 import { DataAgentService } from '../data-agent.service';
 import { MESSAGES_NEWEST_FIRST } from '../message-order';
 import { buildDataAgentGraph } from './graph';
-import { semanticContextFromPack } from './utils/semantic-context-from-pack';
+import { packState } from './utils/pack-state';
+import type { CoverageRetry } from './utils/coverage-retry';
+import type { MeasureCatalogReader } from './utils/competing-measures';
+import { routingMetadata } from './utils/routing-metadata';
 import { createWebSearchTool } from './tools';
-import { DataAgentMessageMetadata, DiscoveryResult, JoinPlanArtifact, RoutingInfo, ConceptCoverageInfo } from './types';
+import { DataAgentMessageMetadata, DiscoveryResult, JoinPlanArtifact } from './types';
 import { SOURCE_CHANGED, SourceChangeGuard } from './utils/source-changes';
 import { datasetsOnlyCaveats, sourceChangesCaveats } from './utils/result-caveats';
 import { datasetsOnlyRecorder } from './utils/datasets-only';
 import { DoctorReadService } from '../../ontologies/doctor/doctor-read.service';
 import { DataAgentTracer } from './utils/data-agent-tracer';
-import type { SemanticContext } from './prompts/metrics.prompt';
 import { GroundingService } from '../../ontologies/grounding/grounding.service';
 import { JoinPathResolverService } from '../../ontologies/join-paths/join-path-resolver.service';
-import type { ContextPack } from '../../ontologies/grounding/grounding.types';
+import type { ContextPack, GroundingOptions } from '../../ontologies/grounding/grounding.types';
 import { detectVerifiedQueryUsed } from './utils/verified-query-label';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
 import { GuardSettings, resolveDataAgentSettings } from '../../common/schemas/settings.schema';
@@ -30,9 +32,12 @@ import {
   buildConversationContext,
   DEFAULT_CONVERSATION_BUDGET_TOKENS,
 } from './conversation/conversation-context';
+import { resolveQuestion, type ResolvedQuestion } from './conversation/resolve-question';
 import { buildTurnSummary } from './conversation/turn-summary';
 import { requirementsMetadata } from './utils/question-requirements';
 import { preferencesFromClarification } from './utils/clarification-preferences';
+import { coverageOfSteps } from './utils/period-coverage';
+import { utcDay } from './prompts/output-rules.prompt';
 import { buildFollowUps } from './suggestions/follow-ups';
 import { DEFAULT_RESEARCH_SETTINGS, type ResearchSettings } from '../../common/schemas/settings.schema';
 import type { PriceOverride } from '../../llm/pricing';
@@ -44,7 +49,7 @@ import { buildResearchGraph, type ResearchRunResult } from './research/graph';
 import { ResearchRunRegistry } from './research/run-registry';
 import { buildResearchTurnSummary } from './research/turn-summary';
 import { type AgentMode, type MessageResearchMetadata, type ResearchLimits } from './research/types';
-import { ActivityRecorder, ActivityOptions, createActivityEmitter, llmTimeoutMessage, namesSummary } from './utils/activity';
+import { ActivityRecorder, ActivityOptions, createActivityEmitter, llmTimeoutMessage, type LlmTimeoutFailure, namesSummary } from './utils/activity';
 import type { ChatClientOptions } from '../../llm/llm.service';
 import type { ActivitySettings, DataAgentSettings } from '../../common/schemas/settings.schema';
 import { parseCommit } from '../../about/about.service';
@@ -59,7 +64,7 @@ import {
   SqlErrorLog,
 } from '../diagnostics';
 import type { CollectedTrace } from './types';
-import type { PhaseModelInfoMap } from './phase-models';
+import type { PhaseModelInfoMap, ToolModelMap } from './phase-models';
 import { MODEL_SOURCES_INCLUDE, sourcesToRead } from '../../semantic-models/sources/source-rows';
 import { loadAnswerSources } from '../../ontologies/sources/load-answer-sources';
 import type { AnswerSources } from '../../ontologies/sources/answer-sources';
@@ -81,6 +86,7 @@ export function researchLimitsOf(settings: ResearchSettings): ResearchLimits {
     maxParallel: settings.maxParallel,
     budgetUsd: settings.budgetUsd,
     intermediateRowCap: settings.intermediateRowCap,
+    investigation: { ...settings.investigation },
   };
 }
 
@@ -133,35 +139,6 @@ export interface ExecuteAgentOptions {
   mode?: AgentMode;
 }
 
-/**
- * Routing metadata of a message (DA2.13). With the fast path off the Planner
- * was the entry point and the tier follows the plan.
- */
-export function routingMetadata(
-  routing: RoutingInfo | null | undefined,
-  plan: { complexity?: string; shouldClarify?: boolean } | null | undefined,
-  /** Concept coverage check of the run (DA3.1); absent when the guard is off. */
-  conceptCoverage?: ConceptCoverageInfo | null,
-): RoutingInfo {
-  if (routing) return conceptCoverage ? { ...routing, conceptCoverage } : routing;
-  const tier: RoutingInfo['tier'] = plan?.shouldClarify
-    ? 'clarify'
-    : plan?.complexity === 'conversational'
-      ? 'conversational'
-      : plan?.complexity === 'information'
-        ? 'information'
-        : 'analytical';
-  // The router always records routing, so none means the fast path was off
-  return {
-    fastPath: false,
-    route: null,
-    tier,
-    escalated: false,
-    repairs: 0,
-    ...(conceptCoverage ? { conceptCoverage } : {}),
-  };
-}
-
 export interface AgentStreamEvent {
   type: string;
   [key: string]: any;
@@ -208,7 +185,8 @@ export class DataAgentAgentService {
     private readonly sandboxService: SandboxService,
     private readonly dataAgentService: DataAgentService,
     @Optional() private readonly systemSettingsService?: SystemSettingsService,
-    // Deep research only (DA4.15): the business read services of the scope stage, never the write service
+    // The business read services of the Deep research scope stage (DA4.15), never the write service;
+    // Standard mode takes only the field names of its follow-up questions from them (#856)
     @Optional() private readonly businessReadService?: BusinessOntologyReadService,
     @Optional() private readonly businessSlicesService?: BusinessSlicesService,
     @Optional() private readonly businessSearchService?: BusinessSearchService,
@@ -344,10 +322,11 @@ export class DataAgentAgentService {
     });
     previousMessages.reverse();
 
-    // Count clarification rounds in this conversation
-    const clarificationRound = previousMessages.filter(
-      (m) => m.status === 'clarification_needed'
-    ).length;
+    // #850: a reply to a clarification is answered as the question that was clarified plus the reply.
+    // The rounds are those of the current chain, not of every clarification in the chat.
+    const resolved = resolveQuestion(userQuestion, previousMessages);
+    const clarificationRound = resolved.rounds;
+    const resolvedQuestion = { isReply: resolved.reply !== null, rounds: resolved.rounds };
 
     // Conversation context v2 (DA2.16): the last data turns as structured
     // summaries (full SQL of the most recent one), message text, clarification
@@ -390,7 +369,6 @@ export class DataAgentAgentService {
         activity: activityLog.list(),
         traces: traces ?? [],
         sqlErrors: sqlErrors.list(),
-        callTimeoutMs: activityOptions.callTimeoutMs,
       });
     run.withDiagnostics = withDiagnostics;
     const conversation = buildConversationContext(
@@ -422,15 +400,20 @@ export class DataAgentAgentService {
       semanticModel,
     });
     diagnosticsRun.versions = versions;
+    const groundingOptions: GroundingOptions = {
+      databaseType,
+      ...(sources ? { sources } : {}),
+      ...(options.excludeVerifiedQueryIds?.length ? { excludeVerifiedQueryIds: options.excludeVerifiedQueryIds } : {}),
+    };
     const contextPack = await untilStopped(run.signal, this.groundingService.buildContextPack(
       ontology.id,
-      userQuestion,
+      resolved.question,
       previousMessages.map((m) => ({ role: m.role, content: m.content, metadata: m.metadata })),
       effectivePreferences,
-      options.excludeVerifiedQueryIds?.length
-        ? { databaseType, ...(sources ? { sources } : {}), excludeVerifiedQueryIds: options.excludeVerifiedQueryIds }
-        : { databaseType, ...(sources ? { sources } : {}) },
+      groundingOptions,
     ));
+    const coverageRetry = this.coverageRetry(ontology.id, agentSettings.guards, groundingOptions);
+    const measureCatalog = this.measureCatalog(ontology.id, agentSettings.guards);
 
     versions.graphVersion = contextPack.graphVersion ?? null;
 
@@ -459,14 +442,6 @@ export class DataAgentAgentService {
     activity('grounding', 'datasets_found', namesSummary(datasetNames));
     activity('grounding', 'joins_resolved', { count: contextPack.relationships?.length ?? 0 });
     activity('grounding', 'examples_matched', { count: contextPack.verifiedExamples?.length ?? 0 });
-    const relevantDatasetDetails = contextPack.datasets.map((ds) => ({
-      name: ds.name,
-      description: ds.description,
-      source: ds.source,
-      yaml: ds.yaml,
-      ...queryDatasetFields(ds),
-    }));
-    const semanticContext = this.semanticContextFromPack(contextPack);
     // Every dataset name of the ontology (cached topology, no YAML): the Planner may
     // name a dataset outside the pack, and grounding validates every name against it.
     const ontologyDatasetNames = await this.loadOntologyDatasetNames(ontology.id);
@@ -474,9 +449,13 @@ export class DataAgentAgentService {
     const discoveryResult = this.discoveryResultFromPack(contextPack, effectivePreferences.length);
     onEvent({ type: 'discovery_complete', ...discoveryResult });
     // DIAG2.1: the grounding decisions are stored with the message, not streamed with the event above
-    const storedDiscovery: DiscoveryResult = contextPack.decisions
-      ? { ...discoveryResult, decisions: contextPack.decisions }
-      : discoveryResult;
+    const storedDiscoveryOf = (pack: ContextPack): DiscoveryResult => ({
+      ...this.discoveryResultFromPack(pack, effectivePreferences.length),
+      ...(pack.decisions ? { decisions: pack.decisions } : {}),
+    });
+
+    // #855: one "today" for every prompt and check of the run
+    const today = utcDay(new Date(startedAt));
 
     // ── Step 5: Build and invoke multi-phase graph ──
     // One model per phase (DA2.9): each phase gets its own model and reasoning
@@ -486,7 +465,7 @@ export class DataAgentAgentService {
     const { models: phaseModels, info: phaseInfo } = await this.llmService.getPhaseModels(
       provider,
       providerConfig,
-      this.clientOptions(activityOptions),
+      this.clientOptions(activityOptions, agentSettings.maxOutputTokens),
     );
 
     // Create tracer for LLM interaction diagnostics
@@ -508,7 +487,8 @@ export class DataAgentAgentService {
       await this.executeResearch({
         chatId,
         messageId,
-        userQuestion,
+        resolved,
+        turnQuestion: resolved.original ?? userQuestion,
         userId,
         run,
         onEvent,
@@ -516,6 +496,20 @@ export class DataAgentAgentService {
         modelName,
         providerConfig,
         phaseModels,
+        toolModels: {
+          research_scope: await this.llmService.getToolCallingModel(
+            provider,
+            providerConfig,
+            'research_scope',
+            this.clientOptions(activityOptions, agentSettings.maxOutputTokens),
+          ),
+          research_investigate: await this.llmService.getToolCallingModel(
+            provider,
+            providerConfig,
+            'research_investigate',
+            this.clientOptions(activityOptions, agentSettings.maxOutputTokens),
+          ),
+        },
         phaseInfo,
         webSearchTool,
         discoveryService,
@@ -531,7 +525,10 @@ export class DataAgentAgentService {
         clarificationRound,
         ontologyDatasetNames,
         datasetNames,
-        discoveryResult: storedDiscovery,
+        today,
+        discoveryResult: storedDiscoveryOf(contextPack),
+        coverageRetry,
+        measureCatalog,
         startedAt,
         activityOptions,
         withActivity,
@@ -567,6 +564,8 @@ export class DataAgentAgentService {
       evidenceInPrompt: agentSettings.evidenceInPrompt,
       sqlErrors,
       ...(sourceChanges ? { sourceChanges } : {}),
+      coverageRetry,
+      measureCatalog,
       // #649: results of several connections are complete or refused
       ...(sources ? { combineInputRowCap: agentSettings.research.intermediateRowCap } : {}),
     });
@@ -577,7 +576,7 @@ export class DataAgentAgentService {
 
     try {
       const finalState = await untilStopped(run.signal, graph.invoke({
-        userQuestion,
+        userQuestion: resolved.question,
         chatId,
         messageId,
         userId,
@@ -588,14 +587,17 @@ export class DataAgentAgentService {
         ...(sources ? { sources } : {}),
         conversationContext,
         previousTurn,
-        relevantDatasets: datasetNames,
-        relevantDatasetDetails,
-        semanticContext,
-        contextPack,
+        ...packState(contextPack),
         ontologyDatasetNames,
         userPreferences: effectivePreferences,
         clarificationRound,
+        today,
       }));
+
+      // The pack the run ended with: a second look for missing data may have made it larger (#852)
+      const finalPack: ContextPack = finalState.contextPack ?? contextPack;
+      const storedDiscovery = storedDiscoveryOf(finalPack);
+      const finalDatasetNames = finalPack.datasets.map((d) => d.name);
 
       // ── A model call timed out after its retries (DA5.1): the message fails, naming the step and the limit ──
       const timedOut = tracer.timeoutFailure();
@@ -624,9 +626,10 @@ export class DataAgentAgentService {
           withActivity({
             toolCalls: finalState.toolCalls || [],
             tokensUsed: finalState.tokensUsed || { prompt: 0, completion: 0, total: 0 },
-            datasetsUsed: datasetNames,
+            datasetsUsed: finalDatasetNames,
             plan: finalState.plan,
             clarificationQuestions: questions,
+            resolvedQuestion,
             revisionsUsed: 0,
             durationMs: Date.now() - startedAt,
             startedAt,
@@ -698,11 +701,12 @@ export class DataAgentAgentService {
       }
 
       // Label the answer when its SQL matches a retrieved verified query (DA2.15)
-      const verifiedQueryUsed = detectVerifiedQueryUsed(contextPack.verifiedExamples, [
+      const verifiedQueryUsed = detectVerifiedQueryUsed(finalPack.verifiedExamples, [
         ...(finalState.querySpecs ?? []).map((q: { fullSql?: string }) => q.fullSql),
         ...(finalState.stepResults ?? []).map((r: { repairedSql?: string }) => r.repairedSql),
       ]);
 
+      const periodCoverage = coverageOfSteps(finalState.stepResults);
       const sourceChangesOutcome = sourceChanges?.outcome() ?? null;
       const datasetsOnlyOutcome = datasetsOnly.outcome();
       const caveats = [
@@ -711,7 +715,7 @@ export class DataAgentAgentService {
       const metadata: DataAgentMessageMetadata = {
         toolCalls: finalState.toolCalls || [],
         tokensUsed: finalState.tokensUsed || { prompt: 0, completion: 0, total: 0 },
-        datasetsUsed: datasetNames,
+        datasetsUsed: finalDatasetNames,
         plan: finalState.plan || undefined,
         joinPlan: finalState.joinPlan || undefined,
         stepResults: finalState.stepResults || undefined,
@@ -726,6 +730,7 @@ export class DataAgentAgentService {
         dataLineage: explainerOutput?.dataLineage || undefined,
         cannotAnswer: finalState.cannotAnswer || undefined,
         ...(fanOutSummary(finalState.joinPlan) ? { fanOut: fanOutSummary(finalState.joinPlan) } : {}),
+        resolvedQuestion,
         revisionsUsed: finalState.revisionCount || 0,
         durationMs: Date.now() - startedAt,
         startedAt,
@@ -735,6 +740,8 @@ export class DataAgentAgentService {
         ...(requirementsMetadata(finalState.requirementsReport, finalState.questionRequirements)
           ? { requirements: requirementsMetadata(finalState.requirementsReport, finalState.questionRequirements) }
           : {}),
+        // Period coverage (#855): the dates asked for and the dates the data has (never logged)
+        ...(periodCoverage ? { periodCoverage } : {}),
         ...(explainerOutput?.answerCheck ? { answerCheck: explainerOutput.answerCheck } : {}),
         ...(verifiedQueryUsed ? { verifiedQueryUsed } : {}),
         // Evidence receipt (DA4.4): data answers only (the Explainer's data path builds it)
@@ -753,21 +760,21 @@ export class DataAgentAgentService {
         // Executed queries (DA4.20): every statement that ran, in run order (never logged)
         ...(finalState.executedQueries?.length ? { executedQueries: finalState.executedQueries } : {}),
         ...sourcesMetadata(sources, finalState.executedQueries),
-        ...(contextPack.verifiedExamples?.length
-          ? { verifiedExamples: contextPack.verifiedExamples.map((e) => ({ id: e.id, score: e.score })) }
+        ...(finalPack.verifiedExamples?.length
+          ? { verifiedExamples: finalPack.verifiedExamples.map((e) => ({ id: e.id, score: e.score })) }
           : {}),
       };
 
       // Structured summary of this turn for the next question's context (DA2.16).
       // SQL and names only, never result rows.
       const turnSummary = buildTurnSummary({
-        question: userQuestion,
+        question: resolved.original ?? userQuestion,
         plan: finalState.plan,
         joinPlan: finalState.joinPlan,
         querySpecs: finalState.querySpecs,
         stepResults: finalState.stepResults,
         dataLineage: explainerOutput?.dataLineage,
-        metrics: contextPack.metrics,
+        metrics: finalPack.metrics,
       });
       if (turnSummary) metadata.turnSummary = turnSummary;
 
@@ -775,9 +782,12 @@ export class DataAgentAgentService {
       if (agentSettings.suggestionsEnabled && explainerOutput?.evidence && !finalState.cannotAnswer) {
         const followUps = buildFollowUps({
           evidence: explainerOutput.evidence,
-          packDatasets: contextPack.datasets,
+          packDatasets: finalPack.datasets,
           resultData: finalState.resultData,
           denyPatterns: agentSettings.valueIndexDenyPatterns,
+          periodCoverage,
+          today,
+          fieldNames: await this.fieldNames(ontology.id, explainerOutput.evidence.datasets),
         });
         if (followUps.length > 0) metadata.followUps = followUps;
         // Kinds and counts only: a follow-up can hold a value of a result row
@@ -901,7 +911,10 @@ export class DataAgentAgentService {
   private async executeResearch(ctx: {
     chatId: string;
     messageId: string;
-    userQuestion: string;
+    /** What the run works on: the question, or the clarified question with the replies (#850). */
+    resolved: ResolvedQuestion;
+    /** The user's question as the next turn's context keeps it. */
+    turnQuestion: string;
     userId: string;
     run: AnswerRun;
     onEvent: (event: AgentStreamEvent) => void;
@@ -909,6 +922,8 @@ export class DataAgentAgentService {
     modelName: string;
     providerConfig?: LlmModelConfig;
     phaseModels: any;
+    /** Clients of the phases that bind function tools (#848). */
+    toolModels: ToolModelMap;
     phaseInfo: any;
     webSearchTool: Record<string, unknown> | null;
     ontologyId: string;
@@ -927,6 +942,8 @@ export class DataAgentAgentService {
     clarificationRound: number;
     ontologyDatasetNames: string[];
     datasetNames: string[];
+    /** The UTC date of the run (#855). */
+    today: string;
     discoveryResult: DiscoveryResult;
     startedAt: number;
     /** DA5.1: activity, time limit and visible retries of the run. */
@@ -937,8 +954,12 @@ export class DataAgentAgentService {
     withDiagnostics?: WithDiagnostics;
     /** DIAG2.2: collects safe descriptions of the run's SQL errors. */
     sqlErrors?: SqlErrorLog;
+    /** The second look for a missing concept (#852); null when it is off. */
+    coverageRetry?: CoverageRetry | null;
+    /** The names the competing measures guard reads (#853); null when it is off. */
+    measureCatalog?: MeasureCatalogReader | null;
   }): Promise<void> {
-    const { chatId, messageId, userQuestion, userId, run, onEvent, startedAt, agentSettings } = ctx;
+    const { chatId, messageId, resolved, userId, run, onEvent, startedAt, agentSettings } = ctx;
     const withActivity = ctx.withActivity ?? (<M extends object>(m: M) => m);
     const withDiagnostics: WithDiagnostics = ctx.withDiagnostics ?? ((m) => m);
     // llm_call_* of a sub-run carry its subQuestionId (section 5)
@@ -987,6 +1008,7 @@ export class DataAgentAgentService {
           llm: ctx.phaseModels.default,
           structuredLlm: ctx.phaseModels.default,
           phaseModels: ctx.phaseModels,
+          toolModels: ctx.toolModels,
           neoOntologyService: this.neoOntologyService,
           joinPathResolver: this.joinPathResolver,
           discoveryService: ctx.discoveryService,
@@ -1005,6 +1027,8 @@ export class DataAgentAgentService {
           evidenceInPrompt: agentSettings.evidenceInPrompt,
           sqlErrors: ctx.sqlErrors,
           ...(sourceChanges ? { sourceChanges } : {}),
+          coverageRetry: ctx.coverageRetry ?? null,
+          measureCatalog: ctx.measureCatalog ?? null,
         },
         limits,
         business: {
@@ -1016,11 +1040,16 @@ export class DataAgentAgentService {
         groundingSettings: { databaseType: ctx.databaseType, ...(ctx.sources ? { sources: ctx.sources } : {}) },
         signal,
         startedAt,
+        callMaxMs: agentSettings.callMaxSeconds * 1000,
         priceOverrides: agentSettings.priceOverrides,
       });
 
       const result = await untilStopped(run.signal, research.invoke({
-        question: userQuestion,
+        question: resolved.question,
+        searchText: resolved.original ?? resolved.question,
+        ...(resolved.reply
+          ? { clarificationReply: resolved.reply.answer || ['use your assumptions', ...resolved.assumptions].join('; ') }
+          : {}),
         chatId,
         messageId,
         userId,
@@ -1028,6 +1057,7 @@ export class DataAgentAgentService {
         ontologyDatasetNames: ctx.ontologyDatasetNames,
         conversationContext: ctx.conversationContext,
         clarificationRound: ctx.clarificationRound,
+        today: ctx.today,
       }));
       // A model call of the run itself (scope, reflection, combine, report) timed out after its retries (DA5.1)
       const timedOut = tracer.timeoutFailure();
@@ -1044,6 +1074,7 @@ export class DataAgentAgentService {
         toolCalls: researchToolCalls(result.scope.toolCalls),
         tokensUsed: result.tokensUsed,
         datasetsUsed: ctx.datasetNames,
+        resolvedQuestion: { isReply: resolved.reply !== null, rounds: resolved.rounds },
         revisionsUsed: 0,
         durationMs: Date.now() - startedAt,
         startedAt,
@@ -1103,6 +1134,7 @@ export class DataAgentAgentService {
       const metadata: DataAgentMessageMetadata = {
         ...common,
         research: researchMeta,
+        ...(result.periodCoverage ? { periodCoverage: result.periodCoverage } : {}),
         ...(report?.evidence ? { evidence: report.evidence } : {}),
         ...(caveats.length ? { caveats } : {}),
         ...(result.cannotAnswer
@@ -1126,7 +1158,7 @@ export class DataAgentAgentService {
         ...(report?.evidence?.datasets?.length ? { datasetsUsed: report.evidence.datasets } : {}),
       };
       // A Standard follow-up after a research answer keeps its context (section 1)
-      const turnSummary = report ? buildResearchTurnSummary(userQuestion, report.report) : null;
+      const turnSummary = report ? buildResearchTurnSummary(ctx.turnQuestion, report.report) : null;
       if (turnSummary) metadata.turnSummary = turnSummary;
       const storedActivity = (withActivity({}) as { activity?: DataAgentMessageMetadata['activity'] }).activity;
       if (storedActivity) metadata.activity = storedActivity;
@@ -1229,7 +1261,6 @@ export class DataAgentAgentService {
       activity: ReadonlyArray<{ phase: string; kind: string; detail: Record<string, unknown> }>;
       traces: CollectedTrace[];
       sqlErrors: DiagnosticSqlError[];
-      callTimeoutMs: number;
     },
   ): M & { diagnostics?: MessageDiagnostics } {
     try {
@@ -1247,9 +1278,7 @@ export class DataAgentAgentService {
           metadata,
           status,
           activity: run.activity,
-          traces: summarizeTraces(run.traces, {
-            timeoutMessage: (phase) => (run.callTimeoutMs > 0 ? llmTimeoutMessage(phase, run.callTimeoutMs) : null),
-          }),
+          traces: summarizeTraces(run.traces),
           slowCallSeconds: run.agentSettings.activity.slowCallSeconds,
         }),
         ...(run.sqlErrors.length > 0 ? { sqlErrors: run.sqlErrors } : {}),
@@ -1263,7 +1292,7 @@ export class DataAgentAgentService {
 
   /** The run's activity options (DA5.1) from `dataAgent.activity`, `dataAgent.llm` and `llm.maxRetries`. */
   private activityOptions(
-    settings: Pick<Awaited<ReturnType<DataAgentAgentService['agentSettings']>>, 'activity' | 'callTimeoutSeconds'>,
+    settings: Pick<Awaited<ReturnType<DataAgentAgentService['agentSettings']>>, 'activity' | 'callTimeoutSeconds' | 'callMaxSeconds' | 'degenerateOutputChars'>,
     startedAt: number,
   ): ActivityOptions {
     const maxRetries =
@@ -1273,6 +1302,8 @@ export class DataAgentAgentService {
       startedAt,
       slowCallMs: settings.activity.slowCallSeconds * 1000,
       callTimeoutMs: settings.callTimeoutSeconds * 1000,
+      callMaxMs: settings.callMaxSeconds * 1000,
+      degenerateOutputChars: settings.degenerateOutputChars,
       maxRetries,
       reasoningSummary: settings.activity.reasoningSummary.enabled,
     };
@@ -1280,35 +1311,39 @@ export class DataAgentAgentService {
 
   /**
    * Request options of the run's provider clients (DA5.1): the call time
-   * limit, no client retries (the tracer retries with the same total
+   * limit (the total one when there is no idle one, so that a client's own
+   * default does not end the call first), the output-token limit (DA6.1), no client retries (the tracer retries with the same total
    * attempts, each one visible) and, when switched on, reasoning summaries.
    */
-  private clientOptions(activity: ActivityOptions): ChatClientOptions {
+  private clientOptions(activity: ActivityOptions, maxOutputTokens: number): ChatClientOptions {
+    const timeoutMs = activity.callTimeoutMs > 0 ? activity.callTimeoutMs : activity.callMaxMs;
     return {
       maxRetries: 0,
-      ...(activity.callTimeoutMs > 0 ? { timeoutMs: activity.callTimeoutMs } : {}),
+      ...(timeoutMs > 0 ? { timeoutMs } : {}),
+      ...(maxOutputTokens > 0 ? { maxOutputTokens } : {}),
       ...(activity.reasoningSummary ? { reasoningSummary: true } : {}),
     };
   }
 
   /**
-   * A model call's last attempt exceeded `dataAgent.llm.callTimeoutSeconds`
-   * (DA5.1): the message fails with a text naming the step and the limit, its
-   * metadata records the failed phase and `reason: "llm_timeout"`, and
-   * `message_error` carries the same text. Logs hold ids, phase and limit.
+   * A model call's last attempt was stopped: it passed `callTimeoutSeconds`
+   * (DA5.1) or `callMaxSeconds`, or stopped making progress (DA6.2). The
+   * message fails with a text naming the step and what happened, its metadata
+   * records the failed phase and `reason: "llm_timeout"`, and `message_error`
+   * carries the same text. Logs hold ids, phase, kind and limit.
    */
   private async failOnTimeout(
     messageId: string,
     onEvent: (event: AgentStreamEvent) => void,
-    timedOut: { phase: string; limitMs: number },
+    timedOut: LlmTimeoutFailure,
     tracer: DataAgentTracer,
     startedAt: number,
     withActivity: <M extends object>(metadata: M) => M,
     tokensUsed?: { prompt: number; completion: number; total: number },
     extra: Record<string, unknown> = {},
   ): Promise<void> {
-    const message = `${llmTimeoutMessage(timedOut.phase, timedOut.limitMs)} No answer was produced. Please try again.`;
-    this.logger.warn(`Data Agent model call timed out for message ${messageId}: phase=${timedOut.phase} limitMs=${timedOut.limitMs}`);
+    const message = `${llmTimeoutMessage(timedOut.phase, timedOut.limitMs, timedOut.kind)} No answer was produced. Please try again.`;
+    this.logger.warn(`Data Agent model call timed out for message ${messageId}: phase=${timedOut.phase} kind=${timedOut.kind} limitMs=${timedOut.limitMs}`);
     const traces = tracer.getTraces();
     if (traces.length > 0) {
       this.dataAgentService.persistTraces(messageId, traces)
@@ -1322,7 +1357,7 @@ export class DataAgentAgentService {
         error: 'llm_timeout',
         reason: 'llm_timeout',
         failedPhase: timedOut.phase,
-        limitSeconds: Math.round(timedOut.limitMs / 1000),
+        ...(timedOut.limitMs > 0 ? { limitSeconds: Math.round(timedOut.limitMs / 1000) } : {}),
         tokensUsed: tokensUsed ?? { prompt: 0, completion: 0, total: 0 },
         durationMs: Date.now() - startedAt,
         startedAt,
@@ -1336,6 +1371,12 @@ export class DataAgentAgentService {
   /** `metadata.research` of a run (never result rows). */
   private researchMetadata(run: ResearchRunResult, limits: ResearchLimits): MessageResearchMetadata {
     const { maxParallel: _maxParallel, ...stored } = limits;
+    // In the order of the plan: they run in parallel, so `findingsRaw` is in the order they ended; one the plan lacks goes last
+    const planned = (run.brief?.subQuestions ?? []).map((sq) => sq.id);
+    const place = (id: string) => (planned.includes(id) ? planned.indexOf(id) : planned.length);
+    const subQuestions = run.findingsRaw
+      .flatMap((f) => (f.investigation ? [{ subQuestionId: f.subQuestionId, investigation: f.investigation }] : []))
+      .sort((a, b) => place(a.subQuestionId) - place(b.subQuestionId));
     return {
       brief: run.brief,
       located: run.located,
@@ -1345,8 +1386,41 @@ export class DataAgentAgentService {
       ...(run.corroboration.length ? { corroboration: run.corroboration } : {}),
       ...(run.droppedSubQuestions.length ? { droppedSubQuestions: run.droppedSubQuestions } : {}),
       scopeOutcome: run.scope.outcome,
+      ...(run.scope.toolsUnavailable ? { scope: { toolsUnavailable: run.scope.toolsUnavailable } } : {}),
       budget: run.budget.snapshot(),
+      ...(subQuestions.length ? { subQuestions } : {}),
     };
+  }
+
+  /** The second look for a missing concept (#852), with the grounding options of the answer; null when it is switched off. */
+  private coverageRetry(ontologyId: string, guards: GuardSettings, options: GroundingOptions): CoverageRetry | null {
+    if (!guards.conceptCoverage.enabled || guards.conceptCoverage.lookAgain?.enabled === false) return null;
+    return {
+      lookAgain: (phrases) => this.groundingService.buildContextPack(ontologyId, phrases.join(' '), [], [], options),
+      extendPack: (pack, addition) => this.groundingService.extendContextPack(pack, addition, options),
+    };
+  }
+
+  /** The names of the whole ontology for the competing measures guard (#853), from the caches grounding uses; null when it is off. */
+  private measureCatalog(ontologyId: string, guards: GuardSettings): MeasureCatalogReader | null {
+    if (!guards.competingMeasures?.enabled) return null;
+    return async () => {
+      const [catalog, topology] = await Promise.all([
+        this.groundingService.getCatalog(ontologyId),
+        this.joinPathResolver.getTopology(ontologyId),
+      ]);
+      return { datasets: catalog.datasets, metrics: catalog.metrics, relationships: topology.edges };
+    };
+  }
+
+  /** Display names of the fields of these datasets in the business model (#856); none when they cannot be read. */
+  private async fieldNames(ontologyId: string, datasets: string[]): Promise<ReadonlyMap<string, string> | undefined> {
+    try {
+      return await this.businessReadService?.attributeDisplayNames(ontologyId, datasets);
+    } catch (error) {
+      this.logger.warn(`follow_ups ontology=${ontologyId} business names not read: ${error instanceof Error ? error.name : 'error'}`);
+      return undefined;
+    }
   }
 
   /** The source changes guard of one answer (OD.17), or null when `dataAgent.guards.sourceChanges` is off: then nothing is read. */
@@ -1379,6 +1453,11 @@ export class DataAgentAgentService {
     priceOverrides: PriceOverride[];
     activity: ActivitySettings;
     callTimeoutSeconds: number;
+    /** `dataAgent.llm.callMaxSeconds` and `degenerateOutputChars` (DA6.2, #846); 0 = off. */
+    callMaxSeconds: number;
+    degenerateOutputChars: number;
+    /** `dataAgent.llm.maxOutputTokens` (DA6.1); 0 = no limit. */
+    maxOutputTokens: number;
     /** The whole effective `dataAgent` block, for the diagnostics snapshot (DIAG.1). */
     dataAgent: DataAgentSettings;
   }> {
@@ -1394,6 +1473,9 @@ export class DataAgentAgentService {
       priceOverrides: [] as PriceOverride[],
       activity: defaults.activity,
       callTimeoutSeconds: defaults.llm.callTimeoutSeconds,
+      callMaxSeconds: defaults.llm.callMaxSeconds,
+      degenerateOutputChars: defaults.llm.degenerateOutputChars,
+      maxOutputTokens: defaults.llm.maxOutputTokens,
       dataAgent: defaults,
     };
     if (!this.systemSettingsService) {
@@ -1415,6 +1497,9 @@ export class DataAgentAgentService {
         // DA5.1: live activity and the model call time limit
         activity: dataAgent.activity,
         callTimeoutSeconds: dataAgent.llm.callTimeoutSeconds,
+        callMaxSeconds: dataAgent.llm.callMaxSeconds,
+        degenerateOutputChars: dataAgent.llm.degenerateOutputChars,
+        maxOutputTokens: dataAgent.llm.maxOutputTokens,
         dataAgent,
       };
     } catch (error) {
@@ -1439,16 +1524,6 @@ export class DataAgentAgentService {
       );
       return [];
     }
-  }
-
-  /**
-   * Metrics and model context for the Planner and SQL Builder prompts, from
-   * the context pack. Only a version 2 graph has them; null otherwise (unless
-   * the value index has values for the pack), so the prompts stay as they
-   * were for older ontologies.
-   */
-  private semanticContextFromPack(pack: ContextPack): SemanticContext | null {
-    return semanticContextFromPack(pack);
   }
 
   /**

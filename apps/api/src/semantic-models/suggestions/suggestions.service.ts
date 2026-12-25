@@ -694,7 +694,7 @@ export class SuggestionsService {
     const { config, info } = await this.llmService.resolveSemanticModelPhaseConfig(provider, agentConfig, 'suggest', {
       temperatureBoost: mode === 'creative' ? SUGGEST_CREATIVE_TEMPERATURE_BOOST : 0,
     });
-    const llm = await this.llmService.getChatModel(provider, config, ...(client ? [client] : []));
+    const llm = await this.llmService.getChatModel(provider, config, client);
     return { llm, provider, info };
   }
 

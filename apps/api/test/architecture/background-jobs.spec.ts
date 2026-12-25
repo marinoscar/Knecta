@@ -23,6 +23,8 @@ const NOT_A_JOB: Record<string, { atMost: number; why: string }> = {
   'connections/drivers/snowflake.driver.ts': { atMost: 1, why: 'cancels the statement of a request that ran out of time' },
   'connections/pool/warehouse-connection-pool.service.ts': { atMost: 1, why: 'closes idle sessions' },
   'data-agent/agent/agent.service.ts': { atMost: 7, why: 'the traces of an answer that ended' },
+  'data-agent/agent/research/tool-sub-run.ts': { atMost: 1, why: 'a statement noted in the list of the answer: nothing is started' },
+  'data-agent/agent/research/tools/statement-checks.ts': { atMost: 1, why: 'a race of a statement against the end of the run: its caller waits' },
   'data-agent/agent/utils/data-agent-tracer.ts': { atMost: 1, why: 'a model call that its caller waits for' },
   'data-agent/agent/utils/activity-progress.ts': { atMost: 1, why: 'progress of an answer whose request waits for it' },
   'data-agent/answer-end.ts': { atMost: 1, why: 'a race against the stop: its caller waits' },

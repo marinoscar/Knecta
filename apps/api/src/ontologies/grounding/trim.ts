@@ -58,6 +58,16 @@ export function trimDatasetYaml(datasetYaml: string, keep: Iterable<string>): st
   );
 }
 
+/** The field names a dataset's YAML shows; none when it cannot be parsed. */
+export function shownFields(datasetYaml: string): string[] {
+  try {
+    const doc = yaml.load(datasetYaml) as { fields?: unknown } | null;
+    return (Array.isArray(doc?.fields) ? doc.fields : []).map((f) => f?.name).filter((n): n is string => typeof n === 'string');
+  } catch {
+    return [];
+  }
+}
+
 export interface TrimmableDataset {
   name: string;
   yaml: string;

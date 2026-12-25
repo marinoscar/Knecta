@@ -155,6 +155,7 @@ import type {
   ColumnInfo,
   LLMProviderInfo,
   LLMProviderDetail,
+  LlmProviderTestResult,
   CreateLlmProviderRequest,
   UpdateLlmProviderRequest,
   OntologiesResponse,
@@ -466,8 +467,8 @@ export async function deleteLlmProvider(id: string): Promise<void> {
   return api.delete<void>(`/llm/providers/${id}`);
 }
 
-export async function testLlmProvider(id: string): Promise<{ success: boolean; message: string }> {
-  return api.post<{ success: boolean; message: string }>(`/llm/providers/${id}/test`);
+export async function testLlmProvider(id: string): Promise<LlmProviderTestResult> {
+  return api.post<LlmProviderTestResult>(`/llm/providers/${id}/test`);
 }
 
 // ==========================================

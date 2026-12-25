@@ -2282,7 +2282,7 @@ The LLM providers API allows administrators to configure and manage AI model pro
 
 #### GET /llm/providers
 
-**Requires:** `llm_providers:read` permission - List the **enabled** providers, oldest first. Not paginated; no credentials.
+**Requires:** `llm_providers:read` permission - List the **enabled** providers, oldest first. Not paginated; no credentials. A caller with `llm_providers:write` also gets `lastTestedAt`, `lastTestResult`, `lastTestMessage` and `lastTestChecks` of each provider.
 
 **Response:**
 ```json
@@ -2436,6 +2436,11 @@ The LLM providers API allows administrators to configure and manage AI model pro
   "lastTestedAt": "2026-03-01T10:00:00.000Z",
   "lastTestResult": true,
   "lastTestMessage": "Connection successful",
+  "lastTestChecks": {
+    "connection": { "status": "passed" },
+    "structuredOutput": { "status": "passed" },
+    "toolCalling": { "status": "passed" }
+  },
   "createdAt": "2026-02-01T00:00:00.000Z",
   "updatedAt": "2026-03-01T10:00:00.000Z"
 }
@@ -2500,43 +2505,43 @@ The LLM providers API allows administrators to configure and manage AI model pro
 
 #### POST /llm/providers/:id/test
 
-**Requires:** `llm_providers:write` permission (Admin) - Test connectivity to a configured LLM provider by sending a minimal request. Answers **201**, whether the test succeeds or fails.
+**Requires:** `llm_providers:write` permission (Admin) - Test a configured LLM provider with three checks: `connection` (a plain question to the provider's model), `structuredOutput` (a structured reply) and `toolCalling` (a function tool call). The last two use the model and effort the Data Agent would use (its `router` and `research_scope` phases). They run in order, each with at most 30 seconds and all together with at most 45, so the test ends before the [50 seconds of a request](#requests-that-take-too-long). A check that had its full 30 seconds and got no reply is `failed`. A check cut short by the shared limit, or not started because of it, is `skipped` with a message. When the connection fails, the other two are `skipped`. Answers **201**, whether the test succeeds or fails.
 
 **Path Parameters:**
 | Parameter | Type | Description |
 |-----------|------|-------------|
 | `id` | UUID | Provider ID |
 
-**Response:**
+**Response:** `201`, whatever the outcome
 ```json
 {
   "data": {
     "success": true,
-    "message": "Connection successful"
+    "message": "Connection successful",
+    "checks": {
+      "connection": { "status": "passed" },
+      "structuredOutput": { "status": "passed" },
+      "toolCalling": {
+        "status": "failed",
+        "message": "400 Function tools with reasoning_effort are not supported in /v1/chat/completions."
+      }
+    }
   }
 }
 ```
 
-**Failure Response:**
-```json
-{
-  "data": {
-    "success": false,
-    "message": "Authentication failed: invalid API key"
-  }
-}
-```
+`success` and `message` are the result of `connection` alone. Each check has a `status` (`passed`, `failed` or `skipped`) and, except for a plain pass, a `message` of at most 500 characters that never holds a credential. `toolCalling` also passes when the model takes tools only without reasoning; its `message` then says so.
 
 **Side Effects:**
 - Updates `lastTestedAt` timestamp
-- Updates `lastTestResult` (true/false)
-- Updates `lastTestMessage` with result message
+- Updates `lastTestResult` (true/false) and `lastTestMessage`, the result of the connection
+- Updates `lastTestChecks` with the three checks
 
 **Error Cases:**
 - 404 Not Found - Provider not found
 - 403 Forbidden - Insufficient permissions
 
-**Use Case:** Verify that a stored provider configuration is working correctly after creation or after updating credentials.
+**Use Case:** Verify that a stored provider configuration works after creation or after updating credentials, and that its model can do what the agents need. While `toolCalling` fails, Deep research cannot explore the business concepts with that model.
 
 ---
 
@@ -3465,7 +3470,7 @@ In the second case `build.percent` starts from the steps that are done (for exam
 - 409 Conflict - Code `NOTHING_TO_RETRY`: the ontology is `ready` and no step of its last build failed
 
 #### GET /ontologies/:id/values
-The ontology's value index (DA2.14): whether it is on, the last refresh with its progress and outcome, the last refresh time and, per text field, whether it is indexed (with its distinct count) or why it was skipped. **Never returns the stored values.**
+The ontology's value index (DA2.14): whether it is on, the last refresh with its progress and outcome, the last refresh time and, per text field, whether it is indexed (with its distinct count) or why it was skipped. For a time field it says whether the dates it covers are stored. **Never returns the stored values or dates.**
 
 **Permission:** `ontologies:read`
 
@@ -3497,7 +3502,8 @@ The ontology's value index (DA2.14): whether it is on, the last refresh with its
     "fieldsSkipped": 40,
     "valuesStored": 830,
     "fields": [
-      { "dataset": "customers", "field": "state", "indexed": true, "distinctCount": 51, "reasonSkipped": null, "refreshedAt": "2026-12-13T09:00:00.000Z" }
+      { "dataset": "customers", "field": "state", "indexed": true, "distinctCount": 51, "reasonSkipped": null, "refreshedAt": "2026-12-13T09:00:00.000Z", "hasRange": false, "rangeRefreshedAt": null },
+      { "dataset": "orders", "field": "order_date", "indexed": false, "distinctCount": null, "reasonSkipped": "time", "refreshedAt": "2026-12-13T09:00:00.000Z", "hasRange": true, "rangeRefreshedAt": "2026-12-13T09:00:00.000Z" }
     ]
   }
 }
@@ -3508,13 +3514,20 @@ The ontology's value index (DA2.14): whether it is on, the last refresh with its
 | `refresh` field | Content |
 |---|---|
 | `status` | `running`, `completed`, `failed` or `cancelled` (the ontology is being deleted, or the value index was switched off) |
-| `steps` | One, `index_fields`: `done` of `total` fields. `total` is counted once, at the start |
+| `steps` | One, `index_fields`: `done` of `total` fields. `total` is counted once, at the start: text and time fields to be read, each one field. It holds no count of date ranges |
 | `errorCode` | For `failed`: `interrupted` (its process stopped, or gave no sign of life for 2 minutes), `model_source_missing` or `internal`. Else `null` |
 | `startedBy` | `null` for the refresh after a create or rebuild |
 | `canCancel` | Always `false` |
 | `canRetry` | `true` when it `failed` or was `cancelled`, the index is on and the ontology is `ready`. Retry with `POST .../values/refresh` |
 
-It never holds a value, a field name or a database message.
+`refresh` never holds a value, a field name or a database message.
+
+Each entry of `fields` also has:
+
+| Field | Meaning |
+|---|---|
+| `hasRange` | The earliest and latest date of this time field are stored for the Data Agent |
+| `rangeRefreshedAt` | When they were read. `null`: the last build read none (not a time field, over the cap, or the read failed). Set with `hasRange: false`: the column holds no date |
 
 A field of a query over several connections is skipped with `reasonSkipped: "input_too_large"` when a table it reads has more rows than `dataAgent.research.intermediateRowCap`.
 
@@ -3522,7 +3535,7 @@ A field of a query over several connections is skipped with `reasonSkipped: "inp
 - 404 Not Found - Ontology not found
 
 #### POST /ontologies/:id/values/refresh
-Start a background refresh of the value index: distinct values of low-cardinality text fields are read from the warehouse (read-only) and stored for filter-literal matching. Refreshes also run after ontology create and rebuild. Poll `GET /ontologies/:id/values` for progress.
+Start a background refresh of the value index: distinct values of low-cardinality text fields, and the earliest and latest date of each time field, are read from the warehouse (read-only) and stored for the Data Agent. Refreshes also run after ontology create and rebuild. Poll `GET /ontologies/:id/values` for progress.
 
 **Permission:** `ontologies:write`
 
@@ -3723,7 +3736,7 @@ Concepts, their relationships and mappings, in the [Apache Ossie](https://github
 | GET | `/ontologies/:id/business/concepts/:name/export?format=yaml\|json` | `ontologies:read` | One concept as an attachment `<concept>.yaml`; `ETag` = version |
 | POST | `/ontologies/:id/business/seed` | `ontologies:write` | `{ mode?: "initial" \| "add_missing" \| "fill_domains" \| "map_unmapped" }` (body optional) → 201 `{ mode, added, datasets: [{ dataset, concept?, mapped, keySource?, skipped? }], warnings, layerVersion }`. Seeds a draft model from the semantic model (deterministic; concepts `origin: seeded`, `reviewStatus: draft`). `initial`: 409 `details.reason: "exists"` when a business model exists. `add_missing`: adds concepts only for datasets no concept maps to, never changes a stored concept, and adds no second concept for a dataset whose seeded concept exists without a mapping (paired by the name a first seed gives the dataset, so a renamed unmapped concept does not count and its dataset is still seeded). `datasets[].skipped` is `already_mapped` or `unmapped_concept`; an `unmapped_concept` entry is `{ dataset, concept, mapped: false, skipped }` (also for a dataset without fields whose concept exists), and `map_unmapped` is what gives such a concept its mapping (it reports the one without fields as `no_matching_dataset`). A new concept links to an unmapped stored concept by its stored name. When nothing is added nothing is written and `datasets[]` is still returned. The key of a concept is the dataset's `primary_key`, else a `unique_keys` entry (one a relationship points at first), else the `to_columns` most relationships into the dataset name; with none the concept is mapped by row identity (every field, no `identify_by`). `keySource` is `primary_key`, `unique_key`, `relationship`, `row` or `none` (no fields, so no mapping). 400 when the semantic model has no data. `fill_domains` seeds nothing: each entity concept without a domain whose mapping reads exactly one dataset takes that dataset's domain; 201 `{ mode: "fill_domains", dryRun, filled, alreadyAssigned, noDatasetDomain, layerVersion }`; a concept that has a domain is never changed; no `If-Match`. `map_unmapped` seeds nothing: each entity concept with no mapping takes the seed's mapping for the concept of the same name; a concept that has a mapping is never changed, and `identify_by` is set only where there is none; 201 `{ mode: "map_unmapped", mapped: [{ concept, dataset, keySource }], skipped: [{ concept, reason: "no_matching_dataset" \| "relationships_changed" }], layerVersion }`; no write when there is nothing to map; no `If-Match`; audited `ontology.business_seeded` (mode and counts). See [Domains](#business-layer-domains-smq20). See [`ONTOLOGY.md`, Seed](specs/ONTOLOGY.md#seed-bo5) |
 | POST | `/ontologies/:id/business/import` | `ontologies:write` | `{ mode: "replace" \| "merge", dryRun?, ontology, mapping? }` (documents as JSON objects or YAML/JSON text; the ontology document needs `version: "0.3.0.dev0"`, else a `shape` problem, dry run included) → 200 `{ dryRun, added, changed, removed, problems, valid, layerVersion }`; `If-Match` (layer version) optional |
-| GET | `/ontologies/:id/business/search?q=&types=&limit=` | `ontologies:read` | Search by meaning over concepts, relationship sentences, KPIs and rules → 200 `{ results, tookMs, mode }`. `q` 2-200 characters, `types` a comma-separated subset of `concept,relationship,kpi,rule` (default all), `limit` 1-50 (default 20); 60 searches per user per minute (429). See **Search** below |
+| GET | `/ontologies/:id/business/search?q=&types=&limit=&conceptKind=` | `ontologies:read` | Search by meaning over concepts, relationship sentences, KPIs and rules → 200 `{ results, tookMs, mode }`. `q` 2-200 characters, `types` a comma-separated subset of `concept,relationship,kpi,rule` (default all), `limit` 1-50 (default 20), `conceptKind` `entity` or `value` (default both); 60 searches per user per minute (429). See **Search** below |
 
 **Every write validates the whole resulting model**, not only the concept sent: any error answers 422 and nothing is saved; warnings come back with the 200/201.
 
@@ -3769,7 +3782,7 @@ Concepts, their relationships and mappings, in the [Apache Ossie](https://github
 {
   "results": [
     { "type": "relationship", "key": "Well.produces", "title": "Well produces Product", "subtitle": "Well · produces", "snippet": null, "score": 0.9918, "matchedBy": "sentence", "concept": "Well" },
-    { "type": "concept", "key": "ProductionVolume", "title": "Production volume", "subtitle": "Entity · Operations", "snippet": "Barrels per day.", "score": 0.4959, "matchedBy": "meaning", "concept": "ProductionVolume" }
+    { "type": "concept", "key": "ProductionVolume", "title": "Production volume", "subtitle": "Entity · Operations", "snippet": "Barrels per day.", "score": 0.4959, "matchedBy": "meaning", "concept": "ProductionVolume", "conceptKind": "entity" }
   ],
   "tookMs": 112,
   "mode": "hybrid"
@@ -3784,6 +3797,10 @@ Concepts, their relationships and mappings, in the [Apache Ossie](https://github
 | `score` | Fused score in (0, 1]; 1 is rank 1 by both meaning and words |
 | `matchedBy` | `name`, `synonym` or `sentence` (the best lexical match), `meaning` when only the embedding matched |
 | `concept` | The concept to centre the graph on: the concept itself, a relationship's first role (its owner), a rule's owner, a KPI's concept mapped to a dataset the metric uses; `null` when none |
+| `conceptKind` | Concept results only: `entity` or `value` (a value type) |
+| `ownerConcept` | Value type results only: the entity concept whose attribute it is (the first in layer order when several use it), `null` when no entity uses it |
+
+`conceptKind=entity` or `conceptKind=value` in the query limits the concept results to that kind; the filter runs inside the meaning search, so concepts of the other kind take no place. Relationships, KPIs and rules are not affected.
 
 `mode` is `hybrid` when the meaning search ran, `lexical` when it could not: no embedding provider is configured, the embedding call or the graph read failed, or only `rule` was asked for (rules are matched by words). The response then still holds the word matches; the UI says that search by meaning was unavailable. **The query text is never logged or audited**: logs hold the ontology id, the query length, counts, the mode and timings, and request URLs of this endpoint are logged and traced with `q=[redacted]`. 429 answers `details.retryAfterSeconds`.
 
@@ -4236,7 +4253,8 @@ The caller's own chats, paginated. Benchmark trial chats (`benchmark_id` set) an
 Specified in [`docs/specs/DATA_AGENT.md`](specs/DATA_AGENT.md) section 11.
 
 - **Stream.** The stream sends `activity` events: `{ "type": "activity", "phase": "router", "kind": "llm_field", "detail": { "callIndex": 0, "field": "route", "summary": "simple" }, "atMs": 812 }`, with `subQuestionId` inside a Deep research sub-question. Kinds: `context_read`, `datasets_found`, `joins_resolved`, `examples_matched`, `llm_sent`, `llm_first_token`, `llm_thinking`, `llm_field`, `llm_slow`, `llm_retry`, `llm_timeout`, and in Deep research `concept_lookup`, `data_located`, `combine_started`, `corroboration_checked`. `detail` holds names, counts, enum values and timings, never SQL text or a value. Off with `dataAgent.activity.enabled: false`.
-- **Time limit.** When a model call's last attempt passes `dataAgent.llm.callTimeoutSeconds`, the stream sends `activity` `llm_timeout`, then `message_error` `{ "code": "llm_timeout", "phase": "router", "message": "The model did not reply within 120 s while understanding the question. No answer was produced. Please try again." }`; the message is stored `failed` with `metadata.error` and `metadata.reason` `llm_timeout`, `failedPhase` and `limitSeconds`.
+- **Time limit.** When a model call's last attempt is stopped, the stream sends `activity` `llm_timeout` with `detail` `{ callIndex, limitMs, kind }`, then `message_error` `{ "code": "llm_timeout", "phase": "router", "message": "The model did not reply within 120 s while understanding the question. No answer was produced. Please try again." }`; the message is stored `failed` with `metadata.error` and `metadata.reason` `llm_timeout`, `failedPhase` and `limitSeconds`. `kind` is `idle` (nothing arrived for `dataAgent.llm.callTimeoutSeconds`), `total` (the attempt took `callMaxSeconds`) or `degenerate` (`degenerateOutputChars` blank characters in a row; `limitMs` is 0 and there is no `limitSeconds`); the message says which.
+- **Retries.** `llm_retry` has `reason`: `timeout`, `total_timeout`, `degenerate_output`, `output_limit` (a structured reply cut at the output limit), `error` or `invalid_output` (a reply that did not match its schema).
 - **Stored.** `metadata.activity` (at most 200 events) on a finished message, and on one that is still `generating` (written when the phase changes, at most once a second, #817), for the owner only: not on benchmark trials, not in `GET /data-agent/share/:shareToken`, not in the MCP `ask_question` result.
 
 #### Deep research (DA4.15)
@@ -4244,7 +4262,7 @@ Specified in [`docs/specs/DATA_AGENT.md`](specs/DATA_AGENT.md) section 11.
 Specified in [`docs/specs/DATA_AGENT_RESEARCH.md`](specs/DATA_AGENT_RESEARCH.md) (section 2, "Research graph as built"; events in section 5).
 
 - **Send.** `POST /data-agent/chats/:id/messages` with `{ "content": "...", "mode": "deep_research" }`. The pending message stores `metadata.mode`; the stream route reads it.
-- **Stream.** The research run adds the events `research_brief`, `sub_question_start`, `sub_question_complete`, `finding`, `research_stopped` and `report`, and the phases `research_scope`, `research_reflect`, `research_combine`, `research_corroborate`, `research_report` (and the trace phase `research_outside_context`). Events of a sub-question's own run carry `subQuestionId`. `llm_call_end.responsePreview` of `research_report` holds slot ids, not answer text. `message_complete.metadata` carries `mode: "deep_research"`, `research` (`brief`, `located`, `report`, `reflections`, `limits`, `corroboration`, `droppedSubQuestions`, `scopeOutcome`, `budget`), `evidence` (the primary finding's), `caveats`, `executedQueries`, `turnSummary` and, on a refusal, `cannotAnswer`. A clarification (`status: "clarification_needed"`) lists `clarificationQuestions[].options` (`{ label, interpretation }`).
+- **Stream.** The research run adds the events `research_brief`, `sub_question_start`, `sub_question_complete`, `finding`, `research_stopped` and `report`, and the phases `research_scope`, `research_investigate` (the investigation loop: tool events and `activity` kinds `retrieve_done`, `probe_done`, `submit_checked`), `research_reflect`, `research_combine`, `research_corroborate`, `research_report` (and the trace phase `research_outside_context`). Events of a sub-question's own run carry `subQuestionId`. `llm_call_end.responsePreview` of `research_report` holds slot ids, not answer text. `message_complete.metadata` carries `mode: "deep_research"`, `research` (`brief`, `located`, `report`, `reflections`, `limits`, `corroboration`, `droppedSubQuestions`, `scopeOutcome`, `budget`, and with `research.investigation.mode` `tools` `subQuestions[]`: `{ subQuestionId, investigation: { mode, toolCalls, retrieves, probes, submits, rejected: [{ code }], fallback?, crossSource? } }`), `evidence` (the primary finding's), `caveats`, `executedQueries`, `turnSummary` and, on a refusal, `cannotAnswer`. A clarification (`status: "clarification_needed"`) lists `clarificationQuestions[].options` (`{ label, interpretation }`).
 - **`POST /data-agent/chats/:chatId/messages/:messageId/answer-now`.** 202 `{ "messageId": "...", "status": "stopping" }` (also while it is already stopping); 404 for a chat of another user; 409 `{ code: "RESEARCH_NOT_RUNNING" }` for a Standard message, a finished one, or one running on another API instance. The run stops at its next budget check (`research_stopped`, `cap: "user"`), then corroborates and writes the report. Audited `data_agent.answer_now` (ids and outcome).
 - **`GET /data-agent/features`** (`data_agent:read`): `{ "webSearch": { "enabled": false }, "suggestions": { "enabled": true }, "diagnostics": { "enabled": true } }`. A Contributor needs no `system_settings:read` for it. Deep research has no switch, so it is not listed. `diagnostics.enabled` is `dataAgent.diagnostics.enabled`: whether the diagnostics downloads are on.
 - **Share view.** A shared research message keeps `mode` and `research.brief` (interpretation, concepts, sub-question texts, `noData`) and `research.report` (answer, findings without ids, unanswered, assumptions, `stoppedBy`), with the evidence stripped as for a Standard message.
@@ -4318,7 +4336,7 @@ Benchmark trial chats are excluded from all three. The list and the export also 
 | `outcome` | `answer`, `clarification`, `cannot_answer`, `error`, `stopped` |
 | `mode` | `standard`, `deep_research` |
 | `rating` | `up`, `down`, `none` (no feedback). An answer with any `down` feedback is `down`; else any `up` makes it `up` |
-| `signal` | one signal code: `repair_used`, `fallback_taken`, `stream_fallback`, `llm_retry`, `llm_timeout`, `slow_call`, `result_truncated`, `guard_fired`, `check_inconclusive`, `clarification_asked`, `cannot_answer`, `budget_exhausted` |
+| `signal` | one signal code: `repair_used`, `fallback_taken`, `stream_fallback`, `llm_retry`, `llm_timeout`, `degenerate_output`, `slow_call`, `result_truncated`, `guard_fired`, `check_inconclusive`, `clarification_asked`, `cannot_answer`, `budget_exhausted`, `submit_rejected` |
 | `userId` | UUID of the chat's owner |
 
 **Other parameters:**
@@ -4401,7 +4419,7 @@ Questions a new chat on the ontology can start with (DA4.22). Built in code, no 
 }
 ```
 
-At most 6: first the question text of the ontology's active verified queries, most recently validated first; then, while fewer than 6, one "{Metric} by {dimension}" per metric of the semantic model with business labels (fields a value-index deny pattern matches are never a dimension). Templates are cached per ontology and `source_model_hash`. With `dataAgent.suggestions.enabled` off, `questions` is `[]`.
+At most 6: first the question text of the ontology's active verified queries, most recently validated first; then, while fewer than 6, one "{Metric} by {dimension}" per metric of the semantic model with business labels (fields a value-index deny pattern matches are never a dimension). A field is named by its display name in the business model, else its label; a generic name ("status") or a field of another dataset than the metric's is preceded by its dataset ("order status", "supplier legal name"). Templates are cached per ontology, `source_model_hash` and version of the business model. With `dataAgent.suggestions.enabled` off, `questions` is `[]`.
 
 **Errors:** 404 unknown ontology; 409 `ONTOLOGY_NOT_AVAILABLE` when the ontology is switched off for the Data Agent.
 
@@ -4440,9 +4458,19 @@ Behaviour of the agent is tuned through `PUT` and `PATCH /api/system-settings` (
 | `dataAgent.grounding.schemaTokenBudget` | 30000 | 1000 to 200000 | Estimated tokens of schema text before the pack is trimmed |
 | `dataAgent.fastPath.enabled` | true | boolean | On starts each question at the Router, which answers simple questions with one query. Off starts at the Planner |
 | `dataAgent.conversation.contextBudgetTokens` | 6000 | 1000 to 50000 | Budget for the previous turns passed with a new question |
+| `dataAgent.llm.callTimeoutSeconds` | 120 | 0, or 10 to 1800 | Longest silence of one Data Agent model call (since the last streamed fragment, or since the start); 0 means none. The last attempt past it fails the step (`llm_timeout`) |
+| `dataAgent.llm.callMaxSeconds` | 300 | 0, or 30 to 3600 | Longest time of one attempt of a model call in all, whether or not the reply keeps arriving; 0 means none. Then as above |
+| `dataAgent.llm.degenerateOutputChars` | 4000 | 0, or 500 to 100000 | Blank characters in a row in a streamed reply after which the attempt is stopped; 0 turns the check off. Structured replies are streamed only with `dataAgent.activity.enabled` |
+| `dataAgent.llm.maxOutputTokens` | 16000 | 0, or 1000 to 128000 | Most output tokens of one Data Agent model call, reasoning tokens included; 0 means none is set and the provider's maximum applies |
+| `semanticModel.llm.callTimeoutSeconds` | 120 | 0, or 10 to 1800 | Longest time of one model call of a suggestion or a draft, never of a generation run; 0 means none. A request also ends after 50 seconds |
+| `semanticModel.llm.maxOutputTokens` | 16000 | 0, or 1000 to 128000 | The same limit for one model call of semantic model generation, suggestions, drafts and domain suggestions |
+| `dataAgent.research.investigation.mode` | `pipeline` | `pipeline`, `tools` | How a Deep research sub-question is investigated: in one pass, or with the agent searching again and probing before it submits one statement. Experimental |
+| `dataAgent.research.investigation.maxToolCallsPerSubQuestion` | 24 | 4 to 60 | Tool calls of one sub-question together (mode `tools`) |
+| `dataAgent.research.investigation.maxProbesPerSubQuestion` | 10 | 0 to 30 | Probes of one sub-question; each also counts toward `dataAgent.research.maxQueries` |
+| `dataAgent.research.investigation.probeRowCap` | 100 | 10 to 500 | Rows one probe returns to the model |
 | `dataAgent.valueIndex.enabled` | true | boolean | Off deletes every stored value and statistic |
 | `dataAgent.valueIndex.maxValuesPerField` | 1000 | 1 to 10000 | A field with more distinct values is not indexed |
-| `dataAgent.valueIndex.maxFieldsPerOntology` | 200 | 1 to 2000 | Cap on indexed fields per ontology |
+| `dataAgent.valueIndex.maxFieldsPerOntology` | 200 | 1 to 2000 | Cap on indexed fields per ontology, and on the time fields whose date range is read |
 | `dataAgent.valueIndex.denyPatterns` | see schema | up to 100 regular expressions | Field names never indexed; a name is tested as written and with spaces, hyphens and dots as `_` |
 | `dataAgent.verifiedQueries.threshold` | 0.75 | 0 to 1 | Cosine similarity a verified query needs to be shown |
 | `dataAgent.verifiedQueries.maxExamples` | 3 | 0 to 10 | Verified queries added to the prompt |
@@ -4450,7 +4478,9 @@ Behaviour of the agent is tuned through `PUT` and `PATCH /api/system-settings` (
 | `dataAgent.guards.metricConformance.repair` | **false** | boolean | With the guard on, sends a query that computes a metric differently back once through the single repair of `runValidatedQuery`; the original query runs if the repair fails |
 | `dataAgent.guards.sourceChanges.enabled` | **false** | boolean | Refuses, with reason `source_changed`, a question that needs an element an open breaking finding of the Ontology Doctor names; outcome in `metadata.guards.sourceChanges` (OD.17). No model call |
 | `dataAgent.guards.sourceChanges.maxAgeHours` | 48 | 1 to 720 | Oldest check-up the guard uses; an older one is recorded as not checked |
+| `dataAgent.guards.competingMeasures.enabled` | **false** | boolean | Asks which dataset to use when several hold the measure of the question (#853); outcome in `metadata.routing.competingMeasures`. No model call |
 | `dataAgent.guards.datasetsOnly.enabled` | true | boolean | Refuses agent SQL that reads anything but the datasets of the semantic model (#736); outcome in `metadata.guards.datasetsOnly`. No model call. Person-written SQL and models with a query dataset are checked whatever it says |
+| `dataAgent.guards.periodCoverage.enabled` | true | boolean | Compares the period of a question with the dates the data has (#855): the answer says so when the data has nothing, or only a part, for it; outcome in `metadata.periodCoverage`. No model call, no change to the SQL |
 | `dataAgent.evidence.inPrompt` | **false** | boolean | Adds a "Definitions used" block (the metrics of the evidence receipt) to the Explainer prompt. Off, the prompt is unchanged |
 | `dataAgent.suggestions.enabled` | true | boolean | Starter questions (`GET /ontologies/:id/starter-questions`) and up to 3 `metadata.followUps` under a data answer, built in code (DA4.22). Off, the endpoint returns `[]` and no `followUps` is stored. No prompt change |
 | `agentConfigs.dataAgent.<provider>.phases.<phase>` | per phase | `model`, `reasoningLevel`, `temperature` | Model and effort per phase (`router`, `planner`, `sql`, `repair`, `verifier`, `explainer`); see `docs/specs/SETTINGS.md` |
@@ -4479,10 +4509,12 @@ Run the agent for a pending assistant message and stream its progress as Server-
 | `step_result` | `{ stepId, columns: string[], rows: (string\|number\|boolean\|null)[][], rowCount, truncated }` | Sent as soon as a SQL step's query returns. `rows` holds at most the first 50 rows; `rowCount` is the full count and `truncated` is true when rows were cut. Values are JSON-safe (big integers and dates as strings). |
 | `message_chunk` | `{ content: string }` | A text delta of the answer as the Explainer writes it. Concatenated in order, the deltas equal the following `text`. |
 | `text` | `{ content: string }` | The full answer. Always sent, so a client that ignores `message_chunk` still works; a client that shows chunks replaces them with this (after a mid-stream fallback the deltas may be only a partial answer). |
-| `message_complete` | `{ content, metadata, status? }` | Final content and metadata, as stored. `status` is `clarification_needed`, or `cancelled` for a stopped answer. A data answer's `metadata.evidence` is the evidence receipt (DA4.4): metrics with fingerprint and `verbatim`/`adapted` usage, datasets, columns, declared joins, filters, time window, grain, queries, the verified query used, checks, caveats, and `source` (`parsed_sql` or `declared`). It is built in code from the SQL that ran and is absent on conversational, clarification and cannot-answer messages. `metadata.guards.metricConformance` is `{ checked, verbatim, adapted }`. Each step of `metadata.stepResults` that ran a query also has (DA4.21) `columns: [{ name, label, type }]` (`label`: the field's label from the dataset YAML of the context pack, else the name; `type`: `number`, `date`, `boolean` or `string`, inferred from the rows) and `sqlResult.rows` (the first 100 rows, JSON-safe); a `chartSpec` has `alternatives`, the chart types the same spec can be drawn as in the browser. All three are absent on older messages. `metadata.executedQueries` (DA4.20) lists every statement that ran, in run order: `{ id, stepId, subQuestionId, findingId, kind (answer, reconcile, probe, corroboration, combine), origin (model, compiled, repaired, code), engine (warehouse, duckdb), dialect, sql, runnableOnSource, standaloneSql?, rowCount, truncated, durationMs, executedAt, error? }`, where `sql` is exactly the text sent to the engine after any repair; the evidence receipt's `queries[].queryId` names these ids. Absent on older messages. `metadata.followUps` (DA4.22) holds at most 3 `{ text, kind }` (`drill`, `compare`, `detail`) built in code from the evidence and the context pack; absent when none can be built or `dataAgent.suggestions.enabled` is off. See `docs/specs/DATA_AGENT.md`, sections 8 and 11, and "Frontend". |
+| `message_complete` | `{ content, metadata, status? }` | Final content and metadata, as stored. `status` is `clarification_needed`, or `cancelled` for a stopped answer. A data answer's `metadata.evidence` is the evidence receipt (DA4.4): metrics with fingerprint and `verbatim`/`adapted` usage, datasets, columns, declared joins, filters, time window, grain, queries, the verified query used, checks, caveats, and `source` (`parsed_sql` or `declared`). It is built in code from the SQL that ran and is absent on conversational, clarification and cannot-answer messages. `metadata.guards.metricConformance` is `{ checked, verbatim, adapted }`. Each step of `metadata.stepResults` that ran a query also has (DA4.21) `columns: [{ name, label, type }]` (`label`: the field's label from the dataset YAML of the context pack, else the name; `type`: `number`, `date`, `boolean` or `string`, inferred from the rows) and `sqlResult.rows` (the first 100 rows, JSON-safe); a `chartSpec` has `alternatives`, the chart types the same spec can be drawn as in the browser. All three are absent on older messages. `metadata.executedQueries` (DA4.20) lists every statement that ran, in run order: `{ id, stepId, subQuestionId, findingId, kind (answer, reconcile, probe, corroboration, combine, exploration), origin (model, compiled, repaired, code), engine (warehouse, duckdb), dialect, sql, purpose? (exploration only), runnableOnSource, standaloneSql?, rowCount, truncated, durationMs, executedAt, error? }`, where `sql` is exactly the text sent to the engine after any repair; the evidence receipt's `queries[].queryId` names these ids. Absent on older messages. `metadata.followUps` (DA4.22) holds at most 3 `{ text, kind }` (`drill`, `compare`, `detail`) built in code from the evidence and the context pack; absent when none can be built or `dataAgent.suggestions.enabled` is off. See `docs/specs/DATA_AGENT.md`, sections 8 and 11, and "Frontend". |
 | `tool_end` (`name: "query_database"`) | `{ phase, stepId, name, result, warehouse, queryId?, executedQuery? }` | DA4.20: `queryId` and `executedQuery` (the `ExecutedQuery` above) of the statement that answered the step, so a client can list it before `message_complete`. A `tool_error` of a statement that reached the warehouse and failed carries them too. |
 
 **Answers across connections (#649).** A semantic model with several connections is answered in both modes. No new event type: the join step sends `tool_start`/`tool_end`/`tool_error` named `combine_findings`, then `tool_end` (`query_database`) and `step_result` for the joined result; the per-connection part steps send no `step_result`. `metadata` adds `sourcesUsed: [{ sourceKey, label }]` and `crossSource: true` (more than one), `sourceKey` on `stepResults[]` and `executedQueries[]` (a combine entry has `kind: "combine"`, engine `duckdb`, no `sourceKey`), and `partOf`/`combine` on steps. `metadata.cannotAnswer` is `{ reason, detail, sourceKeys? }` with `reason` one of `several_connections`, `connections_not_related`, `connection_link_not_checked`, `connection_unknown`, `cross_source_metric`, `input_truncated` or `combine_failed`. The absence of these fields means one connection. Details: `docs/specs/DATA_AGENT.md`, section 18.
+
+**Period coverage (#855).** When a query filters by time, `metadata.periodCoverage` is `{ overlap (full, partial, none, inconclusive), filters: [{ dataset, field, requested: { from, to }, covered: { min, max }, overlap, reason?, readOn?, subQuestionId? }], reason? }`: ISO days, both ends included, null for an open or unknown end. With `none` the answer starts with "There is no data for ...", and the message has no `cannotAnswer`: the query ran. Details: `docs/specs/DATA_AGENT.md`, "Period coverage".
 
 **Query datasets (#674).** `metadata.cannotAnswer.reason` can also be `dataset_query_refused`, with `missingDatasets`: a dataset built from a query cannot be read. Usually no query was sent; when the dataset's query fails on the database, a statement was sent. For a model with query datasets, database errors in events and metadata are reduced to a kind, a code and a place. An `executedQueries[]` entry has `queryDatasets: [name]` when its statement names such datasets; `sql` is the statement as written, without their queries. No event or metadata holds a dataset's query. When a query over several connections reads a table over the row cap, the reason is `input_truncated`, with `missingDatasets`, and no partial result is given. Details: `docs/specs/DATA_AGENT.md`, section 19.
 
@@ -4585,7 +4617,7 @@ Revoke a share link. Sets `isActive` to false (soft revoke). Takes effect immedi
 #### GET /data-agent/share/:shareToken
 **Public endpoint** - View a publicly shared chat. No authentication required.
 
-Returns sanitized chat data with messages. Internal IDs, tool calls, token usage, and discovery internals are stripped from the message metadata. `executedQueries` (DA4.20) keeps `sql`, `kind`, `origin` and `rowCount` (plus `runnableOnSource`, `queryDatasets` (names only) and, for a combine, `standaloneSql`); ids, step links, timings and errors are dropped.
+Returns sanitized chat data with messages. Internal IDs, tool calls, token usage, and discovery internals are stripped from the message metadata. `executedQueries` (DA4.20) keeps `sql`, `kind`, `origin` and `rowCount` (plus `purpose`, `runnableOnSource`, `queryDatasets` (names only) and, for a combine, `standaloneSql`); ids, step links, timings and errors are dropped.
 
 **Response (200):**
 ```json

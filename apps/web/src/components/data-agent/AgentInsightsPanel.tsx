@@ -36,6 +36,7 @@ import {
   extractJoinPlan,
   extractDiscovery,
   extractRouting,
+  describeEscalationReason,
   describeRouting,
   formatDuration,
   formatTokenCount,
@@ -52,6 +53,7 @@ import {
 } from './executedQueries';
 import { SqlQueriesSection } from './SqlQueriesSection';
 import { GroundingSection } from './GroundingSection';
+import { PeriodCoverageSection } from './PeriodCoverageSection';
 import { RequirementsSection } from './RequirementsSection';
 import { JOINED_IN_KNECTA, answeringSteps, combinesOf, connectionsRead, livePartsOf, matchText, partsOf } from './answerSources';
 import { MessageConnectionNames } from './ConnectionNames';
@@ -63,6 +65,7 @@ import { LlmTracesSection } from './LlmTracesSection';
 import type { PhaseDetailWithTiming } from './traceInsightsParser';
 import { verificationMessageDisplay } from './verificationStatus';
 import { VerificationChecks } from './VerificationChecks';
+import { INVESTIGATION_FALLBACK_NOTE, investigationView } from './investigation';
 import { useInsightsSections, type InsightsSectionKey } from './insightsPrefs';
 import { MessageDiagnosticsButton } from '../diagnostics/MessageDiagnosticsButton';
 
@@ -365,7 +368,10 @@ function InsightsPanelBody({
   const hasChecks = Boolean(verificationReport) || limitations.length > 0;
 
   // Requirements and grounding
-  const hasGrounding = Boolean(metadata?.requirements) || Boolean(routing) || joinPlan?.version === 2 || Boolean(discovery);
+  const hasGrounding = Boolean(metadata?.requirements) || Boolean(metadata?.periodCoverage) || Boolean(routing) || joinPlan?.version === 2 || Boolean(discovery);
+
+  // What the investigation loop of Deep research did, per sub-question (#860)
+  const investigation = investigationView(metadata?.research);
 
   const diagnosticsChatId = chatId ?? targetMessage?.chatId;
   // Set by the retention job once the model traces of the answer are deleted (DIAG.5)
@@ -641,6 +647,31 @@ function InsightsPanelBody({
         </InsightsGroup>
       )}
 
+      {/* The steps of the investigation loop; absent when the run did not use it (#860) */}
+      {investigation && (
+        <InsightsGroup id="investigation" title="Investigation" sections={sections}>
+          <Box sx={{ px: 2, pb: 2 }} data-testid="insights-investigation">
+            {investigation.fallback && (
+              <Typography variant="body2" color="text.secondary" sx={{ mb: investigation.rows.length > 0 ? 1 : 0 }}>
+                {INVESTIGATION_FALLBACK_NOTE}
+              </Typography>
+            )}
+            {investigation.rows.length > 0 && (
+              <Box component="ol" sx={{ m: 0, pl: 2.5 }}>
+                {investigation.rows.map((row) => (
+                  <Typography key={row.key} component="li" variant="body2" sx={{ mb: 1, overflowWrap: 'anywhere' }}>
+                    {row.text}
+                    <Typography component="span" variant="caption" color="text.secondary" sx={{ display: 'block' }}>
+                      {row.summary}
+                    </Typography>
+                  </Typography>
+                ))}
+              </Box>
+            )}
+          </Box>
+        </InsightsGroup>
+      )}
+
       {/* Requirements and grounding */}
       {hasGrounding && (
         <InsightsGroup id="grounding" title="Requirements and grounding" sections={sections}>
@@ -648,6 +679,14 @@ function InsightsPanelBody({
           {metadata?.requirements && (
             <>
               <RequirementsSection requirements={metadata.requirements} />
+            </>
+          )}
+
+          {/* Period coverage (#855); absent when no query has a period */}
+          {metadata?.periodCoverage && (
+            <>
+              {metadata.requirements && <Divider />}
+              <PeriodCoverageSection coverage={metadata.periodCoverage} />
             </>
           )}
 
@@ -672,7 +711,7 @@ function InsightsPanelBody({
                 </Box>
                 {routing.escalated && routing.escalationReason && (
                   <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1, wordBreak: 'break-word' }}>
-                    {routing.escalationReason}
+                    {describeEscalationReason(routing.escalationReason)}
                   </Typography>
                 )}
                 {!routing.escalated && routing.repairs > 0 && routing.violations?.length ? (

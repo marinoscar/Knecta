@@ -167,6 +167,8 @@ export const ValueIndexStatusSchema = component(
       distinctCount: z.number().nullable(),
       reasonSkipped: z.string().nullable(),
       refreshedAt: z.string(),
+      hasRange: z.boolean().describe('True when the earliest and latest date of a time field are stored; never the dates.'),
+      rangeRefreshedAt: z.string().nullable(),
     })).describe("The last refresh's outcome per field."),
   }).describe("`GET /api/ontologies/:id/values`: the index's state, never its values."),
 );

@@ -7,6 +7,8 @@ import {
 import { randomBytes, randomUUID } from 'crypto';
 import { LlmProviderService } from './llm-provider.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { REQUEST_BUDGET_MS } from '../common/request-budget';
+import { PROVIDER_TEST_TIMEOUT_MS } from './provider-test';
 
 // ---------------------------------------------------------------------------
 // Mock the encryption utilities so tests don't need a real ENCRYPTION_KEY and
@@ -702,36 +704,218 @@ describe('LlmProviderService', () => {
   // =========================================================================
 
   describe('testProvider()', () => {
-    it('returns decrypted config and updates test metadata', async () => {
-      const record = makeRecord({ type: 'openai', enabled: true });
-      prisma.llmProvider.findUnique.mockResolvedValue(record);
-      prisma.llmProvider.update.mockResolvedValue(record);
+    const TOOLS_REFUSED =
+      "400 On this model, function tools conflict with the requested 'reasoning_effort' in Chat Completions. To disable reasoning in Chat, set 'reasoning_effort' to 'none'. For reasoning across tool turns, check whether /v1/responses supports your model and settings.";
+    const toolsRefused = () => Object.assign(new Error(TOOLS_REFUSED), { status: 400 });
 
-      const result = await service.testProvider(record.id, {
+    const answers = (reply: unknown) => jest.fn().mockResolvedValue(reply);
+    const fails = (error: Error) => jest.fn().mockRejectedValue(error);
+    const toolCall = { tool_calls: [{ name: 'echo', args: { text: 'hello' } }] };
+    const withTools = (invoke: jest.Mock) => ({ bindTools: jest.fn(() => ({ invoke })) }) as any;
+
+    /** Models whose three checks pass, with some replaced. */
+    function models(over: Record<string, () => Promise<any>> = {}) {
+      return {
+        connection: jest.fn(async () => ({ invoke: answers({ content: 'hello' }) }) as any),
+        structuredOutput: jest.fn(
+          async () => ({ withStructuredOutput: () => ({ invoke: answers({ raw: {}, parsed: { ok: true } }) }) }) as any,
+        ),
+        toolCalling: jest.fn(async () => ({ model: withTools(answers(toolCall)), withoutReasoning: null })),
+        ...over,
+      };
+    }
+
+    beforeEach(() => {
+      prisma.llmProvider.findUnique.mockResolvedValue(makeRecord({ id: 'p1' }));
+    });
+
+    const stored = () => prisma.llmProvider.update.mock.calls[0][0].data;
+
+    it('runs the three checks on the decrypted config and stores them', async () => {
+      const build = jest.fn(() => models());
+
+      const result = await service.testProvider('p1', build);
+
+      expect(build).toHaveBeenCalledWith('openai', { apiKey: 'sk-test', model: 'gpt-4o' });
+      expect(result).toEqual({
         success: true,
         message: 'Connection successful',
+        checks: {
+          connection: { status: 'passed' },
+          structuredOutput: { status: 'passed' },
+          toolCalling: { status: 'passed' },
+        },
       });
+      expect(prisma.llmProvider.update).toHaveBeenCalledTimes(1);
+      expect(stored()).toEqual({
+        lastTestedAt: expect.any(Date),
+        lastTestResult: true,
+        lastTestMessage: 'Connection successful',
+        lastTestChecks: result.checks,
+      });
+    });
 
-      expect(result.type).toBe('openai');
-      expect(result.config).toHaveProperty('apiKey', 'sk-test');
-      expect(prisma.llmProvider.update).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: { id: record.id },
-          data: expect.objectContaining({
-            lastTestedAt: expect.any(Date),
-            lastTestResult: true,
-            lastTestMessage: 'Connection successful',
+    it('skips the other two checks when the connection fails', async () => {
+      const m = models({ connection: async () => ({ invoke: fails(new Error('401 Unauthorized')) }) });
+
+      const result = await service.testProvider('p1', () => m);
+
+      expect(result).toEqual({
+        success: false,
+        message: '401 Unauthorized',
+        checks: {
+          connection: { status: 'failed', message: '401 Unauthorized' },
+          structuredOutput: { status: 'skipped', message: 'Not run: the connection failed.' },
+          toolCalling: { status: 'skipped', message: 'Not run: the connection failed.' },
+        },
+      });
+      expect(m.structuredOutput).not.toHaveBeenCalled();
+      expect(m.toolCalling).not.toHaveBeenCalled();
+      expect(stored()).toMatchObject({ lastTestResult: false, lastTestMessage: '401 Unauthorized', lastTestChecks: result.checks });
+    });
+
+    it('reports refused tools with the provider message; the connection still succeeds', async () => {
+      const without = withTools(fails(toolsRefused()));
+      const result = await service.testProvider('p1', () =>
+        models({ toolCalling: async () => ({ model: withTools(fails(toolsRefused())), withoutReasoning: without }) }),
+      );
+
+      expect(result.success).toBe(true);
+      expect(result.checks.structuredOutput.status).toBe('passed');
+      expect(result.checks.toolCalling).toEqual({ status: 'failed', message: TOOLS_REFUSED });
+      expect(stored()).toMatchObject({ lastTestResult: true, lastTestMessage: 'Connection successful' });
+    });
+
+    it('passes tool calling without reasoning, and says so', async () => {
+      const result = await service.testProvider('p1', () =>
+        models({ toolCalling: async () => ({ model: withTools(fails(toolsRefused())), withoutReasoning: withTools(answers(toolCall)) }) }),
+      );
+
+      expect(result.checks.toolCalling).toEqual({
+        status: 'passed',
+        message: 'Passed without reasoning: the model does not accept tools together with reasoning.',
+      });
+    });
+
+    it('does not try without reasoning after another error', async () => {
+      const invoke = answers(toolCall);
+      const result = await service.testProvider('p1', () =>
+        models({ toolCalling: async () => ({ model: withTools(fails(new Error('500 server error'))), withoutReasoning: withTools(invoke) }) }),
+      );
+
+      expect(result.checks.toolCalling).toEqual({ status: 'failed', message: '500 server error' });
+      expect(invoke).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['the model answers in text', withTools(answers({ content: 'hello', tool_calls: [] })), /did not call the tool/],
+      ['another tool is called', withTools(answers({ tool_calls: [{ name: 'other' }] })), /did not call the tool/],
+      ['the reply is cut', withTools(answers({ response_metadata: { finish_reason: 'length' } })), /cut at 2000 output tokens/],
+      ['the client has no tools', {}, /does not support function tools/],
+    ])('fails tool calling when %s', async (_name, model, message) => {
+      const result = await service.testProvider('p1', () => models({ toolCalling: async () => ({ model, withoutReasoning: null }) }));
+
+      expect(result.checks.toolCalling).toEqual({ status: 'failed', message: expect.stringMatching(message) });
+    });
+
+    it('fails only the structured check when the reply has no such structure', async () => {
+      const result = await service.testProvider('p1', () =>
+        models({ structuredOutput: async () => ({ withStructuredOutput: () => ({ invoke: answers({ raw: {}, parsed: null }) }) }) }),
+      );
+
+      expect(result.checks).toEqual({
+        connection: { status: 'passed' },
+        structuredOutput: { status: 'failed', message: 'The model did not reply in the requested structure.' },
+        toolCalling: { status: 'passed' },
+      });
+    });
+
+    it('ends a check after 30 seconds, also when the client ignores the signal', async () => {
+      jest.useFakeTimers();
+      try {
+        const invoke = jest.fn((_input: string, _options: { signal: AbortSignal }) => new Promise(() => undefined));
+        const test = service.testProvider('p1', () => models({ connection: async () => ({ invoke }) }));
+        await jest.advanceTimersByTimeAsync(29_999);
+        expect(prisma.llmProvider.update).not.toHaveBeenCalled();
+        await jest.advanceTimersByTimeAsync(1);
+
+        expect((await test).message).toBe('No reply within 30 seconds.');
+        expect(invoke.mock.calls[0][1].signal.aborted).toBe(true);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it.each([
+      ['the last check is cut short', 25_000, 10_000, 'Not finished: the whole test may take 45 seconds, and no reply came in the 10 seconds left.'],
+      ['the last check has no time left', 20_000, null, 'Not run: the whole test may take 45 seconds.'],
+    ])('ends within the budget of the request, and says so when %s: skipped, neither passed nor failed (#828)', async (_when, connectionMs, structuredMs, message) => {
+      expect(PROVIDER_TEST_TIMEOUT_MS).toBeLessThan(REQUEST_BUDGET_MS);
+      const after = (ms: number | null, reply: unknown) => () => new Promise((resolve) => ms !== null && setTimeout(() => resolve(reply), ms));
+      const never = jest.fn((_input: string, _options: { signal: AbortSignal }) => new Promise(() => undefined));
+      jest.useFakeTimers();
+      try {
+        const test = service.testProvider('p1', () =>
+          models({
+            connection: async () => ({ invoke: after(connectionMs, { content: 'hello' }) }),
+            structuredOutput: async () => ({ withStructuredOutput: () => ({ invoke: after(structuredMs, { raw: {}, parsed: { ok: true } }) }) }),
+            toolCalling: async () => ({ model: { bindTools: () => ({ invoke: never }) }, withoutReasoning: null }),
           }),
+        );
+        await jest.advanceTimersByTimeAsync(PROVIDER_TEST_TIMEOUT_MS - 1);
+        expect(prisma.llmProvider.update).not.toHaveBeenCalled();
+        await jest.advanceTimersByTimeAsync(1);
+
+        const result = await test;
+        expect(result.checks.connection).toEqual({ status: 'passed' });
+        expect(result.checks.toolCalling).toEqual({ status: 'skipped', message });
+        if (structuredMs === null) {
+          expect(result.checks.structuredOutput).toEqual({
+            status: 'skipped',
+            message: 'Not finished: the whole test may take 45 seconds, and no reply came in the 25 seconds left.',
+          });
+          expect(never).not.toHaveBeenCalled();
+        } else {
+          expect(result.checks.structuredOutput).toEqual({ status: 'passed' });
+          expect(never.mock.calls[0][1].signal.aborted).toBe(true);
+        }
+        expect(stored().lastTestChecks).toEqual(result.checks);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('neither returns nor stores a credential, and cuts the message at 500 characters', async () => {
+      const key = 'sk-proj/secret+key==';
+      (decrypt as jest.Mock).mockReturnValue(JSON.stringify({ apiKey: ` ${key}\n`, model: 'gpt-4o' }));
+      const text = `Bearer ${key} and ${encodeURIComponent(key)} and sk-ab***wxyz `;
+
+      const result = await service.testProvider('p1', () =>
+        models({
+          // A key across the cut must not survive in part
+          connection: async () => ({ invoke: fails(new Error(text + 'x'.repeat(450) + key)) }),
         }),
       );
+
+      expect(result.message).toHaveLength(500);
+      expect(result.message).toContain('Bearer [hidden] and [hidden] and [hidden] x');
+      for (const place of [JSON.stringify(result), JSON.stringify(stored())]) {
+        expect(place).not.toMatch(/sk-|secret/);
+      }
     });
 
     it('throws NotFoundException when provider does not exist', async () => {
       prisma.llmProvider.findUnique.mockResolvedValue(null);
 
-      await expect(
-        service.testProvider('missing', { success: false, message: 'fail' }),
-      ).rejects.toThrow(NotFoundException);
+      await expect(service.testProvider('missing', () => models())).rejects.toThrow(NotFoundException);
     });
+  });
+
+  it('getById() returns the checks of the last test, null for a provider never tested', async () => {
+    const checks = { connection: { status: 'passed' } };
+    prisma.llmProvider.findUnique.mockResolvedValueOnce(makeRecord({ lastTestChecks: checks }));
+    expect((await service.getById('p1')).lastTestChecks).toEqual(checks);
+    prisma.llmProvider.findUnique.mockResolvedValueOnce(makeRecord());
+    expect((await service.getById('p1')).lastTestChecks).toBeNull();
   });
 });

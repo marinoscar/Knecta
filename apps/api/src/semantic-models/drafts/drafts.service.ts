@@ -442,7 +442,7 @@ export class DraftsService {
       const { config, info } = await this.llmService.resolveSemanticModelPhaseConfig(provider, agentConfig, PHASE_OF[kind], {
         temperatureBoost: mode === 'creative' ? SUGGEST_CREATIVE_TEMPERATURE_BOOST : 0,
       });
-      return { llm: await this.llmService.getChatModel(provider, config, ...(client ? [client] : [])), provider, info };
+      return { llm: await this.llmService.getChatModel(provider, config, client), provider, info };
     } catch (error) {
       this.logger.warn(`No chat model for the ${PHASE_OF[kind]} phase (${(error as Error)?.name ?? 'Error'})`);
       throw new ConflictException({

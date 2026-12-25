@@ -1,0 +1,74 @@
+import { anthropicLimitFields, isOutputLimitError, outputLimitReached, outputTokenLimit } from './output-limit';
+
+describe('outputTokenLimit', () => {
+  it('sends nothing for 0 or absent, and the setting for a model without a lower maximum', () => {
+    expect(outputTokenLimit('gpt-5.2', 0)).toBeUndefined();
+    expect(outputTokenLimit('gpt-5.2', undefined)).toBeUndefined();
+    expect(outputTokenLimit(undefined, 16000)).toBe(16000);
+    for (const model of ['gpt-5.2', 'gpt-6.3-astra', 'claude-opus-4-6', 'claude-sonnet-4-6', 'claude-sonnet-5-5', 'my-deployment', 'llama3.1-70b']) {
+      expect(outputTokenLimit(model, 128000)).toBe(128000);
+    }
+  });
+
+  it.each([
+    ['gpt-3.5-turbo', 4096],
+    ['gpt-4-turbo-2024-04-09', 4096],
+    ['gpt-4o', 16384],
+    ['gpt-4o-mini', 16384],
+    ['gpt-4o-2024-05-13', 4096],
+    ['gpt-5-chat-latest', 16384],
+    ['openai-gpt-4.1', 32768],
+    ['o3', 100000],
+    ['claude-3-haiku-20240307', 4096],
+    ['claude-3-5-sonnet-20241022', 8192],
+    ['databricks-claude-3-7-sonnet', 64000],
+    ['claude-opus-4-20250514', 32000],
+    ['claude-opus-4-1-20250805', 32000],
+    ['claude-opus-4-1', 32000],
+    ['claude-4-sonnet', 64000],
+    ['claude-sonnet-4-20250514', 64000],
+    ['claude-sonnet-4-5-20250929', 64000],
+    ['claude-haiku-4-5', 64000],
+    ['claude-opus-4-5-20251101', 64000],
+  ])('%s: lowered to the model maximum (%i)', (model, maximum) => {
+    expect(outputTokenLimit(model, 128000)).toBe(maximum);
+    expect(outputTokenLimit(model, 1000)).toBe(1000);
+  });
+});
+
+describe('anthropicLimitFields', () => {
+  it('stays above a fixed thinking budget', () => {
+    expect(anthropicLimitFields('claude-opus-4-6', 16000, { type: 'enabled', budget_tokens: 20000 }, 1000)).toEqual({ maxTokens: 24000 });
+    expect(anthropicLimitFields('claude-opus-4-6', 16000, { type: 'enabled', budget_tokens: 2000 }, 1000)).toEqual({ maxTokens: 16000 });
+    expect(anthropicLimitFields('claude-opus-4-6', 16000, { type: 'adaptive' }, 1000)).toEqual({ maxTokens: 16000 });
+  });
+
+  it('states a time limit when the caller has none, else the client refuses a large non-streamed request', () => {
+    expect(anthropicLimitFields('claude-opus-4-6', 16000, undefined, undefined)).toEqual({ maxTokens: 16000, clientOptions: { timeout: 600000 } });
+    expect(anthropicLimitFields('claude-opus-4-6', 0, undefined, undefined)).toEqual({});
+  });
+});
+
+describe('outputLimitReached', () => {
+  it.each([
+    ['Chat Completions', { response_metadata: { finish_reason: 'length' } }],
+    ['Anthropic', { response_metadata: { stop_reason: 'max_tokens' } }],
+    ['Anthropic, streamed', { response_metadata: {}, additional_kwargs: { stop_reason: 'max_tokens' } }],
+    ['Responses', { response_metadata: { incomplete_details: { reason: 'max_output_tokens' } } }],
+  ])('%s: true', (_name, message) => {
+    expect(outputLimitReached(message)).toBe(true);
+  });
+
+  it('false for a complete reply, another reason and no message', () => {
+    expect(outputLimitReached({ response_metadata: { finish_reason: 'stop', incomplete_details: null } })).toBe(false);
+    expect(outputLimitReached({ response_metadata: { stop_reason: 'tool_use' } })).toBe(false);
+    expect(outputLimitReached({ response_metadata: { incomplete_details: { reason: 'content_filter' } } })).toBe(false);
+    expect(outputLimitReached({ content: 'x' })).toBe(false);
+    expect(outputLimitReached(undefined)).toBe(false);
+  });
+
+  it('knows the error of the OpenAI client for a cut parsed reply', () => {
+    expect(isOutputLimitError(new Error('Could not parse response content as the length limit was reached'))).toBe(true);
+    expect(isOutputLimitError(new Error('429 rate limited'))).toBe(false);
+  });
+});

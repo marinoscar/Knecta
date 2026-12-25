@@ -31,6 +31,7 @@ export interface ExecutedQueryContext {
   sourceKey?: string;
   runnableOnSource?: boolean;
   standaloneSql?: string;
+  purpose?: string;
 }
 
 export class ExecutedQueryRecorder {
@@ -66,6 +67,7 @@ export class ExecutedQueryRecorder {
       // A statement over a query dataset does not run on its own: the query of the dataset is not part of it (#674)
       runnableOnSource: run.queryDatasets?.length ? false : (ctx.runnableOnSource ?? engine === 'warehouse'),
       ...(ctx.standaloneSql ? { standaloneSql: ctx.standaloneSql } : {}),
+      ...(ctx.purpose ? { purpose: ctx.purpose } : {}),
       rowCount: run.rowCount,
       truncated: run.truncated,
       durationMs: Math.max(0, Math.round(run.durationMs)),
@@ -96,7 +98,7 @@ export class ExecutedQueryRecorder {
   }
 }
 
-const KINDS: ReadonlySet<string> = new Set(['answer', 'reconcile', 'probe', 'corroboration', 'combine']);
+const KINDS: ReadonlySet<string> = new Set(['answer', 'reconcile', 'probe', 'corroboration', 'combine', 'exploration']);
 const ORIGINS: ReadonlySet<string> = new Set(['model', 'compiled', 'repaired', 'code']);
 
 /**
@@ -104,7 +106,7 @@ const ORIGINS: ReadonlySet<string> = new Set(['model', 'compiled', 'repaired', '
  * `origin` and `rowCount` (plus `runnableOnSource` and `standaloneSql`, so the
  * share view can copy a combine statement, and `queryDatasets`, the names of
  * the query datasets a statement reads, so it can say why that statement does
- * not run on its own); ids, step links, timings and errors are dropped. Null when the message has none (older messages).
+ * not run on its own, and `purpose`, what a probe looked at); ids, step links, timings and errors are dropped. Null when the message has none (older messages).
  */
 export function shareExecutedQueries(raw: unknown): SharedExecutedQuery[] | null {
   if (!Array.isArray(raw)) return null;
@@ -124,6 +126,7 @@ export function shareExecutedQueries(raw: unknown): SharedExecutedQuery[] | null
         ? { queryDatasets: [...(r.queryDatasets as string[])] }
         : {}),
       ...(typeof r.standaloneSql === 'string' && r.standaloneSql ? { standaloneSql: r.standaloneSql } : {}),
+      ...(typeof r.purpose === 'string' && r.purpose ? { purpose: r.purpose } : {}),
     });
   }
   return out;

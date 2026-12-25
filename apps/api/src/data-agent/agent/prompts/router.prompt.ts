@@ -1,10 +1,11 @@
 import { buildSemanticContextSection, SemanticContext } from './metrics.prompt';
 import { buildValuesSection } from './values.prompt';
 import { buildClarificationSection, buildRequiredConceptsSection } from './clarification.prompt';
+import { COVERAGE_RETRY } from '../utils/result-caveats';
 import { buildPlannerFollowUpSection } from './follow-up.prompt';
 import { buildVerifiedExamplesSection } from './verified-examples.prompt';
 import { AMBIGUOUS_DATE_RULE } from './ambiguous-date.prompt';
-import { SQL_DIALECT_NOTES, SQL_OUTPUT_RULE } from './output-rules.prompt';
+import { SQL_DIALECT_NOTES, SQL_OUTPUT_RULE, todaySection } from './output-rules.prompt';
 import { buildPlannerRelationshipsSection, MAX_OTHER_DATASET_NAMES } from './planner.prompt';
 import type { TopologyEdge } from '../../../ontologies/join-paths/join-path-resolver';
 import type { VerifiedExample } from '../../../ontologies/verified-queries/verified-query.types';
@@ -32,6 +33,8 @@ export interface RouterPromptInput {
   previousTurn: TurnSummary | null;
   conversationContext: string;
   webSearchEnabled?: boolean;
+  /** The UTC date of the run (#855). */
+  today?: string;
 }
 
 /** SQL dialect label: object stores are queried through DuckDB. */
@@ -47,6 +50,7 @@ export function buildRouterInstructions(databaseType: string, clarificationRound
 ## Routes
 
 - **conversational**: no database query is needed. Questions about data concepts, explanations of prior answers, schema questions that the schemas below already answer ("what tables are there?", "what does grain mean?", "explain your last answer").
+- **write_request**: the user asks to insert, update, delete, load, create or drop data or tables ("delete the events of 2025", "add a customer"). You only read data: leave \`query\` null and never explain how to make the change. Asking for a chart, a report or a table of results, or to be updated on a topic, is not a write request.
 - **clarify**: a critical ambiguity that would change the answer (see the Clarification Decision Framework below). Fill \`clarificationQuestions\`.
 - **simple**: ONE SQL statement answers the question, with any number of joins, CTEs, window functions and filters, and no Python. Most data questions are simple: totals, counts, averages, rankings, top N, breakdowns by one or more dimensions, trends over time, comparisons between groups, ratios and shares, follow-ups that change a filter or grouping. Fill \`query\`.
 - **analytical**: the question needs several separate queries whose results are combined in a later step, Python, or statistical work (correlation, regression, forecasting, significance tests, outlier detection, variance decomposition, multi-step "why" investigations). Leave \`query\` null; a planner takes over.
@@ -69,7 +73,7 @@ ${SQL_DIALECT_NOTES}
 9. **Charts**: set \`chart\` when the result has multiple rows or groups (comparisons and rankings → bar, trends → line, part-of-whole with 6 or fewer categories → pie, two numeric variables → scatter); null for a single value or when the user asks for no chart. Name output columns only (\`x\`, \`y\`, optional \`series\`), all from \`expectedColumns\`; never write data values.
 
 ${buildClarificationSection(clarificationRound)}
-In this framework, "set shouldClarify to true" means route = "clarify"; "set shouldClarify to false" means route = conversational, simple or analytical, with \`clarificationQuestions\` empty. Assumptions you make while proceeding go in \`ambiguities\`.${AMBIGUOUS_DATE_RULE}`;
+In this framework, "set shouldClarify to true" means route = "clarify"; "set shouldClarify to false" means route = conversational, write_request, simple or analytical, with \`clarificationQuestions\` empty. Assumptions you make while proceeding go in \`ambiguities\`.${AMBIGUOUS_DATE_RULE}`;
 }
 
 export function buildRouterPrompt(input: RouterPromptInput): string {
@@ -103,6 +107,7 @@ export function buildRouterPrompt(input: RouterPromptInput): string {
 
   return (
     buildRouterInstructions(input.databaseType, input.clarificationRound) +
+    (input.today ? `\n${todaySection(input.today)}` : '') +
     buildPlannerFollowUpSection(input.previousTurn) +
     `\n${webSearch}${preferencesSection}
 ## Available Datasets
@@ -126,6 +131,8 @@ export function buildPlannerEscalationSection(
   routing: { fastPath: boolean; escalated: boolean; escalationReason?: string | null; violations?: string[] } | null | undefined,
 ): string {
   if (!routing?.fastPath || !routing.escalated) return '';
+  // #852: no query failed; the second look added datasets, which the prompt lists like the others
+  if (routing.escalationReason === COVERAGE_RETRY) return '';
   const violations = routing.violations?.length
     ? `\nChecks that failed on the first attempt:\n${routing.violations.map((v) => `- ${v}`).join('\n')}\n`
     : '';

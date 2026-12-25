@@ -1018,7 +1018,16 @@ export class DataAgentService {
     if (joinPlan !== undefined) safeMetadata.joinPlan = joinPlan;
     // #649: the rows read from one connection to be joined are not the answer; only the joined result is shared
     if (raw.stepResults !== undefined) {
-      safeMetadata.stepResults = Array.isArray(raw.stepResults) ? raw.stepResults.filter((r: any) => r?.partOf === undefined) : raw.stepResults;
+      safeMetadata.stepResults = Array.isArray(raw.stepResults)
+        ? raw.stepResults
+            .filter((r: any) => r?.partOf === undefined)
+            // #855: the dates a dataset covers are shared only where the answer and its caveats state them
+            .map((r: any) => {
+              if (!r?.periodCoverage) return r;
+              const { periodCoverage: _coverage, ...kept } = r;
+              return kept;
+            })
+        : raw.stepResults;
     }
     if (raw.verificationReport !== undefined) safeMetadata.verificationReport = raw.verificationReport;
     if (raw.dataLineage !== undefined) safeMetadata.dataLineage = raw.dataLineage;
@@ -1175,12 +1184,14 @@ export function shareResearch(raw: unknown): Record<string, unknown> | null {
  * The `purpose` stored on a trace row (DA5.1): the call's purpose, with the
  * streaming fallback and the number of requests appended when there was one
  * (`route [stream_fallback=not_streamed]`, `plan_generation [attempts=2]`),
- * so the row says how the reply was obtained. At most 100 characters.
+ * and `tokens=estimated` when its token counts hold an estimate (DA6.2), so
+ * the row says how the reply was obtained. At most 100 characters.
  */
-export function tracePurposeForRow(trace: Pick<CollectedTrace, 'purpose' | 'streamFallback' | 'attempts'>): string {
+export function tracePurposeForRow(trace: Pick<CollectedTrace, 'purpose' | 'streamFallback' | 'attempts' | 'tokensEstimated'>): string {
   const notes = [
     ...(trace.streamFallback ? [`stream_fallback=${trace.streamFallback}`] : []),
     ...(trace.attempts && trace.attempts > 1 ? [`attempts=${trace.attempts}`] : []),
+    ...(trace.tokensEstimated ? ['tokens=estimated'] : []),
   ];
   const purpose = notes.length ? `${trace.purpose} [${notes.join(' ')}]` : trace.purpose;
   return purpose.slice(0, 100);

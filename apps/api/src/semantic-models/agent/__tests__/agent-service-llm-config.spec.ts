@@ -58,6 +58,15 @@ describe('AgentService LLM settings (SMQ.3)', () => {
     expect(await service.describeLlm()).toEqual({ provider: 'openai', model: 'gpt-5.2' });
   });
 
+  it('gives a run the output-token limit, and not the time limit of a call inside a request (#828, #845)', async () => {
+    settings.semanticModel = { llm: { callTimeoutSeconds: 30, maxOutputTokens: 5000 } };
+    await create();
+    for (const model of Object.values<any>(modelsPassed())) {
+      expect(model.maxTokens).toBe(5000);
+      expect(model.timeout).toBeUndefined();
+    }
+  });
+
   it('a setting for the default provider changes the model of a run', async () => {
     settings.agentConfigs = { semanticModel: { openai: { model: 'gpt-5.5', temperature: 0.3 } } };
     await create();

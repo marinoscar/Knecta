@@ -302,7 +302,11 @@ export class SystemSettingsService {
         // Guards (epic #166): merged per guard, so a patch of one key keeps the others
         guards: mergeGuardSettings(current.dataAgent.guards, dto.dataAgent.guards),
         // Deep research (epic #333, DA4.8): a patch of one cap keeps the others
-        research: { ...current.dataAgent.research, ...(dto.dataAgent.research ?? {}) },
+        research: {
+          ...current.dataAgent.research,
+          ...(dto.dataAgent.research ?? {}),
+          investigation: { ...current.dataAgent.research.investigation, ...(dto.dataAgent.research?.investigation ?? {}) },
+        },
         // Live activity and the model call time limit (DA5.1): a patch of one key keeps the others
         activity: {
           ...current.dataAgent.activity,

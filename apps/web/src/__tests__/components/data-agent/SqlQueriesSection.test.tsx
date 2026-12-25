@@ -224,10 +224,13 @@ describe('executed queries helpers', () => {
     const entries = entriesFromExecutedQueries([
       q({ id: 'a', sql: 'SELECT a' }),
       q({ id: 'c', kind: 'corroboration', sql: 'SELECT c' }),
+      q({ id: 'e', kind: 'exploration', sql: 'SELECT e' }),
       q({ id: 'd', stepId: 2, kind: 'combine', engine: 'duckdb', runnableOnSource: false, sql: 'SELECT * FROM finding_f1' }),
     ]);
     const text = buildCopyAllText(entries);
     expect(text).not.toContain('SELECT c');
+    expect(text).not.toContain('SELECT e');
+    expect(buildSqlQueriesView(entries, { research: false }).supporting.map((e) => e.kind)).toEqual(['corroboration', 'exploration']);
     expect(text).toContain('-- 2. Step 2 (combine)\n-- Ran on combined results');
   });
 

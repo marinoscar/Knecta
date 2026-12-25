@@ -18,7 +18,9 @@ import { SystemSettingsService } from '../../settings/system-settings/system-set
 import { BusinessOntologyReadService } from '../../ontologies/business/business-ontology-read.service';
 import { BusinessSlicesService } from '../../ontologies/business/business-slices.service';
 import { BusinessSearchService } from '../../ontologies/business/business-search.service';
+import { oneConceptBusiness } from './research/one-concept-business.fixture';
 import { ResearchRunRegistry } from './research/run-registry';
+import { StubChatModel } from './utils/__tests__/stub-chat-model';
 import { createMockPrismaService } from '../../../test/mocks/prisma.mock';
 
 jest.mock('./graph', () => ({ buildDataAgentGraph: jest.fn() }));
@@ -107,6 +109,9 @@ const report = {
   outsideContext: null,
 };
 
+const toolModel = { model: {}, withoutReasoning: null };
+const toolModelCalls = jest.fn().mockResolvedValue(toolModel);
+
 function runResult(over: Record<string, unknown> = {}) {
   return {
     outcome: 'report',
@@ -135,10 +140,13 @@ describe('DataAgentAgentService — Deep research (DA4.15)', () => {
   let storedSettings: Record<string, unknown>;
   let researchDeps: any;
   let invoke: jest.Mock;
+  let prisma: ReturnType<typeof createMockPrismaService>;
+  let grounding: { buildContextPack: jest.Mock };
 
   beforeEach(async () => {
     storedSettings = {}; // default settings
-    const prisma = createMockPrismaService();
+    prisma = createMockPrismaService();
+    grounding = { buildContextPack: jest.fn().mockResolvedValue(pack) };
     prisma.dataChat.findFirst.mockResolvedValue(chat as any);
     prisma.dataChatMessage.findMany.mockResolvedValue([] as any);
     dataAgentService = {
@@ -151,6 +159,7 @@ describe('DataAgentAgentService — Deep research (DA4.15)', () => {
     const llm = {
       getChatModel: jest.fn().mockReturnValue({}),
       getPhaseModels: jest.fn().mockResolvedValue({ models: { default: {} }, info: { default: { model: 'm' } } }),
+      getToolCallingModel: toolModelCalls,
       getDefaultProvider: jest.fn().mockReturnValue('openai'),
       resolveModelName: jest.fn().mockResolvedValue('m'),
     };
@@ -187,7 +196,7 @@ describe('DataAgentAgentService — Deep research (DA4.15)', () => {
         DataAgentAgentService,
         { provide: PrismaService, useValue: prisma },
         { provide: LlmService, useValue: llm },
-        { provide: GroundingService, useValue: { buildContextPack: jest.fn().mockResolvedValue(pack) } },
+        { provide: GroundingService, useValue: grounding },
         { provide: JoinPathResolverService, useValue: { getTopology: jest.fn().mockResolvedValue({ datasets: ['orders'], edges: [] }) } },
         { provide: NeoOntologyService, useValue: { listDatasets: jest.fn().mockResolvedValue([{ name: 'orders' }]) } },
         { provide: DiscoveryService, useValue: {} },
@@ -245,6 +254,65 @@ describe('DataAgentAgentService — Deep research (DA4.15)', () => {
     expect(registry.size).toBe(0);
   });
 
+  it('gives the graph the tool-calling model and stores why the concept tools could not run (#848)', async () => {
+    const scope = { ...runResult().scope, toolsUnavailable: { code: 'tools_not_supported' } };
+    invoke.mockResolvedValueOnce(runResult({ scope }));
+    await run('deep_research');
+    expect(researchDeps.graph.toolModels).toEqual({ research_scope: toolModel, research_investigate: toolModel });
+    // The tool client has the run's output limit too (#845)
+    expect(toolModelCalls.mock.calls.at(-1)![3]).toMatchObject({ maxRetries: 0, maxOutputTokens: 16000 });
+    const [, , metadata] = dataAgentService.updateAssistantMessage.mock.calls.at(-1)!;
+    expect(metadata.research.scope).toEqual({ toolsUnavailable: { code: 'tools_not_supported' } });
+    expect(metadata.diagnostics.signals).toContainEqual({
+      code: 'fallback_taken',
+      phase: 'research_scope',
+      name: 'concept_tools_unavailable',
+    });
+  });
+
+  it('stores metadata.periodCoverage of a research answer, and omits it when the run has none (#855)', async () => {
+    const periodCoverage = { overlap: 'partial', filters: [{ dataset: 'orders', column: 'ordered_on', requested: { from: '2026-04-01', to: '2026-06-30' }, covered: { min: '2026-01-01', max: '2026-05-31' } }] };
+    invoke.mockResolvedValueOnce(runResult({ periodCoverage }));
+    await run('deep_research');
+    expect(dataAgentService.updateAssistantMessage.mock.calls.at(-1)![2].periodCoverage).toEqual(periodCoverage);
+
+    invoke.mockResolvedValueOnce(runResult());
+    await run('deep_research');
+    expect(dataAgentService.updateAssistantMessage.mock.calls.at(-1)![2]).not.toHaveProperty('periodCoverage');
+  });
+
+  it('stores how each sub-question was investigated, by counts and codes (#859)', async () => {
+    const investigation = { mode: 'tools', toolCalls: 4, retrieves: 1, probes: 1, submits: 2, rejected: [{ code: 'join_not_declared' }] };
+    const pipeline = { mode: 'pipeline', toolCalls: 0, retrieves: 0, probes: 0, submits: 0, rejected: [], fallback: 'pipeline' };
+    const raw = { subQuestionId: 'sq1', findingId: 'f1', outcome: 'answered' };
+    invoke.mockResolvedValueOnce(
+      runResult({ findingsRaw: [{ ...raw, investigation, exploration: [{ tool: 'probe_sql', sql: 'SELECT 1' }] }, { ...raw, subQuestionId: 'sq2', investigation: pipeline }, { ...raw, subQuestionId: 'sq3' }] }),
+    );
+    await run('deep_research');
+    const [, , metadata] = dataAgentService.updateAssistantMessage.mock.calls.at(-1)!;
+    expect(metadata.research.subQuestions).toEqual([
+      { subQuestionId: 'sq1', investigation },
+      { subQuestionId: 'sq2', investigation: pipeline },
+    ]);
+    expect(metadata.diagnostics.signals).toEqual(
+      expect.arrayContaining([
+        { code: 'submit_rejected', phase: 'research_investigate' },
+        { code: 'fallback_taken', phase: 'research_investigate', name: 'investigation_pipeline' },
+      ]),
+    );
+  });
+
+  it('lists the investigations in the order of the plan, not in the order the parallel sub-questions ended (#859)', async () => {
+    const investigation = { mode: 'tools', toolCalls: 1, retrieves: 0, probes: 0, submits: 1, rejected: [] };
+    const ended = ['sq3', 'sq9', 'sq2', 'sq1'].map((subQuestionId) => ({ subQuestionId, findingId: `f-${subQuestionId}`, outcome: 'answered', investigation }));
+    const base = runResult();
+    const brief = { ...base.brief, subQuestions: ['sq1', 'sq2', 'sq3'].map((id) => ({ id, text: id, purpose: 'p', dependsOn: [] })) };
+    invoke.mockResolvedValueOnce(runResult({ brief, findingsRaw: ended }));
+    await run('deep_research');
+    const [, , metadata] = dataAgentService.updateAssistantMessage.mock.calls.at(-1)!;
+    expect(metadata.research.subQuestions.map((s: any) => s.subQuestionId)).toEqual(['sq1', 'sq2', 'sq3', 'sq9']);
+  });
+
   it('stores metadata.diagnostics with context and signals on a finished research answer (DIAG.1, #515)', async () => {
     invoke.mockResolvedValueOnce(
       runResult({ report: { ...runResult().report, report: { ...report, stoppedBy: 'maxQueries' } } }),
@@ -280,6 +348,39 @@ describe('DataAgentAgentService — Deep research (DA4.15)', () => {
     expect(JSON.stringify(events.filter((e) => e.type !== 'message_complete'))).not.toContain('decisions');
   });
 
+  it('F1 (#850): "Use your assumptions." researches the original question, and the turn summary keeps it', async () => {
+    const original = 'Why is EU revenue highest?';
+    const reply = 'Use your assumptions.';
+    const clarification = {
+      role: 'assistant',
+      content: 'I have a question before I start the research',
+      status: 'clarification_needed',
+      metadata: { clarificationQuestions: [{ question: 'Which reading?', assumption: 'Net revenue', options: [] }] },
+    };
+    // The stored history, newest first: it ends with the reply itself
+    prisma.dataChatMessage.findMany.mockResolvedValueOnce([
+      { role: 'user', content: reply, status: 'complete', metadata: {} },
+      clarification,
+      { role: 'user', content: original, status: 'complete', metadata: {} },
+    ] as any);
+
+    await service.executeAgent(chatId, messageId, reply, userId, () => undefined, undefined, undefined, false, { mode: 'deep_research' });
+
+    const question = `${original}\n\nAssumptions to use: Net revenue`;
+    expect(grounding.buildContextPack.mock.calls[0][1]).toBe(question);
+    expect(invoke).toHaveBeenCalledWith(
+      expect.objectContaining({
+        question,
+        searchText: original,
+        clarificationReply: 'use your assumptions; Net revenue',
+        clarificationRound: 1,
+      }),
+    );
+    const metadata = dataAgentService.updateAssistantMessage.mock.calls.at(-1)![2];
+    expect(metadata.turnSummary.question).toBe(original);
+    expect(metadata.resolvedQuestion).toEqual({ isReply: true, rounds: 1 });
+  });
+
   it('registers the run so "Answer now" aborts its signal', async () => {
     invoke.mockImplementationOnce(async () => {
       expect(researchDeps.signal.aborted).toBe(false);
@@ -291,6 +392,31 @@ describe('DataAgentAgentService — Deep research (DA4.15)', () => {
     const metadata = dataAgentService.updateAssistantMessage.mock.calls.at(-1)![2];
     expect(metadata.research.report.stoppedBy).toBe('user');
     expect(registry.size).toBe(0);
+  });
+
+  it('"Answer now" during a model call aborts it, and the report is written (#847)', async () => {
+    const model = new StubChatModel({ replies: {}, hang: true });
+    const actual = jest.requireActual<typeof import('./research/graph')>('./research/graph');
+    (buildResearchGraph as jest.Mock).mockImplementationOnce((deps) =>
+      actual.buildResearchGraph({
+        ...deps,
+        graph: { ...deps.graph, llm: model, structuredLlm: model, phaseModels: undefined },
+        business: oneConceptBusiness(),
+      }),
+    );
+    const events: any[] = [];
+    const running = run('deep_research', events);
+    while (model.requests.generate + model.requests.stream === 0) await new Promise((r) => setTimeout(r, 5));
+    expect(registry.answerNow(messageId, chatId, userId)).toBe('stopping');
+    await running;
+
+    expect(model.aborted).toBe(1);
+    const [, content, metadata, status] = dataAgentService.updateAssistantMessage.mock.calls.at(-1)!;
+    expect(status).toBe('complete');
+    expect(content).toContain('Stopped at your request.');
+    expect(metadata.research.report.stoppedBy).toBe('user');
+    expect(events.map((e) => e.type)).toContain('report');
+    expect(JSON.stringify([events, metadata])).not.toContain('llm_timeout');
   });
 
   it('a stored research.enabled: false does not turn the mode off, and the stored caps still apply (#540)', async () => {

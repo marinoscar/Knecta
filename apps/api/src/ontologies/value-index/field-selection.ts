@@ -13,6 +13,10 @@
  *
  * A field of a query dataset (#673) is a candidate under the same rules: its
  * column is one of the query result, and the build reads it through the query.
+ *
+ * A time field (`dimension.is_time`, #854) is never a candidate for values, but
+ * the build reads the dates it covers (`timeFields`), a key such as the day of
+ * a calendar included. Sensitive, denied and calculated ones are not read.
  */
 import { sensitiveFieldsOfQueryDataset } from '../../semantic-models/sources/dataset-query';
 import { isQueryDataset, sourceNames } from '../../semantic-models/sources/dataset-source';
@@ -39,6 +43,8 @@ export interface FieldSelectionSettings {
 export interface FieldSelectionResult {
   candidates: ValueFieldCandidate[];
   skipped: SkippedField[];
+  /** Time fields read for their range only (#854); each is also in `skipped`. */
+  timeFields: ValueFieldCandidate[];
 }
 
 /** The datasets of an OSI model (`semantic_model[0].datasets`), or none. */
@@ -167,6 +173,7 @@ export function selectFieldCandidates(
   const deny = compileDenyPatterns(settings.denyPatterns);
   const candidates: ValueFieldCandidate[] = [];
   const skipped: SkippedField[] = [];
+  const timeFields: ValueFieldCandidate[] = [];
 
   for (const dataset of datasets) {
     if (!dataset?.name) continue;
@@ -181,11 +188,10 @@ export function selectFieldCandidates(
     for (const field of dataset.fields ?? []) {
       if (!field?.name) continue;
       const reason = location ? staticSkipReason(dataset, field, keys, deny, derivedSensitive) : 'no_source';
-      if (reason) {
-        skipped.push({ dataset: dataset.name, field: field.name, reason });
-        continue;
-      }
-      candidates.push({
+      if (reason) skipped.push({ dataset: dataset.name, field: field.name, reason });
+      const rangeOnly = (reason === 'time' || reason === 'key') && field.dimension?.is_time === true;
+      if (reason && !rangeOnly) continue;
+      (rangeOnly ? timeFields : candidates).push({
         dataset: dataset.name,
         field: field.name,
         database: location!.database,
@@ -197,10 +203,11 @@ export function selectFieldCandidates(
           return typeof t === 'string' && t !== '';
         })(),
         ...(query ? { query: true } : {}),
+        ...(rangeOnly ? { rangeOnly } : {}),
       });
     }
   }
-  return { candidates, skipped };
+  return { candidates, skipped, timeFields };
 }
 
 /**

@@ -3,7 +3,8 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
 import { resolveDataAgentSettings } from '../../common/schemas/settings.schema';
 import { VerifiedQueriesService } from '../verified-queries/verified-queries.service';
-import { buildStarterQuestions, MAX_STARTER_QUESTIONS, modelParts, StarterQuestion, templateQuestions } from './starter-questions';
+import { BusinessOntologyReadService } from '../business/business-ontology-read.service';
+import { buildStarterQuestions, MAX_STARTER_QUESTIONS, modelParts, StarterQuestion, templateDimensions, templateQuestions } from './starter-questions';
 
 /** Templates kept in memory for this many ontology and model versions. */
 const CACHE_LIMIT = 200;
@@ -13,7 +14,8 @@ const CACHE_LIMIT = 200;
  * call: the question text of active verified queries (read through
  * `VerifiedQueriesService.listActiveQuestions`, never the table), then
  * "{metric} by {dimension}" templates over the semantic model, cached per
- * ontology and `source_model_hash`.
+ * ontology, `source_model_hash` and version of the business model (its display
+ * names of fields win over the labels, #856).
  *
  * The caller checks that the ontology is available in the Data Agent. Never
  * logs a question: ids and counts only.
@@ -27,6 +29,7 @@ export class StarterQuestionsService {
     private readonly prisma: PrismaService,
     private readonly verifiedQueriesService: VerifiedQueriesService,
     @Optional() private readonly systemSettingsService?: SystemSettingsService,
+    @Optional() private readonly businessReadService?: BusinessOntologyReadService,
   ) {}
 
   async getStarterQuestions(ontologyId: string): Promise<StarterQuestion[]> {
@@ -45,7 +48,7 @@ export class StarterQuestionsService {
 
     const verified = await this.verifiedQueriesService.listActiveQuestions(ontologyId, MAX_STARTER_QUESTIONS);
     const templates =
-      verified.length >= MAX_STARTER_QUESTIONS ? [] : this.templatesFor(ontology, settings.denyPatterns);
+      verified.length >= MAX_STARTER_QUESTIONS ? [] : await this.templatesFor(ontology, settings.denyPatterns);
     const questions = buildStarterQuestions({ verifiedQuestions: verified.map((v) => v.question), templates });
     // Counts only: a verified question can hold a customer's text
     this.logger.log(
@@ -55,22 +58,44 @@ export class StarterQuestionsService {
     return questions;
   }
 
-  private templatesFor(
+  private async templatesFor(
     ontology: { id: string; sourceModelHash: string | null; semanticModel: { id: string; updatedAt: Date; model: unknown } | null },
     denyPatterns: string[],
-  ): string[] {
+  ): Promise<string[]> {
     if (!ontology.semanticModel) return [];
     const version = ontology.sourceModelHash ?? `updated:${ontology.semanticModel.updatedAt.toISOString()}`;
-    const key = `${ontology.id}|${version}|${denyPatterns.join('\u0000')}`;
+    const layer = await this.layerVersion(ontology.id);
+    const key = `${ontology.id}|${version}|${layer}|${denyPatterns.join('\u0000')}`;
     const cached = this.templateCache.get(key);
     if (cached) return cached;
-    const templates = templateQuestions(modelParts(ontology.semanticModel.model), denyPatterns);
+    const parts = modelParts(ontology.semanticModel.model);
+    const dimensions = templateDimensions(parts, denyPatterns);
+    const names = layer === null ? null : await this.fieldNames(ontology.id, dimensions.map((d) => d.dimension.dataset));
+    const templates = templateQuestions(parts, denyPatterns, names ?? undefined, dimensions);
+    // Without the business names (a failed read) the labels are used this once
+    if (this.businessReadService && names === null) return templates;
     if (this.templateCache.size >= CACHE_LIMIT) {
       const oldest = this.templateCache.keys().next().value;
       if (oldest !== undefined) this.templateCache.delete(oldest);
     }
     this.templateCache.set(key, templates);
     return templates;
+  }
+
+  /** Version of the business model, part of the cache key; null when it cannot be read. */
+  private async layerVersion(ontologyId: string): Promise<number | null> {
+    if (!this.businessReadService) return null;
+    return this.businessReadService.getLayerVersion(ontologyId).catch((error) => this.withoutNames(ontologyId, error));
+  }
+
+  private async fieldNames(ontologyId: string, datasets: string[]): Promise<ReadonlyMap<string, string> | null> {
+    if (!this.businessReadService) return null;
+    return this.businessReadService.attributeDisplayNames(ontologyId, datasets).catch((error) => this.withoutNames(ontologyId, error));
+  }
+
+  private withoutNames(ontologyId: string, error: unknown): null {
+    this.logger.warn(`starter_questions ontology=${ontologyId} business names not read: ${error instanceof Error ? error.name : 'error'}`);
+    return null;
   }
 
   private async settings(): Promise<{ enabled: boolean; denyPatterns: string[] }> {

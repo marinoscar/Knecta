@@ -5,8 +5,9 @@
 // The activity line (DA5.2, #472) reads the same feed: `activity` is the
 // ordered log of what the agent did (from the `activity` events of DA5.1 and
 // the phase, step and research events), `current` is what the line names now.
-import type { DataAgentActivityRecord, DataAgentStreamEvent, ResearchBudgetSnapshot } from '../../types';
+import type { DataAgentActivityRecord, DataAgentStreamEvent, LlmRetryReason, LlmStopKind, ResearchBudgetSnapshot } from '../../types';
 import { livePartsOf, type PartRead } from './answerSources';
+import { investigationStep } from './investigation';
 
 /**
  * Plain-language step of each phase key. Phases that share a label are one
@@ -27,6 +28,7 @@ export const PROGRESS_STEP_LABELS: Record<string, string> = {
   explainer: 'Writing the answer',
   // Deep research stages outside a sub-run (docs/specs/DATA_AGENT_RESEARCH.md §9)
   research_scope: 'Exploring the business concepts',
+  research_investigate: 'Investigating',
   research_reflect: 'Reviewing the findings so far',
   research_corroborate: 'Cross-checking the findings',
   research_report: 'Writing the report',
@@ -289,6 +291,23 @@ const count = (v: number, word: string, many = `${word}s`): string => `${v.toLoc
 const seconds = (ms: number | null): string => (ms === null ? '' : `${Math.max(0, Math.round(ms / 1000))} s`);
 const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim();
 
+/** Why the model is asked again (`llm_retry.reason`, #846); an unknown reason is left out. */
+const RETRY_TEXT: Record<LlmRetryReason, string> = {
+  timeout: 'the reply took too long',
+  total_timeout: 'the reply took too long',
+  degenerate_output: 'the model stopped making progress',
+  output_limit: 'the reply was cut at the output limit',
+  error: 'the request failed',
+  invalid_output: 'the reply was not valid',
+};
+
+/** What a stopped call did (`llm_timeout.kind`, #846); an event without a kind is an idle one. */
+const STOP_TEXT: Record<LlmStopKind, string> = {
+  idle: 'The model did not reply',
+  total: 'The model did not finish its reply',
+  degenerate: 'The model stopped making progress',
+};
+
 /** What a routing or reflection decision means, in words; an unknown value is shown as it is. */
 const DECISION_TEXT: Record<string, string> = {
   simple: 'one query answers this',
@@ -298,6 +317,7 @@ const DECISION_TEXT: Record<string, string> = {
   cannot_answer: 'the data cannot answer this',
   conversational: 'no data is needed',
   information: 'a question about the data itself',
+  write_request: 'it asks to change data, and data can only be read',
   continue: 'keep investigating',
   add: 'investigate further',
   drop: 'drop sub-questions that cannot help',
@@ -383,6 +403,7 @@ const WORKING_TEXT: Record<string, string> = {
   verifier: 'Model is checking the result',
   explainer: 'Model is writing the answer',
   research_scope: 'Model is scoping the research',
+  research_investigate: 'Model is investigating',
   research_reflect: 'Model is reviewing the findings',
   research_corroborate: 'Model is cross-checking the findings',
   research_report: 'Model is writing the report',
@@ -677,12 +698,16 @@ function buildActivity(events: DataAgentStreamEvent[], options: ActivityOptions)
           case 'llm_retry': {
             const attempt = n(d.attempt);
             const max = n(d.maxAttempts);
+            const reason = str(d.reason);
+            // A second try of the step counts its own attempts, beside those of the call before it
+            const own = reason === 'invalid_output' ? ':invalid' : '';
+            const tries = attempt !== null ? (max !== null ? `attempt ${attempt} of ${max}` : `attempt ${attempt}`) : null;
             add(
               lane,
-              callIndex !== null ? `retry:${call}:${attempt ?? at}` : `retry:${lane}|${phase}|attempt-${attempt ?? at}`,
+              callIndex !== null ? `retry:${call}:${attempt ?? at}${own}` : `retry:${lane}|${phase}|attempt-${attempt ?? at}`,
               at,
               'Asking the model again',
-              attempt !== null ? (max !== null ? `attempt ${attempt} of ${max}` : `attempt ${attempt}`) : undefined,
+              [tries, RETRY_TEXT[reason as LlmRetryReason]].filter(Boolean).join(', '),
               'warning',
               e.kind,
               call,
@@ -691,9 +716,12 @@ function buildActivity(events: DataAgentStreamEvent[], options: ActivityOptions)
             firstToken.delete(call);
             break;
           }
-          case 'llm_timeout':
-            add(lane, `timeout:${call}`, at, 'The model did not reply', `stopped after ${seconds(n(d.limitMs))}`, 'error', e.kind, call);
+          case 'llm_timeout': {
+            const kind = str(d.kind) as LlmStopKind | null;
+            const detail = kind === 'degenerate' ? 'the reply went on with blank text only' : `stopped after ${seconds(n(d.limitMs))}`;
+            add(lane, `timeout:${call}`, at, (kind && STOP_TEXT[kind]) || STOP_TEXT.idle, detail, 'error', e.kind, call);
             break;
+          }
           case 'concept_lookup': {
             isResearch = true;
             const concept = str(d.concept);
@@ -729,6 +757,15 @@ function buildActivity(events: DataAgentStreamEvent[], options: ActivityOptions)
             corroborated += 1;
             const of = Math.max(findings, corroborated);
             upsert(lane, `corroborate:${lane}`, at, 'Cross-checking the findings', `${corroborated} of ${of} checked`, 'normal', e.kind, null);
+            break;
+          }
+          case 'retrieve_done':
+          case 'probe_done':
+          case 'submit_checked': {
+            isResearch = true;
+            const step = investigationStep(e.kind, d)!;
+            // Two steps can end in the same millisecond, so the row's place is in its key; the step is over when it is told
+            add(lane, `${e.kind}:${lane}:${rowsOf(lane).length}:${at}`, at, step.main, step.detail, 'normal', e.kind).status = 'done';
             break;
           }
           default:

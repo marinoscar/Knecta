@@ -79,8 +79,9 @@ export class AgentService {
 
     // agentConfigs.semanticModel of the resolved provider; one model per
     // phase (SMQ.3): the phase entry wins over the provider-level values.
-    const { provider, agentConfig } = await this.resolveAgentConfig(llmProvider);
-    const { models, info } = await this.llmService.getSemanticModelPhaseModels(provider, agentConfig);
+    // `callTimeoutSeconds` is for a call inside a request (#828): a run in the background has none.
+    const { provider, agentConfig, client } = await this.resolveAgentConfig(llmProvider);
+    const { models, info } = await this.llmService.getSemanticModelPhaseModels(provider, agentConfig, { ...client, timeoutMs: undefined });
 
     // One llm_traces row per LLM call of the run, written as each call ends.
     const tracer = new SemanticModelTracer(runId, provider, info, (row) =>

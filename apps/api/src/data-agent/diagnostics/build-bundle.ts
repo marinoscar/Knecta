@@ -362,6 +362,7 @@ export function buildBundle(input: BuildBundleInput): DiagnosticBundle {
       engine: str(q.engine),
       dialect: str(q.dialect),
       ...sourceKeyOf(q),
+      ...(text(q.purpose) !== null ? { purpose: text(q.purpose) } : {}),
       sql: text(q.sql),
       standaloneSql: text(q.standaloneSql),
       runnableOnSource: bool(q.runnableOnSource),
@@ -849,12 +850,16 @@ function buildEvidence(value: unknown): NonNullable<DiagnosticBundle['checks']['
 function buildChecks(meta: Rec, routing: Rec | null): DiagnosticBundle['checks'] {
   const v = rec(meta.verificationReport);
   const coverage = rec(routing?.conceptCoverage);
+  const retried = rec(coverage?.retried);
   const date = rec(routing?.ambiguousDate);
+  const measures = rec(routing?.competingMeasures);
   const requirements = rec(meta.requirements);
   const answerCheck = rec(meta.answerCheck);
   const conformance = rec(rec(meta.guards)?.metricConformance);
   const sourceChanges = rec(rec(meta.guards)?.sourceChanges);
   const datasetsOnly = rec(rec(meta.guards)?.datasetsOnly);
+  const period = rec(meta.periodCoverage);
+  const ends = (from: unknown, to: unknown) => (str(from) || str(to) ? text(`${str(from) ?? '...'} to ${str(to) ?? '...'}`) : null);
   const lineage = rec(meta.dataLineage);
   return {
     verification: v
@@ -875,7 +880,14 @@ function buildChecks(meta: Rec, routing: Rec | null): DiagnosticBundle['checks']
       : null,
     guards: {
       conceptCoverage: coverage
-        ? { checked: bool(coverage.checked), missing: strings(coverage.missing), noDataYet: strings(coverage.noDataYet) }
+        ? {
+            checked: bool(coverage.checked),
+            missing: strings(coverage.missing),
+            noDataYet: strings(coverage.noDataYet),
+            unresolved: num(coverage.unresolved),
+            reclassified: num(coverage.reclassified),
+            retried: retried ? { phrases: num(retried.phrases), recovered: num(retried.recovered), failed: retried.failed === true } : null,
+          }
         : null,
       ambiguousDate: date
         ? {
@@ -889,6 +901,20 @@ function buildChecks(meta: Rec, routing: Rec | null): DiagnosticBundle['checks']
             clarified: bool(date.clarified),
           }
         : null,
+      ...(measures
+        ? {
+            competingMeasures: {
+              checked: bool(measures.checked),
+              reason: str(measures.reason),
+              phrases: num(measures.phrases),
+              candidates: recs(measures.candidates).flatMap((c) => (typeof c.dataset === 'string' && typeof c.field === 'string' ? [`${c.dataset}.${c.field}`] : [])),
+              resolvedBy: str(measures.resolvedBy),
+              resolvedTo: strings(measures.resolvedTo),
+              clarified: bool(measures.clarified),
+              assumed: str(measures.assumed),
+            },
+          }
+        : {}),
       requirements: requirements
         ? {
             extracted: num(requirements.extracted),
@@ -936,6 +962,23 @@ function buildChecks(meta: Rec, routing: Rec | null): DiagnosticBundle['checks']
             },
           }
         : {}),
+      ...(period
+        ? {
+            periodCoverage: {
+              overlap: str(period.overlap),
+              reason: str(period.reason),
+              filters: recs(period.filters).map((f) => ({
+                dataset: str(f.dataset),
+                field: str(f.field),
+                subQuestionId: str(f.subQuestionId),
+                overlap: str(f.overlap),
+                reason: str(f.reason),
+                requested: ends(rec(f.requested)?.from, rec(f.requested)?.to),
+                covered: ends(rec(f.covered)?.min, rec(f.covered)?.max),
+              })),
+            },
+          }
+        : {}),
       fanOut: recs(meta.fanOut).map((f) => ({
         stepId: num(f.stepId),
         classification: str(f.classification),
@@ -972,10 +1015,16 @@ function buildResearch(research: Rec | null): DiagnosticBundle['research'] {
   const dropped = new Map<string, Rec>();
   for (const d of recs(research.droppedSubQuestions)) if (typeof d.subQuestionId === 'string') dropped.set(d.subQuestionId, d);
 
+  const investigations = new Map<string, Rec>();
+  for (const s of recs(research.subQuestions)) {
+    const investigation = rec(s.investigation);
+    if (typeof s.subQuestionId === 'string' && investigation) investigations.set(s.subQuestionId, investigation);
+  }
+
   // The brief's sub-questions, then any id only the later stages know (added by a reflection)
   const subQuestions = new Map<string, Rec>();
   for (const s of recs(brief?.subQuestions)) if (typeof s.id === 'string') subQuestions.set(s.id, s);
-  for (const id of [...located.keys(), ...findings.keys(), ...corroboration.keys(), ...dropped.keys()]) {
+  for (const id of [...located.keys(), ...findings.keys(), ...corroboration.keys(), ...dropped.keys(), ...investigations.keys()]) {
     if (!subQuestions.has(id)) subQuestions.set(id, { id });
   }
 
@@ -1012,6 +1061,7 @@ function buildResearch(research: Rec | null): DiagnosticBundle['research'] {
       const f = findings.get(id);
       const c = corroboration.get(id);
       const d = dropped.get(id);
+      const i = investigations.get(id);
       const notAnswerable = rec(l?.notAnswerable);
       return {
         id,
@@ -1046,6 +1096,20 @@ function buildResearch(research: Rec | null): DiagnosticBundle['research'] {
           ? { status: str(c.status), totalCheck: corroborationCheck(c.totalCheck), secondRoute: corroborationCheck(c.secondRoute) }
           : null,
         dropped: d ? { reason: text(d.reason) } : null,
+        ...(i
+          ? {
+              investigation: {
+                mode: str(i.mode),
+                toolCalls: num(i.toolCalls),
+                retrieves: num(i.retrieves),
+                probes: num(i.probes),
+                submits: num(i.submits),
+                rejected: strings(recs(i.rejected).map((r) => r.code)),
+                fallback: str(i.fallback),
+                crossSource: str(i.crossSource),
+              },
+            }
+          : {}),
       };
     }),
     reflections: recs(research.reflections).map((r) => ({

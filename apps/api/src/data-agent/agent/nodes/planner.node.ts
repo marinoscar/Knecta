@@ -1,20 +1,26 @@
 import { ChatOpenAI } from '@langchain/openai';
-import { isLlmTimeoutError } from '../utils/activity';
+import { endsNodeRetries, isLlmTimeoutError } from '../utils/activity';
 import { HumanMessage, SystemMessage } from '@langchain/core/messages';
 import { DataAgentStateType } from '../state';
-import { PlanArtifact } from '../types';
+import { PlanArtifact, RoutingInfo } from '../types';
 import { EmitFn } from '../graph';
 import { promptDatabaseType } from '../prompts/connections.prompt';
 import { buildPlannerPrompt } from '../prompts/planner.prompt';
 import { buildPlannerFollowUpSection } from '../prompts/follow-up.prompt';
 import { z } from 'zod';
 import { extractTokenUsage, mergeTokenUsage } from '../utils/token-tracker';
-import { DataAgentTracer, traceStructured } from '../utils/data-agent-tracer';
+import { DataAgentTracer, emitInvalidOutputRetry, traceStructured } from '../utils/data-agent-tracer';
 import { buildVerifiedExamplesSection } from '../prompts/verified-examples.prompt';
 import { buildPlannerEscalationSection } from '../prompts/router.prompt';
 import { buildPlannerRequiredConceptsSection } from '../prompts/planner.prompt';
 import { OutputSchemaGuards, RequiredConceptsSchema } from './router.node';
-import { checkConceptCoverage, conceptCoverageInfo, noMatchingDataArtifact } from '../utils/concept-coverage';
+import { noMatchingDataArtifact, type CoveredConcept } from '../utils/concept-coverage';
+import { skippedDateOutcome } from '../utils/ambiguous-date';
+import { checkPlanDates } from '../utils/plan-date';
+import { runCompetingMeasures, type MeasureCatalogReader } from '../utils/competing-measures';
+import { routingMetadata } from '../utils/routing-metadata';
+import { PLANNER_AMBIGUOUS_DATE_RULE } from '../prompts/ambiguous-date.prompt';
+import { decideCoverage, type CoverageRetry } from '../utils/coverage-retry';
 import { buildPlannerInformationSection } from '../prompts/information.prompt';
 import { informationNoMatchingData, informationPackIsEmpty } from '../utils/information';
 import { groundRequirements, QuestionRequirementsSchema } from '../utils/question-requirements';
@@ -120,6 +126,14 @@ export const PLANNER_SQL_ONLY_SECTION =
   '\n\n## Strategy in this research step\n\nUse only the "sql" strategy. Do not use "python" or "sql_then_python": ' +
   'results of earlier steps are combined in SQL, with their statements as CTEs.\n';
 
+/** The guards that can ask before SQL is written, on the plan of an analytical question (#853). */
+export interface PlannerAmbiguityGuards {
+  /** `dataAgent.guards.ambiguousDate.enabled` (#147). */
+  ambiguousDate: boolean;
+  /** The competing measures guard's names; null when it is off. */
+  measureCatalog?: MeasureCatalogReader | null;
+}
+
 export function createPlannerNode(
   llm: any,
   emit: EmitFn,
@@ -137,6 +151,9 @@ export function createPlannerNode(
    * keeps the Planner as before (Standard mode's analytical tier).
    */
   sqlOnly = false,
+  /** The second look for a missing concept (#852); null when it is off. */
+  coverageRetry: CoverageRetry | null = null,
+  ambiguityGuards: PlannerAmbiguityGuards = { ambiguousDate: false },
 ) {
   // Ends the run: plan stays null and routeAfterPlanner goes to END.
   const planningFailed = (
@@ -153,9 +170,82 @@ export function createPlannerNode(
     };
   };
 
-  return async (state: DataAgentStateType): Promise<Partial<DataAgentStateType>> => {
-    emit({ type: 'phase_start', phase: 'planner', description: 'Analyzing question and creating execution plan' });
+  /**
+   * Competing measures and ambiguous dates of a plan (#853): code, no LLM
+   * call. A question they ask replaces the run, as the Planner's own do; at
+   * the round limit it becomes an assumption of the plan. Returns the outcomes
+   * for `metadata.routing`.
+   */
+  const checkAmbiguity = async (
+    state: DataAgentStateType,
+    plan: PlanArtifact,
+    concepts: CoveredConcept[] | null,
+  ): Promise<Pick<RoutingInfo, 'ambiguousDate' | 'competingMeasures'>> => {
+    const { ambiguousDate, measureCatalog = null } = ambiguityGuards;
+    const outcomes: Pick<RoutingInfo, 'ambiguousDate' | 'competingMeasures'> = {};
+    if (plan.complexity === 'conversational' || plan.complexity === 'information') {
+      if (ambiguousDate) outcomes.ambiguousDate = skippedDateOutcome(state.userQuestion, plan.complexity);
+      return outcomes;
+    }
+    const mayAsk = state.clarificationRound < 3;
+    const asked = plan.shouldClarify && plan.clarificationQuestions?.length > 0;
+    const context = {
+      question: state.userQuestion,
+      preferences: state.userPreferences ?? [],
+    };
+    const questions: PlanArtifact['clarificationQuestions'] = [];
+    const assumptions: PlanArtifact['ambiguities'] = [];
+    let own = asked ? plan.clarificationQuestions : [];
+    if (measureCatalog) {
+      const steps = plan.steps ?? [];
+      const guard = await runCompetingMeasures(
+        measureCatalog,
+        concepts,
+        {
+          ...context,
+          packDatasets: (state.contextPack?.datasets ?? []).map((d) => d.name),
+          previousDatasets: state.previousTurn?.datasets ?? [],
+          usedDatasets: steps.flatMap((s) => (s.measureDatasets?.length ? s.measureDatasets : s.datasets ?? [])),
+        },
+        mayAsk,
+      );
+      outcomes.competingMeasures = guard.outcome;
+      assumptions.push(...guard.assumptions);
+      if (guard.ask) {
+        questions.push(guard.ask);
+        own = own.filter((q) => !guard.asksTheSame(q.question));
+      }
+    }
+    if (ambiguousDate) {
+      const guard = asked
+        ? null
+        : checkPlanDates(plan, {
+            ...context,
+            datasets: state.contextPack?.datasets?.length ? state.contextPack.datasets : state.relevantDatasetDetails ?? [],
+            relationships: state.contextPack?.relationships ?? [],
+            previousSql: state.previousTurn?.sql ?? null,
+          });
+      if (asked) outcomes.ambiguousDate = skippedDateOutcome(state.userQuestion, 'clarify');
+      else if (guard) {
+        const open = guard.clarifications.length > 0;
+        outcomes.ambiguousDate = { ...guard.outcome, ...(open ? (mayAsk ? { clarified: true } : { roundLimitReached: true }) : {}) };
+        if (open && mayAsk) questions.push(guard.clarifications[0]);
+        else assumptions.push(...guard.clarifications);
+      }
+    }
+    if (assumptions.length > 0) plan.ambiguities = [...(plan.ambiguities ?? []), ...assumptions];
+    if (questions.length > 0) {
+      plan.shouldClarify = true;
+      plan.confidenceLevel = 'low';
+      plan.clarificationQuestions = [...questions, ...own].slice(0, 3);
+    }
+    return outcomes;
+  };
 
+  type Tokens = { prompt: number; completion: number; total: number };
+
+  /** `spent`: tokens of a plan made before the second look found more data (#852). */
+  const createPlan = async (state: DataAgentStateType, spent: Tokens): Promise<Partial<DataAgentStateType>> => {
     try {
       const systemPrompt = buildPlannerPrompt(
         state.conversationContext,
@@ -168,10 +258,12 @@ export function createPlannerNode(
         promptDatabaseType(state),
         state.contextPack?.relationships ?? [],
         otherDatasetNames(state),
+        state.today,
       ) + buildPlannerFollowUpSection(state.previousTurn) + buildVerifiedExamplesSection(state.contextPack?.verifiedExamples)
         + buildPlannerEscalationSection(state.routing)
         + (conceptCoverage ? buildPlannerRequiredConceptsSection() : '')
         + (requirementsCheck ? buildRequirementsSection() : '')
+        + (ambiguityGuards.ambiguousDate ? PLANNER_AMBIGUOUS_DATE_RULE : '')
         + (information ? buildPlannerInformationSection() : '')
         + (sqlOnly ? PLANNER_SQL_ONLY_SECTION : '');
 
@@ -192,10 +284,11 @@ export function createPlannerNode(
       // Call structured output; on a missing plan or an exception retry once.
       // There is no fallback plan: an invented plan would be executed and explained
       // as if it answered the question.
-      let nodeTokens = { prompt: 0, completion: 0, total: 0 };
+      let nodeTokens = spent;
       let result: PlanArtifact | null = null;
       let lastFailure = 'structured output produced no plan';
       for (let attempt = 1; attempt <= MAX_PLANNER_ATTEMPTS && !result; attempt++) {
+        if (attempt > 1) emitInvalidOutputRetry(tracer, 'planner', attempt, MAX_PLANNER_ATTEMPTS);
         try {
           const { response } = await traceStructured<any>(tracer, 
             {
@@ -217,6 +310,7 @@ export function createPlannerNode(
           // A model call past its time limit ends the answer (DA5.1)
           if (isLlmTimeoutError(invokeError)) throw invokeError;
           lastFailure = invokeError instanceof Error ? invokeError.message : String(invokeError);
+          if (endsNodeRetries(invokeError)) break;
         }
       }
 
@@ -252,6 +346,11 @@ export function createPlannerNode(
       const informationRouting = result.complexity === 'information' && state.routing
         ? { ...state.routing, tier: 'information' as const }
         : null;
+      /** The routing with the outcomes of #853; without the fast path nothing recorded a routing before. */
+      const routingWith = (outcomes: Pick<RoutingInfo, 'ambiguousDate' | 'competingMeasures'>): RoutingInfo | null => {
+        const base = informationRouting ?? state.routing;
+        return Object.keys(outcomes).length > 0 ? { ...(base ?? routingMetadata(null, result)), ...outcomes } : base;
+      };
 
       // Requirements check (DA3.3): the Planner's requirements replace the router's when it reports them
       const requirementsUpdate =
@@ -278,13 +377,17 @@ export function createPlannerNode(
       // makes the question unanswerable; decided in code, before grounding and
       // SQL, and instead of a clarifying question.
       if (conceptCoverage && result.complexity !== 'conversational') {
-        const reported = Array.isArray(result.requiredConcepts);
         // An information question asks what a term means: a business concept defines it even without data (BO.13)
-        const coverage = checkConceptCoverage(result.requiredConcepts, state.contextPack, state.userQuestion, {
+        const { coverage, info, recovered } = await decideCoverage(result.requiredConcepts, state, coverageRetry, {
           definitionsOnly: result.complexity === 'information',
         });
-        const info = reported ? conceptCoverageInfo(coverage) : { checked: false, missing: [] };
-        const baseRouting = informationRouting ?? state.routing;
+        if (recovered) {
+          // #852: this plan was made without the datasets found; plan again with the larger pack (one second look per run)
+          const larger = { ...recovered, conceptCoverage: info };
+          return { ...larger, ...(await createPlan({ ...state, ...larger }, nodeTokens)) };
+        }
+        const outcomes = coverage.missing.length > 0 ? {} : await checkAmbiguity(state, result, info.checked ? coverage.covered : null);
+        const baseRouting = routingWith(outcomes);
         const routing = baseRouting ? { ...baseRouting, conceptCoverage: info } : null;
         if (coverage.missing.length > 0) {
           const cannotAnswer = noMatchingDataArtifact(coverage, state.contextPack);
@@ -317,6 +420,7 @@ export function createPlannerNode(
         };
       }
 
+      const routing = routingWith(await checkAmbiguity(state, result, null));
       emit({ type: 'phase_artifact', phase: 'planner', artifact: informationRefusal ? { ...result, ...informationRefusal } : result });
       emit({ type: 'token_update', phase: 'planner', tokensUsed: nodeTokens });
       emit({ type: 'phase_complete', phase: 'planner' });
@@ -324,14 +428,19 @@ export function createPlannerNode(
       return {
         plan: result,
         ...(informationRefusal ?? {}),
-        ...(informationRouting ? { routing: informationRouting } : {}),
+        ...(routing && routing !== state.routing ? { routing } : {}),
         ...requirementsUpdate,
         currentPhase: 'planner',
         tokensUsed: nodeTokens,
       };
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
-      return planningFailed(msg, { prompt: 0, completion: 0, total: 0 });
+      return planningFailed(msg, spent);
     }
+  };
+
+  return async (state: DataAgentStateType): Promise<Partial<DataAgentStateType>> => {
+    emit({ type: 'phase_start', phase: 'planner', description: 'Analyzing question and creating execution plan' });
+    return createPlan(state, { prompt: 0, completion: 0, total: 0 });
   };
 }

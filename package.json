@@ -13,7 +13,7 @@
     "app:build": "npm -w tools/app run build",
     "validate": "node scripts/validate.mjs",
     "db:migrate": "node scripts/run-migrations.mjs",
-    "test:scripts": "node --test scripts/lib/dev-env.test.mjs scripts/lib/ontology-scale.test.mjs scripts/lib/ontology-build-scale.test.mjs scripts/lib/ossie-conformance.test.mjs scripts/lib/clean-orphan-graphs.test.mjs scripts/lib/nginx-streams.test.mjs scripts/lib/doc-links.test.mjs"
+    "test:scripts": "node --test scripts/lib/dev-env.test.mjs scripts/lib/ontology-scale.test.mjs scripts/lib/ontology-build-scale.test.mjs scripts/lib/ossie-conformance.test.mjs scripts/lib/clean-orphan-graphs.test.mjs scripts/lib/nginx-streams.test.mjs scripts/lib/doc-links.test.mjs scripts/lib/field-test.test.mjs"
   },
   "overrides": {
     "@nestjs/common": "^11.1.12",
