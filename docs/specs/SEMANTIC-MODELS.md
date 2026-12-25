@@ -1367,7 +1367,7 @@ POST /api/semantic-models/runs/:runId/cancel
 
 | Route | Permission | Does |
 |---|---|---|
-| `GET /api/semantic-models/runs?page=&pageSize=&status=` | `semantic_models:read` | Every run, newest first: `{ runs, total, page, pageSize }`, each with its `semanticModel` (`id`, `name`) |
+| `GET /api/semantic-models/runs?page=&pageSize=&status=` | `semantic_models:read` | Every run, newest first: `{ items, total, page, pageSize, totalPages }`, each with its `semanticModel` (`id`, `name`). `runs` holds the same list as `items` and is deprecated |
 | `DELETE /api/semantic-models/runs/:runId` | `semantic_models:delete` | Delete a failed or cancelled run (204; 400 otherwise) |
 | `POST /api/semantic-models/validate` | `semantic_models:write` | Check a `{ model }` document that is sent in the body; nothing is saved |
 
@@ -2673,7 +2673,7 @@ Two routes build a dataset without an AI run. Both need `semantic_models:write` 
 
 Both routes read one source: `sourceKey`, or `connectionId` and `database` ([adding a connection](#which-connection-a-read-or-check-uses-647)); with neither, the first source of the model.
 
-**`GET /api/semantic-models/:id/tables/available?sourceKey=&connectionId=&database=&schema=&q=&page=&pageSize=`** → `{ schemas: [{ name, inModel }], schema, items: [{ schema, table, type: TABLE|VIEW, rowCountEstimate? }], total }`
+**`GET /api/semantic-models/:id/tables/available?sourceKey=&connectionId=&database=&schema=&q=&page=&pageSize=`** → `{ schemas: [{ name, inModel }], schema, items: [{ schema, table, type: TABLE|VIEW, rowCountEstimate? }], total, page, pageSize, totalPages, database, databaseFixed }`
 
 - `schemas` lists every schema of the database that is read. `schema` (matched ignoring letter case) defaults to the first schema the model uses that still exists, else the first of the database; it is `null`, with no items, when none is listed.
 - A table is left out when its lower-case `schema.table` is a dataset's source (`schemaTableOf`). `q` is a case-insensitive part of the table name. 50 per page, at most 100. `total` counts the matches.
