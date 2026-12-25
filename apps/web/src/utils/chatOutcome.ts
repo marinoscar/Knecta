@@ -29,6 +29,8 @@ export function chatOutcome(last: LastAnswer | null | undefined): ChatOutcome | 
       return { label: 'Needs your reply' };
     case 'failed':
       return { label: 'Failed', color: 'error.main' };
+    case 'stopped':
+      return { label: 'Stopped' };
     default:
       return null;
   }

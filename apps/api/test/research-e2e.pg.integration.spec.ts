@@ -18,7 +18,13 @@
  *  5. a second run is stopped with "Answer now" (202) and still yields a report
  *  6. MCP ask_question with mode deep_research returns the report
  *  7. the same with the old key stored again
- *  8. no question text, sub-question text or SQL reached a log line
+ *  8. a Standard answer is stopped (#817): 202, the message is `cancelled` with
+ *     the text written so far; while it ran, a second stream got 409 and its
+ *     activity was stored
+ *  9. a stop that only the database holds (another API process got it) ends
+ *     the answer, and no model call or warehouse statement follows
+ * 10. a Deep research answer is stopped through the route, with the same end
+ * 11. no question text, sub-question text or SQL reached a log line
  *
  * Opt-in: runs only when BENCHMARK_E2E_IT=1. Needs a migrated, throwaway
  * Knecta database (POSTGRES_*, a user that can create databases and roles),
@@ -36,8 +42,8 @@ import { Test } from '@nestjs/testing';
 import { JwtService } from '@nestjs/jwt';
 import { FastifyAdapter, NestFastifyApplication } from '@nestjs/platform-fastify';
 import { BaseChatModel } from '@langchain/core/language_models/chat_models';
-import { AIMessage, type BaseMessage } from '@langchain/core/messages';
-import type { ChatResult } from '@langchain/core/outputs';
+import { AIMessage, AIMessageChunk, type BaseMessage } from '@langchain/core/messages';
+import { ChatGenerationChunk, type ChatResult } from '@langchain/core/outputs';
 import { RunnableLambda } from '@langchain/core/runnables';
 import { Client as McpClient } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
@@ -49,6 +55,7 @@ import { SuiteRegistry } from '../src/benchmarks/suites/suite-registry';
 import { SuiteInstallService } from '../src/benchmarks/suites/suite-install.service';
 import { DataAgentAgentService } from '../src/data-agent/agent/agent.service';
 import { McpServerService } from '../src/mcp/mcp-server.service';
+import { DiscoveryService } from '../src/discovery/discovery.service';
 
 const enabled = process.env.BENCHMARK_E2E_IT === '1';
 const describeIf = enabled ? describe : describe.skip;
@@ -102,6 +109,16 @@ interface Gate {
   release: () => void;
 }
 
+function newGate(): { gate: Gate; held: { entered: () => void; wait: Promise<void> } } {
+  let entered!: () => void;
+  let release!: () => void;
+  const enteredPromise = new Promise<void>((r) => (entered = r));
+  const wait = new Promise<void>((r) => (release = r));
+  return { gate: { entered: enteredPromise, release }, held: { entered, wait } };
+}
+
+const PARTIAL_ANSWER = 'The first part of the answer.';
+
 /**
  * A deterministic chat model that answers every stage of a Deep research run:
  * - the scope tool loop (`bindTools`): one turn that reads three concepts with
@@ -119,6 +136,8 @@ class FakeResearchLlm extends BaseChatModel {
   /** Per stage: how many calls the model answered. */
   readonly stages: Record<string, number> = {};
   private reflectGate: { entered: () => void; wait: Promise<void> } | null = null;
+  private routerGate: { entered: () => void; wait: Promise<void> } | null = null;
+  private streamGate: { entered: () => void; wait: Promise<void> } | null = null;
 
   constructor(
     private readonly sqlFor: (subQuestion: string) => string | null,
@@ -134,12 +153,36 @@ class FakeResearchLlm extends BaseChatModel {
 
   /** The next reflection call waits until `release()`. */
   holdNextReflection(): Gate {
-    let entered!: () => void;
-    let release!: () => void;
-    const enteredPromise = new Promise<void>((r) => (entered = r));
-    const wait = new Promise<void>((r) => (release = r));
-    this.reflectGate = { entered, wait };
-    return { entered: enteredPromise, release };
+    const { gate, held } = newGate();
+    this.reflectGate = held;
+    return gate;
+  }
+
+  /** The next sub-run or Standard router call waits until `release()`. */
+  holdNextRouter(): Gate {
+    const { gate, held } = newGate();
+    this.routerGate = held;
+    return gate;
+  }
+
+  /** The next streamed text waits after its first piece until `release()`. */
+  holdNextStream(): Gate {
+    const { gate, held } = newGate();
+    this.streamGate = held;
+    return gate;
+  }
+
+  async *_streamResponseChunks(messages: BaseMessage[]): AsyncGenerator<ChatGenerationChunk> {
+    const held = this.streamGate;
+    this.streamGate = null;
+    const { generations } = await this._generate(messages);
+    const text = held ? PARTIAL_ANSWER : generations[0].text;
+    yield new ChatGenerationChunk({ text, message: new AIMessageChunk({ content: text, usage_metadata: this.usage() }) });
+    if (held) {
+      held.entered();
+      await held.wait;
+      yield new ChatGenerationChunk({ text: ' never read', message: new AIMessageChunk({ content: ' never read' }) });
+    }
   }
 
   private count(stage: string) {
@@ -245,6 +288,12 @@ class FakeResearchLlm extends BaseChatModel {
       }
 
       this.count('sql');
+      const routerGate = 'route' in shape ? this.routerGate : null;
+      if (routerGate) {
+        this.routerGate = null;
+        routerGate.entered();
+        await routerGate.wait;
+      }
       const sql = this.sqlFor(human ? textOf(human).trim() : '');
       const used = this.usedBy(sql ?? 'SELECT 0');
       const query = {
@@ -792,7 +841,117 @@ describeIf('Deep research end to end (PostgreSQL + Neo4j, fake chat model, HTTP 
     }
   });
 
-  it('9. no question text, sub-question text or SQL reached a log line', async () => {
+  /** Calls of the warehouse from now on: dry runs and statements. */
+  function watchWarehouse() {
+    const discovery = app.get(DiscoveryService, { strict: false });
+    const spies = [jest.spyOn(discovery, 'validateQuery'), jest.spyOn(discovery, 'executeQuery')];
+    return { calls: () => spies.reduce((n, s) => n + s.mock.calls.length, 0), restore: () => spies.forEach((s) => s.mockRestore()) };
+  }
+
+  const settle = () => new Promise((r) => setTimeout(r, 500));
+  const storedMessage = (id: string) => prisma.dataChatMessage.findUniqueOrThrow({ where: { id } });
+
+  async function pending(name: string, content: string, mode: 'standard' | 'deep_research') {
+    const chatId = await createChat(name);
+    const sent = await sendMessage(chatId, content, mode);
+    expect(sent.status).toBe(201);
+    return { chatId, messageId: sent.data.assistantMessage.id as string };
+  }
+
+  it('9a. Stop ends a Standard answer and keeps its partial text; meanwhile its activity is stored and a second stream is 409 (#817)', async () => {
+    const { chatId, messageId } = await pending('research e2e: stop standard', sq1Text, 'standard');
+    const url = `/data-agent/chats/${chatId}/messages/${messageId}`;
+    const gate = fake.holdNextStream();
+    const running = stream(chatId, messageId);
+    await gate.entered; // the data ran and the explainer wrote its first piece
+
+    const during = await until(
+      'the stored activity',
+      () => storedMessage(messageId),
+      (m) => Array.isArray((m.metadata as any).activity),
+      10_000,
+    );
+    expect(during.status).toBe('generating');
+    expect(during.metadata).toMatchObject({ claimed: true });
+    const second = await api('POST', `${url}/stream`);
+    expect(second.status).toBe(409);
+    expect(second.body.code).toBe('ANSWER_IN_PROGRESS');
+
+    const calls = fake.calls;
+    const warehouse = watchWarehouse();
+    try {
+      const stopped = await api('POST', `${url}/stop`);
+      expect(stopped.status).toBe(202);
+      expect(stopped.data).toEqual({ status: 'stopping' });
+
+      const events = await running;
+      expect(events[events.length - 1]).toMatchObject({ type: 'message_complete', status: 'cancelled', content: PARTIAL_ANSWER });
+      expect(events.map((e) => e.type)).not.toContain('message_error');
+      gate.release();
+      await settle();
+      expect(fake.calls).toBe(calls);
+      expect(warehouse.calls()).toBe(0);
+    } finally {
+      warehouse.restore();
+    }
+
+    const after = await storedMessage(messageId);
+    expect(after.status).toBe('cancelled');
+    expect(after.content).toBe(PARTIAL_ANSWER);
+    // The end of the answer is what stays: no later activity write replaced it
+    expect(after.metadata).not.toHaveProperty('claimed');
+    expect((after.metadata as any).llmCallCount).toBeGreaterThan(0);
+    expect((await prisma.llmTrace.count({ where: { messageId } }))).toBeGreaterThan(0);
+    const audit = await prisma.auditEvent.findFirstOrThrow({ where: { action: 'data_agent.answer_stopped', targetId: messageId } });
+    expect(audit.meta).toEqual({ chatId, messageId });
+    const completed = await prisma.auditEvent.findFirstOrThrow({ where: { action: 'data_agent.answer_completed', targetId: messageId } });
+    expect((completed.meta as any).outcome).toBe('stopped');
+
+    const late = await api('POST', `${url}/stop`);
+    expect(late.status).toBe(409);
+    expect(late.body.code).toBe('ANSWER_NOT_RUNNING');
+  });
+
+  it.each([
+    // As another API process writes it: nothing in this one is told
+    ['9b. Standard, a stop that only the database holds', 'standard' as const, () => fake.holdNextRouter()],
+    ['10. Deep research, the stop route', 'deep_research' as const, () => fake.holdNextReflection()],
+  ])('%s: the answer ends, and nothing more is asked of the model or the warehouse (#817)', async (_n, mode, hold) => {
+    if (mode === 'deep_research') await setResearch({ maxParallel: 1 });
+    const { chatId, messageId } = await pending(`research e2e: stored stop ${mode}`, mode === 'standard' ? sq1Text : QUESTION_STOP, mode);
+    const gate = hold();
+    const running = stream(chatId, messageId);
+    await gate.entered;
+    const calls = fake.calls;
+    const warehouse = watchWarehouse();
+    try {
+      if (mode === 'standard') {
+        await prisma.dataChatMessage.update({ where: { id: messageId }, data: { stopRequestedAt: new Date() } });
+      } else {
+        expect((await api('POST', `/data-agent/chats/${chatId}/messages/${messageId}/stop`)).status).toBe(202);
+      }
+      const events = await running;
+      expect(events[events.length - 1]).toMatchObject({ type: 'message_complete', status: 'cancelled' });
+      expect(events.map((e) => e.type)).not.toContain('message_error');
+
+      // The step under way goes on and finds itself refused
+      gate.release();
+      await settle();
+      expect(fake.calls).toBe(calls);
+      expect(warehouse.calls()).toBe(0);
+    } finally {
+      warehouse.restore();
+    }
+    const after = await storedMessage(messageId);
+    expect(after.status).toBe('cancelled');
+    if (mode === 'deep_research') {
+      expect(after.metadata).toMatchObject({ mode: 'deep_research' });
+      expect(app.get(DataAgentAgentService).researchRuns.isRunning(messageId, chatId, userId)).toBe(false);
+      await setResearch({ maxParallel: 3 });
+    }
+  });
+
+  it('11. no question text, sub-question text or SQL reached a log line', async () => {
     expect(logLines.length).toBeGreaterThan(0); // the capture saw the run
     const joined = logLines.join('');
     expect(joined).toContain('Research run'); // ...including the research graph's own lines
@@ -801,6 +960,7 @@ describeIf('Deep research end to end (PostgreSQL + Neo4j, fake chat model, HTTP 
       'marker bravo',
       'marker charlie',
       QUESTION_HTTP,
+      PARTIAL_ANSWER,
       sq1Text,
       sq2Text,
       'knecta_bench.',

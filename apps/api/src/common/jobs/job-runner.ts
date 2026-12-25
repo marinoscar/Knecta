@@ -30,14 +30,14 @@ export interface HeldJob {
 @Injectable()
 export class JobRunner implements OnApplicationBootstrap, OnModuleDestroy {
   private readonly logger = new Logger(JobRunner.name);
-  private readonly types = new Map<string, { type: JobType<any>; held: Map<string, HeldJob>; closed: boolean }>();
+  private readonly types = new Map<string, { type: JobType<any>; held: Map<string, HeldJob> }>();
   private readonly sweeper = new JobSweep((type, id) => this.held(type).has(id));
 
   constructor(@Optional() private readonly host?: HttpAdapterHost) {}
 
   register<F extends { id: string }>(type: JobType<F>): void {
     this.sweeper.register(type);
-    this.types.set(type.name, { type, held: new Map(), closed: false });
+    this.types.set(type.name, { type, held: new Map() });
   }
 
   /** Counts a claim as this process's until it closes. `start` does it too; call it when the work starts later. */
@@ -46,6 +46,8 @@ export class JobRunner implements OnApplicationBootstrap, OnModuleDestroy {
     const known = held.get(claim.id);
     if (known?.claim === claim) return known;
     const job: HeldJob = { claim };
+    // Its close is over: nothing would take it out again, and the sweep would skip the row
+    if (claim.isClosed) return job;
     held.set(claim.id, job);
     // A newer claim of this process may stand there
     claim.onClose(() => {
@@ -107,11 +109,9 @@ export class JobRunner implements OnApplicationBootstrap, OnModuleDestroy {
     await Promise.all([...this.types.keys()].map((type) => this.close(type)));
   }
 
-  /** `shutdown` for one type. */
+  /** `shutdown` for one type. Called again, it stops what a last request started since. */
   async close(name: string): Promise<void> {
     const entry = this.of(name);
-    if (entry.closed) return;
-    entry.closed = true;
     this.sweeper.close(name);
     const claims = [...entry.held.values()].map(({ claim }) => claim);
     if (claims.length === 0) return;
@@ -143,7 +143,8 @@ export class JobRunner implements OnApplicationBootstrap, OnModuleDestroy {
 
   private async workThrew(type: JobType<any>, job: JobClaim<any>, error: unknown): Promise<void> {
     // Whatever a stopped job threw is the way it stopped
-    if (job.stopReason) this.logger.warn(`Stopped ${job.id} of the ${type.noun}: ${job.stopReason.message}`);
+    const stop = job.stopReason ?? (error instanceof JobClaimLostError ? error : null);
+    if (stop) this.logger.warn(`Stopped ${job.id} of the ${type.noun}: ${stop.message}`);
     else this.logger.error(`${job.id} of the ${type.noun} failed (${errorKind(error)})`);
     if (error instanceof JobClaimLostError || job.stopReason instanceof JobClaimLostError) return;
     try {

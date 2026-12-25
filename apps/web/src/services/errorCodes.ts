@@ -6,6 +6,12 @@ export const ONTOLOGY_NOT_AVAILABLE = 'ONTOLOGY_NOT_AVAILABLE';
 /** 409 on anything asked of an ontology that is being deleted. */
 export const ONTOLOGY_DELETING = 'ONTOLOGY_DELETING';
 
+/** 409 on a second stream request for an answer that is already being written (#817). */
+export const ANSWER_IN_PROGRESS = 'ANSWER_IN_PROGRESS';
+
+/** 409 on Stop for an answer that nothing writes (#817). */
+export const ANSWER_NOT_RUNNING = 'ANSWER_NOT_RUNNING';
+
 /** True when `err` is an HTTP answer with this status. */
 export function hasErrorStatus(err: unknown, status: number): boolean {
   return typeof err === 'object' && err !== null && (err as { status?: unknown }).status === status;

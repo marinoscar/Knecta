@@ -43,6 +43,7 @@ export interface JobProgressView {
   updatedAt: string;
   startedBy: { id: string; name: string } | null;
   errorCode: string | null;
+  /** Both: the state of the job and its object allow it. Whether the reader may is for the route and the page to check. */
   canCancel: boolean;
   canRetry: boolean;
 }
@@ -205,8 +206,10 @@ export class JobSteps<K extends string, C extends string> {
 
   /**
    * The view of a stored job; null without one. `can`: what this kind of job
-   * supports, for this person and object; a job that ended is not cancelled,
-   * and one that runs or completed is not tried again.
+   * supports for its object as it is now. It says nothing about the reader's
+   * permission, which the route checks and the page checks before it shows a
+   * button. A job that ended is not cancelled, and one that runs or completed
+   * is not tried again.
    */
   view(row: JobRow | null | undefined, can: { cancel?: boolean; retry?: boolean } = {}): JobProgressView | null {
     if (!row) return null;

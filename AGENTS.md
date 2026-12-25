@@ -239,6 +239,23 @@ Screenshots, UI checks and E2E tests run a real, headful browser. A headless bro
 - Never add `--headless` in any form, `headless: true`/`'new'`, a `chrome-headless-shell` binary, or `playwright install --only-shell`.
 - Existing users of this rule: `scripts/ux-screens/web.mjs` and `cli.mjs` (see "UI and UX").
 
+## MANDATORY: Keep the API docs current
+
+Any change to an endpoint (a route added, changed or removed; a parameter, body, response field, status, error code, permission or accepted credential) updates its documentation in the same PR.
+
+- **Two places.** The API reference (`/api/docs`, generated from the code) and the written docs: `docs/API.md`, "API Endpoints" in this file and the area's spec in `docs/specs/`.
+- **Event streams and the MCP endpoint are left out of the reference** (`@ApiExcludeEndpoint`, `@ApiExcludeController`): the written docs are their only documentation, and a tag description in `api-tags.ts` names each stream and the MCP endpoint.
+- **Tag:** one `@ApiTag('KEY')` from the table `apps/api/src/openapi/api-tags.ts`; a new area gets its tag and group there.
+- **Summary:** short, starting with a verb, without permissions.
+- **Request:** a Zod DTO for the body, and for a `@Query()` or `@Param()` taken as a whole object.
+- **Success:** a schema in the module's `*.responses.ts` with `ApiData`, `ApiBareData`, `ApiNoData`, `ApiRawJson` or `ApiDownload` (`apps/api/src/openapi/response-schema.ts`); a `204` or a redirect needs none.
+- **Errors:** state a route's own statuses and codes with `@ApiResponse({ status, description })`. Never write an error schema: `api-errors.ts` adds it.
+- **Credentials:** `@Auth()` gives the reference the permissions and whether a personal access token is accepted; never write those into a summary or description. A handler that refuses a token itself takes `@ApiWebSession()` above `@Auth()`; a route guarded by `JwtAuthGuard` alone takes `@ApiSignedIn()` or `@ApiWebSession()`.
+- **Add every new response field to the schema by hand:** `tsc` does not report an undocumented extra field. When a response changes, cover the route in `apps/api/test/openapi/openapi-real-responses.spec.ts`.
+- **A whole row of a job table** goes through `withoutJobColumns` (`apps/api/src/common/jobs/job-columns.ts`) before a service returns it.
+- **Run the tests:** `cd apps/api && npx jest --config ./test/jest.config.js test/openapi`. Never add an exception to a list in them to make a new endpoint pass (`WITHOUT_SCHEMA` in `openapi-responses.spec.ts` is empty and stays empty).
+- **The reference page is served by Knecta itself, with no CDN.** Update the vendored browser file only with `apps/api/scripts/update-api-reference.js`.
+
 ## Architecture Principles
 
 1. **Separation of Concerns**: UI handles presentation only; API handles all business logic and authorization
@@ -608,13 +625,14 @@ Browse and search the tables of all connections (`connections:read`; read-only, 
 - `DELETE /api/data-agent/chats/:id` - Delete chat
 - `GET /api/data-agent/chats/:id/messages` - List messages (paginated)
 - `POST /api/data-agent/chats/:id/messages` - Send message (creates the user message and a pending assistant message; `mode` `standard` (default) or `deep_research`)
-- `POST /api/data-agent/chats/:chatId/messages/:messageId/stream` - Run the agent for the pending message and stream SSE events (`data_agent:write`, chat owner; not in the API reference; a `deep_research` message runs the research graph and streams its events, `docs/specs/DATA_AGENT_RESEARCH.md`)
+- `POST /api/data-agent/chats/:chatId/messages/:messageId/stream` - Run the agent for the pending message and stream SSE events (`data_agent:write`, chat owner; not in the API reference; a `deep_research` message runs the research graph and streams its events, `docs/specs/DATA_AGENT_RESEARCH.md`; 409 `ANSWER_IN_PROGRESS` as JSON when the message is claimed or has ended; an answer that cannot start ends `failed` with `setup_failed` or `no_user_message`)
+- `POST /api/data-agent/chats/:chatId/messages/:messageId/stop` - Stop a running answer, Standard or Deep research, on any API instance; it ends `cancelled` with what was written (`data_agent:write`, chat owner; 202 `stopping`, 409 `ANSWER_NOT_RUNNING`; audited `data_agent.answer_stopped`, ids only)
 - `POST /api/data-agent/chats/:chatId/messages/:messageId/answer-now` - Stop a running Deep research answer; the report is written from what it found (`data_agent:write`, chat owner; 202 `stopping`, 409 `RESEARCH_NOT_RUNNING`; audited `data_agent.answer_now`, ids and outcome)
 - `GET /api/data-agent/features` - Data Agent switches for the chat: `webSearch`, `suggestions`, `diagnostics` (`data_agent:read`)
 - `GET /api/data-agent/chats/:chatId/messages/:messageId/traces` - LLM traces of one answer (`data_agent:read`, chat owner; prompts can hold value-index values)
 - `GET /api/data-agent/chats/:chatId/messages/:messageId/diagnostics?format=json|md&level=shareable|full` - Download the diagnostics of one answer (`data_agent:read`, chat owner; default `json`, `shareable`; `full` can hold data values; 404 when `dataAgent.diagnostics.enabled` is off; 20 per user per minute across both routes; audited `data_agent.diagnostics_exported`, ids, level, format, count and scope only)
 - `GET /api/data-agent/chats/:chatId/diagnostics?format=json|jsonl|md&level=shareable|full` - The same for every finished assistant message of a chat, oldest first (`data_agent:read`, chat owner; 404 when off; same rate limit and audit, ids only). Web: the Insights panel and the chat's More menu; administrators use Administration → Diagnostics (`/admin/settings/diagnostics`)
-- `GET /api/ontologies/:id/diagnostics?from=&to=&outcome=&mode=&rating=&signal=&userId=&page=&pageSize=` - Every user's answers on an ontology as summaries (ids, codes and numbers, never question text or SQL), newest first, 50 per page, at most 100 (`data_agent:diagnostics`; no benchmark chats; 404 when `dataAgent.diagnostics.enabled` is off; not audited)
+- `GET /api/ontologies/:id/diagnostics?from=&to=&outcome=&mode=&rating=&signal=&userId=&page=&pageSize=` - Every user's answers on an ontology as summaries (ids, codes and numbers, never question text or SQL; `outcome` `answer|clarification|cannot_answer|error|stopped`), newest first, 50 per page, at most 100 (`data_agent:diagnostics`; no benchmark chats; 404 when `dataAgent.diagnostics.enabled` is off; not audited)
 - `GET /api/ontologies/:id/diagnostics/export?format=jsonl|md&level=shareable|full` - Their bundles with the same filters, streamed, newest 500 at most, `X-Diagnostics-Truncated`, `-Count`, `-Total` (`data_agent:diagnostics`; 10 per user per minute; audited `data_agent.diagnostics_exported`, ids, filters and counts only)
 - `GET /api/ontologies/:id/diagnostics/:messageId?format=json|md&level=shareable|full` - One answer's bundle, whoever owns the chat (`data_agent:diagnostics`; 20 per user per minute; audited `data_agent.diagnostics_viewed`, ids only)
 - `PUT /api/data-agent/chats/:chatId/messages/:messageId/feedback` - Rate an answer `up`/`down` with reason, comment (≤ 1,000) and "ask for a review" (`data_agent:write`, chat owner; 409 on benchmark chats; audited `data_agent.feedback_recorded`, ids and rating only). `GET /chats/:id` shows the user's own `message.feedback`
@@ -635,17 +653,17 @@ Every assistant message that ends (web chat and MCP `ask_question`, not benchmar
 ### Data Imports
 - `POST /api/data-imports/upload` - Upload CSV/Excel file
 - `GET /api/data-imports` - List imports (paginated)
-- `GET /api/data-imports/:id` - Get import by ID
+- `GET /api/data-imports/:id` - Get import by ID (with `liveRun`, its pending or running run, or null)
 - `GET /api/data-imports/:id/preview` - Get parse result
 - `POST /api/data-imports/:id/preview` - Excel sheet/range preview (no persist)
 - `PATCH /api/data-imports/:id` - Update import config
 - `DELETE /api/data-imports/:id` - Delete import
-- `POST /api/data-imports/runs` - Create import run
+- `POST /api/data-imports/runs` - Create import run (409 `IMPORT_RUN_IN_PROGRESS` while a run of the import is live)
 - `GET /api/data-imports/:id/runs` - List runs for import
-- `GET /api/data-imports/runs/:runId` - Get run status
-- `POST /api/data-imports/runs/:runId/cancel` - Cancel run
+- `GET /api/data-imports/runs/:runId` - Get run status (`progress`: `{ phase, tablesDone, tablesTotal, rowsDone }`, `code` when failed, e.g. `no_table_converted`)
+- `POST /api/data-imports/runs/:runId/cancel` - Cancel run (202; 409 `IMPORT_RUN_NOT_LIVE`)
 - `DELETE /api/data-imports/runs/:runId` - Delete run (failed/cancelled only)
-- `POST /api/data-imports/runs/:runId/stream` - SSE stream (execute import)
+- `POST /api/data-imports/runs/:runId/stream` - SSE stream (execute import; closing it does not stop the import; a second stream is 409 `IMPORT_RUN_ALREADY_EXECUTING`)
 
 ### OAuth and MCP (hosted AI clients)
 Discovery (Public; nginx maps `/.well-known/*` to `/api/oauth/.well-known/*`):
@@ -707,7 +725,7 @@ No MCP tool reaches a benchmark (`apps/api/test/architecture/mcp-no-benchmarks.s
 Spec: `docs/specs/BENCHMARKS.md`; API: `docs/API.md`, "Benchmarks".
 
 ### Home
-- `GET /api/home/summary` - Everything home shows in one call, any signed-in user: `state` (new|setup|ready), `defaultOntologyId`, `ontologies` (ready and available in the Data Agent, at most 20), `recentChats` (own, at most 5, last-answer outcome, never benchmark chats), `attention` (at most 5: `no_llm_provider`, `semantic_model_run_failed`, `ontology_failed`, `ontology_needs_treatment`, `ontology_out_of_date`, `draft_concepts`; each kind only with the permission that can fix it, but `ontology_needs_treatment`, from the Ontology Doctor, with `ontologies:read`; it replaces `ontology_out_of_date` for the same ontology), `counts`, `setup`. A section without its permission is `null`; one that fails is `null` and named in `sectionErrors` (still 200). Never returns a question, SQL, value or description
+- `GET /api/home/summary` - Everything home shows in one call, any signed-in user: `state` (new|setup|ready), `defaultOntologyId`, `ontologies` (ready and available in the Data Agent, at most 20), `recentChats` (own, at most 5, last-answer outcome, `stopped` for an answer the owner stopped, never benchmark chats), `attention` (at most 5: `no_llm_provider`, `semantic_model_run_failed`, `ontology_failed`, `ontology_needs_treatment`, `ontology_out_of_date`, `draft_concepts`; each kind only with the permission that can fix it, but `ontology_needs_treatment`, from the Ontology Doctor, with `ontologies:read`; it replaces `ontology_out_of_date` for the same ontology), `counts`, `setup`. A section without its permission is `null`; one that fails is `null` and named in `sectionErrors` (still 200). Never returns a question, SQL, value or description
 
 ### System
 - `GET /api/admin/about` - Deployed source commit (the git commit is the version), API start time and uptime, Node version, environment, latest database migration, repository links (`system_settings:read`). Shown at `/admin/settings/about`.
@@ -780,7 +798,7 @@ Spec: `docs/specs/BENCHMARKS.md`; API: `docs/API.md`, "Benchmarks".
 - `ontology_doctor_acknowledgements` - A finding snoozed by a person, by ontology and fingerprint, with its end time (cascade with the ontology)
 - `ontology_doctor_schedules` - Per-ontology check-up switches: quick, full, on change, email (a missing row means the defaults: quick and on change on, full and email off; cascade with the ontology)
 - `data_chats` - Data Agent chat conversations (owner, ontology, LLM provider; `benchmark_id` marks a benchmark trial chat, never listed)
-- `data_chat_messages` - Chat messages with metadata (phase artifacts, clarification; `heartbeat_at` of the process writing the answer, #819)
+- `data_chat_messages` - Chat messages with metadata (phase artifacts, clarification; `activity` also while the answer is written). Status `generating|complete|failed|clarification_needed|cancelled` (`cancelled`: the owner stopped it, #817); `heartbeat_at` of the process writing the answer (#819); `stop_requested_at`, the stored stop request (#817)
 - `data_agent_preferences` - Per-user agent preferences (global and ontology-scoped)
 - `data_agent_verified_queries` - Approved question and SQL pairs per ontology (embedding, status, last validation, `source_key` when the SQL alone does not tell the connection)
 - `data_agent_answer_feedback` - A user's rating of one assistant message (`up`/`down`, reason, comment ≤ 1,000, review requested, review status `none|open|resolved|dismissed`, resolved by/at; unique per message and user; cascade with message, chat, ontology and user)
@@ -1144,9 +1162,9 @@ Both are set when a session opens, before its configuration is locked, and passe
 ### Adding a New API Endpoint
 1. Create controller method with decorators for auth/RBAC
 2. Add service method with business logic
-3. Update OpenAPI annotations (tag with `@ApiTag`; see `docs/DEVELOPMENT.md`, "Adding New API Endpoints")
+3. Annotate it for the API reference (see "MANDATORY: Keep the API docs current"; steps in `docs/DEVELOPMENT.md`, "Adding New API Endpoints")
 4. Add unit + integration tests
-5. Update API.md if needed
+5. Update the written docs (same section)
 
 ### Adding a New Setting
 1. Update Zod schema for validation

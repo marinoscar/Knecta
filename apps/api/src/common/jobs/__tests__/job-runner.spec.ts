@@ -162,6 +162,48 @@ describe('JobRunner', () => {
     expect(jobs.held('imports').size).toBe(0);
   });
 
+  it('a claim that closed before it was held or started is never held, and displaces no newer one', async () => {
+    const jobType = type({ findAbandoned: jest.fn(async () => [{ id: 'job-1' }]) });
+    const jobs = runner(jobType);
+    const older = job();
+    older.lose();
+
+    jobs.hold('imports', older);
+    expect(jobs.held('imports').size).toBe(0);
+    await jobs.start('imports', older, (own) => own.prove()).done;
+    expect(jobs.held('imports').size).toBe(0);
+    await jobs.sweep('imports');
+    expect(jobType.recover).toHaveBeenCalledTimes(1);
+
+    const newer = job();
+    jobs.hold('imports', newer);
+    jobs.hold('imports', older);
+    expect(jobs.held('imports').get('job-1')?.claim).toBe(newer);
+  });
+
+  it('a second close stops what started since the first', async () => {
+    const jobType = type();
+    const jobs = runner(jobType);
+    await jobs.close('imports');
+    const { work } = lasting();
+    const run = jobs.start('imports', job(), work);
+
+    await jobs.close('imports');
+    await run.done;
+
+    expect(jobType.release.mock.calls.map(([given]) => given.map((c) => c.id))).toEqual([['job-1']]);
+    expect(jobs.held('imports').size).toBe(0);
+  });
+
+  it('a claim found lost inside a transaction of the work stops the job: no error in the log, no end', async () => {
+    const jobs = runner();
+    await jobs.start('imports', job(), async () => {
+      throw new JobClaimLostError();
+    }).done;
+    expect(logs).toEqual(['Stopped job-1 of the imports: The job was stopped: this process no longer holds it']);
+    expect(ends).toEqual([]);
+  });
+
   it('refuses a second registration of a name, and a type that is not registered', () => {
     const jobs = runner();
     expect(() => jobs.register(type())).toThrow('The job type imports is registered twice');

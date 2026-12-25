@@ -139,6 +139,22 @@ describe('JobRecorder', () => {
       expect(stepOf(job.snapshot())).toMatchObject({ done: 2, total: 8 });
     });
 
+    it('a resumed step that has counted keeps its total; one that has not takes the new one', async () => {
+      const resumed = async (done: number | null, total: number | null) => {
+        const steps = STEPS.initial();
+        Object.assign(steps[0], { done, total });
+        const job = new JobRecorder({ id: 'job-1', token: 'token-1' }, { status: 'running', steps } as JobState, { hold });
+        open.push(job);
+        const before = percent(job.snapshot());
+        await job.stepStarted('read', 200);
+        expect(percent(job.snapshot())).toBe(before);
+        return stepOf(job.snapshot());
+      };
+      expect(await resumed(50, 100)).toMatchObject({ state: 'running', done: 50, total: 100 });
+      expect(await resumed(0, 100)).toMatchObject({ done: 0, total: 200 });
+      expect(await resumed(null, null)).toMatchObject({ done: null, total: 200 });
+    });
+
     it('changes nothing of a step that ended, and only advances a running one', async () => {
       const job = recorder();
       job.advance('read', 3, 10);

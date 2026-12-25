@@ -125,10 +125,10 @@ const QuestionSchema = z.object({
 });
 
 const OutcomeSchema = z.object({
-  /** The stored message status: `complete`, `failed`, `clarification_needed`, `generating`. */
+  /** The stored message status: `complete`, `failed`, `clarification_needed`, `cancelled`, `generating`. */
   status: str,
   /** `answer`, `clarification`, `cannot_answer` or `error` (`answerOutcome`). */
-  outcome: z.enum(['answer', 'clarification', 'cannot_answer', 'error']),
+  outcome: z.enum(['answer', 'clarification', 'cannot_answer', 'error', 'stopped']),
   mode: z.enum(['standard', 'deep_research']),
   /** `metadata.routing`: the tier that answered, the router's choice, escalation. */
   tier: strOrNull,
@@ -600,7 +600,7 @@ const ResearchSchema = z
 
 /** The shape of a structured reply: schema keys known in code, with safe leaves only. */
 export type ReplyShape = boolean | string | { count: number; items: ReplyShape[] } | { [key: string]: ReplyShape };
-const ReplyShapeSchema: z.ZodType<ReplyShape> = z.lazy(() =>
+export const ReplyShapeSchema: z.ZodType<ReplyShape> = z.lazy(() =>
   z.union([bool, str, z.object({ count: num, items: z.array(ReplyShapeSchema) }), z.record(z.string(), ReplyShapeSchema)]),
 );
 

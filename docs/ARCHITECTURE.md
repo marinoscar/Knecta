@@ -572,7 +572,7 @@ To cancel, the route writes a flag into the row (202) and calls `jobs.cancel(typ
 
 #### What an API reader gets
 
-`JobSteps.view(row, { cancel, retry })` returns `JobProgressView` (OpenAPI: `JobProgressDto`): `kind`, `status` (`queued`, `running`, `completed`, `partial`, `failed`, `stopped`, `cancelled`), `percent`, `stepIndex`, `stepCount`, `steps[]` (`key`, `state`, `done`, `total`, `errorCode`), `startedAt`, `finishedAt`, `updatedAt`, `startedBy` (`{ id, name }`, never an email), `errorCode`, `canCancel` and `canRetry`. `canCancel` and `canRetry` say what the job supports in its state, not what the reader's role allows. Steps hold keys, codes and counts only.
+`JobSteps.view(row, { cancel, retry })` returns `JobProgressView` (response schema: `JobProgressSchema` in `common/jobs/job-progress.responses.ts`): `kind`, `status` (`queued`, `running`, `completed`, `partial`, `failed`, `stopped`, `cancelled`), `percent`, `stepIndex`, `stepCount`, `steps[]` (`key`, `state`, `done`, `total`, `errorCode`), `startedAt`, `finishedAt`, `updatedAt`, `startedBy` (`{ id, name }`, never an email), `errorCode`, `canCancel` and `canRetry`. `canCancel` and `canRetry` say what the state of the job and its object allows, not what the reader may do: the route checks the permission, and so does the page before it shows a button. Steps hold keys, codes and counts only.
 
 No route returns this exact shape yet. The [`build`](API.md#the-build-object-ob4) and [`deletion`](API.md#the-deletion-object-744) objects of an ontology keep their own shapes and add `updatedAt`, `canCancel`, `canRetry` and, for `build`, `startedBy`.
 
@@ -985,7 +985,7 @@ The foundation endpoints only. Every route is in [API.md](API.md).
 |--------|------|------|---------|
 | `GET` | `/api/health` | Public | Full health check |
 | `GET` | `/api/health/live` | Public | Liveness probe |
-| `GET` | `/api/health/ready` | Public | Readiness probe (+ DB) |
+| `GET` | `/api/health/ready` | Public | Readiness probe (+ DB and Neo4j) |
 
 #### About
 
@@ -1239,7 +1239,7 @@ Request → Nginx → API → Database
 | Endpoint | Purpose | Checks |
 |----------|---------|--------|
 | `/api/health/live` | Kubernetes liveness | Process running |
-| `/api/health/ready` | Kubernetes readiness | Process + DB connection |
+| `/api/health/ready` | Kubernetes readiness | Process + DB and Neo4j connections |
 
 ---
 

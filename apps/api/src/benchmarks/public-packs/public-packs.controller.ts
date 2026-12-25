@@ -8,6 +8,8 @@ import type { RequestUser } from '../../auth/interfaces/authenticated-user.inter
 import { SuiteKeyParamDto } from '../suites/dto/suite-key.dto';
 import { PublicPackService } from './public-pack.service';
 import { ApiTag } from '../../openapi/api-tags';
+import { ApiData } from '../../openapi/response-schema';
+import { PublicPackInstallStartedSchema, PublicPackSchema, PublicPackUninstalledSchema } from './public-packs.responses';
 
 /** Body of `POST /api/benchmarks/public-packs/:key/install`. */
 export const installPublicPackSchema = z
@@ -27,6 +29,7 @@ export const installPublicPackSchema = z
  * like any other (`/api/benchmarks/suites/:key`), with generated semantics.
  */
 @ApiTag('BENCHMARK_PACKS')
+@ApiResponse({ status: 400, description: 'The key, the query or the body is not valid' })
 @Controller('benchmarks/public-packs')
 export class PublicPacksController {
   constructor(private readonly service: PublicPackService) {}
@@ -38,7 +41,7 @@ export class PublicPacksController {
     description:
       'Nothing is downloaded. Each pack lists its files (official address, host, size, whether the SHA-256 is pinned or overridden), files the administrator must supply, the grading rule, hints, sample option, and blockers that stop an install.',
   })
-  @ApiResponse({ status: 200, description: 'Public packs' })
+  @ApiData(PublicPackSchema.array(), { description: 'Public packs' })
   async list() {
     return this.service.list();
   }
@@ -48,6 +51,7 @@ export class PublicPacksController {
   @ApiOperation({ summary: 'Get a public pack', description: 'Its source, licence, files, install state and exclusions.' })
   @ApiParam({ name: 'key', type: String, example: 'bird-minidev' })
   @ApiResponse({ status: 404, description: 'Unknown public pack' })
+  @ApiData(PublicPackSchema, { description: 'The pack' })
   async get(@Param() params: SuiteKeyParamDto) {
     return this.service.get(params.key);
   }
@@ -63,7 +67,7 @@ export class PublicPacksController {
   })
   @ApiParam({ name: 'key', type: String, example: 'bird-minidev' })
   @ApiBody({ schema: { type: 'object', required: ['acknowledgeSourceAndLicence'], properties: { acknowledgeSourceAndLicence: { type: 'boolean', enum: [true] }, sampleSize: { type: 'integer', nullable: true, example: 150 } } } })
-  @ApiResponse({ status: 202, description: '{ key, status, started, sampleSize }' })
+  @ApiData(PublicPackInstallStartedSchema, { status: 202, description: '{ key, status, started, sampleSize }' })
   @ApiResponse({ status: 409, description: 'CHECKSUM_UNKNOWN, SUPPLIED_FILE_MISSING or SUITE_BUSY' })
   async install(@Param() params: SuiteKeyParamDto, @Body() body: unknown, @CurrentUser() user: RequestUser) {
     const parsed = installPublicPackSchema.safeParse(body ?? {});
@@ -86,6 +90,7 @@ export class PublicPacksController {
   @ApiParam({ name: 'key', type: String, example: 'bird-minidev' })
   @ApiQuery({ name: 'deleteFiles', required: false, type: Boolean })
   @ApiResponse({ status: 409, description: 'SUITE_BUSY, BENCHMARK_RUNNING, CONNECTION_IN_USE (another semantic model uses its connection) or SEMANTIC_MODEL_IN_USE (someone built another ontology on the generated model); nothing is removed' })
+  @ApiData(PublicPackUninstalledSchema, { description: 'Whether the pack was uninstalled and its files deleted' })
   async uninstall(@Param() params: SuiteKeyParamDto, @Query('deleteFiles') deleteFiles: string | undefined, @CurrentUser() user: RequestUser) {
     return this.service.uninstall(params.key, user, { deleteFiles: deleteFiles === 'true' });
   }

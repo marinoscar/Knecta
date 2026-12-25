@@ -63,12 +63,13 @@ export class JobRecorder<S extends JobState = JobState> extends JobClaim<S> {
     return { ...this.state, steps: this.state.steps.map((step) => ({ ...step })) };
   }
 
-  /** `total`, when it is known already. */
+  /** `total`, when it is known already. A resumed step that has counted keeps its own: another one could lower the percentage. */
   async stepStarted(key: KeyOf<S>, total?: number): Promise<void> {
     const step = this.openStep(key);
     if (!step || step.state !== 'waiting') return;
     step.state = 'running';
-    if (total !== undefined) step.total = toCount(total);
+    const counted = (step.total ?? 0) > 0 && (step.done ?? 0) > 0;
+    if (total !== undefined && !counted) step.total = toCount(total);
     await this.save();
   }
 

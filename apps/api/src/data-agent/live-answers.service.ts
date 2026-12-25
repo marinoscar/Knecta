@@ -4,9 +4,14 @@ import { Prisma } from '@prisma/client';
 import { JobRunner } from '../common/jobs/job-runner';
 import { ago, NO_HEARTBEAT_STALE_MS, NOT_STARTED_STALE_MS } from '../common/jobs/job-timing';
 import { heartbeatStopped, LEFT_BEHIND_MESSAGE, LiveRows, type LeftBehindCode } from '../common/jobs/live-rows';
+import { errorKind } from '../common/utils/error-kind';
 import { PrismaService } from '../prisma/prisma.service';
+import { auditAnswerCompleted } from './answer-completed-audit';
 
 type Where = Prisma.DataChatMessageWhereInput;
+
+/** How often the process that writes an answer looks whether its owner asked, at another API process, to stop it (#817). */
+export const STOP_CHECK_INTERVAL_MS = 2_000;
 
 /** The answer while it is being written. Nobody can claim one twice, so its status alone says that its worker still has it. */
 export const liveAnswer = (id: string) => ({ id, status: 'generating' });
@@ -22,20 +27,85 @@ const UNCLAIMED: Where[] = [{ metadata: { equals: {} } }, { metadata: { equals: 
 @Injectable()
 export class LiveAnswersService extends LiveRows<Where> {
   protected readonly noun = 'Data Agent answers';
+  /** Stops the answers this process writes, by message id. */
+  private readonly stops = new Map<string, AbortController>();
 
   constructor(prisma: PrismaService, @Optional() host?: HttpAdapterHost, @Optional() jobs?: JobRunner) {
     super(prisma, host, jobs);
   }
 
-  /** Runs the work on an answer with signs of life. */
-  async whileAnswering<T>(messageId: string, work: () => Promise<T>): Promise<T> {
+  /** Runs the work on an answer with signs of life. `signal` aborts when its owner stops it. */
+  async whileAnswering<T>(messageId: string, work: (signal: AbortSignal) => Promise<T>): Promise<T> {
     this.hold(messageId);
+    const stop = new AbortController();
+    this.stops.set(messageId, stop);
+    const stopCheck = setInterval(() => void this.checkStop(messageId, stop), STOP_CHECK_INTERVAL_MS);
+    stopCheck.unref();
     try {
       // MCP and the web claimed it a moment ago; a benchmark trial claims nothing, so this is its first one
-      await this.renew(messageId).catch(() => undefined);
-      return await work();
+      const heartbeat = this.renew(messageId).catch(() => undefined);
+      // A stop stored between the claim and here: the work then begins with an aborted signal
+      await Promise.all([heartbeat, this.checkStop(messageId, stop)]);
+      return await work(stop.signal);
     } finally {
+      clearInterval(stopCheck);
+      this.stops.delete(messageId);
       this.release(messageId);
+    }
+  }
+
+  /**
+   * Asks to stop an answer (#817). The request is stored, because another API
+   * process may write the answer; the one that does ends it with what was
+   * written. An answer that no process started on ends here. False when the
+   * answer is not running; benchmark trials cannot be stopped this way.
+   */
+  async requestStop(messageId: string, chatId: string): Promise<boolean> {
+    const { count } = await this.prisma.dataChatMessage.updateMany({
+      where: { ...liveAnswer(messageId), chatId, role: 'assistant', chat: { benchmarkId: null } },
+      data: { stopRequestedAt: new Date() },
+    });
+    if (count === 0) return false;
+    const notStarted = await this.prisma.dataChatMessage.updateMany({
+      where: { ...liveAnswer(messageId), OR: UNCLAIMED },
+      data: { status: 'cancelled' },
+    });
+    if (notStarted.count > 0) await this.auditNotStarted(messageId);
+    this.stops.get(messageId)?.abort();
+    return true;
+  }
+
+  /** The audit event of an answer that was stopped before any process started on it. Never throws: the answer has ended. */
+  private async auditNotStarted(messageId: string): Promise<void> {
+    try {
+      const message = await this.prisma.dataChatMessage.findUnique({
+        where: { id: messageId },
+        select: { chatId: true, metadata: true, chat: { select: { ownerId: true, ontologyId: true, benchmarkId: true } } },
+      });
+      if (!message) return;
+      const { mode } = (message.metadata ?? {}) as { mode?: string };
+      await auditAnswerCompleted(this.prisma, {
+        messageId,
+        status: 'cancelled',
+        metadata: { mode, llmCallCount: 0 },
+        chatId: message.chatId,
+        chat: message.chat,
+      });
+    } catch (error) {
+      this.logger.warn(`Could not audit the end of answer ${messageId} (${errorKind(error)})`);
+    }
+  }
+
+  private async checkStop(messageId: string, stop: AbortController): Promise<void> {
+    if (stop.signal.aborted) return;
+    try {
+      const asked = await this.prisma.dataChatMessage.findFirst({
+        where: { ...liveAnswer(messageId), stopRequestedAt: { not: null } },
+        select: { id: true },
+      });
+      if (asked) stop.abort();
+    } catch (error) {
+      this.logger.warn(`Could not look for a stop request of answer ${messageId} (${errorKind(error)})`);
     }
   }
 

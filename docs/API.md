@@ -24,6 +24,8 @@ Authorization: Bearer pat_<64 hex chars>
 
 ## Response Format
 
+The API reference at `/api/docs` gives the success schema of every operation.
+
 ### Success Response
 
 ```json
@@ -35,6 +37,8 @@ Authorization: Bearer pat_<64 hex chars>
 }
 ```
 
+Some routes answer `{ "data": ... }` alone, without `meta`. An answer with no result (such as aborting an upload) is `meta` alone, and a `204` has no body. Downloads and the OAuth endpoints have no envelope.
+
 ### Error Response
 
 ```json
@@ -42,13 +46,15 @@ Authorization: Bearer pat_<64 hex chars>
   "statusCode": 409,
   "code": "CONFLICT",
   "message": "Human readable error message",
-  "details": {},
   "timestamp": "2024-01-01T00:00:00.000Z",
-  "path": "/api/..."
+  "path": "/api/...",
+  "details": {}
 }
 ```
 
-`code` is derived from the status (`BAD_REQUEST`, `UNAUTHORIZED`, `FORBIDDEN`, `NOT_FOUND`, `CONFLICT`, ...) unless the route sets its own (see [Error Codes](#error-codes)). `details` is present only when the error has some. A request that fails schema validation answers 400 `BAD_REQUEST` with the message `Validation failed`. The OAuth and MCP endpoints answer in their own standard formats.
+`code` is derived from the status (`BAD_REQUEST`, `UNAUTHORIZED`, `FORBIDDEN`, `NOT_FOUND`, `CONFLICT`, ...; `ERROR` for a status without one) unless the route sets its own (see [Error Codes](#error-codes)). `details` is present only when the error has some. A request that fails schema validation answers 400 `BAD_REQUEST` with the message `Validation failed`.
+
+`POST /oauth/token`, `/oauth/revoke` and `/oauth/register` answer errors as `{ "error", "error_description" }`, as the OAuth standards ask. So does the 400 of [`POST /auth/device/token`](#post-authdevicetoken), unless the body does not validate. The MCP endpoint answers in the JSON-RPC format.
 
 ## Pagination
 
@@ -59,15 +65,20 @@ Endpoints returning lists support pagination with the following query parameters
 | `page` | number | 1 | - | Page number (1-indexed) |
 | `pageSize` | number | 20 | 100 | Items per page |
 
+A route can have its own default and maximum, given in its section.
+
 **Paginated Response Format:**
 ```json
 {
-  "data": [...],
-  "meta": {
+  "data": {
+    "items": [...],
     "total": 150,
     "page": 1,
     "pageSize": 20,
     "totalPages": 8
+  },
+  "meta": {
+    "timestamp": "2024-01-01T00:00:00.000Z"
   }
 }
 ```
@@ -713,29 +724,32 @@ List all users with pagination and filtering.
 **Response:**
 ```json
 {
-  "data": [
-    {
-      "id": "uuid",
-      "email": "user@example.com",
-      "displayName": "John Doe",
-      "profileImageUrl": "https://...",
-      "providerDisplayName": "John Doe",
-      "providerProfileImageUrl": "https://lh3.googleusercontent.com/...",
-      "isActive": true,
-      "createdAt": "2024-01-01T00:00:00.000Z",
-      "roles": [
-        {
-          "id": "uuid",
-          "name": "contributor"
-        }
-      ]
-    }
-  ],
-  "meta": {
+  "data": {
+    "items": [
+      {
+        "id": "uuid",
+        "email": "user@example.com",
+        "displayName": "John Doe",
+        "profileImageUrl": "https://...",
+        "providerDisplayName": "John Doe",
+        "providerProfileImageUrl": "https://lh3.googleusercontent.com/...",
+        "isActive": true,
+        "createdAt": "2024-01-01T00:00:00.000Z",
+        "roles": [
+          {
+            "id": "uuid",
+            "name": "contributor"
+          }
+        ]
+      }
+    ],
     "total": 50,
     "page": 1,
     "pageSize": 20,
     "totalPages": 3
+  },
+  "meta": {
+    "timestamp": "2024-01-01T00:00:00.000Z"
   }
 }
 ```
@@ -923,41 +937,44 @@ List allowlisted emails with pagination, filtering, and sorting.
 **Response:**
 ```json
 {
-  "data": [
-    {
-      "id": "uuid",
-      "email": "user@example.com",
-      "addedBy": {
-        "id": "uuid",
-        "email": "admin@example.com"
-      },
-      "addedAt": "2024-01-01T00:00:00.000Z",
-      "claimedBy": {
+  "data": {
+    "items": [
+      {
         "id": "uuid",
         "email": "user@example.com",
-        "displayName": "John Doe"
+        "addedBy": {
+          "id": "uuid",
+          "email": "admin@example.com"
+        },
+        "addedAt": "2024-01-01T00:00:00.000Z",
+        "claimedBy": {
+          "id": "uuid",
+          "email": "user@example.com",
+          "displayName": "John Doe"
+        },
+        "claimedAt": "2024-01-02T00:00:00.000Z",
+        "notes": "New team member"
       },
-      "claimedAt": "2024-01-02T00:00:00.000Z",
-      "notes": "New team member"
-    },
-    {
-      "id": "uuid",
-      "email": "pending@example.com",
-      "addedBy": {
+      {
         "id": "uuid",
-        "email": "admin@example.com"
-      },
-      "addedAt": "2024-01-03T00:00:00.000Z",
-      "claimedBy": null,
-      "claimedAt": null,
-      "notes": null
-    }
-  ],
-  "meta": {
+        "email": "pending@example.com",
+        "addedBy": {
+          "id": "uuid",
+          "email": "admin@example.com"
+        },
+        "addedAt": "2024-01-03T00:00:00.000Z",
+        "claimedBy": null,
+        "claimedAt": null,
+        "notes": null
+      }
+    ],
     "total": 100,
     "page": 1,
     "pageSize": 20,
     "totalPages": 5
+  },
+  "meta": {
+    "timestamp": "2024-01-01T00:00:00.000Z"
   }
 }
 ```
@@ -1320,7 +1337,7 @@ The declared `size` must be within `MAX_FILE_SIZE`. The type is the one the file
 
 `POST /api/storage/objects/:id/upload/complete`
 
-**Requires Authentication** - Finalize multipart upload after all parts are uploaded.
+**Requires Authentication** - Finalize multipart upload after all parts are uploaded. Answers **201**.
 
 The stored file is then checked: its size against `MAX_FILE_SIZE` and the declared size, and its leading bytes against the type the upload was started with. Errors: 400 `FILE_SIZE_MISMATCH` or `UPLOAD_NOT_FOUND`, 413 `FILE_TOO_LARGE`, 415 `FILE_TYPE_NOT_ALLOWED`. A refused upload is removed from storage, its record deleted (kept as `failed` when storage cannot delete it) and audited `storage:upload:rejected`.
 
@@ -1355,7 +1372,14 @@ The stored file is then checked: its size against `MAX_FILE_SIZE` and the declar
 
 **Requires Authentication** - Cancel an in-progress upload and clean up resources.
 
-**Response:** HTTP 204 No Content
+**Response:** HTTP 200
+```json
+{
+  "meta": {
+    "timestamp": "2024-01-01T00:00:00.000Z"
+  }
+}
+```
 
 ---
 
@@ -1815,7 +1839,7 @@ Delete the listed semantic models first, or wait for the live run to end (or can
 
 #### POST /connections/test
 
-**Requires:** `connections:test` permission - Test connection parameters without saving.
+**Requires:** `connections:test` permission - Test connection parameters without saving. Answers **201**, whether the test succeeds or fails.
 
 **Request Body:**
 ```json
@@ -1865,7 +1889,7 @@ A successful PostgreSQL test also returns `database`, the database it opened. Wi
 
 #### POST /connections/:id/test
 
-**Requires:** `connections:test` permission - Test an existing saved connection.
+**Requires:** `connections:test` permission - Test an existing saved connection. Answers **201**, whether the test succeeds or fails.
 
 **Parameters:**
 - `id` (UUID) - Connection ID
@@ -2100,17 +2124,19 @@ Upload a CSV or Excel file and turn it into queryable tables. Spec: [`docs/specs
 |---|---|---|---|
 | POST | `/data-imports/upload` | `data_imports:write` | `multipart/form-data` with `file` (`.csv`, `.xlsx`, `.xls`, at most 100 MB) and optional `name`. Creates a `draft` import; 400 unsupported type, too large or no file |
 | GET | `/data-imports` | `data_imports:read` | `page`, `pageSize` (20, at most 100), `search`, `status` (`draft`, `pending`, `importing`, `ready`, `partial`, `failed`), `sortBy` (`createdAt`, `name`, `status`, `sourceFileType`), `sortOrder` |
-| GET | `/data-imports/:id` | `data_imports:read` | 404 unknown |
+| GET | `/data-imports/:id` | `data_imports:read` | With `liveRun`: its `pending` or running run, or `null`; 404 unknown |
 | GET | `/data-imports/:id/preview` | `data_imports:read` | The parse result stored at upload |
-| POST | `/data-imports/:id/preview` | `data_imports:read` | Excel sheet or range preview, `{ sheetName, range?, hasHeader?, limit? }` (50, at most 200); stores nothing; 400 for a CSV |
+| POST | `/data-imports/:id/preview` | `data_imports:read` | Excel sheet or range preview, `{ sheetName, range?, hasHeader?, limit? }` (50, at most 200); stores nothing; 201; 400 for a CSV |
 | PATCH | `/data-imports/:id` | `data_imports:write` | `{ name?, config? }`: CSV options and columns, or `sheets[]` |
 | DELETE | `/data-imports/:id` | `data_imports:delete` | 204 |
 | GET | `/data-imports/:id/runs` | `data_imports:read` | Runs of an import, paged |
-| POST | `/data-imports/runs` | `data_imports:write` | `{ importId }`. 409 when the import's status does not allow a run |
-| GET | `/data-imports/runs/:runId` | `data_imports:read` | Run status; 404 |
-| POST | `/data-imports/runs/:runId/cancel` | `data_imports:write` | 400 when the run has ended |
+| POST | `/data-imports/runs` | `data_imports:write` | `{ importId }`. 409 `IMPORT_RUN_IN_PROGRESS` while a run of the import is live (`details.runId`); 404 unknown import |
+| GET | `/data-imports/runs/:runId` | `data_imports:read` | Run status; `progress` is `{ phase, tablesDone, tablesTotal, rowsDone }`, with `code` on a failed run; 404 |
+| POST | `/data-imports/runs/:runId/cancel` | `data_imports:write` | 202 with the cancelled run; the work stops before its next table or phase. 409 `IMPORT_RUN_NOT_LIVE` when the run has ended |
 | DELETE | `/data-imports/runs/:runId` | `data_imports:delete` | 204; failed or cancelled runs only (400) |
-| POST | `/data-imports/runs/:runId/stream` | `data_imports:write` | Executes the run and streams SSE events. 400 for a `completed`, `failed` or `cancelled` run, 409 when another process already runs it |
+| POST | `/data-imports/runs/:runId/stream` | `data_imports:write` | Executes the run and streams SSE events. Closing the connection does not stop the import. 400 for a `completed`, `failed` or `cancelled` run, 409 `IMPORT_RUN_ALREADY_EXECUTING` when the run is already executing |
+
+The stream's `run_error` is `{ type, data: { code, message }, timestamp }` with `code` `import_failed`, `no_table_converted` (none of the tables could be converted), `cancelled` or `interrupted` ([details](specs/DATA_IMPORT.md#sse-streaming)).
 
 A run that the API stopped working on (restart or crash), or whose stream was not requested within 10 minutes, ends `failed` with its import; `progress.code` is `interrupted` or `abandoned` ([details](specs/DATA_IMPORT.md#interrupted-and-abandoned-runs-819)).
 
@@ -2347,7 +2373,7 @@ The LLM providers API allows administrators to configure and manage AI model pro
 
 #### POST /llm/providers/:id/test
 
-**Requires:** `llm_providers:write` permission (Admin) - Test connectivity to a configured LLM provider by sending a minimal request.
+**Requires:** `llm_providers:write` permission (Admin) - Test connectivity to a configured LLM provider by sending a minimal request. Answers **201**, whether the test succeeds or fails.
 
 **Path Parameters:**
 | Parameter | Type | Description |
@@ -2357,16 +2383,20 @@ The LLM providers API allows administrators to configure and manage AI model pro
 **Response:**
 ```json
 {
-  "success": true,
-  "message": "Connection successful"
+  "data": {
+    "success": true,
+    "message": "Connection successful"
+  }
 }
 ```
 
 **Failure Response:**
 ```json
 {
-  "success": false,
-  "message": "Authentication failed: invalid API key"
+  "data": {
+    "success": false,
+    "message": "Authentication failed: invalid API key"
+  }
 }
 ```
 
@@ -2408,7 +2438,7 @@ Every stored model is validated against the vendored official Ossie 0.1.1 JSON S
 - Fatal structural checks: a relationship to a missing dataset, relationship or primary-key columns that name no field, duplicate dataset, field, relationship or metric names, a `primary_key` that is not an array. A column that differs from a field only in letter case is fixed automatically.
 - `GET /semantic-models/runs/:runId`, `POST /semantic-models/runs/:runId/cancel` and `GET /semantic-models/:id/runs` return `cachedTokens` (prompt tokens read from the provider's cache, or `null`) and `report` on each run (`null` on runs recorded before SMQ.2): `{ version: 1, outcome, datasets: { selected, generated, failed[] }, relationships, metrics, validation: { fatal, warnings, autoFixes }, review: { ran, skippedReason?, findings }, phases[] }`.
 - `POST /semantic-models/runs/:runId/stream` (SSE): a model with a fatal issue, structural or Ossie schema (`validation.fatal` entries `Ossie schema: <pointer> <message>`), ends the run as `failed`, **no `ready` model is saved**, and the stream sends `run_error` `{ message, report }`. A context that does not fit the model ends the run with `run_error` `{ message, code: "CONTEXT_EXCEEDS_MODEL_WINDOW", details }` ([context size](#generation-context-size)). Otherwise `run_complete` `{ semanticModelId, tokensUsed, failedTables, report, duration }`. A run that the API stopped working on (restart or crash), or whose stream was not requested within 10 minutes, ends `failed` with `report.outcome` `interrupted` or `abandoned` ([details](specs/SEMANTIC-MODELS.md#interrupted-and-abandoned-runs-819)).
-- `POST /semantic-models/runs/:runId/cancel` (`semantic_models:generate`; 400 unless the run is `pending`, `planning` or `executing`) sets the run to `cancelled` and stops it (SMQ.14): the stream reads the status every 2 seconds, aborts the graph, sends `run_cancelled` `{ message }` and ends. No model is saved, the run stays `cancelled` (never turned into `completed` or `failed`) and has no report. A person can reopen a running run by polling `GET /semantic-models/runs/:runId` (its `progress` holds the current step, percent, tables done and tokens); the stream is not called again, since calling it starts the run.
+- `POST /semantic-models/runs/:runId/cancel` (`semantic_models:generate`; 201; 400 unless the run is `pending`, `planning` or `executing`) sets the run to `cancelled` and stops it (SMQ.14): the stream reads the status every 2 seconds, aborts the graph, sends `run_cancelled` `{ message }` and ends. No model is saved, the run stays `cancelled` (never turned into `completed` or `failed`) and has no report. A person can reopen a running run by polling `GET /semantic-models/runs/:runId` (its `progress` holds the current step, percent, tables done and tokens); the stream is not called again, since calling it starts the run.
 
 `pointer` is a JSON Pointer into the document; `message` never contains a value from it. Models stored before SMQ.4 are converted once with `node scripts/backfill-semantic-model-extensions.mjs [--dry-run]`.
 
@@ -3868,11 +3898,12 @@ Full behaviour: [`docs/specs/DATA_AGENT.md`](specs/DATA_AGENT.md). All routes ar
 |---|---|---|---|
 | POST | `/chats` | `data_agent:write` | Create a chat for a ready ontology |
 | GET | `/chats` | `data_agent:read` | Own chats, paginated |
-| GET | `/chats/:id` | `data_agent:read` | Chat with messages |
+| GET | `/chats/:id` | `data_agent:read` | Chat with `ontology` (`name`, `status`, `dataAgentEnabled`) and `messages`; assistant messages carry `feedback` (not in benchmark chats) |
 | PATCH | `/chats/:id` | `data_agent:write` | Rename |
 | DELETE | `/chats/:id` | `data_agent:delete` | 204 |
 | POST | `/chats/:id/messages` | `data_agent:write` | Creates the user message and a pending assistant message. Body `{ content, mode? }`: `mode` is `standard` (default) or `deep_research` (DA4.15) |
-| POST | `/chats/:chatId/messages/:messageId/stream` | `data_agent:write` | Runs the agent and streams SSE events (below); a `deep_research` message runs the research graph |
+| POST | `/chats/:chatId/messages/:messageId/stream` | `data_agent:write` | Runs the agent and streams SSE events (below); a `deep_research` message runs the research graph. 409 `ANSWER_IN_PROGRESS` when the message is claimed or has ended |
+| POST | `/chats/:chatId/messages/:messageId/stop` | `data_agent:write` | Chat owner: stop an answer that is being written; it ends `cancelled` (below) |
 | POST | `/chats/:chatId/messages/:messageId/answer-now` | `data_agent:write` | Chat owner: stop a running Deep research answer and write the report from what it found (below) |
 | GET | `/features` | `data_agent:read` | Which Data Agent features are on (below) |
 | GET | `/chats/:chatId/messages/:messageId/traces` | `data_agent:read` | LLM traces of one answer, ordered by call index |
@@ -3905,7 +3936,7 @@ The caller's own chats, paginated. Benchmark trial chats (`benchmark_id` set) an
 }
 ```
 
-`lastAnswer` (HOME.8) is the outcome of the chat's last assistant message, or `null` for a chat with no answer yet. It has the same shape and rules as `recentChats[].lastAnswer` of [`GET /home/summary`](#get-homesummary) (`status`: `running`, `answered`, `cannot_answer`, `clarification`, `failed`; `mode`: `standard` or `deep_research`; `verified`; `caveatCount`). It is derived from the message's status and metadata only; neither the message text nor its metadata is returned. The last answers of the whole page are read in the same query as the chats (no query per chat).
+`lastAnswer` (HOME.8) is the outcome of the chat's last assistant message, or `null` for a chat with no answer yet. It has the same shape and rules as `recentChats[].lastAnswer` of [`GET /home/summary`](#get-homesummary) (`status`: `running`, `answered`, `cannot_answer`, `clarification`, `failed`, `stopped`; `mode`: `standard` or `deep_research`; `verified`; `caveatCount`). It is derived from the message's status and metadata only; neither the message text nor its metadata is returned. The last answers of the whole page are read in the same query as the chats (no query per chat).
 
 #### Activity events and the model call time limit (DA5.1)
 
@@ -3913,7 +3944,7 @@ Specified in [`docs/specs/DATA_AGENT.md`](specs/DATA_AGENT.md) section 11.
 
 - **Stream.** The stream sends `activity` events: `{ "type": "activity", "phase": "router", "kind": "llm_field", "detail": { "callIndex": 0, "field": "route", "summary": "simple" }, "atMs": 812 }`, with `subQuestionId` inside a Deep research sub-question. Kinds: `context_read`, `datasets_found`, `joins_resolved`, `examples_matched`, `llm_sent`, `llm_first_token`, `llm_thinking`, `llm_field`, `llm_slow`, `llm_retry`, `llm_timeout`, and in Deep research `concept_lookup`, `data_located`, `combine_started`, `corroboration_checked`. `detail` holds names, counts, enum values and timings, never SQL text or a value. Off with `dataAgent.activity.enabled: false`.
 - **Time limit.** When a model call's last attempt passes `dataAgent.llm.callTimeoutSeconds`, the stream sends `activity` `llm_timeout`, then `message_error` `{ "code": "llm_timeout", "phase": "router", "message": "The model did not reply within 120 s while understanding the question. No answer was produced. Please try again." }`; the message is stored `failed` with `metadata.error` and `metadata.reason` `llm_timeout`, `failedPhase` and `limitSeconds`.
-- **Stored.** `metadata.activity` (at most 200 events) on a finished message, for the owner only: not on benchmark trials, not in `GET /data-agent/share/:shareToken`, not in the MCP `ask_question` result.
+- **Stored.** `metadata.activity` (at most 200 events) on a finished message, and on one that is still `generating` (written when the phase changes, at most once a second, #817), for the owner only: not on benchmark trials, not in `GET /data-agent/share/:shareToken`, not in the MCP `ask_question` result.
 
 #### Deep research (DA4.15)
 
@@ -3991,7 +4022,7 @@ Benchmark trial chats are excluded from all three. The list and the export also 
 |---|---|
 | `from` | ISO 8601 date and time with a time zone (`Z` or an offset). Answers created at or after it (inclusive) |
 | `to` | the same form. Answers created before it (exclusive). Must be after `from` |
-| `outcome` | `answer`, `clarification`, `cannot_answer`, `error` |
+| `outcome` | `answer`, `clarification`, `cannot_answer`, `error`, `stopped` |
 | `mode` | `standard`, `deep_research` |
 | `rating` | `up`, `down`, `none` (no feedback). An answer with any `down` feedback is `down`; else any `up` makes it `up` |
 | `signal` | one signal code: `repair_used`, `fallback_taken`, `stream_fallback`, `llm_retry`, `llm_timeout`, `slow_call`, `result_truncated`, `guard_fired`, `check_inconclusive`, `clarification_asked`, `cannot_answer`, `budget_exhausted` |
@@ -4016,7 +4047,7 @@ Benchmark trial chats are excluded from all three. The list and the export also 
 | `messageId`, `chatId`, `userId` | ids; `userId` is the chat's owner |
 | `createdAt` | when the answer was created |
 | `mode` | `standard` or `deep_research` |
-| `outcome` | `answer`, `clarification`, `cannot_answer`, `error` |
+| `outcome` | `answer`, `clarification`, `cannot_answer`, `error`, `stopped` |
 | `status` | the stored message status |
 | `tier` | routing tier, or null |
 | `durationMs` | or null |
@@ -4105,7 +4136,7 @@ The chat owner rates a finished assistant message. One feedback per message and 
 
 #### Answer audit (DA4.18)
 
-Every assistant message that ends, in the web chat or through the MCP `ask_question` tool, writes one audit event `data_agent.answer_completed` (`targetType: data_chat_message`, actor: the chat owner) with `{ chatId, messageId, ontologyId, mode, outcome, tier, llmCalls, durationMs }`. `mode` is `standard` or `deep_research`; `outcome` `answer`, `clarification`, `cannot_answer` or `error`; `tier` the routing tier (or null). Never the question, the answer, SQL or a value. Benchmark trial chats are not audited; a failed audit write never fails the answer. An answer ended as [interrupted or abandoned](specs/DATA_AGENT.md#interrupted-answers-819) writes `data_agent.answer_interrupted` instead (no actor; `{ messageId, chatId, ontologyId, code }`).
+Every assistant message that ends, in the web chat or through the MCP `ask_question` tool, writes one audit event `data_agent.answer_completed` (`targetType: data_chat_message`, actor: the chat owner) with `{ chatId, messageId, ontologyId, mode, outcome, tier, llmCalls, durationMs }`. `mode` is `standard` or `deep_research`; `outcome` `answer`, `clarification`, `cannot_answer`, `error` or `stopped`; `tier` the routing tier (or null). Never the question, the answer, SQL or a value. Benchmark trial chats are not audited; a failed audit write never fails the answer. An answer ended as [interrupted or abandoned](specs/DATA_AGENT.md#interrupted-answers-819) writes `data_agent.answer_interrupted` instead (no actor; `{ messageId, chatId, ontologyId, code }`). An accepted [stop](#post-data-agentchatschatidmessagesmessageidstop) also writes `data_agent.answer_stopped` (actor: the person who stopped it; `{ chatId, messageId }`).
 
 #### Data Agent settings
 Behaviour of the agent is tuned through `PUT` and `PATCH /api/system-settings` (`system_settings:write`):
@@ -4138,6 +4169,16 @@ Run the agent for a pending assistant message and stream its progress as Server-
 
 **Permission:** `data_agent:write` (chat owner)
 
+**Refused before the stream opens** (a plain JSON response, #817):
+
+| Status | When | The message |
+|--------|------|-------------|
+| 404 | The chat is unknown or belongs to another user | unchanged |
+| 409 `ONTOLOGY_NOT_AVAILABLE` | The chat's ontology is switched off or being deleted | ends `failed` with `metadata.error` `setup_failed`, unless another request already claimed it |
+| 409 `ANSWER_IN_PROGRESS` | Another request claimed the message, it has ended, or it is not a message of this chat | unchanged. Read the chat (`GET /data-agent/chats/:id`) to follow it |
+
+**An answer that cannot start (#817).** When the request ends after the claim without an answer, the message is stored `failed`, with a sentence as its content and a code in `metadata.error`: `no_user_message` (the chat holds no question) or `setup_failed` (anything else that stopped the run before it could store its own end, such as an ontology that is not ready). The open stream sends `message_error`.
+
 **Answer events (DA2.10):**
 
 | Event | Payload | Notes |
@@ -4145,7 +4186,7 @@ Run the agent for a pending assistant message and stream its progress as Server-
 | `step_result` | `{ stepId, columns: string[], rows: (string\|number\|boolean\|null)[][], rowCount, truncated }` | Sent as soon as a SQL step's query returns. `rows` holds at most the first 50 rows; `rowCount` is the full count and `truncated` is true when rows were cut. Values are JSON-safe (big integers and dates as strings). |
 | `message_chunk` | `{ content: string }` | A text delta of the answer as the Explainer writes it. Concatenated in order, the deltas equal the following `text`. |
 | `text` | `{ content: string }` | The full answer. Always sent, so a client that ignores `message_chunk` still works; a client that shows chunks replaces them with this (after a mid-stream fallback the deltas may be only a partial answer). |
-| `message_complete` | `{ content, metadata, status? }` | Final content and metadata, as stored. A data answer's `metadata.evidence` is the evidence receipt (DA4.4): metrics with fingerprint and `verbatim`/`adapted` usage, datasets, columns, declared joins, filters, time window, grain, queries, the verified query used, checks, caveats, and `source` (`parsed_sql` or `declared`). It is built in code from the SQL that ran and is absent on conversational, clarification and cannot-answer messages. `metadata.guards.metricConformance` is `{ checked, verbatim, adapted }`. Each step of `metadata.stepResults` that ran a query also has (DA4.21) `columns: [{ name, label, type }]` (`label`: the field's label from the dataset YAML of the context pack, else the name; `type`: `number`, `date`, `boolean` or `string`, inferred from the rows) and `sqlResult.rows` (the first 100 rows, JSON-safe); a `chartSpec` has `alternatives`, the chart types the same spec can be drawn as in the browser. All three are absent on older messages. `metadata.executedQueries` (DA4.20) lists every statement that ran, in run order: `{ id, stepId, subQuestionId, findingId, kind (answer, reconcile, probe, corroboration, combine), origin (model, compiled, repaired, code), engine (warehouse, duckdb), dialect, sql, runnableOnSource, standaloneSql?, rowCount, truncated, durationMs, executedAt, error? }`, where `sql` is exactly the text sent to the engine after any repair; the evidence receipt's `queries[].queryId` names these ids. Absent on older messages. `metadata.followUps` (DA4.22) holds at most 3 `{ text, kind }` (`drill`, `compare`, `detail`) built in code from the evidence and the context pack; absent when none can be built or `dataAgent.suggestions.enabled` is off. See `docs/specs/DATA_AGENT.md`, sections 8 and 11, and "Frontend". |
+| `message_complete` | `{ content, metadata, status? }` | Final content and metadata, as stored. `status` is `clarification_needed`, or `cancelled` for a stopped answer. A data answer's `metadata.evidence` is the evidence receipt (DA4.4): metrics with fingerprint and `verbatim`/`adapted` usage, datasets, columns, declared joins, filters, time window, grain, queries, the verified query used, checks, caveats, and `source` (`parsed_sql` or `declared`). It is built in code from the SQL that ran and is absent on conversational, clarification and cannot-answer messages. `metadata.guards.metricConformance` is `{ checked, verbatim, adapted }`. Each step of `metadata.stepResults` that ran a query also has (DA4.21) `columns: [{ name, label, type }]` (`label`: the field's label from the dataset YAML of the context pack, else the name; `type`: `number`, `date`, `boolean` or `string`, inferred from the rows) and `sqlResult.rows` (the first 100 rows, JSON-safe); a `chartSpec` has `alternatives`, the chart types the same spec can be drawn as in the browser. All three are absent on older messages. `metadata.executedQueries` (DA4.20) lists every statement that ran, in run order: `{ id, stepId, subQuestionId, findingId, kind (answer, reconcile, probe, corroboration, combine), origin (model, compiled, repaired, code), engine (warehouse, duckdb), dialect, sql, runnableOnSource, standaloneSql?, rowCount, truncated, durationMs, executedAt, error? }`, where `sql` is exactly the text sent to the engine after any repair; the evidence receipt's `queries[].queryId` names these ids. Absent on older messages. `metadata.followUps` (DA4.22) holds at most 3 `{ text, kind }` (`drill`, `compare`, `detail`) built in code from the evidence and the context pack; absent when none can be built or `dataAgent.suggestions.enabled` is off. See `docs/specs/DATA_AGENT.md`, sections 8 and 11, and "Frontend". |
 | `tool_end` (`name: "query_database"`) | `{ phase, stepId, name, result, warehouse, queryId?, executedQuery? }` | DA4.20: `queryId` and `executedQuery` (the `ExecutedQuery` above) of the statement that answered the step, so a client can list it before `message_complete`. A `tool_error` of a statement that reached the warehouse and failed carries them too. |
 
 **Answers across connections (#649).** A semantic model with several connections is answered in both modes. No new event type: the join step sends `tool_start`/`tool_end`/`tool_error` named `combine_findings`, then `tool_end` (`query_database`) and `step_result` for the joined result; the per-connection part steps send no `step_result`. `metadata` adds `sourcesUsed: [{ sourceKey, label }]` and `crossSource: true` (more than one), `sourceKey` on `stepResults[]` and `executedQueries[]` (a combine entry has `kind: "combine"`, engine `duckdb`, no `sourceKey`), and `partOf`/`combine` on steps. `metadata.cannotAnswer` is `{ reason, detail, sourceKeys? }` with `reason` one of `several_connections`, `connections_not_related`, `connection_link_not_checked`, `connection_unknown`, `cross_source_metric`, `input_truncated` or `combine_failed`. The absence of these fields means one connection. Details: `docs/specs/DATA_AGENT.md`, section 18.
@@ -4156,7 +4197,26 @@ Run the agent for a pending assistant message and stream its progress as Server-
 
 **Interrupted answers (#819).** An answer that the API stopped working on (restart or crash) is stored `failed` with `metadata.error` `interrupted`; one whose stream was not requested within 10 minutes, `abandoned`. A stream still open on an ended answer sends `message_error` `{ "code": "interrupted", "message": "Knecta restarted while this was running. Nothing is lost; try again." }`. See [`DATA_AGENT.md`](specs/DATA_AGENT.md#interrupted-answers-819).
 
+**A dropped connection** does not end the answer: the server goes on writing it. There is no resumable stream; read `GET /data-agent/chats/:id` until the message is no longer `generating`. While it is, `metadata.activity` holds the activity so far ([activity events](#activity-events-and-the-model-call-time-limit-da51)).
+
 The full list of progress events (phases, steps, tools, LLM calls) is in `docs/specs/DATA_AGENT.md`, section 11 "Events and message metadata". The stored message, shared chats and a reload show the final content only; chunks and early results are not stored.
+
+---
+
+#### POST /data-agent/chats/:chatId/messages/:messageId/stop
+Stop an answer that is being written, Standard or Deep research, on whichever API process writes it (#817). Closing the stream does not stop it.
+
+**Permission:** `data_agent:write` (chat owner). No body.
+
+**Response (202):** `{ "status": "stopping" }`
+
+The message ends with status `cancelled`. It keeps the answer text written so far, its activity, its token counts and the traces of its model calls; it has no evidence, executed queries, step results or research report. A Deep research answer usually has no text yet, unless its report was being written. The model call under way is aborted and no further model call or warehouse statement is started; a statement already running on the warehouse is not cancelled. The process that received the request stops its own run at once; another process sees the stored request within about 2 seconds. An answer that no stream request has claimed ends at once and still writes `data_agent.answer_completed` (`outcome: stopped`, `llmCalls: 0`, no duration). A stop that arrives while the finished answer is being stored can come too late: the message then ends `complete`.
+
+An open stream of the message sends `message_complete` with `status: "cancelled"`. To get a report of what a Deep research answer found, use `answer-now` instead.
+
+**Error Cases:** 404 unknown chat or another user's; 409 `ANSWER_NOT_RUNNING` (the answer has ended, is not an answer of this chat, or is a benchmark trial).
+
+Audited `data_agent.answer_stopped` (ids only).
 
 ---
 
@@ -4869,6 +4929,7 @@ Derived by `deriveLastAnswer` (`apps/api/src/data-agent/utils/derive-last-answer
 | `status` | Message state |
 |----------|---------------|
 | `running` | The run has not ended (`generating`, `pending`, `streaming`) |
+| `stopped` | `cancelled`: the owner stopped the answer (#817) |
 | `answered` | `complete` with no `cannotAnswer` and no `error` in the metadata |
 | `cannot_answer` | `complete` with `cannotAnswer` in the metadata, or the `no_datasets` end |
 | `clarification` | `clarification_needed`: the agent asked questions |
@@ -4902,21 +4963,35 @@ The response never contains a question, an SQL text, a value-index value or a co
 **Public endpoints** - Used for Kubernetes liveness/readiness probes.
 
 #### GET /health
-Full health check - includes database connectivity test. Equivalent to GET /health/ready.
+Full health check of the database and Neo4j. Equivalent to GET /health/ready.
 
 **Response:**
 ```json
 {
-  "status": "ok",
-  "timestamp": "2024-01-01T00:00:00.000Z",
-  "checks": {
-    "database": "ok"
-  }
+  "data": {
+    "status": "ok",
+    "info": { "database": { "status": "up" }, "neo4j": { "status": "up" } },
+    "error": {},
+    "details": { "database": { "status": "up" }, "neo4j": { "status": "up" } },
+    "timestamp": "2024-01-01T00:00:00.000Z"
+  },
+  "meta": { "timestamp": "2024-01-01T00:00:00.000Z" }
 }
 ```
 
 **Error Cases:**
-- 503 Service Unavailable - Database connection failed
+- 503 Service Unavailable - A dependency check failed. The body is the [error response](#error-response), with the dependencies in `details`:
+
+```json
+{
+  "statusCode": 503,
+  "code": "ERROR",
+  "message": "An unexpected error occurred",
+  "timestamp": "2024-01-01T00:00:00.000Z",
+  "path": "/api/health/ready",
+  "details": { "database": { "status": "up" }, "neo4j": { "status": "down" } }
+}
+```
 
 ---
 
@@ -4926,29 +5001,23 @@ Liveness check - always returns 200 if service is running.
 **Response:**
 ```json
 {
-  "status": "ok",
-  "timestamp": "2024-01-01T00:00:00.000Z"
+  "data": {
+    "status": "ok",
+    "timestamp": "2024-01-01T00:00:00.000Z"
+  },
+  "meta": { "timestamp": "2024-01-01T00:00:00.000Z" }
 }
 ```
 
 ---
 
 #### GET /health/ready
-Readiness check - includes database connectivity test.
+Readiness check of the database and Neo4j.
 
-**Response:**
-```json
-{
-  "status": "ok",
-  "timestamp": "2024-01-01T00:00:00.000Z",
-  "checks": {
-    "database": "ok"
-  }
-}
-```
+**Response:** as `GET /health`.
 
 **Error Cases:**
-- 503 Service Unavailable - Database connection failed
+- 503 Service Unavailable - As for `GET /health`
 
 ---
 

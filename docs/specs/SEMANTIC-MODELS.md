@@ -1346,12 +1346,15 @@ POST /api/semantic-models/runs/:runId/cancel
 
 **Permission:** `semantic_models:generate`
 
-**Response (200):**
+**Response (201):** the run (two fields shown)
 ```json
 {
   "data": {
     "id": "uuid",
     "status": "cancelled"
+  },
+  "meta": {
+    "timestamp": "2024-01-01T00:00:00.000Z"
   }
 }
 ```
@@ -4074,7 +4077,7 @@ File: `apps/api/test/semantic-models.integration.spec.ts`
 
 **POST /api/semantic-models/runs/:runId/cancel**
 - ✅ 401 if not authenticated
-- ✅ 200 with cancelled status
+- ✅ 201 with cancelled status
 - ✅ 400 if already completed
 
 **Run:**

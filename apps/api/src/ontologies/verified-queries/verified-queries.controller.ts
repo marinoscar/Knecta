@@ -25,6 +25,8 @@ import {
   validateVerifiedQuerySchema,
 } from './dto/verified-query.dto';
 import { ApiTag } from '../../openapi/api-tags';
+import { ApiData } from '../../openapi/response-schema';
+import { VerifiedQueryListSchema, VerifiedQuerySchema, VerifiedQueryValidationResultSchema } from './verified-queries.responses';
 
 const SOURCE_REFUSED = {
   status: 422,
@@ -53,7 +55,7 @@ export class VerifiedQueriesController {
   @ApiOperation({ summary: 'List verified queries' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiQuery({ name: 'status', required: false, enum: ['active', 'disabled'] })
-  @ApiResponse({ status: 200, description: 'Verified queries, active first' })
+  @ApiData(VerifiedQueryListSchema, { description: 'Verified queries, active first' })
   @ApiResponse({ status: 404, description: 'Ontology not found' })
   async list(@Param('id', ParseUUIDPipe) id: string, @Query() query: VerifiedQueryListQueryDto) {
     return this.service.list(id, query.status);
@@ -67,11 +69,12 @@ export class VerifiedQueriesController {
       'Saves a question and its SQL as verified for the ontology. An active verified query must pass the read-only validator and a warehouse dry run (400 otherwise). The question is embedded for retrieval. Audited as verified_query.created (ids and the source key only).' + SOURCE_RULE,
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiResponse({ status: 201, description: 'Verified query created' })
+  @ApiData(VerifiedQuerySchema, { status: 201, description: 'Verified query created' })
   @ApiResponse({ status: 400, description: 'Invalid body, or the SQL failed the read-only validator or the dry run' })
   @ApiResponse({ status: 403, description: 'Missing ontologies:write' })
   @ApiResponse({ status: 404, description: 'Ontology not found' })
   @ApiResponse(SOURCE_REFUSED)
+  @ApiResponse({ status: 409, description: 'ONTOLOGY_DELETING: the ontology is being deleted' })
   async create(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: CreateVerifiedQueryDto,
@@ -89,11 +92,12 @@ export class VerifiedQueriesController {
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiParam({ name: 'queryId', type: String, format: 'uuid' })
-  @ApiResponse({ status: 200, description: 'Verified query updated' })
+  @ApiData(VerifiedQuerySchema, { description: 'Verified query updated' })
   @ApiResponse({ status: 400, description: 'Invalid body, or the SQL failed the read-only validator or the dry run' })
   @ApiResponse({ status: 403, description: 'Missing ontologies:write' })
   @ApiResponse({ status: 404, description: 'Ontology or verified query not found' })
   @ApiResponse(SOURCE_REFUSED)
+  @ApiResponse({ status: 409, description: 'ONTOLOGY_DELETING: the ontology is being deleted' })
   async update(
     @Param('id', ParseUUIDPipe) id: string,
     @Param('queryId', ParseUUIDPipe) queryId: string,
@@ -112,6 +116,7 @@ export class VerifiedQueriesController {
   @ApiResponse({ status: 204, description: 'Deleted' })
   @ApiResponse({ status: 403, description: 'Missing ontologies:write' })
   @ApiResponse({ status: 404, description: 'Verified query not found' })
+  @ApiResponse({ status: 409, description: 'ONTOLOGY_DELETING: the ontology is being deleted' })
   async delete(
     @Param('id', ParseUUIDPipe) id: string,
     @Param('queryId', ParseUUIDPipe) queryId: string,
@@ -131,12 +136,13 @@ export class VerifiedQueriesController {
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiParam({ name: 'queryId', type: String, format: 'uuid' })
-  @ApiResponse({ status: 200, description: '{ validation, item }' })
+  @ApiData(VerifiedQueryValidationResultSchema, { description: '{ validation, item }' })
   @ApiResponse({ status: 403, description: 'Missing ontologies:write' })
   @ApiResponse({ status: 404, description: 'Verified query not found' })
   @ApiBody({ type: ValidateVerifiedQueryDto, required: false })
   @ApiResponse({ status: 400, description: 'Invalid request body' })
   @ApiResponse(SOURCE_REFUSED)
+  @ApiResponse({ status: 409, description: 'ONTOLOGY_DELETING: the ontology is being deleted' })
   async validate(
     @Param('id', ParseUUIDPipe) id: string,
     @Param('queryId', ParseUUIDPipe) queryId: string,

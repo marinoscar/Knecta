@@ -192,6 +192,7 @@ import type {
   HomeSummary,
   AgentMode,
   AnswerNowResponse,
+  StopAnswerResponse,
   DataAgentFeatures,
 } from '../types';
 
@@ -712,6 +713,14 @@ export async function sendDataAgentMessage(
  */
 export async function answerResearchNow(chatId: string, messageId: string): Promise<AnswerNowResponse> {
   return api.post<AnswerNowResponse>(`/data-agent/chats/${chatId}/messages/${messageId}/answer-now`, {});
+}
+
+/**
+ * Stop an answer that is being written (#817); it keeps what was written and
+ * ends as `cancelled`. 409 `ANSWER_NOT_RUNNING` when nothing writes it.
+ */
+export async function stopDataAgentAnswer(chatId: string, messageId: string): Promise<StopAnswerResponse> {
+  return api.post<StopAnswerResponse>(`/data-agent/chats/${chatId}/messages/${messageId}/stop`, {});
 }
 
 /** Data Agent switches for the chat (DA4.15): Deep research, web search, suggestions. */

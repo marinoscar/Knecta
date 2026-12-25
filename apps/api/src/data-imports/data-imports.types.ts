@@ -1,3 +1,5 @@
+import type { LeftBehindCode } from '../common/jobs/live-rows';
+
 /**
  * SSE event types emitted during import execution.
  */
@@ -12,11 +14,29 @@ export type DataImportEventType =
   | 'run_complete'
   | 'run_error';
 
+/** Why a run ended without a result: `run_error.data.code`, and `progress.code` of a failed run. */
+export type ImportRunErrorCode = 'import_failed' | 'no_table_converted' | 'cancelled' | LeftBehindCode;
+
+/** `data` of a `run_error` event. */
+export interface ImportRunError {
+  code: ImportRunErrorCode;
+  message: string;
+}
+
+/** `DataImportRun.progress`: the counts are those of the phase; `rowsDone` is the rows converted so far. */
+export type ImportRunProgress = {
+  phase: 'parsing' | 'converting' | 'uploading' | 'connecting';
+  tablesDone: number;
+  tablesTotal: number;
+  rowsDone: number;
+  /** Set when the run failed. */
+  code?: ImportRunErrorCode;
+};
+
 export interface DataImportStreamEvent {
   type: DataImportEventType;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   data?: any;
-  message?: string;
   timestamp: string;
 }
 

@@ -118,7 +118,7 @@ describe('data-agent diagnostics commands', () => {
 
   describe('argument parsing', () => {
     it.each([
-      ['--outcome', { outcome: 'nope' }, 'answer, clarification, cannot_answer, error'],
+      ['--outcome', { outcome: 'nope' }, 'answer, clarification, cannot_answer, error, stopped'],
       ['--mode', { mode: 'nope' }, 'standard, deep_research'],
       ['--rating', { rating: 'nope' }, 'up, down, none'],
       [

@@ -14,7 +14,7 @@ import { Auth } from '../auth/decorators/auth.decorator';
 import { PERMISSIONS } from '../common/constants/roles.constants';
 import { openSseStream } from '../common/sse/sse-stream';
 import { DataImportsService } from './data-imports.service';
-import { DataImportStreamEvent } from './data-imports.types';
+import { DataImportStreamEvent, ImportRunError } from './data-imports.types';
 
 /**
  * Data Imports Stream Controller
@@ -46,7 +46,7 @@ export class DataImportsStreamController {
   @ApiResponse({ status: 200, description: 'SSE stream of import events' })
   @ApiResponse({ status: 400, description: 'Run is in a terminal state' })
   @ApiResponse({ status: 404, description: 'Run not found' })
-  @ApiResponse({ status: 409, description: 'Run already executing' })
+  @ApiResponse({ status: 409, description: 'IMPORT_RUN_ALREADY_EXECUTING: follow it with GET runs/:runId' })
   async streamRun(
     @Param('runId', ParseUUIDPipe) runId: string,
     @Res() reply: FastifyReply,
@@ -67,20 +67,18 @@ export class DataImportsStreamController {
     //    Returns false if another process already claimed it.
     const claimed = await this.service.claimRun(runId);
     if (!claimed) {
-      throw new ConflictException(
-        `Run ${runId} is already being executed by another process`,
-      );
+      throw new ConflictException({
+        code: 'IMPORT_RUN_ALREADY_EXECUTING',
+        message: 'This import is already running. Its progress is on the run.',
+      });
     }
 
     // 3. The SSE stream; its frames are named after the event type.
     const { emit: sendEvent, end } = openSseStream<DataImportStreamEvent>(reply, { named: true });
 
-    // 4. AbortController for graceful cancellation on client disconnect.
-    const abortController = new AbortController();
-
+    // 4. A client that leaves stops the writing, never the import (#818).
     reply.raw.on('close', () => {
-      this.logger.log(`Client disconnected from stream for run ${runId}`);
-      abortController.abort();
+      if (!reply.raw.writableEnded) this.logger.log(`Client disconnected from stream for run ${runId}; the import goes on`);
     });
 
     try {
@@ -89,13 +87,9 @@ export class DataImportsStreamController {
       // 5. Execute the import pipeline.
       //    executeImport() emits run_start, phase_*, table_*, run_complete /
       //    run_error events via onEvent and also updates run status in the DB.
-      await this.service.executeImport(
-        runId,
-        (event) => sendEvent(event),
-        abortController.signal,
-      );
+      await this.service.executeImport(runId, sendEvent);
 
-      this.logger.log(`SSE stream completed for run ${runId}`);
+      this.logger.log(`Import run ${runId} is over`);
     } catch (error) {
       // Unexpected error outside of normal import error handling
       const errorMessage =
@@ -107,7 +101,7 @@ export class DataImportsStreamController {
 
       sendEvent({
         type: 'run_error',
-        message: errorMessage,
+        data: { code: 'import_failed', message: 'The import stopped because of an unexpected error. Try again.' } satisfies ImportRunError,
         timestamp: new Date().toISOString(),
       });
     } finally {

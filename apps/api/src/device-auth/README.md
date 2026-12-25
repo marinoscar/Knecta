@@ -23,7 +23,6 @@ device-auth/
 │   ├── device-code-response.dto.ts       # Response with device/user codes
 │   ├── device-token-request.dto.ts       # Request for polling authorization
 │   ├── device-token-response.dto.ts      # Response with JWT tokens
-│   ├── device-token-error.dto.ts         # RFC 8628 error responses
 │   ├── device-authorize-request.dto.ts   # Request to approve/deny device
 │   ├── device-authorize-response.dto.ts  # Response for authorization action
 │   ├── device-activate-response.dto.ts   # Response for activation page info

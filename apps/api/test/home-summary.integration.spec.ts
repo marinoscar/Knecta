@@ -505,6 +505,23 @@ describe('Home summary (Integration)', () => {
       });
       expect(res.body.data.recentChats[1].lastAnswer).toBeNull();
     });
+
+    it('shows a chat whose last answer was stopped as stopped (#817)', async () => {
+      const [o] = seed({ n: 1 });
+      context.prismaMock.dataChat.findMany.mockResolvedValue([
+        {
+          id: 'c1',
+          name: 'Revenue',
+          ontologyId: o.id,
+          updatedAt: new Date('2026-06-01T00:00:00Z'),
+          ontology: { name: o.name },
+          messages: [{ status: 'cancelled', metadata: {} }],
+        },
+      ]);
+      const admin = await createMockAdminUser(context);
+      const res = await request(context.app.getHttpServer()).get(URL).set(authHeader(admin.accessToken)).expect(200);
+      expect(res.body.data.recentChats[0].lastAnswer).toMatchObject({ status: 'stopped', mode: 'standard' });
+    });
   });
 
   // ==========================================================================

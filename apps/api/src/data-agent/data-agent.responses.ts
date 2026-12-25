@@ -1,0 +1,199 @@
+import { z } from 'zod';
+import { component, dateTime, openObject } from '../openapi/response-schema';
+import { OwnFeedbackSchema } from './feedback/feedback.responses';
+import { StarterQuestionSchema } from '../ontologies/ontologies.responses';
+
+export const DataAgentFeaturesSchema = component(
+  'DataAgentFeatures',
+  z.object({
+    webSearch: z.object({
+      enabled: z.boolean(),
+    }),
+    suggestions: z.object({
+      enabled: z.boolean(),
+    }),
+    diagnostics: z.object({
+      enabled: z.boolean(),
+    }).describe('Whether the diagnostics downloads are on (`dataAgent.diagnostics.enabled`).'),
+  }),
+);
+
+export const StarterQuestionsSchema = component(
+  'StarterQuestions',
+  z.object({
+    ontologyId: z.string(),
+    questions: z.array(StarterQuestionSchema),
+  }),
+);
+
+export const DataAgentPreferenceSchema = component(
+  'DataAgentPreference',
+  z.object({
+    id: z.string(),
+    value: z.string(),
+    createdAt: dateTime(),
+    updatedAt: dateTime(),
+    userId: z.string(),
+    key: z.string(),
+    ontologyId: z.string().nullable(),
+    source: z.string(),
+  }),
+);
+
+export const SharedChatSchema = component(
+  'SharedChat',
+  z.object({
+    chatName: z.string(),
+    ontologyName: z.string(),
+    sharedAt: z.string(),
+    messages: z.array(z.object({
+      role: z.string(),
+      content: z.string(),
+      status: z.string(),
+      createdAt: dateTime(),
+      metadata: openObject('What the agent recorded with the message: tier, evidence, caveats, charts and usage. Its keys depend on the mode, the outcome and the version that wrote it.').nullable(),
+      traces: z.array(z.object({
+        provider: z.string(),
+        model: z.string(),
+        promptTokens: z.number(),
+        completionTokens: z.number(),
+        totalTokens: z.number(),
+        phase: z.string(),
+        callIndex: z.number(),
+        stepId: z.number().nullable(),
+        purpose: z.string(),
+        durationMs: z.number(),
+        timeToFirstTokenMs: z.number().nullable(),
+      })),
+    })),
+  }),
+);
+
+export const DataAgentChatSchema = component(
+  'DataAgentChat',
+  z.object({
+    id: z.string(),
+    createdAt: dateTime(),
+    updatedAt: dateTime(),
+    name: z.string(),
+    llmProvider: z.string().nullable(),
+    ontologyId: z.string(),
+    webSearchEnabled: z.boolean().nullable(),
+    ownerId: z.string(),
+    benchmarkId: z.string().nullable(),
+  }),
+);
+
+export const LastAnswerSchema = component(
+  'LastAnswer',
+  z.object({
+    status: z.enum(['failed', 'running', 'clarification', 'cannot_answer', 'answered', 'stopped']).describe('`stopped`: the owner stopped the answer.'),
+    mode: z.enum(['deep_research', 'standard']),
+    verified: z.boolean().describe('True only when the metadata records that a verified query was used (`verifiedQueryUsed`).'),
+    caveatCount: z.number().describe('Number of caveats recorded in the metadata (`caveats`).'),
+  }),
+);
+
+export const DataAgentChatListItemSchema = component(
+  'DataAgentChatListItem',
+  z.object({
+    lastAnswer: LastAnswerSchema.nullable(),
+    ontology: z.object({
+      status: z.enum(['ready', 'failed', 'creating', 'deleting']),
+      name: z.string(),
+      dataAgentEnabled: z.boolean(),
+    }),
+    id: z.string(),
+    createdAt: dateTime(),
+    updatedAt: dateTime(),
+    name: z.string(),
+    llmProvider: z.string().nullable(),
+    ontologyId: z.string(),
+    webSearchEnabled: z.boolean().nullable(),
+    ownerId: z.string(),
+    benchmarkId: z.string().nullable(),
+  }),
+);
+
+export const DataAgentChatPageSchema = component(
+  'DataAgentChatPage',
+  z.object({
+    items: z.array(DataAgentChatListItemSchema),
+    total: z.number(),
+    page: z.number(),
+    pageSize: z.number(),
+    totalPages: z.number(),
+  }),
+);
+
+export const DataAgentMessageSchema = component(
+  'DataAgentMessage',
+  z.object({
+    id: z.string(),
+    status: z.string(),
+    createdAt: dateTime(),
+    role: z.string(),
+    chatId: z.string(),
+    content: z.string(),
+    metadata: openObject('What the agent recorded with the message: tier, evidence, caveats, charts and usage. Its keys depend on the mode, the outcome and the version that wrote it.').nullable(),
+  }),
+);
+
+export const DataAgentChatDetailSchema = component(
+  'DataAgentChatDetail',
+  z.object({
+    id: z.string(),
+    createdAt: dateTime(),
+    updatedAt: dateTime(),
+    name: z.string(),
+    llmProvider: z.string().nullable(),
+    ontologyId: z.string(),
+    webSearchEnabled: z.boolean().nullable(),
+    ownerId: z.string(),
+    benchmarkId: z.string().nullable(),
+    ontology: z.object({
+      name: z.string(),
+      status: z.enum(['ready', 'failed', 'creating', 'deleting']),
+      dataAgentEnabled: z.boolean(),
+    }),
+    messages: z.array(DataAgentMessageSchema.extend({
+      feedback: OwnFeedbackSchema.nullable().optional().describe('Your rating of an assistant message, null without one. Absent on user messages and in benchmark chats.'),
+    })),
+  }),
+);
+
+export const SentMessageSchema = component(
+  'SentMessage',
+  z.object({
+    userMessage: DataAgentMessageSchema,
+    assistantMessage: DataAgentMessageSchema,
+  }),
+);
+
+export const ChatShareSchema = component(
+  'ChatShare',
+  z.object({
+    id: z.string(),
+    shareToken: z.string(),
+    shareUrl: z.string(),
+    expiresAt: dateTime().nullable(),
+    isActive: z.boolean(),
+    viewCount: z.number(),
+    createdAt: dateTime(),
+  }),
+);
+
+export const StopAnswerResultSchema = component(
+  'StopAnswerResult',
+  z.object({
+    status: z.literal('stopping').describe('The request is stored; the message ends with status `cancelled`.'),
+  }),
+);
+
+export const AnswerNowResultSchema = component(
+  'AnswerNowResult',
+  z.object({
+    messageId: z.string(),
+    status: z.literal('stopping'),
+  }),
+);

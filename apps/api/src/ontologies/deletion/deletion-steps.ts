@@ -60,6 +60,9 @@ export interface DeletionView {
   canRetry?: boolean;
 }
 
+/** The view of a row read with `updatedAt`, as the routes do. */
+type FullDeletionView = DeletionView & Required<Pick<DeletionView, 'updatedAt' | 'canCancel' | 'canRetry'>>;
+
 export const initialDeletionSteps = (): DeletionStep[] =>
   DELETION_STEP_KEYS.map((key) => ({ key, state: 'waiting', done: 0, total: null, errorCode: null }));
 
@@ -125,6 +128,8 @@ export function deletionStepIndex(steps: DeletionStep[]): number {
 }
 
 /** The API view of a stored deletion; null when the ontology is not being deleted. It cannot be cancelled; one that stopped can go on. */
+export function toDeletionView(row: (DeletionRow & { updatedAt: Date }) | null | undefined): FullDeletionView | null;
+export function toDeletionView(row: DeletionRow | null | undefined): DeletionView | null;
 export function toDeletionView(row: DeletionRow | null | undefined): DeletionView | null {
   if (!row) return null;
   const steps = parseDeletionSteps(row.steps);

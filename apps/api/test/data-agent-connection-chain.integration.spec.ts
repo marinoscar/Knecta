@@ -38,6 +38,8 @@ describe('Data Agent Connection Chain — databaseName Threading (Integration)',
   beforeEach(async () => {
     resetPrismaMock();
     setupBaseMocks();
+    // The run renews the sign of life of its answer (#819)
+    context.prismaMock.dataChatMessage.updateMany.mockResolvedValue({ count: 1 });
   });
 
   // ==========================================================================

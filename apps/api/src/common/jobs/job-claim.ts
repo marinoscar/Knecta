@@ -77,6 +77,11 @@ export class JobClaim<W = undefined> {
     return this.controller.signal;
   }
 
+  /** This process works on the job no more. */
+  get isClosed(): boolean {
+    return this.closed;
+  }
+
   /** Why the work must stop; null while it may go on. */
   get stopReason(): JobClaimLostError | JobCancelledError | null {
     return this.reason;

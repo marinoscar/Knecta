@@ -91,18 +91,17 @@ describe('JobSweep', () => {
 
   it('takes rows from a generator one after the other', async () => {
     const order: string[] = [];
+    const jobs = type([], {
+      findAbandoned: async function* () {
+        for (const id of ['a', 'b']) {
+          order.push(`found ${id}`);
+          yield { id };
+        }
+      },
+      recover: async ({ id }) => (order.push(`recovered ${id}`), true),
+    });
     const swept = sweep();
-    swept.register(
-      type([], {
-        findAbandoned: async function* () {
-          for (const id of ['a', 'b']) {
-            order.push(`found ${id}`);
-            yield { id };
-          }
-        },
-        recover: async ({ id }) => (order.push(`recovered ${id}`), true),
-      }),
-    );
+    swept.register(jobs);
     await swept.sweep('imports');
     expect(order).toEqual(['found a', 'recovered a', 'found b', 'recovered b']);
   });

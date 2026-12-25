@@ -98,6 +98,9 @@ export interface BuildView {
   canRetry?: boolean;
 }
 
+/** The view of a row read with `updatedAt`, as the routes do. */
+type FullBuildView = BuildView & Required<Pick<BuildView, 'updatedAt' | 'startedBy' | 'canCancel' | 'canRetry'>>;
+
 export const initialSteps = (): BuildStep[] =>
   BUILD_STEP_KEYS.map((key) => ({ key, state: 'waiting', done: 0, total: 0, errorCode: null }));
 
@@ -131,6 +134,8 @@ export const buildStepIndex = (status: BuildStatus, steps: BuildStep[]): number 
  * build cannot be cancelled; one that ended short can be retried, unless its
  * ontology is being deleted.
  */
+export function toBuildView(row: (BuildRow & { updatedAt: Date }) | null | undefined, ontologyStatus?: string): FullBuildView | null;
+export function toBuildView(row: BuildRow | null | undefined, ontologyStatus?: string): BuildView | null;
 export function toBuildView(row: BuildRow | null | undefined, ontologyStatus?: string): BuildView | null {
   if (!row) return null;
   const steps = parseSteps(row.steps);
