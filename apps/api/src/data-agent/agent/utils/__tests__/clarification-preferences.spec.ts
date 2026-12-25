@@ -251,6 +251,54 @@ describe('preferencesFromClarification', () => {
     ]);
   });
 
+  describe('a question that offers readings (#961)', () => {
+    const options = [
+      { label: 'Net revenue', interpretation: 'Revenue without cancelled orders' },
+      { label: 'Gross revenue', interpretation: 'Revenue including cancelled orders' },
+    ];
+    const reading = { question: 'Which reading do you mean?', assumption: options[0].interpretation, options };
+
+    it.each([
+      'Use the first option.',
+      'Gross revenue: Revenue including cancelled orders',
+      'Q\n\nClarification: Gross revenue: Revenue including cancelled orders',
+      'only the north region',
+      'Use your assumptions.',
+      'Q\n\nProceed with these assumptions: Revenue without cancelled orders',
+    ])('stores nothing for the reply %j', (reply) => {
+      expect(preferencesFromClarification([reading], reply)).toEqual([]);
+    });
+
+    it('still captures a question without options, or with an empty list', () => {
+      const plain = { question: 'Which date field?', assumption: 'order date' };
+      expect(preferencesFromClarification([plain], 'ship date')).toEqual([
+        { key: 'Which date field?', value: 'ship date', source: 'auto_captured' },
+      ]);
+      expect(preferencesFromClarification([{ ...plain, options: [] } as typeof plain], 'ship date')).toEqual([
+        { key: 'Which date field?', value: 'ship date', source: 'auto_captured' },
+      ]);
+    });
+
+    it('keeps the other questions in their place', () => {
+      const date = { question: 'Which date field?', assumption: 'order date' };
+      const currency = { question: 'Which currency?', assumption: 'USD' };
+      expect(preferencesFromClarification([date, reading, currency], '1. ship date\n2. the second\n3. EUR')).toEqual([
+        { key: 'Which date field?', value: 'ship date', source: 'auto_captured' },
+        { key: 'Which currency?', value: 'EUR', source: 'auto_captured' },
+      ]);
+      expect(preferencesFromClarification([date, reading, currency], 'ship date\nthe second\nEUR')).toEqual([
+        { key: 'Which date field?', value: 'ship date', source: 'auto_captured' },
+        { key: 'Which currency?', value: 'EUR', source: 'auto_captured' },
+      ]);
+      expect(preferencesFromClarification([date, reading], 'ship date and gross')).toEqual([
+        { key: 'Which date field?', value: 'ship date and gross', source: 'auto_captured' },
+      ]);
+      expect(preferencesFromClarification([date, reading], 'go ahead')).toEqual([
+        { key: 'Which date field?', value: 'order date', source: 'auto_assumed' },
+      ]);
+    });
+  });
+
   it('returns an empty list for no questions', () => {
     expect(preferencesFromClarification([], 'Q\n\nClarification: x')).toEqual([]);
     expect(preferencesFromClarification([], 'Q\n\nProceed with these assumptions: x')).toEqual([]);
@@ -285,6 +333,16 @@ describe('matchClarificationOption (#961)', () => {
     ['Yes, the second', gross],
     ['Clarification: #3', paid],
     ['number 3', paid],
+    ['number 2', gross],
+    ['option no. 2', gross],
+    ['option no 2', gross],
+    ['Option No. 2, please', gross],
+    ['opcion n 2', gross],
+    ['no. 2', gross],
+    ['No.2', gross],
+    ['n° 2', gross],
+    ['nº 2', gross],
+    ['numero 3', paid],
     ['the last one', paid],
     ['la segunda', gross],
     ['usa la primera opcion', net],
@@ -341,6 +399,14 @@ describe('matchClarificationOption (#961)', () => {
   ])('gives null for free text: %j', (reply) => {
     expect(match(reply)).toBeNull();
   });
+
+  // A rejection is not a pick: "no" and "n" count as "number" only with a mark or after the noun, before a digit
+  it.each(['no one', 'No one.', 'no 2', 'none', 'no', 'no first', 'no, the second', 'n 2', 'no. second', 'option no one', 'no the 2'])(
+    'does not read a rejection as a position: %j',
+    (reply) => {
+      expect(match(reply)).toBeNull();
+    },
+  );
 
   it('gives null without options', () => {
     for (const reply of ['1', 'Use your assumptions.', 'Net revenue']) {

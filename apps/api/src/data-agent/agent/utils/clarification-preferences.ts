@@ -221,17 +221,21 @@ const ORDINAL_NOUN = '(?:option|reading|interpretation|alternative|choice|one|op
 const ORDINAL_REPLY = new RegExp(
   '^(?:(?:i (?:mean|want|choose|pick|prefer|d like)|use|take|pick|choose|select|go with|with|usa|use|elijo|escojo|quiero|prefiero) )?' +
     '(?:the |la |el )?' +
-    `(?:${ORDINAL_NOUN} )?(?:number |no |numero |n )?` +
+    // "no" and "n" are a number prefix only after the noun and before a digit: "no one" and "no 2" reject, they pick nothing
+    `(?:${ORDINAL_NOUN} (?:number |numero |no (?=\\d)|n (?=\\d))?|number |numero )?` +
     '([\\p{L}\\p{N}]+)' +
     `(?: ${ORDINAL_NOUN})?` +
     '(?: please| por favor)?$',
   'u',
 );
 
+const NUMBER_ABBREVIATION = /(^|[^\p{L}\p{N}])(?:no\.|n\.?\s*[°º])\s*(?=\d)/giu;
+
 /** 1-based position a reply names ("first", "1", "option 2", "the second", "#3"), or null. */
 function ordinalOf(answer: string, count: number): number | null {
   if (/\r?\n/.test(answer)) return null;
-  let text = plain(answer);
+  // An abbreviation with its mark before a digit ("no. 2", "n° 2", "nº 2") is "number"; `plain` would drop the mark
+  let text = plain(answer.replace(NUMBER_ABBREVIATION, '$1number '));
   while (AGREEMENT.test(text)) text = text.replace(AGREEMENT, '');
   const match = ORDINAL_REPLY.exec(text);
   if (!match) return null;
@@ -298,7 +302,21 @@ function isBlank(value: unknown): boolean {
   return typeof value !== 'string' || value.trim() === '';
 }
 
-/** Preferences to store for a clarification, from the user's reply. */
+/**
+ * True when the question offers `options`: a choice between readings of one
+ * question. The reply picks a reading of that question and says nothing about
+ * later ones, so it is never stored as a preference (#961).
+ */
+function offersReadings(question: unknown): boolean {
+  const options = (question as { options?: unknown } | null)?.options;
+  return Array.isArray(options) && options.length > 0;
+}
+
+/**
+ * Preferences to store for a clarification, from the user's reply. A question
+ * that carries `options` gives none; the other questions keep their place in a
+ * numbered or line-per-question reply.
+ */
 export function preferencesFromClarification(
   questions: ClarificationQuestionLike[],
   userMessage: string,
@@ -310,14 +328,14 @@ export function preferencesFromClarification(
 
   if (reply.kind === 'proceeded') {
     return valid
-      .filter((q) => !isBlank(q.assumption))
+      .filter((q) => !isBlank(q.assumption) && !offersReadings(q))
       .map((q) => ({ key: q.question, value: q.assumption, source: 'auto_assumed' as const }));
   }
 
   const { answer } = reply;
 
   if (valid.length === 1) {
-    return [{ key: valid[0].question, value: answer, source: 'auto_captured' }];
+    return offersReadings(valid[0]) ? [] : [{ key: valid[0].question, value: answer, source: 'auto_captured' }];
   }
 
   const lines = answer.split(/\r?\n/);
@@ -335,7 +353,7 @@ export function preferencesFromClarification(
     const prefs: CapturedPreference[] = [];
     valid.forEach((q, i) => {
       const value = numbered.get(i + 1);
-      if (value) prefs.push({ key: q.question, value, source: 'auto_captured' });
+      if (value && !offersReadings(q)) prefs.push({ key: q.question, value, source: 'auto_captured' });
     });
     return prefs;
   }
@@ -343,9 +361,9 @@ export function preferencesFromClarification(
   // 2. One non-empty line per question maps in order
   const nonEmpty = lines.map((l) => l.trim()).filter((l) => l !== '');
   if (nonEmpty.length === valid.length) {
-    return valid.map((q, i) => ({ key: q.question, value: nonEmpty[i], source: 'auto_captured' as const }));
+    return valid.flatMap((q, i) => (offersReadings(q) ? [] : [{ key: q.question, value: nonEmpty[i], source: 'auto_captured' as const }]));
   }
 
   // 3. Otherwise the whole answer applies to every question
-  return valid.map((q) => ({ key: q.question, value: answer, source: 'auto_captured' as const }));
+  return valid.filter((q) => !offersReadings(q)).map((q) => ({ key: q.question, value: answer, source: 'auto_captured' as const }));
 }
