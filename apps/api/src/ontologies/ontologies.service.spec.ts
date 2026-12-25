@@ -484,6 +484,17 @@ describe('OntologiesService: an ontology that is being deleted (#747)', () => {
     await expect(service.deleteAndWait('ont-1', 'user-1')).resolves.toBeUndefined();
   });
 
+  it('is read with its deletion while that runs or is stopped, and is gone without one (#928)', async () => {
+    const { prisma, service } = setup();
+    await expect(service.getById('ont-1')).resolves.toMatchObject({ status: 'deleting', deletion: { status: 'running' } });
+
+    prisma.ontology.findUnique.mockResolvedValue({ ...row, deletion: { ...deletion, status: 'stopped', errorCode: 'internal', stoppedAt: new Date() } });
+    await expect(service.getById('ont-1')).resolves.toMatchObject({ status: 'deleting', deletion: { status: 'stopped' } });
+
+    prisma.ontology.findUnique.mockResolvedValue({ ...row, deletion: null });
+    await expect(service.getById('ont-1')).rejects.toMatchObject({ status: 404, message: 'Ontology with ID ont-1 not found' });
+  });
+
   it.each([
     ['the availability switch', (s: OntologiesService) => s.update('ont-1', { dataAgentEnabled: true } as any, 'user-1')],
     ['a rebuild', (s: OntologiesService) => s.rebuild('ont-1', 'user-1')],
