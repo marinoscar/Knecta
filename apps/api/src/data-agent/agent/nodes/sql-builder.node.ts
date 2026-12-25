@@ -176,7 +176,8 @@ export function createSqlBuilderNode(
         state.revisionDiagnosis,
         !!webSearchTool,
         state.semanticContext,
-        ...(stepDialects ? [stepDialects] : []),
+        stepDialects,
+        state.today,
       ) + buildSqlBuilderFollowUpSection(plan, state.previousTurn) + buildVerifiedExamplesSection(state.contextPack?.verifiedExamples)
         + (dependencyContext ? `\n\n${dependencyContext}` : '');
 

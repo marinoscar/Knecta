@@ -9,6 +9,11 @@
  * only those literals. The outcome is recorded on the step result and becomes
  * the `empty_result_probe` verification check and a caveat.
  *
+ * A filter on a period (a date, a year) is never offered for a change (#855):
+ * the period is what was asked for, and moving it to one the data has would
+ * answer another question. Its stored range is kept instead, for the caveat
+ * and the period coverage.
+ *
  * Every probe and evidence query, and the repaired query, goes through
  * `runValidatedQuery` (read-only validator, dry run, row cap) with no repair.
  * Nothing here logs: literals and stored values stay in the message's own
@@ -19,9 +24,11 @@
  */
 import type { QueryResult } from '../../../connections/drivers';
 import { compileDenyPatterns } from '../../../ontologies/value-index/deny-patterns';
-import type { FieldValueList, ValueMatch } from '../../../ontologies/value-index/value-index.types';
+import { toTimeRange } from '../../../ontologies/value-index/time-range';
+import type { FieldTimeRange, FieldValueList, ValueMatch } from '../../../ontologies/value-index/value-index.types';
 import type { EmptyResultProbeInfo } from '../types';
 import { buildEmptyResultRepairPrompt, EmptyResultRepairFilter } from '../prompts/empty-result.prompt';
+import { plausibleEnds, type RequestedPeriod } from './period-coverage';
 import { QueryExecutionRecord, runValidatedQuery, RunValidatedQueryOptions, WarehouseQueryMetrics } from './validated-query';
 import {
   buildCaseInsensitiveSql,
@@ -34,6 +41,7 @@ import {
   extractLiteralFilters,
   filterConditionSql,
   isEmptyResult,
+  isPeriodFilter,
   literalOnlyChanges,
   MAX_EVIDENCE_VALUES,
   ProbeDataset,
@@ -66,6 +74,10 @@ export interface EmptyResultProbeOptions {
   groupByColumns?: string[];
   /** Row cap of the repaired query. */
   maxRows: number;
+  /** The UTC date of the run (#855): dates far beyond it are placeholders. */
+  today: string;
+  /** Periods the query asks for on fields whose range is not known (#855): their range is read here. */
+  periods?: RequestedPeriod[];
   /** The one repair LLM call: gets the prompt, returns SQL or null. */
   repair: (prompt: string) => Promise<string | null>;
   /**
@@ -80,6 +92,8 @@ export interface EmptyResultProbeRun {
   info: EmptyResultProbeInfo;
   /** The repaired query and its result, when kept. */
   repaired: { sql: string; result: QueryResult; metrics: WarehouseQueryMetrics } | null;
+  /** The ranges read from the warehouse just now (#855), for the period coverage of the step. Never logged. */
+  timeRanges: FieldTimeRange[];
 }
 
 /** Warehouse time of one validated query. */
@@ -142,10 +156,30 @@ export async function runEmptyResultProbe(opts: EmptyResultProbeOptions): Promis
     probeErrors: [],
     probeMs: 0,
   };
+  const timeRanges: FieldTimeRange[] = [];
   const finish = (repaired: EmptyResultProbeRun['repaired'] = null): EmptyResultProbeRun => {
     info.probeMs = probeMs;
-    return { info, repaired };
+    return { info, repaired, timeRanges };
   };
+
+  const deny = compileDenyPatterns(opts.denyPatterns);
+  const restrictedField = (r: { sensitive: boolean; field: string }, column: string) => r.sensitive || deny.name(r.field) || deny.name(column);
+
+  /** Reads the dates a column holds, once; kept only when they are dates. */
+  const readRange = async (r: { dataset: string; field: string; tableSql: string }, column: string, columnSql: string): Promise<void> => {
+    if (timeRanges.some((t) => t.dataset === r.dataset && t.field === r.field)) return;
+    const outcome = await run(buildRangeSql({ tableSql: r.tableSql, filter: { columnSql } }), 1);
+    const row = outcome.ok ? outcome.result.rows[0] : undefined;
+    const range = row ? toTimeRange(row[0], row[1]) : null;
+    if (!range?.min || !range.max) return;
+    timeRanges.push({ dataset: r.dataset, field: r.field, min: range.min, max: range.max, refreshedAt: new Date().toISOString() });
+    const ends = plausibleEnds({ min: range.min, max: range.max }, opts.today);
+    if (ends.min || ends.max) (info.ranges ??= []).push({ column, ...ends });
+  };
+  for (const p of (opts.periods ?? []).slice(0, opts.maxFilters)) {
+    const column = p.columnSql.replace(/^["`[]|["`\]]$/g, '');
+    if (!restrictedField(p, column)) await readRange(p, column, p.columnSql);
+  }
 
   if (resolved.length === 0) {
     info.reason = unparsed > 0 ? `${unparsed} condition(s) could not be read as a literal filter on one table` : 'no literal filter';
@@ -175,17 +209,23 @@ export async function runEmptyResultProbe(opts: EmptyResultProbeOptions): Promis
   info.outcome = 'unmatched';
   const withEvidence: Array<{ r: ResolvedFilter; evidence: Evidence }> = [];
   let restricted = 0;
-  const deny = compileDenyPatterns(opts.denyPatterns);
+  let periods = 0;
   for (const r of unmatched) {
-    if (r.sensitive || deny.name(r.field) || deny.name(r.filter.column)) {
+    if (restrictedField(r, r.filter.column)) {
       restricted++; // no values for a denied or sensitive field: only "no row matches this filter"
+      continue;
+    }
+    if (isPeriodFilter(r)) {
+      periods++;
+      if (evidenceKindFor(r) === 'range') await readRange(r, r.filter.column, r.filter.columnSql);
       continue;
     }
     const evidence = await gatherEvidence(r, opts, run);
     if (evidence) withEvidence.push({ r, evidence });
   }
   if (withEvidence.length === 0) {
-    info.reason = restricted > 0 ? 'the field is not open to value lookups' : 'no stored values to compare with';
+    info.reason =
+      restricted > 0 ? 'the field is not open to value lookups' : periods > 0 ? 'the period asked for is not changed to match the data' : 'no stored values to compare with';
     return finish();
   }
 

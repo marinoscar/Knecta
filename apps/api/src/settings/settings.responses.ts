@@ -155,6 +155,9 @@ export const SystemSettingsSchema = component(
           enabled: z.boolean(),
           repair: z.boolean(),
         }),
+        periodCoverage: z.object({
+          enabled: z.boolean(),
+        }),
         sourceChanges: z.object({
           enabled: z.boolean(),
           maxAgeHours: z.number(),

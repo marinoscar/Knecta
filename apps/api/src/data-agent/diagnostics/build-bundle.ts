@@ -855,6 +855,8 @@ function buildChecks(meta: Rec, routing: Rec | null): DiagnosticBundle['checks']
   const conformance = rec(rec(meta.guards)?.metricConformance);
   const sourceChanges = rec(rec(meta.guards)?.sourceChanges);
   const datasetsOnly = rec(rec(meta.guards)?.datasetsOnly);
+  const period = rec(meta.periodCoverage);
+  const ends = (from: unknown, to: unknown) => (str(from) || str(to) ? text(`${str(from) ?? '...'} to ${str(to) ?? '...'}`) : null);
   const lineage = rec(meta.dataLineage);
   return {
     verification: v
@@ -933,6 +935,23 @@ function buildChecks(meta: Rec, routing: Rec | null): DiagnosticBundle['checks']
               statements: num(datasetsOnly.statements),
               refusedStatements: num(datasetsOnly.refusedStatements),
               inconclusive: num(datasetsOnly.inconclusive),
+            },
+          }
+        : {}),
+      ...(period
+        ? {
+            periodCoverage: {
+              overlap: str(period.overlap),
+              reason: str(period.reason),
+              filters: recs(period.filters).map((f) => ({
+                dataset: str(f.dataset),
+                field: str(f.field),
+                subQuestionId: str(f.subQuestionId),
+                overlap: str(f.overlap),
+                reason: str(f.reason),
+                requested: ends(rec(f.requested)?.from, rec(f.requested)?.to),
+                covered: ends(rec(f.covered)?.min, rec(f.covered)?.max),
+              })),
             },
           }
         : {}),

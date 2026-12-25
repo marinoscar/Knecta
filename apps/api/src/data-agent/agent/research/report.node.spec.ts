@@ -406,6 +406,25 @@ describe('research report node (DA4.14)', () => {
     expect(out.caveats).toContain('The report text could not be written, so the results are shown as rows.');
   });
 
+  const NO_DATA = 'There is no data for 2026-07-01 to 2026-09-30. The data for orders covers 2023-01-02 to 2026-05-31.';
+
+  it('writes that there is no data for the period first, streamed or not (#855)', async () => {
+    const llm = { stream: jest.fn(async () => streamOf(GOOD)), invoke: jest.fn() };
+    const out = await createResearchReportNode({ llm, emit, tracer })(input({ noDataText: NO_DATA }));
+    expect(chunks()[0]).toBe(`${NO_DATA}\n\n`);
+    expect(out.report.answer.startsWith(`${NO_DATA}\n\nCorporate`)).toBe(true);
+    const prompt = tracer.getTraces()[0].promptMessages[0].content;
+    expect(prompt).toContain(`do not repeat it: ${NO_DATA}`);
+    // The finding keeps the status corroboration gave it
+    expect(out.report.findings[0].status).toBe('confirmed');
+    expect(out.cannotAnswer).toBeNull();
+
+    const failing = { stream: jest.fn(async () => { throw new Error('down'); }), invoke: jest.fn() };
+    const rows = await createResearchReportNode({ llm: failing, emit, tracer })(input({ noDataText: NO_DATA }));
+    expect(rows.report.writer).toBe('rows');
+    expect(rows.report.answer.startsWith(NO_DATA)).toBe(true);
+  });
+
   it('a report cut at the output limit says so (DA6.1); a complete one, and one replaced by the rows, does not', async () => {
     const CUT = 'The answer was cut at the output limit.';
     async function* cutAfter(text: string) {

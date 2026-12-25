@@ -39,6 +39,8 @@ export function buildExplainerPrompt(
    * byte-identical to before (snapshot test `evidence-in-prompt-off.spec.ts`).
    */
   definitionsUsed?: Array<Pick<EvidenceMetric, 'name' | 'expression' | 'usage'>>,
+  /** The sentence code writes above the answer when the data has nothing for the period (#855); absent: nothing is added. */
+  noDataText?: string,
 ): string {
   const resultsSection = stepResults.map((r) => {
     let detail = `### Step ${r.stepId}: ${r.description}`;
@@ -76,6 +78,10 @@ export function buildExplainerPrompt(
     ? `\n## Limitations (you MUST state these in your answer)\n${resultCaveats.map((c) => `- ${c}`).join('\n')}\n\n**IMPORTANT**: Do not claim more than was checked. Do not call the results verified unless verification passed. Mention each limitation above briefly in a caveats note.`
     : '';
 
+  const noDataNote = noDataText
+    ? `\n## No data for the period\nThis is already written above your answer; do not repeat it:\n> ${noDataText}\n\nGo on from there. Do not present a zero or an empty value as a real result: it means that there is no data. Do not answer for another period, and do not guess why the data is missing.`
+    : '';
+
   const definitionsSection = buildDefinitionsUsedSection(definitionsUsed);
 
   const preferencesSection = userPreferences && userPreferences.length > 0
@@ -95,7 +101,7 @@ Grain: ${plan.grain}
 ${resultsSection}
 
 ${verificationSection}
-${caveatsNote}${definitionsSection}
+${caveatsNote}${noDataNote}${definitionsSection}
 ${preferencesSection}
 ## Instructions
 
