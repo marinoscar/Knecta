@@ -34,10 +34,14 @@ export async function loadPublicPack(
   schema: string,
   opened: Pick<OpenedPublicPack, 'dumps' | 'columnDescriptions'>,
   onProgress: (message: string) => void = () => undefined,
+  /** Tables whose rows are all in, so far. */
+  onTables: (loaded: number) => void = () => undefined,
 ): Promise<LoadResult> {
   const tables: string[] = [];
   const schemaDdl: string[] = [];
   let rows = 0;
+  let filled = 0;
+  let lastFilled = '';
   await client.query('BEGIN');
   try {
     await client.query(`DROP SCHEMA IF EXISTS ${quoteIdentifier(schema)} CASCADE`);
@@ -48,6 +52,8 @@ export async function loadPublicPack(
       try {
         for await (const item of parsePgDump(dump.lines(), { schema, prefix: dump.namePrefix })) {
           if (item.kind === 'insert') {
+            if (item.table !== lastFilled) onTables(filled++);
+            lastFilled = item.table;
             current = item.table;
             await client.query(item.sql);
             dumpRows += item.rows;

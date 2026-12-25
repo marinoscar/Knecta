@@ -452,6 +452,25 @@ describe('BenchmarksService advance loop', () => {
     expect(isScorecardCurrent(sc)).toBe(true);
     expect(isScorecardCurrent(prisma.benchmark.rows[0].summary)).toBe(true);
   });
+  it('ends the benchmark failed with runner_gave_up when its loop fails too often in a row (#829)', async () => {
+    const prisma = new FakePrisma();
+    const service = makeService(prisma, new FakeExecutor(prisma));
+    service.maxLoopFailures = 3;
+    const step = jest.spyOn(service as any, 'step').mockImplementation(async () => {
+      // The pass that failed left a trial going
+      trials(prisma)[0].status = 'running';
+      throw new Error('database unreachable');
+    });
+
+    const b = await service.start(input(), USER);
+    await service.waitForIdle(b.id);
+
+    expect(step).toHaveBeenCalledTimes(3);
+    expect(prisma.benchmark.rows[0]).toMatchObject({ status: 'failed', errorMessage: expect.stringContaining('gave up after 3') });
+    const [running, ...pending] = trials(prisma);
+    expect(running).toMatchObject({ status: 'completed', verdict: 'error', failureReason: 'runner_gave_up' });
+    expect(pending.every((t) => t.status === 'skipped' && t.failureReason === 'runner_gave_up')).toBe(true);
+  });
 });
 
 describe('BenchmarksService crash and resume', () => {

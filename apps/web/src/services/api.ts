@@ -381,8 +381,14 @@ export async function updateSemanticModel(
   );
 }
 
-export async function deleteSemanticModel(id: string): Promise<void> {
-  await api.delete<void>(`/semantic-models/${id}`);
+/** Starts the deletion in the background (202): the model comes back `deleting`, with its `deletion`. */
+export async function deleteSemanticModel(id: string): Promise<SemanticModel> {
+  return api.delete<SemanticModel>(`/semantic-models/${id}`);
+}
+
+/** Continues a deletion that stopped (202; 409 `DELETION_RUNNING`). */
+export async function continueSemanticModelDeletion(id: string): Promise<SemanticModel> {
+  return api.post<SemanticModel>(`/semantic-models/${id}/deletion/continue`);
 }
 
 export async function validateSemanticModel(model: Record<string, unknown>): Promise<SemanticModelValidation> {

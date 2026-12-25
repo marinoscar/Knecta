@@ -1,22 +1,27 @@
-// The end of a deletion on the list (#751): the row is gone. A row also leaves
+// The end of a deletion on a list (#751, #826): the row is gone. A row also leaves
 // the list through a filter, a search or another page, so a row that was being
 // deleted and is missing is asked for by itself: only a 404 means it ended.
 import { useEffect, useRef, useState } from 'react';
 
-import { isOntologyDeleting } from '../components/ontologies/deletion/deletionText';
-import { getOntology } from '../services/api';
 import { hasErrorStatus } from '../services/errorCodes';
-import type { Ontology } from '../types';
+
+interface Deletable {
+  id: string;
+  name: string;
+  status: string;
+}
 
 /**
- * Calls `onFinished` once with the names of the ontologies whose deletion ended
- * since the last list. Returns true while the answer about one is outstanding
+ * Calls `onFinished` once with the names of the rows whose deletion ended since
+ * the last list; `read` asks the API for one by its id. Returns true while the answer about one is outstanding
  * (the request failed): the list should be read again.
  */
-export function useFinishedDeletions(ontologies: Ontology[], onFinished: (names: string[]) => void): boolean {
+export function useFinishedDeletions(rows: Deletable[], read: (id: string) => Promise<unknown>, onFinished: (names: string[]) => void): boolean {
   const following = useRef(new Map<string, string>());
   const callback = useRef(onFinished);
   callback.current = onFinished;
+  const readOne = useRef(read);
+  readOne.current = read;
   const [unsure, setUnsure] = useState(false);
   const mounted = useRef(true);
   useEffect(() => {
@@ -27,10 +32,10 @@ export function useFinishedDeletions(ontologies: Ontology[], onFinished: (names:
   }, []);
 
   useEffect(() => {
-    const listed = new Set(ontologies.map((o) => o.id));
+    const listed = new Set(rows.map((r) => r.id));
     const missing = [...following.current].filter(([id]) => !listed.has(id));
     // Taken off here, so the next list does not ask for the same one twice.
-    following.current = new Map(ontologies.filter(isOntologyDeleting).map((o) => [o.id, o.name]));
+    following.current = new Map(rows.filter((r) => r.status === 'deleting').map((r) => [r.id, r.name]));
     if (missing.length === 0) {
       setUnsure(false);
       return;
@@ -38,7 +43,7 @@ export function useFinishedDeletions(ontologies: Ontology[], onFinished: (names:
     void Promise.all(
       missing.map(async ([id, name]) => {
         try {
-          await getOntology(id);
+          await readOne.current(id);
           return null;
         } catch (err) {
           if (hasErrorStatus(err, 404)) return name;
@@ -53,7 +58,7 @@ export function useFinishedDeletions(ontologies: Ontology[], onFinished: (names:
       const finished = answers.filter((name): name is string => typeof name === 'string');
       if (finished.length > 0) callback.current(finished);
     });
-  }, [ontologies]);
+  }, [rows]);
 
   return unsure;
 }

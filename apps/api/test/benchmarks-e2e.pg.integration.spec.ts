@@ -208,6 +208,7 @@ describeIf('Benchmarks end to end (PostgreSQL + Neo4j, fake chat model, HTTP API
       await suites
         .uninstall(KEY, { id: userId, email: 'e2e', roles: ['Admin'], permissions: PERMISSIONS, isActive: true } as any)
         .catch(() => prisma.benchmarkSuiteInstall.deleteMany({ where: { suiteKey: KEY } }));
+      await suites.waitForIdle(KEY);
     }
     await dropBenchDb();
   }

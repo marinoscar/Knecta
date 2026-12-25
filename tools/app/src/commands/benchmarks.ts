@@ -22,11 +22,20 @@ import * as output from '../utils/output.js';
 
 export type BenchmarkStatus = 'queued' | 'running' | 'completed' | 'cancelled' | 'failed';
 
+/** The steps of a background operation; the API counts, the CLI prints. */
+export interface JobProgress {
+  percent: number;
+  stepIndex: number;
+  stepCount: number;
+  steps: Array<{ key: string; state: string }>;
+}
+
 export interface SuiteSummary {
   key: string;
   version: number | string;
   title: string;
   state: string;
+  progress?: JobProgress | null;
   counts?: { questions?: number; categories?: number };
   install?: { status?: string; errorMessage?: string | null; adminSql?: string | null } | null;
 }
@@ -102,6 +111,7 @@ export interface CheckRun {
   status: 'running' | 'completed' | 'failed';
   startedAt: string;
   completedAt: string | null;
+  progress?: JobProgress | null;
   results: {
     error?: string;
     durationMs?: number;
@@ -256,14 +266,32 @@ export interface SuiteOpOptions {
 }
 
 /** States of a suite while an operation runs. */
-const SUITE_BUSY = ['installing', 'reloading', 'restoring'];
+const SUITE_BUSY = ['installing', 'reloading', 'restoring', 'uninstalling'];
+
+/** "Step 2 of 6: load data (12%)" */
+export function stepText(p: JobProgress): string {
+  const key = p.steps[p.stepIndex - 1]?.key.replace(/_/g, ' ') ?? '';
+  return `Step ${p.stepIndex} of ${p.stepCount}: ${key} (${p.percent}%)`;
+}
+
+/** Prints the progress of a wait, one line per change; nothing with `--json`. */
+function progressPrinter(json?: boolean): (progress: JobProgress | null | undefined) => void {
+  let last = '';
+  return (progress) => {
+    const text = progress && !json ? stepText(progress) : '';
+    if (text && text !== last) output.dim(text);
+    last = text || last;
+  };
+}
 
 async function waitForSuite(key: string, options: SuiteOpOptions): Promise<SuiteSummary> {
   const sleep = options.sleep ?? defaultSleep;
   const deadline = Date.now() + (options.timeoutMs ?? 30 * 60 * 1000);
+  const print = progressPrinter(options.json);
   for (;;) {
     const suite = await call<SuiteSummary>(`/benchmarks/suites/${encodeURIComponent(key)}`, 'Failed to read the suite');
     if (!SUITE_BUSY.includes(suite.state)) return suite;
+    print(suite.progress);
     if (Date.now() > deadline) throw new Error(`Timed out waiting for suite ${key} (state ${suite.state})`);
     await sleep(options.intervalMs ?? 3000);
   }
@@ -278,20 +306,19 @@ function reportSuite(suite: SuiteSummary, verb: string): void {
     }
     return;
   }
-  output.success(`Suite ${suite.key} is ${suite.state}`);
+  output.success(`Suite ${suite.key} is ${suite.state === 'not_installed' ? 'uninstalled' : suite.state}`);
 }
 
 async function suiteOperation(
   key: string,
-  path: string,
+  request: { path: string; init: RequestInit },
   verb: string,
-  body: unknown,
   options: SuiteOpOptions
 ): Promise<SuiteSummary | unknown> {
   const started = await call<{ key: string; status?: string }>(
-    `/benchmarks/suites/${encodeURIComponent(key)}/${path}`,
+    `/benchmarks/suites/${encodeURIComponent(key)}${request.path}`,
     `Failed to ${verb} the suite`,
-    post(body)
+    request.init
   );
   if (!options.wait) {
     if (options.json) console.log(JSON.stringify(started, null, 2));
@@ -307,14 +334,24 @@ async function suiteOperation(
 }
 
 export function installSuite(key: string, options: SuiteOpOptions = {}): Promise<SuiteSummary | unknown> {
-  return suiteOperation(key, 'install', 'install', undefined, options);
+  return suiteOperation(key, { path: '/install', init: post() }, 'install', options);
 }
 
 export function restoreSuite(
   key: string,
   options: SuiteOpOptions & { removeGenerated?: boolean } = {}
 ): Promise<SuiteSummary | unknown> {
-  return suiteOperation(key, 'restore', 'restore', options.removeGenerated ? { removeGenerated: true } : undefined, options);
+  return suiteOperation(
+    key,
+    { path: '/restore', init: post(options.removeGenerated ? { removeGenerated: true } : undefined) },
+    'restore',
+    options
+  );
+}
+
+/** Deletes the database, connection, model and ontology of a suite; with `wait`, until nothing is left. */
+export function uninstallSuite(key: string, options: SuiteOpOptions = {}): Promise<SuiteSummary | unknown> {
+  return suiteOperation(key, { path: '', init: { method: 'DELETE' } }, 'uninstall', options);
 }
 
 // ─── Component checks ────────────────────────────────────────────────────────
@@ -329,6 +366,7 @@ export function printCheckRun(run: CheckRun): void {
   output.keyValue('Run', run.id);
   output.keyValue('Status', statusText(run.status));
   output.keyValue('Started', when(run.startedAt));
+  if (run.status === 'running' && run.progress) output.keyValue('Progress', stepText(run.progress));
   if (run.results?.error) output.error(run.results.error);
   const checks = run.results?.checks ?? [];
   if (checks.length === 0) return;
@@ -352,7 +390,9 @@ export async function runChecks(suite: string, options: ChecksOptions = {}): Pro
     if (options.wait) {
       const sleep = options.sleep ?? defaultSleep;
       const deadline = Date.now() + (options.timeoutMs ?? 30 * 60 * 1000);
+      const print = progressPrinter(options.json);
       while (run.status === 'running') {
+        print(run.progress);
         if (Date.now() > deadline) throw new Error(`Timed out waiting for check run ${run.id}`);
         await sleep(options.intervalMs ?? 2000);
         run = await call<CheckRun>(`/benchmarks/checks/${run.id}`, 'Failed to read the check run');
@@ -799,6 +839,14 @@ export function registerBenchmarkCommands(program: Command): void {
     .option('--wait', 'Wait until the restore ends')
     .option('--json', 'Output as JSON')
     .action(action((suite: string, options: SuiteOpOptions & { removeGenerated?: boolean }) => restoreSuite(suite, options)));
+
+  cmd
+    .command('uninstall')
+    .description('Uninstall a suite: its database, connection, semantic model and ontology (benchmark results stay)')
+    .argument('<suite>', 'Suite key')
+    .option('--wait', 'Wait until the uninstall ends')
+    .option('--json', 'Output as JSON')
+    .action(action((suite: string, options: SuiteOpOptions) => uninstallSuite(suite, options)));
 
   cmd
     .command('checks')

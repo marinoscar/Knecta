@@ -14,9 +14,10 @@
  * again. The run's tokens are recorded on its `semantic_model_runs` row and
  * priced call by call (`costOfAnswer`).
  *
- * Like the install, generation is an in-process background task whose state
- * lives in the install row (`generated_status`); one cut off by an API restart
- * is marked `failed` in `onApplicationBootstrap`.
+ * Like the install, generation and removal are background jobs (`SuiteJobs`,
+ * #829); the status is in the install row (`generated_status`). One whose
+ * process stopped is ended by any API process: the variant is `ready` again
+ * when the one before is still there, else `failed`.
  *
  * The variant gets no verified examples: a fresh deployment of a generated
  * model has none either. Audit meta and logs hold ids, counts and outcomes:
@@ -28,11 +29,14 @@ import {
   Injectable,
   Logger,
   NotFoundException,
-  OnApplicationBootstrap,
+  Optional,
 } from '@nestjs/common';
 import { createHash } from 'crypto';
 import { Prisma, type BenchmarkSuiteInstall } from '@prisma/client';
+import { setTimeout as delay } from 'timers/promises';
 import { PrismaService } from '../../prisma/prisma.service';
+import { JobRunner } from '../../common/jobs/job-runner';
+import { ago, NO_HEARTBEAT_STALE_MS } from '../../common/jobs/job-timing';
 import { SemanticModelsService } from '../../semantic-models/semantic-models.service';
 import { AgentService } from '../../semantic-models/agent/agent.service';
 import { OntologiesService } from '../../ontologies/ontologies.service';
@@ -43,12 +47,18 @@ import { costOfAnswer, costOfCall, type PriceOverride } from '../../llm/pricing'
 import { PERMISSIONS } from '../../common/constants/roles.constants';
 import type { RequestUser } from '../../auth/interfaces/authenticated-user.interface';
 import { SuiteRegistry } from '../suites/suite-registry';
-import { SuiteInstallService, type GeneratedStatus } from '../suites/suite-install.service';
+import { GENERATED_TITLE, noVariant, removalStep, SuiteInstallService, type GeneratedStatus } from '../suites/suite-install.service';
+import { SuiteStepError, suiteErrorCode } from '../suites/suite-job-steps';
+import { endSuiteJob, SUITE_JOBS_INCLUDE, SuiteJobs, suiteProgress, type SuiteJob } from '../suites/suite-jobs';
 import type { LoadedSuite } from '../suites/suite.types';
 import { scoreSemanticModel, type MetricQueryRunner, type SemanticModelScore } from './semantic-model-score';
 import { suiteSchemaTypes } from './suite-column-types';
 
-export const GENERATED_INTERRUPTED = 'Interrupted by an API restart. Generate again.';
+export const GENERATED_INTERRUPTED = 'Knecta restarted while this was running. Start it again.';
+
+const GENERATED_BUSY: GeneratedStatus[] = ['generating', 'uninstalling'];
+/** How often the percentage of the agent run is read. */
+const RUN_POLL_MS = 2_000;
 
 /** What the cache key covers: a change in any of these needs a new generation. */
 export interface GenerationSettings {
@@ -104,9 +114,9 @@ export function generationCacheKey(settings: GenerationSettings): string {
 }
 
 @Injectable()
-export class GeneratedSemanticsService implements OnApplicationBootstrap {
+export class GeneratedSemanticsService {
   private readonly logger = new Logger(GeneratedSemanticsService.name);
-  private readonly jobs = new Map<string, Promise<void>>();
+  private readonly jobs: SuiteJobs;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -117,23 +127,50 @@ export class GeneratedSemanticsService implements OnApplicationBootstrap {
     private readonly ontologies: OntologiesService,
     private readonly discovery: DiscoveryService,
     private readonly systemSettings: SystemSettingsService,
-  ) {}
+    @Optional() runner?: JobRunner,
+  ) {
+    this.jobs = new SuiteJobs(prisma, runner ?? new JobRunner(), {
+      name: 'benchmark_generated',
+      noun: 'generated semantic models',
+      slot: 'generated',
+      kinds: ['generate', 'remove_generated'],
+      interrupted: (tx, { installId }) => this.endUnfinished(tx, installId, GENERATED_INTERRUPTED),
+      afterSweep: () => this.endWithoutJob(),
+    });
+  }
 
-  async onApplicationBootstrap(): Promise<void> {
-    try {
-      const result = await this.prisma.benchmarkSuiteInstall.updateMany({
-        where: { generatedStatus: 'generating' },
-        data: { generatedStatus: 'failed', generatedErrorMessage: GENERATED_INTERRUPTED },
-      });
-      if (result.count > 0) this.logger.warn(`Marked ${result.count} interrupted semantic-model generation(s) failed`);
-    } catch (error) {
-      this.logger.warn(`Could not check for interrupted generations: ${errorText(error)}`);
-    }
+  /**
+   * The variant after a generation or a removal that did not finish: `ready`
+   * while its ontology is still there and ready, else `failed`. A failed
+   * regeneration does not take the variant before it away.
+   */
+  private async endUnfinished(client: Prisma.TransactionClient, installId: string, message: string): Promise<void> {
+    const now = await client.benchmarkSuiteInstall.findUnique({ where: { id: installId }, select: { generatedOntologyId: true } });
+    const ontology = now?.generatedOntologyId
+      ? await client.ontology.findUnique({ where: { id: now.generatedOntologyId }, select: { status: true } })
+      : null;
+    await client.benchmarkSuiteInstall.updateMany({
+      where: { id: installId, generatedStatus: { in: GENERATED_BUSY } },
+      data: { generatedStatus: ontology?.status === 'ready' ? 'ready' : 'failed', generatedErrorMessage: message },
+    });
+  }
+
+  /** A variant that is generating without a job: a version before #829 started it, whose process can live on while an upgrade rolls out. */
+  private async endWithoutJob(): Promise<void> {
+    const rows = await this.prisma.benchmarkSuiteInstall.findMany({
+      where: {
+        generatedStatus: { in: GENERATED_BUSY },
+        updatedAt: { lt: ago(NO_HEARTBEAT_STALE_MS) },
+        jobs: { none: { slot: 'generated', status: 'running' } },
+      },
+      select: { id: true },
+    });
+    for (const { id } of rows ?? []) await this.endUnfinished(this.prisma, id, GENERATED_INTERRUPTED);
   }
 
   /** Resolves when the suite's generation (if any) ends. For tests and shutdown. */
   async waitForIdle(key: string): Promise<void> {
-    await this.jobs.get(key);
+    await this.jobs.waitForIdle(key);
   }
 
   // ─── Reads ────────────────────────────────────────────────────────────────
@@ -141,7 +178,7 @@ export class GeneratedSemanticsService implements OnApplicationBootstrap {
   /** `GET /api/benchmarks/suites/:key/generated`. */
   async status(key: string) {
     const suite = this.registry.load(key);
-    const row = await this.prisma.benchmarkSuiteInstall.findUnique({ where: { suiteKey: key } });
+    const row = await this.prisma.benchmarkSuiteInstall.findUnique({ where: { suiteKey: key }, include: SUITE_JOBS_INCLUDE });
     if (!row) throw new NotFoundException(`Benchmark suite "${key}" is not installed`);
     const current = row.status === 'ready' ? await this.currentSettings(suite, row).catch(() => null) : null;
     const currentKey = current ? generationCacheKey(current) : null;
@@ -172,6 +209,8 @@ export class GeneratedSemanticsService implements OnApplicationBootstrap {
     return {
       key,
       status: row.generatedStatus as GeneratedStatus,
+      /** The steps of the latest generation or removal (#829); null when none was recorded. */
+      progress: suiteProgress(row, 'generated'),
       semanticModelId: row.generatedSemanticModelId,
       ontology: ontology
         ? { id: ontology.id, status: ontology.status, dataAgentEnabled: ontology.dataAgentEnabled, builtAt: ontology.updatedAt }
@@ -305,56 +344,97 @@ export class GeneratedSemanticsService implements OnApplicationBootstrap {
     if (!options.regenerate && row.generatedStatus === 'ready' && row.generatedCacheKey === cacheKey) {
       return { ...(await this.status(key)), reused: true };
     }
-    if (this.jobs.has(key)) {
-      throw new ConflictException({ code: 'SUITE_BUSY', message: `Benchmark suite "${key}" is already generating its semantic model` });
-    }
-    const claimed = await this.prisma.benchmarkSuiteInstall.updateMany({
-      where: { id: row.id, status: 'ready', generatedStatus: { not: 'generating' } },
-      data: { generatedStatus: 'generating', generatedErrorMessage: null },
-    });
-    if (claimed.count === 0) {
-      throw new ConflictException({ code: 'SUITE_BUSY', message: `Benchmark suite "${key}" is busy` });
-    }
-    const job = this.runGeneration(suite, row, settings, cacheKey, user.id)
-      .catch(async (error) => {
-        const message = errorText(error).slice(0, 8000);
-        this.logger.error(`Benchmark suite ${key}: generation failed: ${message}`);
-        // A previous variant stays usable: a failed regeneration does not take it away
-        const now = await this.prisma.benchmarkSuiteInstall.findUnique({ where: { suiteKey: key } }).catch(() => null);
-        await this.prisma.benchmarkSuiteInstall
-          .updateMany({
-            where: { suiteKey: key },
-            data: {
-              generatedStatus: now?.generatedOntologyId ? 'ready' : 'failed',
-              generatedErrorMessage: message,
-            },
-          })
-          .catch((e) => this.logger.error(`Could not record the failed generation of ${key}: ${errorText(e)}`));
+    const { job } = await this.claim('generate', key, row.id, user.id);
+    this.jobs.start(
+      key,
+      job,
+      () => this.runGeneration(suite, row, settings, cacheKey, user.id, job),
+      async (error) => {
+        this.logger.error(`Benchmark suite ${key}: generation failed: ${errorText(error).slice(0, 8000)}`);
+        await this.endFailed(job, row.id, error);
         await this.audit(user.id, row.id, { suiteKey: key, outcome: 'failed' }).catch(() => undefined);
-      })
-      .finally(() => this.jobs.delete(key));
-    this.jobs.set(key, job);
+      },
+    );
     return { ...(await this.status(key)), reused: false };
   }
 
-  /** `DELETE /api/benchmarks/suites/:key/generated`: remove the variant (model, ontology and graph). */
+  /**
+   * `DELETE /api/benchmarks/suites/:key/generated` (202): remove the variant
+   * (model, ontology and graph) in the background. Whatever refuses it is
+   * checked first, with nothing removed.
+   */
   async remove(key: string, user: RequestUser) {
     this.registry.getManifest(key);
     const row = await this.prisma.benchmarkSuiteInstall.findUnique({ where: { suiteKey: key } });
     if (!row) throw new NotFoundException(`Benchmark suite "${key}" is not installed`);
     this.suites.assertNotGenerating(row);
-    if (this.jobs.has(key)) {
-      throw new ConflictException({ code: 'SUITE_BUSY', message: `Benchmark suite "${key}" is generating its semantic model` });
-    }
     await this.suites.assertNoLiveBenchmark(key);
-    const removed = await this.suites.removeGeneratedVariant(row, user.id);
-    await this.audit(user.id, row.id, {
-      suiteKey: key,
-      ontologyId: removed.ontologyId,
-      semanticModelId: removed.semanticModelId,
-      outcome: 'removed',
-    }, 'benchmark.suite_generated_removed');
-    return { key, removed: removed.ontologyId !== null || removed.semanticModelId !== null };
+    await this.suites.assertOnlyOwnOntology(row.generatedSemanticModelId, row.generatedOntologyId);
+    await this.suites.leftoverGeneration(row);
+    if (row.generatedStatus === 'none') return this.status(key);
+
+    const { job } = await this.claim('remove_generated', key, row.id, user.id);
+    this.jobs.start(
+      key,
+      job,
+      () => this.runRemoval(key, row, user.id, job),
+      async (error) => {
+        this.logger.error(`Benchmark suite ${key}: removing the generated variant failed: ${errorText(error)}`);
+        await this.endFailed(job, row.id, error);
+        await this.audit(user.id, row.id, { suiteKey: key, outcome: 'failed' }, 'benchmark.suite_generated_removed').catch(() => undefined);
+      },
+    );
+    return this.status(key);
+  }
+
+  /** 409 while the suite or its variant is busy, here or in another process. */
+  private claim(kind: 'generate' | 'remove_generated', key: string, rowId: string, userId: string) {
+    const busy = () => new ConflictException({ code: 'SUITE_BUSY', message: `Benchmark suite "${key}" is busy` });
+    if (this.jobs.isRunning(key)) throw busy();
+    return this.jobs.create(kind, userId, async (tx) => {
+      const { count } = await tx.benchmarkSuiteInstall.updateMany({
+        where: {
+          id: rowId,
+          // A variant can be removed from a suite whose own install failed
+          status: { in: kind === 'generate' ? ['ready'] : ['ready', 'failed'] },
+          generatedStatus: { notIn: GENERATED_BUSY },
+        },
+        data: { generatedStatus: kind === 'generate' ? 'generating' : 'uninstalling', generatedErrorMessage: null },
+      });
+      if (count === 0) throw busy();
+      return { id: rowId };
+    });
+  }
+
+  private async endFailed(job: SuiteJob, rowId: string, error: unknown): Promise<void> {
+    const message = errorText(error).slice(0, 8000);
+    if (!(await endSuiteJob(job, 'failed', (tx) => this.endUnfinished(tx, rowId, message), suiteErrorCode(error)))) {
+      this.logger.error(`Could not record the failure of job ${job.id}`);
+    }
+  }
+
+  private async runRemoval(key: string, row: BenchmarkSuiteInstall, userId: string, job: SuiteJob): Promise<void> {
+    const leftover = await this.suites.leftoverGeneration(row);
+    const variants = [
+      { ontologyId: row.generatedOntologyId, semanticModelId: row.generatedSemanticModelId },
+      ...(leftover ? [leftover] : []),
+    ];
+    await removalStep(job, 'delete_ontology', async () => {
+      for (const { ontologyId } of variants) await this.suites.deleteGeneratedArtifacts(ontologyId, null, userId);
+      return variants.some(({ ontologyId }) => ontologyId !== null);
+    });
+    await removalStep(job, 'delete_model', async () => {
+      for (const { semanticModelId } of variants) await this.suites.deleteGeneratedArtifacts(null, semanticModelId, userId);
+      return variants.some(({ semanticModelId }) => semanticModelId !== null);
+    });
+    const none = noVariant();
+    if (!(await endSuiteJob(job, 'completed', (tx) => tx.benchmarkSuiteInstall.updateMany({ where: { id: row.id }, data: none })))) return;
+    await this.audit(
+      userId,
+      row.id,
+      { suiteKey: key, ontologyId: row.generatedOntologyId, semanticModelId: row.generatedSemanticModelId, outcome: 'removed' },
+      'benchmark.suite_generated_removed',
+    );
   }
 
   // ─── The generation ───────────────────────────────────────────────────────
@@ -366,15 +446,19 @@ export class GeneratedSemanticsService implements OnApplicationBootstrap {
     settings: GenerationSettings,
     cacheKey: string,
     userId: string,
+    job: SuiteJob,
   ): Promise<void> {
     const { manifest } = suite;
     const key = manifest.key;
     const connectionId = row.connectionId!;
     const databaseName = row.databaseName!;
+    await job.stepStarted('generate_model', 100);
     this.suites.assertEmbeddingsAvailable();
-    const title = `Benchmark (generated): ${manifest.title}`;
+    await this.removeLeftover(row, userId);
+    const title = `${GENERATED_TITLE}${manifest.title}`;
     let semanticModelId: string | null = null;
     let ontologyId: string | null = null;
+    let swapped = false;
 
     try {
       // 1. The semantic-model agent, as the product runs it, on the read-only login
@@ -391,18 +475,32 @@ export class GeneratedSemanticsService implements OnApplicationBootstrap {
         // being replaced has the same name until the new one is ready.
         { trustedConnections: true, allowTakenName: true },
       );
-      await this.prisma.benchmarkSuiteInstall.update({ where: { id: row.id }, data: { generatedRunId: run.id } });
-      const result = await ended;
+      const runEnded = new AbortController();
+      const following = this.followRun(run.id, userId, job, runEnded.signal);
+      let result: Awaited<typeof ended>;
+      try {
+        await this.prisma.benchmarkSuiteInstall.update({ where: { id: row.id }, data: { generatedRunId: run.id } });
+        result = await ended;
+      } catch (error) {
+        // Nobody would find the model of this run
+        await this.stopRun(run.id, userId);
+        throw error;
+      } finally {
+        runEnded.abort();
+        await following;
+      }
       const done = await this.semanticModels.getRun(run.id);
       // SMQ.2: a model with a fatal structural issue fails the run and is not saved
-      if (done.status === 'failed') throw new Error(`The semantic-model agent failed: ${done.errorMessage ?? 'run failed'}`);
-      if (!result) throw new Error('The semantic-model agent was stopped');
+      if (done.status === 'failed') throw agentFailed(done.errorMessage ?? 'run failed');
+      if (!result || done.status === 'cancelled') throw agentFailed('its run was stopped');
       const { usage, error: agentWarning } = result;
       semanticModelId = done.semanticModelId ?? null;
-      if (!semanticModelId) throw new Error('The semantic-model agent produced no model');
+      if (!semanticModelId) throw new SuiteStepError('agent_failed', 'The semantic-model agent produced no model');
       const model = await this.prisma.semanticModel.findUnique({ where: { id: semanticModelId }, select: { model: true } });
+      await job.stepEnded('generate_model', 'done');
 
       // 2. Ontology from the generated model, switched off at once (only the benchmark answers on it)
+      await job.stepStarted('build_ontology');
       const created = await this.ontologies.create(
         {
           name: title,
@@ -413,11 +511,13 @@ export class GeneratedSemanticsService implements OnApplicationBootstrap {
       );
       ontologyId = created.id;
       await this.prisma.ontology.update({ where: { id: created.id }, data: { dataAgentEnabled: false } });
-      if (created.status !== 'ready') throw new Error(`Ontology creation failed: ${created.errorMessage ?? created.status}`);
+      if (created.status !== 'ready') throw new SuiteStepError('ontology_failed', `Ontology creation failed: ${created.errorMessage ?? created.status}`);
       await this.suites.assertOntologyEmbedded(created.id);
       await this.suites.waitForValueIndex(created.id, 0);
+      await job.stepEnded('build_ontology', 'done');
 
       // 3. Score against gold on the suite data. A public pack (BM.21) has no gold model: no score.
+      await job.stepStarted('score');
       const score = manifest.publicPack
         ? null
         : await scoreSemanticModel(manifest.buildSemanticModel(), model?.model ?? null, this.metricRunner(connectionId, databaseName), {
@@ -428,6 +528,8 @@ export class GeneratedSemanticsService implements OnApplicationBootstrap {
               select: { kind: true, inModel: true, reasonCode: true },
             }),
           });
+      if (score === null) await job.skip('score', 'no_gold_model');
+      else await job.stepEnded('score', 'done');
 
       // 4. Cost of the run, call by call
       const prices = await this.prices();
@@ -448,25 +550,28 @@ export class GeneratedSemanticsService implements OnApplicationBootstrap {
         agentWarning,
       };
 
-      // 5. Swap in the new variant, then delete the previous one
+      // 5. Swap in the new variant together with the end of the job, then delete the previous one
       const previous = await this.prisma.benchmarkSuiteInstall.findUnique({
         where: { id: row.id },
         select: { generatedOntologyId: true, generatedSemanticModelId: true },
       });
-      await this.prisma.benchmarkSuiteInstall.update({
-        where: { id: row.id },
-        data: {
-          generatedStatus: 'ready',
-          generatedSemanticModelId: semanticModelId,
-          generatedOntologyId: ontologyId,
-          generatedRunId: run.id,
-          generatedCacheKey: cacheKey,
-          generatedSettings: stored as unknown as Prisma.InputJsonValue,
-          generatedScore: score === null ? Prisma.DbNull : (score as unknown as Prisma.InputJsonValue),
-          generatedErrorMessage: null,
-          generatedAt: new Date(),
-        },
-      });
+      const variant = {
+        generatedStatus: 'ready',
+        generatedSemanticModelId: semanticModelId,
+        generatedOntologyId: ontologyId,
+        generatedRunId: run.id,
+        generatedCacheKey: cacheKey,
+        generatedSettings: stored as unknown as Prisma.InputJsonValue,
+        generatedScore: score === null ? Prisma.DbNull : (score as unknown as Prisma.InputJsonValue),
+        generatedErrorMessage: null,
+        generatedAt: new Date(),
+      };
+      swapped = await endSuiteJob(job, 'completed', (tx) => tx.benchmarkSuiteInstall.update({ where: { id: row.id }, data: variant }));
+      if (!swapped) {
+        // The database did not answer. The commit may have gone through, so nothing is deleted here: the sweep and the next generation decide
+        this.logger.error(`Could not record the generated variant of ${key}`);
+        return;
+      }
       if (previous && (previous.generatedOntologyId !== ontologyId || previous.generatedSemanticModelId !== semanticModelId)) {
         await this.suites
           .deleteGeneratedArtifacts(
@@ -495,11 +600,57 @@ export class GeneratedSemanticsService implements OnApplicationBootstrap {
           : `Benchmark suite ${key}: generated semantics ready (ontology ${ontologyId}; public pack, no gold model to score against)`,
       );
     } catch (error) {
+      // The new variant is in use: only a write after the swap, such as the audit row, failed
+      if (swapped) throw error;
       // Nothing half-built stays behind; the previous variant (if any) is untouched
       await this.suites
         .deleteGeneratedArtifacts(ontologyId, semanticModelId, userId)
         .catch((e) => this.logger.warn(`Could not clean up a failed generation of ${key}: ${errorText(e)}`));
       throw error;
+    }
+  }
+
+  /** What a generation whose process stopped left behind. It costs space only, so a failure here stops nothing. */
+  private async removeLeftover(row: BenchmarkSuiteInstall, userId: string): Promise<void> {
+    try {
+      const leftover = await this.suites.leftoverGeneration(row);
+      if (leftover) await this.suites.deleteGeneratedArtifacts(leftover.ontologyId, leftover.semanticModelId, userId);
+    } catch (error) {
+      this.logger.warn(`Could not delete what an interrupted generation of ${row.suiteKey} left: ${errorText(error)}`);
+    }
+  }
+
+  /**
+   * Until `ended`: shows the percentage the agent run writes on its own row as
+   * that of `generate_model`, and stops the run when this job is stopped.
+   * Never rejects.
+   */
+  private async followRun(runId: string, userId: string, job: SuiteJob, ended: AbortSignal): Promise<void> {
+    const wake = AbortSignal.any([ended, job.signal]);
+    while (!ended.aborted) {
+      if (job.signal.aborted) {
+        if (await this.stopRun(runId, userId)) return;
+        await delay(RUN_POLL_MS, undefined, { signal: ended, ref: false }).catch(() => undefined);
+        continue;
+      }
+      await delay(RUN_POLL_MS, undefined, { signal: wake, ref: false }).catch(() => undefined);
+      if (wake.aborted) continue;
+      const run = await this.prisma.semanticModelRun.findUnique({ where: { id: runId }, select: { progress: true } }).catch(() => null);
+      const percent = (run?.progress as { percentComplete?: unknown } | null | undefined)?.percentComplete;
+      if (typeof percent === 'number') job.advance('generate_model', percent);
+    }
+  }
+
+  /** False when it could not be told: the run may still go on. */
+  private async stopRun(runId: string, userId: string): Promise<boolean> {
+    try {
+      await this.semanticModels.cancelRun(runId, userId);
+      return true;
+    } catch (error) {
+      // It ended by itself meanwhile, or is gone
+      if (error instanceof ConflictException || error instanceof NotFoundException) return true;
+      this.logger.warn(`Could not stop run ${runId}: ${errorText(error)}`);
+      return false;
     }
   }
 
@@ -542,6 +693,8 @@ export class GeneratedSemanticsService implements OnApplicationBootstrap {
     });
   }
 }
+
+const agentFailed = (reason: string) => new SuiteStepError('agent_failed', `The semantic-model agent failed: ${reason}`);
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);

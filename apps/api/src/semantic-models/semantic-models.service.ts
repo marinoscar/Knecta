@@ -22,7 +22,9 @@ import { SemanticRunJobs } from './runs/semantic-run-jobs.service';
 import { runProgressView } from './runs/run-steps';
 import { JOB_STARTER_SELECT } from '../common/jobs/job-steps';
 import { announceModelChange } from './semantic-model-events';
-import { removeSemanticModel } from './semantic-model-removal';
+import { assertModelNotDeleting, lockModelUnlessDeleting } from './deletion/model-deletion-guard';
+import { MODEL_DELETION_SELECT, toModelDeletionView } from './deletion/model-deletion-steps';
+import { SemanticModelDeletionService } from './deletion/semantic-model-deletion.service';
 import { semanticModelExportFileName } from './export-file-name';
 import { computeModelStats } from './utils/compute-model-stats';
 import { toYaml } from './agent/osi/yaml-serializer';
@@ -81,6 +83,7 @@ type ListedRun = StoredRun & { id: string; semanticModelId: string | null; instr
 const MODEL_INCLUDE = {
   connection: { select: { name: true, dbType: true } },
   sources: MODEL_SOURCES_INCLUDE,
+  deletion: MODEL_DELETION_SELECT,
 };
 
 /** One semantic model export (`GET /api/semantic-models/:id/export`). */
@@ -115,6 +118,7 @@ export interface SemanticModelExport {
 @Injectable()
 export class SemanticModelsService {
   private readonly logger = new Logger(SemanticModelsService.name);
+  private readonly deletions: SemanticModelDeletionService;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -122,7 +126,10 @@ export class SemanticModelsService {
     @Optional() private readonly systemSettings?: SystemSettingsService,
     @Optional() private readonly discovery?: DiscoveryService,
     @Optional() private readonly runs?: SemanticRunJobs,
-  ) {}
+    @Optional() deletions?: SemanticModelDeletionService,
+  ) {
+    this.deletions = deletions ?? new SemanticModelDeletionService(prisma);
+  }
 
   /**
    * S5: a dataset from a query that a `model` body adds or changes is taken
@@ -275,6 +282,7 @@ export class SemanticModelsService {
     if (!existing) {
       throw new NotFoundException(`Semantic model with ID ${id} not found`);
     }
+    assertModelNotDeleting(existing);
     if (expectedVersion !== undefined && expectedVersion !== existing.modelVersion) {
       throw new ConflictException({
         code: 'MODEL_VERSION_STALE',
@@ -347,8 +355,12 @@ export class SemanticModelsService {
     const include = MODEL_INCLUDE;
     const model =
       data.model === undefined
-        ? await commitWithinBudget(() => this.prisma.semanticModel.update({ where: { id }, data, include }))
+        ? await commitWithinBudget(() => this.prisma.$transaction(async (tx) => {
+            await lockModelUnlessDeleting(tx, id);
+            return tx.semanticModel.update({ where: { id }, data, include });
+          }))
         : await runBulkTransaction(this.prisma, async (tx) => {
+            await lockModelUnlessDeleting(tx, id);
             if (expectedVersion !== undefined) {
               const bumped = await tx.semanticModel.updateMany({
                 where: { id, modelVersion: existing.modelVersion },
@@ -422,24 +434,16 @@ export class SemanticModelsService {
   }
 
   /**
-   * Delete a semantic model that no ontology uses (else 409 `SEMANTIC_MODEL_IN_USE`)
+   * Takes a semantic model out of use and deletes it in the background. Answers
+   * with the model in `deleting` and its `deletion`; it is gone (404) when that ends.
    */
   async delete(id: string, userId: string) {
-    const model = await removeSemanticModel(this.prisma, id);
-    if (!model) {
-      throw new NotFoundException(`Semantic model with ID ${id} not found`);
-    }
+    return this.deletions.removeSemanticModel(id, userId, () => this.getById(id));
+  }
 
-    // Create audit event
-    await this.createAuditEvent(
-      userId,
-      'semantic_models:delete',
-      'semantic_model',
-      id,
-      { name: model.name },
-    );
-
-    this.logger.log(`Semantic model ${model.name} deleted by user ${userId}`);
+  /** Goes on with a deletion that stopped, at its first step that is not done. */
+  async continueDeletion(id: string, userId: string) {
+    return this.deletions.continue(id, userId, () => this.getById(id));
   }
 
   /**
@@ -701,13 +705,14 @@ export class SemanticModelsService {
   /**
    * #643: a new model needs a name no model has, compared trimmed and without
    * case. Not a database constraint: renames and existing duplicates stay.
+   * The name of a model that is being deleted is free.
    */
   private async assertNameFree(name: string): Promise<void> {
     // Compared here, not with an insensitive match: that is an ILIKE, which has
     // wildcards and, in a database with the C locale, does not match Ñ with ñ.
     const key = (value: string) => value.trim().toLowerCase();
     const wanted = key(name);
-    const models = await this.prisma.semanticModel.findMany({ select: { name: true } });
+    const models = await this.prisma.semanticModel.findMany({ where: { status: { not: 'deleting' } }, select: { name: true } });
     if (models.some((model) => key(model.name) === wanted)) {
       throw new ConflictException({
         code: 'SEMANTIC_MODEL_NAME_TAKEN',
@@ -884,6 +889,8 @@ export class SemanticModelsService {
       databaseName: model.databaseName,
       sources: toModelSources(model.sources),
       status: model.status,
+      // Null unless the status is `deleting`
+      deletion: toModelDeletionView(model.deletion),
       model: model.model,
       modelVersion: model.modelVersion,
       tableCount: model.tableCount,

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { JobProgressSchema } from '../../common/jobs/job-progress.responses';
 import { component, dateTime } from '../../openapi/response-schema';
 import { GradingRuleInfoSchema } from '../benchmarks.responses';
 
@@ -84,7 +85,8 @@ export const PublicPackSchema = component(
     }),
     databaseName: z.string(),
     blockers: z.array(z.string()),
-    state: z.string(),
+    state: z.string().describe('`not_installed`, `installing`, `uninstalling`, `ready` or `failed`.'),
+    progress: JobProgressSchema.nullable().describe('The steps of the latest install or uninstall; null when none was recorded.'),
     install: z.object({
       status: z.string(),
       suiteVersion: z.string(),
@@ -116,14 +118,22 @@ export const PublicPackSchema = component(
 
 export const PublicPackInstallStartedSchema = component(
   'PublicPackInstallStarted',
-  z.object({ key: z.string(), status: z.string(), started: z.boolean(), sampleSize: z.number().nullable().optional() }),
-);
-
-export const PublicPackUninstalledSchema = component(
-  'PublicPackUninstalled',
   z.object({
     key: z.string(),
-    uninstalled: z.boolean(),
-    filesDeleted: z.boolean(),
+    status: z.string(),
+    started: z.boolean().describe('False when the pack was already installed: nothing was started.'),
+    sampleSize: z.number().nullable().optional().describe('Absent when nothing was started.'),
+    progress: JobProgressSchema.nullable().describe('The steps of the latest install or uninstall; null when none was recorded.'),
+  }),
+);
+
+export const PublicPackUninstallStartedSchema = component(
+  'PublicPackUninstallStarted',
+  z.object({
+    key: z.string(),
+    status: z.string(),
+    started: z.boolean(),
+    deleteFiles: z.boolean().describe('Whether the downloaded files are deleted too.'),
+    progress: JobProgressSchema.nullable(),
   }),
 );

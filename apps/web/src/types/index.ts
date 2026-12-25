@@ -484,7 +484,7 @@ export interface ConnectionTestResult {
 // Semantic Models
 // ==========================================
 
-export type SemanticModelStatus = 'draft' | 'generating' | 'ready' | 'failed';
+export type SemanticModelStatus = 'draft' | 'generating' | 'ready' | 'failed' | 'deleting';
 
 export type RunStatus = 'pending' | 'planning' | 'executing' | 'completed' | 'failed' | 'cancelled';
 
@@ -561,6 +561,8 @@ export interface SemanticModel {
   failedTables?: { table: string; sourceKey?: string; database?: string; reasonCode: string; message: string; runId: string; sourceKind?: 'query'; dataset?: string }[];
   /** SMS.1: the model has a saved generation context (the text is read from `GET .../context`). */
   hasGenerationContext?: boolean;
+  /** The deletion that runs or stopped (#826), while `status` is `deleting`; else null. Absent on older APIs. */
+  deletion?: JobProgressView | null;
 }
 
 /** One Ossie JSON Schema problem: where (a JSON Pointer) and what. */

@@ -1,5 +1,8 @@
 import { ConflictException, ForbiddenException } from '@nestjs/common';
+import { fakeSuiteJobs } from '../../../test/helpers/suite-jobs.fake';
+import { JobRunner } from '../../common/jobs/job-runner';
 import { SuiteInstallService, suiteDatabaseName } from './suite-install.service';
+import { SUITE_JOB_STEPS, type SuiteJobKind } from './suite-job-steps';
 import { KNECTA_FIXTURE_PACK } from '../packs/knecta-fixture/pack';
 import { KNECTA_SCALE_PACK } from '../packs/knecta-scale/pack';
 import { readOnlyRoleName } from './suite-database';
@@ -11,7 +14,7 @@ jest.mock('../../semantic-models/elements/element-sync', () => ({ syncElements: 
 
 const admin = { id: 'u1', email: 'a@x', roles: ['Admin'], isActive: true, permissions: ['benchmarks:run', 'ontologies:write'] };
 
-function makeService(prisma: any) {
+function makeService(prisma: any, runner?: JobRunner) {
   const config = { get: jest.fn() } as any;
   return new SuiteInstallService(
     prisma,
@@ -23,6 +26,8 @@ function makeService(prisma: any) {
     {} as any,
     { getProvider: () => ({}) } as any,
     {} as any,
+    undefined,
+    runner,
   );
 }
 
@@ -36,12 +41,18 @@ describe('suiteDatabaseName', () => {
 });
 
 describe('SuiteInstallService', () => {
-  it('marks interrupted installs, restores and reloads failed with a retry at startup', async () => {
-    const prisma = { benchmarkSuiteInstall: { updateMany: jest.fn().mockResolvedValue({ count: 2 }) } };
-    await makeService(prisma).onApplicationBootstrap();
+  it('marks an operation that no job works on failed only after a long silence (#829)', async () => {
+    const prisma = { benchmarkSuiteInstall: { updateMany: jest.fn().mockResolvedValue({ count: 2 }) }, benchmarkSuiteJob: fakeSuiteJobs().table };
+    const runner = new JobRunner();
+    makeService(prisma, runner);
+    await runner.sweep('benchmark_suite');
     expect(prisma.benchmarkSuiteInstall.updateMany).toHaveBeenCalledWith({
-      where: { status: { in: ['installing', 'restoring', 'reloading'] } },
-      data: { status: 'failed', errorMessage: expect.stringContaining('Retry') },
+      where: {
+        status: { in: ['installing', 'restoring', 'reloading', 'uninstalling'] },
+        updatedAt: { lt: expect.any(Date) },
+        jobs: { none: { slot: 'suite', status: 'running' } },
+      },
+      data: { status: 'failed', errorMessage: expect.stringContaining('Start it again') },
     });
   });
 
@@ -56,7 +67,8 @@ describe('SuiteInstallService', () => {
 
   it('refuses a second operation while one is running (409)', async () => {
     const row = { id: 'r', suiteKey: 'knecta-fixture', status: 'installing', ontologyId: 'o', semanticModelId: 's', connectionId: 'c' };
-    const prisma = {
+    const prisma: any = {
+      $transaction: jest.fn(async (fn: any) => fn(prisma)),
       benchmarkSuiteInstall: { findUnique: jest.fn().mockResolvedValue(row), updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
       benchmark: { count: jest.fn().mockResolvedValue(0) },
     };
@@ -114,6 +126,7 @@ describe('SuiteInstallService', () => {
           findMany: jest.fn(async ({ where }: any) => (where.semanticModelId === modelInUse ? [other] : [])),
         },
         semanticModel: { delete: jest.fn() },
+        semanticModelRun: { findFirst: jest.fn().mockResolvedValue(null) },
         $transaction: jest.fn(),
       };
       const connections = { assertNotInUse: jest.fn(), delete: jest.fn() };
@@ -182,7 +195,11 @@ describe('SuiteInstallService', () => {
       connectionId: 'c',
     };
     const update = jest.fn().mockResolvedValue(row);
-    const prisma = {
+    const jobs = fakeSuiteJobs();
+    const prisma: any = {
+      benchmarkSuiteJob: jobs.table,
+      $queryRaw: jest.fn().mockResolvedValue([{ status: 'ready' }]),
+      $transaction: jest.fn(async (fn: any) => fn(prisma)),
       benchmarkSuiteInstall: {
         findUnique: jest.fn().mockResolvedValue(row),
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
@@ -215,12 +232,20 @@ describe('SuiteInstallService', () => {
     }
 
     await service.restore('knecta-fixture', admin);
-    await internals.jobs.get('knecta-fixture');
+    await service.waitForIdle('knecta-fixture');
 
     expect(syncElements).toHaveBeenCalled();
     expect(update).toHaveBeenLastCalledWith({
       where: { id: 'r' },
       data: expect.objectContaining({ status: 'ready', restoredAt: expect.any(Date), suiteVersion: String(version) }),
+    });
+    expect(jobs.states()).toEqual({
+      create_database: 'done',
+      load_data: 'done',
+      create_connection: 'skipped',
+      create_model: 'done',
+      build_ontology: 'done',
+      index_values: 'done',
     });
   });
 
@@ -243,7 +268,9 @@ describe('SuiteInstallService', () => {
         count: jest.fn(async () => sources.length),
         findMany: jest.fn(async () => sources),
       };
+      const jobs = fakeSuiteJobs();
       const prisma: any = {
+        benchmarkSuiteJob: jobs.table,
         benchmarkSuiteInstall: {
           findUnique: jest.fn(async () => row),
           create: jest.fn(async ({ data }: any) => (row = { id: 'row', ...data })),
@@ -260,12 +287,12 @@ describe('SuiteInstallService', () => {
           create: jest.fn(async ({ data }: any) => (sources.push(...data.sources.create), { id: 'model' })),
           findUnique: jest.fn(async () => ({ id: 'model', model: {}, modelVersion: version })),
           update: jest.fn(),
-          delete: jest.fn(async () => void calls.push('delete model')),
         },
         semanticModelSource,
         semanticModelElement: { findFirst: jest.fn(async ({ where }: any) => ({ id: `el-${where.key}`, checkStatus: elements[where.key], reasonCode: 'low_containment' })) },
         ontology: { findUnique: jest.fn(async () => ({ id: 'onto', name: 'o' })), findMany: jest.fn(async () => []) },
-        $executeRaw: jest.fn(),
+        semanticModelRun: { findFirst: jest.fn(async () => null) },
+        $queryRaw: jest.fn(async () => [{ status: 'ready' }]),
         $transaction: jest.fn(async (fn: any) => fn(prisma)),
       };
       const recheck = {
@@ -293,7 +320,7 @@ describe('SuiteInstallService', () => {
       const ontologies = { rebuild: jest.fn(async () => ({ status: 'ready' })), deleteAndWait: jest.fn() };
       const service = new SuiteInstallService(prisma, { get: jest.fn() } as any, new SuiteRegistry(), connectionsService as any, ontologies as any, {} as any, {} as any, { getProvider: () => ({}) } as any, {
         get: () => recheck,
-      } as any);
+      } as any, undefined, undefined, { removeSemanticModelAndWait: async () => void calls.push('delete model') } as any);
       const internals = service as any;
       jest.spyOn(internals, 'database').mockImplementation((...args: unknown[]) => {
         const name = (args[0] as string | undefined) ?? suiteDatabaseName('bench', args[1] as any);
@@ -324,7 +351,7 @@ describe('SuiteInstallService', () => {
       for (const step of ['assertOntologyEmbedded', 'importBusinessLayer', 'lastValueIndexRefresh', 'waitForValueIndex', 'syncExamples', 'audit']) {
         jest.spyOn(internals, step).mockResolvedValue(undefined);
       }
-      return { service, databases, connections, connectionsService, calls, sources, prisma, recheck, row: () => row };
+      return { service, databases, connections, connectionsService, calls, sources, prisma, jobs, recheck, row: () => row };
     }
     const MAIN = 'bench_two_sources';
     const EXTRA = 'bench_two_sources_support';
@@ -385,11 +412,41 @@ describe('SuiteInstallService', () => {
         expect(w.databases.get(name).grantSelect).toHaveBeenCalledTimes(1);
       }
 
-      await w.service.uninstall(KEY, admin);
+      const started = await w.service.uninstall(KEY, admin);
+      expect(started).toMatchObject({ status: 'uninstalling', progress: { kind: 'uninstall', status: 'running' } });
+      await w.service.waitForIdle(KEY);
+      expect(w.row()).toBeNull();
       expect(w.connections).toEqual([]);
       expect(w.connectionsService.assertNotInUse).toHaveBeenCalledWith('conn-2', ['model']);
       expect(w.calls.slice(-2)).toEqual([`${MAIN}: dropAll`, `${EXTRA}: dropAll`]);
       expect(w.calls.indexOf('delete model')).toBeLessThan(w.calls.indexOf('delete conn-2'));
+    });
+
+    it('the percentage of install, reload and uninstall never goes down, and ends at 100 (#829)', async () => {
+      const w = world();
+      const writes = w.prisma.benchmarkSuiteJob.updateMany;
+      const record = writes.getMockImplementation();
+      const seen = new Map<string, number[]>();
+      writes.mockImplementation(async (args: any) => {
+        const result = await record(args);
+        const job = w.jobs.rows.find((r) => r.id === args.where.id);
+        if (job) {
+          const steps = SUITE_JOB_STEPS[job.kind as SuiteJobKind];
+          seen.set(job.kind, [...(seen.get(job.kind) ?? []), steps.percent(job.status, steps.parse(job.steps))]);
+        }
+        return result;
+      });
+      (w.service as any).valueIndex = { scheduleRefresh: jest.fn() };
+      for (const operation of ['install', 'reloadData', 'uninstall'] as const) {
+        await w.service[operation](KEY, admin);
+        await w.service.waitForIdle(KEY);
+      }
+
+      expect([...seen.keys()]).toEqual(['install', 'reload_data', 'uninstall']);
+      for (const percents of seen.values()) {
+        expect(percents).toEqual([...percents].sort((a, b) => a - b));
+        expect(percents[percents.length - 1]).toBe(100);
+      }
     });
 
     it('uninstall is refused before anything is deleted while another model reads the second connection', async () => {

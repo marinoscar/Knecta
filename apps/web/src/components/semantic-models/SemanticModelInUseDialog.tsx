@@ -13,7 +13,7 @@ export function semanticModelInUseOntologies(err: unknown): SemanticModelInUseDe
 
 /** What the confirmation of a semantic model's deletion says goes with it. */
 export const deleteModelBody = (name: string): string =>
-  `“${name}” will be deleted, with its review state (what was accepted, rejected or edited) and its generation context. This cannot be undone.`;
+  `“${name}” will be deleted, with its review state (what was accepted, rejected or edited), its generation context, and its runs with their traces. This cannot be undone.`;
 
 interface SemanticModelInUseDialogProps {
   open: boolean;
