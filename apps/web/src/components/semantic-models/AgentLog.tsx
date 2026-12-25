@@ -25,12 +25,12 @@ import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import { oneDark } from 'react-syntax-highlighter/dist/esm/styles/prism';
 import type { CheckedRelationship } from '../../services/semanticModelRunProgress';
 import type { RunWithReport } from '../../services/semanticModelRuns';
-import { api } from '../../services/api';
-import { ApiError, errorFromResponse, fetchWithSession, isTemporaryFailure, readBody } from '../../services/http';
+import { readBody } from '../../services/http';
 import { useNotifications } from '../../contexts/NotificationContext';
 import { CATCHES_UP, ConnectionNotice } from '../../ui';
 import { useCancelRun } from './runs/useCancelRun';
 import { RUN_POLL_MS, runFailureText, useFollowRun, type RunEnd } from './runs/useFollowRun';
+import { useRunStart } from './runs/useRunStart';
 import { RunTableName, failedCountWords, runTableName, runTableWords } from './queryEntries';
 
 /** Where a run with a model ends: the model's Run report tab (SMQ.14). */
@@ -132,9 +132,9 @@ export function AgentLog({ runId, run: initialRun, onRetry, onExit, onViewModel,
     streamRef.current = next;
     setStreamState(next);
   }, []);
-  const [attempt, setAttempt] = useState({ n: 0, at: 0 });
-  /** Why the API refused to start the run. */
-  const [refused, setRefused] = useState<string | null>(null);
+  /** Asks for the stream again, which starts a run that is still pending. */
+  const reconnect = useRef<() => void>();
+  const { refusal, request, shouldAskAgain } = useRunStart(runId);
   const [sections, setSections] = useState<StepSection[]>([]);
   const [tokensUsed, setTokensUsed] = useState<{ prompt: number; completion: number; total: number }>({ prompt: 0, completion: 0, total: 0 });
   const [percentComplete, setPercentComplete] = useState<number>(0);
@@ -160,11 +160,8 @@ export function AgentLog({ runId, run: initialRun, onRetry, onExit, onViewModel,
     if (streamRef.current !== 'closed') return;
     const step = progress?.currentStep;
     if (step && sections[sections.length - 1]?.step !== step) startStep(step, progress.currentStepLabel || step);
-    // The request that starts the run never arrived. Only one request can claim a run, so asking again starts no second one
-    if (run.status === 'pending' && !refused && Date.now() - attempt.at >= RUN_POLL_MS) {
-      setStream('connecting');
-      setAttempt((a) => ({ n: a.n + 1, at: Date.now() }));
-    }
+    // The request that starts the run never arrived
+    if (shouldAskAgain(run)) reconnect.current?.();
   };
 
   const showEnd = (end: RunEnd) => {
@@ -198,7 +195,7 @@ export function AgentLog({ runId, run: initialRun, onRetry, onExit, onViewModel,
     onEnded: showEnd,
   });
   const endedAtStart = useRef(end !== null).current;
-  const status: LogStatus = end ? STATUS_OF_END[end.outcome] : stream === 'connecting' && attempt.n === 0 ? 'connecting' : 'running';
+  const status: LogStatus = end ? STATUS_OF_END[end.outcome] : stream === 'connecting' ? 'connecting' : 'running';
   const { semanticModelId = null, message: errorMessage = null, failedTables = [], durationMs: duration = 0 } = end ?? {};
   /** The API says so itself: a run it did not end may still work. */
   const canRetry = end?.outcome === 'failed' || end?.outcome === 'cancelled';
@@ -221,25 +218,16 @@ export function AgentLog({ runId, run: initialRun, onRetry, onExit, onViewModel,
 
     const connectToStream = async () => {
       try {
-        // Delay to handle React StrictMode double-firing: cleanup aborts before fetch starts
-        await new Promise((resolve) => setTimeout(resolve, 100));
-        if (abortController.signal.aborted) return;
-        setAttempt((a) => ({ ...a, at: Date.now() }));
-
-        const response = await fetchWithSession(api, `/semantic-models/runs/${runId}/stream`, {
-          method: 'POST',
-          signal: abortController.signal,
-        });
-        if (!response.ok) throw await errorFromResponse(response);
-
-        const reader = response.body!.getReader();
-        readerRef.current = reader;
+        const response = await request(abortController.signal);
+        const reader = response?.body?.getReader();
+        if (reader && !abortController.signal.aborted) {
+          readerRef.current = reader;
+          setStream('open');
+        }
         const decoder = new TextDecoder();
         let buffer = '';
 
-        setStream('open');
-
-        while (true) {
+        while (reader) {
           const { done, value } = await readBody(() => reader.read());
           if (done) break;
           if (abortController.signal.aborted) break;
@@ -262,11 +250,8 @@ export function AgentLog({ runId, run: initialRun, onRetry, onExit, onViewModel,
             }
           }
         }
-      } catch (err) {
-        if (abortController.signal.aborted) return;
-        // A 409: the run already works. A 404: the check below finds out. A failure that can pass: the polls ask again
-        const isAnswer = err instanceof ApiError && !isTemporaryFailure(err) && err.code !== 'RUN_ALREADY_EXECUTING' && err.status !== 404;
-        if (isAnswer) setRefused(err.message);
+      } catch {
+        // The connection broke off: the run goes on, and the check below reads it
       }
       // Left on purpose (a closed dialog, another page): not a drop
       if (abortController.signal.aborted) return;
@@ -395,9 +380,12 @@ export function AgentLog({ runId, run: initialRun, onRetry, onExit, onViewModel,
       }
     };
 
-    connectToStream();
+    reconnect.current = () => void connectToStream();
+    // Delay to handle React StrictMode double-firing: cleanup stops it before fetch starts
+    const first = setTimeout(reconnect.current, 100);
 
     return () => {
+      clearTimeout(first);
       abortController.abort();
       if (readerRef.current) {
         readerRef.current.cancel().catch(() => {
@@ -405,7 +393,7 @@ export function AgentLog({ runId, run: initialRun, onRetry, onExit, onViewModel,
         });
       }
     };
-  }, [runId, attempt.n, endedAtStart, check, finish, setStream]);
+  }, [runId, endedAtStart, check, finish, request, setStream]);
 
   // Auto-scroll to bottom when new entries arrive; under an overview it would pull the page away from it
   const hasOverview = overview !== undefined;
@@ -439,9 +427,9 @@ export function AgentLog({ runId, run: initialRun, onRetry, onExit, onViewModel,
       sx={own ? { p: 2, maxHeight: '60vh', overflow: 'auto', bgcolor: 'background.default' } : { bgcolor: 'transparent' }}
     >
       {own && notice}
-      {status === 'running' && refused && (!run || run.status === 'pending') && (
+      {status === 'running' && refusal && (!run || run.status === 'pending') && (
         <Alert severity="error" sx={{ mb: 2 }}>
-          {`The run could not be started: ${refused}`}
+          {refusal}
         </Alert>
       )}
       {own && (status === 'running' || status === 'completed') && (

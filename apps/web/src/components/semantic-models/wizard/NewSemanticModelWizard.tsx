@@ -1,8 +1,10 @@
 /** "New semantic model" (#641): Choose tables → Name and context → Generate. The page renders it for who may generate. */
 import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import { Alert, Box, Step, StepLabel, Stepper } from '@mui/material';
+import { Alert, Box, Button, Step, StepLabel, Stepper } from '@mui/material';
 import { ApiError, createSemanticModelRun } from '../../../services/api';
+import { hasErrorStatus } from '../../../services/errorCodes';
+import { isTemporaryFailure } from '../../../services/http';
 import { getRun, retryRunState, selectionOfRetry, type RetryRun, type RunWithReport } from '../../../services/semanticModelRuns';
 import { CardSkeleton, ErrorBanner, PageHeader, useBreakpoint } from '../../../ui';
 import { runReportPathOf } from '../AgentLog';
@@ -30,12 +32,12 @@ export function NewSemanticModelWizard() {
   const location = useLocation();
   const [params, setParams] = useSearchParams();
   const runId = params.get('run');
-  /** The run in the address that the wizard on screen knows about. */
-  const known = useRef<string | null>(null);
+  /** The run in the address that the wizard on screen knows about; undefined while no wizard is on screen. */
+  const known = useRef<string | null | undefined>(null);
   // SMQ.14: a retried run (Runs list, run page) brings its tables, name, description and context
   const retryRun = (location.state as { retryRun?: RetryRun } | null)?.retryRun ?? null;
   const [shown, setShown] = useState<{ key: number; retry: RetryRun | null; run: RunWithReport | null } | null>(() => (runId ? null : { key: 0, retry: retryRun, run: null }));
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<{ message: string; again: boolean } | null>(null);
   const [reload, setReload] = useState(0);
   const latest = useRef({ navigate, retryRun });
   latest.current = { navigate, retryRun };
@@ -49,6 +51,7 @@ export function NewSemanticModelWizard() {
       return;
     }
     let live = true;
+    known.current = undefined;
     setShown(null);
     getRun(runId)
       .then((run) => {
@@ -57,7 +60,11 @@ export function NewSemanticModelWizard() {
         known.current = runId;
         setShown({ key: 0, retry: retryRunState(run).retryRun, run });
       })
-      .catch((err) => live && setLoadError(err instanceof Error ? err.message : 'The run could not be loaded'));
+      .catch((err) => {
+        if (!live) return;
+        const message = hasErrorStatus(err, 404) ? 'This run does not exist. It may have been deleted.' : err instanceof Error ? err.message : 'The run could not be loaded';
+        setLoadError({ message, again: !(err instanceof ApiError) || isTemporaryFailure(err) });
+      });
     return () => {
       live = false;
     };
@@ -81,7 +88,16 @@ export function NewSemanticModelWizard() {
     return (
       <>
         <PageHeader title={NEW_MODEL_TITLE} back={NEW_MODEL_BACK} />
-        {loadError ? <ErrorBanner error={loadError} retryLabel="Try again" onRetry={() => setReload((k) => k + 1)} /> : <CardSkeleton rows={3} />}
+        {!loadError && <CardSkeleton rows={3} />}
+        {loadError?.again && <ErrorBanner error={loadError.message} retryLabel="Try again" onRetry={() => setReload((k) => k + 1)} />}
+        {loadError && !loadError.again && (
+          <>
+            <ErrorBanner error={loadError.message} />
+            <Button variant="contained" onClick={() => setParams(new URLSearchParams(), { replace: true })} sx={{ minHeight: 44, width: { xs: '100%', sm: 'auto' } }}>
+              Start a new model
+            </Button>
+          </>
+        )}
       </>
     );
   }
