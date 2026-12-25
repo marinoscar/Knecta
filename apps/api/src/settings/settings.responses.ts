@@ -283,6 +283,9 @@ export const SystemSettingsSchema = component(
         enabled: z.boolean(),
       }),
     }),
+    apiDocs: z.object({
+      enabled: z.boolean().describe('Off: /api/docs and the OpenAPI document answer 404.'),
+    }),
     updatedAt: dateTime(),
     updatedBy: z.object({
       id: z.string(),

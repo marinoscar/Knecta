@@ -1,5 +1,7 @@
 import { randomBytes } from 'crypto';
 import request from 'supertest';
+import { systemSettingsSchema } from '../../src/common/schemas/settings.schema';
+import { DEFAULT_SYSTEM_SETTINGS, DEFAULT_USER_SETTINGS } from '../../src/common/types/settings.types';
 import { buildOpenApiDocument } from '../../src/openapi/openapi-document';
 import { setupBaseMocks } from '../fixtures/mock-setup.helper';
 import { authHeader, createMockAdminUser, type TestUser } from '../helpers/auth-mock.helper';
@@ -217,6 +219,36 @@ describe('Real responses match the API reference', () => {
     it('connected apps', async () => {
       db.oAuthGrant.findMany.mockResolvedValue([prismaRow('OAuthGrant', { userId: admin.id, client: prismaRow('OAuthClient') })]);
       expect((await matches('get', '/api/oauth/grants', 200)).data).toHaveLength(1);
+    });
+  });
+
+  describe('settings', () => {
+    const phase = { model: 'm', reasoningLevel: 'low', temperature: 0 };
+    const settings = () =>
+      prismaRow('SystemSettings', {
+        value: {
+          ...DEFAULT_SYSTEM_SETTINGS,
+          agentConfigs: { dataAgent: { openai: { ...phase, phases: { sql: phase } } }, semanticModel: { openai: { ...phase, phases: { describe: phase } } } },
+          notifications: { email: { enabled: false }, sms: { enabled: false } },
+        },
+        updatedByUser: { id: admin.id, email: admin.email },
+      });
+
+    it('system settings, with every block', async () => {
+      db.systemSettings.findUnique.mockResolvedValue(settings());
+      const body = await matches('get', '/api/system-settings', 200);
+      // A new block must be in the row above, or an optional one would go unnoticed
+      expect(Object.keys(body.data)).toEqual(expect.arrayContaining(Object.keys(systemSettingsSchema.shape)));
+    });
+
+    it('user settings', async () => {
+      db.userSettings.findUnique.mockResolvedValue(prismaRow('UserSettings', { value: DEFAULT_USER_SETTINGS }));
+      await matches('get', '/api/user-settings', 200);
+    });
+
+    it('state of the API reference', async () => {
+      db.systemSettings.findUnique.mockResolvedValue(settings());
+      await matches('get', '/api/api-docs/status', 200);
     });
   });
 
