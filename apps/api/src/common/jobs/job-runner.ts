@@ -41,6 +41,11 @@ export class JobRunner implements OnApplicationBootstrap, OnModuleDestroy {
     this.types.set(type.name, { type, held: new Map() });
   }
 
+  /** The job types of this process, in the order they were registered. */
+  registered(): JobType<any>[] {
+    return [...this.types.values()].map(({ type }) => type);
+  }
+
   /** Counts a claim as this process's until it closes. `start` does it too; call it when the work starts later. */
   hold(type: string, claim: JobClaim<any>): HeldJob {
     const { held } = this.of(type);

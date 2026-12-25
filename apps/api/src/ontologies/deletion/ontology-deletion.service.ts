@@ -12,6 +12,7 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import { JobClaimLostError } from '../../common/jobs/job-claim';
 import { JobRecorder } from '../../common/jobs/job-recorder';
 import { JobRunner, type HeldJob, type JobRun } from '../../common/jobs/job-runner';
+import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { errorKind } from '../../common/utils/error-kind';
 import { PrismaService } from '../../prisma/prisma.service';
 import { BusinessProjectionService } from '../business/business-projection.service';
@@ -128,6 +129,7 @@ export class OntologyDeletionService implements OnApplicationBootstrap, OnModule
       release: (claims) => Promise.all((claims as Run[]).map((run) => this.release(run))),
       // Each one is logged when it goes on: a round ends with the last of them
       swept: () => undefined,
+      mine: { permission: PERMISSIONS.ONTOLOGIES_READ, listMine: (query) => this.store.mine(query) },
     });
   }
 

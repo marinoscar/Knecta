@@ -2,6 +2,7 @@ import { Logger } from '@nestjs/common';
 import { errorKind } from '../utils/error-kind';
 import type { JobClaim } from './job-claim';
 import { ABANDONED_CHECK_INTERVAL_MS } from './job-timing';
+import type { MyJobsReader } from './my-jobs';
 
 /** One kind of job, registered once with the `JobRunner`. `F`: what a round needs to know of an abandoned row. */
 export interface JobType<F extends { id: string } = { id: string }> {
@@ -28,6 +29,8 @@ export interface JobType<F extends { id: string } = { id: string }> {
   swept?(recovered: F[]): Promise<void> | void;
   /** The code of a job whose work threw. Without it, `internal`. */
   errorCode?(error: unknown): string;
+  /** Lists a person's own jobs in `GET /api/jobs/mine`. Without it, the type is not listed. */
+  mine?: MyJobsReader;
 }
 
 interface SweptType {

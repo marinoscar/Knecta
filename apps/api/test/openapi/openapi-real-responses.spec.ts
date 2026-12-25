@@ -265,6 +265,27 @@ describe('Real responses match the API reference', () => {
     });
   });
 
+  it('my jobs: one of each type, and a type that fails', async () => {
+    const starter = { id: OTHER, displayName: 'Lucía Herrera', providerDisplayName: null };
+    const mine = { startedByUser: starter, ontology: { name: 'Ventas', status: 'ready' } };
+    db.ontologyBuild.findMany.mockResolvedValue([heldRow('OntologyBuild', { ...mine, status: 'running', steps: [] })]);
+    db.ontologyDeletion.findMany.mockResolvedValue([heldRow('OntologyDeletion', { ...mine, status: 'stopped', errorCode: 'internal', steps: [] })]);
+    db.ontologyDoctorRun.findMany.mockResolvedValue([heldRow('OntologyDoctorRun', { ...mine, trigger: 'manual', status: 'running', progress: { steps: [] } })]);
+    db.semanticModelRun.findMany.mockResolvedValue([
+      heldRow('SemanticModelRun', { name: 'Clientes', status: 'executing', progress: { steps: [], failedTables: ['public.x'] }, createdByUser: starter, semanticModel: null }),
+    ]);
+    db.semanticModelSuggestionJob.findMany.mockResolvedValue([
+      heldRow('SemanticModelSuggestionJob', { status: 'running', steps: [], result: {}, user: starter, semanticModel: { id: ID, name: 'Clientes' } }),
+    ]);
+    db.ontologyValueRefresh.findMany.mockRejectedValue(new Error('down'));
+    const { data } = await matches('get', '/api/jobs/mine', 200);
+    expect(data.items.map((job: any) => job.type).sort()).toEqual(['doctor_check_up', 'ontology_build', 'ontology_deletion', 'semantic_model_run', 'synonym_suggestions']);
+    expect(data.unavailable).toEqual(['value_refresh']);
+
+    db.ontologyValueRefresh.findMany.mockResolvedValue([heldRow('OntologyValueRefresh', { ...mine, status: 'running', steps: [] })]);
+    expect((await matches('get', '/api/jobs/mine', 200)).data.items).toHaveLength(6);
+  });
+
   describe('Ontology Doctor', () => {
     const base = '/api/ontologies/{id}/doctor';
     const counts = { breaking: 1, degraded: 0, inconclusive: 0, info: 0 };

@@ -5084,6 +5084,62 @@ The response never contains a question, an SQL text, a value-index value or a co
 
 ---
 
+### Work in progress
+
+#### GET /jobs/mine
+The background jobs the caller started: those that run, and those that ended in the last 24 hours. **Any signed-in user** (JWT or personal access token); no query parameters. The web app polls it. A read: no audit entry. No MCP tool reaches it.
+
+**Response:**
+```json
+{
+  "data": {
+    "items": [
+      {
+        "type": "ontology_build",
+        "id": "7f1c2d9e-0000-4000-8000-000000000001",
+        "subject": { "kind": "ontology", "id": "7f1c2d9e-0000-4000-8000-000000000001", "name": "Ventas" },
+        "progress": {
+          "kind": "rebuild",
+          "status": "running",
+          "percent": 25,
+          "stepIndex": 2,
+          "stepCount": 5,
+          "steps": [{ "key": "load_graph", "state": "done", "done": 42, "total": 42, "errorCode": null }],
+          "startedAt": "2026-12-25T10:00:00.000Z",
+          "finishedAt": null,
+          "updatedAt": "2026-12-25T10:01:30.000Z",
+          "startedBy": { "id": "a3b4c5d6-0000-4000-8000-000000000002", "name": "Lucía Herrera" },
+          "errorCode": null,
+          "canCancel": false,
+          "canRetry": false
+        },
+        "href": "/ontologies/7f1c2d9e-0000-4000-8000-000000000001"
+      }
+    ],
+    "unavailable": []
+  },
+  "meta": { "timestamp": "2026-12-25T10:01:31.000Z" }
+}
+```
+
+(`steps` is shortened here.) `items` is newest first by start, at most 20; a job that runs is kept before one that ended. `progress` is the view every job has (`JobProgressView`). `id` is unique within its `type`: for a build, a deletion and a value index refresh it is the id of the ontology. `href` is the page of the web app that shows the job. A type that cannot be read is named in `unavailable` and its jobs are missing; the request still answers **200**.
+
+| `type` | Job | Listed with | `subject.kind` |
+|--------|-----|-------------|----------------|
+| `ontology_build` | Creation, rebuild or retry of an ontology | `ontologies:read` | `ontology` |
+| `ontology_deletion` | Deletion of an ontology, while it runs or after it stopped | `ontologies:read` | `ontology` |
+| `value_refresh` | Refresh of the value index | `ontologies:read` | `ontology` |
+| `doctor_check_up` | Check-up a person started | `ontologies:read` | `ontology` |
+| `semantic_model_run` | Generation or regeneration of a semantic model | `semantic_models:read` | `semantic_model` |
+| `synonym_suggestions` | Synonym suggestions for many fields | `semantic_models:read` | `semantic_model` |
+
+- `subject.id` is `null` while the semantic model does not exist yet, and after it was deleted; `name` is then the name given to the run, or `null`.
+- A finished deletion is not listed: its row went with the ontology.
+- An administrator sees only their own jobs. Scheduled and triggered check-ups, and the value refresh after a build, are listed for nobody. Answers of the Data Agent are not listed.
+- Never returned: a question, SQL, a value, a description, a suggestion or the name of a table.
+
+---
+
 ### Health
 
 **Public endpoints** - Used for Kubernetes liveness/readiness probes.

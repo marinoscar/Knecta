@@ -5,6 +5,8 @@ import { JobClaimLostError } from '../../common/jobs/job-claim';
 import { rowHooks, type RecorderHooks } from '../../common/jobs/job-recorder';
 import { JobRunner } from '../../common/jobs/job-runner';
 import { JOB_STARTER_SELECT, type JobOutcome } from '../../common/jobs/job-steps';
+import { LIVE_FIRST, type MyJobRow, type MyJobsQuery } from '../../common/jobs/my-jobs';
+import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { ago, NO_HEARTBEAT_STALE_MS, NOT_STARTED_STALE_MS } from '../../common/jobs/job-timing';
 import { heartbeatStopped, LEFT_BEHIND_MESSAGE, SWEEP_BATCH, type LeftBehindCode } from '../../common/jobs/live-rows';
 import { errorKind } from '../../common/utils/error-kind';
@@ -17,7 +19,7 @@ import { loadRegenerationContext, RegeneratedModelGoneError } from '../regenerat
 import { selectionOfRun } from '../sources/run-selection';
 import { RunUsageCounter } from '../utils/run-usage';
 import { RunRecorder, type RunState } from './run-recorder';
-import { interruptedProgress, newRunSteps, NO_EXTRAS, storedProgress, type RunCode } from './run-steps';
+import { interruptedProgress, newRunSteps, NO_EXTRAS, runProgressView, storedProgress, type RunCode } from './run-steps';
 
 export const SEMANTIC_MODEL_RUN = 'semantic_model_run';
 
@@ -84,7 +86,37 @@ export class SemanticRunJobs {
       // Nobody goes on with these: they end now, not when their heartbeat is old
       release: (claims) =>
         Promise.all(claims.map(({ id, token }) => this.endLeftBehind(id, 'interrupted', { status: RUNNING, claimToken: token }))),
+      mine: { permission: PERMISSIONS.SEMANTIC_MODELS_READ, listMine: (query) => this.mine(query) },
     });
+  }
+
+  private async mine({ userId, since, take }: MyJobsQuery): Promise<MyJobRow[]> {
+    const rows = await this.prisma.semanticModelRun.findMany({
+      where: { createdByUserId: userId, OR: [{ status: { in: [...LIVE_RUN_STATUSES] } }, { completedAt: { gte: since } }] },
+      orderBy: { completedAt: LIVE_FIRST },
+      take,
+      select: {
+        id: true,
+        name: true,
+        status: true,
+        // Tells a generation from a regeneration
+        plan: true,
+        progress: true,
+        startedAt: true,
+        completedAt: true,
+        createdAt: true,
+        updatedAt: true,
+        createdByUser: JOB_STARTER_SELECT,
+        semanticModel: { select: { id: true, name: true } },
+      },
+    });
+    return rows.map((run) => ({
+      id: run.id,
+      // Without a model, not made yet or deleted, the run still has the name it was given
+      subject: { kind: 'semantic_model', id: run.semanticModel?.id ?? null, name: run.semanticModel?.name ?? run.name },
+      progress: runProgressView(run),
+      href: `/semantic-models/runs/${run.id}`,
+    }));
   }
 
   // ─── Start ────────────────────────────────────────────────────────────────

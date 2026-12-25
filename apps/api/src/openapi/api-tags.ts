@@ -92,6 +92,7 @@ const TABLE = {
   ABOUT: tag('Administration', 'About', 'The deployed version.'),
 
   HOME: tag('Account and platform', 'Home', 'Everything the home page shows, in one call.'),
+  JOBS: tag('Account and platform', 'Work in progress', 'Your own background work: what runs, and what ended in the last 24 hours.'),
   USER_SETTINGS: tag('Account and platform', 'User settings', 'Your own settings.'),
   HEALTH: tag('Account and platform', 'Health', 'Liveness and readiness, for monitoring.'),
 };

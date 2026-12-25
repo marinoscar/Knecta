@@ -565,6 +565,21 @@ jobs:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
 
+      # The work in progress of one person (#830): the query of each job type.
+      # `migrate deploy` creates the database.
+      - name: Run the work in progress spec
+        run: |
+          npx prisma migrate deploy
+          npx jest --config ./test/jest.config.js -w 1 'my-jobs\.pg'
+        working-directory: apps/api
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/my_jobs
+          MY_JOBS_IT_DATABASE: my_jobs
+          POSTGRES_HOST: 127.0.0.1
+          POSTGRES_PORT: '5432'
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+
   # Password sign-in, proved end to end (epic #381, AUTH.11): the lifecycle,
   # the security properties, the first administrator both ways, mixed mode and
   # the upgrade from a database before the epic, through the real HTTP API on a
