@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { component, dateTime } from '../openapi/response-schema';
+import { component, dateTime, pageOf } from '../openapi/response-schema';
 import { OntologyDeletionSchema } from './deletion/deletion.responses';
 
 export const OntologyBuildStepSchema = component(
@@ -71,11 +71,7 @@ export const OntologySchema = component(
 export const OntologyPageSchema = component(
   'OntologyPage',
   z.object({
-    items: z.array(OntologySchema),
-    total: z.number(),
-    page: z.number(),
-    pageSize: z.number(),
-    totalPages: z.number(),
+    ...pageOf(OntologySchema),
   }),
 );
 

@@ -86,7 +86,7 @@ export class CatalogController {
   @ApiQuery({ name: 'page', required: false, type: Number })
   @ApiQuery({ name: 'pageSize', required: false, type: Number, description: 'Default 50, at most 100' })
   @ApiQuery({ name: 'refresh', required: false, type: Boolean, description: 'Read again what is in memory' })
-  @ApiData(CatalogTablesPageSchema, { description: '{ items: [{ connectionId, connectionName, dbType, database, schema, name, type: table|view|files, rowCountEstimate?, columnCount?, comment? }], total, page, pageSize, partial: [{ connectionId, reason: timeout|permission_denied|discovery_failed }] }' })
+  @ApiData(CatalogTablesPageSchema, { description: '{ items: [{ connectionId, connectionName, dbType, database, schema, name, type: table|view|files, rowCountEstimate?, columnCount?, comment? }], total, page, pageSize, totalPages, partial: [{ connectionId, reason: timeout|permission_denied|discovery_failed }] }' })
   @ApiResponse({ status: 400, description: 'Invalid query, or none of `q`, `database` and `schema`' })
   @ApiResponse(UNKNOWN)
   @ApiResponse(NOT_DISCOVERABLE)

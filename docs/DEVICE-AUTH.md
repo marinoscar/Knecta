@@ -396,11 +396,12 @@ List the current user's device sessions (see [Device Session Management](#device
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
 | `page` | number | No | 1 | Page number |
-| `limit` | number | No | 10 | Page size |
+| `pageSize` | number | No | 10 | Items per page |
+| `limit` | number | No | - | Deprecated: older name of `pageSize`, which wins when both are given |
 
 **Request:**
 ```http
-GET /api/auth/device/sessions?page=1&limit=10
+GET /api/auth/device/sessions?page=1&pageSize=10
 Authorization: Bearer <token>
 ```
 
@@ -408,7 +409,7 @@ Authorization: Bearer <token>
 ```json
 {
   "data": {
-    "sessions": [
+    "items": [
       {
         "id": "uuid-1234",
         "userCode": "ABCD-1234",
@@ -423,10 +424,15 @@ Authorization: Bearer <token>
     ],
     "total": 5,
     "page": 1,
+    "pageSize": 10,
+    "totalPages": 1,
+    "sessions": [...],
     "limit": 10
   }
 }
 ```
+
+**Deprecated:** `sessions` holds the same list as `items`, and `limit` the same number as `pageSize`. Both are still sent for older clients.
 
 ---
 
@@ -776,7 +782,7 @@ A device session is a device code that a user approved. The sessions API lists d
 ### Viewing Active Sessions
 
 ```http
-GET /api/auth/device/sessions?page=1&limit=10
+GET /api/auth/device/sessions?page=1&pageSize=10
 Authorization: Bearer <token>
 ```
 

@@ -77,6 +77,7 @@ export interface CatalogTablesPage {
   total: number;
   page: number;
   pageSize: number;
+  totalPages: number;
   partial: CatalogPartial[];
 }
 

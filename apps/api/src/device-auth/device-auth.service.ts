@@ -10,6 +10,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { AuthService } from '../auth/auth.service';
 import { DeviceCodeStatus, Prisma } from '@prisma/client';
 import { RawBodyHttpException } from '../common/exceptions/raw-body-http.exception';
+import { totalPagesOf } from '../common/utils/paging';
 
 /**
  * Error of the device token route in the RFC 8628 section 3.5 form: the body
@@ -327,9 +328,9 @@ export class DeviceAuthService {
   async getUserDeviceSessions(
     userId: string,
     page: number = 1,
-    limit: number = 10,
+    pageSize: number = 10,
   ) {
-    const skip = (page - 1) * limit;
+    const skip = (page - 1) * pageSize;
     const now = new Date();
     const liveToken: Prisma.RefreshTokenWhereInput = {
       userId,
@@ -347,7 +348,7 @@ export class DeviceAuthService {
       ],
     };
 
-    const [sessions, total] = await Promise.all([
+    const [rows, total] = await Promise.all([
       this.prisma.deviceCode.findMany({
         where,
         include: {
@@ -362,28 +363,33 @@ export class DeviceAuthService {
           createdAt: 'desc',
         },
         skip,
-        take: limit,
+        take: pageSize,
       }),
       this.prisma.deviceCode.count({ where }),
     ]);
 
+    const items = rows.map((session) => {
+      // A signed-in device: reported as `approved`, expiring when its
+      // refresh token does (the code's own 15-minute expiry is long past).
+      const live = session.refreshTokens?.[0];
+      return {
+        id: session.id,
+        userCode: session.userCode,
+        status: live ? DeviceCodeStatus.approved : session.status,
+        clientInfo: session.clientInfo as Record<string, any> | undefined,
+        createdAt: session.createdAt.toISOString(),
+        expiresAt: (live?.expiresAt ?? session.expiresAt).toISOString(),
+      };
+    });
     return {
-      sessions: sessions.map((session) => {
-        // A signed-in device: reported as `approved`, expiring when its
-        // refresh token does (the code's own 15-minute expiry is long past).
-        const live = session.refreshTokens?.[0];
-        return {
-          id: session.id,
-          userCode: session.userCode,
-          status: live ? DeviceCodeStatus.approved : session.status,
-          clientInfo: session.clientInfo as Record<string, any> | undefined,
-          createdAt: session.createdAt.toISOString(),
-          expiresAt: (live?.expiresAt ?? session.expiresAt).toISOString(),
-        };
-      }),
+      items,
       total,
       page,
-      limit,
+      pageSize,
+      totalPages: totalPagesOf(total, pageSize),
+      // The older names, deprecated
+      sessions: items,
+      limit: pageSize,
     };
   }
 

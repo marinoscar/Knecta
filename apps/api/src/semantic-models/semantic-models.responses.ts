@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { component, dateTime, jsonColumn, openObject } from '../openapi/response-schema';
+import { component, dateTime, deprecated, jsonColumn, openObject, pageOf } from '../openapi/response-schema';
 
 export const OssieSchemaProblemSchema = component(
   'OssieSchemaProblem',
@@ -85,11 +85,7 @@ export const SemanticModelSchema = component(
 export const SemanticModelPageSchema = component(
   'SemanticModelPage',
   z.object({
-    items: z.array(SemanticModelSchema),
-    total: z.number(),
-    page: z.number(),
-    pageSize: z.number(),
-    totalPages: z.number(),
+    ...pageOf(SemanticModelSchema),
   }),
 );
 
@@ -278,10 +274,8 @@ export const SemanticModelRunListItemSchema = component(
 export const SemanticModelRunPageSchema = component(
   'SemanticModelRunPage',
   z.object({
-    runs: z.array(SemanticModelRunListItemSchema),
-    total: z.number(),
-    page: z.number(),
-    pageSize: z.number(),
+    ...pageOf(SemanticModelRunListItemSchema),
+    runs: deprecated(z.array(SemanticModelRunListItemSchema), 'Use `items`.'),
   }),
 );
 
@@ -492,11 +486,7 @@ export const ModelElementSchema = component(
 export const ElementPageSchema = component(
   'ElementPage',
   z.object({
-    items: z.array(ModelElementSchema),
-    total: z.number(),
-    page: z.number(),
-    pageSize: z.number(),
-    totalPages: z.number(),
+    ...pageOf(ModelElementSchema),
     modelVersion: z.number(),
   }),
 );
@@ -1325,13 +1315,12 @@ export const AvailableTablesSchema = component(
       inModel: z.boolean(),
     })),
     schema: z.string().nullable().describe('The schema listed; null when the database has none this login may see.'),
-    items: z.array(z.object({
+    ...pageOf(z.object({
       schema: z.string(),
       table: z.string(),
       type: z.enum(['TABLE', 'VIEW']),
       rowCountEstimate: z.number().optional(),
     })),
-    total: z.number(),
     database: z.string().describe('The database that was read (empty when the connection has none to name), and whether the source fixes it. A query over several sources names a table `<source>.<schema>.<table>`, with the database in front of the schema when the source does not fix one.'),
     databaseFixed: z.boolean(),
   }),

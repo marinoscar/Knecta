@@ -107,6 +107,16 @@ A route can have its own default and maximum, given in its section.
 }
 ```
 
+Every route with a `page` parameter answers these five fields in `data`. A route can add its own fields next to them. `totalPages` is 0 for an empty list. The storage and device session routes send no `meta` beside `data`.
+
+**Deprecated fields.** Some routes had other names before. They still send them, with the same values, so older clients keep working. New clients read the five fields.
+
+| Route | Deprecated | Use |
+|-------|------------|-----|
+| `GET /storage/objects` | `meta` (`page`, `pageSize`, `totalItems`, `totalPages`) inside `data` | `page`, `pageSize`, `total`, `totalPages` |
+| `GET /auth/device/sessions` | `sessions`, `limit`, and the query parameter `limit` | `items`, `pageSize` |
+| `GET /semantic-models/runs` | `runs` | `items` |
+
 ---
 
 ## Endpoints
@@ -639,13 +649,14 @@ Authorization: Bearer <token>
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
 | `page` | number | No | 1 | Page number |
-| `limit` | number | No | 10 | Items per page |
+| `pageSize` | number | No | 10 | Items per page |
+| `limit` | number | No | - | Deprecated: older name of `pageSize`, which wins when both are given |
 
 **Response:**
 ```json
 {
   "data": {
-    "sessions": [
+    "items": [
       {
         "id": "uuid-1234",
         "userCode": "ABCD-1234",
@@ -660,10 +671,15 @@ Authorization: Bearer <token>
     ],
     "total": 5,
     "page": 1,
+    "pageSize": 10,
+    "totalPages": 1,
+    "sessions": [...],
     "limit": 10
   }
 }
 ```
+
+**Deprecated:** `sessions` holds the same list as `items`, and `limit` the same number as `pageSize`. Both are still sent for older clients.
 
 **Use Case:** View all devices that have been authorized to access the account.
 
@@ -1466,24 +1482,31 @@ The stored file is then checked: its size against `MAX_FILE_SIZE` and the declar
 **Response:**
 ```json
 {
-  "data": [
-    {
-      "id": "uuid",
-      "name": "document.pdf",
-      "size": 104857600,
-      "mimeType": "application/pdf",
-      "status": "ready",
-      "createdAt": "2024-01-01T00:00:00.000Z"
-    }
-  ],
-  "meta": {
+  "data": {
+    "items": [
+      {
+        "id": "uuid",
+        "name": "document.pdf",
+        "size": "104857600",
+        "mimeType": "application/pdf",
+        "status": "ready",
+        "metadata": null,
+        "createdAt": "2024-01-01T00:00:00.000Z",
+        "updatedAt": "2024-01-01T00:00:00.000Z"
+      }
+    ],
     "total": 50,
     "page": 1,
     "pageSize": 20,
-    "totalPages": 3
+    "totalPages": 3,
+    "meta": { "page": 1, "pageSize": 20, "totalItems": 50, "totalPages": 3 }
   }
 }
 ```
+
+`size` is a string, because a file can be larger than a JSON number holds exactly.
+
+**Deprecated:** `meta` repeats the paging fields. It is still sent for older clients.
 
 ---
 
@@ -2107,6 +2130,7 @@ Which databases are read:
     "total": 1,
     "page": 1,
     "pageSize": 50,
+    "totalPages": 1,
     "partial": [{ "connectionId": "uuid", "reason": "timeout" }]
   }
 }
@@ -2523,6 +2547,8 @@ The name check is made here only, against existing models. There is no database 
 
 `GET /semantic-models/runs/:runId` also returns `contextParts` (`[{ kind: text|file, title, text }]`, or `null` when the run stored none). The creation answer and the run lists do not.
 
+`GET /semantic-models/runs` (`semantic_models:read`) lists the runs of every model, newest first. Query: `page` (default 1), `pageSize` (default 20, no maximum) and `status` (`pending`, `planning`, `executing`, `completed`, `failed`, `cancelled`); another value is 400. It answers `{ items, total, page, pageSize, totalPages, runs }`; `runs` is deprecated and holds the same list as `items`. Each run also has its `semanticModel` (`id`, `name`, or `null`). `GET /semantic-models/:id/runs` is not paged: `data` is the array of the runs.
+
 `GET /semantic-models/runs/:runId`, `GET /semantic-models/runs` and `GET /semantic-models/:id/runs` (`semantic_models:read`) add to each run:
 
 - `sources: [{ key, connectionId, connectionName, dbType, databaseName }]`, one per connection and database, in the order of the run's tables; derived like `selection` for an older run. `key` is that of the source of the run's model that reads it, `null` when the run has no model or the model has no such source; two databases read through one source share its key. `connectionName` and `dbType` are `null` when the connection was deleted. Names only, as in the `sources` of a model.
@@ -2684,7 +2710,7 @@ Both read one source: `sourceKey` (a source of the model), or `connectionId` and
 
 | Method | Path | Permission | Notes |
 |--------|------|------------|-------|
-| GET | `/semantic-models/:id/tables/available?sourceKey=&connectionId=&database=&schema=&q=&page=&pageSize=` | `semantic_models:write` | 200 `{ database, databaseFixed, schemas: [{ name, inModel }], schema (string or null), items: [{ schema, table, type: TABLE\|VIEW, rowCountEstimate? }], total }`: the tables of `schema` that are no dataset's source in that source and database (a table read only by a dataset's query is listed). `database` is the database that was read and `databaseFixed` says whether the source names one. `schema` defaults to the first schema the model uses there; `q` matches the table name; 50 per page, at most 100. 400, 404 (model, or `SCHEMA_NOT_FOUND`), 409 `MODEL_EMPTY`, 503 `CATALOG_UNAVAILABLE` |
+| GET | `/semantic-models/:id/tables/available?sourceKey=&connectionId=&database=&schema=&q=&page=&pageSize=` | `semantic_models:write` | 200 `{ database, databaseFixed, schemas: [{ name, inModel }], schema (string or null), items: [{ schema, table, type: TABLE\|VIEW, rowCountEstimate? }], total, page, pageSize, totalPages }`: the tables of `schema` that are no dataset's source in that source and database (a table read only by a dataset's query is listed). `database` is the database that was read and `databaseFixed` says whether the source names one. `schema` defaults to the first schema the model uses there; `q` matches the table name; 50 per page, at most 100. 400, 404 (model, or `SCHEMA_NOT_FOUND`), 409 `MODEL_EMPTY`, 503 `CATALOG_UNAVAILABLE` |
 | POST | `/semantic-models/:id/elements/from-table` | `semantic_models:write` | Body `{ table: "schema.table", sourceKey? \| connectionId? + database? }`; 200 `{ fragment, warnings: [{ code, message }], relationships: [{ fragment, source: "foreign_key" }] }`. Warning codes `table_comment_unreadable`, `unique_keys_unreadable`, `foreign_keys_unreadable`. When the model has, or would get, several sources, the fragment names its `source_key`; send the same source as `datasetSource` when you save it. `relationships` can hold more than the 20 that `POST elements` takes with a dataset. 400, 404 (model, or `TABLE_NOT_FOUND`), 409 `TABLE_IN_MODEL` or `MODEL_EMPTY`, 503 `CATALOG_UNAVAILABLE` |
 
 #### Add a dataset from a query (QDS.4)
@@ -3823,7 +3849,7 @@ Start a check-up in the background. **Permission:** `ontologies:write`
 #### GET /ontologies/{id}/doctor/runs
 **Permission:** `ontologies:read`. Query: `page` (default 1), `pageSize` (default 50, at most 100).
 
-**Response (200):** `{ items, total, page, pageSize }`, run summaries, newest first. 404 ontology not found.
+**Response (200):** `{ items, total, page, pageSize, totalPages }`, run summaries, newest first. 404 ontology not found.
 
 #### GET /ontologies/{id}/doctor/runs/{runId}
 **Permission:** `ontologies:read`. The run summary plus `progress` (`null` once ended). 404 run not found.
@@ -3848,7 +3874,7 @@ Start a check-up in the background. **Permission:** `ontologies:write`
 | `acknowledged` | `true`: only the findings acknowledged now; `false`: only the others |
 | `page`, `pageSize` | Default 1 and 50, `pageSize` at most 100 |
 
-**Response (200):** `{ items, total, page, pageSize, counts, groups }`. `items` are the findings that no other finding explains, ordered by severity, first concept (none last) and subject key, each with `foldedCount`. `counts` is for the whole run, whatever the filters. `acknowledged` is `{ until, byUserId }` while an acknowledgement is in force, else `null` (always `null` in an older run; `byUserId` is `null` once the user was deleted). `isNew` is `true` when the previous completed run does not have the finding; it is `false` without a previous run and for a finding carried from a full examination. `groups` is `[{ concept, domain, count }]` for the concepts that the `items` of this page belong to, not for the whole run (`concept: null` is the whole ontology, present when a finding of the page belongs to no concept). `count` covers all pages under the `severity`, `layer` and `acknowledged` filters, whatever the `concept` filter; a finding of two concepts counts in both. A client that shows several pages merges their groups by `concept`.
+**Response (200):** `{ items, total, page, pageSize, totalPages, counts, groups }`. `items` are the findings that no other finding explains, ordered by severity, first concept (none last) and subject key, each with `foldedCount`. `counts` is for the whole run, whatever the filters. `acknowledged` is `{ until, byUserId }` while an acknowledgement is in force, else `null` (always `null` in an older run; `byUserId` is `null` once the user was deleted). `isNew` is `true` when the previous completed run does not have the finding; it is `false` without a previous run and for a finding carried from a full examination. `groups` is `[{ concept, domain, count }]` for the concepts that the `items` of this page belong to, not for the whole run (`concept: null` is the whole ontology, present when a finding of the page belongs to no concept). `count` covers all pages under the `severity`, `layer` and `acknowledged` filters, whatever the `concept` filter; a finding of two concepts counts in both. A client that shows several pages merges their groups by `concept`.
 
 ```json
 {

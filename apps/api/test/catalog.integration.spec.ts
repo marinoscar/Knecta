@@ -161,6 +161,7 @@ describe('Catalog (Integration)', () => {
         total: 1,
         page: 1,
         pageSize: 50,
+        totalPages: 1,
         partial: [],
       });
       const resolved = await post('/api/catalog/tables/resolve', { filter: { connectionIds: [c.id], schema: 'public', type: 'view' } }).expect(200);

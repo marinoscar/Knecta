@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { component, dateTime } from '../openapi/response-schema';
+import { component, dateTime, pageOf } from '../openapi/response-schema';
 
 export const AllowlistEntrySchema = component(
   'AllowlistEntry',
@@ -44,10 +44,6 @@ export const AllowlistListItemSchema = component(
 export const AllowlistPageSchema = component(
   'AllowlistPage',
   z.object({
-    items: z.array(AllowlistListItemSchema),
-    total: z.number(),
-    page: z.number(),
-    pageSize: z.number(),
-    totalPages: z.number(),
+    ...pageOf(AllowlistListItemSchema),
   }),
 );

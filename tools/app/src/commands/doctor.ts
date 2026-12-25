@@ -103,6 +103,8 @@ interface Page<T> {
   total: number;
   page: number;
   pageSize: number;
+  /** Absent from an older API. */
+  totalPages?: number;
 }
 
 export const FAIL_ON_LEVELS = ['breaking', 'degraded'] as const;

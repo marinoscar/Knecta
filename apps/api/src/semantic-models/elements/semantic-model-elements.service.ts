@@ -36,6 +36,7 @@ import { syncElements } from './element-sync';
 import { chunked, groupByData, runBulkTransaction } from './element-batch';
 import { datasetLabel } from '../agent/osi/knecta-extensions';
 import { clearTimeFlagsInDocument } from '../agent/utils/time-flag-plan';
+import { totalPagesOf } from '../../common/utils/paging';
 
 type ReviewStatus = 'needs_review' | 'accepted' | 'rejected';
 
@@ -295,7 +296,7 @@ export class SemanticModelElementsService {
       total,
       page: query.page,
       pageSize: query.pageSize,
-      totalPages: Math.ceil(total / query.pageSize),
+      totalPages: totalPagesOf(total, query.pageSize),
       modelVersion: model.modelVersion,
     };
   }

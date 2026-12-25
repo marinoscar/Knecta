@@ -155,6 +155,20 @@ describe('storage commands', () => {
       expect(consoleSpy).toHaveBeenCalled();
       consoleSpy.mockRestore();
     });
+
+    it.each([
+      ['the standard fields', { total: 21, page: 2, pageSize: 20, totalPages: 2 }],
+      ['the standard fields before `meta`', { total: 21, page: 2, pageSize: 20, totalPages: 2, meta: { page: 9, pageSize: 9, totalItems: 9, totalPages: 9 } }],
+      ['`meta` of an older API', { meta: { page: 2, pageSize: 20, totalItems: 21, totalPages: 2 } }],
+    ])('should say the page from %s', async (_from, paging) => {
+      const { dim } = await import('../../src/utils/output.js');
+      const item = { id: 'obj-1', name: 'test.txt', size: '1024', mimeType: 'text/plain', status: 'ready', createdAt: '2024-01-01T00:00:00Z' };
+      mockApiRequest.mockResolvedValue({ ok: true, json: async () => ({ data: { items: [item], ...paging } }) });
+
+      await listObjects({ page: 2 });
+
+      expect(dim).toHaveBeenCalledWith('Page 2 of 2 (21 total)');
+    });
   });
 
   describe('getObject', () => {

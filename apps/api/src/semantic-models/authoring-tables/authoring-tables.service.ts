@@ -35,6 +35,7 @@ import { connectionOfDataset, severalSources } from '../sources/run-sources';
 import { MODEL_SOURCES_INCLUDE, sourcesToRead } from '../sources/source-rows';
 import type { CatalogRead } from '../regeneration/schema-drift';
 import { datasetFromCatalog, relationshipsFromForeignKeys } from './table-dataset';
+import { totalPagesOf } from '../../common/utils/paging';
 
 /** Requests per user and minute, for each of the two routes. */
 export const AUTHORING_TABLES_RATE_LIMIT = 60;
@@ -46,6 +47,9 @@ export interface AvailableTablesResponse {
   schema: string | null;
   items: { schema: string; table: string; type: TableInfo['type']; rowCountEstimate?: number }[];
   total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
   /**
    * #676: the database that was read (empty when the connection has none to name), and whether the
    * source fixes it. A query over several sources names a table `<source>.<schema>.<table>`, with
@@ -119,26 +123,33 @@ export class AuthoringTablesService {
 
     const schema = query.schema ? matchName(names, query.schema) : this.defaultSchema(names, modelSchemas);
     if (query.schema && !schema) this.schemaNotFound();
-    const place = { database: model.at.databaseName, databaseFixed: model.databaseFixed };
-    if (!schema) return { schemas, schema: null, items: [], total: 0, ...place };
+    const { page, pageSize } = query;
+    const rest = (total: number) => ({
+      total,
+      page,
+      pageSize,
+      totalPages: totalPagesOf(total, pageSize),
+      database: model.at.databaseName,
+      databaseFixed: model.databaseFixed,
+    });
+    if (!schema) return { schemas, schema: null, items: [], ...rest(0) };
 
     const inModel = modelTableKeys(model);
     const q = query.q?.toLowerCase();
     const tables = this.itemsOf(await this.readTables(model, schema)).filter(
       (t) => !inModel.has(tableKey({ schema, table: t.name })) && (!q || t.name.toLowerCase().includes(q)),
     );
-    const start = (query.page - 1) * query.pageSize;
+    const start = (page - 1) * pageSize;
     return {
       schemas,
       schema,
-      items: tables.slice(start, start + query.pageSize).map((t) => ({
+      items: tables.slice(start, start + pageSize).map((t) => ({
         schema,
         table: t.name,
         type: t.type,
         ...rowEstimateOf(t),
       })),
-      total: tables.length,
-      ...place,
+      ...rest(tables.length),
     };
   }
 

@@ -62,6 +62,7 @@ import { isOntologySuiteKey } from '../own-ontology/ontology-suite';
 import { OwnOntologySuiteService } from '../own-ontology/own-ontology-suite.service';
 import type { CreateBenchmarkBody, EstimateBenchmarkBody, ListTrialsQuery } from './dto/benchmarks.dto';
 import { compareBenchmarks, sameSuite, type BenchmarkComparison, type CompareSideInput } from '../compare';
+import { totalPagesOf } from '../../common/utils/paging';
 
 const isObject = (v: unknown): v is Record<string, any> => !!v && typeof v === 'object' && !Array.isArray(v);
 const num = (v: unknown): number => {
@@ -169,7 +170,7 @@ export class BenchmarksApiService {
     ]);
     const items: BenchmarkListItemView[] = [];
     for (const row of rows) items.push(this.listItem(row, await this.scorecardOf(row)));
-    return { items, total, page, pageSize, totalPages: Math.ceil(total / pageSize) };
+    return { items, total, page, pageSize, totalPages: totalPagesOf(total, pageSize) };
   }
 
   async get(id: string): Promise<BenchmarkDetailView> {
@@ -366,7 +367,7 @@ export class BenchmarksApiService {
       total,
       page: query.page,
       pageSize: query.pageSize,
-      totalPages: Math.ceil(total / query.pageSize),
+      totalPages: totalPagesOf(total, query.pageSize),
     };
   }
 

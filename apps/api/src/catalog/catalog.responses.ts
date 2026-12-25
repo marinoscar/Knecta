@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { component, dateTime } from '../openapi/response-schema';
+import { component, dateTime, pageOf } from '../openapi/response-schema';
 
 export const CatalogDatabasesSchema = component(
   'CatalogDatabases',
@@ -78,10 +78,7 @@ export const CatalogPartialSchema = component(
 export const CatalogTablesPageSchema = component(
   'CatalogTablesPage',
   z.object({
-    items: z.array(CatalogTableItemSchema),
-    total: z.number(),
-    page: z.number(),
-    pageSize: z.number(),
+    ...pageOf(CatalogTableItemSchema),
     partial: z.array(CatalogPartialSchema),
   }),
 );

@@ -1416,7 +1416,7 @@ export class FeatureService {
       this.prisma.feature.count({ where }),
     ]);
 
-    return { items, total, page, pageSize, totalPages: Math.ceil(total / pageSize) };
+    return { items, total, page, pageSize, totalPages: totalPagesOf(total, pageSize) }; // common/utils/paging.ts
   }
 
   // ... other methods
