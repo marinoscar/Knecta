@@ -100,6 +100,8 @@ The draft is checked in code: it must be read-only and name tables that exist. C
 
 Press **Test query**. Knecta checks the rules, checks that the tables exist, and runs the query read-only. You see the columns, the first rows (50 unless an administrator changed it) and the number of rows. **Continue to the dataset** works only after a test that passed on the text now in the editor.
 
+For a dataset that is already in the model, **Test query** is also in the dataset editor. When the test ends, a line under the buttons says how it went (passed, failed, blocked, or could not be checked or run), and the page scrolls to the result. If you scroll back up, press **View results** to return to it.
+
 <img src="../ux/screenshots/web-semantic-model-query-dataset-tested-desktop-dark.png" alt="Passed test with the tables read and the first rows, the email column hidden" width="100%">
 
 **What happens to the rows:**
