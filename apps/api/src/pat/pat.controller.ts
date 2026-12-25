@@ -20,9 +20,10 @@ import {
 import { Auth } from '../auth/decorators/auth.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { CreatePatDto } from './dto/create-pat.dto';
-import { CreatedPatResponseDto, PatListItemDto } from './dto/pat-response.dto';
 import { PatService } from './pat.service';
 import { ApiTag } from '../openapi/api-tags';
+import { ApiData } from '../openapi/response-schema';
+import { AccessTokenSchema, CreatedAccessTokenSchema } from './pat.responses';
 
 /**
  * Personal Access Tokens: any signed-in user manages their own tokens.
@@ -41,7 +42,7 @@ export class PatController {
       'Returns the raw token once. Only its SHA-256 hash is stored; it cannot be shown again. ' +
       'Use it as `Authorization: Bearer pat_…` on the web API. It is not accepted on the MCP endpoint or for OAuth consent.',
   })
-  @ApiResponse({ status: 201, description: 'Token created', type: CreatedPatResponseDto })
+  @ApiData(CreatedAccessTokenSchema, { status: 201, description: 'Token created' })
   @ApiResponse({ status: 400, description: 'Validation error' })
   async create(@CurrentUser('id') userId: string, @Body() dto: CreatePatDto) {
     return this.patService.createToken(userId, dto);
@@ -49,7 +50,7 @@ export class PatController {
 
   @Get()
   @ApiOperation({ summary: 'List your personal access tokens', description: 'Newest first. Never returns a token or its hash.' })
-  @ApiResponse({ status: 200, description: 'Token list', type: [PatListItemDto] })
+  @ApiData(AccessTokenSchema.array(), { description: 'Token list' })
   async list(@CurrentUser('id') userId: string) {
     return this.patService.listTokens(userId);
   }

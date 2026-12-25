@@ -90,6 +90,20 @@ The API has no server session, so each sign-in keeps its `state` in a cookie of 
 - Issuer and tenant: with a specific `MICROSOFT_TENANT_ID`, the issuer is checked against that tenant's metadata, and when the value is a tenant GUID the token's `tid` must equal it. With `common`, `organizations` or `consumers`, the issuer must be the Microsoft v2.0 issuer of the token's own tenant, and `organizations` and `consumers` also refuse the other kind of account.
 - Email, which links accounts and is checked against the allowlist: a specific tenant's `email`, `preferred_username` or UPN is trusted. With `common`, `organizations` or `consumers`, only the `email` claim is used, and only when the token carries `xms_edov` true. The app registration needs the optional claims `email` and `xms_edov` ([`specs/AZURE-AD-AUTH.md`](specs/AZURE-AD-AUTH.md#step-6-add-optional-claims-multi-tenant-only)); otherwise set `MICROSOFT_TENANT_ID` to your own tenant.
 
+**A refused callback** creates no session, token or refresh cookie. It answers 302 to `<APP_URL>/auth/callback?error=<code>` (`apps/api/src/auth/oauth-callback-refusal.ts`), with one of three fixed codes:
+
+| Code | When |
+|---|---|
+| `sign_in_cancelled` | The provider answered `access_denied` |
+| `sign_in_expired` | The state cookie is missing, expired, already used, or not the one of this callback |
+| `authentication_failed` | Anything else: another provider error, a failed code exchange, a token or email check |
+
+- The code comes from what the strategy did (did it accept the state cookie, did the provider answer with an error), not from a message.
+- The two libraries read a callback in a different order. Microsoft's checks the `state` first, so an error answer without the right `state` is `sign_in_expired`. Google's reads the error first and does not look at the `state` then, so such an answer keeps its own code even in a browser that started no sign-in: a planted link can show "cancelled", and nothing more.
+- Text from the provider or the query never reaches the address or the log. The API logs one warning with the provider and the code, plus the class of the error and, for a refused Microsoft account, Knecta's own reason (such as `email_not_verified`). Request logs and traces show the callback URL with `code`, `state` and the error parameters redacted (`redact-url.ts`).
+- Only the two callback routes do this (`@OAuthCallback()`). The start routes are unchanged, and a provider that is not configured answers 404.
+- Refusals after the strategy (allowlist, disabled account) redirect with a sentence; see "Error Handling in OAuth Callbacks".
+
 These flows have been checked with stubbed providers, not against a real Google or Microsoft tenant.
 
 ### Email and password sign-in
@@ -1915,7 +1929,7 @@ export class GoogleOAuthGuard extends AuthGuard('google') {
 }
 ```
 
-The real guard also has `getAuthenticateOptions()`, which gives the strategy the cookie access it needs for the sign-in `state` (see "Single sign-on callbacks").
+The real guard also has `getAuthenticateOptions()`, which gives the strategy the cookie access it needs for the sign-in `state` (see "Single sign-on callbacks"). On the callback route its `canActivate()` turns a failure of Passport into a redirect to the web app with a fixed code (same section).
 
 **How It Works:**
 
@@ -1930,6 +1944,7 @@ The real guard also has `getAuthenticateOptions()`, which gives the strategy the
 ```typescript
 @Get('google/callback')
 @Public()
+@OAuthCallback() // a refused sign-in redirects to the web app
 @UseGuards(GoogleOAuthGuard)
 async googleAuthCallback(
   @Req() req: FastifyRequest & { user?: GoogleProfile },
@@ -1948,7 +1963,7 @@ async googleAuthCallback(
 
 ### Error Handling in OAuth Callbacks
 
-When OAuth callbacks fail, error messages must be safely embedded in redirect URLs.
+A sign-in the guard refuses redirects with a fixed code (see "Single sign-on callbacks"). When a later step of the callback fails (allowlist, disabled account), its error message must be safely embedded in the redirect URL.
 
 **Challenge:** Error messages may contain newlines, special characters, or exceed URL length limits.
 
@@ -2054,6 +2069,7 @@ apps/api/src/auth/
 ├── auth.controller.ts              # Auth endpoints (login, logout, refresh)
 ├── auth.service.ts                 # Core auth logic (tokens, validation)
 ├── auth.module.ts                  # Auth module configuration
+├── oauth-callback-refusal.ts       # Redirect of a refused single sign-on callback
 ├── strategies/
 │   ├── google.strategy.ts          # Google OAuth strategy
 │   ├── microsoft.strategy.ts       # Microsoft Azure AD strategy
