@@ -4,8 +4,8 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { http } from 'msw';
 import { server } from '../../../mocks/server';
 import {
-  LAKE, WAREHOUSE, click, goToGenerate, fail, findTreeRow, many, ok, openWarehouse, ref, renderWizard, retryOf,
-  selectedCount, serveCatalog, tableBox, treeRow, type, type FakeConnection,
+  WAREHOUSE, bar, card, click, closeReview, goToGenerate, fail, findCard, many, ok, openWarehouse, ref, renderWizard, retryOf,
+  review, selectedCount, serveCatalog, tableBox, type, type FakeConnection,
 } from './fixtures';
 
 // The 500 ms pause after typing is covered in TableSearch.test.tsx
@@ -23,7 +23,7 @@ async function atTables(selection: ReturnType<typeof ref>[], connections: FakeCo
   const log = serveCatalog({ connections });
   renderWizard({ state: retryOf(selection) });
   fireEvent.click(await screen.findByRole('button', { name: 'Back to tables' }));
-  await screen.findByRole('tree');
+  await screen.findByRole('list', { name: 'Sources' });
   return log;
 }
 
@@ -34,7 +34,9 @@ describe('what is selected', () => {
     await openWarehouse();
     fireEvent.click(tableBox('order.items'));
     expect(tableBox('order.items').checked).toBe(true);
+    await review();
     expect(within(screen.getByRole('list', { name: 'Selected tables of Warehouse' })).getByText('order.items')).toBeInTheDocument();
+    await closeReview();
 
     click('Next: name and context');
     type('Model name *', 'm');
@@ -48,22 +50,23 @@ describe('what is selected', () => {
     serveCatalog({ connections: [WAREHOUSE, twin] });
     renderWizard();
     await openWarehouse();
-    fireEvent.click(treeRow('Replica'));
+    fireEvent.click(tableBox('orders'));
+    click('Add from another source');
+    fireEvent.click(card('Replica'));
     fireEvent.click(await screen.findByLabelText('Select orders, Replica, sales / public'));
-    fireEvent.click(treeRow('Warehouse'));
-    fireEvent.click(await screen.findByLabelText('Select orders, Warehouse, sales / public'));
 
     expect(selectedCount()).toBe('2 tables');
+    expect(bar()).toHaveTextContent('2 tables from 2 sources');
+    await review();
     expect(within(screen.getByRole('list', { name: 'Selected tables of Warehouse' })).getAllByRole('listitem')).toHaveLength(1);
     expect(within(screen.getByRole('list', { name: 'Selected tables of Replica' })).getAllByRole('listitem')).toHaveLength(1);
-
   });
 
-  it('stays through another page, a filter, and going on and back', async () => {
+  it('stays through another page, another screen, and going on and back', async () => {
     const big: FakeConnection = { ...WAREHOUSE, databases: { sales: { public: many(60) } } };
     serveCatalog({ connections: [big] });
     renderWizard();
-    fireEvent.click(await findTreeRow('Warehouse'));
+    fireEvent.click(await findCard('Warehouse'));
     fireEvent.click(await screen.findByLabelText('Select table_0000, Warehouse, sales / public'));
 
     click('Next tables');
@@ -72,10 +75,9 @@ describe('what is selected', () => {
     fireEvent.click(screen.getByLabelText('Select table_0050, Warehouse, sales / public'));
     expect(selectedCount()).toBe('2 tables');
 
-    type('Filter', 'nothing matches this');
-    expect(await screen.findByText('No connection matches the filter.')).toBeInTheDocument();
+    click('All sources, from Warehouse');
+    expect(card('Warehouse')).toHaveAccessibleName(/2 selected/);
     expect(selectedCount()).toBe('2 tables');
-    type('Filter', '');
 
     click('Next: name and context');
     click('Back to tables');
@@ -84,6 +86,7 @@ describe('what is selected', () => {
 
   it('removes one table, and all tables of one connection', async () => {
     await atTables([ref('orders'), ref('customers'), ref('orders', { connectionId: 'wh2' })], [WAREHOUSE, twin]);
+    await review();
     fireEvent.click(screen.getByRole('button', { name: 'Remove customers, sales / public' }));
     expect(selectedCount()).toBe('2 tables');
     fireEvent.click(screen.getByRole('button', { name: 'Remove all tables of Warehouse' }));
@@ -94,6 +97,7 @@ describe('what is selected', () => {
 
   it('empties the selection with Clear and brings it back with Undo', async () => {
     await atTables([ref('orders'), ref('customers')], [WAREHOUSE]);
+    await openWarehouse();
     click('Clear');
     expect(selectedCount()).toBe('0 tables');
     expect(screen.getByText('The selection is empty.')).toBeInTheDocument();
@@ -106,6 +110,7 @@ describe('what is selected', () => {
 
   it('shows five tables of a connection, then fifty more at a time', async () => {
     await atTables(many(60).map((t) => ref(t)), [WAREHOUSE]);
+    await review();
     const rows = () => within(screen.getByRole('list', { name: 'Selected tables of Warehouse' })).getAllByRole('listitem');
     expect(rows()).toHaveLength(5);
     click('Show 50 more of 55');
@@ -119,8 +124,10 @@ describe('what is selected', () => {
 describe('limits', () => {
   it('adds nothing past 2,000 tables, says so, and Select all of more is not offered', async () => {
     await atTables(many(2000).map((t) => ref(t, { schema: 'x' })), [WAREHOUSE]);
+    await review();
     expect(screen.getByText('This is the most tables a model takes: 2,000.')).toBeInTheDocument();
-    fireEvent.click(treeRow('Warehouse'));
+    await closeReview();
+    fireEvent.click(card('Warehouse'));
     fireEvent.click(await screen.findByLabelText('Select orders, Warehouse, sales / public'));
     expect(screen.getByText('A model takes at most 2,000 tables. This would make 2,001, so nothing was added.')).toBeInTheDocument();
     expect(tableBox('orders').checked).toBe(false);
@@ -132,8 +139,10 @@ describe('limits', () => {
       id: `c${i}`, name: `Conn ${String(i).padStart(2, '0')}`, databaseName: 'sales', databases: { sales: { public: ['t'] } },
     }));
     await atTables(connections.slice(0, 20).map((c) => ref('t', { connectionId: c.id })), connections);
+    await review();
     expect(screen.getByText('This is the most connections a model takes: 20.')).toBeInTheDocument();
-    fireEvent.click(treeRow('Conn 20'));
+    await closeReview();
+    fireEvent.click(card('Conn 20'));
     fireEvent.click(await screen.findByLabelText('Select t, Conn 20, sales / public'));
     expect(screen.getByText('A model takes tables from at most 20 connections, so nothing was added.')).toBeInTheDocument();
     expect(selectedCount()).toBe('20 tables');
@@ -146,7 +155,7 @@ describe('Select all', () => {
   it('asks the catalog for every match, not only the page shown', async () => {
     const log = serveCatalog({ connections: [big] });
     renderWizard();
-    fireEvent.click(await findTreeRow('Warehouse'));
+    fireEvent.click(await findCard('Warehouse'));
     fireEvent.click(await screen.findByRole('button', { name: 'Select all 120 matches' }));
     expect(await screen.findByText('120 matching tables are selected.')).toBeInTheDocument();
     expect(selectedCount()).toBe('120 tables');
@@ -155,17 +164,17 @@ describe('Select all', () => {
     expect(await screen.findByLabelText('Select table_0050, Warehouse, sales / public')).toBeChecked();
   });
 
-  it('says which connections could not be read when the answer is partial', async () => {
-    serveCatalog({ connections: [WAREHOUSE, twin] });
+  it('says when not every table could be read', async () => {
+    serveCatalog();
     server.use(
       http.post('*/api/catalog/tables/resolve', () =>
-        ok({ items: [{ connectionId: 'wh', database: 'sales', schema: 'public', table: 'orders', type: 'table' }], total: 1, partial: [{ connectionId: 'wh2', reason: 'timeout' }] }),
+        ok({ items: [{ connectionId: 'wh', database: 'sales', schema: 'public', table: 'orders', type: 'table' }], total: 1, partial: [{ connectionId: 'wh', reason: 'timeout' }] }),
       ),
     );
     renderWizard();
     await openWarehouse();
     fireEvent.click(await screen.findByRole('button', { name: /^Select all \d+ matches$/ }));
-    expect(await screen.findByText('1 matching table is selected, but not every table could be read: Replica.')).toBeInTheDocument();
+    expect(await screen.findByText('1 matching table is selected, but not every table could be read: Warehouse.')).toBeInTheDocument();
     expect(selectedCount()).toBe('1 table');
   });
 
@@ -182,7 +191,7 @@ describe('Select all', () => {
   it('is not offered when more than 2,000 tables match', async () => {
     serveCatalog({ connections: [{ ...WAREHOUSE, databases: { sales: { public: many(2001) } } }] });
     renderWizard();
-    fireEvent.click(await findTreeRow('Warehouse'));
+    fireEvent.click(await findCard('Warehouse'));
     expect(await screen.findByText('A model takes at most 2,000 tables. Narrow the search to select every match at once.')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /select all/i })).not.toBeInTheDocument();
   });
@@ -196,17 +205,5 @@ describe('Select all', () => {
     type('Search tables', 'ord');
     expect(all).toBeDisabled();
     expect(await screen.findByRole('button', { name: 'Select all 2 matches' })).toBeEnabled();
-  });
-
-  it('includes the two connections of a search over all of them', async () => {
-    serveCatalog({ connections: [WAREHOUSE, LAKE] });
-    renderWizard();
-    await screen.findByRole('tree');
-    fireEvent.click(screen.getByLabelText('Search all connections'));
-    type('Search tables', 'orders');
-    fireEvent.click(await screen.findByRole('button', { name: 'Select all 2 matches' }));
-    await screen.findByText('2 matching tables are selected.');
-    expect(screen.getByRole('list', { name: 'Selected tables of Warehouse' })).toBeInTheDocument();
-    expect(screen.getByRole('list', { name: 'Selected tables of Lake' })).toBeInTheDocument();
   });
 });

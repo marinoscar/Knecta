@@ -4,7 +4,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event';
 import { http } from 'msw';
 import { server } from '../../../mocks/server';
-import { LAKE, WAREHOUSE, click, fail, findTreeRow, many, ok, openWarehouse, renderWizard, serveCatalog, treeRow, type, type FakeConnection, last } from './fixtures';
+import { LAKE, WAREHOUSE, click, fail, findCard, findDatabase, many, ok, openWarehouse, renderWizard, serveCatalog, type, type FakeConnection, last } from './fixtures';
 
 // The real 500 ms pause applies in this file
 const soon = { timeout: 3000 };
@@ -25,7 +25,7 @@ describe('asking the catalog', () => {
     const before = log.tables.length;
     for (const q of ['o', 'or', 'ord']) type('Search tables', q);
     expect(log.tables).toHaveLength(before);
-    await screen.findByText('2 matches in 1 connection · showing 1–2', {}, soon);
+    await screen.findByText('2 matches · showing 1–2', {}, soon);
     expect(log.tables.slice(before).map((p) => p.get('q'))).toEqual(['ord']);
   });
 
@@ -46,7 +46,7 @@ describe('asking the catalog', () => {
       }),
     );
     renderWizard();
-    fireEvent.click(await findTreeRow('Warehouse'));
+    fireEvent.click(await findCard('Warehouse'));
     await screen.findByText('fresh_table');
     type('Search tables', 'old');
     await rest();
@@ -62,8 +62,8 @@ describe('asking the catalog', () => {
   it('starts at the first page again after a new search, sort or type', async () => {
     const log = serveCatalog({ connections: [big] });
     renderWizard();
-    fireEvent.click(await findTreeRow('Warehouse'));
-    await screen.findByText('120 matches in 1 connection · showing 1–50');
+    fireEvent.click(await findCard('Warehouse'));
+    await screen.findByText('120 matches · showing 1–50');
     expect(screen.getByText('Page 1 of 3')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Previous tables' })).toBeDisabled();
     const next = async () => {
@@ -86,15 +86,15 @@ describe('asking the catalog', () => {
 
     await next();
     type('Search tables', 'table_00');
-    await screen.findByText('100 matches in 1 connection · showing 1–50', {}, soon);
+    await screen.findByText('100 matches · showing 1–50', {}, soon);
     expect(last(log.tables)?.get('page')).toBe('1');
   });
 
   it('renders only the current page of a schema of 5,000 tables', async () => {
     const log = serveCatalog({ connections: [{ ...WAREHOUSE, databases: { sales: { public: many(5000) } } }] });
     renderWizard();
-    fireEvent.click(await findTreeRow('Warehouse'));
-    await screen.findByText('5,000 matches in 1 connection · showing 1–50');
+    fireEvent.click(await findCard('Warehouse'));
+    await screen.findByText('5,000 matches · showing 1–50');
     const rows = () => within(screen.getByRole('table', { name: 'Tables' })).getAllByRole('row').length - 1;
     expect(rows()).toBe(50);
     expect(screen.getByText('Page 1 of 100')).toBeInTheDocument();
@@ -104,24 +104,22 @@ describe('asking the catalog', () => {
     expect(last(log.tables)?.get('pageSize')).toBe('50');
   });
 
-  it('asks for something to narrow when a connection has several databases', async () => {
+  it('lists only the chosen database, and starts the next one with an empty search', async () => {
     const log = serveCatalog({ connections: [LAKE] });
     renderWizard();
-    expect(await screen.findByText('Open a connection to see its tables')).toBeInTheDocument();
-    fireEvent.click(treeRow('Lake'));
-    expect(await screen.findByText('Search, or choose a database or schema')).toBeInTheDocument();
-    expect(log.tables).toEqual([]);
-  });
+    fireEvent.click(await findCard('Lake'));
+    fireEvent.click(await findDatabase('raw'));
+    await screen.findByLabelText('Select orders, Lake, raw / Top folder');
+    type('Search tables', 'ord');
+    await rest();
+    expect(last(log.tables).get('q')).toBe('ord');
 
-  it('searches every connection at once, at most 20, and says which are left out', async () => {
-    const connections = Array.from({ length: 22 }, (_, i): FakeConnection => ({ id: `c${i}`, name: `Conn ${i}`, databaseName: 'db', databases: { db: { s: ['t'] } } }));
-    const log = serveCatalog({ connections });
-    renderWizard();
-    fireEvent.click(await screen.findByRole('button', { name: 'Search all connections' }));
-    expect(screen.getByText('One search covers 20 connections, so 2 connections are left out. Filter the connections to reach them.')).toBeInTheDocument();
-    type('Search tables', 't');
-    await screen.findByText(/20 matches in 20 connections/, {}, soon);
-    expect(last(log.tables)?.getAll('connectionIds')).toHaveLength(20);
+    click('All databases, from raw');
+    fireEvent.click(await findDatabase('curated'));
+    await screen.findByLabelText('Select daily.v2, Lake, curated / exports');
+    expect(screen.getByLabelText('Search tables')).toHaveValue('');
+    expect(log.tables.map((p) => [p.get('database'), p.get('q')])).toEqual([['raw', null], ['raw', 'ord'], ['curated', null]]);
+    expect(log.tables.every((p) => p.getAll('connectionIds').join() === 'lake')).toBe(true);
   });
 });
 
@@ -130,7 +128,7 @@ describe('when the catalog cannot list', () => {
     serveCatalog();
     server.use(http.get('*/api/catalog/tables', () => fail(status, code, details), { once: true }));
     renderWizard();
-    fireEvent.click(await findTreeRow('Warehouse'));
+    fireEvent.click(await findCard('Warehouse'));
   };
 
   it.each([
@@ -158,7 +156,7 @@ describe('when the catalog cannot list', () => {
       }),
     );
     renderWizard();
-    fireEvent.click(await findTreeRow('Warehouse'));
+    fireEvent.click(await findCard('Warehouse'));
     const warning = (await screen.findByText('Warehouse: could not be read in time or at all, so tables may be missing.')).closest('[role="status"]') as HTMLElement;
     fireEvent.click(within(warning).getByRole('button', { name: 'Try again' }));
     await waitFor(() => expect(screen.queryByText(/tables may be missing/)).not.toBeInTheDocument());
@@ -169,8 +167,8 @@ describe('when the catalog cannot list', () => {
     serveCatalog();
     server.use(http.get('*/api/catalog/tables', () => ok({ items: [], total: 0, page: 1, pageSize: 50, partial: [{ connectionId: 'wh', reason: 'permission_denied' }] })));
     renderWizard();
-    fireEvent.click(await findTreeRow('Warehouse'));
-    expect(await screen.findByText('Not every connection could be read, so there may be more.')).toBeInTheDocument();
+    fireEvent.click(await findCard('Warehouse'));
+    expect(await screen.findByText('Not all of it could be read, so there may be more.')).toBeInTheDocument();
     expect(screen.getByText('Warehouse: the connection may not read some of it, so tables may be missing.')).toBeInTheDocument();
     expect(screen.queryByText(/can read no table here/)).not.toBeInTheDocument();
     expect(screen.queryByText('No tables here')).not.toBeInTheDocument();
@@ -188,7 +186,7 @@ describe('when the catalog cannot list', () => {
       }),
     );
     renderWizard();
-    fireEvent.click(await findTreeRow('Warehouse'));
+    fireEvent.click(await findCard('Warehouse'));
     await screen.findByText('No tables here');
     type('Search tables', 'ledger');
     const title = await screen.findByText('No table matching “ledger” found so far', {}, soon);
@@ -204,7 +202,7 @@ describe('when the catalog cannot list', () => {
   it('says what to grant when a readable connection has no table', async () => {
     serveCatalog({ connections: [{ ...WAREHOUSE, databases: { sales: {} } }] });
     renderWizard();
-    fireEvent.click(await findTreeRow('Warehouse'));
+    fireEvent.click(await findCard('Warehouse'));
     expect(await screen.findByText('No tables here')).toBeInTheDocument();
     expect(screen.getByText(/Grant it SELECT on the tables and views/)).toBeInTheDocument();
     expect(boxes()).toHaveLength(0);
@@ -225,6 +223,6 @@ describe('when the catalog cannot list', () => {
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent('You do not have permission to read connections.');
     fireEvent.click(within(alert).getByRole('button', { name: 'Try again' }));
-    expect(await findTreeRow('Warehouse')).toBeInTheDocument();
+    expect(await findCard('Warehouse')).toBeInTheDocument();
   });
 });
