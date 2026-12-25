@@ -51,7 +51,8 @@ describe('DeepResearchSettingsForm (DRD.1)', () => {
     expect(screen.getByLabelText('Most rows per step')).toHaveValue(10000);
     expect(screen.getByText(/writes a report with the evidence/)).toBeInTheDocument();
     expect(screen.getByText(/choose Standard or Deep research for each question/)).toBeInTheDocument();
-    expect(screen.getByText(/not yet been measured by a benchmark/)).toBeInTheDocument();
+    expect(screen.getByText(/tried on a set of field questions/)).toBeInTheDocument();
+    expect(screen.getByText(/not yet measured by a benchmark/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Save Changes' })).toBeDisabled();
   });
 
