@@ -9,6 +9,7 @@
  * all the same, so it is reported as saved, with what was left out.
  */
 import { ApiError } from '../../../../../services/api';
+import { gotNoAnswer } from '../../../../../services/http';
 import { isStaleVersion, writeErrorMessage } from '../../../../../services/semanticModelElements';
 import { replaceElement, type Fragment } from '../../../../../services/semanticModelAuthoring';
 import { createQueryDataset, queryCreateErrorMessage, queryReasonSentence } from '../../../../../services/semanticModelDatasetQueries';
@@ -78,7 +79,7 @@ export async function saveNewQueryDataset(modelId: string, draft: Fragment, star
       const replaced = await replaceElement(modelId, created.element.id, { fragment: replacement(draft, created.fragment) }, created.modelVersion);
       written = { ...written, modelVersion: replaced.modelVersion, element: replaced.element };
     } catch (err) {
-      const why = err instanceof ApiError ? writeErrorMessage(err).replace(/\.$/, '') : 'the server did not answer';
+      const why = gotNoAnswer(err) ? 'the server did not answer' : writeErrorMessage(err).replace(/\.$/, '');
       notes.push(`The descriptions and other texts you wrote were not stored: ${why}. Open the dataset to write them again.`);
     }
   }

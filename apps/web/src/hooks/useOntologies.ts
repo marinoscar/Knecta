@@ -71,7 +71,7 @@ export function useOntologies(): UseOntologiesResult {
         if (seq !== requestSeq.current) return;
         if (silent) throw err;
         const message =
-          err instanceof Error ? err.message : 'Failed to fetch ontologies';
+          err instanceof Error ? err.message : 'Failed to load ontologies';
         setError(message);
         setOntologies([]);
       } finally {

@@ -2,6 +2,7 @@ import { useState, useCallback, useRef } from 'react';
 import { answerResearchNow, getDataChat, sendDataAgentMessage, updateDataChat } from '../services/api';
 import { ONTOLOGY_DELETING, ONTOLOGY_NOT_AVAILABLE, hasErrorCode } from '../services/errorCodes';
 import { api } from '../services/api';
+import { errorFromResponse, fetchWithSession, readBody } from '../services/http';
 import type { AgentMode, DataChat, DataChatMessage, DataAgentStreamEvent } from '../types';
 import type { AnswerNowState } from '../components/data-agent/ResearchRunPanel';
 import { useNotifications } from '../contexts/NotificationContext';
@@ -170,22 +171,11 @@ export function useDataChat(): UseDataChatResult {
         await new Promise((resolve) => setTimeout(resolve, 100));
         if (abortController.signal.aborted) return;
 
-        const token = api.getAccessToken();
-        const response = await fetch(
-          `/api/data-agent/chats/${chat.id}/messages/${assistantMessage.id}/stream`,
-          {
-            method: 'POST',
-            headers: {
-              Authorization: `Bearer ${token}`,
-            },
-            signal: abortController.signal,
-          },
-        );
-
-        if (!response.ok) {
-          const body = await response.json().catch(() => ({}));
-          throw Object.assign(new Error(body?.message || `Stream failed: ${response.status}`), { code: body?.code });
-        }
+        const response = await fetchWithSession(api, `/data-agent/chats/${chat.id}/messages/${assistantMessage.id}/stream`, {
+          method: 'POST',
+          signal: abortController.signal,
+        });
+        if (!response.ok) throw await errorFromResponse(response);
 
         // Step 4: Parse SSE stream
         const reader = response.body!.getReader();
@@ -193,7 +183,7 @@ export function useDataChat(): UseDataChatResult {
         let buffer = '';
 
         while (true) {
-          const { done, value } = await reader.read();
+          const { done, value } = await readBody(() => reader.read());
           if (done) break;
 
           buffer += decoder.decode(value, { stream: true });

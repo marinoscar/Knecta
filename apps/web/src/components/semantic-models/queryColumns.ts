@@ -28,7 +28,7 @@ export function queryColumnsErrorMessage(err: unknown): string {
     return `Too many query runs. Try again in ${s ? `${s} ${s === 1 ? 'second' : 'seconds'}` : 'a minute'}.`;
   }
   if (err.status === 403) return 'You do not have permission to read the columns of this dataset.';
-  if (err.status === 503 || err.code === 'CATALOG_UNAVAILABLE') {
+  if ((err.status === 503 && err.kind !== 'unavailable') || err.code === 'CATALOG_UNAVAILABLE') {
     const reason = (err.details as { reason?: unknown } | undefined)?.reason;
     const why = typeof reason === 'string' ? queryReasonSentence(reason) : null;
     return `The columns of the query could not be read. ${why ?? 'Check the connection, then try again.'}`;

@@ -199,7 +199,7 @@ export function BulkSynonymsDialog({
             message: `Too many suggestion requests. Try again in ${plural(wait, 'second', 'seconds')}.`,
             retry: true,
           });
-        } else if (err instanceof ApiError && err.status === 502) {
+        } else if (err instanceof ApiError && err.status === 502 && err.kind !== 'unavailable') {
           setLoadError({
             message:
               'The AI model could not suggest synonyms for any batch. Nothing was changed. Try again.',

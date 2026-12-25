@@ -145,7 +145,7 @@ export default function SemanticModelsPage() {
     } catch (err) {
       setSnackbar({
         open: true,
-        message: err instanceof Error ? err.message : 'Failed to fetch runs',
+        message: err instanceof Error ? err.message : 'Failed to load runs',
         severity: 'error',
       });
     } finally {

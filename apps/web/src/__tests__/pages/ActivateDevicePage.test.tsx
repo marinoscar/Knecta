@@ -299,7 +299,7 @@ describe('ActivateDevicePage', () => {
       await user.click(verifyButton);
 
       await waitFor(() => {
-        expect(screen.getByText(/network error.*please check your connection/i)).toBeInTheDocument();
+        expect(screen.getByText('Knecta could not be reached. Check your connection and try again.')).toBeInTheDocument();
       });
     });
 
@@ -453,7 +453,7 @@ describe('ActivateDevicePage', () => {
       await user.click(approveButton);
 
       await waitFor(() => {
-        expect(screen.getByText(/network error.*please check your connection/i)).toBeInTheDocument();
+        expect(screen.getByText('Knecta could not be reached. Check your connection and try again.')).toBeInTheDocument();
       });
     });
   });

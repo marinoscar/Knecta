@@ -55,7 +55,7 @@ export function useUsers(): UseUsersResult {
         setPageSize(response.pageSize);
         setTotalPages(response.totalPages);
       } catch (err) {
-        const message = err instanceof Error ? err.message : 'Failed to fetch users';
+        const message = err instanceof Error ? err.message : 'Failed to load users';
         setError(message);
         setUsers([]);
       } finally {

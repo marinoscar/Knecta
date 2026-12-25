@@ -9,6 +9,7 @@ import {
 } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { api, ApiError } from '../services/api';
+import { isTemporaryFailure } from '../services/http';
 import { AuthProvider as AuthProviderType } from '../types';
 import type { AuthProvidersResponse, PasswordAwareUser } from '../types/password-auth';
 import { loginWithPassword } from '../services/passwordAuth';
@@ -28,6 +29,13 @@ interface AuthContextValue {
   passwordEnabled: boolean;
   /** `GET /api/auth/providers` has answered (or failed). */
   providersLoaded: boolean;
+  /**
+   * Why the session could not be checked when the app opened: Knecta did not
+   * answer. The person may still be signed in, so this is not "signed out".
+   */
+  sessionError?: string | null;
+  /** Check the session again after `sessionError`. */
+  retrySession?: () => Promise<void>;
   /** The signed-in user must choose a new password before anything else. */
   passwordChangeRequired: boolean;
   login: (provider: string) => void;
@@ -56,6 +64,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
   const [providers, setProviders] = useState<AuthProviderType[]>([]);
   const [passwordEnabled, setPasswordEnabled] = useState(false);
   const [providersLoaded, setProvidersLoaded] = useState(false);
+  const [sessionError, setSessionError] = useState<string | null>(null);
   const navigate = useNavigate();
   const location = useLocation();
   const initRef = useRef(false);
@@ -68,7 +77,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
       setProviders((response.providers ?? []) as AuthProviderType[]);
       setPasswordEnabled(response.password?.enabled === true);
     } catch (error) {
-      console.error('Failed to fetch auth providers:', error);
+      console.error('Failed to load auth providers:', error);
     } finally {
       setProvidersLoaded(true);
     }
@@ -79,6 +88,37 @@ export function AuthProvider({ children }: AuthProviderProps) {
     void fetchProviders();
   }, [fetchProviders]);
 
+  const fetchUser = useCallback(async () => {
+    try {
+      const userData = await api.get<PasswordAwareUser>('/auth/me');
+      setUser(userData);
+      setSessionError(null);
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) {
+        setUser(null);
+        api.setAccessToken(null);
+      }
+      throw error;
+    }
+  }, []);
+
+  const restoreSession = useCallback(async () => {
+    setIsLoading(true);
+    setSessionError(null);
+    try {
+      // Try to refresh token (uses httpOnly cookie)
+      const refreshed = await api.refreshToken();
+      if (refreshed) {
+        await fetchUser();
+      }
+    } catch (error) {
+      console.error('Auth initialization failed:', error);
+      if (isTemporaryFailure(error)) setSessionError((error as ApiError).message);
+    } finally {
+      setIsLoading(false);
+    }
+  }, [fetchUser]);
+
   // Check for existing session on mount (runs only once)
   useEffect(() => {
     // Skip if already initialized or on auth callback page
@@ -88,35 +128,8 @@ export function AuthProvider({ children }: AuthProviderProps) {
       return;
     }
     initRef.current = true;
-
-    const initAuth = async () => {
-      try {
-        // Try to refresh token (uses httpOnly cookie)
-        const refreshed = await api.refreshToken();
-        if (refreshed) {
-          await fetchUser();
-        }
-      } catch (error) {
-        console.error('Auth initialization failed:', error);
-      } finally {
-        setIsLoading(false);
-      }
-    };
-    initAuth();
-  }, [location.pathname]);
-
-  const fetchUser = useCallback(async () => {
-    try {
-      const userData = await api.get<PasswordAwareUser>('/auth/me');
-      setUser(userData);
-    } catch (error) {
-      if (error instanceof ApiError && error.status === 401) {
-        setUser(null);
-        api.setAccessToken(null);
-      }
-      throw error;
-    }
-  }, []);
+    void restoreSession();
+  }, [location.pathname, restoreSession]);
 
   const login = useCallback((provider: string) => {
     // Store return URL for redirect after login (including query params)
@@ -172,6 +185,8 @@ export function AuthProvider({ children }: AuthProviderProps) {
     providers,
     passwordEnabled,
     providersLoaded,
+    sessionError,
+    retrySession: restoreSession,
     passwordChangeRequired: user?.passwordChangeRequired === true,
     login,
     loginWithPassword: signInWithPassword,

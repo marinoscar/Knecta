@@ -55,7 +55,7 @@ export function CreateOntologyDialog({
       }
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : 'Failed to fetch semantic models',
+        err instanceof Error ? err.message : 'Failed to load semantic models',
       );
     } finally {
       setLoadingModels(false);

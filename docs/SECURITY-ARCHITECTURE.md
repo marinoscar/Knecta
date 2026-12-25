@@ -410,6 +410,14 @@ sequenceDiagram
 2. **Limit Exposure**: Each token is single-use, limiting replay attack window
 3. **Audit Trail**: Each refresh creates a database record for security monitoring
 
+### What the web app does with a refresh
+
+The web app (`apps/web/src/services/api.ts`) tells a refused refresh from one it got no answer to:
+
+- **Refused** (for example 401 or 403): the access token is dropped and the person is signed out.
+- **No answer** (no connection, a time limit, a 5xx or 429): the access token is kept, nothing is signed out, and the request that needed the refresh fails as `network`, `timeout` or `unavailable`.
+- **At app start** with no answer, the page does not send the person to sign-in: it says the session could not be checked and offers **Retry**. After a password change it says the password was changed and offers **Retry** the same way.
+
 ### Token Reuse Detection
 
 The system implements refresh token reuse detection to identify potential token theft:

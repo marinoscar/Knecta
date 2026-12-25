@@ -16,7 +16,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as jsYaml from 'js-yaml';
-import { ApiError } from '../../../services/api';
+import { gotNoAnswer } from '../../../services/http';
 import type { BusinessProblem } from '../../../services/businessOntology';
 import { isStaleVersion, writeErrorMessage, type CheckStatus, type ElementKind, type ModelElement } from '../../../services/semanticModelElements';
 import { checkElement, checkErrorMessage, createElement, replaceElement, type CheckElementResult, type Fragment, type FragmentProblem } from '../../../services/semanticModelAuthoring';
@@ -171,7 +171,7 @@ export const dumpFragment = (fragment: Fragment): string => jsYaml.dump(fragment
 
 /** Words for a write that threw: nothing was stored, or the answer never came and nobody can tell. */
 function saveErrorMessage(err: unknown): string {
-  if (err instanceof ApiError) return writeErrorMessage(err);
+  if (!gotNoAnswer(err)) return writeErrorMessage(err);
   return 'The server did not answer, so Knecta cannot tell whether the change was saved. Reload the model and look before you try again.';
 }
 

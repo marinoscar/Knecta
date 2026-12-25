@@ -50,7 +50,7 @@ export function useAllowlist(): UseAllowlistResult {
         setPageSize(response.pageSize);
         setTotalPages(response.totalPages);
       } catch (err) {
-        const message = err instanceof Error ? err.message : 'Failed to fetch allowlist';
+        const message = err instanceof Error ? err.message : 'Failed to load allowlist';
         setError(message);
         setEntries([]);
       } finally {
