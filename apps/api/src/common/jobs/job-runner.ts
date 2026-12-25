@@ -1,5 +1,6 @@
 import { Injectable, Logger, Optional, type OnApplicationBootstrap, type OnModuleDestroy } from '@nestjs/common';
 import { HttpAdapterHost } from '@nestjs/core';
+import { outsideRequestBudget } from '../request-budget';
 import { errorKind } from '../utils/error-kind';
 import { JobClaimLostError, type JobClaim } from './job-claim';
 import { JobSweep, type JobType } from './job-sweep';
@@ -66,7 +67,7 @@ export class JobRunner implements OnApplicationBootstrap, OnModuleDestroy {
    */
   start<T, C extends JobClaim<any>>(type: string, job: C, work: (job: C, signal: AbortSignal) => Promise<T>): JobRun<T> {
     const held = this.hold(type, job);
-    const run: JobRun<T> = { id: job.id, done: this.execute(this.of(type).type, job, work) };
+    const run: JobRun<T> = { id: job.id, done: outsideRequestBudget(() => this.execute(this.of(type).type, job, work)) };
     held.run = run;
     return run;
   }
