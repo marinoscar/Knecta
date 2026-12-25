@@ -15,6 +15,7 @@ import { ValueIndexService } from './value-index/value-index.service';
 import { DiscoveryModule } from '../discovery/discovery.module';
 import { VerifiedQueriesController } from './verified-queries/verified-queries.controller';
 import { VerifiedQueriesService } from './verified-queries/verified-queries.service';
+import { VerifiedQueryAnswersService } from './verified-queries/verified-query-answers.service';
 import { BusinessOntologyController } from './business/business-ontology.controller';
 import { BusinessOntologyService } from './business/business-ontology.service';
 import { BusinessOntologyReadService } from './business/business-ontology-read.service';
@@ -51,6 +52,7 @@ import { StarterQuestionsService } from './suggestions/starter-questions.service
     ValueIndexService,
     ValueIndexReadService,
     VerifiedQueriesService,
+    VerifiedQueryAnswersService,
     StarterQuestionsService,
     BusinessOntologyService,
     BusinessOntologyReadService,
@@ -77,6 +79,8 @@ import { StarterQuestionsService } from './suggestions/starter-questions.service
     BusinessSearchService,
     // Starter questions of a new chat (DA4.22, #356): reads verified queries, never writes them
     StarterQuestionsService,
+    // Which answers a verified query was saved from (ANS.2, #973): ids and status, read-only
+    VerifiedQueryAnswersService,
   ],
 })
 export class OntologiesModule {}
