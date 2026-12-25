@@ -1,6 +1,6 @@
 # Answers
 
-**Status:** In progress. Epic [#971](https://github.com/marinoscar/knecta/issues/971). Built: the list, summary and one-answer routes (ANS.2, [#973](https://github.com/marinoscar/knecta/issues/973)). The rest, the screens included, is planned; today's behaviour of the screens is in [`DATA_AGENT.md`](DATA_AGENT.md#17-diagnostics) §17 and ["Answer feedback and audit"](DATA_AGENT.md#answer-feedback-and-audit-da418-351).
+**Status:** In progress. Epic [#971](https://github.com/marinoscar/knecta/issues/971). Built: the list, summary and one-answer routes (ANS.2, [#973](https://github.com/marinoscar/knecta/issues/973)), the Answers list (ANS.5, [#976](https://github.com/marinoscar/knecta/issues/976)) and the Settings tab with the feedback switch in chats (ANS.9, [#980](https://github.com/marinoscar/knecta/issues/980)). The rest is planned; related behaviour is in [`DATA_AGENT.md`](DATA_AGENT.md#17-diagnostics) §17 and ["Answer feedback and audit"](DATA_AGENT.md#answer-feedback-and-audit-da418-351).
 
 The images are design mocks with invented people, questions and figures ([about the mocks](../ux/mocks/answers/README.md)).
 
@@ -98,13 +98,23 @@ For one ontology and period (the last 30 days by default). Tiles: helpful rate, 
 
 ![Settings with the two switches, the history length and the download of the whole history](../ux/mocks/answers/06-settings-dark.png)
 
-- **Answers for administrators:** on or off.
-- **Feedback in chats:** on or off.
-- **History:** 30, 90 or 180 days, 1 year, Keep everything, or another number of days. A shorter history asks for confirmation.
-- **Download the data:** Excel or CSV for every ontology.
+The tab is shown with `system_settings:read`. Without `system_settings:write` it says it is read-only, its controls are disabled and there is no Save button. It reads and writes the system settings, not the Answers routes, so it works while Answers is off.
+
+- **Answers for administrators** (`dataAgent.diagnostics.enabled`): on or off.
+- **Feedback in chats** (`dataAgent.feedback.enabled`): on or off.
+- **History** (`dataAgent.diagnostics.retentionDays`): 30, 90 or 180 days, 1 year, Keep everything, or **Other** with a number of days (0, or 7 to 3650).
+- **Download the data:** Excel or CSV for every ontology, at most the newest 10,000 answers. The card says how many answers the file holds, or that it was cut. It is hidden without `data_agent:diagnostics`, and disabled while Answers is off.
 - **Always recorded:** each answer stores its duration, tokens, model and outcome as part of the chat. The switches do not change that.
 
-These controls replace the diagnostics settings on the Agent configuration page, which then links here. While Answers is off, the Answers and Insights tabs say so and link to Settings. The ontology's Review tab keeps working.
+**Saving.** One **Save changes** and one **Discard** cover the switches and the history. Only the changed keys are sent. If the settings were changed elsewhere (409), they are read again, the person's edits stay and an error says to review and try again.
+
+**Shorter history.** Saving asks for confirmation only when the days kept go down (Keep everything counts as the longest). It says the technical record of older answers is deleted for good at the next nightly run.
+
+These controls replace the diagnostics settings on the Agent configuration page, which now links here.
+
+**Answers off.** The Answers and Insights tabs say so and link to Settings; their ontology and period pickers are hidden. The page reads this from `GET /api/data-agent/features` (`diagnostics.enabled`), not from a 404: the Answers routes also answer 404 for an unknown ontology. If the features cannot be read, the tab is treated as on and shows its own error. The ontology's Review tab keeps working.
+
+**Feedback off.** The chat reads `feedback.enabled` from the same route. No answer offers Helpful, Not right or Request review. A rating the owner already gave is shown as text, with no buttons.
 
 ## Where each value comes from
 

@@ -1703,7 +1703,7 @@ Exported by the Data Agent module. The owner's routes call it through `Diagnosti
 
 ![The Administration Answers page with an ontology and a period selector, four figures, filters, a Download button and a table of answers](../ux/screenshots/web-admin-answers-desktop-dark.png)
 
-*Administration, Diagnostics. Sample data.*
+*Administration, Diagnostics, before it became Answers. Sample data.*
 
 The downloads and the administrator page (DIAG.6, #520). The menu pattern, layout and screenshot shots: [`docs/UX-DESIGN-SYSTEM.md`](../UX-DESIGN-SYSTEM.md), §9.5b and §9.7k. Code: `apps/web/src/components/diagnostics/`, `services/diagnostics.ts`, `pages/admin/DiagnosticsPage.tsx`.
 
@@ -1720,15 +1720,9 @@ The downloads and the administrator page (DIAG.6, #520). The menu pattern, layou
 - Neither is offered on a benchmark trial chat or on the public share view.
 - The Insights button is hidden while an answer is being written. The menu item stays; the API leaves out a message that is still `generating`.
 
-**Administrator** (`/admin/settings/diagnostics`, `data_agent:diagnostics`; uses the administrator routes of DIAG.4, #518).
+**Administrator** (Administration > **Answers**, `/admin/settings/answers`, `data_agent:diagnostics`). The list of an ontology's answers has a **Download** menu with the diagnostics of the filtered answers (JSON Lines or Markdown, at most the newest 500; the page says when it was cut). The page is specified in [`ANSWERS.md`](ANSWERS.md). The old address `/admin/settings/diagnostics` redirects there.
 
-- Pick an ontology. Filter by date range (local days, both included), outcome, mode, rating and signal. The ontology, filters and page are kept in the address.
-- Columns: time, asked by, mode, outcome, tier, duration, model calls, cost, rating, signals. No question text. "Asked by" shows a name only to a viewer with `users:read`, else the start of the user id.
-- 25 (default), 50 or 100 rows per page.
-- A row's icon downloads that answer's bundle (JSON or Markdown).
-- **Export** downloads the filtered set (JSON Lines or Markdown). It holds at most the newest 500 answers; when the response says it was cut (`X-Diagnostics-Truncated`), the page says how many of how many were exported.
-
-**Settings.** Administration > Agent configuration has a **Diagnostics** section that saves `dataAgent.diagnostics`: the switch "Diagnostics downloads" and "Keep model traces for (days)" (`retentionDays`: 0 keeps everything, else 7 to 3650; DIAG.5, #519). Saving needs `system_settings:write`.
+**Settings.** `dataAgent.diagnostics` (the switch and `retentionDays`) is edited at Administration > Answers > **Settings** ([`ANSWERS.md`](ANSWERS.md#settings)). Saving needs `system_settings:write`.
 
 **Purged traces.** When a message carries `metadata.diagnostics.tracesPurgedAt`, the Insights panel's LLM Traces section says "Traces deleted after N days" (or "after the retention period"), above any traces that are left.
 

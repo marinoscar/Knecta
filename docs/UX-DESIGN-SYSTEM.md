@@ -801,7 +801,7 @@ Administration (`ADMIN_SECTIONS`; hub `/admin/settings`, title "Administration",
 | AI | Deep research | Set the limits of a researched report with evidence. | `TravelExploreOutlined` | `/admin/settings/deep-research` | `system_settings:read` (saving needs `system_settings:write`) |
 | AI | AI clients (MCP) | Let ChatGPT, Claude and Copilot connect over MCP, and manage their OAuth clients. | `ExtensionOutlined` | `/admin/settings/ai-clients` | `oauth_clients:read` |
 | AI | Benchmarks | Measure the Data Agent and the ontology behind it. | `FactCheckOutlined` | `/admin/settings/benchmarks` | `benchmarks:read` (Run checks, New benchmark and Install need `benchmarks:run`; Install also `ontologies:write`) |
-| AI | Diagnostics | Find and export what the Data Agent did for each answer. | `TroubleshootOutlined` | `/admin/settings/diagnostics` | `data_agent:diagnostics` |
+| AI | Answers | See what people asked, check the answers and save the good ones as verified queries. | `QuestionAnswerOutlined` | `/admin/settings/answers` | `data_agent:diagnostics` (the Settings tab also `system_settings:read`) |
 | Platform | Interface | Interface options for every user. | `DashboardCustomizeOutlined` | `/admin/settings/interface` | `system_settings:read` |
 | Platform | Feature flags | Switch features on or off for everyone. | `FlagOutlined` | `/admin/settings/feature-flags` | `system_settings:read` |
 | Platform | API reference | Show or hide the documentation of the API. | `ApiOutlined` | `/admin/settings/api-reference` | `system_settings:read` (saving needs `system_settings:write`) |
@@ -860,7 +860,7 @@ Frames that wrap it (all in `pages/`):
 | Frame | For | Adds |
 |---|---|---|
 | `pages/settings/UserSettingsFrame.tsx` | Profile, Appearance, Default AI provider | `useUserSettings()`, `CardSkeleton rows={2}` on first load, `ErrorBanner`, save feedback; passes `{ settings, isSaving, update…, succeed, fail }` to its child |
-| `pages/admin/AdminSettingsPage.tsx` | Users, Allowlist, LLM providers, Diagnostics | an outlined `Paper` (`p: { xs: 2, sm: 3 }`, `minWidth: 0`) around the page; exports `ADMIN_BACK = { to: '/admin/settings', label: 'Administration' }` |
+| `pages/admin/AdminSettingsPage.tsx` | Users, Allowlist, LLM providers | an outlined `Paper` (`p: { xs: 2, sm: 3 }`, `minWidth: 0`) around the page; exports `ADMIN_BACK = { to: '/admin/settings', label: 'Administration' }` |
 | `pages/admin/SystemSettingsFrame.tsx` | Agent configuration, Semantic models, Ontology Doctor, Value index, Deep research, Interface, Feature flags, Advanced | `useSystemSettings()`, skeleton, `ErrorBanner`, read-only notice, "Last updated by" line, save feedback, an outlined `Paper`; passes `{ settings, disabled, save, saveAgentConfig, updateSettings }` |
 
 A card page is tiny:
@@ -985,7 +985,8 @@ All inside `<Route element={<ConfirmProvider><ProtectedRoute /></ConfirmProvider
 | `/admin/settings/benchmarks/:id` | `BenchmarkDetailPage` | `RequireSettingsCard` (Benchmarks card) | One benchmark: summary, leaderboard, charts, questions, trials (§9.7h) |
 | `/admin/settings/benchmarks/:id/compare/:baseline` | `BenchmarkComparePage` | `RequireSettingsCard` (Benchmarks card); Set as baseline needs `benchmarks:run` | Deltas against a baseline, fixed and broken questions (§9.7i) |
 | `/admin/settings/benchmarks/:id/trials/:trialId` | `BenchmarkTrialPage` | `RequireSettingsCard` (Benchmarks card); the full trace needs `data_agent:read` | One trial: checks, SQL, grounding, model calls (§9.7j) |
-| `/admin/settings/diagnostics` | `DiagnosticsPage` | `RequireSettingsCard` | The answers of one ontology, row downloads and export (§9.7k); ontology, filters and page live in the address |
+| `/admin/settings/answers` | `AnswersPage` | `RequireSettingsCard` (Answers card) | What people asked about one ontology, and the settings tab (§9.7k); tab, ontology, filters and page live in the address |
+| `/admin/settings/diagnostics` | redirect → `/admin/settings/answers` | | old address, query string kept |
 | `/admin/settings/interface` | `InterfaceSettingsPage` | `RequireSettingsCard` | |
 | `/admin/settings/feature-flags` | `FeatureFlagsPage` | `RequireSettingsCard` | |
 | `/admin/settings/api-reference` | `ApiReferenceSettingsPage` | `RequireSettingsCard` | |
@@ -1004,7 +1005,7 @@ Public routes: `/login`, `/auth/callback`, `/forgot-password`, `/share/:shareTok
 - Do declare a card once in the registry and let every surface read it.
 - Do keep card titles short; the search matches titles only.
 - Do send people back one level with the hub link (or the app bar arrow on a phone).
-- Don't build tabs for settings. Add a card.
+- Don't build tabs for settings. Add a card. The one exception is the **Settings** tab of Answers (§9.7k): a feature's switches beside what they switch, saved with `system_settings:write`.
 - Don't gate in the page only. The registry `permission` is the guard; the API is the authority.
 - Don't call `navigate(-1)` for "back" on a settings page.
 
@@ -1609,8 +1610,7 @@ It has two parts, top to bottom:
 |---|---|---|
 | **Download diagnostics** button in the header of the Insights panel, for the answer shown | Chat owner | JSON, Markdown |
 | **Download chat diagnostics** in the chat header's More menu (opens the menu at the More button) | Chat owner | JSON Lines, Markdown |
-| Download icon on a row of Administration > Diagnostics (§9.7k) | `data_agent:diagnostics` | JSON, Markdown |
-| **Export** on Administration > Diagnostics | `data_agent:diagnostics` | JSON Lines, Markdown |
+| **Download** on Administration > Answers (§9.7k), which also offers Excel and CSV | `data_agent:diagnostics` | JSON Lines, Markdown |
 
 - The chat entry points appear only when `GET /api/data-agent/features` reports `diagnostics.enabled`, and never on a benchmark trial chat or the public share page. The Insights button is also absent while an answer is being written.
 - Feedback goes through `useSaveFeedback`: "Diagnostics downloaded", or the error. A 429 names the wait ("Too many downloads. Try again in 30 seconds.").
@@ -1857,20 +1857,23 @@ Contract:
 - **Model calls:** Duration, Time to first text, Model calls, Tokens ("9,466 in · 446 out"), Cost; tables of the models that served the trial (provider, model, calls) and time per phase. **Open full trace** (only when the API returns `trace`, i.e. with `data_agent:read`) opens a dialog (full screen on a phone) with the Data Agent's `LlmTracesSection` fed by `GET /api/benchmarks/:id/trials/:trialId/traces`; without the permission the section says the trace needs it because prompts can hold indexed values; a removed chat reads "Chat removed: no trace".
 - **This question across the benchmark:** per arm its attempts as verdict chips, each linking to its trial (the link's name is its visible "Trial 1 Pass", then the arm and reason in visually hidden text), the open one marked "(this trial)" (`aria-current`), and "1 of 3 passed" (judged trials only).
 
-### 9.7k Diagnostics (admin card page)
+### 9.7k Answers (admin card page)
 
-`/admin/settings/diagnostics` (`pages/admin/DiagnosticsPage.tsx`, spec `docs/specs/DATA_AGENT.md` §17) is an admin card page in the `AdminSettingsPage` frame. Card "Diagnostics" in the AI group, permission `data_agent:diagnostics`.
+`/admin/settings/answers` (`pages/admin/AnswersPage.tsx`, spec `docs/specs/ANSWERS.md`) is an admin card page. Card "Answers" in the AI group, permission `data_agent:diagnostics`. The old address `/admin/settings/diagnostics` redirects to it.
 
-- **Ontology first:** an **Ontology** picker and, once one is chosen, **Export** (§9.5b) and the filters: From, To, Outcome, Mode, Rating, Signal. Without an ontology: `EmptyState` "Choose an ontology".
-- **List:** a `ResponsiveList`: time, asked by, mode, outcome (`StatusChip`), tier, duration, model calls, cost, rating, signal chips and a download icon. Tier, model calls, cost and rating drop out of the table on narrower screens; a phone card shows all of them. **It never shows question text.** 25, 50 or 100 rows per page.
-- **Address:** the ontology, the filters and the page are query parameters, so a filtered list can be reloaded and shared. A page past the end goes back to the first page.
-- **States:** skeleton on first load; `ErrorBanner` with retry; "No answers match" with **Clear filters**; "No answers yet". A **To** day before the **From** day is marked on the field and nothing is requested.
-- **Export limit:** an export holds at most the newest 500 answers. When the API cuts it, an info `Alert` says "Exported the newest 500 of 1,234 answers."
-- **Settings** are not here: the downloads switch and the trace retention days are the **Diagnostics** section of Administration > Agent configuration (`components/admin/DiagnosticsSettingsForm.tsx`).
-- Shots (`scripts/ux-screens/web.mjs`, dark, desktop and phone): `admin-diagnostics`, `admin-diagnostics-empty`, `admin-diagnostics-export`, `admin-answers-settings`.
+- **Tabs:** listed in `components/answers/tabs.ts`, kept in `?tab=`: **Answers** and **Settings** (only with `system_settings:read`). An **Ontology** and a **Period** picker show on the tabs that read one ontology.
+- **Answers tab:** four tiles, filter buttons, the **Download** menu (§9.5b) and a `ResponsiveList` with each question, outcome, rating, verified state, model, tokens and duration. No cost in money. 25, 50 or 100 rows per page. Without an ontology: `EmptyState` "Choose an ontology". The filters and the page are query parameters.
+- **Answers off** (from `GET /api/data-agent/features`, not from a 404): the tabs other than Settings show `EmptyState` "Answers is off" with **Open Settings** (only for someone who can see that tab), and no pickers.
+- **Settings tab** (`components/answers/AnswersSettingsTab.tsx`): outlined cards, at most 840 px wide. Two switches (**Answers for administrators**, **Feedback in chats**), each with a chip and a sentence for the saved state; **History** as a toggle group with **Other** and a number field; **Download the data** (Excel, CSV; hidden without `data_agent:diagnostics`, disabled while Answers is off); **Always recorded**.
+- **Saving:** one **Save changes** and one **Discard** for the tab; only changed keys are sent; a 409 keeps the edits (§7.8). A shorter history is confirmed with `useConfirm` (destructive). Without `system_settings:write`: the read-only line, disabled controls and no Save.
+- **Feedback off** (chat): no feedback buttons; a rating already given is one line of text under the answer ("Your rating: Not right · …").
+- Shots (`scripts/ux-screens/web.mjs`, dark, desktop and phone): `admin-answers`, `admin-answers-to-verify`, `admin-answers-empty`, `admin-answers-download`, `admin-answers-settings`, `admin-answers-shorten`, `admin-answers-off`, `agent-feedback-off`.
 
 ![The Answers list for one ontology with its figures, filters, and the outcome, rating, verified state, model, tokens and duration of each question, dark](ux/screenshots/web-admin-answers-desktop-dark.png)
 *Answers of one ontology (sample data).*
+
+![The Settings tab of Answers with the two switches, the history length, the download and the note on what is always recorded, dark](ux/screenshots/web-admin-answers-settings-desktop-dark.png)
+*The Settings tab (sample data).*
 
 ### 9.8 Do / Don't (all patterns)
 
@@ -2407,6 +2410,7 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `agent-research-queries` | `/agent/ch-9` (the queries of a finding) | desktop | light, dark |
 | `agent-feedback` | `/agent/ch-2` (answer feedback) | desktop, phone | light, dark |
 | `agent-feedback-form` | `/agent/ch-2` (the feedback form) | desktop, phone | light, dark |
+| `agent-feedback-off` | `/agent/ch-2` (feedback switched off, a rating already given) | desktop, phone | dark |
 | `ontology-review` | `/ontologies/o-2?section=review` | desktop, phone | light, dark |
 | `ontology-review-recorded` | `/ontologies/o-2?section=review` (a queue item with a recorded review) | desktop, phone | dark |
 | `ontology-review-form` | `/ontologies/o-2?section=review` (the recorded review open in the form) | desktop, phone | dark |
@@ -2479,10 +2483,13 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `admin-about` | `/admin/settings/about` | desktop, phone | light, dark |
 | `admin-semantic-models` | `/admin/settings/semantic-models` | desktop, phone | light, dark |
 | `admin-ontology-doctor` | `/admin/settings/ontology-doctor` (Costa Rica time) | desktop, phone | light, dark |
-| `admin-diagnostics` | `/admin/settings/diagnostics?ontology=o-1` (full page) | desktop, phone | dark |
-| `admin-diagnostics-empty` | `/admin/settings/diagnostics` (no ontology chosen) | desktop, phone | dark |
-| `admin-diagnostics-export` | `/admin/settings/diagnostics?ontology=o-1&outcome=answer` (Export menu with Full chosen) | desktop, phone | dark |
+| `admin-answers` | `/admin/settings/answers?ontology=o-1` (tall) | desktop, phone | dark |
+| `admin-answers-to-verify` | `/admin/settings/answers?ontology=o-1&rating=up&verified=no` (tall) | desktop, phone | dark |
+| `admin-answers-empty` | `/admin/settings/answers` (no ontology chosen) | desktop, phone | dark |
+| `admin-answers-download` | `/admin/settings/answers?ontology=o-1` (Download menu) | desktop, phone | dark |
 | `admin-answers-settings` | `/admin/settings/answers?tab=settings` (tall) | desktop, phone | dark |
+| `admin-answers-shorten` | `/admin/settings/answers?tab=settings` (30 days, then the confirmation) | desktop, phone | dark |
+| `admin-answers-off` | `/admin/settings/answers?ontology=o-1` (Answers switched off) | desktop, phone | dark |
 | `admin-api-reference` | `/admin/settings/api-reference` (tall) | desktop, phone | light, dark |
 | `admin-api-reference-off` | `/admin/settings/api-reference` (the reference switched off, tall) | desktop, phone | dark |
 | `settings-access-tokens` | `/settings/tokens` (tall) | desktop, phone | light, dark |
