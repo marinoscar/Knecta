@@ -2422,7 +2422,8 @@ Every stored model is validated against the vendored official Ossie 0.1.1 JSON S
 | Method | Path | Permission | Notes |
 |--------|------|------------|-------|
 | GET | `/semantic-models`, `/semantic-models/:id` | `semantic_models:read` | Each model carries `sources` (see "Sources and runs" below); list filter `?connectionId=` matches any source. Each model carries `specVersion`, `specValid`, `specProblems` (`[{ pointer, message }]`) and `specValidatedAt`; all `null` before the first validation. `GET /semantic-models/:id` also returns `lastRun: { id, outcome, failedTables } \| null` and `failedTables: [{ table, reasonCode, message, runId }]` (outstanding failed tables of all completed runs, SMQ.16). Both carry `hasGenerationContext` (SMS.1), never the context text |
-| DELETE | `/semantic-models/:id` | `semantic_models:delete` | 204. 404 unknown model. **409 `SEMANTIC_MODEL_IN_USE`** while an ontology of any status uses the model, with `details.ontologies: [{ id, name }]`; nothing is deleted. Delete those ontologies first. Runs stay, without a model |
+| DELETE | `/semantic-models/:id` | `semantic_models:delete` | **202** with the model in `status: "deleting"` and its [`deletion`](#deleting-a-semantic-model-826); it is deleted in the background, with its runs and their traces. 404 unknown model. Nothing is deleted on 409 `SEMANTIC_MODEL_IN_USE` (an ontology of any status uses the model; `details.ontologies: [{ id, name }]`; delete those first), `RUN_IN_PROGRESS` (a run is pending or running; `details.runId`) or `SEMANTIC_MODEL_DELETING` |
+| POST | `/semantic-models/:id/deletion/continue` | `semantic_models:delete` | Go on with a stopped deletion, at its first step that is not done. No body. **202** as for `DELETE`. 404 unknown model, or one that is not being deleted; 409 `DELETION_RUNNING` |
 | GET | `/semantic-models/:id/context` | `semantic_models:read` | 200 `{ semanticModelId, context (joined text, or null), parts: [{ id, kind: text\|file, title, text, addedBy: { id, name } \| null, addedAt }], length, createdBy: { id, name } \| null, updatedBy: { id, name } \| null, updatedAt, modelVersion }`; 404 unknown model. `context` is what every AI step on the model reads: the parts separated by a blank line, a file preceded by `### File: <title>` |
 | PUT | `/semantic-models/:id/context` | `semantic_models:write` | Body `{ parts: [{ id?, kind: text\|file, title (≤ 500), text }] }` (the whole list, in order) or `{ context }` (one text part), not both; `[]` or `""` clears. No length limit (20 MB [transport limit](#generation-context-size)); text is stored as sent and a part with only white space is left out. A part sent with its `id` keeps `addedBy` and `addedAt`. `If-Match` model version required: 428 absent, 409 `MODEL_VERSION_STALE`; 400 invalid body or text that cannot be stored; 413 `PAYLOAD_TOO_LARGE`. 200 the GET shape plus `changed`; a change raises `modelVersion`, the same context changes nothing. Audited `semantic_model.context_updated` (`semanticModelId`, `source`, `parts`, `length`, `previousLength`, `cleared`, `modelVersion`); the text is never logged or audited |
 | POST | `/semantic-models/context/measure` | `semantic_models:read` | Size of a context. Body `{ parts }` or `{ text }`, `provider?`, `tables?`, `columns?`. 200 `{ characters, tokensEstimate, estimateMethod: "characters_per_4", modelWindowTokens, share, fitsOneCall, perRunCalls, perRunTokensEstimate }`; the window fields are null when unknown, the per-run fields without `tables` and `columns`. Stores nothing, calls no model, not audited. 400, 413. See [`SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md#measure) |
@@ -2433,6 +2434,43 @@ Every stored model is validated against the vendored official Ossie 0.1.1 JSON S
 | GET | `/semantic-models/:id/export?format=yaml\|json&spec=0.1.1\|0.3` | `semantic_models:read` | Attachment in the stored 0.1.1 shape or the Ossie 0.3.0.dev0 export shape; audited `semantic_model.exported`; see below |
 | POST | `/semantic-models/:id/import` | `semantic_models:write` | Import an Ossie 0.1.1 or 0.3.0.dev0 document, `replace` or `merge`, with `dryRun`; `If-Match` required to apply; audited `semantic_model.imported`; see below |
 | POST | `/semantic-models/:id/validate` | `semantic_models:write` | Validate against Ossie and Knecta's checks; no body checks and stores the stored model's result; see below |
+
+##### Deleting a semantic model (#826)
+
+Every model in the list and detail carries `deletion`: `null` unless its status is `deleting`. The list filter accepts `status=deleting`. Poll `GET /semantic-models/:id` until it answers **404**: the model is gone. It cannot be cancelled. While it is being deleted, every other write, run or AI step on the model, and `POST /ontologies` on it, answers 409 `SEMANTIC_MODEL_DELETING`; reads still answer.
+
+`DELETE /api/semantic-models/{id}` → 202 (other model fields left out):
+
+```json
+{
+  "data": {
+    "id": "uuid",
+    "status": "deleting",
+    "deletion": {
+      "kind": "semantic_model_deletion",
+      "status": "running",
+      "percent": 2,
+      "stepIndex": 2,
+      "stepCount": 4,
+      "steps": [
+        { "key": "take_out_of_use", "state": "done", "done": null, "total": null, "errorCode": null },
+        { "key": "delete_review", "state": "waiting", "done": null, "total": null, "errorCode": null },
+        { "key": "delete_runs", "state": "waiting", "done": null, "total": null, "errorCode": null },
+        { "key": "delete_model", "state": "waiting", "done": null, "total": null, "errorCode": null }
+      ],
+      "startedAt": "2026-12-25T10:00:00.000Z",
+      "finishedAt": null,
+      "updatedAt": "2026-12-25T10:00:00.000Z",
+      "startedBy": { "id": "uuid", "name": "María López" },
+      "errorCode": null,
+      "canCancel": false,
+      "canRetry": false
+    }
+  }
+}
+```
+
+`done` and `total` count rows and are null until a step is counted. A step is tried 3 times for a passing failure; then `status` is `stopped`, `errorCode` `database_error` or `internal`, `finishedAt` when it stopped and `canRetry` true: use `deletion/continue`. A deletion whose API process ended is resumed by the API itself. See [`SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md#4-delete-semantic-model).
 
 - `lastRun.outcome` is `completed`, `completed_with_warnings`, `failed`, `interrupted`, `abandoned` ([runs ended by the API](specs/SEMANTIC-MODELS.md#interrupted-and-abandoned-runs-819)) or `null` (no report); `failedTables` is `[{ table, sourceKey?, database?, reasonCode, message }]` with `reasonCode` one of `discovery_failed`, `llm_error`, `invalid_response`, `unknown_error`.
 - Fatal structural checks: a relationship to a missing dataset, relationship or primary-key columns that name no field, duplicate dataset, field, relationship or metric names, a `primary_key` that is not an array. A column that differs from a field only in letter case is fixed automatically.
@@ -4470,12 +4508,12 @@ Starts the install in the background and answers **202** with `{ key, status, in
 
 Optional body: `{ "removeGenerated": true }` also deletes the generated variant (its semantic model and ontology). Without it the generated variant is kept.
 
-**Error Cases:** 400 invalid body; 403; 404 not installed; 409 `BENCHMARK_RUNNING`, `SUITE_BUSY` (also while the semantic model is being generated) or `SUITE_INCOMPLETE` (the install never finished: Retry the install); with `removeGenerated`, 409 `SEMANTIC_MODEL_IN_USE` when someone built another ontology on the generated model (nothing is changed).
+**Error Cases:** 400 invalid body; 403; 404 not installed; 409 `BENCHMARK_RUNNING`, `SUITE_BUSY` (also while the semantic model is being generated) or `SUITE_INCOMPLETE` (the install never finished: Retry the install); with `removeGenerated`, 409 `SEMANTIC_MODEL_IN_USE` when someone built another ontology on the generated model (nothing is changed). With `removeGenerated`, the restore also answers 409 `RUN_IN_PROGRESS` while a run of the generated model is live, and waits for the model's [deletion](#deleting-a-semantic-model-826).
 
 ##### DELETE /benchmarks/suites/:key
 Uninstall (synchronous, **200** `{ key, uninstalled: true }`): deletes the ontology (Neo4j graph included), the semantic model, the generated variant's semantic model and ontology, and the connection, drops the suite database and its read-only login, and removes the install row. Benchmark rows are kept. Audited as `benchmark.suite_uninstalled`.
 
-**Error Cases:** 403 missing `benchmarks:run`; 404 not installed; 409 `BENCHMARK_RUNNING` or `SUITE_BUSY` (also while the semantic model is being generated), or `CONNECTION_IN_USE` because a semantic model of your own uses the suite's connection (delete it first), or `SEMANTIC_MODEL_IN_USE` because you built another ontology on a model of the suite (delete it first); nothing is removed. The ontologies are deleted and waited for inside the request: 503 `ONTOLOGY_DELETION_STOPPED` when one stops.
+**Error Cases:** 403 missing `benchmarks:run`; 404 not installed; 409 `BENCHMARK_RUNNING` or `SUITE_BUSY` (also while the semantic model is being generated), or `CONNECTION_IN_USE` because a semantic model of your own uses the suite's connection (delete it first), or `SEMANTIC_MODEL_IN_USE` because you built another ontology on a model of the suite (delete it first); nothing is removed. The ontologies are deleted and waited for inside the request: 503 `ONTOLOGY_DELETION_STOPPED` when one stops. The request also waits for the semantic models to be deleted: 503 `SEMANTIC_MODEL_DELETION_STOPPED` when a deletion stops. 409 `RUN_IN_PROGRESS` while a run of one is live; nothing is removed.
 
 #### Public packs
 
@@ -4588,9 +4626,9 @@ Knecta's semantic-model agent can generate the suite's semantic model itself; th
 **Error Cases:** 400 invalid body; 403 missing `benchmarks:run` or `ontologies:write`; 404 unknown or not installed suite; 409 `SUITE_NOT_READY`, `SUITE_VERSION_MISMATCH`, `SUITE_BUSY`, `BENCHMARK_RUNNING` or `GENERATED_SEMANTICS_NOT_SUPPORTED`.
 
 ##### DELETE /benchmarks/suites/:key/generated
-`benchmarks:run`. **200** `{ key, removed }`: deletes the generated semantic model and its ontology (Neo4j graph included). The run row stays, with its tokens. Audited as `benchmark.suite_generated_removed`.
+`benchmarks:run`. **200** `{ key, removed }`: deletes the generated semantic model and its ontology (Neo4j graph included). The request waits for the model's [deletion](#deleting-a-semantic-model-826), which removes the generation run and its traces too. Audited as `benchmark.suite_generated_removed`.
 
-**Error Cases:** 404 not installed; 409 `SUITE_BUSY` (generating), `BENCHMARK_RUNNING`, or `SEMANTIC_MODEL_IN_USE` when someone built another ontology on the generated model (nothing is removed).
+**Error Cases:** 404 not installed; 409 `SUITE_BUSY` (generating), `BENCHMARK_RUNNING`, or `SEMANTIC_MODEL_IN_USE` when someone built another ontology on the generated model (nothing is removed). 409 `RUN_IN_PROGRESS` while a run of the model is live; 503 `SEMANTIC_MODEL_DELETION_STOPPED`.
 
 #### Component checks
 
@@ -4675,7 +4713,7 @@ Trials, spend range and time of a benchmark not yet started (`benchmarks:read`; 
 - **Basis**: the median (low end) and 90th percentile (high end) per trial of prompt tokens, completion tokens, model calls and duration of the last `completed` benchmark on the suite (a schema-only arm uses that benchmark's schema-only trials when it had some). With none, the pack defaults (the fixture's reference run). `basis.source` is `last_benchmark` or `pack_defaults`, with `description` in words.
 - **Spend**: per arm, the tokens priced with the price table and `benchmarks.prices` for the arm's provider and model (the arm's model, else `agentConfigs.dataAgent.<provider>.model`, else the provider's model), split evenly over the model calls.
 - **Time**: trials × median (low) and × p90 (high) duration.
-- **Generation** (BM.19): `null` unless an arm has `semantics: "generated"`. Then the generated-semantics estimate of the suite (`GET /benchmarks/suites/:key/generated`): `cached: true` and `usd: 0` when a current variant exists; else the cost of the last generation priced with `benchmarks.prices` (`basis: "last_generation"`), or `usd: null`, `known: false` when the suite was never generated (`basis: "none"`). `arms` lists the refs that use it. It is **not** part of `spendUsd` nor of `mayExceedBudget`: the variant is generated before the start with `POST /benchmarks/suites/:key/generated`.
+- **Generation** (BM.19): `null` unless an arm has `semantics: "generated"`. Then the generated-semantics estimate of the suite (`GET /benchmarks/suites/:key/generated`): `cached: true` and `usd: 0` when a current variant exists; else the cost of the last generation priced with `benchmarks.prices` (`basis: "last_generation"`), or `usd: null`, `known: false` when the suite was never generated (`basis: "none"`), which is also the case after the variant was removed, since its run is deleted with it, unless another run on the suite's connection recorded its tokens. `arms` lists the refs that use it. It is **not** part of `spendUsd` nor of `mayExceedBudget`: the variant is generated before the start with `POST /benchmarks/suites/:key/generated`.
 
 **Response (200):**
 ```json
@@ -5210,7 +5248,10 @@ The common codes; routes with their own codes list them in their sections.
 | `DOCTOR_DISABLED` | 403 | `ontologyDoctor.enabled` is off in the system settings |
 | `ONTOLOGY_BUILDING` | 409 | The ontology is being built (check-up start, ontology delete) |
 | `ONTOLOGY_DELETING` | 409 | The ontology is being deleted: a second delete, or a write, build or check-up of it (see [A `deleting` ontology](#a-deleting-ontology)) |
-| `DELETION_RUNNING` | 409 | `deletion/continue` while the deletion runs |
+| `DELETION_RUNNING` | 409 | `deletion/continue` (ontology or semantic model) while the deletion runs |
+| `SEMANTIC_MODEL_DELETING` | 409 | The semantic model is being deleted: a second delete, or a write, run or AI step on it, or an ontology created from it |
+| `RUN_IN_PROGRESS` | 409 | A run of the semantic model is pending or running (delete, regeneration); `details.runId` |
+| `SEMANTIC_MODEL_DELETION_STOPPED` | 503 | A benchmark route waited for the deletion of a suite's model, which stopped; `details.semanticModelId`, `details.errorCode` |
 | `SEMANTIC_MODEL_IN_USE` | 409 | A semantic model with ontologies is not deleted; `details.ontologies` lists `{ id, name }` |
 | `DOCTOR_RUNNING` | 409 | A check-up of the ontology is already queued or running |
 | `DOCTOR_NOT_LIVE` | 409 | The check-up has already ended (cancel) |

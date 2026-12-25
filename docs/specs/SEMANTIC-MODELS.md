@@ -163,6 +163,7 @@ enum SemanticModelStatus {
   generating
   ready
   failed
+  deleting
 }
 
 model SemanticModel {
@@ -1015,19 +1016,37 @@ PATCH /api/semantic-models/:id
 
 ```http
 DELETE /api/semantic-models/:id
+POST   /api/semantic-models/:id/deletion/continue
 ```
 
 **Permission:** `semantic_models:delete`
 
-**Response (204):** No content (success)
+A model is deleted in the background (`semantic-models/deletion/`, #826). The request sets the status to `deleting`, records the deletion in `semantic_model_deletions` and answers **202** with the model and its `deletion`. The list and detail carry `deletion` (null unless `deleting`); `GET /:id` answers 404 once the model is gone. It cannot be cancelled or undone.
 
-**Response (404):** Model not found
+**Refused, nothing deleted:** 404 unknown model; 409 `SEMANTIC_MODEL_IN_USE` while an ontology of any status uses it (`details.ontologies: [{ id, name }]`; `ontologies.semantic_model_id` is `ON DELETE RESTRICT`, #746); 409 `RUN_IN_PROGRESS` while a run of it is pending or running (`details.runId`); 409 `SEMANTIC_MODEL_DELETING`.
 
-**Response (409):** code `SEMANTIC_MODEL_IN_USE` while an ontology of any status uses the model, with `details.ontologies: [{ id, name }]`. Nothing is deleted. The check and the delete hold the lock of the model's row, and `ontologies.semantic_model_id` is `ON DELETE RESTRICT` (#746). Delete the ontologies first (the web lists them as links).
+**Steps**, in order. Each deletes what is there now, in batches, one transaction per batch, so it can run again safely.
 
-**Side Effects:**
-- Its runs stay, without a model (`SetNull`); its review state and generation context go with it
-- Creates audit event
+| Step | Deletes |
+|---|---|
+| `take_out_of_use` | Nothing: the model becomes `deleting` (done by the request) |
+| `delete_review` | Element review state (`semantic_model_elements`) |
+| `delete_runs` | The traces of its runs, the runs, and the traces of suggestions and drafts |
+| `delete_model` | Context parts, then the model row, with its sources and the deletion record |
+
+Unlike before, **the runs of a model and their traces are deleted with it**.
+
+**Locks.** Every write of a model, its elements, context or runs, and the creation of an ontology on it, first locks the model's row and refuses a `deleting` model (`deletion/model-deletion-guard.ts`), and the request takes the same row before its checks, so a write either commits first and is deleted, or is refused.
+
+**Other writers** answer 409 `SEMANTIC_MODEL_DELETING`: update, import, validating the stored model, context, elements and their checks, domains, suggestions, drafts, dataset query test and draft, regeneration, and `POST /api/ontologies` on the model. Reads still answer, and the model's name is free for a new model. The `backfill-extensions` and `fix-time-flags` maintenance runs skip it, and Home does not count it. Its connections stay in use until it is gone.
+
+**Stopped and continue.** A step that fails for a passing reason is tried 3 times (waits of 2 s and 8 s). After that, or on another failure, the deletion is `stopped` (`errorCode` `database_error` or `internal`) and the model stays `deleting`. `POST .../deletion/continue` (202, the model with its `deletion`) goes on at the first step that is not done; 404 without a deletion, 409 `DELETION_RUNNING` while it runs.
+
+**Take-over.** A deletion whose API process ended is resumed by any API process: at once after a clean shutdown, else after 2 minutes without a heartbeat, checked at start-up and every 30 seconds. A stopped one waits for a person.
+
+**Benchmark suites** delete their own models through the same service and wait for the end (`removeSemanticModelAndWait`); 503 `SEMANTIC_MODEL_DELETION_STOPPED` when it stops.
+
+**Audit:** `semantic_model.deletion_started`, `_stopped` (step and code), `_continued` (step) and `semantic_model.deleted` (name and counts per step).
 
 ---
 
@@ -4065,9 +4084,9 @@ File: `apps/api/test/semantic-models.integration.spec.ts`
 **DELETE /api/semantic-models/:id**
 - ✅ 401 if not authenticated
 - ✅ 403 for viewer
-- ✅ 204 on success
+- ✅ 202 with the model in `deleting`
 - ✅ 404 for non-existent
-- ✅ Cascades to runs (sets semanticModelId to null)
+- ✅ The deletion removes the model's runs and their traces
 
 **GET /api/semantic-models/:id/yaml**
 - ✅ 401 if not authenticated
