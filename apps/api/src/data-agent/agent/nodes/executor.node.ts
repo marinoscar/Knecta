@@ -33,6 +33,8 @@ import { isEmptyResult, ProbeDataset } from '../utils/filter-probe';
 import { z } from 'zod';
 import { buildChartSpec, chooseFallbackIntent, validateChartIntent, ChartIntent } from '../charts/build-chart-spec';
 import { datasetSourceLabel, queryDatasetFields } from '../utils/dataset-queries';
+import { checkPeriodCoverage, hasNoData, readPeriods, type PeriodReadInput } from '../utils/period-coverage';
+import { utcDay } from '../prompts/output-rules.prompt';
 
 // ─── Chart Specification Validation Schema ───
 
@@ -135,11 +137,13 @@ export function buildEarlierResults(results: StepResult[]): string {
 /**
  * Empty-result probe settings (DA3.2): `dataAgent.guards.emptyResultProbe`
  * plus the value index deny patterns. Absent or disabled: no probe.
+ * `periodCoverage` (#855): `dataAgent.guards.periodCoverage.enabled`.
  */
 export interface ExecutorEmptyResultProbeConfig {
   enabled: boolean;
   maxFilters: number;
   denyPatterns: string[];
+  periodCoverage?: boolean;
 }
 
 /**
@@ -600,6 +604,22 @@ export function createExecutorNode(
               let ranMetrics: typeof outcome.metrics & { probeMs?: number } = outcome.metrics;
               let reconcileSql = spec.reconcileSql;
 
+              // ── Period coverage (#855): the dates the query asks for, before the probe reads a range that is not known ──
+              const periodInput = (sql: string): PeriodReadInput => ({
+                sql,
+                databaseType: place.databaseType,
+                datasets: probeDatasetsFor(state, spec.datasetsUsed, groundedById.get(step.id)),
+                timeRanges: state.contextPack?.timeRanges,
+                today: state.today || utcDay(),
+              });
+              const coverageOn = emptyResultProbe?.periodCoverage === true;
+              const unknownPeriods = coverageOn
+                ? readPeriods(periodInput(outcome.sql)).periods.filter(
+                    (p) => !state.contextPack?.timeRanges?.some((r) => r.dataset === p.dataset && r.field === p.field),
+                  )
+                : [];
+              let readRanges: PeriodReadInput['timeRanges'] = [];
+
               // ── Empty-result probe (DA3.2): is a filter literal wrong, or is the slice really empty? ──
               if (
                 emptyResultProbe?.enabled &&
@@ -624,6 +644,8 @@ export function createExecutorNode(
                   valueMatches: state.contextPack?.valueMatches,
                   groupByColumns: spec.groupByColumns ?? [],
                   maxRows: stepCap,
+                  today: state.today || utcDay(),
+                  periods: unknownPeriods,
                   // DA4.20: probe and evidence queries are code-built; the literal repair is the model's, repaired
                   onExecuted: (role, record) => {
                     const q = recorder.record(
@@ -648,6 +670,7 @@ export function createExecutorNode(
                 });
                 if (probe) {
                   stepResult.emptyResultProbe = probe.info;
+                  readRanges = probe.timeRanges;
                   if (probe.repaired) {
                     // The original query's warehouse time becomes probe time; the repaired query is the step's
                     probe.info.probeMs += warehouseMs(outcome.metrics);
@@ -681,6 +704,17 @@ export function createExecutorNode(
                 } else {
                   emit({ type: 'tool_end', phase: 'executor', stepId: step.id, name: 'empty_result_probe', result: 'not applicable' });
                 }
+              }
+
+              if (coverageOn) {
+                // Reads the statement that ran and its result; changes neither (#855)
+                const input = periodInput(ranSql);
+                const coverage = checkPeriodCoverage({
+                  ...input,
+                  timeRanges: [...(readRanges ?? []), ...(input.timeRanges ?? [])],
+                  noData: hasNoData(ranSql, data.columns, data.rows, spec.groupByColumns ?? []),
+                });
+                if (coverage) stepResult.periodCoverage = coverage;
               }
 
               storeResult(stepResult, data, stepCap);

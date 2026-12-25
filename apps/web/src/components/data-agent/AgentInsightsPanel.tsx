@@ -52,6 +52,7 @@ import {
 } from './executedQueries';
 import { SqlQueriesSection } from './SqlQueriesSection';
 import { GroundingSection } from './GroundingSection';
+import { PeriodCoverageSection } from './PeriodCoverageSection';
 import { RequirementsSection } from './RequirementsSection';
 import { JOINED_IN_KNECTA, answeringSteps, combinesOf, connectionsRead, livePartsOf, matchText, partsOf } from './answerSources';
 import { MessageConnectionNames } from './ConnectionNames';
@@ -364,7 +365,7 @@ function InsightsPanelBody({
   const hasChecks = Boolean(verificationReport) || limitations.length > 0;
 
   // Requirements and grounding
-  const hasGrounding = Boolean(metadata?.requirements) || Boolean(routing) || joinPlan?.version === 2 || Boolean(discovery);
+  const hasGrounding = Boolean(metadata?.requirements) || Boolean(metadata?.periodCoverage) || Boolean(routing) || joinPlan?.version === 2 || Boolean(discovery);
 
   const diagnosticsChatId = chatId ?? targetMessage?.chatId;
   // Set by the retention job once the model traces of the answer are deleted (DIAG.5)
@@ -647,6 +648,14 @@ function InsightsPanelBody({
           {metadata?.requirements && (
             <>
               <RequirementsSection requirements={metadata.requirements} />
+            </>
+          )}
+
+          {/* Period coverage (#855); absent when no query has a period */}
+          {metadata?.periodCoverage && (
+            <>
+              {metadata.requirements && <Divider />}
+              <PeriodCoverageSection coverage={metadata.periodCoverage} />
             </>
           )}
 

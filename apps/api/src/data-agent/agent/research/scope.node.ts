@@ -164,6 +164,8 @@ export interface ResearchScopeInput {
   userPreferences?: Array<{ key: string; value: string }>;
   /** Clarification rounds already asked in this chat (as `DataAgentState.clarificationRound`). */
   clarificationRound?: number;
+  /** The UTC date of the run (#855). */
+  today?: string;
   /** "Answer now" / Stop: ends exploration; the brief is still written. */
   signal?: AbortSignal;
 }
@@ -611,6 +613,7 @@ export function createResearchScopeNode(deps: ResearchScopeDeps) {
       preferences: (input.userPreferences ?? []).map((p) => ({ key: p.key, value: p.value })),
       maxConceptToolCalls: budget.max,
       maxSubQuestions: limits.maxSubQuestions,
+      ...(input.today ? { today: input.today } : {}),
     };
 
     // 1. The model expands: bounded tool loop.

@@ -1166,7 +1166,7 @@ A question about a period can only be answered with "there is no data for those 
 
 - **When there is none.** Only ISO dates are read. A value such as `31/12/2024`, `infinity` or a time of day gives no range, because the order of such a column is not known to be the order of its dates. A read that fails also stores nothing, and removes the range of an earlier build. Both are counted in the log line of the build (`date ranges: 12 read, 1 failed`) and never fail the refresh. A column with no value stores the time of the read and no dates.
 - **Limits.** The range is as old as the last refresh. A placeholder date such as `9999-12-31` is part of the data, so it is the end of the range.
-- **Who reads it.** `ValueIndexReadService.timeRanges(ontologyId, fields)`, used by grounding for the time fields of the pack's datasets (`timeRanges` in the [context pack](DATA_AGENT.md#the-context-pack)); nothing when the index is off.
+- **Who reads it.** `ValueIndexReadService.timeRanges(ontologyId, fields)`, used by grounding for the time fields of the pack's datasets (`timeRanges` in the [context pack](DATA_AGENT.md#the-context-pack)); nothing when the index is off. The Data Agent compares them with the period of a question ([period coverage](DATA_AGENT.md#period-coverage-855)).
 
 The ontology detail page shows the indexed field count, the build progress and the last refresh time next to the other counts, with a refresh button for `ontologies:write`.
 

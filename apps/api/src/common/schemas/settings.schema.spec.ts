@@ -80,6 +80,7 @@ const guards = {
   metricConformance: { enabled: true, repair: false },
   sourceChanges: { enabled: false, maxAgeHours: 48 },
   datasetsOnly: { enabled: true },
+  periodCoverage: { enabled: true },
 };
 
 const research = {
@@ -307,6 +308,13 @@ describe('source changes guard settings (OD.17, #585)', () => {
     expect(parsed.guards).toEqual({ datasetsOnly: { enabled: false } });
     expect(mergeGuardSettings(guards, parsed.guards)).toEqual({ ...guards, datasetsOnly: { enabled: false } });
     expect(guardsSettingsSchema.safeParse({ datasetsOnly: { enabled: 'no' } }).success).toBe(false);
+  });
+
+  it('period coverage is on by default and can be switched off (#855)', () => {
+    expect(resolveDataAgentSettings({ guards: {} }).guards.periodCoverage).toEqual({ enabled: true });
+    const parsed = dataAgentSettingsPatchSchema.parse({ guards: { periodCoverage: { enabled: false } } });
+    expect(mergeGuardSettings(guards, parsed.guards)).toEqual({ ...guards, periodCoverage: { enabled: false } });
+    expect(guardsSettingsSchema.safeParse({ periodCoverage: { enabled: 'no' } }).success).toBe(false);
   });
 
   const patch = (sourceChanges: unknown) => dataAgentSettingsPatchSchema.safeParse({ guards: { sourceChanges } });

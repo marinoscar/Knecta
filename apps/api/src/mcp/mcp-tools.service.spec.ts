@@ -815,6 +815,36 @@ describe('McpToolsService', () => {
       expect(result.content[0].text).toContain('The business model defines Supplier');
     });
 
+    it('says no_data_for_period when the data has nothing for the period (#855)', async () => {
+      const content = 'There is no data for 2026-07-01 to 2026-09-30. The data for orders covers 2023-01-02 to 2026-05-31.';
+      const filter = { dataset: 'orders', field: 'order_date', requested: { from: '2026-07-01', to: '2026-09-30' }, covered: { min: '2023-01-02', max: '2026-05-31' }, overlap: 'none' };
+      const reply = (overlap: string) => async (_c: any, _m: any, _q: any, _u: any, onEvent: any) => {
+        onEvent({
+          type: 'message_complete',
+          status: 'complete',
+          content,
+          metadata: { periodCoverage: { overlap, filters: [filter] }, caveats: [content], followUps: [{ text: 'Show the same for Q1 2026', kind: 'compare' }] },
+        });
+      };
+      agent.executeAgent.mockImplementation(reply('none'));
+      const result = await register().ask_question.cb({ ontologyId: ONTOLOGY_ID, question: 'Revenue last quarter?' }, {});
+      expect(result.isError).toBeFalsy();
+      expect(result.structuredContent).toEqual(
+        expect.objectContaining({
+          status: 'cannot_answer',
+          reason: 'no_data_for_period',
+          details: { requested: { from: '2026-07-01', to: '2026-09-30' }, covered: { dataset: 'orders', min: '2023-01-02', max: '2026-05-31' } },
+          followUps: [{ text: 'Show the same for Q1 2026', kind: 'compare' }],
+        }),
+      );
+
+      // A part of the period, or a period that could not be checked, is a normal answer
+      agent.executeAgent.mockImplementation(reply('partial'));
+      const partial = await register().ask_question.cb({ ontologyId: ONTOLOGY_ID, question: 'Revenue last quarter?' }, {});
+      expect(partial.structuredContent).toMatchObject({ status: 'complete' });
+      expect(partial.structuredContent).not.toHaveProperty('reason');
+    });
+
     it('carries the read_only reason of a request to change data (DA6.12)', async () => {
       const content = 'I can only read data. I cannot change, add or delete anything in the warehouse.';
       agent.executeAgent.mockImplementation(async (_c: any, _m: any, _q: any, _u: any, onEvent: any) => {

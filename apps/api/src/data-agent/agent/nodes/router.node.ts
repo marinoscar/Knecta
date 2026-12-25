@@ -283,6 +283,7 @@ export function createRouterNode(
       previousTurn: state.previousTurn,
       conversationContext: state.conversationContext,
       webSearchEnabled: !!webSearchTool,
+      today: state.today,
     }) + (conceptCoverage ? buildRouterRequiredConceptsSection() : '')
       + (requirementsCheck ? buildRequirementsSection() : '')
       + (information ? buildRouterInformationSection() : '');
