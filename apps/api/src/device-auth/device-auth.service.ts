@@ -138,6 +138,16 @@ export class DeviceAuthService {
       );
     }
 
+    // `denied` is terminal: a refused or revoked code stays denied whatever its
+    // expiry, and nothing writes another status over it. `refreshAccessToken`
+    // tells a revoked device's refresh from token reuse by this status (#783).
+    if (record.status === DeviceCodeStatus.denied) {
+      throw deviceTokenError(
+        'access_denied',
+        'User denied the authorization request',
+      );
+    }
+
     // Check if expired
     if (record.expiresAt < new Date()) {
       await this.prisma.deviceCode.update({
@@ -157,12 +167,6 @@ export class DeviceAuthService {
         throw deviceTokenError(
           'authorization_pending',
           'User has not yet authorized this device',
-        );
-
-      case DeviceCodeStatus.denied:
-        throw deviceTokenError(
-          'access_denied',
-          'User denied the authorization request',
         );
 
       case DeviceCodeStatus.expired:

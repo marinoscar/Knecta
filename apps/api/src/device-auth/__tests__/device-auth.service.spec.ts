@@ -799,12 +799,10 @@ describe('DeviceAuthService', () => {
       expect(where.refreshTokens).toEqual({ none: { expiresAt: { gt: expect.any(Date) } } });
     });
 
-    // BUG (#783): the expiry check comes before the status check and writes
-    // `expired` over `denied`. A revoked device that polls its old device code
-    // after those 15 minutes undoes the mark, and its next refresh with the
-    // revoked token is then treated as token reuse: every session of the user
-    // is signed out. Remove `.failing` once fixed.
-    it.failing('keeps a denied code denied when it is polled after its expiry', async () => {
+    // #783: `denied` is terminal. Were `expired` written over it, the revoked
+    // device's next refresh would be treated as token reuse and sign the user
+    // out everywhere.
+    it('keeps a denied code denied when it is polled after its expiry', async () => {
       mockPrisma.deviceCode.findUnique.mockResolvedValue({
         id: 'device-code-1',
         status: DeviceCodeStatus.denied,
