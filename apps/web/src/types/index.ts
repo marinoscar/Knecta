@@ -1348,6 +1348,8 @@ export interface ResearchBrief {
   alternatives?: ResearchAlternative[];
   dropped: { concepts: number; subQuestions: number };
   toolCalls: number;
+  /** The concept tools ran without a reasoning effort (#848). */
+  toolsFallback?: 'no_reasoning';
 }
 
 /** Why data of several connections could not be brought together (#649): `cannotAnswer.reason`, or a sub-question's. */
@@ -1489,6 +1491,8 @@ export interface MessageResearchMetadata {
   }>;
   droppedSubQuestions?: Array<{ subQuestionId: string; reason: string }>;
   scopeOutcome: 'brief' | 'clarification' | 'cannot_answer' | 'failed';
+  /** Present when the concept tools could not run (#848). */
+  scope?: { toolsUnavailable: { code: 'tools_not_supported' | 'model_error' } };
   budget?: ResearchBudgetSnapshot;
 }
 

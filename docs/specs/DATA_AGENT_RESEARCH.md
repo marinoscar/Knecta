@@ -99,7 +99,8 @@ Code: `apps/api/src/data-agent/agent/research/scope.node.ts` and `research/promp
 
 ```ts
 createResearchScopeNode({
-  llm,          // the research_scope phase model: resolveGraphModels(deps).researchScope
+  llm,          // the research_scope phase model, for the brief: resolveGraphModels(deps).researchScope
+  toolLlm,      // { model, withoutReasoning }, for the tool loop: resolveGraphModels(deps).researchScopeTools (#848)
   emit, tracer, // the run's EmitFn and DataAgentTracer
   ontologyId,   // the chat's ontology
   readService,  // BusinessOntologyReadService (loadLayer, getConcept)
@@ -115,6 +116,7 @@ interface ResearchScopeResult {
   clarificationQuestions?: Array<{ question: string; assumption: string; options: Array<{ label: string; interpretation: string }> }>;
   caveats: string[];                      // exploration cut at a cap, starting search failed, sub-questions cut
   error?: string;                         // outcome failed
+  toolsUnavailable?: { code: 'tools_not_supported' | 'model_error' };  // no concept tool could run (#848)
   toolCalls: ConceptToolCallRecord[];     // names and outcomes only
   llmCalls: number;                       // loop turns and brief attempts: count them against maxLlmCalls
   tokensUsed: { prompt: number; completion: number; total: number };
@@ -137,9 +139,16 @@ An ontology whose business layer has no concept ends in `cannot_answer` (`no_mat
 
 1. Read the layer once (`loadLayer`, with the semantic model) and the summary slice (domains with counts).
 2. Starting concepts: one `BusinessSearchService.search` on the question, or on the original question when the message replies to a clarification (`searchText`, #850) (cut to 200 characters from its start; types `concept`, limit 10). Each hit that exists in the layer goes in the prompt with display name, type, domain, status and definition (cut to 600 characters), wrapped as data.
-3. Tool loop, only when `maxConceptToolCalls` > 0 and the model supports tools: at most 6 model turns (purpose `research_scope`). It stops when the model calls no tool, when the cap is used, after 6 turns, or when `signal` aborts. A tool input the schema refuses does not count and the model is told the input was invalid (the error text, which could echo input, is not passed on).
+3. Tool loop, only when `maxConceptToolCalls` > 0: at most 6 model turns (purpose `research_scope`). It stops when the model calls no tool, when the cap is used, after 6 turns, or when `signal` aborts. A tool input the schema refuses does not count and the model is told the input was invalid (the error text, which could echo input, is not passed on).
 4. One structured call writes the brief (purpose `research_brief`, one retry `research_brief_retry`). Its prompt holds the starting concepts and the text of every tool result with outcome `ok`, not the loop's messages, so it works with every provider.
 5. Code checks the brief (`finalizeBrief`, pure): drops concepts, `noData` names and sub-questions that name a concept neither the starting search nor a tool returned (`brief.dropped`); a concept a tool only named inside a relationship sentence is not "returned" (only the record's `concepts` count); sets `displayName`, `status`, `definition` (1,200 characters) and `source` (`semantic_model` for a seeded concept, else `business_model`) from the layer; puts every `none` concept in `noData` and removes `none` concepts from sub-questions (a sub-question left with only `none` concepts is removed; it is listed through `noData`); adds to `concepts` a returned concept a sub-question names but the model did not list; renumbers sub-question ids `sq1`… and keeps only `dependsOn` on earlier kept sub-questions; cuts to `maxSubQuestions` with a caveat; refuses when no measure or entity concept has data (`no_data_yet` when every one is a known concept with status `none`, else `no_matching_data` naming the missing ones; with no measure or entity at all it refuses only when no concept has data); synthesizes one sub-question from the question when none is left.
+
+**When the tools cannot run (#848).** The loop uses its own client, built for function tools (`LlmService.getToolCallingModel`; `LLM-PROVIDERS.md`, "Tool-calling calls"), because newer OpenAI models refuse function tools with a reasoning effort in Chat Completions.
+
+- **Fallback, once per run.** When the first loop call fails because of its shape (`isToolCallShapeError`: tools refused with the effort, or no Responses API at that address) the loop starts again with `toolLlm.withoutReasoning`. Once that client answers, `brief.toolsFallback` is `'no_reasoning'` and a caveat says the concepts were explored without reasoning. The trace of those calls has effort `none`.
+- **No tool ran.** When the retry fails too, or the model cannot bind tools, the code is `tools_not_supported`; any other model error is `model_error`. The brief is still written. The caveat is "The business concepts could not be explored (code: `<code>`); the brief was written from the starting concepts only.", the result has `toolsUnavailable: { code }`, stored at `metadata.research.scope`, and the diagnostics signal is `fallback_taken` with name `concept_tools_unavailable`.
+- **Some tools ran.** A model error on a later turn keeps what was found, with the caveat "Concept exploration stopped after a model error (code: model_error); the brief was written with what was found." A limit of the run (or "Answer now") is not a model error and has its own caveat.
+- A call past its time limit still fails the run. The log line holds the error class and the code, never the error text.
 
 **Prompts.** The prompt holds the business summary, the starting concepts, user preferences and the conversation context reduced in code (`scopeConversationContext`: fenced blocks and the turn-summary lines `Datasets`, `Relationships used`, `Metrics`, `Metric definition`, `Filters`, `Grain`, `Result`, `Route`, `Verified query`, `SQL` are removed; at most 4,000 characters). No dataset, table, column, mapping or SQL reaches it; a test on the built prompts checks it against the fixture.
 
@@ -467,7 +476,7 @@ The graph sends the stages' events; `executeAgent` sends `message_start`, `disco
 | clarification | the question and its options (Markdown) | `clarification_needed` | `clarificationQuestions` (`{ question, assumption, options: [{ label, interpretation }] }`), `research` |
 | failed | a sentence that no data was queried | `failed` | `error: 'research_failed'`, `research`; event `message_error` with `code: 'research_failed'` |
 
-`metadata.research` (`MessageResearchMetadata`): `brief`, `located`, `report`, `reflections`, `limits` (the settings without `maxParallel`), `corroboration`, `droppedSubQuestions`, `scopeOutcome` and the budget `snapshot()`. Never result rows: they stay in graph state. Each `located[]` entry holds its `decisions` (`metadata.research.located[].decisions`, #543), absent on older messages; the diagnostics bundle shows them as `research.subQuestions[].decisions` (null when absent). The whole-question pack's decisions are in `metadata.discovery.decisions`. They change no prompt or retrieval and are not sent on research events; the owner's final `message_complete` event carries them with the stored metadata.
+`metadata.research` (`MessageResearchMetadata`): `brief`, `located`, `report`, `reflections`, `limits` (the settings without `maxParallel`), `corroboration`, `droppedSubQuestions`, `scopeOutcome`, `scope.toolsUnavailable` (only when the concept tools could not run, #848) and the budget `snapshot()`. Never result rows: they stay in graph state. Each `located[]` entry holds its `decisions` (`metadata.research.located[].decisions`, #543), absent on older messages; the diagnostics bundle shows them as `research.subQuestions[].decisions` (null when absent). The whole-question pack's decisions are in `metadata.discovery.decisions`. They change no prompt or retrieval and are not sent on research events; the owner's final `message_complete` event carries them with the stored metadata.
 
 **Follow-ups.** `turnSummary` comes from the report (`buildResearchTurnSummary`): the datasets, relationships, metrics and filters of the findings' evidence and their SQL, the primary finding first, its grain, time window and result shape, and the report's assumptions. A Standard question after a research answer keeps its context. Null when no finding ran a statement. The automatic preference capture of Standard mode (step 7) is not applied to a research run.
 
@@ -608,6 +617,7 @@ interface ResearchBrief {
   alternatives?: Array<{ label: string; interpretation: string }>;  // when the question has several readings
   dropped: { concepts: number; subQuestions: number };  // removed by code because no tool returned the concept
   toolCalls: number;                            // concept tool calls the scope stage used (#342)
+  toolsFallback?: 'no_reasoning';               // the tools ran without a reasoning effort (#848)
 }
 
 interface LocatedSubQuestion {                 // built in code by Locate (#343), never by a model
@@ -683,6 +693,7 @@ interface MessageResearchMetadata {
   located: LocatedSubQuestion[];
   report: ResearchReport;
   reflections: Array<{ afterSubQuestionIds: string[]; decision: 'continue' | 'add' | 'drop' | 'stop'; reason: string }>;
+  scope?: { toolsUnavailable: { code: 'tools_not_supported' | 'model_error' } };  // the concept tools could not run (#848)
   limits: { maxSubQuestions: number; maxQueries: number; maxLlmCalls: number; maxConceptToolCalls: number; maxDurationSeconds: number; budgetUsd: number; intermediateRowCap: number };  // the values this run used
 }
 ```
@@ -728,7 +739,7 @@ The report text never holds a figure typed by a model. Code builds, per finding,
 
 ## 4. Concept tools
 
-Four read-only tools over the business layer, built by `createConceptTools({ ontologyId, readService, slices, search, budget, onToolCall? })` in `apps/api/src/data-agent/agent/research/tools/` (#341). Only the scope stage (#342) uses them.
+Four read-only tools over the business layer, built by `createConceptTools({ ontologyId, readService, slices, search, budget, onToolCall? })` in `apps/api/src/data-agent/agent/research/tools/` (#341). Only the scope stage (#342) uses them. They are function tools: which provider API carries them, and what happens when the model refuses them, is in "Scope as built", "When the tools cannot run".
 
 ### Rules for every tool
 

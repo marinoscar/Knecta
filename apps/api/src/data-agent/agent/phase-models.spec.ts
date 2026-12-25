@@ -110,6 +110,16 @@ describe('resolveGraphModels: research scope (DA4.9)', () => {
   });
 });
 
+describe('resolveGraphModels: research scope tools (#848)', () => {
+  it('uses the tool-calling model, else the research_scope model with no fallback', () => {
+    const scope = { name: 'scope-model' };
+    const tools = { model: { name: 'tools' }, withoutReasoning: { name: 'no-reasoning' } };
+    const phaseModels = { research_scope: scope } as any;
+    expect(resolveGraphModels({ phaseModels, toolModels: { research_scope: tools as any } })).toMatchObject({ researchScope: scope, researchScopeTools: tools });
+    expect(resolveGraphModels({ phaseModels }).researchScopeTools).toEqual({ model: scope, withoutReasoning: null });
+  });
+});
+
 describe('resolveGraphModels: research reflection (DA4.11)', () => {
   it('uses the research_reflect phase model, else the structured model', () => {
     const reflect = { name: 'reflect-model' };

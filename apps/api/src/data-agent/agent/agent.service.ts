@@ -57,7 +57,7 @@ import {
   SqlErrorLog,
 } from '../diagnostics';
 import type { CollectedTrace } from './types';
-import type { PhaseModelInfoMap } from './phase-models';
+import type { PhaseModelInfoMap, ToolModelMap } from './phase-models';
 import { MODEL_SOURCES_INCLUDE, sourcesToRead } from '../../semantic-models/sources/source-rows';
 import { loadAnswerSources } from '../../ontologies/sources/load-answer-sources';
 import type { AnswerSources } from '../../ontologies/sources/answer-sources';
@@ -444,6 +444,14 @@ export class DataAgentAgentService {
         modelName,
         providerConfig,
         phaseModels,
+        toolModels: {
+          research_scope: await this.llmService.getToolCallingModel(
+            provider,
+            providerConfig,
+            'research_scope',
+            this.clientOptions(activityOptions, agentSettings.maxOutputTokens),
+          ),
+        },
         phaseInfo,
         webSearchTool,
         discoveryService,
@@ -845,6 +853,8 @@ export class DataAgentAgentService {
     modelName: string;
     providerConfig?: LlmModelConfig;
     phaseModels: any;
+    /** Clients of the phases that bind function tools (#848). */
+    toolModels: ToolModelMap;
     phaseInfo: any;
     webSearchTool: Record<string, unknown> | null;
     ontologyId: string;
@@ -922,6 +932,7 @@ export class DataAgentAgentService {
           llm: ctx.phaseModels.default,
           structuredLlm: ctx.phaseModels.default,
           phaseModels: ctx.phaseModels,
+          toolModels: ctx.toolModels,
           neoOntologyService: this.neoOntologyService,
           joinPathResolver: this.joinPathResolver,
           discoveryService: ctx.discoveryService,
@@ -1245,6 +1256,7 @@ export class DataAgentAgentService {
       ...(run.corroboration.length ? { corroboration: run.corroboration } : {}),
       ...(run.droppedSubQuestions.length ? { droppedSubQuestions: run.droppedSubQuestions } : {}),
       scopeOutcome: run.scope.outcome,
+      ...(run.scope.toolsUnavailable ? { scope: { toolsUnavailable: run.scope.toolsUnavailable } } : {}),
       budget: run.budget.snapshot(),
     };
   }

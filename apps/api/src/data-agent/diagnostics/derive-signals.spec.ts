@@ -29,6 +29,7 @@ const CASES: Record<DiagnosticSignalCode, [string, DeriveSignalsInput, Record<st
     ['answer rows', { metadata: { answerCheck: { outcome: 'fallback' } } }, { code: 'fallback_taken', phase: 'explainer', name: 'answer_rows' }],
     ['report rows', { metadata: { research: { report: { writer: 'rows' } } } }, { code: 'fallback_taken', phase: 'research_report', name: 'report_rows' }],
     ['reflection', { metadata: { research: { reflections: [{ fallback: true }] } } }, { code: 'fallback_taken', phase: 'research_reflect', name: 'reflection' }],
+    ['concept tools', { metadata: { research: { scope: { toolsUnavailable: { code: 'tools_not_supported' } } } } }, { code: 'fallback_taken', phase: 'research_scope', name: 'concept_tools_unavailable' }],
   ],
   stream_fallback: [
     ['not streamed', { metadata: {}, traces: [trace({ streamFallback: 'not_streamed' })] as never }, { code: 'stream_fallback', phase: 'router', name: 'not_streamed' }],
