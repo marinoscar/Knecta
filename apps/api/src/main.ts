@@ -6,7 +6,7 @@ import {
   FastifyAdapter,
   NestFastifyApplication,
 } from '@nestjs/platform-fastify';
-import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import { SwaggerModule } from '@nestjs/swagger';
 import { Logger } from '@nestjs/common';
 import fastifyCookie from '@fastify/cookie';
 import multipart from '@fastify/multipart';
@@ -17,6 +17,7 @@ import { beforeExit } from './common/shutdown';
 import { OntologyBuildService } from './ontologies/build/ontology-build.service';
 import { OntologyDeletionService } from './ontologies/deletion/ontology-deletion.service';
 import { legacyPasswordVariableWarning } from './auth/sign-in-methods';
+import { buildOpenApiDocument } from './openapi/openapi-document';
 
 async function bootstrap() {
   const logger = new Logger('Bootstrap');
@@ -65,23 +66,7 @@ async function bootstrap() {
   app.enableCors(buildCorsOptions() as any);
 
   // Swagger/OpenAPI setup
-  const config = new DocumentBuilder()
-    .setTitle('Enterprise App API')
-    .setDescription('API documentation for the Enterprise App Foundation')
-    .setVersion('1.0')
-    .addBearerAuth(
-      {
-        type: 'http',
-        scheme: 'bearer',
-        bearerFormat: 'JWT',
-        description: 'Enter JWT token',
-      },
-      'JWT-auth',
-    )
-    .build();
-
-  const document = SwaggerModule.createDocument(app, config);
-  SwaggerModule.setup('api/docs', app, document, {
+  SwaggerModule.setup('api/docs', app, buildOpenApiDocument(app), {
     jsonDocumentUrl: 'api/openapi.json',
   });
 

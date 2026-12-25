@@ -1,6 +1,7 @@
 import { Controller, Logger, Post, Req, Res } from '@nestjs/common';
-import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { ApiBody, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { FastifyReply, FastifyRequest } from 'fastify';
+import { REGISTRATION_BODY } from './oauth-openapi';
 import { OAuthService } from './oauth.service';
 import { OAuthRegistrationService, RegistrationError } from './oauth-registration.service';
 import { InMemoryRateLimiter, clientIpOf } from './rate-limiter';
@@ -33,6 +34,7 @@ export class OAuthRegistrationController {
       'Return addresses must be https (or loopback http) and pass the admin host allowlist. ' +
       '20 registrations per IP per hour. 404 when dynamic registration or MCP is off.',
   })
+  @ApiBody(REGISTRATION_BODY)
   @ApiResponse({ status: 201, description: 'Registered client (RFC 7591 §3.2.1)' })
   @ApiResponse({ status: 400, description: '{ error: invalid_redirect_uri | invalid_client_metadata }' })
   @ApiResponse({ status: 404, description: 'Dynamic registration is off' })

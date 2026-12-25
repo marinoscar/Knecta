@@ -25,7 +25,7 @@ import { writeParquet } from '../common/utils/duckdb-writer';
 import { DataImportsParser } from './data-imports.parser';
 import { UpdateImportDto } from './dto/update-import.dto';
 import { ImportQueryDto } from './dto/import-query.dto';
-import { CreateRunDto } from './dto/create-run.dto';
+import { CreateImportRunDto } from './dto/create-run.dto';
 import { RunQueryDto } from './dto/run-query.dto';
 import { PreviewRequestDto } from './dto/preview-request.dto';
 import {
@@ -314,7 +314,7 @@ export class DataImportsService {
 
   // ─── Runs ─────────────────────────────────────────────────────────────────
 
-  async createRun(dto: CreateRunDto, userId: string) {
+  async createRun(dto: CreateImportRunDto, userId: string) {
     const item = await this.getById(dto.importId);
 
     const allowedStatuses: DataImportStatus[] = [
