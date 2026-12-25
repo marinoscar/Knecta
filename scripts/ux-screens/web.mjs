@@ -1938,7 +1938,7 @@ const systemSettings = {
   // Deep research card (DRD.1, #447): a few limits changed from the defaults.
   dataAgent: {
     research: { maxSubQuestions: 6, maxQueries: 24, maxLlmCalls: 40, maxConceptToolCalls: 15, maxDurationSeconds: 420, maxParallel: 3, budgetUsd: 1.5, intermediateRowCap: 10000,
-      investigation: { mode: 'pipeline', maxToolCallsPerSubQuestion: 24, maxProbesPerSubQuestion: 10, probeRowCap: 100 } },
+      investigation: { mode: 'tools', maxToolCallsPerSubQuestion: 24, maxProbesPerSubQuestion: 10, probeRowCap: 100 } },
     // DA5.1/DA5.2 (#471, #472): live activity and the model call time limit
     activity: { enabled: true, slowCallSeconds: 30, reasoningSummary: { enabled: false } },
     llm: { callTimeoutSeconds: 120, callMaxSeconds: 300, degenerateOutputChars: 4000, maxOutputTokens: 16000 },
