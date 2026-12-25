@@ -13,14 +13,16 @@
 // The stack: a fresh PostgreSQL database, the built API (`apps/api/dist`), the
 // built web app behind one origin with `/api` proxied (what nginx does), a real
 // Neo4j, and the stand-ins of long-running-stubs.mjs for the model, the bucket
-// and a slow warehouse. No provider key is used and nothing leaves this machine.
+// and a slow warehouse. No provider key is used and nothing leaves this machine:
+// api-outbound-guard.cjs, preloaded into the API, sends the provider's address
+// to the stand-in model and refuses every other outside host.
 //
 // Needs: PostgreSQL that can create databases and roles (E2E_PG_HOST, _PORT,
 // _USER, _PASSWORD; default 127.0.0.1:5432 postgres/postgres), Neo4j
 // (NEO4J_HOST, _PORT, _PASSWORD; default 127.0.0.1:7687 neo4j/knecta-neo4j) and
 // a Playwright runner with Chromium (E2E_PLAYWRIGHT_BIN overrides).
 import { execFileSync, spawn } from 'node:child_process';
-import { createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -57,6 +59,7 @@ const playwrightArgs = process.argv.includes('--') ? process.argv.slice(process.
 const work = env.E2E_WORK_DIR || join(tmpdir(), `knecta-e2e-long-${process.pid}`);
 mkdirSync(work, { recursive: true });
 const apiLogFile = join(work, 'api.log');
+const refusedFile = join(work, 'refused-hosts.log');
 
 const log = (message) => console.log(`[e2e-long] ${message}`);
 const research = { subQuestions: [] };
@@ -133,11 +136,14 @@ async function startApi() {
     NEO4J_USER: env.NEO4J_USER || 'neo4j',
     NEO4J_PASSWORD: env.NEO4J_PASSWORD || 'knecta-neo4j',
     BENCHMARK_DB_NAME: BENCH_DB,
-    // The stand-ins: the OpenAI client and the AWS SDK read these themselves
+    // The stand-ins. The provider is called at its own address (#879), which the
+    // preload redirects; the AWS SDK reads its endpoint itself.
+    E2E_STAND_IN_URL: `http://127.0.0.1:${MODEL_PORT}/v1`,
+    E2E_REFUSED_FILE: refusedFile,
+    E2E_ALLOWED_HOSTS: [pg.host, env.NEO4J_HOST].filter(Boolean).join(','),
     LLM_DEFAULT_PROVIDER: 'openai',
     OPENAI_API_KEY: 'sk-stub',
     OPENAI_MODEL: 'gpt-4o',
-    OPENAI_BASE_URL: `http://127.0.0.1:${MODEL_PORT}/v1`,
     STORAGE_PROVIDER: 's3',
     S3_BUCKET: 'knecta-e2e',
     S3_REGION: 'us-east-1',
@@ -149,7 +155,9 @@ async function startApi() {
     no_proxy: '127.0.0.1,localhost',
   };
   for (const key of ['DATABASE_URL', 'ANTHROPIC_API_KEY', 'AZURE_OPENAI_API_KEY', 'MICROSOFT_CLIENT_ID', 'HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy']) delete apiEnv[key];
-  apiProcess = spawn(process.execPath, ['dist/main.js'], { cwd: apiDir, env: apiEnv, stdio: ['ignore', 'pipe', 'pipe'] });
+  rmSync(refusedFile, { force: true });
+  const guard = join(root, 'scripts/e2e/api-outbound-guard.cjs');
+  apiProcess = spawn(process.execPath, ['--require', guard, 'dist/main.js'], { cwd: apiDir, env: apiEnv, stdio: ['ignore', 'pipe', 'pipe'] });
   const out = createWriteStream(apiLogFile);
   apiProcess.stdout.pipe(out, { end: false });
   apiProcess.stderr.pipe(out, { end: false });
@@ -169,6 +177,9 @@ const MIME = {
   '.ico': 'image/x-icon',
   '.woff2': 'font/woff2',
 };
+
+/** Outside hosts the API tried to reach, as written by its preload. */
+const refusedHosts = () => (existsSync(refusedFile) ? [...new Set(readFileSync(refusedFile, 'utf8').split('\n').filter(Boolean))] : []);
 
 /**
  * The built web app with `/api` proxied to the API, and the SPA fallback.
@@ -371,6 +382,11 @@ try {
 } catch (error) {
   console.error(`[e2e-long] ${error.message}`);
 } finally {
+  // Checked here too, so a run that stopped early still names the host
+  if (refusedHosts().length > 0) {
+    console.error(`[e2e-long] FAIL: the API tried to reach outside hosts: ${refusedHosts().join(', ')}`);
+    exitCode = 1;
+  }
   if (exitCode !== 0 && existsSync(apiLogFile)) {
     console.error(`[e2e-long] API log kept at ${apiLogFile}; its last errors:`);
     const errors = readFileSync(apiLogFile, 'utf8').split('\n').filter((l) => /ERROR|WARN|"level":(50|40)/.test(l));
