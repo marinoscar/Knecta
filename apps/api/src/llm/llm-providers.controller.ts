@@ -19,6 +19,8 @@ import { LlmService } from './llm.service';
 import { CreateLlmProviderDto } from './dto/create-llm-provider.dto';
 import { UpdateLlmProviderDto } from './dto/update-llm-provider.dto';
 import { ApiTag } from '../openapi/api-tags';
+import { ApiBareData } from '../openapi/response-schema';
+import { LlmProviderListSchema, LlmProviderSchema, LlmProviderTestResultSchema } from './llm.responses';
 import { RequestBudget } from '../common/decorators/request-budget.decorator';
 
 /** How long a provider may take to answer its test. */
@@ -35,7 +37,7 @@ export class LlmProvidersController {
   @Get()
   @Auth({ permissions: [PERMISSIONS.LLM_PROVIDERS_READ] })
   @ApiOperation({ summary: 'List LLM providers' })
-  @ApiResponse({ status: 200, description: 'List of LLM providers' })
+  @ApiBareData(LlmProviderListSchema, { description: 'List of LLM providers' })
   async list() {
     const providers = await this.llmProviderService.getEnabledProviders();
     return { data: { providers } };
@@ -44,7 +46,7 @@ export class LlmProvidersController {
   @Post()
   @Auth({ permissions: [PERMISSIONS.LLM_PROVIDERS_WRITE] })
   @ApiOperation({ summary: 'Create an LLM provider' })
-  @ApiResponse({ status: 201, description: 'Provider created' })
+  @ApiBareData(LlmProviderSchema, { status: 201, description: 'Provider created' })
   @ApiResponse({ status: 400, description: 'Invalid configuration' })
   @ApiResponse({ status: 409, description: 'Provider type already exists' })
   async create(
@@ -59,7 +61,7 @@ export class LlmProvidersController {
   @Auth({ permissions: [PERMISSIONS.LLM_PROVIDERS_WRITE] })
   @ApiOperation({ summary: 'Get an LLM provider' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiResponse({ status: 200, description: 'Provider found' })
+  @ApiBareData(LlmProviderSchema, { description: 'Provider found' })
   @ApiResponse({ status: 404, description: 'Provider not found' })
   async getById(@Param('id', ParseUUIDPipe) id: string) {
     const provider = await this.llmProviderService.getById(id);
@@ -70,7 +72,7 @@ export class LlmProvidersController {
   @Auth({ permissions: [PERMISSIONS.LLM_PROVIDERS_WRITE] })
   @ApiOperation({ summary: 'Update an LLM provider' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiResponse({ status: 200, description: 'Provider updated' })
+  @ApiBareData(LlmProviderSchema, { description: 'Provider updated' })
   @ApiResponse({ status: 404, description: 'Provider not found' })
   @ApiResponse({ status: 400, description: 'Invalid configuration' })
   async update(
@@ -101,7 +103,7 @@ export class LlmProvidersController {
   @Auth({ permissions: [PERMISSIONS.LLM_PROVIDERS_WRITE] })
   @ApiOperation({ summary: 'Test an LLM provider' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiResponse({ status: 200, description: 'Test result' })
+  @ApiBareData(LlmProviderTestResultSchema, { status: 201, description: 'Test result' })
   @ApiResponse({ status: 404, description: 'Provider not found' })
   async test(
     @Param('id', ParseUUIDPipe) id: string,

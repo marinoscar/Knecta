@@ -55,6 +55,8 @@ jobs:
               - 'AGENTS.md'
               - 'CLAUDE.md'
               - 'scripts/**'
+              - 'infra/nginx/nginx.conf'
+              - 'infra/deploy/knecta.conf'
             api:
               - *ci
               - *deps
@@ -444,6 +446,21 @@ jobs:
         # scripted source change (test/ontology-doctor.e2e.spec.ts).
         run: npx jest --config ./test/jest.config.js -w 1 'ontology-doctor.*\.(pg|e2e)'
         working-directory: apps/api
+
+      # A data import that outlives its connection, is cancelled and runs once
+      # at a time (#818), on the same PostgreSQL. `migrate deploy` creates the database.
+      - name: Run the data import run specs
+        run: |
+          npx prisma migrate deploy
+          npx jest --config ./test/jest.config.js -w 1 'data-imports-runs\.pg'
+        working-directory: apps/api
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/data_import_runs
+          DATA_IMPORT_RUNS_IT_DATABASE: data_import_runs
+          POSTGRES_HOST: 127.0.0.1
+          POSTGRES_PORT: '5432'
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
 
       # Semantic model authoring (epic #618) on the same servers. The story of
       # test/semantic-model-authoring.e2e.spec.ts builds its ontology here:

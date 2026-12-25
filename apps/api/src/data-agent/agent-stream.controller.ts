@@ -21,6 +21,8 @@ import { DataAgentAgentService } from './agent/agent.service';
 import { SystemSettingsService } from '../settings/system-settings/system-settings.service';
 import { LlmModelConfig } from '../llm/llm.service';
 import { ApiTag } from '../openapi/api-tags';
+import { ApiData } from '../openapi/response-schema';
+import { AnswerNowResultSchema } from './data-agent.responses';
 
 /**
  * Agent Stream Controller
@@ -219,7 +221,7 @@ export class AgentStreamController {
   })
   @ApiParam({ name: 'chatId', type: String, format: 'uuid' })
   @ApiParam({ name: 'messageId', type: String, format: 'uuid' })
-  @ApiResponse({ status: 202, description: '{ messageId, status: "stopping" }' })
+  @ApiData(AnswerNowResultSchema, { status: 202, description: '{ messageId, status: "stopping" }' })
   @ApiResponse({ status: 404, description: 'Chat not found' })
   @ApiResponse({ status: 409, description: 'RESEARCH_NOT_RUNNING: the message is not running a Deep research run here' })
   async answerNow(

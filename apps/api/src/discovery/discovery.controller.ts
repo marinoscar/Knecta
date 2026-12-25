@@ -14,6 +14,8 @@ import { DiscoveryService } from './discovery.service';
 import { Auth } from '../auth/decorators/auth.decorator';
 import { PERMISSIONS } from '../common/constants/roles.constants';
 import { ApiTag } from '../openapi/api-tags';
+import { ApiBareData } from '../openapi/response-schema';
+import { ColumnInfoSchema, DatabaseInfoSchema, SchemaInfoSchema, TableInfoSchema } from '../connections/connections.responses';
 import { RequestBudget } from '../common/decorators/request-budget.decorator';
 
 @ApiTag('SCHEMA_DISCOVERY')
@@ -26,7 +28,7 @@ export class DiscoveryController {
   @Auth({ permissions: [PERMISSIONS.CONNECTIONS_READ] })
   @ApiOperation({ summary: 'List the databases of a connection' })
   @ApiParam({ name: 'id', type: String, format: 'uuid', description: 'Connection ID' })
-  @ApiResponse({ status: 200, description: 'List of databases' })
+  @ApiBareData(DatabaseInfoSchema.array(), { description: 'List of databases' })
   @ApiResponse({ status: 404, description: 'Connection not found' })
   @ApiResponse({ status: 400, description: 'Schema discovery not supported for this database type' })
   async listDatabases(
@@ -41,7 +43,7 @@ export class DiscoveryController {
   @ApiOperation({ summary: 'List the schemas of a database' })
   @ApiParam({ name: 'id', type: String, format: 'uuid', description: 'Connection ID' })
   @ApiParam({ name: 'database', type: String, description: 'Database name' })
-  @ApiResponse({ status: 200, description: 'List of schemas' })
+  @ApiBareData(SchemaInfoSchema.array(), { description: 'List of schemas' })
   @ApiResponse({ status: 404, description: 'Connection not found' })
   @ApiResponse({ status: 400, description: 'Schema discovery not supported for this database type' })
   async listSchemas(
@@ -58,7 +60,7 @@ export class DiscoveryController {
   @ApiParam({ name: 'id', type: String, format: 'uuid', description: 'Connection ID' })
   @ApiParam({ name: 'database', type: String, description: 'Database name' })
   @ApiParam({ name: 'schema', type: String, description: 'Schema name' })
-  @ApiResponse({ status: 200, description: 'List of tables' })
+  @ApiBareData(TableInfoSchema.array(), { description: 'List of tables' })
   @ApiResponse({ status: 404, description: 'Connection not found' })
   @ApiResponse({ status: 400, description: 'Schema discovery not supported for this database type' })
   async listTables(
@@ -77,7 +79,7 @@ export class DiscoveryController {
   @ApiParam({ name: 'database', type: String, description: 'Database name' })
   @ApiParam({ name: 'schema', type: String, description: 'Schema name' })
   @ApiParam({ name: 'table', type: String, description: 'Table name' })
-  @ApiResponse({ status: 200, description: 'List of columns with metadata' })
+  @ApiBareData(ColumnInfoSchema.array(), { description: 'List of columns with metadata' })
   @ApiResponse({ status: 404, description: 'Connection not found' })
   @ApiResponse({ status: 400, description: 'Schema discovery not supported for this database type' })
   async listColumns(

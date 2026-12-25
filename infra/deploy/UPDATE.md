@@ -43,6 +43,12 @@ The server runs its own copies of `update.sh`, `rollback.sh` and `compose.yml`, 
 
 ---
 
+## Updating to the release where data imports survive a disconnect
+
+`knecta.conf` changed (#818): re-apply it to the proxy. `./update.sh` does this by itself only when `/opt/infra/apps/knecta` is not tracked by git; see [DEPLOY.md](DEPLOY.md#data-import-streaming-location-818).
+
+---
+
 ## Updating to the Deep research release
 
 Deep research (epic #333) is **always available** (#540). After the update, users can choose it per question in the question box, and connected AI clients can ask for it; Standard stays the default. A run can take minutes and spend up to `dataAgent.research.budgetUsd` (default USD 2), so review the limits on the **Deep research** card in Administration.

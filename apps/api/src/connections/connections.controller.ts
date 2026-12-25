@@ -27,6 +27,8 @@ import { UpdateConnectionDto } from './dto/update-connection.dto';
 import { ConnectionQueryDto } from './dto/connection-query.dto';
 import { TestConnectionDto } from './dto/test-connection.dto';
 import { ApiTag } from '../openapi/api-tags';
+import { ApiData } from '../openapi/response-schema';
+import { ConnectionPageSchema, ConnectionSchema, ConnectionTestResultSchema } from './connections.responses';
 import { RequestBudget } from '../common/decorators/request-budget.decorator';
 
 @ApiTag('CONNECTIONS')
@@ -43,7 +45,7 @@ export class ConnectionsController {
   @ApiQuery({ name: 'dbType', required: false, enum: ['postgresql', 'mysql', 'sqlserver', 'databricks', 'snowflake', 's3', 'azure_blob'] })
   @ApiQuery({ name: 'sortBy', required: false, enum: ['name', 'dbType', 'createdAt', 'lastTestedAt'] })
   @ApiQuery({ name: 'sortOrder', required: false, enum: ['asc', 'desc'] })
-  @ApiResponse({ status: 200, description: 'Paginated list of connections. `capabilities.discovery`: whether Knecta can list the databases, schemas and tables of this type' })
+  @ApiData(ConnectionPageSchema, { description: 'Paginated list of connections. `capabilities.discovery`: whether Knecta can list the databases, schemas and tables of this type' })
   async list(@Query() query: ConnectionQueryDto) {
     return this.connectionsService.list(query);
   }
@@ -52,7 +54,7 @@ export class ConnectionsController {
   @Auth({ permissions: [PERMISSIONS.CONNECTIONS_READ] })
   @ApiOperation({ summary: 'Get a connection' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiResponse({ status: 200, description: 'Connection found, with `capabilities.discovery`' })
+  @ApiData(ConnectionSchema, { description: 'Connection found, with `capabilities.discovery`' })
   @ApiResponse({ status: 404, description: 'Connection not found' })
   async getById(@Param('id', ParseUUIDPipe) id: string) {
     return this.connectionsService.getById(id);
@@ -61,7 +63,7 @@ export class ConnectionsController {
   @Post()
   @Auth({ permissions: [PERMISSIONS.CONNECTIONS_WRITE] })
   @ApiOperation({ summary: 'Create a connection' })
-  @ApiResponse({ status: 201, description: 'Connection created' })
+  @ApiData(ConnectionSchema, { status: 201, description: 'Connection created' })
   @ApiResponse({ status: 400, description: 'Invalid request data' })
   async create(
     @Body() dto: CreateConnectionDto,
@@ -77,7 +79,7 @@ export class ConnectionsController {
     description: 'An absent field keeps its value. `null` or a blank string clears `description`, `databaseName` and `username`.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiResponse({ status: 200, description: 'Connection updated' })
+  @ApiData(ConnectionSchema, { description: 'Connection updated' })
   @ApiResponse({ status: 404, description: 'Connection not found' })
   @ApiResponse({ status: 400, description: 'Invalid request data' })
   async update(
@@ -114,7 +116,7 @@ export class ConnectionsController {
   @RequestBudget()
   @Auth({ permissions: [PERMISSIONS.CONNECTIONS_TEST] })
   @ApiOperation({ summary: 'Test connection settings without saving them' })
-  @ApiResponse({ status: 200, description: 'Test result: `success`, `message`, `latencyMs` and, for PostgreSQL, the `database` it opened' })
+  @ApiData(ConnectionTestResultSchema, { status: 201, description: 'Test result: `success`, `message`, `latencyMs` and, for PostgreSQL, the `database` it opened' })
   @ApiResponse({ status: 400, description: 'Invalid request data' })
   async testNew(@Body() dto: TestConnectionDto) {
     return this.connectionsService.testNew(dto);
@@ -125,7 +127,7 @@ export class ConnectionsController {
   @Auth({ permissions: [PERMISSIONS.CONNECTIONS_TEST] })
   @ApiOperation({ summary: 'Test a saved connection' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiResponse({ status: 200, description: 'Test result: `success`, `message`, `latencyMs` and, for PostgreSQL, the `database` it opened' })
+  @ApiData(ConnectionTestResultSchema, { status: 201, description: 'Test result: `success`, `message`, `latencyMs` and, for PostgreSQL, the `database` it opened' })
   @ApiResponse({ status: 404, description: 'Connection not found' })
   async testExisting(
     @Param('id', ParseUUIDPipe) id: string,

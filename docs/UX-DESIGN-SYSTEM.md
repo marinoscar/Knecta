@@ -1874,7 +1874,7 @@ Contract:
 - `role="status"` holds the step or the outcome, so it is announced when the step changes, not on each count or second. Bars have accessible names. The spinning icon stops under reduced motion.
 - `notice` is the slot above the title for the connection notice. While it shows, the status line ends with "last update at HH:mm:ss" (`lastUpdateAt`) in place of the elapsed time.
 
-**The compact form** (`ui/JobStatusCompact.tsx`), for a list row or a header card: the status chip and, when there is something to say, the percentage, a thin bar and one line ("Step 2 of 5 · …"). `percent` works as on the card; `fullWidth` for a phone card. `components/ontologies/ontologyJobStatus.ts` fills it for an ontology's build or deletion (Ontologies list, benchmark suite page).
+**The compact form** (`ui/JobStatusCompact.tsx`), for a list row or a header card: the status chip and, when there is something to say, the percentage, a thin bar and one line ("Step 2 of 5 · …"). `percent` works as on the card; `fullWidth` for a phone card. `components/ontologies/ontologyJobStatus.ts` fills it for an ontology's build or deletion (Ontologies list, benchmark suite page). The semantic model page uses it for a regeneration whose dialog was closed (`RegenerationStatus`).
 
 **The connection notice** (`ui/ConnectionNotice.tsx`): amber, outlined, with an icon and `role="status"`: "Connection lost." and one sentence from the caller, which says that the work goes on (for example "This does not stop the build.") and ends with `CATCHES_UP`, "This page tries again every few seconds and catches up by itself.". It shows after 3 failed polls in a row and clears on the next success. A failed poll is never a red error and never removes what is on screen. It sits inside the build and deletion cards; elsewhere it stands with the view that it concerns.
 
@@ -1882,14 +1882,14 @@ Contract:
 
 | Rule | Value |
 |---|---|
-| Interval | 3 s (`POLL_MS`) unless the caller says otherwise: Ontology Doctor 2 s, benchmark screens 5 s (the suite page follows one ontology build at 3 s), a stopped ontology deletion 15 s |
+| Interval | 3 s (`POLL_MS`) unless the caller says otherwise: Ontology Doctor 2 s, benchmark screens 5 s (the suite page follows one ontology build at 3 s), a stopped ontology deletion 15 s, a semantic model run whose stream is open 15 s |
 | Overlap | None: the next wait starts when the call before it has ended |
 | After a failure | The wait doubles, up to 15 s (`POLL_MAX_WAIT_MS`), or stays at the interval if that is longer; a success resets it |
 | `failing` | True after 3 failures in a row (`POLL_FAILING_AFTER`) |
 | Hidden tab | No calls; one call at once when the tab shows again |
 | End | `active: false` stops it and clears `failing` |
 
-`fn` keeps what is on screen and rejects when the poll failed. A 404 is the caller's to decide (a deleted ontology is finished): it handles it and resolves. A screen that follows a job uses this hook and builds no timer loop of its own. Home's first-run block still polls with its own timer (§9.6), and a data import follows its run over its event stream.
+`fn` keeps what is on screen and rejects when the poll failed. A 404 is the caller's to decide (a deleted ontology is finished): it handles it and resolves. A screen that follows a job uses this hook and builds no timer loop of its own. Home's first-run block still polls with its own timer (§9.6), and a data import uses the hook too: its event stream only adds the log.
 
 **Words.** "Step x of n"; only the counts the API reports; **no remaining time**; elapsed time counted from the start the server recorded; "Started by {name} at {time}" where the API says who. "You can leave this page" says what goes on without the page, and "even if Knecta restarts" is added only where that is true (an ontology deletion, not a build). Step titles and error sentences live in the web, in one `…Text.ts` file per process; an error code is never shown raw.
 

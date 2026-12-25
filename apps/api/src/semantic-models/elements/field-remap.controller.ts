@@ -10,6 +10,8 @@ import { DatasetColumnsService } from './dataset-columns.service';
 import { FieldRemapService } from './field-remap.service';
 import { parseModelVersion } from './semantic-model-elements.service';
 import { ApiTag } from '../../openapi/api-tags';
+import { ApiData } from '../../openapi/response-schema';
+import { DatasetColumnsSchema, FieldRemapResultSchema } from '../semantic-models.responses';
 import { RequestBudget } from '../../common/decorators/request-budget.decorator';
 
 /** OD.16 (#584): follow a renamed column without generating the dataset again. */
@@ -36,7 +38,7 @@ export class FieldRemapController {
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiParam({ name: 'elementId', type: String, format: 'uuid', description: 'A dataset element' })
-  @ApiResponse({ status: 200, description: '{ modelVersion, dataset, sourceKind: table|query, columns: [{ name, dataType }], cached }' })
+  @ApiData(DatasetColumnsSchema, { description: '{ modelVersion, dataset, sourceKind: table|query, columns: [{ name, dataType }], cached }' })
   @ApiResponse({ status: 400, description: 'NOT_A_DATASET' })
   @ApiResponse({ status: 403, description: 'QUERY_DATASETS_DISABLED, for a query dataset while datasets from a query are switched off' })
   @ApiResponse({ status: 404, description: 'Model not found, or ELEMENT_NOT_FOUND' })
@@ -73,10 +75,7 @@ export class FieldRemapController {
     required: false,
     description: 'The model version (`modelVersion`) the change is based on. 409 MODEL_VERSION_STALE when it is no longer current; 428 when absent, except on a dry run.',
   })
-  @ApiResponse({
-    status: 200,
-    description: '{ modelVersion, field, from, to, typeFrom, typeTo, typeChange, dependents: { relationships, metrics, fields, concepts, conceptCount, verifiedQueries, verifiedQueryCount } }',
-  })
+  @ApiData(FieldRemapResultSchema, { description: '{ modelVersion, field, from, to, typeFrom, typeTo, typeChange, dependents: { relationships, metrics, fields, concepts, conceptCount, verifiedQueries, verifiedQueryCount } }' })
   @ApiResponse({ status: 400, description: 'Invalid body, NOT_A_FIELD, COMPUTED_FIELD or COLUMN_UNCHANGED' })
   @ApiResponse({ status: 404, description: 'Model not found, or ELEMENT_NOT_FOUND' })
   @ApiResponse({ status: 409, description: 'MODEL_VERSION_STALE, ELEMENT_NOT_IN_MODEL, COLUMN_NOT_FOUND or COLUMN_IN_USE' })

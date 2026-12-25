@@ -1,6 +1,7 @@
 /** Step 3: review and start the run, then follow it (`RunFollow`, #646). */
 import { Alert, Box, Button, Card, CardContent, CircularProgress, Paper, Typography } from '@mui/material';
 import { ArrowBack as BackIcon, PlayArrow as PlayArrowIcon } from '@mui/icons-material';
+import type { RunWithReport } from '../../../services/semanticModelRuns';
 import type { ContextPartInput } from '../../../services/semanticModelSuggestions';
 import { sourcesOfSelection } from '../runs/runSources';
 import { RunFollow } from './RunFollow';
@@ -13,6 +14,8 @@ export interface GenerateStepProps {
   /** The context the run was given, for its size. */
   context: () => readonly ContextPartInput[];
   runId: string | null;
+  /** The run as the reloaded page read it. */
+  run: RunWithReport | null;
   isStarting: boolean;
   /** Why the run could not be created. */
   error: unknown;
@@ -26,12 +29,12 @@ export interface GenerateStepProps {
 const n = (v: number) => v.toLocaleString('en-US');
 const tablesOf = (v: number) => `${n(v)} ${v === 1 ? 'table' : 'tables'}`;
 
-export function GenerateStep({ picker, modelName, context, runId, isStarting, error, onStart, onRetry, onExit, onBack, onChangeTables }: GenerateStepProps) {
+export function GenerateStep({ picker, modelName, context, runId, run, isStarting, error, onStart, onRetry, onExit, onBack, onChangeTables }: GenerateStepProps) {
   const { selection, nameOf } = picker;
   const names = selection.connectionIds.map(nameOf);
 
   if (runId) {
-    return <RunFollow key={runId} runId={runId} name={modelName.trim()} sources={sourcesOfSelection(selection.tables.values())} nameOf={nameOf} context={context()} onRetry={onRetry} onExit={onExit} />;
+    return <RunFollow key={runId} runId={runId} run={run} name={modelName.trim()} sources={sourcesOfSelection(selection.tables.values())} nameOf={nameOf} context={context()} onRetry={onRetry} onExit={onExit} />;
   }
 
   const problem = error ? runErrorMessage(error, nameOf) : null;

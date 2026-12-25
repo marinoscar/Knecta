@@ -14,6 +14,8 @@ import {
 } from '../dto/elements.dto';
 import { SemanticModelElementsService, parseModelVersion } from './semantic-model-elements.service';
 import { ApiTag } from '../../openapi/api-tags';
+import { ApiData } from '../../openapi/response-schema';
+import { ElementDetailSchema, ElementPageSchema, ElementReviewResultSchema, ElementsBulkResultSchema, ElementsSummarySchema, ProposalResultSchema } from '../semantic-models.responses';
 import { RequestBudget } from '../../common/decorators/request-budget.decorator';
 
 const IF_MATCH = {
@@ -45,7 +47,7 @@ export class SemanticModelElementsController {
   @ApiQuery({ name: 'dataset', required: false, type: String, description: 'Elements of one dataset (its fields, metrics and relationships)' })
   @ApiQuery({ name: 'page', required: false, type: Number })
   @ApiQuery({ name: 'pageSize', required: false, type: Number })
-  @ApiResponse({ status: 200, description: 'Paged elements and the model version' })
+  @ApiData(ElementPageSchema, { description: 'Paged elements and the model version' })
   @ApiResponse({ status: 404, description: 'Model not found' })
   async list(@Param('id', ParseUUIDPipe) id: string, @Query() query: ElementQueryDto) {
     return this.service.list(id, query as any);
@@ -55,7 +57,7 @@ export class SemanticModelElementsController {
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
   @ApiOperation({ summary: 'Count the elements per kind, review status and check status', description: 'Requires `semantic_models:read`.' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiResponse({ status: 200, description: 'Counts' })
+  @ApiData(ElementsSummarySchema, { description: 'Counts' })
   @ApiResponse({ status: 404, description: 'Model not found' })
   async summary(@Param('id', ParseUUIDPipe) id: string) {
     return this.service.summary(id);
@@ -72,7 +74,7 @@ export class SemanticModelElementsController {
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiHeader(IF_MATCH)
-  @ApiResponse({ status: 200, description: 'Changed count, keys, counts per kind, excluded counts and the new model version; with dryRun, the counts only; add_synonyms: changed, keys, counts, synonyms and fields' })
+  @ApiData(ElementsBulkResultSchema, { description: 'Changed count, keys, counts per kind, excluded counts and the new model version; with dryRun, the counts only; add_synonyms: changed, keys, counts, synonyms and fields' })
   @ApiResponse({ status: 400, description: 'Invalid body, or NOT_A_FIELD for add_synonyms' })
   @ApiResponse({ status: 404, description: 'Model not found, or ELEMENT_NOT_FOUND for add_synonyms' })
   @ApiResponse({ status: 409, description: 'Stale model version, a reference or parent conflict, METRIC_DOES_NOT_RUN or RELATIONSHIP_NOT_PROVEN' })
@@ -99,7 +101,7 @@ export class SemanticModelElementsController {
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiParam({ name: 'elementId', type: String, format: 'uuid' })
   @ApiHeader(IF_MATCH)
-  @ApiResponse({ status: 200, description: 'The element and the new model version' })
+  @ApiData(ElementReviewResultSchema, { description: 'The element and the new model version' })
   @ApiResponse({ status: 404, description: 'Model or element not found' })
   @ApiResponse({ status: 409, description: 'Stale model version, a reference or parent conflict, METRIC_DOES_NOT_RUN or RELATIONSHIP_NOT_PROVEN' })
   @ApiResponse({ status: 422, description: 'The document would not be valid' })
@@ -125,7 +127,7 @@ export class SemanticModelElementsController {
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiParam({ name: 'elementId', type: String, format: 'uuid' })
-  @ApiResponse({ status: 200, description: 'The element' })
+  @ApiData(ElementDetailSchema, { description: 'The element' })
   @ApiResponse({ status: 404, description: 'Model or element not found' })
   async get(@Param('id', ParseUUIDPipe) id: string, @Param('elementId', ParseUUIDPipe) elementId: string) {
     return this.service.get(id, elementId);
@@ -146,7 +148,7 @@ export class SemanticModelElementsController {
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiParam({ name: 'elementId', type: String, format: 'uuid' })
   @ApiHeader(IF_MATCH)
-  @ApiResponse({ status: 200, description: '{ action, modelVersion, element }' })
+  @ApiData(ProposalResultSchema, { description: '{ action, modelVersion, element }' })
   @ApiResponse({ status: 404, description: 'Model or element not found' })
   @ApiResponse({ status: 409, description: 'Stale model version, NO_PROPOSAL or ELEMENT_CONFLICT' })
   @ApiResponse({ status: 422, description: 'The document would not be valid' })

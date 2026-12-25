@@ -581,14 +581,17 @@ describe('AgentLog', () => {
       expect(mockExit).toHaveBeenCalled();
     });
 
-    it('should show error on failed fetch connection', async () => {
+    // #816: a failed connection says nothing about the run, which may still work
+    it('should show no error on failed fetch connection, and keep following the run', async () => {
       global.fetch = vi.fn().mockRejectedValue(new Error('Network error'));
 
-      render(<AgentLog runId="test-run-1" />);
+      render(<AgentLog runId="test-run-1" onRetry={vi.fn()} />);
 
       await waitFor(() => {
-        expect(screen.getByText('Network error')).toBeInTheDocument();
+        expect(screen.getByText('Overall Progress')).toBeInTheDocument();
       }, { timeout: 3000 });
+      expect(screen.queryByText('Network error')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
     });
   });
 

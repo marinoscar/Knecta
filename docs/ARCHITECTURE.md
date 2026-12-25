@@ -896,7 +896,7 @@ The foundation endpoints only. Every route is in [API.md](API.md).
 |--------|------|------|---------|
 | `GET` | `/api/health` | Public | Full health check |
 | `GET` | `/api/health/live` | Public | Liveness probe |
-| `GET` | `/api/health/ready` | Public | Readiness probe (+ DB) |
+| `GET` | `/api/health/ready` | Public | Readiness probe (+ DB and Neo4j) |
 
 #### About
 
@@ -1150,7 +1150,7 @@ Request → Nginx → API → Database
 | Endpoint | Purpose | Checks |
 |----------|---------|--------|
 | `/api/health/live` | Kubernetes liveness | Process running |
-| `/api/health/ready` | Kubernetes readiness | Process + DB connection |
+| `/api/health/ready` | Kubernetes readiness | Process + DB and Neo4j connections |
 
 ---
 

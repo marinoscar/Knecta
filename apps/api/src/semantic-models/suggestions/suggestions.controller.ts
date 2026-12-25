@@ -8,6 +8,8 @@ import { BulkSynonymSuggestionsDto, SuggestionsRequestDto } from '../dto/suggest
 import { SemanticModelElementsService } from '../elements/semantic-model-elements.service';
 import { SuggestionsService } from './suggestions.service';
 import { ApiTag } from '../../openapi/api-tags';
+import { ApiData } from '../../openapi/response-schema';
+import { BulkSynonymsSchema, TextSuggestionsSchema } from '../semantic-models.responses';
 import { RequestBudget } from '../../common/decorators/request-budget.decorator';
 
 /**
@@ -42,12 +44,8 @@ export class SuggestionsController {
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiParam({ name: 'elementId', type: String, format: 'uuid' })
-  @ApiResponse({
-    status: 200,
-    description:
-      '{ suggestions: [{ text, kind: grounded|creative, reason, conflict?: { kind: dataset|field|metric, name, matchedOn: name|label|synonym } }], ' +
-      'contextUsed: model|override|none, traceId }',
-  })
+  @ApiData(TextSuggestionsSchema, { description: '{ suggestions: [{ text, kind: grounded|creative, reason, conflict?: { kind: dataset|field|metric, name, matchedOn: name|label|synonym } }], ' +
+      'contextUsed: model|override|none, traceId }' })
   @ApiResponse({ status: 400, description: 'Invalid body, or SUGGESTIONS_NOT_SUPPORTED for synonyms of a relationship' })
   @ApiResponse({ status: 404, description: 'Model or element not found' })
   @ApiResponse({ status: 409, description: 'ELEMENT_NOT_IN_MODEL (a rejected element) or MODEL_EMPTY' })
@@ -86,12 +84,8 @@ export class SuggestionsController {
       LARGE_BODY_DESCRIPTION,
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiResponse({
-    status: 200,
-    description:
-      '{ items: [{ elementId, dataset, field, suggestions: [{ text, kind, reason, conflict? }] }], skipped: [{ elementId?, dataset, field?, ' +
-      'reason: not_found|not_a_field|not_in_model|dataset_not_found|llm_error|invalid_response }], contextUsed, traceIds, truncated, batches, fieldCount }',
-  })
+  @ApiData(BulkSynonymsSchema, { description: '{ items: [{ elementId, dataset, field, suggestions: [{ text, kind, reason, conflict? }] }], skipped: [{ elementId?, dataset, field?, ' +
+      'reason: not_found|not_a_field|not_in_model|dataset_not_found|llm_error|invalid_response }], contextUsed, traceIds, truncated, batches, fieldCount }' })
   @ApiResponse({ status: 400, description: 'Invalid body' })
   @ApiResponse({ status: 404, description: 'Model not found' })
   @ApiResponse({ status: 409, description: 'MODEL_EMPTY' })

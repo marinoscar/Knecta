@@ -1,7 +1,12 @@
 import '@testing-library/jest-dom';
-import { cleanup } from '@testing-library/react';
+import { cleanup, configure } from '@testing-library/react';
 import { afterEach, beforeAll, afterAll, vi } from 'vitest';
 import { server } from './mocks/server';
+
+// A heavy dialog takes longer than the default 1 s to appear on a loaded CI
+// runner. A wait ends as soon as its element is there, and this stays well below
+// testTimeout (vitest.config.ts), so a missing element is still reported by name.
+configure({ asyncUtilTimeout: 5000 });
 
 // Set base URL for fetch
 const BASE_URL = 'http://localhost:3000';
