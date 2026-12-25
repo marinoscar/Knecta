@@ -62,6 +62,7 @@ vi.mock('../pages/admin/LlmProvidersPage', () => stub('llm-providers'));
 vi.mock('../pages/admin/AgentConfigPage', () => stub('agents'));
 vi.mock('../pages/admin/InterfaceSettingsPage', () => stub('interface'));
 vi.mock('../pages/admin/WebSearchSettingsPage', () => stub('web-search'));
+vi.mock('../pages/admin/TokenBudgetsPage', () => stub('token-budgets'));
 vi.mock('../pages/admin/ApiReferenceSettingsPage', () => stub('api-reference'));
 
 import App from '../App';
@@ -128,6 +129,7 @@ describe('settings routes', () => {
     ['/admin/settings/ai-clients', 'ai-clients'],
     ['/admin/settings/interface', 'interface'],
     ['/admin/settings/web-search', 'web-search'],
+    ['/admin/settings/token-budgets', 'token-budgets'],
     ['/admin/settings/api-reference', 'api-reference'],
   ])('routes %s for an admin', async (route, name) => {
     await visit(route, fullAdmin);
@@ -158,6 +160,7 @@ describe('settings routes', () => {
     '/admin/settings',
     '/admin/settings/users',
     '/admin/settings/web-search',
+    '/admin/settings/token-budgets',
     '/admin/settings/feature-flags',
     '/admin/settings/advanced',
     '/admin/users',

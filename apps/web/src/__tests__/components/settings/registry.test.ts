@@ -121,7 +121,7 @@ describe('the app registries', () => {
   it('declare the admin groups and cards, every one under /admin/settings', () => {
     expect(titles(ADMIN_SECTIONS)).toEqual([
       ['People & access', ['Users', 'Allowlist', 'Authentication']],
-      ['AI', ['LLM providers', 'Agent configuration', 'Semantic models', 'Ontology Doctor', 'Value index', 'Deep research', 'Web search', 'AI clients (MCP)', 'Benchmarks', 'Diagnostics']],
+      ['AI', ['LLM providers', 'Agent configuration', 'Semantic models', 'Ontology Doctor', 'Value index', 'Deep research', 'Web search', 'AI clients (MCP)', 'Benchmarks', 'Diagnostics', 'Token budgets']],
       ['Platform', ['Interface', 'API reference', 'About']],
     ]);
     expect(ADMIN_SECTIONS.flatMap((s) => s.cards).every((c) => c.path?.startsWith('/admin/settings/'))).toBe(true);
@@ -144,6 +144,7 @@ describe('the app registries', () => {
     expect(byTitle('Web search')).toMatchObject({ permission: 'system_settings:read', path: '/admin/settings/web-search' });
     expect(byTitle('Benchmarks')).toMatchObject({ permission: 'benchmarks:read', path: '/admin/settings/benchmarks' });
     expect(byTitle('Diagnostics')).toMatchObject({ permission: 'data_agent:diagnostics', path: '/admin/settings/diagnostics' });
+    expect(byTitle('Token budgets')).toMatchObject({ permission: 'system_settings:read', path: '/admin/settings/token-budgets', description: 'Daily token caps and how long usage is kept' });
     // GET /api/oauth/clients enforces oauth_clients:read (MCP hosted clients, #101).
     expect(byTitle('AI clients (MCP)')).toMatchObject({ permission: 'oauth_clients:read', path: '/admin/settings/ai-clients' });
     // GET /api/admin/auth-status and the password rules read system settings (issue #391).
