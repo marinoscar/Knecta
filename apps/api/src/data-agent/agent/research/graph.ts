@@ -67,7 +67,7 @@ const logger = new Logger('ResearchGraph');
 export interface ResearchBusinessServices {
   readService: Pick<BusinessOntologyReadService, 'getConcept' | 'loadLayer'>;
   slices: Pick<BusinessSlicesService, 'neighbourhood' | 'hierarchy' | 'overview' | 'summary'>;
-  search: Pick<BusinessSearchService, 'search'>;
+  search: Pick<BusinessSearchService, 'search' | 'embedQuery'>;
 }
 
 /** Stage functions, replaceable in tests. Absent: the stages of #342 to #347. */

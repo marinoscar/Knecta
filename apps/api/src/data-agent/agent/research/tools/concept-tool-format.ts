@@ -79,15 +79,20 @@ export type CappedPayload = Record<string, unknown> & { truncated?: boolean };
 
 /**
  * Wrap a payload as data: preamble, then a delimited JSON block. The closing
- * marker cannot appear inside the block (it is removed from the JSON text), so
+ * marker cannot appear inside the block (it is removed from the text), so
  * text in a description cannot close the block early.
  */
 export function wrapAsData(payload: unknown): string {
-  return `${CONCEPT_DATA_PREAMBLE}\n${CONCEPT_DATA_OPEN}\n${sanitizeBlock(JSON.stringify(payload))}\n${CONCEPT_DATA_CLOSE}`;
+  return wrapTextAsData(JSON.stringify(payload));
 }
 
-function sanitizeBlock(json: string): string {
-  return json.split(CONCEPT_DATA_CLOSE).join('ONTOLOGY_DATA').split(CONCEPT_DATA_OPEN).join('ONTOLOGY_DATA');
+/** `wrapAsData` for text that is not JSON. */
+export function wrapTextAsData(text: string): string {
+  return `${CONCEPT_DATA_PREAMBLE}\n${CONCEPT_DATA_OPEN}\n${sanitizeBlock(text)}\n${CONCEPT_DATA_CLOSE}`;
+}
+
+function sanitizeBlock(text: string): string {
+  return text.split(CONCEPT_DATA_CLOSE).join('ONTOLOGY_DATA').split(CONCEPT_DATA_OPEN).join('ONTOLOGY_DATA');
 }
 
 /**

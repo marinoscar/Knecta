@@ -13,17 +13,18 @@
  * markers of the concept tools), so text inside a definition is never an
  * instruction.
  */
-import { wrapAsData } from '../tools/concept-tool-format';
+import { wrapTextAsData } from '../tools/concept-tool-format';
 import type { ConceptStatus } from '../types';
 
-/** A starting concept found in code before the tool loop. */
+/** A starting concept found in code before the tool loop: always an entity concept (#851). */
 export interface ScopeStartingConcept {
   name: string;
   displayName: string | null;
-  type: 'entity' | 'value';
   domain: string | null;
   status: ConceptStatus;
   definition: string | null;
+  /** Its attributes (value types) the question matched. */
+  attributes: Array<{ name: string; status: ConceptStatus }>;
 }
 
 /** The business model summary: domains with counts, never a concept list. */
@@ -83,7 +84,17 @@ function startingSection(concepts: ScopeStartingConcept[]): string {
   if (concepts.length === 0) {
     return 'The business search found no starting concept for this question. Use search_concepts to look for the concepts it needs.';
   }
-  return wrapAsData({ startingConcepts: concepts });
+  const lines = concepts.map((c) => {
+    const facts = [c.domain, `status ${c.status}`].filter(Boolean).join(', ');
+    const head = `- ${c.name}${c.displayName ? ` "${c.displayName}"` : ''} (${facts}): ${c.definition ?? 'no definition'}`;
+    const attributes = c.attributes.map((a) => (a.status === 'none' ? `${a.name} (status none)` : a.name));
+    return [oneLine(head), ...(attributes.length ? [`  matched attributes: ${oneLine(attributes.join(', '))}`] : [])].join('\n');
+  });
+  return `Each line is an entity concept: name "display name" (domain, status): definition. Under it are its attributes that match the question; an attribute is a concept too and can be named in the brief.\n\n${wrapTextAsData(lines.join('\n'))}`;
+}
+
+function oneLine(text: string): string {
+  return text.replace(/\s+/g, ' ').trim();
 }
 
 function preferencesSection(preferences: Array<{ key: string; value: string }>): string {
@@ -117,7 +128,7 @@ ${summarySection(input.summary)}
 
 ## Starting concepts
 
-Code searched the business model for the question. These concepts came back, with their definitions and status:
+Code searched the business model for the question. These entity concepts came back, with their definitions and status:
 
 ${startingSection(input.startingConcepts)}
 ${preferencesSection(input.preferences)}${conversationSection(input)}

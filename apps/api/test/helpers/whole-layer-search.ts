@@ -1,7 +1,8 @@
 /**
  * The business search as it was before #713: every candidate of the layer
  * built at once from concepts with their relationships nested, then ranked.
- * Kept unchanged, as the expected result of the paged search.
+ * Kept as the expected result of the paged search; only `conceptKind` (#851),
+ * which a result now carries, was added.
  */
 import { relationshipEmbeddingText } from '../../src/ontologies/business/business-projection-plan';
 import { knectaAnnotations } from '../../src/ontologies/business/business-validator';
@@ -84,6 +85,7 @@ export function buildCandidates(
           .join(' · '),
         snippet: truncate(c.description, SNIPPET_CHARS),
         concept: c.name,
+        conceptKind: c.type,
         nameTerms: [c.name, ...(c.displayName ? [c.displayName] : [])],
         synonymTerms: c.synonyms ?? [],
         sentenceTerms: [],
@@ -214,6 +216,7 @@ export function rankBusinessSearch(
       score: Math.round((hit.score / MAX_RRF) * 10_000) / 10_000,
       matchedBy: lexicalMatch.get(hit.key) ?? 'meaning',
       concept: c.concept,
+      ...(c.conceptKind ? { conceptKind: c.conceptKind } : {}),
     };
   });
 }
