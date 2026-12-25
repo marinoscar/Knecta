@@ -14,6 +14,8 @@ import { abandoned } from '../../common/jobs/job-claim';
 import { JobRecorder, rowHooks } from '../../common/jobs/job-recorder';
 import { JobRunner } from '../../common/jobs/job-runner';
 import { JOB_STARTER_SELECT } from '../../common/jobs/job-steps';
+import { LIVE_FIRST, type MyJobRow, type MyJobsQuery } from '../../common/jobs/my-jobs';
+import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { errorKind } from '../../common/utils/error-kind';
 import { WriteRefusedError } from '../../common/utils/write-refused-error';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -154,7 +156,34 @@ export class ValueIndexService {
           data: { claimToken: null },
         }),
       errorCode: (error) => (codeOf(error) === 'MODEL_SOURCE_MISSING' ? 'model_source_missing' : 'internal'),
+      mine: { permission: PERMISSIONS.ONTOLOGIES_READ, listMine: (query) => this.mine(query) },
     });
+  }
+
+  private async mine({ userId, since, take }: MyJobsQuery): Promise<MyJobRow[]> {
+    const rows = await this.prisma.ontologyValueRefresh.findMany({
+      where: { startedByUserId: userId, OR: [{ status: 'running' }, { finishedAt: { gte: since } }] },
+      orderBy: { finishedAt: LIVE_FIRST },
+      take,
+      select: {
+        ontologyId: true,
+        status: true,
+        steps: true,
+        errorCode: true,
+        startedAt: true,
+        finishedAt: true,
+        updatedAt: true,
+        startedByUser: JOB_STARTER_SELECT,
+        ontology: { select: { name: true, status: true } },
+      },
+    });
+    const enabled = rows.length > 0 && (await this.getSettings()).enabled;
+    return rows.map(({ ontologyId: id, ontology, ...row }) => ({
+      id,
+      subject: { kind: 'ontology', id, name: ontology.name },
+      progress: REFRESH_STEPS.view({ ...row, kind: VALUE_REFRESH }, { retry: enabled && ontology.status === 'ready' }),
+      href: `/ontologies/${id}`,
+    }));
   }
 
   /** Current value index settings (defaults when they cannot be read). */

@@ -5,6 +5,8 @@ import { abandoned } from '../../common/jobs/job-claim';
 import { JobRecorder, rowHooks, type JobState } from '../../common/jobs/job-recorder';
 import type { JobRun, JobRunner } from '../../common/jobs/job-runner';
 import { interruptSteps, JOB_STARTER_SELECT, type JobProgressView, type JobRow, type JobSteps } from '../../common/jobs/job-steps';
+import { PERMISSIONS } from '../../common/constants/roles.constants';
+import { LIVE_FIRST, type JobSubject, type MyJobRow, type MyJobsQuery } from '../../common/jobs/my-jobs';
 import { errorKind } from '../../common/utils/error-kind';
 import type { PrismaService } from '../../prisma/prisma.service';
 import { SUITE_JOB_STEPS, suiteErrorCode, type SuiteJobKind, type SuiteJobStep, type SuiteStepCode } from './suite-job-steps';
@@ -45,6 +47,17 @@ export const SUITE_JOBS_INCLUDE = { jobs: { include: { startedByUser: JOB_STARTE
 
 type StoredJob = Omit<JobRow, 'kind' | 'status'> & { slot: string; kind: string; status: string };
 
+/** A suite as the subject of a job (#830), and its page. `title` throws for a suite this version does not ship. */
+export function suiteSubject(key: string, title: (key: string) => string): { subject: JobSubject; href: string } {
+  let name = key;
+  try {
+    name = title(key);
+  } catch {
+    // Its rows stay, and its key names it well enough
+  }
+  return { subject: { kind: 'benchmark_suite', id: key, name }, href: `/admin/settings/benchmarks/suites/${encodeURIComponent(key)}` };
+}
+
 /** The progress of the latest operation in a slot; null when there was none since jobs are recorded. */
 export function suiteProgress(row: { jobs?: StoredJob[] } | null | undefined, slot: SuiteJobSlot): JobProgressView | null {
   const job = row?.jobs?.find((j) => j.slot === slot);
@@ -72,6 +85,8 @@ export class SuiteJobs {
       noun: string;
       slot: SuiteJobSlot;
       kinds: readonly SuiteJobKind[];
+      /** Title of a suite, for a person's list of jobs. */
+      title: (key: string) => string;
       /** Writes on the install row what an interrupted operation leaves, in the transaction that ends its job. */
       interrupted: (tx: Prisma.TransactionClient, job: InterruptedSuiteJob) => Promise<unknown>;
       /** After each round of the sweep. */
@@ -108,7 +123,35 @@ export class SuiteJobs {
         await type.afterSweep?.();
       },
       errorCode: suiteErrorCode,
+      mine: { permission: PERMISSIONS.BENCHMARKS_READ, listMine: (query) => this.mine(query) },
     });
+  }
+
+  /** Several types share the table: each reads its own kinds. The row of a suite that was uninstalled is gone with the install. */
+  private async mine({ userId, since, take }: MyJobsQuery): Promise<MyJobRow[]> {
+    const rows = await this.prisma.benchmarkSuiteJob.findMany({
+      where: { startedByUserId: userId, kind: { in: [...this.type.kinds] }, OR: [{ status: 'running' }, { finishedAt: { gte: since } }] },
+      orderBy: { finishedAt: LIVE_FIRST },
+      take,
+      select: {
+        id: true,
+        slot: true,
+        kind: true,
+        status: true,
+        steps: true,
+        errorCode: true,
+        startedAt: true,
+        finishedAt: true,
+        updatedAt: true,
+        startedByUser: JOB_STARTER_SELECT,
+        install: { select: { suiteKey: true } },
+      },
+    });
+    return rows.map(({ id, install, ...row }) => ({
+      id,
+      ...suiteSubject(install.suiteKey, this.type.title),
+      progress: suiteProgress({ jobs: [row] }, this.type.slot),
+    }));
   }
 
   /** True while this process runs an operation of this service on the suite. */

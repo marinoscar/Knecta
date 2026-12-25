@@ -160,6 +160,7 @@ export class SuiteInstallService {
       noun: 'benchmark suite operations',
       slot: 'suite',
       kinds: ['install', 'reload_data', 'restore', 'uninstall'],
+      title: (key) => registry.getManifest(key).title,
       interrupted: (tx, { installId }) => failInterruptedInstall(tx, installId),
       afterSweep: () => this.failWithoutJob(),
     });

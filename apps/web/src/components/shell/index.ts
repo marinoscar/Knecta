@@ -3,6 +3,7 @@ export { ShellAppBar } from './ShellAppBar';
 export { ShellNavigationRail, RAIL_WIDTH_COLLAPSED, RAIL_WIDTH_EXPANDED } from './ShellNavigationRail';
 export { ShellBottomNav, orderForBottomBar } from './ShellBottomNav';
 export { ShellUserMenu } from './ShellUserMenu';
+export { ShellWorkInProgress } from './ShellWorkInProgress';
 export { useShellMainVariant, type ShellMainVariant } from './mainVariant';
 export { useShellImmersive } from './immersive';
 export {
