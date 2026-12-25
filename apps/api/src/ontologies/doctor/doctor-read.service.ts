@@ -30,6 +30,7 @@ import type { GrantConnection } from './grant-statements';
 import { previousCompletedRunId } from './previous-run';
 import { sourceKeyOf, withGrantRole } from './treatments';
 import { DOCTOR_SEVERITIES, emptyCounts, judgeRun, type DoctorJudgement, type DoctorCounts, type DoctorLayerResult, type DoctorVerdict } from './verdict';
+import { totalPagesOf } from '../../common/utils/paging';
 
 export interface DoctorRunSummary {
   id: string;
@@ -102,6 +103,7 @@ export interface FindingPage {
   total: number;
   page: number;
   pageSize: number;
+  totalPages: number;
   /** Of the whole run, whatever the filters. */
   counts: DoctorCounts;
   /**
@@ -420,7 +422,7 @@ export class DoctorReadService {
       }),
       this.prisma.ontologyDoctorRun.count({ where: { ontologyId } }),
     ]);
-    return { items: await this.runViews(ontologyId, rows), total, page, pageSize };
+    return { items: await this.runViews(ontologyId, rows), total, page, pageSize, totalPages: totalPagesOf(total, pageSize) };
   }
 
   async getRun(ontologyId: string, runId: string): Promise<DoctorRunSummary & { progress: DoctorProgress | null }> {
@@ -468,11 +470,13 @@ export class DoctorReadService {
         LEFT JOIN ontology_concepts c ON c.ontology_id = ${ontologyId}::uuid AND c.name = g.concept
         ORDER BY g.worst, g.concept NULLS LAST`),
     ]);
+    const total = totals[0]?.total ?? 0;
     return {
       items: await this.findingsById(context, rows.map((r) => r.id), reader),
-      total: totals[0]?.total ?? 0,
+      total,
       page,
       pageSize,
+      totalPages: totalPagesOf(total, pageSize),
       counts: (await this.judgementNow(run, context.acknowledgements)).counts,
       groups,
     };

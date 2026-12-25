@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { component, dateTime, openObject } from '../openapi/response-schema';
+import { component, dateTime, openObject, pageOf } from '../openapi/response-schema';
 import { OwnFeedbackSchema } from './feedback/feedback.responses';
 import { StarterQuestionSchema } from '../ontologies/ontologies.responses';
 
@@ -118,11 +118,7 @@ export const DataAgentChatListItemSchema = component(
 export const DataAgentChatPageSchema = component(
   'DataAgentChatPage',
   z.object({
-    items: z.array(DataAgentChatListItemSchema),
-    total: z.number(),
-    page: z.number(),
-    pageSize: z.number(),
-    totalPages: z.number(),
+    ...pageOf(DataAgentChatListItemSchema),
   }),
 );
 

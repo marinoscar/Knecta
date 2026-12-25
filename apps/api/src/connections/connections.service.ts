@@ -15,6 +15,7 @@ import { getDriver, supportsDiscovery, ConnectionParams } from './drivers';
 import { assertConnectionNotInUse, removeConnection } from './connection-removal';
 import { WarehouseConnectionPool } from './pool/warehouse-connection-pool.service';
 import { CatalogListingCache } from './catalog-cache/catalog-listing-cache.service';
+import { totalPagesOf } from '../common/utils/paging';
 
 /** A blank text is no value (null); undefined leaves a stored value alone. */
 function blankToNull(value: string | null | undefined): string | null | undefined {
@@ -72,7 +73,7 @@ export class ConnectionsService {
       total,
       page,
       pageSize,
-      totalPages: Math.ceil(total / pageSize),
+      totalPages: totalPagesOf(total, pageSize),
     };
   }
 

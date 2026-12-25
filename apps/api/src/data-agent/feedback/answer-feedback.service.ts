@@ -19,6 +19,7 @@ import {
 import { PutAnswerFeedbackDto } from './answer-feedback.dto';
 import { AnswerReviewService } from './answer-review.service';
 import { readTracesPurged } from '../diagnostics/types';
+import { totalPagesOf } from '../../common/utils/paging';
 
 /** 409 code: benchmark trial chats take no feedback. */
 export const BENCHMARK_CHAT_NO_FEEDBACK = 'BENCHMARK_CHAT_NO_FEEDBACK';
@@ -171,7 +172,7 @@ export class AnswerFeedbackService {
       total,
       page: query.page,
       pageSize: query.pageSize,
-      totalPages: Math.ceil(total / query.pageSize),
+      totalPages: totalPagesOf(total, query.pageSize),
     };
   }
 

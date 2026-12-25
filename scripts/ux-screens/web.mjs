@@ -1027,7 +1027,7 @@ const sm646Respond = (method, path) => {
     if (q.get('kind') === 'relationship' && !q.get('origin') && !q.get('check')) return sm646Page([...SM646_ACROSS, ...SM_RELATIONSHIPS], q);
   }
   if (/\/semantic-models\/m-1\/runs$/.test(p)) return [sm646Run({ report: SM646_REPORT, startedAt: ago(95), createdAt: ago(95), completedAt: ago(89), updatedAt: ago(89) })];
-  if (/\/semantic-models\/runs$/.test(p)) return { runs: [sm646Run({ status: 'executing', report: null, completedAt: null, semanticModelId: null }), ...SM_ALL_RUNS.slice(1)], total: 5, page: 1, pageSize: 20 };
+  if (/\/semantic-models\/runs$/.test(p)) return { items: [sm646Run({ status: 'executing', report: null, completedAt: null, semanticModelId: null }), ...SM_ALL_RUNS.slice(1)], total: 5, page: 1, pageSize: 20, totalPages: 1 };
   if (/\/semantic-models\/runs\/r-646$/.test(p)) return sm646Run({
     status: 'executing', report: null, completedAt: null, semanticModelId: null, promptTokens: null, completionTokens: null, llmCalls: null,
     progress: { currentStep: 'cross_source_relationships', currentStepLabel: 'Relationships Across Connections', completedTables: 11, totalTables: 11, percentComplete: 72, failedTables: [], tokensUsed: { prompt: 902_000, completion: 34_100, total: 936_100 }, relationships: SM646_FOUND },
@@ -2445,7 +2445,7 @@ function respond(method, path) {
     [/^\/connections$/, () => page(connections)],
     [/^\/connections\/([^/]+)$/, (m) => connections.find((c) => c.id === m[1]) ?? connections[0]],
     [/^\/semantic-models$/, () => page(models)],
-    [/^\/semantic-models\/runs$/, () => ({ runs: SM_ALL_RUNS, total: SM_ALL_RUNS.length, page: 1, pageSize: 20 })],
+    [/^\/semantic-models\/runs$/, () => page(SM_ALL_RUNS)],
     [/^\/semantic-models\/runs\/([^/]+)\/traces$/, () => ({ data: [] })],
     [/^\/semantic-models\/runs\/([^/]+)$/, (m) => SM_ALL_RUNS.find((r) => r.id === m[1]) ?? SM_LIVE_RUN],
     [/^\/semantic-models\/([^/]+)\/runs$/, (m) => (m[1] === 'm-1' ? SM_RUNS : [])],

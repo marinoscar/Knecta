@@ -13,6 +13,7 @@ import {
   Res,
 } from '@nestjs/common';
 import type { FastifyReply } from 'fastify';
+import { RunStatus } from '@prisma/client';
 import {
   ApiOperation,
   ApiResponse,
@@ -30,6 +31,7 @@ import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { PERMISSIONS } from '../common/constants/roles.constants';
 import { ParseUUIDPipe } from '../common/pipes/parse-uuid.pipe';
 import { ModelQueryDto } from './dto/model-query.dto';
+import { SemanticModelRunsQueryDto } from './dto/runs-query.dto';
 import { UpdateModelDto } from './dto/update-model.dto';
 import { CreateRunDto } from './dto/create-run.dto';
 import { ValidateModelDto } from './dto/validate-model.dto';
@@ -166,20 +168,13 @@ export class SemanticModelsController {
   @ApiTag('MODEL_RUNS')
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
   @ApiOperation({ summary: 'List the runs of every semantic model', description: RUN_SUMMARY_DESCRIPTION })
-  @ApiQuery({ name: 'page', required: false, type: Number })
-  @ApiQuery({ name: 'pageSize', required: false, type: Number })
-  @ApiQuery({ name: 'status', required: false, type: String })
+  @ApiQuery({ name: 'page', required: false, type: Number, description: 'Default 1' })
+  @ApiQuery({ name: 'pageSize', required: false, type: Number, description: 'Default 20' })
+  @ApiQuery({ name: 'status', required: false, enum: RunStatus })
   @ApiData(SemanticModelRunPageSchema, { description: 'Paginated list of runs' })
-  async listAllRuns(
-    @Query('page') page?: string,
-    @Query('pageSize') pageSize?: string,
-    @Query('status') status?: string,
-  ) {
-    return this.service.listAllRuns({
-      page: page ? parseInt(page, 10) : undefined,
-      pageSize: pageSize ? parseInt(pageSize, 10) : undefined,
-      status,
-    });
+  @ApiResponse({ status: 400, description: 'Invalid page, pageSize or status' })
+  async listAllRuns(@Query() query: SemanticModelRunsQueryDto) {
+    return this.service.listAllRuns(query);
   }
 
   @Delete('runs/:runId')

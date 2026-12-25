@@ -118,7 +118,7 @@ export function DoctorHistory({ ontologyId, overview }: DoctorHistoryProps) {
     { key: 'duration', header: 'Duration', hideBelow: 'lg', render: (r) => (r.durationMs === null ? '' : formatDuration(r.durationMs)) },
   ];
 
-  const pages = data ? Math.ceil(data.total / data.pageSize) : 0;
+  const pages = data?.totalPages ?? 0;
   return (
     <Box component="section" aria-labelledby="doctor-history">
       <Box sx={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'baseline', columnGap: 2, mb: 1.5 }}>

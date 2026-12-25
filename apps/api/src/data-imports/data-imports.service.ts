@@ -34,6 +34,7 @@ import {
   OutputTable,
   ColumnDefinition,
 } from './data-imports.types';
+import { totalPagesOf } from '../common/utils/paging';
 
 // ─── File type constants ─────────────────────────────────────────────────────
 
@@ -199,7 +200,7 @@ export class DataImportsService {
       total,
       page,
       pageSize,
-      totalPages: Math.ceil(total / pageSize),
+      totalPages: totalPagesOf(total, pageSize),
     };
   }
 
@@ -380,7 +381,7 @@ export class DataImportsService {
       total,
       page,
       pageSize,
-      totalPages: Math.ceil(total / pageSize),
+      totalPages: totalPagesOf(total, pageSize),
     };
   }
 

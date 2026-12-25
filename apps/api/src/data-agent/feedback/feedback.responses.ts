@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { component, dateTime } from '../../openapi/response-schema';
+import { component, dateTime, pageOf } from '../../openapi/response-schema';
 
 export const AnswerEvidenceSummarySchema = component(
   'AnswerEvidenceSummary',
@@ -82,11 +82,7 @@ export const AnswerFeedbackQueueItemSchema = component(
 export const AnswerFeedbackPageSchema = component(
   'AnswerFeedbackPage',
   z.object({
-    items: z.array(AnswerFeedbackQueueItemSchema),
-    total: z.number(),
-    page: z.number(),
-    pageSize: z.number(),
-    totalPages: z.number(),
+    ...pageOf(AnswerFeedbackQueueItemSchema),
   }),
 );
 

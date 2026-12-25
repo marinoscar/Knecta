@@ -9,6 +9,7 @@
  */
 import { BUILT_IN_VALUE_TYPES, type RelationshipKind } from './business.types';
 import type { MappingStatus, MappingStatusReason } from './mapping-status';
+import { totalPagesOf } from '../../common/utils/paging';
 
 const VALUE_BUILT_INS: ReadonlySet<string> = new Set(BUILT_IN_VALUE_TYPES);
 
@@ -756,7 +757,7 @@ export function listConcepts(index: SliceIndex, query: ConceptListQuery): Concep
     total,
     page,
     pageSize,
-    totalPages: Math.ceil(total / pageSize),
+    totalPages: totalPagesOf(total, pageSize),
     ...index.notice,
   };
 }

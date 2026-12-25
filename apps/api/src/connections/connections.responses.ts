@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { component, dateTime, openObject } from '../openapi/response-schema';
+import { component, dateTime, openObject, pageOf } from '../openapi/response-schema';
 
 export const ConnectionSchema = component(
   'Connection',
@@ -30,11 +30,7 @@ export const ConnectionSchema = component(
 export const ConnectionPageSchema = component(
   'ConnectionPage',
   z.object({
-    items: z.array(ConnectionSchema),
-    total: z.number(),
-    page: z.number(),
-    pageSize: z.number(),
-    totalPages: z.number(),
+    ...pageOf(ConnectionSchema),
   }),
 );
 

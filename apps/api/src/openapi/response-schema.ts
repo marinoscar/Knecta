@@ -42,8 +42,33 @@ export const openObject = (reason: string): z.ZodType<any> => z.record(z.unknown
 /** A JSON column whose form the writer fixes. Prisma types it as any JSON value, so `tsc` cannot compare it. */
 export const jsonColumn = (schema: ZodTypeAny): z.ZodType<any> => schema;
 
+/** Marks a deprecated field. */
+const DEPRECATED = Symbol('deprecated');
+
+/** A field that is still sent and that new clients leave alone. `use` says what to read instead. */
+export function deprecated<S extends ZodTypeAny>(schema: S, use: string): S {
+  const marked = schema.describe(use) as S;
+  marked._def[DEPRECATED] = true;
+  return marked;
+}
+
+/** The fields of a paged list. Every route with a `page` parameter answers them (`totalPagesOf` in common/utils/paging.ts). */
+export const pageOf = <S extends ZodTypeAny>(item: S) => ({
+  items: z.array(item),
+  total: z.number(),
+  page: z.number(),
+  pageSize: z.number(),
+  totalPages: z.number(),
+});
+
 /** The OpenAPI 3.0 schema of a response schema, with references to the named ones. */
 export function describeResponse(schema: ZodTypeAny): SchemaObject {
+  const described = describeSent(schema);
+  if (!schema._def[DEPRECATED]) return described;
+  return described.$ref ? { allOf: [described], deprecated: true } : { ...described, deprecated: true };
+}
+
+function describeSent(schema: ZodTypeAny): SchemaObject {
   const name = componentOf(schema);
   if (!name) return describeInline(schema);
   const ref = { $ref: `#/components/schemas/${name}` };

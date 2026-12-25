@@ -133,6 +133,46 @@ describe('Responses in the API reference', () => {
     expect(missing).toEqual([]);
   });
 
+  // Every paged list answers one form, with `pageOf` (src/openapi/response-schema.ts) and `totalPagesOf`
+  // (src/common/utils/paging.ts). There is no list of exceptions: a new route has the fields from the start.
+  it('answers items, total, page, pageSize and totalPages to every operation with a page parameter', () => {
+    const resolve = (schema: any): any => (schema?.$ref ? resolve(schemas()[schema.$ref.split('/').pop()]) : schema);
+    const isNumber = (schema: any) => ['number', 'integer'].includes(schema?.type) && !schema.nullable;
+    let checked = 0;
+    const problems = operations.flatMap(({ where, path, responses }) => {
+      const op = (document.paths[path] as any)[where.split(' ')[0].toLowerCase()];
+      const parameters = (op.parameters ?? []).filter((p: any) => p.in === 'query').map((p: any) => p.name);
+      if (!parameters.includes('page')) return [];
+      checked += 1;
+      const data = resolve(resolve(responses['200']?.content?.['application/json']?.schema)?.properties?.data);
+      const field = (name: string) => resolve(data?.properties?.[name]);
+      return [
+        ...(parameters.includes('pageSize') ? [] : ['the pageSize parameter']),
+        ...(field('items')?.type === 'array' ? [] : ['items']),
+        ...['total', 'page', 'pageSize', 'totalPages'].filter((name) => !isNumber(field(name))),
+        ...['items', 'total', 'page', 'pageSize', 'totalPages'].filter((name) => field(name) && !data.required?.includes(name)).map((name) => `${name} always sent`),
+      ].map((name) => `${where}: ${name}`);
+    });
+    expect(problems).toEqual([]);
+    expect(checked).toBeGreaterThan(20);
+  });
+
+  it('marks the older fields of paged lists as deprecated', () => {
+    const deprecated = Object.entries(schemas()).flatMap(([name, schema]) =>
+      Object.entries<any>(schema.properties ?? {})
+        .filter(([, field]) => field.deprecated)
+        .map(([field, { description }]) => `${name}.${field}: ${description}`),
+    );
+    expect(deprecated.sort()).toEqual([
+      'DeviceSessionPage.limit: Use `pageSize`.',
+      'DeviceSessionPage.sessions: Use `items`.',
+      'SemanticModelRunPage.runs: Use `items`.',
+      'StorageObjectPage.meta: Use the fields beside it: `total` is its `totalItems`.',
+    ]);
+    const limit = (document.paths['/api/auth/device/sessions'] as any).get.parameters.find((p: any) => p.name === 'limit');
+    expect(limit.deprecated).toBe(true);
+  });
+
   it('refers only to schemas that exist', () => {
     const names = [...JSON.stringify(document).matchAll(/#\/components\/schemas\/([^"]+)/g)].map(([, name]) => name);
     expect([...new Set(names)].filter((name) => !schemas()[name])).toEqual([]);
