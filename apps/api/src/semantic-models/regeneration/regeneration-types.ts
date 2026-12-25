@@ -3,7 +3,7 @@
  *
  * A regeneration run is a `semantic_model_runs` row bound to its model at
  * creation (`semantic_model_id` set) whose `plan` holds the scope
- * (`RegenerationPlan`). The stream route runs the same generation graph,
+ * (`RegenerationPlan`). Its job runs the same generation graph,
  * limited to the tables in scope, and `persist_model` merges the result into
  * the stored model with `mergeRegeneration` instead of creating a new model.
  */

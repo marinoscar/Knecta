@@ -151,6 +151,13 @@ The diagram shows the application foundation. The API also uses **Neo4j** (ontol
                          Load User          Permissions         Response
 ```
 
+**Time budget (#828).** Nginx waits 65 seconds for `/api`. A route that reaches a warehouse or a model inside its request is marked `@RequestBudget()` and ends by itself after 50 seconds, with 504 `REQUEST_TIMED_OUT`: the caller gets a clear answer instead of the proxy's.
+
+- **How.** The budget follows the request (`AsyncLocalStorage`, `apps/api/src/common/request-budget.ts`). At its end, the statements are cancelled on the warehouse where the driver can, and the model calls are aborted. One statement has at most 45 seconds.
+- **Writes.** The 504 says that nothing was changed, so every write of such a route goes through `commitWithinBudget`. It does not start once the budget has ended; once it has started, no 504 is sent and the route answers with what it saved.
+- **Shared work.** Work that serves more than one request, such as a catalog listing being cached, runs `outsideRequestBudget` and goes on.
+- **Check.** `apps/api/test/architecture/request-budget-routes.spec.ts` fails for a route that reaches a warehouse or a model without a budget. Background work and event streams are listed there with the reason they need none.
+
 ---
 
 ## 3. Architecture Principles
@@ -527,12 +534,14 @@ Work runs inside the API process; there is no job queue or worker container.
 
 | Work | When | Location (`apps/api/src/`) |
 |---|---|---|
-| Ontology build, rebuild and value index | After the request returns | `ontologies/build/`, `ontologies/value-index/` |
-| Semantic model generation runs, Data Agent answers | Inside their stream request | `semantic-models/`, `data-agent/` |
+| Ontology build, rebuild and value index refresh (progress and outcome stored in PostgreSQL) | After the request returns | `ontologies/build/`, `ontologies/value-index/` |
+| Data Agent answers | Inside their stream request | `data-agent/` |
 | Data imports (the file is read in a process of its own) | After the request returns | `data-imports/` |
 | Ontology deletion (resumed after a restart) | After the request returns | `ontologies/deletion/` |
-| Ontology Doctor schedule | Every 15 minutes, plus after a rebuild or model change | `ontologies/doctor/` |
+| Bulk synonym suggestions (interrupted, not resumed, after a restart); their rows are deleted hourly, 24 hours after they ended | After the request returns | `semantic-models/suggestions/` |
+| Ontology Doctor check-ups (a background job with named steps; one without a sign of life for 2 minutes is ended by any process) | On request, on a schedule (every 15 minutes), after a rebuild or model change | `ontologies/doctor/`, `common/jobs/` |
 | Benchmarks, suite installs and component checks | After the request returns | `benchmarks/` |
+| Semantic model generation and regeneration runs | With the request that creates them; ended as `interrupted` after a restart | `semantic-models/runs/`, `common/jobs/` |
 | Cleanup of device codes, refresh tokens, personal access tokens, OAuth rows and storage uploads | Daily | `*/tasks/`, `*-cleanup.task.ts` |
 | Expiry of idle MCP sessions | On a timer | `mcp/mcp-sessions.task.ts` |
 | LLM trace retention (Data Agent; semantic model suggestions and drafts) | Daily | `data-agent/diagnostics/`, `semantic-models/trace-retention/` |

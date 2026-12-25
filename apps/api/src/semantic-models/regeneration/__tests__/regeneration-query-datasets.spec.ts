@@ -12,12 +12,15 @@ import { validateReadOnly } from '../../../connections/drivers/read-only-sql';
 import { createRegenerationRunSchema } from '../../dto/create-regeneration-run.dto';
 import { SemanticModelsService } from '../../semantic-models.service';
 import { AgentService } from '../../agent/agent.service';
-import { runGeneration, stubDiscovery, stubLlm, service as progress } from '../../agent/__tests__/helpers/generation-stubs';
+import { runGeneration, stubDiscovery, stubLlm } from '../../agent/__tests__/helpers/generation-stubs';
 import { createFakePrisma } from '../../elements/__tests__/fake-prisma';
 import { isQueryDataset, setDatasetQuery, statedSourceKeys } from '../../sources/dataset-source';
 import { queryTableName } from '../../sources/run-sources';
 import { selectionOfRun } from '../../sources/run-selection';
 import { outstandingFailedTables } from '../regeneration-types';
+import { loadRegenerationContext } from '../load-context';
+import { NO_PROGRESS } from '../../agent/run-progress';
+import { storedRuns } from '../../runs/__tests__/helpers/stored-runs';
 import { SemanticModelRegenerationService } from '../regeneration.service';
 
 const SHOP = '11111111-1111-4111-8111-111111111111';
@@ -73,7 +76,7 @@ function servicesFor(prisma: any) {
     prisma,
     getRun: async (id: string) => prisma.runs.find((r: any) => r.id === id),
   });
-  return new SemanticModelRegenerationService(prisma, {} as any, semanticModels, { saveFromRun: jest.fn() } as any);
+  return new SemanticModelRegenerationService(prisma, {} as any, semanticModels, { saveFromRun: jest.fn() } as any, storedRuns(prisma));
 }
 
 /** A read-only session over the result of the query: three columns, ten rows. */
@@ -142,8 +145,8 @@ async function execute(prisma: any, run: any, session: ReturnType<typeof session
     { getSettings: async () => settings } as any,
     { getSpecText: async () => '' } as any,
   );
-  const context = await servicesFor(prisma).loadContext(run);
-  const { graph, initialState } = await agent.createAgentGraph(selectionOfRun(run), 'user-1', run.id, progress as any, () => undefined, undefined, run.name, undefined, context);
+  const context = await loadRegenerationContext(prisma, run);
+  const { graph, initialState } = await agent.createAgentGraph(selectionOfRun(run), 'user-1', run.id, NO_PROGRESS, () => undefined, undefined, run.name, undefined, context);
   await graph.invoke(initialState as any);
   return { prompts, discovery, stored: prisma.models[0], run: prisma.runs.find((r: any) => r.id === run.id) };
 }

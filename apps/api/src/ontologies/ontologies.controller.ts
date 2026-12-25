@@ -208,7 +208,7 @@ export class OntologiesController {
   @ApiOperation({
     summary: 'Get the status of the value index',
     description:
-      'Whether the value index is on, the running build and its progress, the last refresh time and, per text field, whether it is indexed (with its distinct count) or why it was skipped. Never returns the stored values. Requires ontologies:read.',
+      'Whether the value index is on, the last refresh with its progress and outcome (`refresh`, also when another API process runs it), the last refresh time and, per text field, whether it is indexed (with its distinct count) or why it was skipped. Never returns the stored values. Requires ontologies:read.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiData(ValueIndexStatusSchema, { description: 'Value index status' })
@@ -223,16 +223,16 @@ export class OntologiesController {
   @ApiOperation({
     summary: 'Refresh the value index',
     description:
-      'Starts a background build that reads the distinct values of low-cardinality text fields from the warehouse (read-only) and stores them for filter-literal matching. Returns the status with state "running"; poll GET /api/ontologies/:id/values. Requires ontologies:write.',
+      'Starts a background job that reads the distinct values of low-cardinality text fields from the warehouse (read-only) and stores them for filter-literal matching. Returns the status with state "running"; poll GET /api/ontologies/:id/values. Requires ontologies:write.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiData(ValueIndexStatusSchema, { status: 202, description: 'Build started' })
+  @ApiData(ValueIndexStatusSchema, { status: 202, description: 'Refresh started' })
   @ApiResponse({ status: 400, description: 'Value index switched off, or ontology not ready' })
   @ApiResponse({ status: 403, description: 'Missing ontologies:write' })
   @ApiResponse({ status: 404, description: 'Ontology not found' })
-  @ApiResponse({ status: 409, description: 'A build is already running, or the ontology is being deleted (ONTOLOGY_DELETING)' })
-  async refreshValueIndex(@Param('id', ParseUUIDPipe) id: string) {
-    return this.valueIndexService.refresh(id);
+  @ApiResponse({ status: 409, description: 'VALUE_INDEX_REFRESHING: a refresh is already running. ONTOLOGY_DELETING: the ontology is being deleted' })
+  async refreshValueIndex(@Param('id', ParseUUIDPipe) id: string, @CurrentUser('id') userId: string) {
+    return this.valueIndexService.refresh(id, userId);
   }
 
   @Get(':id/graph')

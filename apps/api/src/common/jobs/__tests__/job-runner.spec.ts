@@ -1,6 +1,7 @@
 /** #820: the runner: work outside the request, cancel, a shutdown that gives rows back, one registration per type. */
 import { Logger } from '@nestjs/common';
 import type { HttpAdapterHost } from '@nestjs/core';
+import { requestBudgetSignal, runWithRequestBudget } from '../../request-budget';
 import { JobCancelledError, JobClaim, JobClaimLostError } from '../job-claim';
 import { JobRecorder, type JobState } from '../job-recorder';
 import { JobRunner } from '../job-runner';
@@ -77,6 +78,18 @@ describe('JobRunner', () => {
     await expect(run.done).resolves.toBe('done');
     expect(ends.map((s) => s.status)).toEqual(['partial']);
     expect(jobs.held('imports').size).toBe(0);
+  });
+
+  it('gives the work no time limit of the request that started it (#828)', async () => {
+    const jobs = runner();
+    const signals: unknown[] = [];
+
+    await runWithRequestBudget(60_000, async () => {
+      signals.push(requestBudgetSignal());
+      await jobs.start('imports', job(), async () => void signals.push(requestBudgetSignal())).done;
+    });
+
+    expect(signals).toEqual([expect.any(AbortSignal), undefined]);
   });
 
   it('leaves the end to work that ended the job itself', async () => {

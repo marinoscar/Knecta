@@ -1,15 +1,18 @@
 /**
  * SMS.4 (#463) bulk synonyms, as the Datasets tab uses them:
  *
- * - `suggestBulkSynonyms`: `POST /semantic-models/:id/suggestions/synonyms`,
- *   suggestions for many fields at once (never writes). Default targets are
- *   every in-model field with no synonym, at most 200.
+ * - `startSynonymJob`: `POST /semantic-models/:id/suggestions/synonyms`,
+ *   suggestions for many fields at once (never writes), in a background job
+ *   (#827) that `review/useSynonymJob.ts` follows. Default targets are every
+ *   in-model field with no synonym, at most 200.
  * - `addSynonyms`: `POST /semantic-models/:id/elements/bulk` with action
  *   `add_synonyms` and `If-Match`, the chosen synonyms in one write.
  *
  * Spec: `docs/specs/SEMANTIC-MODELS.md`, "Bulk synonyms (SMS.4)".
  */
+import type { JobProgressView } from '../types/jobProgress';
 import { api, ApiError } from './api';
+import { hasErrorStatus } from './errorCodes';
 
 export type SuggestionMode = 'grounded' | 'creative';
 
@@ -35,7 +38,7 @@ export interface BulkSynonymItem {
   suggestions: BulkSynonymSuggestion[];
 }
 
-export type BulkSkipReason = 'not_found' | 'not_a_field' | 'not_in_model' | 'dataset_not_found' | 'llm_error' | 'invalid_response';
+export type BulkSkipReason = 'not_found' | 'not_a_field' | 'not_in_model' | 'dataset_not_found' | 'llm_error' | 'llm_timeout' | 'invalid_response';
 
 export interface BulkSkipped {
   elementId?: string;
@@ -81,8 +84,42 @@ export interface AddSynonymsResult {
 /** Most fields one bulk request covers (`MAX_BULK_SYNONYM_TARGETS`). */
 export const MAX_BULK_SYNONYM_FIELDS = 200;
 
-export function suggestBulkSynonyms(modelId: string, body: BulkSynonymsBody): Promise<BulkSynonymsResult> {
-  return api.post<BulkSynonymsResult>(`/semantic-models/${modelId}/suggestions/synonyms`, body);
+/** The background job of a bulk request (#827). */
+export interface BulkSynonymsJob {
+  jobId: string;
+  mode: SuggestionMode;
+  progress: JobProgressView;
+  /** Null while it runs. */
+  result: BulkSynonymsResult | null;
+}
+
+export const isSynonymJobLive = ({ progress }: Pick<BulkSynonymsJob, 'progress'>): boolean => progress.status === 'running' || progress.status === 'queued';
+
+const jobsUrl = (modelId: string) => `/semantic-models/${modelId}/suggestions/synonyms`;
+
+const nullWhenNotFound = (err: unknown): null => {
+  if (hasErrorStatus(err, 404)) return null;
+  throw err;
+};
+
+/** 409 `SUGGESTIONS_RUNNING` (`details.jobId`) while a job of this person on the model runs. */
+export function startSynonymJob(modelId: string, body: BulkSynonymsBody): Promise<Pick<BulkSynonymsJob, 'jobId' | 'progress'>> {
+  return api.post(jobsUrl(modelId), body);
+}
+
+/** One job; null once it is no longer kept (24 hours after it ended). */
+export function getSynonymJob(modelId: string, jobId: string): Promise<BulkSynonymsJob | null> {
+  return api.get<BulkSynonymsJob>(`${jobsUrl(modelId)}/${jobId}`).catch(nullWhenNotFound);
+}
+
+/** This person's latest job on the model, also one whose suggestions were saved; null without one. */
+export function getLatestSynonymJob(modelId: string): Promise<BulkSynonymsJob | null> {
+  return api.get<BulkSynonymsJob>(`${jobsUrl(modelId)}/latest`).catch(nullWhenNotFound);
+}
+
+/** The groups that were answered stay in the result. 409 `SUGGESTIONS_NOT_RUNNING` once it has ended. */
+export function cancelSynonymJob(modelId: string, jobId: string): Promise<Pick<BulkSynonymsJob, 'jobId' | 'progress'>> {
+  return api.post(`${jobsUrl(modelId)}/${jobId}/cancel`);
 }
 
 export function addSynonyms(modelId: string, items: AddSynonymsItem[], modelVersion: number): Promise<AddSynonymsResult> {

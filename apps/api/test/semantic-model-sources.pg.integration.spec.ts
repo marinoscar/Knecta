@@ -12,6 +12,7 @@ import type { PrismaClient } from '@prisma/client';
 import type { Client } from 'pg';
 import { createFreshDatabase, describeSourcesPg, dropDatabase, migrateDatabase, openClient, prismaFor } from './helpers/semantic-sources-pg.helper';
 import { createPersistNode } from '../src/semantic-models/agent/nodes/persist-model';
+import { storedRuns } from '../src/semantic-models/runs/__tests__/helpers/stored-runs';
 import { SemanticModelsService } from '../src/semantic-models/semantic-models.service';
 import { newModelSources } from '../src/semantic-models/sources/source-rows';
 import { loadRunScope } from '../src/semantic-models/sources/run-sources';
@@ -76,7 +77,7 @@ describeSourcesPg('Model sources on PostgreSQL (integration, #638)', () => {
     migrateDatabase(DB);
     prisma = prismaFor(DB);
     db = await openClient(DB);
-    service = new SemanticModelsService(asPrisma());
+    service = new SemanticModelsService(asPrisma(), undefined, undefined, undefined, storedRuns(asPrisma()));
     sources = new SemanticModelSourcesService(asPrisma());
     userId = (await prisma.user.create({ data: { email: `smc-${randomUUID()}@example.com` } })).id;
   });
@@ -89,7 +90,7 @@ describeSourcesPg('Model sources on PostgreSQL (integration, #638)', () => {
 
   describe('the name of a new run (#643)', () => {
     const create = async (name: string, options = {}) =>
-      service.createRun(
+      service.startRun(
         { name, selection: [{ connectionId: await newConnection(), database: 'db', schema: 'public', table: 't' }] },
         userId,
         options,

@@ -36,7 +36,7 @@ const TABLE = {
   MODEL_RUNS: tag(
     'Semantic models',
     'Generation runs',
-    'Generate a semantic model from tables, or part of one again. A run is executed by ' +
+    'Generate a semantic model from tables, or part of one again. A run starts with the request that creates it. It can be followed with ' +
       '`POST /api/semantic-models/runs/{runId}/stream`, which answers with Server-Sent Events and is not listed here: see ' +
       '`docs/API.md`, "Semantic Models".',
   ),

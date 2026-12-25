@@ -1,6 +1,5 @@
 import { AgentStateType } from '../state';
 import { DiscoveryService } from '../../../discovery/discovery.service';
-import { SemanticModelsService } from '../../semantic-models.service';
 import { ForeignKeyInfo } from '../../../connections/drivers/driver.interface';
 import { RelationshipCandidate, OverlapEvidence, candidateEnds } from '../types/relationship-candidate';
 import { SourceScope, TableKeys } from '../../sources/dataset-source';
@@ -207,20 +206,12 @@ function confidenceFromSource(c: RelationshipCandidate): RelationshipCandidate {
 
 export function createDiscoverRelationshipsNode(
   discoveryService: DiscoveryService,
-  semanticModelsService: SemanticModelsService,
-  runId: string,
   emitProgress: (event: object) => void,
   /** SMQ.7: with the proof on, candidates are not filtered on a value-overlap sample (prove_relationships checks them) */
   options: { proveRelationships?: boolean } = {},
 ) {
   const proveRelationships = options.proveRelationships ?? false;
   return async (state: AgentStateType) => {
-    emitProgress({
-      type: 'step_start',
-      step: 'discover_relationships',
-      label: 'Analyzing Relationships',
-    });
-
     // Phase 1: Candidate Generation
     logger.log('Phase 1: Generating relationship candidates...');
 
@@ -261,8 +252,7 @@ export function createDiscoverRelationshipsNode(
         type: 'text',
         content: `Relationship candidates: ${candidates.length}${junctionTables.length > 0 ? ` (${junctionTables.length} junction tables)` : ''}`,
       });
-      emitProgress({ type: 'step_end', step: 'discover_relationships' });
-      return {
+        return {
         relationshipCandidates: candidates,
         rejectedRelationshipCandidates: 0,
         junctionTables,
@@ -373,37 +363,9 @@ export function createDiscoverRelationshipsNode(
       `Relationship analysis complete: ${allRelationshipCandidates.length} candidates (${highCount} high, ${mediumCount} medium, ${lowCount} low${m2mCount > 0 ? `, ${m2mCount} junction tables` : ''})`,
     );
 
-    // Update run progress
-    await semanticModelsService
-      .updateRunProgress(runId, {
-        currentStep: 'discover_relationships',
-        currentStepLabel: 'Analyzing Relationships',
-        completedTables: state.datasets.length,
-        totalTables: state.selectedTables.length,
-        failedTables: state.failedTables,
-        percentComplete: 75,
-        tokensUsed: state.tokensUsed,
-        elapsedMs: 0,
-        partialModel: {
-          datasets: state.datasets,
-          foreignKeys: state.foreignKeys,
-          tableMetrics: state.tableMetrics,
-          relationships: [],
-          modelMetrics: [],
-        },
-        tableStatus: [],
-        steps: [],
-      })
-      .catch(() => {}); // fire-and-forget
-
     emitProgress({
       type: 'text',
       content: `Relationship analysis complete: ${allRelationshipCandidates.length} candidates found (${highCount} high, ${mediumCount} medium, ${lowCount} low confidence${m2mCount > 0 ? `, ${m2mCount} junction tables` : ''})`,
-    });
-
-    emitProgress({
-      type: 'step_end',
-      step: 'discover_relationships',
     });
 
     return {

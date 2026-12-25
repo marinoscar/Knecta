@@ -14,7 +14,6 @@ import {
   joinNames,
   layerNoteText,
   runErrorText,
-  stageText,
   subjectName,
   treatmentText,
   verdictText,
@@ -277,11 +276,7 @@ describe('other words', () => {
     expect(partial.sentence).toContain('not reported as healthy');
   });
 
-  it('writes stages, notes, errors and counts in words', () => {
-    expect(stageText(null)).toBe('Waiting to start');
-    for (const stage of ['loading', 'catalog', 'warehouse', 'semantic_model', 'business_ontology', 'verified_queries', 'proving_relationships', 'dry_running_metrics', 'dry_running_verified_queries', 'saving']) {
-      expect(stageText(stage)).not.toContain('_');
-    }
+  it('writes notes, errors and counts in words', () => {
     const codes = [
       'schemas_not_listed', 'dataset_without_table', 'types_not_compared', 'computed_fields_not_compared', 'ontology_building',
       'build_state_unknown', 'mappings_not_checked', 'graph_check_skipped', 'queries_catalog_unread', 'queries_sql_unread',

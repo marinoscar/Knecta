@@ -1024,6 +1024,7 @@ Returns the state of the ontology's value index, never its values:
     "enabled": true,
     "state": "idle",
     "progress": null,
+    "refresh": null,
     "lastRefreshedAt": "2026-12-14T10:05:00.000Z",
     "fieldsIndexed": 12,
     "fieldsSkipped": 40,
@@ -1036,7 +1037,7 @@ Returns the state of the ontology's value index, never its values:
 }
 ```
 
-`state` is `running` while a build runs (then `progress` has `fieldsDone`, `fieldsTotal`, `startedAt`). `reasonSkipped` is one of `not_text`, `calculated`, `key`, `time`, `sensitive`, `deny_pattern`, `no_source`, `stats_failed`, `no_values`, `too_many_values`, `input_too_large`, `field_cap`, `values_failed`, with several connections `source_unavailable`, `source_unresolved`, and for a query dataset `query_not_read_only`, `query_not_supported`.
+`refresh` is the [stored refresh](#stored-refresh-825), running or ended, or `null` when there was none. `state` is `running` while a refresh runs, in any API process (then `progress` has `fieldsDone`, `fieldsTotal`, `startedAt`). `reasonSkipped` is one of `not_text`, `calculated`, `key`, `time`, `sensitive`, `deny_pattern`, `no_source`, `stats_failed`, `no_values`, `too_many_values`, `input_too_large`, `field_cap`, `values_failed`, with several connections `source_unavailable`, `source_unresolved`, and for a query dataset `query_not_read_only`, `query_not_supported`.
 
 **Response (404):** ontology not found
 
@@ -1048,7 +1049,7 @@ POST /api/ontologies/:id/values/refresh
 
 **Permission:** `ontologies:write`
 
-Starts a background build and answers **202** with the status (`state: "running"`); poll the status endpoint. **(400)** the value index is switched off, or the ontology is not `ready` · **(404)** not found · **(409)** a build already runs.
+Starts a background refresh and answers **202** with the status (`state: "running"`); poll the status endpoint. **(400)** the value index is switched off, or the ontology is not `ready` · **(404)** not found · **(409)** `VALUE_INDEX_REFRESHING`: a refresh already runs, in any API process; or `ONTOLOGY_DELETING`.
 
 ---
 
@@ -1125,6 +1126,17 @@ The agent sees column names, types and descriptions, not values. If `state` stor
 
 The migration enables `pg_trgm` when the server allows it; without it, matching uses exact and prefix matches only.
 
+### Stored refresh (#825)
+
+The progress and the end of the last refresh are one row per ontology in `ontology_value_refreshes`, so they survive a restart and every API process reads the same. Each new refresh replaces the row, and it is deleted with the ontology. It holds the status, the step, counts, an error code, the claim token, the heartbeat, who started it and the times: **never a value, a field name, a sample or a database message.** The refresh that follows a create or rebuild is a job of its own and writes the row too (with no starter).
+
+- **One step**, `index_fields`, `done` of `total` fields. `total` is counted once, at the start.
+- **Status:** `running`, `completed`, `failed` or `cancelled`. A field that fails is recorded in the statistics and does not fail the refresh.
+- **Error codes** of a `failed` refresh: `interrupted` (no process works on it any more: no claim, or no sign of life for 2 minutes), `model_source_missing` or `internal`.
+- **One at a time.** A second start while one runs, in any process, is 409 `VALUE_INDEX_REFRESHING`. An abandoned one can be replaced.
+- **Cancelled** when the ontology is being deleted or `dataAgent.valueIndex.enabled` is turned off, also when another API process runs it. After that it stores no value. No route cancels a refresh.
+- **Interrupted refreshes** are ended by any API process, at start-up and every 30 s. A shutdown gives its refreshes back, so the next check ends them. They are not resumed: start a new one.
+
 ### Which fields
 
 From the semantic model (`field-selection.ts`):
@@ -1137,9 +1149,9 @@ From the semantic model (`field-selection.ts`):
 
 ### Build
 
-A background job runs after a successful ontology create and rebuild, and on `POST /api/ontologies/:id/values/refresh`. It reads each selected field's distinct values with `DiscoveryService.getDistinctColumnValues(..., sampleRows: null)` (the whole column, read-only path), replaces that field's rows and statistics in one transaction, and at the end removes rows of fields the run did not refresh. A field that fails (count or read) is recorded (`stats_failed`, `values_failed`) and the others go on; the ontology's own status never changes. The job checks the switch before each field and stops when the index is turned off. The running job is tracked in memory per API process.
+A background job runs after a successful ontology create and rebuild, and on `POST /api/ontologies/:id/values/refresh`. It reads each selected field's distinct values with `DiscoveryService.getDistinctColumnValues(..., sampleRows: null)` (the whole column, read-only path), replaces that field's rows and statistics in one transaction, and at the end removes rows of fields the run did not refresh. A field that fails (count or read) is recorded (`stats_failed`, `values_failed`) and the others go on; the ontology's own status never changes. The job checks the switch before each field and stops when the index is turned off.
 
-With several sources (#648) each field is read on the connection of its dataset. Each connection and database is opened once first: the fields of one that does not open are skipped with `source_unavailable`, those of a dataset whose source the model does not tell with `source_unresolved`, and the rest are indexed. Values stored for a skipped field by an earlier build are removed, as for any field a run did not refresh. A model with no connection fails the build (`MODEL_SOURCE_MISSING`). The log names the class of a warehouse error, not its text.
+With several sources (#648) each field is read on the connection of its dataset. Each connection and database is opened once first: the fields of one that does not open are skipped with `source_unavailable`, those of a dataset whose source the model does not tell with `source_unresolved`, and the rest are indexed. Values stored for a skipped field by an earlier build are removed, as for any field a run did not refresh. A model with no connection fails the refresh (`model_source_missing`). The log names the class of a warehouse error, not its text.
 
 **Query datasets (#673).** A field of a dataset whose source is a [query](SEMANTIC-MODELS.md#reading-a-query-dataset-673) is a candidate under the same rules, deny patterns and caps; its column is a column of the query result. The stored query is checked against the read-only rules first, then read in a read-only session with `semanticModel.queryDatasets.testTimeoutSeconds` for each statement (`COUNT(DISTINCT)`, then `SELECT DISTINCT` up to the cap). This works while `semanticModel.queryDatasets.enabled` is off. Skip reasons:
 

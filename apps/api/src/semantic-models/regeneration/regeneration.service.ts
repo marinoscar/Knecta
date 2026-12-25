@@ -2,22 +2,20 @@ import { BadRequestException, ConflictException, HttpException, HttpStatus, Inje
 import { InMemoryRateLimiter } from '../../oauth/rate-limiter';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import { commitWithinBudget } from '../../common/request-budget';
 import { resolveSemanticModelSettings } from '../../common/schemas/settings.schema';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
 import { DiscoveryService } from '../../discovery/discovery.service';
 import { SemanticModelsService } from '../semantic-models.service';
 import { definitionOf } from '../elements/element-document';
 import { LIVE_RUN_STATUSES } from '../agent/run-cancellation';
-import { inlineKnectaDocument } from '../agent/osi/knecta-extensions';
+import { SemanticRunJobs } from '../runs/semantic-run-jobs.service';
 import type { CreateRegenerationRunBody, RegenerationTable } from '../dto/create-regeneration-run.dto';
 import { effectiveRunInstructions, normalizeGenerationContext } from '../context/generation-context';
 import { GenerationContextService } from '../context/generation-context.service';
 import {
-  MergeRow,
   OutstandingFailedTable,
-  RegenerationContext,
   RegenerationPlan,
-  isRegenerationPlan,
   outstandingFailedTables,
   tableNameKey,
 } from './regeneration-types';
@@ -35,8 +33,7 @@ import {
   selectionOfLegacyBody,
   sourcesOfSelection,
 } from '../sources/run-selection';
-
-/** Statuses of a run that is not over. */
+import { statementTimeoutSeconds } from '../../common/request-budget';
 
 type Obj = Record<string, any>;
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -69,8 +66,8 @@ const sameReference = (a: TableReference, b: TableReference): boolean =>
 /**
  * SMQ.16 (#324): regenerate part of an existing semantic model (one or more
  * datasets, failed tables, new tables) and compare the model with the live
- * catalog (schema drift). The run itself executes on the stream route like
- * any generation run; `persist_model` merges it into the model.
+ * catalog (schema drift). The run is a background job like any generation
+ * run; `persist_model` merges it into the model.
  */
 /** Drift checks one user may ask for in a minute: each reads the catalog of every source and runs each dataset query with zero rows. */
 export const DRIFT_RATE_LIMIT = 20;
@@ -84,6 +81,7 @@ export class SemanticModelRegenerationService {
     private readonly discovery: DiscoveryService,
     private readonly semanticModels: SemanticModelsService,
     private readonly generationContext: GenerationContextService,
+    private readonly runs: SemanticRunJobs,
     @Optional() private readonly systemSettings?: SystemSettingsService,
   ) {}
 
@@ -93,7 +91,7 @@ export class SemanticModelRegenerationService {
     return resolveSemanticModelSettings(settings?.semanticModel).queryDatasets;
   }
 
-  /** `POST /api/semantic-models/:id/runs`: a pending run bound to the model. */
+  /** `POST /api/semantic-models/:id/runs`: starts a run bound to the model. */
   async createRun(modelId: string, body: CreateRegenerationRunBody, userId: string, expectedVersion?: number) {
     const model = await this.prisma.semanticModel.findUnique({
       where: { id: modelId },
@@ -117,6 +115,7 @@ export class SemanticModelRegenerationService {
         details: { modelVersion: model.modelVersion },
       });
     }
+    // Before anything is saved; `SemanticRunJobs.start` asks again under a lock
     const live = await this.prisma.semanticModelRun.findFirst({
       where: { semanticModelId: modelId, status: { in: [...LIVE_RUN_STATUSES] } },
       select: { id: true },
@@ -124,7 +123,7 @@ export class SemanticModelRegenerationService {
     if (live) {
       throw new ConflictException({
         code: 'RUN_IN_PROGRESS',
-        message: 'A run of this semantic model is already pending or running',
+        message: 'A run of this semantic model is already running',
         details: { runId: live.id },
       });
     }
@@ -162,39 +161,32 @@ export class SemanticModelRegenerationService {
       selection.length > 0
         ? runSelectionColumns(selection)
         : { connectionId: querySource.connectionId, databaseName: querySource.databaseName ?? '', selectedSchemas: [], selectedTables: [], selection: [] };
-    const run = await this.prisma.semanticModelRun.create({
+    // No run starts once the request was answered with the 504
+    const { run } = await commitWithinBudget(() => this.runs.start({
+      userId,
+      severalConnections: sources.length + added.length > 1,
       data: {
         semanticModelId: modelId,
         ...columns,
         selectedTables: plan.tables,
         name: model.name,
         instructions,
-        status: 'pending',
         plan: plan as unknown as Prisma.InputJsonValue,
-        createdByUserId: userId,
       },
-    });
-    await this.prisma.auditEvent.create({
-      data: {
-        actorUserId: userId,
-        action: 'semantic_models:run:create',
-        targetType: 'semantic_model_run',
-        targetId: run.id,
-        meta: {
-          semanticModelId: modelId,
-          scope: plan.scope,
-          datasets: plan.datasets.length,
-          tables: plan.tables.length,
-          ...(queryDatasets.length > 0 ? { queryDatasets: queryDatasets.length } : {}),
-          ...(added.length > 0 ? { sourcesAdded: added.map(({ connectionId, databaseName }) => ({ connectionId, databaseName })) } : {}),
-          includeMetrics: plan.includeMetrics,
-          baseModelVersion: plan.baseModelVersion,
-          contextMode,
-          contextLength: normalizeGenerationContext(runContext)?.length ?? 0,
-          contextSaved: contextMode === 'override' && !!body.saveContext,
-        },
+      auditMeta: {
+        semanticModelId: modelId,
+        scope: plan.scope,
+        datasets: plan.datasets.length,
+        tables: plan.tables.length,
+        ...(queryDatasets.length > 0 ? { queryDatasets: queryDatasets.length } : {}),
+        ...(added.length > 0 ? { sourcesAdded: added.map(({ connectionId, databaseName }) => ({ connectionId, databaseName })) } : {}),
+        includeMetrics: plan.includeMetrics,
+        baseModelVersion: plan.baseModelVersion,
+        contextMode,
+        contextLength: normalizeGenerationContext(runContext)?.length ?? 0,
+        contextSaved: contextMode === 'override' && !!body.saveContext,
       },
-    });
+    }));
     this.logger.log(
       `Regeneration run ${run.id} of model ${modelId} created by user ${userId}: scope ${plan.scope}, ${plan.tables.length} table(s)`,
     );
@@ -323,31 +315,6 @@ export class SemanticModelRegenerationService {
     return outstandingFailedTables(doc, runs, sources);
   }
 
-  /**
-   * The graph context of a run: null for an ordinary generation run. A
-   * regeneration run whose model is gone is refused (409 MODEL_NOT_FOUND).
-   */
-  async loadContext(run: { id: string; semanticModelId: string | null; plan: unknown }): Promise<RegenerationContext | null> {
-    if (!isRegenerationPlan(run.plan)) return null;
-    const model = run.semanticModelId
-      ? await this.prisma.semanticModel.findUnique({ where: { id: run.semanticModelId }, select: { id: true, model: true } })
-      : null;
-    if (!model || !model.model) {
-      throw { status: 409, code: 'MODEL_NOT_FOUND', message: 'The semantic model of this run no longer exists or has no document' };
-    }
-    const rows = await this.prisma.semanticModelElement.findMany({
-      where: { semanticModelId: model.id },
-      select: { id: true, kind: true, key: true, origin: true, reviewStatus: true, editedByUser: true, inModel: true },
-    });
-    return {
-      ...run.plan,
-      semanticModelId: model.id,
-      // SMQ.19: the domains stay on the base, so the merged document keeps them
-      base: inlineKnectaDocument(model.model, { keepDisplayOnly: true }) as Record<string, unknown>,
-      baseRows: rows as unknown as MergeRow[],
-    };
-  }
-
   /** One request of the drift route per call; 429 (details.retryAfterSeconds) over 20 per user per minute (S8). */
   readonly driftLimiter = new InMemoryRateLimiter(DRIFT_RATE_LIMIT, 60_000);
 
@@ -394,7 +361,7 @@ export class SemanticModelRegenerationService {
       queryDatasets: {
         discovery: this.discovery,
         sources,
-        statementTimeoutMs: (await this.queryDatasetLimits()).testTimeoutSeconds * 1000,
+        statementTimeoutMs: statementTimeoutSeconds((await this.queryDatasetLimits()).testTimeoutSeconds) * 1000,
         onReadFailed: (errorName, reason) => this.logger.warn(`Drift read of a query dataset failed (${errorName}, ${reason})`),
       },
     });

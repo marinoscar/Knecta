@@ -2,6 +2,7 @@
  * SMQ.19 (#482): suggest_domains in the generation graph, with a stubbed chat
  * model and a stubbed discovery service (no warehouse, no paid call).
  */
+import { NO_PROGRESS } from '../run-progress';
 import { Logger } from '@nestjs/common';
 import { COLUMNS, ROWS, runGeneration } from './helpers/generation-stubs';
 import { buildAgentGraph } from '../graph';
@@ -92,14 +93,14 @@ describe('suggest_domains in the generation graph (SMQ.19)', () => {
 
   it('falls back to the schema domains of a multi-schema run when the call fails', async () => {
     // Same graph as runGeneration, with the two tables in two schemas
-    const { stubPrisma, stubDiscovery, stubLlm, service, oneSource } = await import('./helpers/generation-stubs');
+    const { stubPrisma, stubDiscovery, stubLlm, oneSource } = await import('./helpers/generation-stubs');
     const prisma = stubPrisma();
     const discovery = stubDiscovery();
     discovery.listTables.mockImplementation((async () => ({
       data: Object.keys(COLUMNS).map((name) => ({ name, schema: name === 'orders' ? 'Sales' : 'HumanResources', database: 'shop', type: 'TABLE', rowCountEstimate: ROWS[name].length })),
     })) as any);
     const llm = stubLlm({}, undefined, undefined, new Error('down'));
-    const graph = buildAgentGraph(llm as any, discovery as any, prisma as any, service as any, 'run-1', jest.fn());
+    const graph = buildAgentGraph(llm as any, discovery as any, prisma as any, NO_PROGRESS, 'run-1', jest.fn());
     await graph.invoke({
       ...oneSource(['Sales.orders', 'HumanResources.customers']), userId: 'user-1', runId: 'run-1', modelName: 'Shop',
     });

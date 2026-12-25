@@ -5,7 +5,6 @@
 import { oneSource } from '../../src/semantic-models/agent/__tests__/helpers/generation-stubs';
 import { createGenerateRelationshipsNode } from '../../src/semantic-models/agent/nodes/generate-relationships';
 import { AgentStateType } from '../../src/semantic-models/agent/state';
-import { SemanticModelsService } from '../../src/semantic-models/semantic-models.service';
 
 // ---------------------------------------------------------------------------
 // Shared test data
@@ -94,14 +93,12 @@ function createMockLlm(options: {
 // ---------------------------------------------------------------------------
 
 describe('generate_relationships node (SMQ.7 selection)', () => {
-  let mockSemanticModelsService: jest.Mocked<SemanticModelsService>;
   let emitProgress: jest.Mock;
   let state: AgentStateType;
 
-  const node = (llm: any) => createGenerateRelationshipsNode(llm, mockSemanticModelsService, 'run-1', emitProgress);
+  const node = (llm: any) => createGenerateRelationshipsNode(llm, emitProgress);
 
   beforeEach(() => {
-    mockSemanticModelsService = { updateRunProgress: jest.fn().mockResolvedValue(undefined) } as any;
     emitProgress = jest.fn();
     state = {
       ...oneSource(['public.orders', 'public.customers', 'public.reps', 'public.stores'], { database: 'testdb' }),
@@ -278,15 +275,5 @@ describe('generate_relationships node (SMQ.7 selection)', () => {
     const mockLlm = createMockLlm({ structuredResult: { parsed: selection({ selected_candidate_ids: ['c2'] }), raw: mockRawResponse } });
     const result: any = await node(mockLlm)(state);
     expect(result.relationshipProposals.every((r: any) => r.junction === true)).toBe(true);
-  });
-
-  it('calls updateRunProgress with correct step metadata', async () => {
-    state.datasets = datasets;
-    const mockLlm = createMockLlm({ structuredResult: { parsed: selection(), raw: mockRawResponse } });
-    await node(mockLlm)(state);
-    expect(mockSemanticModelsService.updateRunProgress).toHaveBeenCalledWith(
-      'run-1',
-      expect.objectContaining({ currentStep: 'generate_relationships', currentStepLabel: 'Generating Relationships', percentComplete: 85 }),
-    );
   });
 });

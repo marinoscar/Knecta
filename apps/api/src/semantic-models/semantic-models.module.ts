@@ -5,7 +5,7 @@ import { LlmModule } from '../llm/llm.module';
 import { SettingsModule } from '../settings/settings.module';
 import { SemanticModelsController } from './semantic-models.controller';
 import { AgentStreamController } from './agent-stream.controller';
-import { LiveSemanticRunsService } from './runs/live-semantic-runs.service';
+import { SemanticRunJobs } from './runs/semantic-run-jobs.service';
 import { SemanticModelsService } from './semantic-models.service';
 import { AgentService } from './agent/agent.service';
 import { OsiSpecService } from './agent/osi';
@@ -31,6 +31,8 @@ import { GenerationContextController } from './context/generation-context.contro
 import { GenerationContextService } from './context/generation-context.service';
 import { SuggestionsController } from './suggestions/suggestions.controller';
 import { SuggestionsService } from './suggestions/suggestions.service';
+import { SynonymJobsService } from './suggestions/synonym-jobs.service';
+import { SynonymJobRetentionTask } from './suggestions/synonym-job-retention.task';
 import { DraftsController } from './drafts/drafts.controller';
 import { DraftsService } from './drafts/drafts.service';
 import { AuthoringTablesController } from './authoring-tables/authoring-tables.controller';
@@ -67,7 +69,7 @@ import { SemanticModelTraceRetentionTask } from './trace-retention/semantic-mode
     DatasetQueryTestController,
   ],
   providers: [
-    LiveSemanticRunsService,
+    SemanticRunJobs,
     SemanticModelsService,
     AgentService,
     OsiSpecService,
@@ -83,6 +85,8 @@ import { SemanticModelTraceRetentionTask } from './trace-retention/semantic-mode
     GenerationContextService,
     ContextMeasureService,
     SuggestionsService,
+    SynonymJobsService,
+    SynonymJobRetentionTask,
     DraftsService,
     AuthoringTablesService,
     DatasetQueryTestService,

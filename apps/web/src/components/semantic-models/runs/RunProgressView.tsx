@@ -1,8 +1,7 @@
 /**
  * Live progress of a run that is still going, reopened from a list or a page
- * (SMQ.14). It polls `GET /semantic-models/runs/:runId` and never calls the
- * SSE stream: the stream starts the run, so calling it again would not
- * reattach. Cancel asks first; the API stops the run and saves no model.
+ * (SMQ.14). It polls `GET /semantic-models/runs/:runId`; the SSE stream
+ * is for the log only. Cancel asks first; the API stops the run and saves no model.
  */
 import { useState } from 'react';
 import { Box, Typography } from '@mui/material';

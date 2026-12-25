@@ -1,6 +1,6 @@
 import { Logger } from '@nestjs/common';
 import { AgentStateType } from '../state';
-import { SemanticModelsService } from '../../semantic-models.service';
+import type { RunProgress } from '../run-progress';
 import { SourceReads } from '../utils/source-reads';
 import { isCrossSourceQueryDataset } from '../../sources/dataset-relation';
 import { connectionOfDataset, namedSource, severalSources } from '../../sources/run-sources';
@@ -28,14 +28,13 @@ export interface ProveRelationshipsOptions {
  */
 export function createProveRelationshipsNode(
   runner: ProofRunner,
-  semanticModelsService: SemanticModelsService,
+  progress: RunProgress,
   runId: string,
   emitProgress: (event: object) => void,
   options: ProveRelationshipsOptions,
 ) {
   return async (state: AgentStateType) => {
     const proposals = state.relationshipProposals ?? [];
-    emitProgress({ type: 'step_start', step: 'prove_relationships', label: 'Proving Relationships' });
 
     const reads = new SourceReads(options.concurrency);
     let proofs: Array<RelationshipProof | null>;
@@ -51,34 +50,41 @@ export function createProveRelationshipsNode(
         timeoutMs: options.timeoutMs,
         sources: state.sources,
       };
+      let checked = 0;
+      progress.counted('prove_relationships', checked, proposals.length);
+      const prove = async (r: (typeof proposals)[number]): Promise<RelationshipProof | null> => {
+        // Both ends are in one source: candidates and proposals are made inside each
+        const at = connectionOfDataset(state.datasets.find((d) => d.name === r.from), state.sources);
+        if (!at) {
+          // #676: a dataset whose query reads several sources is on no connection. The proof says why it
+          // cannot be read here (before any statement), so the relationship is `inconclusive`, not silently unchecked
+          const across = [r.from, r.to].some((name) => isCrossSourceQueryDataset(state.datasets.find((d) => d.name === name), state.sources ?? []));
+          if (!across) return null;
+          const proof = await proveRelationship(r, { ...ctx, connectionId: '', database: '' }, runner);
+          logger.log(`Relationship ${r.name} (${r.origin}): ${proof.checkStatus}${proof.reasonCode ? ` ${proof.reasonCode}` : ''}`);
+          emitProgress({ type: 'text', content: `Relationship ${r.name}: ${proof.checkStatus}${proof.reasonCode ? ` (${proof.reasonCode})` : ''}` });
+          return proof;
+        }
+        return reads.run({ key: at.sourceKey, connectionId: at.connectionId }, async () => {
+          const proof = await proveRelationship(r, { ...ctx, connectionId: at.connectionId, database: at.database }, runner);
+          logger.log(`Relationship ${r.name} (${r.origin}): ${proof.checkStatus}${proof.reasonCode ? ` ${proof.reasonCode}` : ''}`);
+          emitProgress({
+            type: 'text',
+            content: `Relationship ${r.name}: ${proof.checkStatus}${proof.reasonCode ? ` (${proof.reasonCode})` : ''}`,
+            ...namedSource(at.sourceKey, state.sources),
+          });
+          // A run over several connections lists what it checked in each and between them (#645)
+          if (severalSources(state.sources)) {
+            emitProgress({ type: RELATIONSHIP_CHECKED, relationship: checkedRelationship(outcomeOf(r, proof)) });
+          }
+          return proof;
+        });
+      };
       proofs = await Promise.all(
         proposals.map(async (r) => {
-          // Both ends are in one source: candidates and proposals are made inside each
-          const at = connectionOfDataset(state.datasets.find((d) => d.name === r.from), state.sources);
-          if (!at) {
-            // #676: a dataset whose query reads several sources is on no connection. The proof says why it
-            // cannot be read here (before any statement), so the relationship is `inconclusive`, not silently unchecked
-            const across = [r.from, r.to].some((name) => isCrossSourceQueryDataset(state.datasets.find((d) => d.name === name), state.sources ?? []));
-            if (!across) return null;
-            const proof = await proveRelationship(r, { ...ctx, connectionId: '', database: '' }, runner);
-            logger.log(`Relationship ${r.name} (${r.origin}): ${proof.checkStatus}${proof.reasonCode ? ` ${proof.reasonCode}` : ''}`);
-            emitProgress({ type: 'text', content: `Relationship ${r.name}: ${proof.checkStatus}${proof.reasonCode ? ` (${proof.reasonCode})` : ''}` });
-            return proof;
-          }
-          return reads.run({ key: at.sourceKey, connectionId: at.connectionId }, async () => {
-            const proof = await proveRelationship(r, { ...ctx, connectionId: at.connectionId, database: at.database }, runner);
-            logger.log(`Relationship ${r.name} (${r.origin}): ${proof.checkStatus}${proof.reasonCode ? ` ${proof.reasonCode}` : ''}`);
-            emitProgress({
-              type: 'text',
-              content: `Relationship ${r.name}: ${proof.checkStatus}${proof.reasonCode ? ` (${proof.reasonCode})` : ''}`,
-              ...namedSource(at.sourceKey, state.sources),
-            });
-            // A run over several connections lists what it checked in each and between them (#645)
-            if (severalSources(state.sources)) {
-              emitProgress({ type: RELATIONSHIP_CHECKED, relationship: checkedRelationship(outcomeOf(r, proof)) });
-            }
-            return proof;
-          });
+          const proof = await prove(r);
+          progress.counted('prove_relationships', ++checked, proposals.length);
+          return proof;
         }),
       );
     }
@@ -93,22 +99,6 @@ export function createProveRelationshipsNode(
       `Relationships of run ${runId}: ${relationships.length} kept, ${checks.failed} rejected ` +
         `(${checks.passed} passed, ${checks.inconclusive} inconclusive, ${checks.notChecked} not checked)`,
     );
-
-    await semanticModelsService
-      .updateRunProgress(runId, {
-        currentStep: 'prove_relationships',
-        currentStepLabel: 'Proving Relationships',
-        completedTables: state.datasets.length,
-        totalTables: state.selectedTables.length,
-        failedTables: state.failedTables,
-        percentComplete: 88,
-        tokensUsed: state.tokensUsed,
-        tableStatus: [],
-        steps: [],
-      })
-      .catch(() => {});
-
-    emitProgress({ type: 'step_end', step: 'prove_relationships' });
 
     return {
       relationships,
