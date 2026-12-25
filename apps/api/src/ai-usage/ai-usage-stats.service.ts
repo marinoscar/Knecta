@@ -75,7 +75,7 @@ const NO_USAGE: UsageTotals = {
   totalTokens: 0,
 };
 
-/** The usage rows that match the filters. */
+/** The usage rows that match the filters. Without `userId`, everyone's. */
 export function usageWhere({ from, to, userId, feature, model }: AiUsageFilters): Prisma.AiUsageEventWhereInput {
   return { usageDate: { gte: new Date(from), lte: new Date(to) }, userId, feature, model };
 }
@@ -104,6 +104,8 @@ export class AiUsageStatsService {
 
   /** One person's own figures. */
   async getOwnUsage(userId: string, filters: Omit<AiUsageFilters, 'userId'>): Promise<MyUsage> {
+    // Prisma reads an undefined id as no condition: everyone's rows
+    if (!userId) throw new Error('The usage of a person was asked for without the person');
     const [figures, budget] = await Promise.all([this.figures({ ...filters, userId }), this.budgets.getBudget(userId)]);
     return { ...figures, budget };
   }
