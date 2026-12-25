@@ -63,10 +63,10 @@ describe('useDataAgent', () => {
       await result.current.fetchChats();
 
       await waitFor(() => {
-        expect(result.current.isLoading).toBe(false);
+        expect(result.current.chats).toHaveLength(2);
       });
 
-      expect(result.current.chats).toHaveLength(2);
+      expect(result.current.isLoading).toBe(false);
       expect(result.current.total).toBe(2);
       expect(result.current.page).toBe(1);
       expect(result.current.totalPages).toBe(1);
