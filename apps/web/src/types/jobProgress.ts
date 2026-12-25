@@ -35,3 +35,6 @@ export interface JobProgressView {
   canCancel: boolean;
   canRetry: boolean;
 }
+
+/** It waits or works; anything else has ended, a `stopped` one until a person continues it. */
+export const isJobLive = ({ status }: Pick<JobProgressView, 'status'>): boolean => status === 'queued' || status === 'running';

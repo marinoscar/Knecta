@@ -2550,6 +2550,7 @@ function respond(method, path) {
   const table = [
     [/^\/admin\/about$/, () => ABOUT],
     [/^\/home\/summary$/, () => HOME_SUMMARY],
+    [/^\/jobs\/mine$/, () => ({ items: [], unavailable: [] })],
     // Mock 10's deployment: password and Google on, Microsoft not configured.
     [/^\/auth\/providers$/, () => ({ providers: [{ name: 'google', enabled: true, authUrl: '/api/auth/google' }], password: { enabled: true } })],
     [/^\/admin\/auth-status$/, () => AUTH_STATUS],
@@ -2673,6 +2674,32 @@ async function openReviewForm(p) {
   await p.getByRole('dialog').waitFor();
   await p.waitForTimeout(900);
 }
+// #830: GET /api/jobs/mine, the header's "Work in progress". Nothing runs unless a shot says so.
+const myJob = (type, id, name, href, progress) => ({
+  type, id, subject: { kind: href.startsWith('/ontologies') ? 'ontology' : 'semantic_model', id, name }, href,
+  progress: {
+    kind: type, status: 'running', percent: 0, stepIndex: 1, startedAt: ago(12), finishedAt: null, updatedAt: ago(0), startedBy: { id: 'u-1', name: 'María López' },
+    errorCode: null, canCancel: true, canRetry: false, ...progress, stepCount: progress.steps.length,
+    steps: progress.steps.map((key, i) => ({ key, state: progress.status || i + 1 < progress.stepIndex ? 'done' : i + 1 === progress.stepIndex ? 'running' : 'waiting', done: null, total: null, errorCode: null })),
+  },
+});
+const GENERATE_STEPS = ['profile_tables', 'describe_datasets', 'prove_relationships', 'suggest_domains', 'check_metrics', 'verify_and_save'];
+const EXAMINATION_STEPS = ['loading', 'catalog', 'warehouse', 'semantic_model', 'business_ontology', 'verified_queries', 'proving_relationships', 'dry_running_metrics', 'dry_running_verified_queries', 'saving'];
+const MY_LIVE_JOBS = [
+  myJob('semantic_model_run', 'r-901', 'Upstream operations', '/semantic-models/runs/r-901', { kind: 'generate', percent: 31, stepIndex: 2, steps: GENERATE_STEPS }),
+  myJob('doctor_check_up', 'o-901', 'Upstream operations', '/ontologies/o-901?section=doctor', { kind: 'check_up_full', percent: 44, stepIndex: 7, steps: EXAMINATION_STEPS }),
+  myJob('data_import_run', 'i-901', 'Production volumes 2026', '/data-imports/i-901', { kind: 'import', percent: 36, stepIndex: 2, steps: ['parsing', 'converting', 'uploading', 'connecting'] }),
+];
+const MY_JOBS = {
+  items: [
+    ...MY_LIVE_JOBS,
+    myJob('ontology_build', 'o-902', 'Sales', '/ontologies/o-902', { kind: 'create', status: 'completed', percent: 100, stepIndex: 5, finishedAt: ago(0), steps: ['load_graph', 'embed_graph', 'seed_concepts', 'project_concepts', 'embed_concepts'] }),
+    myJob('semantic_model_run', 'r-902', 'Asset maintenance', '/semantic-models/runs/r-902', { kind: 'generate', status: 'failed', errorCode: 'interrupted', percent: 52, stepIndex: 3, finishedAt: ago(0), canRetry: true, steps: GENERATE_STEPS }),
+  ],
+  unavailable: [],
+};
+const respondJobs = (jobs) => (method, path) => (/\/api\/jobs\/mine$/.test(path) ? jobs : undefined);
+const openWorkInProgress = async (p) => { await p.getByRole('button', { name: /show work in progress/ }).click(); await p.getByRole('dialog', { name: 'Work in progress' }).waitFor(); await p.waitForTimeout(400); };
 const SHOTS = [
   { name: 'home', path: '/', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   // HOME.10 (#452): the composer offers the Deep research mode; starter questions under the status line.
@@ -3404,6 +3431,10 @@ const SHOTS = [
   { name: 'rail-collapsed', path: '/semantic-models', viewports: ['tablet'], modes: ['light', 'dark'] },
   { name: 'phone-more-sheet', path: '/', viewports: ['phone'], modes: ['light', 'dark'], action: async (p) => { await p.getByRole('button', { name: /more destinations/i }).click(); await p.waitForTimeout(400); } },
   { name: 'user-menu', path: '/connections', viewports: ['desktop'], modes: ['light', 'dark'], action: async (p) => { await p.getByRole('button', { name: 'Account menu' }).click(); await p.waitForTimeout(400); } },
+  // #830: the work in progress of the person, in the header; on a phone a sheet
+  { name: 'work-in-progress', path: '/', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], respond: respondJobs(MY_JOBS), action: openWorkInProgress },
+  { name: 'work-in-progress-button', path: '/', viewports: ['desktop', 'phone', 'w360'], modes: ['light', 'dark'], respond: respondJobs(MY_JOBS) },
+  { name: 'work-in-progress-incomplete', path: '/', viewports: ['desktop', 'phone'], modes: ['dark'], respond: respondJobs({ items: MY_LIVE_JOBS.slice(0, 1), unavailable: ['data_import_run'] }), action: openWorkInProgress },
   { name: 'confirm-dialog', path: '/connections', viewports: ['desktop'], modes: ['light', 'dark'], action: async (p) => { await p.getByRole('button', { name: /^delete connection/i }).first().click(); await p.waitForTimeout(400); } },
   // Benchmarks (epic #237, docs/specs/BENCHMARKS.md §11): sample numbers, no real run.
   { name: 'benchmarks-list', path: '/admin/settings/benchmarks', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1500 },

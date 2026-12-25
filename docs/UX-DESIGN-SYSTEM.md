@@ -520,7 +520,7 @@ The CLI draws the same mark in Unicode Braille (`tools/app/src/utils/brand-mark.
 Phone (< 600 px): no rail; fixed bottom bar (56 px) instead.
 ```
 
-Files: `components/shell/ShellLayout.tsx` (frame), `ShellAppBar.tsx`, `ShellNavigationRail.tsx`, `ShellBottomNav.tsx`, `ShellUserMenu.tsx`, `navigation.ts` (the table), `mainVariant.ts`, `railPreference.ts`, `useVisibleDestinations.ts`, `index.ts`.
+Files: `components/shell/ShellLayout.tsx` (frame), `ShellAppBar.tsx`, `ShellNavigationRail.tsx`, `ShellBottomNav.tsx`, `ShellUserMenu.tsx`, `ShellWorkInProgress.tsx`, `navigation.ts` (the table), `mainVariant.ts`, `railPreference.ts`, `useVisibleDestinations.ts`, `index.ts`.
 
 ### 6.2 Breakpoints: the coupled gates
 
@@ -601,9 +601,9 @@ Groups are drawn by `groupDestinations(destinations)`, which splits the visible 
 
 - Sticky, `color="default"`, surface background, `elevation 0`, divider hairline.
 - Left: the brand button (`aria-label="Knecta home"`, goes to `/`, focus outline 2 px primary, offset 2).
-- Right: theme toggle (`IconButton`, `aria-label="toggle theme"`), then the user menu.
+- Right: theme toggle (`IconButton`, `aria-label="toggle theme"`), then "N running" while the person's own work runs (§6.8a), then the user menu.
 - No hamburger: the rail is always there from `sm` up and the bottom bar below it.
-- **Compact drill-down** (below `sm`, on a settings route only): the brand is replaced by a **Back** arrow (`aria-label="Back"`) and the page title (`h6`, weight 600, `noWrap`). The theme toggle is hidden there; the avatar stays. See §7.7.
+- **Compact drill-down** (below `sm`, on a settings route only): the brand is replaced by a **Back** arrow (`aria-label="Back"`) and the page title (`h6`, weight 600, `noWrap`). The theme toggle is hidden there; "N running" and the avatar stay. See §7.7.
 
 ### 6.6 Rail
 
@@ -693,6 +693,21 @@ sx={{
   mb: -3, // take back <main>'s bottom padding
 }}
 ```
+
+### 6.8a Work in progress
+
+`ShellWorkInProgress.tsx`: the signed-in person's own background work, on every page (`GET /api/jobs/mine`; mock 9 in `docs/ux/mocks/long-running-work/`). It is part of the shell, not a destination: nothing in `NAVIGATION`.
+
+- **Button** before the avatar: outlined pill, "3 running"; below `sm` the icon and the number only, 44 px high. Its accessible name is "3 running, show work in progress". Hidden while nothing runs, also when something finished today; it stays while the panel is open, so the last job ends in front of the person.
+- **Panel:** a popover (400 px) under the button; below `sm` a full-width bottom sheet. It is a `dialog` named "Work in progress" that holds lists of links, not a `menu`: its rows have several lines and two headed lists. Tab moves through it; Escape or Close gives the focus back to the button.
+- **A running job:** what it does, the percentage, what it works on, a thin bar and the step line ("Step 2 of 6 · Describe tables and fields").
+- **Finished today:** what ended since midnight on the person's own clock, last ended first: an icon, the outcome and the name, and the time; or, for work that ended short, the next action ("Try again", "Continue", "See why").
+- **Every row is one link**, at least 44 px high, to the page that shows the job. The action is part of that link and starts nothing by itself.
+- **Reading it** (`hooks/useMyJobs.ts`): `usePolling` every 5 s while something runs or the panel is open, else every 60 s, and not in a hidden tab. It also asks when the panel opens and when a request answers 202, or 201 outside the Data Agent (`services/workStarted.ts`, called by the API client), so the button appears as soon as a page starts work.
+- **Failures are quiet.** The header never shows an error and keeps the last count. After 3 failed polls the open panel shows the connection notice (§9.9). Job types that the API could not read give one line at the foot: "Some work could not be listed right now."
+- **Words:** `components/shell/workInProgressText.ts`. A new kind of job gets its words there; one it does not know reads "Working".
+
+Screenshots: `work-in-progress`, `work-in-progress-button` and `work-in-progress-incomplete` in `scripts/ux-screens/web.mjs`.
 
 ### 6.9 Do / Don't
 
@@ -1882,7 +1897,7 @@ Contract:
 
 | Rule | Value |
 |---|---|
-| Interval | 3 s (`POLL_MS`) unless the caller says otherwise: Ontology Doctor 2 s, benchmark screens 5 s (the suite page follows one ontology build at 3 s), a stopped ontology deletion 15 s, a semantic model run whose stream is open 15 s |
+| Interval | 3 s (`POLL_MS`) unless the caller says otherwise: Ontology Doctor 2 s, benchmark screens 5 s (the suite page follows one ontology build at 3 s), a stopped ontology deletion 15 s, a semantic model run whose stream is open 15 s, the header's work in progress 5 s, or 60 s while nothing runs (§6.8a) |
 | Overlap | None: the next wait starts when the call before it has ended |
 | After a failure | The wait doubles, up to 15 s (`POLL_MAX_WAIT_MS`), or stays at the interval if that is longer; a success resets it |
 | `failing` | True after 3 failures in a row (`POLL_FAILING_AFTER`) |
@@ -2478,6 +2493,9 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `verified-query-source-choice` | `/ontologies/o-1?section=verified` | desktop, phone | dark |
 | `ontology-doctor-finding-connection` | `/ontologies/o-1?section=doctor&finding=f-6` | desktop, phone | dark |
 | `agent-list-hidden` | `/agent/ch-1` | desktop | light, dark |
+| `work-in-progress` | `/` (the panel open) | desktop, phone | light, dark |
+| `work-in-progress-button` | `/` | desktop, phone, w360 | light, dark |
+| `work-in-progress-incomplete` | `/` (a job type could not be read) | desktop, phone | dark |
 | `agent-cross-connection` | `/agent/ch-649` | desktop, phone | light, dark |
 | `agent-cross-connection-evidence` | `/agent/ch-649` | desktop, phone | light, dark |
 | `agent-cross-connection-queries` | `/agent/ch-649` | desktop, phone | light, dark |
