@@ -2,7 +2,7 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { mockViewportWidth } from '../../../utils/viewport';
-import { LAKE, WAREHOUSE, bar, card, click, closeReview, findCard, openWarehouse, ref, renderWizard, retryOf, review, serveCatalog, tableBox } from './fixtures';
+import { LAKE, WAREHOUSE, bar, card, click, closeReview, findCard, many, openWarehouse, ref, renderWizard, retryOf, review, serveCatalog, tableBox } from './fixtures';
 
 let restore = () => {};
 afterEach(() => restore());
@@ -51,8 +51,7 @@ describe('the bar', () => {
     serveCatalog();
     renderWizard();
     await openWarehouse();
-    // Cards, not a table, below a desktop
-    expect(screen.getByRole('list', { name: 'Tables' })).toBeInTheDocument();
+    expect(screen.getByRole('list', { name: 'Tables of public' })).toBeInTheDocument();
     fireEvent.click(tableBox('orders'));
     expect(within(bar()).getByRole('button', { name: '1 table from 1 source. Review the selection' })).toHaveTextContent(/^11 table$/);
     expect(within(bar()).getByRole('button', { name: 'Next' })).toBeEnabled();
@@ -77,7 +76,7 @@ describe('the bar', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Back to tables' }));
     await waitFor(() => expect(card('Warehouse')).toHaveAccessibleName(/2 selected/));
     await review();
-    click('Remove customers, sales / public');
+    click('Remove customers');
     await closeReview();
     expect(within(bar()).getByRole('status')).toHaveTextContent('1 table from 1 source');
     expect(card('Warehouse')).toHaveAccessibleName(/1 selected/);
@@ -91,5 +90,56 @@ describe('the bar', () => {
     fireEvent.click(screen.getByText('customers'));
     expect(await screen.findByRole('dialog', { name: 'customers' })).toBeInTheDocument();
     expect(bar()).toHaveTextContent('No tables yet');
+  });
+});
+
+describe('the panel beside the screens, from 1200 px', () => {
+  const panel = () => screen.getByRole('region', { name: 'Selected tables' });
+
+  it('is there on every screen, and the count in the bar is plain text', async () => {
+    at(1440);
+    serveCatalog({ connections: [WAREHOUSE, LAKE] });
+    renderWizard({ state: retryOf([ref('orders'), ref('orders', { connectionId: 'lake', database: 'raw', schema: '_root' })]) });
+    fireEvent.click(await screen.findByRole('button', { name: 'Back to tables' }));
+    await findCard('Warehouse');
+    expect(within(bar()).queryByRole('button', { name: /Review/ })).not.toBeInTheDocument();
+    expect(bar()).toHaveTextContent('2 tables from 2 sources');
+    expect(within(panel()).queryByRole('button', { name: 'Close' })).not.toBeInTheDocument();
+    expect(within(panel()).getByText('Lake · raw / Top folder')).toBeInTheDocument();
+    expect(within(panel()).getByText('Tables from two connections.')).toBeInTheDocument();
+    expect(within(panel()).getByText('Estimated time')).toBeInTheDocument();
+
+    await openWarehouse();
+    fireEvent.click(tableBox('customers'));
+    fireEvent.click(within(panel()).getByRole('button', { name: 'Remove customers' }));
+    expect(tableBox('customers')).not.toBeChecked();
+    fireEvent.click(within(panel()).getByRole('button', { name: 'Clear all' }));
+    expect(bar()).toHaveTextContent('No tables yet');
+    fireEvent.click(within(bar()).getByRole('button', { name: 'Undo' }));
+    expect(bar()).toHaveTextContent('2 tables from 2 sources');
+  });
+
+  it('starts with five tables of a source, and never scrolls inside the page', async () => {
+    at(1440);
+    serveCatalog();
+    renderWizard({ state: retryOf(many(60).map((t) => ref(t))) });
+    fireEvent.click(await screen.findByRole('button', { name: 'Back to tables' }));
+    await findCard('Warehouse');
+    const rows = () => within(panel()).getAllByRole('listitem');
+    expect(rows()).toHaveLength(5);
+    click('Show 50 more of 55 tables of Warehouse');
+    expect(rows()).toHaveLength(55);
+    for (let el: HTMLElement | null = rows()[0]; el && el !== document.body; el = el.parentElement) {
+      expect(['auto', 'scroll']).not.toContain(getComputedStyle(el).overflowY);
+    }
+  });
+
+  it('is not there below that: a sheet is', async () => {
+    at(1199);
+    serveCatalog();
+    renderWizard();
+    await findCard('Warehouse');
+    expect(screen.queryByRole('region', { name: 'Selected tables' })).not.toBeInTheDocument();
+    expect(within(bar()).getByRole('button', { name: /Review the selection$/ })).toBeInTheDocument();
   });
 });

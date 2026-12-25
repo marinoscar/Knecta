@@ -29,6 +29,8 @@ export interface FakeConnection {
   tableCountEstimate?: number;
   /** database → schema → tables */
   databases?: Record<string, Record<string, (string | FakeTable)[]>>;
+  /** Schemas whose tables the API could not count, with its reason. */
+  uncounted?: Record<string, string>;
   /** How the API says the databases were listed. Left out, it says nothing, as an API before #892. */
   listing?: { status: 'complete' | 'saved_only'; reason?: string };
 }
@@ -160,7 +162,11 @@ export function serveCatalog(options: FakeOptions = {}): CatalogLog {
           databases: Object.keys(c?.databases ?? {}).map((name) => ({ name, ...(c?.listing && name === c.databaseName ? { default: true } : {}) })),
           ...(c?.listing ? { listing: c.listing } : {}),
         });
-      return ok({ schemas: Object.entries(c?.databases?.[database] ?? {}).map(([name, t]) => ({ name, tableCount: t.length })) });
+      return ok({
+        schemas: Object.entries(c?.databases?.[database] ?? {}).map(([name, t]) =>
+          c?.uncounted?.[name] ? { name, tableCount: null, reason: c.uncounted[name] } : { name, tableCount: t.length },
+        ),
+      });
     }),
     http.get('*/api/catalog/tables/columns', ({ request }) => {
       log.columns.push(new URL(request.url).searchParams);
@@ -279,11 +285,20 @@ export const findCard = (name: string) => screen.findByRole('button', { name: ne
 /** A row of the Databases screen. */
 export const findDatabase = (name: string) => screen.findByRole('button', { name: new RegExp(`^${escaped(name)}(,|$)`) });
 
-/** A tick box of the table list (wide screen): by table name and where it is. */
+/** The tick box of a listed table: by its name and where it is. */
 export const tableBox = (name: string, connection = 'Warehouse', path = 'sales / public') =>
   screen.getByLabelText(`Select ${name}, ${connection}, ${path}`) as HTMLInputElement;
 
-/** Opens the Warehouse connection and lists every table of its database. */
+/** A schema of the Tables screen. */
+export const group = (schema: string) => screen.getByRole('group', { name: schema });
+export const findGroup = (schema: string) => screen.findByRole('group', { name: schema });
+/** The header that opens and closes it; its name ends with the count. */
+export const groupHeader = (schema: string) => within(within(group(schema)).getByRole('heading')).getByRole('button');
+/** "Select all", "Select matches" or "Clear" of a schema. */
+export const groupAction = (schema: string) => within(group(schema)).getByRole('button', { name: new RegExp(`, ${escaped(schema)}$`) });
+export const SEARCH = 'Search tables in this database';
+
+/** Opens the Warehouse connection, whose first schema is open. */
 export async function openWarehouse() {
   fireEvent.click(await findCard('Warehouse'));
   await screen.findByLabelText('Select orders, Warehouse, sales / public');
@@ -293,18 +308,19 @@ export async function openWarehouse() {
 export const bar = () => screen.getByRole('region', { name: 'Selection', hidden: true });
 /** "2 tables", from what the bar says. */
 export const selectedCount = () => {
-  const text = within(bar()).getByRole('status', { hidden: true }).textContent!;
+  // A notice above the count may be a status too
+  const text = within(bar()).getAllByRole('status', { hidden: true }).slice(-1)[0].textContent!;
   return text === 'No tables yet' ? '0 tables' : text.replace(/ from .*/, '');
 };
 
 /** Opens the selection from the bar. */
 export async function review() {
   fireEvent.click(within(bar()).getByRole('button', { name: /Review the selection$/ }));
-  return screen.findByRole('dialog', { name: 'Selected' });
+  return screen.findByRole('dialog', { name: 'Selected tables' });
 }
 export async function closeReview() {
-  fireEvent.click(within(screen.getByRole('dialog', { name: 'Selected' })).getByRole('button', { name: 'Close' }));
-  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Selected' })).not.toBeInTheDocument());
+  fireEvent.click(within(screen.getByRole('dialog', { name: 'Selected tables' })).getByRole('button', { name: 'Close' }));
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Selected tables' })).not.toBeInTheDocument());
 }
 
 export const type = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });

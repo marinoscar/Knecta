@@ -2,16 +2,17 @@
  * Step 1 of "New semantic model" (#893): pick a source, then a database, then
  * tables, one screen at a time and the same on every size. The page scrolls,
  * nothing inside it does; the bar at the bottom always shows the selection and Next.
+ * The selection opens as a sheet, and from `lg` it is a panel beside the screens (#894).
  */
 import { useEffect, useRef, useState } from 'react';
-import { Alert, Box, Button, Drawer, Stack } from '@mui/material';
-import { ArrowBackIosNew as BackIcon } from '@mui/icons-material';
+import { Alert, Box, Button, Drawer, Paper, useMediaQuery, useTheme } from '@mui/material';
+import { APP_BAR_HEIGHT } from '../../../ui';
 import { DatabasesScreen } from './DatabasesScreen';
-import { ScreenHeading, ScreenTop } from './ScreenTop';
 import { SelectedPanel } from './SelectedPanel';
 import { SelectionBar } from './SelectionBar';
+import { SelectionNotice } from './SelectionNotice';
 import { SourcesScreen } from './SourcesScreen';
-import { TablesPanel } from './TablesPanel';
+import { TablesScreen } from './TablesScreen';
 import type { TablePicker } from './useTablePicker';
 
 export interface ChooseTablesStepProps {
@@ -22,7 +23,9 @@ export interface ChooseTablesStepProps {
 
 export function ChooseTablesStep({ picker, onNext, onCancel }: ChooseTablesStepProps) {
   const { place, cancelOpening } = picker;
+  const beside = useMediaQuery(useTheme().breakpoints.up('lg'));
   const [reviewing, setReviewing] = useState(false);
+  const review = beside ? undefined : () => setReviewing(true);
   const screens = useRef<HTMLDivElement>(null);
 
   // A source still opening when the person leaves the step does not move it behind their back
@@ -45,66 +48,43 @@ export function ChooseTablesStep({ picker, onNext, onCancel }: ChooseTablesStepP
           role="alert"
           sx={{ mb: 2 }}
           action={
-            <Button color="inherit" size="small" onClick={() => setReviewing(true)} sx={{ minHeight: 44 }}>
-              Review
-            </Button>
+            review && (
+              <Button color="inherit" size="small" onClick={review} sx={{ minHeight: 44 }}>
+                Review
+              </Button>
+            )
           }
         >
           Some tables come from a connection Knecta cannot read. Remove them to go on.
         </Alert>
       )}
-      {/* What takes the focus scrolls clear of the bar */}
-      <Box ref={screens} sx={{ '& button, & input': { scrollMarginBottom: 150 } }}>
-        {place.screen === 'sources' && <SourcesScreen picker={picker} onCancel={onCancel} />}
-        {place.screen === 'databases' && <DatabasesScreen key={place.connectionId} picker={picker} connectionId={place.connectionId} onCancel={onCancel} />}
-        {place.screen === 'tables' && <TablesScreen picker={picker} connectionId={place.connectionId} database={place.database} onCancel={onCancel} />}
+      <Box sx={beside ? { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 340px', gap: 3, alignItems: 'start' } : undefined}>
+        {/* What takes the focus scrolls clear of the bar */}
+        <Box ref={screens} sx={{ minWidth: 0, '& button, & input': { scrollMarginBottom: 150 } }}>
+          {place.screen === 'sources' && <SourcesScreen picker={picker} onCancel={onCancel} />}
+          {place.screen === 'databases' && <DatabasesScreen key={place.connectionId} picker={picker} connectionId={place.connectionId} onCancel={onCancel} />}
+          {place.screen === 'tables' && (
+            <TablesScreen key={JSON.stringify([place.connectionId, place.database])} picker={picker} connectionId={place.connectionId} database={place.database} onCancel={onCancel} />
+          )}
+        </Box>
+        {beside && (
+          <Paper variant="outlined" sx={{ position: 'sticky', top: APP_BAR_HEIGHT + 16, px: 2, py: 1.5, '& button': { scrollMarginBottom: 150 } }}>
+            <SelectedPanel picker={picker} />
+          </Paper>
+        )}
       </Box>
-      <SelectionBar picker={picker} onReview={() => setReviewing(true)} onNext={onNext} />
-      {/* TP.4 (#894) makes this the selection sheet, and a side panel on a desktop */}
+      <SelectionBar picker={picker} onReview={review} onNext={onNext} />
       <Drawer
         anchor="bottom"
-        open={reviewing}
+        open={reviewing && !beside}
         onClose={() => setReviewing(false)}
-        PaperProps={{ role: 'dialog', 'aria-modal': true, 'aria-labelledby': 'wizard-selected-title', sx: { maxHeight: '80%', borderTopLeftRadius: 16, borderTopRightRadius: 16 } }}
+        PaperProps={{ role: 'dialog', 'aria-modal': true, 'aria-labelledby': 'wizard-selected-title', sx: { maxHeight: '80%', overflow: 'hidden', borderTopLeftRadius: 16, borderTopRightRadius: 16 } }}
       >
-        <Box sx={{ width: '100%', maxWidth: 'md', mx: 'auto', p: 2, overflowY: 'auto' }}>
-          <SelectedPanel picker={picker} />
-        </Box>
-        <Box sx={{ width: '100%', maxWidth: 'md', mx: 'auto', px: 2, py: 1 }}>
-          <Button fullWidth variant="outlined" onClick={() => setReviewing(false)} sx={{ minHeight: 44 }}>
-            Close
-          </Button>
+        <Box sx={{ width: '100%', maxWidth: 'md', mx: 'auto', px: 2, pt: 1, pb: 'calc(16px + env(safe-area-inset-bottom, 0px))', display: 'flex', flexDirection: 'column', gap: 1.5, minHeight: 0 }}>
+          <SelectedPanel picker={picker} onClose={() => setReviewing(false)} />
+          <SelectionNotice picker={picker} />
         </Box>
       </Drawer>
     </>
-  );
-}
-
-/** Until TP.4 (#894) lists them by schema: every table of the database in one list. */
-function TablesScreen({ picker, connectionId, database, onCancel }: { picker: TablePicker; connectionId: string; database: string; onCancel: () => void }) {
-  const back = { size: 'small', startIcon: <BackIcon sx={{ fontSize: '0.875rem !important' }} />, sx: { minHeight: 44, overflowWrap: 'anywhere', textAlign: 'left' } } as const;
-  return (
-    <Stack spacing={2}>
-      <Box>
-        <ScreenTop onCancel={onCancel}>
-          <Box role="group" aria-label="Where you are" sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, ml: -0.5 }}>
-            <Button {...back} aria-label={`All sources, from ${picker.nameOf(connectionId)}`} onClick={picker.backToSources}>
-              {picker.nameOf(connectionId)}
-            </Button>
-            {picker.hasOneDatabase(connectionId) ? (
-              <Box sx={{ alignSelf: 'center', typography: 'body2', fontFamily: 'monospace', color: 'text.secondary', overflowWrap: 'anywhere' }}>{database}</Box>
-            ) : (
-              <Button {...back} aria-label={`All databases, from ${database}`} onClick={picker.backToDatabases}>
-                <Box component="span" sx={{ fontFamily: 'monospace' }}>
-                  {database}
-                </Box>
-              </Button>
-            )}
-          </Box>
-        </ScreenTop>
-        <ScreenHeading title="Choose tables" />
-      </Box>
-      <TablesPanel picker={picker} />
-    </Stack>
   );
 }

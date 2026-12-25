@@ -1,7 +1,8 @@
 /**
  * The rows of a table picker, one table each: a table on a wide screen, cards
- * on a narrow one. `multiple` ticks (the wizard), `single` chooses one (the
- * dataset editor). It renders the page it is given and nothing else.
+ * on a narrow one, or plain lines inside a frame of the caller. `multiple`
+ * ticks (the wizard), `single` chooses one (the dataset editor). It renders the
+ * page it is given and nothing else.
  */
 import { type MouseEvent, type ReactNode } from 'react';
 import { Box, Checkbox, Chip, IconButton, Link, Radio, RadioGroup, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Tooltip, Typography } from '@mui/material';
@@ -31,7 +32,9 @@ export interface TableListProps {
   /** Opens the columns of a table: a click on the row in `multiple`, a button in both. */
   onPreview?: (key: string) => void;
   /** Cards in place of the table (a narrow screen). */
-  cards: boolean;
+  cards?: boolean;
+  /** One line per table and no frame or heading, for a list inside a group. `type` is a tag, shown when it is not empty. */
+  lines?: boolean;
   showSource?: boolean;
   showColumns?: boolean;
   /** What stands for a count the source does not report. */
@@ -64,7 +67,7 @@ function Name({ item, onPreview }: { item: TableListItem; onPreview?: (key: stri
   );
 }
 
-export function TableList({ items, label, mode, isSelected, onToggle, onPreview, cards, showSource, showColumns, unknown = 'Not known', compactNumbers }: TableListProps) {
+export function TableList({ items, label, mode, isSelected, onToggle, onPreview, cards, lines, showSource, showColumns, unknown = 'Not known', compactNumbers }: TableListProps) {
   const single = mode === 'single';
   const rowClick = (key: string) => (e: MouseEvent) => {
     if (fromControl(e)) return;
@@ -94,7 +97,39 @@ export function TableList({ items, label, mode, isSelected, onToggle, onPreview,
   );
 
   let body: ReactNode;
-  if (cards) {
+  if (lines) {
+    const fact = { flexShrink: 0, color: 'text.secondary', textAlign: 'right', fontVariantNumeric: 'tabular-nums' } as const;
+    const said = (v: number | null | undefined, one: string) => (typeof v === 'number' ? <>{count(v)} {v === 1 ? one : `${one}s`}</> : null);
+    body = (
+      <Box component="ul" role="list" aria-label={label} sx={{ listStyle: 'none', m: 0, p: 0 }}>
+        {items.map((item) => (
+          <Box
+            component="li"
+            key={item.key}
+            onClick={rowClick(item.key)}
+            sx={{ display: 'flex', alignItems: 'center', columnGap: 1, px: { xs: 0.5, sm: 1 }, minHeight: 48, cursor: 'pointer', borderTop: 1, borderColor: 'divider', '&:hover': { bgcolor: 'action.hover' } }}
+          >
+            {control(item)}
+            <Box sx={{ flex: '1 1 0', minWidth: 0, display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 1 }}>
+              <Typography component="span" variant="body2" sx={{ fontFamily: 'monospace', overflowWrap: 'anywhere', minWidth: 0 }}>
+                {item.name}
+              </Typography>
+              {item.type && <Chip size="small" variant="outlined" label={item.type} sx={{ color: 'text.secondary' }} />}
+            </Box>
+            <Typography component="span" variant="body2" sx={fact}>
+              {said(item.rows, 'row') ?? unknown}
+            </Typography>
+            {showColumns && (
+              <Typography component="span" variant="body2" sx={{ ...fact, minWidth: 96 }}>
+                {said(item.columns, 'column')}
+              </Typography>
+            )}
+            {onPreview && previewButton(item)}
+          </Box>
+        ))}
+      </Box>
+    );
+  } else if (cards) {
     body = (
       <Box component="ul" aria-label={label} sx={{ listStyle: 'none', m: 0, p: 0, border: 1, borderColor: 'divider', borderRadius: 1, overflow: 'hidden' }}>
         {items.map((item) => {

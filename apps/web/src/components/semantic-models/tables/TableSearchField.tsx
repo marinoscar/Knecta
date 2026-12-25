@@ -16,11 +16,11 @@ export function useDebounced<T>(value: T, ms: number = SEARCH_DELAY_MS): T {
 }
 
 /** The search box of a table picker. The caller debounces what it asks the server (`useDebounced`). */
-export function TableSearchField({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+export function TableSearchField({ value, onChange, label = 'Search tables' }: { value: string; onChange: (value: string) => void; label?: string }) {
   return (
     <TextField
       fullWidth
-      label="Search tables"
+      label={label}
       placeholder="Table name..."
       value={value}
       onChange={(e) => onChange(e.target.value)}

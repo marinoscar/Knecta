@@ -112,7 +112,7 @@ describe('moving between the screens', () => {
     fireEvent.click(tableBox('orders'));
     click('Next: name and context');
     click('Back to tables');
-    expect(tableBox('orders')).toBeChecked();
+    expect(await screen.findByLabelText('Select orders, Warehouse, sales / public')).toBeChecked();
 
     click('Add from another source');
     fireEvent.click(card('Branches'));
