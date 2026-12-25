@@ -275,7 +275,8 @@ jobs:
   # checks, the query test, proofs, the readers of a model, queries over two
   # connections (DuckDB), the Data Agent's executor and the datasets-only
   # rule of a model of tables (#736). Also the relationship proof over tables
-  # (#315, #759) and the top values and unique keys of a table profile (#756, #775).
+  # (#315, #759) and the top values and unique keys of a table profile (#756, #775),
+  # and the cancel and rollback of a request that ran out of time (#828).
   # Each spec is opt-in by its own variable, set here. The whole path through the HTTP API
   # (dataset-query-e2e.pg) runs in "Benchmarks End to End (fake model)".
   # No Neo4j, no provider key.
@@ -315,6 +316,7 @@ jobs:
       QUERY_CROSS_ADV_PG_PORT: '5432'
       QUERY_CROSS_ADV_PG_PASSWORD: postgres
       DRIVER_NAMES_IT_DATABASE: postgres
+      REQUEST_BUDGET_IT_DATABASE: postgres
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -339,6 +341,7 @@ jobs:
           'dataset-query-cross-source-fidelity\.adversarial\.pg'
           'semantic-model-relationship-proof\.pg'
           'semantic-model-profile-values\.pg'
+          'request-budget\.pg'
         working-directory: apps/api
 
       # A driver reads the table it is asked for, whatever its name (#740).
