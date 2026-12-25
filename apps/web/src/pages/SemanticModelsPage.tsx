@@ -357,9 +357,10 @@ export default function SemanticModelsPage() {
       See progress
     </Button>
   ) : (
-    <Box sx={{ display: 'flex', gap: 0.5, justifyContent: 'flex-end', alignItems: 'center' }}>
+    // In the table the link stands above the icons: the status of a live row takes the width.
+    <Box sx={{ display: 'flex', gap: 0.5, justifyContent: 'flex-end', alignItems: { xs: 'center', md: 'flex-end' }, flexDirection: { xs: 'row', md: 'column' } }}>
       {run && seeProgress(run)}
-      {model && modelIcons(model)}
+      {model && <Box sx={{ display: 'flex', gap: 0.5 }}>{modelIcons(model)}</Box>}
     </Box>
   );
 
@@ -391,7 +392,8 @@ export default function SemanticModelsPage() {
     const by = !model && run.progress?.startedBy?.name;
     const under = model ? model.description : by && `Started by ${by}`;
     return (
-      <Box sx={{ minWidth: 0 }}>
+      // A name breaks anywhere: without a width of its own it gives way to every other column.
+      <Box sx={{ minWidth: 170 }}>
         <Typography variant="body2" sx={{ fontWeight: 500, overflowWrap: 'anywhere' }}>
           {model ? model.name : runName(run)}
         </Typography>
@@ -404,12 +406,12 @@ export default function SemanticModelsPage() {
     );
   };
 
-  /** Several names wrap within a readable width; one name keeps its line. */
-  const namesCell = (several: boolean, minWidth: number, names: React.ReactNode) => (several ? <Box sx={{ whiteSpace: 'normal', minWidth }}>{names}</Box> : names);
+  /** Text that wraps between words, within a readable width. */
+  const wrapped = (minWidth: number, text: React.ReactNode) => <Box sx={{ whiteSpace: 'normal', minWidth }}>{text}</Box>;
   const connectionCell = ({ model, run }: ModelRow) =>
-    model ? namesCell(severalSources(model.sources), 180, <ModelConnectionNames model={model} />) : namesCell(true, 180, connectionsOf(run));
+    wrapped(110, model ? <ModelConnectionNames model={model} /> : connectionsOf(run));
   /** The connection of a run that has no model yet names its database already. */
-  const databaseCell = ({ model }: ModelRow) => (model ? namesCell(severalSources(model.sources), 120, <ModelDatabaseNames model={model} />) : '-');
+  const databaseCell = ({ model }: ModelRow) => (!model ? '-' : severalSources(model.sources) ? wrapped(90, <ModelDatabaseNames model={model} />) : <ModelDatabaseNames model={model} />);
 
   const modelStatus = ({ model, run }: ModelRow, fullWidth = false) =>
     run ? runStatus(run, fullWidth) : model && <JobStatusCompact {...modelJobStatus(model)} fullWidth={fullWidth} />;
@@ -421,7 +423,7 @@ export default function SemanticModelsPage() {
     { key: 'status', header: 'Status', render: (r) => modelStatus(r) },
     { key: 'tables', header: 'Tables', align: 'right', render: ({ model, run }) => (model ? model.tableCount : tablesOfRun(run)) },
     { key: 'fields', header: 'Fields', align: 'right', render: ({ model }) => (model ? model.fieldCount : '-') },
-    { key: 'updated', header: 'Updated', hideBelow: 'lg', render: ({ model, run }) => formatDate(model ? model.updatedAt : run.createdAt) },
+    { key: 'updated', header: 'Updated', hideBelow: 'lg', render: ({ model, run }) => wrapped(90, formatDate(model ? model.updatedAt : run.createdAt)) },
     { key: 'actions', header: 'Actions', align: 'right', render: modelActions },
   ];
 

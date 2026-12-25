@@ -439,6 +439,8 @@ describe('BenchmarksPage', () => {
     expect(screen.getByText('No benchmark yet')).toBeInTheDocument();
     expect(getLatestBenchmarkChecks).not.toHaveBeenCalled();
     expect(screen.getByText('Not installed')).toBeInTheDocument();
+    // Its own box: in the card's column a chip alone would be as wide as the card
+    expect(screen.getByText('Not installed').closest('.MuiChip-root')!.parentElement!.tagName).toBe('DIV');
     // The empty state's action and the suite card's Install both start it.
     expect(screen.getAllByRole('button', { name: 'Install Knecta fixture' })).toHaveLength(2);
     await user.click(screen.getAllByRole('button', { name: 'Install Knecta fixture' })[0]);
