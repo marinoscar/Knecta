@@ -1,7 +1,7 @@
 // Live activity (DA5.1 #471, DA5.2 #472): `dataAgent.activity` and
 // `dataAgent.llm` in the system settings. The switch shows what the agent is
 // doing on the activity line; the slow-call warning, the reasoning summary and
-// the model call time limit tune it. Ranges and defaults follow
+// the limits of one model call (time, and output tokens: #845) tune it. Ranges and defaults follow
 // `activitySettingsSchema` and `dataAgentLlmSettingsSchema` in
 // apps/api/src/common/schemas/settings.schema.ts, which also checks them on save.
 import { Alert, Box, Button, FormControlLabel, Switch, TextField, Typography } from '@mui/material';
@@ -9,7 +9,7 @@ import { useEffect, useState } from 'react';
 import type { ActivitySettings, DataAgentLlmSettings } from '../../types';
 
 export const ACTIVITY_DEFAULTS: ActivitySettings = { enabled: true, slowCallSeconds: 30, reasoningSummary: { enabled: false } };
-export const LLM_DEFAULTS: DataAgentLlmSettings = { callTimeoutSeconds: 120 };
+export const LLM_DEFAULTS: DataAgentLlmSettings = { callTimeoutSeconds: 120, maxOutputTokens: 16000 };
 
 export interface LiveActivityValue {
   activity: ActivitySettings;
@@ -27,6 +27,13 @@ export function callTimeoutError(text: string): string | null {
   const n = Number(text);
   const ok = text.trim() !== '' && Number.isInteger(n) && (n === 0 || (n >= 10 && n <= 1800));
   return ok ? null : '0 for no limit, or a whole number from 10 to 1800';
+}
+
+/** The error for the output token limit, or null: 0 (no limit) or 1,000-128,000. */
+export function maxOutputTokensError(text: string): string | null {
+  const n = Number(text);
+  const ok = text.trim() !== '' && Number.isInteger(n) && (n === 0 || (n >= 1000 && n <= 128000));
+  return ok ? null : '0 for no limit, or a whole number from 1,000 to 128,000';
 }
 
 export interface LiveActivitySettingsFormProps {
@@ -49,6 +56,7 @@ export function LiveActivitySettingsForm({ activity, llm, onSave, disabled }: Li
   const [summary, setSummary] = useState(current.activity.reasoningSummary.enabled);
   const [slowText, setSlowText] = useState(String(current.activity.slowCallSeconds));
   const [timeoutText, setTimeoutText] = useState(String(current.llm.callTimeoutSeconds));
+  const [tokensText, setTokensText] = useState(String(current.llm.maxOutputTokens));
   const [isSaving, setIsSaving] = useState(false);
 
   useEffect(() => {
@@ -56,20 +64,23 @@ export function LiveActivitySettingsForm({ activity, llm, onSave, disabled }: Li
     setSummary(current.activity.reasoningSummary.enabled);
     setSlowText(String(current.activity.slowCallSeconds));
     setTimeoutText(String(current.llm.callTimeoutSeconds));
+    setTokensText(String(current.llm.maxOutputTokens));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activity, llm]);
 
   const slowErr = slowCallError(slowText);
   const timeoutErr = callTimeoutError(timeoutText);
+  const tokensErr = maxOutputTokensError(tokensText);
   const next: LiveActivityValue = {
     activity: { enabled, slowCallSeconds: Number(slowText), reasoningSummary: { enabled: summary } },
-    llm: { callTimeoutSeconds: Number(timeoutText) },
+    llm: { callTimeoutSeconds: Number(timeoutText), maxOutputTokens: Number(tokensText) },
   };
   const hasChanges =
     next.activity.enabled !== current.activity.enabled ||
     next.activity.slowCallSeconds !== current.activity.slowCallSeconds ||
     next.activity.reasoningSummary.enabled !== current.activity.reasoningSummary.enabled ||
-    next.llm.callTimeoutSeconds !== current.llm.callTimeoutSeconds;
+    next.llm.callTimeoutSeconds !== current.llm.callTimeoutSeconds ||
+    next.llm.maxOutputTokens !== current.llm.maxOutputTokens;
 
   const handleSave = async () => {
     setIsSaving(true);
@@ -132,13 +143,24 @@ export function LiveActivitySettingsForm({ activity, llm, onSave, disabled }: Li
           inputProps={{ min: 0, max: 1800, step: 1 }}
           fullWidth
         />
+        <TextField
+          label="Maximum output tokens per model call"
+          type="number"
+          value={tokensText}
+          onChange={(e) => setTokensText(e.target.value)}
+          disabled={disabled}
+          error={tokensErr !== null}
+          helperText={tokensErr ?? 'A call stops writing here; reasoning counts too (0 = no limit, else 1,000 to 128,000)'}
+          inputProps={{ min: 0, max: 128000, step: 1 }}
+          fullWidth
+        />
       </Box>
 
       <Box sx={{ mt: 3 }}>
         <Button
           variant="contained"
           onClick={() => void handleSave()}
-          disabled={disabled || !hasChanges || slowErr !== null || timeoutErr !== null || isSaving}
+          disabled={disabled || !hasChanges || slowErr !== null || timeoutErr !== null || tokensErr !== null || isSaving}
           sx={{ minHeight: 44, width: { xs: '100%', sm: 'auto' } }}
         >
           {isSaving ? 'Saving...' : 'Save Changes'}

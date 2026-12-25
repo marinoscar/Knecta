@@ -212,6 +212,50 @@ describe('SemanticModelSettingsForm, traces of AI suggestions and drafts (#741)'
   });
 });
 
+describe('SemanticModelSettingsForm, output token limit (#845)', () => {
+  const onSave = vi.fn();
+  beforeEach(() => {
+    vi.clearAllMocks();
+    onSave.mockResolvedValue(undefined);
+  });
+  const renderForm = (props: Partial<React.ComponentProps<typeof SemanticModelSettingsForm>> = {}) =>
+    render(<SemanticModelSettingsForm domains={{ enabled: true, max: 12 }} onSave={onSave} {...props} />, { wrapperOptions: { user: mockAdminUser } });
+  const tokens = () => screen.getByLabelText('Maximum output tokens per model call');
+  const save = () => screen.getByRole('button', { name: 'Save Changes' });
+
+  it('loads the stored limit, and 16000 when the API returns none', () => {
+    const { unmount } = renderForm({ llm: { maxOutputTokens: 32000 } });
+    expect(tokens()).toHaveValue(32000);
+    unmount();
+    renderForm();
+    expect(tokens()).toHaveValue(16000);
+    expect(save()).toBeDisabled();
+  });
+
+  it('saves 0 (no limit), and only that block', async () => {
+    const user = userEvent.setup();
+    renderForm();
+    await user.clear(tokens());
+    await user.type(tokens(), '0');
+    await user.click(save());
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith({ llm: { maxOutputTokens: 0 } }));
+  });
+
+  it.each(['', '500', '200000'])('refuses "%s": message, no save', async (text) => {
+    const user = userEvent.setup();
+    renderForm();
+    await user.clear(tokens());
+    if (text) await user.type(tokens(), text);
+    expect(screen.getByText('0 for no limit, or a whole number from 1,000 to 128,000')).toBeInTheDocument();
+    expect(save()).toBeDisabled();
+  });
+
+  it('is read-only when disabled', () => {
+    renderForm({ disabled: true });
+    expect(tokens()).toBeDisabled();
+  });
+});
+
 describe('the Semantic models admin card', () => {
   it('is declared with the permission the API enforces and the route of its page', () => {
     const card = ADMIN_SECTIONS.flatMap((s) => s.cards).find((c) => c.title === 'Semantic models');
