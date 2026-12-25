@@ -58,7 +58,7 @@ const MODEL = {
 ];
 
 describe('value index field selection', () => {
-  const { candidates, skipped } = selectFieldCandidates(MODEL, 'shopdb', { denyPatterns: DEFAULT_VALUE_INDEX_DENY_PATTERNS });
+  const { candidates, skipped, timeFields } = selectFieldCandidates(MODEL, 'shopdb', { denyPatterns: DEFAULT_VALUE_INDEX_DENY_PATTERNS });
   const reason = (field: string) => skipped.find((s) => s.field === field)?.reason;
 
   it('keeps plain text fields with their warehouse location', () => {
@@ -138,7 +138,7 @@ describe('value index field selection', () => {
     expect(normalization.knectaValuesMoved.values).toBeGreaterThan(0);
     const moved = (document as any).semantic_model[0].datasets[0].fields.find((f: any) => f.name === 'age');
     expect(moved.ai_context).toEqual({});
-    expect(selectFieldCandidates(document, 'shopdb', { denyPatterns: DEFAULT_VALUE_INDEX_DENY_PATTERNS })).toEqual({ candidates, skipped });
+    expect(selectFieldCandidates(document, 'shopdb', { denyPatterns: DEFAULT_VALUE_INDEX_DENY_PATTERNS })).toEqual({ candidates, skipped, timeFields });
   });
 
   it('parses one-, two- and three-part sources', () => {

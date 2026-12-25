@@ -457,7 +457,7 @@ Up to 100 case-insensitive regular expressions (1-200 characters each) that say 
 | `dataAgent.fastPath.enabled` | `true` | boolean | Router and simple tier; off starts every question at the Planner |
 | `dataAgent.valueIndex.enabled` | `true` | boolean | The value index; turning it off deletes every stored value and field statistic |
 | `dataAgent.valueIndex.maxValuesPerField` | `1000` | integer 1-10000 | Most distinct values indexed for a field |
-| `dataAgent.valueIndex.maxFieldsPerOntology` | `200` | integer 1-2000 | Most fields indexed per ontology |
+| `dataAgent.valueIndex.maxFieldsPerOntology` | `200` | integer 1-2000 | Most text fields indexed per ontology, and most time fields whose date range is read |
 | `dataAgent.valueIndex.denyPatterns` | built-in list | up to 100 regular expressions | See [Sensitive-column patterns](#sensitive-column-patterns-dataagentvalueindexdenypatterns-738) |
 | `dataAgent.verifiedQueries.threshold` | `0.75` | 0-1 | Similarity a verified query needs to become a prompt example |
 | `dataAgent.verifiedQueries.maxExamples` | `3` | integer 0-10 | Most verified examples in a prompt |

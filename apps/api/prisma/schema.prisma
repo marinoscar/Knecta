@@ -1125,6 +1125,11 @@ model OntologyFieldValueStat {
   indexed       Boolean  @default(false)
   reasonSkipped String?  @map("reason_skipped") @db.VarChar(50)
   refreshedAt   DateTime @default(now()) @map("refreshed_at") @db.Timestamptz
+  // #854: earliest and latest value of a time field, ISO date or timestamp. Warehouse
+  // values: never logged, never returned by a route. Set time with both null: no date in the column
+  rangeMin         String?   @map("range_min")
+  rangeMax         String?   @map("range_max")
+  rangeRefreshedAt DateTime? @map("range_refreshed_at") @db.Timestamptz
 
   ontology Ontology @relation("OntologyFieldValueStats", fields: [ontologyId], references: [id], onDelete: Cascade)
 

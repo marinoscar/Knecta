@@ -92,7 +92,7 @@ describe('ValueIndexService', () => {
     it('counts candidates, indexes eligible fields, records skipped ones and never fails on a field error', async () => {
       const result = await service.build(ONTOLOGY);
 
-      expect(result).toEqual({ fieldsIndexed: 1, fieldsSkipped: 4, valuesStored: 3 });
+      expect(result).toEqual({ fieldsIndexed: 1, fieldsSkipped: 4, valuesStored: 3, rangesRead: 0, rangesFailed: 0 });
       // Only plain, non-key, non-denied text fields are counted, read-only through discovery
       expect(discovery.getColumnStats.mock.calls.map((c: any[]) => c[4])).toEqual(['state', 'segment', 'city']);
       expect(discovery.getColumnStats).toHaveBeenCalledWith('conn-1', 'shop', 'public', 'customers', 'state');
@@ -174,7 +174,7 @@ describe('ValueIndexService', () => {
 
     it('does nothing when the value index is switched off', async () => {
       settings.getSettings.mockResolvedValue({ dataAgent: { valueIndex: { enabled: false } } });
-      expect(await service.build(ONTOLOGY)).toEqual({ fieldsIndexed: 0, fieldsSkipped: 0, valuesStored: 0 });
+      expect(await service.build(ONTOLOGY)).toEqual({ fieldsIndexed: 0, fieldsSkipped: 0, valuesStored: 0, rangesRead: 0, rangesFailed: 0 });
       expect(discovery.getColumnStats).not.toHaveBeenCalled();
     });
 

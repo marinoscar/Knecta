@@ -3185,7 +3185,7 @@ In the second case `build.percent` starts from the steps that are done (for exam
 - 409 Conflict - Code `NOTHING_TO_RETRY`: the ontology is `ready` and no step of its last build failed
 
 #### GET /ontologies/:id/values
-The ontology's value index (DA2.14): whether it is on, the running build's progress, the last refresh time and, per text field, whether it is indexed (with its distinct count) or why it was skipped. **Never returns the stored values.**
+The ontology's value index (DA2.14): whether it is on, the running build's progress, the last refresh time and, per text field, whether it is indexed (with its distinct count) or why it was skipped. For a time field it says whether the dates it covers are stored. **Never returns the stored values or dates.**
 
 **Permission:** `ontologies:read`
 
@@ -3202,11 +3202,17 @@ The ontology's value index (DA2.14): whether it is on, the running build's progr
     "fieldsSkipped": 40,
     "valuesStored": 830,
     "fields": [
-      { "dataset": "customers", "field": "state", "indexed": true, "distinctCount": 51, "reasonSkipped": null, "refreshedAt": "2026-12-13T09:00:00.000Z" }
+      { "dataset": "customers", "field": "state", "indexed": true, "distinctCount": 51, "reasonSkipped": null, "refreshedAt": "2026-12-13T09:00:00.000Z", "hasRange": false, "rangeRefreshedAt": null },
+      { "dataset": "orders", "field": "order_date", "indexed": false, "distinctCount": null, "reasonSkipped": "time", "refreshedAt": "2026-12-13T09:00:00.000Z", "hasRange": true, "rangeRefreshedAt": "2026-12-13T09:00:00.000Z" }
     ]
   }
 }
 ```
+
+| Field | Meaning |
+|---|---|
+| `hasRange` | The earliest and latest date of this time field are stored for the Data Agent |
+| `rangeRefreshedAt` | When they were read. `null`: the last build read none (not a time field, over the cap, or the read failed). Set with `hasRange: false`: the column holds no date |
 
 A field of a query over several connections is skipped with `reasonSkipped: "input_too_large"` when a table it reads has more rows than `dataAgent.research.intermediateRowCap`.
 
@@ -3214,7 +3220,7 @@ A field of a query over several connections is skipped with `reasonSkipped: "inp
 - 404 Not Found - Ontology not found
 
 #### POST /ontologies/:id/values/refresh
-Start a background build of the value index: distinct values of low-cardinality text fields are read from the warehouse (read-only) and stored for filter-literal matching. Builds also run after ontology create and rebuild. Poll `GET /ontologies/:id/values` for progress.
+Start a background build of the value index: distinct values of low-cardinality text fields, and the earliest and latest date of each time field, are read from the warehouse (read-only) and stored for the Data Agent. Builds also run after ontology create and rebuild. Poll `GET /ontologies/:id/values` for progress.
 
 **Permission:** `ontologies:write`
 
@@ -4105,7 +4111,7 @@ Behaviour of the agent is tuned through `PUT` and `PATCH /api/system-settings` (
 | `dataAgent.conversation.contextBudgetTokens` | 6000 | 1000 to 50000 | Budget for the previous turns passed with a new question |
 | `dataAgent.valueIndex.enabled` | true | boolean | Off deletes every stored value and statistic |
 | `dataAgent.valueIndex.maxValuesPerField` | 1000 | 1 to 10000 | A field with more distinct values is not indexed |
-| `dataAgent.valueIndex.maxFieldsPerOntology` | 200 | 1 to 2000 | Cap on indexed fields per ontology |
+| `dataAgent.valueIndex.maxFieldsPerOntology` | 200 | 1 to 2000 | Cap on indexed fields per ontology, and on the time fields whose date range is read |
 | `dataAgent.valueIndex.denyPatterns` | see schema | up to 100 regular expressions | Field names never indexed; a name is tested as written and with spaces, hyphens and dots as `_` |
 | `dataAgent.verifiedQueries.threshold` | 0.75 | 0 to 1 | Cosine similarity a verified query needs to be shown |
 | `dataAgent.verifiedQueries.maxExamples` | 3 | 0 to 10 | Verified queries added to the prompt |
