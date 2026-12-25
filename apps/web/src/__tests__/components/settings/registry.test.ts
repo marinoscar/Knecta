@@ -122,7 +122,7 @@ describe('the app registries', () => {
     expect(titles(ADMIN_SECTIONS)).toEqual([
       ['People & access', ['Users', 'Allowlist', 'Authentication']],
       ['AI', ['LLM providers', 'Agent configuration', 'Semantic models', 'Ontology Doctor', 'Value index', 'Deep research', 'AI clients (MCP)', 'Benchmarks', 'Diagnostics']],
-      ['Platform', ['Interface', 'Feature flags', 'Advanced (JSON)', 'About']],
+      ['Platform', ['Interface', 'Feature flags', 'API reference', 'Advanced (JSON)', 'About']],
     ]);
     expect(ADMIN_SECTIONS.flatMap((s) => s.cards).every((c) => c.path?.startsWith('/admin/settings/'))).toBe(true);
   });
@@ -139,6 +139,7 @@ describe('the app registries', () => {
     expect(byTitle('Allowlist')).toMatchObject({ permission: 'allowlist:read' });
     expect(byTitle('LLM providers')).toMatchObject({ permission: 'llm_providers:read', adminOnly: true });
     expect(byTitle('Value index')).toMatchObject({ permission: 'system_settings:read', path: '/admin/settings/value-index' });
+    expect(byTitle('API reference')).toMatchObject({ permission: 'system_settings:read', path: '/admin/settings/api-reference' });
     expect(byTitle('Deep research')).toMatchObject({ permission: 'system_settings:read', path: '/admin/settings/deep-research' });
     expect(byTitle('Benchmarks')).toMatchObject({ permission: 'benchmarks:read', path: '/admin/settings/benchmarks' });
     expect(byTitle('Diagnostics')).toMatchObject({ permission: 'data_agent:diagnostics', path: '/admin/settings/diagnostics' });
