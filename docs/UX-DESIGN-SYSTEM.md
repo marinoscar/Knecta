@@ -117,7 +117,7 @@ Source: `apps/web/src/theme/brand.ts`. Values are exact.
 | Status: failed | `error` | `#c62828` | `#f87171` | `error.main` |
 | Text on any status colour | (derived) | `#ffffff` | `#0b1220` | `*.contrastText` |
 
-**Chart series** (`BRAND_SERIES` in `theme/brand.ts`, read with `theme.palette.mode`): for charts that compare a handful of things, such as benchmark arms. Assigned in this fixed order, each 3:1 or better on its mode's surface; `neutral` is a control series. A series colour never carries a status meaning, and a chart always has a legend or direct labels.
+**Chart series** (`BRAND_SERIES` in `theme/brand.ts`, read with `theme.palette.mode`): for charts that compare a handful of things, such as benchmark arms or the helpful and not right ratings of Answers Insights (§9.7k). Assigned in this fixed order, each 3:1 or better on its mode's surface; `neutral` is a control series. A series colour never carries a status meaning, and a chart always has a legend or direct labels.
 
 | Series | Light | Dark |
 |---|---|---|
@@ -1862,7 +1862,7 @@ Contract:
 `/admin/settings/answers` (`pages/admin/AnswersPage.tsx`, `components/answers/`, spec `docs/specs/ANSWERS.md`) is an admin card page: card "Answers" in the AI group, permission `data_agent:diagnostics`. It uses `SettingsPage` (`wide`) directly. The old address `/admin/settings/diagnostics` redirects here and keeps the query string.
 
 - **Header:** an **Ontology** picker and a **Period** picker (Last 7 days, Last 30 days by default, Last 90 days, All time, Choose days with From and To). An old link with `from` or `to` and no `period` counts as chosen days; one with no dates shows the last 30 days.
-- **Tabs:** listed in `components/answers/tabs.ts`, kept in `?tab=`. Only **Answers** exists today. Without an ontology: `EmptyState` "Choose an ontology".
+- **Tabs:** listed in `components/answers/tabs.ts`, kept in `?tab=`. **Answers** and **Insights** exist today; both read the ontology and period of the header. Without an ontology: `EmptyState` "Choose an ontology".
 - **Tiles:** Answers, Helpful, Not right, To verify (`Tile.tsx`; two per row below `md`). They count the period, whatever the list filters. **To verify** is a button: it clears the other list filters and sets `rating=up` and `verified=no`; pressed again it clears them. The period stays.
 - **Filters:** one button each (`FilterButton.tsx`): Outcome, Rating, Verified, Mode, Asked by, Signal, Model (offers the models seen so far; another name can be typed). A set filter reads "Outcome: Failed" and a click removes it. Below `md` only the filters in use show, until **Filters** is pressed. **Clear filters** appears with two or more.
 - **List:** a `ResponsiveList`: Question (at most three lines, with "asked by · time" and a Follow-up chip), Outcome, Rating (reason and "review asked" under "Not right"), Verified (a dash unless the outcome is an answer), Model ("+N" with a tooltip, or "Not recorded"), Tokens, Duration. Below `md` it is cards: the question in full, then the chips, then model, tokens and duration. 25, 50 or 100 rows per page. **No cost in money anywhere.**
@@ -1871,10 +1871,22 @@ Contract:
 - **Address:** the ontology, tab, period, filters and page are query parameters. A page past the end goes back to the first page.
 - **States:** skeleton on first load; `ErrorBanner` with retry; "No answers match" with **Clear filters**; "No answers in this period" with **Show all time**; "No answers yet". A **To** day before the **From** day is marked on the field and nothing is requested. "History starts on {date}" shows when the API returns `historyFrom`.
 - **Settings** are not here yet: the downloads switch and the trace retention days are the **Diagnostics** section of Administration > Agent configuration (`components/admin/DiagnosticsSettingsForm.tsx`).
-- Shots (`scripts/ux-screens/web.mjs`, dark, desktop and phone): `admin-answers`, `admin-answers-to-verify`, `admin-answers-empty`, `admin-answers-download`, `admin-agents-diagnostics`.
+- Shots (`scripts/ux-screens/web.mjs`, dark, desktop and phone): `admin-answers`, `admin-answers-to-verify`, `admin-answers-empty`, `admin-answers-download`, `admin-answers-insights`, `admin-agents-diagnostics`.
 
 ![The Answers list for one ontology with its figures, filters, and the outcome, rating, verified state, model, tokens and duration of each question, dark](ux/screenshots/web-admin-answers-desktop-dark.png)
 *Answers of one ontology (sample data).*
+
+**Insights tab** (`?tab=insights`; `components/answers/InsightsTab.tsx`, with the derived figures and links in `insightsView.ts` and the chart in `RatingsPerWeekChart.tsx`; screenshots and rules in `docs/specs/ANSWERS.md`, "Insights"):
+
+- **Top line:** the days covered, and **Download data** (Excel, CSV of the period; `AnswersDownloadMenu` with `dataOnly`).
+- **Tiles** (`Tile.tsx`, `TILE_GRID`): Helpful rate, Answers rated, Could not answer, Verified queries; below them Median duration and Tokens per answer, each two columns wide from `md`. Two columns below `md`, so on a phone. No cost.
+- **Blocks:** outlined cards with an `h2`. Ratings per week beside the reasons, and unanswered topics beside "What to do next", side by side from `lg`; the two tables across the full width.
+- **Ratings per week:** stacked columns (`@mui/x-charts`, loaded lazily, no animation). `BRAND_SERIES` series 1 is helpful, series 2 not right. The chart is `role="img"` with a name, an own legend, a tooltip per column and the total above it (left out when the columns are too narrow). "Ratings per week as a table" opens the same numbers and describes the chart. Newest 52 weeks at most.
+- **Why answers were not right:** text bars, not a chart: a list with the reason in words, a bar in series 1 colour (`aria-hidden`) and the count, so it needs no table. On a phone the bar goes under the label.
+- **Tables:** `ResponsiveList` (cards below `md`), 10 rows, then "Show all N" / "Show fewer".
+- **Weakest:** an outlined `warning` chip beside the dataset name; it is text, so colour is not the only sign.
+- **Rates:** under 5 rated answers, the counts and "too few to judge".
+- **States:** `CardSkeleton`; `ErrorBanner` with retry; `EmptyState` "No answers in this period" (**Show all time**) or "No answers yet"; an info `Alert` when the figures are cut; a block with nothing to show says so in one sentence.
 
 ### 9.8 Do / Don't (all patterns)
 
@@ -2487,6 +2499,7 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `admin-answers-to-verify` | `/admin/settings/answers?ontology=o-1&rating=up&verified=no` (tall) | desktop, phone | dark |
 | `admin-answers-empty` | `/admin/settings/answers` (no ontology chosen) | desktop, phone | dark |
 | `admin-answers-download` | `/admin/settings/answers?ontology=o-1` (Download menu open) | desktop, phone | dark |
+| `admin-answers-insights` | `/admin/settings/answers?ontology=o-1&tab=insights` (tall) | desktop, phone | dark |
 | `admin-agents-diagnostics` | `/admin/settings/agents` (scrolled to Diagnostics) | desktop, phone | dark |
 | `admin-api-reference` | `/admin/settings/api-reference` (tall) | desktop, phone | light, dark |
 | `admin-api-reference-off` | `/admin/settings/api-reference` (the reference switched off, tall) | desktop, phone | dark |
