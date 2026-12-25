@@ -1,6 +1,10 @@
 import {
+  clarificationOptionsOf,
+  matchClarificationOption,
+  normalizeOptionLabel,
   parseClarificationReply,
   preferencesFromClarification,
+  sameOptionsAsShown,
 } from '../clarification-preferences';
 
 describe('parseClarificationReply', () => {
@@ -250,5 +254,127 @@ describe('preferencesFromClarification', () => {
   it('returns an empty list for no questions', () => {
     expect(preferencesFromClarification([], 'Q\n\nClarification: x')).toEqual([]);
     expect(preferencesFromClarification([], 'Q\n\nProceed with these assumptions: x')).toEqual([]);
+  });
+});
+
+describe('matchClarificationOption (#961)', () => {
+  const net = { label: 'Net revenue', interpretation: 'Revenue without cancelled orders' };
+  const gross = { label: 'Gross revenue', interpretation: 'Revenue including cancelled orders' };
+  const paid = { label: 'Paid revenue', interpretation: 'Revenue already paid' };
+  const options = [net, gross, paid];
+  const questions = [{ question: 'Your question can be read in more than one way. Which reading do you mean?' }];
+  const match = (reply: string, from = options) => matchClarificationOption(reply, from, questions);
+
+  it.each([
+    'Gross revenue: Revenue including cancelled orders',
+    'Clarification: Gross revenue: Revenue including cancelled orders',
+    'What was revenue per region?\n\nClarification: Gross revenue: Revenue including cancelled orders',
+    'Revenue including cancelled orders',
+    'revenue including cancelled orders.',
+  ])('takes the text of the clarification card: %j', (reply) => {
+    expect(match(reply)).toEqual({ option: gross, how: 'option' });
+  });
+
+  it.each([
+    ['first', net],
+    ['1', net],
+    ['Use the first option.', net],
+    ['option 2', gross],
+    ['the second', gross],
+    ['Second one, please', gross],
+    ['Yes, the second', gross],
+    ['Clarification: #3', paid],
+    ['number 3', paid],
+    ['the last one', paid],
+    ['la segunda', gross],
+    ['usa la primera opcion', net],
+  ])('takes a position: %j', (reply, option) => {
+    expect(match(reply)).toEqual({ option, how: 'ordinal' });
+  });
+
+  it.each(['4', '0', 'option 9', 'the fourth', '#12', '2025'])('gives null for a position out of range: %j', (reply) => {
+    expect(match(reply)).toBeNull();
+  });
+
+  it.each([
+    'Gross revenue',
+    'gross REVENUE',
+    'Gross revenue.',
+    'Gross revenue (selected)',
+    'Gross revenue (chosen).',
+  ])('takes a label: %j', (reply) => {
+    expect(match(reply)).toEqual({ option: gross, how: 'option' });
+  });
+
+  it('takes a label the option marks as selected', () => {
+    const marked = { label: 'Gross revenue (selected)', interpretation: 'x' };
+    expect(match('gross revenue', [net, marked])).toEqual({ option: marked, how: 'option' });
+  });
+
+  it('gives null for a label two options share', () => {
+    expect(match('Net revenue', [net, { label: 'net revenue', interpretation: 'another reading' }])).toBeNull();
+  });
+
+  it.each([
+    'Use your assumptions.',
+    'go ahead',
+    'Yes',
+    'Usa tus supuestos.',
+    'Proceed with these assumptions: Revenue without cancelled orders',
+    'What was revenue?\n\nProceed with these assumptions: Revenue without cancelled orders',
+    '',
+  ])('takes the first option for a reply that proceeds: %j', (reply) => {
+    expect(match(reply)).toEqual({ option: net, how: 'proceed' });
+  });
+
+  it.each([
+    'Only the stores of the north',
+    'revenue in euros',
+    'no',
+    'not the first',
+    'compare the first and the second',
+    'the second quarter',
+    'for 1 region only',
+    'Show the numbers\nfor region 1',
+    '1\n2',
+    'Clarification: use your assumptions but in EUR',
+  ])('gives null for free text: %j', (reply) => {
+    expect(match(reply)).toBeNull();
+  });
+
+  it('gives null without options', () => {
+    for (const reply of ['1', 'Use your assumptions.', 'Net revenue']) {
+      expect(match(reply, [])).toBeNull();
+      expect(match(reply, [{ label: ' ', interpretation: 'x' }])).toBeNull();
+    }
+  });
+});
+
+describe('clarification options (#961)', () => {
+  it('reads the options of the first question that has any, trimmed, and leaves out blank ones', () => {
+    expect(
+      clarificationOptionsOf([
+        { question: 'a?' },
+        { question: 'b?', options: [] },
+        { question: 'c?', options: [{ label: ' Net ', interpretation: ' x ' }, { label: 'Gross', interpretation: '' }, null, { label: 3 }] },
+        { question: 'd?', options: [{ label: 'Other', interpretation: 'y' }] },
+      ]),
+    ).toEqual([{ label: 'Net', interpretation: 'x' }]);
+    expect(clarificationOptionsOf([{ question: 'Which date field?', assumption: 'order date' }])).toEqual([]);
+  });
+
+  it('compares labels without case, punctuation, accents and a selected mark', () => {
+    expect(normalizeOptionLabel('  Net  Revenue (Selected): ')).toBe('net revenue');
+    expect(normalizeOptionLabel('Ingreso n\u00e9to [elegido]')).toBe('ingreso neto');
+    expect(normalizeOptionLabel('Revenue (paid)')).toBe('revenue paid');
+  });
+
+  it('says whether every reading was already shown', () => {
+    const shown = [{ label: 'Net revenue' }, { label: 'Gross revenue' }];
+    expect(sameOptionsAsShown([{ label: 'gross revenue (chosen)' }, { label: 'NET REVENUE' }], shown)).toBe(true);
+    expect(sameOptionsAsShown([{ label: 'Net revenue' }], shown)).toBe(true);
+    expect(sameOptionsAsShown([{ label: 'Net revenue' }, { label: 'Paid revenue' }], shown)).toBe(false);
+    expect(sameOptionsAsShown([], shown)).toBe(false);
+    expect(sameOptionsAsShown(shown, [])).toBe(false);
   });
 });

@@ -174,3 +174,65 @@ describe('resolveQuestion', () => {
     expect(resolveQuestion(latest, [user(latest)])).toMatchObject({ question: latest, reply: null, rounds: 0 });
   });
 });
+
+describe('resolveQuestion and the reading a reply picks (#961)', () => {
+  const net = { label: 'Net revenue', interpretation: 'Revenue without cancelled orders' };
+  const gross = { label: 'Gross revenue', interpretation: 'Revenue including cancelled orders' };
+  const paid = { label: 'Paid revenue', interpretation: 'Revenue already paid' };
+  const offers = (...options: Array<{ label: string; interpretation: string }>): ConversationMessage => ({
+    role: 'assistant',
+    content: 'I have a question',
+    status: 'clarification_needed',
+    metadata: { clarificationQuestions: [{ question: 'Which reading do you mean?', assumption: options[0].interpretation, options }] },
+  });
+
+  it('matches the card text to its option', () => {
+    const latest = `${gross.label}: ${gross.interpretation}`;
+    const r = resolveQuestion(latest, [user(Q), offers(net, gross), user(latest)]);
+    expect(r.choice).toEqual({ option: gross, how: 'option' });
+    expect(r.shownOptions).toEqual([net, gross]);
+    expect(r.question).toBe(`${Q}\n\nClarification: ${latest}`);
+  });
+
+  it('rewrites a position as the reading it names', () => {
+    const r = resolveQuestion('the second', [user(Q), offers(net, gross), user('the second')]);
+    expect(r.choice).toEqual({ option: gross, how: 'ordinal' });
+    expect(r.question).toBe(`${Q}\n\nClarification: ${gross.label}: ${gross.interpretation}`);
+    expect(r.reply).toEqual({ kind: 'answered', answer: 'the second' });
+  });
+
+  it('takes the first option for "Use your assumptions."', () => {
+    const r = resolveQuestion('Use your assumptions.', [user(Q), offers(net, gross), user('Use your assumptions.')]);
+    expect(r.choice).toEqual({ option: net, how: 'proceed' });
+    expect(r.question).toBe(`${Q}\n\nAssumptions to use: ${net.interpretation}`);
+  });
+
+  it('has no choice for free text, and keeps what was shown', () => {
+    const r = resolveQuestion('only the north', [user(Q), offers(net, gross), user('only the north')]);
+    expect(r.choice).toBeNull();
+    expect(r.shownOptions).toEqual([net, gross]);
+  });
+
+  it('two rounds: the choice is that of the last reply, and every label shown is kept once', () => {
+    const marked = { label: 'Net revenue (selected)', interpretation: 'again' };
+    const r = resolveQuestion('2', [user(Q), offers(net, gross), user('only the north'), offers(marked, paid), user('2')]);
+    expect(r.rounds).toBe(2);
+    expect(r.choice).toEqual({ option: paid, how: 'ordinal' });
+    expect(r.shownOptions).toEqual([net, gross, paid]);
+    expect(r.question).toBe(`${Q}\n\nClarification: only the north\n\nClarification: ${paid.label}: ${paid.interpretation}`);
+  });
+
+  it('two rounds: a free last reply has no choice, whatever the first one picked', () => {
+    const r = resolveQuestion('only the north', [user(Q), offers(net, gross), user('1'), offers(paid, gross), user('only the north')]);
+    expect(r.choice).toBeNull();
+    expect(r.shownOptions).toEqual([net, gross, paid]);
+  });
+
+  it('a Standard clarification has no options: nothing is chosen or shown', () => {
+    for (const reply of ['1', 'the first', 'Use your assumptions.', 'ship date']) {
+      const r = resolveQuestion(reply, [user(Q), asks('order date'), user(reply)]);
+      expect(r).toMatchObject({ choice: null, shownOptions: [] });
+    }
+    expect(resolveQuestion('1', [user(Q), asks('order date'), user('1')]).question).toBe(`${Q}\n\nClarification: 1`);
+  });
+});
