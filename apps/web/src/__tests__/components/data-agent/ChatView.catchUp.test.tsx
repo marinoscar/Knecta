@@ -58,9 +58,13 @@ describe('ChatView: catching up with an answer (#817)', () => {
     Element.prototype.scrollIntoView = vi.fn();
   });
 
-  it('says in the answer that the connection is lost, only while it is', () => {
+  it('says that the connection is lost, outside the scrolling thread', () => {
     show([question, answer({})], { connectionLost: true, isStreaming: true });
-    expect(screen.getByRole('status', { name: '' })).toHaveTextContent('Connection lost.');
+    const notice = screen.getByRole('status', { name: '' });
+    expect(notice).toHaveTextContent('Connection lost.');
+    const thread = screen.getByText('Sales by city?').closest<HTMLElement>('[data-testid="chat-thread"]');
+    expect(thread).toBeInTheDocument();
+    expect(thread).not.toContainElement(notice);
     expect(screen.getByText(/Your answer is still being written on Knecta/)).toBeInTheDocument();
   });
 

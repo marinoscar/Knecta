@@ -2147,10 +2147,8 @@ const ANSWER_CONNECTION_LOST = {
   },
   action: async (p) => {
     await askResearchActivity(p);
-    const notice = p.getByText('Connection lost.');
-    await notice.waitFor({ timeout: 20_000 });
+    await p.getByText('Connection lost.').waitFor({ timeout: 20_000 });
     droppedAnswerAsked = false;
-    await notice.evaluate((el) => el.closest('[role="status"]').scrollIntoView({ block: 'start' }));
     await p.waitForTimeout(400);
   },
 };
