@@ -772,7 +772,7 @@ All in `apps/web/src/components/data-imports/`: `DataImportFileUpload` (drag and
 
 `useDataImportRun` polls `GET /api/data-imports/runs/:runId` (`usePolling`) for the whole life of a run; the run needs nothing from the page to go on, and `ConnectionNotice` shows when several polls fail. A 409 `IMPORT_RUN_IN_PROGRESS` on create (or no answer) makes the page follow the run that is already live.
 
-`DataImportDetailPage` follows the import's live run, whoever started it, so a reload shows its progress. A person without `data_imports:write` only watches. A run that ended short stays on its card with the reason and "Try again"; Cancel is on the progress view and asks first (`useConfirm`).
+`DataImportDetailPage` follows the import's live run, whoever started it, so a reload shows its progress. Once a run has started, `NewDataImportPage` puts `?import=<id>` in its address (replaced, not pushed); opening that address, as a reload does, goes to `/data-imports/<id>`. A person without `data_imports:write` only watches. A run that ended short stays on its card with the reason and "Try again"; Cancel is on the progress view and asks first (`useConfirm`).
 
 ---
 

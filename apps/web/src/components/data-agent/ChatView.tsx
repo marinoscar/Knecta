@@ -114,6 +114,8 @@ export function ChatView({
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const [userScrolled, setUserScrolled] = useState(false);
+  const last = messages[messages.length - 1];
+  const showConnectionLost = connectionLost && last?.role === 'assistant' && last.status === 'generating';
 
   // Auto-scroll to bottom on new messages (unless user has scrolled up).
   // While the answer streams in, jump instead of animating: a smooth scroll
@@ -122,7 +124,8 @@ export function ChatView({
     if (!userScrolled && messagesEndRef.current) {
       messagesEndRef.current.scrollIntoView({ behavior: isStreaming ? 'auto' : 'smooth' });
     }
-  }, [messages, streamEvents, userScrolled, isStreaming]);
+    // The connection notice takes height from the thread: stay at its end
+  }, [messages, streamEvents, userScrolled, isStreaming, showConnectionLost]);
 
   // Track user scrolling
   const handleScroll = () => {
@@ -184,6 +187,7 @@ export function ChatView({
       <Box sx={{ position: 'relative', flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
         <Box
           ref={containerRef}
+          data-testid="chat-thread"
           onScroll={handleScroll}
           sx={{
             flex: 1,
@@ -251,11 +255,6 @@ export function ChatView({
                       } : {},
                     }}
                   >
-                    {connectionLost && writing && index === messages.length - 1 && (
-                      <ConnectionNotice>
-                        Your answer is still being written on Knecta. This page catches up by itself; nothing needs to be asked again.
-                      </ConnectionNotice>
-                    )}
                     {feedEvents && researchRun && (
                       <ResearchRunPanel
                         events={feedEvents}
@@ -374,7 +373,6 @@ export function ChatView({
               })}
               {(() => {
                 // Next questions under the latest completed answer, just above the question box.
-                const last = messages[messages.length - 1];
                 const followUps = last?.metadata?.followUps;
                 if (!onFollowUp || isStreaming || last?.role !== 'assistant' || last.status !== 'complete' || !followUps?.length) {
                   return null;
@@ -437,6 +435,15 @@ export function ChatView({
           </IconButton>
         </Fade>
       </Box>
+
+      {/* Outside the scrolling thread, which follows the end of the answer: always in view */}
+      {showConnectionLost && (
+        <Box sx={{ flex: 'none', px: CHAT_COLUMN_PX, pt: 1 }}>
+          <ConnectionNotice sx={{ mb: 0, maxWidth: CHAT_COLUMN_MAX_WIDTH, mx: 'auto' }}>
+            Your answer is still being written on Knecta. This page catches up by itself; nothing needs to be asked again.
+          </ConnectionNotice>
+        </Box>
+      )}
 
       {chat && (
         <VerifiedQueryDialog

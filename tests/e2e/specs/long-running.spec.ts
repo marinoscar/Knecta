@@ -96,6 +96,7 @@ async function outage(page: Page, context: BrowserContext, gate: string): Promis
 
   await expect(notice(page)).toBeVisible({ timeout: NOTICE_MS });
   await expect(notice(page)).toHaveClass(/Warning/);
+  await expect(notice(page)).toBeInViewport({ ratio: 1 });
   test.info().annotations.push({ type: 'notice-after-seconds', description: ((Date.now() - cutAt) / 1000).toFixed(1) });
   console.log(`      amber notice ${((Date.now() - cutAt) / 1000).toFixed(1)} s after the cut`);
 
@@ -249,12 +250,6 @@ for (const process_ of [generation, dataImport, ontologyBuild, doctor, research]
 
       await page.reload();
 
-      if (process_ === dataImport) {
-        // Known defect: /data-imports/new keeps neither the import nor the run in
-        // its address, so a reload shows an empty upload step while the import
-        // runs. Everything before this line must still pass. Remove when fixed.
-        test.fail(true, 'the new-import page forgets its run on reload');
-      }
       await expect((process_.reloaded ?? process_.progress)(page)).toBeVisible({ timeout: 10_000 });
       const errors = await watchForErrors(page);
       await release(process_.gate);
@@ -265,7 +260,7 @@ for (const process_ of [generation, dataImport, ontologyBuild, doctor, research]
   });
 }
 
-// The import's own page does follow its live run after a reload
+// The import's own page follows its live run after a reload too
 test.describe('data import from its page', () => {
   test('a reload in the middle: the progress comes back and reaches the end', async ({ page }) => {
     const headers = { authorization: `Bearer ${token}` };

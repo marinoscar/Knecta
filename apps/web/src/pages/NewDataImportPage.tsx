@@ -1,5 +1,5 @@
-import { useState, useCallback } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useState, useCallback, useEffect, useRef } from 'react';
+import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Typography,
   Box,
@@ -91,6 +91,16 @@ function buildExcelTablePreviews(
 
 export default function NewDataImportPage() {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  /** `?import=` when the page opened: a reload while the import runs. Set later, it changes nothing here. */
+  const [startedImportId] = useState(() => searchParams.get('import'));
+  const onPage = useRef(true);
+  useEffect(() => {
+    onPage.current = true;
+    return () => {
+      onPage.current = false;
+    };
+  }, []);
   const runHook = useDataImportRun();
   const { start: startRun } = runHook;
   const { isPhone } = useBreakpoint();
@@ -220,11 +230,17 @@ export default function NewDataImportPage() {
       });
 
       await startRun(dataImport.id);
+      // Changing the address after the person left would bring them back
+      if (!onPage.current) return;
       setActiveStep(3);
+      setSearchParams({ import: dataImport.id }, { replace: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to start import');
     }
-  }, [dataImport, importName, startRun]);
+  }, [dataImport, importName, startRun, setSearchParams]);
+
+  // The page of the import follows its run
+  if (startedImportId) return <Navigate to={`/data-imports/${encodeURIComponent(startedImportId)}`} replace />;
 
   return (
     <PageContainer>

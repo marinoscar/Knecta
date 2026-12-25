@@ -1429,7 +1429,7 @@ const IMPORT_RUNS = {
   done: importRun('completed', { at: 4, percent: 100, stepState: 'done', counts: [SEVEN, SEVEN, SEVEN], minutes: 6, rowsDone: 2_608_330 }),
 };
 const imports = [
-  { id: 'i-1', name: 'Q3 production volumes', sourceFileName: 'q3-production.xlsx', sourceFileType: 'xlsx', sourceFileSizeBytes: 2_480_000, sourceStoragePath: 'x', status: 'ready', config: null, parseResult: null, outputTables: [{ tableName: 'q3_production', schemaName: 'imports', rowCount: 48_210, columnCount: 14, sizeBytes: 6_100_000 }], totalRowCount: 48_210, totalSizeBytes: 6_100_000, errorMessage: null, connectionId: 'c-2', connection: { id: 'c-2', name: 'Operations Postgres', dbType: 'postgresql' }, createdByUserId: 'u-1', createdAt: ago(60 * 20), updatedAt: ago(60 * 19) },
+  { id: 'i-1', name: 'Q3 production volumes', sourceFileName: 'q3-production.xlsx', sourceFileType: 'xlsx', sourceFileSizeBytes: 2_480_000, sourceStoragePath: 'x', status: 'ready', config: null, parseResult: null, outputTables: [{ tableName: 'q3_production', s3Key: 'data-imports/i-1/ir-0/q3_production.parquet', rowCount: 48_210, sizeBytes: 6_100_000, connectionId: 'c-2', columns: [{ name: 'well_id', type: 'VARCHAR' }, { name: 'volume_bbl', type: 'DOUBLE' }] }], totalRowCount: 48_210, totalSizeBytes: 6_100_000, errorMessage: null, connectionId: 'c-2', connection: { id: 'c-2', name: 'Operations Postgres', dbType: 'postgresql' }, createdByUserId: 'u-1', createdAt: ago(60 * 20), updatedAt: ago(60 * 19) },
   { id: 'i-2', name: 'Production volumes 2026', sourceFileName: 'production-volumes-2026.xlsx', sourceFileType: 'excel', sourceFileSizeBytes: 88_080_384, sourceStoragePath: 'x', status: 'importing', config: null, parseResult: null, outputTables: null, totalRowCount: null, totalSizeBytes: null, errorMessage: null, connectionId: null, connection: null, createdByUserId: 'u-8', createdAt: ago(6), updatedAt: ago(1), liveRun: IMPORT_RUNS.running },
   { id: 'i-3', name: 'Crew roster', sourceFileName: 'crews.csv', sourceFileType: 'csv', sourceFileSizeBytes: 54_000, sourceStoragePath: 'x', status: 'pending', config: null, parseResult: null, outputTables: null, totalRowCount: null, totalSizeBytes: null, errorMessage: null, connectionId: null, connection: null, createdByUserId: 'u-1', createdAt: ago(2), updatedAt: ago(2) },
 ];
@@ -2157,10 +2157,8 @@ const ANSWER_CONNECTION_LOST = {
   },
   action: async (p) => {
     await askResearchActivity(p);
-    const notice = p.getByText('Connection lost.');
-    await notice.waitFor({ timeout: 20_000 });
+    await p.getByText('Connection lost.').waitFor({ timeout: 20_000 });
     droppedAnswerAsked = false;
-    await notice.evaluate((el) => el.closest('[role="status"]').scrollIntoView({ block: 'start' }));
     await p.waitForTimeout(400);
   },
 };
