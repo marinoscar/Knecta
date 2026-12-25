@@ -3,6 +3,8 @@ import { Link as RouterLink, useNavigate } from 'react-router-dom';
 import { Box, Button, Skeleton, Stack, Typography } from '@mui/material';
 import { useAuth } from '../contexts/AuthContext';
 import { createDataChat } from '../services/api';
+import { TOKEN_BUDGET_EXCEEDED, hasErrorCode } from '../services/errorCodes';
+import { useAiBudget } from '../hooks/useAiBudget';
 import { useHomeSummary } from '../hooks/useHomeSummary';
 import { useLlmProviders } from '../hooks/useLlmProviders';
 import { useUserSettings } from '../hooks/useUserSettings';
@@ -10,6 +12,8 @@ import { usePermissions } from '../hooks/usePermissions';
 import { useNotifications } from '../contexts/NotificationContext';
 import type { HomeSectionName } from '../types';
 import { AskComposer, type AskMode, type AskSubmission } from '../components/ask';
+import { AiBudgetNotice } from '../components/ai-usage/AiBudgetNotice';
+import { ASK_AGAIN_TEXT } from '../components/ai-usage/budgetText';
 import { FirstRun } from '../components/home/FirstRun';
 import { RecentChats } from '../components/home/RecentChats';
 import { AttentionList } from '../components/home/AttentionList';
@@ -113,6 +117,8 @@ export default function HomePage() {
     }
   }, [summary?.state, notifyWhenReady, browserPermission, notify]);
 
+  const { budget, reached: budgetReached, refused: budgetRefused } = useAiBudget();
+
   const name = firstName(user?.displayName, user?.email);
   const greetingLine = name ? `${greeting()}, ${name}` : greeting();
   const retry = () => void refresh();
@@ -125,6 +131,7 @@ export default function HomePage() {
           <ErrorBanner error={error} onRetry={retry} />
           <FirstRun
             setup={summary.setup}
+            budget={budget}
             welcomeLine={name ? `Welcome, ${name}` : 'Welcome'}
             onRefresh={refresh}
             notifyWhenReady={notifyWhenReady}
@@ -165,6 +172,8 @@ export default function HomePage() {
     disabledReason = failed('ontologies')
       ? 'The data you can ask could not be loaded.'
       : 'No data is available to ask yet.';
+  } else if (budgetReached) {
+    disabledReason = ASK_AGAIN_TEXT;
   }
 
   // A starter question fills the composer and focuses it; it is never sent for the user.
@@ -180,13 +189,20 @@ export default function HomePage() {
 
   const handleAsk = async ({ text, ontologyId, mode }: AskSubmission) => {
     // A failure is thrown on to the composer, which shows it with "Try again" and keeps the text.
-    const chat = await createDataChat({
-      name: text.slice(0, 60),
-      ontologyId,
-      llmProvider: defaultProvider,
-    });
-    storeOntologyId(ontologyId);
-    navigate(`/agent/${chat.id}`, { state: { initialQuestion: text, initialMode: mode } });
+    try {
+      const chat = await createDataChat({
+        name: text.slice(0, 60),
+        ontologyId,
+        llmProvider: defaultProvider,
+      });
+      storeOntologyId(ontologyId);
+      navigate(`/agent/${chat.id}`, { state: { initialQuestion: text, initialMode: mode } });
+    } catch (err) {
+      if (!hasErrorCode(err, TOKEN_BUDGET_EXCEEDED)) throw err;
+      budgetRefused((err as { details?: unknown }).details);
+      return false;
+    }
+    return undefined;
   };
 
   const showAttention = failed('attention') || (summary?.attention?.length ?? 0) > 0;
@@ -219,6 +235,7 @@ export default function HomePage() {
           ) : (
             summary && (
               <Stack spacing={1}>
+                <AiBudgetNotice budget={budget} />
                 <AskComposer
                   variant="hero"
                   autoFocus
@@ -230,7 +247,7 @@ export default function HomePage() {
                   onOntologyChange={handleOntologyChange}
                   modes={ASK_MODES}
                   inputRef={composerInputRef}
-                  disabled={noProvider || ontologies.length === 0}
+                  disabled={noProvider || ontologies.length === 0 || budgetReached}
                   disabledReason={disabledReason}
                   placeholder={selected ? `Ask a question about ${selected.name}` : 'Ask a question about your data'}
                 />
@@ -249,7 +266,7 @@ export default function HomePage() {
                       ontologyId={selected.id}
                       ontologyName={selected.name}
                       onChoose={handleChooseStarter}
-                      disabled={noProvider}
+                      disabled={noProvider || budgetReached}
                     />
                   </Box>
                 )}
