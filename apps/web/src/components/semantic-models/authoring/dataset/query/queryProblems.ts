@@ -9,6 +9,7 @@ import type {
   QueryProblem,
   QueryTestCheck,
   QueryTestResult,
+  QueryTestStatus,
 } from '../../../../../services/semanticModelDatasetQueries';
 import { sqlTokenAt } from '../../../../../ui/sql/sqlTokens';
 
@@ -189,6 +190,21 @@ export function checkSentence(c: QueryTestCheck, result?: Pick<QueryTestResult, 
 export const OUTCOME_LABEL: Record<QueryCheckOutcome, string> = { passed: 'Passed', failed: 'Failed', not_run: 'Not run', inconclusive: 'Could not be checked' };
 /** The `StatusChip` status that draws each outcome. */
 export const OUTCOME_STATUS: Record<QueryCheckOutcome, string> = { passed: 'completed', failed: 'failed', not_run: 'inconclusive', inconclusive: 'needs_attention' };
+
+/** The chip of a whole test (#951); `error` is a test that got no answer. */
+export const TEST_OUTCOME: Record<QueryTestStatus | 'error', { status: string; label: string }> = {
+  passed: { status: OUTCOME_STATUS.passed, label: OUTCOME_LABEL.passed },
+  failed: { status: OUTCOME_STATUS.failed, label: OUTCOME_LABEL.failed },
+  blocked: { status: 'failed', label: 'Blocked' },
+  inconclusive: { status: OUTCOME_STATUS.inconclusive, label: OUTCOME_LABEL.inconclusive },
+  error: { status: 'failed', label: 'The test could not be run' },
+};
+
+/** "1,204 rows · 3 columns" of a test that passed; the rows are left out when they were not counted. */
+export function testCounts({ rowCount, columns }: Pick<QueryTestResult, 'rowCount' | 'columns'>): string {
+  const count = (n: number, word: string) => `${n.toLocaleString('en-US')} ${word}${n === 1 ? '' : 's'}`;
+  return [...(rowCount === null ? [] : [count(rowCount, 'row')]), count(columns.length, 'column')].join(' · ');
+}
 
 /** Why a test that did not pass could not be finished, in a sentence. */
 export function inconclusiveSentence(result: QueryTestResult): string {
