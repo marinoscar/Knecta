@@ -24,8 +24,10 @@ import { TraceRetentionService } from './diagnostics/trace-retention.service';
 import { TraceRetentionTask } from './diagnostics/trace-retention.task';
 import { AdminDiagnosticsService } from './diagnostics/admin-diagnostics.service';
 import { AdminDiagnosticsController } from './diagnostics/admin-diagnostics.controller';
+import { DiagnosticsExportLimiter } from './diagnostics/export-limiter';
 import { DiagnosticsEnabledGuard } from './diagnostics/diagnostics-enabled.guard';
 import { AnswersService } from './answers/answers.service';
+import { AnswersExportController } from './answers/answers-export.controller';
 import { AnswersController } from './answers/answers.controller';
 import {
   AnswerFeedbackController,
@@ -53,6 +55,8 @@ import {
     AnswerReviewController,
     DiagnosticsController,
     AdminDiagnosticsController,
+    // Before AnswersController: `answers/export` is not a message id
+    AnswersExportController,
     AnswersController,
   ],
   // ResearchRunRegistry (DA4.15): the in-process Deep research runs, for "Answer now"
@@ -76,6 +80,7 @@ import {
     TraceRetentionTask,
     AdminDiagnosticsService,
     DiagnosticsEnabledGuard,
+    DiagnosticsExportLimiter,
     AnswersService,
   ],
   exports: [DataAgentService, LiveAnswersService, DataAgentAgentService, DiagnosticsService, TraceRetentionService],
