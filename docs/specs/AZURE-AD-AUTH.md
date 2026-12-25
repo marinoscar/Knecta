@@ -274,7 +274,12 @@ Handles the callback from Microsoft after the user authenticates. Microsoft post
 |---|---|
 | Email not in allowlist | Redirect to `/auth/callback?error=<message>`; the message says the email is not authorized |
 | User account disabled | Redirect to `/auth/callback?error=User account is disabled` (URL-encoded) |
-| Failure inside the strategy (error from Microsoft, missing or used state cookie, token validation, a check in [Profile Mapping](#profile-mapping)) | No redirect: the guard rejects the request and the API answers with a JSON error |
+| State cookie missing, expired, already used, or not the one of this callback (checked first) | Redirect to `/auth/callback?error=sign_in_expired` |
+| Microsoft answered `access_denied` (the person cancelled or declined) | Redirect to `/auth/callback?error=sign_in_cancelled` |
+| Any other failure inside the strategy (another error from Microsoft, code exchange, token validation, a check in [Profile Mapping](#profile-mapping)) | Redirect to `/auth/callback?error=authentication_failed` |
+| Microsoft sign-in is not configured | 404 |
+
+The three codes are fixed; text from Microsoft or the query is never copied into the address or the log. A refused sign-in sets no session.
 
 ---
 
@@ -531,7 +536,7 @@ MICROSOFT_TENANT_ID=ffffeee0-5555-6666-7777-888899990000
 
 ### Email Ownership Not Confirmed
 
-**Symptom**: With `common`, `organizations` or `consumers`, the callback fails with "Microsoft did not confirm who owns this email address".
+**Symptom**: With `common`, `organizations` or `consumers`, the sign-in returns to the web app with `error=authentication_failed`, and the API log has `Single sign-on refused: provider=microsoft code=authentication_failed error=MicrosoftSignInRefusedError reason=email_not_verified`.
 
 **Cause**: The ID token has no `email`, or no `xms_edov` claim with value true.
 
@@ -565,16 +570,16 @@ MICROSOFT_TENANT_ID=ffffeee0-5555-6666-7777-888899990000
 
 ---
 
-### Token Exchange Fails (500 Internal Server Error)
+### Token Exchange Fails
 
-**Symptom**: The callback URL is reached but the backend returns a 500 error. Logs show a token exchange or validation failure.
+**Symptom**: The sign-in returns to the web app with `error=authentication_failed`. The API log has one warning, `Single sign-on refused: provider=microsoft code=authentication_failed`.
 
 **Cause**: Possible causes include an expired or deleted client secret, a clock skew between the server and Microsoft, or a misconfigured tenant.
 
 **Resolution**:
 1. Verify the client secret has not expired (Azure Portal → Certificates & secrets → check the **Expires** column).
 2. Ensure the server's system clock is accurate (NTP synchronized).
-3. Check backend logs for the specific error message from `passport-azure-ad`.
+3. Check the sign-in log of the app registration in the Azure Portal: the API does not log Microsoft's error text.
 
 ---
 

@@ -439,6 +439,8 @@ docker compose -f base.compose.yml -f dev.compose.yml exec api npm run prisma:se
 
 ### 5. Error Messages in Redirect URLs
 
+A single sign-on callback that the guard refuses redirects with a fixed code instead (`apps/api/src/auth/oauth-callback-refusal.ts`).
+
 **Symptom:** Redirect fails or displays malformed error message.
 
 **Cause:** Error messages contain newlines or special characters not safe for URLs.
