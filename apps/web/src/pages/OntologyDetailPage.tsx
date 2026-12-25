@@ -33,6 +33,7 @@ import { POLL_MS, usePolling } from '../hooks/usePolling';
 import { OntologyGraphPanel } from '../components/ontologies/business/OntologyGraphPanel';
 import { ImportBusinessDialog } from '../components/ontologies/business/ImportBusinessDialog';
 import { DoctorPanel } from '../components/ontologies/doctor/DoctorPanel';
+import { doctorJobStatus } from '../components/ontologies/doctor/doctorProgressText';
 import { plural } from '../components/ontologies/doctor/findingText';
 import { useOntologyDoctor } from '../hooks/useOntologyDoctor';
 import { useDatasetConnections } from '../hooks/useDatasetConnections';
@@ -43,7 +44,7 @@ const GlossaryPanel = lazy(() => import('../components/ontologies/business/Gloss
 /** Page sections; the URL's `?section=` (the Graph tab when absent). */
 type Section = 'graph' | 'glossary' | 'verified' | 'review' | 'doctor';
 const SECTIONS: Section[] = ['graph', 'glossary', 'verified', 'review', 'doctor'];
-import { APP_BAR_HEIGHT, CardSkeleton, ConnectionNotice, EmptyState, ErrorBanner, PageHeader, StatusChip, useConfirm, type PageAction } from '../ui';
+import { APP_BAR_HEIGHT, CardSkeleton, ConnectionNotice, EmptyState, ErrorBanner, JobStatusCompact, PageHeader, StatusChip, useConfirm, type PageAction } from '../ui';
 
 /** The smallest graph canvas worth drawing; below it the page scrolls instead of squashing the graph. */
 const GRAPH_MIN_HEIGHT = 360;
@@ -58,6 +59,24 @@ const PHONE_GRAPH_MIN_HEIGHT = 720;
 const REPORT_SHOWN_MS = 24 * 60 * 60 * 1000;
 
 const BACK = { to: '/ontologies', label: 'Ontologies' };
+
+/** Beside the name of a tab whose work runs; the tab's accessible name says it in words. */
+function RunningMark() {
+  return (
+    <RebuildIcon
+      aria-hidden
+      data-testid="tab-running-mark"
+      color="primary"
+      sx={{
+        ml: 0.75,
+        fontSize: 18,
+        animation: 'tab-running-spin 2s linear infinite',
+        '@keyframes tab-running-spin': { to: { transform: 'rotate(360deg)' } },
+        '@media (prefers-reduced-motion: reduce)': { animation: 'none' },
+      }}
+    />
+  );
+}
 
 // No PageContainer: the graph is a canvas and uses every pixel of width the
 // shell gives it (the shell's <main> already pads 24 px). The page fills the
@@ -108,6 +127,8 @@ export default function OntologyDetailPage() {
   // Read with the page, not with the tab: the tab's badge shows the breaking findings.
   const doctor = useOntologyDoctor(id, canRead && !!ontology && ontology.status !== 'creating' && ontology.status !== 'deleting');
   const breaking = doctor.overview?.latest?.counts.breaking ?? 0;
+  const checkUp = doctor.overview?.live ?? null;
+  const doctorMarks = [checkUp && 'check-up running', breaking > 0 && plural(breaking, 'breaking finding')].filter(Boolean);
 
   /** Raised by every read and every change, so an answer that began before a newer one never undoes it. */
   const readSeq = useRef(0);
@@ -520,6 +541,7 @@ export default function OntologyDetailPage() {
       <PageHeader back={BACK} title={ontology.name} subtitle={ontology.description ?? undefined} actions={actions}>
         <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap', alignItems: 'center' }}>
           <StatusChip status={ontologyDisplayStatus(ontology)} size="medium" />
+          {checkUp && <JobStatusCompact {...doctorJobStatus(checkUp, tab === 'doctor')} />}
           {ontology.status === 'ready' && <Chip label={`Nodes: ${ontology.nodeCount}`} variant="outlined" />}
           {ontology.status === 'ready' && <Chip label={`Relationships: ${ontology.relationshipCount}`} variant="outlined" />}
           <Chip label={`Model: ${ontology.semanticModel?.name || 'Unknown'}`} variant="outlined" sx={{ maxWidth: '100%' }} />
@@ -590,10 +612,11 @@ export default function OntologyDetailPage() {
           {canRead && (
             <Tab
               value="doctor"
-              aria-label={breaking > 0 ? `Doctor, ${plural(breaking, 'breaking finding')}` : undefined}
+              aria-label={doctorMarks.length > 0 ? ['Doctor', ...doctorMarks].join(', ') : undefined}
               label={
                 <Badge badgeContent={breaking} color="error" sx={{ pr: breaking > 0 ? 1.5 : 0 }}>
                   Doctor
+                  {checkUp && <RunningMark />}
                 </Badge>
               }
             />

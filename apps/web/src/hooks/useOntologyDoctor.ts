@@ -18,6 +18,8 @@ export interface OntologyDoctorState {
   error: string | null;
   /** The live run cannot be followed for now: the connection is lost. */
   failing: boolean;
+  /** When the live run was last read, in milliseconds; null without one. */
+  lastSuccessAt: number | null;
   /** A start or a cancel was refused. */
   actionError: string | null;
   /** A start or a cancel is on its way. */
@@ -72,7 +74,7 @@ export function useOntologyDoctor(ontologyId: string | undefined, active: boolea
     };
   }, [read, active]);
 
-  const { failing } = usePolling(() => read(true), { active: active && !!overview?.live, intervalMs: DOCTOR_POLL_MS });
+  const { failing, lastSuccessAt } = usePolling(() => read(true), { active: active && !!overview?.live, intervalMs: DOCTOR_POLL_MS });
 
   const act = async (call: () => Promise<unknown>) => {
     setBusy(true);
@@ -92,6 +94,7 @@ export function useOntologyDoctor(ontologyId: string | undefined, active: boolea
     loading,
     error,
     failing,
+    lastSuccessAt,
     actionError,
     busy,
     reload: () => read(false),
