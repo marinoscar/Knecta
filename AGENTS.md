@@ -24,7 +24,7 @@ Web Application Foundation with React UI + Node API + PostgreSQL. Production-gra
   AGENTS.md                 # Shared agent rules (this file)
   CLAUDE.md                 # Imports AGENTS.md; Claude Code specifics only
   .claude/                  # Claude Code subagents and commands
-  scripts/                  # Repo scripts (validate.mjs, run-migrations.mjs, check-agent-sync.mjs, ontology-scale-check.mjs, ontology-build-scale-check.mjs, fix-time-flags.mjs, clean-orphan-graphs.mjs, ossie-conformance.mjs, lib/, ux-screens/, brand/)
+  scripts/                  # Repo scripts (validate.mjs, run-migrations.mjs, check-agent-sync.mjs, ontology-scale-check.mjs, ontology-build-scale-check.mjs, fix-time-flags.mjs, clean-orphan-graphs.mjs, ossie-conformance.mjs, field-test.mjs, lib/, ux-screens/, brand/)
   apps/
     api/                    # Backend API
       src/
@@ -288,6 +288,10 @@ KNECTA_PAT=pat_... KNECTA_ONTOLOGY_ID=<id> node scripts/ontology-scale-check.mjs
 
 # Build an ontology of a given size with the real services and stub embeddings against the epic #690 limits (needs apps/api built, a throwaway PostgreSQL database and Neo4j; exit 1 on a miss; not run in CI: too slow; `docs/TESTING.md`, "Ontology Build Scale Check")
 node scripts/ontology-build-scale-check.mjs --tables 500 --yes-throwaway-database   # --fields, --embedding-delay-ms, --extra-checks
+
+# Ask a set of questions to a running Knecta and record how each was answered; a person grades them (spends model tokens; needs a PAT with data_agent:read, write and delete; without --yes nothing runs; exit 0 all answered, 1 not all, 2 nothing run; `docs/TESTING.md`, "Data Agent Field Test")
+KNECTA_URL=https://... KNECTA_PAT=pat_... node scripts/field-test.mjs --ontology <id> --yes   # --group F, --question C3, --parallel 3, --out <dir>, --keep-answers
+KNECTA_URL=https://... KNECTA_PAT=pat_... node scripts/field-test.mjs --cleanup --out <dir>   # deletes the chats of that run
 
 # Ontology Doctor from the CLI (after `app auth login`; the API routes accept a personal access token, the CLI does not take one; `tools/app/README.md`, "Ontology Doctor")
 app doctor run --ontology <id> --wait --fail-on breaking   # exit 0 passed, 1 open findings or run not completed, 2 error, 130 stopped waiting; --full for a full examination
