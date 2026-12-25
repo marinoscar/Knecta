@@ -18,6 +18,7 @@ import type { DomainAssignments, DomainDatasetInfo, DomainEntry } from './domain
 import { schemaDomains } from './schema-domains';
 import { SuggestDomainsOutputSchema, sanitiseDomainSuggestion } from './suggest-domains-output';
 import { SUGGEST_DOMAINS_SYSTEM_PROMPT, buildSuggestDomainsPrompt } from './suggest-domains-prompt';
+import { budgetCallOptions } from '../../common/request-budget';
 
 export interface SuggestDomainsInput {
   llm: BaseChatModel;
@@ -56,17 +57,17 @@ const lc = (s: string) => s.trim().toLowerCase();
 /** One call; the raw message is kept so a schema-invalid answer can be read and its error fed back. */
 async function invokeSuggestDomains(llm: BaseChatModel, prompt: string, call: ContextCall): Promise<{ candidate: unknown; raw: any }> {
   const system = new SystemMessage(SUGGEST_DOMAINS_SYSTEM_PROMPT);
-  let structured: { invoke: (input: unknown) => Promise<any> } | null = null;
+  let structured: { invoke: (input: unknown, options?: { signal: AbortSignal }) => Promise<any> } | null = null;
   try {
     structured = llm.withStructuredOutput(SuggestDomainsOutputSchema, { name: 'suggest_domains', includeRaw: true }) as any;
   } catch {
     structured = null; // the model has no tool calling: plain text with JSON
   }
   if (structured) {
-    const result = await runWithContext(llm, prompt, call, (message) => structured!.invoke([system, message]));
+    const result = await runWithContext(llm, prompt, call, (message) => structured!.invoke([system, message], ...budgetCallOptions()));
     return { candidate: result?.parsed ?? candidateFromRaw(result?.raw), raw: result?.raw };
   }
-  const raw = await runWithContext(llm, prompt, call, (message) => llm.invoke([system, message]));
+  const raw = await runWithContext(llm, prompt, call, (message) => llm.invoke([system, message], ...budgetCallOptions()));
   return { candidate: candidateFromRaw(raw), raw };
 }
 

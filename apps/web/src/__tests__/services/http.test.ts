@@ -6,6 +6,7 @@ import {
   GET_RETRY_DELAY_MS,
   NETWORK_ERROR_MESSAGE,
   REQUEST_ERROR_MESSAGE,
+  REQUEST_TIMED_OUT_MESSAGE,
   UNAVAILABLE_ERROR_MESSAGE,
   UNREADABLE_ANSWER_MESSAGE,
   errorFromResponse,
@@ -76,6 +77,18 @@ describe('error kinds', () => {
     expect(await failure(api.get('/things'))).toMatchObject({
       kind: 'http', status, code: 'SOME_CODE', message: 'The API says why', details: { n: 1 },
     });
+  });
+
+  it('a request the API stopped says that nothing was changed, and is not the proxy giving up', async () => {
+    server.use(
+      http.post('*/api/things', () =>
+        HttpResponse.json({ statusCode: 504, code: 'REQUEST_TIMED_OUT', message: 'The request took too long.' }, { status: 504 }),
+      ),
+    );
+    const err = await failure(api.post('/things'));
+    expect(err).toMatchObject({ kind: 'http', status: 504, code: 'REQUEST_TIMED_OUT', message: REQUEST_TIMED_OUT_MESSAGE });
+    expect(REQUEST_TIMED_OUT_MESSAGE).toContain('Nothing was changed');
+    expect(gotNoAnswer(err)).toBe(false);
   });
 
   it('an error answer that does not say why gets a plain sentence', async () => {

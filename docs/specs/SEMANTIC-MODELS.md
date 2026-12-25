@@ -627,7 +627,7 @@ A position is given for a database error only when the engine reports one inside
 2. `SELECT * FROM (<query>) AS q LIMIT <testRowLimit + 1>` (at most `testRowLimit` rows are returned)
 3. `SELECT COUNT(*) AS n FROM (<query>) AS q` (no count: `rowCount: null` and `rowCountReason` `timeout` or `unavailable`)
 
-They run in one session of their own, outside the warehouse pool, each with a time limit of `semanticModel.queryDatasets.testTimeoutSeconds`. The catalog lookups and the login check are separate calls without that limit.
+They run in one session of their own, outside the warehouse pool, each with a time limit of `semanticModel.queryDatasets.testTimeoutSeconds`. In a request the limit is at most 45 s, whatever the setting says ([Time budget of a request](#time-budget-of-a-request-828)). The catalog lookups and the login check are separate calls without that limit; the budget of the request ends them.
 
 **Per engine.**
 
@@ -797,7 +797,7 @@ The measures and reason codes are those of a table. The rules are checked twice:
 - Only a successful answer is cached. Only a run counts toward the 20 query tests per user per minute.
 - `queryDatasets.enabled` is looked at before the cache: while it is off, the columns route, the remap of a field and the check of a field of a query dataset answer 403 `QUERY_DATASETS_DISABLED`, a cached answer included.
 
-**Read-only session.** Drift, the profile of a regeneration and the value index read a stored query in a session of their own (`withDatasetRelation`), with `testTimeoutSeconds` for each statement. Each statement passes `validateReadOnly`. They work while `queryDatasets.enabled` is off.
+**Read-only session.** Drift, the profile of a regeneration and the value index read a stored query in a session of their own (`withDatasetRelation`), with `testTimeoutSeconds` for each statement (drift runs inside a request, so at most 45 s there). Each statement passes `validateReadOnly`. They work while `queryDatasets.enabled` is off.
 
 **Import.** `POST import` checks each query dataset in code: the rules for the source or sources it names, a `primary_key`, `enabled`, and the tables it reads by catalog listing. No query is run. A failure is a problem in `IMPORT_INVALID`, on a dry run too (codes in [API.md](../API.md#post-semantic-modelsidimport)). Imported query datasets get `source_kind` and `source_keys`. A `source` that is neither a table nor a query and has a space outside quotes is refused unless the model already stores it.
 
@@ -911,6 +911,16 @@ Also:
 
 ---
 ## API Endpoints
+
+### Time budget of a request (#828)
+
+A route of a semantic model that reaches a data source or a model inside its request has 50 seconds (`@RequestBudget()`, [ARCHITECTURE.md](../ARCHITECTURE.md#request-flow)). Then it answers 504 `REQUEST_TIMED_OUT`, the statements and model calls are stopped, and nothing was changed.
+
+- One statement of a query test, a check, a metric recheck or drift has at most 45 s, so it normally ends first, with its own reason (`timeout`, `inconclusive`).
+- One model call of a suggestion or a draft has `semanticModel.llm.callTimeoutSeconds` (120), but never longer than the request.
+- A write that has started is finished and answered as usual (`commitWithinBudget`).
+- `PATCH .../elements/:elementId`, `POST .../elements/bulk`, `POST .../elements/:elementId/proposal`, `PUT .../context` and `POST .../runs` (with `saveContext`) also answer 503 `BULK_TIMEOUT` when the write itself takes too long ([Review](#review)). Nothing is changed then, and `POST .../runs` creates no run, as after a 504.
+- Generation runs work in the background and have no such budget.
 
 All endpoints require authentication. Base path: `/api/semantic-models`
 
@@ -2177,7 +2187,7 @@ Result: `passed` is stored `accepted` only when the relationship is declared, fu
 - When types differ, one `from` key can equal several distinct `to` keys (the number 1 and the texts `1` and `01` in Snowflake). The join is grouped by the `from` key again, so each key counts once.
 - The statements hold no `WITH` of their own: the one of a query dataset goes in front.
 
-**Time limit.** The engine stops a statement of the proof, or a key read of the proof across sources, after 60 s (`PROOF_STATEMENT_TIMEOUT_MS`, passed to the driver as `statementTimeoutMs`). The caller waits 20 s longer (`DEFAULT_PROOF_TIMEOUT_MS`, 80 s), because its wait includes connecting (at most 15 s in Snowflake). So the engine stops the statement itself, and it does not keep running next to the following ones. Both give `timeout`. In DuckDB [the process of the session is killed](DATABASE-CONNECTIONS.md#optional-driver-capabilities-for-a-dataset-query-669) at the limit. The comparison of the keys of two sources in memory has 60 s per statement and gives `timeout` too. Profiling, metric dry runs and agent SQL keep the driver's default (30 s; 120 s in DuckDB).
+**Time limit.** The engine stops a statement of the proof, or a key read of the proof across sources, after 60 s (`PROOF_STATEMENT_TIMEOUT_MS`, passed to the driver as `statementTimeoutMs`). The caller waits 20 s longer (`DEFAULT_PROOF_TIMEOUT_MS`, 80 s), because its wait includes connecting (at most 15 s in Snowflake). So the engine stops the statement itself, and it does not keep running next to the following ones. Both give `timeout`. A recheck runs inside a request, so [its budget](#time-budget-of-a-request-828) stops the proof after 50 s: 504 `REQUEST_TIMED_OUT`, and the stored check stays as it was. In DuckDB [the process of the session is killed](DATABASE-CONNECTIONS.md#optional-driver-capabilities-for-a-dataset-query-669) at the limit. The comparison of the keys of two sources in memory has 60 s per statement and gives `timeout` too. Profiling, metric dry runs and agent SQL keep the driver's default (30 s; 120 s in DuckDB).
 
 Evidence on the fixture: all 18 gold relationships passed and the planted wrong join failed `no_better_than_chance`; F1 of what enters the model was 0.947.
 
@@ -2527,7 +2537,7 @@ Generation persists the model, the spec columns, the element rows and the run re
 #### Large models
 
 - **Batching.** Rows that take the same data are written in one statement. Id lists are split into sets of 5,000 (`elements/element-batch.ts`).
-- **Time limit.** A bulk transaction has 60 s, and 10 s to start. A timeout rolls back the whole write and answers 503 `{ code: "BULK_TIMEOUT" }`: nothing is changed. This applies to `elements/bulk`, `PATCH .../elements/:elementId`, `POST .../elements/:elementId/proposal`, `PATCH /semantic-models/:id` with a `model`, and import.
+- **Time limit.** A bulk transaction has 60 s, and 10 s to start. A timeout rolls back the whole write and answers 503 `{ code: "BULK_TIMEOUT" }`: nothing is changed. This applies to `elements/bulk`, `PATCH .../elements/:elementId`, `POST .../elements/:elementId/proposal`, `PATCH /semantic-models/:id` with a `model`, and import. In a route with a [time budget](#time-budget-of-a-request-828) the transaction gets less when the request already took long: it ends at most 62 s after the request started, so that its answer still passes the proxy.
 - **`ids` cap.** `ids` takes at most 1,000. A filter with no `ids` has no such cap. **Accept all** in the web app sends a filter.
 - **Reject.** A bulk reject still writes one row for each rejected element in the model, because each keeps its own `proposal`. These writes must finish within the 60 s.
 
@@ -3274,7 +3284,7 @@ Files: `apps/web/src/components/semantic-models/domains/` (`DomainsTab`, `Domain
 - **Empty state.** With no domains: "No domains yet", with **Suggest domains** and **New domain** where permitted. With no datasets, neither is offered.
 - **Datasets tab.** Each dataset in the list shows a small chip with its domain. The detail panel shows a **Domain: <name>** chip that links to the Domains tab on that domain; the domain is changed there, not in the dataset editor.
 - **Run report.** A **Domains** section lists the counts of the run (suggested, from the database schema, suggested by AI, left unassigned) and a link **Open domains** on the latest run. When the schemas were used because the AI failed, a banner above the report says so with an **Open domains** button.
-- **Settings.** Administration > Semantic models (`/admin/settings/semantic-models`) has the switch "Suggest domains with AI" (`semanticModel.domains.enabled`) and "Most domains per model" (`.max`, 2 to 30). "Keep AI suggestion and draft traces for (days)" sets `semanticModel.traces.retentionDays` (0, or 7-3650; #741).
+- **Settings.** Administration > Semantic models (`/admin/settings/semantic-models`) has the switch "Suggest domains with AI" (`semanticModel.domains.enabled`) and "Most domains per model" (`.max`, 2 to 30). "Keep AI suggestion and draft traces for (days)" sets `semanticModel.traces.retentionDays` (0, or 7-3650; #741). "Model call time limit (s)" sets `semanticModel.llm.callTimeoutSeconds` (0, or 10-1800; #828).
 
 #### Run report tab (`RunReportTab`, SMQ.14, #322)
 

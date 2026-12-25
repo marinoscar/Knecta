@@ -252,12 +252,18 @@ export interface SemanticModelTracesSettings {
   retentionDays: number;
 }
 
+/** `semanticModel.llm` (#828): the time limit of one model call of a suggestion or draft (0 = no limit, else 10-1800 s). */
+export interface SemanticModelLlmSettings {
+  callTimeoutSeconds: number;
+}
+
 export interface SemanticModelSystemSettings {
   domains?: SemanticModelDomainsSettings;
   queryDatasets?: Partial<Omit<SemanticModelQueryDatasetsSettings, 'ai'>> & { ai?: { enabled?: boolean } };
   describe?: { columnsPerCall: number };
   crossSource?: SemanticModelCrossSourceSettings;
   traces?: SemanticModelTracesSettings;
+  llm?: SemanticModelLlmSettings;
   [key: string]: unknown;
 }
 

@@ -212,6 +212,50 @@ describe('SemanticModelSettingsForm, traces of AI suggestions and drafts (#741)'
   });
 });
 
+describe('SemanticModelSettingsForm, time limit of a model call (#828)', () => {
+  const onSave = vi.fn();
+  beforeEach(() => {
+    vi.clearAllMocks();
+    onSave.mockResolvedValue(undefined);
+  });
+  const renderForm = (props: Partial<React.ComponentProps<typeof SemanticModelSettingsForm>> = {}) =>
+    render(<SemanticModelSettingsForm domains={{ enabled: true, max: 12 }} onSave={onSave} {...props} />, { wrapperOptions: { user: mockAdminUser } });
+  const seconds = () => screen.getByLabelText('Model call time limit (s)');
+  const save = () => screen.getByRole('button', { name: 'Save Changes' });
+
+  it('loads the stored seconds, and 120 when the API returns none', () => {
+    const { unmount } = renderForm({ llm: { callTimeoutSeconds: 40 } });
+    expect(seconds()).toHaveValue(40);
+    unmount();
+    renderForm();
+    expect(seconds()).toHaveValue(120);
+    expect(save()).toBeDisabled();
+  });
+
+  it.each(['0', '10', '1800'])('saves %s, and only that block', async (text) => {
+    const user = userEvent.setup();
+    renderForm({ llm: { callTimeoutSeconds: 120 } });
+    await user.clear(seconds());
+    await user.type(seconds(), text);
+    await user.click(save());
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith({ llm: { callTimeoutSeconds: Number(text) } }));
+  });
+
+  it.each(['', '9', '1801', '10.5'])('refuses "%s": message, no save', async (text) => {
+    const user = userEvent.setup();
+    renderForm({ llm: { callTimeoutSeconds: 120 } });
+    await user.clear(seconds());
+    if (text) await user.type(seconds(), text);
+    expect(screen.getByText('0 for no limit, or a whole number from 10 to 1800')).toBeInTheDocument();
+    expect(save()).toBeDisabled();
+  });
+
+  it('is read-only when disabled', () => {
+    renderForm({ disabled: true });
+    expect(seconds()).toBeDisabled();
+  });
+});
+
 describe('the Semantic models admin card', () => {
   it('is declared with the permission the API enforces and the route of its page', () => {
     const card = ADMIN_SECTIONS.flatMap((s) => s.cards).find((c) => c.title === 'Semantic models');
