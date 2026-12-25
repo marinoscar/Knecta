@@ -24,6 +24,11 @@
  * join resolution and checks of the agent, every SQL statement it runs and the
  * DuckDB combine.
  *
+ * The Sales connection is saved on the CRM database, and the run picks its
+ * table in the Sales database (#892): from the profile to the answers, every
+ * step has to read the database of the table, not the one saved on the
+ * connection. The Sales login may read nothing in the CRM database.
+ *
  * A cross-source question that no declared relationship connects is refused in
  * both modes: that is `two-sources-benchmarks-e2e.pg.integration.spec.ts`
  * ("what no declared relationship connects is refused"), in the same CI job.
@@ -561,7 +566,14 @@ describeIf('One semantic model across two connections, end to end (PostgreSQL + 
       return res.data.id as string;
     };
     crmConnectionId = await create(`CRM ${SUFFIX}`, CRM_DB, CRM_ROLE);
-    salesConnectionId = await create(`Sales ${SUFFIX}`, SALES_DB, SALES_ROLE);
+    // Saved on another database than the one its table is in (#892)
+    salesConnectionId = await create(`Sales ${SUFFIX}`, CRM_DB, SALES_ROLE);
+
+    const { data } = await api('GET', `/catalog/connections/${salesConnectionId}/tree`);
+    expect(data.listing).toEqual({ status: 'complete' });
+    expect(data.databases.filter((d: { name: string }) => d.name.endsWith(SUFFIX))).toEqual([{ name: CRM_DB, default: true }, { name: SALES_DB }]);
+    const found = await api('GET', `/catalog/tables?connectionIds=${salesConnectionId}&database=${SALES_DB}&schema=sales`);
+    expect(found.data.items.map((t: { database: string; name: string }) => [t.database, t.name])).toContainEqual([SALES_DB, 'orders']);
   });
 
   it('2. generates one model from tables of both, every AI step reading the whole context', async () => {
