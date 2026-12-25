@@ -767,6 +767,8 @@ export interface LlmTraceInput {
   stepId?: number;
   purpose: string;
   structuredOutput: boolean;
+  /** Effort of this call when it is not the phase's (#848: a call repeated without reasoning). */
+  reasoningEffort?: string | null;
 }
 
 export interface CollectedTrace {

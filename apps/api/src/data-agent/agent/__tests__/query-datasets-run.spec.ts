@@ -199,6 +199,7 @@ async function run(route: 'simple' | 'analytical', mode: 'standard' | 'deep_rese
     {
       getChatModel: () => llm,
       getPhaseModels: async () => ({ models, info }),
+      getToolCallingModel: async () => ({ model: models.research_scope ?? models.default, withoutReasoning: null }),
       getDefaultProvider: async () => 'openai',
       resolveModelName: async () => 'm',
     } as any,
