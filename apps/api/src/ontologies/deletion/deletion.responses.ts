@@ -27,6 +27,9 @@ export const OntologyDeletionSchema = component(
       displayName: z.string().nullable(),
     }).nullable(),
     stoppedAt: dateTime().nullable(),
+    updatedAt: dateTime().describe('Last progress or sign of life of the deletion'),
+    canCancel: z.boolean().describe('Always false: a deletion cannot be cancelled'),
+    canRetry: z.boolean().describe('True when the deletion stopped: POST /ontologies/{id}/deletion/continue, which still needs its permission'),
   }).describe('`deletion` in the ontology responses.'),
 );
 

@@ -1,6 +1,10 @@
-/** #819: SIGTERM ends the rows of all three kinds: `main.ts` registers each, and `beforeExit` runs it before the exit. */
+/** #819, #820: SIGTERM ends the rows of all three kinds: each registers with the one `JobRunner`, which `main.ts` shuts down before the exit. */
 import { readFileSync, readdirSync } from 'fs';
 import { join } from 'path';
+import { LiveAnswersService } from '../../../data-agent/live-answers.service';
+import { LiveImportRunsService } from '../../../data-imports/live-import-runs.service';
+import { LiveSemanticRunsService } from '../../../semantic-models/runs/live-semantic-runs.service';
+import { JobRunner } from '../job-runner';
 
 const SRC = join(__dirname, '../../..');
 
@@ -15,10 +19,21 @@ function kinds(dir = SRC): string[] {
 }
 
 describe('SIGTERM and live rows', () => {
-  it('main.ts registers every kind of live row to be ended before the exit', () => {
+  const prismaStub = {} as never;
+
+  it('main.ts shuts down the job runner before the exit', () => {
     const main = readFileSync(join(SRC, 'main.ts'), 'utf8');
-    const registered = /for \(const type of \[([^\]]+)\]\) \{\s*const rows = [^\n]+\s*beforeExit\(\(\) => rows\.onModuleDestroy\(\)\);/.exec(main);
-    expect(registered?.[1].split(',').map((name) => name.trim()).sort()).toEqual(kinds().sort());
+    expect(main).toContain('const jobs = app.get(JobRunner, { strict: false });');
+    expect(main.match(/beforeExit\(.*\);/g)).toEqual(['beforeExit(() => jobs.shutdown());']);
+  });
+
+  it('every kind of live row registers with the runner it is given, so that one shutdown reaches all', () => {
+    const jobs = new JobRunner();
+    const register = jest.spyOn(jobs, 'register');
+    for (const Kind of [LiveAnswersService, LiveImportRunsService, LiveSemanticRunsService]) {
+      new Kind(prismaStub, undefined, jobs);
+    }
+    expect(register.mock.calls.map(([type]) => type.name).sort()).toEqual(kinds().sort());
     expect(kinds().sort()).toEqual(['LiveAnswersService', 'LiveImportRunsService', 'LiveSemanticRunsService']);
   });
 
@@ -40,13 +55,13 @@ describe('SIGTERM and live rows', () => {
       auditEvent: { create: jest.fn().mockResolvedValue({}) },
     };
     let beforeExit!: typeof import('../../shutdown').beforeExit;
-    let LiveAnswersService!: typeof import('../../../data-agent/live-answers.service').LiveAnswersService;
+    // Its own copy: `shutdown.ts` remembers that the process is already going
     jest.isolateModules(() => {
       ({ beforeExit } = require('../../shutdown'));
-      ({ LiveAnswersService } = require('../../../data-agent/live-answers.service'));
     });
-    const rows = new LiveAnswersService(prisma as never);
-    beforeExit(() => rows.onModuleDestroy());
+    const jobs = new JobRunner();
+    const rows = new LiveAnswersService(prisma as never, undefined, jobs);
+    beforeExit(() => jobs.shutdown());
     rows.hold('message-1');
 
     handlers.SIGTERM();

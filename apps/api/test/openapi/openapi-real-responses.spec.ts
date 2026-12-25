@@ -122,15 +122,14 @@ describe('Real responses match the API reference', () => {
   });
 
   describe('ontologies', () => {
-    beforeEach(() => {
-      db.ontologyBuild.findMany.mockResolvedValue([
-        heldRow('OntologyBuild', {
-          ontologyId: ID,
-          status: 'running',
-          steps: [{ key: 'load_graph', state: 'running', done: 1, total: 3, errorCode: null }],
-        }),
-      ]);
-    });
+    const starter = { id: OTHER, displayName: 'Lucía Herrera', providerDisplayName: null };
+    const build = () =>
+      heldRow('OntologyBuild', {
+        ontologyId: ID,
+        status: 'running',
+        steps: [{ key: 'load_graph', state: 'running', done: 1, total: 3, errorCode: null }],
+        startedByUser: starter,
+      });
 
     it('list', async () => {
       db.ontology.findMany.mockResolvedValue([ontology()]);
@@ -142,6 +141,18 @@ describe('Real responses match the API reference', () => {
       db.ontology.findUnique.mockResolvedValue(ontology());
       db.ontology.findFirst.mockResolvedValue(ontology());
       await matches('get', '/api/ontologies/{id}', 200, { params: { id: ID } });
+    });
+
+    it('get, with a build and with a deletion', async () => {
+      const get = () => matches('get', '/api/ontologies/{id}', 200, { params: { id: ID } });
+      db.ontology.findUnique.mockResolvedValue({ ...ontology(), status: 'creating', build: build() });
+      const { data } = await get();
+      expect(data.build).toMatchObject({ startedBy: { id: OTHER, name: 'Lucía Herrera' }, canCancel: false, canRetry: false });
+
+      const deletion = heldRow('OntologyDeletion', { ontologyId: ID, status: 'stopped', errorCode: 'internal', steps: [], startedByUser: starter });
+      db.ontology.findUnique.mockResolvedValue({ ...ontology(), status: 'deleting', build: { ...build(), status: 'failed' }, deletion });
+      const deleting = (await get()).data;
+      expect([deleting.deletion.canRetry, deleting.build.canRetry]).toEqual([true, false]);
     });
 
     it('unknown ontology', async () => {

@@ -36,23 +36,28 @@ const EMBEDDED = { total: 1, stored: 1, failed: 0, noProvider: false, errorCode:
 function apiProcess(url: string) {
   const prisma = new PrismaClient({ datasourceUrl: url });
   const db = prisma as unknown as PrismaService;
-  const state = { gate: Promise.resolve() };
+  const state = { gate: Promise.resolve(), reached: Promise.resolve(), arrive: () => {} };
+  /** A build stands here, with every write before it done, until it is released. */
+  const atGate = async () => {
+    state.arrive();
+    await state.gate;
+  };
   const neo = {
     fence: fakeGraphFence(),
     deleteGraph: jest.fn(async () => undefined),
     countNodes: jest.fn(async () => 0),
     loadGraph: jest.fn(async () => {
-      await state.gate;
+      await atGate();
       return { nodeCount: 3, relationshipCount: 1 };
     }),
     embedGraph: jest.fn(async () => {
-      await state.gate;
+      await atGate();
       return EMBEDDED;
     }),
   };
   const projection = {
     refresh: jest.fn(async (_id: string, _names?: unknown, hooks?: { onProjected?: () => void }) => {
-      await state.gate;
+      await atGate();
       hooks?.onProjected?.();
       return { embedding: EMBEDDED };
     }),
@@ -76,9 +81,12 @@ function apiProcess(url: string) {
   const hold = () => {
     let release!: () => void;
     state.gate = new Promise<void>((resolve) => (release = resolve));
+    state.reached = new Promise<void>((resolve) => (state.arrive = resolve));
     return release;
   };
-  return { prisma, neo, builds, service, idle, hold };
+  /** Resolves when a build has arrived at the gate of the last `hold`. */
+  const held = () => state.reached;
+  return { prisma, neo, builds, service, idle, hold, held };
 }
 
 describeIfDb('Ontology builds on PostgreSQL (integration)', () => {
@@ -129,13 +137,12 @@ describeIfDb('Ontology builds on PostgreSQL (integration)', () => {
     });
     return id;
   }
-  /** The process that builds it, held in the middle of a step, has given no sign of life for too long. */
+  /**
+   * The process that builds it, held in the middle of a step, has given no sign of life for too long.
+   * Only once it stands at the gate: before that it still writes, and a fresh heartbeat would undo this.
+   */
   const goSilent = async (ontologyId: string) => {
-    const inStep = async () => {
-      const build = await one.prisma.ontologyBuild.findUniqueOrThrow({ where: { ontologyId } });
-      return (build.steps as unknown as BuildStep[]).some((step) => step.state === 'running');
-    };
-    while (!(await inStep())) await new Promise((resolve) => setTimeout(resolve, 5));
+    await one.held();
     await one.prisma.ontologyBuild.update({ where: { ontologyId }, data: { heartbeatAt: new Date(Date.now() - CLAIM_STALE_MS - 1000) } });
   };
   const read = (id: string) => one.prisma.ontology.findUnique({ where: { id }, include: { build: true } });

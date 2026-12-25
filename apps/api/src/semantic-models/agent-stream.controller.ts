@@ -5,6 +5,7 @@ import { BaseCallbackHandler } from '@langchain/core/callbacks/base';
 import { Auth } from '../auth/decorators/auth.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { PERMISSIONS } from '../common/constants/roles.constants';
+import { openSseStream } from '../common/sse/sse-stream';
 import { AgentService } from './agent/agent.service';
 import { SemanticModelsService } from './semantic-models.service';
 import { RunUsageCounter } from './utils/run-usage';
@@ -231,27 +232,15 @@ export class AgentStreamController {
       }
 
       // 2. Hijack response for SSE streaming
-      res.hijack();
-      const raw = res.raw;
+      const { emit: send, end } = openSseStream(res);
 
-      // 3. Write SSE headers
-      raw.writeHead(200, {
-        'Content-Type': 'text/event-stream',
-        'Cache-Control': 'no-cache',
-        Connection: 'keep-alive',
-        'X-Accel-Buffering': 'no',
-      });
-
-      // 4. Create emit helper
+      // 3. Create emit helper
       const { service: runs, collect } = keepCheckedRelationships(this.semanticModelsService);
       const emit = (event: object) => {
         collect(event);
-        if (!raw.writableEnded) {
-          raw.write(`data: ${JSON.stringify(event)}\n\n`);
-        }
+        send(event);
       };
 
-      let keepAlive: ReturnType<typeof setInterval> | null = null;
       // SMQ.14: Cancel sets the run to `cancelled`; watch for it and abort the graph.
       // #819: `failed` while the graph runs: the run was ended as interrupted, so more model calls are wasted
       const abort = new AbortController();
@@ -287,7 +276,7 @@ export class AgentStreamController {
       };
 
       try {
-        // 5. Create agent graph — pass semanticModelsService and emit for per-table progress
+        // 4. Create agent graph — pass semanticModelsService and emit for per-table progress
         const { graph, initialState } = await this.agentService.createAgentGraph(
           selectionOfRun(run),
           userId,
@@ -300,17 +289,10 @@ export class AgentStreamController {
           regeneration,
         );
 
-        // 6. Start keep-alive heartbeat
-        keepAlive = setInterval(() => {
-          if (!raw.writableEnded) {
-            raw.write(': keep-alive\n\n');
-          }
-        }, 30_000);
-
-        // 7. Emit run_start
+        // 5. Emit run_start
         emit({ type: 'run_start' });
 
-        // 8. Stream graph execution
+        // 6. Stream graph execution
         const sseHandler = new SSEStreamHandler(
           emit,
           STEP_LABELS,
@@ -327,7 +309,7 @@ export class AgentStreamController {
         // Track the last node output for failedTables
         let lastOutput: Record<string, any> = {};
 
-        // 9. Process updates for step tracking
+        // 7. Process updates for step tracking
         for await (const data of stream) {
           if (abort.signal.aborted) break;
           const update = data as Record<string, any>;
@@ -359,11 +341,11 @@ export class AgentStreamController {
 
         clearInterval(cancelWatch);
 
-        // 10. Fetch updated run
+        // 8. Fetch updated run
         const updatedRun = await this.semanticModelsService.getRun(runId);
         const duration = Date.now() - startTime;
 
-        // 11. Final progress update
+        // 9. Final progress update
         await runs.updateRunProgress(runId, {
           currentStep: null,
           currentStepLabel: null,
@@ -379,7 +361,7 @@ export class AgentStreamController {
 
         await recordUsage();
 
-        // 12. SMQ.2: a model with a fatal issue ends in fail_run — the run is
+        // 10. SMQ.2: a model with a fatal issue ends in fail_run — the run is
         // failed, no model is saved. Tell the client with run_error.
         const report = (updatedRun as { report?: any }).report ?? null;
         if (updatedRun.status === 'cancelled') {
@@ -403,10 +385,8 @@ export class AgentStreamController {
           });
         }
 
-        if (keepAlive) clearInterval(keepAlive);
-        raw.end();
+        end();
       } catch (error: any) {
-        if (keepAlive) clearInterval(keepAlive);
         clearInterval(cancelWatch);
 
         if (abort.signal.aborted) {
@@ -416,7 +396,7 @@ export class AgentStreamController {
           this.logger.log(`Run ${runId} ended while it worked (${ended?.status ?? 'unknown'}); graph stopped`);
           if (ended?.status === 'failed') emitFailed(ended);
           else emitCancelled();
-          raw.end();
+          end();
           return;
         }
 
@@ -440,7 +420,7 @@ export class AgentStreamController {
           ...(error instanceof ContextExceedsModelWindowError ? { code: error.code, details: error.details } : {}),
         });
 
-        raw.end();
+        end();
       }
     } catch (error: any) {
       this.logger.error(`Agent stream setup failed for run ${runId}`, error.stack);

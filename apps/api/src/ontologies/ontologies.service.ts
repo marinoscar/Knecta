@@ -9,6 +9,8 @@ import {
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import type { Prisma } from '@prisma/client';
 import type { ManagedTransaction } from 'neo4j-driver';
+import { JobRunner } from '../common/jobs/job-runner';
+import { JOB_STARTER_SELECT, type JobStarter } from '../common/jobs/job-steps';
 import { PrismaService } from '../prisma/prisma.service';
 import { NeoOntologyService } from './neo-ontology.service';
 import { JoinPathResolverService } from './join-paths/join-path-resolver.service';
@@ -37,8 +39,10 @@ import { toDeletionView } from './deletion/deletion-steps';
 import { OntologyDeletionService } from './deletion/ontology-deletion.service';
 import { BuildClaimLostError, OntologyBuildRecorder, type BuildSnapshot } from './build/ontology-build-recorder';
 import {
+  ONTOLOGY_BUILD,
   ONTOLOGY_BUILDING,
   OntologyBuildService,
+  unrecordedJobs,
   type BuildClaim,
 } from './build/ontology-build.service';
 
@@ -52,7 +56,18 @@ const ONTOLOGY_VIEW_INCLUDE = {
   semanticModel: { select: { name: true, status: true } },
   benchmarkSuiteInstalls: { select: { suiteKey: true }, take: 1 },
   benchmarkGeneratedInstalls: { select: { suiteKey: true }, take: 1 },
-  build: { select: { kind: true, status: true, steps: true, report: true, startedAt: true, finishedAt: true } },
+  build: {
+    select: {
+      kind: true,
+      status: true,
+      steps: true,
+      report: true,
+      startedAt: true,
+      finishedAt: true,
+      updatedAt: true,
+      startedByUser: JOB_STARTER_SELECT,
+    },
+  },
   deletion: {
     select: {
       status: true,
@@ -60,7 +75,8 @@ const ONTOLOGY_VIEW_INCLUDE = {
       errorCode: true,
       startedAt: true,
       stoppedAt: true,
-      startedByUser: { select: { id: true, displayName: true, providerDisplayName: true } },
+      updatedAt: true,
+      startedByUser: JOB_STARTER_SELECT,
     },
   },
 } as const;
@@ -112,6 +128,7 @@ export class OntologiesService {
   private readonly logger = new Logger(OntologiesService.name);
   /** Ontologies whose background build is running in this process (#535). Tests wait for it to be empty. */
   private readonly runningBuilds = new Set<string>();
+  private readonly jobs: JobRunner;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -125,7 +142,9 @@ export class OntologiesService {
     @Optional() private readonly events?: EventEmitter2,
     @Optional() private readonly builds?: OntologyBuildService,
     @Optional() private readonly deletions?: OntologyDeletionService,
-  ) {}
+  ) {
+    this.jobs = builds?.jobs ?? unrecordedJobs();
+  }
 
   /**
    * List ontologies with pagination and filtering
@@ -211,7 +230,7 @@ export class OntologiesService {
    */
   async createInBackground(dto: CreateOntologyDto, userId: string) {
     const { ontology, model, sources, recorder } = await this.createRecord(dto, userId);
-    return this.inBackground(ontology, recorder, () => this.build(ontology, model, sources, userId, recorder));
+    return this.inBackground(ontology, recorder, ontology.build?.startedByUser, () => this.build(ontology, model, sources, userId, recorder));
   }
 
   /**
@@ -219,10 +238,15 @@ export class OntologiesService {
    * build as they are now. The build never rejects unhandled, and one that
    * throws leaves neither the row `creating` nor its record running.
    */
-  private inBackground(ontology: any, recorder: OntologyBuildRecorder, work: () => Promise<unknown>) {
+  private inBackground(
+    ontology: any,
+    recorder: OntologyBuildRecorder,
+    startedByUser: JobStarter | null | undefined,
+    work: () => Promise<unknown>,
+  ) {
     const id: string = ontology.id;
     this.runningBuilds.add(id);
-    const answer = this.mapOntology({ ...ontology, build: recorder.snapshot() });
+    const answer = this.mapOntology({ ...ontology, build: { ...recorder.snapshot(), updatedAt: new Date(), startedByUser } });
     const marked = async () => {
       try {
         await work();
@@ -239,12 +263,14 @@ export class OntologiesService {
         await recorder.finish(failed?.count ? 'failed' : 'partial');
       }
     };
-    void this.whileHeld(recorder, id, marked)
-      .catch((error) => {
-        if (error instanceof BuildClaimLostError) return;
-        this.logger.error(`Could not mark ontology ${id} failed (${errorClass(error)})`);
-      })
-      .finally(() => this.runningBuilds.delete(id));
+    this.jobs.start(ONTOLOGY_BUILD, recorder, () =>
+      this.whileHeld(recorder, id, marked)
+        .catch((error) => {
+          if (error instanceof BuildClaimLostError) return;
+          this.logger.error(`Could not mark ontology ${id} failed (${errorClass(error)})`);
+        })
+        .finally(() => this.runningBuilds.delete(id)),
+    );
     return answer;
   }
 
@@ -310,6 +336,7 @@ export class OntologiesService {
             status: true,
           },
         },
+        build: { select: { startedByUser: JOB_STARTER_SELECT } },
       },
     }).catch(async (error: unknown) => {
       // The model was deleted since it was read (#746): 404, not the database's error
@@ -679,7 +706,7 @@ export class OntologiesService {
   private startJob(job: BuildJob) {
     const full = job.from === 'load_graph';
     const ontology = { ...job.ontology, status: full ? 'creating' : 'ready', errorMessage: null };
-    return this.inBackground(ontology, job.recorder, () => (full ? this.runFullBuild(job) : this.runRetry(job)));
+    return this.inBackground(ontology, job.recorder, job.startedByUser, () => (full ? this.runFullBuild(job) : this.runRetry(job)));
   }
 
   /** 404 without the ontology, 400 without a semantic model to build from, 409 when the claim is refused. */
@@ -702,7 +729,7 @@ export class OntologiesService {
       data: { status: 'creating', errorMessage: null },
     });
     if (count === 0) throw new ConflictException({ code: ONTOLOGY_BUILDING, message: 'Ontology graph is already being built' });
-    return { recorder: OntologyBuildRecorder.unrecorded(id, kind, this.prisma), from: 'load_graph' };
+    return { recorder: OntologyBuildRecorder.unrecorded(id, kind, this.prisma), from: 'load_graph', startedByUser: null };
   }
 
   /** All five steps of a rebuild or a retry, and everything that follows a new graph. */
@@ -858,7 +885,7 @@ export class OntologiesService {
       nodeCount: ontology.nodeCount,
       relationshipCount: ontology.relationshipCount,
       errorMessage: ontology.errorMessage,
-      build: toBuildView(ontology.build),
+      build: toBuildView(ontology.build, ontology.status),
       deletion: toDeletionView(ontology.deletion),
       createdByUserId: ontology.createdByUserId,
       createdAt: ontology.createdAt,

@@ -3,6 +3,7 @@
  * (#747, #748). Steps hold keys, codes and counts only: never a chat title, a
  * question, a description, a value or a database message.
  */
+import { readSteps, toCount, type JobStarter } from '../../common/jobs/job-steps';
 import { isDeletionErrorCode, type DeletionErrorCode } from './deletion-error-code';
 
 /** In order. `take_out_of_use` deletes nothing, so it has no count. */
@@ -36,7 +37,8 @@ export interface DeletionRow {
   errorCode: string | null;
   startedAt: Date;
   stoppedAt: Date | null;
-  startedByUser?: { id: string; displayName: string | null; providerDisplayName: string | null } | null;
+  updatedAt?: Date;
+  startedByUser?: JobStarter | null;
 }
 
 /** `deletion` in the ontology responses. */
@@ -52,33 +54,27 @@ export interface DeletionView {
   startedAt: Date;
   startedBy: { id: string; displayName: string | null } | null;
   stoppedAt: Date | null;
+  /** This and the next two as in every job; absent when the row was read without `updatedAt`. */
+  updatedAt?: Date;
+  canCancel?: boolean;
+  canRetry?: boolean;
 }
+
+/** The view of a row read with `updatedAt`, as the routes do. */
+type FullDeletionView = DeletionView & Required<Pick<DeletionView, 'updatedAt' | 'canCancel' | 'canRetry'>>;
 
 export const initialDeletionSteps = (): DeletionStep[] =>
   DELETION_STEP_KEYS.map((key) => ({ key, state: 'waiting', done: 0, total: null, errorCode: null }));
-
-const toCount = (value: unknown): number =>
-  typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
 
 const codeOf = (value: unknown): DeletionErrorCode | null =>
   value === null || value === undefined ? null : isDeletionErrorCode(value) ? value : 'internal';
 
 /** The stored steps, always five and in order; an unknown state or code never leaves the API. */
-export function parseDeletionSteps(stored: unknown): DeletionStep[] {
-  const entries: unknown[] = Array.isArray(stored) ? stored : [];
-  return initialDeletionSteps().map((step) => {
-    const entry = entries.find((e) => (e as DeletionStep | null)?.key === step.key) as Record<string, unknown> | undefined;
-    if (!entry || !DELETION_STEP_STATES.includes(entry.state as DeletionStepState)) return step;
-    const done = toCount(entry.done);
-    return {
-      key: step.key,
-      state: entry.state as DeletionStepState,
-      done,
-      total: entry.total === null || entry.total === undefined ? null : Math.max(done, toCount(entry.total)),
-      errorCode: codeOf(entry.errorCode),
-    };
-  });
-}
+export const parseDeletionSteps = (stored: unknown): DeletionStep[] =>
+  readSteps(initialDeletionSteps(), stored, isDeletionErrorCode, DELETION_STEP_STATES).map((step) => ({
+    ...step,
+    total: step.total === null ? null : Math.max(step.done, step.total),
+  }));
 
 const change = (steps: DeletionStep[], key: DeletionStepKey, patch: (step: DeletionStep) => Partial<DeletionStep>): DeletionStep[] =>
   steps.map((step) => (step.key === key ? { ...step, ...patch(step) } : step));
@@ -101,8 +97,7 @@ export const failStep = (steps: DeletionStep[], key: DeletionStepKey, code: Dele
   change(steps, key, () => ({ state: 'failed', errorCode: code }));
 
 /** A continued deletion: what is done stays done, the rest waits with the counts it reached. */
-export const resumeSteps = (steps: DeletionStep[]): DeletionStep[] =>
-  steps.map((step) => (step.state === 'done' ? step : { ...step, state: 'waiting', errorCode: null }));
+export { resumeSteps } from '../../common/jobs/job-steps';
 
 /**
  * What is left to delete, counted before `delete_graph` and again when a
@@ -132,11 +127,13 @@ export function deletionStepIndex(steps: DeletionStep[]): number {
   return index >= 0 ? index + 1 : steps.length;
 }
 
-/** The API view of a stored deletion; null when the ontology is not being deleted. */
+/** The API view of a stored deletion; null when the ontology is not being deleted. It cannot be cancelled; one that stopped can go on. */
+export function toDeletionView(row: (DeletionRow & { updatedAt: Date }) | null | undefined): FullDeletionView | null;
+export function toDeletionView(row: DeletionRow | null | undefined): DeletionView | null;
 export function toDeletionView(row: DeletionRow | null | undefined): DeletionView | null {
   if (!row) return null;
   const steps = parseDeletionSteps(row.steps);
-  const { startedByUser: user } = row;
+  const { startedByUser: user, updatedAt } = row;
   return {
     status: row.status,
     percent: deletionPercent(steps),
@@ -147,5 +144,6 @@ export function toDeletionView(row: DeletionRow | null | undefined): DeletionVie
     startedAt: row.startedAt,
     startedBy: user ? { id: user.id, displayName: user.displayName ?? user.providerDisplayName } : null,
     stoppedAt: row.stoppedAt,
+    ...(updatedAt && { updatedAt, canCancel: false, canRetry: row.status === 'stopped' }),
   };
 }

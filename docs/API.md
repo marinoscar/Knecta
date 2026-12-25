@@ -2878,13 +2878,17 @@ Every ontology object also carries `deletion`: `null` unless the status is `dele
   "errorCode": null,
   "startedAt": "2026-12-24T10:00:00.000Z",
   "startedBy": { "id": "uuid", "displayName": "María López" },
-  "stoppedAt": null
+  "stoppedAt": null,
+  "updatedAt": "2026-12-24T10:00:21.000Z",
+  "canCancel": false,
+  "canRetry": false
 }
 ```
 
 - `status` is `running` or `stopped`. `errorCode` (of the deletion and of a `failed` step) is `graph_unavailable`, `database_error`, `internal` or `null`. `graph_unavailable` also covers a write of an earlier build that is still open in Neo4j; continue the deletion later.
 - `percent` is a whole number from 0 to 99: items deleted out of items counted before the first deletion. It never goes down, and it is never 100: when the last step ends the ontology is gone and `GET` answers **404**.
 - `done` and `total` count graph nodes, rows or chats. `total` is `null` until counted, and always for `take_out_of_use`. `stepIndex` is the 1-based step that runs or stopped.
+- `updatedAt` is the last progress or sign of life of the deletion. `canCancel` is always `false`. `canRetry` is `true` when `status` is `stopped`: [`POST .../deletion/continue`](#post-ontologiesiddeletioncontinue), which still needs `ontologies:delete`. `startedBy` here is `{ id, displayName }`, unlike `build.startedBy`.
 
 #### The `build` object (OB.4)
 
@@ -2906,7 +2910,11 @@ Every ontology object also carries `deletion`: `null` unless the status is `dele
     { "key": "project_concepts", "state": "waiting", "done": 0, "total": 0, "errorCode": null },
     { "key": "embed_concepts", "state": "waiting", "done": 0, "total": 0, "errorCode": null }
   ],
-  "report": null
+  "report": null,
+  "updatedAt": "2026-12-23T10:01:12.000Z",
+  "startedBy": { "id": "uuid", "name": "María López" },
+  "canCancel": false,
+  "canRetry": false
 }
 ```
 
@@ -2922,6 +2930,10 @@ Every ontology object also carries `deletion`: `null` unless the status is `dele
 | `steps[].done`, `.total` | Nodes for `load_graph`, texts for the two `embed_` steps, concepts for the other two. 0 while the total is not known |
 | `steps[].errorCode` | For `failed`: `graph_out_of_memory`, `graph_unavailable`, `embedding_failed`, `timeout`, `invalid_model`, `interrupted` or `internal`. For `skipped`: `no_embedding_provider` or `no_datasets`. Else `null` |
 | `report` | Result of a rebuild, see [POST /ontologies/:id/rebuild](#post-ontologiesidrebuild); `null` when there is none |
+| `updatedAt` | Last progress or sign of life of the build |
+| `startedBy` | `{ id, name }` of who started it; `null` when nobody is recorded or their name is not known |
+| `canCancel` | Always `false`: a build cannot be cancelled |
+| `canRetry` | `true` when `status` is `failed` or `partial` and the ontology is not being deleted: [`POST .../build/retry`](#post-ontologiesidbuildretry), which still needs `ontologies:write` |
 
 No step holds a provider or database message.
 
