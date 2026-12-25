@@ -27,7 +27,6 @@ import { CreateOntologyDto } from './dto/create-ontology.dto';
 import { OntologyQueryDto } from './dto/ontology-query.dto';
 import { UpdateOntologyDto } from './dto/update-ontology.dto';
 import { ValueIndexService } from './value-index/value-index.service';
-import { ValueIndexStatusDto } from './dto/value-index-status.dto';
 import { ApiTag } from '../openapi/api-tags';
 import { ApiData } from '../openapi/response-schema';
 import { OntologyGraphSchema, OntologyPageSchema, OntologyRdfSchema, OntologySchema, ValueIndexStatusSchema } from './ontologies.responses';
@@ -227,7 +226,7 @@ export class OntologiesController {
       'Starts a background job that reads the distinct values of low-cardinality text fields from the warehouse (read-only) and stores them for filter-literal matching. Returns the status with state "running"; poll GET /api/ontologies/:id/values. Requires ontologies:write.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiData(ValueIndexStatusSchema, { status: 202, description: 'Build started' })
+  @ApiData(ValueIndexStatusSchema, { status: 202, description: 'Refresh started' })
   @ApiResponse({ status: 400, description: 'Value index switched off, or ontology not ready' })
   @ApiResponse({ status: 403, description: 'Missing ontologies:write' })
   @ApiResponse({ status: 404, description: 'Ontology not found' })
