@@ -31,6 +31,25 @@ function settingsWith(valueIndex: Record<string, unknown> = {}) {
   return { getSettings: jest.fn().mockResolvedValue({ dataAgent: { valueIndex } }) };
 }
 
+/** The one row of `ontology_value_refreshes`, kept in memory. */
+function valueRefreshRow() {
+  let row: any = null;
+  return {
+    findMany: jest.fn(async () => (row?.status === 'running' ? [row] : [])),
+    findUnique: jest.fn(async () => row),
+    updateMany: jest.fn(async ({ where, data }: any) => {
+      const held = row && (where.claimToken ? where.claimToken === row.claimToken : row.status !== 'running');
+      if (held) row = { ...row, ...data, updatedAt: new Date() };
+      return { count: held ? 1 : 0 };
+    }),
+    createMany: jest.fn(async ({ data }: any) => {
+      if (row) return { count: 0 };
+      row = { ...data, updatedAt: new Date() };
+      return { count: 1 };
+    }),
+  };
+}
+
 function makePrisma() {
   const prisma: any = {
     ontology: { findUnique: jest.fn() },
@@ -45,6 +64,7 @@ function makePrisma() {
       upsert: jest.fn().mockReturnValue('stats.upsert'),
       findMany: jest.fn().mockResolvedValue([]),
     },
+    ontologyValueRefresh: valueRefreshRow(),
     $transaction: jest.fn(async (work: any) =>
       // The row lock of a write reads the status of the ontology
       typeof work === 'function' ? work({ ...prisma, $queryRaw: jest.fn(async () => [{ status: 'ready' }]) }) : [],
