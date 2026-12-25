@@ -693,6 +693,8 @@ export interface DataAgentMessageMetadata {
   cannotAnswer?: CannotAnswerArtifact;
   /** Fan-out guard classification per SQL step (DA2.8); also in `joinPlan.steps[].fanOut`. */
   fanOut?: Array<{ stepId: number; classification: FanOutClass; measureDatasets: string[]; reasons: string[] }>;
+  /** Whether the message replied to a clarification, and the rounds of its chain (#850); never the text. */
+  resolvedQuestion?: { isReply: boolean; rounds: number };
   revisionsUsed: number;
   durationMs?: number;
   startedAt?: number;
