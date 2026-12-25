@@ -11,7 +11,9 @@ import { DataAgentTracer } from '../utils/data-agent-tracer';
 import { ANSWER_FALLBACK_CAVEAT, ANSWER_REWRITTEN_CAVEAT } from '../utils/result-caveats';
 import { StubChatModel } from '../utils/__tests__/stub-chat-model';
 import { ResearchBudget } from './budget';
-import { createResearchReportNode, type ResearchReportInput } from './report.node';
+import { buildReportPrompt, type ReportPromptFinding, type ReportPromptInput } from './prompts/report.prompt';
+import { createResearchReportNode, findingIsOrdered, type ResearchReportInput } from './report.node';
+import { buildValueSlots } from './report/value-slots';
 import type { Finding, ResearchBrief, ResearchFindingRaw, ResearchLimits } from './types';
 
 const LIMITS: ResearchLimits = {
@@ -454,5 +456,244 @@ describe('research report node (DA4.14)', () => {
     const rows = await run(() => cutAfter('Revenue was 987,654 in total.'));
     expect(rows.report.writer).toBe('rows');
     expect(rows.caveats).not.toContain(CUT);
+  });
+});
+
+// ─── A result shown in part (#960) ───
+
+const SUPPLIER_COLUMNS = ['supplier', 'cost'];
+const supplierRows = (n: number) =>
+  Array.from({ length: n }, (_, i) => [`Supplier ${String(i + 1).padStart(2, '0')}`, (n - i) * 1000]);
+const ORDERED_SQL = 'SELECT supplier, SUM(cost) AS cost FROM orders GROUP BY supplier ORDER BY cost DESC';
+const UNORDERED_SQL = 'SELECT supplier, SUM(cost) AS cost FROM orders GROUP BY supplier';
+
+function supplierRaw(n: number, sql: string, over: { truncated?: boolean } = {}): ResearchFindingRaw {
+  return raw('f1', BRIEF.subQuestions[0], {
+    querySpecs: [{ stepId: 1, fullSql: sql } as any],
+    stepResults: [{ stepId: 1, description: 'Cost by supplier', strategy: 'sql', sqlResult: { rowCount: n, columns: SUPPLIER_COLUMNS, data: '' } }],
+    resultData: { 1: { columns: SUPPLIER_COLUMNS, rows: supplierRows(n), rowCount: n, truncated: over.truncated ?? false } },
+  });
+}
+
+describe('findingIsOrdered (#960)', () => {
+  it('reads the statement of the last step with rows', () => {
+    expect(findingIsOrdered(supplierRaw(36, ORDERED_SQL))).toBe(true);
+    expect(findingIsOrdered(supplierRaw(36, UNORDERED_SQL))).toBe(false);
+
+    const first = supplierRaw(36, ORDERED_SQL);
+    const two = {
+      ...first,
+      querySpecs: [...first.querySpecs, { stepId: 2, fullSql: UNORDERED_SQL } as any],
+      stepResults: [...first.stepResults, { ...first.stepResults[0], stepId: 2 }],
+      resultData: { 1: first.resultData[1], 2: first.resultData[1] },
+    };
+    expect(findingIsOrdered(two)).toBe(false);
+  });
+
+  it('reads the repaired statement of a repaired step, not the planned one', () => {
+    for (const [planned, repaired, expected] of [
+      [UNORDERED_SQL, ORDERED_SQL, true],
+      [ORDERED_SQL, UNORDERED_SQL, false],
+    ] as const) {
+      const r = supplierRaw(36, planned);
+      r.stepResults = [{ ...r.stepResults[0], repairedSql: repaired }];
+      expect(findingIsOrdered(r)).toBe(expected);
+    }
+  });
+
+  it('reads with the dialect of the executed query, and tries every grammar without one', () => {
+    // TOP is read by the SQL Server grammar and not by the PostgreSQL one
+    const sql = 'SELECT TOP 40 supplier, cost FROM orders ORDER BY cost DESC';
+    const r = supplierRaw(36, sql);
+    expect(findingIsOrdered(r)).toBe(true);
+    expect(findingIsOrdered({ ...r, executedQueries: [{ sql, dialect: 'sqlserver' } as any] })).toBe(true);
+    expect(findingIsOrdered({ ...r, executedQueries: [{ sql, dialect: 'postgresql' } as any] })).toBe(false);
+  });
+
+  it('reads the DuckDB statement of a combined finding', () => {
+    const combined = (sql: string) => ({
+      // The step's own statement says the opposite: it is not the one read
+      ...supplierRaw(36, sql === ORDERED_SQL ? UNORDERED_SQL : ORDERED_SQL),
+      engine: 'duckdb' as const,
+      combine: { mode: 'duckdb' as const, inputs: [], query: { sql, engine: 'duckdb', dialect: 'duckdb' } as any },
+    });
+    expect(findingIsOrdered(combined(ORDERED_SQL))).toBe(true);
+    expect(findingIsOrdered(combined(UNORDERED_SQL))).toBe(false);
+    expect(findingIsOrdered({ ...combined(ORDERED_SQL), combine: { mode: 'duckdb', inputs: [] } })).toBe(false);
+  });
+
+  it('is false with no finding, no rows, no statement or one that cannot be read', () => {
+    expect(findingIsOrdered(undefined)).toBe(false);
+    expect(findingIsOrdered(raw('f1', BRIEF.subQuestions[0]))).toBe(false);
+    expect(findingIsOrdered(supplierRaw(36, ''))).toBe(false);
+    expect(findingIsOrdered(supplierRaw(36, 'this is not sql ORDER BY'))).toBe(false);
+  });
+});
+
+describe('report prompt for a result shown in part (#960)', () => {
+  function promptFinding(n: number, over: Partial<ReportPromptFinding> = {}, truncated = false): ReportPromptFinding {
+    const id = over.id ?? 'f1';
+    return {
+      id,
+      subQuestionId: 'sq1',
+      text: 'Cost per supplier',
+      purpose: 'the main figure',
+      status: 'confirmed',
+      columns: SUPPLIER_COLUMNS,
+      rowCount: n,
+      slots: buildValueSlots({ findingId: id, data: { columns: SUPPLIER_COLUMNS, rows: supplierRows(n), rowCount: n, truncated } }),
+      caveats: [],
+      ...over,
+    };
+  }
+  const promptOf = (...findings: ReportPromptFinding[]) => {
+    const input: ReportPromptInput = {
+      question: 'Which suppliers cost most?',
+      brief: BRIEF,
+      findings,
+      unanswered: [],
+      assumptions: [],
+      caveats: [],
+      definitions: [],
+      stoppedLine: null,
+    };
+    return buildReportPrompt(input);
+  };
+  /** The lines that speak of a ranking. */
+  const rankingLines = (prompt: string) => prompt.split('\n').filter((l) => /\b(largest|top|highest)\b/i.test(l));
+  const RULES = '## Rules for a result shown in part';
+
+  it('not sorted: forbids "largest" and "top", and allows them nowhere', () => {
+    const prompt = promptOf(promptFinding(36, { ordered: false }));
+
+    expect(prompt).toContain('the first 10 of 36 rows');
+    expect(prompt).toContain('The other 26 rows are not shown: {{f1.rows.not_shown}}.');
+    expect(prompt).toContain('Row order: not sorted. The statement does not sort its rows');
+    expect(prompt).toContain(RULES);
+    expect(rankingLines(prompt)).toEqual([
+      expect.stringContaining('do not call any row the largest, top, highest, first, leading, smallest or lowest, and do not rank the rows'),
+    ]);
+    expect(prompt).not.toContain('you may rank the listed rows');
+    // No row past the head reaches the prompt
+    expect(prompt).toContain('Supplier 10');
+    expect(prompt).not.toContain('Supplier 11');
+    expect(prompt).not.toContain('{{f1.r11.');
+  });
+
+  it('a finding with no `ordered` flag is treated as not sorted', () => {
+    expect(promptOf(promptFinding(36))).toContain('Row order: not sorted');
+  });
+
+  it('sorted: allows r1 to be called the largest', () => {
+    const prompt = promptOf(promptFinding(36, { ordered: true }));
+
+    expect(prompt).toContain('Row order: sorted. The statement sorts its rows');
+    expect(prompt).toContain('you may rank the listed rows in the order given, and call r1 the largest, top or highest');
+    expect(prompt).not.toContain('Row order: not sorted');
+    expect(prompt).not.toContain('do not rank the rows');
+  });
+
+  it('one finding of each kind: each rule names its own row order', () => {
+    const prompt = promptOf(promptFinding(36, { ordered: true }), promptFinding(36, { id: 'f2', ordered: false }));
+    expect(prompt).toContain('- "Row order: sorted": you may rank');
+    expect(prompt).toContain('- "Row order: not sorted": do not call');
+  });
+
+  it('a result cut at its row cap says that more rows exist', () => {
+    const prompt = promptOf(promptFinding(36, { ordered: true }, true));
+    expect(prompt).toContain('the first 10 of the 36 rows returned');
+    expect(prompt).toContain('The result was cut at its row cap, so more rows exist than were returned: say so.');
+    expect(prompt).not.toContain('{{f1.cost.sum}}');
+  });
+
+  it('20 rows or fewer: nothing about a result shown in part, whatever `ordered` says', () => {
+    const prompt = promptOf(promptFinding(20));
+
+    for (const text of [RULES, 'Rows shown in part', 'Row order', 'rows.not_shown', 'rows.count']) {
+      expect(prompt).not.toContain(text);
+    }
+    expect(rankingLines(prompt)).toEqual([]);
+    expect(prompt.endsWith('Do not add a caveats section: code lists the caveats.')).toBe(true);
+    expect(promptOf(promptFinding(20, { ordered: true }))).toBe(prompt);
+    expect(promptOf(promptFinding(20, { ordered: false }))).toBe(prompt);
+    // Every cell, as before
+    expect(prompt).toContain('{{f1.r20.supplier}} = Supplier 20');
+  });
+});
+
+describe('research report node, a ranked result of 36 rows (#960)', () => {
+  let events: Array<Record<string, any>>;
+  let tracer: DataAgentTracer;
+  const emit = (e: Record<string, any>) => events.push(e);
+
+  beforeEach(() => {
+    events = [];
+    tracer = new DataAgentTracer('msg-1', 'anthropic', 'claude', 0, emit as any);
+  });
+
+  const F = { ...F1, columns: SUPPLIER_COLUMNS, rowCount: 36 };
+  const ranked = (sql = ORDERED_SQL, truncated = false) =>
+    input({ question: 'Which suppliers cost most?', findings: [F], findingsRaw: [supplierRaw(36, sql, { truncated })] });
+  const report = (paragraph: string) =>
+    ['{{f1.r1.supplier}} cost the most.', '', '## What we found', '', `[f1] ${paragraph}`, '', '## Assumptions', '', '- None'].join('\n');
+  const PARAGRAPH =
+    '{{f1.r1.supplier}} is the largest at {{f1.r1.cost}}, then {{f1.r2.supplier}}. {{f1.rows.not_shown}} of {{f1.rows.count}} suppliers are not shown.';
+  const CAVEAT = 'Finding f1: the report could name only the first 10 of the 36 rows of its result; the other 26 are not named.';
+  const run = (text: string, data = ranked()) =>
+    createResearchReportNode({ llm: new StubChatModel({ replies: {}, text }), emit, tracer })(data);
+
+  it('names the first row through its slot, states the rows not shown, and adds the caveat', async () => {
+    const out = await run(report(PARAGRAPH));
+
+    expect(out.report.writer).toBe('model');
+    const found = out.report.answer.split('## What we found')[1].split('## Assumptions')[0];
+    expect(found).toContain('Supplier 01 is the largest at 36,000, then Supplier 02.');
+    expect(found).toContain('26 of 36 suppliers are not shown.');
+    expect(out.report.findings[0].statement).toContain('Supplier 01');
+    expect(out.report.slots).toEqual({ placed: 6, unknown: 0 });
+    // The answer numbers check passes: every figure is a slot
+    expect(out.report.answerCheck).toEqual({ outcome: 'ok', cited: 0, supported: 0 });
+    expect(out.report.findings[0].evidence.checks.find((c) => c.name === 'answer_numbers')!.outcome).toBe('ok');
+    expect(out.report.findings[0].status).toBe('confirmed');
+    expect(out.caveats).toContain(CAVEAT);
+
+    const prompt = tracer.getTraces()[0].promptMessages[0].content;
+    expect(prompt).toContain('{{f1.r1.supplier}} = Supplier 01');
+    expect(prompt).toContain('Row order: sorted');
+    expect(prompt).not.toContain('Supplier 11');
+    expect(prompt).not.toContain('ORDER BY');
+  });
+
+  it('tells the writer that rows of an unsorted statement cannot be ranked', async () => {
+    await run(report(PARAGRAPH), ranked(UNORDERED_SQL));
+    expect(tracer.getTraces()[0].promptMessages[0].content).toContain('Row order: not sorted');
+  });
+
+  it('a slot id of a row that is not listed is left out and flagged', async () => {
+    const out = await run(report('{{f1.r11.supplier}} is next.'));
+    expect(out.report.answer).not.toContain('Supplier 11');
+    expect(out.report.slots.unknown).toBe(1);
+  });
+
+  it('a result cut at its row cap: a typed figure of a listed row is supported, and the caveat says "returned"', async () => {
+    const out = await run(report('{{f1.r1.supplier}} is the largest at 36,000.'), ranked(ORDERED_SQL, true));
+    expect(out.report.answerCheck).toEqual({ outcome: 'ok', cited: 1, supported: 1 });
+    expect(out.caveats).toContain(
+      'Finding f1: the report could name only the first 10 of the 36 rows returned; the other 26 are not named.',
+    );
+  });
+
+  it('the row fallback has no such caveat: it lists the rows itself', async () => {
+    const out = await run(report('The total was 987,654,321.'));
+    expect(out.report.writer).toBe('rows');
+    expect(out.caveats.some((c) => c.includes('could name only the first'))).toBe(false);
+  });
+
+  it('a result of 20 rows has no caveat', async () => {
+    const out = await run(
+      report('{{f1.r1.supplier}} is the largest.'),
+      input({ findings: [{ ...F, rowCount: 20 }], findingsRaw: [supplierRaw(20, ORDERED_SQL)] }),
+    );
+    expect(out.caveats.some((c) => c.includes('could name only the first'))).toBe(false);
   });
 });
