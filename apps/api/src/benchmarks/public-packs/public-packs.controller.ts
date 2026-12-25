@@ -9,7 +9,7 @@ import { SuiteKeyParamDto } from '../suites/dto/suite-key.dto';
 import { PublicPackService } from './public-pack.service';
 import { ApiTag } from '../../openapi/api-tags';
 import { ApiData } from '../../openapi/response-schema';
-import { PublicPackInstallStartedSchema, PublicPackSchema, PublicPackUninstalledSchema } from './public-packs.responses';
+import { PublicPackInstallStartedSchema, PublicPackSchema, PublicPackUninstallStartedSchema } from './public-packs.responses';
 
 /** Body of `POST /api/benchmarks/public-packs/:key/install`. */
 export const installPublicPackSchema = z
@@ -67,7 +67,7 @@ export class PublicPacksController {
   })
   @ApiParam({ name: 'key', type: String, example: 'bird-minidev' })
   @ApiBody({ schema: { type: 'object', required: ['acknowledgeSourceAndLicence'], properties: { acknowledgeSourceAndLicence: { type: 'boolean', enum: [true] }, sampleSize: { type: 'integer', nullable: true, example: 150 } } } })
-  @ApiData(PublicPackInstallStartedSchema, { status: 202, description: '{ key, status, started, sampleSize }' })
+  @ApiData(PublicPackInstallStartedSchema, { status: 202, description: '{ key, status, started, sampleSize, progress }' })
   @ApiResponse({ status: 409, description: 'CHECKSUM_UNKNOWN, SUPPLIED_FILE_MISSING or SUITE_BUSY' })
   async install(@Param() params: SuiteKeyParamDto, @Body() body: unknown, @CurrentUser() user: RequestUser) {
     const parsed = installPublicPackSchema.safeParse(body ?? {});
@@ -91,9 +91,8 @@ export class PublicPacksController {
   })
   @ApiParam({ name: 'key', type: String, example: 'bird-minidev' })
   @ApiQuery({ name: 'deleteFiles', required: false, type: Boolean })
-  @ApiResponse({ status: 202, description: '{ key, status: uninstalling, started, deleteFiles, progress }' })
   @ApiResponse({ status: 409, description: 'SUITE_BUSY, BENCHMARK_RUNNING, CONNECTION_IN_USE (another semantic model uses its connection) or SEMANTIC_MODEL_IN_USE (someone built another ontology on the generated model); nothing is removed' })
-  @ApiData(PublicPackUninstalledSchema, { description: 'Whether the pack was uninstalled and its files deleted' })
+  @ApiData(PublicPackUninstallStartedSchema, { status: 202, description: '{ key, status, started, deleteFiles, progress }, status uninstalling' })
   async uninstall(@Param() params: SuiteKeyParamDto, @Query('deleteFiles') deleteFiles: string | undefined, @CurrentUser() user: RequestUser) {
     return this.service.uninstall(params.key, user, { deleteFiles: deleteFiles === 'true' });
   }

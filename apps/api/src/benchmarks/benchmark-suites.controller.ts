@@ -1,9 +1,8 @@
 import { BadRequestException, Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, Post, Query } from '@nestjs/common';
-import { ApiBody, ApiExtraModels, ApiOperation, ApiParam, ApiQuery, ApiResponse, getSchemaPath } from '@nestjs/swagger';
+import { ApiBody, ApiOperation, ApiParam, ApiQuery, ApiResponse } from '@nestjs/swagger';
 import type { ZodTypeAny, z } from 'zod';
 import { Auth } from '../auth/decorators/auth.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
-import { JobProgressDto } from '../common/jobs/job-progress.dto';
 import { PERMISSIONS } from '../common/constants/roles.constants';
 import type { RequestUser } from '../auth/interfaces/authenticated-user.interface';
 import { SuiteInstallService } from './suites/suite-install.service';
@@ -14,19 +13,7 @@ import { generateSemanticsSchema, restoreSuiteSchema } from './suites/dto/genera
 import { GeneratedSemanticsService } from './generated/generated-semantics.service';
 import { ApiTag } from '../openapi/api-tags';
 import { ApiData } from '../openapi/response-schema';
-import { BenchmarkSuiteDetailSchema, BenchmarkSuiteSchema, GeneratedSemanticsRemovedSchema, GeneratedSemanticsSchema, GeneratedSemanticsStartedSchema, SuiteChangesSchema, SuiteInstallStatusSchema, SuiteQuestionsSchema, SuiteUninstalledSchema } from './benchmarks.responses';
-
-/** The answer of an operation on a suite; the shape of `install` is that of GET. */
-const suiteOperationSchema = () => ({
-  type: 'object',
-  required: ['key', 'status', 'progress', 'install'],
-  properties: {
-    key: { type: 'string', example: 'knecta-fixture' },
-    status: { type: 'string', example: 'installing' },
-    progress: { nullable: true, allOf: [{ $ref: getSchemaPath(JobProgressDto) }] },
-    install: { type: 'object' },
-  },
-});
+import { BenchmarkSuiteDetailSchema, BenchmarkSuiteSchema, GeneratedSemanticsSchema, GeneratedSemanticsStartedSchema, SuiteChangesSchema, SuiteInstallStatusSchema, SuiteQuestionsSchema } from './benchmarks.responses';
 
 /** An optional JSON body: absent is `{}`; anything else must match the schema (400 otherwise). */
 function optionalBody<S extends ZodTypeAny>(schema: S, body: unknown): z.infer<S> {
@@ -117,7 +104,7 @@ export class BenchmarkSuitesController {
       'Creates the suite database, its read-only login and connection, the gold semantic model, the ontology (switched off in the Data Agent), the value index and the verified examples. Poll GET /api/benchmarks/suites/:key. Idempotent: a ready install is left unchanged; a failed one is retried. Audited as benchmark.suite_installed. Also needs `ontologies:write`.',
   })
   @ApiParam({ name: 'key', type: String, example: 'knecta-fixture' })
-  @ApiData(SuiteInstallStatusSchema, { status: 202, description: '{ key, status, install }' })
+  @ApiData(SuiteInstallStatusSchema, { status: 202, description: '{ key, status, progress, install }' })
   @ApiResponse({ status: 403, description: 'Missing benchmarks:run or ontologies:write' })
   @ApiResponse({ status: 404, description: 'Unknown suite' })
   @ApiResponse({ status: 409, description: 'The suite is busy (SUITE_BUSY)' })
@@ -133,7 +120,7 @@ export class BenchmarkSuitesController {
     description: 'Reloads schema and data, records the data fingerprint and rebuilds the value index. Semantics are not touched. Also needs `ontologies:write`.',
   })
   @ApiParam({ name: 'key', type: String, example: 'knecta-fixture' })
-  @ApiData(SuiteInstallStatusSchema, { status: 202, description: '{ key, status, install }' })
+  @ApiData(SuiteInstallStatusSchema, { status: 202, description: '{ key, status, progress, install }' })
   @ApiResponse({ status: 403, description: 'Missing benchmarks:run or ontologies:write' })
   @ApiResponse({ status: 404, description: 'Unknown or not installed suite' })
   @ApiResponse({ status: 409, description: 'A benchmark on the suite is live (BENCHMARK_RUNNING) or the suite is busy (SUITE_BUSY)' })
@@ -151,7 +138,7 @@ export class BenchmarkSuitesController {
   })
   @ApiParam({ name: 'key', type: String, example: 'knecta-fixture' })
   @ApiBody({ required: false, schema: { type: 'object', properties: { removeGenerated: { type: 'boolean' } } } })
-  @ApiData(SuiteInstallStatusSchema, { status: 202, description: '{ key, status, install }' })
+  @ApiData(SuiteInstallStatusSchema, { status: 202, description: '{ key, status, progress, install }' })
   @ApiResponse({ status: 403, description: 'Missing benchmarks:run or ontologies:write' })
   @ApiResponse({ status: 404, description: 'Unknown or not installed suite' })
   @ApiResponse({ status: 409, description: 'A benchmark on the suite is queued or running (BENCHMARK_RUNNING), the suite is busy, or, with removeGenerated, someone built another ontology on the generated model (SEMANTIC_MODEL_IN_USE; nothing is changed)' })
@@ -200,7 +187,7 @@ export class BenchmarkSuitesController {
       'Deletes the generated semantic model and its ontology (Neo4j graph included) in the background. Poll GET .../generated: status uninstalling, then none, or ready or failed when it did not finish; the same request goes on. Audited as benchmark.suite_generated_removed.',
   })
   @ApiParam({ name: 'key', type: String, example: 'knecta-fixture' })
-  @ApiData(GeneratedSemanticsRemovedSchema, { description: '{ key, removed }' })
+  @ApiData(GeneratedSemanticsSchema, { status: 202, description: 'Generated variant: status uninstalling, or none when there was nothing to remove' })
   @ApiResponse({ status: 404, description: 'Unknown or not installed suite' })
   @ApiResponse({ status: 409, description: 'Generating or already being removed (SUITE_BUSY), a benchmark is live (BENCHMARK_RUNNING), or someone built another ontology on the generated model (SEMANTIC_MODEL_IN_USE; nothing is removed)' })
   async removeGenerated(@Param() params: SuiteKeyParamDto, @CurrentUser() user: RequestUser) {
@@ -216,7 +203,7 @@ export class BenchmarkSuitesController {
       'Drops the suite database and its read-only login, deletes the connection, semantic model and ontology (Neo4j graph included), and the generated variant. Benchmark results are kept. Poll GET /api/benchmarks/suites/:key: state uninstalling, then not_installed, or failed; the same request goes on with what is left. Audited as benchmark.suite_uninstalled.',
   })
   @ApiParam({ name: 'key', type: String, example: 'knecta-fixture' })
-  @ApiData(SuiteUninstalledSchema, { description: '{ key, uninstalled: true }' })
+  @ApiData(SuiteInstallStatusSchema, { status: 202, description: '{ key, status, progress, install }, status uninstalling' })
   @ApiResponse({ status: 404, description: 'Unknown or not installed suite' })
   @ApiResponse({ status: 409, description: 'A benchmark on the suite is live, the suite is busy, another semantic model uses its connection (CONNECTION_IN_USE), or someone built another ontology on its model (SEMANTIC_MODEL_IN_USE); nothing is removed' })
   async uninstall(@Param() params: SuiteKeyParamDto, @CurrentUser() user: RequestUser) {

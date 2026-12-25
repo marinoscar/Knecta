@@ -1,6 +1,11 @@
 import { randomBytes } from 'crypto';
 import request from 'supertest';
 import { systemSettingsSchema } from '../../src/common/schemas/settings.schema';
+import { ComponentChecksService } from '../../src/benchmarks/checks/component-checks.service';
+import { GeneratedSemanticsService } from '../../src/benchmarks/generated/generated-semantics.service';
+import { PublicPackService } from '../../src/benchmarks/public-packs/public-pack.service';
+import { SuiteInstallService } from '../../src/benchmarks/suites/suite-install.service';
+import { SuiteRegistry } from '../../src/benchmarks/suites/suite-registry';
 import { JOB_COLUMNS } from '../../src/common/jobs/job-columns';
 import { DEFAULT_SYSTEM_SETTINGS, DEFAULT_USER_SETTINGS } from '../../src/common/types/settings.types';
 import { buildOpenApiDocument } from '../../src/openapi/openapi-document';
@@ -9,7 +14,7 @@ import { authHeader, createMockAdminUser, type TestUser } from '../helpers/auth-
 import { prismaRow } from '../helpers/prisma-row.helper';
 import { ResponseSchemas } from '../helpers/response-schema.helper';
 import { closeTestApp, createTestApp, type TestContext } from '../helpers/test-app.helper';
-import { resetPrismaMock } from '../mocks/prisma.mock';
+import { mockPrismaTransaction, resetPrismaMock } from '../mocks/prisma.mock';
 
 const ID = '123e4567-e89b-42d3-a456-426614174000';
 const OTHER = '123e4567-e89b-42d3-a456-426614174999';
@@ -53,10 +58,10 @@ describe('Real responses match the API reference', () => {
     method: 'get' | 'post' | 'patch' | 'delete',
     path: string,
     status: number,
-    { params = {}, body, credential = authHeader(admin.accessToken) }: { params?: Record<string, string>; body?: object; credential?: object } = {},
+    { params = {}, query = '', body, credential = authHeader(admin.accessToken) }: { params?: Record<string, string>; query?: string; body?: object; credential?: object } = {},
   ) {
     const url = path.replace(/\{(\w+)\}/g, (_, name) => params[name]);
-    const response = await request(context.app.getHttpServer())[method](url).set(credential as any).send(body);
+    const response = await request(context.app.getHttpServer())[method](url + query).set(credential as any).send(body);
     expect({ status: response.status, body: response.status === status ? undefined : response.body }).toEqual({ status, body: undefined });
     expect(schemas.problems(method, path, status, response.status === 204 ? response.text : response.body)).toEqual([]);
     return response.body;
@@ -294,6 +299,161 @@ describe('Real responses match the API reference', () => {
     it('connected apps', async () => {
       db.oAuthGrant.findMany.mockResolvedValue([prismaRow('OAuthGrant', { userId: admin.id, client: prismaRow('OAuthClient') })]);
       expect((await matches('get', '/api/oauth/grants', 200)).data).toHaveLength(1);
+    });
+  });
+
+  describe('benchmarks', () => {
+    const KEY = 'knecta-fixture';
+    const PACK = 'bird-minidev';
+    const starter = { id: OTHER, displayName: 'Lucía Herrera', providerDisplayName: null };
+    const by = { id: OTHER, name: 'Lucía Herrera' };
+    const step = (key: string) => ({ key, state: 'running', done: 1, total: 3, errorCode: null });
+    const job = (slot: string, kind: string, key: string) =>
+      heldRow('BenchmarkSuiteJob', { slot, kind, status: 'running', steps: [step(key)], startedByUser: starter });
+    const install = (values = {}) => {
+      const version = String(context.app.get(SuiteRegistry).getManifest(KEY).version);
+      return prismaRow('BenchmarkSuiteInstall', { id: ID, suiteKey: KEY, suiteVersion: version, status: 'ready', generatedStatus: 'none', connectionId: ID, databaseName: 'fixture', jobs: [], ...values });
+    };
+    /** The answer is under test: nothing may reach a real database behind it. */
+    const doNothing = (service: any, work: string) =>
+      jest.spyOn(context.app.get<any>(service), work).mockImplementation(async (...args: any[]) => {
+        await args.find((arg) => typeof arg?.end === 'function').end('completed');
+      });
+
+    beforeEach(() => {
+      mockPrismaTransaction();
+      db.auditEvent.create.mockResolvedValue({});
+      db.benchmark.count.mockResolvedValue(0);
+      db.benchmarkSuiteInstall.updateMany.mockResolvedValue({ count: 1 });
+      db.benchmarkSuiteJob.updateMany.mockResolvedValue({ count: 1 });
+      db.benchmarkSuiteJob.create.mockImplementation(async ({ data }: any) => heldRow('BenchmarkSuiteJob', { ...data, startedByUser: starter }));
+    });
+
+    afterEach(async () => {
+      for (const service of [SuiteInstallService, GeneratedSemanticsService, PublicPackService, ComponentChecksService]) {
+        for (const key of [KEY, PACK]) await context.app.get<any>(service).waitForIdle(key);
+      }
+      jest.restoreAllMocks();
+    });
+
+    it('suites, none installed and one being uninstalled', async () => {
+      db.ontology.findMany.mockResolvedValue([]);
+      db.benchmarkSuiteInstall.findMany.mockResolvedValue([install({ status: 'uninstalling', jobs: [job('suite', 'uninstall', 'delete_model')] })]);
+      const { data } = await matches('get', '/api/benchmarks/suites', 200);
+      expect(data.find((s: any) => s.key === KEY)).toMatchObject({ state: 'uninstalling', progress: { kind: 'uninstall', startedBy: by } });
+      expect(data.some((s: any) => s.state === 'not_installed' && s.progress === null)).toBe(true);
+    });
+
+    it('a suite, with a job and without', async () => {
+      const get = () => matches('get', '/api/benchmarks/suites/{key}', 200, { params: { key: KEY } });
+      db.semanticModel.findUnique.mockResolvedValue(model());
+      db.dataAgentVerifiedQuery.findMany.mockResolvedValue([]);
+      db.ontology.findUnique.mockResolvedValue(ontology());
+      db.ontologyFieldValueStat.findMany.mockResolvedValue([]);
+      db.ontologyFieldValue.count.mockResolvedValue(0);
+      db.benchmarkSuiteInstall.findUnique.mockResolvedValue(
+        install({ semanticModelId: ID, ontologyId: ID, generatedStatus: 'uninstalling', jobs: [job('suite', 'reload_data', 'load_data')] }),
+      );
+      expect((await get()).data).toMatchObject({ progress: { kind: 'reload_data', status: 'running' }, install: { generated: { status: 'uninstalling' } } });
+      db.benchmarkSuiteInstall.findUnique.mockResolvedValue(null);
+      expect((await get()).data).toMatchObject({ state: 'not_installed', progress: null });
+    });
+
+    it.each([
+      ['post', '/api/benchmarks/suites/{key}/install', 'runInstall', 'installing', 'install'],
+      ['post', '/api/benchmarks/suites/{key}/reload-data', 'runReload', 'reloading', 'reload_data'],
+      ['post', '/api/benchmarks/suites/{key}/restore', 'runRestore', 'restoring', 'restore'],
+      ['delete', '/api/benchmarks/suites/{key}', 'runUninstall', 'uninstalling', 'uninstall'],
+    ] as const)('%s %s', async (method, path, work, status, kind) => {
+      doNothing(SuiteInstallService, work);
+      db.dataConnection.findUnique.mockResolvedValue(connection());
+      db.semanticModel.findMany.mockResolvedValue([]);
+      db.semanticModelSource.findMany.mockResolvedValue([]);
+      db.semanticModelRun.findMany.mockResolvedValue([]);
+      db.benchmarkSuiteInstall.findUnique.mockResolvedValue(install({ status: kind === 'install' ? 'failed' : 'ready', semanticModelId: ID, ontologyId: ID }));
+      db.ontology.findMany.mockResolvedValue([]);
+      const { data } = await matches(method, path, 202, { params: { key: KEY } });
+      expect(data).toMatchObject({ key: KEY, status, progress: { kind, status: 'running', startedBy: by }, install: { status } });
+    });
+
+    it('generated semantics: read, started, reused and being removed', async () => {
+      const path = '/api/benchmarks/suites/{key}/generated';
+      const params = { key: KEY };
+      const settings = { suiteKey: KEY, suiteVersion: '1', dataFingerprint: null, provider: 'openai', model: 'm', agentConfig: null };
+      jest.spyOn(context.app.get(GeneratedSemanticsService), 'currentSettings').mockResolvedValue(settings);
+      doNothing(GeneratedSemanticsService, 'runGeneration');
+      doNothing(GeneratedSemanticsService, 'runRemoval');
+      const { id, status, ...run } = prismaRow('SemanticModelRun');
+      const shown = ['promptTokens', 'completionTokens', 'totalTokens', 'llmCalls', 'llmProvider', 'llmModel', 'startedAt', 'completedAt'];
+      db.semanticModelRun.findUnique.mockResolvedValue({ id, status, ...Object.fromEntries(shown.map((key) => [key, run[key]])) });
+      db.ontology.findUnique.mockResolvedValue(ontology());
+      db.ontology.findMany.mockResolvedValue([]);
+
+      const stored = {
+        generatedStatus: 'ready',
+        generatedOntologyId: ID,
+        generatedRunId: ID,
+        generatedSettings: { ...settings, usage: { promptTokens: 1, completionTokens: 1, totalTokens: 2, llmCalls: 1 }, cost: { usd: 0.1, known: true, unpricedModels: [] } },
+      };
+      db.benchmarkSuiteInstall.findUnique.mockResolvedValue(install({ ...stored, jobs: [job('generated', 'generate', 'generate_model')] }));
+      const read = await matches('get', path, 200, { params });
+      expect(read.data).toMatchObject({ status: 'ready', progress: { kind: 'generate', startedBy: by }, usage: { llmCalls: 1 } });
+      expect((await matches('post', path, 202, { params })).data).toMatchObject({ reused: false, progress: { kind: 'generate' } });
+      await context.app.get(GeneratedSemanticsService).waitForIdle(KEY);
+
+      db.benchmarkSuiteInstall.findUnique.mockResolvedValue(install({ ...stored, generatedCacheKey: read.data.currentCacheKey }));
+      expect((await matches('post', path, 202, { params })).data).toMatchObject({ reused: true, progress: null });
+
+      const removing = install({ ...stored, generatedStatus: 'uninstalling', jobs: [job('generated', 'remove_generated', 'delete_ontology')] });
+      db.benchmarkSuiteInstall.findUnique.mockResolvedValue(removing).mockResolvedValueOnce(install(stored));
+      expect((await matches('delete', path, 202, { params })).data).toMatchObject({ status: 'uninstalling', progress: { kind: 'remove_generated' } });
+    });
+
+    it('public packs: list, one, an install that is there already, and an uninstall', async () => {
+      doNothing(PublicPackService, 'runUninstall');
+      const params = { key: PACK };
+      const pack = (values = {}) => install({ suiteKey: PACK, connectionId: null, ...values });
+      const downloading = pack({ status: 'installing', jobs: [job('suite', 'pack_install', 'download')] });
+      db.benchmarkSuiteInstall.findMany.mockResolvedValue([downloading]);
+      const { data } = await matches('get', '/api/benchmarks/public-packs', 200);
+      expect(data.find((p: any) => p.key === PACK)).toMatchObject({ state: 'installing', progress: { kind: 'pack_install', startedBy: by } });
+
+      db.benchmarkSuiteInstall.findUnique.mockResolvedValue(null);
+      expect((await matches('get', '/api/benchmarks/public-packs/{key}', 200, { params })).data.progress).toBeNull();
+
+      db.benchmarkSuiteInstall.findUnique.mockResolvedValue(pack());
+      const body = { acknowledgeSourceAndLicence: true };
+      const again = await matches('post', '/api/benchmarks/public-packs/{key}/install', 202, { params, body });
+      expect(again.data).toEqual({ key: PACK, status: 'ready', started: false, progress: null });
+      const { data: removing } = await matches('delete', '/api/benchmarks/public-packs/{key}', 202, { params });
+      expect(removing).toMatchObject({ status: 'uninstalling', deleteFiles: false, progress: { kind: 'pack_uninstall', startedBy: by } });
+      await context.app.get(PublicPackService).waitForIdle(PACK);
+    });
+
+    it('a pack install that starts', async () => {
+      doNothing(PublicPackService, 'runInstall');
+      db.benchmarkSuiteInstall.findUnique.mockResolvedValue(install({ suiteKey: PACK, status: 'failed' }));
+      const { data } = await matches('post', '/api/benchmarks/public-packs/{key}/install', 202, { params: { key: PACK }, body: { acknowledgeSourceAndLicence: true } });
+      expect(data).toMatchObject({ status: 'installing', started: true, progress: { kind: 'pack_install' } });
+    });
+
+    it('component checks: started, latest and one', async () => {
+      const run = (values = {}) => heldRow('BenchmarkCheckRun', { id: ID, suiteKey: KEY, status: 'running', startedByUser: starter, ...values });
+      const running = run({ steps: [step('join_paths')] });
+      db.benchmarkCheckRun.findFirst.mockResolvedValue(running);
+      const { data } = await matches('get', '/api/benchmarks/checks/latest', 200, { query: `?suite=${KEY}` });
+      expect(data).toMatchObject({ status: 'running', progress: { kind: 'component_checks', startedBy: by } });
+
+      const results = { checks: [{ name: 'join_paths', outcome: 'passed', total: 1, passed: 1, perQuestion: [] }], durationMs: 5, ontologyId: null };
+      db.benchmarkCheckRun.findUnique.mockResolvedValue(run({ status: 'completed', completedAt: new Date(), results }));
+      expect((await matches('get', '/api/benchmarks/checks/{id}', 200, { params: { id: ID } })).data.progress).toBeNull();
+
+      db.benchmarkCheckRun.findFirst.mockResolvedValue(null);
+      db.benchmarkSuiteInstall.findUnique.mockResolvedValue(null);
+      db.benchmarkCheckRun.updateMany.mockResolvedValue({ count: 1 });
+      db.benchmarkCheckRun.create.mockImplementation(async ({ data: row }: any) => run(row));
+      const started = await matches('post', '/api/benchmarks/checks', 202, { body: { suite: KEY } });
+      expect(started.data.progress).toMatchObject({ stepCount: 4, startedBy: by });
     });
   });
 
