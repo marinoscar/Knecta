@@ -14,6 +14,7 @@ import {
   QueryResult,
   QueryValidationResult,
   SessionOptions,
+  StatementOptions,
   WarehouseSession,
 } from './driver.interface';
 import { errorMessage, isDryRunnable, quoteAddress, quoteIdentifier, statementErrorPlace, stripTrailingSemicolons, withStatementErrorPlace } from './query-helpers';
@@ -386,13 +387,13 @@ export abstract class DataLakeBaseDriver implements DiscoveryDriver {
     params: ConnectionParams,
     sql: string,
     maxRows = 100,
-    options?: SessionOptions,
+    options?: SessionOptions & StatementOptions,
   ): Promise<QueryResult> {
     // Validate first: exactly one read-only statement (shared validator)
     validateReadOnly(sql);
     const session = await this.openSession(params, options);
     try {
-      return await session.query(sql, maxRows);
+      return await session.query(sql, maxRows, options);
     } finally {
       await session.close();
     }
@@ -640,7 +641,7 @@ export class DataLakeSession implements WarehouseSession {
     private readonly statementTimeoutMs: number = LAKE_STATEMENT_TIMEOUT_MS,
   ) {}
 
-  async query(sql: string, maxRows: number): Promise<QueryResult> {
+  async query(sql: string, maxRows: number, options?: StatementOptions): Promise<QueryResult> {
     validateReadOnly(sql);
     this.assertOpen();
     const cap = Math.max(0, Math.floor(maxRows));
@@ -651,7 +652,7 @@ export class DataLakeSession implements WarehouseSession {
         statement = await this.prepare(sql, views);
         // Reads at most cap + 1 rows from the result stream, then stops.
         return this.session.queryCapped(statement, cap + 1);
-      });
+      }, options?.timeoutMs);
       const truncated = rows.length > cap;
       const kept = rows.slice(0, cap);
       // DuckDB names a column without an alias after its expression, table name included
@@ -717,8 +718,8 @@ export class DataLakeSession implements WarehouseSession {
    * freed (#686). The limit covers all DuckDB does for a call: a view reads the
    * footers of its files, and so does a dry run. Listing the store is not in it.
    */
-  private timed<T>(run: () => Promise<T>): Promise<T> {
-    return withinTimeLimit(this.statementTimeoutMs, run, () => {
+  private timed<T>(run: () => Promise<T>, timeoutMs = this.statementTimeoutMs): Promise<T> {
+    return withinTimeLimit(Math.min(timeoutMs, this.statementTimeoutMs), run, () => {
       this.session.interrupt();
       void this.close().catch(() => undefined);
     });

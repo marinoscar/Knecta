@@ -65,6 +65,7 @@ export {
   QueryResult,
   QueryColumn,
   SessionOptions,
+  StatementOptions,
   QueryValidationResult,
   WarehouseSession,
 } from './driver.interface';

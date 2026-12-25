@@ -17,6 +17,7 @@ import {
   QueryResult,
   QueryValidationResult,
   SessionOptions,
+  StatementOptions,
   WarehouseSession,
 } from './driver.interface';
 import { validationFailure, isDryRunnable, PG_MAX_IDENTIFIER_BYTES, quoteAddress, quoteIdentifier, withStatementErrorPlace } from './query-helpers';
@@ -577,12 +578,12 @@ export class PostgreSQLDriver implements DiscoveryDriver {
     }
   }
 
-  async executeReadOnlyQuery(params: ConnectionParams, sql: string, maxRows = 100, options?: SessionOptions): Promise<QueryResult> {
+  async executeReadOnlyQuery(params: ConnectionParams, sql: string, maxRows = 100, options?: SessionOptions & StatementOptions): Promise<QueryResult> {
     // Layer 1 (application): exactly one read-only statement, before connecting.
     validateReadOnly(sql, { dialect: 'postgresql' });
     const session = await this.openSession(params, options);
     try {
-      return await session.query(sql, maxRows);
+      return await session.query(sql, maxRows, options);
     } finally {
       await session.close();
     }
@@ -696,7 +697,7 @@ export class PostgreSQLSession implements WarehouseSession {
     await this.client.query('SET default_transaction_read_only = on');
   }
 
-  async query(sql: string, maxRows: number): Promise<QueryResult> {
+  async query(sql: string, maxRows: number, options?: StatementOptions): Promise<QueryResult> {
     validateReadOnly(sql, { dialect: 'postgresql' });
     const cap = Math.max(0, Math.floor(maxRows));
 
@@ -704,6 +705,10 @@ export class PostgreSQLSession implements WarehouseSession {
     // What stands in front of the statement in the text that is sent; an error's position is counted without it
     let prefix = '';
     try {
+      // For this transaction only: the session keeps its own limit (#847)
+      if (options?.timeoutMs !== undefined && options.timeoutMs < this.timeoutMs) {
+        await this.client.query(`SET LOCAL statement_timeout = ${Math.max(1, Math.ceil(options.timeoutMs))}`);
+      }
       let fields: Array<{ name: string }>;
       let rawRows: Record<string, unknown>[];
 
