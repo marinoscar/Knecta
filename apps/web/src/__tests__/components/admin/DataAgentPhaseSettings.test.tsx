@@ -190,4 +190,18 @@ describe('Data Agent per-phase settings (DA2.9)', () => {
       });
     });
   });
+
+  it('shows short labels that fit a phone, and names each field with its phase (#859)', async () => {
+    const user = userEvent.setup();
+    render(
+      <AgentConfigSettings agentKey="dataAgent" agentDisplayName="Data Agent" settings={settingsWith({})} onSave={onSave} />,
+      { wrapperOptions: { user: mockAdminUser } },
+    );
+    await user.click(await screen.findByRole('button', { name: /Advanced: per phase/i }));
+    expect(screen.getByRole('textbox', { name: 'Research investigation model' })).toBeInTheDocument();
+    const effort = screen.getByRole('combobox', { name: 'Research investigation effort' });
+    expect(screen.queryByText('Research investigation effort')).not.toBeInTheDocument();
+    await user.click(effort);
+    expect(within(screen.getByRole('listbox')).getByText('Default (provider setting)')).toBeInTheDocument();
+  });
 });
