@@ -17,6 +17,7 @@ import {
   type ToolCallingMode,
 } from './openai-chat-factory';
 import { anthropicLimitFields, outputTokenLimit } from './output-limit';
+import type { ProviderTestModels } from './provider-test';
 import {
   getOpenAiCapability,
   lowestEffort,
@@ -215,9 +216,34 @@ export class LlmService {
    * Create a model from a raw (already decrypted) config object.
    * Used by the test endpoint which already holds the decrypted config.
    */
-  getChatModelFromConfig(type: string, config: any): BaseChatModel {
+  getChatModelFromConfig(type: string, config: any, client?: ChatClientOptions): BaseChatModel {
     const maxRetries = this.configService.get<number>('llm.maxRetries') ?? 3;
-    return this.createModelFromDbConfig(type, config, undefined, maxRetries);
+    return this.createModelFromDbConfig(type, config, undefined, maxRetries, client);
+  }
+
+  /**
+   * The models of the provider test (#849): the provider's own model, and the
+   * Data Agent's `router` and `research_scope` models as `agentConfig`
+   * (`agentConfigs.dataAgent[type]`) sets them. Built from the given config, so
+   * a disabled provider is tested itself, never the environment's fallback.
+   */
+  getProviderTestModels(
+    type: string,
+    config: any,
+    agentConfig: LlmModelConfig | undefined,
+    client: ChatClientOptions,
+  ): ProviderTestModels {
+    const tested = new LlmService(this.configService, {
+      getDecryptedConfig: async () => config,
+    } as unknown as LlmProviderService);
+    return {
+      connection: async () => this.getChatModelFromConfig(type, config, { ...client, reasoningSummary: false }),
+      structuredOutput: async () => {
+        const { config: resolved } = await tested.resolvePhaseConfig(type, agentConfig, 'router');
+        return tested.getChatModel(type, resolved, client);
+      },
+      toolCalling: () => tested.getToolCallingModel(type, agentConfig, 'research_scope', client),
+    };
   }
 
   async getDefaultProvider(): Promise<string> {
