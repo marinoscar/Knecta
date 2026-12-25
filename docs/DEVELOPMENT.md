@@ -612,9 +612,9 @@ const response = await request(app.getHttpServer())
 ### Adding New API Endpoints
 
 1. Create DTO with Zod schema
-2. Add controller method with guards
+2. Add controller method with `@Auth()` (guards, and the credentials and permissions shown in the API reference), or `@Public()`
 3. Implement service method with business logic
-4. Add Swagger decorators for documentation
+4. Add Swagger decorators for documentation. Never add a bare `@ApiBearerAuth()`. A route guarded by `JwtAuthGuard` alone takes `ApiSignedIn()`, or `ApiWebSession()` when it refuses a personal access token (`apps/api/src/openapi/api-credentials.ts`)
 5. Write tests (unit + integration)
 6. Update API.md documentation
 

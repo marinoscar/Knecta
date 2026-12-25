@@ -625,16 +625,14 @@ if __name__ == '__main__':
 
 ### Swagger UI Integration
 
-To enable device flow authentication in Swagger UI:
+For Swagger UI, a [personal access token](API.md#personal-access-tokens) is simpler: create one under **Settings → Access tokens** and paste it into the `personal-access-token` scheme. To use device flow instead:
 
 1. **Request Device Code:** Call `POST /api/auth/device/code` from Swagger UI
 2. **Copy User Code:** Note the `userCode` from the response
 3. **Authorize in Browser:** Open the `verificationUriComplete` URL
 4. **Enter Code:** Input the user code on the activation page
 5. **Poll for Token:** Call `POST /api/auth/device/token` with the `deviceCode`
-6. **Use Token:** Click "Authorize" button in Swagger UI and paste the `accessToken`
-
-**Alternative:** Use the existing OAuth flow in Swagger UI if you prefer browser-based authentication.
+6. **Use Token:** Click "Authorize" in Swagger UI and paste the `accessToken` into `web-session`, without `Bearer`
 
 ---
 

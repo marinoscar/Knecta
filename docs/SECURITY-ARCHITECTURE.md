@@ -363,6 +363,7 @@ Rules:
 - **Audit.** `pat:created`, `pat:revoked`, `pat:deleted`, with the token name only. The token and its hash are never logged or audited.
 - **Cleanup.** A daily job removes expired tokens and tokens revoked more than 30 days ago.
 - Deleting a user cascades to their tokens; deactivating a user stops their tokens working.
+- **In the API reference** (`/api/docs`), each operation shows the credentials it accepts and its required permissions, taken from the auth decorators (`apps/api/src/openapi/api-credentials.ts`). This documents routes only; the guards decide. `apps/api/test/openapi/openapi-credentials.spec.ts` compares the two.
 
 ### Token Rotation Mechanism
 
@@ -669,14 +670,20 @@ async updateSystemSettings() { }
 async updateUser() { }
 ```
 
+`@Auth` also documents the route in the API reference. `webSessionOnly: true` refuses a personal access token.
+
 **Individual Decorators:**
+
+Prefer `@Auth`. A route guarded this way must also document its credentials with `ApiSignedIn()` or `ApiWebSession()`.
 ```typescript
 import { UseGuards } from '@nestjs/common';
 import { JwtAuthGuard, RolesGuard } from './auth/guards';
 import { Roles } from './auth/decorators';
+import { ApiSignedIn } from './openapi/api-credentials';
 
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Roles('admin', 'contributor')
+@ApiSignedIn()
 @Get('dashboard')
 async getDashboard() { }
 ```

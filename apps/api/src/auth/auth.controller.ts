@@ -17,13 +17,13 @@ import {
   ApiTags,
   ApiOperation,
   ApiResponse,
-  ApiBearerAuth,
 } from '@nestjs/swagger';
 import { FastifyRequest, FastifyReply } from 'fastify';
 import { AuthService, FullTokenResponse } from './auth.service';
 import { GoogleOAuthGuard } from './guards/google-oauth.guard';
 import { MicrosoftOAuthGuard } from './guards/microsoft-oauth.guard';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
+import { ApiSignedIn, ApiWebSession } from '../openapi/api-credentials';
 import { Public } from './decorators/public.decorator';
 import { AllowDuringPasswordChange } from './decorators/password-change.decorator';
 import { CurrentUser } from './decorators/current-user.decorator';
@@ -242,7 +242,7 @@ export class AuthController {
   @Get('me')
   @UseGuards(JwtAuthGuard)
   @AllowDuringPasswordChange()
-  @ApiBearerAuth()
+  @ApiSignedIn()
   @ApiOperation({
     summary: 'Get current user',
     description:
@@ -319,7 +319,7 @@ export class AuthController {
   @UseGuards(JwtAuthGuard)
   @AllowDuringPasswordChange()
   @HttpCode(HttpStatus.NO_CONTENT)
-  @ApiBearerAuth()
+  @ApiSignedIn()
   @ApiOperation({
     summary: 'Logout',
     description: 'Logout endpoint and revoke refresh token',
@@ -354,7 +354,7 @@ export class AuthController {
   @Post('logout-all')
   @UseGuards(JwtAuthGuard)
   @HttpCode(HttpStatus.NO_CONTENT)
-  @ApiBearerAuth()
+  @ApiSignedIn()
   @ApiOperation({
     summary: 'Logout from all devices',
     description: 'Revoke all refresh tokens for the current user',
@@ -386,7 +386,7 @@ export class AuthController {
   @Post('logout-others')
   @UseGuards(JwtAuthGuard)
   @HttpCode(HttpStatus.NO_CONTENT)
-  @ApiBearerAuth()
+  @ApiWebSession()
   @ApiOperation({
     summary: 'Sign out everywhere else',
     description:
