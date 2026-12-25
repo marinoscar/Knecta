@@ -33,7 +33,6 @@ import type { LocateResult } from './locate';
 import type { ResearchStop, ResearchSubQuestion } from './types';
 import type { ExecutedQuery } from '../executed-queries/types';
 import type { LlmTimeoutFailure } from '../utils/activity';
-import { queryDatasetFields } from '../utils/dataset-queries';
 
 /**
  * One research sub-run (DA4.11, #344; docs/specs/DATA_AGENT_RESEARCH.md
