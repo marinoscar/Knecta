@@ -5,4 +5,4 @@ export const createRunSchema = z.object({
   importId: z.string().uuid(),
 });
 
-export class CreateRunDto extends createZodDto(createRunSchema) {}
+export class CreateImportRunDto extends createZodDto(createRunSchema) {}

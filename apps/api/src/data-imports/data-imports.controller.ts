@@ -33,7 +33,7 @@ import {
   ImportQueryDto,
   PreviewRequestDto,
   RunQueryDto,
-  CreateRunDto,
+  CreateImportRunDto,
 } from './dto';
 
 @ApiTags('Data Imports')
@@ -101,7 +101,7 @@ export class DataImportsController {
   @ApiResponse({ status: 404, description: 'Import not found' })
   @ApiResponse({ status: 409, description: 'Import is already running' })
   async createRun(
-    @Body() dto: CreateRunDto,
+    @Body() dto: CreateImportRunDto,
     @CurrentUser('id') userId: string,
   ) {
     const run = await this.service.createRun(dto, userId);
