@@ -79,6 +79,14 @@ describe('Live activity settings', () => {
     await waitFor(() => expect(updateSettings).toHaveBeenCalledWith({ dataAgent: { guards: { datasetsOnly: { enabled: false } } } }));
   });
 
+  it('saves only dataAgent.guards.periodCoverage from its own section (#855)', async () => {
+    const user = userEvent.setup();
+    const updateSettings = setup(WRITE, { guards: { periodCoverage: { enabled: true } } });
+    await user.click(screen.getByRole('switch', { name: 'Check the period against the data' }));
+    await user.click(screen.getByRole('button', { name: 'Save the period setting' }));
+    await waitFor(() => expect(updateSettings).toHaveBeenCalledWith({ dataAgent: { guards: { periodCoverage: { enabled: false } } } }));
+  });
+
   it('saves only the activity and llm blocks of the Data Agent settings', async () => {
     const user = userEvent.setup();
     const updateSettings = setup(WRITE, {
