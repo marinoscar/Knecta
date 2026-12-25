@@ -149,6 +149,20 @@ describe('SemanticModelsService: Ossie conformance on writes (SMQ.4)', () => {
   });
 });
 
+describe('SemanticModelsService: a model that is being deleted (#826)', () => {
+  const deletion = { status: 'running', steps: [], errorCode: null, startedAt: new Date(), updatedAt: new Date(), stoppedAt: null, startedByUser: null };
+
+  it('is read with its deletion while that runs or is stopped, and is gone without one (#928)', async () => {
+    const read = (row: unknown) => setup({ status: 'deleting', deletion: row }).service.getById('m-1');
+    await expect(read(deletion)).resolves.toMatchObject({ status: 'deleting', deletion: { status: 'running' } });
+    await expect(read({ ...deletion, status: 'stopped', errorCode: 'internal', stoppedAt: new Date() })).resolves.toMatchObject({
+      status: 'deleting',
+      deletion: { status: 'stopped' },
+    });
+    await expect(read(null)).rejects.toMatchObject({ status: 404, message: 'Semantic model with ID m-1 not found' });
+  });
+});
+
 describe('SemanticModelsService: export (SMQ.17)', () => {
   it('spec 0.3 gives the development shape, its schema result and the lossy mappings', async () => {
     const { service } = setup();
