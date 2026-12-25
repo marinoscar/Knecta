@@ -148,7 +148,14 @@ describe('executor charts built in code', () => {
     const r = result.stepResults![0];
     // month is time-like → line chart
     expect(r.chartSpec).toMatchObject({ type: 'line', title: 'Profit' });
-    expect(r.chartCaveats![0]).toMatch(/^Chart columns chosen automatically \(chart column "profit"/);
+    expect(r.chartCaveats).toEqual([
+      'The columns of the chart were chosen automatically, so check that it shows what you asked for.',
+    ]);
+    // The technical reason is kept with the tracked call, which the diagnostics read
+    expect(result.toolCalls!.find((t) => t.name === 'create_chart')!.args).toEqual({
+      chartType: 'bar',
+      columnsChosenBecause: 'chart column "profit" is not in the query\'s expected columns',
+    });
     expect(r.error).toBeUndefined();
   });
 
@@ -175,7 +182,75 @@ describe('executor charts built in code', () => {
     expect(r.chartSpec).toBeUndefined();
     expect(r.error).toBeUndefined();
     expect(r.sqlResult).toBeDefined();
-    expect(r.chartCaveats).toEqual(['Chart not shown: Column "b" is not numeric (value "y"), so it cannot be plotted as a measure']);
+    expect(r.chartCaveats).toEqual(['No chart is shown: the result has no columns that suit one.']);
+    const error = 'Column "b" is not numeric (value "y"), so it cannot be plotted as a measure';
+    expect(emit).toHaveBeenCalledWith(expect.objectContaining({ type: 'tool_error', name: 'create_chart', error }));
+    expect(result.toolCalls).toContainEqual({
+      phase: 'executor',
+      stepId: 1,
+      name: 'create_chart',
+      args: { chartType: 'bar', reason: error },
+      result: 'no chart',
+    });
+  });
+
+  describe('a count per numeric id (#953)', () => {
+    const perSalesperson = (chart: Partial<QuerySpec>['chart'], chartType: PlanStep['chartType'] = 'bar') => {
+      discovery.executeQuery.mockResolvedValue({
+        data: { rowCount: 2, columns: ['salesperson_id', 'times_met_quota'], rows: [[280, '5'], [283, '3']] },
+      });
+      return makeNode()(
+        state(
+          [step({ chartType })],
+          [spec({ expectedColumns: ['salesperson_id', 'times_met_quota'], groupByColumns: ['salesperson_id'], chart })],
+        ),
+      );
+    };
+    const good = { type: 'bar' as const, x: 'salesperson_id', y: ['times_met_quota'], title: 'Quota met' };
+    const bars = {
+      type: 'bar',
+      title: 'Quota met',
+      categories: ['280', '283'],
+      series: [{ label: 'times_met_quota', data: [5, 3] }],
+    };
+
+    it.each(['NULL', 'null', ''])('draws the chart asked for when only series is %p, with no caveat', async (series) => {
+      const r = (await perSalesperson({ ...good, series })).stepResults![0];
+      expect(r.chartSpec).toMatchObject(bars);
+      expect(r.chartCaveats).toBeUndefined();
+    });
+
+    it.each([
+      ['x', { ...good, x: 'NULL' }],
+      ['y', { ...good, y: ['NULL'] }],
+      ['a real but unknown series', { ...good, series: 'country' }],
+    ])('chooses the id as the category when %s cannot be used, and says so', async (_what, chart) => {
+      const r = (await perSalesperson(chart)).stepResults![0];
+      expect(r.chartSpec).toMatchObject(bars);
+      expect(r.chartCaveats).toEqual([
+        'The columns of the chart were chosen automatically, so check that it shows what you asked for.',
+      ]);
+    });
+
+    it('chooses the id as the category when there is no intent', async () => {
+      const r = (await perSalesperson(null)).stepResults![0];
+      expect(r.chartSpec).toMatchObject({ ...bars, title: 'Revenue by month' });
+    });
+  });
+
+  it('says in plain words that a chart is missing when the query returned no rows', async () => {
+    discovery.executeQuery.mockResolvedValue({ data: { rowCount: 0, columns: ['month', 'revenue'], rows: [] } });
+    const result = await makeNode()(
+      state([step({ chartType: 'bar' })], [spec({ chart: { type: 'bar', x: 'NULL', y: ['revenue'], title: 't' } })]),
+    );
+    expect(result.stepResults![0].chartCaveats).toEqual(['No chart is shown: the query returned no rows.']);
+  });
+
+  it('says that a chart is missing when the step has no result to draw', async () => {
+    const result = await makeNode()(state([step({ strategy: 'python', chartType: 'bar' })], []));
+    const r = result.stepResults![0];
+    expect(r.error).toBeUndefined();
+    expect(r.chartCaveats).toEqual(['No chart is shown: there is no result to draw one from.']);
     expect(emit).toHaveBeenCalledWith(expect.objectContaining({ type: 'tool_error', name: 'create_chart' }));
   });
 
