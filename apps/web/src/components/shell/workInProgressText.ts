@@ -13,6 +13,7 @@ import { stepTitle as doctorStepTitle } from '../ontologies/doctor/doctorProgres
 import { refreshLine, refreshPercent } from '../ontologies/valueRefreshText';
 import { modelDeletionStepTitle } from '../semantic-models/deletion/deletionText';
 import { currentStep as synonymStepTitle } from '../semantic-models/review/synonymJob';
+import { stepTitle as runStepTitle } from '../semantic-models/runs/runText';
 
 export const WORK_TEXT = {
   title: 'Work in progress',
@@ -55,17 +56,6 @@ const WORDS: Record<string, JobWords> = {
 };
 const OTHER: JobWords = { running: 'Working', done: 'Work finished', noun: 'Work' };
 
-/** The steps of generation runs. */
-const RUN_STEP_TITLE: Record<string, string> = {
-  profile_tables: 'Profile the tables',
-  describe_datasets: 'Describe tables and fields',
-  prove_relationships: 'Find and prove relationships',
-  cross_source_relationships: 'Relationships across connections',
-  suggest_domains: 'Suggest domains',
-  check_metrics: 'Propose and check metrics',
-  verify_and_save: 'Verify and save the model',
-};
-
 const own = <T>(table: Record<string, T>, key: string): T | undefined => (Object.prototype.hasOwnProperty.call(table, key) ? table[key] : undefined);
 
 const wordsOf = ({ type, progress }: MyJob): JobWords =>
@@ -84,8 +74,8 @@ function stepTitle(job: MyJob): string | null {
   if (type === 'data_import_run') return importStepTitle(key);
   if (type.startsWith('benchmark_')) return suiteStepTitle(key, progress);
   if (progress.kind === 'suggest_synonyms') return synonymStepTitle(progress);
-  // The Doctor's puts a key it does not know in words
-  return own(RUN_STEP_TITLE, key) ?? doctorStepTitle(key);
+  if (type === 'semantic_model_run') return runStepTitle(key, progress.steps);
+  return doctorStepTitle(key);
 }
 
 /** "Step 2 of 6 · Describe tables and fields". */
