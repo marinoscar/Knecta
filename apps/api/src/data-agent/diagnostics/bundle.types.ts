@@ -157,7 +157,7 @@ const OutcomeSchema = z.object({
   failedPhase: strOrNull,
   cannotAnswer: z
     .object({
-      /** A reason code (`no_matching_data`, `no_data_yet`, `source_changed`, `sql_generation_failed`) or a sentence. */
+      /** A reason code (`no_matching_data`, `no_data_yet`, `source_changed`, `read_only`, `sql_generation_failed`) or a sentence. */
       reason: Text,
       detail: TextOrNull,
       /** Null when the detail is not a recognised error. */

@@ -9,7 +9,7 @@
  */
 import type { Prisma } from '@prisma/client';
 import { conceptReferences } from './business-edit';
-import { indexSemanticModel, type SemanticModelIndex } from './business-expressions';
+import { expressionFieldRefs, indexSemanticModel, type SemanticModelIndex } from './business-expressions';
 import type { BusinessDbClient, StoredConcept } from './business-ontology-read.service';
 import { rowToConcept, rowToConceptMapping } from './business-rows';
 import type {
@@ -17,6 +17,7 @@ import type {
   ConceptDocument,
   ConceptMappingRowData,
   ConceptType,
+  LinkMapping,
   RelationshipDocument,
   RelationshipRowData,
   SemanticModelLike,
@@ -218,4 +219,70 @@ export async function readSemanticModelIndex(db: BusinessDbClient, ontologyId: s
   if (rows.length === 0) return null;
   const datasets = rows.map((r) => ({ name: r.name, fields: (r.fields ?? []).map((name) => ({ name })) }));
   return indexSemanticModel({ datasets } as SemanticModelLike);
+}
+
+/** Relationships a link mapping fills from one bare `dataset.field`, by the field. */
+function singleFieldLinks(links: readonly LinkMapping[]): Array<{ dataset: string; field: string; relationship: string }> {
+  return links.flatMap((link) => {
+    const expression = link?.object_mapping?.expression ?? '';
+    const [ref, ...more] = expressionFieldRefs(expression);
+    // The whole expression is the reference: not a call or a computation over the field
+    const bare = ref && more.length === 0 && expression.replace(/"/g, '').replace(/\s*\.\s*/, '.').trim() === `${ref.dataset}.${ref.field}`;
+    return [
+      ...(bare && link.relationship ? [{ ...ref, relationship: link.relationship.split('.').pop()! }] : []),
+      ...singleFieldLinks(link?.children ?? []),
+    ];
+  });
+}
+
+/**
+ * The display name of the attribute each field of these datasets is mapped to
+ * (#856), by `dataset.field` in lower case: the relationship's own, else that
+ * of its value type when no other relationship uses it (a shared type such as
+ * "Amount" names no attribute). Reads the mappings that name one of the
+ * datasets, never the layer; the first concept in layer order wins.
+ */
+export async function readAttributeDisplayNames(
+  db: BusinessDbClient,
+  ontologyId: string,
+  datasets: readonly string[],
+): Promise<Map<string, string>> {
+  const wanted = [...new Set(datasets.map((d) => d.toLowerCase()))];
+  const out = new Map<string, string>();
+  if (wanted.length === 0) return out;
+  const mappings = await db.$queryRaw<Array<{ conceptId: string; linkMappings: unknown }>>`
+    SELECT m.concept_id AS "conceptId", m.link_mappings AS "linkMappings"
+    FROM ontology_concept_mappings m
+    JOIN ontology_concepts c ON c.id = m.concept_id
+    WHERE m.ontology_id = ${ontologyId}::uuid
+      AND EXISTS (SELECT 1 FROM unnest(${wanted}::text[]) AS d(name) WHERE strpos(lower(m.link_mappings::text), d.name) > 0)
+    ORDER BY c.position, c.name`;
+  const links = mappings.flatMap((m) =>
+    singleFieldLinks(Array.isArray(m.linkMappings) ? (m.linkMappings as LinkMapping[]) : [])
+      .filter((l) => wanted.includes(l.dataset.toLowerCase()))
+      .map((l) => ({ ...l, conceptId: m.conceptId })),
+  );
+  if (links.length === 0) return out;
+  const attributes = await db.$queryRaw<Array<{ conceptId: string; name: string; displayName: string | null }>>`
+    SELECT r.concept_id AS "conceptId", r.name,
+      COALESCE(NULLIF(trim(r.annotations ->> 'knecta:display_name'), ''), (
+        SELECT NULLIF(trim(v.display_name), '') FROM ontology_concepts v
+        WHERE v.ontology_id = r.ontology_id AND v.type = 'value' AND v.name = r.roles -> 0 ->> 'concept'
+          AND NOT EXISTS (
+            SELECT 1 FROM ontology_concept_relationships o
+            WHERE o.ontology_id = r.ontology_id AND o.id <> r.id
+              AND o.roles @> jsonb_build_array(jsonb_build_object('concept', v.name)))
+      )) AS "displayName"
+    FROM ontology_concept_relationships r
+    WHERE r.ontology_id = ${ontologyId}::uuid
+      AND r.concept_id = ANY(${[...new Set(links.map((l) => l.conceptId))]}::uuid[])
+      AND r.name = ANY(${[...new Set(links.map((l) => l.relationship))]}::text[])
+      AND jsonb_array_length(r.roles) = 1`;
+  const nameOf = new Map(attributes.map((a) => [`${a.conceptId}|${a.name}`, a.displayName]));
+  for (const l of links) {
+    const key = `${l.dataset}.${l.field}`.toLowerCase();
+    const name = nameOf.get(`${l.conceptId}|${l.relationship}`);
+    if (name && !out.has(key)) out.set(key, name);
+  }
+  return out;
 }

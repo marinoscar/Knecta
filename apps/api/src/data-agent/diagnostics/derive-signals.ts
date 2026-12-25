@@ -44,6 +44,8 @@ const CANNOT_ANSWER_CODES: ReadonlySet<string> = new Set([
   'no_matching_data',
   'no_data_yet',
   'source_changed',
+  // A request to change data (#856)
+  'read_only',
   // Data in several connections (#649)
   'several_connections',
   'connections_not_related',

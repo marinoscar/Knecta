@@ -47,6 +47,7 @@ describe('activity labels (one map from kind to words)', () => {
       act(3200, 'llm_thinking', { callIndex: 0, text: 'No dataset holds stores; territory is the closest match' }),
       { main: 'Model is thinking', detail: '“No dataset holds stores; territory is the closest match”' },
     ],
+    ['llm_field write request', act(6800, 'llm_field', { callIndex: 0, field: 'route', summary: 'write_request' }), { main: 'Model decided', detail: 'it asks to change data, and data can only be read' }],
     ['llm_field decision', act(6800, 'llm_field', { callIndex: 0, field: 'route', summary: 'simple' }), { main: 'Model decided', detail: 'one query answers this' }],
     [
       'llm_field datasets',
