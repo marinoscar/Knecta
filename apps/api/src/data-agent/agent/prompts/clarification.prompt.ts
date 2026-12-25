@@ -60,8 +60,11 @@ export function buildRequiredConceptsSection(clarifyWording: string): string {
 
 Fill \`requiredConcepts\` with every business concept the question needs, one entry each:
 - \`phrase\`: the words of the question that name the concept, copied from the question (do not paraphrase).
-- \`kind\`: "measure" (a quantity to compute: revenue, salary, satisfaction score), "entity" (a thing counted or grouped by: customer, supplier, store), "attribute" (a property used to group or describe: region, category), or "filter_value" (a value to filter on: "Texas", "Electronics").
+- \`kind\`: "measure" (a quantity to compute: revenue, salary, satisfaction score), "entity" (a thing counted or grouped by: customer, supplier, store), "attribute" (a property used to group or describe: region, category), "filter_value" (a value to filter on: "Texas", "Electronics"), or "derived".
 - \`mappedTo\`: the dataset name, \`dataset.field\` or metric name from the datasets and metrics above that holds the concept, exactly as listed; \`null\` when nothing above holds it.
+- \`derivedFrom\`: for "derived" only; an empty list for every other kind.
+
+Use "derived" for a quantity that is computed from other things in the question: a difference, variance, overrun, ratio, share, growth, rank or average of measures that exist. Give the things it is computed from in \`derivedFrom\`. A derived quantity is never missing data; what can be missing is a thing it is computed from.
 
 Map a concept only when the object really holds it (by its name, label, synonyms or description). Never map a concept to a different column because it is the closest one: "salary" is not "unit_price", "website visitors" are not "customers".
 

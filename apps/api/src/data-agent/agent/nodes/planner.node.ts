@@ -14,7 +14,8 @@ import { buildVerifiedExamplesSection } from '../prompts/verified-examples.promp
 import { buildPlannerEscalationSection } from '../prompts/router.prompt';
 import { buildPlannerRequiredConceptsSection } from '../prompts/planner.prompt';
 import { OutputSchemaGuards, RequiredConceptsSchema } from './router.node';
-import { checkConceptCoverage, conceptCoverageInfo, noMatchingDataArtifact } from '../utils/concept-coverage';
+import { noMatchingDataArtifact } from '../utils/concept-coverage';
+import { decideCoverage, type CoverageRetry } from '../utils/coverage-retry';
 import { buildPlannerInformationSection } from '../prompts/information.prompt';
 import { informationNoMatchingData, informationPackIsEmpty } from '../utils/information';
 import { groundRequirements, QuestionRequirementsSchema } from '../utils/question-requirements';
@@ -137,6 +138,8 @@ export function createPlannerNode(
    * keeps the Planner as before (Standard mode's analytical tier).
    */
   sqlOnly = false,
+  /** The second look for a missing concept (#852); null when it is off. */
+  coverageRetry: CoverageRetry | null = null,
 ) {
   // Ends the run: plan stays null and routeAfterPlanner goes to END.
   const planningFailed = (
@@ -153,9 +156,10 @@ export function createPlannerNode(
     };
   };
 
-  return async (state: DataAgentStateType): Promise<Partial<DataAgentStateType>> => {
-    emit({ type: 'phase_start', phase: 'planner', description: 'Analyzing question and creating execution plan' });
+  type Tokens = { prompt: number; completion: number; total: number };
 
+  /** `spent`: tokens of a plan made before the second look found more data (#852). */
+  const createPlan = async (state: DataAgentStateType, spent: Tokens): Promise<Partial<DataAgentStateType>> => {
     try {
       const systemPrompt = buildPlannerPrompt(
         state.conversationContext,
@@ -193,7 +197,7 @@ export function createPlannerNode(
       // Call structured output; on a missing plan or an exception retry once.
       // There is no fallback plan: an invented plan would be executed and explained
       // as if it answered the question.
-      let nodeTokens = { prompt: 0, completion: 0, total: 0 };
+      let nodeTokens = spent;
       let result: PlanArtifact | null = null;
       let lastFailure = 'structured output produced no plan';
       for (let attempt = 1; attempt <= MAX_PLANNER_ATTEMPTS && !result; attempt++) {
@@ -281,12 +285,15 @@ export function createPlannerNode(
       // makes the question unanswerable; decided in code, before grounding and
       // SQL, and instead of a clarifying question.
       if (conceptCoverage && result.complexity !== 'conversational') {
-        const reported = Array.isArray(result.requiredConcepts);
         // An information question asks what a term means: a business concept defines it even without data (BO.13)
-        const coverage = checkConceptCoverage(result.requiredConcepts, state.contextPack, state.userQuestion, {
+        const { coverage, info, recovered } = await decideCoverage(result.requiredConcepts, state, coverageRetry, {
           definitionsOnly: result.complexity === 'information',
         });
-        const info = reported ? conceptCoverageInfo(coverage) : { checked: false, missing: [] };
+        if (recovered) {
+          // #852: this plan was made without the datasets found; plan again with the larger pack (one second look per run)
+          const larger = { ...recovered, conceptCoverage: info };
+          return { ...larger, ...(await createPlan({ ...state, ...larger }, nodeTokens)) };
+        }
         const baseRouting = informationRouting ?? state.routing;
         const routing = baseRouting ? { ...baseRouting, conceptCoverage: info } : null;
         if (coverage.missing.length > 0) {
@@ -334,7 +341,12 @@ export function createPlannerNode(
       };
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
-      return planningFailed(msg, { prompt: 0, completion: 0, total: 0 });
+      return planningFailed(msg, spent);
     }
+  };
+
+  return async (state: DataAgentStateType): Promise<Partial<DataAgentStateType>> => {
+    emit({ type: 'phase_start', phase: 'planner', description: 'Analyzing question and creating execution plan' });
+    return createPlan(state, { prompt: 0, completion: 0, total: 0 });
   };
 }

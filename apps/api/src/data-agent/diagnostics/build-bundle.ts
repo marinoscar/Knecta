@@ -849,6 +849,7 @@ function buildEvidence(value: unknown): NonNullable<DiagnosticBundle['checks']['
 function buildChecks(meta: Rec, routing: Rec | null): DiagnosticBundle['checks'] {
   const v = rec(meta.verificationReport);
   const coverage = rec(routing?.conceptCoverage);
+  const retried = rec(coverage?.retried);
   const date = rec(routing?.ambiguousDate);
   const requirements = rec(meta.requirements);
   const answerCheck = rec(meta.answerCheck);
@@ -877,7 +878,14 @@ function buildChecks(meta: Rec, routing: Rec | null): DiagnosticBundle['checks']
       : null,
     guards: {
       conceptCoverage: coverage
-        ? { checked: bool(coverage.checked), missing: strings(coverage.missing), noDataYet: strings(coverage.noDataYet) }
+        ? {
+            checked: bool(coverage.checked),
+            missing: strings(coverage.missing),
+            noDataYet: strings(coverage.noDataYet),
+            unresolved: num(coverage.unresolved),
+            reclassified: num(coverage.reclassified),
+            retried: retried ? { phrases: num(retried.phrases), recovered: num(retried.recovered), failed: retried.failed === true } : null,
+          }
         : null,
       ambiguousDate: date
         ? {

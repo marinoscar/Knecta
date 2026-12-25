@@ -57,8 +57,10 @@ export interface ContextPackDataset {
    * concept maps to it (BO.13; Standard packs and Deep research sub-question
    * packs alike). `dependency`: a finding the
    * research sub-question depends on used it (#343; research packs only).
+   * `coverage_retry`: the second look for a missing concept of the question
+   * found it (#852).
    */
-  reasons: Array<'retrieved' | 'metric' | 'lineage' | 'value' | 'verified' | 'dependency' | 'bridge' | ConceptReason>;
+  reasons: Array<'retrieved' | 'metric' | 'lineage' | 'value' | 'verified' | 'dependency' | 'coverage_retry' | 'bridge' | ConceptReason>;
   /** True when the YAML was trimmed to fit the schema token budget. */
   trimmed: boolean;
   /** The connection that holds it (#649); null when it cannot be told. Absent while the model has one connection. */
