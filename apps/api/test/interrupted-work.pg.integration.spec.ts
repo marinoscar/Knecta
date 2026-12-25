@@ -26,8 +26,20 @@ import { createPersistNode } from '../src/semantic-models/agent/nodes/persist-mo
 import { endLiveRun } from '../src/semantic-models/agent/run-cancellation';
 import { createRegenerationRunSchema } from '../src/semantic-models/dto/create-regeneration-run.dto';
 import { SemanticModelRegenerationService } from '../src/semantic-models/regeneration/regeneration.service';
-import { LiveSemanticRunsService } from '../src/semantic-models/runs/live-semantic-runs.service';
+import { SEMANTIC_MODEL_RUN, SemanticRunJobs } from '../src/semantic-models/runs/semantic-run-jobs.service';
 import { SemanticModelsService } from '../src/semantic-models/semantic-models.service';
+
+/** An agent whose work ends only when it is told to stop. */
+const neverEnding = {
+  createAgentGraph: async () => ({
+    initialState: {},
+    graph: {
+      invoke: (_state: unknown, { signal }: { signal: AbortSignal }) =>
+        new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(new Error('Aborted')))),
+    },
+  }),
+  describeLlm: async () => null,
+};
 
 const database = process.env.INTERRUPTED_WORK_IT_DATABASE;
 const describeIfDb = database ? describe : describe.skip;
@@ -56,16 +68,16 @@ describeIfDb('Work left running by a stopped process (PostgreSQL integration, #8
     const prisma = clients[n] as unknown as PrismaService;
     const p = {
       prisma,
-      runs: new LiveSemanticRunsService(prisma),
+      runs: new SemanticRunJobs(prisma, neverEnding as never),
       answers: new LiveAnswersService(prisma),
       imports: new LiveImportRunsService(prisma),
       async sweep() {
-        await p.runs.sweep();
+        await p.runs.jobs.sweep(SEMANTIC_MODEL_RUN);
         await p.answers.sweep();
         await p.imports.sweep();
       },
       async stop() {
-        await Promise.all([p.runs.onModuleDestroy(), p.answers.onModuleDestroy(), p.imports.onModuleDestroy()]);
+        await Promise.all([p.runs.jobs.close(SEMANTIC_MODEL_RUN), p.answers.onModuleDestroy(), p.imports.onModuleDestroy()]);
       },
     };
     processes.push(p);
@@ -187,25 +199,38 @@ describeIfDb('Work left running by a stopped process (PostgreSQL integration, #8
 
   describe('semantic model run', () => {
     async function claimed(a: Process, data: Record<string, unknown> = {}) {
-      const id = await makeRun(data);
-      await expect(a.runs.claim(id)).resolves.toBe(true);
-      const row = await readRun(id);
+      const { run } = await a.runs.start({
+        userId,
+        severalConnections: false,
+        auditMeta: {},
+        data: { selectedSchemas: ['public'], selectedTables: ['public.ventas', 'public.clientes'], name: `run ${randomUUID()}`, ...data },
+      });
+      targets.push(run.id);
+      const row = await readRun(run.id);
       expect(row).toMatchObject({ status: 'executing', claimToken: expect.any(String), heartbeatAt: expect.any(Date) });
-      return { id, token: row.claimToken! };
+      return { id: run.id, token: row.claimToken! };
     }
     const age = (id: string, at = STALE()) => db.semanticModelRun.update({ where: { id }, data: { heartbeatAt: at } });
+    const claimOf = (a: Process, id: string) => a.runs.jobs.held(SEMANTIC_MODEL_RUN).get(id)!.claim;
+    /** What `start` wrote for the person who asked, before the work. */
+    const created = expect.objectContaining({ action: 'semantic_models:run:create' });
 
-    it('is claimed once', async () => {
+    it('is started once for one model by two requests at the same time', async () => {
       const [a, b] = [proc(0), proc(1)];
-      const id = await makeRun();
-      const claims = await Promise.all([a.runs.claim(id), b.runs.claim(id)]);
-      expect(claims.sort()).toEqual([false, true]);
+      const starts = await Promise.allSettled([claimed(a, { semanticModelId: modelId }), claimed(b, { semanticModelId: modelId })]);
+      const started = starts.filter((s) => s.status === 'fulfilled');
+      expect(started).toHaveLength(1);
+      const refused = starts.find((s) => s.status === 'rejected') as PromiseRejectedResult;
+      expect(refused.reason).toMatchObject({
+        status: 409,
+        response: { code: 'RUN_IN_PROGRESS', details: { runId: (started[0] as PromiseFulfilledResult<{ id: string }>).value.id } },
+      });
     });
 
     it('whose worker is gone ends as interrupted, and the late worker changes nothing', async () => {
       const [a, b] = [proc(0), proc(1)];
-      const { id, token } = await claimed(a, { semanticModelId: modelId });
-      a.runs.release(id);
+      const { id } = await claimed(a, { semanticModelId: modelId });
+      const claim = claimOf(a, id);
       await age(id);
       await b.sweep();
 
@@ -218,6 +243,7 @@ describeIfDb('Work left running by a stopped process (PostgreSQL integration, #8
         report: expect.objectContaining({ outcome: 'interrupted' }),
       });
       expect(await audits(id)).toEqual([
+        created,
         {
           actorUserId: null,
           action: 'semantic_model.run_interrupted',
@@ -227,9 +253,8 @@ describeIfDb('Work left running by a stopped process (PostgreSQL integration, #8
       ]);
 
       // The worker wakes: its heartbeat, its statuses and its model are all refused
-      await (a.runs as any).renew(id, token);
+      await expect(claim.prove()).rejects.toThrow();
       await expect(endLiveRun(a.prisma, id, { status: 'completed' })).resolves.toBeNull();
-      await new SemanticModelsService(a.prisma).updateRunStatus(id, 'failed', 'late');
       const models = await db.semanticModel.count();
       const persisted = await createPersistNode(a.prisma)({
         runId: id,
@@ -255,7 +280,7 @@ describeIfDb('Work left running by a stopped process (PostgreSQL integration, #8
       await age(id, before(CLAIM_STALE_MS - 10_000));
       await b.sweep();
       expect((await readRun(id)).status).toBe('executing');
-      expect(await audits(id)).toEqual([]);
+      expect(await audits(id)).toEqual([created]);
       // Late but held: its own process leaves it alone
       await age(id);
       await a.sweep();
@@ -266,7 +291,7 @@ describeIfDb('Work left running by a stopped process (PostgreSQL integration, #8
       const [a, b] = [proc(0), proc(1)];
       const mine = await claimed(a);
       const theirs = await claimed(b);
-      await a.runs.onModuleDestroy();
+      await a.runs.jobs.close(SEMANTIC_MODEL_RUN);
       expect(await readRun(mine.id)).toMatchObject({ status: 'failed', report: expect.objectContaining({ outcome: 'interrupted' }) });
       expect((await readRun(theirs.id)).status).toBe('executing');
     });
@@ -305,7 +330,7 @@ describeIfDb('Work left running by a stopped process (PostgreSQL integration, #8
 
     it.each([
       ['its worker is gone', 'executing'],
-      ['it never started', 'pending'],
+      ['it never started (an older version)', 'pending'],
     ])('lets its model be regenerated again once %s (no 409)', async (_why, status) => {
       const [a, b] = [proc(0), proc(1)];
       const regeneration = new SemanticModelRegenerationService(
@@ -313,25 +338,22 @@ describeIfDb('Work left running by a stopped process (PostgreSQL integration, #8
         {} as never,
         new SemanticModelsService(a.prisma),
         {} as never,
+        a.runs,
       );
       const createRun = () => regeneration.createRun(modelId, createRegenerationRunSchema.parse({ scope: 'datasets', datasets: ['ventas'] }), userId);
 
-      const first = await createRun();
-      targets.push(first.id);
-      if (status === 'executing') {
-        await a.runs.claim(first.id);
-        a.runs.release(first.id);
-      }
+      const firstId = status === 'executing' ? (await createRun()).id : await makeRun({ semanticModelId: modelId, createdAt: before(9 * MINUTE) });
+      targets.push(firstId);
       await b.sweep();
       await expect(createRun()).rejects.toMatchObject({ response: { code: 'RUN_IN_PROGRESS' } });
 
-      if (status === 'executing') await age(first.id);
-      else await db.semanticModelRun.update({ where: { id: first.id }, data: { createdAt: before(11 * MINUTE) } });
+      if (status === 'executing') await age(firstId);
+      else await db.semanticModelRun.update({ where: { id: firstId }, data: { createdAt: before(11 * MINUTE) } });
       await b.sweep();
 
       const second = await createRun();
       targets.push(second.id);
-      expect(second.status).toBe('pending');
+      expect(second.status).toBe('executing');
     });
   });
 

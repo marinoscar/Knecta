@@ -37,7 +37,7 @@ function make(row: any, opts: { model?: string; lastRun?: any } = {}) {
   };
   const suites = { isBusy: jest.fn().mockReturnValue(false), assertNoLiveBenchmark: jest.fn(), assertNotGenerating: jest.fn(), leftoverGeneration: jest.fn().mockResolvedValue(null) };
   const runner = new JobRunner();
-  const semanticModels = { createRun: jest.fn() };
+  const semanticModels = { startRun: jest.fn() };
   const agent = { describeLlm: jest.fn().mockResolvedValue({ provider: 'anthropic', model: opts.model ?? 'claude-sonnet-5-5' }) };
   const systemSettings = { getSettings: jest.fn().mockResolvedValue({ agentConfigs: {}, benchmarks: { prices: [] } }) };
   const service = new GeneratedSemanticsService(
@@ -87,24 +87,78 @@ describe('GeneratedSemanticsService', () => {
   it('creates its run trusting the connection the suite install made (#638), under the name of the variant it replaces (#643)', async () => {
     const { service, semanticModels, suites } = make(readyRow());
     Object.assign(suites, { assertEmbeddingsAvailable: jest.fn(), deleteGeneratedArtifacts: jest.fn().mockResolvedValue(undefined) });
-    semanticModels.createRun.mockRejectedValue(new Error('stop after the run request'));
+    semanticModels.startRun.mockRejectedValue(new Error('stop after the run request'));
 
     await expect(
       service.runGeneration(registry.load(KEY), readyRow() as any, settingsFor() as any, 'key', admin.id, { stepStarted: jest.fn() } as any),
     ).rejects.toThrow('stop after the run request');
 
-    expect(semanticModels.createRun).toHaveBeenCalledWith(
+    expect(semanticModels.startRun).toHaveBeenCalledWith(
       expect.objectContaining({ connectionId: 'c1', databaseName: 'knecta_benchmark' }),
       admin.id,
       { trustedConnections: true, allowTakenName: true },
     );
   });
 
+  describe('the agent run of a generation (#821, #829)', () => {
+    /** A generation up to its agent run, which ends when `cancelRun` or `finish` is called. */
+    function running() {
+      const made = make(readyRow());
+      Object.assign(made.suites, { assertEmbeddingsAvailable: jest.fn(), deleteGeneratedArtifacts: jest.fn().mockResolvedValue(undefined) });
+      let finish!: (result?: unknown) => void;
+      const done = new Promise((resolve) => (finish = resolve));
+      const state = { status: 'executing' };
+      const runs: any = made.semanticModels;
+      runs.startRun.mockResolvedValue({ run: { id: 'run-2' }, done });
+      runs.cancelRun = jest.fn(async () => {
+        state.status = 'cancelled';
+        finish();
+      });
+      runs.getRun = jest.fn(async () => ({ id: 'run-2', status: state.status, errorMessage: null, semanticModelId: null }));
+      const stop = new AbortController();
+      const job = { stepStarted: jest.fn(), advance: jest.fn(), signal: stop.signal };
+      const work = made.service.runGeneration(registry.load(KEY), readyRow() as any, settingsFor() as any, 'key', admin.id, job as any);
+      return { ...made, runs, work, stop, state, finish };
+    }
+
+    it('is stopped when the job is stopped, and again when the first try does not get through', async () => {
+      const { work, stop, runs } = running();
+      const failed = expect(work).rejects.toMatchObject({ code: 'agent_failed' });
+      runs.cancelRun.mockRejectedValueOnce(new Error('no database'));
+      stop.abort(new Error('claim lost'));
+      await failed;
+      expect(runs.cancelRun).toHaveBeenCalledTimes(2);
+      expect(runs.cancelRun).toHaveBeenCalledWith('run-2', admin.id);
+    }, 20000);
+
+    it('is stopped when its id cannot be recorded: nobody would find its model', async () => {
+      const made = make(readyRow());
+      Object.assign(made.suites, { assertEmbeddingsAvailable: jest.fn(), deleteGeneratedArtifacts: jest.fn().mockResolvedValue(undefined) });
+      const runs: any = made.semanticModels;
+      runs.startRun.mockResolvedValue({ run: { id: 'run-2' }, done: new Promise(() => undefined) });
+      runs.cancelRun = jest.fn();
+      made.prisma.benchmarkSuiteInstall.update.mockRejectedValue(new Error('no database'));
+      const job = { stepStarted: jest.fn(), advance: jest.fn(), signal: new AbortController().signal };
+      await expect(
+        made.service.runGeneration(registry.load(KEY), readyRow() as any, settingsFor() as any, 'key', admin.id, job as any),
+      ).rejects.toThrow('no database');
+      expect(runs.cancelRun).toHaveBeenCalledWith('run-2', admin.id);
+    });
+
+    it('that a person cancels fails the generation, with no second cancel', async () => {
+      const { work, state, finish, runs } = running();
+      state.status = 'cancelled';
+      finish();
+      await expect(work).rejects.toMatchObject({ code: 'agent_failed' });
+      expect(runs.cancelRun).not.toHaveBeenCalled();
+    });
+  });
+
   it('reuses a variant generated with the current settings: no agent run, nothing spent', async () => {
     const { service, semanticModels, prisma } = make(readyRow());
     const res = await service.generate(KEY, admin);
     expect(res).toMatchObject({ reused: true, status: 'ready', stale: false });
-    expect(semanticModels.createRun).not.toHaveBeenCalled();
+    expect(semanticModels.startRun).not.toHaveBeenCalled();
     expect(prisma.benchmarkSuiteInstall.updateMany).not.toHaveBeenCalled();
   });
 

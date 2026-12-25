@@ -16,11 +16,11 @@
  */
 import { Logger } from '@nestjs/common';
 import { AgentStateType } from '../state';
-import { SemanticModelsService } from '../../semantic-models.service';
 import type { DiscoveryService } from '../../../discovery/discovery.service';
 import type { CrossSourceDiscovery } from '../../sources/cross-source-relation';
 import { CROSS_SOURCE_ENGINE_TYPE, isCrossSourceQueryDataset } from '../../sources/dataset-relation';
 import { applyDefaultAggregations, checkMetrics, createEngineMetricDryRunner, createValidatedMetricDryRunner, type CheckMetricsOptions, type MetricDryRunner, type MetricOutcome } from '../metrics/metric-checks';
+import type { RunProgress } from '../run-progress';
 import { SourceReads } from '../utils/source-reads';
 import { connectionOfDataset, severalSources, sourceAt } from '../../sources/run-sources';
 import { repairFailedMetrics } from '../metrics/repair-metrics';
@@ -44,7 +44,7 @@ export interface CheckMetricsRepair {
 
 export function createCheckMetricsNode(
   discoveryService: Pick<DiscoveryService, 'validateQuery' | 'executeQuery'> | null,
-  semanticModelsService: SemanticModelsService,
+  progress: RunProgress,
   runId: string,
   settings: CheckMetricsSettings,
   repair?: CheckMetricsRepair,
@@ -97,7 +97,9 @@ export function createCheckMetricsNode(
           ? CROSS_SOURCE_ENGINE_TYPE
           : sourceAt({ sourceKey: connectionOf(o.evidence.datasetsUsed)?.sourceKey }, state.sources)?.dbType,
       );
-    let outcomes = await checkMetrics(proposals, ctx, opts);
+    const counted = (checked: number) => progress.counted('check_metrics', checked, proposals.length);
+    counted(0);
+    let outcomes = await checkMetrics(proposals, ctx, opts, counted);
     let tokensUsed = state.tokensUsed;
     let repairCounts: { repairAttempted: number; repaired: number } | null = null;
     if (repair && errors.size > 0) {
@@ -134,19 +136,6 @@ export function createCheckMetricsNode(
     const kept = stored.filter((o) => o.kept);
     const reasons: Record<string, number> = {};
     for (const o of stored) if (!o.kept && o.reasonCode) reasons[o.reasonCode] = (reasons[o.reasonCode] ?? 0) + 1;
-
-    await semanticModelsService
-      .updateRunProgress(runId, {
-        currentStep: 'check_metrics',
-        currentStepLabel: 'Checking Metrics',
-        completedTables: state.datasets.length,
-        totalTables: state.selectedTables.length,
-        failedTables: state.failedTables,
-        percentComplete: 90,
-        tokensUsed,
-        steps: [],
-      })
-      .catch(() => {});
 
     const keptAs = (status: MetricOutcome['checkStatus']) => kept.filter((o) => o.checkStatus === status).length;
     logger.log(

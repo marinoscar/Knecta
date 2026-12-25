@@ -262,7 +262,7 @@ describe('OntologyDetailPage — a connection that could not be read (#648)', ()
       http.get('*/api/ontologies/:id/values', ({ params }) =>
         HttpResponse.json({
           data: {
-            ontologyId: params.id, enabled: true, state: 'idle', progress: null, lastRefreshedAt: '2026-02-10T00:00:00Z', fieldsIndexed: 4, fieldsSkipped: 1, valuesStored: 9,
+            ontologyId: params.id, enabled: true, state: 'idle', progress: null, refresh: null, lastRefreshedAt: '2026-02-10T00:00:00Z', fieldsIndexed: 4, fieldsSkipped: 1, valuesStored: 9,
             fields: [{ dataset: 'invoices', field: 'status', indexed: false, distinctCount: null, reasonSkipped, refreshedAt: '2026-02-10T00:00:00Z' }],
           },
         }),

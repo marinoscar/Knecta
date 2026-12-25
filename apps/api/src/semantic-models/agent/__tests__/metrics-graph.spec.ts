@@ -3,6 +3,7 @@
  * with a stubbed chat model and a stubbed discovery service (no warehouse,
  * no paid call).
  */
+import { NO_PROGRESS } from '../run-progress';
 import { Logger } from '@nestjs/common';
 import { runGeneration, oneSource } from './helpers/generation-stubs';
 import { createProposeMetricsNode } from '../nodes/propose-metrics';
@@ -154,7 +155,6 @@ describe('the mock 1 metrics through propose_metrics and check_metrics (SMQ.8)',
         }),
       })),
     };
-    const service: any = { updateRunProgress: jest.fn().mockResolvedValue(undefined) };
     const state: any = {
       datasets: RETAIL_DATASETS,
       relationships: RETAIL_RELATIONSHIPS,
@@ -166,7 +166,7 @@ describe('the mock 1 metrics through propose_metrics and check_metrics (SMQ.8)',
       instructions: null,
       tokensUsed: { prompt: 0, completion: 0, total: 0 },
     };
-    const proposed = await createProposeMetricsNode(llm, service, 'run-1', () => undefined, { maxPerModel: 15 })(state);
+    const proposed = await createProposeMetricsNode(llm, 'run-1', () => undefined, { maxPerModel: 15 })(state);
     expect(proposed.metricsProposal).toMatchObject({ answer: 'proposed', proposed: 10, calls: 1 });
     // The prompt carries flags and types, the rules and the zero-metrics permission; never sample values
     expect(prompts[0]).toContain('returning zero metrics is a valid and good answer');
@@ -177,7 +177,7 @@ describe('the mock 1 metrics through propose_metrics and check_metrics (SMQ.8)',
       validateQuery: jest.fn(async () => ({ data: { ok: true }, timings: { elapsedMs: 1 } })),
       executeQuery: jest.fn(async () => ({ data: { columns: [], rows: [[1]], rowCount: 1 }, timings: { elapsedMs: 1 } })),
     };
-    const checked = await createCheckMetricsNode(discovery as any, service, 'run-1', { dryRunEnabled: true })({
+    const checked = await createCheckMetricsNode(discovery as any, NO_PROGRESS, 'run-1', { dryRunEnabled: true })({
       ...state,
       ...proposed,
     });

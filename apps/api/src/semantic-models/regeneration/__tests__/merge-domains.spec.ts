@@ -107,8 +107,7 @@ describe('regeneration keeps and adds domains (SMQ.19)', () => {
 
 describe('suggest_domains node in a regeneration (SMQ.19)', () => {
   const llm: any = { withStructuredOutput: jest.fn() };
-  const service: any = { updateRunProgress: jest.fn().mockResolvedValue(undefined) };
-  const node = () => createSuggestDomainsNode(llm, service, 'run-1', () => undefined, { enabled: true, max: 12 });
+  const node = () => createSuggestDomainsNode(llm, 'run-1', () => undefined, { enabled: true, max: 12 });
   const state = (datasets: any[], regeneration: any): any => ({
     datasets,
     relationships: [],
@@ -159,7 +158,7 @@ describe('suggest_domains node in a regeneration (SMQ.19)', () => {
   });
 
   it('is skipped with domains_disabled when the switch is off', async () => {
-    const off = createSuggestDomainsNode(llm, service, 'run-1', () => undefined, { enabled: false, max: 12 });
+    const off = createSuggestDomainsNode(llm, 'run-1', () => undefined, { enabled: false, max: 12 });
     const out: any = await off(state([ds('orders')], null));
     expect(out.domainProposal.report).toMatchObject({ answer: 'skipped', skippedReason: 'domains_disabled' });
   });

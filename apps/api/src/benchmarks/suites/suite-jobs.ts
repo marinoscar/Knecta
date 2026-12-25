@@ -28,7 +28,7 @@ export interface InterruptedSuiteJob {
 export const SUITE_INTERRUPTED_MESSAGE = 'Knecta restarted while this was running. Start it again: it goes through every step.';
 
 /** Longer than the defaults: a suite operation can keep the database busy. */
-const TX_OPTIONS = { maxWait: 10_000, timeout: 15_000 };
+const SUITE_JOB_TX_OPTIONS = { maxWait: 10_000, timeout: 15_000 };
 
 const asJson = (steps: readonly SuiteJobStep[]) => steps as unknown as Prisma.InputJsonValue;
 
@@ -97,7 +97,7 @@ export class SuiteJobs {
           });
           if (count > 0) await type.interrupted(tx, { ...found, kind: row.kind });
           return count > 0;
-        }, TX_OPTIONS),
+        }, SUITE_JOB_TX_OPTIONS),
       release: (claims) =>
         this.prisma.benchmarkSuiteJob.updateMany({
           where: { status: 'running', OR: claims.map(({ id, token }) => ({ id, claimToken: token })) },
@@ -152,7 +152,7 @@ export class SuiteJobs {
       await tx.benchmarkSuiteJob.deleteMany({ where: { installId: row.id, slot } });
       const stored = await tx.benchmarkSuiteJob.create({ data: { installId: row.id, slot, ...data }, include: SUITE_JOBS_INCLUDE.jobs.include });
       return { row, stored };
-    }, TX_OPTIONS);
+    }, SUITE_JOB_TX_OPTIONS);
     const { id } = stored;
     const job: SuiteJob = new JobRecorder<SuiteJobState>(
       { id, token, since: now },
@@ -163,7 +163,7 @@ export class SuiteJobs {
           token,
           update: (client, where, change) => client.benchmarkSuiteJob.updateMany({ where: { id, ...where }, data: change }),
           toRow,
-          transaction: TX_OPTIONS,
+          transaction: SUITE_JOB_TX_OPTIONS,
         }),
         onWriteError: (error) => this.logger.warn(`Could not record the progress of job ${id} (${errorKind(error)})`),
       },

@@ -22,7 +22,8 @@ import { PhaseTracker } from './report/phase-tracker';
 import type { RunPhaseStatus } from './report/run-report';
 import { DiscoveryService } from '../../discovery/discovery.service';
 import { PrismaService } from '../../prisma/prisma.service';
-import { SemanticModelsService } from '../semantic-models.service';
+import type { RunProgress } from './run-progress';
+import { stepEnd } from './step-end';
 import { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import { PhaseWindows, checkRunPrompts } from './context-check';
 import { SemanticModelPhaseModelMap, resolveGenerationModels } from './phase-models';
@@ -175,7 +176,7 @@ export function buildAgentGraph(
   llm: BaseChatModel | SemanticModelPhaseModelMap,
   discoveryService: DiscoveryService,
   prisma: PrismaService,
-  semanticModelsService: SemanticModelsService,
+  progress: RunProgress,
   runId: string,
   emitProgress: (event: object) => void,
   /** SMQ.6: profiling and describe settings; defaults when omitted */
@@ -191,28 +192,39 @@ export function buildAgentGraph(
   const discovery = tracker.countingProxy(discoveryService);
   const { windows } = settings;
   const describeNode = createDescribeDatasetsNode(
-    models.describe, semanticModelsService, runId, emitProgress,
+    models.describe, progress, emitProgress,
     { columnsPerCall: settings.columnsPerCall, window: windows.describe },
   );
 
   // SMQ.16: a regeneration limits each node to the tables in scope (no-op for a new model)
   const phase = (name: string, node: NodeFn) => async (state: AgentStateType, config?: { signal?: AbortSignal }) => {
+    await progress.nodeStarted(name);
     const started = Date.now();
     tracker.begin(name);
+    let entry: ReturnType<PhaseTracker['end']>;
+    let out: Awaited<ReturnType<NodeFn>>;
     try {
-      let out = await scopedNode(name, node)(state, config);
+      out = await scopedNode(name, node)(state, config);
       if (name === 'verify_model') out = limitFindingsToRun(out ?? {}, state);
-      const entry = tracker.end(name, phaseStatus(name, state, out ?? {}), Date.now() - started);
-      return { ...out, phases: [entry] };
+      entry = tracker.end(name, phaseStatus(name, state, out ?? {}), Date.now() - started);
     } catch (error) {
       tracker.end(name, 'failed', Date.now() - started);
       throw error;
     }
+    await progress.nodeEnded(name, stepEnd(name, entry.status, state, out ?? {}, settings));
+    return { ...out, phases: [entry] };
+  };
+  /** The nodes that end the run: outside the phases of the report. */
+  const last = <T>(name: string, node: (state: AgentStateType) => Promise<T>) => async (state: AgentStateType) => {
+    await progress.nodeStarted(name);
+    const out = await node(state);
+    await progress.nodeEnded(name, null);
+    return out;
   };
 
   const workflow = new StateGraph(AgentState)
     .addNode('profile_tables', phase('profile_tables', createProfileTablesNode(
-      discovery, semanticModelsService, runId, emitProgress,
+      discovery, progress, emitProgress,
       {
         sampleRows: settings.sampleRows,
         maxSampleValues: settings.maxSampleValues,
@@ -226,52 +238,52 @@ export function buildAgentGraph(
       return describeNode(state);
     }) as NodeFn))
     .addNode('discover_relationships', phase('discover_relationships', createDiscoverRelationshipsNode(
-      discovery, semanticModelsService, runId, emitProgress,
+      discovery, emitProgress,
       { proveRelationships: settings.proveRelationships },
     ) as NodeFn))
     .addNode('generate_relationships', phase('generate_relationships', createGenerateRelationshipsNode(
-      models.relationships, semanticModelsService, runId, emitProgress, windows.relationships,
+      models.relationships, emitProgress, windows.relationships,
     ) as NodeFn))
     .addNode('prove_relationships', phase('prove_relationships', createProveRelationshipsNode(
-      discovery, semanticModelsService, runId, emitProgress,
+      discovery, progress, runId, emitProgress,
       { enabled: settings.proveRelationships },
     ) as NodeFn))
     // SMC.10: only with several sources; keys are compared in DuckDB
     .addNode('cross_source_relationships', phase('cross_source_relationships', createCrossSourceRelationshipsNode(
-      models.relationships, discovery, semanticModelsService, runId, emitProgress,
+      models.relationships, discovery, progress, runId, emitProgress,
       { ...settings.crossSource, window: windows.relationships },
     ) as NodeFn))
     // SMQ.19: a business domain per dataset (schemas, then one model call)
     .addNode('suggest_domains', phase('suggest_domains', createSuggestDomainsNode(
-      models.domains, semanticModelsService, runId, emitProgress,
+      models.domains, runId, emitProgress,
       { enabled: settings.domainsEnabled, max: settings.domainsMax, window: windows.domains },
     ) as NodeFn))
     // SMQ.8: one metrics call per model, then deterministic checks and a dry run
     .addNode('propose_metrics', phase('propose_metrics', createProposeMetricsNode(
-      models.metrics, semanticModelsService, runId, emitProgress,
+      models.metrics, runId, emitProgress,
       { maxPerModel: settings.metricsMaxPerModel, window: windows.metrics },
     ) as NodeFn))
     .addNode('check_metrics', phase('check_metrics', createCheckMetricsNode(
-      discovery, semanticModelsService, runId,
+      discovery, progress, runId,
       { dryRunEnabled: settings.metricsDryRunEnabled },
       // #563: one call for the metrics the warehouse refused
       { llm: models.metrics, emitProgress, window: windows.metrics },
     ) as NodeFn))
     .addNode('assemble_model', phase('assemble_model', createAssembleModelNode(
-      semanticModelsService, runId, emitProgress,
+      emitProgress,
     ) as NodeFn))
     // SMQ.9: verify (structural, Ossie, consistency, reviewer), then at most one repair
     .addNode('verify_model', phase('verify_model', createVerifyModelNode(
-      models.verifier, semanticModelsService, runId, emitProgress,
+      models.verifier, runId, emitProgress,
       { enabled: settings.verifierEnabled, tokenBudget: settings.verifierTokenBudget, window: windows.verifier },
     ) as NodeFn))
     .addNode('repair_model', phase('repair_model', createRepairModelNode(
-      models.repair, semanticModelsService, runId, emitProgress, windows.repair,
+      models.repair, runId, emitProgress, windows.repair,
     ) as NodeFn))
     // SMQ.16: a regeneration merges into its model instead of creating one
-    .addNode('persist_model', (state: AgentStateType) =>
-      state.regeneration ? createRegenerationPersistNode(prisma, onModelMerged)(state) : createPersistNode(prisma)(state))
-    .addNode('fail_run', createFailRunNode(prisma))
+    .addNode('persist_model', last('persist_model', async (state): Promise<Partial<AgentStateType>> =>
+      state.regeneration ? createRegenerationPersistNode(prisma, onModelMerged)(state) : createPersistNode(prisma)(state)))
+    .addNode('fail_run', last('fail_run', createFailRunNode(prisma)))
     .addEdge(START, 'profile_tables')
     .addEdge('profile_tables', 'describe_datasets')
     .addEdge('describe_datasets', 'discover_relationships')

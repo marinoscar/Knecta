@@ -1,4 +1,5 @@
 import { Client, QueryConfig, types as pgTypes } from 'pg';
+import { onBudgetEnd, throwIfBudgetEnded } from '../../common/request-budget';
 import { validateReadOnly } from './read-only-sql';
 import {
   DiscoveryDriver,
@@ -161,6 +162,7 @@ export class PostgreSQLDriver implements DiscoveryDriver {
   }
 
   private async createClient(params: ConnectionParams, database?: string, queryTimeoutMs = 30000): Promise<Client> {
+    throwIfBudgetEnded();
     const client = new Client({
       host: params.host,
       port: params.port,
@@ -181,6 +183,10 @@ export class PostgreSQLDriver implements DiscoveryDriver {
       void client.end().catch(() => undefined);
       throw error;
     }
+    // A statement of a request that ran out of time is stopped on the server too (#828)
+    const keep = onBudgetEnd(() => void stopClient(client));
+    if (keep) client.once('end', keep);
+    throwIfBudgetEnded();
     return client;
   }
 
@@ -654,6 +660,50 @@ function statementTimeoutMs(options: SessionOptions): number {
   return Math.min(3_600_000, Math.max(1000, Math.floor(asked)));
 }
 
+/** How long a cancel request may take to reach the server. */
+const PG_CANCEL_TIMEOUT_MS = 5000;
+
+/** What `pg` keeps on a client and does not type: enough to send a cancel request. */
+interface PgInternals {
+  processID: number | null;
+  secretKey: number | null;
+  connection: NodeJS.EventEmitter & {
+    connect(port: number, host: string): void;
+    requestSsl(): void;
+    cancel(processID: number, secretKey: number): void;
+    stream: { destroy(): void };
+  };
+}
+
+/**
+ * Closes the client and stops its statement on the server. Closing alone does
+ * not: the server goes on until it writes a row or its statement timeout. The
+ * client is closed first, so that nothing new starts on it. Never throws.
+ */
+async function stopClient(client: Client): Promise<void> {
+  const { processID, secretKey } = client as unknown as PgInternals;
+  const closed = client.end().catch(() => undefined);
+  if (processID !== null && secretKey !== null) {
+    await new Promise<void>((resolve) => {
+      // The protocol wants a connection of its own for it, which the server closes
+      const { connection } = new Client({ host: client.host, port: client.port, ssl: client.ssl }) as unknown as PgInternals;
+      const done = () => {
+        clearTimeout(timer);
+        connection.stream.destroy();
+        resolve();
+      };
+      const timer = setTimeout(done, PG_CANCEL_TIMEOUT_MS);
+      const send = () => connection.cancel(processID, secretKey);
+      connection.on('error', done);
+      connection.once('end', done);
+      connection.once('connect', () => (client.ssl ? connection.requestSsl() : send()));
+      connection.once('sslconnect', send);
+      connection.connect(client.port, client.host);
+    });
+  }
+  await closed;
+}
+
 /** Name of the server-side cursor that caps the rows read from PostgreSQL. */
 const PG_CURSOR_NAME = '__knecta_capped';
 
@@ -815,6 +865,11 @@ export class PostgreSQLSession implements WarehouseSession {
     } catch {
       // Ignore cleanup errors
     }
+  }
+
+  async cancel(): Promise<void> {
+    this.broken = true;
+    await stopClient(this.client);
   }
 
   private async rollback(): Promise<void> {

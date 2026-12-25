@@ -1,6 +1,7 @@
 import type { McpSystemSettings } from './oauth';
 import type { UserSignInMethod } from './account-security';
 import type { ContextPartInput } from '../services/semanticModelSuggestions';
+import type { JobProgressView } from './jobProgress';
 
 export interface Role {
   name: string;
@@ -251,12 +252,18 @@ export interface SemanticModelTracesSettings {
   retentionDays: number;
 }
 
+/** `semanticModel.llm` (#828): the time limit of one model call of a suggestion or draft (0 = no limit, else 10-1800 s). */
+export interface SemanticModelLlmSettings {
+  callTimeoutSeconds: number;
+}
+
 export interface SemanticModelSystemSettings {
   domains?: SemanticModelDomainsSettings;
   queryDatasets?: Partial<Omit<SemanticModelQueryDatasetsSettings, 'ai'>> & { ai?: { enabled?: boolean } };
   describe?: { columnsPerCall: number };
   crossSource?: SemanticModelCrossSourceSettings;
   traces?: SemanticModelTracesSettings;
+  llm?: SemanticModelLlmSettings;
   [key: string]: unknown;
 }
 
@@ -477,7 +484,7 @@ export interface ConnectionTestResult {
 // Semantic Models
 // ==========================================
 
-export type SemanticModelStatus = 'draft' | 'generating' | 'ready' | 'failed';
+export type SemanticModelStatus = 'draft' | 'generating' | 'ready' | 'failed' | 'deleting';
 
 export type RunStatus = 'pending' | 'planning' | 'executing' | 'completed' | 'failed' | 'cancelled';
 
@@ -554,6 +561,8 @@ export interface SemanticModel {
   failedTables?: { table: string; sourceKey?: string; database?: string; reasonCode: string; message: string; runId: string; sourceKind?: 'query'; dataset?: string }[];
   /** SMS.1: the model has a saved generation context (the text is read from `GET .../context`). */
   hasGenerationContext?: boolean;
+  /** The deletion that runs or stopped (#826), while `status` is `deleting`; else null. Absent on older APIs. */
+  deletion?: JobProgressView | null;
 }
 
 /** One Ossie JSON Schema problem: where (a JSON Pointer) and what. */
@@ -864,8 +873,8 @@ export type VerifiedQueryValidation =
 export interface OntologyValueIndexStatus {
   ontologyId: string;
   enabled: boolean;
-  state: 'idle' | 'running';
-  progress: { fieldsDone: number; fieldsTotal: number; startedAt: string } | null;
+  /** The last refresh, running or ended (#825); null when there was none. One step, counted in fields. */
+  refresh: JobProgressView | null;
   lastRefreshedAt: string | null;
   fieldsIndexed: number;
   fieldsSkipped: number;

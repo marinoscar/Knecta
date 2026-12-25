@@ -9,34 +9,35 @@ export const LIVE_RUN_STATUSES = ['queued', 'running'] as const satisfies readon
 
 export const isLiveRun = (status: string): boolean => (LIVE_RUN_STATUSES as readonly string[]).includes(status);
 
-/** `error_code` of a failed run. */
-export type DoctorRunErrorCode = 'timeout' | 'interrupted' | 'internal_error' | 'model_unreadable';
+/** `error_code` of a failed run, and of the step it failed in. */
+export const DOCTOR_RUN_ERROR_CODES = ['timeout', 'interrupted', 'internal_error', 'model_unreadable'] as const;
+export type DoctorRunErrorCode = (typeof DOCTOR_RUN_ERROR_CODES)[number];
 
-export type DoctorStageName =
-  | 'loading'
-  | 'catalog'
-  | 'warehouse'
-  | 'semantic_model'
-  | 'business_ontology'
-  | 'verified_queries'
-  | 'proving_relationships'
-  | 'dry_running_metrics'
-  | 'dry_running_verified_queries'
-  | 'saving';
+/** In the order they run. A quick check-up has no `proving_…` or `dry_running_…` stage. */
+export const DOCTOR_STAGE_NAMES = [
+  'loading',
+  'catalog',
+  'warehouse',
+  'semantic_model',
+  'business_ontology',
+  'verified_queries',
+  'proving_relationships',
+  'dry_running_metrics',
+  'dry_running_verified_queries',
+  'saving',
+] as const;
+export type DoctorStageName = (typeof DOCTOR_STAGE_NAMES)[number];
 
-/** `done` of `total` stages, or of the stage's own items when it counts them (0 of 0 until it knows how many). */
+/** How many of its own items a stage has done. */
 export interface DoctorProgress {
   stage: DoctorStageName;
   done: number;
   total: number;
 }
 
-/** Why a run ends without a result. The abort reason of the run's signal, and what a stage throws. */
+/** Why a run fails: the abort reason of its time limit, and what a stage throws. A cancel and a lost claim have the errors of the job module. */
 export class DoctorRunStop extends Error {
-  constructor(
-    /** `not_live`: another process ended the run, or its ontology was deleted; there is nothing left to write. */
-    readonly reason: DoctorRunErrorCode | 'cancelled' | 'not_live',
-  ) {
+  constructor(readonly reason: DoctorRunErrorCode) {
     super(`Doctor run stopped: ${reason}`);
     this.name = 'DoctorRunStop';
   }

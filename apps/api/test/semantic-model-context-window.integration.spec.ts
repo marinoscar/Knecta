@@ -20,7 +20,9 @@ import { LlmService } from '../src/llm/llm.service';
 import { AgentService } from '../src/semantic-models/agent/agent.service';
 import { SystemSettingsService } from '../src/settings/system-settings/system-settings.service';
 import { DraftsService } from '../src/semantic-models/drafts/drafts.service';
+import { JobRunner } from '../src/common/jobs/job-runner';
 import { SuggestionsService } from '../src/semantic-models/suggestions/suggestions.service';
+import { SYNONYM_JOB } from '../src/semantic-models/suggestions/synonym-jobs.service';
 import { fakeSuggestLlm } from '../src/semantic-models/suggestions/__tests__/fake-suggest-llm';
 
 const MODEL_ID = '123e4567-e89b-12d3-a456-4266141740ee';
@@ -82,7 +84,7 @@ describe('Generation context and the model window (Integration, SMC.7)', () => {
     await store.semanticModel.create({
       data: { id: MODEL_ID, name: 'shop', connectionId: 'c0a80101-0000-4000-8000-000000000001', databaseName: 'db', model: doc, modelVersion: 4, generationContext: CONTEXT },
     });
-    for (const t of ['semanticModel', 'semanticModelSource', 'semanticModelElement', 'semanticModelRun', 'semanticModelContextPart', 'auditEvent'] as const) {
+    for (const t of ['semanticModel', 'semanticModelSource', 'semanticModelElement', 'semanticModelRun', 'semanticModelContextPart', 'semanticModelSuggestionJob', 'auditEvent'] as const) {
       for (const op of ['findUnique', 'findFirst', 'findMany', 'count', 'create', 'createMany', 'update', 'updateMany', 'deleteMany', 'groupBy']) {
         if (context.prismaMock[t]?.[op] && store[t]?.[op]) {
           const impl = store[t][op];
@@ -134,13 +136,16 @@ describe('Generation context and the model window (Integration, SMC.7)', () => {
     expect(logged()).not.toMatch(/CTXSECRET|xxxxxxxx/);
   };
 
-  describe.each(ROUTES)('%s', (_name, phase, route) => {
+  describe.each(ROUTES)('%s', (name, phase, route) => {
     it('422 before any call for a model whose window is too small: no trace, no audit', async () => {
       const [url, body] = route();
       expectRefused(await post(url, body), { phase, model: 'gpt-4o', modelWindowTokens: 128_000, refusedByProvider: false });
       expect(fake.prompts).toHaveLength(0);
       expect(traces).toHaveLength(0);
     });
+
+    // Bulk synonyms have answered 202 by then (below)
+    if (name === 'bulk synonyms') return;
 
     it('422 when the provider refuses the prompt for its size, with the refused call traced', async () => {
       modelName = 'own-model';
@@ -158,6 +163,22 @@ describe('Generation context and the model window (Integration, SMC.7)', () => {
       // The whole context went first in the prompt
       expect(fake.prompts.every((p) => p.startsWith(`## Instructions and Business Context from the user\n${CONTEXT}`))).toBe(true);
     });
+  });
+
+  it('bulk synonyms: the job fails when the provider refuses the prompt for its size, with the refused call traced (#827)', async () => {
+    modelName = 'own-model';
+    refusal = new Error('prompt is too long: 250000 tokens > 200000 maximum');
+    const user = await createMockContributorUser(context);
+    const url = `${base}/suggestions/synonyms`;
+    const { jobId } = (await request(server()).post(url).set(authHeader(user.accessToken)).send({}).expect(202)).body.data;
+    await context.app.get(JobRunner).held(SYNONYM_JOB).get(jobId)?.run?.done;
+    const { progress } = (await request(server()).get(`${url}/${jobId}`).set(authHeader(user.accessToken)).expect(200)).body.data;
+    expect(progress).toMatchObject({ status: 'failed', errorCode: 'context_exceeds_model_window' });
+    expect(traces.length).toBeGreaterThan(0);
+    expect(fake.prompts.every((p) => p.startsWith(`## Instructions and Business Context from the user\n${CONTEXT}`))).toBe(true);
+    expect(audits()).toHaveLength(1);
+    expect(audits()[0].meta).toMatchObject({ outcome: 'failed', errorCode: 'context_exceeds_model_window', count: 0 });
+    expect(JSON.stringify(audits()) + logged()).not.toMatch(/CTXSECRET|xxxxxxxx/);
   });
 
   describe('POST context/measure', () => {

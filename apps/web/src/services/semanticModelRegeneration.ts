@@ -2,8 +2,8 @@
  * SMQ.16 (#324): regenerate part of a semantic model, read its schema drift,
  * and apply or dismiss the regenerated version of one element.
  *
- * - `POST /semantic-models/:id/runs` creates a pending regeneration run; the
- *   existing `POST /semantic-models/runs/:runId/stream` executes it (AgentLog).
+ * - `POST /semantic-models/:id/runs` starts a regeneration run;
+ *   `POST /semantic-models/runs/:runId/stream` only follows it (AgentLog).
  * - `GET /semantic-models/:id/drift` compares the model with the live catalog
  *   (read-only, no model call).
  * - `GET /semantic-models/:id/elements/:elementId` gives the element's
@@ -160,6 +160,12 @@ export function regenerationOf(run: { report?: unknown } | null | undefined): Re
 }
 
 // ---------------------------------------------------------------- errors
+
+/** The run that works already, when the API refused to start a second one (409 `RUN_IN_PROGRESS`); else null. */
+export function runInProgressOf(err: unknown): string | null {
+  if (!(err instanceof ApiError) || err.code !== 'RUN_IN_PROGRESS') return null;
+  return (err.details as { runId?: string } | undefined)?.runId ?? null;
+}
 
 /** Words for a refused regeneration request, by the API's code. */
 export function regenerationErrorMessage(err: unknown): string {

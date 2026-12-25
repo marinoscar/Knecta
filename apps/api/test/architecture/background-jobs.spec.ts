@@ -5,27 +5,22 @@ import * as ts from 'typescript';
 /**
  * Epic #812 (D11): work that outlives a request starts in one place, the
  * `JobRunner` of `common/jobs`, which gives it a claim, a sign of life, a sweep
- * and a clean stop. Everywhere else, a promise that nobody waits for is either
- * on the list of what still has to move, with the issue that moves it, or a
- * small one that loses nothing when the process stops.
+ * and a clean stop. Everywhere else, a promise that nobody waits for is a small
+ * one, listed below, that loses nothing when the process stops.
  *
  * It reads the code without types, so a call that is neither awaited, nor
  * marked `void`, nor followed by `.catch` is not seen.
  */
 const SRC = join(__dirname, '..', '..', 'src');
 
-/** Background work that is not on the job module yet: starts per file. This list only gets shorter. */
-const TO_MIGRATE: Record<string, { starts: number; issue: number }> = {
-  'ontologies/doctor/doctor-run.service.ts': { starts: 1, issue: 824 },
-  'ontologies/ontologies.service.ts': { starts: 2, issue: 825 },
-  'ontologies/value-index/value-index.service.ts': { starts: 1, issue: 825 },
-};
-
 /** Promises nobody waits for that are no job: at most this many in a file. */
 const NOT_A_JOB: Record<string, { atMost: number; why: string }> = {
   'benchmarks/runner/benchmarks.service.ts': { atMost: 1, why: 'the trial loop: its rows say where it was, and the next API start goes on with it' },
+  'common/request-budget.ts': { atMost: 1, why: 'the race of a request against its budget: the request waits' },
   'common/shutdown.ts': { atMost: 1, why: 'the exit of the process' },
   'connections/catalog-cache/catalog-listing-cache.service.ts': { atMost: 1, why: 'a listing that requests wait for' },
+  'connections/drivers/postgresql.driver.ts': { atMost: 1, why: 'closes a login that failed' },
+  'connections/drivers/snowflake.driver.ts': { atMost: 1, why: 'cancels the statement of a request that ran out of time' },
   'connections/pool/warehouse-connection-pool.service.ts': { atMost: 1, why: 'closes idle sessions' },
   'data-agent/agent/agent.service.ts': { atMost: 7, why: 'the traces of an answer that ended' },
   'data-agent/agent/utils/data-agent-tracer.ts': { atMost: 1, why: 'a model call that its caller waits for' },
@@ -37,7 +32,6 @@ const NOT_A_JOB: Record<string, { atMost: number; why: string }> = {
   'mcp/mcp-auth.guard.ts': { atMost: 1, why: 'the last use of a grant' },
   'mcp/mcp-tools.service.ts': { atMost: 1, why: 'a progress notice to the client' },
   'pat/pat.service.ts': { atMost: 1, why: 'the last use of a token' },
-  'semantic-models/agent-stream.controller.ts': { atMost: 2, why: 'progress and the look for a cancel, of a run that its request waits for' },
   'semantic-models/agent/utils/concurrency.ts': { atMost: 1, why: 'a limiter: its caller waits' },
   'storage/providers/s3/s3-storage.provider.ts': { atMost: 1, why: 'checks the bucket at start-up' },
 };
@@ -117,13 +111,8 @@ const found = new Map(
 
 describe('background work (architecture)', () => {
   it('starts only through the job runner: jobs.start(type, job, work)', () => {
-    const unknown = [...found].filter(([path]) => !TO_MIGRATE[path] && !NOT_A_JOB[path]).flatMap(([, starts]) => starts);
+    const unknown = [...found].filter(([path]) => !NOT_A_JOB[path]).flatMap(([, starts]) => starts);
     expect(unknown).toEqual([]);
-  });
-
-  it('the files still to migrate start as much as listed: take a file off the list with its last start', () => {
-    const now = Object.keys(TO_MIGRATE).map((path) => [path, found.get(path)?.length ?? 0]);
-    expect(now).toEqual(Object.entries(TO_MIGRATE).map(([path, { starts }]) => [path, starts]));
   });
 
   it('the files with small promises have no more than listed', () => {

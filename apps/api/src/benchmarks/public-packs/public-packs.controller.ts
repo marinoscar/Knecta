@@ -91,7 +91,7 @@ export class PublicPacksController {
   })
   @ApiParam({ name: 'key', type: String, example: 'bird-minidev' })
   @ApiQuery({ name: 'deleteFiles', required: false, type: Boolean })
-  @ApiResponse({ status: 409, description: 'SUITE_BUSY, BENCHMARK_RUNNING, CONNECTION_IN_USE (another semantic model uses its connection) or SEMANTIC_MODEL_IN_USE (someone built another ontology on the generated model); nothing is removed' })
+  @ApiResponse({ status: 409, description: 'SUITE_BUSY, BENCHMARK_RUNNING, CONNECTION_IN_USE (another semantic model uses its connection), SEMANTIC_MODEL_IN_USE (someone built another ontology on the generated model) or RUN_IN_PROGRESS (a run of that model is live); nothing is removed' })
   @ApiData(PublicPackUninstallStartedSchema, { status: 202, description: '{ key, status, started, deleteFiles, progress }, status uninstalling' })
   async uninstall(@Param() params: SuiteKeyParamDto, @Query('deleteFiles') deleteFiles: string | undefined, @CurrentUser() user: RequestUser) {
     return this.service.uninstall(params.key, user, { deleteFiles: deleteFiles === 'true' });

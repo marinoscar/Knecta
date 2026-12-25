@@ -57,7 +57,7 @@ describe('the query of a query dataset is in no prompt (#673)', () => {
       return { parsed: { selected_candidate_ids: [], proposed_relationships: [] }, raw: { content: '{}' } };
     };
     const llm: any = { withStructuredOutput: () => ({ invoke: answer }), invoke: answer };
-    const node = createGenerateRelationshipsNode(llm, { updateRunProgress: jest.fn(async () => undefined) } as never, 'run-1', () => undefined);
+    const node = createGenerateRelationshipsNode(llm, () => undefined);
 
     await node({
       modelName: 'shop',

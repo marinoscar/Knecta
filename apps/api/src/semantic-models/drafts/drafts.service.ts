@@ -60,6 +60,7 @@ import { RunSource, connectionOfDataset, promptConnectionOfDataset, severalSourc
 import { SemanticModelSourcesService } from '../sources/semantic-model-sources.service';
 import { requireSources } from '../sources/source-rows';
 import { engineOfMetric } from '../elements/metric-source';
+import { assertModelNotDeleting } from '../deletion/model-deletion-guard';
 
 /** Phase of `agentConfigs.semanticModel` each kind runs on. */
 const PHASE_OF = { dataset: 'describe', relationship: 'relationships', metric: 'metrics' } as const;
@@ -384,9 +385,10 @@ export class DraftsService {
   private async loadModel(modelId: string): Promise<LoadedModel> {
     const model = await this.prisma.semanticModel.findUnique({
       where: { id: modelId },
-      select: { id: true, name: true, model: true, generationContext: true },
+      select: { id: true, name: true, status: true, model: true, generationContext: true },
     });
     if (!model) throw new NotFoundException(`Semantic model with ID ${modelId} not found`);
+    assertModelNotDeleting(model);
     if (!definitionOf(model.model)) throw new ConflictException({ code: 'MODEL_EMPTY', message: 'The semantic model has no document' });
     return { ...model, sources: requireSources(await this.sources.sourcesOf(modelId)) };
   }
@@ -436,11 +438,11 @@ export class DraftsService {
   /** The chat model of the kind's phase; 409 `LLM_NOT_CONFIGURED` when none can be built. */
   private async phaseModel(kind: DraftKind, mode: DraftMode): Promise<ChatModel> {
     try {
-      const { provider, agentConfig } = await this.agentService.resolveAgentConfig();
+      const { provider, agentConfig, client } = await this.agentService.resolveAgentConfig();
       const { config, info } = await this.llmService.resolveSemanticModelPhaseConfig(provider, agentConfig, PHASE_OF[kind], {
         temperatureBoost: mode === 'creative' ? SUGGEST_CREATIVE_TEMPERATURE_BOOST : 0,
       });
-      return { llm: await this.llmService.getChatModel(provider, config), provider, info };
+      return { llm: await this.llmService.getChatModel(provider, config, ...(client ? [client] : [])), provider, info };
     } catch (error) {
       this.logger.warn(`No chat model for the ${PHASE_OF[kind]} phase (${(error as Error)?.name ?? 'Error'})`);
       throw new ConflictException({

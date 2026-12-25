@@ -14,7 +14,6 @@ import { Logger } from '@nestjs/common';
 import { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import { fallbackModelName } from '../../sources/run-sources';
 import { AgentStateType } from '../state';
-import { SemanticModelsService } from '../../semantic-models.service';
 import { extractTokenUsage } from '../utils';
 import { ContextExceedsModelWindowError, PhaseWindow } from '../../context/context-window';
 import { invokeStructured } from './verify-model';
@@ -50,7 +49,6 @@ export function routeAfterRepair(state: AgentStateType): 'verify_model' | 'persi
 
 export function createRepairModelNode(
   llm: BaseChatModel,
-  semanticModelsService: SemanticModelsService,
   runId: string,
   emitProgress: (event: object) => void,
   /** The model of the `repair` phase and its context window. */
@@ -130,14 +128,6 @@ export function createRepairModelNode(
       report = { attempted: true, ran: false, skippedReason: reason, applied: 0, notApplied: records.length, dropped: 0, items: records };
     }
     emitProgress({ type: 'token_update', tokensUsed });
-
-    await semanticModelsService.updateRunProgress(runId, {
-      currentStep: 'repair_model',
-      currentStepLabel: 'Repairing Model',
-      percentComplete: 96,
-      tokensUsed,
-      steps: [],
-    }).catch(() => {});
 
     const reasons: Record<string, number> = {};
     for (const r of report.items) if (r.reason) reasons[r.reason] = (reasons[r.reason] ?? 0) + 1;

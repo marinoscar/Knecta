@@ -1,4 +1,4 @@
-import { Body, Controller, HttpCode, HttpStatus, Param, ParseUUIDPipe, Post } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, HttpStatus, Param, ParseUUIDPipe, Post } from '@nestjs/common';
 import { ApiOperation, ApiParam, ApiResponse } from '@nestjs/swagger';
 import { Auth } from '../../auth/decorators/auth.decorator';
 import { AcceptsLargeBody, LARGE_BODY_413, LARGE_BODY_DESCRIPTION } from '../../common/body-limit/large-body';
@@ -7,13 +7,21 @@ import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { BulkSynonymSuggestionsDto, SuggestionsRequestDto } from '../dto/suggestions.dto';
 import { SemanticModelElementsService } from '../elements/semantic-model-elements.service';
 import { SuggestionsService } from './suggestions.service';
+import { SynonymJobsService } from './synonym-jobs.service';
+import type { RequestUser } from '../../auth/interfaces/authenticated-user.interface';
 import { ApiTag } from '../../openapi/api-tags';
 import { ApiData } from '../../openapi/response-schema';
-import { BulkSynonymsSchema, TextSuggestionsSchema } from '../semantic-models.responses';
+import { RequestBudget } from '../../common/decorators/request-budget.decorator';
+import { SynonymJobSchema, SynonymJobStateSchema, TextSuggestionsSchema } from '../semantic-models.responses';
+
+const SYNONYM_JOB_DESCRIPTION =
+  'The job. `result` of one that was cancelled or cut short: what was answered until then. Steps: read_fields, ask_model (fields), ' +
+  'check_suggestions. Codes: suggestions_failed (every model call failed), llm_timeout (every one took too long), ' +
+  'context_exceeds_model_window, interrupted, internal';
 
 /**
  * SMS.2 (#461): AI suggestions of synonyms and descriptions for one dataset
- * or field (SMA.4, #622: also a relationship or metric); SMS.4 (#463): synonyms for many fields in one request.
+ * or field (SMA.4, #622: also a relationship or metric); SMS.4 (#463): synonyms for many fields, in a background job (#827).
  */
 @ApiTag('MODEL_SUGGESTIONS')
 @Controller('semantic-models/:id')
@@ -21,9 +29,11 @@ export class SuggestionsController {
   constructor(
     private readonly service: SuggestionsService,
     private readonly elements: SemanticModelElementsService,
+    private readonly jobs: SynonymJobsService,
   ) {}
 
   @Post('elements/:elementId/suggestions')
+  @RequestBudget()
   @AcceptsLargeBody()
   @HttpCode(HttpStatus.OK)
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
@@ -63,33 +73,32 @@ export class SuggestionsController {
 
   @Post('suggestions/synonyms')
   @AcceptsLargeBody()
-  @HttpCode(HttpStatus.OK)
+  @HttpCode(HttpStatus.ACCEPTED)
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
   @ApiOperation({
     summary: 'Suggest synonyms for many fields',
     description:
+      'Runs in the background: answers at once with the job, which goes on without the client; poll GET suggestions/synonyms/{jobId}. ' +
       'Body { elementIds?: uuid[] (1-200 field elements, with or without synonyms), datasets?: string[] (only fields of these datasets), ' +
       'mode: grounded|creative (default grounded), context? (any length, this request only, "" for none), ' +
       'countPerField? (1-8, default 5) }. Without elementIds: every field that is in the model, not rejected and has no synonym. At most 200 fields ' +
       '(`truncated` true when more matched). Fields are grouped by dataset and sent in batches of at most min(40, ' +
       'semanticModel.describe.columnsPerCall), two batches at a time, one model call each on the `suggest` phase, each traced in llm_traces ' +
-      '(`traceIds`). Same dedupe and conflict rules as one element. A failed batch lists its fields in `skipped` (llm_error or ' +
-      'invalid_response) and the others go on; 502 SUGGESTIONS_FAILED only when every batch failed. Unknown, non-field, rejected or ' +
-      'out-of-model element ids and unknown datasets are listed in `skipped` too. Never changes the model or an element. 5 requests per user ' +
-      'per minute (separate from the 30 of one element). One audit entry semantic_model.suggestions_requested with bulk: true, ids, counts and ' +
-      'outcome only; the batches add none. ' +
+      '(`traceIds`) and ended after semanticModel.llm.callTimeoutSeconds. Same dedupe and conflict rules as one element. A failed batch lists its ' +
+      'fields in `skipped` (llm_error, llm_timeout or invalid_response) and the others go on; the job fails only when every batch failed. Unknown, ' +
+      'non-field, rejected or out-of-model element ids and unknown datasets are listed in `skipped` too. Never changes the model or an element: ' +
+      'save with elements/bulk add_synonyms. One running job per user and model. 5 requests per user per minute (separate from the 30 of one ' +
+      'element). One audit entry semantic_model.suggestions_requested with bulk: true, ids, counts and outcome only, when the job ends. ' +
       LARGE_BODY_DESCRIPTION,
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiData(BulkSynonymsSchema, { description: '{ items: [{ elementId, dataset, field, suggestions: [{ text, kind, reason, conflict? }] }], skipped: [{ elementId?, dataset, field?, ' +
-      'reason: not_found|not_a_field|not_in_model|dataset_not_found|llm_error|invalid_response }], contextUsed, traceIds, truncated, batches, fieldCount }' })
+  @ApiData(SynonymJobStateSchema, { status: 202, description: 'The job, which has started' })
   @ApiResponse({ status: 400, description: 'Invalid body' })
   @ApiResponse({ status: 404, description: 'Model not found' })
-  @ApiResponse({ status: 409, description: 'MODEL_EMPTY' })
+  @ApiResponse({ status: 409, description: 'MODEL_EMPTY, or SUGGESTIONS_RUNNING: a job of yours on this model runs (details.jobId)' })
   @ApiResponse({ status: 413, description: LARGE_BODY_413 })
-  @ApiResponse({ status: 422, description: 'CONTEXT_EXCEEDS_MODEL_WINDOW: the context does not fit the configured model (details.contextTokens, promptTokens, modelWindowTokens, phase, model)' })
+  @ApiResponse({ status: 422, description: 'CONTEXT_EXCEEDS_MODEL_WINDOW: the context does not fit the configured model (details.contextTokens, promptTokens, modelWindowTokens, phase, model). A refusal by the provider ends the job with context_exceeds_model_window' })
   @ApiResponse({ status: 429, description: 'Over 5 bulk requests per minute (details.retryAfterSeconds)' })
-  @ApiResponse({ status: 502, description: 'SUGGESTIONS_FAILED: every batch failed' })
   async suggestSynonymsBulk(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() body: BulkSynonymSuggestionsDto,
@@ -98,6 +107,54 @@ export class SuggestionsController {
     this.service.checkBulkRateLimit(userId);
     // A model saved before element rows existed gets them now (ids in the answer)
     await this.elements.ensureRows(id);
-    return this.service.suggestSynonymsBulk(id, body as any, userId);
+    return this.jobs.start(id, body as any, userId);
+  }
+
+  // Before `:jobId`, which would take it
+  @Get('suggestions/synonyms/latest')
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
+  @ApiOperation({
+    summary: 'Get your latest synonym suggestions',
+    description: 'Your own latest job on the model, running or ended: the same answer as by its id. A job is deleted 24 hours after it ended.',
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiData(SynonymJobSchema, { description: SYNONYM_JOB_DESCRIPTION })
+  @ApiResponse({ status: 404, description: 'SUGGESTIONS_NOT_FOUND: you have no job on this model' })
+  async latestSynonymJob(@Param('id', ParseUUIDPipe) id: string, @CurrentUser('id') userId: string) {
+    return this.jobs.latest(id, userId);
+  }
+
+  @Get('suggestions/synonyms/:jobId')
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
+  @ApiOperation({
+    summary: 'Get synonym suggestions',
+    description:
+      'The progress of a job of POST suggestions/synonyms, and its suggestions once it has ended. For whoever started it, and for users with ' +
+      'semantic_models:write. A job is deleted 24 hours after it ended.',
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiParam({ name: 'jobId', type: String, format: 'uuid' })
+  @ApiData(SynonymJobSchema, { description: SYNONYM_JOB_DESCRIPTION })
+  @ApiResponse({ status: 404, description: 'SUGGESTIONS_NOT_FOUND: no such job on this model, or it is not yours to read' })
+  async synonymJob(@Param('id', ParseUUIDPipe) id: string, @Param('jobId', ParseUUIDPipe) jobId: string, @CurrentUser() user: RequestUser) {
+    return this.jobs.get(id, jobId, user);
+  }
+
+  @Post('suggestions/synonyms/:jobId/cancel')
+  @HttpCode(HttpStatus.ACCEPTED)
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
+  @ApiOperation({
+    summary: 'Stop synonym suggestions',
+    description:
+      'The job ends as cancelled shortly after; the batches answered until then stay in its result. For whoever started it, and for users with ' +
+      'semantic_models:write.',
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiParam({ name: 'jobId', type: String, format: 'uuid' })
+  @ApiData(SynonymJobStateSchema, { status: 202, description: 'The job, which is stopping (`canCancel` is false)' })
+  @ApiResponse({ status: 404, description: 'SUGGESTIONS_NOT_FOUND: no such job on this model, or it is not yours to stop' })
+  @ApiResponse({ status: 409, description: 'SUGGESTIONS_NOT_RUNNING: the job has already ended' })
+  async cancelSynonymJob(@Param('id', ParseUUIDPipe) id: string, @Param('jobId', ParseUUIDPipe) jobId: string, @CurrentUser() user: RequestUser) {
+    return this.jobs.cancel(id, jobId, user);
   }
 }

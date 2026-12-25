@@ -49,6 +49,8 @@ import {
   type DatasetQueryTestResponse,
   type SentStatement,
 } from './dataset-query-test';
+import { statementTimeoutSeconds } from '../../common/request-budget';
+import { assertModelNotDeleting } from '../deletion/model-deletion-guard';
 
 /** Tests per user and minute. */
 export const DATASET_QUERY_TEST_RATE_LIMIT = 20;
@@ -278,8 +280,9 @@ export class DatasetQueryTestService {
       });
     }
 
-    const model = await this.prisma.semanticModel.findUnique({ where: { id: modelId }, select: { id: true, model: true } });
+    const model = await this.prisma.semanticModel.findUnique({ where: { id: modelId }, select: { id: true, status: true, model: true } });
     if (!model) throw new NotFoundException(`Semantic model with ID ${modelId} not found`);
+    assertModelNotDeleting(model);
     const sources = await this.sources.sourcesOf(model.id);
     const cross = this.sourcesOfCrossQuery(sources, body.sourceKeys);
     const source = cross ? cross[0] : this.sourceOf(sources, body.sourceKeys);
@@ -507,7 +510,7 @@ export class DatasetQueryTestService {
     let session: WarehouseSession;
     try {
       session = await this.discovery.openReadOnlySession(source.connectionId, database ?? undefined, {
-        statementTimeoutMs: limits.testTimeoutSeconds * 1000,
+        statementTimeoutMs: statementTimeoutSeconds(limits.testTimeoutSeconds) * 1000,
       });
     } catch (error) {
       this.inconclusive(draft, 'runs', inconclusiveCode(classifyThrownDryRunError(error)));
@@ -633,7 +636,7 @@ export class DatasetQueryTestService {
       await withCrossSourceRelation(
         this.discovery,
         cross,
-        { statementTimeoutMs: limits.testTimeoutSeconds * 1000, rowCap: prepared.inputRowCap, rows: input.columnsOnly && !input.after ? 'none' : 'all' },
+        { statementTimeoutMs: statementTimeoutSeconds(limits.testTimeoutSeconds) * 1000, rowCap: prepared.inputRowCap, rows: input.columnsOnly && !input.after ? 'none' : 'all' },
         async (session) => {
           draft.readOnlySession = session.inputsReadOnly ? 'in_place' : 'not_offered';
           draft.inputs = session.inputs;

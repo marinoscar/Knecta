@@ -141,7 +141,7 @@ export class BenchmarkSuitesController {
   @ApiData(SuiteInstallStatusSchema, { status: 202, description: '{ key, status, progress, install }' })
   @ApiResponse({ status: 403, description: 'Missing benchmarks:run or ontologies:write' })
   @ApiResponse({ status: 404, description: 'Unknown or not installed suite' })
-  @ApiResponse({ status: 409, description: 'A benchmark on the suite is queued or running (BENCHMARK_RUNNING), the suite is busy, or, with removeGenerated, someone built another ontology on the generated model (SEMANTIC_MODEL_IN_USE; nothing is changed)' })
+  @ApiResponse({ status: 409, description: 'A benchmark on the suite is queued or running (BENCHMARK_RUNNING), the suite is busy, or, with removeGenerated, someone built another ontology on the generated model (SEMANTIC_MODEL_IN_USE) or a run of it is live (RUN_IN_PROGRESS); nothing is changed' })
   async restore(@Param() params: SuiteKeyParamDto, @CurrentUser() user: RequestUser, @Body() body: unknown) {
     return this.service.restore(params.key, user, optionalBody(restoreSuiteSchema, body));
   }
@@ -189,7 +189,7 @@ export class BenchmarkSuitesController {
   @ApiParam({ name: 'key', type: String, example: 'knecta-fixture' })
   @ApiData(GeneratedSemanticsSchema, { status: 202, description: 'Generated variant: status uninstalling, or none when there was nothing to remove' })
   @ApiResponse({ status: 404, description: 'Unknown or not installed suite' })
-  @ApiResponse({ status: 409, description: 'Generating or already being removed (SUITE_BUSY), a benchmark is live (BENCHMARK_RUNNING), or someone built another ontology on the generated model (SEMANTIC_MODEL_IN_USE; nothing is removed)' })
+  @ApiResponse({ status: 409, description: 'Generating or already being removed (SUITE_BUSY), a benchmark is live (BENCHMARK_RUNNING), or someone built another ontology on the generated model (SEMANTIC_MODEL_IN_USE) or a run of it is live (RUN_IN_PROGRESS); nothing is removed' })
   async removeGenerated(@Param() params: SuiteKeyParamDto, @CurrentUser() user: RequestUser) {
     return this.generated.remove(params.key, user);
   }
@@ -205,7 +205,7 @@ export class BenchmarkSuitesController {
   @ApiParam({ name: 'key', type: String, example: 'knecta-fixture' })
   @ApiData(SuiteInstallStatusSchema, { status: 202, description: '{ key, status, progress, install }, status uninstalling' })
   @ApiResponse({ status: 404, description: 'Unknown or not installed suite' })
-  @ApiResponse({ status: 409, description: 'A benchmark on the suite is live, the suite is busy, another semantic model uses its connection (CONNECTION_IN_USE), or someone built another ontology on its model (SEMANTIC_MODEL_IN_USE); nothing is removed' })
+  @ApiResponse({ status: 409, description: 'A benchmark on the suite is live, the suite is busy, another semantic model uses its connection (CONNECTION_IN_USE), someone built another ontology on its model (SEMANTIC_MODEL_IN_USE), or a run of a model of it is live (RUN_IN_PROGRESS); nothing is removed' })
   async uninstall(@Param() params: SuiteKeyParamDto, @CurrentUser() user: RequestUser) {
     return this.service.uninstall(params.key, user);
   }

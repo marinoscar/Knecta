@@ -52,14 +52,14 @@ const streaming = (events: object[], after?: 'close' | 'break') => () => {
   );
 };
 const answer = (status: number, code: string) => () => HttpResponse.json({ code, message: `refused with ${code}` }, { status }) as Response;
-const busy = answer(409, 'RUN_ALREADY_EXECUTING');
+const refused = answer(403, 'FORBIDDEN');
 const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 
 beforeEach(() => {
   run = { ...RUN };
   gets = posts = 0;
   getStatus = 200;
-  onStream = busy;
+  onStream = refused;
   Element.prototype.scrollIntoView = vi.fn();
   vi.useFakeTimers({ shouldAdvanceTime: true });
   server.use(
@@ -126,6 +126,22 @@ describe('a stream that drops', () => {
     expect(posts).toBe(1);
   });
 
+  it('opened while a step runs: shows that step at once, and each step once (#821)', async () => {
+    onStream = streaming([{ type: 'run_progress', status: 'executing', progress: RUN.progress }, { type: 'step_start', step: 'describe_datasets', label: 'Describing Datasets' }]);
+    follow();
+    expect(await screen.findByText('Describing Datasets')).toBeInTheDocument();
+    expect(screen.getByText('40%')).toBeInTheDocument();
+    expect(gets).toBe(0);
+
+    await act(async () => {
+      controller.enqueue(encode({ type: 'step_start', step: 'propose_metrics', label: 'Proposing Metrics' }));
+      // The stored progress can be a step behind
+      controller.enqueue(encode({ type: 'run_progress', status: 'executing', progress: RUN.progress }));
+    });
+    expect(await screen.findByText('Proposing Metrics')).toBeInTheDocument();
+    expect(screen.getAllByText('Describing Datasets')).toHaveLength(1);
+  });
+
   it('stays silent: the run is still read every 15 seconds', async () => {
     onStream = streaming([STEP]);
     const { onFinished } = follow();
@@ -176,7 +192,7 @@ describe('a stream that drops', () => {
 });
 
 describe('a stream the API refuses', () => {
-  it('409 RUN_ALREADY_EXECUTING: polls, with no error and no second request', async () => {
+  it('polls, with no error and no second request', async () => {
     const { onFinished } = follow();
     expect(await screen.findByText('Describing Datasets')).toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
@@ -189,40 +205,20 @@ describe('a stream the API refuses', () => {
     expect(posts).toBe(1);
   });
 
-  it('asks again while the run never started, and offers Retry only once the API says it failed', async () => {
+  it('a run that still waits is followed, and Retry is offered only once the API says it failed (#821)', async () => {
     run = { ...run, status: 'pending', progress: null };
     onStream = () => HttpResponse.error() as Response;
     follow();
-    await advance(500);
+    await advance(9500);
+    expect(gets).toBeGreaterThan(2);
     expect(posts).toBe(1);
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-    noRetry();
-
-    onStream = busy;
-    await advance(3300);
-    expect(posts).toBe(2);
-    run = { ...run, status: 'executing' };
-    await advance(9500);
-    expect(posts).toBeLessThanOrEqual(3);
     noRetry();
 
     run = { ...run, status: 'failed', errorMessage: 'raw', report: { outcome: 'interrupted' } };
     await advance(3300);
     expect(await screen.findByText(/Knecta restarted while/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
-  });
-
-  it('says why a pending run could not be started, and does not ask again', async () => {
-    run = { ...run, status: 'pending', progress: null };
-    // A slow refusal: longer than the wait after which an unstarted run is asked for again
-    onStream = () =>
-      new Promise<Response>((resolve) => setTimeout(() => resolve(answer(403, 'FORBIDDEN')()), 3500)) as unknown as Response;
-    follow();
-    await advance(4000);
-    expect(await screen.findByText('The run could not be started: refused with FORBIDDEN')).toBeInTheDocument();
-    noRetry();
-    await advance(10_000);
-    expect(posts).toBe(1);
   });
 
   it('a run that is gone (404) is said so, with no Retry, and is not read again', async () => {

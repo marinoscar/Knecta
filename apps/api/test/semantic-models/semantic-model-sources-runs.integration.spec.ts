@@ -54,7 +54,12 @@ describe('Semantic model runs over sources (#638)', () => {
     await closeTestApp(context);
   });
 
+  let working: jest.SpyInstance;
+  afterEach(() => working.mockRestore());
+
   beforeEach(async () => {
+    // A run starts with its request; here it works on until the test says otherwise
+    working = jest.spyOn(AgentService.prototype, 'createAgentGraph').mockReturnValue(new Promise(() => undefined) as never);
     resetPrismaMock();
     setupBaseMocks();
     connections = new Map();
@@ -77,10 +82,12 @@ describe('Semantic model runs over sources (#638)', () => {
       runs.set(run.id, run);
       return run;
     });
+    prisma.semanticModelRun.findMany.mockResolvedValue([]);
     prisma.semanticModelRun.findUnique.mockImplementation(async ({ where }: any) => runs.get(where.id) ?? null);
     prisma.semanticModelRun.updateMany.mockImplementation(async ({ where, data }: any) => {
       const run = runs.get(where.id);
-      if (!run || run.status !== where.status) return { count: 0 };
+      const at = where.status?.in ?? [where.status];
+      if (!run || !at.includes(run.status)) return { count: 0 };
       Object.assign(run, data);
       return { count: 1 };
     });
@@ -99,7 +106,8 @@ describe('Semantic model runs over sources (#638)', () => {
       const [fromOld, fromSelection] = storedRows();
       const { selection: oldSelection, ...oldRow } = fromOld;
       const { selection, ...row } = fromSelection;
-      expect(row).toEqual(oldRow);
+      const worker = { startedAt: expect.any(Date), heartbeatAt: expect.any(Date), claimToken: expect.any(String) };
+      expect(row).toEqual({ ...oldRow, ...worker });
       expect(selection).toEqual(oldSelection);
       expect(row).toEqual({
         connectionId: id,
@@ -108,7 +116,9 @@ describe('Semantic model runs over sources (#638)', () => {
         selectedTables: ['public.orders', 'public.customers'],
         name: 'Ventas',
         instructions: null,
-        status: 'pending',
+        status: 'executing',
+        ...worker,
+        progress: expect.objectContaining({ completedTables: 0, totalTables: 2 }),
         createdByUserId: userId,
       });
       expect(response.body.data).toMatchObject({ connectionId: id, databaseName: 'ventas', selection, description: null });
@@ -416,7 +426,7 @@ describe('Semantic model runs over sources (#638)', () => {
     });
   });
 
-  describe('POST /api/semantic-models/runs/:runId/stream', () => {
+  describe('running it', () => {
     let createAgentGraph: jest.SpyInstance;
 
     beforeEach(() => {
@@ -426,38 +436,29 @@ describe('Semantic model runs over sources (#638)', () => {
 
     afterEach(() => jest.restoreAllMocks());
 
-    it('hands a run over two sources to the agent with its whole selection (#644), once', async () => {
+    it('hands a run over two sources to the agent with its whole selection (#644), once, with no stream', async () => {
       const selection = [ref(connection(), 'a'), ref(connection(), 'b')];
       const created = await post({ name: 'n', selection }).expect(201);
       const id = created.body.data.id;
-
-      const response = await stream(id).expect(200);
-
-      expect(response.headers['content-type']).toContain('text/event-stream');
       expect(createAgentGraph.mock.calls[0].slice(0, 3)).toEqual([selection, userId, id]);
 
-      const again = await stream(id).expect(409);
-      expect(again.body.code).toBe('RUN_ALREADY_EXECUTING');
+      // Any number of readers, and none of them starts it again
+      for (let i = 0; i < 2; i++) {
+        const response = await stream(id).expect(200);
+        expect(response.headers['content-type']).toContain('text/event-stream');
+        expect(response.text).toContain('"type":"run_error"');
+      }
       expect(createAgentGraph).toHaveBeenCalledTimes(1);
     });
 
-    it.each([
-      ['a new run', false],
-      ['a run stored without a selection', true],
-    ])('runs %s over one source from its connection and database', async (_label, older) => {
+    it('runs one source of the older body from its connection and database', async () => {
       const id = connection();
       const created = await post(legacy(id)).expect(201);
-      const runId = created.body.data.id;
-      if (older) runs.get(runId).selection = null;
-
-      const response = await stream(runId).expect(200);
-
-      expect(response.headers['content-type']).toContain('text/event-stream');
       expect(createAgentGraph).toHaveBeenCalledTimes(1);
       expect(createAgentGraph.mock.calls[0].slice(0, 3)).toEqual([
         [ref(id, 'ventas', 'orders'), ref(id, 'ventas', 'customers')],
         userId,
-        runId,
+        created.body.data.id,
       ]);
     });
   });

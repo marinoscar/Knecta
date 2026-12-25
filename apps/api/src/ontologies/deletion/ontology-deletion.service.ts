@@ -12,6 +12,8 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import { JobClaimLostError } from '../../common/jobs/job-claim';
 import { JobRecorder } from '../../common/jobs/job-recorder';
 import { JobRunner, type HeldJob, type JobRun } from '../../common/jobs/job-runner';
+import type { DeleteHooks } from '../../common/jobs/row-batches';
+import { withRetries } from '../../common/jobs/step-retry';
 import { errorKind } from '../../common/utils/error-kind';
 import { PrismaService } from '../../prisma/prisma.service';
 import { BusinessProjectionService } from '../business/business-projection.service';
@@ -29,15 +31,12 @@ import {
   deleteChats,
   deleteGlossaryRows,
   deleteRestRows,
-  type DeleteHooks,
 } from './deletion-rows';
 import { advanceStep, countSteps, DELETION_STEP_KEYS, endStep, failStep, startStep, type DeletionStep, type DeletionStepKey } from './deletion-steps';
 import { DELETION_RUNNING, OntologyDeletionStore, type DeletionClaim } from './ontology-deletion.store';
 
 /** The job type of the deletions. */
 const ONTOLOGY_DELETION = 'ontology_deletion';
-/** Waits between the three tries of a step that failed for a passing reason. */
-export const RETRY_WAITS_MS = [2_000, 8_000] as const;
 /** How often `deleteAndWait` looks at a deletion another process runs. */
 const POLL_MS = 1_000;
 
@@ -265,25 +264,17 @@ export class OntologyDeletionService implements OnApplicationBootstrap, OnModule
     }
   }
 
-  /**
-   * Three tries for a passing failure, with growing waits. A try that deleted
-   * something starts the count again: a long step may meet several of them.
-   */
-  private async withRetries<T>(run: Run, key: DeletionStepKey, work: () => Promise<T>): Promise<T> {
-    const deleted = () => run.steps.find((s) => s.key === key)!.done;
-    let failures = 0;
-    for (;;) {
-      const before = deleted();
-      try {
-        return await work();
-      } catch (error) {
-        if (error instanceof JobClaimLostError || !classify(error).transient) throw error;
-        failures = deleted() > before ? 1 : failures + 1;
-        if (failures > RETRY_WAITS_MS.length) throw error;
-        this.logger.warn(`Deletion of ontology ${run.ontologyId}: step ${key} failed, another try follows (${errorKind(error)})`);
-        await this.wait(RETRY_WAITS_MS[failures - 1]);
-      }
-    }
+  private withRetries<T>(run: Run, key: DeletionStepKey, work: () => Promise<T>): Promise<T> {
+    return withRetries(
+      {
+        isPassing: (error) => classify(error).transient,
+        done: () => run.steps.find((s) => s.key === key)!.done,
+        wait: (ms) => this.wait(ms),
+        onRetry: (error) =>
+          this.logger.warn(`Deletion of ontology ${run.ontologyId}: step ${key} failed, another try follows (${errorKind(error)})`),
+      },
+      work,
+    );
   }
 
   private async runStep(run: Run, key: DeletionStepKey): Promise<void> {
@@ -325,7 +316,7 @@ export class OntologyDeletionService implements OnApplicationBootstrap, OnModule
 
   /** Nothing new starts since the claim; this ends what was running. */
   private async takeOutOfUse(ontologyId: string): Promise<void> {
-    this.valueIndex?.stop(ontologyId);
+    await this.valueIndex?.stop(ontologyId);
     // The Doctor cancels its live check-up
     await announceDeletion(this.events, ontologyId);
     await this.projection.whenIdle(ontologyId);

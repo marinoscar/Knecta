@@ -147,6 +147,8 @@ export type BulkSynonymSkipReason =
   | 'not_in_model'
   | 'dataset_not_found'
   | 'llm_error'
+  /** The model did not answer within `semanticModel.llm.callTimeoutSeconds`. */
+  | 'llm_timeout'
   | 'invalid_response';
 
 /** One field of `POST /api/semantic-models/:id/suggestions/synonyms`. */
@@ -164,16 +166,20 @@ export interface BulkSynonymSkipped {
   reason: BulkSynonymSkipReason;
 }
 
-/** `POST /api/semantic-models/:id/suggestions/synonyms` (SMS.4). */
+/**
+ * The `result` of `GET /api/semantic-models/:id/suggestions/synonyms/:jobId`
+ * (SMS.4, #827). Of a job that was cancelled or cut short: the batches answered
+ * until then; the fields of the others are in neither list.
+ */
 export interface BulkSynonymsResponse {
   items: BulkSynonymItem[];
   skipped: BulkSynonymSkipped[];
   contextUsed: ContextUsed;
-  /** One `llm_traces` row per batch (null when it could not be stored). */
+  /** One `llm_traces` row per batch that ended (null when it could not be stored). */
   traceIds: Array<string | null>;
   /** More fields matched than `MAX_BULK_SYNONYM_TARGETS`; the rest were left out. */
   truncated: boolean;
-  /** Batches run (one model call each) and fields in the request. */
+  /** Batches (one model call each) and fields of the request. */
   batches: number;
   fieldCount: number;
 }

@@ -12,6 +12,7 @@ import { SemanticModelRegenerationService } from './regeneration.service';
 import { ApiTag } from '../../openapi/api-tags';
 import { ApiData } from '../../openapi/response-schema';
 import { SchemaDriftSchema, SemanticModelRunSchema } from '../semantic-models.responses';
+import { RequestBudget } from '../../common/decorators/request-budget.decorator';
 
 /** SMQ.16 (#324): regenerate part of a semantic model, and its schema drift. */
 @ApiTag('MODEL_RUNS')
@@ -20,12 +21,13 @@ export class SemanticModelRegenerationController {
   constructor(private readonly service: SemanticModelRegenerationService) {}
 
   @Post(':id/runs')
+  @RequestBudget()
   @AcceptsLargeBody()
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_GENERATE] })
   @ApiOperation({
-    summary: 'Create a run that regenerates part of a semantic model',
+    summary: 'Start a run that regenerates part of a semantic model',
     description:
-      'Creates a pending run bound to the model; `POST /semantic-models/runs/:runId/stream` executes it. ' +
+      'Starts a run bound to the model. It works in the background; follow it with GET /semantic-models/runs/{runId}. ' +
       'Body `{ scope: datasets | failed_tables | new_tables, datasets?, tables?, instructions?, includeMetrics?, contextMode?, context?, saveContext? }`. ' +
       'A table is `schema.table` (in the first source of the model), `{ sourceKey, schema, table }`, or `{ connectionId, database, schema, table }`, ' +
       'which also needs connections:read. A table of a connection or database the model does not have adds that source when the run is merged; ' +
@@ -43,7 +45,8 @@ export class SemanticModelRegenerationController {
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiHeader({ name: 'If-Match', required: false, description: 'Optional model version; 409 MODEL_VERSION_STALE when it is no longer current' })
-  @ApiData(SemanticModelRunSchema, { status: 201, description: 'The pending run (with `plan`: the scope)' })
+  @ApiData(SemanticModelRunSchema, { status: 201, description: 'The run, which has started, with its `progress` and its `plan` (the scope)' })
+  @ApiResponse({ status: 503, description: 'BULK_TIMEOUT: saving the context (`saveContext`) took too long; nothing was changed and no run was started' })
   @ApiResponse({ status: 400, description: 'Invalid body, UNKNOWN_DATASETS, DATASET_WITHOUT_TABLE, UNKNOWN_SOURCE or NOT_FAILED_TABLES (details.keys)' })
   @ApiResponse({ status: 403, description: 'Missing semantic_models:generate, or connections:read when a table names a connection' })
   @ApiResponse({ status: 413, description: LARGE_BODY_413 })
@@ -56,7 +59,7 @@ export class SemanticModelRegenerationController {
   })
   @ApiResponse({
     status: 409,
-    description: 'MODEL_VERSION_STALE, MODEL_EMPTY, RUN_IN_PROGRESS (details.runId), NO_FAILED_TABLES or TABLES_IN_MODEL (details.keys)',
+    description: 'MODEL_VERSION_STALE, MODEL_EMPTY, RUN_IN_PROGRESS (details.runId), NO_FAILED_TABLES, TABLES_IN_MODEL (details.keys) or SEMANTIC_MODEL_DELETING',
   })
   async createRun(
     @Param('id', ParseUUIDPipe) id: string,
@@ -70,6 +73,7 @@ export class SemanticModelRegenerationController {
   }
 
   @Get(':id/drift')
+  @RequestBudget()
   @ApiTag('SEMANTIC_MODELS')
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
   @ApiOperation({

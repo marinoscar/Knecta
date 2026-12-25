@@ -121,8 +121,6 @@ describe('declared keys and junctions', () => {
   const run = async (foreignKeys: any[], datasets = twoSourceDatasets()) => {
     const node = createDiscoverRelationshipsNode(
       {} as never,
-      { updateRunProgress: jest.fn() } as never,
-      'run-1',
       jest.fn(),
       { proveRelationships: true },
     );

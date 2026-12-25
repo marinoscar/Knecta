@@ -396,6 +396,14 @@ Every command needs `--ontology <id>`.
 
 `status`, `history` and `report` exit 0 or 2: the verdict does not change their exit code. Errors go to stderr. When `report` is refused, for example because the run is not completed or after more than 20 reports in a minute, no file is written and an existing one stays as it was. An empty `--ontology` or `--run` is an error, so an unset variable never reports another run.
 
+**Progress.** While it waits, `run --wait` prints where the run is, when the step changes and at most once a minute within a step, and `status` shows the same for a live run:
+
+```
+Step 7 of 10 · Prove relationships · 86 of 200
+```
+
+A check-up has 7 steps and a full examination 10. The counts appear only in the steps that count items (relationships, metrics, verified queries).
+
 **Waiting.** A failed poll (network, API restart, rate limit) is tried again, up to 30 in a row. The wait also gives up after 3 hours. In both cases the exit code is 2 and the run is not touched.
 
 **Layer notes.** What a layer left out is printed under the layer table, one sentence per note, with the words of the web page: "Warehouse: 66 column types were not compared." `--json` keeps the codes of the API (`types_not_compared:66`).

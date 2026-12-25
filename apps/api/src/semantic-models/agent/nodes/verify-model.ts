@@ -22,7 +22,6 @@ import { statedSourceKey } from '../../sources/dataset-source';
 import { AgentStateType } from '../state';
 import { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import type { ZodTypeAny } from 'zod';
-import { SemanticModelsService } from '../../semantic-models.service';
 import { validateAndFixModel } from '../validation/structural-validator';
 import { buildVerifierPrompt } from '../prompts/verify-prompt';
 import { extractTokenUsage } from '../utils';
@@ -54,6 +53,7 @@ import {
 } from '../report/run-report';
 import { semanticModelSettingsSchema } from '../../../common/schemas/settings.schema';
 import { Logger } from '@nestjs/common';
+import { budgetCallOptions } from '../../../common/request-budget';
 
 const logger = new Logger('VerifyModel');
 
@@ -88,17 +88,17 @@ export async function invokeStructured(
   prompt: string,
   call?: ContextCall,
 ): Promise<{ candidate: unknown; raw: any }> {
-  let structured: { invoke: (input: unknown) => Promise<any> } | null = null;
+  let structured: { invoke: (input: unknown, options?: { signal: AbortSignal }) => Promise<any> } | null = null;
   try {
     structured = llm.withStructuredOutput(schema, { name, includeRaw: true }) as any;
   } catch {
     structured = null; // the model has no tool calling
   }
   if (structured) {
-    const result = await runWithContext(llm, prompt, call, (message) => structured!.invoke([message]));
+    const result = await runWithContext(llm, prompt, call, (message) => structured!.invoke([message], ...budgetCallOptions()));
     return { candidate: result?.parsed ?? candidateFromRaw(result?.raw), raw: result?.raw };
   }
-  const raw = await runWithContext(llm, prompt, call, (message) => llm.invoke([message]));
+  const raw = await runWithContext(llm, prompt, call, (message) => llm.invoke([message], ...budgetCallOptions()));
   return { candidate: candidateFromRaw(raw), raw };
 }
 
@@ -114,7 +114,6 @@ function withSourceOf(findings: VerifyFinding[], doc: unknown): VerifyFinding[] 
 
 export function createVerifyModelNode(
   llm: BaseChatModel,
-  semanticModelsService: SemanticModelsService,
   runId: string,
   emitProgress: (event: object) => void,
   settings: VerifierSettings = DEFAULT_VERIFIER_SETTINGS,
@@ -322,14 +321,6 @@ export function createVerifyModelNode(
         : stored,
       passes,
     };
-
-    await semanticModelsService.updateRunProgress(runId, {
-      currentStep: 'verify_model',
-      currentStepLabel: 'Verifying Model',
-      percentComplete: pass > 1 ? 97 : 95,
-      tokensUsed,
-      steps: [],
-    }).catch(() => {});
 
     logger.log(
       `Verification of run ${runId} (pass ${pass}): reviewer ${entry.reviewer}${entry.skippedReason ? ` (${entry.skippedReason})` : ''}, ` +

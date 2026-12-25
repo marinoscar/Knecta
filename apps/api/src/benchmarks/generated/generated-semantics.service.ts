@@ -42,7 +42,6 @@ import { AgentService } from '../../semantic-models/agent/agent.service';
 import { OntologiesService } from '../../ontologies/ontologies.service';
 import { DiscoveryService } from '../../discovery/discovery.service';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
-import { RunUsageCounter } from '../../semantic-models/utils/run-usage';
 import { hashSemanticModel } from '../../semantic-models/utils/semantic-model-hash';
 import { costOfAnswer, costOfCall, type PriceOverride } from '../../llm/pricing';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
@@ -463,7 +462,7 @@ export class GeneratedSemanticsService {
 
     try {
       // 1. The semantic-model agent, as the product runs it, on the read-only login
-      const run = await this.semanticModels.createRun(
+      const { run, done: ended } = await this.semanticModels.startRun(
         {
           connectionId,
           databaseName,
@@ -476,39 +475,25 @@ export class GeneratedSemanticsService {
         // being replaced has the same name until the new one is ready.
         { trustedConnections: true, allowTakenName: true },
       );
-      await this.prisma.benchmarkSuiteInstall.update({ where: { id: row.id }, data: { generatedRunId: run.id } });
-      if (!(await this.semanticModels.claimRun(run.id))) throw new Error(`Semantic model run ${run.id} was already claimed`);
-      const usage = new RunUsageCounter();
-      let agentWarning: string | null = null;
-      const agentEnded = new AbortController();
-      const following = this.followRun(run.id, job, agentEnded.signal);
+      const runEnded = new AbortController();
+      const following = this.followRun(run.id, userId, job, runEnded.signal);
+      let result: Awaited<typeof ended>;
       try {
-        const { graph, initialState } = await this.agent.createAgentGraph(
-          run.selection,
-          userId,
-          run.id,
-          this.semanticModels,
-          () => undefined,
-          undefined,
-          title,
-          undefined,
-        );
-        const final: any = await graph.invoke(initialState as any, { callbacks: [usage] });
-        agentWarning = typeof final?.error === 'string' ? final.error.slice(0, 500) : null;
+        await this.prisma.benchmarkSuiteInstall.update({ where: { id: row.id }, data: { generatedRunId: run.id } });
+        result = await ended;
       } catch (error) {
-        await this.semanticModels.updateRunStatus(run.id, 'failed', errorText(error).slice(0, 2000)).catch(() => undefined);
-        throw agentFailed(errorText(error));
+        // Nobody would find the model of this run
+        await this.stopRun(run.id, userId);
+        throw error;
       } finally {
-        agentEnded.abort();
+        runEnded.abort();
         await following;
-        await this.semanticModels
-          .recordRunUsage(run.id, { ...usage.totals(), llmProvider: settings.provider, llmModel: settings.model })
-          .catch((e) => this.logger.warn(`Could not record the usage of run ${run.id}: ${errorText(e)}`));
-        this.semanticModels.releaseRun(run.id);
       }
       const done = await this.semanticModels.getRun(run.id);
       // SMQ.2: a model with a fatal structural issue fails the run and is not saved
       if (done.status === 'failed') throw agentFailed(done.errorMessage ?? 'run failed');
+      if (!result || done.status === 'cancelled') throw agentFailed('its run was stopped');
+      const { usage, error: agentWarning } = result;
       semanticModelId = done.semanticModelId ?? null;
       if (!semanticModelId) throw new SuiteStepError('agent_failed', 'The semantic-model agent produced no model');
       const model = await this.prisma.semanticModel.findUnique({ where: { id: semanticModelId }, select: { model: true } });
@@ -635,14 +620,37 @@ export class GeneratedSemanticsService {
     }
   }
 
-  /** Shows the percentage the agent run writes on its own row as that of `generate_model`, until `ended`. Never rejects. */
-  private async followRun(runId: string, job: SuiteJob, ended: AbortSignal): Promise<void> {
-    while (!ended.aborted && !job.signal.aborted) {
-      await delay(RUN_POLL_MS, undefined, { signal: ended, ref: false }).catch(() => undefined);
-      if (ended.aborted) return;
+  /**
+   * Until `ended`: shows the percentage the agent run writes on its own row as
+   * that of `generate_model`, and stops the run when this job is stopped.
+   * Never rejects.
+   */
+  private async followRun(runId: string, userId: string, job: SuiteJob, ended: AbortSignal): Promise<void> {
+    const wake = AbortSignal.any([ended, job.signal]);
+    while (!ended.aborted) {
+      if (job.signal.aborted) {
+        if (await this.stopRun(runId, userId)) return;
+        await delay(RUN_POLL_MS, undefined, { signal: ended, ref: false }).catch(() => undefined);
+        continue;
+      }
+      await delay(RUN_POLL_MS, undefined, { signal: wake, ref: false }).catch(() => undefined);
+      if (wake.aborted) continue;
       const run = await this.prisma.semanticModelRun.findUnique({ where: { id: runId }, select: { progress: true } }).catch(() => null);
       const percent = (run?.progress as { percentComplete?: unknown } | null | undefined)?.percentComplete;
       if (typeof percent === 'number') job.advance('generate_model', percent);
+    }
+  }
+
+  /** False when it could not be told: the run may still go on. */
+  private async stopRun(runId: string, userId: string): Promise<boolean> {
+    try {
+      await this.semanticModels.cancelRun(runId, userId);
+      return true;
+    } catch (error) {
+      // It ended by itself meanwhile, or is gone
+      if (error instanceof ConflictException || error instanceof NotFoundException) return true;
+      this.logger.warn(`Could not stop run ${runId}: ${errorText(error)}`);
+      return false;
     }
   }
 

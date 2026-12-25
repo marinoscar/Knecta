@@ -401,6 +401,11 @@ export const handlers = [
     });
   }),
 
+  // #827: nobody asked for bulk synonyms
+  http.get(`${API_BASE}/semantic-models/:id/suggestions/synonyms/latest`, () =>
+    HttpResponse.json({ code: 'SUGGESTIONS_NOT_FOUND', message: 'No synonym suggestions found' }, { status: 404 }),
+  ),
+
   // SMQ.5 element review: an empty model by default
   http.get(`${API_BASE}/semantic-models/:id/elements/summary`, () => {
     const empty = () => ({ total: 0, needs_review: 0, accepted: 0, rejected: 0, checks: { passed: 0, failed: 0, inconclusive: 0, not_checked: 0 } });
@@ -427,8 +432,8 @@ export const handlers = [
     return HttpResponse.json({ data: { items: [], total: 0, page: 1, pageSize: 50, totalPages: 0, modelVersion: 1 } });
   }),
 
-  http.delete(`${API_BASE}/semantic-models/:id`, () => {
-    return new HttpResponse(null, { status: 204 });
+  http.delete(`${API_BASE}/semantic-models/:id`, ({ params }) => {
+    return HttpResponse.json({ data: { id: params.id, name: 'Test Semantic Model', status: 'deleting', deletion: null } }, { status: 202 });
   }),
 
   http.get(`${API_BASE}/semantic-models/:id/yaml`, () => {

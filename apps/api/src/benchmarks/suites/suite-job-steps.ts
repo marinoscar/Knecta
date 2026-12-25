@@ -108,7 +108,7 @@ export class SuiteStepError extends Error {
   }
 }
 
-const IN_USE = new Set(['SEMANTIC_MODEL_IN_USE', 'CONNECTION_IN_USE']);
+const IN_USE = new Set(['SEMANTIC_MODEL_IN_USE', 'CONNECTION_IN_USE', 'RUN_IN_PROGRESS']);
 const BY_NAME: Record<string, SuiteStepCode> = {
   ChecksumMismatchError: 'checksum_mismatch',
   DownloadBlockedError: 'download_failed',
