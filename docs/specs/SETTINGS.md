@@ -322,18 +322,18 @@ Each Data Agent provider entry (`agentConfigs.dataAgent[provider]`) may carry a 
 
 ```typescript
 phases?: Partial<Record<
-  'router' | 'planner' | 'sql' | 'repair' | 'verifier' | 'explainer' | 'chart' | 'research_scope' | 'research_reflect',
+  'router' | 'planner' | 'sql' | 'repair' | 'verifier' | 'explainer' | 'chart' | 'research_scope' | 'research_reflect' | 'research_investigate',
   { model?: string /* max 100 */; reasoningLevel?: string /* max 50 */; temperature?: number /* 0–2 */ }
 >>
 ```
 
-- A phase without an entry, or a field left out, uses the provider-level value; with no provider-level effort the code default applies (lowest effort for `router`, `repair`, `explainer`, `chart`; provider-level or `medium` for `planner`, `sql` and `research_scope`; `low` for `verifier` and `research_reflect`). `research_scope` is the scope stage of Deep research and `research_reflect` its reflection between sub-questions (`docs/specs/DATA_AGENT_RESEARCH.md`); Standard mode calls neither, and both are structured-output phases (thinking off on Anthropic). See `docs/specs/LLM-PROVIDERS.md`, "Per-phase model and effort". In the web app both research phases are listed in **Agent configuration** > "Advanced: per phase", marked "Deep research only" (#447).
+- A phase without an entry, or a field left out, uses the provider-level value; with no provider-level effort the code default applies (lowest effort for `router`, `repair`, `explainer`, `chart`; provider-level or `medium` for `planner`, `sql`, `research_scope` and `research_investigate`; `low` for `verifier` and `research_reflect`). `research_scope` is the scope stage of Deep research and `research_reflect` its reflection between sub-questions (`docs/specs/DATA_AGENT_RESEARCH.md`); Standard mode calls neither, and both are structured-output phases (thinking off on Anthropic). `research_investigate` is its investigation loop, called only with `dataAgent.research.investigation.mode` `tools` (#859); it uses tools and may think. See `docs/specs/LLM-PROVIDERS.md`, "Per-phase model and effort". In the web app both research phases are listed in **Agent configuration** > "Advanced: per phase", marked "Deep research only" (#447).
 - Unknown phase names are dropped. Settings saved before DA2.9 (no `phases`) keep working unchanged.
 - **PATCH replaces `phases` as a whole** for the provider it is sent for (the provider object is merged one level deep). Sending `"phases": {}` resets every phase to the defaults; leaving `phases` out keeps the stored value.
 - The admin page (Administration → Agent configuration) shows this as **Advanced: per phase** under each Data Agent provider, collapsed by default, with a model field and an effort list per phase and a **Reset to defaults** button.
 
 ![Agent configuration, per-phase model and effort fields](../ux/screenshots/web-admin-agents-research-phases-desktop-dark.png)
-*Advanced: per phase, ending with the two Deep research phases.*
+*Advanced: per phase. Taken before the phase Research investigation was added to the list.*
 
 ```json
 {
@@ -575,7 +575,7 @@ The **Deep research** card in Administration (`/admin/settings/deep-research`; D
 | `research.maxParallel` | `3` | 1-8 | Independent sub-questions run at once |
 | `research.budgetUsd` | `2` | 0.05-100 | Spend cap per run, priced with `apps/api/src/llm/pricing.ts` |
 | `research.intermediateRowCap` | `10000` | 100-50000 | Rows of a result that feeds another step (the warehouse aggregates first; it bounds what enters API memory). Over it the dependent step is refused with `input_truncated` and never combined (#345). For a semantic model with several connections it applies in **both** Standard and Deep research mode: each query read from one connection to be joined is cut at this cap, and a cut input refuses the answer ([DATA_AGENT.md](DATA_AGENT.md#18-answers-across-connections)). It is also the most rows one table of a dataset query over several connections may have, for every reader: the query test, checks, proofs, metric dry runs, the profile, the value index, the Ontology Doctor and the Data Agent. Over it nothing is joined and the outcome is `input_too_large`. The discovery service reads it and keeps it 30 seconds ([SEMANTIC-MODELS.md](SEMANTIC-MODELS.md#several-connections-676)) |
-| `research.investigation.mode` | `pipeline` | `pipeline`, `tools` | How a sub-question is investigated: in one pass, or with the agent searching again and probing ([DATA_AGENT_RESEARCH.md](DATA_AGENT_RESEARCH.md#11-investigation-loop-epic-844)). Experimental. Added by #858; no run reads it before #859 |
+| `research.investigation.mode` | `pipeline` | `pipeline`, `tools` | How a sub-question is investigated: in one pass, or with the agent searching again and probing ([DATA_AGENT_RESEARCH.md](DATA_AGENT_RESEARCH.md#11-investigation-loop-epic-844)). Experimental (#859) |
 | `research.investigation.maxToolCallsPerSubQuestion` | `24` | 4-60 | Tool calls of one sub-question together |
 | `research.investigation.maxProbesPerSubQuestion` | `10` | 0-30 | Probes of one sub-question; each also counts toward `maxQueries` |
 | `research.investigation.probeRowCap` | `100` | 10-500 | Rows one probe returns to the model |
