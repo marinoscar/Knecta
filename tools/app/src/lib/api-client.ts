@@ -48,14 +48,15 @@ export async function apiRequest(
   const { requireAuth = true, ...fetchOptions } = options;
 
   const url = `${config.apiUrl}${path}`;
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-    ...(fetchOptions.headers as Record<string, string>),
-  };
+  const headers = new Headers(fetchOptions.headers);
+  // The API refuses an empty body that is announced as JSON
+  if (fetchOptions.body != null && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
 
   if (requireAuth) {
     const tokens = await ensureValidTokens();
-    headers['Authorization'] = `Bearer ${tokens.accessToken}`;
+    headers.set('Authorization', `Bearer ${tokens.accessToken}`);
   }
 
   const response = await fetch(url, {
