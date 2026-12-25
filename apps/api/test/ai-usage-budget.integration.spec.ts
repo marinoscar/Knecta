@@ -122,4 +122,55 @@ describe('Daily token caps (integration)', () => {
       expect(await get()).toEqual(put.aiUsage);
     });
   });
+
+  /** Section 5: every route that calls a model, or starts a job that does, is refused before it creates or reads anything of its own. */
+  describe('at the daily cap', () => {
+    const model = `/api/semantic-models/${UNKNOWN}`;
+    const ontology = `/api/ontologies/${UNKNOWN}`;
+    const table = { connectionId: UNKNOWN, database: 'shop', schema: 'public', table: 'orders' };
+
+    beforeEach(() => {
+      stored({ ...DEFAULT_SYSTEM_SETTINGS, aiUsage: { defaultDailyTokenCap: 10_000 } }, 10_000);
+      db.dataConnection.findUnique.mockResolvedValue(prismaRow('DataConnection', { id: UNKNOWN, dbType: 'postgresql', lastTestResult: true }));
+      db.semanticModel.findUnique.mockResolvedValue(prismaRow('SemanticModel', { id: UNKNOWN, status: 'ready', model: { semantic_model: [{ name: 'shop', datasets: [] }] } }));
+      db.semanticModelElement.count.mockResolvedValue(1);
+      db.semanticModelElement.findMany.mockResolvedValue([]);
+    });
+
+    it.each<[string, string, object]>([
+      ['a generation run', '/api/semantic-models/runs', { name: 'Shop', selection: [table] }],
+      ['a regeneration', `${model}/runs`, { scope: 'datasets', datasets: ['orders'], contextMode: 'override', context: 'x', saveContext: true }],
+      ['bulk synonym suggestions', `${model}/suggestions/synonyms`, {}],
+      ['suggestions for one element', `${model}/elements/${UNKNOWN}/suggestions`, { target: 'synonyms' }],
+      ['a draft', `${model}/elements/draft`, { kind: 'metric', request: 'revenue' }],
+      ['a dataset query draft', `${model}/dataset-queries/draft`, { request: 'revenue by month' }],
+      ['domains of a semantic model', `${model}/domains/suggest`, {}],
+      ['domains of an ontology', `${ontology}/business/domains/suggest`, {}],
+      ['a new ontology', '/api/ontologies', { name: 'Shop', semanticModelId: UNKNOWN }],
+      ['a rebuild', `${ontology}/rebuild`, {}],
+      ['a build retry', `${ontology}/build/retry`, {}],
+      ['a provider test', `/api/llm/providers/${UNKNOWN}/test`, {}],
+    ])('%s is refused with 429, and nothing is written', async (_name, path, body) => {
+      const admin = await createMockAdminUser(context);
+      const res = await http().post(path).set(authHeader(admin.accessToken)).send(body).expect(429);
+      expect(res.body).toMatchObject({ code: 'TOKEN_BUDGET_EXCEEDED', details: { limit: 10_000, used: 10_000 } });
+      expect(Number(res.headers['retry-after'])).toBeGreaterThan(0);
+      for (const written of ['semanticModelRun', 'semanticModel', 'semanticModelSuggestionJob', 'ontology', 'ontologyBuild', 'llmTrace', 'auditEvent']) {
+        for (const write of ['create', 'update', 'updateMany', 'upsert']) expect(db[written][write]).not.toHaveBeenCalled();
+      }
+    });
+
+    it('business concepts can still be read and edited', async () => {
+      const user = await createMockAdminUser(context);
+      const auth = authHeader(user.accessToken);
+      expect((await http().get(`${ontology}/business`).set(auth)).status).not.toBe(429);
+      expect((await http().post(`${ontology}/business/concepts`).set(auth).send({ concept: { name: 'Customer' } })).status).not.toBe(429);
+    });
+
+    it('without a cap nothing is refused, however much was used', async () => {
+      stored(DEFAULT_SYSTEM_SETTINGS, 9_000_000);
+      const admin = await createMockAdminUser(context);
+      expect((await http().post(`${ontology}/rebuild`).set(authHeader(admin.accessToken))).status).not.toBe(429);
+    });
+  });
 });
