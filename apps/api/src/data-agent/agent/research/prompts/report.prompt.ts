@@ -138,7 +138,7 @@ export function buildReportPrompt(input: ReportPromptInput, rewrite = false): st
 
 ## Rules for a result shown in part
 - A finding marked "Rows shown in part" lists only the first rows of its result. You may name or rank only the rows that are listed (r1, r2, ...). Never name, rank, count or describe a row that is not listed, and never say what the rows that are not listed hold.
-- In that finding's paragraph, say how many rows are not shown, with its rows.not_shown slot id (for example {{f1.rows.not_shown}}).${sortedRule}${unsortedRule}
+- In that finding's paragraph, say how many rows are not shown, with its rows.not_shown slot id (for example {{${inPart[0].id}.rows.not_shown}}).${sortedRule}${unsortedRule}
 - A sum, minimum, maximum or average slot of such a finding covers all of its rows, not only the listed ones.`
     : '';
   const rewriteNote = rewrite
