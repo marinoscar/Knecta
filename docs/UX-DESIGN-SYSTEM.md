@@ -1933,6 +1933,10 @@ The refresh of the value index has the compact form only. An answer benchmark is
 - `role="status"` holds the step or the outcome, so it is announced when the step changes, not on each count or second. Bars have accessible names. The spinning icon stops under reduced motion.
 - `notice` is the slot above the title for the connection notice. While it shows, the status line ends with "last update at HH:mm:ss" (`lastUpdateAt`) in place of the elapsed time.
 
+**Stopped at the daily AI budget** (`TOKEN_BUDGET_EXCEEDED`, `docs/specs/AI-USAGE.md`). Nothing is broken, so the card has the `warning` tone and its status starts with "Stopped. It stopped because you reached today's AI budget. You can retry at 12:00 AM UTC.", then what is kept. The words are in `components/ai-usage/budgetText.ts`. The retry is a `BudgetRetryButton`: while the budget is used up it is off, with the reason beside it.
+
+**The budget notice** (`components/ai-usage/AiBudgetNotice.tsx`) stands above every question box, only for a person who has a daily cap: amber with a close button near the cap, red without one at the cap. Both have `role="status"` and the link "See my usage". At the cap the `AskComposer` is off with `disabledReason` "You can ask again at 12:00 AM UTC".
+
 **The compact form** (`ui/JobStatusCompact.tsx`), for a list row or a header card: the status chip and, when there is something to say, the percentage, a thin bar and one line ("Step 2 of 5 · …"). `percent` works as on the card; `fullWidth` for a phone card. One function per process fills it:
 
 - `ontologyJobStatus` (`components/ontologies/ontologyJobStatus.ts`): an ontology's build or deletion, on the Ontologies list and the benchmark suite page.
@@ -1989,6 +1993,7 @@ Screenshots, in `scripts/ux-screens/web.mjs` (light and dark, desktop and phone)
 | Data import | `data-import-*`, `data-imports` |
 | Benchmark suites, packs and checks | `benchmarks-suite-*`, `benchmarks-jobs-*`, `benchmarks-list` |
 | Data Agent answer | `agent-connection-lost`, `agent-answer-in-progress`, `agent-answer-stopped` |
+| Daily AI budget | `chat-budget-warning`, `chat-budget-reached`, `home-budget-reached` |
 
 ---
 
@@ -2417,6 +2422,8 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `ontology-concept-yaml-edit` | the YAML editor with a problem on its line | desktop, phone | light, dark |
 | `chats` | `/agent` (the Chats page, full height) | desktop, phone | light, dark |
 | `agent` | `/agent/ch-1` | desktop, 360 px (`w360`), phone | light, dark |
+| `chat-budget-warning`, `chat-budget-reached` | `/agent/ch-1` (near the daily AI budget, and at it) | desktop, phone | light, dark |
+| `home-budget-reached` | `/` (at the daily AI budget) | desktop, phone | light, dark |
 | `agent-more-menu` | `/agent/ch-1` (opens "More actions") | desktop, phone | dark |
 | `agent-chat-diagnostics-menu` | `/agent/ch-1` (More actions, then "Download chat diagnostics") | desktop, phone | dark |
 | `agent-diagnostics-menu` | `/agent/ch-6` (Insights, "Download diagnostics" with Full chosen) | desktop, phone | dark |
@@ -2838,6 +2845,7 @@ Reference implementation paths (all verified to exist).
 | Routes and redirects | `apps/web/src/App.tsx` |
 | Page kit | `apps/web/src/ui/{index.ts,PageContainer,PageHeader,ResponsiveList,StatusChip,EmptyState,ErrorBanner,Skeletons,ConfirmDialog,ConnectionNotice,JobStatusCompact,StepProgressCard}.tsx`, `useBreakpoint.ts`, `bottomBar.ts` |
 | Long-running work | `apps/web/src/hooks/usePolling.ts`, `apps/web/src/types/jobProgress.ts`, `apps/web/src/components/ontologies/ontologyJobStatus.ts` |
+| Daily AI budget | `apps/web/src/hooks/useAiBudget.ts`, `apps/web/src/components/ai-usage/{AiBudgetNotice,BudgetRetryButton}.tsx`, `budgetText.ts` |
 | Auth frame | `apps/web/src/components/auth/AuthCard.tsx` |
 | Home | `apps/web/src/pages/HomePage.tsx`, `apps/web/src/components/home/`, `apps/web/src/hooks/useHomeSummary.ts` |
 | Ask composer | `apps/web/src/components/ask/AskComposer.tsx` |

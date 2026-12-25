@@ -2789,6 +2789,7 @@ function respond(method, path) {
     [/^\/admin\/about$/, () => ABOUT],
     [/^\/home\/summary$/, () => HOME_SUMMARY],
     [/^\/jobs\/mine$/, () => ({ items: [], unavailable: [] })],
+    [/^\/ai-usage\/me\/budget$/, () => aiBudget('none')],
     // Mock 10's deployment: password and Google on, Microsoft not configured.
     [/^\/auth\/providers$/, () => ({ providers: [{ name: 'google', enabled: true, authUrl: '/api/auth/google' }], password: { enabled: true } })],
     [/^\/admin\/auth-status$/, () => AUTH_STATUS],
@@ -2938,12 +2939,22 @@ const MY_JOBS = {
   unavailable: [],
 };
 const respondJobs = (jobs) => (method, path) => (/\/api\/jobs\/mine$/.test(path) ? jobs : undefined);
+// #998: a person's daily AI budget; the count starts again in 2 h 14 min.
+const aiBudget = (state) => ({
+  ...(state === 'none' ? { limit: null, source: 'none', used: 0, remaining: null } : { limit: 2_000_000, source: 'default', used: state === 'reached' ? 2_003_412 : 1_724_180, remaining: state === 'reached' ? 0 : 275_820 }),
+  resetsAt: new Date(Date.now() + (2 * 60 + 14) * 60_000).toISOString(),
+  warnAtPercent: 80,
+  state,
+});
+const budgetRespond = (state) => (method, path) => (/\/ai-usage\/me\/budget$/.test(path) ? aiBudget(state) : undefined);
 const openWorkInProgress = async (p) => { await p.getByRole('button', { name: /show work in progress/ }).click(); await p.getByRole('dialog', { name: 'Work in progress' }).waitFor(); await p.waitForTimeout(400); };
 const SHOTS = [
   { name: 'home', path: '/', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   // HOME.10 (#452): the composer offers the Deep research mode; starter questions under the status line.
   { name: 'home-research', path: '/', settle: 1200, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
   { name: 'home-first-run', path: '/', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, respond: (method, path) => (method === 'GET' && /\/api\/home\/summary$/.test(path.split('?')[0]) ? HOME_SUMMARY_FIRST_RUN : undefined) },
+  // #998: the daily AI budget is used up
+  { name: 'home-budget-reached', path: '/', settle: 1200, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], respond: budgetRespond('reached') },
   { name: 'connections', path: '/connections', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   { name: 'connections-linked', path: '/connections?connection=c-3', viewports: ['desktop', 'phone'], modes: ['dark'] },
   { name: 'semantic-models', path: '/semantic-models', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
@@ -3505,6 +3516,9 @@ const SHOTS = [
   // width (it replaces HOME.7's `agent-chats` shot of the rail and "Pick a chat").
   { name: 'chats', path: '/agent', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
   { name: 'agent', path: '/agent/ch-1', viewports: ['desktop', 'w360', 'phone'], modes: ['light', 'dark'] },
+  // #998: near the daily AI budget, and at it
+  { name: 'chat-budget-warning', path: '/agent/ch-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], respond: budgetRespond('warning') },
+  { name: 'chat-budget-reached', path: '/agent/ch-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], respond: budgetRespond('reached') },
   // #501: the chat list beside the chat hidden (the choice is kept per browser; desktop only, phones have no list beside a chat).
   { name: 'agent-list-hidden', path: '/agent/ch-1', chatListHidden: true, viewports: ['desktop'], modes: ['light', 'dark'] },
   { name: 'agent-more-menu', path: '/agent/ch-1', viewports: ['desktop', 'phone'], modes: ['dark'], action: async (p) => { await p.getByRole('button', { name: 'More actions', exact: true }).click(); await p.waitForTimeout(400); } },
