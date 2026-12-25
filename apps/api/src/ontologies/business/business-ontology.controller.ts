@@ -1,5 +1,4 @@
 import {
-  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -16,6 +15,7 @@ import {
   Res,
 } from '@nestjs/common';
 import { ApiBody, ApiHeader, ApiOperation, ApiParam, ApiQuery, ApiResponse } from '@nestjs/swagger';
+import { validate } from 'nestjs-zod';
 import type { FastifyReply } from 'fastify';
 import { Auth } from '../../auth/decorators/auth.decorator';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
@@ -575,12 +575,9 @@ export class BusinessOntologyController {
     // The body is optional (no body suggests for the unassigned concepts), so it is parsed here
     @Body() body?: unknown,
   ) {
-    const parsed = suggestBusinessDomainsSchema.safeParse(body ?? {});
-    if (!parsed.success) {
-      throw new BadRequestException({ message: 'Invalid request body', details: { issues: parsed.error.issues } });
-    }
+    const input = validate(body ?? {}, suggestBusinessDomainsSchema);
     this.domainSuggestions.checkRateLimit(userId);
-    return this.domainSuggestions.suggest(id, parsed.data, userId);
+    return this.domainSuggestions.suggest(id, input, userId);
   }
 
   // BO.8: injected as a property so the constructor stays as BO.4 left it.

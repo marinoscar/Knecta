@@ -52,7 +52,31 @@ Some routes answer `{ "data": ... }` alone, without `meta`. An answer with no re
 }
 ```
 
-`code` is derived from the status (`BAD_REQUEST`, `UNAUTHORIZED`, `FORBIDDEN`, `NOT_FOUND`, `CONFLICT`, ...; `ERROR` for a status without one) unless the route sets its own (see [Error Codes](#error-codes)). `details` is present only when the error has some. A request that fails schema validation answers 400 `BAD_REQUEST` with the message `Validation failed`.
+`code` is derived from the status (`BAD_REQUEST`, `UNAUTHORIZED`, `FORBIDDEN`, `NOT_FOUND`, `CONFLICT`, ...; `ERROR` for a status without one) unless the route sets its own (see [Error Codes](#error-codes)). `details` is present only when the error has some.
+
+A request whose path, query or body fails schema validation answers 400 `BAD_REQUEST` and names each field:
+
+```json
+{
+  "statusCode": 400,
+  "code": "BAD_REQUEST",
+  "message": "Validation failed: name: Required; items.0.port: Expected number, received string",
+  "details": {
+    "fields": [
+      { "path": "name", "message": "Required", "code": "invalid_type" },
+      { "path": "items.0.port", "message": "Expected number, received string", "code": "invalid_type" }
+    ]
+  },
+  "timestamp": "2024-01-01T00:00:00.000Z",
+  "path": "/api/..."
+}
+```
+
+- `details.fields` holds at most 20 problems; `details.truncated: true` says there are more. `message` names the first three, then `and N more`.
+- `path` is the field in the request, an array position as a number; it is empty when the problem is the whole body. `code` is the kind of problem (`invalid_type`, `too_small`, `invalid_enum_value`, `unrecognized_keys`, `custom`, ...).
+- The value received is never repeated in `details` or `message`. Neither is written to a log: the log line says `Validation failed` only.
+- An id in the path that is not a UUID answers 400 `BAD_REQUEST` with `Validation failed (uuid is expected)` and no `details`.
+- A route with its own code for an invalid body (such as `VALIDATION_ERROR` or `INVALID_BENCHMARK`) has its own `details`.
 
 `POST /oauth/token`, `/oauth/revoke` and `/oauth/register` answer errors as `{ "error", "error_description" }`, as the OAuth standards ask. So does the 400 of [`POST /auth/device/token`](#post-authdevicetoken), unless the body does not validate. The MCP endpoint answers in the JSON-RPC format.
 
@@ -2290,7 +2314,7 @@ The LLM providers API allows administrators to configure and manage AI model pro
 **Response:** `201 Created` — Returns the created provider object (credentials masked).
 
 **Error Cases:**
-- 400 Bad Request - Invalid config for the selected provider type
+- 400 Bad Request - Invalid config for the selected provider type (`details.fields`, such as `config.apiKey`)
 - 403 Forbidden - Insufficient permissions
 - 409 Conflict - A provider of this `type` already exists
 
@@ -3605,7 +3629,7 @@ Remove:
 | Status | Code | When |
 |---|---|---|
 | 400 | `DOMAIN_UNCHANGED` | Rename with `from` equal to `to` |
-| 400 | `VALIDATION_ERROR` | Not 1 to 500 concept names; a body key that is not in the schema |
+| 400 | `BAD_REQUEST` | Not 1 to 500 concept names; a body key that is not in the schema (`details.fields`) |
 | 404 | `DOMAIN_NOT_FOUND` | Rename or remove of a domain no concept has (the old name is matched exactly) |
 | 404 | `NOT_FOUND` | Ontology not found |
 | 409 | `CONFLICT` | `details.reason: "stale"` with `currentVersion`: the layer changed since it was read; read it again |
@@ -5125,8 +5149,8 @@ The common codes; routes with their own codes list them in their sections.
 | `UNAUTHORIZED` | 401 | No valid token (missing, invalid or expired) |
 | `FORBIDDEN` | 403 | Missing permission, or the user is disabled |
 | `NOT_FOUND` | 404 | Requested resource not found |
-| `BAD_REQUEST` | 400 | Invalid request, schema validation included |
-| `VALIDATION_ERROR` | 400 | Invalid body on some benchmark and domain routes |
+| `BAD_REQUEST` | 400 | Invalid request, schema validation included (`details.fields`, see [Error Response](#error-response)) |
+| `VALIDATION_ERROR` | 400 | Invalid body on some benchmark suite and public pack routes |
 | `ONTOLOGY_NOT_AVAILABLE` | 409 | The ontology is switched off for the Data Agent, or being deleted |
 | `PAYLOAD_TOO_LARGE` | 413 | Request body over the route's transport limit |
 | `FILE_TOO_LARGE` | 413 | A storage upload over the size limit |

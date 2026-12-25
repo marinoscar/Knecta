@@ -5,11 +5,18 @@ import {
   ConflictException,
   BadRequestException,
 } from '@nestjs/common';
+import { validate } from 'nestjs-zod';
+import { z } from 'zod';
 import { PrismaService } from '../prisma/prisma.service';
 import { encrypt, decrypt, getEncryptionKey } from '../common/utils/encryption.util';
 import { CreateLlmProviderDto, CONFIG_SCHEMAS } from './dto/create-llm-provider.dto';
 import { UpdateLlmProviderDto } from './dto/update-llm-provider.dto';
 import { SENSITIVE_FIELDS, DEFAULT_MODELS, ProviderType, TYPE_ALIASES } from './types/provider-config.types';
+
+/** Refuses a config that does not fit its provider type, naming the fields as in the request (`config.apiKey`). */
+function validateConfig(config: unknown, schema: z.ZodType): void {
+  validate({ config }, z.object({ config: schema }));
+}
 
 @Injectable()
 export class LlmProviderService {
@@ -63,13 +70,7 @@ export class LlmProviderService {
       throw new BadRequestException(`Unknown provider type: ${dto.type}`);
     }
 
-    const validation = schema.safeParse(dto.config);
-    if (!validation.success) {
-      throw new BadRequestException({
-        message: 'Invalid provider configuration',
-        details: validation.error.flatten().fieldErrors,
-      });
-    }
+    validateConfig(dto.config, schema);
 
     // Enforce one record per type
     const existing = await this.prisma.llmProvider.findFirst({
@@ -146,13 +147,7 @@ export class LlmProviderService {
         throw new BadRequestException(`Unknown provider type: ${existing.type}`);
       }
 
-      const validation = schema.safeParse(dto.config);
-      if (!validation.success) {
-        throw new BadRequestException({
-          message: 'Invalid provider configuration',
-          details: validation.error.flatten().fieldErrors,
-        });
-      }
+      validateConfig(dto.config, schema);
 
       encryptedConfig = encrypt(JSON.stringify(dto.config), this.encryptionKey);
     }

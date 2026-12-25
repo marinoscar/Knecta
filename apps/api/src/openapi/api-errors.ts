@@ -1,7 +1,27 @@
 import type { OpenAPIObject } from '@nestjs/swagger';
 import { z, type ZodTypeAny } from 'zod';
+import { MAX_VALIDATION_FIELDS } from '../common/validation/validation-problems';
 import { PAT_SCHEME, REQUIRED_PERMISSIONS } from './api-credentials';
 import { component, dateTime, describeResponse } from './response-schema';
+
+/** `details` of a request that does not validate (`describeValidationError`). */
+export const ValidationErrorDetailsSchema = component(
+  'ValidationErrorDetails',
+  z
+    .object({
+      fields: z
+        .array(
+          z.object({
+            path: z.string().describe('The field, such as items.0.name. Empty for the whole body.'),
+            message: z.string().describe('What is wrong with it. For people.'),
+            code: z.string().describe('The kind of problem, such as invalid_type, too_small, unrecognized_keys or custom.'),
+          }),
+        )
+        .max(MAX_VALIDATION_FIELDS),
+      truncated: z.literal(true).optional().describe(`Present when there are more than ${MAX_VALIDATION_FIELDS} problems.`),
+    })
+    .describe('Details of a 400 BAD_REQUEST whose path, query or body does not validate: the fields that are wrong. Never the value received.'),
+);
 
 /** What `HttpExceptionFilter` sends for every error but those of the OAuth endpoints. */
 export const ErrorSchema = component(
@@ -19,7 +39,10 @@ export const ErrorSchema = component(
       message: z.string().describe('For people. Do not parse it.'),
       timestamp: dateTime(),
       path: z.string().describe('The path and query of the request.'),
-      details: z.unknown().optional().describe('More about the error. Its form depends on the code; absent when there is nothing to add.'),
+      details: z
+        .union([ValidationErrorDetailsSchema, z.unknown()])
+        .optional()
+        .describe('More about the error; absent when there is nothing to add. ValidationErrorDetails for a request that does not validate; for others the form depends on the code.'),
     })
     .describe('Every error of the API, but for the OAuth endpoints.'),
 );
@@ -61,7 +84,7 @@ function commonErrors(operation: OperationObject): Record<string, string> {
   const schemes = (operation.security ?? []).flatMap((requirement) => Object.keys(requirement));
   const restricted = REQUIRED_PERMISSIONS in operation || (schemes.length > 0 && !schemes.includes(PAT_SCHEME));
   return {
-    ...(validated && { '400': 'The path, the query or the body is not valid.' }),
+    ...(validated && { '400': 'The path, the query or the body is not valid. details.fields names each field that does not validate.' }),
     ...(operation.requestBody && { '413': 'The body is larger than the operation accepts.' }),
     ...(schemes.length > 0 && { '401': 'No credential, or one that is unknown, expired or revoked.' }),
     ...(restricted && { '403': 'The credential is valid but may not do this.' }),
